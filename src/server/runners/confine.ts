@@ -52,7 +52,7 @@ export const agentDomains = [
 	"api.github.com",
 	"codeload.github.com",
 	"*.githubusercontent.com",
-] as const;
+];
 
 const toolInstalls = [
 	".nvm",
@@ -77,10 +77,43 @@ export const agentTools = [
 	"Glob",
 	"Grep",
 	"Task",
-	"TodoWrite",
 	"WebSearch",
 	"Skill",
 ];
+
+const maxLinks = 40;
+
+const realpathOf = (path: string) => {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return undefined;
+	}
+};
+
+const linkTargetOf = (path: string) => {
+	try {
+		return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const realOf = (path: string, links = 0): string | undefined => {
+	if (links > maxLinks) return undefined;
+	const real = realpathOf(path);
+	if (real !== undefined) return real;
+	const target = linkTargetOf(path);
+	if (target !== undefined) {
+		return realOf(resolve(dirname(path), target), links + 1);
+	}
+	const parent = dirname(path);
+	if (parent === path) return undefined;
+	const realParent = realOf(parent, links);
+	return realParent === undefined
+		? undefined
+		: join(realParent, basename(path));
+};
 
 const realOrSelf = (path: string) => realpathOf(path) ?? path;
 
@@ -139,40 +172,6 @@ const protectedFiles = new Set([
 	".ripgreprc",
 	".mcp.json",
 ]);
-
-const maxLinks = 40;
-
-const realpathOf = (path: string) => {
-	try {
-		return realpathSync.native(path);
-	} catch {
-		return undefined;
-	}
-};
-
-const linkTargetOf = (path: string) => {
-	try {
-		return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
-	} catch {
-		return undefined;
-	}
-};
-
-const realOf = (path: string, links = 0): string | undefined => {
-	if (links > maxLinks) return undefined;
-	const real = realpathOf(path);
-	if (real !== undefined) return real;
-	const target = linkTargetOf(path);
-	if (target !== undefined) {
-		return realOf(resolve(dirname(path), target), links + 1);
-	}
-	const parent = dirname(path);
-	if (parent === path) return undefined;
-	const realParent = realOf(parent, links);
-	return realParent === undefined
-		? undefined
-		: join(realParent, basename(path));
-};
 
 const globChars = /[*?[\]{}]/;
 

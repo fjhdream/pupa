@@ -58,6 +58,8 @@ const textOf = (content: unknown): string =>
 
 const runStep = async (instruction: string): Promise<ToolCall[]> => {
 	const calls = new Map<string, ToolCall>();
+	const abortController = new AbortController();
+	const timer = setTimeout(() => abortController.abort(), 180_000);
 	const session = openAgentSession({
 		request: {
 			prompt: [
@@ -69,35 +71,39 @@ const runStep = async (instruction: string): Promise<ToolCall[]> => {
 			systemPrompt: "",
 			workspaceDir: workspace,
 			model: "claude-haiku-5-5",
-			signal: AbortSignal.timeout(180_000),
+			signal: abortController.signal,
 		},
 		isolation: { denyRead: [root], allowRead: [], allowDomains: [] },
-		abortController: new AbortController(),
+		abortController,
 	});
-	for await (const message of session) {
-		const parsed = Content.safeParse(message);
-		if (!parsed.success || typeof parsed.data.message.content === "string") {
-			continue;
-		}
-		for (const block of parsed.data.message.content) {
-			const use = ToolUse.safeParse(block);
-			if (use.success) {
-				calls.set(use.data.id, {
-					tool: use.data.name,
-					input: use.data.input,
-					ok: false,
-					output: "",
-				});
+	try {
+		for await (const message of session) {
+			const parsed = Content.safeParse(message);
+			if (!parsed.success || typeof parsed.data.message.content === "string") {
+				continue;
 			}
-			const result = ToolResult.safeParse(block);
-			const call = result.success
-				? calls.get(result.data.tool_use_id)
-				: undefined;
-			if (result.success && call !== undefined) {
-				call.ok = result.data.is_error !== true;
-				call.output = textOf(result.data.content);
+			for (const block of parsed.data.message.content) {
+				const use = ToolUse.safeParse(block);
+				if (use.success) {
+					calls.set(use.data.id, {
+						tool: use.data.name,
+						input: use.data.input,
+						ok: false,
+						output: "",
+					});
+				}
+				const result = ToolResult.safeParse(block);
+				const call = result.success
+					? calls.get(result.data.tool_use_id)
+					: undefined;
+				if (result.success && call !== undefined) {
+					call.ok = result.data.is_error !== true;
+					call.output = textOf(result.data.content);
+				}
 			}
 		}
+	} finally {
+		clearTimeout(timer);
 	}
 	return [...calls.values()];
 };

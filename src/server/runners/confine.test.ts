@@ -26,18 +26,30 @@ const layout = () => {
 test("file tools act on paths inside the working directory", () => {
 	const { workspace, allowed } = layout();
 
-	for (const [tool, input] of [
-		["Read", { file_path: join(workspace, "src", "a.ts") }],
-		["Read", { file_path: "src/a.ts" }],
-		["Write", { file_path: join(workspace, "src", "new.ts"), content: "" }],
-		["Edit", { file_path: join(workspace, "deep", "er", "new.ts") }],
-		["NotebookEdit", { notebook_path: join(workspace, "n.ipynb") }],
-		["Glob", { pattern: "**/*.ts" }],
-		["Glob", { pattern: `${workspace}/src/*.ts` }],
-		["Grep", { pattern: "x" }],
-		["Grep", { pattern: "x", path: "src" }],
-		["Write", { file_path: join(workspace, "CLAUDE.md") }],
-		["Read", { file_path: join(workspace, ".claude", "settings.json") }],
+	for (const { tool, input } of [
+		{ tool: "Read", input: { file_path: join(workspace, "src", "a.ts") } },
+		{ tool: "Read", input: { file_path: "src/a.ts" } },
+		{
+			tool: "Write",
+			input: { file_path: join(workspace, "src", "new.ts"), content: "" },
+		},
+		{
+			tool: "Edit",
+			input: { file_path: join(workspace, "deep", "er", "new.ts") },
+		},
+		{
+			tool: "NotebookEdit",
+			input: { notebook_path: join(workspace, "n.ipynb") },
+		},
+		{ tool: "Glob", input: { pattern: "**/*.ts" } },
+		{ tool: "Glob", input: { pattern: `${workspace}/src/*.ts` } },
+		{ tool: "Grep", input: { pattern: "x" } },
+		{ tool: "Grep", input: { pattern: "x", path: "src" } },
+		{ tool: "Write", input: { file_path: join(workspace, "CLAUDE.md") } },
+		{
+			tool: "Read",
+			input: { file_path: join(workspace, ".claude", "settings.json") },
+		},
 	] as const) {
 		assert.equal(
 			allowed(tool, input),
@@ -50,19 +62,22 @@ test("file tools act on paths inside the working directory", () => {
 test("file tools may not reach outside the working directory", () => {
 	const { workspace, other, allowed } = layout();
 
-	for (const [tool, input] of [
-		["Read", { file_path: join(other, "secret.txt") }],
-		["Read", { file_path: "../other/secret.txt" }],
-		["Read", { file_path: `${workspace}/src/../../other/secret.txt` }],
-		["Read", { file_path: "~/.ssh/id_rsa" }],
-		["Read", { file_path: "/etc/hosts" }],
-		["Write", { file_path: join(other, "new.txt") }],
-		["Write", { file_path: `${workspace}-sibling/x` }],
-		["Glob", { pattern: "/Users/**" }],
-		["Glob", { pattern: "../**" }],
-		["Glob", { pattern: "*", path: other }],
-		["Grep", { pattern: "x", path: ".." }],
-		["Grep", { pattern: "x", path: "/" }],
+	for (const { tool, input } of [
+		{ tool: "Read", input: { file_path: join(other, "secret.txt") } },
+		{ tool: "Read", input: { file_path: "../other/secret.txt" } },
+		{
+			tool: "Read",
+			input: { file_path: `${workspace}/src/../../other/secret.txt` },
+		},
+		{ tool: "Read", input: { file_path: "~/.ssh/id_rsa" } },
+		{ tool: "Read", input: { file_path: "/etc/hosts" } },
+		{ tool: "Write", input: { file_path: join(other, "new.txt") } },
+		{ tool: "Write", input: { file_path: `${workspace}-sibling/x` } },
+		{ tool: "Glob", input: { pattern: "/Users/**" } },
+		{ tool: "Glob", input: { pattern: "../**" } },
+		{ tool: "Glob", input: { pattern: "*", path: other } },
+		{ tool: "Grep", input: { pattern: "x", path: ".." } },
+		{ tool: "Grep", input: { pattern: "x", path: "/" } },
 	] as const) {
 		assert.equal(
 			allowed(tool, input),
