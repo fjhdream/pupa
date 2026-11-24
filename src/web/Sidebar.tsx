@@ -3,6 +3,7 @@ import type { Delivery, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
+import { BrandMark } from "./BrandMark.tsx";
 import { listDate } from "./format.ts";
 import {
 	KeyIcon,
@@ -123,7 +124,7 @@ export const Sidebar = ({
 	return (
 		<aside className="sidebar">
 			<div className="brand">
-				<span className="brand-mark" aria-hidden="true" />
+				<BrandMark />
 				Pupa
 			</div>
 			<button

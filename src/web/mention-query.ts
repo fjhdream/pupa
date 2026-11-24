@@ -20,6 +20,17 @@ export const mentionQueryAt = (
 	};
 };
 
+export type Dismissal = { start: number; query: string };
+
+export const stillDismissed = (
+	query: MentionQuery | null,
+	dismissed: Dismissal | null,
+) =>
+	query !== null &&
+	dismissed !== null &&
+	query.start === dismissed.start &&
+	query.query.startsWith(dismissed.query);
+
 export const suggestMembers = (
 	members: readonly Member[],
 	query: string,

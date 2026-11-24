@@ -5,6 +5,7 @@ import { newId } from "../shared/ids.ts";
 import {
 	insertMention,
 	mentionQueryAt,
+	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
 
@@ -82,4 +83,17 @@ test("replaces the typed query with the handle and one space, caret after it", (
 		text: "@claude ",
 		caret: 8,
 	});
+});
+
+test("a dismissed mention stays dismissed only while it is typed further", () => {
+	const dismissed = { start: 4, query: "cl" };
+
+	assert.equal(stillDismissed(queryAtEnd("ask @cl"), dismissed), true);
+	assert.equal(stillDismissed(queryAtEnd("ask @cla"), dismissed), true);
+	assert.equal(stillDismissed(queryAtEnd("ask @c"), dismissed), false);
+	assert.equal(stillDismissed(queryAtEnd("ask @"), dismissed), false);
+	assert.equal(stillDismissed(queryAtEnd("ask @re"), dismissed), false);
+	assert.equal(stillDismissed(queryAtEnd("tell @cl"), dismissed), false);
+	assert.equal(stillDismissed(queryAtEnd("ask "), dismissed), false);
+	assert.equal(stillDismissed(queryAtEnd("ask @cl"), null), false);
 });

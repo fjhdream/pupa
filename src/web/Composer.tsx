@@ -13,8 +13,10 @@ import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";
 import {
+	type Dismissal,
 	insertMention,
 	mentionQueryAt,
+	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
 
@@ -47,14 +49,14 @@ export const Composer = ({
 	const [text, setText] = useState("");
 	const [caret, setCaret] = useState(0);
 	const [focused, setFocused] = useState(false);
-	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+	const [dismissed, setDismissed] = useState<Dismissal | null>(null);
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
-		!focused || query === null || query.start === dismissedAt
+		!focused || query === null || stillDismissed(query, dismissed)
 			? []
 			: suggestMembers(members, query.query, selfId);
 	const activeIndex = Math.min(highlight, suggestions.length - 1);
@@ -97,7 +99,7 @@ export const Composer = ({
 		}
 		setText("");
 		setCaret(0);
-		setDismissedAt(null);
+		setDismissed(null);
 		onSent();
 	};
 
@@ -121,7 +123,7 @@ export const Composer = ({
 					return;
 				case "Escape":
 					event.preventDefault();
-					setDismissedAt(query.start);
+					setDismissed({ start: query.start, query: query.query });
 					return;
 			}
 		}
@@ -188,9 +190,18 @@ export const Composer = ({
 						aria-describedby={`${menuId}-status`}
 						readOnly={sending}
 						onChange={(event) => {
-							setText(event.target.value);
-							setCaret(event.target.selectionStart);
+							const { value, selectionStart } = event.target;
+							setText(value);
+							setCaret(selectionStart);
 							setHighlight(0);
+							if (
+								!stillDismissed(
+									mentionQueryAt(value, selectionStart),
+									dismissed,
+								)
+							) {
+								setDismissed(null);
+							}
 						}}
 						onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
 						onFocus={() => setFocused(true)}

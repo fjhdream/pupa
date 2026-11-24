@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { z } from "zod";
 import { paths } from "../src/shared/api.ts";
 import { addAgent, composer, createRoomWithAgent, timeline } from "./room.ts";
 
@@ -70,4 +71,61 @@ test("a failed send keeps the text and says why", async ({ page, request }) => {
 	await expect(
 		timeline(page).getByText("这条消息第一次发不出去"),
 	).toBeVisible();
+});
+
+test("the @ menu opens again for a mention typed after Escape closed it", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "关掉菜单以后");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Claude 加入了交付")).toBeVisible();
+	const menu = page.getByRole("listbox", { name: "提及成员" });
+
+	await composer(page).pressSequentially("@cl");
+	await expect(menu).toBeVisible();
+	await composer(page).press("Escape");
+	await expect(menu).toBeHidden();
+	await composer(page).pressSequentially("a");
+	await expect(composer(page)).toHaveValue("@cla");
+	await expect(menu).toBeHidden();
+
+	await composer(page).fill("");
+	await composer(page).pressSequentially("@");
+	await expect(menu.getByRole("option")).toHaveText([/Claude@claude/]);
+
+	await composer(page).fill("");
+	await composer(page).pressSequentially("问 @cl");
+	await composer(page).press("Escape");
+	await expect(menu).toBeHidden();
+	for (const _ of "@cl") await composer(page).press("Shift+ArrowLeft");
+	await composer(page).pressSequentially("@");
+	await expect(composer(page)).toHaveValue("问 @");
+	await expect(menu.getByRole("option")).toHaveText([/Claude@claude/]);
+});
+
+test("a message shows the line breaks it was typed with", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "两行的消息");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Claude 加入了交付")).toBeVisible();
+
+	await composer(page).pressSequentially("第一行");
+	await composer(page).press("Shift+Enter");
+	await composer(page).pressSequentially("第二行");
+	await composer(page).press("Enter");
+
+	const paragraph = timeline(page).getByRole("article").locator("p");
+	await expect(paragraph).toContainText("第二行");
+	const lines = z.number().parse(
+		await page.evaluate(`(() => {
+			const range = document.createRange();
+			range.selectNodeContents(document.querySelector('[role="log"] article p'));
+			const tops = [...range.getClientRects()].map((rect) => Math.round(rect.top));
+			return new Set(tops).size;
+		})()`),
+	);
+	expect(lines).toBe(2);
 });

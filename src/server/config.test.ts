@@ -67,3 +67,19 @@ test("rejects a public URL that is not http or https, and a relative path to rea
 		loadConfig({ PUPA_AGENT_ALLOW_READ: "relative/dir" }, defaults),
 	);
 });
+
+test("says which variable it rejects and what that variable must be", () => {
+	assert.throws(() => loadConfig({ PORT: "http" }, defaults), {
+		name: "ConfigError",
+		message: "PORT must be a whole number from 1 to 65535.",
+	});
+	assert.throws(
+		() =>
+			loadConfig({ PORT: "0", PUPA_AGENT_ALLOW_ENV: "NOT-A-NAME" }, defaults),
+		{
+			name: "ConfigError",
+			message:
+				"PORT must be a whole number from 1 to 65535. PUPA_AGENT_ALLOW_ENV must be names of environment variables, separated by commas.",
+		},
+	);
+});

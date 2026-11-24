@@ -30,6 +30,22 @@ const Environment = z.object({
 	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
 });
 
+const expected = {
+	PORT: "a whole number from 1 to 65535",
+	PUPA_DATA_DIR: "a path that is not empty",
+	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
+	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
+	PUPA_AGENT_ALLOW_READ:
+		"absolute paths, or paths that start with ~/, separated by commas",
+	PUPA_AGENT_ALLOW_DOMAINS:
+		"host names such as registry.example.com or *.example.com, separated by commas",
+	PUPA_AGENT_ALLOW_ENV: "names of environment variables, separated by commas",
+} satisfies Record<keyof z.infer<typeof Environment>, string>;
+
+export class ConfigError extends Error {
+	override name = "ConfigError";
+}
+
 export type Config = {
 	port: number;
 	dataDir: string;
@@ -42,18 +58,26 @@ export const loadConfig = (
 	env: NodeJS.ProcessEnv,
 	defaults: { port: number; dataDir: string },
 ): Config => {
-	const parsed = Environment.parse(env);
-	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
+	const parsed = Environment.safeParse(env);
+	if (!parsed.success) {
+		const rejected = Object.entries(expected).filter(([name]) =>
+			parsed.error.issues.some((issue) => issue.path[0] === name),
+		);
+		throw new ConfigError(
+			rejected.map(([name, rule]) => `${name} must be ${rule}.`).join(" "),
+		);
+	}
+	const dataDir = resolve(parsed.data.PUPA_DATA_DIR ?? defaults.dataDir);
 	return {
-		port: parsed.PORT ?? defaults.port,
+		port: parsed.data.PORT ?? defaults.port,
 		dataDir,
-		host: parsed.PUPA_HOST,
-		publicUrl: parsed.PUPA_PUBLIC_URL,
+		host: parsed.data.PUPA_HOST,
+		publicUrl: parsed.data.PUPA_PUBLIC_URL,
 		isolation: {
 			denyRead: [dataDir],
-			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
-			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
-			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
+			allowRead: parsed.data.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.data.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.data.PUPA_AGENT_ALLOW_ENV,
 		},
 	};
 };

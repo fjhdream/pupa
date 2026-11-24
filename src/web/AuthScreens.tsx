@@ -8,6 +8,7 @@ import {
 } from "react";
 import { DisplayName, Email, NewPassword, type User } from "../shared/api.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
+import { BrandMark } from "./BrandMark.tsx";
 
 export const useDocumentTitle = (title: string) => {
 	useEffect(() => {
@@ -32,7 +33,7 @@ export const AuthPage = ({
 		<main className="auth">
 			<section className="auth-card" aria-labelledby={titleId}>
 				<div className="brand auth-brand">
-					<span className="brand-mark" aria-hidden="true" />
+					<BrandMark />
 					Pupa
 				</div>
 				<h1 id={titleId} className="auth-title">
