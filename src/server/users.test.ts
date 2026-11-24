@@ -250,6 +250,22 @@ test("of two password changes that checked the same current password, only the f
 	assert.notEqual(await signIn(pupa.app, "bo@example.com", fast), 401);
 });
 
+test("a password reset whose administrator signs out while it hashes changes nothing", async (t) => {
+	const hashing = pausablePasswords();
+	const { pupa, ana, bo } = await setUp({ passwords: hashing.passwords });
+	t.after(() => pupa.close());
+	const hashed = hashing.holdNext("hash");
+	const resetting = ana.client.post(paths.passwordReset(bo.user.id));
+	await hashed.reached;
+
+	assert.equal((await ana.client.post(paths.logout)).status, 204);
+	hashed.release();
+
+	await expectError(await resetting, 401, "unauthenticated");
+	assert.equal(await signedIn(bo.client), true);
+	assert.notEqual(await signIn(pupa.app, "bo@example.com", password), 401);
+});
+
 type App = Parameters<typeof clientFor>[0];
 
 const eventually = async (check: () => Promise<boolean>, what: string) => {

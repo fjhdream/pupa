@@ -18,6 +18,10 @@ export const notFound = (c: Context) =>
 export const unauthenticated = (c: Context) =>
 	fail(c, 401, "unauthenticated", "Sign in first.");
 
+export type Prepared<T> =
+	| { ok: true; value: T }
+	| { ok: false; response: Response };
+
 const readJson = async (c: Context): Promise<unknown> => {
 	try {
 		return await c.req.json<unknown>();
@@ -29,7 +33,7 @@ const readJson = async (c: Context): Promise<unknown> => {
 export const parseBody = async <T>(
 	c: Context,
 	schema: z.ZodType<T>,
-): Promise<{ ok: true; value: T } | { ok: false; response: Response }> => {
+): Promise<Prepared<T>> => {
 	const parsed = schema.safeParse(await readJson(c));
 	return parsed.success
 		? { ok: true, value: parsed.data }
@@ -43,6 +47,29 @@ export const parseBody = async <T>(
 				),
 			};
 };
+
+export type Gate<Args extends unknown[]> = (
+	handler: (c: Context, ...args: Args) => Response | Promise<Response>,
+) => (c: Context) => Response | Promise<Response>;
+
+export const gateAgainAfter = <Args extends unknown[], T>(
+	gate: Gate<Args>,
+	prepare: (c: Context, ...args: Args) => Promise<Prepared<T>>,
+	write: (c: Context, prepared: T, ...args: Args) => Response,
+) =>
+	gate(async (c, ...args) => {
+		const prepared = await prepare(c, ...args);
+		return prepared.ok
+			? gate((c, ...args) => write(c, prepared.value, ...args))(c)
+			: prepared.response;
+	});
+
+export const withBody = <Args extends unknown[], Body>(
+	gate: Gate<Args>,
+	schema: z.ZodType<Body>,
+	write: (c: Context, body: Body, ...args: Args) => Response,
+) =>
+	gateAgainAfter(gate, (c: Context, ..._: Args) => parseBody(c, schema), write);
 
 export const refuse = (c: Context, rejection: Rejection) => {
 	switch (rejection.kind) {

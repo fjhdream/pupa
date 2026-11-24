@@ -13,7 +13,13 @@ import {
 import { MachineId, newId, RunId } from "../../shared/ids.ts";
 import type { Services } from "../app.ts";
 import { hashToken, newToken } from "../auth.ts";
-import { notFound, parseBody, streamFrames, unauthenticated } from "../http.ts";
+import {
+	notFound,
+	parseBody,
+	streamFrames,
+	unauthenticated,
+	withBody,
+} from "../http.ts";
 import type { MachineRecord } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
@@ -60,16 +66,12 @@ export const machineRoutes = (
 
 	app.post(
 		paths.machines,
-		sessions.required(async (c, _signedIn, session) => {
-			const body = await parseBody(c, CreateMachineRequest);
-			if (!body.ok) return body.response;
-			const user = sessions.userBy(session);
-			if (user === undefined) return unauthenticated(c);
+		withBody(sessions.required, CreateMachineRequest, (c, { name }, user) => {
 			const token = newToken.machine();
 			const machine: MachineRecord = {
 				id: newId.machine(),
 				ownerId: user.id,
-				name: body.value.name,
+				name,
 				createdAt: new Date().toISOString(),
 			};
 			store.insertMachine(machine, hashToken(token));

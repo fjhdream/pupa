@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
 import { z } from "zod";
 import {
 	AddAgentRequest,
@@ -31,10 +31,11 @@ import {
 import {
 	createStreamSlots,
 	fail,
+	type Gate,
 	notFound,
-	parseBody,
 	refuse,
 	streamFrames,
+	withBody,
 } from "../http.ts";
 import { openRoom, type Room } from "../room.ts";
 import type { SessionKey } from "../sessions.ts";
@@ -76,9 +77,7 @@ export const deliveryRoutes = (
 		return parsed.success ? rooms.get(parsed.data) : undefined;
 	};
 
-	const seated = (
-		handler: (c: Context, seat: Seat) => Response | Promise<Response>,
-	) =>
+	const seated: Gate<[Seat]> = (handler) =>
 		sessions.required((c, user, session) => {
 			const room = roomOf(c.req.param("id"));
 			if (room === undefined) return notFound(c);
@@ -124,13 +123,11 @@ export const deliveryRoutes = (
 
 	app.post(
 		paths.deliveries,
-		sessions.required(async (c, user) => {
-			const body = await parseBody(c, CreateDeliveryRequest);
-			if (!body.ok) return body.response;
-			const decision = foundDelivery(user, body.value);
+		withBody(sessions.required, CreateDeliveryRequest, (c, body, user) => {
+			const decision = foundDelivery(user, body);
 			if (!decision.ok) return refuse(c, decision.rejection);
 			const id = newId.delivery();
-			const workspaceDir = workspaceFor(id, body.value.workspaceDir);
+			const workspaceDir = workspaceFor(id, body.workspaceDir);
 			if (workspaceDir === undefined) {
 				return fail(
 					c,
@@ -141,8 +138,8 @@ export const deliveryRoutes = (
 			}
 			const delivery: DeliveryRecord = {
 				id,
-				title: body.value.title,
-				brief: body.value.brief,
+				title: body.title,
+				brief: body.brief,
 				workspaceDir,
 				ownerId: decision.id,
 				createdAt: new Date().toISOString(),
@@ -214,19 +211,17 @@ export const deliveryRoutes = (
 
 	app.post(
 		"/api/deliveries/:id/agents",
-		seated(async (c, { user, room, member }) => {
-			const body = await parseBody(c, AddAgentRequest);
-			if (!body.ok) return body.response;
+		withBody(seated, AddAgentRequest, (c, body, { user, room, member }) => {
 			const decision = addAgent(
 				room.state(),
 				{ member, isAdmin: user.isAdmin },
-				body.value,
+				body,
 				(id) => store.machine(id),
 			);
 			if (!decision.ok) return refuse(c, decision.rejection);
 			store.transaction(() => {
 				room.append(decision.events);
-				if (body.value.host.kind === "server") {
+				if (body.host.kind === "server") {
 					store.closeInvitesFromNonAdmins(
 						room.delivery.id,
 						new Date().toISOString(),
@@ -242,10 +237,8 @@ export const deliveryRoutes = (
 
 	app.post(
 		"/api/deliveries/:id/messages",
-		seated(async (c, { room, member }) => {
-			const body = await parseBody(c, PostMessageRequest);
-			if (!body.ok) return body.response;
-			const decision = postMessage(room.state(), member, body.value.body);
+		withBody(seated, PostMessageRequest, (c, { body }, { room, member }) => {
+			const decision = postMessage(room.state(), member, body);
 			for (const event of room.append(decision.events)) {
 				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 			}
@@ -260,35 +253,36 @@ export const deliveryRoutes = (
 
 	app.post(
 		"/api/deliveries/:id/invites",
-		seated(async (c, { user, room, member }) => {
-			const body = await parseBody(c, CreateInviteRequest);
-			if (!body.ok) return body.response;
-			const { email } = body.value;
-			const decision = inviteTo(
-				room.state(),
-				{ member, isAdmin: user.isAdmin },
-				{ email, userId: store.accountByEmail(email)?.user.id },
-			);
-			if (!decision.ok) return refuse(c, decision.rejection);
-			const token = newToken.invite();
-			const now = new Date();
-			const expiresAt = new Date(
-				now.getTime() + inviteLifetimeMs,
-			).toISOString();
-			store.insertInvite({
-				tokenHash: hashToken(token),
-				deliveryId: room.delivery.id,
-				email,
-				createdBy: user.id,
-				createdAt: now.toISOString(),
-				expiresAt,
-			});
-			log.info("invite.created", {
-				deliveryId: room.delivery.id,
-				userId: user.id,
-			});
-			return c.json({ token, email, expiresAt } satisfies CreatedInvite, 201);
-		}),
+		withBody(
+			seated,
+			CreateInviteRequest,
+			(c, { email }, { user, room, member }) => {
+				const decision = inviteTo(
+					room.state(),
+					{ member, isAdmin: user.isAdmin },
+					{ email, userId: store.accountByEmail(email)?.user.id },
+				);
+				if (!decision.ok) return refuse(c, decision.rejection);
+				const token = newToken.invite();
+				const now = new Date();
+				const expiresAt = new Date(
+					now.getTime() + inviteLifetimeMs,
+				).toISOString();
+				store.insertInvite({
+					tokenHash: hashToken(token),
+					deliveryId: room.delivery.id,
+					email,
+					createdBy: user.id,
+					createdAt: now.toISOString(),
+					expiresAt,
+				});
+				log.info("invite.created", {
+					deliveryId: room.delivery.id,
+					userId: user.id,
+				});
+				return c.json({ token, email, expiresAt } satisfies CreatedInvite, 201);
+			},
+		),
 	);
 
 	app.post(

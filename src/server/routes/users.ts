@@ -5,57 +5,68 @@ import {
 	type PasswordReset,
 	paths,
 	type RevokedMachines,
+	type User,
 	type UserList,
 } from "../../shared/api.ts";
 import { UserId } from "../../shared/ids.ts";
 import type { Services } from "../app.ts";
-import { notFound, refuse } from "../http.ts";
+import { type Gate, gateAgainAfter, notFound, refuse } from "../http.ts";
+
+type Reset = {
+	userId: UserId;
+	temporaryPassword: string;
+	passwordHash: string;
+};
 
 export const userRoutes = (
 	app: Hono,
 	{ store, sessions, passwords, machines, log }: Services,
 ) => {
+	const asAdmin =
+		(action: string): Gate<[User]> =>
+		(handler) =>
+			sessions.required((c, user) =>
+				user.isAdmin
+					? handler(c, user)
+					: refuse(c, { kind: "admin_only", action }),
+			);
+
 	app.get(
 		paths.users,
-		sessions.required((c, user) =>
-			user.isAdmin
-				? c.json({ users: store.users() } satisfies z.infer<typeof UserList>)
-				: refuse(c, { kind: "admin_only", action: "list the accounts" }),
+		asAdmin("list the accounts")((c) =>
+			c.json({ users: store.users() } satisfies z.infer<typeof UserList>),
 		),
 	);
 
 	app.post(
 		"/api/users/:id/password-reset",
-		sessions.required(async (c, admin) => {
-			if (!admin.isAdmin) {
-				return refuse(c, { kind: "admin_only", action: "reset a password" });
-			}
-			const id = UserId.safeParse(c.req.param("id"));
-			const target = id.success ? store.accountById(id.data) : undefined;
-			if (target === undefined) return notFound(c);
-			const temporaryPassword = randomBytes(12).toString("base64url");
-			const passwordHash = await passwords.hash(temporaryPassword);
-			store.transaction(() => {
-				store.setPasswordHash(target.user.id, passwordHash);
-				sessions.endAllOf(target.user.id);
-			});
-			log.info("user.password_reset", {
-				userId: target.user.id,
-				by: admin.id,
-			});
-			return c.json({ temporaryPassword } satisfies PasswordReset);
-		}),
+		gateAgainAfter<[User], Reset>(
+			asAdmin("reset a password"),
+			async (c) => {
+				const id = UserId.safeParse(c.req.param("id"));
+				const target = id.success ? store.accountById(id.data) : undefined;
+				if (target === undefined) return { ok: false, response: notFound(c) };
+				const temporaryPassword = randomBytes(12).toString("base64url");
+				const passwordHash = await passwords.hash(temporaryPassword);
+				return {
+					ok: true,
+					value: { userId: target.user.id, temporaryPassword, passwordHash },
+				};
+			},
+			(c, { userId, temporaryPassword, passwordHash }, admin) => {
+				store.transaction(() => {
+					store.setPasswordHash(userId, passwordHash);
+					sessions.endAllOf(userId);
+				});
+				log.info("user.password_reset", { userId, by: admin.id });
+				return c.json({ temporaryPassword } satisfies PasswordReset);
+			},
+		),
 	);
 
 	app.post(
 		"/api/users/:id/machines/revoke",
-		sessions.required((c, admin) => {
-			if (!admin.isAdmin) {
-				return refuse(c, {
-					kind: "admin_only",
-					action: "revoke someone's machines",
-				});
-			}
+		asAdmin("revoke someone's machines")((c, admin) => {
 			const id = UserId.safeParse(c.req.param("id"));
 			const target = id.success ? store.accountById(id.data) : undefined;
 			if (target === undefined) return notFound(c);
