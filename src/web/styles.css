@@ -392,6 +392,11 @@ select {
 	font-variant-numeric: tabular-nums;
 }
 
+.delivery-link:hover .delivery-link-date,
+.delivery-link[aria-current="page"] .delivery-link-date {
+	color: var(--text-muted);
+}
+
 .notice-view {
 	display: flex;
 	flex-direction: column;
@@ -1181,6 +1186,10 @@ button.run-toggle:hover {
 	color: var(--text-faint);
 	font-family: var(--font-mono);
 	font-size: 12px;
+}
+
+.mention-option[aria-selected="true"] .mention-option-handle {
+	color: var(--text-muted);
 }
 
 .mention-option .badge {
