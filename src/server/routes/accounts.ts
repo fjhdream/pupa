@@ -11,9 +11,11 @@ import {
 	type User,
 } from "../../shared/api.ts";
 import { newId } from "../../shared/ids.ts";
-import type { Services } from "../app.ts";
-import { isSetupCode } from "../auth.ts";
+import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
 import { fail, parseBody, unauthenticated } from "../http.ts";
+import type { Logger } from "../log.ts";
+import type { Sessions } from "../sessions.ts";
+import type { Store } from "../store.ts";
 
 const setupDone = (c: Context) =>
 	fail(c, 409, "setup_done", "This server already has an administrator.");
@@ -23,7 +25,21 @@ const wrongCurrentPassword = (c: Context) =>
 
 export const accountRoutes = (
 	app: Hono,
-	{ store, sessions, passwords, throttle, setupCode, log }: Services,
+	{
+		store,
+		sessions,
+		passwords,
+		throttle,
+		setupCode,
+		log,
+	}: {
+		store: Store;
+		sessions: Sessions;
+		passwords: Passwords;
+		throttle: Throttle;
+		setupCode: string | undefined;
+		log: Logger;
+	},
 ) => {
 	const decoyHash = passwords.hash(randomBytes(16).toString("hex"));
 

@@ -1,6 +1,3 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -16,15 +13,13 @@ import {
 	type User,
 } from "../../shared/api.ts";
 import type { HumanMember, TimelineEvent } from "../../shared/events.ts";
-import { DeliveryId, newId, RunId } from "../../shared/ids.ts";
+import { DeliveryId, RunId } from "../../shared/ids.ts";
 import { humanOf } from "../../shared/room.ts";
-import type { Services } from "../app.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,
 	admit,
 	deliveryAsSeenBy,
-	foundDelivery,
 	inviteTo,
 	postMessage,
 } from "../decisions.ts";
@@ -37,9 +32,12 @@ import {
 	streamFrames,
 	withBody,
 } from "../http.ts";
-import { openRoom, type Room } from "../room.ts";
-import type { SessionKey } from "../sessions.ts";
-import type { DeliveryRecord } from "../store.ts";
+import type { Logger } from "../log.ts";
+import type { Room } from "../room.ts";
+import type { Rooms } from "../rooms.ts";
+import type { RunScheduler } from "../runs.ts";
+import type { SessionKey, Sessions } from "../sessions.ts";
+import type { Store } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
@@ -57,7 +55,6 @@ type Seat = {
 export const deliveryRoutes = (
 	app: Hono,
 	{
-		dataDir,
 		store,
 		rooms,
 		sessions,
@@ -65,7 +62,15 @@ export const deliveryRoutes = (
 		heartbeatMs,
 		log,
 		closing,
-	}: Services,
+	}: {
+		store: Store;
+		rooms: Rooms;
+		sessions: Sessions;
+		scheduler: RunScheduler;
+		heartbeatMs: number;
+		log: Logger;
+		closing: AbortSignal;
+	},
 ) => {
 	const streamSlots = createStreamSlots({
 		total: maxStreams,
@@ -87,25 +92,6 @@ export const deliveryRoutes = (
 				: refuse(c, admitted.rejection);
 		});
 
-	const workspaceFor = (id: DeliveryId, requested: string | null) => {
-		if (requested === null) {
-			const dir = join(dataDir, "workspaces", id);
-			mkdirSync(dir, { recursive: true });
-			const started = spawnSync("git", ["init", "--quiet"], { cwd: dir });
-			if (started.status !== 0) {
-				log.info("workspace.not_a_repository", { deliveryId: id });
-			}
-			return dir;
-		}
-		if (!isAbsolute(requested)) return undefined;
-		try {
-			const real = realpathSync.native(requested);
-			return statSync(real).isDirectory() ? real : undefined;
-		} catch {
-			return undefined;
-		}
-	};
-
 	app.get(
 		paths.deliveries,
 		sessions.required((c, user) =>
@@ -124,39 +110,18 @@ export const deliveryRoutes = (
 	app.post(
 		paths.deliveries,
 		withBody(sessions.required, CreateDeliveryRequest, (c, body, user) => {
-			const decision = foundDelivery(user, body);
-			if (!decision.ok) return refuse(c, decision.rejection);
-			const id = newId.delivery();
-			const workspaceDir = workspaceFor(id, body.workspaceDir);
-			if (workspaceDir === undefined) {
-				return fail(
-					c,
-					400,
-					"workspace_not_a_directory",
-					"workspaceDir must be an absolute path to an existing directory.",
-				);
+			const created = rooms.create(user, body);
+			if (!created.ok) {
+				return created.kind === "workspace_not_a_directory"
+					? fail(
+							c,
+							400,
+							"workspace_not_a_directory",
+							"workspaceDir must be an absolute path to an existing directory.",
+						)
+					: refuse(c, created.rejection);
 			}
-			const delivery: DeliveryRecord = {
-				id,
-				title: body.title,
-				brief: body.brief,
-				workspaceDir,
-				ownerId: decision.id,
-				createdAt: new Date().toISOString(),
-			};
-			const room = store.transaction(() => {
-				store.insertDelivery(delivery);
-				const room = openRoom(store, delivery);
-				room.append(decision.events);
-				return room;
-			});
-			rooms.set(id, room);
-			log.info("delivery.created", {
-				deliveryId: id,
-				userId: user.id,
-				workspaceDir,
-			});
-			return c.json(deliveryAsSeenBy(user, delivery), 201);
+			return c.json(created.delivery, 201);
 		}),
 	);
 

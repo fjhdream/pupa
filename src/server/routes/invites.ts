@@ -9,8 +9,7 @@ import {
 	type User,
 } from "../../shared/api.ts";
 import { newId } from "../../shared/ids.ts";
-import type { Services } from "../app.ts";
-import { hashToken } from "../auth.ts";
+import { hashToken, type Passwords } from "../auth.ts";
 import {
 	acceptInvite,
 	type Inviter,
@@ -20,8 +19,11 @@ import {
 	usableInvite,
 } from "../decisions.ts";
 import { notFound, parseBody, refuse } from "../http.ts";
+import type { Logger } from "../log.ts";
 import type { Room } from "../room.ts";
-import type { Invite } from "../store.ts";
+import type { Rooms } from "../rooms.ts";
+import type { Sessions } from "../sessions.ts";
+import type { Invite, Store } from "../store.ts";
 
 const inviteRoute = "/api/invites/:token";
 
@@ -34,7 +36,19 @@ type Match = {
 
 export const inviteRoutes = (
 	app: Hono,
-	{ store, rooms, sessions, passwords, log }: Services,
+	{
+		store,
+		rooms,
+		sessions,
+		passwords,
+		log,
+	}: {
+		store: Store;
+		rooms: Rooms;
+		sessions: Sessions;
+		passwords: Passwords;
+		log: Logger;
+	},
 ) => {
 	const read = (tokenHash: string): Match | undefined => {
 		const invite = store.invite(tokenHash);
