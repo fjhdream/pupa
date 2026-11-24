@@ -4,6 +4,7 @@ import type { DeliveryId } from "../shared/ids.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText, onUnauthenticated } from "./api.ts";
 import { InvitePage } from "./InvitePage.tsx";
+import { switchAccount } from "./room-feed.ts";
 import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
@@ -29,28 +30,37 @@ const useRoute = () => {
 	return { route, go };
 };
 
+const accountOf = (session: SessionState) =>
+	session.state === "signed-in" ? session.user.id : null;
+
 const useSession = () => {
-	const [session, setSession] = useState<SessionState>({ state: "loading" });
+	const [session, setSessionState] = useState<SessionState>({
+		state: "loading",
+	});
+	const setSession = useCallback((next: SessionState) => {
+		switchAccount(accountOf(next));
+		setSessionState(next);
+	}, []);
 	const reload = useCallback(async () => {
 		const result = await api.session();
 		setSession(
 			result.ok ? result.value : { state: "unreachable", error: result.error },
 		);
-	}, []);
+	}, [setSession]);
 	useEffect(() => {
 		void reload();
 		return onUnauthenticated(() => void reload());
 	}, [reload]);
 	const signIn = useCallback(
 		(user: User) => setSession({ state: "signed-in", user }),
-		[],
+		[setSession],
 	);
 	const signOut = useCallback(async (): Promise<ClientError | null> => {
 		const result = await api.logout();
 		if (!result.ok) return result.error;
 		setSession({ state: "anonymous" });
 		return null;
-	}, []);
+	}, [setSession]);
 	return { session, reload, signIn, signOut };
 };
 

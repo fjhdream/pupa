@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { paths } from "../shared/api.ts";
 import { TimelineEvent } from "../shared/events.ts";
-import type { DeliveryId } from "../shared/ids.ts";
+import type { DeliveryId, UserId } from "../shared/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import { confirmSignedIn } from "./api.ts";
 
@@ -11,12 +11,21 @@ export type RoomFeed = { state: RoomState; connection: Connection };
 const initialFeed: RoomFeed = { state: emptyRoom, connection: "connecting" };
 const feeds = new Map<DeliveryId, RoomFeed>();
 const listeners = new Set<() => void>();
+let account: UserId | null = null;
+let generation = 0;
 
 const feedOf = (id: DeliveryId) => feeds.get(id) ?? initialFeed;
 
-const update = (id: DeliveryId, change: (feed: RoomFeed) => RoomFeed) => {
-	feeds.set(id, change(feedOf(id)));
+const notify = () => {
 	for (const listener of listeners) listener();
+};
+
+export const switchAccount = (next: UserId | null) => {
+	if (next === account) return;
+	account = next;
+	generation += 1;
+	feeds.clear();
+	notify();
 };
 
 const subscribe = (listener: () => void) => {
@@ -38,6 +47,12 @@ const parseEvent = (data: string): TimelineEvent | null => {
 const retryDelayMs = (failures: number) => Math.min(500 * 2 ** failures, 8000);
 
 const connect = (id: DeliveryId): (() => void) => {
+	const born = generation;
+	const update = (change: (feed: RoomFeed) => RoomFeed) => {
+		if (born !== generation) return;
+		feeds.set(id, change(feedOf(id)));
+		notify();
+	};
 	let cursor = feedOf(id).state.lastSeq;
 	let pending: TimelineEvent[] = [];
 	let frame = 0;
@@ -46,13 +61,13 @@ const connect = (id: DeliveryId): (() => void) => {
 	let source: EventSource | undefined;
 
 	const setConnection = (connection: Connection) =>
-		update(id, (feed) => ({ ...feed, connection }));
+		update((feed) => ({ ...feed, connection }));
 
 	const flush = () => {
 		frame = 0;
 		const batch = pending;
 		pending = [];
-		update(id, (feed) => ({
+		update((feed) => ({
 			...feed,
 			state: batch.reduce(reduceRoom, feed.state),
 		}));
