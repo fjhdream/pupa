@@ -8,4 +8,9 @@ export const e2e = {
 	deniedTrigger: "#拒绝一步",
 	deniedReply: "我没能清理构建目录：删除命令被拒绝了。",
 	dropStreamsPath: "/__e2e/drop-streams",
+	ana: { email: "ana@example.com", displayName: "Ana Lima" },
+	password: "correct horse battery",
+	anaState: "e2e/.auth/ana.json",
+	machineReply: "这是在 Ben 的电脑上跑出来的结果：工作目录里没有要改的东西。",
+	machineStepDelayMs: 300,
 };

@@ -19,17 +19,12 @@ const liveDataDir = () => {
 const server: { command: string; env: Record<string, string> } = live
 	? {
 			command: "node src/server/main.ts",
-			env: {
-				PORT: port,
-				PUPA_DATA_DIR: liveDataDir(),
-				PUPA_USER_NAME: "Operator",
-			},
+			env: { PORT: port, PUPA_DATA_DIR: liveDataDir() },
 		}
 	: { command: "node e2e/serve.ts", env: { PORT: port } };
 
 export default defineConfig({
 	testDir: "e2e",
-	testMatch: live ? "acceptance.spec.ts" : "*.spec.ts",
 	timeout: live ? 300_000 : 30_000,
 	expect: { timeout: 10_000 },
 	workers: 1,
@@ -47,9 +42,18 @@ export default defineConfig({
 		viewport: { width: 1280, height: 820 },
 		trace: "retain-on-failure",
 	},
+	projects: [
+		{ name: "first-run", testMatch: "first-run.setup.ts" },
+		{
+			name: live ? "live" : "scripted",
+			testMatch: live ? "acceptance.spec.ts" : "*.spec.ts",
+			dependencies: ["first-run"],
+			use: { storageState: e2e.anaState },
+		},
+	],
 	webServer: {
 		...server,
-		url: `${baseURL}/api/deliveries`,
+		url: `${baseURL}/api/session`,
 		reuseExistingServer: false,
 		gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
 		stdout: "ignore",

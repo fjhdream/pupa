@@ -12,7 +12,11 @@ const claude: Member = {
 	kind: "agent",
 	handle: Handle.parse("claude"),
 	displayName: "Claude",
-	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	},
 };
 
 const render = (body: string, mentioned: readonly Member[] = [claude]) =>

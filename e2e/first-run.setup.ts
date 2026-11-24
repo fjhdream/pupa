@@ -1,0 +1,35 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { expect, test } from "@playwright/test";
+import { e2e } from "./contract.ts";
+import { shot } from "./room.ts";
+
+test("the first visitor creates the administrator and lands in the app", async ({
+	page,
+}) => {
+	await page.goto("/");
+	const setup = page.getByRole("region", { name: "创建管理员账号" });
+	await expect(setup).toBeVisible();
+	await expect(page.getByLabel("邮箱")).toBeEditable();
+
+	await page.getByLabel("邮箱").fill(e2e.ana.email);
+	await page.getByLabel("名字", { exact: true }).fill(e2e.ana.displayName);
+	await page.getByLabel("密码", { exact: true }).fill("short");
+	await page.getByRole("button", { name: "创建并进入" }).click();
+	await expect(setup.getByRole("alert")).toHaveText(
+		"密码要有 8 到 200 个字符。",
+	);
+	await shot(page, "auth-01-first-run");
+
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "创建并进入" }).click();
+
+	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
+	const account = page.getByRole("region", { name: "当前账号" });
+	await expect(account).toContainText(e2e.ana.displayName);
+	await expect(account).toContainText(e2e.ana.email);
+	await shot(page, "auth-02-welcome");
+
+	mkdirSync(dirname(e2e.anaState), { recursive: true });
+	await page.context().storageState({ path: e2e.anaState });
+});

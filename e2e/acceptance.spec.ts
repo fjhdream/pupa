@@ -18,8 +18,10 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	page,
 }) => {
 	await page.goto("/");
-	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
-	await capture(page, "01-welcome");
+	await expect(
+		page.getByRole("heading", { name: /^(还没有交付|选择一个交付)$/ }),
+	).toBeVisible();
+	await capture(page, "01-home");
 
 	await page
 		.getByRole("main")
@@ -50,11 +52,14 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	const addAgent = page.getByRole("dialog", { name: "添加 Agent" });
 	await expect(addAgent.getByLabel("名称")).toHaveValue("Claude");
 	await expect(addAgent.getByLabel("提及名")).toHaveValue("claude");
+	await expect(addAgent.getByRole("radio", { name: "服务器" })).toBeChecked();
 	await addAgent.getByLabel("模型").selectOption({ label: "Haiku 5.5" });
 	await capture(page, "04-add-agent-dialog");
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
 	await expect(addAgent).toBeHidden();
-	await expect(timeline(page).getByText("Claude 加入了交付")).toBeVisible();
+	await expect(
+		timeline(page).getByText("Claude 加入了交付 · Haiku 5.5 · 在服务器上运行"),
+	).toBeVisible();
 	await expect(page.getByText("这个交付还没有 Agent")).toBeHidden();
 
 	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();

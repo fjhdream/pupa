@@ -1,8 +1,10 @@
-import type { MouseEvent } from "react";
-import type { Delivery } from "../shared/api.ts";
+import { type MouseEvent, useState } from "react";
+import type { Delivery, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
+import { Avatar } from "./Avatar.tsx";
+import { type ClientError, errorText } from "./api.ts";
 import { listDate } from "./format.ts";
-import { PlusIcon } from "./icons.tsx";
+import { LaptopIcon, PlusIcon, SignOutIcon } from "./icons.tsx";
 import { deliveryHref } from "./route.ts";
 
 export type DeliveryList =
@@ -17,16 +19,75 @@ const opensElsewhere = (event: MouseEvent) =>
 	event.shiftKey ||
 	event.altKey;
 
+const Account = ({
+	me,
+	onOpenMachines,
+	onSignOut,
+}: {
+	me: User;
+	onOpenMachines: () => void;
+	onSignOut: () => Promise<ClientError | null>;
+}) => {
+	const [signingOut, setSigningOut] = useState(false);
+	const [error, setError] = useState<ClientError | null>(null);
+	const signOut = async () => {
+		setSigningOut(true);
+		setError(null);
+		const failure = await onSignOut();
+		setSigningOut(false);
+		setError(failure);
+	};
+	return (
+		<section className="account" aria-label="当前账号">
+			<div className="account-who">
+				<Avatar member={{ kind: "human", displayName: me.displayName }} />
+				<div className="account-text">
+					<span className="account-name">{me.displayName}</span>
+					<span className="account-email" title={me.email}>
+						{me.email}
+					</span>
+				</div>
+			</div>
+			{error !== null && (
+				<p className="account-error" role="alert">
+					没能退出：{errorText(error)}
+				</p>
+			)}
+			<div className="account-actions">
+				<button type="button" className="nav-button" onClick={onOpenMachines}>
+					<LaptopIcon />
+					我的机器
+				</button>
+				<button
+					type="button"
+					className="nav-button"
+					disabled={signingOut}
+					onClick={signOut}
+				>
+					<SignOutIcon />
+					{signingOut ? "正在退出…" : "退出登录"}
+				</button>
+			</div>
+		</section>
+	);
+};
+
 export const Sidebar = ({
+	me,
 	list,
 	selectedId,
 	onNew,
 	onSelect,
+	onOpenMachines,
+	onSignOut,
 }: {
+	me: User;
 	list: DeliveryList;
 	selectedId: DeliveryId | null;
 	onNew: () => void;
 	onSelect: (id: DeliveryId) => void;
+	onOpenMachines: () => void;
+	onSignOut: () => Promise<ClientError | null>;
 }) => {
 	const now = new Date();
 	return (
@@ -74,6 +135,7 @@ export const Sidebar = ({
 					</ul>
 				)}
 			</nav>
+			<Account me={me} onOpenMachines={onOpenMachines} onSignOut={onSignOut} />
 		</aside>
 	);
 };

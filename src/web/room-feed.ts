@@ -3,6 +3,7 @@ import { paths } from "../shared/api.ts";
 import { TimelineEvent } from "../shared/events.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
+import { confirmSignedIn } from "./api.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
 export type RoomFeed = { state: RoomState; connection: Connection };
@@ -84,6 +85,7 @@ const connect = (id: DeliveryId): (() => void) => {
 		current.onerror = () => {
 			setConnection("reconnecting");
 			if (current.readyState !== EventSource.CLOSED) return;
+			void confirmSignedIn();
 			retry = setTimeout(open, retryDelayMs(failures));
 			failures += 1;
 		};

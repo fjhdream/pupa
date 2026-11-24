@@ -101,7 +101,9 @@ test("each delivery keeps its own timeline", async ({ page, request }) => {
 	await expect(
 		page.getByRole("heading", { level: 1, name: "第二个交付" }),
 	).toBeVisible();
-	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
+	await expect(
+		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
+	).toBeVisible();
 	await expect(timeline(page).getByText("只属于第一个交付的消息")).toHaveCount(
 		0,
 	);
@@ -126,20 +128,24 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 }) => {
 	const delivery = await createDelivery(request, "断线重连");
 	await page.goto(`/d/${delivery.id}`);
-	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
+	await expect(
+		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
+	).toBeVisible();
 
 	expect((await request.post(e2e.dropStreamsPath)).status()).toBe(204);
 	const banner = page.getByRole("status");
 	await expect(banner).toHaveText("连接已断开，正在重新连接…");
 
 	const posted = await request.post(paths.messages(delivery.id), {
-		data: { authorId: delivery.ownerId, body: "断线期间发出的消息" },
+		data: { body: "断线期间发出的消息" },
 	});
 	expect(posted.status()).toBe(201);
 
 	await expect(banner).toBeHidden({ timeout: 15_000 });
 	await expect(timeline(page).getByText("断线期间发出的消息")).toHaveCount(1);
-	await expect(timeline(page).getByText("Operator 创建了交付")).toHaveCount(1);
+	await expect(
+		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
+	).toHaveCount(1);
 });
 
 test("dialogs explain what went wrong next to the field", async ({

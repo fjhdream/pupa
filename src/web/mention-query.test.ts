@@ -13,12 +13,20 @@ const human = (handle: string, displayName = handle): Member => ({
 	kind: "human",
 	handle: Handle.parse(handle),
 	displayName,
+	userId: newId.user(),
+	role: "member",
 });
 
 const agent = (handle: string, displayName = handle): Member => ({
-	...human(handle, displayName),
+	id: newId.member(),
 	kind: "agent",
-	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	handle: Handle.parse(handle),
+	displayName,
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	},
 });
 
 const queryAtEnd = (text: string) => mentionQueryAt(text, text.length);

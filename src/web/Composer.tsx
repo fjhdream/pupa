@@ -7,8 +7,8 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { Delivery } from "../shared/api.ts";
 import type { Member } from "../shared/events.ts";
+import type { DeliveryId, MemberId } from "../shared/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";
@@ -31,11 +31,13 @@ const placeholderFor = (members: readonly Member[]) => {
 };
 
 export const Composer = ({
-	delivery,
+	deliveryId,
+	selfId,
 	members,
 	onSent,
 }: {
-	delivery: Delivery;
+	deliveryId: DeliveryId;
+	selfId: MemberId | undefined;
 	members: readonly Member[];
 	onSent: () => void;
 }) => {
@@ -54,7 +56,7 @@ export const Composer = ({
 	const suggestions =
 		!focused || query === null || query.start === dismissedAt
 			? []
-			: suggestMembers(members, query.query, delivery.ownerId);
+			: suggestMembers(members, query.query, selfId);
 	const activeIndex = Math.min(highlight, suggestions.length - 1);
 	const active = suggestions[activeIndex];
 
@@ -87,10 +89,7 @@ export const Composer = ({
 		if (body === "" || sending) return;
 		setSending(true);
 		setError(null);
-		const result = await api.postMessage(delivery.id, {
-			authorId: delivery.ownerId,
-			body,
-		});
+		const result = await api.postMessage(deliveryId, { body });
 		setSending(false);
 		if (!result.ok) {
 			setError(result.error);
