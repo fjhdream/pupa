@@ -68,7 +68,9 @@ pnpm ctl console --errors
 pnpm ctl cleanup
 ```
 
-`pnpm ctl help` 列出全部命令。默认用脚本化的 agent，不花额度。`--live` 用真实的 Claude Code，`--url` 附加到一个已经在跑的 Pupa，`--headed` 显示浏览器窗口。
+`pnpm ctl help` 列出全部命令。新会话默认用脚本化的 agent，不花额度。启动会话时加 `--live` 用真实的 Claude Code，加 `--url` 附加到一个已经在跑的 Pupa，加 `--headed` 显示浏览器窗口。
+
+会话会保持它启动时的目标。之后的命令即使不带这些参数，也作用在同一个会话上。`pnpm ctl info` 显示当前会话连的是什么，`pnpm ctl cleanup` 结束它。
 
 ## 代码结构
 
