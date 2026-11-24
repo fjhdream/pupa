@@ -275,7 +275,7 @@ const machineAuthenticates = async (app: App, token: MachineToken) => {
 	const steps = await app.request(paths.machineSteps(newId.run()), {
 		method: "POST",
 		headers: { "content-type": "application/json", ...asMachine(token) },
-		body: JSON.stringify({ steps: [{ kind: "note", text: "hi" }] }),
+		body: JSON.stringify({ batch: 0, steps: [{ kind: "note", text: "hi" }] }),
 	});
 	const result = await app.request(paths.machineResult(newId.run()), {
 		method: "POST",
