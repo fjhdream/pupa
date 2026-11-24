@@ -1,4 +1,7 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -31,33 +34,67 @@ const logOf = () => readFileSync(join(userData, "logs", "pupa.log"), "utf8");
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
+const launchArgs = (profile: string) => [
+	"e2e/desktop-main.ts",
+	`--user-data-dir=${profile}`,
+];
+
+const launchEnv = (profile: string) => ({
+	...process.env,
+	PORT: ambientPort,
+	PUPA_HOST: "0.0.0.0",
+	PUPA_PUBLIC_URL: "https://pupa.example.com",
+	PUPA_DATA_DIR: join(profile, "data"),
+});
+
+const launch = (profile: string) =>
+	_electron.launch({
+		args: launchArgs(profile),
+		colorScheme: null,
+		env: launchEnv(profile),
+	});
+
+const readyButton = (page: Page) =>
+	page.getByRole("complementary").getByRole("button", { name: "新建交付" });
+const firstRun = (page: Page) =>
+	page.getByRole("region", { name: "创建管理员账号" });
+const signInForm = (page: Page) =>
+	page.getByRole("region", { name: "登录 Pupa" });
+
+const expectReady = (page: Page) => expect(readyButton(page)).toBeVisible();
+
+const createAdmin = async (page: Page) => {
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("名字", { exact: true }).fill(admin.displayName);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "创建并进入" }).click();
+	await expectReady(page);
+};
+
+const signIn = async (page: Page) => {
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "登录" }).click();
+	await expectReady(page);
+};
+
+const enter = async (page: Page) => {
+	await expect(
+		readyButton(page).or(firstRun(page)).or(signInForm(page)),
+	).toBeVisible();
+	if (await firstRun(page).isVisible()) await createAdmin(page);
+	else if (await signInForm(page).isVisible()) await signIn(page);
+};
+
 test.beforeAll(async () => {
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
-	desktop = await _electron.launch({
-		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
-		colorScheme: null,
-		env: {
-			...process.env,
-			PORT: ambientPort,
-			PUPA_HOST: "0.0.0.0",
-			PUPA_PUBLIC_URL: "https://pupa.example.com",
-			PUPA_DATA_DIR: join(userData, "data"),
-		},
-	});
+	desktop = await launch(userData);
 	window = await desktop.firstWindow();
 	origin = new URL(window.url()).origin;
 
-	await expect(
-		window.getByRole("region", { name: "创建管理员账号" }),
-	).toBeVisible();
+	await expect(firstRun(window)).toBeVisible();
 	await expect(window.getByLabel("设置码")).toHaveCount(0);
-	await window.getByLabel("邮箱").fill(admin.email);
-	await window.getByLabel("名字", { exact: true }).fill(admin.displayName);
-	await window.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await window.getByRole("button", { name: "创建并进入" }).click();
-	await expect(
-		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
-	).toBeVisible();
+	await createAdmin(window);
 	expect(logOf()).toContain(JSON.stringify(join(userData, "data")));
 });
 
@@ -103,8 +140,8 @@ const readTitleBar = async (page: Page) =>
 		})()`),
 	);
 
-const signedInApi = async () => {
-	const api = await request.newContext({ baseURL: origin });
+const signedInApi = async (baseURL = origin) => {
+	const api = await request.newContext({ baseURL });
 	const response = await api.post(paths.login, {
 		data: { email: admin.email, password: e2e.password },
 	});
@@ -270,26 +307,30 @@ test("signing out shows the sign-in page clear of the window controls, and signi
 		.getByRole("region", { name: "当前账号" })
 		.getByRole("button", { name: "退出登录" })
 		.click();
-	await expect(window.getByRole("region", { name: "登录 Pupa" })).toBeVisible();
+	await expect(signInForm(window)).toBeVisible();
 	expect((await readTitleBar(window)).covered).toEqual([]);
 
-	await window.getByLabel("邮箱").fill(admin.email);
-	await window.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await window.getByRole("button", { name: "登录" }).click();
+	await signIn(window);
 	await expect(window.getByRole("region", { name: "当前账号" })).toContainText(
 		admin.displayName,
 	);
 });
 
-test("closing the window keeps the app serving, and activating it opens the window again", async () => {
-	const openWindows = () =>
-		desktop.evaluate(
-			({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-		);
+const closeWindow = async () => {
 	await desktop.evaluate(({ BrowserWindow }) => {
 		BrowserWindow.getAllWindows()[0]?.close();
 	});
-	await expect.poll(openWindows).toBe(0);
+	await expect
+		.poll(() =>
+			desktop.evaluate(
+				({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+			),
+		)
+		.toBe(0);
+};
+
+test("closing the window keeps the app serving, and activating it opens the window again", async () => {
+	await closeWindow();
 	const api = await signedInApi();
 	expect((await api.get("/api/deliveries")).status()).toBe(200);
 	await api.dispose();
@@ -299,8 +340,61 @@ test("closing the window keeps the app serving, and activating it opens the wind
 		app.emit("activate");
 	});
 	window = await reopened;
-	await expect(
-		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
-	).toBeVisible();
+	await expectReady(window);
 	expect(new URL(window.url()).origin).toBe(origin);
+});
+
+test("starting Pupa a second time exits at once and brings back the first one's window", async () => {
+	await closeWindow();
+	const reopened = desktop.waitForEvent("window");
+	const second = spawn(
+		z.string().parse(createRequire(import.meta.url)("electron")),
+		launchArgs(userData),
+		{ env: launchEnv(userData), stdio: "ignore" },
+	);
+
+	expect(await once(second, "exit")).toEqual([0, null]);
+	window = await reopened;
+	await expectReady(window);
+	expect(new URL(window.url()).origin).toBe(origin);
+});
+
+test("quitting during a run ends the run and frees the data for the next start", async () => {
+	const profile = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-quit-"));
+	const processes: ChildProcess[] = [];
+	const open = async () => {
+		const running = await launch(profile);
+		const child = running.process();
+		processes.push(child);
+		const page = await running.firstWindow();
+		await enter(page);
+		return { running, child, page, origin: new URL(page.url()).origin };
+	};
+	try {
+		const first = await open();
+		const api = await signedInApi(first.origin);
+		const delivery = await createRoomWithAgent(api, "运行到一半就退出");
+		await api.dispose();
+		await first.page.goto(`${first.origin}/d/${delivery.id}`);
+		await send(first.page, "@claude 写个文件");
+		await expect(runCard(first.page)).toHaveAttribute("data-state", "running");
+
+		const exited = once(first.child, "exit");
+		await first.running.evaluate(({ Menu }) => {
+			Menu.sendActionToFirstResponder("terminate:");
+		});
+		expect(await exited).toEqual([0, null]);
+
+		const second = await open();
+		await second.page.goto(`${second.origin}/d/${delivery.id}`);
+		await expect(runCard(second.page)).toHaveAttribute(
+			"data-state",
+			"cancelled",
+		);
+	} finally {
+		for (const child of processes) {
+			if (child.exitCode === null) child.kill("SIGKILL");
+		}
+		rmSync(profile, { recursive: true, force: true });
+	}
 });

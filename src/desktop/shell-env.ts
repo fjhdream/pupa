@@ -46,20 +46,29 @@ export const readLoginShellEnvironment = ({
 		const child = spawn(
 			shell,
 			["-ilc", `printf '%s' ${marker}; env -0; printf '%s' ${marker}`],
-			{ stdio: ["ignore", "pipe", "ignore"] },
+			{ stdio: ["ignore", "pipe", "ignore"], detached: true },
 		);
 		const chunks: Buffer[] = [];
+		const read = () =>
+			parseShellEnvironment(Buffer.concat(chunks).toString(), marker);
 		const finish = (result: ShellEnvironment) => {
 			clearTimeout(timer);
+			child.stdout.destroy();
 			resolve(result);
 		};
 		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
+			if (child.pid !== undefined) {
+				try {
+					process.kill(-child.pid, "SIGKILL");
+				} catch {}
+			}
 			finish({ ok: false, reason: "timed-out" });
 		}, timeoutMs);
-		child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+		child.stdout.on("data", (chunk: Buffer) => {
+			chunks.push(chunk);
+			const result = read();
+			if (result.ok || result.reason !== "marker-missing") finish(result);
+		});
 		child.once("error", () => finish({ ok: false, reason: "spawn-failed" }));
-		child.once("close", () =>
-			finish(parseShellEnvironment(Buffer.concat(chunks).toString(), marker)),
-		);
+		child.once("close", () => finish(read()));
 	});
