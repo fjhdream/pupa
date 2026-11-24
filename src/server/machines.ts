@@ -5,6 +5,7 @@ import type {
 } from "../shared/api.ts";
 import type { AgentHost, RunStep } from "../shared/events.ts";
 import type { MachineId, RunId } from "../shared/ids.ts";
+import { RunnerFailedError } from "./runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 
@@ -118,7 +119,7 @@ export const createMachineHub = () => {
 								resolve({ reply: settlement.reply });
 								return;
 							case "failed":
-								reject(new Error(settlement.error));
+								reject(new RunnerFailedError(settlement.failure));
 								return;
 							case "disconnected":
 								reject(new MachineDisconnectedError(machineName));

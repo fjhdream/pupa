@@ -436,3 +436,44 @@ test("a machine warns when it talks to a server over plain http beyond this comp
 		/"level":"warn","event":"machine.unencrypted_server"/,
 	);
 });
+
+test("the machine's working directory leaves it as . in steps, replies, and failures", async (t) => {
+	const { ana, delivery, workspaceDir, connect, online, machineAgent } =
+		await setUp(t);
+	let calls = 0;
+	connect(async (request, emit) => {
+		calls += 1;
+		emit({ kind: "note", text: `Working in \`${request.workspaceDir}\`.` });
+		if (calls > 1) throw new Error(`${request.workspaceDir}/build failed`);
+		return { reply: `Saved ${request.workspaceDir}/out.txt` };
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude save");
+	await say(ana.client, delivery.id, "@claude build");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
+
+	assert.ok(!JSON.stringify(events).includes(workspaceDir));
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "run.progress" ? [event.step] : [],
+		),
+		[
+			{ kind: "note", text: "Working in `.`." },
+			{ kind: "note", text: "Working in `.`." },
+		],
+	);
+	const [saved, built] = queuedRunIds(events);
+	const reply = events.find(
+		(event) =>
+			event.kind === "message.posted" && event.message.body.startsWith("Saved"),
+	);
+	assert.ok(reply?.kind === "message.posted");
+	assert.equal(reply.message.body, "Saved ./out.txt");
+	assert.equal(outcomeOf(events, saved)?.kind, "succeeded");
+	assert.deepEqual(outcomeOf(events, built), {
+		kind: "failed",
+		failure: { reason: "agent", detail: "./build failed" },
+	});
+});

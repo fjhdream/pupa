@@ -17,6 +17,8 @@ import {
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Room } from "./room.ts";
+import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
+import { workspaceScrubber } from "./runners/scrub.ts";
 
 export type RunRequest = {
 	prompt: string;
@@ -45,6 +47,39 @@ const whenAborted = (signal: AbortSignal) =>
 		else signal.addEventListener("abort", () => resolve(), { once: true });
 	});
 
+const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {
+	switch (step.kind) {
+		case "note":
+			return { ...step, text: scrub(step.text) };
+		case "tool":
+			return { ...step, summary: scrub(step.summary) };
+		case "tool-result":
+			return step;
+		default: {
+			const _exhaustive: never = step;
+			return _exhaustive;
+		}
+	}
+};
+
+export const hidingWorkspace =
+	(runner: AgentRunner): AgentRunner =>
+	async (request, emit) => {
+		const scrub = workspaceScrubber(request.workspaceDir);
+		try {
+			const { reply } = await runner(request, (step) =>
+				emit(scrubStep(step, scrub)),
+			);
+			return { reply: scrub(reply) };
+		} catch (error) {
+			const failure = runnerFailureOf(error);
+			throw new RunnerFailedError({
+				...failure,
+				detail: scrub(failure.detail),
+			});
+		}
+	};
+
 const failureOf = (error: unknown): RunFailure => {
 	if (error instanceof MachineOfflineError) {
 		return { reason: "machine-offline", machineName: error.machineName };
@@ -52,10 +87,7 @@ const failureOf = (error: unknown): RunFailure => {
 	if (error instanceof MachineDisconnectedError) {
 		return { reason: "machine-disconnected", machineName: error.machineName };
 	}
-	return {
-		reason: "agent",
-		detail: error instanceof Error ? error.message : String(error),
-	};
+	return runnerFailureOf(error);
 };
 
 const participants = (
@@ -110,7 +142,7 @@ export const createRunScheduler = ({
 		const { runner, model, host } = agent.agent;
 		switch (host.kind) {
 			case "server":
-				return runners[runner](
+				return hidingWorkspace(runners[runner])(
 					{
 						...prompt,
 						workspaceDir: room.delivery.workspaceDir,

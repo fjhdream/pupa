@@ -537,3 +537,59 @@ test("rejects requests that break the API contract", async (t) => {
 		"invalid_request",
 	);
 });
+
+test("the workspace's path leaves the server as . in steps, replies, and failures", async (t) => {
+	let workspace = "";
+	const { pupa, client, delivery } = await started(
+		async ({ workspaceDir }, emit) => {
+			workspace = workspaceDir;
+			emit({ kind: "note", text: `Looking in \`${workspaceDir}\`.` });
+			emit({
+				kind: "tool",
+				callId: "t-1",
+				tool: "Read",
+				summary: `${workspaceDir}/package.json`,
+			});
+			throw new Error(`Cannot write ${workspaceDir}/dist/out.js`);
+		},
+	);
+	t.after(() => pupa.close());
+	await addAgent(client, delivery.id, "claude");
+
+	await say(client, delivery.id, "@claude look");
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+
+	assert.ok(workspace.length > 0);
+	assert.ok(!JSON.stringify(events).includes(workspace));
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "run.progress" ? [event.step] : [],
+		),
+		[
+			{ kind: "note", text: "Looking in `.`." },
+			{ kind: "tool", callId: "t-1", tool: "Read", summary: "./package.json" },
+		],
+	);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "agent", detail: "Cannot write ./dist/out.js" },
+	});
+});
+
+test("a reply that names the workspace's path names . instead", async (t) => {
+	const { pupa, client, delivery } = await started(
+		async ({ workspaceDir }) => ({
+			reply: `Wrote ${workspaceDir}/notes.md.`,
+		}),
+	);
+	t.after(() => pupa.close());
+	await addAgent(client, delivery.id, "claude");
+
+	await say(client, delivery.id, "@claude write notes");
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+
+	const replies = events.flatMap((event) =>
+		event.kind === "message.posted" ? [event.message.body] : [],
+	);
+	assert.deepEqual(replies, ["@claude write notes", "Wrote ./notes.md."]);
+});

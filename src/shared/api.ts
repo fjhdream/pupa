@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ClaudeModel, Handle, RunStep } from "./events.ts";
+import { ClaudeModel, Handle, RunnerFailure, RunStep } from "./events.ts";
 import {
 	DeliveryId,
 	MachineId,
@@ -197,7 +197,7 @@ export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
 
 export const MachineResultRequest = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("replied"), reply: z.string() }),
-	z.object({ kind: z.literal("failed"), error: z.string() }),
+	z.object({ kind: z.literal("failed"), failure: RunnerFailure }),
 ]);
 export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
 

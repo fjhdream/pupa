@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { isLoopbackHostname } from "../server/guard.ts";
 import type { Logger } from "../server/log.ts";
-import type { Runners } from "../server/runs.ts";
+import { runnerFailureOf } from "../server/runner-failure.ts";
+import { hidingWorkspace, type Runners } from "../server/runs.ts";
 import {
 	MachineEvent,
 	type MachineJob,
@@ -48,9 +49,6 @@ export class MachineReplacedError extends Error {
 }
 
 type Delivery = "delivered" | "refused" | "undelivered";
-
-const describeError = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
 
 async function* frameData(
 	body: NonNullable<Response["body"]>,
@@ -165,7 +163,7 @@ export const runMachine = async ({
 			await post(paths.machineSteps(job.runId), { steps: batch });
 		});
 		log.info("machine.job_started", { runId: job.runId });
-		const result = await runners[job.agent.runner](
+		const result = await hidingWorkspace(runners[job.agent.runner])(
 			{
 				prompt: job.prompt,
 				systemPrompt: job.systemPrompt,
@@ -180,7 +178,7 @@ export const runMachine = async ({
 			({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
 			(error: unknown): MachineResultRequest => ({
 				kind: "failed",
-				error: describeError(error),
+				failure: runnerFailureOf(error),
 			}),
 		);
 		await steps.drained();

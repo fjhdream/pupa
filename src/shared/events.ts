@@ -106,8 +106,24 @@ export const RunStep = z.discriminatedUnion("kind", [
 ]);
 export type RunStep = z.infer<typeof RunStep>;
 
+const AgentFailure = z.object({
+	reason: z.literal("agent"),
+	detail: z.string(),
+});
+const SandboxFailure = z.object({
+	reason: z.literal("sandbox-unavailable"),
+	detail: z.string(),
+});
+
+export const RunnerFailure = z.discriminatedUnion("reason", [
+	AgentFailure,
+	SandboxFailure,
+]);
+export type RunnerFailure = z.infer<typeof RunnerFailure>;
+
 export const RunFailure = z.discriminatedUnion("reason", [
-	z.object({ reason: z.literal("agent"), detail: z.string() }),
+	AgentFailure,
+	SandboxFailure,
 	z.object({ reason: z.literal("no-reply") }),
 	z.object({ reason: z.literal("machine-offline"), machineName: z.string() }),
 	z.object({
