@@ -21,6 +21,7 @@ const maxBackoffMs = 30_000;
 const postTimeoutMs = 30_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 const maxJobs = 8;
+const maxBusyReports = 32;
 const maxResultTextBytes = 128 * 1024;
 const maxErrorChars = 16 * 1024;
 export const maxFrameChars = 8 * 1024 * 1024;
@@ -59,8 +60,15 @@ export class MachineReplacedError extends Error {
 type Delivery =
 	| { kind: "delivered" }
 	| { kind: "not_waiting" }
+	| { kind: "cancelled" }
 	| { kind: "refused"; status: number }
 	| { kind: "undelivered" };
+
+type Connection = {
+	signal: AbortSignal;
+	drop: () => void;
+	busyReports: number;
+};
 
 const frameTooLarge = () =>
 	new Error(
@@ -210,14 +218,16 @@ export const runMachine = async ({
 	const postOnce = async (
 		path: string,
 		body: unknown,
+		cancel: AbortSignal | undefined,
 	): Promise<Delivery | { kind: "retry" }> => {
+		const timeout = AbortSignal.timeout(postTimeoutMs);
 		try {
 			const response = await fetch(new URL(path, serverUrl), {
 				method: "POST",
 				headers: { authorization, "content-type": "application/json" },
 				body: JSON.stringify(body),
 				redirect: "error",
-				signal: AbortSignal.timeout(postTimeoutMs),
+				signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
 			});
 			const code = await errorCodeOf(response);
 			const { status } = response;
@@ -236,38 +246,50 @@ export const runMachine = async ({
 			log.error("machine.post_refused", { path, status, code });
 			return { kind: "refused", status };
 		} catch (error) {
+			if (cancel?.aborted) return { kind: "cancelled" };
 			log.error("machine.post_failed", { path, error, cause: causeOf(error) });
 			return { kind: "retry" };
 		}
 	};
 
-	const post = async (path: string, body: unknown): Promise<Delivery> => {
+	const post = async (
+		path: string,
+		body: unknown,
+		cancel?: AbortSignal,
+	): Promise<Delivery> => {
+		const stop = cancel ? AbortSignal.any([signal, cancel]) : signal;
 		for (const delayMs of [...retryDelaysMs, undefined]) {
-			const outcome = await postOnce(path, body);
+			const outcome = await postOnce(path, body, cancel);
 			if (outcome.kind !== "retry") return outcome;
-			if (delayMs === undefined || signal.aborted) break;
+			if (delayMs === undefined || stop.aborted) break;
 			log.info("machine.post_retrying", { path, inMs: delayMs });
-			await sleep(delayMs, undefined, { signal }).catch(() => {});
+			await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
 		}
-		return { kind: "undelivered" };
+		return cancel?.aborted ? { kind: "cancelled" } : { kind: "undelivered" };
 	};
 
 	const settle = async (
 		runId: RunId,
 		result: MachineResultRequest,
 		dropConnection: () => void,
+		cancel?: AbortSignal,
 	) => {
 		const path = paths.machineResult(runId);
-		let delivery = await post(path, result);
+		let delivery = await post(path, result, cancel);
 		if (delivery.kind === "refused") {
 			delivery = await post(
 				path,
 				failure(
 					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
 				),
+				cancel,
 			);
 		}
-		if (delivery.kind === "delivered" || delivery.kind === "not_waiting") {
+		if (
+			delivery.kind === "delivered" ||
+			delivery.kind === "not_waiting" ||
+			delivery.kind === "cancelled"
+		) {
 			return;
 		}
 		log.error("machine.result_undelivered", {
@@ -320,22 +342,40 @@ export const runMachine = async ({
 
 	const handle = (
 		event: MachineEvent,
-		dropConnection: () => void,
+		connection: Connection,
 	): "listening" | "replaced" => {
 		switch (event.kind) {
 			case "job": {
 				const { runId } = event.job;
 				if (jobs.has(runId)) return "listening";
 				if (jobs.size >= maxJobs) {
+					if (connection.busyReports >= maxBusyReports) {
+						log.error("machine.flooded", {
+							runId,
+							hint: `The server keeps sending jobs while ${maxBusyReports} refusals of jobs over the limit still wait to be delivered. Reconnecting, and dropping those refusals.`,
+						});
+						connection.drop();
+						return "listening";
+					}
 					log.error("machine.busy", { runId, running: jobs.size });
 					const busy = `This machine is already running ${maxJobs} jobs, the most it runs at once. Try again when one of them finishes.`;
-					track(settle(runId, failure(busy), dropConnection));
+					connection.busyReports += 1;
+					track(
+						settle(
+							runId,
+							failure(busy),
+							connection.drop,
+							connection.signal,
+						).finally(() => {
+							connection.busyReports -= 1;
+						}),
+					);
 					return "listening";
 				}
 				const controller = new AbortController();
 				jobs.set(runId, controller);
 				track(
-					runJob(event.job, controller.signal, dropConnection).finally(() =>
+					runJob(event.job, controller.signal, connection.drop).finally(() =>
 						jobs.delete(runId),
 					),
 				);
@@ -356,8 +396,12 @@ export const runMachine = async ({
 	const listen = async (): Promise<
 		"rejected" | "opened" | "unreachable" | "replaced"
 	> => {
-		const connection = new AbortController();
-		const dropConnection = () => connection.abort();
+		const ending = new AbortController();
+		const connection: Connection = {
+			signal: ending.signal,
+			drop: () => ending.abort(),
+			busyReports: 0,
+		};
 		let response: Response;
 		try {
 			response = await fetch(new URL(paths.machineJobs, serverUrl), {
@@ -380,9 +424,10 @@ export const runMachine = async ({
 		log.info("machine.connected", { serverUrl, workspaceDir });
 		try {
 			for await (const data of frameData(response.body)) {
+				if (connection.signal.aborted) break;
 				const event = parseEvent(data);
 				if (event === undefined) log.error("machine.event_invalid", { data });
-				else if (handle(event, dropConnection) === "replaced") {
+				else if (handle(event, connection) === "replaced") {
 					return "replaced";
 				}
 			}
@@ -391,7 +436,7 @@ export const runMachine = async ({
 				log.error("machine.stream_failed", { error });
 			}
 		} finally {
-			dropConnection();
+			connection.drop();
 			for (const controller of jobs.values()) controller.abort();
 		}
 		log.info("machine.disconnected", { serverUrl });

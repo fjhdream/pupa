@@ -816,6 +816,79 @@ test("a machine runs at most 8 jobs at once and fails the next one", {
 	assert.equal(progressOf(events).length, 8);
 });
 
+test("a machine whose reports for jobs over its limit pile up past 32 reconnects and drops them", {
+	timeout: 15_000,
+}, async (t) => {
+	const job = () => ({
+		kind: "job",
+		job: {
+			runId: newId.run(),
+			prompt: "Busy work.",
+			systemPrompt: "",
+			agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+		},
+	});
+	let flood: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const sendJobs = (count: number) =>
+		flood?.enqueue(
+			new TextEncoder().encode(
+				Array.from({ length: count }, job)
+					.map((event) => `data: ${JSON.stringify(event)}\n\n`)
+					.join(""),
+			),
+		);
+	let streams = 0;
+	let floodClosed = false;
+	const reports = { started: 0, cancelled: 0 };
+	const { connect, online } = await setUp(t, (request) => {
+		const { pathname } = new URL(request.url);
+		if (pathname === paths.machineJobs) {
+			streams += 1;
+			if (streams > 1) return undefined;
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						flood = controller;
+						sendJobs(8 + 32);
+					},
+					cancel() {
+						floodClosed = true;
+					},
+				}),
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		}
+		if (request.method !== "POST" || !resultPath.test(pathname)) {
+			return undefined;
+		}
+		reports.started += 1;
+		return new Promise<Response>((resolve) => {
+			request.signal.addEventListener("abort", () => {
+				reports.cancelled += 1;
+				resolve(new Response(null, { status: 503 }));
+			});
+		});
+	});
+
+	const { stop } = connect(waitingRunner().runner);
+	await eventually(
+		() => reports.started === 32,
+		"32 reports for jobs over the limit are outstanding",
+	);
+
+	sendJobs(1);
+
+	await eventually(() => floodClosed, "the machine ends the flooding stream");
+	await online(true);
+	assert.equal(streams, 2);
+	assert.equal(reports.started, 32);
+	await eventually(
+		() => reports.cancelled === 32,
+		"the outstanding reports are cancelled",
+	);
+	await stop();
+});
+
 test("a run stores its first 2000 steps from a machine, then one note", {
 	timeout: 15_000,
 }, async (t) => {
