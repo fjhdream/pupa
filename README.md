@@ -37,8 +37,8 @@ pnpm app:pack
 - 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST` 和 `PUPA_PUBLIC_URL`，每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
 - 邀请链接和机器的启动命令里带着应用当前的地址。所以它们只在这台电脑上能用，应用重启换了端口后，链接里的地址就打不开了。要和别人一起用 Pupa，用 `pnpm start`，见[让其他电脑访问](#让其他电脑访问)。
 - 数据在 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
-- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以 agent 能找到你在 shell 里配置的 `node`、`pnpm` 等命令，也能读到 shell 导出的其他变量，代理变量和 `PUPA_` 开头的变量除外。从终端启动时，应用直接用终端的环境。
-- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ` 和 `PUPA_AGENT_ALLOW_DOMAINS` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
+- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，所以 agent 能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到，见[Agent 能碰到什么](#agent-能碰到什么)。从终端启动时，应用直接用终端的环境。
+- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
 - 关闭窗口不会退出应用，正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
 - 应用和 `pnpm start` 默认用不同的数据目录，各有一份账号和交付。要共用一份，把两边的 `PUPA_DATA_DIR` 设成同一个目录。同一时间只能有一个在用它。
 
@@ -140,7 +140,7 @@ pnpm app:pack
 4. 程序显示 `Machine token (input hidden):` 时，粘贴令牌，按回车。屏幕上不显示你粘贴的内容。
 5. 连上后，「我的机器」里这台机器显示「在线」。添加 Agent 时，它出现在「运行位置」里。
 
-启动命令里没有令牌，因为命令行参数会留在 shell 历史里，也会出现在进程列表里。不在终端里运行时，程序从标准输入读第一行作为令牌，例如 `pnpm machine --server <Pupa 的地址> --dir <你的项目目录> < token.txt`。程序也接受 `--token` 参数和 `PUPA_MACHINE_TOKEN` 环境变量，但 `--token` 有上面说的问题。
+启动命令里没有令牌，因为命令行参数会留在 shell 历史里，也会出现在进程列表里。不在终端里运行时，程序从标准输入读第一行作为令牌，例如 `pnpm machine --server <Pupa 的地址> --dir <你的项目目录> < token.txt`。程序也接受 `PUPA_MACHINE_TOKEN` 环境变量。它不接受 `--token` 参数：带着这个参数启动时，程序报 `machine.token_on_command_line` 并退出。
 
 `--dir` 的相对路径从 Pupa 的代码目录算起，不是从你所在的目录算起。也可以用环境变量 `PUPA_SERVER` 和 `PUPA_MACHINE_DIR` 代替 `--server` 和 `--dir`。
 
@@ -171,20 +171,22 @@ Pupa 用两样东西限制 Agent。它的 shell 命令在 Claude Code 的沙箱�
 - 在服务器上，shell 命令也读不到数据目录，所以读不到数据库和其他交付自动新建的工作目录。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名，完整列表是 `src/server/runners/confine.ts` 里的 `agentDomains`。
 - 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
-- Agent 的进程继承服务进程或机器程序的环境变量，但不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
+- Claude Code 的进程继承服务进程或机器程序的环境变量，但不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
+- shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`，完整列表是 `src/server/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉，所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
 
-要让 Agent 多读一些路径或多连一些域名，在服务器上设环境变量，在机器上加参数：
+要让 Agent 多读一些路径、多连一些域名或多读几个环境变量，在服务器上设环境变量，在机器上加参数：
 
 | 服务器和桌面应用           | 机器程序                | 含义                                                                     |
 | -------------------------- | ----------------------- | ------------------------------------------------------------------------ |
 | `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                     |
 | `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。 |
+| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NODE_OPTIONS`。                  |
 
 环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。
 
 ```sh
-PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com pnpm start
-pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /opt/datasets --allow-domain registry.example.com
+PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
+pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
 ```
 
 沙箱启动不了时，这次运行失败，运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
@@ -199,6 +201,7 @@ pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /
 | `PUPA_PUBLIC_URL`          | 无          | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。 |
 | `PUPA_AGENT_ALLOW_READ`    | 无          | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](#agent-能碰到什么)。              |
 | `PUPA_AGENT_ALLOW_DOMAINS` | 无          | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](#agent-能碰到什么)。              |
+| `PUPA_AGENT_ALLOW_ENV`     | 无          | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](#agent-能碰到什么)。    |
 
 ### 让其他电脑访问
 
@@ -223,7 +226,8 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 - 文件工具的路径检查和工具的实际读写是先后两步。如果在两步之间，路径被换成了指向工作目录外的链接，钩子发现不了。shell 命令不受这个影响，它们始终在沙箱里。
 - shell 命令读得到主目录和数据目录以外的地方，例如 `/etc`，以及管理员放在这些地方的其他交付的工作目录。
 - 数据目录放在某个交付的工作目录里面时，这个交付的 Agent 能读到它，包括数据库。默认的 `./data` 在 Pupa 的代码目录里，所以不要把 Pupa 的代码目录当作交付的工作目录。
-- Agent 的 shell 命令读得到它继承的环境变量，包括里面的令牌和密钥。不想给 Agent 的密钥，不要放在运行服务或机器程序的环境里。从 Finder 打开的桌面应用会读入登录 shell 导出的变量。
+- 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。
+- Agent 不走你设的网络代理。运行它的电脑要能直接连上 Claude 的服务。
 - Agent 能改项目里的代码和脚本。之后有人运行这些代码时，代码以那个人的权限运行，不在沙箱里。
 - @ 一个 Agent 会花它所在电脑上 Claude Code 登录的额度。服务器上的 Agent 花服务器的额度，机器上的 Agent 花机器主人的额度。交付里的任何人都能 @ 交付里的任何 Agent，包括别人机器上的 Agent。
 - 在 Linux 上，沙箱启动不了时让运行失败的这段处理还没有从头到尾实际跑过。
@@ -233,13 +237,13 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 
 ## 检查
 
-| 命令                   | 作用                                                                                                        |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `pnpm check`           | 类型检查、Biome、单元测试。                                                                                 |
-| `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                 |
-| `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。               |
-| `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写和联网都被拦住，允许的操作照常能做。消耗少量额度。 |
-| `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                               |
+| 命令                   | 作用                                                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`           | 类型检查、Biome、单元测试。                                                                                             |
+| `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                             |
+| `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                           |
+| `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，允许的操作照常能做。消耗少量额度。 |
+| `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                           |
 
 ## 调试
 

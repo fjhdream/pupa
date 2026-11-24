@@ -37,10 +37,21 @@ export const AllowedDomain = z
 		"must be a host name such as registry.example.com or *.example.com",
 	);
 
+const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const VariableName = z
+	.string()
+	.trim()
+	.regex(
+		variableName,
+		"must be the name of an environment variable such as NODE_OPTIONS",
+	);
+
 export type Isolation = {
 	denyRead: readonly string[];
 	allowRead: readonly string[];
 	allowDomains: readonly string[];
+	allowEnv: readonly string[];
 };
 
 export const agentDomains = [
@@ -136,10 +147,12 @@ export const sandboxFor = ({
 	workspaceDir,
 	home,
 	isolation,
+	env,
 }: {
 	workspaceDir: string;
 	home: string;
 	isolation: Isolation;
+	env: Record<string, string | undefined>;
 }): SandboxSettings => ({
 	enabled: true,
 	failIfUnavailable: true,
@@ -157,6 +170,12 @@ export const sandboxFor = ({
 	network: {
 		allowedDomains: [...agentDomains, ...isolation.allowDomains],
 		strictAllowlist: true,
+	},
+	credentials: {
+		envVars: hiddenFromCommands(env, isolation.allowEnv).map((name) => ({
+			name,
+			mode: "deny",
+		})),
 	},
 });
 
@@ -199,11 +218,65 @@ export const agentEnvironment = (
 ): Record<string, string | undefined> => ({
 	...Object.fromEntries(
 		Object.entries(env).filter(
-			([name]) => !proxyVariables.has(name) && !name.startsWith("PUPA_"),
+			([name]) =>
+				variableName.test(name) &&
+				!proxyVariables.has(name) &&
+				!name.startsWith("PUPA_"),
 		),
 	),
 	...toolSettings(scratchDir),
 });
+
+const commandVariables = new Set([
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TERM",
+	"COLORTERM",
+	"TMPDIR",
+	"TZ",
+	"LANG",
+	"LANGUAGE",
+	"PWD",
+	"OLDPWD",
+	"SHLVL",
+	"MANPATH",
+	"INFOPATH",
+	"NVM_DIR",
+	"NVM_BIN",
+	"NVM_INC",
+	"PNPM_HOME",
+	"VOLTA_HOME",
+	"BUN_INSTALL",
+	"DENO_INSTALL",
+	"CARGO_HOME",
+	"RUSTUP_HOME",
+	"GOPATH",
+	"GOROOT",
+	"GOBIN",
+	"JAVA_HOME",
+	"PYENV_ROOT",
+	"RBENV_ROOT",
+	"ASDF_DIR",
+	"ASDF_DATA_DIR",
+	"HOMEBREW_PREFIX",
+	"HOMEBREW_CELLAR",
+	"HOMEBREW_REPOSITORY",
+	...Object.keys(toolSettings("")),
+]);
+
+export const hiddenFromCommands = (
+	env: Record<string, string | undefined>,
+	allowEnv: readonly string[],
+): string[] =>
+	Object.keys(env).filter(
+		(name) =>
+			!commandVariables.has(name) &&
+			!name.startsWith("LC_") &&
+			!allowEnv.includes(name),
+	);
 
 const protectedDirs = new Set([".git", ".claude", ".vscode", ".idea"]);
 const protectedFiles = new Set([

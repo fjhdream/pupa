@@ -16,6 +16,7 @@ test("uses the host's defaults when the environment sets nothing", () => {
 			denyRead: [resolve("./data")],
 			allowRead: [],
 			allowDomains: [],
+			allowEnv: [],
 		},
 	});
 	assert.equal(
@@ -34,6 +35,7 @@ test("lets the environment override every default", () => {
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
 				PUPA_AGENT_ALLOW_READ: "/opt/shared, ~/notes",
 				PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com,*.Example.org",
+				PUPA_AGENT_ALLOW_ENV: "NODE_OPTIONS, DATABASE_URL",
 			},
 			{ port: 0, dataDir: "/tmp/pupa-user-data/data" },
 		),
@@ -46,6 +48,7 @@ test("lets the environment override every default", () => {
 				denyRead: ["/tmp/pupa-elsewhere"],
 				allowRead: ["/opt/shared", join(homedir(), "notes")],
 				allowDomains: ["registry.example.com", "*.example.org"],
+				allowEnv: ["NODE_OPTIONS", "DATABASE_URL"],
 			},
 		},
 	);

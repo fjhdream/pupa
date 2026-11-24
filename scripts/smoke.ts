@@ -62,7 +62,12 @@ const summarize = (event: TimelineEvent): string => {
 
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
-const isolation = { denyRead: [], allowRead: [], allowDomains: [] };
+const isolation = {
+	denyRead: [],
+	allowRead: [],
+	allowDomains: [],
+	allowEnv: [],
+};
 const server = await startServer({
 	dataDir,
 	port: 0,

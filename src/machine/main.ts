@@ -3,7 +3,11 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createLogger } from "../server/log.ts";
 import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
-import { AllowedDomain, ReadablePath } from "../server/runners/confine.ts";
+import {
+	AllowedDomain,
+	ReadablePath,
+	VariableName,
+} from "../server/runners/confine.ts";
 import { MachineToken } from "../shared/api.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { runMachine } from "./run-machine.ts";
@@ -28,6 +32,7 @@ const Settings = z.object({
 		.pipe(z.string({ error: "--dir must be an existing directory." })),
 	allowRead: z.array(ReadablePath),
 	allowDomains: z.array(AllowedDomain),
+	allowEnv: z.array(VariableName),
 });
 
 const { values } = parseArgs({
@@ -37,11 +42,19 @@ const { values } = parseArgs({
 		dir: { type: "string" },
 		"allow-read": { type: "string", multiple: true, default: [] },
 		"allow-domain": { type: "string", multiple: true, default: [] },
+		"allow-env": { type: "string", multiple: true, default: [] },
 	},
 });
 
+if (values.token !== undefined) {
+	log.error("machine.token_on_command_line", {
+		hint: "A token on the command line shows up in the process list and in the shell history. Start again without --token and paste the token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. Delete this machine in 我的机器 and add it again to get a token nobody else has seen.",
+	});
+	process.exit(1);
+}
+
 const tokenOf = async () => {
-	const given = values.token ?? process.env.PUPA_MACHINE_TOKEN;
+	const given = process.env.PUPA_MACHINE_TOKEN;
 	if (given !== undefined) return given;
 	try {
 		return await askForToken(process.stdin, process.stderr);
@@ -57,10 +70,11 @@ const settings = Settings.safeParse({
 	dir: values.dir ?? process.env.PUPA_MACHINE_DIR ?? process.cwd(),
 	allowRead: values["allow-read"],
 	allowDomains: values["allow-domain"],
+	allowEnv: values["allow-env"],
 });
 if (!settings.success) {
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> and --dir <project directory>, or set PUPA_SERVER and PUPA_MACHINE_DIR. Paste the pmt_... token when asked, or pass it with --token or PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, and --allow-domain a host name; both repeat.",
+		hint: "Pass --server <url> and --dir <project directory>, or set PUPA_SERVER and PUPA_MACHINE_DIR. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
 		issues: z.prettifyError(settings.error),
 	});
 	process.exit(1);
@@ -84,6 +98,7 @@ try {
 				denyRead: [],
 				allowRead: settings.data.allowRead,
 				allowDomains: settings.data.allowDomains,
+				allowEnv: settings.data.allowEnv,
 			}),
 		},
 		log,

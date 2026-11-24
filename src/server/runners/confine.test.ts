@@ -7,6 +7,7 @@ import {
 	agentDomains,
 	agentEnvironment,
 	fileToolVerdict,
+	hiddenFromCommands,
 	sandboxFor,
 	scratchDirFor,
 } from "./confine.ts";
@@ -147,7 +148,9 @@ test("the sandbox hides the home and data directories, reopens the working direc
 			denyRead: [dataDir],
 			allowRead: [join(home, ".config", "tool")],
 			allowDomains: ["registry.example.com"],
+			allowEnv: [],
 		},
+		env: {},
 	});
 
 	assert.equal(sandbox.enabled, true);
@@ -165,6 +168,56 @@ test("the sandbox hides the home and data directories, reopens the working direc
 		"registry.example.com",
 	]);
 	assert.equal(sandbox.network?.strictAllowlist, true);
+});
+
+test("commands see the variables that find tools and the ones the operator names, and nothing else the agent's process inherited", () => {
+	const env = agentEnvironment(
+		{
+			PATH: "/usr/bin",
+			HOME: "/home/a",
+			LC_ALL: "en_US.UTF-8",
+			NVM_DIR: "/home/a/.nvm",
+			ANTHROPIC_API_KEY: "sk-ant-secret",
+			GITHUB_TOKEN: "ghp_secret",
+			DATABASE_URL: "postgres://user:pass@db/app",
+			NODE_OPTIONS: "--max-old-space-size=4096",
+		},
+		"/scratch/abc",
+	);
+
+	assert.deepEqual(hiddenFromCommands(env, ["NODE_OPTIONS"]), [
+		"ANTHROPIC_API_KEY",
+		"GITHUB_TOKEN",
+		"DATABASE_URL",
+	]);
+	assert.deepEqual(
+		sandboxFor({
+			workspaceDir: "/work",
+			home: "/home/a",
+			isolation: {
+				denyRead: [],
+				allowRead: [],
+				allowDomains: [],
+				allowEnv: ["NODE_OPTIONS"],
+			},
+			env,
+		}).credentials?.envVars,
+		[
+			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
+			{ name: "GITHUB_TOKEN", mode: "deny" },
+			{ name: "DATABASE_URL", mode: "deny" },
+		],
+	);
+});
+
+test("the agent's environment drops a variable whose name is not a plain name", () => {
+	const environment = agentEnvironment(
+		{ PATH: "/usr/bin", "BASH_FUNC_greet%%": "() { echo hi; }" },
+		"/scratch/abc",
+	);
+
+	assert.equal(environment.PATH, "/usr/bin");
+	assert.equal("BASH_FUNC_greet%%" in environment, false);
 });
 
 test("the agent's environment has no proxy and no Pupa variable, and sends git and package tools to its scratch folder", () => {

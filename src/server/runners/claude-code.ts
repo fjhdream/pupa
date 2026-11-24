@@ -164,6 +164,7 @@ export const openAgentSession = ({
 	const workspace = realpathSync.native(request.workspaceDir);
 	const scratchDir = scratchDirFor(workspace);
 	prepareScratchDir(scratchDir);
+	const env = agentEnvironment(process.env, scratchDir);
 	return query({
 		prompt: request.prompt,
 		options: {
@@ -179,6 +180,7 @@ export const openAgentSession = ({
 				workspaceDir: workspace,
 				home: realpathSync.native(homedir()),
 				isolation,
+				env,
 			}),
 			hooks: {
 				PreToolUse: [
@@ -192,7 +194,7 @@ export const openAgentSession = ({
 				preset: "claude_code",
 				append: request.systemPrompt,
 			},
-			env: agentEnvironment(process.env, scratchDir),
+			env,
 		},
 	});
 };

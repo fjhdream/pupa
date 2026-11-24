@@ -4,6 +4,7 @@ import {
 	AllowedDomain,
 	type Isolation,
 	ReadablePath,
+	VariableName,
 } from "./runners/confine.ts";
 
 const commaList = z
@@ -26,6 +27,7 @@ const Environment = z.object({
 		.optional(),
 	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
 	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
+	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
 });
 
 export type Config = {
@@ -51,6 +53,7 @@ export const loadConfig = (
 			denyRead: [dataDir],
 			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
 			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
 		},
 	};
 };
