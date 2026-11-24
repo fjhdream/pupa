@@ -6,15 +6,16 @@ import { DatabaseInUseError } from "./store.ts";
 
 const log = createLogger();
 
-const refuseToStart = (
+const refuseToStart = async (
 	event: string,
 	fields: Readonly<Record<string, unknown>>,
-): never => {
+): Promise<never> => {
 	log.error(event, fields);
+	await new Promise((written) => process.stderr.write("", written));
 	process.exit(1);
 };
 
-const readConfig = () => {
+const readConfig = async () => {
 	try {
 		return loadConfig(process.env, { port: 8787, dataDir: "./data" });
 	} catch (error) {
@@ -23,7 +24,7 @@ const readConfig = () => {
 	}
 };
 
-const config = readConfig();
+const config = await readConfig();
 
 const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
