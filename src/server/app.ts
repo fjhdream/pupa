@@ -18,7 +18,7 @@ import {
 	type PostMessageResponse,
 	paths,
 } from "../shared/api.ts";
-import { Handle, type HumanMember } from "../shared/events.ts";
+import { Handle, type HumanMember, handleFromName } from "../shared/events.ts";
 import { DeliveryId, newId, RunId } from "../shared/ids.ts";
 import { abandonUnfinishedRuns, addAgent, postMessage } from "./decisions.ts";
 import { guardRequest } from "./guard.ts";
@@ -43,16 +43,9 @@ const Cursor = z.coerce.number().int().nonnegative().default(0);
 
 const ownerIdentity = (userName: string) => {
 	const displayName = userName.trim().slice(0, 60) || "Operator";
-	const handle = Handle.safeParse(
-		displayName
-			.toLowerCase()
-			.replace(/[^a-z0-9_-]+/g, "-")
-			.replace(/^[-_]+|[-_]+$/g, "")
-			.slice(0, 32),
-	);
 	return {
 		displayName,
-		handle: handle.success ? handle.data : Handle.parse("operator"),
+		handle: handleFromName(displayName) ?? Handle.parse("operator"),
 	};
 };
 

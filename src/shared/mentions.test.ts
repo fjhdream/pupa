@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle, type Member } from "./events.ts";
 import { newId } from "./ids.ts";
-import { parseMentions } from "./mentions.ts";
+import { findMentions, parseMentions } from "./mentions.ts";
 
 const member = (handle: string): Member => ({
 	id: newId.member(),
@@ -46,4 +46,16 @@ test("does not read an email address as a mention", () => {
 
 test("does not match a longer handle by its prefix", () => {
 	assert.deepEqual(mentions("@claudes @anabel"), []);
+});
+
+test("locates each mention as written, repeats included", () => {
+	const text = "请@Claude看看，@nobody 和 @claude";
+	const found = findMentions(text, members).map(({ start, end, member }) => ({
+		written: text.slice(start, end),
+		id: member.id,
+	}));
+	assert.deepEqual(found, [
+		{ written: "@Claude", id: claude.id },
+		{ written: "@claude", id: claude.id },
+	]);
 });

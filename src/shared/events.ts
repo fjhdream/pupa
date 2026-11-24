@@ -9,6 +9,17 @@ export const Handle = z
 	.brand<"Handle">();
 export type Handle = z.infer<typeof Handle>;
 
+export const handleFromName = (name: string): Handle | null => {
+	const parsed = Handle.safeParse(
+		name
+			.toLowerCase()
+			.replace(/[^a-z0-9_-]+/g, "-")
+			.replace(/^[-_]+|[-_]+$/g, "")
+			.slice(0, 32),
+	);
+	return parsed.success ? parsed.data : null;
+};
+
 export const ClaudeModel = z.enum([
 	"claude-opus-5-5",
 	"claude-sonnet-5-5",
