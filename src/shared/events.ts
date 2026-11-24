@@ -106,9 +106,21 @@ export const RunStep = z.discriminatedUnion("kind", [
 ]);
 export type RunStep = z.infer<typeof RunStep>;
 
+export const RunFailure = z.discriminatedUnion("reason", [
+	z.object({ reason: z.literal("agent"), detail: z.string() }),
+	z.object({ reason: z.literal("no-reply") }),
+	z.object({ reason: z.literal("machine-offline"), machineName: z.string() }),
+	z.object({
+		reason: z.literal("machine-disconnected"),
+		machineName: z.string(),
+	}),
+	z.object({ reason: z.literal("server-restarted") }),
+]);
+export type RunFailure = z.infer<typeof RunFailure>;
+
 export const RunOutcome = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("succeeded"), replyMessageId: MessageId }),
-	z.object({ kind: z.literal("failed"), error: z.string() }),
+	z.object({ kind: z.literal("failed"), failure: RunFailure }),
 	z.object({ kind: z.literal("cancelled") }),
 ]);
 export type RunOutcome = z.infer<typeof RunOutcome>;

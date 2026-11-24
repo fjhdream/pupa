@@ -210,17 +210,34 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 	);
 });
 
-test("a machine agent whose machine is not connected fails with a hint", async (t) => {
+test("a machine agent whose machine is not connected fails with the machine's name", async (t) => {
 	const { ana, delivery, machineAgent } = await setUp(t);
 	await machineAgent();
 
 	await say(ana.client, delivery.id, "@claude anyone there?");
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
-	const outcome = outcomeOf(events, queuedRunIds(events)[0]);
-	assert.ok(outcome?.kind === "failed");
-	assert.match(outcome.error, /not connected/);
-	assert.match(outcome.error, /mention the agent again/);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-offline", machineName: "Ana's laptop" },
+	});
+});
+
+test("an agent that fails on the machine reports what it said", async (t) => {
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	connect(async () => {
+		throw new Error("The laptop's disk is full.");
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude build it");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "agent", detail: "The laptop's disk is full." },
+	});
 });
 
 const waitingRunner = () => {
@@ -258,9 +275,14 @@ test("a machine that disconnects during a run fails the run", async (t) => {
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	await waiting.sawAbort;
-	const outcome = outcomeOf(events, queuedRunIds(events)[0]);
-	assert.ok(outcome?.kind === "failed");
-	assert.match(outcome.error, /disconnected/);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+	assert.equal(
+		events.filter((event) => event.kind === "run.finished").length,
+		1,
+	);
 	await online(false);
 });
 

@@ -1058,6 +1058,16 @@ button.run-toggle:hover {
 	white-space: pre-wrap;
 }
 
+.run-error p {
+	margin: 0;
+}
+
+.run-error .run-error-detail {
+	margin-top: 4px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+
 .steps {
 	display: flex;
 	flex-direction: column;

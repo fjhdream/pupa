@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Email, type User } from "../shared/api.ts";
-import { type EventBody, Handle, type HumanMember } from "../shared/events.ts";
+import {
+	type EventBody,
+	Handle,
+	type HumanMember,
+	type RunFailure,
+} from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import {
@@ -336,17 +341,21 @@ test("an empty reply fails the run", () => {
 	const [finished] = finishRun(state, run, { kind: "replied", reply: " \n" });
 
 	assert.ok(finished?.kind === "run.finished");
-	assert.equal(finished.outcome.kind, "failed");
+	assert.deepEqual(finished.outcome, {
+		kind: "failed",
+		failure: { reason: "no-reply" },
+	});
 });
 
-test("a thrown error fails the run and an abort cancels it", () => {
+test("a failure keeps its reason and an abort cancels the run", () => {
 	const { state, run } = queuedRun();
+	const failure: RunFailure = { reason: "agent", detail: "boom" };
 
-	assert.deepEqual(finishRun(state, run, { kind: "failed", error: "boom" }), [
+	assert.deepEqual(finishRun(state, run, { kind: "failed", failure }), [
 		{
 			kind: "run.finished",
 			runId: run.id,
-			outcome: { kind: "failed", error: "boom" },
+			outcome: { kind: "failed", failure },
 		},
 	]);
 	assert.deepEqual(finishRun(state, run, { kind: "aborted" }), [
@@ -364,11 +373,12 @@ test("abandoning fails every unfinished run once", () => {
 
 	const abandoned = abandonUnfinishedRuns(finishedFirst);
 
-	assert.deepEqual(
-		abandoned.map((event) =>
-			event.kind === "run.finished" ? [event.runId, event.outcome.kind] : [],
-		),
-		[[queuedRunIds(second.decision.events)[0], "failed"]],
-	);
+	assert.deepEqual(abandoned, [
+		{
+			kind: "run.finished",
+			runId: queuedRunIds(second.decision.events)[0],
+			outcome: { kind: "failed", failure: { reason: "server-restarted" } },
+		},
+	]);
 	assert.deepEqual(abandonUnfinishedRuns(apply(finishedFirst, abandoned)), []);
 });

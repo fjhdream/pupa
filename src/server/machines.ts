@@ -3,13 +3,30 @@ import type {
 	MachineJob,
 	MachineResultRequest,
 } from "../shared/api.ts";
-import type { RunStep } from "../shared/events.ts";
+import type { AgentHost, RunStep } from "../shared/events.ts";
 import type { MachineId, RunId } from "../shared/ids.ts";
 
-export const machineOffline =
-	"The machine this agent runs on is not connected. Start the Pupa machine program there with its token, then mention the agent again.";
-export const machineDisconnected =
-	"The agent's machine disconnected before the run finished. Mention the agent again to retry.";
+export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
+
+export class MachineOfflineError extends Error {
+	readonly machineName: string;
+	constructor(machineName: string) {
+		super(`The machine ${machineName} is not connected.`);
+		this.name = "MachineOfflineError";
+		this.machineName = machineName;
+	}
+}
+
+export class MachineDisconnectedError extends Error {
+	readonly machineName: string;
+	constructor(machineName: string) {
+		super(`The machine ${machineName} disconnected before the run finished.`);
+		this.name = "MachineDisconnectedError";
+		this.machineName = machineName;
+	}
+}
+
+type Settlement = MachineResultRequest | { kind: "disconnected" };
 
 export type MachineConnection = {
 	send(event: MachineEvent): void;
@@ -20,7 +37,7 @@ type InFlight = {
 	machineId: MachineId;
 	connection: MachineConnection;
 	emit: (step: RunStep) => void;
-	settle: (result: MachineResultRequest) => void;
+	settle: (settlement: Settlement) => void;
 };
 
 export type MachineHub = ReturnType<typeof createMachineHub>;
@@ -32,7 +49,7 @@ export const createMachineHub = () => {
 	const release = (connection: MachineConnection) => {
 		for (const job of inFlight.values()) {
 			if (job.connection === connection) {
-				job.settle({ kind: "failed", error: machineDisconnected });
+				job.settle({ kind: "disconnected" });
 			}
 		}
 	};
@@ -66,7 +83,7 @@ export const createMachineHub = () => {
 			connection.close();
 		},
 		dispatch: (
-			machineId: MachineId,
+			{ machineId, machineName }: MachineHost,
 			job: MachineJob,
 			emit: (step: RunStep) => void,
 			signal: AbortSignal,
@@ -74,7 +91,7 @@ export const createMachineHub = () => {
 			new Promise((resolve, reject) => {
 				const connection = connections.get(machineId);
 				if (connection === undefined) {
-					reject(new Error(machineOffline));
+					reject(new MachineOfflineError(machineName));
 					return;
 				}
 				if (signal.aborted) {
@@ -92,18 +109,21 @@ export const createMachineHub = () => {
 					machineId,
 					connection,
 					emit,
-					settle: (result) => {
+					settle: (settlement) => {
 						inFlight.delete(job.runId);
 						signal.removeEventListener("abort", onAbort);
-						switch (result.kind) {
+						switch (settlement.kind) {
 							case "replied":
-								resolve({ reply: result.reply });
+								resolve({ reply: settlement.reply });
 								return;
 							case "failed":
-								reject(new Error(result.error));
+								reject(new Error(settlement.error));
+								return;
+							case "disconnected":
+								reject(new MachineDisconnectedError(machineName));
 								return;
 							default: {
-								const _exhaustive: never = result;
+								const _exhaustive: never = settlement;
 								return _exhaustive;
 							}
 						}

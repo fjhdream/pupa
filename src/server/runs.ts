@@ -3,13 +3,18 @@ import type {
 	ClaudeModel,
 	EventBody,
 	Message,
+	RunFailure,
 	RunnerKind,
 	RunStep,
 } from "../shared/events.ts";
 import type { MemberId, RunId } from "../shared/ids.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
-import type { MachineHub } from "./machines.ts";
+import {
+	MachineDisconnectedError,
+	type MachineHub,
+	MachineOfflineError,
+} from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Room } from "./room.ts";
 
@@ -40,8 +45,18 @@ const whenAborted = (signal: AbortSignal) =>
 		else signal.addEventListener("abort", () => resolve(), { once: true });
 	});
 
-const describeError = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
+const failureOf = (error: unknown): RunFailure => {
+	if (error instanceof MachineOfflineError) {
+		return { reason: "machine-offline", machineName: error.machineName };
+	}
+	if (error instanceof MachineDisconnectedError) {
+		return { reason: "machine-disconnected", machineName: error.machineName };
+	}
+	return {
+		reason: "agent",
+		detail: error instanceof Error ? error.message : String(error),
+	};
+};
 
 const participants = (
 	room: Room,
@@ -106,7 +121,7 @@ export const createRunScheduler = ({
 				);
 			case "machine":
 				return machines.dispatch(
-					host.machineId,
+					host,
 					{ runId: run.id, ...prompt, agent: { runner, model } },
 					emit,
 					signal,
@@ -127,7 +142,10 @@ export const createRunScheduler = ({
 		if (found === undefined) {
 			return {
 				kind: "failed",
-				error: "The agent or the message that started this run is missing.",
+				failure: {
+					reason: "agent",
+					detail: "The agent or the message that started this run is missing.",
+				},
 			};
 		}
 		let open = true;
@@ -141,7 +159,7 @@ export const createRunScheduler = ({
 				const { reply } = await start({ room, run, ...found, emit, signal });
 				return { kind: "replied", reply };
 			} catch (error) {
-				return { kind: "failed", error: describeError(error) };
+				return { kind: "failed", failure: failureOf(error) };
 			}
 		})();
 		try {

@@ -184,10 +184,30 @@ test("a runner that throws ends the run as failed", async (t) => {
 
 	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
 		kind: "failed",
-		error: "The build server is down.",
+		failure: { reason: "agent", detail: "The build server is down." },
 	});
 	assert.equal(
 		events.filter((event) => event.kind === "message.posted").length,
+		1,
+	);
+});
+
+test("an agent that writes no reply ends the run as failed for that reason", async (t) => {
+	const { pupa, client, delivery } = await started(async () => ({
+		reply: " \n",
+	}));
+	t.after(() => pupa.close());
+	await addAgent(client, delivery.id, "claude");
+
+	await say(client, delivery.id, "@claude anything?");
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "no-reply" },
+	});
+	assert.equal(
+		events.filter((event) => event.kind === "run.finished").length,
 		1,
 	);
 });
@@ -372,8 +392,10 @@ test("opening the data a crash left behind fails unfinished runs exactly once", 
 	const replay = await readEvents(againClient, delivery.id, hasMessage(marker));
 	await again.close();
 
-	const outcome = outcomeOf(events, queuedRunIds(events)[0]);
-	assert.equal(outcome?.kind, "failed");
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "server-restarted" },
+	});
 	assert.deepEqual(
 		replay.map((event) => event.kind),
 		[...events.map((event) => event.kind), "message.posted"],

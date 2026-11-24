@@ -11,6 +11,7 @@ import {
 	type HumanMember,
 	handleFromName,
 	type Role,
+	type RunFailure,
 } from "../shared/events.ts";
 import {
 	type MachineId,
@@ -266,8 +267,14 @@ export const postMessage = (
 
 export type RunEnd =
 	| { kind: "replied"; reply: string }
-	| { kind: "failed"; error: string }
+	| { kind: "failed"; failure: RunFailure }
 	| { kind: "aborted" };
+
+const failed = (run: Pick<Run, "id">, failure: RunFailure): EventBody => ({
+	kind: "run.finished",
+	runId: run.id,
+	outcome: { kind: "failed", failure },
+});
 
 export const finishRun = (
 	state: RoomState,
@@ -280,28 +287,10 @@ export const finishRun = (
 				{ kind: "run.finished", runId: run.id, outcome: { kind: "cancelled" } },
 			];
 		case "failed":
-			return [
-				{
-					kind: "run.finished",
-					runId: run.id,
-					outcome: { kind: "failed", error: end.error },
-				},
-			];
+			return [failed(run, end.failure)];
 		case "replied": {
 			const body = end.reply.trim();
-			if (body === "") {
-				return [
-					{
-						kind: "run.finished",
-						runId: run.id,
-						outcome: {
-							kind: "failed",
-							error:
-								"The agent finished without writing a reply. Mention it again with a more specific request.",
-						},
-					},
-				];
-			}
+			if (body === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [
 				{
@@ -330,12 +319,4 @@ export const finishRun = (
 export const abandonUnfinishedRuns = (state: RoomState): EventBody[] =>
 	[...state.runs.values()]
 		.filter((run) => run.status.kind !== "finished")
-		.map((run) => ({
-			kind: "run.finished",
-			runId: run.id,
-			outcome: {
-				kind: "failed",
-				error:
-					"The server restarted before this run finished. Mention the agent again to retry.",
-			},
-		}));
+		.map((run) => failed(run, { reason: "server-restarted" }));
