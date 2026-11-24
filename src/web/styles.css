@@ -48,6 +48,8 @@
 	--radius: 8px;
 	--radius-lg: 12px;
 	--gutter: 42px;
+	--duration-fast: 0.15s;
+	--duration: 0.2s;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -171,10 +173,9 @@ select {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		transition: none !important;
+	:root {
+		--duration-fast: 0s;
+		--duration: 0s;
 	}
 
 	.spinner,
@@ -844,7 +845,7 @@ button.run-toggle:hover {
 	display: grid;
 	margin-left: auto;
 	color: var(--text-faint);
-	transition: transform 0.15s ease;
+	transition: transform var(--duration-fast) ease;
 }
 
 .run-toggle[aria-expanded="true"] .run-chevron {
@@ -1284,7 +1285,7 @@ textarea.input {
 		width: min(300px, 86vw);
 		box-shadow: var(--shadow-pop);
 		transform: translateX(-102%);
-		transition: transform 0.2s ease;
+		transition: transform var(--duration) ease;
 	}
 
 	.app[data-nav="open"] .sidebar {
@@ -1300,7 +1301,7 @@ textarea.input {
 		background: var(--backdrop);
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 0.2s ease;
+		transition: opacity var(--duration) ease;
 	}
 
 	.app[data-nav="open"] .scrim {

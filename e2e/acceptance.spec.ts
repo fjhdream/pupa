@@ -80,11 +80,11 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await expect(sent.locator(".mention-agent")).toHaveText("@claude");
 
 	const run = runCard(page);
-	await expect(run.locator(".step").first()).toBeVisible({
-		timeout: runTimeout,
-	});
-	await expect(run).toHaveAttribute("data-state", "running");
-	await expect(run.getByRole("button", { name: "停止" })).toBeVisible();
+	await expect(
+		page.locator('.run[data-state="running"]:has(.step) button', {
+			hasText: "停止",
+		}),
+	).toBeVisible({ timeout: runTimeout });
 	await capture(page, "06-running");
 
 	await expect(run).toHaveAttribute("data-state", "succeeded", {
