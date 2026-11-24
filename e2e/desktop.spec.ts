@@ -1,0 +1,306 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	_electron,
+	type ElectronApplication,
+	expect,
+	type Page,
+	request,
+	test,
+} from "@playwright/test";
+import { z } from "zod";
+import { paths } from "../src/shared/api.ts";
+import { e2e } from "./contract.ts";
+import {
+	createDelivery,
+	createRoomWithAgent,
+	runCard,
+	send,
+	timeline,
+} from "./room.ts";
+
+let desktop: ElectronApplication;
+let window: Page;
+let origin: string;
+let userData: string;
+const ambientPort = "45123";
+const admin = { email: "desk@example.com", displayName: "Desk Admin" };
+
+const logOf = () => readFileSync(join(userData, "logs", "pupa.log"), "utf8");
+
+test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
+
+test.beforeAll(async () => {
+	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
+	desktop = await _electron.launch({
+		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
+		colorScheme: null,
+		env: {
+			...process.env,
+			PORT: ambientPort,
+			PUPA_HOST: "0.0.0.0",
+			PUPA_PUBLIC_URL: "https://pupa.example.com",
+			PUPA_DATA_DIR: join(userData, "data"),
+		},
+	});
+	window = await desktop.firstWindow();
+	origin = new URL(window.url()).origin;
+
+	await expect(
+		window.getByRole("region", { name: "创建管理员账号" }),
+	).toBeVisible();
+	await expect(window.getByLabel("设置码")).toHaveCount(0);
+	await window.getByLabel("邮箱").fill(admin.email);
+	await window.getByLabel("名字", { exact: true }).fill(admin.displayName);
+	await window.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await window.getByRole("button", { name: "创建并进入" }).click();
+	await expect(
+		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+	).toBeVisible();
+	expect(logOf()).toContain(JSON.stringify(join(userData, "data")));
+});
+
+test.afterAll(async () => {
+	await desktop?.close();
+	if (userData !== undefined)
+		rmSync(userData, { recursive: true, force: true });
+});
+
+const TitleBar = z.object({
+	visible: z.boolean(),
+	x: z.number(),
+	height: z.number(),
+	covered: z.array(z.string()),
+});
+
+const readTitleBar = async (page: Page) =>
+	TitleBar.parse(
+		await page.evaluate(`(() => {
+			const overlay = navigator.windowControlsOverlay;
+			const area = overlay.getTitlebarAreaRect();
+			const underControls = (rect) =>
+				rect.left < area.x - 1 && rect.right > 1 &&
+				rect.top < area.height - 1 && rect.bottom > 1;
+			const shown = (element) =>
+				element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+			const covered = [];
+			const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+			for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+				if (node.textContent.trim() === "" || !shown(node.parentElement)) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				if ([...range.getClientRects()].some(underControls)) covered.push(node.textContent.trim());
+			}
+			for (const element of document.querySelectorAll(
+				":is(button, a, input, textarea, select, [tabindex], .brand-mark):not(.scrim)",
+			)) {
+				if (shown(element) && underControls(element.getBoundingClientRect())) {
+					covered.push(element.outerHTML.slice(0, 80));
+				}
+			}
+			return { visible: overlay.visible, x: area.x, height: area.height, covered };
+		})()`),
+	);
+
+const signedInApi = async () => {
+	const api = await request.newContext({ baseURL: origin });
+	const response = await api.post(paths.login, {
+		data: { email: admin.email, password: e2e.password },
+	});
+	expect(response.status()).toBe(200);
+	return api;
+};
+
+const centreY = (box: { y: number; height: number } | null) =>
+	box === null ? Number.NaN : box.y + box.height / 2;
+
+const setZoom = (factor: number) =>
+	desktop.evaluate(({ BrowserWindow }, factor) => {
+		BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(factor);
+	}, factor);
+
+const setContentWidth = (width: number) =>
+	desktop.evaluate(({ BrowserWindow }, width) => {
+		BrowserWindow.getAllWindows()[0]?.setContentSize(width, 820);
+	}, width);
+
+test("the web room journey works in the app window and keeps its data in the profile", async () => {
+	const api = await signedInApi();
+	const delivery = await createRoomWithAgent(api, "桌面里的交付");
+	await window.goto(`${origin}/d/${delivery.id}`);
+	await send(window, "@claude 写个文件");
+
+	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
+	const reply = timeline(window).locator('article[data-author="agent"]');
+	await expect(reply).toContainText("hello.txt");
+	expect(existsSync(join(userData, "data", "pupa.db"))).toBe(true);
+	await api.dispose();
+});
+
+test("the app picks its own port, whatever PORT the environment carries", async () => {
+	expect(new URL(origin).port).not.toBe(ambientPort);
+});
+
+test("the app serves this computer only and asks for no setup code, whatever PUPA_HOST or PUPA_PUBLIC_URL the environment carries", async () => {
+	expect(new URL(origin).hostname).toBe("127.0.0.1");
+	expect(logOf()).toContain(JSON.stringify(origin));
+	expect(logOf()).not.toContain("server.setup_code");
+});
+
+test("the brand sits beside the window controls and nothing hides under them", async () => {
+	await window.goto(origin);
+	const bar = await readTitleBar(window);
+	expect(bar.visible).toBe(true);
+	const mark = await window.locator(".brand-mark").boundingBox();
+	expect(mark?.x).toBeGreaterThanOrEqual(bar.x);
+	expect(Math.abs(centreY(mark) - bar.height / 2)).toBeLessThanOrEqual(2);
+	expect(bar.covered).toEqual([]);
+
+	for (const factor of [0.5, 0.8, 1.5]) {
+		await setZoom(factor);
+		await expect
+			.poll(async () => (await readTitleBar(window)).x)
+			.toBe(Math.round(bar.x / factor));
+		expect((await readTitleBar(window)).covered).toEqual([]);
+	}
+	await setZoom(1);
+});
+
+test("at a narrow width the nav toggle and the drawer clear the window controls", async () => {
+	const api = await signedInApi();
+	const delivery = await createDelivery(api, "窄窗口");
+	await api.dispose();
+	await setContentWidth(600);
+	const toggle = window.getByRole("button", { name: "打开交付列表" });
+
+	for (const path of ["/", `/d/${delivery.id}`]) {
+		await window.goto(`${origin}${path}`);
+		await expect(toggle).toBeVisible();
+		const bar = await readTitleBar(window);
+		expect((await toggle.boundingBox())?.x).toBeGreaterThanOrEqual(bar.x);
+		expect(bar.covered).toEqual([]);
+	}
+
+	await toggle.click();
+	await expect(window.locator(".sidebar")).toHaveCSS("transform", "none");
+	expect((await readTitleBar(window)).covered).toEqual([]);
+	await setContentWidth(1280);
+});
+
+test("the window background follows the page in light and dark", async () => {
+	await window.goto(origin);
+	const windowBackground = () =>
+		desktop.evaluate(({ BrowserWindow }) =>
+			BrowserWindow.getAllWindows()[0]?.getBackgroundColor().toLowerCase(),
+		);
+	const setTheme = (theme: "light" | "dark" | "system") =>
+		desktop.evaluate(({ nativeTheme }, theme) => {
+			nativeTheme.themeSource = theme;
+		}, theme);
+
+	const pageBackground = async () => {
+		const colour = z.string().parse(
+			await window.evaluate(`(() => {
+				const probe = document.createElement("div");
+				probe.style.color = "var(--bg)";
+				document.body.append(probe);
+				const colour = getComputedStyle(probe).color;
+				probe.remove();
+				return colour;
+			})()`),
+		);
+		const channels = (colour.match(/\d+/g) ?? []).slice(0, 3);
+		return `#${channels.map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`;
+	};
+	const pageIsDark = () =>
+		window.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`);
+
+	await setTheme("dark");
+	await expect.poll(pageIsDark).toBe(true);
+	const dark = await pageBackground();
+	await expect.poll(windowBackground).toBe(dark);
+	await setTheme("light");
+	await expect.poll(pageIsDark).toBe(false);
+	const light = await pageBackground();
+	expect(light).not.toBe(dark);
+	await expect.poll(windowBackground).toBe(light);
+	await setTheme("system");
+});
+
+test("a link to another site opens in the browser, not in the window", async () => {
+	await desktop.evaluate(({ shell }) => {
+		const opened: string[] = [];
+		Reflect.set(globalThis, "pupaOpened", opened);
+		shell.openExternal = async (url) => {
+			opened.push(url);
+		};
+	});
+	const opened = async () =>
+		z
+			.array(z.string())
+			.parse(
+				await desktop.evaluate(() => Reflect.get(globalThis, "pupaOpened")),
+			);
+	const api = await signedInApi();
+	const delivery = await createRoomWithAgent(api, "外部链接");
+	await api.dispose();
+	const room = `${origin}/d/${delivery.id}`;
+	await window.goto(room);
+
+	await send(window, "参考 https://example.com/pupa-desktop");
+	await timeline(window)
+		.getByRole("link", { name: "https://example.com/pupa-desktop" })
+		.click();
+	await expect.poll(opened).toEqual(["https://example.com/pupa-desktop"]);
+
+	await window.evaluate(`location.href = "https://example.com/elsewhere"`);
+	await expect
+		.poll(opened)
+		.toEqual([
+			"https://example.com/pupa-desktop",
+			"https://example.com/elsewhere",
+		]);
+	expect(window.url()).toBe(room);
+});
+
+test("signing out shows the sign-in page clear of the window controls, and signing in returns to the deliveries", async () => {
+	await window.goto(origin);
+	await window
+		.getByRole("region", { name: "当前账号" })
+		.getByRole("button", { name: "退出登录" })
+		.click();
+	await expect(window.getByRole("region", { name: "登录 Pupa" })).toBeVisible();
+	expect((await readTitleBar(window)).covered).toEqual([]);
+
+	await window.getByLabel("邮箱").fill(admin.email);
+	await window.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await window.getByRole("button", { name: "登录" }).click();
+	await expect(window.getByRole("region", { name: "当前账号" })).toContainText(
+		admin.displayName,
+	);
+});
+
+test("closing the window keeps the app serving, and activating it opens the window again", async () => {
+	const openWindows = () =>
+		desktop.evaluate(
+			({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+		);
+	await desktop.evaluate(({ BrowserWindow }) => {
+		BrowserWindow.getAllWindows()[0]?.close();
+	});
+	await expect.poll(openWindows).toBe(0);
+	const api = await signedInApi();
+	expect((await api.get("/api/deliveries")).status()).toBe(200);
+	await api.dispose();
+
+	const reopened = desktop.waitForEvent("window");
+	await desktop.evaluate(({ app }) => {
+		app.emit("activate");
+	});
+	window = await reopened;
+	await expect(
+		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+	).toBeVisible();
+	expect(new URL(window.url()).origin).toBe(origin);
+});

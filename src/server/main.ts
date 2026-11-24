@@ -1,31 +1,25 @@
-import { serve } from "@hono/node-server";
-import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { createClaudeCodeRunner } from "./runners/claude-code.ts";
+import { startServer } from "./start.ts";
 import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
 
 const log = createLogger();
-const config = loadConfig(process.env);
+const { isolation, ...config } = loadConfig(process.env, {
+	port: 8787,
+	dataDir: "./data",
+});
 
 const refuseToStart = (event: string, hint: string) => {
 	log.error(event, { dataDir: config.dataDir, hint });
 	process.exit(1);
 };
 
-const open = () => {
+const start = async () => {
 	try {
-		return createApp({
-			dataDir: config.dataDir,
-			runners: {
-				"claude-code": createClaudeCodeRunner({
-					denyRead: [config.dataDir],
-					allowRead: config.agentAllowRead,
-					allowDomains: config.agentAllowDomains,
-				}),
-			},
-			host: config.host,
-			publicUrl: config.publicUrl,
+		return await startServer({
+			...config,
+			runners: { "claude-code": createClaudeCodeRunner(isolation) },
 			log,
 		});
 	} catch (error) {
@@ -45,28 +39,11 @@ const open = () => {
 	}
 };
 
-const pupa = open();
-
-const server = serve(
-	{ fetch: pupa.app.fetch, hostname: config.host, port: config.port },
-	(info) => {
-		log.info("server.listening", {
-			url: config.publicUrl?.href ?? `http://${config.host}:${info.port}`,
-			dataDir: config.dataDir,
-		});
-		if (config.publicUrl === undefined && config.host !== "127.0.0.1") {
-			log.info("server.public_url_missing", {
-				hint: "Without PUPA_PUBLIC_URL the server answers only requests addressed to localhost. Set it to the address people open.",
-			});
-		}
-	},
-);
+const server = await start();
 
 const stop = async (signal: NodeJS.Signals) => {
 	log.info("server.stopping", { signal });
-	server.close();
-	if ("closeAllConnections" in server) server.closeAllConnections();
-	await pupa.close();
+	await server.close();
 	process.exit(0);
 };
 

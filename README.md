@@ -57,6 +57,31 @@ pnpm start
 
 管理员是服务的第一个账号。只有管理员新建交付时能填「工作目录」，也就是服务器上的一个目录。其他人新建的交付，工作目录是数据目录下自动新建的空目录。
 
+## 桌面应用
+
+Pupa 也是一个 macOS 应用。窗口里是同一套网页界面，服务在应用自己的进程里运行。
+
+```sh
+pnpm app
+```
+
+`pnpm app` 先构建界面，再用 Electron 打开窗口。
+
+要得到一个能放进「应用程序」文件夹的 `.app`，运行：
+
+```sh
+pnpm app:pack
+```
+
+产物是 `dist/desktop/Pupa.app`，再次打包会替换它。它只做了临时签名（ad-hoc），供这台 Mac 使用，没有公证，不适合分发。
+
+- 数据在 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
+- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以 agent 能找到你在 shell 里配置的 `node`、`pnpm` 等命令，也能读到 shell 导出的其他变量。从终端启动时，应用直接用终端的环境。
+- `PUPA_DATA_DIR` 和 `PUPA_USER_NAME` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这两个变量要写在登录 shell 的配置文件里。
+- 应用不读 `PORT`，每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
+- 关闭窗口不会退出应用，正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
+- 应用和 `pnpm start` 默认用不同的数据目录，各有一份交付。要共用一份，把两边的 `PUPA_DATA_DIR` 设成同一个目录。同一时间只能有一个在用它。
+
 ## 用法
 
 1. 点「新建交付」，填标题。管理员可以在「工作目录」里填项目在服务器上的绝对路径。留空时 Pupa 在数据目录下新建一个空目录。
@@ -140,7 +165,7 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 | 命令            | 作用                                                          |
 | --------------- | ------------------------------------------------------------- |
 | `pnpm check`    | 类型检查、Biome、单元测试。                                   |
-| `pnpm e2e`      | 在无头 Chrome 里用脚本化的 agent 驱动界面。                   |
+| `pnpm e2e`      | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。   |
 | `pnpm smoke`    | 通过 HTTP 让真实的 Claude Code 跑一次任务。消耗少量额度。     |
 | `pnpm e2e:live` | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。 |
 
@@ -174,6 +199,7 @@ pnpm ctl --session ben send @claude 你好
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 SQLite 里。`decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

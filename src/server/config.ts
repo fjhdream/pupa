@@ -1,6 +1,10 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { AllowedDomain, ReadablePath } from "./runners/confine.ts";
+import {
+	AllowedDomain,
+	type Isolation,
+	ReadablePath,
+} from "./runners/confine.ts";
 
 const commaList = z
 	.string()
@@ -13,8 +17,8 @@ const commaList = z
 	);
 
 const Environment = z.object({
-	PORT: z.coerce.number().int().min(1).max(65535).default(8787),
-	PUPA_DATA_DIR: z.string().min(1).default("./data"),
+	PORT: z.coerce.number().int().min(1).max(65535).optional(),
+	PUPA_DATA_DIR: z.string().min(1).optional(),
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
 	PUPA_PUBLIC_URL: z
 		.url({ protocol: /^https?$/ })
@@ -29,18 +33,24 @@ export type Config = {
 	dataDir: string;
 	host: string;
 	publicUrl: URL | undefined;
-	agentAllowRead: string[];
-	agentAllowDomains: string[];
+	isolation: Isolation;
 };
 
-export const loadConfig = (env: NodeJS.ProcessEnv): Config => {
+export const loadConfig = (
+	env: NodeJS.ProcessEnv,
+	defaults: { port: number; dataDir: string },
+): Config => {
 	const parsed = Environment.parse(env);
+	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
 	return {
-		port: parsed.PORT,
-		dataDir: resolve(parsed.PUPA_DATA_DIR),
+		port: parsed.PORT ?? defaults.port,
+		dataDir,
 		host: parsed.PUPA_HOST,
 		publicUrl: parsed.PUPA_PUBLIC_URL,
-		agentAllowRead: parsed.PUPA_AGENT_ALLOW_READ,
-		agentAllowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+		},
 	};
 };

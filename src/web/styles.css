@@ -303,7 +303,9 @@ a.button {
 
 .app {
 	display: grid;
-	grid-template-columns: 252px minmax(0, 1fr);
+	grid-template-columns:
+		max(252px, calc(env(titlebar-area-x, 0px) + 156px))
+		minmax(0, 1fr);
 	height: 100dvh;
 }
 
@@ -338,10 +340,24 @@ a.button {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	padding: 2px 6px 4px;
+	padding-top: max(2px, calc(env(titlebar-area-height, 0px) / 2 - 26px));
+	padding-right: 6px;
+	padding-bottom: max(4px, calc(env(titlebar-area-height, 0px) / 2 - 24px));
+	padding-left: max(6px, calc(env(titlebar-area-x, 0px) - 12px));
 	font-size: 15px;
 	font-weight: 700;
 	letter-spacing: 0.01em;
+}
+
+.brand,
+.room-header,
+.notice-header {
+	-webkit-app-region: drag;
+}
+
+:is(.room-header, .notice-header) :is(button, .path, .member-stack),
+.dialog {
+	-webkit-app-region: no-drag;
 }
 
 .brand-mark {
@@ -2061,8 +2077,13 @@ textarea.input {
 		margin-left: -6px;
 	}
 
+	.app[data-nav="open"] :is(.room-header, .notice-header) {
+		-webkit-app-region: none;
+	}
+
 	.notice-header {
 		display: block;
+		padding-left: max(12px, calc(env(titlebar-area-x, 0px) + 6px));
 	}
 
 	.column {
@@ -2071,8 +2092,9 @@ textarea.input {
 
 	.room-header-inner {
 		gap: 8px;
-		min-height: 56px;
+		min-height: max(56px, env(titlebar-area-height, 0px));
 		padding-block: 8px;
+		padding-left: max(14px, calc(env(titlebar-area-x, 0px) + 6px));
 	}
 
 	.field-row {

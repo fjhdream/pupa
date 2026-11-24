@@ -2,11 +2,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type ServerType, serve } from "@hono/node-server";
 import { runMachine } from "../src/machine/run-machine.ts";
-import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
 import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { startServer } from "../src/server/start.ts";
 import { DeliveryRecord } from "../src/server/store.ts";
 import {
 	type AddAgentRequest,
@@ -64,8 +63,9 @@ const summarize = (event: TimelineEvent): string => {
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
 const isolation = { denyRead: [], allowRead: [], allowDomains: [] };
-const pupa = createApp({
+const server = await startServer({
 	dataDir,
+	port: 0,
 	runners: {
 		"claude-code": createClaudeCodeRunner({
 			...isolation,
@@ -74,16 +74,7 @@ const pupa = createApp({
 	},
 	log,
 });
-const { server, port } = await new Promise<{
-	server: ServerType;
-	port: number;
-}>((resolve) => {
-	const server = serve(
-		{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port: 0 },
-		(info) => resolve({ server, port: info.port }),
-	);
-});
-const base = `http://127.0.0.1:${port}`;
+const base = server.url;
 let cookie = "";
 
 const call = async (
@@ -281,9 +272,7 @@ try {
 	await machine.catch((error: unknown) =>
 		print(`FAIL the machine stopped: ${String(error)}`),
 	);
-	server.close();
-	if ("closeAllConnections" in server) server.closeAllConnections();
-	await pupa.close();
+	await server.close();
 	rmSync(dataDir, { recursive: true, force: true });
 	rmSync(machineDir, { recursive: true, force: true });
 }

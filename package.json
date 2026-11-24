@@ -1,7 +1,9 @@
 {
 	"name": "pupa",
+	"version": "0.1.0",
 	"private": true,
 	"type": "module",
+	"main": "src/desktop/main.ts",
 	"engines": {
 		"node": ">=24"
 	},
@@ -21,7 +23,9 @@
 		"machine": "node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
 		"e2e": "vite build && playwright test",
-		"e2e:live": "vite build && PUPA_E2E=live playwright test"
+		"e2e:live": "vite build && PUPA_E2E=live playwright test",
+		"app": "vite build && electron .",
+		"app:pack": "vite build && node scripts/pack-desktop.ts"
 	},
 	"dependencies": {
 		"@anthropic-ai/claude-agent-sdk": "^0.3.331",
@@ -40,6 +44,7 @@
 		"@types/react": "^19.3.0",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.3.0",
+		"electron": "45.4.1",
 		"typescript": "^7.0.2",
 		"vite": "^8.3.8"
 	}
