@@ -17,6 +17,7 @@ const { values } = parseArgs({
 		server: { type: "string" },
 		token: { type: "string" },
 		dir: { type: "string" },
+		log: { type: "boolean", default: false },
 	},
 });
 const settings = Settings.parse(values);
@@ -40,7 +41,7 @@ await runMachine({
 			stepDelayMs: e2e.machineStepDelayMs,
 		}),
 	},
-	log: createLogger(() => {}),
+	log: values.log ? createLogger() : createLogger(() => {}),
 	signal: stopping.signal,
 });
 process.exit(0);
