@@ -268,7 +268,7 @@ const timedLogin = async (
 type Timed = Awaited<ReturnType<typeof timedLogin>>;
 
 test("after five failures each sign-in for that email waits longer, and the right password still signs in", async (t) => {
-	const delay = { first: 100, max: 400 };
+	const delay = { first: 400, max: 800 };
 	const pupa = startPupa({ limits: { signInDelayMs: delay } });
 	t.after(() => pupa.close());
 	await setUpAdmin(pupa.app);
@@ -297,7 +297,7 @@ test("after five failures each sign-in for that email waits longer, and the righ
 		slowed.map(({ status }) => status),
 		[401, 401, 401, 401],
 	);
-	for (const [index, waited] of [100, 200, 400, 400].entries()) {
+	for (const [index, waited] of [400, 800, 800, 800].entries()) {
 		const elapsedMs = slowed[index]?.elapsedMs ?? 0;
 		assert.ok(elapsedMs >= waited, `attempt ${index + 6} took ${elapsedMs}ms`);
 	}
