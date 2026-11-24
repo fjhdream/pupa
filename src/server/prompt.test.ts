@@ -94,9 +94,41 @@ test("the prompt holds the brief, the roster, the last 40 messages, and the trig
 	assert.match(prompt, /Ship the beta by Friday\./);
 	assert.match(prompt, /- @ana \(Ana Lima, human\)/);
 	assert.match(prompt, /- @claude \(Claude, agent\)/);
-	assert.doesNotMatch(prompt, /: note 5\n/);
-	assert.match(prompt, /@ana: note 6\n/);
+	assert.doesNotMatch(prompt, /: note 6\n/);
+	assert.match(prompt, /@claude: note 7\n/);
 	assert.match(prompt, /@ana: note 44\n/);
-	assert.doesNotMatch(prompt, /posted after the trigger/);
 	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude summarize"));
+});
+
+test("a run that waited in the queue sees what was posted after its trigger", () => {
+	const first = message(ana, "@claude write the changelog");
+	const followUp = message(ana, "@claude summarize your previous answer");
+	const firstReply = message(claude, "The changelog is in CHANGELOG.md.");
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([first, followUp, firstReply]),
+		agent: claude,
+		trigger: followUp,
+	});
+
+	assert.match(prompt, /@claude: The changelog is in CHANGELOG\.md\./);
+	assert.ok(
+		prompt.endsWith(
+			"Request to act on:\n@ana: @claude summarize your previous answer",
+		),
+	);
+});
+
+test("the system prompt separates the request from pasted material", () => {
+	const trigger = message(ana, "@claude 帮我看看构建");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(systemPrompt, /pasted or quoted/);
 });
