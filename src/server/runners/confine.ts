@@ -201,15 +201,23 @@ const toolSettings = (scratchDir: string) => ({
 const gitIdentity =
 	"[user]\n\tname = Pupa Agent\n\temail = agent@pupa.invalid\n";
 
+const createIfMissing = (path: string, content: string) => {
+	try {
+		writeFileSync(path, content, { flag: "wx" });
+	} catch (error) {
+		if (
+			!(error instanceof Error && "code" in error && error.code === "EEXIST")
+		) {
+			throw error;
+		}
+	}
+};
+
 export const prepareScratchDir = (scratchDir: string) => {
 	mkdirSync(scratchDir, { recursive: true });
 	const settings = toolSettings(scratchDir);
-	if (!existsSync(settings.GIT_CONFIG_GLOBAL)) {
-		writeFileSync(settings.GIT_CONFIG_GLOBAL, gitIdentity);
-	}
-	if (!existsSync(settings.npm_config_userconfig)) {
-		writeFileSync(settings.npm_config_userconfig, "");
-	}
+	createIfMissing(settings.GIT_CONFIG_GLOBAL, gitIdentity);
+	createIfMissing(settings.npm_config_userconfig, "");
 };
 
 export const agentEnvironment = (
@@ -291,6 +299,14 @@ const protectedFiles = new Set([
 	".mcp.json",
 ]);
 
+const isProtected = (within: string) => {
+	const parts = within.toLowerCase().split(sep);
+	return (
+		parts.some((part) => protectedDirs.has(part)) ||
+		protectedFiles.has(parts.at(-1) ?? "")
+	);
+};
+
 const globChars = /[*?[\]{}]/;
 
 const literalRoot = (pattern: string) => {
@@ -313,7 +329,10 @@ const GlobInput = z.object({
 type Access =
 	| { kind: "none" }
 	| { kind: "unreadable" }
+	| { kind: "outside" }
 	| { kind: "files"; paths: string[]; write: boolean };
+
+const climbs = (path: string) => path.split(/[\\/]/).includes("..");
 
 const files = <T>(
 	schema: z.ZodType<T>,
@@ -343,7 +362,9 @@ const accessOf = (tool: string, input: unknown): Access => {
 			);
 		case "Grep":
 			return files(GrepInput, input, ({ path }) => [path ?? "."], false);
-		case "Glob":
+		case "Glob": {
+			const glob = GlobInput.safeParse(input);
+			if (glob.success && climbs(glob.data.pattern)) return { kind: "outside" };
 			return files(
 				GlobInput,
 				input,
@@ -355,6 +376,7 @@ const accessOf = (tool: string, input: unknown): Access => {
 				],
 				false,
 			);
+		}
 		default:
 			return { kind: "none" };
 	}
@@ -375,20 +397,16 @@ const verdictFor = (
 	write: boolean,
 	workspace: string,
 ): ToolVerdict => {
-	if (path.startsWith("~") || path.split(/[\\/]/).includes("..")) {
-		return outside;
-	}
-	const real = realOf(isAbsolute(path) ? path : join(workspace, path));
+	if (path.startsWith("~") || climbs(path)) return outside;
+	const named = isAbsolute(path) ? path : join(workspace, path);
+	const real = realOf(named);
 	if (real === undefined) return outside;
 	const within = relative(workspace, real);
 	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
 		return outside;
 	}
 	if (!write) return { allowed: true };
-	const parts = within.toLowerCase().split(sep);
-	const last = parts.at(-1) ?? "";
-	return parts.some((part) => protectedDirs.has(part)) ||
-		protectedFiles.has(last)
+	return isProtected(within) || isProtected(relative(workspace, named))
 		? {
 				allowed: false,
 				reason: `Pupa does not let the agent change ${within}, because programs run it outside the sandbox.`,
@@ -414,6 +432,8 @@ export const fileToolVerdict = ({
 				allowed: false,
 				reason: `Pupa could not find the path in this ${tool} call.`,
 			};
+		case "outside":
+			return outside;
 		case "files":
 			return (
 				access.paths

@@ -153,7 +153,7 @@ pnpm app:pack
 ## Agent 怎么运行
 
 - Agent 是一次 Claude Code 会话，由 Claude Agent SDK 启动，使用它所在电脑上的 Claude Code 登录。
-- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里，机器上的 Agent 在 `--dir` 指定的目录里。它会读取该目录下的 `CLAUDE.md` 和 `.claude/` 里的项目设置，项目设置里的钩子会以运行服务或机器程序的用户的权限执行，不受沙箱限制。只用你信任的目录。
+- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里，机器上的 Agent 在 `--dir` 指定的目录里。Pupa 把该目录根上的 `CLAUDE.md` 作为项目说明交给它，最多读 64 KB，不读链接。它不加载 `.claude/` 里的项目设置，所以那里的钩子、权限规则、技能和子代理都不生效。
 - Agent 以 Claude Code 的 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。Agent 靠运行开始时群里最近 40 条消息和工作目录里的文件了解上下文。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。
@@ -164,9 +164,9 @@ pnpm app:pack
 
 Pupa 用两样东西限制 Agent。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上和机器上的规则相同，只是服务器上还多挡一个数据目录。
 
-- 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径里不能写 `~` 或 `..`。
-- 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。别的程序会在沙箱外运行这些文件。
-- shell 命令能写的是工作目录和 Pupa 给这个工作目录的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
+- 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径里不能写 `~` 或 `..`，Glob 的匹配模式里不能写 `..`。
+- 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
+- shell 命令能写的是工作目录、Pupa 给这个工作目录的临时目录，以及 Claude Code 自己的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
 - 在服务器上，shell 命令也读不到数据目录，所以读不到数据库和其他交付自动新建的工作目录。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名，完整列表是 `src/server/runners/confine.ts` 里的 `agentDomains`。
@@ -237,13 +237,13 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 
 ## 检查
 
-| 命令                   | 作用                                                                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `pnpm check`           | 类型检查、Biome、单元测试。                                                                                             |
-| `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                             |
-| `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                           |
-| `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，允许的操作照常能做。消耗少量额度。 |
-| `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                           |
+| 命令                   | 作用                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check`           | 类型检查、Biome、单元测试。                                                                                                                       |
+| `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                                                       |
+| `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
+| `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，工作目录里的钩子不会运行，允许的操作照常能做。消耗少量额度。 |
+| `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                                                     |
 
 ## 调试
 

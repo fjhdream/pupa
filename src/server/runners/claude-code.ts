@@ -14,6 +14,7 @@ import {
 	sandboxFor,
 	scratchDirFor,
 } from "./confine.ts";
+import { projectInstructions } from "./project-instructions.ts";
 
 const summaryKeys = [
 	"description",
@@ -173,7 +174,7 @@ export const openAgentSession = ({
 			tools: agentTools,
 			permissionMode: "auto",
 			permissionPrompts: "none",
-			settingSources: ["project"],
+			settingSources: [],
 			strictMcpConfig: true,
 			settings: { disableClaudeAiConnectors: true },
 			sandbox: sandboxFor({
@@ -192,7 +193,9 @@ export const openAgentSession = ({
 			systemPrompt: {
 				type: "preset",
 				preset: "claude_code",
-				append: request.systemPrompt,
+				append: [request.systemPrompt, projectInstructions(workspace)]
+					.filter((part) => part !== undefined && part !== "")
+					.join("\n\n"),
 			},
 			env,
 		},

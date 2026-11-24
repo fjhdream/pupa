@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir } from "../testing.ts";
@@ -8,6 +15,7 @@ import {
 	agentEnvironment,
 	fileToolVerdict,
 	hiddenFromCommands,
+	prepareScratchDir,
 	sandboxFor,
 	scratchDirFor,
 } from "./confine.ts";
@@ -77,6 +85,8 @@ test("file tools may not reach outside the working directory", () => {
 		{ tool: "Write", input: { file_path: `${workspace}-sibling/x` } },
 		{ tool: "Glob", input: { pattern: "/Users/**" } },
 		{ tool: "Glob", input: { pattern: "../**" } },
+		{ tool: "Glob", input: { pattern: "*/../../other/*" } },
+		{ tool: "Glob", input: { pattern: "src/**/../../../other/*" } },
 		{ tool: "Glob", input: { pattern: "*", path: other } },
 		{ tool: "Grep", input: { pattern: "x", path: ".." } },
 		{ tool: "Grep", input: { pattern: "x", path: "/" } },
@@ -123,6 +133,37 @@ test("the agent may not change files that run programs outside the sandbox", () 
 		);
 		assert.equal(allowed("Edit", { file_path: path }), false, path);
 	}
+});
+
+test("a protected name that links to an ordinary file in the working directory is still protected", () => {
+	const { workspace, allowed } = layout();
+	writeFileSync(join(workspace, "notes.txt"), "");
+	symlinkSync(join(workspace, "notes.txt"), join(workspace, ".bashrc"));
+	symlinkSync(join(workspace, "src"), join(workspace, ".vscode"));
+
+	assert.equal(allowed("Write", { file_path: ".bashrc" }), false);
+	assert.equal(allowed("Edit", { file_path: ".vscode/a.ts" }), false);
+	assert.equal(allowed("Write", { file_path: "notes.txt" }), true);
+	assert.equal(allowed("Read", { file_path: ".bashrc" }), true);
+});
+
+test("the scratch folder gets git and npm settings once, and never writes through a link an earlier run left", () => {
+	const root = realpathSync(tempDir());
+	const scratch = join(root, "scratch");
+	const planted = join(root, "planted.txt");
+
+	prepareScratchDir(scratch);
+	assert.match(readFileSync(join(scratch, "gitconfig"), "utf8"), /Pupa Agent/);
+	writeFileSync(join(scratch, "gitconfig"), "[user]\n\tname = Someone\n");
+	prepareScratchDir(scratch);
+	assert.match(readFileSync(join(scratch, "gitconfig"), "utf8"), /Someone/);
+
+	const second = join(root, "second");
+	mkdirSync(second);
+	symlinkSync(planted, join(second, "gitconfig"));
+	symlinkSync(planted, join(second, "npmrc"));
+	prepareScratchDir(second);
+	assert.equal(existsSync(planted), false);
 });
 
 test("a file tool call whose path cannot be read is refused, and other tools are left to the sandbox", () => {
