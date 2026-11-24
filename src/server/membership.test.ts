@@ -160,10 +160,10 @@ test("signup through an invite joins the room, which both people then share live
 	const lifetime = Date.parse(created.expiresAt) - issuedAt;
 	assert.ok(Math.abs(lifetime - 7 * 24 * 60 * 60 * 1000) < 60_000);
 	assert.deepEqual(await view(pupa.app, created.token), {
+		state: "open",
 		email: "bo@example.com",
 		deliveryTitle: "Beta launch",
 		inviterName: "Ana Lima",
-		state: "open",
 		hasAccount: false,
 	});
 
@@ -176,13 +176,7 @@ test("signup through an invite joins the room, which both people then share live
 		displayName: "Bo Chen",
 		isAdmin: false,
 	});
-	assert.deepEqual(await view(pupa.app, created.token), {
-		email: "bo@example.com",
-		deliveryTitle: "Beta launch",
-		inviterName: "Ana Lima",
-		state: "accepted",
-		hasAccount: true,
-	});
+	assert.deepEqual(await view(pupa.app, created.token), { state: "accepted" });
 	await expectError(
 		await clientFor(pupa.app).post(paths.signupWithInvite(created.token), {
 			displayName: "Mallory",
@@ -244,7 +238,13 @@ test("an existing account accepts an invite with its own email only", async (t) 
 	const forBo = await invite(ana.client, second.id, "bo@example.com");
 	const forCarol = await invite(ana.client, second.id, "carol@example.com");
 
-	assert.equal((await view(pupa.app, forBo.token)).hasAccount, true);
+	assert.deepEqual(await view(pupa.app, forBo.token), {
+		state: "open",
+		email: "bo@example.com",
+		deliveryTitle: "Second",
+		inviterName: "Ana Lima",
+		hasAccount: true,
+	});
 	await expectError(
 		await clientFor(pupa.app).post(paths.signupWithInvite(forBo.token), {
 			displayName: "Bo again",
@@ -313,7 +313,7 @@ test("an invite expires after seven days", async (t) => {
 
 	t.mock.timers.tick(7 * 24 * 60 * 60 * 1000);
 
-	assert.equal((await view(pupa.app, forCarol.token)).state, "expired");
+	assert.deepEqual(await view(pupa.app, forCarol.token), { state: "expired" });
 	await expectError(
 		await clientFor(pupa.app).post(paths.signupWithInvite(forCarol.token), {
 			displayName: "Carol",
@@ -508,4 +508,50 @@ test("only an administrator places an agent on the server, even in a delivery so
 		(await say(bo.client, own.id, "@claude hello")).length > 0,
 		true,
 	);
+});
+
+test("in a delivery with an agent on the server, only an administrator invites", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const first = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, first.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const own = await createDelivery(bo.client, { title: "Bo's own" });
+	const forAna = await invite(bo.client, own.id, ana.user.email);
+	assert.equal(
+		(await ana.client.post(paths.acceptInvite(forAna.token))).status,
+		200,
+	);
+	const pending = await invite(bo.client, own.id, "carol@example.com");
+
+	await addAgent(ana.client, own.id, "claude");
+
+	assert.deepEqual(await view(pupa.app, pending.token), { state: "expired" });
+	await expectError(
+		await clientFor(pupa.app).post(paths.signupWithInvite(pending.token), {
+			displayName: "Carol",
+			password,
+		}),
+		410,
+		"invite_not_usable",
+	);
+	await expectError(
+		await bo.client.post(paths.invites(own.id), {
+			email: "dave@example.com",
+		}),
+		403,
+		"forbidden",
+	);
+	const fromAdmin = await invite(ana.client, own.id, "dave@example.com");
+	assert.equal((await view(pupa.app, fromAdmin.token)).state, "open");
+	const machineOwned = await createDelivery(bo.client, { title: "Bo's other" });
+	const { machine } = await createMachine(bo.client);
+	await addAgent(bo.client, machineOwned.id, "laptop", {
+		kind: "machine",
+		machineId: machine.id,
+	});
+	await invite(bo.client, machineOwned.id, "erin@example.com");
 });

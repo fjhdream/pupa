@@ -163,7 +163,15 @@ export const deliveryRoutes = (
 				(id) => store.machine(id),
 			);
 			if (!decision.ok) return refuse(c, decision.rejection);
-			room.append(decision.events);
+			store.transaction(() => {
+				room.append(decision.events);
+				if (body.value.host.kind === "server") {
+					store.closeInvitesFromNonAdmins(
+						room.delivery.id,
+						new Date().toISOString(),
+					);
+				}
+			});
 			return c.json(
 				{ memberId: decision.id } satisfies z.infer<typeof AddAgentResponse>,
 				201,
@@ -195,10 +203,11 @@ export const deliveryRoutes = (
 			const body = await parseBody(c, CreateInviteRequest);
 			if (!body.ok) return body.response;
 			const { email } = body.value;
-			const decision = inviteTo(room.state(), member, {
-				email,
-				userId: store.accountByEmail(email)?.user.id,
-			});
+			const decision = inviteTo(
+				room.state(),
+				{ member, isAdmin: user.isAdmin },
+				{ email, userId: store.accountByEmail(email)?.user.id },
+			);
 			if (!decision.ok) return refuse(c, decision.rejection);
 			const token = newToken.invite();
 			const now = new Date();

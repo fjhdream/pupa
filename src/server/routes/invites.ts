@@ -51,13 +51,18 @@ export const inviteRoutes = (
 		const match = found(c);
 		if (match === undefined) return notFound(c);
 		const { invite } = match;
-		return c.json({
-			email: invite.email,
-			deliveryTitle: invite.deliveryTitle,
-			inviterName: invite.inviterName,
-			state: inviteState(invite, new Date()),
-			hasAccount: store.accountByEmail(invite.email) !== undefined,
-		} satisfies InviteView);
+		const state = inviteState(invite, new Date());
+		return c.json(
+			(state === "open"
+				? {
+						state,
+						email: invite.email,
+						deliveryTitle: invite.deliveryTitle,
+						inviterName: invite.inviterName,
+						hasAccount: store.accountByEmail(invite.email) !== undefined,
+					}
+				: { state }) satisfies InviteView,
+		);
 	});
 
 	app.post(`${inviteRoute}/signup`, async (c) => {

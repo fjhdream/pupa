@@ -290,6 +290,9 @@ export const openStore = (path: string) => {
 		acceptInvite: db.prepare(
 			"UPDATE invites SET accepted_at = ? WHERE token_hash = ? AND accepted_at IS NULL",
 		),
+		closeInvitesFromNonAdmins: db.prepare(
+			"UPDATE invites SET expires_at = ? WHERE delivery_id = ? AND accepted_at IS NULL AND expires_at > ? AND created_by IN (SELECT id FROM users WHERE is_admin = 0)",
+		),
 		insertMachine: db.prepare(
 			"INSERT INTO machines (id, owner_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
 		),
@@ -404,6 +407,9 @@ export const openStore = (path: string) => {
 			optional(statements.invite.get(tokenHash), (row) => InviteRow.parse(row)),
 		acceptInvite: (tokenHash: string, at: string) => {
 			statements.acceptInvite.run(at, tokenHash);
+		},
+		closeInvitesFromNonAdmins: (deliveryId: DeliveryId, at: string) => {
+			statements.closeInvitesFromNonAdmins.run(at, deliveryId, at);
 		},
 		insertMachine: (machine: MachineRecord, tokenHash: string) => {
 			statements.insertMachine.run(

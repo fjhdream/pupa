@@ -113,13 +113,17 @@ export const CreatedInvite = z.object({
 });
 export type CreatedInvite = z.infer<typeof CreatedInvite>;
 
-export const InviteView = z.object({
-	email: Email,
-	deliveryTitle: z.string(),
-	inviterName: z.string(),
-	state: z.enum(["open", "expired", "accepted"]),
-	hasAccount: z.boolean(),
-});
+export const InviteView = z.discriminatedUnion("state", [
+	z.object({
+		state: z.literal("open"),
+		email: Email,
+		deliveryTitle: z.string(),
+		inviterName: z.string(),
+		hasAccount: z.boolean(),
+	}),
+	z.object({ state: z.literal("expired") }),
+	z.object({ state: z.literal("accepted") }),
+]);
 export type InviteView = z.infer<typeof InviteView>;
 
 export const SignupWithInviteRequest = z.object({

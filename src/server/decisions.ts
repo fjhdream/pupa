@@ -161,21 +161,39 @@ export const acceptInvite = (
 	return join(state, user);
 };
 
+export type Caller = { member: HumanMember; isAdmin: boolean };
+
+const hasServerAgent = (state: RoomState) =>
+	state.members.some(
+		(member) => member.kind === "agent" && member.agent.host.kind === "server",
+	);
+
+const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
+	if (hasServerAgent(state)) {
+		return by.isAdmin
+			? { ok: true }
+			: reject({
+					kind: "admin_only",
+					action: "invite people to a delivery with an agent on the server",
+				});
+	}
+	return by.member.role === "owner"
+		? { ok: true }
+		: reject({ kind: "owner_only", action: "invite people" });
+};
+
 export const inviteTo = (
 	state: RoomState,
-	by: HumanMember,
+	by: Caller,
 	invitee: { email: Email; userId: UserId | undefined },
 ): { ok: true } | Rejected => {
-	if (by.role !== "owner") {
-		return reject({ kind: "owner_only", action: "invite people" });
-	}
+	const allowed = mayInvite(state, by);
+	if (!allowed.ok) return allowed;
 	if (invitee.userId !== undefined && humanOf(state, invitee.userId)) {
 		return reject({ kind: "already_member", email: invitee.email });
 	}
 	return { ok: true };
 };
-
-export type Caller = { member: HumanMember; isAdmin: boolean };
 
 const hostFor = (
 	by: Caller,
