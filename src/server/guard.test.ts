@@ -105,6 +105,14 @@ test("requires a JSON content type on API writes", () => {
 	);
 });
 
+test("refuses HEAD on the API, which would open a stream nobody reads", () => {
+	for (const path of ["/api/deliveries/x/events", "/api/machine/jobs"]) {
+		const head = { method: "HEAD", path, contentType: "application/json" };
+		assert.equal(localGuard(request(head))?.status, 405);
+	}
+	assert.equal(codeOf({ method: "HEAD", path: "/index.html" }), null);
+});
+
 test("leaves non-API requests and API reads without a body type alone", () => {
 	assert.equal(codeOf({ method: "GET" }), null);
 	assert.equal(codeOf({ method: "POST", path: "/index.html" }), null);

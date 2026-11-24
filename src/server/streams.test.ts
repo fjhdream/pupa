@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paths } from "../shared/api.ts";
+import { MachineList, paths } from "../shared/api.ts";
 import {
 	clientFor,
 	collect,
 	createDelivery,
+	createMachine,
 	eventually,
 	expectError,
 	hasMessage,
+	json,
 	openEvents,
 	password,
 	readUntilClosed,
@@ -96,4 +98,45 @@ test("a session keeps at most 16 event streams open, and gets one back when one 
 			(await ana.client.get(paths.events(delivery.id))).status === 200,
 		"a closed stream frees its place",
 	);
+});
+
+test("a HEAD request on an event stream or the machine stream answers 405 and opens nothing", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const { token } = await createMachine(ana.client);
+	const head = (path: string, headers: Record<string, string>) =>
+		pupa.app.request(path, {
+			method: "HEAD",
+			headers: { "content-type": "application/json", ...headers },
+		});
+	const timers = () =>
+		process.getActiveResourcesInfo().filter((kind) => kind === "Timeout")
+			.length;
+	const before = timers();
+
+	for (let index = 0; index < 17; index += 1) {
+		const events = await head(paths.events(delivery.id), {
+			cookie: ana.client.cookie ?? "",
+		});
+		const jobs = await head(paths.machineJobs, {
+			authorization: `Bearer ${token}`,
+		});
+		assert.deepEqual([events.status, jobs.status], [405, 405]);
+	}
+
+	assert.equal(timers(), before, "no heartbeat was left running");
+	const { machines } = MachineList.parse(
+		await json(await ana.client.get(paths.machines)),
+	);
+	assert.deepEqual(
+		machines.map((machine) => machine.online),
+		[false],
+	);
+	const open: Response[] = [];
+	t.after(() => Promise.all(open.map((stream) => stream.body?.cancel())));
+	for (let index = 0; index < 16; index += 1) {
+		open.push(await openEvents(ana.client, delivery.id));
+	}
 });

@@ -29,7 +29,7 @@ export type GuardInput = {
 };
 
 export type GuardRejection = {
-	status: 400 | 403;
+	status: 400 | 403 | 405;
 	code: Extract<ApiErrorCode, "forbidden_origin" | "invalid_request">;
 	message: string;
 };
@@ -68,6 +68,13 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			};
 		}
 		const isApi = request.path === "/api" || request.path.startsWith("/api/");
+		if (isApi && request.method === "HEAD") {
+			return {
+				status: 405,
+				code: "invalid_request",
+				message: "The API does not answer HEAD requests.",
+			};
+		}
 		const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
 		if (isApi && request.method !== "GET" && mediaType !== "application/json") {
 			return {
