@@ -12,10 +12,9 @@ const startMachine = (token: string) =>
 		[
 			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
 			"machine",
-			token,
 			`--run=${process.env.PUPA_VERIFY_RUN}`,
 		],
-		{ encoding: "utf8" },
+		{ input: `${token}\n`, encoding: "utf8" },
 	);
 
 test("invite a second person who runs an agent on their own machine", async ({
@@ -99,6 +98,11 @@ test("invite a second person who runs an agent on their own machine", async ({
 	await addAgent.getByLabel("名称").fill("Ben 的 Claude");
 	await addAgent.getByLabel("模型").selectOption({ label: "Haiku 5.5" });
 	await addAgent.getByRole("radio", { name: "Ben 的笔记本" }).check();
+	await addAgent
+		.getByRole("checkbox", {
+			name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+		})
+		.check();
 	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
 	await expect(addAgent).toBeHidden();
 

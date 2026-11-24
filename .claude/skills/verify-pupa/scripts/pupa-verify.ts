@@ -19,6 +19,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, request } from "@playwright/test";
 import { z } from "zod";
+import {
+	askForToken,
+	TokenPromptCancelledError,
+} from "../../../../src/machine/ask-token.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
 import {
 	DeliveryList,
@@ -77,6 +81,13 @@ const rel = (path: string) => relative(repoRoot, path) || ".";
 
 const git = (...args: string[]) =>
 	execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+
+const childEnv = (settings: Record<string, string>) => ({
+	...Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.startsWith("PUPA_")),
+	),
+	...settings,
+});
 
 const builtClientFiles = () =>
 	existsSync(builtClientDir)
@@ -382,11 +393,11 @@ const launch = async (live: boolean) => {
 			cwd: repoRoot,
 			detached: true,
 			stdio: ["ignore", log, log],
-			env: {
-				...process.env,
+			env: childEnv({
 				PORT: String(port),
 				PUPA_DATA_DIR: dataDirOf(runId),
-			},
+				PUPA_HOST: "127.0.0.1",
+			}),
 		},
 	);
 	child.unref();
@@ -473,15 +484,14 @@ const drive = async (instance: Instance, specs: string[]) => {
 		{
 			cwd: repoRoot,
 			stdio: "inherit",
-			env: {
-				...process.env,
+			env: childEnv({
 				PUPA_VERIFY_URL: instance.url,
 				PUPA_VERIFY_ARTIFACTS: output,
 				PUPA_VERIFY_MODE: instance.mode,
 				PUPA_VERIFY_RUN: instance.runId,
 				PUPA_VERIFY_SIGN_IN: signInFile(instance.runId),
 				...(instance.mode === "live" ? { PUPA_E2E: "live" } : {}),
-			},
+			}),
 		},
 	);
 	say(`evidence  ${rel(output)}`);
@@ -632,17 +642,24 @@ const rooms = async (instance: Instance) => {
 	}
 };
 
-const machine = async (
-	instance: Instance,
-	token: string,
-	given: string | undefined,
-) => {
-	const parsed = MachineToken.safeParse(token);
+const readMachineToken = async () => {
+	const typed = await askForToken(process.stdin, process.stderr).catch(
+		(error: unknown) => {
+			if (error instanceof TokenPromptCancelledError) return "";
+			throw error;
+		},
+	);
+	const parsed = MachineToken.safeParse(typed);
 	if (!parsed.success) {
 		throw new Refusal(
-			"Pass a machine token, the pmt_… value that the 我的机器 dialog shows once.",
+			"Write the machine token, the pmt_… value that the 我的机器 dialog shows once, to standard input.",
 		);
 	}
+	return parsed.data;
+};
+
+const machine = async (instance: Instance, given: string | undefined) => {
+	const token = await readMachineToken();
 	const project = given === undefined ? undefined : resolve(given);
 	if (
 		project !== undefined &&
@@ -668,17 +685,17 @@ const machine = async (
 			...machineEntry[instance.mode],
 			"--server",
 			instance.url,
-			"--token",
-			parsed.data,
 			"--dir",
 			workDir,
 		],
 		{
 			cwd: repoRoot,
 			detached: true,
-			stdio: ["ignore", openSync(logFile, "a"), openSync(logFile, "a")],
+			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
+			env: childEnv({}),
 		},
 	);
+	child.stdin?.end(`${token}\n`);
 	child.unref();
 	const { pid } = child;
 	const alive = () =>
@@ -752,6 +769,7 @@ const stop = async (instance: Instance) => {
 		}
 	})();
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
+	rmSync(signInFile(instance.runId), { force: true });
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),
@@ -764,14 +782,14 @@ const stop = async (instance: Instance) => {
 
 const usage = `pupa-verify <command>
 
-  launch [--live]                     build, start an isolated instance, create its administrator
-  doctor [--run id]                   read-only: is this instance worth driving?
-  rooms [--run id]                    list the route and title of each delivery the administrator is in
-  snapshot <route> [--run id]         print the ARIA tree of a route and save a screenshot
-  drive <spec…> [--run id]            run Playwright specs against the instance, signed in as the administrator
-  timeline <dlv_id> [--run id]        print and save a delivery's events so far
-  machine <token> [--dir d] [--run id]  start the machine program with a token, wait until it connects
-  stop [--run id]                     stop the machines and the instance, save its stored timelines, keep evidence`;
+  launch [--live]                build, start an isolated instance on 127.0.0.1, create its administrator
+  doctor [--run id]              read-only: is this instance worth driving?
+  rooms [--run id]               list the route and title of each delivery the administrator is in
+  snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
+  drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
+  timeline <dlv_id> [--run id]   print and save a delivery's events so far
+  machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
+  stop [--run id]                stop the machines and the instance, save its stored timelines, delete its data and sign-in`;
 
 const positionalCounts = {
 	launch: [0, 0],
@@ -780,7 +798,7 @@ const positionalCounts = {
 	stop: [0, 0],
 	snapshot: [1, 1],
 	timeline: [1, 1],
-	machine: [1, 1],
+	machine: [0, 0],
 	drive: [1, Number.POSITIVE_INFINITY],
 } satisfies Record<string, [number, number]>;
 
@@ -826,7 +844,7 @@ const main = async () => {
 		case "timeline":
 			return timeline(pickInstance(values.run), first);
 		case "machine":
-			return machine(pickInstance(values.run), first, values.dir);
+			return machine(pickInstance(values.run), values.dir);
 		case "stop":
 			return stop(pickInstance(values.run));
 		default: {
