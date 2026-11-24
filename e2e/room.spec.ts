@@ -1,0 +1,168 @@
+import { expect, test } from "@playwright/test";
+import { paths } from "../src/shared/api.ts";
+import { e2e } from "./contract.ts";
+import {
+	createDelivery,
+	createRoomWithAgent,
+	runCard,
+	send,
+	timeline,
+} from "./room.ts";
+
+test("stopping a running run shows it as stopped", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "停止一个运行");
+	await page.goto(`/d/${delivery.id}`);
+	await send(page, "@claude 做一件要花点时间的事");
+
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "running");
+	await run.getByRole("button", { name: "停止" }).click();
+
+	await expect(run).toHaveAttribute("data-state", "cancelled");
+	await expect(run).toContainText("Claude 已停止");
+	await expect(run.getByRole("button", { name: "停止" })).toHaveCount(0);
+	await expect(
+		timeline(page).locator('article[data-author="agent"]'),
+	).toHaveCount(0);
+});
+
+test("a reload of the room link shows the same timeline", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "刷新后还在");
+	await page.goto(`/d/${delivery.id}`);
+	await send(page, "@claude 写个文件");
+	await expect(runCard(page)).toHaveAttribute("data-state", "succeeded");
+	const before = await timeline(page).textContent();
+
+	await page.reload();
+
+	await expect(page).toHaveURL(`/d/${delivery.id}`);
+	await expect(
+		page.getByRole("heading", { level: 1, name: "刷新后还在" }),
+	).toBeVisible();
+	await expect(runCard(page)).toHaveAttribute("data-state", "succeeded");
+	expect(await timeline(page).textContent()).toBe(before);
+});
+
+test("a runner failure shows its error without a click", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "让运行失败");
+	await page.goto(`/d/${delivery.id}`);
+	await send(page, `@claude ${e2e.failTrigger} 跑一下构建`);
+
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "failed");
+	await expect(run.getByText(e2e.failureText)).toBeVisible();
+	await expect(run).toContainText("Claude 运行失败");
+
+	await run.getByRole("button", { name: /^Claude 运行失败/ }).click();
+	await expect(run.locator('.step[data-kind="tool"]')).toHaveAttribute(
+		"data-state",
+		"failed",
+	);
+});
+
+test("each delivery keeps its own timeline", async ({ page, request }) => {
+	const first = await createDelivery(request, "第一个交付");
+	const second = await createDelivery(request, "第二个交付");
+	await page.goto(`/d/${first.id}`);
+	await send(page, "只属于第一个交付的消息");
+	await expect(
+		timeline(page).getByText("只属于第一个交付的消息"),
+	).toBeVisible();
+
+	await page.getByRole("link", { name: /第二个交付/ }).click();
+	await expect(page).toHaveURL(`/d/${second.id}`);
+	await expect(
+		page.getByRole("heading", { level: 1, name: "第二个交付" }),
+	).toBeVisible();
+	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
+	await expect(timeline(page).getByText("只属于第一个交付的消息")).toHaveCount(
+		0,
+	);
+	await send(page, "只属于第二个交付的消息");
+	await expect(
+		timeline(page).getByText("只属于第二个交付的消息"),
+	).toBeVisible();
+
+	await page.goBack();
+	await expect(page).toHaveURL(`/d/${first.id}`);
+	await expect(
+		timeline(page).getByText("只属于第一个交付的消息"),
+	).toBeVisible();
+	await expect(timeline(page).getByText("只属于第二个交付的消息")).toHaveCount(
+		0,
+	);
+});
+
+test("the room reconnects after the stream drops and folds without duplicates", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "断线重连");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
+
+	expect((await request.post(e2e.dropStreamsPath)).status()).toBe(204);
+	const banner = page.getByRole("status");
+	await expect(banner).toHaveText("连接已断开，正在重新连接…");
+
+	const posted = await request.post(paths.messages(delivery.id), {
+		data: { authorId: delivery.ownerId, body: "断线期间发出的消息" },
+	});
+	expect(posted.status()).toBe(201);
+
+	await expect(banner).toBeHidden({ timeout: 15_000 });
+	await expect(timeline(page).getByText("断线期间发出的消息")).toHaveCount(1);
+	await expect(timeline(page).getByText("Operator 创建了交付")).toHaveCount(1);
+});
+
+test("dialogs explain what went wrong next to the field", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "对话框里的错误");
+	await page.goto(`/d/${delivery.id}`);
+
+	await page
+		.getByRole("complementary")
+		.getByRole("button", { name: "新建交付" })
+		.click();
+	const newDelivery = page.getByRole("dialog", { name: "新建交付" });
+	await newDelivery.getByLabel("标题").fill("不存在的目录");
+	await newDelivery.getByLabel("工作目录").fill("/definitely/not/a/real/dir");
+	await newDelivery.getByRole("button", { name: "创建交付" }).click();
+	await expect(newDelivery.getByLabel("工作目录")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
+	await expect(newDelivery).toContainText("找不到这个目录");
+	await newDelivery.getByRole("button", { name: "取消" }).click();
+	await expect(newDelivery).toBeHidden();
+
+	await page
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const addAgent = page.getByRole("dialog", { name: "添加 Agent" });
+	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
+	await expect(addAgent).toContainText("@claude 已经被这个交付的成员占用了");
+	await addAgent.getByLabel("提及名").fill("claude-2");
+	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
+		"aria-invalid",
+		"false",
+	);
+	await page.keyboard.press("Escape");
+	await expect(addAgent).toBeHidden();
+});
