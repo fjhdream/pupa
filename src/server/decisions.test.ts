@@ -309,10 +309,15 @@ test("an invite is open until it expires or someone accepts it", () => {
 	const before = new Date("2026-11-30T23:59:59.000Z");
 	const at = new Date("2026-12-01T00:00:00.000Z");
 
-	assert.equal(inviteState(openInvite(), before), "open");
-	assert.equal(inviteState(openInvite(), at), "expired");
+	assert.equal(inviteState(room, openInvite(), anaUser, before), "open");
+	assert.equal(inviteState(room, openInvite(), anaUser, at), "expired");
 	assert.equal(
-		inviteState(openInvite({ acceptedAt: before.toISOString() }), before),
+		inviteState(
+			room,
+			openInvite({ acceptedAt: before.toISOString() }),
+			anaUser,
+			before,
+		),
 		"accepted",
 	);
 });
@@ -321,16 +326,55 @@ test("only the invited email can accept an open invite", () => {
 	const now = new Date("2026-11-25T00:00:00.000Z");
 	const bo = user("bo@example.com", "Bo");
 
-	const accepted = acceptInvite(room, bo, openInvite(), now);
+	const accepted = acceptInvite(room, bo, openInvite(), anaUser, now);
 	assert.ok(accepted.ok);
 	assert.equal(humanAt(apply(room, accepted.events), 1).userId, bo.id);
 	assert.deepEqual(
-		acceptInvite(room, user("eve@example.com", "Eve"), openInvite(), now),
+		acceptInvite(
+			room,
+			user("eve@example.com", "Eve"),
+			openInvite(),
+			anaUser,
+			now,
+		),
 		{ ok: false, rejection: { kind: "wrong_account" } },
 	);
 	assert.deepEqual(
-		acceptInvite(room, bo, openInvite({ acceptedAt: now.toISOString() }), now),
+		acceptInvite(
+			room,
+			bo,
+			openInvite({ acceptedAt: now.toISOString() }),
+			anaUser,
+			now,
+		),
 		{ ok: false, rejection: { kind: "invite_closed", state: "accepted" } },
+	);
+});
+
+test("an invite stays open only while the person who made it may still invite", () => {
+	const now = new Date("2026-11-25T00:00:00.000Z");
+	const bo = user("bo@example.com", "Bo");
+	const withBo = apply(room, join(room, bo).events);
+	const withAgent = joinAgent(withBo, "claude").state;
+	const admin = { ...bo, isAdmin: true };
+	const stateFrom = (state: RoomState, inviter: User | undefined) =>
+		inviteState(state, openInvite(), inviter, now);
+
+	assert.equal(stateFrom(withBo, anaUser), "open");
+	assert.equal(stateFrom(withBo, bo), "expired");
+	assert.equal(stateFrom(withBo, user("eve@example.com", "Eve")), "expired");
+	assert.equal(stateFrom(withBo, undefined), "expired");
+	assert.equal(stateFrom(withAgent, anaUser), "expired");
+	assert.equal(stateFrom(withAgent, admin), "open");
+	assert.deepEqual(
+		acceptInvite(
+			withAgent,
+			user("bo@example.com", "Bo"),
+			openInvite(),
+			anaUser,
+			now,
+		),
+		{ ok: false, rejection: { kind: "invite_closed", state: "expired" } },
 	);
 });
 

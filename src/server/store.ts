@@ -299,6 +299,9 @@ export const openStore = (path: string) => {
 		invite: db.prepare(
 			"SELECT invites.*, deliveries.title AS delivery_title, users.display_name AS inviter_name FROM invites JOIN deliveries ON deliveries.id = invites.delivery_id JOIN users ON users.id = invites.created_by WHERE invites.token_hash = ?",
 		),
+		inviterOf: db.prepare(
+			"SELECT users.* FROM invites JOIN users ON users.id = invites.created_by WHERE invites.token_hash = ?",
+		),
 		acceptInvite: db.prepare(
 			"UPDATE invites SET accepted_at = ? WHERE token_hash = ? AND accepted_at IS NULL",
 		),
@@ -431,6 +434,10 @@ export const openStore = (path: string) => {
 		},
 		invite: (tokenHash: string): Invite | undefined =>
 			optional(statements.invite.get(tokenHash), (row) => InviteRow.parse(row)),
+		inviterOf: (tokenHash: string): Account | undefined =>
+			optional(statements.inviterOf.get(tokenHash), (row) =>
+				UserRow.parse(row),
+			),
 		acceptInvite: (tokenHash: string, at: string) => {
 			statements.acceptInvite.run(at, tokenHash);
 		},

@@ -131,31 +131,39 @@ export const join = (state: RoomState, user: User): Accepted<MemberId> => {
 
 export type InviteState = "open" | "expired" | "accepted";
 
+export type Inviter = Pick<User, "id" | "isAdmin">;
+
 export const inviteState = (
+	state: RoomState,
 	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
+	inviter: Inviter | undefined,
 	now: Date,
 ): InviteState => {
 	if (invite.acceptedAt !== null) return "accepted";
-	return invite.expiresAt <= now.toISOString() ? "expired" : "open";
+	if (invite.expiresAt <= now.toISOString()) return "expired";
+	return mayStillInvite(state, inviter) ? "open" : "expired";
 };
 
 export const usableInvite = (
+	state: RoomState,
 	invite: Invite,
+	inviter: Inviter | undefined,
 	now: Date,
 ): { ok: true } | Rejected => {
-	const state = inviteState(invite, now);
-	return state === "open"
+	const current = inviteState(state, invite, inviter, now);
+	return current === "open"
 		? { ok: true }
-		: reject({ kind: "invite_closed", state });
+		: reject({ kind: "invite_closed", state: current });
 };
 
 export const acceptInvite = (
 	state: RoomState,
 	user: User,
 	invite: Invite,
+	inviter: Inviter | undefined,
 	now: Date,
 ): Decision<MemberId> => {
-	const usable = usableInvite(invite, now);
+	const usable = usableInvite(state, invite, inviter, now);
 	if (!usable.ok) return usable;
 	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
 	return join(state, user);
@@ -180,6 +188,15 @@ const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
 	return by.member.role === "owner"
 		? { ok: true }
 		: reject({ kind: "owner_only", action: "invite people" });
+};
+
+const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
+	if (inviter === undefined) return false;
+	const member = humanOf(state, inviter.id);
+	return (
+		member !== undefined &&
+		mayInvite(state, { member, isAdmin: inviter.isAdmin }).ok
+	);
 };
 
 export const inviteTo = (

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Hono } from "hono";
 import {
@@ -571,4 +573,59 @@ test("in a delivery with an agent on the server, only an administrator invites",
 		acceptsRoomCommands: true,
 	});
 	await invite(bo.client, machineOwned.id, "erin@example.com");
+});
+
+test("an invite from someone who may no longer invite is closed, even when its row says open", async (t) => {
+	const dataDir = tempDir();
+	const earlier = startPupa({ dataDir, inMemory: false });
+	const ana = await setUpAdmin(earlier.app);
+	const first = await createDelivery(ana.client);
+	const bo = await inviteToJoin(earlier.app, ana.client, first.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const dave = await inviteToJoin(earlier.app, ana.client, first.id, {
+		email: "dave@example.com",
+		displayName: "Dave",
+	});
+	const own = await createDelivery(bo.client, { title: "Bo's own" });
+	const forAna = await invite(bo.client, own.id, ana.user.email);
+	assert.equal(
+		(await ana.client.post(paths.acceptInvite(forAna.token))).status,
+		200,
+	);
+	const forCarol = await invite(bo.client, own.id, "carol@example.com");
+	const forDave = await invite(bo.client, own.id, dave.user.email);
+	await addAgent(ana.client, own.id, "claude");
+	await earlier.close();
+	const db = new DatabaseSync(join(dataDir, "pupa.db"));
+	db.prepare(
+		"UPDATE invites SET expires_at = ? WHERE delivery_id = ? AND accepted_at IS NULL",
+	).run(forCarol.expiresAt, own.id);
+	db.close();
+
+	const pupa = startPupa({ dataDir, inMemory: false });
+	t.after(() => pupa.close());
+	const anaNow = clientFor(pupa.app, ana.client.cookie);
+	const daveNow = clientFor(pupa.app, dave.client.cookie);
+	const fromAdmin = await invite(anaNow, own.id, "erin@example.com");
+
+	for (const { token } of [forCarol, forDave]) {
+		assert.deepEqual(await view(pupa.app, token), { state: "expired" });
+	}
+	await expectError(
+		await clientFor(pupa.app).post(paths.signupWithInvite(forCarol.token), {
+			displayName: "Carol",
+			password,
+		}),
+		410,
+		"invite_not_usable",
+	);
+	await expectError(
+		await daveNow.post(paths.acceptInvite(forDave.token)),
+		410,
+		"invite_not_usable",
+	);
+	assert.deepEqual(await deliveryIds(daveNow), [first.id]);
+	assert.equal((await view(pupa.app, fromAdmin.token)).state, "open");
 });
