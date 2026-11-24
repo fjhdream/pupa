@@ -18,7 +18,7 @@
 	--hover: rgb(0 0 0 / 4.5%);
 	--text: #1f1f1d;
 	--text-muted: #5f5e5a;
-	--text-faint: #8e8d88;
+	--text-faint: #706f6a;
 
 	--accent: #2f5bd3;
 	--accent-fill: #2f5bd3;
@@ -64,7 +64,7 @@
 		--hover: rgb(255 255 255 / 5.5%);
 		--text: #ebebec;
 		--text-muted: #a5a5ab;
-		--text-faint: #75757c;
+		--text-faint: #8b8b92;
 
 		--accent: #8ea6ff;
 		--accent-fill: #4465de;
