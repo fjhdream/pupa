@@ -21,6 +21,8 @@ pupa-verify launch --live   # real Claude Code
 
 `launch` builds the client, starts a server on a free port with an empty data directory under `.verify/<run>/`, and creates the instance's administrator: `Operator`, `operator@example.com`, password `operator-password`. It saves that sign-in as a Playwright storage state in `.verify/<run>/admin.json` and returns when the API answers and the built client is served. It prints the run id, the URL, the administrator, and the artifacts directory.
 
+The server listens on `127.0.0.1` only. `launch`, `drive`, and `machine` drop every `PUPA_` variable of your shell from the processes they start, and the server gets `PUPA_HOST=127.0.0.1`, so an exported `PUPA_HOST` or `PUPA_PUBLIC_URL` changes nothing.
+
 Pick the mode by the claim you need to prove:
 
 - **scripted** answers every mention with the same four steps and the same reply. It spends no credits. Use it for the client, the timeline, people, and run states.
@@ -49,17 +51,25 @@ A journey worth keeping moves to `e2e/` as a regression spec. The specs in `e2e/
 
 ## Machines
 
-```sh
-pupa-verify machine <pmt_token> [--dir <project directory>]
+```ts
+execFileSync(
+	process.execPath,
+	[
+		".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+		"machine",
+		`--run=${process.env.PUPA_VERIFY_RUN}`,
+	],
+	{ input: `${token}\n`, encoding: "utf8" },
+);
 ```
 
-`machine` starts the machine program against the instance with a token from the `我的机器` dialog, and returns when it connects. A scripted instance runs `e2e/machine.ts`, which answers every job with a fixed reply. A live instance runs `src/machine/main.ts`, which runs real Claude Code. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`. A journey calls `machine` with `execFileSync`, as `together.template.spec.ts` shows.
+`machine [--dir <project directory>]` reads a token from the `我的机器` dialog on its standard input, starts the machine program against the instance, writes the token to the program's standard input, and returns when it connects. No token is ever in a command line. Call it from the journey that read the token, as `together.template.spec.ts` does. A token typed into a shell command, even piped, sits in that shell's command line. A scripted instance runs `e2e/machine.ts`, which answers every job with a fixed reply. A live instance runs `src/machine/main.ts`, which runs real Claude Code. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`.
 
 ## Evidence
 
 Everything lands in `.verify/<run>/artifacts/`:
 
-- `<nn>-<journey>/` holds each `evidence()` screenshot and ARIA snapshot, a final screenshot, and `trace.zip`.
+- `<nn>-<journey>/` holds one folder per test with each `evidence()` screenshot and ARIA snapshot, a final screenshot, and `trace.zip`. For a journey in `.verify/journeys/` the folder's name starts with `.verify-journeys-`, so `ls` hides it. Use `find`.
 - `<nn>-snapshot-<route>/` holds `page.png` and `page.aria.yml`.
 - `timelines/<delivery id>.jsonl` holds a delivery's stored events. `timeline` writes the events so far, and `stop` replaces the file with the final ones.
 
@@ -78,9 +88,9 @@ Proof standards for Pupa:
 pupa-verify stop
 ```
 
-`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
+`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory and `admin.json`. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
 
-The artifacts, the machine directories, and `server.log` stay in `.verify/<run>/`. `.verify/` is ignored by git.
+The artifacts, the machine directories, `instance.json`, and `server.log` stay in `.verify/<run>/`. `.verify/` is ignored by git. A journey's screenshots, ARIA snapshots, and `trace.zip` can show the instance's invite links, machine tokens, temporary passwords, and session cookies. None of them works after `stop`, because the database that would accept them is gone.
 
 ## Helpers
 

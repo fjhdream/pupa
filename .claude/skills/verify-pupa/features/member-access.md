@@ -1,12 +1,13 @@
 # What a member may see and do
 
-A member is a person who joined a delivery through an invite. They see only the deliveries they belong to, and in those rooms they send messages and assign work like the owner. They cannot invite people or place an agent on the server, and, unless they are the administrator, they cannot choose a working directory.
+A member is a person who joined a delivery through an invite. They see only the deliveries they belong to, and in those rooms they send messages and assign work like the owner. They cannot place an agent on the server, and, unless they are the administrator, they cannot invite people or choose a working directory.
 
 ## Sub-features
 
 - `member-list` lists only the deliveries the person belongs to.
 - `member-missing` shows `找不到这个交付` for a delivery the person does not belong to, and for a malformed delivery URL.
-- `member-no-invite` hides `邀请成员` from a person who does not own the delivery.
+- `member-no-invite` shows `邀请成员` only to the person the server lets invite: the owner, or, once the delivery has an agent on the server, an administrator alone.
+- `member-owner-note` tells an owner who is not an administrator, in the member panel, why `邀请成员` went away when an agent on the server joined.
 - `member-no-server` offers a member only their own machines under `运行位置`.
 - `member-no-workspace` hides `工作目录` from everyone but the administrator.
 - `member-assign` lets a member assign work to any agent in the room, including one on the server.
@@ -29,6 +30,7 @@ Preconditions:
 - **See only your deliveries.** Call `ben.goto("/d/<shared id>")`. `ben.getByRole("navigation", { name: "交付" }).getByRole("link")` has one item, which matches the shared title.
 - **Open someone else's delivery.** Call `ben.goto("/d/<own id>")`. The level 1 heading is `找不到这个交付`, the main area contains `链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。`, and no heading names the own title. `ben.request.get("/api/deliveries/<own id>/events")` answers 404. `ben.getByRole("main").getByRole("button", { name: "回到首页" })` goes to `/`. `ben.goto("/d/nope")` shows the same heading.
 - **Find no invite button.** In `shared`, `ben.getByRole("button", { name: "邀请成员" })` has count 0. `ben.request.post("/api/deliveries/<shared id>/invites", { data: { email } })` answers 403.
+- **Lose the invite button as an owner.** Ben creates `bens` with `ben.request.post("/api/deliveries", { data: { title } })`, invites `operator@example.com` with `ben.request`, and Operator accepts over HTTP with `request`, as [Invite a member](./invite-a-member.md) shows. On `ben`, the room header of `bens` has `邀请成员`. Operator adds an agent on the server with `request`. Without a reload, `邀请成员` has count 0 on `ben`, and `成员（3）` opens a panel that contains `这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。`. On `page`, Operator, a member of `bens`, still has `邀请成员`.
 - **Find no server.** Open `添加 Agent` from the room header. `places = dialog.getByRole("group", { name: "运行位置" })` contains `只有管理员能把 Agent 放在服务器上`, `places.getByRole("radio")` has count 0, and the dialog's `添加 Agent` button is disabled. `places.getByRole("button", { name: "打开我的机器" })` opens the dialog `我的机器`. `Escape` closes each dialog. `ben.request.post("/api/deliveries/<shared id>/agents", …)` with `host: { kind: "server" }` answers 403.
 - **Find no working directory.** Choose `新建交付` in Ben's sidebar. The dialog has `标题` and `getByLabel("工作目录")` has count 0.
 - **Assign work.** On `ben`, send `@claude <request>` in `shared`. On both `ben` and `page`, the card `/^Claude 的运行/` reaches `succeeded` and the timeline has one `article[data-author="agent"]`. On `page`, the request's `article` shows the author `Ben`.
@@ -38,6 +40,6 @@ Preconditions:
 
 ## Gotchas
 
-- Roles belong to a delivery. A member who creates a delivery owns it, so in that room they see `邀请成员` and a checked `服务器` radio. `工作目录` stays hidden, because only the administrator sees it.
+- Roles belong to a delivery. A member who creates a delivery owns it, so in that room they see `邀请成员` until an agent on the server joins. They never see a `服务器` radio, and `工作目录` stays hidden, because only the administrator sees either.
 - `成员（N）` counts people and agents together.
 - A member's add-agent dialog lists their own machines when they have some, as [Run an agent on a machine](./run-on-a-machine.md) shows.
