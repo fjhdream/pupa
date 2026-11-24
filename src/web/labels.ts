@@ -33,6 +33,8 @@ export const failureSentence = (failure: RunFailure) => {
 	switch (failure.reason) {
 		case "agent":
 			return "Agent 运行出错，下面是它报告的原因。";
+		case "sandbox-unavailable":
+			return "Pupa 没能启动限制 Agent 的沙箱，所以 Agent 没有运行。运行它的电脑是 Linux 时要先装好 bubblewrap，装好后再 @ 它一次。下面是具体原因。";
 		case "no-reply":
 			return "Agent 跑完了，但没有写回复。请把要求说得更具体，再 @ 它一次。";
 		case "machine-offline":

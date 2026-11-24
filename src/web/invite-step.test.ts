@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Email, type InviteView, type User } from "../shared/api.ts";
+import { Email, type User } from "../shared/api.ts";
 import { newId } from "../shared/ids.ts";
-import { inviteStep } from "./invite-step.ts";
+import { inviteStep, type OpenInvite } from "./invite-step.ts";
 
-const invite = (overrides: Partial<InviteView> = {}): InviteView => ({
+const invite = (overrides: Partial<OpenInvite> = {}): OpenInvite => ({
+	state: "open",
 	email: Email.parse("ben@example.com"),
 	deliveryTitle: "Ship the beta",
 	inviterName: "Ana Lima",
-	state: "open",
 	hasAccount: false,
 	...overrides,
 });
@@ -21,48 +21,49 @@ const userWith = (email: string): User => ({
 });
 
 test("asks a stranger to create the account the invite names", () => {
-	assert.deepEqual(inviteStep(invite(), { state: "anonymous" }), {
+	const open = invite();
+	assert.deepEqual(inviteStep(open, { state: "anonymous" }), {
 		kind: "sign-up",
+		invite: open,
 	});
 });
 
 test("asks someone whose account exists to sign in", () => {
-	assert.deepEqual(
-		inviteStep(invite({ hasAccount: true }), { state: "anonymous" }),
-		{ kind: "sign-in" },
-	);
+	const open = invite({ hasAccount: true });
+	assert.deepEqual(inviteStep(open, { state: "anonymous" }), {
+		kind: "sign-in",
+		invite: open,
+	});
 });
 
 test("offers to join when the invitee is signed in", () => {
 	const ben = userWith("Ben@Example.com");
-	assert.deepEqual(
-		inviteStep(invite({ hasAccount: true }), {
-			state: "signed-in",
-			user: ben,
-		}),
-		{ kind: "join", user: ben },
-	);
+	const open = invite({ hasAccount: true });
+	assert.deepEqual(inviteStep(open, { state: "signed-in", user: ben }), {
+		kind: "join",
+		invite: open,
+		user: ben,
+	});
 });
 
 test("names the mismatch when another account is signed in", () => {
 	const ana = userWith("ana@example.com");
-	assert.deepEqual(inviteStep(invite(), { state: "signed-in", user: ana }), {
+	const open = invite();
+	assert.deepEqual(inviteStep(open, { state: "signed-in", user: ana }), {
 		kind: "wrong-account",
+		invite: open,
 		user: ana,
 	});
 });
 
 test("says an expired or used invite is closed whoever opens it", () => {
 	const ben = userWith("ben@example.com");
+	assert.deepEqual(inviteStep({ state: "expired" }, { state: "anonymous" }), {
+		kind: "closed",
+		reason: "expired",
+	});
 	assert.deepEqual(
-		inviteStep(invite({ state: "expired" }), { state: "anonymous" }),
-		{ kind: "closed", reason: "expired" },
-	);
-	assert.deepEqual(
-		inviteStep(invite({ state: "accepted", hasAccount: true }), {
-			state: "signed-in",
-			user: ben,
-		}),
+		inviteStep({ state: "accepted" }, { state: "signed-in", user: ben }),
 		{ kind: "closed", reason: "accepted" },
 	);
 });

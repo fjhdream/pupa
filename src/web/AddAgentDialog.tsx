@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import type { AgentPlacement, Machine } from "../shared/api.ts";
 import { ClaudeModel, Handle, handleFromName } from "../shared/events.ts";
-import type { DeliveryId } from "../shared/ids.ts";
+import type { DeliveryId, MachineId } from "../shared/ids.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 import { LaptopIcon, ServerIcon } from "./icons.tsx";
@@ -11,44 +11,65 @@ import { type MachinesState, useMachines } from "./machines.ts";
 
 const defaultModel: ClaudeModel = "claude-opus-5-5";
 
-const placementKey = (placement: AgentPlacement) => {
-	switch (placement.kind) {
+type HostKey = "server" | MachineId;
+
+type Host = { kind: "server" } | { kind: "machine"; machine: Machine };
+
+const hostKey = (host: Host): HostKey => {
+	switch (host.kind) {
 		case "server":
 			return "server";
 		case "machine":
-			return placement.machineId;
+			return host.machine.id;
 		default: {
-			const _exhaustive: never = placement;
+			const _exhaustive: never = host;
 			return _exhaustive;
 		}
 	}
 };
 
-const onMachine = (machine: Machine): AgentPlacement => ({
-	kind: "machine",
-	machineId: machine.id,
-});
-
 const readyMachines = (state: MachinesState): readonly Machine[] =>
 	state.kind === "ready" ? state.machines : [];
 
-const choosePlacement = ({
+const chooseHost = ({
 	picked,
 	canUseServer,
 	machines,
 }: {
-	picked: AgentPlacement | null;
+	picked: HostKey | null;
 	canUseServer: boolean;
 	machines: readonly Machine[];
-}): AgentPlacement | null => {
-	const available = new Set([
-		...(canUseServer ? ["server"] : []),
-		...machines.map((machine) => machine.id),
-	]);
-	if (picked !== null && available.has(placementKey(picked))) return picked;
+}): Host | null => {
+	if (picked === "server" && canUseServer) return { kind: "server" };
+	const pickedMachine = machines.find((machine) => machine.id === picked);
+	if (pickedMachine !== undefined) {
+		return { kind: "machine", machine: pickedMachine };
+	}
 	if (canUseServer) return { kind: "server" };
 	const fallback = machines.find((machine) => machine.online) ?? machines[0];
-	return fallback === undefined ? null : onMachine(fallback);
+	return fallback === undefined ? null : { kind: "machine", machine: fallback };
+};
+
+const placementOf = (
+	host: Host,
+	consentedTo: MachineId | null,
+): AgentPlacement | null => {
+	switch (host.kind) {
+		case "server":
+			return { kind: "server" };
+		case "machine":
+			return consentedTo === host.machine.id
+				? {
+						kind: "machine",
+						machineId: host.machine.id,
+						acceptsRoomCommands: true,
+					}
+				: null;
+		default: {
+			const _exhaustive: never = host;
+			return _exhaustive;
+		}
+	}
 };
 
 const addErrorText = (error: ClientError) =>
@@ -96,6 +117,32 @@ const Choice = ({
 		</label>
 	);
 };
+
+const MachineConsent = ({
+	machine,
+	consented,
+	onConsent,
+}: {
+	machine: Machine;
+	consented: boolean;
+	onConsent: (consented: boolean) => void;
+}) => (
+	<div className="consent">
+		<p>
+			放在「{machine.name}」上后，这个 Agent
+			归整个交付使用。交付里的每个人，包括以后加入的人，都能 @
+			它在这台电脑上运行命令，花的是你的 Claude 额度。
+		</p>
+		<label className="consent-check">
+			<input
+				type="checkbox"
+				checked={consented}
+				onChange={(event) => onConsent(event.target.checked)}
+			/>
+			<span>我同意交付里的所有人让它在「{machine.name}」上运行命令</span>
+		</label>
+	</div>
+);
 
 const NoPlacement = ({
 	machines,
@@ -153,17 +200,15 @@ export const AddAgentDialog = ({
 	const [name, setName] = useState("Claude");
 	const [typedHandle, setTypedHandle] = useState<string | null>(null);
 	const [model, setModel] = useState<ClaudeModel>(defaultModel);
-	const [picked, setPicked] = useState<AgentPlacement | null>(null);
+	const [picked, setPicked] = useState<HostKey | null>(null);
+	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
 
 	const myMachines = readyMachines(machines);
-	const placement = choosePlacement({
-		picked,
-		canUseServer,
-		machines: myMachines,
-	});
-	const chosenKey = placement === null ? null : placementKey(placement);
+	const host = chooseHost({ picked, canUseServer, machines: myMachines });
+	const chosenKey = host === null ? null : hostKey(host);
+	const placement = host === null ? null : placementOf(host, consentedTo);
 	const handle = typedHandle ?? handleFromName(name) ?? "";
 	const handleMalformed = handle !== "" && !Handle.safeParse(handle).success;
 	const handleTaken = error !== null && isApiError(error, "handle_taken");
@@ -194,7 +239,8 @@ export const AddAgentDialog = ({
 			<form className="form" onSubmit={submit}>
 				<p className="dialog-lead">
 					Agent 是一个 Claude Code
-					会话，会自己运行命令；需要人工批准的操作会被拒绝。
+					会话，会自己运行命令。它只能改动工作目录里的文件，联网只能连软件包源和
+					GitHub；需要人工批准的操作会被拒绝。
 				</p>
 				<div className="field-row">
 					<label className="field">
@@ -263,7 +309,7 @@ export const AddAgentDialog = ({
 						<Choice
 							name={`${id}-host`}
 							checked={chosenKey === "server"}
-							onChoose={() => setPicked({ kind: "server" })}
+							onChoose={() => setPicked("server")}
 							icon={<ServerIcon />}
 							title="服务器"
 							detail="用服务器上的 Claude Code，在这个交付的工作目录里工作。"
@@ -274,7 +320,7 @@ export const AddAgentDialog = ({
 							key={machine.id}
 							name={`${id}-host`}
 							checked={chosenKey === machine.id}
-							onChoose={() => setPicked(onMachine(machine))}
+							onChoose={() => setPicked(machine.id)}
 							icon={<LaptopIcon />}
 							title={machine.name}
 							detail={
@@ -285,7 +331,7 @@ export const AddAgentDialog = ({
 							}
 						/>
 					))}
-					{placement === null ? (
+					{host === null ? (
 						<NoPlacement machines={machines} onOpenMachines={onOpenMachines} />
 					) : (
 						<button
@@ -297,6 +343,15 @@ export const AddAgentDialog = ({
 						</button>
 					)}
 				</fieldset>
+				{host?.kind === "machine" && (
+					<MachineConsent
+						machine={host.machine}
+						consented={consentedTo === host.machine.id}
+						onConsent={(consented) =>
+							setConsentedTo(consented ? host.machine.id : null)
+						}
+					/>
+				)}
 				{error !== null && !handleTaken && (
 					<p className="form-error" role="alert">
 						{addErrorText(error)}

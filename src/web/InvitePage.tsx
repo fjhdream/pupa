@@ -3,7 +3,7 @@ import type { InviteToken, InviteView, Session, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { inviteStep } from "./invite-step.ts";
+import { inviteStep, type OpenInvite } from "./invite-step.ts";
 import type { InviteRoute } from "./route.ts";
 
 type InviteLoad =
@@ -41,7 +41,7 @@ const Missing = ({ goHome }: { goHome: () => void }) => (
 	</AuthPage>
 );
 
-const Invitation = ({ invite }: { invite: InviteView }) => (
+const Invitation = ({ invite }: { invite: OpenInvite }) => (
 	<>
 		<strong>{invite.inviterName}</strong> 邀请你加入交付「
 		{invite.deliveryTitle}」。
@@ -121,7 +121,7 @@ const SignOutButton = ({
 	);
 };
 
-const OpenInvite = ({
+const InviteScreen = ({
 	token,
 	session,
 	onJoined,
@@ -168,23 +168,21 @@ const OpenInvite = ({
 		}
 	}
 
-	const { invite } = load;
-	const title = `加入「${invite.deliveryTitle}」`;
-	const step = inviteStep(invite, session);
+	const step = inviteStep(load.invite, session);
 	switch (step.kind) {
 		case "sign-up":
 			return (
 				<AuthPage
-					title={title}
+					title={`加入「${step.invite.deliveryTitle}」`}
 					lead={
 						<p>
-							<Invitation invite={invite} />
+							<Invitation invite={step.invite} />
 							创建你的 Pupa 账号后就能进入。
 						</p>
 					}
 				>
 					<AccountForm
-						fixedEmail={invite.email}
+						fixedEmail={step.invite.email}
 						submitLabel="创建账号并加入"
 						pendingLabel="正在创建…"
 						onSubmit={async ({ displayName, password }) => {
@@ -205,16 +203,16 @@ const OpenInvite = ({
 		case "sign-in":
 			return (
 				<AuthPage
-					title={title}
+					title={`加入「${step.invite.deliveryTitle}」`}
 					lead={
 						<p>
-							<Invitation invite={invite} />
+							<Invitation invite={step.invite} />
 							这个邮箱已经有 Pupa 账号，登录后就会加入。
 						</p>
 					}
 				>
 					<SignInForm
-						fixedEmail={invite.email}
+						fixedEmail={step.invite.email}
 						submitLabel="登录并加入"
 						pendingLabel="正在登录…"
 						onSubmit={async (credentials) => {
@@ -235,10 +233,10 @@ const OpenInvite = ({
 		case "join":
 			return (
 				<AuthPage
-					title={title}
+					title={`加入「${step.invite.deliveryTitle}」`}
 					lead={
 						<p>
-							<Invitation invite={invite} />
+							<Invitation invite={step.invite} />
 							你现在登录的是 {step.user.email}。
 						</p>
 					}
@@ -252,10 +250,11 @@ const OpenInvite = ({
 					title="这个邀请发给了另一个邮箱"
 					lead={
 						<p>
-							邀请是发给 <strong>{invite.email}</strong> 的，你现在登录的是{" "}
-							<strong>{step.user.email}</strong>。退出登录后，用 {invite.email}{" "}
-							{invite.hasAccount ? "登录" : "创建账号"}，就能加入「
-							{invite.deliveryTitle}」。
+							邀请是发给 <strong>{step.invite.email}</strong> 的，你现在登录的是{" "}
+							<strong>{step.user.email}</strong>。退出登录后，用{" "}
+							{step.invite.email} {step.invite.hasAccount ? "登录" : "创建账号"}
+							，就能加入「
+							{step.invite.deliveryTitle}」。
 						</p>
 					}
 				>
@@ -269,11 +268,7 @@ const OpenInvite = ({
 			return step.reason === "expired" ? (
 				<AuthPage
 					title="邀请已过期"
-					lead={
-						<p>
-							这个邀请链接已经过期了。请 {invite.inviterName} 给你发一个新的。
-						</p>
-					}
+					lead={<p>这个邀请链接已经失效了。请向邀请你的人要一个新的。</p>}
 				>
 					<HomeLink goHome={goHome} />
 				</AuthPage>
@@ -282,8 +277,7 @@ const OpenInvite = ({
 					title="邀请已经用过了"
 					lead={
 						<p>
-							这个邀请链接已经被用过，不能再用了。如果是你接受的，登录后就能在交付列表里找到「
-							{invite.deliveryTitle}」。
+							这个邀请链接已经被用过，不能再用了。如果是你接受的，登录后就能在交付列表里找到那个交付。
 						</p>
 					}
 				>
@@ -307,7 +301,7 @@ export const InvitePage = ({
 			return <Missing goHome={actions.goHome} />;
 		case "invite":
 			return (
-				<OpenInvite
+				<InviteScreen
 					key={route.token}
 					token={route.token}
 					session={session}

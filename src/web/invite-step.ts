@@ -1,11 +1,31 @@
 import type { InviteView, Session, User } from "../shared/api.ts";
 
+export type OpenInvite = Extract<InviteView, { state: "open" }>;
+
 export type InviteStep =
-	| { kind: "closed"; reason: "expired" | "accepted" }
-	| { kind: "sign-up" }
-	| { kind: "sign-in" }
-	| { kind: "join"; user: User }
-	| { kind: "wrong-account"; user: User };
+	| { kind: "closed"; reason: Exclude<InviteView["state"], "open"> }
+	| { kind: "sign-up"; invite: OpenInvite }
+	| { kind: "sign-in"; invite: OpenInvite }
+	| { kind: "join"; invite: OpenInvite; user: User }
+	| { kind: "wrong-account"; invite: OpenInvite; user: User };
+
+const openStep = (invite: OpenInvite, session: Session): InviteStep => {
+	switch (session.state) {
+		case "signed-in":
+			return session.user.email === invite.email
+				? { kind: "join", invite, user: session.user }
+				: { kind: "wrong-account", invite, user: session.user };
+		case "setup":
+		case "anonymous":
+			return invite.hasAccount
+				? { kind: "sign-in", invite }
+				: { kind: "sign-up", invite };
+		default: {
+			const _exhaustive: never = session;
+			return _exhaustive;
+		}
+	}
+};
 
 export const inviteStep = (
 	invite: InviteView,
@@ -16,22 +36,9 @@ export const inviteStep = (
 		case "accepted":
 			return { kind: "closed", reason: invite.state };
 		case "open":
-			break;
+			return openStep(invite, session);
 		default: {
-			const _exhaustive: never = invite.state;
-			return _exhaustive;
-		}
-	}
-	switch (session.state) {
-		case "signed-in":
-			return session.user.email === invite.email
-				? { kind: "join", user: session.user }
-				: { kind: "wrong-account", user: session.user };
-		case "setup":
-		case "anonymous":
-			return invite.hasAccount ? { kind: "sign-in" } : { kind: "sign-up" };
-		default: {
-			const _exhaustive: never = session;
+			const _exhaustive: never = invite;
 			return _exhaustive;
 		}
 	}

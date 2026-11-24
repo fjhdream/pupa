@@ -121,7 +121,7 @@ const StatusIcon = ({ state }: { state: RunState }) => {
 const FailureNote = ({ failure }: { failure: RunFailure }) => (
 	<div className="run-error">
 		<p>{failureSentence(failure)}</p>
-		{failure.reason === "agent" && (
+		{"detail" in failure && (
 			<p className="run-error-detail">{failure.detail}</p>
 		)}
 	</div>

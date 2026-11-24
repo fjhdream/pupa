@@ -1940,6 +1940,40 @@ textarea.input {
 	line-height: 1.65;
 }
 
+.consent {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px 14px;
+	border: 1px solid color-mix(in srgb, var(--warning) 35%, var(--border));
+	border-radius: var(--radius);
+	background: var(--warning-soft);
+}
+
+.consent p {
+	margin: 0;
+	color: var(--warning);
+	font-size: 13px;
+	line-height: 1.65;
+}
+
+.consent-check {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 1.55;
+	cursor: pointer;
+}
+
+.consent-check input {
+	flex: none;
+	margin: 3px 0 0;
+	accent-color: var(--accent-fill);
+}
+
 @media (max-width: 760px) {
 	:root {
 		--gutter: 0px;
