@@ -17,6 +17,10 @@ const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
 const postTimeoutMs = 30_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
+const maxJobs = 8;
+const maxResultTextBytes = 128 * 1024;
+export const maxFrameChars = 8 * 1024 * 1024;
+const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes / 1024} kB of text to Pupa.]`;
 
 export type MachineOptions = {
 	serverUrl: string;
@@ -48,23 +52,39 @@ export class MachineReplacedError extends Error {
 	}
 }
 
-type Delivery = "delivered" | "refused" | "undelivered";
+type Delivery =
+	| { kind: "delivered" }
+	| { kind: "refused"; status: number }
+	| { kind: "undelivered" };
+
+const frameTooLarge = () =>
+	new Error(
+		`The server sent a stream frame longer than ${maxFrameChars} characters.`,
+	);
 
 async function* frameData(
 	body: NonNullable<Response["body"]>,
 ): AsyncGenerator<string> {
 	let buffer = "";
 	for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
-		const frames = `${buffer}${chunk}`.split("\n\n");
-		buffer = frames.pop() ?? "";
-		for (const frame of frames) {
-			const data = frame
+		const from = Math.max(0, buffer.length - 1);
+		buffer += chunk;
+		for (
+			let end = buffer.indexOf("\n\n", from);
+			end !== -1;
+			end = buffer.indexOf("\n\n")
+		) {
+			if (end > maxFrameChars) throw frameTooLarge();
+			const data = buffer
+				.slice(0, end)
 				.split("\n")
 				.filter((line) => line.startsWith("data:"))
 				.map((line) => line.slice(5).replace(/^ /, ""))
 				.join("\n");
+			buffer = buffer.slice(end + 2);
 			if (data !== "") yield data;
 		}
+		if (buffer.length > maxFrameChars) throw frameTooLarge();
 	}
 }
 
@@ -76,7 +96,43 @@ const parseEvent = (data: string): MachineEvent | undefined => {
 	}
 };
 
-const createStepSender = (send: (steps: RunStep[]) => Promise<void>) => {
+const encoder = new TextEncoder();
+const jsonBytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
+
+const fitted = (text: string): string => {
+	if (jsonBytes(text) <= maxResultTextBytes) return text;
+	let room = maxResultTextBytes - jsonBytes(cutNotice);
+	for (;;) {
+		const { read } = encoder.encodeInto(text, new Uint8Array(room));
+		const cut = `${text.slice(0, read)}${cutNotice}`;
+		const size = jsonBytes(cut);
+		if (size <= maxResultTextBytes) return cut;
+		room = Math.min(room - 1, Math.floor((room * maxResultTextBytes) / size));
+	}
+};
+
+const fit = (result: MachineResultRequest): MachineResultRequest => {
+	switch (result.kind) {
+		case "replied":
+			return { kind: "replied", reply: fitted(result.reply) };
+		case "failed":
+			return {
+				kind: "failed",
+				failure: { ...result.failure, detail: fitted(result.failure.detail) },
+			};
+		default: {
+			const _exhaustive: never = result;
+			return _exhaustive;
+		}
+	}
+};
+
+const failure = (detail: string): MachineResultRequest => ({
+	kind: "failed",
+	failure: { reason: "agent", detail },
+});
+
+const createStepSender = (send: (steps: RunStep[]) => Promise<unknown>) => {
 	let waiting: RunStep[] = [];
 	let flight: Promise<void> | undefined;
 	const pump = async () => {
@@ -121,37 +177,64 @@ export const runMachine = async ({
 	const postOnce = async (
 		path: string,
 		body: unknown,
-	): Promise<Delivery | "retry"> => {
+	): Promise<Delivery | { kind: "retry" }> => {
 		try {
 			const response = await fetch(new URL(path, serverUrl), {
 				method: "POST",
 				headers: { authorization, "content-type": "application/json" },
 				body: JSON.stringify(body),
+				redirect: "error",
 				signal: AbortSignal.timeout(postTimeoutMs),
 			});
 			await response.body?.cancel();
-			if (response.ok) return "delivered";
-			if (response.status === 429 || response.status >= 500) {
-				log.error("machine.post_failed", { path, status: response.status });
-				return "retry";
+			const { status } = response;
+			if (response.ok) return { kind: "delivered" };
+			if (status === 429 || status >= 500) {
+				log.error("machine.post_failed", { path, status });
+				return { kind: "retry" };
 			}
-			log.error("machine.post_refused", { path, status: response.status });
-			return "refused";
+			log.error("machine.post_refused", { path, status });
+			return { kind: "refused", status };
 		} catch (error) {
 			log.error("machine.post_failed", { path, error });
-			return "retry";
+			return { kind: "retry" };
 		}
 	};
 
 	const post = async (path: string, body: unknown): Promise<Delivery> => {
 		for (const delayMs of [...retryDelaysMs, undefined]) {
 			const outcome = await postOnce(path, body);
-			if (outcome !== "retry") return outcome;
+			if (outcome.kind !== "retry") return outcome;
 			if (delayMs === undefined || signal.aborted) break;
 			log.info("machine.post_retrying", { path, inMs: delayMs });
 			await sleep(delayMs, undefined, { signal }).catch(() => {});
 		}
-		return "undelivered";
+		return { kind: "undelivered" };
+	};
+
+	const settle = async (
+		runId: RunId,
+		result: MachineResultRequest,
+		dropConnection: () => void,
+	) => {
+		const path = paths.machineResult(runId);
+		const notWaiting = (delivery: Delivery) =>
+			delivery.kind === "refused" && delivery.status === 404;
+		let delivery = await post(path, result);
+		if (delivery.kind === "refused" && !notWaiting(delivery)) {
+			delivery = await post(
+				path,
+				failure(
+					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
+				),
+			);
+		}
+		if (delivery.kind === "delivered" || notWaiting(delivery)) return;
+		log.error("machine.result_undelivered", {
+			runId,
+			hint: "Reconnecting, so the server fails this run instead of waiting for it.",
+		});
+		dropConnection();
 	};
 
 	const runJob = async (
@@ -159,9 +242,9 @@ export const runMachine = async ({
 		jobSignal: AbortSignal,
 		dropConnection: () => void,
 	) => {
-		const steps = createStepSender(async (batch) => {
-			await post(paths.machineSteps(job.runId), { steps: batch });
-		});
+		const steps = createStepSender((batch) =>
+			post(paths.machineSteps(job.runId), { steps: batch }),
+		);
 		log.info("machine.job_started", { runId: job.runId });
 		const result = await hidingWorkspace(runners[job.agent.runner])(
 			{
@@ -187,14 +270,12 @@ export const runMachine = async ({
 			result: jobSignal.aborted ? "aborted" : result.kind,
 		});
 		if (jobSignal.aborted) return;
-		const delivery = await post(paths.machineResult(job.runId), result);
-		if (delivery === "undelivered") {
-			log.error("machine.result_undelivered", {
-				runId: job.runId,
-				hint: "Reconnecting, so the server fails this run instead of waiting for it.",
-			});
-			dropConnection();
-		}
+		await settle(job.runId, fit(result), dropConnection);
+	};
+
+	const track = (work: Promise<void>) => {
+		const done = work.finally(() => settling.delete(done));
+		settling.add(done);
 	};
 
 	const handle = (
@@ -205,17 +286,19 @@ export const runMachine = async ({
 			case "job": {
 				const { runId } = event.job;
 				if (jobs.has(runId)) return "listening";
+				if (jobs.size >= maxJobs) {
+					log.error("machine.busy", { runId, running: jobs.size });
+					const busy = `This machine is already running ${maxJobs} jobs, the most it runs at once. Try again when one of them finishes.`;
+					track(settle(runId, failure(busy), dropConnection));
+					return "listening";
+				}
 				const controller = new AbortController();
 				jobs.set(runId, controller);
-				const done = runJob(
-					event.job,
-					controller.signal,
-					dropConnection,
-				).finally(() => {
-					jobs.delete(runId);
-					settling.delete(done);
-				});
-				settling.add(done);
+				track(
+					runJob(event.job, controller.signal, dropConnection).finally(() =>
+						jobs.delete(runId),
+					),
+				);
 				return "listening";
 			}
 			case "cancel":
@@ -239,6 +322,7 @@ export const runMachine = async ({
 		try {
 			response = await fetch(new URL(paths.machineJobs, serverUrl), {
 				headers: { authorization, accept: "text/event-stream" },
+				redirect: "error",
 				signal: AbortSignal.any([signal, connection.signal]),
 			});
 		} catch (error) {
@@ -265,6 +349,7 @@ export const runMachine = async ({
 				log.error("machine.stream_failed", { error });
 			}
 		} finally {
+			dropConnection();
 			for (const controller of jobs.values()) controller.abort();
 		}
 		log.info("machine.disconnected", { serverUrl });
