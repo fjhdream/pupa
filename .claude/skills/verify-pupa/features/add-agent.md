@@ -1,14 +1,14 @@
 # Add an agent
 
-A user adds an agent to a delivery by giving it a name, a handle to mention it by, and a model. The agent then appears in the member list and can be assigned work.
+A person in a delivery adds an agent by giving it a name, a handle to mention it by, a model, and a place to run. The agent then appears in the member panel and can be assigned work.
 
 ## Sub-features
 
-- `agent-add` adds an agent and announces it in the timeline with its model.
-- `agent-defaults` opens the dialog with the name `Claude`, the handle `claude`, and the model Opus 5.5.
+- `agent-add` adds an agent and announces it in the timeline with its model and where it runs.
+- `agent-defaults` opens the dialog with the name `Claude`, the handle `claude`, the model Opus 5.5, and, for the owner, the place `服务器`.
 - `agent-handle` derives the handle from the name until the user edits the handle.
 - `agent-taken` rejects a handle another member has, beside the field.
-- `agent-roster` shows the agent in the header's member list.
+- `agent-roster` counts the agent on the header's `成员（N）` button and lists it in the member panel.
 
 ## How to get to it (user POV)
 
@@ -19,20 +19,23 @@ A user adds an agent to a delivery by giving it a name, a handle to mention it b
 
 Preconditions:
 
-- A room is open. Create one through the browser or over HTTP.
+- A room is open that Operator owns. Create one through the browser or over HTTP.
 
-- **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. A dialog named `添加 Agent` appears.
+In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
+
+- **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. `dialog` appears.
 - **Open from the callout.** Call `page.locator(".callout").getByRole("button", { name: "添加 Agent" }).click()`. The same dialog appears.
-- **Check the defaults.** With `dialog = page.getByRole("dialog", { name: "添加 Agent" })`, `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, and `dialog.getByLabel("模型")` has `claude-opus-5-5`.
+- **Check the defaults.** `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, `dialog.getByLabel("模型")` has `claude-opus-5-5`, and `dialog.getByRole("radio", { name: "服务器" })` is checked.
 - **Choose a model.** Call `dialog.getByLabel("模型").selectOption({ label: "Haiku 5.5" })`.
-- **Add.** With the name and the handle still at their defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5`. The callout `这个交付还没有 Agent` is gone. `page.getByRole("list", { name: "成员" }).getByRole("listitem")` has one more item.
-- **Reject a taken handle.** Open the dialog again and add with the defaults. `提及名` has `aria-invalid="true"`, and the dialog contains `@claude 已经被这个交付的成员占用了`. Filling `提及名` with `claude-2` sets `aria-invalid="false"`. Close with `page.keyboard.press("Escape")`.
+- **Add.** With the name and the handle still at their defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5 · 在服务器上运行`. The callout `这个交付还没有 Agent` is gone. The header button `成员（1）` becomes `成员（2）`.
+- **See it in the panel.** Call `page.getByRole("button", { name: "成员（2）" }).click()`. `page.getByRole("dialog", { name: "成员" }).getByRole("list", { name: "Agent" }).getByRole("listitem")` has one item that contains `Claude`, `@claude`, `服务器`, and `Haiku 5.5`. `Escape` closes the panel.
+- **Reject a taken handle.** Open the dialog again and add with the defaults. `提及名` has `aria-invalid="true"`, and `dialog` contains `@claude 已经被这个交付的成员占用了`. Filling `提及名` with `claude-2` sets `aria-invalid="false"`. Close with `page.keyboard.press("Escape")`.
 - **Derive the handle.** In a newly opened dialog, call `dialog.getByLabel("名称").fill("Code Reviewer")` before you touch `提及名`. `提及名` becomes `code-reviewer`. After `dialog.getByLabel("提及名").fill("rev")`, changing the name leaves `rev` in place. Close with `page.keyboard.press("Escape")` so the edited agent is not added.
-- **Proof.** Call `evidence()` on the filled dialog and on the room after the join line appears. `pupa-verify timeline <delivery id>` shows `member.joined agent @claude`.
+- **Proof.** Call `evidence()` on the filled dialog and on the room after the join line appears. `pupa-verify timeline <delivery id>` shows `member.joined agent @claude on the server`.
 
 ## Gotchas
 
+- Only the owner sees the `服务器` radio. A member places an agent on one of their own machines, as [Run an agent on a machine](./run-on-a-machine.md) shows.
 - The dialog keeps what you typed until it closes. Add the agent the later steps rely on from a newly opened dialog.
 - A room with no agent has two `添加 Agent` buttons, and the dialog's submit button has the same name. Scope each locator to `.room-header`, `.callout`, or the dialog.
-- In live mode the model decides the cost. Choose `Haiku 5.5` unless the claim is about another model.
 - The handle is what `@` matches. Recipes in the other feature files assume the handle `claude` and the name `Claude`.
