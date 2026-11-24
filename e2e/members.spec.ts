@@ -1,12 +1,25 @@
+import type { Page } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
-import { expect, test } from "./people.ts";
+import { expect, inviteLink, test, uniqueEmail } from "./people.ts";
 import {
+	addAgent,
 	createDelivery,
 	createRoomWithAgent,
+	messageFrom,
 	roomTitle,
+	send,
 	shot,
 } from "./room.ts";
+
+const signIn = async (page: Page, email: string) => {
+	await page.getByLabel("邮箱").fill(email);
+	await page.getByLabel("密码").fill(e2e.password);
+	await page.getByRole("button", { name: "登录", exact: true }).click();
+	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
+		email,
+	);
+};
 
 test("a member sees only the deliveries they belong to", async ({
 	request,
@@ -115,4 +128,101 @@ test("only the owner invites people, and only an administrator places agents on 
 	await shot(page, "members-05-panel-dark");
 	await page.keyboard.press("Escape");
 	await expect(panel).toBeHidden();
+});
+
+test("the next person to sign in on the same browser sees none of the first person's deliveries", async ({
+	request,
+	people,
+}) => {
+	const anaOnly = await createDelivery(request, "只有 Ana 在的交付");
+	const shared = await createDelivery(request, "Ana 和 Ben 的交付");
+	const ben = await people.join(shared, "Ben Okafor");
+	const secret = "这句话只有 Ana 看得到";
+
+	const page = await people.open();
+	await page.goto("/");
+	await signIn(page, e2e.ana.email);
+	const nav = page.getByRole("navigation", { name: "交付" });
+	await nav.getByRole("link", { name: anaOnly.title }).click();
+	await send(page, secret);
+	await expect(messageFrom(page, secret)).toBeVisible();
+	await nav.getByRole("link", { name: shared.title }).click();
+	await expect(roomTitle(page, shared.title)).toBeVisible();
+	await page
+		.getByRole("region", { name: "当前账号" })
+		.getByRole("button", { name: "退出登录" })
+		.click();
+
+	await signIn(page, ben.email);
+	await expect(nav.getByRole("link")).toHaveText([/Ana 和 Ben 的交付/]);
+	await page.goBack();
+	await expect(page).toHaveURL(`/d/${anaOnly.id}`);
+	const missing = page.getByRole("heading", {
+		level: 1,
+		name: "找不到这个交付",
+	});
+	await expect(missing).toBeVisible();
+	await expect(page.locator("body")).not.toContainText(anaOnly.title);
+	await expect(page.locator("body")).not.toContainText(secret);
+
+	await page.goto(`/d/${anaOnly.id}`);
+	await expect(missing).toBeVisible();
+	await expect(page.locator("body")).not.toContainText(anaOnly.title);
+	await expect(page.locator("body")).not.toContainText(secret);
+});
+
+test("with an agent on the server, the owner who is not an administrator reads why they cannot invite, and the administrator invites", async ({
+	page,
+	request,
+	people,
+}) => {
+	const ben = await people.join(
+		await createDelivery(request, "Ben 的第一个交付"),
+		"Ben Okafor",
+	);
+	const delivery = await createDelivery(ben.page.request, "Ben 建的交付");
+	await page.goto(
+		await inviteLink(ben.page.request, delivery.id, e2e.ana.email),
+	);
+	await page
+		.getByRole("region", { name: `加入「${delivery.title}」` })
+		.getByRole("button", { name: "加入交付" })
+		.click();
+	await expect(roomTitle(page, delivery.title)).toBeVisible();
+	const pending = await inviteLink(
+		ben.page.request,
+		delivery.id,
+		uniqueEmail("Carol"),
+	);
+	await ben.page.goto(`/d/${delivery.id}`);
+	const benInvites = ben.page.getByRole("button", { name: "邀请成员" });
+	const anaInvites = page.getByRole("button", { name: "邀请成员" });
+	await expect(benInvites).toBeVisible();
+	await expect(anaInvites).toHaveCount(0);
+
+	await addAgent(request, delivery.id);
+	await expect(benInvites).toHaveCount(0);
+	await expect(anaInvites).toBeVisible();
+	await ben.page.getByRole("button", { name: "成员（3）" }).click();
+	await expect(ben.page.getByRole("dialog", { name: "成员" })).toContainText(
+		"这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。",
+	);
+	await shot(ben.page, "members-06-owner-cannot-invite");
+
+	const carol = await people.open();
+	await carol.goto(pending);
+	await expect(
+		carol.getByRole("heading", { level: 1, name: "邀请已过期" }),
+	).toBeVisible();
+	for (const named of [delivery.title, "Ben Okafor", ben.email]) {
+		await expect(carol.locator("body")).not.toContainText(named);
+	}
+
+	await anaInvites.click();
+	const dialog = page.getByRole("dialog", { name: "邀请成员" });
+	await dialog.getByLabel("邮箱").fill(uniqueEmail("Dana"));
+	await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+	await expect(dialog.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
+		/\/invite\/inv_/,
+	);
 });

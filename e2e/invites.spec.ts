@@ -35,6 +35,14 @@ test("someone who has an account accepts an invite by signing in, and the link i
 	await expect(
 		later.getByRole("heading", { level: 1, name: "邀请已经用过了" }),
 	).toBeVisible();
+	for (const named of [
+		second.title,
+		e2e.ana.displayName,
+		e2e.ana.email,
+		ben.email,
+	]) {
+		await expect(later.locator("body")).not.toContainText(named);
+	}
 	await shot(later, "invite-03-used");
 	await later.getByRole("link", { name: "回到首页" }).click();
 	await expect(later).toHaveURL("/");
