@@ -2,7 +2,7 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
-import { claudeCodeRunner } from "./runners/claude-code.ts";
+import { createClaudeCodeRunner } from "./runners/claude-code.ts";
 import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
 
 const log = createLogger();
@@ -17,7 +17,13 @@ const open = () => {
 	try {
 		return createApp({
 			dataDir: config.dataDir,
-			runners: { "claude-code": claudeCodeRunner },
+			runners: {
+				"claude-code": createClaudeCodeRunner({
+					denyRead: [config.dataDir],
+					allowRead: config.agentAllowRead,
+					allowDomains: config.agentAllowDomains,
+				}),
+			},
 			host: config.host,
 			publicUrl: config.publicUrl,
 			log,

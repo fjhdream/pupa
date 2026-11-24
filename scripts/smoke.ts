@@ -6,7 +6,7 @@ import { type ServerType, serve } from "@hono/node-server";
 import { runMachine } from "../src/machine/run-machine.ts";
 import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
-import { claudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
 import { DeliveryRecord } from "../src/server/store.ts";
 import {
 	type AddAgentRequest,
@@ -63,9 +63,15 @@ const summarize = (event: TimelineEvent): string => {
 
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
+const isolation = { denyRead: [], allowRead: [], allowDomains: [] };
 const pupa = createApp({
 	dataDir,
-	runners: { "claude-code": claudeCodeRunner },
+	runners: {
+		"claude-code": createClaudeCodeRunner({
+			...isolation,
+			denyRead: [dataDir],
+		}),
+	},
 	log,
 });
 const { server, port } = await new Promise<{
@@ -245,7 +251,7 @@ try {
 		serverUrl: base,
 		token: created.token,
 		workspaceDir: machineDir,
-		runners: { "claude-code": claudeCodeRunner },
+		runners: { "claude-code": createClaudeCodeRunner(isolation) },
 		log,
 		signal: stopping.signal,
 	});
