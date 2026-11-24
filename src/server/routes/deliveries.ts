@@ -153,11 +153,14 @@ export const deliveryRoutes = (
 
 	app.post(
 		"/api/deliveries/:id/agents",
-		seated(async (c, { room, member }) => {
+		seated(async (c, { user, room, member }) => {
 			const body = await parseBody(c, AddAgentRequest);
 			if (!body.ok) return body.response;
-			const decision = addAgent(room.state(), member, body.value, (id) =>
-				store.machine(id),
+			const decision = addAgent(
+				room.state(),
+				{ member, isAdmin: user.isAdmin },
+				body.value,
+				(id) => store.machine(id),
 			);
 			if (!decision.ok) return refuse(c, decision.rejection);
 			room.append(decision.events);

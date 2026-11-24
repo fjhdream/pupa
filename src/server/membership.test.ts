@@ -475,3 +475,37 @@ test("who may act in a delivery", async (t) => {
 	);
 	assert.equal(cancelled.length, 2);
 });
+
+test("only an administrator places an agent on the server, even in a delivery someone else owns", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const first = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, first.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const own = await createDelivery(bo.client, { title: "Bo's own" });
+	const onServer = {
+		handle: "claude",
+		displayName: "Claude",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	};
+
+	await expectError(
+		await bo.client.post(paths.agents(own.id), onServer),
+		403,
+		"forbidden",
+	);
+	const { token } = await invite(bo.client, own.id, ana.user.email);
+	assert.equal((await ana.client.post(paths.acceptInvite(token))).status, 200);
+	assert.equal(
+		(await ana.client.post(paths.agents(own.id), onServer)).status,
+		201,
+	);
+	assert.equal(
+		(await say(bo.client, own.id, "@claude hello")).length > 0,
+		true,
+	);
+});

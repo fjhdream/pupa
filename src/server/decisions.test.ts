@@ -73,7 +73,7 @@ const humanAt = (state: RoomState, index: number): HumanMember => {
 const joinAgent = (state: RoomState, handle: string) => {
 	const decision = addAgent(
 		state,
-		ana,
+		{ member: ana, isAdmin: true },
 		{
 			handle: Handle.parse(handle),
 			displayName: handle,
@@ -154,7 +154,7 @@ test("adding an agent emits its member.joined with its host", () => {
 	};
 	const decision = addAgent(
 		room,
-		ana,
+		{ member: ana, isAdmin: true },
 		{
 			handle: Handle.parse("claude"),
 			displayName: "Claude",
@@ -187,6 +187,34 @@ test("adding an agent emits its member.joined with its host", () => {
 	]);
 });
 
+test("only an administrator places an agent on the server, whatever their role", () => {
+	const onServer = {
+		handle: Handle.parse("claude"),
+		displayName: "Claude",
+		model: "claude-haiku-5-5" as const,
+		host: { kind: "server" as const },
+	};
+	const bo = humanAt(
+		apply(room, join(room, { ...anaUser, id: newId.user() }).events),
+		1,
+	);
+
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: false }, onServer, () => undefined),
+		{
+			ok: false,
+			rejection: {
+				kind: "admin_only",
+				action: "add an agent that runs on the server",
+			},
+		},
+	);
+	assert.equal(bo.role, "member");
+	assert.ok(
+		addAgent(room, { member: bo, isAdmin: true }, onServer, () => undefined).ok,
+	);
+});
+
 test("adding an agent with a handle already in the room is rejected", () => {
 	const { state } = joinAgent(room, "claude");
 
@@ -194,7 +222,7 @@ test("adding an agent with a handle already in the room is rejected", () => {
 		assert.deepEqual(
 			addAgent(
 				state,
-				ana,
+				{ member: ana, isAdmin: true },
 				{
 					handle: Handle.parse(handle),
 					displayName: "Someone",

@@ -53,7 +53,7 @@ const choosePlacement = ({
 
 const addErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "不能把 Agent 放在这里：只有交付的所有者能用服务器，其他成员只能用自己的机器。"
+		? "不能把 Agent 放在这里：只有管理员能用服务器，其他人只能用自己的机器。"
 		: errorText(error);
 
 const Choice = ({
@@ -117,8 +117,8 @@ const NoPlacement = ({
 			return (
 				<div className="choice-empty">
 					<p>
-						你还没有可以运行 Agent 的机器。只有交付的所有者能把 Agent
-						放在服务器上，其他成员要先在「我的机器」里添加自己的电脑。
+						你还没有可以运行 Agent 的机器。只有管理员能把 Agent
+						放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
 					</p>
 					<button
 						type="button"

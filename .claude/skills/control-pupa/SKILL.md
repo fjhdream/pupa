@@ -43,7 +43,7 @@ pupa-ctl --session ben --url <app> join <link>  # <app> is the app line of `pupa
 pupa-ctl --session ben send @claude 看一下
 ```
 
-`join` creates the account on the invite page, or signs in when the email has one, and joins the delivery. `sign-out` and `sign-in <email>` switch who a session is. Accounts that pupa-ctl creates or signs in to use the password `pupa-ctl-password` unless you pass `--password`. `add-agent --on server` or `--on <machine name>` chooses where the agent runs. Only a delivery's owner can choose `server`, and a machine appears only to the person who added it in `我的机器`.
+`join` creates the account on the invite page, or signs in when the email has one, and joins the delivery. `sign-out` and `sign-in <email>` switch who a session is. Accounts that pupa-ctl creates or signs in to use the password `pupa-ctl-password` unless you pass `--password`. `add-agent --on server` or `--on <machine name>` chooses where the agent runs. Only an administrator can choose `server`, and a machine appears only to the person who added it in `我的机器`.
 
 ## Things that bite
 

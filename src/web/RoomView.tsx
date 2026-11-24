@@ -122,7 +122,7 @@ export const RoomView = ({
 			{dialog === "add-agent" && (
 				<AddAgentDialog
 					deliveryId={delivery.id}
-					canUseServer={isOwner}
+					canUseServer={me.isAdmin}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

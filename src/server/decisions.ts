@@ -175,23 +175,25 @@ export const inviteTo = (
 	return { ok: true };
 };
 
+export type Caller = { member: HumanMember; isAdmin: boolean };
+
 const hostFor = (
-	by: HumanMember,
+	by: Caller,
 	request: AddAgentRequest,
 	machineOf: (id: MachineId) => MachineRecord | undefined,
 ): { ok: true; host: AgentHost } | Rejected => {
 	const placement = request.host;
 	switch (placement.kind) {
 		case "server":
-			return by.role === "owner"
+			return by.isAdmin
 				? { ok: true, host: { kind: "server" } }
 				: reject({
-						kind: "owner_only",
+						kind: "admin_only",
 						action: "add an agent that runs on the server",
 					});
 		case "machine": {
 			const machine = machineOf(placement.machineId);
-			return machine?.ownerId === by.userId
+			return machine?.ownerId === by.member.userId
 				? {
 						ok: true,
 						host: {
@@ -211,7 +213,7 @@ const hostFor = (
 
 export const addAgent = (
 	state: RoomState,
-	by: HumanMember,
+	by: Caller,
 	request: AddAgentRequest,
 	machineOf: (id: MachineId) => MachineRecord | undefined,
 ): Decision<MemberId> => {

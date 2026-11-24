@@ -28,7 +28,7 @@ test("a member sees only the deliveries they belong to", async ({
 	await shot(ben.page, "members-01-not-found");
 });
 
-test("only the owner invites people and places agents on the server", async ({
+test("only the owner invites people, and only an administrator places agents on the server", async ({
 	page,
 	request,
 	people,
@@ -46,9 +46,7 @@ test("only the owner invites people and places agents on the server", async ({
 		.click();
 	const benDialog = ben.page.getByRole("dialog", { name: "添加 Agent" });
 	const benPlaces = benDialog.getByRole("group", { name: "运行位置" });
-	await expect(benPlaces).toContainText(
-		"只有交付的所有者能把 Agent 放在服务器上",
-	);
+	await expect(benPlaces).toContainText("只有管理员能把 Agent 放在服务器上");
 	await expect(benPlaces.getByRole("radio")).toHaveCount(0);
 	await expect(
 		benDialog.getByRole("button", { name: "添加 Agent" }),
@@ -70,6 +68,21 @@ test("only the owner invites people and places agents on the server", async ({
 	const benNewDelivery = ben.page.getByRole("dialog", { name: "新建交付" });
 	await expect(benNewDelivery.getByLabel("标题")).toBeVisible();
 	await expect(benNewDelivery.getByLabel("工作目录")).toHaveCount(0);
+	await benNewDelivery.getByLabel("标题").fill("Ben 自己的交付");
+	await benNewDelivery.getByRole("button", { name: "创建交付" }).click();
+	await expect(
+		ben.page.getByRole("heading", { level: 1, name: "Ben 自己的交付" }),
+	).toBeVisible();
+	await expect(
+		ben.page.getByRole("button", { name: "邀请成员" }),
+	).toBeVisible();
+	await ben.page
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	await expect(
+		benDialog.getByRole("group", { name: "运行位置" }).getByRole("radio"),
+	).toHaveCount(0);
 	await ben.page.keyboard.press("Escape");
 
 	await page.goto(`/d/${delivery.id}`);
