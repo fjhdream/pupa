@@ -161,10 +161,32 @@ test("the window background follows the page in light and dark", async () => {
 			nativeTheme.themeSource = theme;
 		}, theme);
 
+	const pageBackground = async () => {
+		const colour = z.string().parse(
+			await window.evaluate(`(() => {
+				const probe = document.createElement("div");
+				probe.style.color = "var(--bg)";
+				document.body.append(probe);
+				const colour = getComputedStyle(probe).color;
+				probe.remove();
+				return colour;
+			})()`),
+		);
+		const channels = (colour.match(/\d+/g) ?? []).slice(0, 3);
+		return `#${channels.map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`;
+	};
+	const pageIsDark = () =>
+		window.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`);
+
 	await setTheme("dark");
-	await expect.poll(windowBackground).toBe("#18181a");
+	await expect.poll(pageIsDark).toBe(true);
+	const dark = await pageBackground();
+	await expect.poll(windowBackground).toBe(dark);
 	await setTheme("light");
-	await expect.poll(windowBackground).toBe("#ffffff");
+	await expect.poll(pageIsDark).toBe(false);
+	const light = await pageBackground();
+	expect(light).not.toBe(dark);
+	await expect.poll(windowBackground).toBe(light);
 	await setTheme("system");
 });
 
