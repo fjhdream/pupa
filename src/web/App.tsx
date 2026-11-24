@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
@@ -66,14 +66,28 @@ const useSession = () => {
 		document.addEventListener("visibilitychange", check);
 		return () => document.removeEventListener("visibilitychange", check);
 	}, []);
+	const otherTabs = useRef<BroadcastChannel | null>(null);
+	useEffect(() => {
+		const channel = new BroadcastChannel("pupa-session");
+		channel.onmessage = () => void reload();
+		otherTabs.current = channel;
+		return () => {
+			otherTabs.current = null;
+			channel.close();
+		};
+	}, [reload]);
 	const signIn = useCallback(
-		(user: User) => setSession({ state: "signed-in", user }),
+		(user: User) => {
+			setSession({ state: "signed-in", user });
+			otherTabs.current?.postMessage("changed");
+		},
 		[setSession],
 	);
 	const signOut = useCallback(async (): Promise<ClientError | null> => {
 		const result = await api.logout();
 		if (!result.ok) return result.error;
 		setSession({ state: "anonymous" });
+		otherTabs.current?.postMessage("changed");
 		return null;
 	}, [setSession]);
 	return { session, reload, signIn, signOut };

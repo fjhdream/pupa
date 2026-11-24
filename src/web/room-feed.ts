@@ -61,6 +61,7 @@ const connect = (id: DeliveryId): (() => void) => {
 	let failures = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let source: EventSource | undefined;
+	let reopened = false;
 
 	const setConnection = (connection: Connection) =>
 		update((feed) => ({ ...feed, connection }));
@@ -87,6 +88,8 @@ const connect = (id: DeliveryId): (() => void) => {
 		current.onopen = () => {
 			failures = 0;
 			setConnection("live");
+			if (reopened) void confirmAccount(account);
+			reopened = true;
 		};
 		current.onmessage = (message: MessageEvent<string>) => {
 			const event = parseEvent(message.data);

@@ -53,6 +53,11 @@ export const createSessions = ({
 		userOf,
 		userBy,
 		start: (c: Context, user: User) => {
+			const replaced = keyOf(c);
+			if (replaced !== undefined) {
+				store.deleteSession(replaced);
+				closeStreams([replaced]);
+			}
 			const token = newToken.session();
 			const now = new Date();
 			store.insertSession({

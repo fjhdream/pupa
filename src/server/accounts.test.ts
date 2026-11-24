@@ -12,8 +12,11 @@ import {
 	createMachine,
 	expectError,
 	invite,
+	inviteToJoin,
 	json,
+	openEvents,
 	password,
+	readUntilClosed,
 	sessionCookieOf,
 	setUpAdmin,
 	setupCodesIn,
@@ -142,6 +145,35 @@ test("login signs in, logout ends that session only", async (t) => {
 		(await sessionOf(await admin.client.get(paths.session))).state,
 		"signed-in",
 	);
+});
+
+test("signing in from a browser that is already signed in ends the session it had and closes its streams", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const anasStream = await openEvents(ana.client, delivery.id);
+
+	const login = await ana.client.post(paths.login, {
+		email: bo.user.email,
+		password,
+	});
+
+	assert.equal(login.status, 200);
+	await readUntilClosed(anasStream);
+	assert.equal(
+		(await sessionOf(await ana.client.get(paths.session))).state,
+		"anonymous",
+	);
+	const browser = clientFor(pupa.app, sessionCookieOf(login));
+	assert.deepEqual(await sessionOf(await browser.get(paths.session)), {
+		state: "signed-in",
+		user: bo.user,
+	});
 });
 
 const failedLogin = async (
