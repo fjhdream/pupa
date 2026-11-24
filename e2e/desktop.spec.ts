@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -24,18 +24,27 @@ let origin: string;
 let userData: string;
 const ambientPort = "45123";
 
+test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
+
 test.beforeAll(async () => {
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
 	desktop = await _electron.launch({
 		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
 		colorScheme: null,
-		env: { ...process.env, PORT: ambientPort },
+		env: {
+			...process.env,
+			PORT: ambientPort,
+			PUPA_DATA_DIR: join(userData, "data"),
+		},
 	});
 	window = await desktop.firstWindow();
 	await expect(
 		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
 	).toBeVisible();
 	origin = new URL(window.url()).origin;
+	expect(readFileSync(join(userData, "logs", "pupa.log"), "utf8")).toContain(
+		JSON.stringify(join(userData, "data")),
+	);
 });
 
 test.afterAll(async () => {
@@ -224,4 +233,28 @@ test("a link to another site opens in the browser, not in the window", async () 
 			"https://example.com/elsewhere",
 		]);
 	expect(window.url()).toBe(room);
+});
+
+test("closing the window keeps the app serving, and activating it opens the window again", async () => {
+	const openWindows = () =>
+		desktop.evaluate(
+			({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+		);
+	await desktop.evaluate(({ BrowserWindow }) => {
+		BrowserWindow.getAllWindows()[0]?.close();
+	});
+	await expect.poll(openWindows).toBe(0);
+	const api = await request.newContext({ baseURL: origin });
+	expect((await api.get("/api/deliveries")).status()).toBe(200);
+	await api.dispose();
+
+	const reopened = desktop.waitForEvent("window");
+	await desktop.evaluate(({ app }) => {
+		app.emit("activate");
+	});
+	window = await reopened;
+	await expect(
+		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+	).toBeVisible();
+	expect(new URL(window.url()).origin).toBe(origin);
 });
