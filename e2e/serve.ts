@@ -15,6 +15,7 @@ const { values: given } = parseArgs({
 	options: {
 		"data-dir": { type: "string" },
 		"verify-run": { type: "string" },
+		log: { type: "boolean", default: false },
 	},
 });
 const givenDataDir = given["data-dir"];
@@ -76,7 +77,7 @@ const pupa = createApp({
 	dataDir,
 	runners: { "claude-code": runner },
 	userName: "Operator",
-	log: createLogger(() => {}),
+	log: given.log ? createLogger() : createLogger(() => {}),
 });
 
 const eventStreams = new Set<{ destroy(): unknown }>();

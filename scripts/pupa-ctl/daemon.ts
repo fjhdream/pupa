@@ -1,0 +1,1187 @@
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+	appendFileSync,
+	closeSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import { createServer as createTcpServer } from "node:net";
+import { join, relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
+import { type CDPSession, chromium, type Page } from "@playwright/test";
+import { DeliveryId } from "../../src/shared/ids.ts";
+import type { CommandName, FlagName, Flags } from "./catalog.ts";
+import {
+	type ConsoleEntry,
+	createFeed,
+	formatConsole,
+	formatNetwork,
+	formatServer,
+	isFailure,
+	isProblem,
+	type NetworkEntry,
+	type ServerLine,
+	summarizeNetwork,
+} from "./feeds.ts";
+import {
+	type ComponentNode,
+	type PageState,
+	readPageState,
+	readReactTree,
+	readVitals,
+	scrollPage,
+	waitForQuietDom,
+} from "./page-scripts.ts";
+import { CpuProfile, formatProfile, summarizeProfile } from "./profile.ts";
+import {
+	Call,
+	codeHash,
+	daemonMarker,
+	type Frame,
+	lockFile,
+	repoRoot,
+	type SessionRecord,
+	type Status,
+	sessionDir,
+	sessionFile,
+	type Target,
+	tokenHeader,
+} from "./session.ts";
+
+export type DaemonOptions = {
+	name: string;
+	live: boolean;
+	url: string | undefined;
+	headed: boolean;
+};
+
+type Io = {
+	args: string[];
+	flags: Flags;
+	out: (line: string) => void;
+	gone: AbortSignal;
+};
+type Handler = (io: Io) => Promise<void>;
+type DaemonCommand = Exclude<CommandName, "doctor" | "cleanup">;
+
+class Failure extends Error {}
+
+const wideViewport = { width: 1280, height: 820 };
+const narrowViewport = { width: 390, height: 844 };
+const busyRuns = '.run[data-state="queued"], .run[data-state="running"]';
+const models = new Map([
+	["haiku", "claude-haiku-5-5"],
+	["sonnet", "claude-sonnet-5-5"],
+	["opus", "claude-opus-5-5"],
+	["fable", "claude-fable-5-2"],
+]);
+
+type AriaRole = Parameters<Page["getByRole"]>[0];
+const ariaRoles = [
+	"alert",
+	"alertdialog",
+	"article",
+	"banner",
+	"button",
+	"cell",
+	"checkbox",
+	"combobox",
+	"complementary",
+	"contentinfo",
+	"dialog",
+	"form",
+	"grid",
+	"group",
+	"heading",
+	"img",
+	"link",
+	"list",
+	"listbox",
+	"listitem",
+	"log",
+	"main",
+	"menu",
+	"menuitem",
+	"navigation",
+	"option",
+	"paragraph",
+	"progressbar",
+	"radio",
+	"region",
+	"row",
+	"search",
+	"searchbox",
+	"separator",
+	"slider",
+	"status",
+	"switch",
+	"tab",
+	"table",
+	"tablist",
+	"tabpanel",
+	"textbox",
+	"toolbar",
+	"tooltip",
+] as const satisfies readonly AriaRole[];
+const isAriaRole = (role: string): role is (typeof ariaRoles)[number] =>
+	ariaRoles.some((known) => known === role);
+
+const now = () => new Date().toISOString();
+const rel = (path: string) => relative(repoRoot, path) || ".";
+
+const textFlag = (flags: Flags, name: FlagName) => {
+	const value = flags[name];
+	return typeof value === "string" ? value : undefined;
+};
+
+const numberFlag = (flags: Flags, name: FlagName, fallback: number) => {
+	const value = textFlag(flags, name);
+	if (value === undefined) return fallback;
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed)) throw new Failure(`--${name} takes a number.`);
+	return parsed;
+};
+
+const freePort = () =>
+	new Promise<number>((done, fail) => {
+		const probe = createTcpServer();
+		probe.once("error", fail);
+		probe.listen(0, "127.0.0.1", () => {
+			const address = probe.address();
+			probe.close(() =>
+				typeof address === "object" && address !== null
+					? done(address.port)
+					: fail(new Error("Could not find a free port.")),
+			);
+		});
+	});
+
+const hasExited = (child: ChildProcess) =>
+	child.exitCode !== null || child.signalCode !== null;
+
+const end = async (child: ChildProcess) => {
+	if (hasExited(child)) return;
+	const exited = new Promise<void>((done) => child.once("exit", () => done()));
+	child.kill("SIGTERM");
+	await Promise.race([exited, delay(5000)]);
+	if (!hasExited(child)) child.kill("SIGKILL");
+};
+
+const answers = async (url: string) => {
+	try {
+		const signal = AbortSignal.timeout(3000);
+		const [api, page] = await Promise.all([
+			fetch(`${url}/api/deliveries`, { signal }),
+			fetch(`${url}/`, { signal }),
+		]);
+		return api.ok && page.ok;
+	} catch {
+		return false;
+	}
+};
+
+const describeState = (state: PageState) =>
+	[
+		`at ${state.route}`,
+		state.heading === null ? null : `"${state.heading}"`,
+		state.messages === 0 ? null : `${state.messages} messages`,
+		state.runs.length === 0 ? null : `runs: ${state.runs.join(", ")}`,
+		state.dialog === null ? null : `dialog: ${state.dialog}`,
+		state.menu === null ? null : `menu: ${state.menu}`,
+		state.composer === null || state.composer === ""
+			? null
+			: `composer: ${JSON.stringify(state.composer)}`,
+		state.banner === null ? null : `banner: ${state.banner}`,
+		...state.alerts.map((alert) => `alert: ${alert}`),
+	]
+		.filter((part) => part !== null)
+		.join(" · ");
+
+const describeTree = (
+	nodes: readonly ComponentNode[],
+	level: number,
+): string[] =>
+	nodes.flatMap((node) => [
+		[
+			`${"  ".repeat(level)}${node.name}`,
+			node.key === null ? "" : ` key=${node.key}`,
+			node.props === "" ? "" : ` ${node.props}`,
+			node.host === null ? "" : `  → ${node.host}`,
+		].join(""),
+		...describeTree(node.children, level + 1),
+	]);
+
+const describeError = (error: unknown) =>
+	stripVTControlCharacters(
+		error instanceof Error ? error.message : String(error),
+	)
+		.split("\n")
+		.slice(0, 14)
+		.join("\n");
+
+const claimLock = (name: string) => {
+	const file = lockFile(name);
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		try {
+			const descriptor = openSync(file, "wx");
+			writeSync(descriptor, String(process.pid));
+			closeSync(descriptor);
+			return true;
+		} catch {
+			const holder = Number(readFileSync(file, "utf8"));
+			const found = spawnSync("ps", ["-p", String(holder), "-o", "command="], {
+				encoding: "utf8",
+			});
+			if (found.status === 0 && found.stdout.includes(daemonMarker(name))) {
+				return false;
+			}
+			rmSync(file, { force: true });
+		}
+	}
+	return false;
+};
+
+export const runDaemon = async (options: DaemonOptions) => {
+	const { name, headed } = options;
+	const dir = sessionDir(name);
+	const artifactsDir = join(dir, "artifacts");
+	const dataDir = join(dir, "data");
+	mkdirSync(artifactsDir, { recursive: true });
+	if (!claimLock(name)) return;
+
+	const consoleFeed = createFeed<ConsoleEntry>();
+	const networkFeed = createFeed<NetworkEntry>();
+	const serverFeed = createFeed<ServerLine>();
+	const pending = new Map<object, NetworkEntry>();
+	const children: ChildProcess[] = [];
+
+	const capture = (child: ChildProcess, source: ServerLine["source"]) => {
+		for (const stream of [child.stdout, child.stderr]) {
+			let rest = "";
+			stream?.setEncoding("utf8").on("data", (chunk: string) => {
+				const lines = `${rest}${chunk}`.split("\n");
+				rest = lines.pop() ?? "";
+				for (const line of lines.filter((text) => text.trim() !== "")) {
+					const entry: ServerLine = { at: now(), source, line };
+					serverFeed.push(entry);
+					appendFileSync(join(dir, "app.log"), `${formatServer(entry)}\n`);
+				}
+			});
+		}
+		children.push(child);
+		return child;
+	};
+
+	const target: Target =
+		options.url === undefined
+			? { kind: "managed", agent: options.live ? "live" : "scripted" }
+			: { kind: "attached", url: options.url.replace(/\/$/, "") };
+
+	const apiPort = await freePort();
+	const webPort = await freePort();
+	const appUrl =
+		target.kind === "attached" ? target.url : `http://127.0.0.1:${webPort}`;
+
+	const startServer = () => {
+		mkdirSync(dataDir, { recursive: true });
+		return capture(
+			spawn(
+				process.execPath,
+				options.live
+					? ["--watch", "src/server/main.ts"]
+					: ["--watch", "e2e/serve.ts", `--data-dir=${dataDir}`, "--log"],
+				{
+					cwd: repoRoot,
+					stdio: ["ignore", "pipe", "pipe"],
+					env: {
+						...process.env,
+						PORT: String(apiPort),
+						PUPA_DATA_DIR: dataDir,
+						PUPA_USER_NAME: "Operator",
+					},
+				},
+			),
+			"server",
+		);
+	};
+
+	const startVite = () =>
+		capture(
+			spawn(
+				process.execPath,
+				[
+					"node_modules/vite/bin/vite.js",
+					"--host",
+					"127.0.0.1",
+					"--port",
+					String(webPort),
+					"--strictPort",
+				],
+				{
+					cwd: repoRoot,
+					stdio: ["ignore", "pipe", "pipe"],
+					env: { ...process.env, PORT: String(apiPort) },
+				},
+			),
+			"vite",
+		);
+
+	const untilAnswering = async () => {
+		for (let attempt = 0; attempt < 240; attempt += 1) {
+			if (await answers(appUrl)) return;
+			await delay(250);
+		}
+		throw new Error(
+			`${appUrl} never answered.\n${serverFeed
+				.all()
+				.slice(-15)
+				.map(formatServer)
+				.join("\n")}`,
+		);
+	};
+
+	let server = target.kind === "managed" ? startServer() : null;
+	const vite = target.kind === "managed" ? startVite() : null;
+
+	const stopChildren = () => Promise.all(children.map(end));
+
+	const abandon = async (error: unknown) => {
+		process.stderr.write(`${describeError(error)}\n`);
+		await stopChildren();
+		rmSync(lockFile(name), { force: true });
+		process.exit(1);
+	};
+
+	try {
+		await untilAnswering();
+	} catch (error) {
+		await abandon(error);
+	}
+
+	const browser = await chromium
+		.launch({ channel: "chrome", headless: !headed })
+		.catch(abandon);
+	if (browser === undefined) return;
+	const context = await browser.newContext({
+		locale: "zh-CN",
+		viewport: wideViewport,
+	});
+	const page = await context.newPage();
+	page.setDefaultTimeout(8000);
+
+	page.on("console", (message) => {
+		const { url, lineNumber } = message.location();
+		consoleFeed.push({
+			at: now(),
+			type: message.type(),
+			text: message.text(),
+			where: url === "" ? "" : `${url.replace(/^.*\//, "")}:${lineNumber + 1}`,
+		});
+	});
+	page.on("pageerror", (error) => {
+		consoleFeed.push({
+			at: now(),
+			type: "pageerror",
+			text: error.stack ?? error.message,
+			where: "",
+		});
+	});
+	page.on("request", (request) => {
+		const url = new URL(request.url());
+		pending.set(request, {
+			at: now(),
+			method: request.method(),
+			url: request.url(),
+			path: `${url.pathname}${url.search}`,
+			kind: request.resourceType(),
+			state: "pending",
+			status: null,
+			ms: null,
+			bytes: null,
+			failure: null,
+		});
+	});
+	page.on("response", (response) => {
+		const entry = pending.get(response.request());
+		if (entry === undefined) return;
+		entry.status = response.status();
+		const type = response.headers()["content-type"] ?? "";
+		if (type.startsWith("text/event-stream")) {
+			entry.state = "open";
+			pending.delete(response.request());
+			networkFeed.push(entry);
+		}
+	});
+	const finish = (request: object, change: (entry: NetworkEntry) => void) => {
+		const entry = pending.get(request);
+		if (entry === undefined) return;
+		pending.delete(request);
+		entry.ms = Date.now() - Date.parse(entry.at);
+		change(entry);
+		networkFeed.push(entry);
+	};
+	page.on("requestfinished", (request) => {
+		void request
+			.sizes()
+			.then((sizes) => sizes.responseBodySize)
+			.catch(() => null)
+			.then((bytes) => {
+				finish(request, (entry) => {
+					entry.state = "done";
+					entry.bytes = bytes;
+				});
+			});
+	});
+	page.on("requestfailed", (request) => {
+		const reason = request.failure()?.errorText ?? "failed";
+		finish(request, (entry) => {
+			const aborted = reason === "net::ERR_ABORTED";
+			entry.state = aborted ? "done" : "failed";
+			entry.failure = aborted ? "aborted" : reason;
+		});
+	});
+
+	const counters = await context.newCDPSession(page);
+	await counters.send("Performance.enable");
+	await page.goto(`${appUrl}/`).catch(abandon);
+
+	const perf: {
+		tracing: boolean;
+		recording: boolean;
+		profiler: CDPSession | null;
+	} = { tracing: false, recording: false, profiler: null };
+
+	const claimArtifact = (label: string, extension: string) =>
+		join(
+			artifactsDir,
+			`${String(readdirSync(artifactsDir).length + 1).padStart(2, "0")}-${label}.${extension}`,
+		);
+
+	const quiet = (quietMs: number, timeoutMs: number) =>
+		Promise.race([page.evaluate(waitForQuietDom, quietMs), delay(timeoutMs)])
+			.catch(() => undefined)
+			.then(() => undefined);
+
+	const act = async (io: Io, work: () => Promise<unknown>) => {
+		const seenConsole = consoleFeed.count();
+		const seenNetwork = networkFeed.count();
+		await work();
+		await quiet(150, 1500);
+		io.out(describeState(await page.evaluate(readPageState)));
+		for (const entry of consoleFeed.since(seenConsole).filter(isProblem)) {
+			io.out(`console ${formatConsole(entry)}`);
+		}
+		for (const entry of networkFeed.since(seenNetwork).filter(isFailure)) {
+			io.out(`network ${formatNetwork(entry)}`);
+		}
+	};
+
+	const follow = async (
+		io: Io,
+		subscribe: (print: (line: string) => void) => (() => void)[],
+	) => {
+		const seconds = numberFlag(io.flags, "for", 0);
+		const stops = subscribe(io.out);
+		await new Promise<void>((done) => {
+			io.gone.addEventListener("abort", () => done(), { once: true });
+			if (io.gone.aborted) done();
+			if (seconds > 0) setTimeout(done, seconds * 1000).unref();
+		});
+		for (const stop of stops) stop();
+	};
+
+	const managedServer = () => {
+		if (target.kind === "attached" || server === null) {
+			throw new Failure(
+				`This session is attached to ${appUrl}. It manages no server, so read that server's own output.`,
+			);
+		}
+		return server;
+	};
+
+	const handlers = {
+		info: async ({ flags, out }) => {
+			const state = await page.evaluate(readPageState);
+			const requests = networkFeed.all();
+			const facts = {
+				session: name,
+				target,
+				appUrl,
+				browser: headed ? "headed" : "headless",
+				page: state,
+				console: {
+					messages: consoleFeed.all().length,
+					problems: consoleFeed.all().filter(isProblem).length,
+				},
+				network: {
+					requests: requests.length,
+					failures: requests.filter(isFailure).length,
+					openStreams: requests.filter((entry) => entry.state === "open")
+						.length,
+					pending: pending.size,
+				},
+				perf: {
+					tracing: perf.tracing,
+					profiling: perf.profiler !== null,
+					recording: perf.recording,
+				},
+				artifacts: rel(artifactsDir),
+			};
+			if (flags.json === true) {
+				out(JSON.stringify(facts, null, 2));
+				return;
+			}
+			out(
+				`session    ${name}, ${
+					target.kind === "managed"
+						? `managed dev server with a ${target.agent} agent`
+						: "attached to an app this session does not manage"
+				}`,
+			);
+			out(`app        ${appUrl}`);
+			out(
+				`browser    ${facts.browser} Chrome, ${state.viewport}, ${state.dark ? "dark" : "light"}`,
+			);
+			out(`page       ${describeState(state)}`);
+			out(
+				`console    ${facts.console.messages} messages, ${facts.console.problems} errors`,
+			);
+			out(
+				`network    ${facts.network.requests} requests, ${facts.network.failures} failures, ${facts.network.openStreams} open streams, ${facts.network.pending} pending`,
+			);
+			out(
+				`perf       tracing ${perf.tracing ? "on" : "off"}, profiling ${perf.profiler === null ? "off" : "on"}, recording ${perf.recording ? "on" : "off"}`,
+			);
+			out(`artifacts  ${facts.artifacts}`);
+		},
+
+		snapshot: async ({ args, out }) => {
+			out(
+				await page
+					.locator(args[0] ?? "body")
+					.first()
+					.ariaSnapshot(),
+			);
+		},
+
+		screenshot: async ({ args, flags, out }) => {
+			const given = textFlag(flags, "out");
+			const path =
+				given === undefined
+					? claimArtifact("screenshot", "png")
+					: resolve(repoRoot, given);
+			const [selector] = args;
+			await (selector === undefined
+				? page.screenshot({ path, fullPage: flags.full === true })
+				: page.locator(selector).first().screenshot({ path }));
+			out(rel(path));
+		},
+
+		components: async ({ args, flags, out }) => {
+			const result = await page.evaluate(readReactTree, {
+				selector: args[0] ?? "#root",
+				depth: numberFlag(flags, "depth", 8),
+				dom: flags.dom === true,
+			});
+			if (!result.ok) throw new Failure(result.reason);
+			if (result.owners.length > 0) {
+				out(`inside ${result.owners.join(" < ")}`);
+			}
+			for (const line of describeTree(result.tree, 0)) out(line);
+			if (result.truncated) {
+				out("… cut off. Pass a selector, or raise --depth.");
+			}
+			if (target.kind === "attached") {
+				out("note: a built client has minified component names.");
+			}
+		},
+
+		home: (io) => act(io, () => page.goto(`${appUrl}/`)),
+
+		"new-delivery": async (io) => {
+			const title = textFlag(io.flags, "title");
+			if (title === undefined) throw new Failure("--title is required.");
+			const dialog = page.getByRole("dialog", { name: "新建交付" });
+			let created = true;
+			await act(io, async () => {
+				await page
+					.getByRole("complementary")
+					.getByRole("button", { name: "新建交付" })
+					.click();
+				await dialog.getByLabel("标题").fill(title);
+				const brief = textFlag(io.flags, "brief");
+				if (brief !== undefined)
+					await dialog.getByLabel("交付说明").fill(brief);
+				const workspace = textFlag(io.flags, "workspace");
+				if (workspace !== undefined) {
+					await dialog.getByLabel("工作目录").fill(workspace);
+				}
+				await dialog.getByRole("button", { name: "创建交付" }).click();
+				await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
+					created = false;
+				});
+			});
+			if (!created) throw new Failure("The delivery was not created.");
+		},
+
+		"select-delivery": (io) => {
+			const wanted = io.args.join(" ");
+			return act(io, async () => {
+				if (DeliveryId.safeParse(wanted).success) {
+					await page.goto(`${appUrl}/d/${wanted}`);
+				} else {
+					await page
+						.getByRole("navigation", { name: "交付" })
+						.getByRole("link", { name: wanted })
+						.first()
+						.click();
+				}
+				await page.getByRole("log", { name: "交付动态" }).waitFor();
+			});
+		},
+
+		"add-agent": async (io) => {
+			const dialog = page.getByRole("dialog", { name: "添加 Agent" });
+			let added = true;
+			await act(io, async () => {
+				await page
+					.locator(".room-header")
+					.getByRole("button", { name: "添加 Agent" })
+					.click();
+				const agentName = textFlag(io.flags, "name");
+				if (agentName !== undefined) {
+					await dialog.getByLabel("名称").fill(agentName);
+				}
+				const handle = textFlag(io.flags, "handle");
+				if (handle !== undefined) {
+					await dialog.getByLabel("提及名").fill(handle);
+				}
+				const model = textFlag(io.flags, "model");
+				if (model !== undefined) {
+					await dialog
+						.getByLabel("模型")
+						.selectOption(models.get(model) ?? model);
+				}
+				await dialog.getByRole("button", { name: "添加 Agent" }).click();
+				await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
+					added = false;
+				});
+			});
+			if (!added) throw new Failure("The agent was not added.");
+		},
+
+		scroll: async ({ args, flags, out }) => {
+			const result = await page.evaluate(scrollPage, {
+				where: args[0] ?? "bottom",
+				by: numberFlag(flags, "by", 400),
+			});
+			if (!result.ok) throw new Failure(result.reason);
+			out(`${result.top}px from the top, ${result.bottom}px from the bottom`);
+		},
+
+		send: async (io) => {
+			const body = io.args.join(" ");
+			const runs = page.locator(".run");
+			const replies = page.locator('[role="log"] article[data-author="agent"]');
+			const articles = page.locator('[role="log"] article');
+			const [runsBefore, repliesBefore, articlesBefore] = await Promise.all([
+				runs.count(),
+				replies.count(),
+				articles.count(),
+			]);
+			const composer = page.getByRole("textbox", { name: "消息" });
+			const waitSeconds = numberFlag(io.flags, "timeout", 120);
+			let sent = true;
+			let finished = true;
+			await act(io, async () => {
+				await composer.fill(body);
+				if (await page.getByRole("listbox", { name: "提及成员" }).isVisible()) {
+					await composer.press("Escape");
+				}
+				await composer.press("Enter");
+				await page
+					.waitForFunction(
+						(before) =>
+							document.querySelectorAll('[role="log"] article').length > before,
+						articlesBefore,
+						{ timeout: 5000 },
+					)
+					.catch(() => {
+						sent = false;
+					});
+				if (!sent || io.flags.wait !== true) return;
+				await page
+					.waitForFunction(
+						(selector) => document.querySelectorAll(selector).length === 0,
+						busyRuns,
+						{ timeout: waitSeconds * 1000 },
+					)
+					.catch(() => {
+						finished = false;
+					});
+			});
+			if (!sent) throw new Failure("The message was not sent.");
+			const runCount = await runs.count();
+			for (let index = runsBefore; index < runCount; index += 1) {
+				const run = runs.nth(index);
+				const summary =
+					(await run.locator(".run-toggle").getAttribute("aria-label")) ??
+					(await run.getAttribute("aria-label"));
+				io.out(`run ${await run.getAttribute("data-state")}: ${summary}`);
+			}
+			const replyCount = await replies.count();
+			for (let index = repliesBefore; index < replyCount; index += 1) {
+				io.out(
+					`reply: ${((await replies.nth(index).locator(".prose").textContent()) ?? "").trim()}`,
+				);
+			}
+			if (!finished) {
+				throw new Failure(`Runs were still going after ${waitSeconds} s.`);
+			}
+		},
+
+		click: (io) =>
+			act(io, () =>
+				page
+					.locator(io.args[0] ?? "")
+					.first()
+					.click(),
+			),
+
+		"click-xy": (io) => {
+			const [x, y] = io.args.map(Number);
+			if (x === undefined || y === undefined || Number.isNaN(x + y)) {
+				throw new Failure("click-xy takes two numbers.");
+			}
+			return act(io, () => page.mouse.click(x, y));
+		},
+
+		"aria-click": (io) => {
+			const [role = "", ...words] = io.args;
+			if (!isAriaRole(role)) {
+				throw new Failure(
+					`${role} is not a role. Try: ${ariaRoles.join(", ")}`,
+				);
+			}
+			const found = page.getByRole(role, {
+				name: words.join(" "),
+				exact: io.flags.exact === true,
+			});
+			const nth = textFlag(io.flags, "nth");
+			return act(io, () =>
+				(nth === undefined
+					? found
+					: found.nth(numberFlag(io.flags, "nth", 0))
+				).click(),
+			);
+		},
+
+		type: (io) => {
+			const typed = io.args.join(" ");
+			const into = textFlag(io.flags, "into");
+			return act(io, () =>
+				into === undefined
+					? page.keyboard.type(typed)
+					: page.locator(into).first().pressSequentially(typed),
+			);
+		},
+
+		press: (io) => act(io, () => page.keyboard.press(io.args[0] ?? "")),
+
+		eval: async ({ args, out }) => {
+			const value: unknown = await page.evaluate(args.join(" "));
+			out(
+				typeof value === "string"
+					? value
+					: (JSON.stringify(value, null, 2) ?? "undefined"),
+			);
+		},
+
+		emulate: (io) => {
+			const changes: Record<string, () => Promise<void>> = {
+				dark: () => page.emulateMedia({ colorScheme: "dark" }),
+				light: () => page.emulateMedia({ colorScheme: "light" }),
+				narrow: () => page.setViewportSize(narrowViewport),
+				wide: () => page.setViewportSize(wideViewport),
+				offline: () => context.setOffline(true),
+				online: () => context.setOffline(false),
+			};
+			const change = changes[io.args[0] ?? ""];
+			if (change === undefined) {
+				throw new Failure(
+					`emulate takes one of: ${Object.keys(changes).join(", ")}`,
+				);
+			}
+			return act(io, change);
+		},
+
+		trace: async ({ args, out }) => {
+			if (args[0] === "start" && !perf.tracing) {
+				await browser.startTracing(page, { screenshots: true });
+				perf.tracing = true;
+				out("tracing. Act, then run `trace stop`.");
+				return;
+			}
+			if (args[0] === "stop" && perf.tracing) {
+				const path = claimArtifact("trace", "json");
+				writeFileSync(path, await browser.stopTracing());
+				perf.tracing = false;
+				out(`${rel(path)}  ${Math.round(statSync(path).size / 1024)} kB`);
+				out("Load it in the DevTools Performance panel or ui.perfetto.dev.");
+				return;
+			}
+			throw new Failure(
+				perf.tracing
+					? "A trace is running. Run `trace stop`."
+					: "No trace is running. Run `trace start`.",
+			);
+		},
+
+		profile: async ({ args, flags, out }) => {
+			if (args[0] === "start" && perf.profiler === null) {
+				const session = await context.newCDPSession(page);
+				await session.send("Profiler.enable");
+				await session.send("Profiler.start");
+				perf.profiler = session;
+				out("profiling. Act, then run `profile stop`.");
+				return;
+			}
+			if (args[0] === "stop" && perf.profiler !== null) {
+				const { profile } = await perf.profiler.send("Profiler.stop");
+				await perf.profiler.detach();
+				perf.profiler = null;
+				const path = claimArtifact("profile", "cpuprofile");
+				writeFileSync(path, JSON.stringify(profile));
+				const summary = summarizeProfile(
+					CpuProfile.parse(profile),
+					numberFlag(flags, "top", 15),
+				);
+				for (const line of formatProfile(summary)) out(line);
+				out(rel(path));
+				return;
+			}
+			throw new Failure(
+				perf.profiler === null
+					? "No profile is running. Run `profile start`."
+					: "A profile is running. Run `profile stop`.",
+			);
+		},
+
+		record: async ({ args, out }) => {
+			if (args[0] === "start" && !perf.recording) {
+				await context.tracing.start({ screenshots: true, snapshots: true });
+				perf.recording = true;
+				out("recording. Act, then run `record stop`.");
+				return;
+			}
+			if (args[0] === "stop" && perf.recording) {
+				const path = claimArtifact("recording", "zip");
+				await context.tracing.stop({ path });
+				perf.recording = false;
+				out(rel(path));
+				out(`Open it with: pnpm exec playwright show-trace ${rel(path)}`);
+				return;
+			}
+			throw new Failure(
+				perf.recording
+					? "A recording is running. Run `record stop`."
+					: "No recording is running. Run `record start`.",
+			);
+		},
+
+		"perf-metrics": async ({ flags, out }) => {
+			const { metrics } = await counters.send("Performance.getMetrics");
+			const browserMetrics = new Map(
+				metrics.map((metric) => [metric.name, metric.value]),
+			);
+			const vitals = await page.evaluate(readVitals);
+			const ms = (value: number | null | undefined) =>
+				value === null || value === undefined
+					? "n/a"
+					: `${value.toFixed(0)} ms`;
+			const seconds = (key: string) =>
+				ms((browserMetrics.get(key) ?? 0) * 1000);
+			const rows: [string, string][] = [
+				["response start", ms(vitals.responseStartMs)],
+				["DOM content loaded", ms(vitals.domContentLoadedMs)],
+				["load", ms(vitals.loadMs)],
+				["first contentful paint", ms(vitals.firstContentfulPaintMs)],
+				["largest contentful paint", ms(vitals.largestContentfulPaintMs)],
+				["layout shift score", vitals.layoutShift.toFixed(3)],
+				[
+					"long tasks",
+					`${vitals.longTasks}, ${ms(vitals.longTaskMs)} in total`,
+				],
+				["DOM elements", String(vitals.domNodes)],
+				["timeline items", String(vitals.timelineItems)],
+				[
+					"JS heap used",
+					`${((browserMetrics.get("JSHeapUsedSize") ?? 0) / 1_048_576).toFixed(1)} MB`,
+				],
+				[
+					"event listeners",
+					String(browserMetrics.get("JSEventListeners") ?? 0),
+				],
+				[
+					"layouts",
+					`${browserMetrics.get("LayoutCount") ?? 0}, ${seconds("LayoutDuration")}`,
+				],
+				[
+					"style recalculations",
+					`${browserMetrics.get("RecalcStyleCount") ?? 0}, ${seconds("RecalcStyleDuration")}`,
+				],
+				["script time", seconds("ScriptDuration")],
+				["main thread task time", seconds("TaskDuration")],
+			];
+			if (flags.json === true) {
+				out(
+					JSON.stringify(
+						{ vitals, browser: Object.fromEntries(browserMetrics) },
+						null,
+						2,
+					),
+				);
+				return;
+			}
+			for (const [label, value] of rows) out(`${label.padEnd(26)} ${value}`);
+			out(
+				"Counts and times of layout, style, script, and tasks are totals since this session opened its page.",
+			);
+		},
+
+		"wait-settle": async ({ flags, out }) => {
+			const timeoutMs = numberFlag(flags, "timeout", 10_000);
+			const started = Date.now();
+			for (;;) {
+				const left = timeoutMs - (Date.now() - started);
+				const domQuiet = await Promise.race([
+					page.evaluate(waitForQuietDom, 300).then(() => true),
+					delay(Math.max(left, 0)).then(() => false),
+				]);
+				const running =
+					flags.runs === true ? await page.locator(busyRuns).count() : 0;
+				if (domQuiet && pending.size === 0 && running === 0) {
+					out(`settled after ${Date.now() - started} ms`);
+					return;
+				}
+				if (Date.now() - started >= timeoutMs) {
+					throw new Failure(
+						`still busy after ${timeoutMs} ms: ${[
+							domQuiet ? null : "the DOM keeps changing",
+							pending.size === 0 ? null : `${pending.size} requests pending`,
+							running === 0 ? null : `${running} runs going`,
+						]
+							.filter((part) => part !== null)
+							.join(", ")}`,
+					);
+				}
+				await delay(100);
+			}
+		},
+
+		console: async (io) => {
+			if (io.flags.clear === true) consoleFeed.clear();
+			const wanted = (entry: ConsoleEntry) =>
+				io.flags.errors !== true || isProblem(entry);
+			for (const entry of consoleFeed.all().filter(wanted)) {
+				io.out(formatConsole(entry));
+			}
+			if (io.flags.follow !== true) return;
+			await follow(io, (print) => [
+				consoleFeed.follow((entry) => {
+					if (wanted(entry)) print(formatConsole(entry));
+				}),
+			]);
+		},
+
+		"network-log": async (io) => {
+			if (io.flags.clear === true) networkFeed.clear();
+			const filter = textFlag(io.flags, "filter");
+			const wanted = (entry: NetworkEntry) =>
+				(io.flags.failed !== true || isFailure(entry)) &&
+				(filter === undefined || entry.url.includes(filter));
+			for (const entry of networkFeed.all().filter(wanted)) {
+				io.out(formatNetwork(entry));
+			}
+			for (const entry of [...pending.values()].filter(wanted)) {
+				io.out(formatNetwork(entry));
+			}
+			if (io.flags.follow !== true) return;
+			await follow(io, (print) => [
+				networkFeed.follow((entry) => {
+					if (wanted(entry)) print(formatNetwork(entry));
+				}),
+			]);
+		},
+
+		"network-summary": async ({ out }) => {
+			for (const line of summarizeNetwork(networkFeed.all())) out(line);
+		},
+
+		"server-log": async (io) => {
+			managedServer();
+			for (const entry of serverFeed.all().slice(-200)) {
+				io.out(formatServer(entry));
+			}
+			if (io.flags.follow !== true) return;
+			await follow(io, (print) => [
+				serverFeed.follow((entry) => print(formatServer(entry))),
+			]);
+		},
+
+		watch: async (io) => {
+			if (io.flags.restart === true) {
+				await end(managedServer());
+				server = startServer();
+				await untilAnswering();
+				io.out("server restarted");
+			}
+			await follow(io, (print) => [
+				serverFeed.follow((entry) => print(formatServer(entry))),
+				consoleFeed.follow((entry) => print(`console ${formatConsole(entry)}`)),
+				networkFeed.follow((entry) => {
+					if (isFailure(entry)) print(`network ${formatNetwork(entry)}`);
+				}),
+			]);
+		},
+	} satisfies Record<DaemonCommand, Handler>;
+
+	const isHandled = (command: string): command is DaemonCommand =>
+		Object.hasOwn(handlers, command);
+	const readsOnly = new Set<string>([
+		"console",
+		"network-log",
+		"network-summary",
+		"server-log",
+		"watch",
+	]);
+
+	let tail: Promise<unknown> = Promise.resolve();
+	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+		const turn = tail.then(work, work);
+		tail = turn.catch(() => undefined);
+		return turn;
+	};
+
+	const status = async (): Promise<Status> => ({
+		name,
+		target,
+		appUrl,
+		headed,
+		codeHash: codeHash(),
+		pids: {
+			daemon: process.pid,
+			server: server?.pid ?? null,
+			vite: vite?.pid ?? null,
+		},
+		browserConnected: browser.isConnected(),
+		pageUrl: page.url(),
+		pageResponsive: await Promise.race([
+			page.evaluate("1").then(
+				() => true,
+				() => false,
+			),
+			delay(2000).then(() => false),
+		]),
+	});
+
+	const loadedCode = codeHash();
+	const token = randomBytes(24).toString("hex");
+
+	const shutdown = async () => {
+		rmSync(sessionFile(name), { force: true });
+		await browser.close().catch(() => undefined);
+		await stopChildren();
+		rmSync(lockFile(name), { force: true });
+		process.exit(0);
+	};
+
+	const reply = (response: ServerResponse, frame: Frame) =>
+		response.write(`${JSON.stringify(frame)}\n`);
+
+	const rpc = createServer((request, response) => {
+		if (request.headers[tokenHeader] !== token) {
+			response.writeHead(403).end();
+			return;
+		}
+		if (request.url === "/status") {
+			void status().then((facts) => response.end(JSON.stringify(facts)));
+			return;
+		}
+		if (request.url === "/shutdown") {
+			response.end();
+			void shutdown();
+			return;
+		}
+		let body = "";
+		request.setEncoding("utf8").on("data", (chunk: string) => {
+			body += chunk;
+		});
+		request.on("end", () => {
+			const gone = new AbortController();
+			response.on("close", () => gone.abort());
+			response.writeHead(200, { "content-type": "application/x-ndjson" });
+			const call = Call.safeParse(JSON.parse(body));
+			if (!call.success || !isHandled(call.data.command)) {
+				reply(response, { out: "The session does not know this command." });
+				response.end(`${JSON.stringify({ exit: 1 } satisfies Frame)}\n`);
+				return;
+			}
+			const { command, args, flags } = call.data;
+			const handler: Handler = handlers[command];
+			const work = () =>
+				handler({
+					args,
+					flags,
+					out: (line) => reply(response, { out: line }),
+					gone: gone.signal,
+				});
+			(readsOnly.has(command) ? work() : inTurn(work))
+				.then(
+					() => 0,
+					(error: unknown) => {
+						reply(response, { out: describeError(error) });
+						return 1;
+					},
+				)
+				.then((exit) => {
+					response.end(`${JSON.stringify({ exit } satisfies Frame)}\n`);
+				});
+		});
+	});
+
+	rpc.listen(0, "127.0.0.1", () => {
+		const address = rpc.address();
+		if (typeof address !== "object" || address === null) return;
+		const record: SessionRecord = {
+			name,
+			pid: process.pid,
+			port: address.port,
+			token,
+			codeHash: loadedCode,
+			startedAt: now(),
+		};
+		writeFileSync(
+			`${sessionFile(name)}.tmp`,
+			JSON.stringify(record, null, "\t"),
+			{
+				mode: 0o600,
+			},
+		);
+		renameSync(`${sessionFile(name)}.tmp`, sessionFile(name));
+	});
+
+	browser.on("disconnected", () => void shutdown());
+	process.once("SIGTERM", () => void shutdown());
+	process.once("SIGINT", () => void shutdown());
+};
