@@ -1,5 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 	<title>Pupa</title>
-	<rect width="16" height="16" rx="4" fill="#3b5bdb" />
-	<ellipse cx="8" cy="8" rx="3" ry="4.5" fill="white" />
+	<path fill="#2F5BD3" fill-rule="evenodd" d="M24 12H76Q90 12 90 26V66Q90 80 76 80H48L24 94V80Q10 80 10 66V26Q10 12 24 12ZM44 45A10 10 0 1 0 24 45A10 10 0 1 0 44 45ZM57 35Q54 35 54 38V52Q54 55 57 55H71Q74 55 74 52V38Q74 35 71 35Z" />
 </svg>

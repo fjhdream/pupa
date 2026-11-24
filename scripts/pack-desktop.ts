@@ -7,7 +7,6 @@ import {
 	renameSync,
 	rmSync,
 	utimesSync,
-	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -60,17 +59,7 @@ const writePayload = (dir: string) => {
 };
 
 const writeIcon = (icns: string) => {
-	const drawing = readFileSync(join(root, "src/web/public/icon.svg"), "utf8");
-	const padded = join(work, "icon.svg");
-	writeFileSync(
-		padded,
-		`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${drawing
-			.trim()
-			.replace(
-				"<svg ",
-				'<svg x="100" y="100" width="824" height="824" ',
-			)}</svg>`,
-	);
+	const drawing = join(root, "src/desktop/app-icon.svg");
 	const iconset = join(work, "pupa.iconset");
 	mkdirSync(iconset);
 	for (const size of [16, 32, 128, 256, 512]) {
@@ -88,7 +77,7 @@ const writeIcon = (icns: string) => {
 					"-z",
 					pixels,
 					pixels,
-					padded,
+					drawing,
 					"--out",
 					join(iconset, `icon_${size}x${size}${suffix}.png`),
 				],
