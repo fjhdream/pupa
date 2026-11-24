@@ -5,11 +5,13 @@ import { markdownOptions } from "./markdown.ts";
 export const MessageBody = ({
 	body,
 	mentioned,
+	typed,
 }: {
 	body: string;
 	mentioned: readonly Member[];
+	typed: boolean;
 }) => (
 	<div className="prose">
-		<Markdown {...markdownOptions(mentioned)}>{body}</Markdown>
+		<Markdown {...markdownOptions(mentioned, { typed })}>{body}</Markdown>
 	</div>
 );

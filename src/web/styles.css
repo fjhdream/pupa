@@ -660,10 +660,6 @@ select {
 	overflow-wrap: anywhere;
 }
 
-.prose p {
-	white-space: pre-line;
-}
-
 .prose > :first-child {
 	margin-top: 0;
 }

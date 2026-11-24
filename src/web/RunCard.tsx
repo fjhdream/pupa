@@ -74,7 +74,7 @@ const Step = ({ step }: { step: StepView }) => {
 		case "note":
 			return (
 				<li className="step" data-kind="note">
-					<MessageBody body={step.text} mentioned={[]} />
+					<MessageBody body={step.text} mentioned={[]} typed={false} />
 				</li>
 			);
 		case "tool":

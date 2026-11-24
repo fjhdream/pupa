@@ -82,7 +82,11 @@ const MessageRow = memo(
 							<Time at={item.at} />
 						</header>
 					)}
-					<MessageBody body={item.message.body} mentioned={mentioned} />
+					<MessageBody
+						body={item.message.body}
+						mentioned={mentioned}
+						typed={author?.kind !== "agent"}
+					/>
 				</div>
 			</article>
 		);
@@ -165,7 +169,7 @@ export const Timeline = ({
 					{delivery.brief !== "" && (
 						<section className="brief" aria-label="交付说明">
 							<h2 className="brief-label">交付说明</h2>
-							<MessageBody body={delivery.brief} mentioned={[]} />
+							<MessageBody body={delivery.brief} mentioned={[]} typed />
 						</section>
 					)}
 					{state.items.map((item, index) => {
