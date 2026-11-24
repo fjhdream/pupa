@@ -73,3 +73,13 @@ test("a taken port rejects and frees the data directory", async (t) => {
 	const response = await fetch(`${retry.url}${paths.deliveries}`);
 	assert.equal(response.status, 200);
 });
+
+test("a port outside the valid range rejects and frees the data directory", async (t) => {
+	const dataDir = tempDir();
+
+	await assert.rejects(start(dataDir, 70000), RangeError);
+
+	const retry = await start(dataDir);
+	t.after(() => retry.close());
+	assert.equal((await fetch(`${retry.url}${paths.deliveries}`)).status, 200);
+});

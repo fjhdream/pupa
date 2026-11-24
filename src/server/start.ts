@@ -1,5 +1,5 @@
 import type { AddressInfo } from "node:net";
-import { serve } from "@hono/node-server";
+import { type ServerType, serve } from "@hono/node-server";
 import { type AppOptions, createApp } from "./app.ts";
 import { createLogger } from "./log.ts";
 
@@ -12,20 +12,20 @@ export const startServer = async ({
 	const log = options.log ?? createLogger();
 	const pupa = createApp({ ...options, log });
 	const listening = Promise.withResolvers<AddressInfo>();
-	const server = serve(
-		{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port },
-		listening.resolve,
-	);
-	server.once("error", listening.reject);
+	let server: ServerType;
 	let address: AddressInfo;
 	try {
+		server = serve(
+			{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port },
+			listening.resolve,
+		);
+		server.once("error", listening.reject);
 		address = await listening.promise;
 	} catch (error) {
 		await pupa.close();
 		throw error;
-	} finally {
-		server.off("error", listening.reject);
 	}
+	server.off("error", listening.reject);
 	const url = `http://127.0.0.1:${address.port}`;
 	log.info("server.listening", { url, dataDir: options.dataDir });
 
