@@ -2,12 +2,15 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { CookieOptions } from "hono/utils/cookie";
 import type { User } from "../shared/api.ts";
+import type { UserId } from "../shared/ids.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
 import { unauthenticated } from "./http.ts";
 import type { Store } from "./store.ts";
 
 export const sessionCookie = "pupa_session";
 const maxAgeSeconds = 30 * 24 * 60 * 60;
+
+export type SessionKey = string;
 
 export type Sessions = ReturnType<typeof createSessions>;
 
@@ -24,19 +27,31 @@ export const createSessions = ({
 		path: "/",
 		secure,
 	};
+	const streams = new Map<SessionKey, Set<() => void>>();
 
-	const tokenOf = (c: Context) =>
-		SessionToken.safeParse(getCookie(c, sessionCookie)).data;
+	const closeStreams = (keys: readonly SessionKey[]) => {
+		for (const key of keys) {
+			for (const close of streams.get(key) ?? []) close();
+			streams.delete(key);
+		}
+	};
+
+	const keyOf = (c: Context): SessionKey | undefined => {
+		const token = SessionToken.safeParse(getCookie(c, sessionCookie)).data;
+		return token === undefined ? undefined : hashToken(token);
+	};
+
+	const userBy = (key: SessionKey): User | undefined =>
+		store.userBySession(key, new Date().toISOString());
 
 	const userOf = (c: Context): User | undefined => {
-		const token = tokenOf(c);
-		return token === undefined
-			? undefined
-			: store.userBySession(hashToken(token), new Date().toISOString());
+		const key = keyOf(c);
+		return key === undefined ? undefined : userBy(key);
 	};
 
 	return {
 		userOf,
+		userBy,
 		start: (c: Context, user: User) => {
 			const token = newToken.session();
 			const now = new Date();
@@ -52,15 +67,41 @@ export const createSessions = ({
 			});
 		},
 		end: (c: Context) => {
-			const token = tokenOf(c);
-			if (token !== undefined) store.deleteSession(hashToken(token));
+			const key = keyOf(c);
+			if (key !== undefined) {
+				store.deleteSession(key);
+				closeStreams([key]);
+			}
 			deleteCookie(c, sessionCookie, cookieOptions);
 		},
+		endAllOf: (userId: UserId, keep: SessionKey | null = null) => {
+			closeStreams(store.deleteSessionsOf(userId, keep));
+		},
+		watch: (key: SessionKey, close: () => void) => {
+			const closers = streams.get(key) ?? new Set();
+			closers.add(close);
+			streams.set(key, closers);
+			return () => {
+				closers.delete(close);
+				if (closers.size === 0 && streams.get(key) === closers) {
+					streams.delete(key);
+				}
+			};
+		},
 		required:
-			(handler: (c: Context, user: User) => Response | Promise<Response>) =>
+			(
+				handler: (
+					c: Context,
+					user: User,
+					session: SessionKey,
+				) => Response | Promise<Response>,
+			) =>
 			(c: Context) => {
-				const user = userOf(c);
-				return user === undefined ? unauthenticated(c) : handler(c, user);
+				const key = keyOf(c);
+				const user = key === undefined ? undefined : userBy(key);
+				return key === undefined || user === undefined
+					? unauthenticated(c)
+					: handler(c, user, key);
 			},
 	};
 };

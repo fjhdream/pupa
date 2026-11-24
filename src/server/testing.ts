@@ -284,6 +284,33 @@ export const collect = async (
 	return events;
 };
 
+export const readUntilClosed = async (response: Response, timeoutMs = 2000) => {
+	assert.ok(response.body);
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	let stayedOpen = false;
+	const timer = setTimeout(() => {
+		stayedOpen = true;
+		void reader.cancel();
+	}, timeoutMs);
+	let text = "";
+	try {
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) break;
+			text += chunk.value;
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+	assert.equal(stayedOpen, false, "the server kept the stream open");
+	return text.split("\n\n").flatMap((frame) =>
+		frame
+			.split("\n")
+			.filter((line) => line.startsWith("data: "))
+			.map((line) => TimelineEvent.parse(JSON.parse(line.slice(6)))),
+	);
+};
+
 export const readEvents = async (
 	client: Client,
 	deliveryId: DeliveryId,

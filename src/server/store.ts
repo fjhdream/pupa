@@ -185,6 +185,7 @@ const EventRow = z
 		}),
 	);
 
+const TokenHashRow = z.object({ token_hash: z.string() });
 const VersionRow = z.object({ user_version: z.number() });
 const CountRow = z.object({ count: z.number() });
 
@@ -269,6 +270,9 @@ export const openStore = (path: string) => {
 			"SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
 		),
 		deleteSession: db.prepare("DELETE FROM sessions WHERE token_hash = ?"),
+		deleteSessionsOf: db.prepare(
+			"DELETE FROM sessions WHERE user_id = ? AND token_hash IS NOT ? RETURNING token_hash",
+		),
 		insertDelivery: db.prepare(
 			"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 		),
@@ -363,6 +367,10 @@ export const openStore = (path: string) => {
 		deleteSession: (tokenHash: string) => {
 			statements.deleteSession.run(tokenHash);
 		},
+		deleteSessionsOf: (userId: UserId, keep: string | null): string[] =>
+			statements.deleteSessionsOf
+				.all(userId, keep)
+				.map((row) => TokenHashRow.parse(row).token_hash),
 		insertDelivery: (delivery: DeliveryRecord) => {
 			statements.insertDelivery.run(
 				delivery.id,

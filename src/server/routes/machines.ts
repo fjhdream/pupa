@@ -20,7 +20,7 @@ const bearer = /^Bearer\s+(\S+)$/i;
 
 export const machineRoutes = (
 	app: Hono,
-	{ store, sessions, machines, log, closing }: Services,
+	{ store, sessions, machines, heartbeatMs, log, closing }: Services,
 ) => {
 	const view = (machine: MachineRecord): Machine => ({
 		id: machine.id,
@@ -34,16 +34,19 @@ export const machineRoutes = (
 			handler: (
 				c: Context,
 				machine: MachineRecord,
+				tokenHash: string,
 			) => Response | Promise<Response>,
 		) =>
 		(c: Context) => {
 			const token = MachineToken.safeParse(
 				c.req.header("authorization")?.match(bearer)?.[1],
 			);
-			const machine = token.success
-				? store.machineByToken(hashToken(token.data))
-				: undefined;
-			return machine === undefined ? unauthenticated(c) : handler(c, machine);
+			const tokenHash = token.success ? hashToken(token.data) : undefined;
+			const machine =
+				tokenHash === undefined ? undefined : store.machineByToken(tokenHash);
+			return tokenHash === undefined || machine === undefined
+				? unauthenticated(c)
+				: handler(c, machine, tokenHash);
 		};
 
 	app.get(
@@ -94,18 +97,29 @@ export const machineRoutes = (
 
 	app.get(
 		paths.machineJobs,
-		authenticated((c, machine) => {
+		authenticated((c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
-			return streamFrames(c, closing, (push, close) => {
-				const disconnect = machines.connect(machine.id, {
-					send: (event) => push({ data: JSON.stringify(event) }),
-					close,
-				});
-				return () => {
-					disconnect();
-					log.info("machine.disconnected", { machineId: machine.id });
-				};
-			});
+			return streamFrames(
+				c,
+				{
+					closing,
+					heartbeatMs,
+					alive: () => store.machineByToken(tokenHash) !== undefined,
+				},
+				({ push, end }) => {
+					const disconnect = machines.connect(machine.id, {
+						send: (event) => push({ data: JSON.stringify(event) }),
+						close: end,
+					});
+					return {
+						replay: [],
+						detach: () => {
+							disconnect();
+							log.info("machine.disconnected", { machineId: machine.id });
+						},
+					};
+				},
+			);
 		}),
 	);
 

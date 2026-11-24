@@ -5,8 +5,6 @@ import { z } from "zod";
 import type { ApiError, ApiErrorCode } from "../shared/api.ts";
 import type { Rejection } from "./decisions.ts";
 
-export const heartbeatMs = 25_000;
-
 export const fail = (
 	c: Context,
 	status: ContentfulStatusCode,
@@ -117,27 +115,58 @@ export const refuse = (c: Context, rejection: Rejection) => {
 
 export type Frame = { id?: string; data: string };
 
+export type StreamControl = {
+	push(frame: Frame): void;
+	end(): void;
+	abort(): void;
+};
+
+export type Feed = { replay: readonly Frame[]; detach(): void };
+
+const maxFramesBehind = 2000;
+
 export const streamFrames = (
 	c: Context,
-	closing: AbortSignal,
-	attach: (push: (frame: Frame) => void, close: () => void) => () => void,
+	{
+		closing,
+		heartbeatMs,
+		alive,
+	}: { closing: AbortSignal; heartbeatMs: number; alive: () => boolean },
+	open: (control: StreamControl) => Feed,
 ) =>
 	streamSSE(c, async (stream) => {
 		let queue: Frame[] = [];
+		let behind = 0;
+		let ending = false;
 		let wake = () => {};
-		const close = () => stream.abort();
+		const abort = () => stream.abort();
 		stream.onAbort(() => wake());
-		const detach = attach((frame) => {
-			queue.push(frame);
-			wake();
-		}, close);
-		closing.addEventListener("abort", close, { once: true });
+		const { replay, detach } = open({
+			push: (frame) => {
+				queue.push(frame);
+				behind += 1;
+				if (behind > maxFramesBehind) abort();
+				else wake();
+			},
+			end: () => {
+				ending = true;
+				wake();
+			},
+			abort,
+		});
+		closing.addEventListener("abort", abort, { once: true });
 		const heartbeat = setInterval(() => {
-			void stream.write(": heartbeat\n\n");
+			if (alive()) void stream.write(": heartbeat\n\n");
+			else abort();
 		}, heartbeatMs);
 		try {
+			for (const frame of replay) {
+				if (stream.aborted) break;
+				await stream.writeSSE(frame);
+			}
 			while (!stream.aborted && !closing.aborted) {
 				if (queue.length === 0) {
+					if (ending) break;
 					await new Promise<void>((resolve) => {
 						wake = resolve;
 					});
@@ -145,11 +174,14 @@ export const streamFrames = (
 				}
 				const batch = queue;
 				queue = [];
-				for (const frame of batch) await stream.writeSSE(frame);
+				for (const frame of batch) {
+					await stream.writeSSE(frame);
+					behind -= 1;
+				}
 			}
 		} finally {
 			clearInterval(heartbeat);
-			closing.removeEventListener("abort", close);
+			closing.removeEventListener("abort", abort);
 			detach();
 		}
 	});

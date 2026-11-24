@@ -14,7 +14,7 @@ import {
 	paths,
 	type User,
 } from "../../shared/api.ts";
-import type { HumanMember } from "../../shared/events.ts";
+import type { HumanMember, TimelineEvent } from "../../shared/events.ts";
 import { DeliveryId, newId, RunId } from "../../shared/ids.ts";
 import { humanOf } from "../../shared/room.ts";
 import type { Services } from "../app.ts";
@@ -29,16 +29,31 @@ import {
 } from "../decisions.ts";
 import { fail, notFound, parseBody, refuse, streamFrames } from "../http.ts";
 import { openRoom, type Room } from "../room.ts";
+import type { SessionKey } from "../sessions.ts";
 import type { DeliveryRecord } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
-type Seat = { user: User; room: Room; member: HumanMember };
+type Seat = {
+	user: User;
+	room: Room;
+	member: HumanMember;
+	session: SessionKey;
+};
 
 export const deliveryRoutes = (
 	app: Hono,
-	{ dataDir, store, rooms, sessions, scheduler, log, closing }: Services,
+	{
+		dataDir,
+		store,
+		rooms,
+		sessions,
+		scheduler,
+		heartbeatMs,
+		log,
+		closing,
+	}: Services,
 ) => {
 	const roomOf = (id: string | undefined) => {
 		const parsed = DeliveryId.safeParse(id);
@@ -48,12 +63,12 @@ export const deliveryRoutes = (
 	const seated = (
 		handler: (c: Context, seat: Seat) => Response | Promise<Response>,
 	) =>
-		sessions.required((c, user) => {
+		sessions.required((c, user, session) => {
 			const room = roomOf(c.req.param("id"));
 			if (room === undefined) return notFound(c);
 			const admitted = admit(room.state(), user);
 			return admitted.ok
-				? handler(c, { user, room, member: admitted.member })
+				? handler(c, { user, room, member: admitted.member, session })
 				: refuse(c, admitted.rejection);
 		});
 
@@ -130,7 +145,7 @@ export const deliveryRoutes = (
 
 	app.get(
 		"/api/deliveries/:id/events",
-		seated((c, { room }) => {
+		seated((c, { room, session }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
 			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
 			if (!after.success || !lastEventId.success) {
@@ -142,12 +157,29 @@ export const deliveryRoutes = (
 				);
 			}
 			const cursor = Math.max(after.data, lastEventId.data);
-			return streamFrames(c, closing, (push) => {
-				const frame = (event: { seq: number }) =>
-					push({ id: String(event.seq), data: JSON.stringify(event) });
-				for (const event of room.eventsAfter(cursor)) frame(event);
-				return room.subscribe(frame);
+			const frame = (event: TimelineEvent) => ({
+				id: String(event.seq),
+				data: JSON.stringify(event),
 			});
+			const stillSeated = () => {
+				const user = sessions.userBy(session);
+				return user !== undefined && admit(room.state(), user).ok;
+			};
+			return streamFrames(
+				c,
+				{ closing, heartbeatMs, alive: stillSeated },
+				({ push, abort }) => {
+					const unwatch = sessions.watch(session, abort);
+					const unsubscribe = room.subscribe((event) => push(frame(event)));
+					return {
+						replay: room.eventsAfter(cursor).map(frame),
+						detach: () => {
+							unwatch();
+							unsubscribe();
+						},
+					};
+				},
+			);
 		}),
 	);
 
