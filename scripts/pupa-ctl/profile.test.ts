@@ -32,8 +32,8 @@ test("self time is the sum of a function's samples, as a share of busy time", ()
 	assert.equal(summary.sampledMs, 10);
 	assert.equal(summary.idleMs, 6);
 	assert.deepEqual(summary.rows, [
-		{ name: "render", where: "Timeline.tsx:134", ms: 3, share: 0.75 },
-		{ name: "(anonymous)", where: "App.tsx:10", ms: 1, share: 0.25 },
+		{ name: "render", where: "src/Timeline.tsx:134", ms: 3, share: 0.75 },
+		{ name: "(anonymous)", where: "src/App.tsx:10", ms: 1, share: 0.25 },
 	]);
 });
 
@@ -50,5 +50,24 @@ test("the summary keeps only the top rows", () => {
 	assert.deepEqual(
 		summarizeProfile(profile, 1).rows.map((row) => row.name),
 		["b"],
+	);
+});
+
+test("functions with one name and line in two files stay two rows", () => {
+	const profile = CpuProfile.parse({
+		nodes: [
+			{ id: 1, callFrame: frame("render", "http://x/a/index.ts", 0) },
+			{ id: 2, callFrame: frame("render", "http://x/b/index.ts", 0) },
+		],
+		samples: [1, 2],
+		timeDeltas: [1000, 3000],
+	});
+
+	assert.deepEqual(
+		summarizeProfile(profile, 10).rows.map((row) => [row.where, row.ms]),
+		[
+			["b/index.ts:1", 3],
+			["a/index.ts:1", 1],
+		],
 	);
 });

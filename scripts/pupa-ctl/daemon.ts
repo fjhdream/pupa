@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
 	appendFileSync,
@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { createServer as createTcpServer } from "node:net";
-import { join, relative, resolve } from "node:path";
+import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
@@ -46,9 +46,11 @@ import { CpuProfile, formatProfile, summarizeProfile } from "./profile.ts";
 import {
 	Call,
 	codeHash,
-	daemonMarker,
+	endSessionProcesses,
 	type Frame,
+	isSessionProcess,
 	lockFile,
+	processTitle,
 	repoRoot,
 	type SessionRecord,
 	type Status,
@@ -239,12 +241,7 @@ const claimLock = (name: string) => {
 			return true;
 		} catch {
 			const holder = Number(readFileSync(file, "utf8"));
-			const found = spawnSync("ps", ["-p", String(holder), "-o", "command="], {
-				encoding: "utf8",
-			});
-			if (found.status === 0 && found.stdout.includes(daemonMarker(name))) {
-				return false;
-			}
+			if (holder > 0 && isSessionProcess(holder, name, "daemon")) return false;
 			rmSync(file, { force: true });
 		}
 	}
@@ -263,6 +260,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const networkFeed = createFeed<NetworkEntry>();
 	const serverFeed = createFeed<ServerLine>();
 	const pending = new Map<object, NetworkEntry>();
+	const openStreams = new Map<object, NetworkEntry>();
 	const children: ChildProcess[] = [];
 
 	const capture = (child: ChildProcess, source: ServerLine["source"]) => {
@@ -291,15 +289,39 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const webPort = await freePort();
 	const appUrl =
 		target.kind === "attached" ? target.url : `http://127.0.0.1:${webPort}`;
+	const apiUrl =
+		target.kind === "attached" ? null : `http://127.0.0.1:${apiPort}`;
+
+	const apiAnswers = () =>
+		apiUrl === null
+			? Promise.resolve(true)
+			: fetch(`${apiUrl}/api/deliveries`, {
+					signal: AbortSignal.timeout(2000),
+				}).then(
+					(response) => response.ok,
+					() => false,
+				);
+
+	const untilApiAnswers = async (wanted: boolean, attempts: number) => {
+		for (let attempt = 0; attempt < attempts; attempt += 1) {
+			if ((await apiAnswers()) === wanted) return true;
+			await delay(100);
+		}
+		return false;
+	};
 
 	const startServer = () => {
 		mkdirSync(dataDir, { recursive: true });
 		return capture(
 			spawn(
 				process.execPath,
-				options.live
-					? ["--watch", "src/server/main.ts"]
-					: ["--watch", "e2e/serve.ts", `--data-dir=${dataDir}`, "--log"],
+				[
+					`--title=${processTitle(name, "server")}`,
+					"--watch",
+					...(options.live
+						? ["src/server/main.ts"]
+						: ["e2e/serve.ts", `--data-dir=${dataDir}`, "--log"]),
+				],
 				{
 					cwd: repoRoot,
 					stdio: ["ignore", "pipe", "pipe"],
@@ -320,6 +342,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			spawn(
 				process.execPath,
 				[
+					`--title=${processTitle(name, "vite")}`,
 					"node_modules/vite/bin/vite.js",
 					"--host",
 					"127.0.0.1",
@@ -338,7 +361,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 
 	const untilAnswering = async () => {
 		for (let attempt = 0; attempt < 240; attempt += 1) {
-			if (await answers(appUrl)) return;
+			if ((await apiAnswers()) && (await answers(appUrl))) return;
 			await delay(250);
 		}
 		throw new Error(
@@ -353,7 +376,10 @@ export const runDaemon = async (options: DaemonOptions) => {
 	let server = target.kind === "managed" ? startServer() : null;
 	const vite = target.kind === "managed" ? startVite() : null;
 
-	const stopChildren = () => Promise.all(children.map(end));
+	const stopChildren = async () => {
+		await Promise.all(children.map(end));
+		await endSessionProcesses(name, ["server", "vite"]);
+	};
 
 	const abandon = async (error: unknown) => {
 		process.stderr.write(`${describeError(error)}\n`);
@@ -419,10 +445,18 @@ export const runDaemon = async (options: DaemonOptions) => {
 		if (type.startsWith("text/event-stream")) {
 			entry.state = "open";
 			pending.delete(response.request());
+			openStreams.set(response.request(), entry);
 			networkFeed.push(entry);
 		}
 	});
 	const finish = (request: object, change: (entry: NetworkEntry) => void) => {
+		const stream = openStreams.get(request);
+		if (stream !== undefined) {
+			openStreams.delete(request);
+			stream.state = "done";
+			stream.ms = Date.now() - Date.parse(stream.at);
+			return;
+		}
 		const entry = pending.get(request);
 		if (entry === undefined) return;
 		pending.delete(request);
@@ -509,6 +543,13 @@ export const runDaemon = async (options: DaemonOptions) => {
 		return server;
 	};
 
+	const showSidebar = async () => {
+		const opener = page
+			.getByRole("button", { name: "打开交付列表" })
+			.filter({ visible: true });
+		if ((await opener.count()) > 0) await opener.first().click();
+	};
+
 	const handlers = {
 		info: async ({ flags, out }) => {
 			const state = await page.evaluate(readPageState);
@@ -575,11 +616,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		screenshot: async ({ args, flags, out }) => {
-			const given = textFlag(flags, "out");
-			const path =
-				given === undefined
-					? claimArtifact("screenshot", "png")
-					: resolve(repoRoot, given);
+			const label = (textFlag(flags, "name") ?? "")
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, "-")
+				.replace(/^-|-$/g, "");
+			const path = claimArtifact(label || "screenshot", "png");
 			const [selector] = args;
 			await (selector === undefined
 				? page.screenshot({ path, fullPage: flags.full === true })
@@ -614,6 +655,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			const dialog = page.getByRole("dialog", { name: "新建交付" });
 			let created = true;
 			await act(io, async () => {
+				await showSidebar();
 				await page
 					.getByRole("complementary")
 					.getByRole("button", { name: "新建交付" })
@@ -640,11 +682,43 @@ export const runDaemon = async (options: DaemonOptions) => {
 				if (DeliveryId.safeParse(wanted).success) {
 					await page.goto(`${appUrl}/d/${wanted}`);
 				} else {
-					await page
+					await showSidebar();
+					const links = page
 						.getByRole("navigation", { name: "交付" })
-						.getByRole("link", { name: wanted })
-						.first()
-						.click();
+						.locator("a.delivery-link");
+					const listed = await links.evaluateAll((nodes) =>
+						nodes.map((node) => ({
+							title:
+								node.querySelector(".delivery-link-title")?.textContent ?? "",
+							href: node.getAttribute("href") ?? "",
+						})),
+					);
+					const indexes = (matches: (title: string) => boolean) =>
+						listed.flatMap(({ title }, index) =>
+							matches(title) ? [index] : [],
+						);
+					const exact = indexes((title) => title === wanted);
+					const [match, ...others] =
+						exact.length > 0
+							? exact
+							: indexes((title) => title.includes(wanted));
+					if (match === undefined) {
+						throw new Failure(`No delivery is titled ${wanted}.`);
+					}
+					if (others.length > 0) {
+						throw new Failure(
+							`Several deliveries match ${wanted}. Pass one id:\n${[
+								match,
+								...others,
+							]
+								.map(
+									(index) =>
+										`  ${listed[index]?.href.replace("/d/", "")}  ${listed[index]?.title}`,
+								)
+								.join("\n")}`,
+						);
+					}
+					await links.nth(match).click();
 				}
 				await page.getByRole("log", { name: "交付动态" }).waitFor();
 			});
@@ -693,11 +767,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 			const body = io.args.join(" ");
 			const runs = page.locator(".run");
 			const replies = page.locator('[role="log"] article[data-author="agent"]');
-			const articles = page.locator('[role="log"] article');
-			const [runsBefore, repliesBefore, articlesBefore] = await Promise.all([
+			const ownMessages = '[role="log"] article[data-author="human"]';
+			const [runsBefore, repliesBefore, ownBefore] = await Promise.all([
 				runs.count(),
 				replies.count(),
-				articles.count(),
+				page.locator(ownMessages).count(),
 			]);
 			const composer = page.getByRole("textbox", { name: "消息" });
 			const waitSeconds = numberFlag(io.flags, "timeout", 120);
@@ -711,9 +785,15 @@ export const runDaemon = async (options: DaemonOptions) => {
 				await composer.press("Enter");
 				await page
 					.waitForFunction(
-						(before) =>
-							document.querySelectorAll('[role="log"] article').length > before,
-						articlesBefore,
+						({ selector, before }) => {
+							const box = document.querySelector('textarea[aria-label="消息"]');
+							return (
+								box instanceof HTMLTextAreaElement &&
+								box.value === "" &&
+								document.querySelectorAll(selector).length > before
+							);
+						},
+						{ selector: ownMessages, before: ownBefore },
 						{ timeout: 5000 },
 					)
 					.catch(() => {
@@ -722,8 +802,15 @@ export const runDaemon = async (options: DaemonOptions) => {
 				if (!sent || io.flags.wait !== true) return;
 				await page
 					.waitForFunction(
-						(selector) => document.querySelectorAll(selector).length === 0,
-						busyRuns,
+						(first) =>
+							[...document.querySelectorAll(".run")]
+								.slice(first)
+								.every(
+									(run) =>
+										run.getAttribute("data-state") !== "queued" &&
+										run.getAttribute("data-state") !== "running",
+								),
+						runsBefore,
 						{ timeout: waitSeconds * 1000 },
 					)
 					.catch(() => {
@@ -746,7 +833,9 @@ export const runDaemon = async (options: DaemonOptions) => {
 				);
 			}
 			if (!finished) {
-				throw new Failure(`Runs were still going after ${waitSeconds} s.`);
+				throw new Failure(
+					`The runs this message started were still going after ${waitSeconds} s.`,
+				);
 			}
 		},
 
@@ -955,12 +1044,17 @@ export const runDaemon = async (options: DaemonOptions) => {
 			}
 			for (const [label, value] of rows) out(`${label.padEnd(26)} ${value}`);
 			out(
-				"Counts and times of layout, style, script, and tasks are totals since this session opened its page.",
+				"Counts and times of layout, style, script, and tasks are totals for the current document. A full page load starts them again.",
 			);
 		},
 
 		"wait-settle": async ({ flags, out }) => {
 			const timeoutMs = numberFlag(flags, "timeout", 10_000);
+			if (timeoutMs < 500) {
+				throw new Failure(
+					"--timeout must be at least 500. Settled means 300 ms with no DOM change.",
+				);
+			}
 			const started = Date.now();
 			for (;;) {
 				const left = timeoutMs - (Date.now() - started);
@@ -977,7 +1071,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				if (Date.now() - started >= timeoutMs) {
 					throw new Failure(
 						`still busy after ${timeoutMs} ms: ${[
-							domQuiet ? null : "the DOM keeps changing",
+							domQuiet ? null : "the DOM was never still for 300 ms",
 							pending.size === 0 ? null : `${pending.size} requests pending`,
 							running === 0 ? null : `${running} runs going`,
 						]
@@ -1042,8 +1136,22 @@ export const runDaemon = async (options: DaemonOptions) => {
 		watch: async (io) => {
 			if (io.flags.restart === true) {
 				await end(managedServer());
+				await endSessionProcesses(name, ["server"]);
+				if (!(await untilApiAnswers(false, 50))) {
+					throw new Failure(
+						"The old server still answers. Run `pupa-ctl cleanup`.",
+					);
+				}
 				server = startServer();
-				await untilAnswering();
+				if (!(await untilApiAnswers(true, 300))) {
+					throw new Failure(
+						`The server did not come back.\n${serverFeed
+							.all()
+							.slice(-10)
+							.map(formatServer)
+							.join("\n")}`,
+					);
+				}
 				io.out("server restarted");
 			}
 			await follow(io, (print) => [
@@ -1077,6 +1185,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		name,
 		target,
 		appUrl,
+		apiUrl,
 		headed,
 		codeHash: codeHash(),
 		pids: {
@@ -1098,7 +1207,10 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const loadedCode = codeHash();
 	const token = randomBytes(24).toString("hex");
 
+	let ending = false;
 	const shutdown = async () => {
+		if (ending) return;
+		ending = true;
 		rmSync(sessionFile(name), { force: true });
 		await browser.close().catch(() => undefined);
 		await stopChildren();
@@ -1150,6 +1262,9 @@ export const runDaemon = async (options: DaemonOptions) => {
 				.then(
 					() => 0,
 					(error: unknown) => {
+						process.stderr.write(
+							`${now()} ${command} failed: ${describeError(error)}\n`,
+						);
 						reply(response, { out: describeError(error) });
 						return 1;
 					},
@@ -1181,7 +1296,13 @@ export const runDaemon = async (options: DaemonOptions) => {
 		renameSync(`${sessionFile(name)}.tmp`, sessionFile(name));
 	});
 
-	browser.on("disconnected", () => void shutdown());
+	const endSession = (why: string) => {
+		process.stderr.write(`${now()} ${why} The session ended.\n`);
+		void shutdown();
+	};
+	browser.on("disconnected", () => endSession("The browser went away."));
+	page.on("close", () => endSession("The page was closed."));
+	page.on("crash", () => endSession("The page crashed."));
 	process.once("SIGTERM", () => void shutdown());
 	process.once("SIGINT", () => void shutdown());
 };

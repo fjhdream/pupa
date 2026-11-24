@@ -8,7 +8,6 @@ export const stringFlags = [
 	"handle",
 	"model",
 	"into",
-	"out",
 	"by",
 	"timeout",
 	"for",
@@ -76,10 +75,10 @@ export const catalog = {
 	},
 	screenshot: {
 		group: "Inspection",
-		usage: "screenshot [selector] [--full] [--out file]",
-		summary: "save a PNG and print its path",
+		usage: "screenshot [selector] [--full] [--name label]",
+		summary: "save a PNG in the session's artifacts and print its path",
 		args: [0, 1],
-		flags: ["full", "out"],
+		flags: ["full", "name"],
 	},
 	components: {
 		group: "Inspection",
@@ -211,7 +210,7 @@ export const catalog = {
 	"wait-settle": {
 		group: "Performance",
 		usage: "wait-settle [--timeout ms] [--runs]",
-		summary: "wait until requests and the DOM are quiet, and runs with --runs",
+		summary: "wait until requests stop and the DOM is still for 300 ms",
 		args: [0, 0],
 		flags: ["timeout", "runs"],
 	},

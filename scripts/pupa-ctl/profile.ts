@@ -30,10 +30,14 @@ export type ProfileSummary = {
 
 const skipped = new Set(["(idle)", "(root)"]);
 
-const whereOf = (url: string, line: number) =>
-	url === ""
-		? ""
-		: `${url.replace(/^.*\//, "").replace(/\?.*$/, "")}:${line + 1}`;
+const whereOf = (url: string, line: number) => {
+	if (url === "") return "";
+	const segments = url
+		.replace(/[?#].*$/, "")
+		.split("/")
+		.filter((part) => part !== "");
+	return `${segments.slice(-2).join("/")}:${line + 1}`;
+};
 
 export const summarizeProfile = (
 	profile: CpuProfile,
@@ -57,7 +61,7 @@ export const summarizeProfile = (
 		if (skipped.has(functionName) || micros === 0) continue;
 		const name = functionName === "" ? "(anonymous)" : functionName;
 		const where = whereOf(url, lineNumber);
-		const key = `${name} ${where}`;
+		const key = `${name} ${url}:${lineNumber}`;
 		const row = byFunction.get(key) ?? { name, where, ms: 0, share: 0 };
 		byFunction.set(key, { ...row, ms: row.ms + micros / 1000 });
 	}

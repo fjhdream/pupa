@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join, relative } from "node:path";
@@ -16,16 +16,21 @@ import {
 import {
 	type Call,
 	codeHash,
+	commandOf,
 	daemonLog,
-	daemonMarker,
+	endSessionProcesses,
 	Frame,
+	isLinked,
+	isSessionProcess,
 	lockFile,
+	processTitle,
 	repoRoot,
 	SessionName,
 	SessionRecord,
 	Status,
 	sessionDir,
 	sessionFile,
+	sessionProcesses,
 	tokenHeader,
 } from "./pupa-ctl/session.ts";
 
@@ -37,22 +42,18 @@ const say = (line: string) => process.stdout.write(`${line}\n`);
 const note = (line: string) => process.stderr.write(`${line}\n`);
 
 const readRecord = (name: string): SessionRecord | null => {
-	if (!existsSync(sessionFile(name))) return null;
-	const parsed = SessionRecord.safeParse(
-		JSON.parse(readFileSync(sessionFile(name), "utf8")),
-	);
-	return parsed.success ? parsed.data : null;
-};
-
-const commandOf = (pid: number) => {
-	const found = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-		encoding: "utf8",
-	});
-	return found.status === 0 ? found.stdout : "";
+	try {
+		const parsed = SessionRecord.safeParse(
+			JSON.parse(readFileSync(sessionFile(name), "utf8")),
+		);
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
 };
 
 const isDaemon = (pid: number, name: string) =>
-	commandOf(pid).includes(daemonMarker(name));
+	isSessionProcess(pid, name, "daemon");
 
 const isAlive = (pid: number | null) => pid !== null && commandOf(pid) !== "";
 
@@ -61,6 +62,12 @@ const ask = (record: SessionRecord, path: string) =>
 		headers: { [tokenHeader]: record.token },
 		signal: AbortSignal.timeout(4000),
 	});
+
+const answers = (url: string) =>
+	fetch(url, { signal: AbortSignal.timeout(3000) }).then(
+		(response) => response.ok,
+		() => false,
+	);
 
 const readStatus = async (record: SessionRecord): Promise<Status | null> => {
 	try {
@@ -82,12 +89,12 @@ const logTail = (name: string) =>
 				.join("\n")
 		: "";
 
-const start = async (name: string, creation: Creation) => {
-	mkdirSync(sessionDir(name), { recursive: true });
+const spawnDaemon = (name: string, creation: Creation) => {
 	const log = openSync(daemonLog(name), "a");
 	const child = spawn(
 		process.execPath,
 		[
+			`--title=${processTitle(name, "daemon")}`,
 			"scripts/pupa-ctl.ts",
 			"__daemon",
 			`--session=${name}`,
@@ -97,16 +104,28 @@ const start = async (name: string, creation: Creation) => {
 		],
 		{ cwd: repoRoot, detached: true, stdio: ["ignore", log, log] },
 	);
-	let failed = false;
+	const outcome: { exited: boolean; failed: boolean } = {
+		exited: false,
+		failed: false,
+	};
 	child.once("exit", (code) => {
-		failed = code !== 0;
+		outcome.exited = true;
+		outcome.failed = code !== 0;
 	});
 	child.unref();
+	return outcome;
+};
+
+const start = async (name: string, creation: Creation) => {
+	mkdirSync(sessionDir(name), { recursive: true });
 	note(`starting session ${name}…`);
-	for (let attempt = 0; attempt < 480 && !failed; attempt += 1) {
+	const deadline = Date.now() + 120_000;
+	let daemon = spawnDaemon(name, creation);
+	while (Date.now() < deadline && !daemon.failed) {
 		const record = readRecord(name);
 		if (record !== null && (await readStatus(record)) !== null) return record;
 		await delay(250);
+		if (daemon.exited && !daemon.failed) daemon = spawnDaemon(name, creation);
 	}
 	throw new Refusal(`Session ${name} did not start.\n${logTail(name)}`);
 };
@@ -116,33 +135,48 @@ const describeTarget = (status: Status) =>
 		? `a managed dev server with a ${status.target.agent} agent`
 		: `the app at ${status.target.url}`;
 
+const fits = ({ target, headed }: Status, creation: Creation) =>
+	(creation.url === undefined ||
+		(target.kind === "attached" && target.url === creation.url)) &&
+	(!creation.live || (target.kind === "managed" && target.agent === "live")) &&
+	(!creation.headed || headed);
+
 const ensure = async (name: string, creation: Creation) => {
 	const existing = readRecord(name);
-	const status = existing === null ? null : await readStatus(existing);
-	if (existing === null || status === null) return start(name, creation);
-	const { target } = status;
-	const wanted =
-		(creation.url === undefined ||
-			(target.kind === "attached" &&
-				target.url === creation.url.replace(/\/$/, ""))) &&
-		(!creation.live ||
-			(target.kind === "managed" && target.agent === "live")) &&
-		(!creation.headed || status.headed);
-	if (!wanted) {
+	const answering = existing === null ? null : await readStatus(existing);
+	const record =
+		existing !== null && answering !== null
+			? existing
+			: await start(name, creation);
+	const status = answering ?? (await readStatus(record));
+	if (status === null) {
+		throw new Refusal(
+			`Session ${name} stopped answering. Run \`pupa-ctl cleanup\`.`,
+		);
+	}
+	if (!fits(status, creation)) {
 		throw new Refusal(
 			`Session ${name} already runs ${describeTarget(status)}${status.headed ? ", headed" : ""}. Run \`pupa-ctl cleanup\` first, or name another session with --session.`,
 		);
 	}
-	if (existing.codeHash !== codeHash()) {
+	if (record.codeHash !== codeHash()) {
 		note(
 			"note: this session runs older pupa-ctl code. Run `pupa-ctl cleanup` to reload it.",
 		);
 	}
-	return existing;
+	return record;
 };
 
 const call = (record: SessionRecord, body: Call) =>
-	new Promise<number>((done, fail) => {
+	new Promise<number>((done) => {
+		let exit: number | null = null;
+		let settled = false;
+		const settle = () => {
+			if (settled) return;
+			settled = true;
+			if (exit === null) note("The session ended while this command ran.");
+			done(exit ?? 1);
+		};
 		const outgoing = request(
 			{
 				host: "127.0.0.1",
@@ -153,7 +187,6 @@ const call = (record: SessionRecord, body: Call) =>
 			},
 			(response) => {
 				let rest = "";
-				let exit = 1;
 				response.setEncoding("utf8").on("data", (chunk: string) => {
 					const lines = `${rest}${chunk}`.split("\n");
 					rest = lines.pop() ?? "";
@@ -163,30 +196,36 @@ const call = (record: SessionRecord, body: Call) =>
 						else exit = frame.exit;
 					}
 				});
-				response.on("end", () => done(exit));
-				response.on("error", fail);
+				response.on("end", settle);
+				response.on("error", settle);
+				response.on("close", settle);
 			},
 		);
-		outgoing.on("error", fail);
+		outgoing.on("error", settle);
 		outgoing.end(JSON.stringify(body));
 	});
 
 const doctor = async (name: string) => {
 	const record = readRecord(name);
 	if (record === null) {
-		say(`No session named ${name} is running. Any command starts one.`);
-		return 0;
+		const left = sessionProcesses(name, ["daemon", "server", "vite"]).length;
+		if (left === 0) {
+			say(`No session named ${name} is running. Any command starts one.`);
+			return 0;
+		}
+		say(
+			`FAIL session: ${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`,
+		);
+		return 1;
 	}
 	const status = await readStatus(record);
 	const appAnswers =
+		status !== null && (await answers(`${status.appUrl}/api/deliveries`));
+	const serverAnswers =
 		status !== null &&
-		(await fetch(`${status.appUrl}/api/deliveries`, {
-			signal: AbortSignal.timeout(3000),
-		}).then(
-			(response) => response.ok,
-			() => false,
-		));
-	const managed = status?.target.kind === "managed";
+		status.apiUrl !== null &&
+		isAlive(status.pids.server) &&
+		(await answers(`${status.apiUrl}/api/deliveries`));
 	const checks: [name: string, ok: boolean, detail: string][] = [
 		[
 			"daemon",
@@ -209,7 +248,7 @@ const doctor = async (name: string) => {
 				? "unknown"
 				: status.pageResponsive
 					? `page at ${status.pageUrl}`
-					: `the page at ${status.pageUrl} does not respond`,
+					: `the page at ${status.pageUrl} does not respond. Run \`pupa-ctl cleanup\`.`,
 		],
 		[
 			"app",
@@ -218,9 +257,15 @@ const doctor = async (name: string) => {
 				? "unknown"
 				: `${status.appUrl} ${appAnswers ? "answers" : "does not answer"}, ${describeTarget(status)}`,
 		],
-		...(managed
+		...(status?.target.kind === "managed"
 			? ([
-					["server", isAlive(status.pids.server), `pid ${status.pids.server}`],
+					[
+						"server",
+						serverAnswers,
+						serverAnswers
+							? `pid ${status.pids.server} answers at ${status.apiUrl}`
+							: `${isAlive(status.pids.server) ? `the managed server at ${status.apiUrl} does not answer` : `the managed server process ${status.pids.server} is gone`}. Run \`pupa-ctl watch --restart --for 1\`.`,
+					],
 					["vite", isAlive(status.pids.vite), `pid ${status.pids.vite}`],
 				] satisfies [string, boolean, string][])
 			: []),
@@ -231,35 +276,30 @@ const doctor = async (name: string) => {
 	return checks.every(([, ok]) => ok) ? 0 : 1;
 };
 
-const untilGone = async (pid: number, name: string, attempts: number) => {
-	for (
-		let attempt = 0;
-		attempt < attempts && isDaemon(pid, name);
-		attempt += 1
-	) {
-		await delay(100);
+const lockHolder = (name: string) => {
+	try {
+		const pid = Number(readFileSync(lockFile(name), "utf8"));
+		return Number.isInteger(pid) && pid > 0 ? pid : null;
+	} catch {
+		return null;
 	}
-	return !isDaemon(pid, name);
 };
-
-const lockHolder = (name: string) =>
-	existsSync(lockFile(name))
-		? Number(readFileSync(lockFile(name), "utf8"))
-		: null;
 
 const cleanup = async (name: string) => {
 	const record = readRecord(name);
 	const pid = record?.pid ?? lockHolder(name);
-	if (pid !== null && isDaemon(pid, name)) {
+	const daemonUp = pid !== null && isDaemon(pid, name);
+	if (daemonUp) {
 		if (record !== null) await ask(record, "/shutdown").catch(() => undefined);
-		if (!(await untilGone(pid, name, 100))) {
-			process.kill(-pid, "SIGTERM");
-			if (!(await untilGone(pid, name, 50))) process.kill(-pid, "SIGKILL");
+		for (let attempt = 0; attempt < 100 && isDaemon(pid, name); attempt += 1) {
+			await delay(100);
 		}
-		say(`stopped   session ${name}`);
-	} else {
-		say(`No session named ${name} is running.`);
 	}
+	const left = await endSessionProcesses(name, ["daemon", "server", "vite"]);
+	if (daemonUp) say(`stopped   session ${name}`);
+	else if (left > 0)
+		say(`stopped   ${left} leftover processes of session ${name}`);
+	else say(`No session named ${name} is running.`);
 	for (const scratch of [
 		join(sessionDir(name), "data"),
 		sessionFile(name),
@@ -272,18 +312,38 @@ const cleanup = async (name: string) => {
 	return 0;
 };
 
+const appOrigin = (given: string) => {
+	const parsed = URL.canParse(given) ? new URL(given) : null;
+	if (parsed === null || !/^https?:$/.test(parsed.protocol)) {
+		throw new Refusal(
+			"--url takes an http or https address, such as http://127.0.0.1:8787.",
+		);
+	}
+	return parsed.origin;
+};
+
+const readArguments = () => {
+	try {
+		return parseArgs({
+			allowPositionals: true,
+			options: {
+				...Object.fromEntries(
+					stringFlags.map((name) => [name, { type: "string" as const }]),
+				),
+				...Object.fromEntries(
+					booleanFlags.map((name) => [name, { type: "boolean" as const }]),
+				),
+			},
+		});
+	} catch (error) {
+		throw new Refusal(
+			`${error instanceof Error ? error.message : String(error)}\nRun \`pupa-ctl help\` for each command's flags.`,
+		);
+	}
+};
+
 const main = async () => {
-	const { values, positionals } = parseArgs({
-		allowPositionals: true,
-		options: {
-			...Object.fromEntries(
-				stringFlags.map((name) => [name, { type: "string" as const }]),
-			),
-			...Object.fromEntries(
-				booleanFlags.map((name) => [name, { type: "boolean" as const }]),
-			),
-		},
-	});
+	const { values, positionals } = readArguments();
 	const [command, ...args] = positionals;
 	const named = SessionName.safeParse(
 		values.session ?? process.env.PUPA_CTL_SESSION ?? "default",
@@ -293,14 +353,20 @@ const main = async () => {
 			"A session name is lowercase letters, digits, and dashes.",
 		);
 	}
+	const name = named.data;
+	if (isLinked(sessionDir(name))) {
+		throw new Refusal(
+			`${relative(repoRoot, sessionDir(name))} is a symbolic link. Remove it first.`,
+		);
+	}
 	const creation: Creation = {
 		live: values.live === true,
-		url: typeof values.url === "string" ? values.url : undefined,
+		url: typeof values.url === "string" ? appOrigin(values.url) : undefined,
 		headed: values.headed === true,
 	};
 	if (command === "__daemon") {
 		const { runDaemon } = await import("./pupa-ctl/daemon.ts");
-		return runDaemon({ name: named.data, ...creation });
+		return runDaemon({ name, ...creation });
 	}
 	if (command === undefined || command === "help") {
 		say(help());
@@ -310,24 +376,29 @@ const main = async () => {
 		throw new Refusal(`${command} is not a command.\n\n${help()}`);
 	}
 	const flags: Flags = Object.fromEntries(
-		[...stringFlags, ...booleanFlags].flatMap((name) => {
-			const value = values[name];
-			return value === undefined ? [] : [[name, value]];
+		[...stringFlags, ...booleanFlags].flatMap((flag) => {
+			const value = values[flag];
+			return value === undefined ? [] : [[flag, value]];
 		}),
 	);
 	const problem = check(command, args, flags);
 	if (problem !== null) throw new Refusal(problem);
 	if (command === "doctor") {
-		process.exitCode = await doctor(named.data);
+		process.exitCode = await doctor(name);
 		return;
 	}
 	if (command === "cleanup") {
-		process.exitCode = await cleanup(named.data);
+		process.exitCode = await cleanup(name);
 		return;
 	}
-	const record = await ensure(named.data, creation);
+	const record = await ensure(name, creation);
 	process.exitCode = await call(record, { command, args, flags });
 };
+
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+	if (error.code === "EPIPE") process.exit(0);
+	throw error;
+});
 
 main().catch((error: unknown) => {
 	if (!(error instanceof Refusal)) throw error;

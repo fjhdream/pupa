@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
@@ -16,8 +18,66 @@ export const sessionFile = (name: string) =>
 	join(sessionDir(name), "session.json");
 export const lockFile = (name: string) => join(sessionDir(name), "daemon.lock");
 export const daemonLog = (name: string) => join(sessionDir(name), "daemon.log");
-export const daemonMarker = (name: string) =>
-	`scripts/pupa-ctl.ts __daemon --session=${name}`;
+
+export type Role = "daemon" | "server" | "vite";
+export const processTitle = (name: string, role: Role) =>
+	`pupa-ctl:${name}:${role}`;
+
+const carriesTitle = (command: string, title: string) =>
+	command.trim() === title ||
+	new RegExp(`(^|\\s)--title=${title}(\\s|$)`).test(command);
+
+export const commandOf = (pid: number) => {
+	const found = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+		encoding: "utf8",
+	});
+	return found.status === 0 ? found.stdout : "";
+};
+
+export const isSessionProcess = (pid: number, name: string, role: Role) =>
+	carriesTitle(commandOf(pid), processTitle(name, role));
+
+export const sessionProcesses = (
+	name: string,
+	roles: readonly Role[],
+): number[] =>
+	spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+		.stdout.split("\n")
+		.flatMap((line) => {
+			const [, pid, command = ""] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+			return pid !== undefined &&
+				roles.some((role) => carriesTitle(command, processTitle(name, role)))
+				? [Number(pid)]
+				: [];
+		});
+
+const signalAll = (pids: readonly number[], signal: NodeJS.Signals) => {
+	for (const pid of pids) {
+		try {
+			process.kill(pid, signal);
+		} catch {}
+	}
+};
+
+export const endSessionProcesses = async (
+	name: string,
+	roles: readonly Role[],
+) => {
+	const found = sessionProcesses(name, roles);
+	signalAll(found, "SIGTERM");
+	for (
+		let attempt = 0;
+		attempt < 30 && sessionProcesses(name, roles).length > 0;
+		attempt += 1
+	) {
+		await delay(100);
+	}
+	signalAll(sessionProcesses(name, roles), "SIGKILL");
+	return found.length;
+};
+
+export const isLinked = (path: string) =>
+	lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 
 export const SessionRecord = z.object({
 	name: SessionName,
@@ -39,6 +99,7 @@ export const Status = z.object({
 	name: z.string(),
 	target: Target,
 	appUrl: z.string(),
+	apiUrl: z.string().nullable(),
 	headed: z.boolean(),
 	codeHash: z.string(),
 	pids: z.object({
