@@ -3,7 +3,13 @@ import { randomUUID } from "node:crypto";
 
 export type ShellEnvironment =
 	| { ok: true; env: Record<string, string> }
-	| { ok: false; reason: "spawn-failed" | "timed-out" | "marker-missing" };
+	| {
+			ok: false;
+			reason: "spawn-failed" | "timed-out" | "marker-missing" | "empty";
+	  };
+
+export const startedFromShell = (env: NodeJS.ProcessEnv) =>
+	env.SHLVL !== undefined;
 
 const dropped = new Set(["_", "SHLVL", "PWD", "OLDPWD"]);
 
@@ -23,7 +29,9 @@ export const parseShellEnvironment = (
 		const key = entry.slice(0, separator);
 		if (!dropped.has(key)) env[key] = entry.slice(separator + 1);
 	}
-	return { ok: true, env };
+	return Object.keys(env).length === 0
+		? { ok: false, reason: "empty" }
+		: { ok: true, env };
 };
 
 export const readLoginShellEnvironment = ({

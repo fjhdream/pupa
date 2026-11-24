@@ -10,14 +10,14 @@ import {
 	shell,
 } from "electron";
 import { z } from "zod";
-import { loadConfig } from "../server/config.ts";
 import { createLogger, type Logger } from "../server/log.ts";
 import type { Runners } from "../server/runs.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
+import { loadDesktopConfig } from "./config.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
-import { readLoginShellEnvironment } from "./shell-env.ts";
+import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 
 const readPageBackground = `new Promise((resolve) =>
 	requestAnimationFrame(() =>
@@ -28,10 +28,19 @@ const readPageBackground = `new Promise((resolve) =>
 const fileLogger = (path: string): Logger =>
 	createLogger((line) => {
 		process.stderr.write(`${line}\n`);
-		appendFileSync(path, `${line}\n`);
+		try {
+			appendFileSync(path, `${line}\n`);
+		} catch {}
 	});
 
+const pathEntries = () =>
+	(process.env.PATH ?? "").split(":").filter(Boolean).length;
+
 const loadShellEnvironment = async (log: Logger) => {
+	if (startedFromShell(process.env)) {
+		log.info("desktop.shell_env_inherited", { pathEntries: pathEntries() });
+		return;
+	}
 	const result = await readLoginShellEnvironment();
 	if (!result.ok) {
 		log.error("desktop.shell_env_failed", { reason: result.reason });
@@ -40,7 +49,7 @@ const loadShellEnvironment = async (log: Logger) => {
 	Object.assign(process.env, result.env);
 	log.info("desktop.shell_env_loaded", {
 		variables: Object.keys(result.env).length,
-		pathEntries: (process.env.PATH ?? "").split(":").filter(Boolean).length,
+		pathEntries: pathEntries(),
 	});
 };
 
@@ -64,7 +73,7 @@ const matchBackground = async (win: BrowserWindow) => {
 	if (color.success && !win.isDestroyed()) win.setBackgroundColor(color.data);
 };
 
-const openWindow = (url: string, show: boolean) => {
+const openWindow = (url: string, show: boolean, log: Logger) => {
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 820,
@@ -83,7 +92,11 @@ const openWindow = (url: string, show: boolean) => {
 	const { origin } = new URL(url);
 	const follow = (target: string) => {
 		const action = classifyLink(target, origin);
-		if (action === "open-in-browser") void shell.openExternal(target);
+		if (action === "open-in-browser") {
+			shell.openExternal(target).catch((error: unknown) => {
+				log.error("desktop.open_link_failed", { error });
+			});
+		}
 		return action;
 	};
 	win.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -110,24 +123,17 @@ const startDesktop = async ({
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const { dataDir, userName } = loadConfig(process.env, {
-		port: 0,
-		dataDir: join(userData, "data"),
-	});
-	const server = await startServer({
-		dataDir,
-		userName,
-		port: 0,
-		runners,
-		log,
-	}).catch((error: unknown) => {
-		log.error("desktop.start_failed", { dataDir, error });
-		throw error;
-	});
+	const config = loadDesktopConfig(process.env, userData);
+	const server = await startServer({ ...config, runners, log }).catch(
+		(error: unknown) => {
+			log.error("desktop.start_failed", { dataDir: config.dataDir, error });
+			throw error;
+		},
+	);
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) return openWindow(server.url, show);
+		if (existing === undefined) return openWindow(server.url, show, log);
 		if (existing.isMinimized()) existing.restore();
 		if (show) existing.show();
 		existing.focus();

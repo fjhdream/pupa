@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import {
 	parseShellEnvironment,
 	readLoginShellEnvironment,
+	startedFromShell,
 } from "./shell-env.ts";
 
 const marker = "__marker__";
@@ -88,5 +89,20 @@ test("fails when the shell cannot start", async () => {
 	assert.deepEqual(
 		await readLoginShellEnvironment({ shell: join(scratch, "missing") }),
 		{ ok: false, reason: "spawn-failed" },
+	);
+});
+
+test("fails when the shell printed the markers and no variable", () => {
+	assert.deepEqual(parseShellEnvironment(`banner${marker}${marker}`, marker), {
+		ok: false,
+		reason: "empty",
+	});
+});
+
+test("tells a start from a shell apart from a start by the system", () => {
+	assert.equal(startedFromShell({ SHLVL: "1", PATH: "/usr/bin" }), true);
+	assert.equal(
+		startedFromShell({ PATH: "/usr/bin", SHELL: "/bin/zsh" }),
+		false,
 	);
 });
