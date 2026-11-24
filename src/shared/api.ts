@@ -43,6 +43,7 @@ export const ApiErrorCode = z.enum([
 	"author_not_human_member",
 	"workspace_not_a_directory",
 	"forbidden_origin",
+	"internal",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 
