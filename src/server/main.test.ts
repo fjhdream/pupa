@@ -25,16 +25,22 @@ after(() => {
 const LogLine = z.object({ level: z.string(), event: z.string() });
 
 const runEntry = async (environment: Record<string, string>) => {
-	const { PORT: _port, PUPA_DATA_DIR: _dataDir, ...inherited } = process.env;
+	const {
+		PORT: _port,
+		PUPA_DATA_DIR: _dataDir,
+		PUPA_USER_NAME: _userName,
+		...inherited
+	} = process.env;
 	const child = spawn(process.execPath, [entry], {
 		env: { ...inherited, PUPA_DATA_DIR: tempDir(), ...environment },
 		stdio: ["ignore", "ignore", "pipe"],
+		timeout: 10_000,
 	});
 	let printed = "";
 	child.stderr.on("data", (chunk: Buffer) => {
 		printed += chunk.toString();
 	});
-	const [code] = await once(child, "exit");
+	const [code] = await once(child, "close");
 	return { code, lines: printed.trim().split("\n") };
 };
 

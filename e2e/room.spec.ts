@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
-import { paths } from "../src/shared/api.ts";
+import { Delivery, paths } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
 import {
 	createDelivery,
@@ -215,24 +218,80 @@ test("a shortened working directory still shows its last folder whole", async ({
 	page,
 	request,
 }) => {
-	const delivery = await createDelivery(request, "很长的工作目录");
-	await page.setViewportSize({ width: 900, height: 820 });
-	await page.goto(`/d/${delivery.id}`);
-	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
-
-	const hidden = z.object({ front: z.number(), lastFolder: z.number() }).parse(
-		await page.evaluate(`(() => {
-			const widthHidden = (part) => {
-				const range = document.createRange();
-				range.selectNodeContents(part);
-				return range.getBoundingClientRect().width - part.getBoundingClientRect().width;
-			};
-			return {
-				front: widthHidden(document.querySelector(".path-head")),
-				lastFolder: widthHidden(document.querySelector(".path-tail")),
-			};
-		})()`),
+	const root = mkdtempSync(join(tmpdir(), "pupa-e2e-path-"));
+	const workspaceDir = join(
+		root,
+		"a-folder-with-a-long-name-so-the-front-is-cut",
+		"and-a-second-long-folder-to-be-sure-of-it",
+		"last-folder",
 	);
-	expect(hidden.front).toBeGreaterThan(1);
-	expect(hidden.lastFolder).toBeLessThanOrEqual(0.01);
+	mkdirSync(workspaceDir, { recursive: true });
+	try {
+		const created = await request.post(paths.deliveries, {
+			data: { title: "很长的工作目录", workspaceDir },
+		});
+		expect(created.status()).toBe(201);
+		const delivery = Delivery.parse(await created.json());
+		await page.setViewportSize({ width: 900, height: 820 });
+		await page.goto(`/d/${delivery.id}`);
+		await expect(page.locator(".path")).toHaveAttribute(
+			"title",
+			realpathSync(workspaceDir),
+		);
+		await expect(page.locator(".path-tail")).toHaveText("/last-folder");
+
+		const hidden = z
+			.object({ front: z.number(), lastFolder: z.number() })
+			.parse(
+				await page.evaluate(`(() => {
+				const widthHidden = (part) => {
+					const range = document.createRange();
+					range.selectNodeContents(part);
+					return range.getBoundingClientRect().width - part.getBoundingClientRect().width;
+				};
+				return {
+					front: widthHidden(document.querySelector(".path-head")),
+					lastFolder: widthHidden(document.querySelector(".path-tail")),
+				};
+			})()`),
+			);
+		expect(hidden.front).toBeGreaterThan(1);
+		expect(hidden.lastFolder).toBeLessThanOrEqual(0.01);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test.describe("with motion on", () => {
+	test.use({ reducedMotion: "no-preference" });
+
+	test("the delivery list cannot take keyboard focus while it slides shut", async ({
+		page,
+		request,
+	}) => {
+		const delivery = await createDelivery(request, "滑出去的列表");
+		await page.setViewportSize({ width: 600, height: 820 });
+		await page.goto(`/d/${delivery.id}`);
+		const toggle = page.getByRole("button", { name: "打开交付列表" });
+		const list = page.locator(".sidebar");
+
+		await toggle.click();
+		await expect(list).toHaveCSS("transform", "none");
+		await list.getByRole("link", { name: /滑出去的列表/ }).focus();
+		await page.mouse.click(590, 400);
+		expect(
+			await page.evaluate(`(() => {
+				const stillSliding = getComputedStyle(document.querySelector(".sidebar")).visibility === "visible";
+				document.querySelector(".nav-toggle").focus();
+				return stillSliding;
+			})()`),
+		).toBe(true);
+		await page.keyboard.press("Shift+Tab");
+		expect(
+			await page.evaluate(
+				`document.activeElement.closest(".sidebar") === null`,
+			),
+		).toBe(true);
+		await expect(list).toBeHidden();
+	});
 });

@@ -96,6 +96,15 @@ test("the @ menu opens again for a mention typed after Escape closed it", async 
 	await composer(page).fill("");
 	await composer(page).pressSequentially("@");
 	await expect(menu.getByRole("option")).toHaveText([/Claude@claude/]);
+
+	await composer(page).fill("");
+	await composer(page).pressSequentially("问 @cl");
+	await composer(page).press("Escape");
+	await expect(menu).toBeHidden();
+	for (const _ of "@cl") await composer(page).press("Shift+ArrowLeft");
+	await composer(page).pressSequentially("@");
+	await expect(composer(page)).toHaveValue("问 @");
+	await expect(menu.getByRole("option")).toHaveText([/Claude@claude/]);
 });
 
 test("a message shows the line breaks it was typed with", async ({
