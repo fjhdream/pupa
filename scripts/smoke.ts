@@ -1,10 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ServerType, serve } from "@hono/node-server";
-import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
 import { claudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { startServer } from "../src/server/start.ts";
 import {
 	AddAgentResponse,
 	Delivery,
@@ -56,22 +55,14 @@ const summarize = (event: TimelineEvent): string => {
 };
 
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
-const pupa = createApp({
+const server = await startServer({
 	dataDir,
+	port: 0,
 	runners: { "claude-code": claudeCodeRunner },
 	userName: "Smoke Test",
 	log: createLogger(),
 });
-const { server, port } = await new Promise<{
-	server: ServerType;
-	port: number;
-}>((resolve) => {
-	const server = serve(
-		{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port: 0 },
-		(info) => resolve({ server, port: info.port }),
-	);
-});
-const base = `http://127.0.0.1:${port}`;
+const base = server.url;
 
 const send = async (path: string, body: unknown): Promise<unknown> => {
 	const response = await fetch(`${base}${path}`, {
@@ -176,9 +167,7 @@ try {
 } catch (error) {
 	print(`FAIL ${error instanceof Error ? error.message : String(error)}`);
 } finally {
-	server.close();
-	if ("closeAllConnections" in server) server.closeAllConnections();
-	await pupa.close();
+	await server.close();
 	rmSync(dataDir, { recursive: true, force: true });
 }
 
