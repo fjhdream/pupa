@@ -171,10 +171,11 @@ export const createThrottle = ({
 			if (entry.waiting === 0) entries.delete(key);
 		}
 	};
-	const entryFor = (key: string) => {
+	const entryFor = (key: string): Attempts | undefined => {
 		const existing = entries.get(key);
 		if (existing !== undefined) return existing;
 		if (entries.size >= maxKeys) makeRoom();
+		if (entries.size >= maxKeys) return undefined;
 		const created: Attempts = {
 			failures: [],
 			waiting: 0,
@@ -191,7 +192,9 @@ export const createThrottle = ({
 	return {
 		attempt: (key, check) => {
 			const entry = entryFor(key);
-			if (entry.waiting >= maxWaiting) return Promise.reject(new BusyError());
+			if (entry === undefined || entry.waiting >= maxWaiting) {
+				return Promise.reject(new BusyError());
+			}
 			entry.waiting += 1;
 			const turn = entry.tail
 				.then(async () => {
