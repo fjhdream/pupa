@@ -1042,7 +1042,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				await dialog.getByRole("button", { name: "修改密码" }).click();
 				outcome.kind = await firstOf(
 					dialog
-						.getByText("密码已经改好了", { exact: false })
+						.getByText("密码已经改好了")
 						.waitFor({ timeout: passwordCheckMs }),
 					dialog.getByRole("alert").waitFor({ timeout: passwordCheckMs }),
 				);
