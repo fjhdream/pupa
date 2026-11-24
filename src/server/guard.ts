@@ -1,12 +1,12 @@
 import type { ApiErrorCode } from "../shared/api.ts";
 
-const localHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const loopbackHostnames = ["localhost", "127.0.0.1", "[::1]"];
 
-const isLocalUrl = (url: string) => {
+const hostnameOf = (url: string) => {
 	try {
-		return localHostnames.has(new URL(url).hostname);
+		return new URL(url).hostname;
 	} catch {
-		return false;
+		return undefined;
 	}
 };
 
@@ -24,29 +24,48 @@ export type GuardRejection = {
 	message: string;
 };
 
-export const guardRequest = (request: GuardInput): GuardRejection | null => {
-	if (request.host === undefined || !isLocalUrl(`http://${request.host}`)) {
-		return {
-			status: 403,
-			code: "forbidden_origin",
-			message: "This server answers only requests addressed to localhost.",
-		};
-	}
-	if (request.origin !== undefined && !isLocalUrl(request.origin)) {
-		return {
-			status: 403,
-			code: "forbidden_origin",
-			message: "Requests from other origins are not allowed.",
-		};
-	}
-	const isApi = request.path === "/api" || request.path.startsWith("/api/");
-	const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
-	if (isApi && request.method !== "GET" && mediaType !== "application/json") {
-		return {
-			status: 400,
-			code: "invalid_request",
-			message: "Send API writes with content-type: application/json.",
-		};
-	}
-	return null;
+export const isMachinePath = (path: string) =>
+	path === "/api/machine" || path.startsWith("/api/machine/");
+
+export const createGuard = (publicUrl: URL | undefined) => {
+	const allowed = new Set(
+		publicUrl === undefined
+			? loopbackHostnames
+			: [...loopbackHostnames, publicUrl.hostname],
+	);
+	const isAllowed = (url: string) => {
+		const hostname = hostnameOf(url);
+		return hostname !== undefined && allowed.has(hostname);
+	};
+
+	return (request: GuardInput): GuardRejection | null => {
+		if (request.host === undefined || !isAllowed(`http://${request.host}`)) {
+			return {
+				status: 403,
+				code: "forbidden_origin",
+				message: "This server does not answer requests for this host name.",
+			};
+		}
+		if (
+			request.origin !== undefined &&
+			!isMachinePath(request.path) &&
+			!isAllowed(request.origin)
+		) {
+			return {
+				status: 403,
+				code: "forbidden_origin",
+				message: "Requests from other origins are not allowed.",
+			};
+		}
+		const isApi = request.path === "/api" || request.path.startsWith("/api/");
+		const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
+		if (isApi && request.method !== "GET" && mediaType !== "application/json") {
+			return {
+				status: 400,
+				code: "invalid_request",
+				message: "Send API writes with content-type: application/json.",
+			};
+		}
+		return null;
+	};
 };

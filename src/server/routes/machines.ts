@@ -1,0 +1,137 @@
+import type { Context, Hono } from "hono";
+import type { z } from "zod";
+import {
+	type CreatedMachine,
+	CreateMachineRequest,
+	type Machine,
+	type MachineList,
+	MachineResultRequest,
+	MachineStepsRequest,
+	MachineToken,
+	paths,
+} from "../../shared/api.ts";
+import { MachineId, newId, RunId } from "../../shared/ids.ts";
+import type { Services } from "../app.ts";
+import { hashToken, newToken } from "../auth.ts";
+import { notFound, parseBody, streamFrames, unauthenticated } from "../http.ts";
+import type { MachineRecord } from "../store.ts";
+
+const bearer = /^Bearer\s+(\S+)$/i;
+
+export const machineRoutes = (
+	app: Hono,
+	{ store, sessions, machines, log, closing }: Services,
+) => {
+	const view = (machine: MachineRecord): Machine => ({
+		id: machine.id,
+		name: machine.name,
+		online: machines.isOnline(machine.id),
+		createdAt: machine.createdAt,
+	});
+
+	const authenticated =
+		(
+			handler: (
+				c: Context,
+				machine: MachineRecord,
+			) => Response | Promise<Response>,
+		) =>
+		(c: Context) => {
+			const token = MachineToken.safeParse(
+				c.req.header("authorization")?.match(bearer)?.[1],
+			);
+			const machine = token.success
+				? store.machineByToken(hashToken(token.data))
+				: undefined;
+			return machine === undefined ? unauthenticated(c) : handler(c, machine);
+		};
+
+	app.get(
+		paths.machines,
+		sessions.required((c, user) =>
+			c.json({
+				machines: store.machinesOf(user.id).map(view),
+			} satisfies z.infer<typeof MachineList>),
+		),
+	);
+
+	app.post(
+		paths.machines,
+		sessions.required(async (c, user) => {
+			const body = await parseBody(c, CreateMachineRequest);
+			if (!body.ok) return body.response;
+			const token = newToken.machine();
+			const machine: MachineRecord = {
+				id: newId.machine(),
+				ownerId: user.id,
+				name: body.value.name,
+				createdAt: new Date().toISOString(),
+			};
+			store.insertMachine(machine, hashToken(token));
+			log.info("machine.created", { machineId: machine.id, userId: user.id });
+			return c.json(
+				{ machine: view(machine), token } satisfies CreatedMachine,
+				201,
+			);
+		}),
+	);
+
+	app.delete(
+		"/api/machines/:id",
+		sessions.required((c, user) => {
+			const id = MachineId.safeParse(c.req.param("id"));
+			if (
+				!id.success ||
+				!store.revokeMachine(id.data, user.id, new Date().toISOString())
+			) {
+				return notFound(c);
+			}
+			machines.drop(id.data);
+			log.info("machine.revoked", { machineId: id.data, userId: user.id });
+			return c.body(null, 204);
+		}),
+	);
+
+	app.get(
+		paths.machineJobs,
+		authenticated((c, machine) => {
+			log.info("machine.connected", { machineId: machine.id });
+			return streamFrames(c, closing, (push, close) => {
+				const disconnect = machines.connect(machine.id, {
+					send: (event) => push({ data: JSON.stringify(event) }),
+					close,
+				});
+				return () => {
+					disconnect();
+					log.info("machine.disconnected", { machineId: machine.id });
+				};
+			});
+		}),
+	);
+
+	app.post(
+		"/api/machine/jobs/:runId/steps",
+		authenticated(async (c, machine) => {
+			const runId = RunId.safeParse(c.req.param("runId"));
+			if (!runId.success) return notFound(c);
+			const body = await parseBody(c, MachineStepsRequest);
+			if (!body.ok) return body.response;
+			return machines.steps(machine.id, runId.data, body.value.steps)
+				? c.body(null, 204)
+				: notFound(c);
+		}),
+	);
+
+	app.post(
+		"/api/machine/jobs/:runId/result",
+		authenticated(async (c, machine) => {
+			const runId = RunId.safeParse(c.req.param("runId"));
+			if (!runId.success) return notFound(c);
+			const body = await parseBody(c, MachineResultRequest);
+			if (!body.ok) return body.response;
+			return machines.finish(machine.id, runId.data, body.value)
+				? c.body(null, 204)
+				: notFound(c);
+		}),
+	);
+};
