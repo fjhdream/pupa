@@ -1,4 +1,10 @@
-import type { Member, Message, RunOutcome, RunStep } from "./events.ts";
+import type {
+	Member,
+	Message,
+	RunOutcome,
+	RunStep,
+	TimelineEvent,
+} from "./events.ts";
 import type { MemberId, MessageId, RunId } from "./ids.ts";
 
 export type RunStatus =
@@ -30,4 +36,107 @@ export type RoomState = {
 	members: readonly Member[];
 	items: readonly TimelineItem[];
 	runs: ReadonlyMap<RunId, Run>;
+};
+
+export const emptyRoom: RoomState = {
+	lastSeq: 0,
+	members: [],
+	items: [],
+	runs: new Map(),
+};
+
+const withRun = (
+	runs: ReadonlyMap<RunId, Run>,
+	runId: RunId,
+	change: (run: Run) => Run,
+): ReadonlyMap<RunId, Run> => {
+	const run = runs.get(runId);
+	if (run === undefined) return runs;
+	return new Map(runs).set(runId, change(run));
+};
+
+const startedAtOf = (status: RunStatus): string | null => {
+	switch (status.kind) {
+		case "queued":
+			return null;
+		case "running":
+		case "finished":
+			return status.startedAt;
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
+export const reduceRoom = (
+	state: RoomState,
+	event: TimelineEvent,
+): RoomState => {
+	if (event.seq <= state.lastSeq) return state;
+	const { seq, at } = event;
+	const next = { ...state, lastSeq: seq };
+	switch (event.kind) {
+		case "member.joined":
+			return {
+				...next,
+				members: [...state.members, event.member],
+				items: [
+					...state.items,
+					{ kind: "joined", seq, at, memberId: event.member.id },
+				],
+			};
+		case "message.posted":
+			return {
+				...next,
+				items: [
+					...state.items,
+					{ kind: "message", seq, at, message: event.message },
+				],
+			};
+		case "run.queued":
+			return {
+				...next,
+				items: [...state.items, { kind: "run", seq, at, runId: event.run.id }],
+				runs: new Map(state.runs).set(event.run.id, {
+					...event.run,
+					queuedAt: at,
+					steps: [],
+					status: { kind: "queued" },
+				}),
+			};
+		case "run.started":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) => ({
+					...run,
+					status: { kind: "running", startedAt: at },
+				})),
+			};
+		case "run.progress":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) => ({
+					...run,
+					steps: [...run.steps, event.step],
+				})),
+			};
+		case "run.finished":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) => ({
+					...run,
+					status: {
+						kind: "finished",
+						startedAt: startedAtOf(run.status),
+						finishedAt: at,
+						outcome: event.outcome,
+					},
+				})),
+			};
+		default: {
+			const _exhaustive: never = event;
+			return _exhaustive;
+		}
+	}
 };

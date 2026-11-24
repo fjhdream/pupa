@@ -24,3 +24,15 @@ export const idPrefix = {
 	message: "msg",
 	run: "run",
 } as const;
+
+const randomSuffix = () =>
+	Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+		(byte % 36).toString(36),
+	).join("");
+
+export const newId = {
+	delivery: () => DeliveryId.parse(`${idPrefix.delivery}_${randomSuffix()}`),
+	member: () => MemberId.parse(`${idPrefix.member}_${randomSuffix()}`),
+	message: () => MessageId.parse(`${idPrefix.message}_${randomSuffix()}`),
+	run: () => RunId.parse(`${idPrefix.run}_${randomSuffix()}`),
+};

@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Handle, type Member } from "./events.ts";
+import { newId } from "./ids.ts";
+import { parseMentions } from "./mentions.ts";
+
+const member = (handle: string): Member => ({
+	id: newId.member(),
+	kind: "human",
+	handle: Handle.parse(handle),
+	displayName: handle,
+});
+
+const claude = member("claude");
+const ana = member("ana");
+const opsBot = member("ops-bot");
+const members = [claude, ana, opsBot];
+
+const mentions = (body: string) => parseMentions(body, members);
+
+test("resolves handles to member ids in order of appearance", () => {
+	assert.deepEqual(mentions("@ana and @claude, please"), [ana.id, claude.id]);
+});
+
+test("matches handles case-insensitively", () => {
+	assert.deepEqual(mentions("@Claude and @OPS-BOT"), [claude.id, opsBot.id]);
+});
+
+test("lists each member once", () => {
+	assert.deepEqual(mentions("@claude @ana @claude"), [claude.id, ana.id]);
+});
+
+test("ignores unknown handles", () => {
+	assert.deepEqual(mentions("@nobody @claude"), [claude.id]);
+});
+
+test("ends a handle at the first character outside the handle charset", () => {
+	assert.deepEqual(mentions("@claude帮我看看"), [claude.id]);
+	assert.deepEqual(mentions("请@ana看一下"), [ana.id]);
+	assert.deepEqual(mentions("(@claude)."), [claude.id]);
+});
+
+test("does not read an email address as a mention", () => {
+	assert.deepEqual(mentions("mail a@claude.com"), []);
+});
+
+test("does not match a longer handle by its prefix", () => {
+	assert.deepEqual(mentions("@claudes @anabel"), []);
+});
