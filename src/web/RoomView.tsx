@@ -6,6 +6,7 @@ import { Composer } from "./Composer.tsx";
 import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
+import { invitePermission } from "./invite-permission.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
@@ -57,7 +58,7 @@ export const RoomView = ({
 		[state.members],
 	);
 	const self = humanOf(state, me.id);
-	const isOwner = self?.role === "owner";
+	const permission = invitePermission(state, me);
 	const notice = connectionNotice(connection);
 	const close = () => setDialog("none");
 
@@ -79,8 +80,16 @@ export const RoomView = ({
 							<WorkspacePath path={delivery.workspaceDir} />
 						)}
 					</div>
-					<MemberPanel members={state.members} selfId={self?.id} />
-					{isOwner && (
+					<MemberPanel
+						members={state.members}
+						selfId={self?.id}
+						inviteNote={
+							permission.kind === "admin-only" && permission.isOwner
+								? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
+								: null
+						}
+					/>
+					{permission.kind === "allowed" && (
 						<button
 							type="button"
 							className="button room-action"

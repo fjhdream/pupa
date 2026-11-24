@@ -9,7 +9,9 @@ const inviteErrorText = (error: ClientError, email: string) => {
 	if (isApiError(error, "invite_not_usable")) {
 		return `${email} 已经是这个交付的成员了。`;
 	}
-	if (isApiError(error, "forbidden")) return "只有交付的所有者可以邀请成员。";
+	if (isApiError(error, "forbidden")) {
+		return "你现在不能邀请成员。交付里有在服务器上运行的 Agent 时只有管理员能邀请，其他时候只有所有者能邀请。";
+	}
 	if (isApiError(error, "invalid_request")) return "请输入有效的邮箱地址。";
 	return errorText(error);
 };

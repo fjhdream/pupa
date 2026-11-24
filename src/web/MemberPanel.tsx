@@ -74,9 +74,11 @@ const AgentRow = ({ agent }: { agent: AgentMember }) => (
 export const MemberPanel = ({
 	members,
 	selfId,
+	inviteNote,
 }: {
 	members: readonly Member[];
 	selfId: MemberId | undefined;
+	inviteNote: string | null;
 }) => {
 	const panelId = useId();
 	const people = members.filter(isHuman);
@@ -107,6 +109,7 @@ export const MemberPanel = ({
 				aria-label="成员"
 			>
 				<h2 className="member-group-title">人 · {people.length}</h2>
+				{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
 				<ul className="member-group" aria-label="人">
 					{people.map((person) => (
 						<PersonRow
