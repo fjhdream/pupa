@@ -1,19 +1,261 @@
-import type { AddAgentRequest, PostMessageRequest } from "../shared/api.ts";
-import type { EventBody } from "../shared/events.ts";
-import { type MemberId, type MessageId, newId } from "../shared/ids.ts";
+import type {
+	AddAgentRequest,
+	CreateDeliveryRequest,
+	Delivery,
+	Email,
+	User,
+} from "../shared/api.ts";
+import {
+	type AgentHost,
+	type EventBody,
+	Handle,
+	type HumanMember,
+	handleFromName,
+	type Role,
+	type RunFailure,
+} from "../shared/events.ts";
+import {
+	type MachineId,
+	type MemberId,
+	type MessageId,
+	newId,
+	type UserId,
+} from "../shared/ids.ts";
 import { parseMentions } from "../shared/mentions.ts";
-import type { RoomState, Run } from "../shared/room.ts";
+import {
+	emptyRoom,
+	humanOf,
+	type RoomState,
+	type Run,
+} from "../shared/room.ts";
+import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 
-export type Decision<Id, Rejection extends string> =
-	| { ok: true; id: Id; events: EventBody[] }
-	| { ok: false; rejection: Rejection };
+export type Rejection =
+	| { kind: "not_member" }
+	| { kind: "owner_only"; action: string }
+	| { kind: "admin_only"; action: string }
+	| { kind: "machine_unavailable" }
+	| { kind: "handle_taken"; handle: Handle }
+	| { kind: "already_member"; email: Email }
+	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
+	| { kind: "wrong_account" }
+	| { kind: "email_taken" };
+
+export type Rejected = { ok: false; rejection: Rejection };
+
+export type Accepted<Id> = { ok: true; id: Id; events: EventBody[] };
+
+export type Decision<Id> = Accepted<Id> | Rejected;
+
+const reject = (rejection: Rejection): Rejected => ({ ok: false, rejection });
+
+const fallbackHandle = Handle.parse("member");
+
+const freeHandle = (state: RoomState, base: Handle): Handle => {
+	const taken = new Set(state.members.map((member) => member.handle));
+	if (!taken.has(base)) return base;
+	for (let n = 2; ; n += 1) {
+		const suffix = `-${n}`;
+		const candidate = Handle.parse(
+			`${base.slice(0, 32 - suffix.length)}${suffix}`,
+		);
+		if (!taken.has(candidate)) return candidate;
+	}
+};
+
+const handleOf = (user: User): Handle =>
+	handleFromName(user.displayName) ??
+	handleFromName(user.email.split("@")[0] ?? "") ??
+	fallbackHandle;
+
+const joined = (
+	state: RoomState,
+	user: User,
+	role: Role,
+): Accepted<MemberId> => {
+	const id = newId.member();
+	return {
+		ok: true,
+		id,
+		events: [
+			{
+				kind: "member.joined",
+				member: {
+					id,
+					kind: "human",
+					handle: freeHandle(state, handleOf(user)),
+					displayName: user.displayName,
+					userId: user.id,
+					role,
+				},
+			},
+		],
+	};
+};
+
+export const admit = (
+	state: RoomState,
+	user: User,
+): { ok: true; member: HumanMember } | Rejected => {
+	const member = humanOf(state, user.id);
+	return member === undefined
+		? reject({ kind: "not_member" })
+		: { ok: true, member };
+};
+
+export const foundDelivery = (
+	user: User,
+	request: CreateDeliveryRequest,
+): Decision<MemberId> =>
+	request.workspaceDir !== null && !user.isAdmin
+		? reject({
+				kind: "admin_only",
+				action: "choose a workspace directory on the server",
+			})
+		: joined(emptyRoom, user, "owner");
+
+export const deliveryAsSeenBy = (
+	user: User,
+	delivery: DeliveryRecord,
+): Delivery => ({
+	...delivery,
+	workspaceDir: user.isAdmin ? delivery.workspaceDir : null,
+});
+
+export const join = (state: RoomState, user: User): Accepted<MemberId> => {
+	const member = humanOf(state, user.id);
+	return member === undefined
+		? joined(state, user, "member")
+		: { ok: true, id: member.id, events: [] };
+};
+
+export type InviteState = "open" | "expired" | "accepted";
+
+export type Inviter = Pick<User, "id" | "isAdmin">;
+
+export const inviteState = (
+	state: RoomState,
+	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
+	inviter: Inviter | undefined,
+	now: Date,
+): InviteState => {
+	if (invite.acceptedAt !== null) return "accepted";
+	if (invite.expiresAt <= now.toISOString()) return "expired";
+	return mayStillInvite(state, inviter) ? "open" : "expired";
+};
+
+export const usableInvite = (
+	state: RoomState,
+	invite: Invite,
+	inviter: Inviter | undefined,
+	now: Date,
+): { ok: true } | Rejected => {
+	const current = inviteState(state, invite, inviter, now);
+	return current === "open"
+		? { ok: true }
+		: reject({ kind: "invite_closed", state: current });
+};
+
+export const acceptInvite = (
+	state: RoomState,
+	user: User,
+	invite: Invite,
+	inviter: Inviter | undefined,
+	now: Date,
+): Decision<MemberId> => {
+	const usable = usableInvite(state, invite, inviter, now);
+	if (!usable.ok) return usable;
+	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
+	return join(state, user);
+};
+
+export type Caller = { member: HumanMember; isAdmin: boolean };
+
+const hasServerAgent = (state: RoomState) =>
+	state.members.some(
+		(member) => member.kind === "agent" && member.agent.host.kind === "server",
+	);
+
+const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
+	if (hasServerAgent(state)) {
+		return by.isAdmin
+			? { ok: true }
+			: reject({
+					kind: "admin_only",
+					action: "invite people to a delivery with an agent on the server",
+				});
+	}
+	return by.member.role === "owner"
+		? { ok: true }
+		: reject({ kind: "owner_only", action: "invite people" });
+};
+
+const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
+	if (inviter === undefined) return false;
+	const member = humanOf(state, inviter.id);
+	return (
+		member !== undefined &&
+		mayInvite(state, { member, isAdmin: inviter.isAdmin }).ok
+	);
+};
+
+export const inviteTo = (
+	state: RoomState,
+	by: Caller,
+	invitee: { email: Email; userId: UserId | undefined },
+): { ok: true } | Rejected => {
+	const allowed = mayInvite(state, by);
+	if (!allowed.ok) return allowed;
+	if (invitee.userId !== undefined && humanOf(state, invitee.userId)) {
+		return reject({ kind: "already_member", email: invitee.email });
+	}
+	return { ok: true };
+};
+
+const hostFor = (
+	by: Caller,
+	request: AddAgentRequest,
+	machineOf: (id: MachineId) => MachineRecord | undefined,
+): { ok: true; host: AgentHost } | Rejected => {
+	const placement = request.host;
+	switch (placement.kind) {
+		case "server":
+			return by.isAdmin
+				? { ok: true, host: { kind: "server" } }
+				: reject({
+						kind: "admin_only",
+						action: "add an agent that runs on the server",
+					});
+		case "machine": {
+			const machine = machineOf(placement.machineId);
+			return machine?.ownerId === by.member.userId
+				? {
+						ok: true,
+						host: {
+							kind: "machine",
+							machineId: machine.id,
+							machineName: machine.name,
+						},
+					}
+				: reject({ kind: "machine_unavailable" });
+		}
+		default: {
+			const _exhaustive: never = placement;
+			return _exhaustive;
+		}
+	}
+};
 
 export const addAgent = (
 	state: RoomState,
+	by: Caller,
 	request: AddAgentRequest,
-): Decision<MemberId, "handle_taken"> => {
+	machineOf: (id: MachineId) => MachineRecord | undefined,
+): Decision<MemberId> => {
+	const placed = hostFor(by, request, machineOf);
+	if (!placed.ok) return placed;
 	if (state.members.some((member) => member.handle === request.handle)) {
-		return { ok: false, rejection: "handle_taken" };
+		return reject({ kind: "handle_taken", handle: request.handle });
 	}
 	const id = newId.member();
 	return {
@@ -27,7 +269,11 @@ export const addAgent = (
 					kind: "agent",
 					handle: request.handle,
 					displayName: request.displayName,
-					agent: request.agent,
+					agent: {
+						runner: "claude-code",
+						model: request.model,
+						host: placed.host,
+					},
 				},
 			},
 		],
@@ -36,26 +282,22 @@ export const addAgent = (
 
 export const postMessage = (
 	state: RoomState,
-	request: PostMessageRequest,
-): Decision<MessageId, "author_not_human_member"> => {
-	const author = state.members.find((member) => member.id === request.authorId);
-	if (author?.kind !== "human") {
-		return { ok: false, rejection: "author_not_human_member" };
-	}
+	by: HumanMember,
+	body: string,
+): { id: MessageId; events: EventBody[] } => {
 	const id = newId.message();
-	const mentions = parseMentions(request.body, state.members);
+	const mentions = parseMentions(body, state.members);
 	const agentIds = new Set(
 		state.members
 			.filter((member) => member.kind === "agent")
 			.map((member) => member.id),
 	);
 	return {
-		ok: true,
 		id,
 		events: [
 			{
 				kind: "message.posted",
-				message: { id, authorId: author.id, body: request.body, mentions },
+				message: { id, authorId: by.id, body, mentions },
 			},
 			...mentions
 				.filter((memberId) => agentIds.has(memberId))
@@ -71,8 +313,14 @@ export const postMessage = (
 
 export type RunEnd =
 	| { kind: "replied"; reply: string }
-	| { kind: "failed"; error: string }
+	| { kind: "failed"; failure: RunFailure }
 	| { kind: "aborted" };
+
+const failed = (run: Pick<Run, "id">, failure: RunFailure): EventBody => ({
+	kind: "run.finished",
+	runId: run.id,
+	outcome: { kind: "failed", failure },
+});
 
 export const finishRun = (
 	state: RoomState,
@@ -85,28 +333,10 @@ export const finishRun = (
 				{ kind: "run.finished", runId: run.id, outcome: { kind: "cancelled" } },
 			];
 		case "failed":
-			return [
-				{
-					kind: "run.finished",
-					runId: run.id,
-					outcome: { kind: "failed", error: end.error },
-				},
-			];
+			return [failed(run, end.failure)];
 		case "replied": {
 			const body = end.reply.trim();
-			if (body === "") {
-				return [
-					{
-						kind: "run.finished",
-						runId: run.id,
-						outcome: {
-							kind: "failed",
-							error:
-								"The agent finished without writing a reply. Mention it again with a more specific request.",
-						},
-					},
-				];
-			}
+			if (body === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [
 				{
@@ -135,12 +365,4 @@ export const finishRun = (
 export const abandonUnfinishedRuns = (state: RoomState): EventBody[] =>
 	[...state.runs.values()]
 		.filter((run) => run.status.kind !== "finished")
-		.map((run) => ({
-			kind: "run.finished",
-			runId: run.id,
-			outcome: {
-				kind: "failed",
-				error:
-					"The server restarted before this run finished. Mention the agent again to retry.",
-			},
-		}));
+		.map((run) => failed(run, { reason: "server-restarted" }));

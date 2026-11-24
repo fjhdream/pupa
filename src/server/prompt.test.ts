@@ -17,13 +17,19 @@ const ana: HumanMember = {
 	kind: "human",
 	handle: Handle.parse("ana"),
 	displayName: "Ana Lima",
+	userId: newId.user(),
+	role: "owner",
 };
 const claude: AgentMember = {
 	id: newId.member(),
 	kind: "agent",
 	handle: Handle.parse("claude"),
 	displayName: "Claude",
-	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	},
 };
 const delivery: Delivery = {
 	id: newId.delivery(),

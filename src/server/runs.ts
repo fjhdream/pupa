@@ -1,22 +1,30 @@
 import type {
-	AgentConfig,
 	AgentMember,
+	ClaudeModel,
 	EventBody,
 	Message,
+	RunFailure,
 	RunnerKind,
 	RunStep,
 } from "../shared/events.ts";
 import type { MemberId, RunId } from "../shared/ids.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
+import {
+	MachineDisconnectedError,
+	type MachineHub,
+	MachineOfflineError,
+} from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Room } from "./room.ts";
+import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
+import { workspaceScrubber } from "./runners/scrub.ts";
 
 export type RunRequest = {
 	prompt: string;
 	systemPrompt: string;
 	workspaceDir: string;
-	agent: AgentConfig;
+	model: ClaudeModel;
 	signal: AbortSignal;
 };
 export type AgentRunner = (
@@ -33,14 +41,61 @@ export type RunScheduler = {
 	shutdown(): Promise<void>;
 };
 
+const maxStepsPerRun = 2000;
+
+const stepsCut: RunStep = {
+	kind: "note",
+	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
+};
+
 const whenAborted = (signal: AbortSignal) =>
 	new Promise<void>((resolve) => {
 		if (signal.aborted) resolve();
 		else signal.addEventListener("abort", () => resolve(), { once: true });
 	});
 
-const describeError = (error: unknown) =>
-	error instanceof Error ? error.message : String(error);
+const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {
+	switch (step.kind) {
+		case "note":
+			return { ...step, text: scrub(step.text) };
+		case "tool":
+			return { ...step, summary: scrub(step.summary) };
+		case "tool-result":
+			return step;
+		default: {
+			const _exhaustive: never = step;
+			return _exhaustive;
+		}
+	}
+};
+
+export const hidingWorkspace =
+	(runner: AgentRunner): AgentRunner =>
+	async (request, emit) => {
+		const scrub = workspaceScrubber(request.workspaceDir);
+		try {
+			const { reply } = await runner(request, (step) =>
+				emit(scrubStep(step, scrub)),
+			);
+			return { reply: scrub(reply) };
+		} catch (error) {
+			const failure = runnerFailureOf(error);
+			throw new RunnerFailedError({
+				...failure,
+				detail: scrub(failure.detail),
+			});
+		}
+	};
+
+const failureOf = (error: unknown): RunFailure => {
+	if (error instanceof MachineOfflineError) {
+		return { reason: "machine-offline", machineName: error.machineName };
+	}
+	if (error instanceof MachineDisconnectedError) {
+		return { reason: "machine-disconnected", machineName: error.machineName };
+	}
+	return runnerFailureOf(error);
+};
 
 const participants = (
 	room: Room,
@@ -59,14 +114,63 @@ const participants = (
 
 export const createRunScheduler = ({
 	runners,
+	machines,
 	log,
 }: {
 	runners: Runners;
+	machines: Pick<MachineHub, "dispatch">;
 	log: Logger;
 }): RunScheduler => {
 	const controllers = new Map<RunId, AbortController>();
 	const queues = new Map<MemberId, Promise<unknown>>();
 	const inflight = new Set<Promise<void>>();
+
+	const start = ({
+		room,
+		run,
+		agent,
+		trigger,
+		emit,
+		signal,
+	}: {
+		room: Room;
+		run: QueuedRun;
+		agent: AgentMember;
+		trigger: Message;
+		emit: (step: RunStep) => void;
+		signal: AbortSignal;
+	}): Promise<{ reply: string }> => {
+		const prompt = buildRunPrompt({
+			delivery: room.delivery,
+			state: room.state(),
+			agent,
+			trigger,
+		});
+		const { runner, model, host } = agent.agent;
+		switch (host.kind) {
+			case "server":
+				return hidingWorkspace(runners[runner])(
+					{
+						...prompt,
+						workspaceDir: room.delivery.workspaceDir,
+						model,
+						signal,
+					},
+					emit,
+				);
+			case "machine":
+				return machines.dispatch(
+					host,
+					{ runId: run.id, ...prompt, agent: { runner, model } },
+					emit,
+					signal,
+				);
+			default: {
+				const _exhaustive: never = host;
+				return _exhaustive;
+			}
+		}
+	};
 
 	const invoke = async (
 		room: Room,
@@ -77,35 +181,31 @@ export const createRunScheduler = ({
 		if (found === undefined) {
 			return {
 				kind: "failed",
-				error: "The agent or the message that started this run is missing.",
+				failure: {
+					reason: "agent",
+					detail: "The agent or the message that started this run is missing.",
+				},
 			};
 		}
-		const { agent, trigger } = found;
 		let open = true;
+		let recorded = 0;
 		const emit = (step: RunStep) => {
-			if (open && !signal.aborted) {
-				room.append([{ kind: "run.progress", runId: run.id, step }]);
-			}
+			if (!open || signal.aborted || recorded > maxStepsPerRun) return;
+			recorded += 1;
+			room.append([
+				{
+					kind: "run.progress",
+					runId: run.id,
+					step: recorded > maxStepsPerRun ? stepsCut : step,
+				},
+			]);
 		};
 		const settled = (async (): Promise<RunEnd> => {
 			try {
-				const { reply } = await runners[agent.agent.runner](
-					{
-						...buildRunPrompt({
-							delivery: room.delivery,
-							state: room.state(),
-							agent,
-							trigger,
-						}),
-						workspaceDir: room.delivery.workspaceDir,
-						agent: agent.agent,
-						signal,
-					},
-					emit,
-				);
+				const { reply } = await start({ room, run, ...found, emit, signal });
 				return { kind: "replied", reply };
 			} catch (error) {
-				return { kind: "failed", error: describeError(error) };
+				return { kind: "failed", failure: failureOf(error) };
 			}
 		})();
 		try {

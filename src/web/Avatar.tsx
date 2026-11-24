@@ -5,7 +5,7 @@ export const Avatar = ({
 	member,
 	size = "md",
 }: {
-	member: Member;
+	member: Pick<Member, "kind" | "displayName">;
 	size?: "sm" | "md";
 }) => (
 	<span

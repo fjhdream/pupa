@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { DeliveryList, paths } from "../shared/api.ts";
+import { z } from "zod";
+import { paths, Session } from "../shared/api.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
@@ -19,25 +20,72 @@ after(() => {
 	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-const start = (dataDir: string, port = 0) =>
+const LogEntry = z.looseObject({ event: z.string() });
+
+const start = (
+	dataDir: string,
+	{
+		port = 0,
+		host,
+		publicUrl,
+		logged = [],
+	}: {
+		port?: number;
+		host?: string;
+		publicUrl?: URL;
+		logged?: z.infer<typeof LogEntry>[];
+	} = {},
+) =>
 	startServer({
 		dataDir,
 		port,
+		host,
+		publicUrl,
 		runners: { "claude-code": createScriptedRunner() },
-		userName: "Ana Lima",
-		log: createLogger(() => {}),
+		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
+
+const sessionAt = async (url: string) => {
+	const response = await fetch(`${url}${paths.session}`);
+	assert.equal(response.status, 200);
+	return Session.parse(await response.json());
+};
 
 test("serves the API at the URL it resolves with", async (t) => {
 	const server = await start(tempDir());
 	t.after(() => server.close());
 
 	assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+$/);
-	const response = await fetch(`${server.url}${paths.deliveries}`);
-	assert.equal(response.status, 200);
-	assert.deepEqual(DeliveryList.parse(await response.json()), {
-		deliveries: [],
+	assert.deepEqual(await sessionAt(server.url), {
+		state: "setup",
+		needsCode: false,
 	});
+});
+
+test("listens on the host it is given", async (t) => {
+	const server = await start(tempDir(), { host: "localhost" });
+	t.after(() => server.close());
+
+	assert.match(server.url, /^http:\/\/localhost:\d+$/);
+	assert.equal((await sessionAt(server.url)).state, "setup");
+});
+
+test("with a public URL, the log names that URL and gives the setup code the first page asks for", async (t) => {
+	const logged: z.infer<typeof LogEntry>[] = [];
+	const publicUrl = new URL("https://pupa.example.com/");
+	const server = await start(tempDir(), { publicUrl, logged });
+	t.after(() => server.close());
+
+	assert.deepEqual(await sessionAt(server.url), {
+		state: "setup",
+		needsCode: true,
+	});
+	const events = logged.map((entry) => entry.event);
+	assert.ok(events.includes("server.setup_code"));
+	assert.deepEqual(
+		logged.find((entry) => entry.event === "server.listening")?.url,
+		publicUrl.href,
+	);
 });
 
 test("close stops serving and frees the data directory for the next server", async (t) => {
@@ -45,11 +93,10 @@ test("close stops serving and frees the data directory for the next server", asy
 	const first = await start(dataDir);
 	await Promise.all([first.close(), first.close()]);
 
-	await assert.rejects(fetch(`${first.url}${paths.deliveries}`));
+	await assert.rejects(fetch(`${first.url}${paths.session}`));
 	const second = await start(dataDir);
 	t.after(() => second.close());
-	const response = await fetch(`${second.url}${paths.deliveries}`);
-	assert.equal(response.status, 200);
+	assert.equal((await sessionAt(second.url)).state, "setup");
 });
 
 test("a data directory in use rejects with DatabaseInUseError", async (t) => {
@@ -66,20 +113,21 @@ test("a taken port rejects and frees the data directory", async (t) => {
 	const takenPort = Number(new URL(holder.url).port);
 	const dataDir = tempDir();
 
-	await assert.rejects(start(dataDir, takenPort), { code: "EADDRINUSE" });
+	await assert.rejects(start(dataDir, { port: takenPort }), {
+		code: "EADDRINUSE",
+	});
 
 	const retry = await start(dataDir);
 	t.after(() => retry.close());
-	const response = await fetch(`${retry.url}${paths.deliveries}`);
-	assert.equal(response.status, 200);
+	assert.equal((await sessionAt(retry.url)).state, "setup");
 });
 
 test("a port outside the valid range rejects and frees the data directory", async (t) => {
 	const dataDir = tempDir();
 
-	await assert.rejects(start(dataDir, 70000), RangeError);
+	await assert.rejects(start(dataDir, { port: 70000 }), RangeError);
 
 	const retry = await start(dataDir);
 	t.after(() => retry.close());
-	assert.equal((await fetch(`${retry.url}${paths.deliveries}`)).status, 200);
+	assert.equal((await sessionAt(retry.url)).state, "setup");
 });

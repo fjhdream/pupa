@@ -1,8 +1,8 @@
 import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
-import { claudeCodeRunner } from "./runners/claude-code.ts";
+import { createClaudeCodeRunner } from "./runners/claude-code.ts";
 import { startServer } from "./start.ts";
-import { DatabaseInUseError } from "./store.ts";
+import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
 
 const log = createLogger();
 
@@ -24,7 +24,7 @@ const readConfig = async () => {
 	}
 };
 
-const config = await readConfig();
+const { isolation, ...config } = await readConfig();
 
 const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
@@ -33,7 +33,7 @@ const start = async () => {
 	try {
 		return await startServer({
 			...config,
-			runners: { "claude-code": claudeCodeRunner },
+			runners: { "claude-code": createClaudeCodeRunner(isolation) },
 			log,
 		});
 	} catch (error) {
@@ -41,6 +41,12 @@ const start = async () => {
 			return refuseToStart("server.data_dir_in_use", {
 				dataDir: config.dataDir,
 				hint: "Another Pupa server is using this data directory. Stop it, or set PUPA_DATA_DIR to a different directory.",
+			});
+		}
+		if (error instanceof LegacyDatabaseError) {
+			return refuseToStart("server.data_dir_from_single_user_version", {
+				dataDir: config.dataDir,
+				hint: "This data directory comes from the single-user version of Pupa, which this version cannot open. Move it elsewhere, or set PUPA_DATA_DIR to a new directory.",
 			});
 		}
 		if (isPortInUse(error)) {

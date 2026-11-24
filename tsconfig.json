@@ -19,6 +19,7 @@
 		".claude/skills/verify-pupa",
 		"src/shared",
 		"src/server",
+		"src/machine",
 		"src/desktop",
 		"src/web/**/*.test.ts",
 		"e2e",

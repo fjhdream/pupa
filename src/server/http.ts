@@ -1,0 +1,263 @@
+import type { Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { z } from "zod";
+import type { ApiError, ApiErrorCode } from "../shared/api.ts";
+import type { Rejection } from "./decisions.ts";
+
+export const fail = (
+	c: Context,
+	status: ContentfulStatusCode,
+	code: ApiErrorCode,
+	message: string,
+) => c.json({ error: { code, message } } satisfies ApiError, status);
+
+export const notFound = (c: Context) =>
+	fail(c, 404, "not_found", `Nothing is at ${c.req.method} ${c.req.path}.`);
+
+export const unauthenticated = (c: Context) =>
+	fail(c, 401, "unauthenticated", "Sign in first.");
+
+export type Prepared<T> =
+	| { ok: true; value: T }
+	| { ok: false; response: Response };
+
+const readJson = async (c: Context): Promise<unknown> => {
+	try {
+		return await c.req.json<unknown>();
+	} catch {
+		return undefined;
+	}
+};
+
+export const parseBody = async <T>(
+	c: Context,
+	schema: z.ZodType<T>,
+): Promise<Prepared<T>> => {
+	const parsed = schema.safeParse(await readJson(c));
+	return parsed.success
+		? { ok: true, value: parsed.data }
+		: {
+				ok: false,
+				response: fail(
+					c,
+					400,
+					"invalid_request",
+					z.prettifyError(parsed.error),
+				),
+			};
+};
+
+export type Gate<Args extends unknown[]> = (
+	handler: (c: Context, ...args: Args) => Response | Promise<Response>,
+) => (c: Context) => Response | Promise<Response>;
+
+export const gateAgainAfter = <Args extends unknown[], T>(
+	gate: Gate<Args>,
+	prepare: (c: Context, ...args: Args) => Promise<Prepared<T>>,
+	write: (c: Context, prepared: T, ...args: Args) => Response,
+) =>
+	gate(async (c, ...args) => {
+		const prepared = await prepare(c, ...args);
+		return prepared.ok
+			? gate((c, ...args) => write(c, prepared.value, ...args))(c)
+			: prepared.response;
+	});
+
+export const withBody = <Args extends unknown[], Body>(
+	gate: Gate<Args>,
+	schema: z.ZodType<Body>,
+	write: (c: Context, body: Body, ...args: Args) => Response,
+) =>
+	gateAgainAfter(gate, (c: Context, ..._: Args) => parseBody(c, schema), write);
+
+export const refuse = (c: Context, rejection: Rejection) => {
+	switch (rejection.kind) {
+		case "not_member":
+			return notFound(c);
+		case "owner_only":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				`Only the delivery's owner can ${rejection.action}.`,
+			);
+		case "admin_only":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				`Only an administrator can ${rejection.action}.`,
+			);
+		case "machine_unavailable":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"Choose one of your own machines that is not revoked.",
+			);
+		case "handle_taken":
+			return fail(
+				c,
+				409,
+				"handle_taken",
+				`@${rejection.handle} is already a member of this delivery.`,
+			);
+		case "already_member":
+			return fail(
+				c,
+				409,
+				"invite_not_usable",
+				`${rejection.email} is already a member of this delivery.`,
+			);
+		case "invite_closed":
+			return fail(
+				c,
+				410,
+				"invite_not_usable",
+				rejection.state === "accepted"
+					? "This invite has already been used."
+					: "This invite has expired. Ask the delivery's owner for a new one.",
+			);
+		case "wrong_account":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"This invite is for another email address. Sign in with that address to accept it.",
+			);
+		case "email_taken":
+			return fail(
+				c,
+				409,
+				"email_taken",
+				"An account with this email already exists. Sign in to accept the invite.",
+			);
+		default: {
+			const _exhaustive: never = rejection;
+			return _exhaustive;
+		}
+	}
+};
+
+export type Frame = { id?: string; data: string };
+
+export type StreamControl = {
+	push(frame: Frame): void;
+	end(): void;
+	abort(): void;
+};
+
+export type Feed = { replay: readonly Frame[]; detach(): void };
+
+const maxFramesBehind = 2000;
+
+export const createStreamSlots = <Holder extends string>({
+	total,
+	each,
+}: {
+	total: number;
+	each: Record<Holder, number>;
+}) => {
+	const holders = Object.keys(each) as Holder[];
+	const held = new Map<string, number>();
+	let open = 0;
+	return {
+		open: () => open,
+		take: (by: Record<Holder, string>): (() => void) | undefined => {
+			const caps = holders.map((holder) => ({
+				key: `${holder} ${by[holder]}`,
+				max: each[holder],
+			}));
+			if (
+				open >= total ||
+				caps.some(({ key, max }) => (held.get(key) ?? 0) >= max)
+			) {
+				return undefined;
+			}
+			for (const { key } of caps) held.set(key, (held.get(key) ?? 0) + 1);
+			open += 1;
+			let given = false;
+			return () => {
+				if (given) return;
+				given = true;
+				open -= 1;
+				for (const { key } of caps) {
+					const left = (held.get(key) ?? 1) - 1;
+					if (left > 0) held.set(key, left);
+					else held.delete(key);
+				}
+			};
+		},
+	};
+};
+
+export const streamFrames = (
+	c: Context,
+	{
+		closing,
+		heartbeatMs,
+		alive,
+		release = () => {},
+	}: {
+		closing: AbortSignal;
+		heartbeatMs: number;
+		alive: () => boolean;
+		release?: () => void;
+	},
+	open: (control: StreamControl) => Feed,
+) =>
+	streamSSE(c, async (stream) => {
+		let queue: Frame[] = [];
+		let behind = 0;
+		let ending = false;
+		let wake = () => {};
+		let detach = () => {};
+		const abort = () => stream.abort();
+		stream.onAbort(() => wake());
+		closing.addEventListener("abort", abort, { once: true });
+		const heartbeat = setInterval(() => {
+			if (alive()) void stream.write(": heartbeat\n\n");
+			else abort();
+		}, heartbeatMs);
+		try {
+			const feed = open({
+				push: (frame) => {
+					queue.push(frame);
+					behind += 1;
+					if (behind > maxFramesBehind) abort();
+					else wake();
+				},
+				end: () => {
+					ending = true;
+					wake();
+				},
+				abort,
+			});
+			detach = feed.detach;
+			for (const frame of feed.replay) {
+				if (stream.aborted) break;
+				await stream.writeSSE(frame);
+			}
+			while (!stream.aborted && !closing.aborted) {
+				if (queue.length === 0) {
+					if (ending) break;
+					await new Promise<void>((resolve) => {
+						wake = resolve;
+					});
+					continue;
+				}
+				const batch = queue;
+				queue = [];
+				for (const frame of batch) {
+					await stream.writeSSE(frame);
+					behind -= 1;
+				}
+			}
+		} finally {
+			clearInterval(heartbeat);
+			closing.removeEventListener("abort", abort);
+			release();
+			detach();
+		}
+	});

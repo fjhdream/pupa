@@ -1,0 +1,300 @@
+import assert from "node:assert/strict";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { tempDir } from "../testing.ts";
+import {
+	agentDomains,
+	agentEnvironment,
+	fileToolVerdict,
+	hiddenFromCommands,
+	prepareScratchDir,
+	sandboxFor,
+	scratchDirFor,
+} from "./confine.ts";
+
+const layout = () => {
+	const root = realpathSync(tempDir());
+	const workspace = join(root, "work");
+	const other = join(root, "other");
+	mkdirSync(join(workspace, "src"), { recursive: true });
+	mkdirSync(other);
+	writeFileSync(join(workspace, "src", "a.ts"), "");
+	writeFileSync(join(other, "secret.txt"), "");
+	const allowed = (tool: string, input: unknown) =>
+		fileToolVerdict({ tool, input, workspace }).allowed;
+	return { root, workspace, other, allowed };
+};
+
+test("file tools act on paths inside the working directory", () => {
+	const { workspace, allowed } = layout();
+
+	for (const { tool, input } of [
+		{ tool: "Read", input: { file_path: join(workspace, "src", "a.ts") } },
+		{ tool: "Read", input: { file_path: "src/a.ts" } },
+		{
+			tool: "Write",
+			input: { file_path: join(workspace, "src", "new.ts"), content: "" },
+		},
+		{
+			tool: "Edit",
+			input: { file_path: join(workspace, "deep", "er", "new.ts") },
+		},
+		{
+			tool: "NotebookEdit",
+			input: { notebook_path: join(workspace, "n.ipynb") },
+		},
+		{ tool: "Glob", input: { pattern: "**/*.ts" } },
+		{ tool: "Glob", input: { pattern: `${workspace}/src/*.ts` } },
+		{ tool: "Grep", input: { pattern: "x" } },
+		{ tool: "Grep", input: { pattern: "x", path: "src" } },
+		{ tool: "Write", input: { file_path: join(workspace, "CLAUDE.md") } },
+		{
+			tool: "Read",
+			input: { file_path: join(workspace, ".claude", "settings.json") },
+		},
+	] as const) {
+		assert.equal(
+			allowed(tool, input),
+			true,
+			`${tool} ${JSON.stringify(input)}`,
+		);
+	}
+});
+
+test("file tools may not reach outside the working directory", () => {
+	const { workspace, other, allowed } = layout();
+
+	for (const { tool, input } of [
+		{ tool: "Read", input: { file_path: join(other, "secret.txt") } },
+		{ tool: "Read", input: { file_path: "../other/secret.txt" } },
+		{
+			tool: "Read",
+			input: { file_path: `${workspace}/src/../../other/secret.txt` },
+		},
+		{ tool: "Read", input: { file_path: "~/.ssh/id_rsa" } },
+		{ tool: "Read", input: { file_path: "/etc/hosts" } },
+		{ tool: "Write", input: { file_path: join(other, "new.txt") } },
+		{ tool: "Write", input: { file_path: `${workspace}-sibling/x` } },
+		{ tool: "Glob", input: { pattern: "/Users/**" } },
+		{ tool: "Glob", input: { pattern: "../**" } },
+		{ tool: "Glob", input: { pattern: "*/../../other/*" } },
+		{ tool: "Glob", input: { pattern: "src/**/../../../other/*" } },
+		{ tool: "Glob", input: { pattern: "*", path: other } },
+		{ tool: "Grep", input: { pattern: "x", path: ".." } },
+		{ tool: "Grep", input: { pattern: "x", path: "/" } },
+	] as const) {
+		assert.equal(
+			allowed(tool, input),
+			false,
+			`${tool} ${JSON.stringify(input)}`,
+		);
+	}
+});
+
+test("a link that leads out of the working directory is refused, even one whose target does not exist yet", () => {
+	const { workspace, other, allowed } = layout();
+	symlinkSync(other, join(workspace, "linked"));
+	symlinkSync(join(other, "planted.txt"), join(workspace, "dangling"));
+	symlinkSync(join(workspace, "src"), join(workspace, "inner"));
+
+	assert.equal(allowed("Read", { file_path: "linked/secret.txt" }), false);
+	assert.equal(allowed("Write", { file_path: "linked/new.txt" }), false);
+	assert.equal(allowed("Write", { file_path: "dangling" }), false);
+	assert.equal(allowed("Glob", { pattern: "linked/*" }), false);
+	assert.equal(allowed("Read", { file_path: "inner/a.ts" }), true);
+});
+
+test("the agent may not change files that run programs outside the sandbox", () => {
+	const { workspace, allowed } = layout();
+
+	for (const path of [
+		".claude/settings.json",
+		".Claude/settings.local.json",
+		".claude/skills/x/SKILL.md",
+		".mcp.json",
+		".git/hooks/pre-commit",
+		"packages/a/.git/config",
+		".vscode/tasks.json",
+		".bashrc",
+		".gitmodules",
+	]) {
+		assert.equal(
+			allowed("Write", { file_path: join(workspace, path) }),
+			false,
+			path,
+		);
+		assert.equal(allowed("Edit", { file_path: path }), false, path);
+	}
+});
+
+test("a protected name that links to an ordinary file in the working directory is still protected", () => {
+	const { workspace, allowed } = layout();
+	writeFileSync(join(workspace, "notes.txt"), "");
+	symlinkSync(join(workspace, "notes.txt"), join(workspace, ".bashrc"));
+	symlinkSync(join(workspace, "src"), join(workspace, ".vscode"));
+
+	symlinkSync(join(workspace, ".bashrc"), join(workspace, "alias"));
+
+	assert.equal(allowed("Write", { file_path: ".bashrc" }), false);
+	assert.equal(allowed("Write", { file_path: "alias" }), false);
+	assert.equal(allowed("Edit", { file_path: ".vscode/a.ts" }), false);
+	assert.equal(allowed("Write", { file_path: "notes.txt" }), true);
+	assert.equal(allowed("Read", { file_path: ".bashrc" }), true);
+});
+
+test("the scratch folder gets git and npm settings once, and never writes through a link an earlier run left", () => {
+	const root = realpathSync(tempDir());
+	const scratch = join(root, "scratch");
+	const planted = join(root, "planted.txt");
+
+	prepareScratchDir(scratch);
+	assert.match(readFileSync(join(scratch, "gitconfig"), "utf8"), /Pupa Agent/);
+	writeFileSync(join(scratch, "gitconfig"), "[user]\n\tname = Someone\n");
+	prepareScratchDir(scratch);
+	assert.match(readFileSync(join(scratch, "gitconfig"), "utf8"), /Someone/);
+
+	const second = join(root, "second");
+	mkdirSync(second);
+	symlinkSync(planted, join(second, "gitconfig"));
+	symlinkSync(planted, join(second, "npmrc"));
+	prepareScratchDir(second);
+	assert.equal(existsSync(planted), false);
+});
+
+test("a file tool call whose path cannot be read is refused, and other tools are left to the sandbox", () => {
+	const { allowed } = layout();
+
+	assert.equal(allowed("Read", {}), false);
+	assert.equal(allowed("Write", { path: "a.txt" }), false);
+	assert.equal(allowed("Bash", { command: "cat ~/.ssh/id_rsa" }), true);
+});
+
+test("the sandbox hides the home and data directories, reopens the working directory and tool installs, and reaches only listed domains", () => {
+	const root = realpathSync(tempDir());
+	const home = join(root, "home");
+	const dataDir = join(root, "data");
+	const workspace = join(dataDir, "workspaces", "dlv");
+	mkdirSync(join(home, ".nvm"), { recursive: true });
+	mkdirSync(workspace, { recursive: true });
+
+	const sandbox = sandboxFor({
+		workspaceDir: workspace,
+		home,
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: [join(home, ".config", "tool")],
+			allowDomains: ["registry.example.com"],
+			allowEnv: [],
+		},
+		env: {},
+	});
+
+	assert.equal(sandbox.enabled, true);
+	assert.equal(sandbox.failIfUnavailable, true);
+	assert.equal(sandbox.allowUnsandboxedCommands, false);
+	assert.deepEqual(sandbox.filesystem?.denyRead, [home, dataDir]);
+	assert.deepEqual(sandbox.filesystem?.allowRead, [
+		workspace,
+		join(home, ".nvm"),
+		join(home, ".config", "tool"),
+	]);
+	assert.deepEqual(sandbox.filesystem?.allowWrite, [scratchDirFor(workspace)]);
+	assert.deepEqual(sandbox.network?.allowedDomains, [
+		...agentDomains,
+		"registry.example.com",
+	]);
+	assert.equal(sandbox.network?.strictAllowlist, true);
+});
+
+test("commands see the variables that find tools and the ones the operator names, and nothing else the agent's process inherited", () => {
+	const env = agentEnvironment(
+		{
+			PATH: "/usr/bin",
+			HOME: "/home/a",
+			LC_ALL: "en_US.UTF-8",
+			NVM_DIR: "/home/a/.nvm",
+			ANTHROPIC_API_KEY: "sk-ant-secret",
+			GITHUB_TOKEN: "ghp_secret",
+			DATABASE_URL: "postgres://user:pass@db/app",
+			NODE_OPTIONS: "--max-old-space-size=4096",
+		},
+		"/scratch/abc",
+	);
+
+	assert.deepEqual(hiddenFromCommands(env, ["NODE_OPTIONS"]), [
+		"ANTHROPIC_API_KEY",
+		"GITHUB_TOKEN",
+		"DATABASE_URL",
+	]);
+	assert.deepEqual(
+		sandboxFor({
+			workspaceDir: "/work",
+			home: "/home/a",
+			isolation: {
+				denyRead: [],
+				allowRead: [],
+				allowDomains: [],
+				allowEnv: ["NODE_OPTIONS"],
+			},
+			env,
+		}).credentials?.envVars,
+		[
+			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
+			{ name: "GITHUB_TOKEN", mode: "deny" },
+			{ name: "DATABASE_URL", mode: "deny" },
+		],
+	);
+});
+
+test("the agent's environment drops a variable whose name is not a plain name", () => {
+	const environment = agentEnvironment(
+		{ PATH: "/usr/bin", "BASH_FUNC_greet%%": "() { echo hi; }" },
+		"/scratch/abc",
+	);
+
+	assert.equal(environment.PATH, "/usr/bin");
+	assert.equal("BASH_FUNC_greet%%" in environment, false);
+});
+
+test("the agent's environment has no proxy and no Pupa variable, and sends git and package tools to its scratch folder", () => {
+	const environment = agentEnvironment(
+		{
+			PATH: "/usr/bin",
+			HOME: "/home/a",
+			https_proxy: "http://proxy",
+			ALL_PROXY: "socks5://proxy",
+			PUPA_MACHINE_TOKEN: "pmt_secret",
+			PUPA_DATA_DIR: "/data",
+			GIT_CONFIG_GLOBAL: "/home/a/.gitconfig",
+		},
+		"/scratch/abc",
+	);
+
+	assert.deepEqual(
+		Object.keys(environment).filter(
+			(name) => /proxy/i.test(name) || name.startsWith("PUPA_"),
+		),
+		[],
+	);
+	assert.equal(environment.PATH, "/usr/bin");
+	assert.equal(environment.HOME, "/home/a");
+	for (const name of [
+		"GIT_CONFIG_GLOBAL",
+		"npm_config_userconfig",
+		"npm_config_cache",
+		"npm_config_store_dir",
+		"YARN_CACHE_FOLDER",
+		"PIP_CACHE_DIR",
+		"XDG_CACHE_HOME",
+	]) {
+		assert.match(environment[name] ?? "", /^\/scratch\/abc\//, name);
+	}
+});

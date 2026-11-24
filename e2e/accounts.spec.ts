@@ -1,0 +1,177 @@
+import type { Page } from "@playwright/test";
+import { CreatedMachine, paths, Session } from "../src/shared/api.ts";
+import { e2e } from "./contract.ts";
+import { expect, test } from "./people.ts";
+import { addAgent, createDelivery, runCard, send, shot } from "./room.ts";
+
+const account = (page: Page) => page.getByRole("region", { name: "当前账号" });
+
+const signIn = async (page: Page, email: string, password: string) => {
+	await page.getByLabel("邮箱").fill(email);
+	await page.getByLabel("密码").fill(password);
+	await page.getByRole("button", { name: "登录", exact: true }).click();
+};
+
+const refused = (page: Page) =>
+	expect(
+		page.getByRole("region", { name: "登录 Pupa" }).getByRole("alert"),
+	).toHaveText("邮箱或密码不对。");
+
+test("an administrator resets a member's password, the member signs in with it and changes it, and the old ones stop working", async ({
+	page,
+	request,
+	people,
+}) => {
+	const ben = await people.join(
+		await createDelivery(request, "重置密码"),
+		"Ben Okafor",
+	);
+
+	await page.goto("/");
+	await account(page).getByRole("button", { name: "用户" }).click();
+	const users = page.getByRole("dialog", { name: "用户" });
+	const row = users.getByRole("listitem").filter({ hasText: ben.email });
+	await row.getByRole("button", { name: "重置 Ben Okafor 的密码" }).click();
+	await expect(row).toContainText("的旧密码立即失效");
+	await row.getByRole("button", { name: "确认重置" }).click();
+	const shown = row.getByRole("textbox", { name: "Ben Okafor 的临时密码" });
+	await expect(shown).toHaveValue(/\S{8,}/);
+	const temporary = await shown.inputValue();
+	await expect(row).toContainText("临时密码只显示这一次。Pupa 不发邮件");
+	await shot(page, "users-01-temporary-password");
+	await row.getByRole("button", { name: "我已记下" }).click();
+	await expect(shown).toHaveCount(0);
+	await expect(users).not.toContainText(temporary);
+
+	await ben.page.reload();
+	await expect(
+		ben.page.getByRole("region", { name: "登录 Pupa" }),
+	).toBeVisible();
+	await signIn(ben.page, ben.email, e2e.password);
+	await refused(ben.page);
+	await signIn(ben.page, ben.email, temporary);
+	await expect(account(ben.page)).toContainText(ben.email);
+
+	await account(ben.page).getByRole("button", { name: "修改密码" }).click();
+	const change = ben.page.getByRole("dialog", { name: "修改密码" });
+	await change.getByLabel("当前密码").fill(temporary);
+	await change.getByLabel("新密码").fill("a password Ben chose");
+	await change.getByRole("button", { name: "修改密码" }).click();
+	await expect(change.getByRole("status")).toContainText("密码已经改好了");
+	await shot(ben.page, "users-02-password-changed");
+	await change.getByRole("button", { name: "完成" }).click();
+	await expect(change).toBeHidden();
+
+	const later = await people.open();
+	await later.goto("/");
+	await signIn(later, ben.email, temporary);
+	await refused(later);
+	await signIn(later, ben.email, "a password Ben chose");
+	await expect(account(later)).toContainText(ben.email);
+});
+
+test("an administrator revokes a member's machines, the machine program exits, and the member's agent on it fails as offline", async ({
+	page,
+	request,
+	people,
+	machines,
+	baseURL,
+}) => {
+	const delivery = await createDelivery(request, "撤销机器");
+	const ben = await people.join(delivery, "Ben Okafor");
+	const created = await ben.page.request.post(paths.machines, {
+		data: { name: "Ben 的笔记本" },
+	});
+	expect(created.status()).toBe(201);
+	const { machine, token } = CreatedMachine.parse(await created.json());
+	const program = machines.start(
+		`pnpm machine --server ${baseURL} --dir <你的项目目录>`,
+		token,
+	);
+	await addAgent(ben.page.request, delivery.id, {
+		handle: "ben-claude",
+		displayName: "Ben 的 Claude",
+		host: { kind: "machine", machineId: machine.id, acceptsRoomCommands: true },
+	});
+	const openMachines = async () => {
+		await account(ben.page).getByRole("button", { name: "我的机器" }).click();
+		return ben.page.getByRole("dialog", { name: "我的机器" });
+	};
+	const before = await openMachines();
+	await expect(
+		before.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
+	).toContainText("在线");
+	await before.getByRole("button", { name: "完成" }).click();
+
+	await page.goto("/");
+	await account(page).getByRole("button", { name: "用户" }).click();
+	const users = page.getByRole("dialog", { name: "用户" });
+	const me = users.getByRole("listitem").filter({ hasText: "（你）" });
+	await expect(me.getByRole("button")).toHaveCount(0);
+	const row = users.getByRole("listitem").filter({ hasText: ben.email });
+	await row.getByRole("button", { name: "撤销 Ben Okafor 的机器" }).click();
+	await expect(row).toContainText(
+		"撤销后，Ben Okafor 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。",
+	);
+	await expect(
+		row.getByRole("button", { name: "重置 Ben Okafor 的密码" }),
+	).toHaveCount(0);
+	await shot(page, "users-03-revoke-machines-confirm");
+	await row.getByRole("button", { name: "确认撤销" }).click();
+	await expect(row.getByRole("status")).toHaveText(
+		"已撤销 Ben Okafor 的 1 台机器。",
+	);
+	await shot(page, "users-04-machines-revoked");
+	await row.getByRole("button", { name: "知道了" }).click();
+	await expect(row.getByRole("status")).toHaveCount(0);
+	expect(await program.exited).toBe(1);
+
+	await row.getByRole("button", { name: "撤销 Ben Okafor 的机器" }).click();
+	await row.getByRole("button", { name: "确认撤销" }).click();
+	await expect(row.getByRole("status")).toHaveText(
+		"Ben Okafor 名下没有机器，没有可撤销的。",
+	);
+	await shot(page, "users-05-no-machines-to-revoke");
+
+	const after = await openMachines();
+	await expect(after).toContainText("还没有机器。");
+	await expect(after.getByRole("listitem")).toHaveCount(0);
+	await after.getByRole("button", { name: "完成" }).click();
+
+	await send(ben.page, "@ben-claude 还在吗");
+	const failed = runCard(ben.page, "Ben 的 Claude").last();
+	await expect(failed).toHaveAttribute("data-state", "failed");
+	await expect(failed).toContainText(
+		"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
+	);
+	await shot(ben.page, "users-06-agent-on-revoked-machine");
+});
+
+test("a person who is not an administrator has no 用户 entry and cannot revoke machines", async ({
+	request,
+	people,
+}) => {
+	const ben = await people.join(
+		await createDelivery(request, "不是管理员"),
+		"Ben Okafor",
+	);
+
+	await expect(
+		account(ben.page).getByRole("button", { name: "修改密码" }),
+	).toBeVisible();
+	await expect(
+		account(ben.page).getByRole("button", { name: "用户" }),
+	).toHaveCount(0);
+	expect((await ben.page.request.get(paths.users)).status()).toBe(403);
+	const session = Session.parse(
+		await (await ben.page.request.get(paths.session)).json(),
+	);
+	if (session.state !== "signed-in") throw new Error("Ben is signed out.");
+	expect(
+		(
+			await ben.page.request.post(paths.revokeMachinesOf(session.user.id), {
+				data: {},
+			})
+		).status(),
+	).toBe(403);
+});

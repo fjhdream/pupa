@@ -3,10 +3,10 @@ import type { Delivery } from "../shared/api.ts";
 import type { Member } from "../shared/events.ts";
 import type { MemberId } from "../shared/ids.ts";
 import type { RoomState, TimelineItem } from "../shared/room.ts";
-import { modelLabels } from "./AddAgentDialog.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { clockTime, fullTimestamp } from "./format.ts";
 import { ArrowDownIcon, PlusIcon } from "./icons.tsx";
+import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { RunCard } from "./RunCard.tsx";
 
@@ -26,20 +26,22 @@ const Time = ({ at }: { at: string }) => (
 	</time>
 );
 
-const JoinLine = ({
-	member,
-	isOwner,
-	at,
-}: {
-	member: Member;
-	isOwner: boolean;
-	at: string;
-}) => (
+const joinText = (member: Member) => {
+	switch (member.kind) {
+		case "human":
+			return `${member.displayName} ${member.role === "owner" ? "创建了交付" : "加入了交付"}`;
+		case "agent":
+			return `${member.displayName} 加入了交付 · ${modelLabels[member.agent.model]} · ${runsWhere(member.agent.host)}`;
+		default: {
+			const _exhaustive: never = member;
+			return _exhaustive;
+		}
+	}
+};
+
+const JoinLine = ({ member, at }: { member: Member; at: string }) => (
 	<p className="join">
-		<span>
-			{member.displayName} {isOwner ? "创建了交付" : "加入了交付"}
-			{member.kind === "agent" && ` · ${modelLabels[member.agent.model]}`}
-		</span>
+		<span>{joinText(member)}</span>
 		<Time at={at} />
 	</p>
 );
@@ -177,12 +179,7 @@ export const Timeline = ({
 							case "joined": {
 								const member = memberById.get(item.memberId);
 								return member === undefined ? null : (
-									<JoinLine
-										key={item.seq}
-										member={member}
-										isOwner={member.id === delivery.ownerId}
-										at={item.at}
-									/>
+									<JoinLine key={item.seq} member={member} at={item.at} />
 								);
 							}
 							case "message":

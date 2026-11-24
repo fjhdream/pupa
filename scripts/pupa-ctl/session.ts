@@ -19,6 +19,12 @@ export const sessionFile = (name: string) =>
 export const lockFile = (name: string) => join(sessionDir(name), "daemon.lock");
 export const daemonLog = (name: string) => join(sessionDir(name), "daemon.log");
 
+export const administrator = {
+	email: "operator@example.com",
+	displayName: "Operator",
+};
+export const defaultPassword = "pupa-ctl-password";
+
 export type Role = "daemon" | "server" | "vite";
 export const processTitle = (name: string, role: Role) =>
 	`pupa-ctl:${name}:${role}`;

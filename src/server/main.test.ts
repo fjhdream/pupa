@@ -25,12 +25,11 @@ after(() => {
 const LogLine = z.object({ level: z.string(), event: z.string() });
 
 const runEntry = async (environment: Record<string, string>) => {
-	const {
-		PORT: _port,
-		PUPA_DATA_DIR: _dataDir,
-		PUPA_USER_NAME: _userName,
-		...inherited
-	} = process.env;
+	const inherited = Object.fromEntries(
+		Object.entries(process.env).filter(
+			([name]) => name !== "PORT" && !name.startsWith("PUPA_"),
+		),
+	);
 	const child = spawn(process.execPath, [entry], {
 		env: { ...inherited, PUPA_DATA_DIR: tempDir(), ...environment },
 		stdio: ["ignore", "ignore", "pipe"],
@@ -61,7 +60,6 @@ test("a taken port ends the start with one line that names the port", async (t) 
 		dataDir: tempDir(),
 		port: 0,
 		runners: { "claude-code": createScriptedRunner() },
-		userName: "Ana Lima",
 		log: createLogger(() => {}),
 	});
 	t.after(() => holder.close());

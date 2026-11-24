@@ -1,0 +1,44 @@
+# Sign in and out
+
+A person signs in to the server with an email and a password, works under that account, and signs out. Pupa has no open sign-up. The first account is the administrator, and everyone else gets an account through an invite.
+
+## Sub-features
+
+- `auth-sign-in` shows the `登录 Pupa` form to a visitor with no session on any route, and opens that route after sign-in.
+- `auth-wrong` refuses a wrong password or an unknown email with `邮箱或密码不对。`.
+- `auth-slow` makes each sign-in for an email wait 1, 2, 4, then 8 seconds after 5 failures within 10 minutes, and the form says it is checking. Nothing locks.
+- `auth-sign-out` ends the session and returns to the sign-in form, which a reload keeps.
+- `auth-session-ends` sends a page whose session ended elsewhere back to the sign-in form on its next action, on the same URL.
+- `auth-first-run` shows `创建管理员账号` on a server with no accounts. When other computers can reach the server, it also asks for the `设置码` that the server log prints. A launched instance shows neither.
+
+## How to get to it (user POV)
+
+- Open any route of the instance without a session cookie.
+- Choose `退出登录` in the `当前账号` section at the bottom of the sidebar.
+- Lose the session in another tab, then act in the room.
+
+## Driving it with pupa-verify
+
+Preconditions:
+
+- A visitor page in its own context: `const visitor = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage()`. Its sign-in and sign-out leave Operator's saved session alone.
+- The room-link steps need a delivery that Operator owns.
+
+In every step `card` is `visitor.getByRole("region", { name: "登录 Pupa" })`, `account` is `visitor.getByRole("region", { name: "当前账号" })`, and signing in means filling `visitor.getByLabel("邮箱")` and `visitor.getByLabel("密码")`, then clicking `card.getByRole("button", { name: "登录", exact: true })`.
+
+- **See the form.** Call `visitor.goto("/")`. `card` is visible and contains `打开邀请链接就能创建账号并加入`. The `登录` button is disabled until both fields have text.
+- **Reject a malformed email.** Sign in with the email `operator`. `card.getByRole("alert")` reads `请输入有效的邮箱地址。`.
+- **Reject wrong credentials.** Sign in as `operator@example.com` with a wrong password. `card.getByRole("alert")` reads `邮箱或密码不对。`. An email with no account gets the same text.
+- **Sign in.** Sign in as `operator@example.com` with `operator-password`. `account` contains `Operator` and `operator@example.com`.
+- **Sign out.** Call `account.getByRole("button", { name: "退出登录" }).click()`. `card` is visible and the URL is `/`. After `visitor.reload()`, `card` is still visible.
+- **Open a room link without a session.** Call `visitor.goto("/d/<delivery id>")`. `card` is visible and the URL stays `/d/<delivery id>`. After signing in, the level 1 heading is the delivery's title.
+- **End the session elsewhere.** With the room open, call `visitor.request.post("/api/logout", { data: {} })` and expect status 204. Send a message from the composer. `card` appears and the URL stays `/d/<delivery id>`. Signing in again opens the same room.
+- **Wait for a slow check.** Sign in 6 times as an email no journey uses, such as `slow.<stamp>@example.com`, with wrong passwords. Each attempt ends in `邮箱或密码不对。`, the first 5 at once and the 6th after about 1 second. On the 7th, which waits about 2 seconds, the button reads `正在登录…` and `card.getByRole("status")` reads `Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。` before the alert returns.
+- **See the setup code field, client only.** On a new visitor page, call `visitor.route("**/api/session", (route) => route.fulfill({ json: { state: "setup", needsCode: true } }))`, then `visitor.goto("/")`. The level 1 heading is `创建管理员账号`, the page contains `server.setup_code`, and `visitor.getByLabel("设置码")` is visible. `创建并进入` stays disabled until `设置码`, `邮箱`, `名字`, and `密码` all have text. Do not submit it.
+- **Proof.** Call `evidence()` on `card` with each alert, after sign-in, and after sign-out. `visitor.request.get("/api/session")` answers `{ state: "signed-in" }` with the user's `email` and `isAdmin` after sign-in, and `{ state: "anonymous" }` after sign-out.
+
+## Gotchas
+
+- `创建管理员账号` appears only on a server with no accounts. `launch` creates Operator before it returns, so `request.post("/api/setup", …)` on a launched instance answers 409 with the code `setup_done`. `e2e/first-run.setup.ts` covers the screen when `pnpm e2e` runs. A real setup code exists only on a server that listens beyond loopback or has `PUPA_PUBLIC_URL`, which a launched instance never does.
+- Sign out only on `visitor`. A sign-out on `page`, or `request.post("/api/logout")`, ends Operator's saved session, and the specs after it in the same `drive` fail.
+- Failed checks for one email count for 10 minutes, and a successful sign-in clears the count. The status text shows only while a check takes longer than 1 second, so assert it on the 7th attempt or later. Give those steps an `expect` timeout above 8 seconds.

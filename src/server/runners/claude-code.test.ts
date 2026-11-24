@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RunnerFailedError } from "../runner-failure.ts";
 import { mapSdkMessage } from "./claude-code.ts";
 
 const assistant = (...content: unknown[]) => ({
@@ -179,5 +180,25 @@ test("any other result throws an error that names the subtype", () => {
 	assert.throws(
 		() => mapSdkMessage(result({ is_error: true, result: "API Error: 529" })),
 		/success \(is_error\): API Error: 529/,
+	);
+});
+
+test("a result that says the sandbox could not start fails the run for that reason", () => {
+	assert.throws(
+		() =>
+			mapSdkMessage(
+				result({
+					subtype: "error_during_execution",
+					is_error: true,
+					errors: ["Sandbox required but unavailable: bubblewrap is missing."],
+					startup_failure_reason: "sandbox_required_unavailable",
+				}),
+			),
+		(error) => {
+			assert.ok(error instanceof RunnerFailedError);
+			assert.equal(error.failure.reason, "sandbox-unavailable");
+			assert.match(error.failure.detail, /bubblewrap is missing/);
+			return true;
+		},
 	);
 });

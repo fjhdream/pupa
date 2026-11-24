@@ -220,12 +220,12 @@ const doctor = async (name: string) => {
 	}
 	const status = await readStatus(record);
 	const appAnswers =
-		status !== null && (await answers(`${status.appUrl}/api/deliveries`));
+		status !== null && (await answers(`${status.appUrl}/api/session`));
 	const serverAnswers =
 		status !== null &&
 		status.apiUrl !== null &&
 		isAlive(status.pids.server) &&
-		(await answers(`${status.apiUrl}/api/deliveries`));
+		(await answers(`${status.apiUrl}/api/session`));
 	const checks: [name: string, ok: boolean, detail: string][] = [
 		[
 			"daemon",

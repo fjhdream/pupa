@@ -2,9 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { serve } from "@hono/node-server";
-import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
+import { startServer } from "../src/server/start.ts";
 import { e2e } from "./contract.ts";
 import { scriptedRunners } from "./runners.ts";
 
@@ -19,19 +18,14 @@ const { values: given } = parseArgs({
 const givenDataDir = given["data-dir"];
 const dataDir = givenDataDir ?? mkdtempSync(join(tmpdir(), "pupa-e2e-"));
 
-const pupa = createApp({
-	dataDir,
-	runners: scriptedRunners,
-	userName: "Operator",
-	log: given.log ? createLogger() : createLogger(() => {}),
-});
-
 const eventStreams = new Set<{ destroy(): unknown }>();
 
-const server = serve({
-	hostname: "127.0.0.1",
+const server = await startServer({
+	dataDir,
 	port,
-	fetch: (request, env) => {
+	runners: scriptedRunners,
+	log: given.log ? createLogger() : createLogger(() => {}),
+	wrapFetch: (fetch) => (request, env) => {
 		const { pathname } = new URL(request.url);
 		if (pathname === e2e.dropStreamsPath) {
 			for (const stream of eventStreams) stream.destroy();
@@ -43,14 +37,12 @@ const server = serve({
 			eventStreams.add(outgoing);
 			outgoing.once("close", () => eventStreams.delete(outgoing));
 		}
-		return pupa.app.fetch(request, env);
+		return fetch(request, env);
 	},
 });
 
 const stop = async () => {
-	server.close();
-	if ("closeAllConnections" in server) server.closeAllConnections();
-	await pupa.close();
+	await server.close();
 	if (givenDataDir === undefined) {
 		rmSync(dataDir, { recursive: true, force: true });
 	}

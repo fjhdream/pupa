@@ -1,11 +1,12 @@
 import type {
+	HumanMember,
 	Member,
 	Message,
 	RunOutcome,
 	RunStep,
 	TimelineEvent,
 } from "./events.ts";
-import type { MemberId, MessageId, RunId } from "./ids.ts";
+import type { MemberId, MessageId, RunId, UserId } from "./ids.ts";
 
 export type RunStatus =
 	| { kind: "queued" }
@@ -140,3 +141,12 @@ export const reduceRoom = (
 		}
 	}
 };
+
+export const humanOf = (
+	state: RoomState,
+	userId: UserId,
+): HumanMember | undefined =>
+	state.members.find(
+		(member): member is HumanMember =>
+			member.kind === "human" && member.userId === userId,
+	);

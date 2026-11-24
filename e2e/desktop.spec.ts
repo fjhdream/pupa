@@ -13,6 +13,8 @@ import {
 	test,
 } from "@playwright/test";
 import { z } from "zod";
+import { paths } from "../src/shared/api.ts";
+import { e2e } from "./contract.ts";
 import {
 	createDelivery,
 	createRoomWithAgent,
@@ -26,6 +28,9 @@ let window: Page;
 let origin: string;
 let userData: string;
 const ambientPort = "45123";
+const admin = { email: "desk@example.com", displayName: "Desk Admin" };
+
+const logOf = () => readFileSync(join(userData, "logs", "pupa.log"), "utf8");
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
@@ -37,6 +42,8 @@ const launchArgs = (profile: string) => [
 const launchEnv = (profile: string) => ({
 	...process.env,
 	PORT: ambientPort,
+	PUPA_HOST: "0.0.0.0",
+	PUPA_PUBLIC_URL: "https://pupa.example.com",
 	PUPA_DATA_DIR: join(profile, "data"),
 });
 
@@ -47,20 +54,48 @@ const launch = (profile: string) =>
 		env: launchEnv(profile),
 	});
 
-const expectReady = (page: Page) =>
-	expect(
-		page.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+const readyButton = (page: Page) =>
+	page.getByRole("complementary").getByRole("button", { name: "新建交付" });
+const firstRun = (page: Page) =>
+	page.getByRole("region", { name: "创建管理员账号" });
+const signInForm = (page: Page) =>
+	page.getByRole("region", { name: "登录 Pupa" });
+
+const expectReady = (page: Page) => expect(readyButton(page)).toBeVisible();
+
+const createAdmin = async (page: Page) => {
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("名字", { exact: true }).fill(admin.displayName);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "创建并进入" }).click();
+	await expectReady(page);
+};
+
+const signIn = async (page: Page) => {
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "登录" }).click();
+	await expectReady(page);
+};
+
+const enter = async (page: Page) => {
+	await expect(
+		readyButton(page).or(firstRun(page)).or(signInForm(page)),
 	).toBeVisible();
+	if (await firstRun(page).isVisible()) await createAdmin(page);
+	else if (await signInForm(page).isVisible()) await signIn(page);
+};
 
 test.beforeAll(async () => {
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
 	desktop = await launch(userData);
 	window = await desktop.firstWindow();
-	await expectReady(window);
 	origin = new URL(window.url()).origin;
-	expect(readFileSync(join(userData, "logs", "pupa.log"), "utf8")).toContain(
-		JSON.stringify(join(userData, "data")),
-	);
+
+	await expect(firstRun(window)).toBeVisible();
+	await expect(window.getByLabel("设置码")).toHaveCount(0);
+	await createAdmin(window);
+	expect(logOf()).toContain(JSON.stringify(join(userData, "data")));
 });
 
 test.afterAll(async () => {
@@ -105,6 +140,15 @@ const readTitleBar = async (page: Page) =>
 		})()`),
 	);
 
+const signedInApi = async (baseURL = origin) => {
+	const api = await request.newContext({ baseURL });
+	const response = await api.post(paths.login, {
+		data: { email: admin.email, password: e2e.password },
+	});
+	expect(response.status()).toBe(200);
+	return api;
+};
+
 const centreY = (box: { y: number; height: number } | null) =>
 	box === null ? Number.NaN : box.y + box.height / 2;
 
@@ -119,7 +163,7 @@ const setContentWidth = (width: number) =>
 	}, width);
 
 test("the web room journey works in the app window and keeps its data in the profile", async () => {
-	const api = await request.newContext({ baseURL: origin });
+	const api = await signedInApi();
 	const delivery = await createRoomWithAgent(api, "桌面里的交付");
 	await window.goto(`${origin}/d/${delivery.id}`);
 	await send(window, "@claude 写个文件");
@@ -133,6 +177,12 @@ test("the web room journey works in the app window and keeps its data in the pro
 
 test("the app picks its own port, whatever PORT the environment carries", async () => {
 	expect(new URL(origin).port).not.toBe(ambientPort);
+});
+
+test("the app serves this computer only and asks for no setup code, whatever PUPA_HOST or PUPA_PUBLIC_URL the environment carries", async () => {
+	expect(new URL(origin).hostname).toBe("127.0.0.1");
+	expect(logOf()).toContain(JSON.stringify(origin));
+	expect(logOf()).not.toContain("server.setup_code");
 });
 
 test("the brand sits beside the window controls and nothing hides under them", async () => {
@@ -155,7 +205,7 @@ test("the brand sits beside the window controls and nothing hides under them", a
 });
 
 test("at a narrow width the nav toggle and the drawer clear the window controls", async () => {
-	const api = await request.newContext({ baseURL: origin });
+	const api = await signedInApi();
 	const delivery = await createDelivery(api, "窄窗口");
 	await api.dispose();
 	await setContentWidth(600);
@@ -229,7 +279,7 @@ test("a link to another site opens in the browser, not in the window", async () 
 			.parse(
 				await desktop.evaluate(() => Reflect.get(globalThis, "pupaOpened")),
 			);
-	const api = await request.newContext({ baseURL: origin });
+	const api = await signedInApi();
 	const delivery = await createRoomWithAgent(api, "外部链接");
 	await api.dispose();
 	const room = `${origin}/d/${delivery.id}`;
@@ -251,6 +301,21 @@ test("a link to another site opens in the browser, not in the window", async () 
 	expect(window.url()).toBe(room);
 });
 
+test("signing out shows the sign-in page clear of the window controls, and signing in returns to the deliveries", async () => {
+	await window.goto(origin);
+	await window
+		.getByRole("region", { name: "当前账号" })
+		.getByRole("button", { name: "退出登录" })
+		.click();
+	await expect(signInForm(window)).toBeVisible();
+	expect((await readTitleBar(window)).covered).toEqual([]);
+
+	await signIn(window);
+	await expect(window.getByRole("region", { name: "当前账号" })).toContainText(
+		admin.displayName,
+	);
+});
+
 const closeWindow = async () => {
 	await desktop.evaluate(({ BrowserWindow }) => {
 		BrowserWindow.getAllWindows()[0]?.close();
@@ -266,7 +331,7 @@ const closeWindow = async () => {
 
 test("closing the window keeps the app serving, and activating it opens the window again", async () => {
 	await closeWindow();
-	const api = await request.newContext({ baseURL: origin });
+	const api = await signedInApi();
 	expect((await api.get("/api/deliveries")).status()).toBe(200);
 	await api.dispose();
 
@@ -302,12 +367,12 @@ test("quitting during a run ends the run and frees the data for the next start",
 		const child = running.process();
 		processes.push(child);
 		const page = await running.firstWindow();
-		await expectReady(page);
+		await enter(page);
 		return { running, child, page, origin: new URL(page.url()).origin };
 	};
 	try {
 		const first = await open();
-		const api = await request.newContext({ baseURL: first.origin });
+		const api = await signedInApi(first.origin);
 		const delivery = await createRoomWithAgent(api, "运行到一半就退出");
 		await api.dispose();
 		await first.page.goto(`${first.origin}/d/${delivery.id}`);

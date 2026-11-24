@@ -4,9 +4,11 @@ import { api, type ClientError, errorText } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 
 export const NewDeliveryDialog = ({
+	canChooseWorkspace,
 	onClose,
 	onCreated,
 }: {
+	canChooseWorkspace: boolean;
 	onClose: () => void;
 	onCreated: (delivery: Delivery) => void;
 }) => {
@@ -26,7 +28,8 @@ export const NewDeliveryDialog = ({
 		const result = await api.createDelivery({
 			title,
 			brief,
-			workspaceDir: workspaceDir.trim() === "" ? null : workspaceDir,
+			workspaceDir:
+				canChooseWorkspace && workspaceDir.trim() !== "" ? workspaceDir : null,
 		});
 		setPending(false);
 		if (result.ok) onCreated(result.value);
@@ -60,30 +63,32 @@ export const NewDeliveryDialog = ({
 						onChange={(event) => setBrief(event.target.value)}
 					/>
 				</label>
-				<label className="field">
-					<span className="field-label">
-						工作目录 <span className="field-optional">可选</span>
-					</span>
-					<input
-						className="input input-mono"
-						value={workspaceDir}
-						placeholder="/Users/you/projects/app"
-						spellCheck={false}
-						autoCapitalize="off"
-						autoComplete="off"
-						aria-invalid={workspaceRejected}
-						aria-describedby={`${id}-workspace`}
-						onChange={(event) => setWorkspaceDir(event.target.value)}
-					/>
-					<span
-						id={`${id}-workspace`}
-						className={workspaceRejected ? "field-error" : "field-hint"}
-					>
-						{workspaceRejected
-							? errorText(error)
-							: "填写已存在目录的绝对路径。留空则新建一个空目录。Agent 从这个目录开始工作，它也能读写这台电脑上你能访问的其他位置。"}
-					</span>
-				</label>
+				{canChooseWorkspace && (
+					<label className="field">
+						<span className="field-label">
+							工作目录 <span className="field-optional">可选</span>
+						</span>
+						<input
+							className="input input-mono"
+							value={workspaceDir}
+							placeholder="/Users/you/projects/app"
+							spellCheck={false}
+							autoCapitalize="off"
+							autoComplete="off"
+							aria-invalid={workspaceRejected}
+							aria-describedby={`${id}-workspace`}
+							onChange={(event) => setWorkspaceDir(event.target.value)}
+						/>
+						<span
+							id={`${id}-workspace`}
+							className={workspaceRejected ? "field-error" : "field-hint"}
+						>
+							{workspaceRejected
+								? errorText(error)
+								: "填写服务器上已存在目录的绝对路径。留空则新建一个空目录。服务器上的 Agent 只在这个目录里工作。"}
+						</span>
+					</label>
+				)}
 				{error !== null && !workspaceRejected && (
 					<p className="form-error" role="alert">
 						{errorText(error)}

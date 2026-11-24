@@ -1,7 +1,20 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { type HookCallback, query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
-import type { AgentRunner } from "../runs.ts";
+import { RunnerFailedError } from "../runner-failure.ts";
+import type { AgentRunner, RunRequest } from "../runs.ts";
+import {
+	agentEnvironment,
+	agentTools,
+	fileToolVerdict,
+	type Isolation,
+	prepareScratchDir,
+	sandboxFor,
+	scratchDirFor,
+} from "./confine.ts";
+import { projectNotes } from "./project-notes.ts";
 
 const summaryKeys = [
 	"description",
@@ -17,15 +30,6 @@ const summaryKeys = [
 ] as const;
 const summaryLength = 160;
 
-const proxyVariables = new Set([
-	"http_proxy",
-	"https_proxy",
-	"HTTP_PROXY",
-	"HTTPS_PROXY",
-	"all_proxy",
-	"ALL_PROXY",
-]);
-
 const Typed = z.object({ type: z.string() });
 const AssistantMessage = z.object({
 	message: z.object({ content: z.array(z.unknown()) }),
@@ -38,6 +42,7 @@ const ResultMessage = z.object({
 	is_error: z.boolean(),
 	result: z.string().optional(),
 	errors: z.array(z.string()).optional(),
+	startup_failure_reason: z.string().optional(),
 });
 const TextBlock = z.object({ text: z.string() });
 const ToolUseBlock = z.object({
@@ -113,6 +118,12 @@ export const mapSdkMessage = (message: unknown): SdkEvent => {
 				return { kind: "reply", text: result.result ?? "" };
 			}
 			const detail = result.errors?.join("; ") || result.result || "no detail";
+			if (result.startup_failure_reason === "sandbox_required_unavailable") {
+				throw new RunnerFailedError({
+					reason: "sandbox-unavailable",
+					detail: `The sandbox that confines the agent could not start, so the agent did not run: ${detail}`,
+				});
+			}
 			throw new Error(
 				`Claude Code ended with result ${result.subtype}${result.is_error ? " (is_error)" : ""}: ${detail}`,
 			);
@@ -122,41 +133,95 @@ export const mapSdkMessage = (message: unknown): SdkEvent => {
 	}
 };
 
-export const claudeCodeRunner: AgentRunner = async (request, emit) => {
-	const abortController = new AbortController();
-	const abort = () => abortController.abort(request.signal.reason);
-	request.signal.throwIfAborted();
-	request.signal.addEventListener("abort", abort, { once: true });
-	try {
-		const messages = query({
-			prompt: request.prompt,
-			options: {
-				cwd: request.workspaceDir,
-				model: request.agent.model,
-				permissionMode: "auto",
-				permissionPrompts: "none",
-				settingSources: ["project"],
-				persistSession: false,
-				abortController,
-				systemPrompt: {
-					type: "preset",
-					preset: "claude_code",
-					append: request.systemPrompt,
-				},
-				env: Object.fromEntries(
-					Object.entries(process.env).filter(
-						([name]) => !proxyVariables.has(name),
-					),
-				),
-			},
+const confineFileTools =
+	(workspace: string): HookCallback =>
+	async (input) => {
+		if (input.hook_event_name !== "PreToolUse") return {};
+		const verdict = fileToolVerdict({
+			tool: input.tool_name,
+			input: input.tool_input,
+			workspace,
 		});
-		for await (const message of messages) {
-			const event = mapSdkMessage(message);
-			if (event.kind === "reply") return { reply: event.text };
-			for (const step of event.steps) emit(step);
-		}
-		throw new Error("Claude Code exited without sending a result.");
-	} finally {
-		request.signal.removeEventListener("abort", abort);
-	}
+		return verdict.allowed
+			? {}
+			: {
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason: verdict.reason,
+					},
+				};
+	};
+
+export const openAgentSession = ({
+	request,
+	isolation,
+	abortController,
+}: {
+	request: RunRequest;
+	isolation: Isolation;
+	abortController: AbortController;
+}) => {
+	const workspace = realpathSync.native(request.workspaceDir);
+	const scratchDir = scratchDirFor(workspace);
+	prepareScratchDir(scratchDir);
+	const env = agentEnvironment(process.env, scratchDir);
+	return query({
+		prompt: request.prompt,
+		options: {
+			cwd: workspace,
+			model: request.model,
+			tools: agentTools,
+			permissionMode: "auto",
+			permissionPrompts: "none",
+			settingSources: [],
+			strictMcpConfig: true,
+			settings: { disableClaudeAiConnectors: true },
+			sandbox: sandboxFor({
+				workspaceDir: workspace,
+				home: realpathSync.native(homedir()),
+				isolation,
+				env,
+			}),
+			hooks: {
+				PreToolUse: [
+					{ hooks: [confineFileTools(workspace)], onFailure: "block" },
+				],
+			},
+			persistSession: false,
+			abortController,
+			systemPrompt: {
+				type: "preset",
+				preset: "claude_code",
+				append: [request.systemPrompt, projectNotes(workspace)]
+					.filter((part) => part !== undefined && part !== "")
+					.join("\n\n"),
+			},
+			env,
+		},
+	});
 };
+
+export const createClaudeCodeRunner =
+	(isolation: Isolation): AgentRunner =>
+	async (request, emit) => {
+		const abortController = new AbortController();
+		const abort = () => abortController.abort(request.signal.reason);
+		request.signal.throwIfAborted();
+		request.signal.addEventListener("abort", abort, { once: true });
+		try {
+			const messages = openAgentSession({
+				request,
+				isolation,
+				abortController,
+			});
+			for await (const message of messages) {
+				const event = mapSdkMessage(message);
+				if (event.kind === "reply") return { reply: event.text };
+				for (const step of event.steps) emit(step);
+			}
+			throw new Error("Claude Code exited without sending a result.");
+		} finally {
+			request.signal.removeEventListener("abort", abort);
+		}
+	};

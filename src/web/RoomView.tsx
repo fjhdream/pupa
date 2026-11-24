@@ -1,18 +1,15 @@
 import { useMemo, useState } from "react";
-import type { Delivery } from "../shared/api.ts";
-import type { Member } from "../shared/events.ts";
-import { AddAgentDialog, modelLabels } from "./AddAgentDialog.tsx";
-import { Avatar } from "./Avatar.tsx";
+import type { Delivery, User } from "../shared/api.ts";
+import { humanOf } from "../shared/room.ts";
+import { AddAgentDialog } from "./AddAgentDialog.tsx";
 import { Composer } from "./Composer.tsx";
 import { splitPath } from "./format.ts";
-import { MenuIcon, PlusIcon, Spinner } from "./icons.tsx";
+import { InviteDialog } from "./InviteDialog.tsx";
+import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
+import { invitePermission } from "./invite-permission.ts";
+import { MemberPanel } from "./MemberPanel.tsx";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
-
-const memberTitle = (member: Member) =>
-	member.kind === "agent"
-		? `${member.displayName} · @${member.handle} · ${modelLabels[member.agent.model]}`
-		: `${member.displayName} · @${member.handle}`;
 
 const WorkspacePath = ({ path }: { path: string }) => {
 	const { head, tail } = splitPath(path);
@@ -40,21 +37,30 @@ const connectionNotice = (connection: Connection) => {
 	}
 };
 
+type RoomDialog = "none" | "add-agent" | "invite";
+
 export const RoomView = ({
+	me,
 	delivery,
 	onOpenNav,
+	onOpenMachines,
 }: {
+	me: User;
 	delivery: Delivery;
 	onOpenNav: () => void;
+	onOpenMachines: () => void;
 }) => {
 	const { state, connection } = useRoomFeed(delivery.id);
-	const [addingAgent, setAddingAgent] = useState(false);
+	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
 	const memberById = useMemo(
 		() => new Map(state.members.map((member) => [member.id, member])),
 		[state.members],
 	);
+	const self = humanOf(state, me.id);
+	const permission = invitePermission(state, me);
 	const notice = connectionNotice(connection);
+	const close = () => setDialog("none");
 
 	return (
 		<div className="room">
@@ -70,23 +76,36 @@ export const RoomView = ({
 					</button>
 					<div className="room-heading">
 						<h1 className="room-title">{delivery.title}</h1>
-						<WorkspacePath path={delivery.workspaceDir} />
+						{delivery.workspaceDir !== null && (
+							<WorkspacePath path={delivery.workspaceDir} />
+						)}
 					</div>
-					<ul className="member-stack" aria-label="成员">
-						{state.members.map((member) => (
-							<li key={member.id} title={memberTitle(member)}>
-								<Avatar member={member} />
-								<span className="sr-only">{memberTitle(member)}</span>
-							</li>
-						))}
-					</ul>
+					<MemberPanel
+						members={state.members}
+						selfId={self?.id}
+						inviteNote={
+							permission.kind === "admin-only" && permission.isOwner
+								? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
+								: null
+						}
+					/>
+					{permission.kind === "allowed" && (
+						<button
+							type="button"
+							className="button room-action"
+							onClick={() => setDialog("invite")}
+						>
+							<UserPlusIcon />
+							<span className="button-label">邀请成员</span>
+						</button>
+					)}
 					<button
 						type="button"
-						className="button"
-						onClick={() => setAddingAgent(true)}
+						className="button room-action"
+						onClick={() => setDialog("add-agent")}
 					>
 						<PlusIcon />
-						添加 Agent
+						<span className="button-label">添加 Agent</span>
 					</button>
 				</div>
 			</header>
@@ -101,17 +120,27 @@ export const RoomView = ({
 				state={state}
 				memberById={memberById}
 				followSignal={followSignal}
-				onAddAgent={() => setAddingAgent(true)}
+				onAddAgent={() => setDialog("add-agent")}
 			/>
 			<Composer
-				delivery={delivery}
+				deliveryId={delivery.id}
+				selfId={self?.id}
 				members={state.members}
 				onSent={() => setFollowSignal((count) => count + 1)}
 			/>
-			{addingAgent && (
+			{dialog === "add-agent" && (
 				<AddAgentDialog
 					deliveryId={delivery.id}
-					onClose={() => setAddingAgent(false)}
+					canUseServer={me.isAdmin}
+					onOpenMachines={onOpenMachines}
+					onClose={close}
+				/>
+			)}
+			{dialog === "invite" && (
+				<InviteDialog
+					deliveryId={delivery.id}
+					deliveryTitle={delivery.title}
+					onClose={close}
 				/>
 			)}
 		</div>

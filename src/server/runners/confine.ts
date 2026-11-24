@@ -1,0 +1,461 @@
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readlinkSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
+import type { SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+
+export const ReadablePath = z
+	.string()
+	.trim()
+	.transform((path) =>
+		path.startsWith("~/") ? join(homedir(), path.slice(2)) : path,
+	)
+	.refine(isAbsolute, "must be an absolute path or start with ~/");
+
+export const AllowedDomain = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.regex(
+		/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$/,
+		"must be a host name such as registry.example.com or *.example.com",
+	);
+
+const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const VariableName = z
+	.string()
+	.trim()
+	.regex(
+		variableName,
+		"must be the name of an environment variable such as NODE_OPTIONS",
+	);
+
+export type Isolation = {
+	denyRead: readonly string[];
+	allowRead: readonly string[];
+	allowDomains: readonly string[];
+	allowEnv: readonly string[];
+};
+
+export const agentDomains = [
+	"registry.npmjs.org",
+	"registry.yarnpkg.com",
+	"jsr.io",
+	"pypi.org",
+	"files.pythonhosted.org",
+	"crates.io",
+	"index.crates.io",
+	"static.crates.io",
+	"proxy.golang.org",
+	"sum.golang.org",
+	"rubygems.org",
+	"repo.maven.apache.org",
+	"github.com",
+	"api.github.com",
+	"codeload.github.com",
+	"*.githubusercontent.com",
+];
+
+const toolInstalls = [
+	".nvm",
+	".volta",
+	".bun",
+	".deno",
+	".cargo",
+	".rustup",
+	".local",
+	".pyenv",
+	".rbenv",
+	".asdf",
+	"Library/pnpm",
+];
+
+export const agentTools = [
+	"Bash",
+	"Read",
+	"Edit",
+	"Write",
+	"NotebookEdit",
+	"Glob",
+	"Grep",
+	"Task",
+	"WebSearch",
+	"Skill",
+];
+
+const maxLinks = 40;
+
+const realpathOf = (path: string) => {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return undefined;
+	}
+};
+
+const linkTargetOf = (path: string) => {
+	try {
+		return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const realOf = (path: string, links = 0): string | undefined => {
+	if (links > maxLinks) return undefined;
+	const real = realpathOf(path);
+	if (real !== undefined) return real;
+	const target = linkTargetOf(path);
+	if (target !== undefined) {
+		return realOf(resolve(dirname(path), target), links + 1);
+	}
+	const parent = dirname(path);
+	if (parent === path) return undefined;
+	const realParent = realOf(parent, links);
+	return realParent === undefined
+		? undefined
+		: join(realParent, basename(path));
+};
+
+const realOrSelf = (path: string) => realpathOf(path) ?? path;
+
+const namesAlong = (path: string): string[] => {
+	const names = [path];
+	for (let links = 0; links < maxLinks; links += 1) {
+		const from = names.at(-1) ?? path;
+		const target = linkTargetOf(from);
+		if (target === undefined) break;
+		names.push(resolve(dirname(from), target));
+	}
+	return names;
+};
+
+export const scratchDirFor = (workspaceDir: string) =>
+	join(
+		realOrSelf(tmpdir()),
+		"pupa-agent",
+		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
+	);
+
+export const sandboxFor = ({
+	workspaceDir,
+	home,
+	isolation,
+	env,
+}: {
+	workspaceDir: string;
+	home: string;
+	isolation: Isolation;
+	env: Record<string, string | undefined>;
+}): SandboxSettings => ({
+	enabled: true,
+	failIfUnavailable: true,
+	autoAllowBashIfSandboxed: true,
+	allowUnsandboxedCommands: false,
+	filesystem: {
+		denyRead: [home, ...isolation.denyRead.map(realOrSelf)],
+		allowRead: [
+			workspaceDir,
+			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
+			...isolation.allowRead.map(realOrSelf),
+		],
+		allowWrite: [scratchDirFor(workspaceDir)],
+	},
+	network: {
+		allowedDomains: [...agentDomains, ...isolation.allowDomains],
+		strictAllowlist: true,
+	},
+	credentials: {
+		envVars: hiddenFromCommands(env, isolation.allowEnv).map((name) => ({
+			name,
+			mode: "deny",
+		})),
+	},
+});
+
+const proxyVariables = new Set([
+	"http_proxy",
+	"https_proxy",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"all_proxy",
+	"ALL_PROXY",
+]);
+
+const toolSettings = (scratchDir: string) => ({
+	GIT_CONFIG_GLOBAL: join(scratchDir, "gitconfig"),
+	npm_config_userconfig: join(scratchDir, "npmrc"),
+	npm_config_cache: join(scratchDir, "npm"),
+	npm_config_store_dir: join(scratchDir, "pnpm-store"),
+	YARN_CACHE_FOLDER: join(scratchDir, "yarn"),
+	PIP_CACHE_DIR: join(scratchDir, "pip"),
+	XDG_CACHE_HOME: join(scratchDir, "cache"),
+});
+
+const gitIdentity =
+	"[user]\n\tname = Pupa Agent\n\temail = agent@pupa.invalid\n";
+
+const createIfMissing = (path: string, content: string) => {
+	try {
+		writeFileSync(path, content, { flag: "wx" });
+	} catch (error) {
+		if (
+			!(error instanceof Error && "code" in error && error.code === "EEXIST")
+		) {
+			throw error;
+		}
+	}
+};
+
+export const prepareScratchDir = (scratchDir: string) => {
+	mkdirSync(scratchDir, { recursive: true });
+	const settings = toolSettings(scratchDir);
+	createIfMissing(settings.GIT_CONFIG_GLOBAL, gitIdentity);
+	createIfMissing(settings.npm_config_userconfig, "");
+};
+
+export const agentEnvironment = (
+	env: NodeJS.ProcessEnv,
+	scratchDir: string,
+): Record<string, string | undefined> => ({
+	...Object.fromEntries(
+		Object.entries(env).filter(
+			([name]) =>
+				variableName.test(name) &&
+				!proxyVariables.has(name) &&
+				!name.startsWith("PUPA_"),
+		),
+	),
+	...toolSettings(scratchDir),
+});
+
+const commandVariables = new Set([
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TERM",
+	"COLORTERM",
+	"TMPDIR",
+	"TZ",
+	"LANG",
+	"LANGUAGE",
+	"PWD",
+	"OLDPWD",
+	"SHLVL",
+	"MANPATH",
+	"INFOPATH",
+	"NVM_DIR",
+	"NVM_BIN",
+	"NVM_INC",
+	"PNPM_HOME",
+	"VOLTA_HOME",
+	"BUN_INSTALL",
+	"DENO_INSTALL",
+	"CARGO_HOME",
+	"RUSTUP_HOME",
+	"GOPATH",
+	"GOROOT",
+	"GOBIN",
+	"JAVA_HOME",
+	"PYENV_ROOT",
+	"RBENV_ROOT",
+	"ASDF_DIR",
+	"ASDF_DATA_DIR",
+	"HOMEBREW_PREFIX",
+	"HOMEBREW_CELLAR",
+	"HOMEBREW_REPOSITORY",
+	...Object.keys(toolSettings("")),
+]);
+
+export const hiddenFromCommands = (
+	env: Record<string, string | undefined>,
+	allowEnv: readonly string[],
+): string[] =>
+	Object.keys(env).filter(
+		(name) =>
+			!commandVariables.has(name) &&
+			!name.startsWith("LC_") &&
+			!allowEnv.includes(name),
+	);
+
+const protectedDirs = new Set([".git", ".claude", ".vscode", ".idea"]);
+const protectedFiles = new Set([
+	".gitconfig",
+	".gitmodules",
+	".bashrc",
+	".bash_profile",
+	".zshrc",
+	".zprofile",
+	".profile",
+	".ripgreprc",
+	".mcp.json",
+]);
+
+const isProtected = (within: string) => {
+	const parts = within.toLowerCase().split(sep);
+	return (
+		parts.some((part) => protectedDirs.has(part)) ||
+		protectedFiles.has(parts.at(-1) ?? "")
+	);
+};
+
+const globChars = /[*?[\]{}]/;
+
+const literalRoot = (pattern: string) => {
+	const parts = pattern.split("/");
+	const firstGlob = parts.findIndex((part) => globChars.test(part));
+	if (firstGlob === -1) return pattern;
+	const root = parts.slice(0, firstGlob).join("/");
+	if (root !== "") return root;
+	return isAbsolute(pattern) ? "/" : ".";
+};
+
+const FilePath = z.object({ file_path: z.string() });
+const NotebookPath = z.object({ notebook_path: z.string() });
+const GrepInput = z.object({ path: z.string().optional() });
+const GlobInput = z.object({
+	pattern: z.string(),
+	path: z.string().optional(),
+});
+
+type Access =
+	| { kind: "none" }
+	| { kind: "unreadable" }
+	| { kind: "outside" }
+	| { kind: "files"; paths: string[]; write: boolean };
+
+const climbs = (path: string) => path.split(/[\\/]/).includes("..");
+
+const files = <T>(
+	schema: z.ZodType<T>,
+	input: unknown,
+	paths: (parsed: T) => string[],
+	write: boolean,
+): Access => {
+	const parsed = schema.safeParse(input);
+	return parsed.success
+		? { kind: "files", paths: paths(parsed.data), write }
+		: { kind: "unreadable" };
+};
+
+const accessOf = (tool: string, input: unknown): Access => {
+	switch (tool) {
+		case "Read":
+			return files(FilePath, input, ({ file_path }) => [file_path], false);
+		case "Write":
+		case "Edit":
+			return files(FilePath, input, ({ file_path }) => [file_path], true);
+		case "NotebookEdit":
+			return files(
+				NotebookPath,
+				input,
+				({ notebook_path }) => [notebook_path],
+				true,
+			);
+		case "Grep":
+			return files(GrepInput, input, ({ path }) => [path ?? "."], false);
+		case "Glob": {
+			const glob = GlobInput.safeParse(input);
+			if (glob.success && climbs(glob.data.pattern)) return { kind: "outside" };
+			return files(
+				GlobInput,
+				input,
+				({ pattern, path = "." }) => [
+					path,
+					isAbsolute(pattern)
+						? literalRoot(pattern)
+						: join(path, literalRoot(pattern)),
+				],
+				false,
+			);
+		}
+		default:
+			return { kind: "none" };
+	}
+};
+
+export type ToolVerdict =
+	| { allowed: true }
+	| { allowed: false; reason: string };
+
+const outside: ToolVerdict = {
+	allowed: false,
+	reason:
+		"Pupa keeps this agent's file tools inside its working directory. Use a path inside it, written without ~ or .. segments.",
+};
+
+const verdictFor = (
+	path: string,
+	write: boolean,
+	workspace: string,
+): ToolVerdict => {
+	if (path.startsWith("~") || climbs(path)) return outside;
+	const named = isAbsolute(path) ? path : join(workspace, path);
+	const real = realOf(named);
+	if (real === undefined) return outside;
+	const within = relative(workspace, real);
+	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+		return outside;
+	}
+	if (!write) return { allowed: true };
+	return [real, ...namesAlong(named)].some((name) =>
+		isProtected(relative(workspace, name)),
+	)
+		? {
+				allowed: false,
+				reason: `Pupa does not let the agent change ${within}, because programs run it outside the sandbox.`,
+			}
+		: { allowed: true };
+};
+
+export const fileToolVerdict = ({
+	tool,
+	input,
+	workspace,
+}: {
+	tool: string;
+	input: unknown;
+	workspace: string;
+}): ToolVerdict => {
+	const access = accessOf(tool, input);
+	switch (access.kind) {
+		case "none":
+			return { allowed: true };
+		case "unreadable":
+			return {
+				allowed: false,
+				reason: `Pupa could not find the path in this ${tool} call.`,
+			};
+		case "outside":
+			return outside;
+		case "files":
+			return (
+				access.paths
+					.map((path) => verdictFor(path, access.write, workspace))
+					.find((verdict) => !verdict.allowed) ?? { allowed: true }
+			);
+		default: {
+			const _exhaustive: never = access;
+			return _exhaustive;
+		}
+	}
+};

@@ -1,22 +1,42 @@
 import type { AddressInfo } from "node:net";
-import { type ServerType, serve } from "@hono/node-server";
+import {
+	type Http2Bindings,
+	type HttpBindings,
+	type ServerType,
+	serve,
+} from "@hono/node-server";
 import { type AppOptions, createApp } from "./app.ts";
+import { isLoopbackHostname } from "./guard.ts";
 import { createLogger } from "./log.ts";
+
+export type Fetch = (
+	request: Request,
+	env: HttpBindings | Http2Bindings,
+) => Response | Promise<Response>;
 
 export type RunningServer = { url: string; close(): Promise<void> };
 
 export const startServer = async ({
 	port,
+	wrapFetch = (fetch) => fetch,
 	...options
-}: AppOptions & { port: number }): Promise<RunningServer> => {
+}: AppOptions & {
+	port: number;
+	wrapFetch?: (fetch: Fetch) => Fetch;
+}): Promise<RunningServer> => {
 	const log = options.log ?? createLogger();
+	const host = options.host ?? "127.0.0.1";
 	const pupa = createApp({ ...options, log });
 	const listening = Promise.withResolvers<AddressInfo>();
 	let server: ServerType;
 	let address: AddressInfo;
 	try {
 		server = serve(
-			{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port },
+			{
+				fetch: wrapFetch((request, env) => pupa.app.fetch(request, env)),
+				hostname: host,
+				port,
+			},
 			listening.resolve,
 		);
 		server.once("error", listening.reject);
@@ -26,8 +46,16 @@ export const startServer = async ({
 		throw error;
 	}
 	server.off("error", listening.reject);
-	const url = `http://127.0.0.1:${address.port}`;
-	log.info("server.listening", { url, dataDir: options.dataDir });
+	const url = `http://${host}:${address.port}`;
+	log.info("server.listening", {
+		url: options.publicUrl?.href ?? url,
+		dataDir: options.dataDir,
+	});
+	if (options.publicUrl === undefined && !isLoopbackHostname(host)) {
+		log.info("server.public_url_missing", {
+			hint: "Without PUPA_PUBLIC_URL the server answers only requests addressed to localhost. Set it to the address people open.",
+		});
+	}
 
 	let closing: Promise<void> | undefined;
 	const close = async () => {

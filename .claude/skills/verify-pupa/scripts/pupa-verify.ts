@@ -9,6 +9,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -16,11 +17,20 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium } from "@playwright/test";
+import { chromium, request } from "@playwright/test";
 import { z } from "zod";
+import {
+	askForToken,
+	TokenPromptCancelledError,
+} from "../../../../src/machine/ask-token.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
-import { DeliveryList, paths } from "../../../../src/shared/api.ts";
-import { TimelineEvent } from "../../../../src/shared/events.ts";
+import {
+	DeliveryList,
+	MachineToken,
+	paths,
+	Session,
+} from "../../../../src/shared/api.ts";
+import { type Member, TimelineEvent } from "../../../../src/shared/events.ts";
 import { DeliveryId } from "../../../../src/shared/ids.ts";
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,7 +49,16 @@ const serverEntry = {
 	scripted: "e2e/serve.ts",
 	live: "src/server/main.ts",
 } as const;
+const machineEntry = {
+	scripted: ["e2e/machine.ts", "--log"],
+	live: ["src/machine/main.ts"],
+};
 const viewport = { width: 1280, height: 820 };
+const admin = {
+	email: "operator@example.com",
+	displayName: "Operator",
+	password: "operator-password",
+};
 
 const RunId = z.string().regex(/^\d{14}-[0-9a-f]{4}$/);
 
@@ -62,6 +81,13 @@ const rel = (path: string) => relative(repoRoot, path) || ".";
 
 const git = (...args: string[]) =>
 	execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+
+const childEnv = (settings: Record<string, string>) => ({
+	...Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.startsWith("PUPA_")),
+	),
+	...settings,
+});
 
 const builtClientFiles = () =>
 	existsSync(builtClientDir)
@@ -111,6 +137,8 @@ const runDirOf = (runId: string) => join(runsDir, runId);
 const instanceFile = (runId: string) => join(runDirOf(runId), "instance.json");
 const artifactsOf = (runId: string) => join(runDirOf(runId), "artifacts");
 const dataDirOf = (runId: string) => join(runDirOf(runId), "data");
+const signInFile = (runId: string) => join(runDirOf(runId), "admin.json");
+const machinesOf = (runId: string) => join(runDirOf(runId), "machines");
 
 const isRunDir = (runId: string) =>
 	RunId.safeParse(runId).success &&
@@ -131,14 +159,43 @@ const writeInstance = (instance: Instance) =>
 		`${JSON.stringify(instance, null, "\t")}\n`,
 	);
 
-const isOurs = ({ pid, runId, mode }: Instance) => {
+const commandOf = (pid: number) => {
 	const found = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
 		encoding: "utf8",
 	});
+	return found.status === 0 ? found.stdout : "";
+};
+
+const isOurs = ({ pid, runId, mode }: Instance) =>
+	commandOf(pid).includes(`${serverEntry[mode]} --verify-run=${runId}`);
+
+const machineTitle = (runId: string, index: string) =>
+	`pupa-verify:${runId}:machine-${index}`;
+
+const carriesMachineTitle = (command: string, runId: string) => {
+	const title = machineTitle(runId, "\\d{2}");
 	return (
-		found.status === 0 &&
-		found.stdout.includes(`${serverEntry[mode]} --verify-run=${runId}`)
+		new RegExp(`^${title}$`).test(command.trim()) ||
+		new RegExp(`(^|\\s)--title=${title}(\\s|$)`).test(command)
 	);
+};
+
+const runningMachines = (runId: string) =>
+	spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+		.stdout.split("\n")
+		.flatMap((line) => {
+			const [, pid, command = ""] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+			return pid !== undefined && carriesMachineTitle(command, runId)
+				? [Number(pid)]
+				: [];
+		});
+
+const signalAll = (pids: readonly number[], signal: NodeJS.Signals) => {
+	for (const pid of pids) {
+		try {
+			process.kill(pid, signal);
+		} catch {}
+	}
 };
 
 const allInstances = (): Instance[] =>
@@ -165,12 +222,13 @@ const pickInstance = (runId: string | undefined): Instance => {
 	return only;
 };
 
-const get = (url: string) => fetch(url, { signal: AbortSignal.timeout(3000) });
+const get = (url: string, headers: Record<string, string> = {}) =>
+	fetch(url, { headers, signal: AbortSignal.timeout(3000) });
 
 const answers = async (url: string) => {
 	try {
 		const [api, page] = await Promise.all([
-			get(`${url}${paths.deliveries}`),
+			get(`${url}${paths.session}`),
 			get(`${url}/`),
 		]);
 		return api.ok && (await page.text()).includes('id="root"');
@@ -179,18 +237,72 @@ const answers = async (url: string) => {
 	}
 };
 
-const logTail = (runId: string) =>
-	readFileSync(join(runDirOf(runId), "server.log"), "utf8")
-		.trim()
-		.split("\n")
-		.slice(-15)
-		.join("\n");
+const tailOf = (file: string) =>
+	readFileSync(file, "utf8").trim().split("\n").slice(-15).join("\n");
+
+const SavedSignIn = z.object({
+	cookies: z.array(z.object({ name: z.string(), value: z.string() })),
+});
+
+const asAdmin = (runId: string): Record<string, string> => {
+	try {
+		const saved = SavedSignIn.parse(
+			JSON.parse(readFileSync(signInFile(runId), "utf8")),
+		);
+		return {
+			cookie: saved.cookies
+				.map(({ name, value }) => `${name}=${value}`)
+				.join("; "),
+		};
+	} catch {
+		return {};
+	}
+};
+
+const signedInUser = async ({ url, runId }: Instance) => {
+	try {
+		const response = await get(`${url}${paths.session}`, asAdmin(runId));
+		const session = Session.parse(await response.json());
+		return session.state === "signed-in" ? session.user : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const saveSignIn = async (
+	{ url, runId }: Instance,
+	path: string,
+	body: Record<string, string>,
+) => {
+	const api = await request.newContext({ baseURL: url });
+	try {
+		const response = await api.post(path, { data: body });
+		if (!response.ok()) {
+			throw new Refusal(
+				`${path} answered ${response.status()}: ${await response.text()}`,
+			);
+		}
+		await api.storageState({ path: signInFile(runId) });
+	} finally {
+		await api.dispose();
+	}
+};
+
+const signInAgain = async (instance: Instance) => {
+	if ((await signedInUser(instance))?.email === admin.email) return;
+	await saveSignIn(instance, paths.login, {
+		email: admin.email,
+		password: admin.password,
+	});
+	say(`signed in again as ${admin.email}`);
+};
 
 type Check = { name: string; ok: boolean; detail: string };
 
 const examine = async (instance: Instance): Promise<Check[]> => {
 	const ours = instance.stoppedAt === null && isOurs(instance);
 	const serving = ours && (await answers(instance.url));
+	const user = serving ? await signedInUser(instance) : undefined;
 	const current = fingerprint();
 	return [
 		{
@@ -223,6 +335,14 @@ const examine = async (instance: Instance): Promise<Check[]> => {
 					? "live: runs real Claude Code and spends credits"
 					: "scripted: a canned agent, no credits",
 		},
+		{
+			name: "account",
+			ok: true,
+			detail:
+				user === undefined
+					? `the saved sign-in no longer works. The next drive, snapshot, rooms, or timeline signs in as ${admin.email} again.`
+					: `signed in as ${user.displayName} <${user.email}>`,
+		},
 	];
 };
 
@@ -235,9 +355,11 @@ const report = (checks: Check[]) => {
 
 const requireHealthy = async (instance: Instance) => {
 	const checks = await examine(instance);
-	if (checks.every((check) => check.ok)) return;
-	report(checks);
-	throw new Refusal("The instance failed the doctor. It was not driven.");
+	if (!checks.every((check) => check.ok)) {
+		report(checks);
+		throw new Refusal("The instance failed the doctor. It was not driven.");
+	}
+	await signInAgain(instance);
 };
 
 const launch = async (live: boolean) => {
@@ -271,42 +393,49 @@ const launch = async (live: boolean) => {
 			cwd: repoRoot,
 			detached: true,
 			stdio: ["ignore", log, log],
-			env: {
-				...process.env,
+			env: childEnv({
 				PORT: String(port),
 				PUPA_DATA_DIR: dataDirOf(runId),
-				PUPA_USER_NAME: "Operator",
-			},
+				PUPA_HOST: "127.0.0.1",
+			}),
 		},
 	);
 	child.unref();
+	if (child.pid === undefined) {
+		rmSync(dataDirOf(runId), { recursive: true, force: true });
+		throw new Refusal("The server did not start.");
+	}
+	const instance: Instance = {
+		runId,
+		mode,
+		pid: child.pid,
+		port,
+		url,
+		fingerprint: launched,
+		startedAt: new Date().toISOString(),
+		stoppedAt: null,
+	};
+	writeInstance(instance);
 	try {
-		if (child.pid === undefined) throw new Refusal("The server did not start.");
-		const instance: Instance = {
-			runId,
-			mode,
-			pid: child.pid,
-			port,
-			url,
-			fingerprint: launched,
-			startedAt: new Date().toISOString(),
-			stoppedAt: null,
-		};
-		writeInstance(instance);
 		for (let attempt = 0; attempt < 200 && isOurs(instance); attempt += 1) {
 			if (await answers(url)) {
+				await saveSignIn(instance, paths.setup, admin);
 				say(`run       ${runId}`);
 				say(`mode      ${mode}`);
 				say(`url       ${url}`);
+				say(`admin     ${admin.email}, password ${admin.password}`);
+				say(`signed in ${rel(signInFile(runId))}`);
 				say(`artifacts ${rel(artifactsOf(runId))}`);
 				return;
 			}
 			await delay(150);
 		}
-		writeInstance({ ...instance, stoppedAt: new Date().toISOString() });
-		throw new Refusal(`The server never became ready:\n${logTail(runId)}`);
+		throw new Refusal(
+			`The server never became ready:\n${tailOf(join(runDirOf(runId), "server.log"))}`,
+		);
 	} catch (error) {
 		child.kill("SIGKILL");
+		writeInstance({ ...instance, stoppedAt: new Date().toISOString() });
 		rmSync(dataDirOf(runId), { recursive: true, force: true });
 		throw error;
 	}
@@ -315,10 +444,9 @@ const launch = async (live: boolean) => {
 const alreadyExists = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EEXIST";
 
-const claimArtifactDir = (runId: string, name: string) => {
-	const root = artifactsOf(runId);
+const claimNumbered = (root: string, name: (index: string) => string) => {
 	for (let index = readdirSync(root).length + 1; ; index += 1) {
-		const dir = join(root, `${String(index).padStart(2, "0")}-${name}`);
+		const dir = join(root, name(String(index).padStart(2, "0")));
 		try {
 			mkdirSync(dir);
 			return dir;
@@ -327,6 +455,9 @@ const claimArtifactDir = (runId: string, name: string) => {
 		}
 	}
 };
+
+const claimArtifactDir = (runId: string, name: string) =>
+	claimNumbered(artifactsOf(runId), (index) => `${index}-${name}`);
 
 const exactly = (file: string) =>
 	`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
@@ -353,13 +484,14 @@ const drive = async (instance: Instance, specs: string[]) => {
 		{
 			cwd: repoRoot,
 			stdio: "inherit",
-			env: {
-				...process.env,
+			env: childEnv({
 				PUPA_VERIFY_URL: instance.url,
 				PUPA_VERIFY_ARTIFACTS: output,
 				PUPA_VERIFY_MODE: instance.mode,
+				PUPA_VERIFY_RUN: instance.runId,
+				PUPA_VERIFY_SIGN_IN: signInFile(instance.runId),
 				...(instance.mode === "live" ? { PUPA_E2E: "live" } : {}),
-			},
+			}),
 		},
 	);
 	say(`evidence  ${rel(output)}`);
@@ -379,6 +511,7 @@ const snapshot = async (instance: Instance, route: string) => {
 			locale: "zh-CN",
 			reducedMotion: "reduce",
 			viewport,
+			storageState: signInFile(instance.runId),
 		});
 		await page.goto(`${instance.url}${route}`);
 		await page.locator("#root > *").first().waitFor();
@@ -386,6 +519,7 @@ const snapshot = async (instance: Instance, route: string) => {
 			await page
 				.getByRole("log", { name: "交付动态" })
 				.getByText("创建了交付")
+				.or(page.getByRole("heading", { name: "找不到这个交付" }))
 				.waitFor();
 		}
 		const aria = await page.locator("body").ariaSnapshot();
@@ -398,10 +532,18 @@ const snapshot = async (instance: Instance, route: string) => {
 	}
 };
 
+const describeMember = (member: Member) => {
+	if (member.kind === "human") {
+		return `human @${member.handle} ${member.role}`;
+	}
+	const { host } = member.agent;
+	return `agent @${member.handle} on ${host.kind === "server" ? "the server" : `machine ${JSON.stringify(host.machineName)}`}`;
+};
+
 const summarize = (event: TimelineEvent) => {
 	switch (event.kind) {
 		case "member.joined":
-			return `${event.member.kind} @${event.member.handle}`;
+			return describeMember(event.member);
 		case "message.posted":
 			return `${event.message.id} ${JSON.stringify(event.message.body.slice(0, 80))}`;
 		case "run.queued":
@@ -419,16 +561,19 @@ const summarize = (event: TimelineEvent) => {
 	}
 };
 
-const readLiveTimeline = async (url: string, id: DeliveryId) => {
+const readLiveTimeline = async ({ url, runId }: Instance, id: DeliveryId) => {
 	const quiet = new AbortController();
 	let timer = setTimeout(() => quiet.abort(), 5000);
 	const events: TimelineEvent[] = [];
 	try {
 		const response = await fetch(`${url}${paths.events(id)}?after=0`, {
+			headers: asAdmin(runId),
 			signal: quiet.signal,
 		});
 		if (!response.ok || response.body === null) {
-			throw new Refusal(`No delivery ${id} on ${url}.`);
+			throw new Refusal(
+				`${url} has no delivery ${id} that ${admin.displayName} belongs to.`,
+			);
 		}
 		const reader = response.body
 			.pipeThrough(new TextDecoderStream())
@@ -479,7 +624,7 @@ const timeline = async (instance: Instance, id: string) => {
 		throw new Refusal("Pass a delivery id, the dlv_… part of the room URL.");
 	}
 	await requireHealthy(instance);
-	const events = await readLiveTimeline(instance.url, parsed.data);
+	const events = await readLiveTimeline(instance, parsed.data);
 	for (const event of events) {
 		say(`#${event.seq} ${event.kind} ${summarize(event)}`);
 	}
@@ -488,10 +633,84 @@ const timeline = async (instance: Instance, id: string) => {
 
 const rooms = async (instance: Instance) => {
 	await requireHealthy(instance);
-	const listed = await get(`${instance.url}${paths.deliveries}`);
+	const listed = await get(
+		`${instance.url}${paths.deliveries}`,
+		asAdmin(instance.runId),
+	);
 	for (const delivery of DeliveryList.parse(await listed.json()).deliveries) {
 		say(`/d/${delivery.id}  ${delivery.title}`);
 	}
+};
+
+const readMachineToken = async () => {
+	const typed = await askForToken(process.stdin, process.stderr).catch(
+		(error: unknown) => {
+			if (error instanceof TokenPromptCancelledError) return "";
+			throw error;
+		},
+	);
+	const parsed = MachineToken.safeParse(typed);
+	if (!parsed.success) {
+		throw new Refusal(
+			"Write the machine token, the pmt_… value that the 我的机器 dialog shows once, to standard input.",
+		);
+	}
+	return parsed.data;
+};
+
+const machine = async (instance: Instance, given: string | undefined) => {
+	const token = await readMachineToken();
+	const project = given === undefined ? undefined : resolve(given);
+	if (
+		project !== undefined &&
+		!statSync(project, { throwIfNoEntry: false })?.isDirectory()
+	) {
+		throw new Refusal(`--dir ${given} is not a directory.`);
+	}
+	await requireHealthy(instance);
+	const root = machinesOf(instance.runId);
+	mkdirSync(root, { recursive: true });
+	if (!lstatSync(root).isDirectory()) {
+		throw new Refusal(`${rel(root)} is not a directory. Remove it first.`);
+	}
+	const dir = claimNumbered(root, (index) => index);
+	const index = basename(dir);
+	const workDir = project ?? join(dir, "project");
+	mkdirSync(workDir, { recursive: true });
+	const logFile = join(dir, "machine.log");
+	const child = spawn(
+		process.execPath,
+		[
+			`--title=${machineTitle(instance.runId, index)}`,
+			...machineEntry[instance.mode],
+			"--server",
+			instance.url,
+			"--dir",
+			workDir,
+		],
+		{
+			cwd: repoRoot,
+			detached: true,
+			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
+			env: childEnv({}),
+		},
+	);
+	child.stdin?.end(`${token}\n`);
+	child.unref();
+	const { pid } = child;
+	const alive = () =>
+		pid !== undefined && carriesMachineTitle(commandOf(pid), instance.runId);
+	for (let attempt = 0; attempt < 100 && alive(); attempt += 1) {
+		if (readFileSync(logFile, "utf8").includes('"event":"machine.connected"')) {
+			say(`machine   ${index}, pid ${pid}, connected to ${instance.url}`);
+			say(`dir       ${rel(workDir)}`);
+			say(`log       ${rel(logFile)}`);
+			return;
+		}
+		await delay(100);
+	}
+	if (pid !== undefined && alive()) signalAll([pid], "SIGTERM");
+	throw new Refusal(`The machine did not connect:\n${tailOf(logFile)}`);
 };
 
 const archiveStoredTimelines = (runId: string) => {
@@ -516,7 +735,22 @@ const waitUntilGone = async (instance: Instance, attempts: number) => {
 	return !isOurs(instance);
 };
 
+const stopMachines = async (runId: string) => {
+	const found = runningMachines(runId);
+	signalAll(found, "SIGTERM");
+	for (
+		let attempt = 0;
+		attempt < 50 && runningMachines(runId).length > 0;
+		attempt += 1
+	) {
+		await delay(100);
+	}
+	signalAll(runningMachines(runId), "SIGKILL");
+	return found.length;
+};
+
 const stop = async (instance: Instance) => {
+	const machines = await stopMachines(instance.runId);
 	if (instance.stoppedAt === null && isOurs(instance)) {
 		process.kill(instance.pid, "SIGTERM");
 		if (!(await waitUntilGone(instance, 100))) {
@@ -535,10 +769,12 @@ const stop = async (instance: Instance) => {
 		}
 	})();
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
+	rmSync(signInFile(instance.runId), { force: true });
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),
 	});
+	say(`machines  ${machines} stopped`);
 	say(`saved     ${saved} stored timeline(s)`);
 	say(`stopped   ${instance.runId}`);
 	say(`evidence  ${rel(artifactsOf(instance.runId))}`);
@@ -546,13 +782,14 @@ const stop = async (instance: Instance) => {
 
 const usage = `pupa-verify <command>
 
-  launch [--live]              build, start an isolated instance, wait until usable
-  doctor [--run id]            read-only: is this instance worth driving?
-  rooms [--run id]             list each delivery's route and title
-  snapshot <route> [--run id]  print the ARIA tree of a route and save a screenshot
-  drive <spec…> [--run id]     run Playwright specs against the instance
-  timeline <dlv_id> [--run id] print and save a delivery's events so far
-  stop [--run id]              stop the instance, save its stored timelines, keep evidence`;
+  launch [--live]                build, start an isolated instance on 127.0.0.1, create its administrator
+  doctor [--run id]              read-only: is this instance worth driving?
+  rooms [--run id]               list the route and title of each delivery the administrator is in
+  snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
+  drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
+  timeline <dlv_id> [--run id]   print and save a delivery's events so far
+  machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
+  stop [--run id]                stop the machines and the instance, save its stored timelines, delete its data and sign-in`;
 
 const positionalCounts = {
 	launch: [0, 0],
@@ -561,6 +798,7 @@ const positionalCounts = {
 	stop: [0, 0],
 	snapshot: [1, 1],
 	timeline: [1, 1],
+	machine: [0, 0],
 	drive: [1, Number.POSITIVE_INFINITY],
 } satisfies Record<string, [number, number]>;
 
@@ -573,6 +811,7 @@ const main = async () => {
 		options: {
 			live: { type: "boolean", default: false },
 			run: { type: "string" },
+			dir: { type: "string" },
 		},
 	});
 	const [command, ...rest] = positionals;
@@ -604,6 +843,8 @@ const main = async () => {
 			return drive(pickInstance(values.run), rest);
 		case "timeline":
 			return timeline(pickInstance(values.run), first);
+		case "machine":
+			return machine(pickInstance(values.run), values.dir);
 		case "stop":
 			return stop(pickInstance(values.run));
 		default: {

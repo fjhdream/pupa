@@ -3,7 +3,8 @@ import { defineConfig } from "@playwright/test";
 
 const url = process.env.PUPA_VERIFY_URL;
 const artifacts = process.env.PUPA_VERIFY_ARTIFACTS;
-if (url === undefined || artifacts === undefined) {
+const signedIn = process.env.PUPA_VERIFY_SIGN_IN;
+if (url === undefined || artifacts === undefined || signedIn === undefined) {
 	throw new Error("Run specs through `scripts/pupa-verify.ts drive`.");
 }
 const live = process.env.PUPA_VERIFY_MODE === "live";
@@ -20,6 +21,7 @@ export default defineConfig({
 	reporter: [["list"]],
 	use: {
 		baseURL: url,
+		storageState: signedIn,
 		channel: "chrome",
 		headless: true,
 		locale: "zh-CN",

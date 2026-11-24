@@ -1,21 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
 import { paths } from "../src/shared/api.ts";
-import { composer, createRoomWithAgent, timeline } from "./room.ts";
+import { addAgent, composer, createRoomWithAgent, timeline } from "./room.ts";
 
 test("the @ menu lists agents first and works from the keyboard", async ({
 	page,
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "键盘提及");
-	const added = await request.post(paths.members(delivery.id), {
-		data: {
-			handle: "reviewer",
-			displayName: "Reviewer",
-			agent: { runner: "claude-code", model: "claude-sonnet-5-5" },
-		},
+	await addAgent(request, delivery.id, {
+		handle: "reviewer",
+		displayName: "Reviewer",
+		model: "claude-sonnet-5-5",
 	});
-	expect(added.status()).toBe(201);
 	await page.goto(`/d/${delivery.id}`);
 	await expect(timeline(page).getByText("Reviewer 加入了交付")).toBeVisible();
 

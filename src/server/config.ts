@@ -1,24 +1,58 @@
-import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import { z } from "zod";
+import {
+	AllowedDomain,
+	type Isolation,
+	ReadablePath,
+	VariableName,
+} from "./runners/confine.ts";
+
+const commaList = z
+	.string()
+	.default("")
+	.transform((list) =>
+		list
+			.split(",")
+			.map((item) => item.trim())
+			.filter((item) => item !== ""),
+	);
 
 const Environment = z.object({
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
 	PUPA_DATA_DIR: z.string().min(1).optional(),
-	PUPA_USER_NAME: z.string().trim().min(1).optional(),
+	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
+	PUPA_PUBLIC_URL: z
+		.url({ protocol: /^https?$/ })
+		.transform((url) => new URL(url))
+		.optional(),
+	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
+	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
+	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
 });
 
 const expected = {
 	PORT: "a whole number from 1 to 65535",
 	PUPA_DATA_DIR: "a path that is not empty",
-	PUPA_USER_NAME: "a name that is not blank",
+	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
+	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
+	PUPA_AGENT_ALLOW_READ:
+		"absolute paths, or paths that start with ~/, separated by commas",
+	PUPA_AGENT_ALLOW_DOMAINS:
+		"host names such as registry.example.com or *.example.com, separated by commas",
+	PUPA_AGENT_ALLOW_ENV: "names of environment variables, separated by commas",
 } satisfies Record<keyof z.infer<typeof Environment>, string>;
 
 export class ConfigError extends Error {
 	override name = "ConfigError";
 }
 
-export type Config = { port: number; dataDir: string; userName: string };
+export type Config = {
+	port: number;
+	dataDir: string;
+	host: string;
+	publicUrl: URL | undefined;
+	isolation: Isolation;
+};
 
 export const loadConfig = (
 	env: NodeJS.ProcessEnv,
@@ -33,9 +67,17 @@ export const loadConfig = (
 			rejected.map(([name, rule]) => `${name} must be ${rule}.`).join(" "),
 		);
 	}
+	const dataDir = resolve(parsed.data.PUPA_DATA_DIR ?? defaults.dataDir);
 	return {
 		port: parsed.data.PORT ?? defaults.port,
-		dataDir: resolve(parsed.data.PUPA_DATA_DIR ?? defaults.dataDir),
-		userName: parsed.data.PUPA_USER_NAME ?? userInfo().username,
+		dataDir,
+		host: parsed.data.PUPA_HOST,
+		publicUrl: parsed.data.PUPA_PUBLIC_URL,
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: parsed.data.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.data.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.data.PUPA_AGENT_ALLOW_ENV,
+		},
 	};
 };

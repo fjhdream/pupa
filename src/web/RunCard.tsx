@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useState } from "react";
+import type { RunFailure } from "../shared/events.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import type { Run, RunStatus } from "../shared/room.ts";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -10,6 +11,7 @@ import {
 	Spinner,
 	StopIcon,
 } from "./icons.tsx";
+import { failureSentence } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import {
 	elapsedMs,
@@ -115,6 +117,15 @@ const StatusIcon = ({ state }: { state: RunState }) => {
 		}
 	}
 };
+
+const FailureNote = ({ failure }: { failure: RunFailure }) => (
+	<div className="run-error">
+		<p>{failureSentence(failure)}</p>
+		{"detail" in failure && (
+			<p className="run-error-detail">{failure.detail}</p>
+		)}
+	</div>
+);
 
 const StopButton = ({
 	deliveryId,
@@ -235,7 +246,7 @@ export const RunCard = memo(
 				</div>
 				{run.status.kind === "finished" &&
 					run.status.outcome.kind === "failed" && (
-						<p className="run-error">{run.status.outcome.error}</p>
+						<FailureNote failure={run.status.outcome.failure} />
 					)}
 				{visibleSteps.length > 0 && (
 					<ol id={stepsId} className="steps">

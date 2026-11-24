@@ -1,0 +1,473 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { isLoopbackHostname } from "../server/guard.ts";
+import type { Logger } from "../server/log.ts";
+import { runnerFailureOf } from "../server/runner-failure.ts";
+import { hidingWorkspace, type Runners } from "../server/runs.ts";
+import {
+	ApiError,
+	type ApiErrorCode,
+	MachineEvent,
+	type MachineJob,
+	type MachineResultRequest,
+	type MachineStepsRequest,
+	type MachineToken,
+	paths,
+} from "../shared/api.ts";
+import type { RunStep } from "../shared/events.ts";
+import type { RunId } from "../shared/ids.ts";
+
+const minBackoffMs = 1_000;
+const maxBackoffMs = 30_000;
+const postTimeoutMs = 30_000;
+const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
+const maxJobs = 8;
+const maxBusyReports = 32;
+const maxResultTextBytes = 128 * 1024;
+const maxErrorChars = 16 * 1024;
+export const maxFrameChars = 8 * 1024 * 1024;
+const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes / 1024} kB of text to Pupa.]`;
+
+export type MachineOptions = {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceDir: string;
+	runners: Runners;
+	log: Logger;
+	signal: AbortSignal;
+	retryDelaysMs?: readonly number[];
+};
+
+export class MachineTokenRejectedError extends Error {
+	override name = "MachineTokenRejectedError";
+
+	constructor(serverUrl: string) {
+		super(
+			`${serverUrl} rejected this machine token. It may have been revoked. Create a new machine in Pupa and start again with its token.`,
+		);
+	}
+}
+
+export class MachineReplacedError extends Error {
+	override name = "MachineReplacedError";
+
+	constructor(serverUrl: string) {
+		super(
+			`Another machine program connected to ${serverUrl} with this token, so this one stopped. Run only one program per machine token.`,
+		);
+	}
+}
+
+type Delivery =
+	| { kind: "delivered" }
+	| { kind: "not_waiting" }
+	| { kind: "cancelled" }
+	| { kind: "refused"; status: number }
+	| { kind: "undelivered" };
+
+type Connection = {
+	signal: AbortSignal;
+	drop: () => void;
+	busyReports: number;
+};
+
+const frameTooLarge = () =>
+	new Error(
+		`The server sent a stream frame longer than ${maxFrameChars} characters.`,
+	);
+
+async function* frameData(
+	body: NonNullable<Response["body"]>,
+): AsyncGenerator<string> {
+	let buffer = "";
+	for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+		const from = Math.max(0, buffer.length - 1);
+		buffer += chunk;
+		for (
+			let end = buffer.indexOf("\n\n", from);
+			end !== -1;
+			end = buffer.indexOf("\n\n")
+		) {
+			if (end > maxFrameChars) throw frameTooLarge();
+			const data = buffer
+				.slice(0, end)
+				.split("\n")
+				.filter((line) => line.startsWith("data:"))
+				.map((line) => line.slice(5).replace(/^ /, ""))
+				.join("\n");
+			buffer = buffer.slice(end + 2);
+			if (data !== "") yield data;
+		}
+		if (buffer.length > maxFrameChars) throw frameTooLarge();
+	}
+}
+
+const errorCodeOf = async (
+	response: Response,
+): Promise<ApiErrorCode | undefined> => {
+	if (response.ok || response.body === null) {
+		await response.body?.cancel();
+		return undefined;
+	}
+	let text = "";
+	for await (const chunk of response.body.pipeThrough(
+		new TextDecoderStream(),
+	)) {
+		text += chunk;
+		if (text.length > maxErrorChars) return undefined;
+	}
+	try {
+		return ApiError.safeParse(JSON.parse(text)).data?.error.code;
+	} catch {
+		return undefined;
+	}
+};
+
+const causeOf = (error: unknown) =>
+	error instanceof Error ? error.cause : undefined;
+
+const parseEvent = (data: string): MachineEvent | undefined => {
+	try {
+		return MachineEvent.safeParse(JSON.parse(data)).data;
+	} catch {
+		return undefined;
+	}
+};
+
+const encoder = new TextEncoder();
+const jsonBytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
+
+const fitted = (text: string): string => {
+	if (jsonBytes(text) <= maxResultTextBytes) return text;
+	let room = maxResultTextBytes - jsonBytes(cutNotice);
+	for (;;) {
+		const { read } = encoder.encodeInto(text, new Uint8Array(room));
+		const cut = `${text.slice(0, read)}${cutNotice}`;
+		const size = jsonBytes(cut);
+		if (size <= maxResultTextBytes) return cut;
+		room = Math.min(room - 1, Math.floor((room * maxResultTextBytes) / size));
+	}
+};
+
+const fit = (result: MachineResultRequest): MachineResultRequest => {
+	switch (result.kind) {
+		case "replied":
+			return { kind: "replied", reply: fitted(result.reply) };
+		case "failed":
+			return {
+				kind: "failed",
+				failure: { ...result.failure, detail: fitted(result.failure.detail) },
+			};
+		default: {
+			const _exhaustive: never = result;
+			return _exhaustive;
+		}
+	}
+};
+
+const failure = (detail: string): MachineResultRequest => ({
+	kind: "failed",
+	failure: { reason: "agent", detail },
+});
+
+const createStepSender = (
+	send: (request: MachineStepsRequest) => Promise<unknown>,
+) => {
+	let waiting: RunStep[] = [];
+	let batch = 0;
+	let flight: Promise<void> | undefined;
+	const pump = async () => {
+		while (waiting.length > 0) {
+			const steps = waiting;
+			waiting = [];
+			await send({ batch, steps });
+			batch += 1;
+		}
+		flight = undefined;
+	};
+	return {
+		push: (step: RunStep) => {
+			waiting.push(step);
+			flight ??= pump();
+		},
+		drained: async () => {
+			await flight;
+		},
+	};
+};
+
+export const runMachine = async ({
+	serverUrl,
+	token,
+	workspaceDir,
+	runners,
+	log,
+	signal,
+	retryDelaysMs = defaultRetryDelaysMs,
+}: MachineOptions): Promise<void> => {
+	const authorization = `Bearer ${token}`;
+	const jobs = new Map<RunId, AbortController>();
+	const settling = new Set<Promise<void>>();
+	const server = new URL(serverUrl);
+	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
+		log.warn("machine.unencrypted_server", {
+			serverUrl,
+			hint: "The machine token and the agent's work cross the network unencrypted. Use the server's https:// address if it has one.",
+		});
+	}
+
+	const postOnce = async (
+		path: string,
+		body: unknown,
+		cancel: AbortSignal | undefined,
+	): Promise<Delivery | { kind: "retry" }> => {
+		const timeout = AbortSignal.timeout(postTimeoutMs);
+		try {
+			const response = await fetch(new URL(path, serverUrl), {
+				method: "POST",
+				headers: { authorization, "content-type": "application/json" },
+				body: JSON.stringify(body),
+				redirect: "error",
+				signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
+			});
+			const code = await errorCodeOf(response);
+			const { status } = response;
+			if (response.ok) return { kind: "delivered" };
+			if (status === 404 && code === "not_found") {
+				log.info("machine.post_not_awaited", {
+					path,
+					hint: "Pupa no longer waits for this run.",
+				});
+				return { kind: "not_waiting" };
+			}
+			if (status === 429 || status >= 500) {
+				log.error("machine.post_failed", { path, status });
+				return { kind: "retry" };
+			}
+			log.error("machine.post_refused", { path, status, code });
+			return { kind: "refused", status };
+		} catch (error) {
+			if (cancel?.aborted) return { kind: "cancelled" };
+			log.error("machine.post_failed", { path, error, cause: causeOf(error) });
+			return { kind: "retry" };
+		}
+	};
+
+	const post = async (
+		path: string,
+		body: unknown,
+		cancel?: AbortSignal,
+	): Promise<Delivery> => {
+		const stop = cancel ? AbortSignal.any([signal, cancel]) : signal;
+		for (const delayMs of [...retryDelaysMs, undefined]) {
+			const outcome = await postOnce(path, body, cancel);
+			if (outcome.kind !== "retry") return outcome;
+			if (delayMs === undefined || stop.aborted) break;
+			log.info("machine.post_retrying", { path, inMs: delayMs });
+			await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
+		}
+		return cancel?.aborted ? { kind: "cancelled" } : { kind: "undelivered" };
+	};
+
+	const settle = async (
+		runId: RunId,
+		result: MachineResultRequest,
+		dropConnection: () => void,
+		cancel?: AbortSignal,
+	) => {
+		const path = paths.machineResult(runId);
+		let delivery = await post(path, result, cancel);
+		if (delivery.kind === "refused") {
+			delivery = await post(
+				path,
+				failure(
+					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
+				),
+				cancel,
+			);
+		}
+		if (
+			delivery.kind === "delivered" ||
+			delivery.kind === "not_waiting" ||
+			delivery.kind === "cancelled"
+		) {
+			return;
+		}
+		log.error("machine.result_undelivered", {
+			runId,
+			hint: "Reconnecting, so the server fails this run instead of waiting for it.",
+		});
+		dropConnection();
+	};
+
+	const runJob = async (
+		job: MachineJob,
+		jobSignal: AbortSignal,
+		dropConnection: () => void,
+	) => {
+		const steps = createStepSender((request) =>
+			post(paths.machineSteps(job.runId), request),
+		);
+		log.info("machine.job_started", { runId: job.runId });
+		const result = await hidingWorkspace(runners[job.agent.runner])(
+			{
+				prompt: job.prompt,
+				systemPrompt: job.systemPrompt,
+				workspaceDir,
+				model: job.agent.model,
+				signal: jobSignal,
+			},
+			(step) => {
+				if (!jobSignal.aborted) steps.push(step);
+			},
+		).then(
+			({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
+			(error: unknown): MachineResultRequest => ({
+				kind: "failed",
+				failure: runnerFailureOf(error),
+			}),
+		);
+		await steps.drained();
+		log.info("machine.job_finished", {
+			runId: job.runId,
+			result: jobSignal.aborted ? "aborted" : result.kind,
+		});
+		if (jobSignal.aborted) return;
+		await settle(job.runId, fit(result), dropConnection);
+	};
+
+	const track = (work: Promise<void>) => {
+		const done = work.finally(() => settling.delete(done));
+		settling.add(done);
+	};
+
+	const handle = (
+		event: MachineEvent,
+		connection: Connection,
+	): "listening" | "replaced" => {
+		switch (event.kind) {
+			case "job": {
+				const { runId } = event.job;
+				if (jobs.has(runId)) return "listening";
+				if (jobs.size >= maxJobs) {
+					if (connection.busyReports >= maxBusyReports) {
+						log.error("machine.flooded", {
+							runId,
+							hint: `The server keeps sending jobs while ${maxBusyReports} refusals of jobs over the limit still wait to be delivered. Reconnecting, and dropping those refusals.`,
+						});
+						connection.drop();
+						return "listening";
+					}
+					log.error("machine.busy", { runId, running: jobs.size });
+					const busy = `This machine is already running ${maxJobs} jobs, the most it runs at once. Try again when one of them finishes.`;
+					connection.busyReports += 1;
+					track(
+						settle(
+							runId,
+							failure(busy),
+							connection.drop,
+							connection.signal,
+						).finally(() => {
+							connection.busyReports -= 1;
+						}),
+					);
+					return "listening";
+				}
+				const controller = new AbortController();
+				jobs.set(runId, controller);
+				track(
+					runJob(event.job, controller.signal, connection.drop).finally(() =>
+						jobs.delete(runId),
+					),
+				);
+				return "listening";
+			}
+			case "cancel":
+				jobs.get(event.runId)?.abort();
+				return "listening";
+			case "replaced":
+				return "replaced";
+			default: {
+				const _exhaustive: never = event;
+				return _exhaustive;
+			}
+		}
+	};
+
+	const listen = async (): Promise<
+		"rejected" | "opened" | "unreachable" | "replaced"
+	> => {
+		const ending = new AbortController();
+		const connection: Connection = {
+			signal: ending.signal,
+			drop: () => ending.abort(),
+			busyReports: 0,
+		};
+		let response: Response;
+		try {
+			response = await fetch(new URL(paths.machineJobs, serverUrl), {
+				headers: { authorization, accept: "text/event-stream" },
+				redirect: "error",
+				signal: AbortSignal.any([signal, connection.signal]),
+			});
+		} catch (error) {
+			if (!signal.aborted) {
+				log.error("machine.connect_failed", { error, cause: causeOf(error) });
+			}
+			return "unreachable";
+		}
+		if (response.status === 401) return "rejected";
+		if (!response.ok || response.body === null) {
+			log.error("machine.connect_refused", { status: response.status });
+			await response.body?.cancel();
+			return "unreachable";
+		}
+		log.info("machine.connected", { serverUrl, workspaceDir });
+		try {
+			for await (const data of frameData(response.body)) {
+				if (connection.signal.aborted) break;
+				const event = parseEvent(data);
+				if (event === undefined) log.error("machine.event_invalid", { data });
+				else if (handle(event, connection) === "replaced") {
+					return "replaced";
+				}
+			}
+		} catch (error) {
+			if (!signal.aborted && !connection.signal.aborted) {
+				log.error("machine.stream_failed", { error });
+			}
+		} finally {
+			connection.drop();
+			for (const controller of jobs.values()) controller.abort();
+		}
+		log.info("machine.disconnected", { serverUrl });
+		return "opened";
+	};
+
+	let backoffMs = minBackoffMs;
+	try {
+		while (!signal.aborted) {
+			const outcome = await listen();
+			switch (outcome) {
+				case "rejected":
+					throw new MachineTokenRejectedError(serverUrl);
+				case "replaced":
+					throw new MachineReplacedError(serverUrl);
+				case "opened":
+					backoffMs = minBackoffMs;
+					break;
+				case "unreachable":
+					break;
+				default: {
+					const _exhaustive: never = outcome;
+					return _exhaustive;
+				}
+			}
+			if (signal.aborted) break;
+			log.info("machine.reconnecting", { inMs: backoffMs });
+			await sleep(backoffMs, undefined, { signal }).catch(() => {});
+			backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+		}
+	} finally {
+		await Promise.allSettled(settling);
+	}
+};

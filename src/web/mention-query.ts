@@ -34,7 +34,7 @@ export const stillDismissed = (
 export const suggestMembers = (
 	members: readonly Member[],
 	query: string,
-	self: MemberId,
+	self: MemberId | undefined,
 ): Member[] => {
 	const matches = members.filter(
 		(member) =>

@@ -11,9 +11,10 @@ import {
 } from "electron";
 import { z } from "zod";
 import { createLogger, type Logger } from "../server/log.ts";
+import type { Isolation } from "../server/runners/confine.ts";
 import type { Runners } from "../server/runs.ts";
 import { startServer } from "../server/start.ts";
-import { DatabaseInUseError } from "../server/store.ts";
+import { DatabaseInUseError, LegacyDatabaseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
@@ -56,6 +57,9 @@ const loadShellEnvironment = async (log: Logger) => {
 const describeStartFailure = (error: unknown) => {
 	if (error instanceof DatabaseInUseError) {
 		return `另一个 Pupa 正在使用数据目录 ${dirname(error.path)}。先退出它，或者设置 PUPA_DATA_DIR 指向另一个目录。`;
+	}
+	if (error instanceof LegacyDatabaseError) {
+		return `数据目录 ${dirname(error.path)} 来自单人版的 Pupa，这个版本打不开它。把它移到别处，或者设置 PUPA_DATA_DIR 指向一个新目录。`;
 	}
 	return error instanceof Error ? error.message : String(error);
 };
@@ -112,24 +116,25 @@ const openWindow = (url: string, show: boolean, log: Logger) => {
 	return win;
 };
 
-const startDesktop = async ({
-	runners,
-	show,
-}: {
-	runners: Runners;
+type DesktopOptions = {
+	runners: (isolation: Isolation) => Runners;
 	show: boolean;
-}) => {
+};
+
+const startDesktop = async ({ runners, show }: DesktopOptions) => {
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const config = loadDesktopConfig(process.env, userData);
-	const server = await startServer({ ...config, runners, log }).catch(
-		(error: unknown) => {
-			log.error("desktop.start_failed", { dataDir: config.dataDir, error });
-			throw error;
-		},
-	);
+	const { isolation, ...config } = loadDesktopConfig(process.env, userData);
+	const server = await startServer({
+		...config,
+		runners: runners(isolation),
+		log,
+	}).catch((error: unknown) => {
+		log.error("desktop.start_failed", { dataDir: config.dataDir, error });
+		throw error;
+	});
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();
@@ -169,10 +174,7 @@ const startDesktop = async ({
 	});
 };
 
-export const runDesktop = async (options: {
-	runners: Runners;
-	show: boolean;
-}) => {
+export const runDesktop = async (options: DesktopOptions) => {
 	app.setName("Pupa");
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
