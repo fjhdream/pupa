@@ -310,6 +310,35 @@ test("a cancel while running ends the run as cancelled", async (t) => {
 	);
 });
 
+const ignoresAbort: AgentRunner = (_request, emit) =>
+	new Promise(() => {
+		emit({ kind: "note", text: "Working." });
+	});
+
+test("a cancel ends the run and frees the queue when the runner ignores the abort", {
+	timeout: 5000,
+}, async (t) => {
+	const pupa = start(ignoresAbort);
+	t.after(() => pupa.close());
+	const delivery = await createDelivery(pupa.app);
+	await addAgent(pupa.app, delivery.id, "claude");
+	await say(pupa.app, delivery, "@claude first");
+	await say(pupa.app, delivery, "@claude second");
+	const working = await readEvents(pupa.app, delivery.id, (events) =>
+		events.some((event) => event.kind === "run.progress"),
+	);
+	const [first, second] = queuedRunIds(working);
+	assert.ok(first);
+
+	await cancel(pupa.app, delivery.id, first);
+	const events = await readEvents(pupa.app, delivery.id, startedRuns(2));
+
+	assert.deepEqual(outcomeOf(events, first), { kind: "cancelled" });
+	assert.ok(
+		seqOf(events, "run.finished", first) < seqOf(events, "run.started", second),
+	);
+});
+
 test("a cancel while queued ends the run unstarted and keeps the queue order", async (t) => {
 	const gated = gatedRunner();
 	const pupa = start(gated.runner);

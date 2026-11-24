@@ -87,26 +87,30 @@ export const createRunScheduler = ({
 				room.append([{ kind: "run.progress", runId: run.id, step }]);
 			}
 		};
+		const settled = (async (): Promise<RunEnd> => {
+			try {
+				const { reply } = await runners[agent.agent.runner](
+					{
+						...buildRunPrompt({
+							delivery: room.delivery,
+							state: room.state(),
+							agent,
+							trigger,
+						}),
+						workspaceDir: room.delivery.workspaceDir,
+						agent: agent.agent,
+						signal,
+					},
+					emit,
+				);
+				return { kind: "replied", reply };
+			} catch (error) {
+				return { kind: "failed", error: describeError(error) };
+			}
+		})();
 		try {
-			const { reply } = await runners[agent.agent.runner](
-				{
-					...buildRunPrompt({
-						delivery: room.delivery,
-						state: room.state(),
-						agent,
-						trigger,
-					}),
-					workspaceDir: room.delivery.workspaceDir,
-					agent: agent.agent,
-					signal,
-				},
-				emit,
-			);
-			return signal.aborted ? { kind: "aborted" } : { kind: "replied", reply };
-		} catch (error) {
-			return signal.aborted
-				? { kind: "aborted" }
-				: { kind: "failed", error: describeError(error) };
+			const end = await Promise.race([settled, whenAborted(signal)]);
+			return signal.aborted || end === undefined ? { kind: "aborted" } : end;
 		} finally {
 			open = false;
 		}
