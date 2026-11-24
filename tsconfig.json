@@ -18,6 +18,7 @@
 	"include": [
 		"src/shared",
 		"src/server",
+		"src/web/**/*.test.ts",
 		"e2e",
 		"scripts",
 		"vite.config.ts",

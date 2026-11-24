@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { newId } from "../shared/ids.ts";
+import { deliveryHref, parseRoute } from "./route.ts";
+
+test("reads a delivery link back into the same delivery", () => {
+	const id = newId.delivery();
+	assert.deepEqual(parseRoute(deliveryHref(id)), { kind: "delivery", id });
+	assert.deepEqual(parseRoute(`${deliveryHref(id)}/`), {
+		kind: "delivery",
+		id,
+	});
+});
+
+test("treats a malformed delivery id as an unknown delivery", () => {
+	assert.deepEqual(parseRoute("/d/nope"), { kind: "unknown-delivery" });
+});
+
+test("sends every other path home", () => {
+	assert.deepEqual(parseRoute("/"), { kind: "home" });
+	assert.deepEqual(parseRoute("/settings"), { kind: "home" });
+});
