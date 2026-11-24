@@ -12,6 +12,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Delivery, DeliveryList, paths } from "../shared/api.ts";
 import { newId } from "../shared/ids.ts";
+import { RunnerFailedError } from "./runner-failure.ts";
 import { createScriptedRunner, defaultScript } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
 import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
@@ -592,4 +593,26 @@ test("a reply that names the workspace's path names . instead", async (t) => {
 		event.kind === "message.posted" ? [event.message.body] : [],
 	);
 	assert.deepEqual(replies, ["@claude write notes", "Wrote ./notes.md."]);
+});
+
+test("a server agent whose sandbox cannot start fails the run for that reason", async (t) => {
+	const { pupa, client, delivery } = await started(async () => {
+		throw new RunnerFailedError({
+			reason: "sandbox-unavailable",
+			detail: "bubblewrap is missing.",
+		});
+	});
+	t.after(() => pupa.close());
+	await addAgent(client, delivery.id, "claude");
+
+	await say(client, delivery.id, "@claude build it");
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: {
+			reason: "sandbox-unavailable",
+			detail: "bubblewrap is missing.",
+		},
+	});
 });

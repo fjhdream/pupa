@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLogger } from "../server/log.ts";
+import { RunnerFailedError } from "../server/runner-failure.ts";
 import { createScriptedRunner } from "../server/runners/scripted.ts";
 import type { AgentRunner, RunRequest } from "../server/runs.ts";
 import {
@@ -475,5 +476,28 @@ test("the machine's working directory leaves it as . in steps, replies, and fail
 	assert.deepEqual(outcomeOf(events, built), {
 		kind: "failed",
 		failure: { reason: "agent", detail: "./build failed" },
+	});
+});
+
+test("a machine whose sandbox cannot start fails the run for that reason", async (t) => {
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	connect(async () => {
+		throw new RunnerFailedError({
+			reason: "sandbox-unavailable",
+			detail: "bubblewrap is missing.",
+		});
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude build it");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: {
+			reason: "sandbox-unavailable",
+			detail: "bubblewrap is missing.",
+		},
 	});
 });
