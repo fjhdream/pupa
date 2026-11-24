@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after } from "node:test";
+import { serve } from "@hono/node-server";
+import type { Hono } from "hono";
+import {
+	type AddAgentRequest,
+	AddAgentResponse,
+	ApiError,
+	type ApiErrorCode,
+	type CreateDeliveryRequest,
+	CreatedInvite,
+	CreatedMachine,
+	Delivery,
+	type InviteToken,
+	PostMessageResponse,
+	paths,
+	SignedIn,
+	SignedUpWithInvite,
+	type User,
+} from "../shared/api.ts";
+import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
+import type { DeliveryId, MemberId, RunId } from "../shared/ids.ts";
+import { createApp } from "./app.ts";
+import { createLogger } from "./log.ts";
+import { createScriptedRunner } from "./runners/scripted.ts";
+import type { AgentRunner } from "./runs.ts";
+
+const tempDirs: string[] = [];
+after(() => {
+	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+export const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-test-"));
+	tempDirs.push(dir);
+	return dir;
+};
+
+export const quietLog = createLogger(() => {});
+
+export const startPupa = ({
+	runner = createScriptedRunner(),
+	dataDir = tempDir(),
+	inMemory = true,
+	publicUrl,
+}: {
+	runner?: AgentRunner;
+	dataDir?: string;
+	inMemory?: boolean;
+	publicUrl?: URL;
+} = {}) =>
+	createApp({
+		dataDir,
+		databasePath: inMemory ? ":memory:" : undefined,
+		runners: { "claude-code": runner },
+		publicUrl,
+		log: quietLog,
+	});
+
+export const json = async (response: Response): Promise<unknown> =>
+	response.json();
+
+export const expectError = async (
+	response: Response,
+	status: number,
+	code: ApiErrorCode,
+) => {
+	assert.equal(response.status, status);
+	assert.equal(ApiError.parse(await json(response)).error.code, code);
+};
+
+type Headers = Record<string, string>;
+
+export type Client = {
+	readonly cookie: string | undefined;
+	get(path: string, headers?: Headers): Promise<Response>;
+	post(path: string, body?: unknown, headers?: Headers): Promise<Response>;
+	delete(path: string): Promise<Response>;
+};
+
+export const clientFor = (app: Hono, cookie?: string): Client => {
+	const withCookie = (headers: Headers): Headers =>
+		cookie === undefined ? headers : { cookie, ...headers };
+	return {
+		cookie,
+		get: async (path, headers = {}) =>
+			app.request(path, { headers: withCookie(headers) }),
+		post: async (path, body = {}, headers = {}) =>
+			app.request(path, {
+				method: "POST",
+				headers: withCookie({ "content-type": "application/json", ...headers }),
+				body: JSON.stringify(body),
+			}),
+		delete: async (path) =>
+			app.request(path, {
+				method: "DELETE",
+				headers: withCookie({ "content-type": "application/json" }),
+			}),
+	};
+};
+
+export const sessionCookieOf = (response: Response) => {
+	const pair = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+	assert.match(pair, /^pupa_session=pss_/);
+	return pair;
+};
+
+export type Person = { client: Client; user: User; password: string };
+
+export const password = "correct horse battery";
+
+export const setUpAdmin = async (
+	app: Hono,
+	{
+		email = "ana@example.com",
+		displayName = "Ana Lima",
+	}: { email?: string; displayName?: string } = {},
+): Promise<Person> => {
+	const response = await clientFor(app).post(paths.setup, {
+		email,
+		displayName,
+		password,
+	});
+	assert.equal(response.status, 201);
+	const cookie = sessionCookieOf(response);
+	const { user } = SignedIn.parse(await json(response));
+	return { client: clientFor(app, cookie), user, password };
+};
+
+export const createDelivery = async (
+	client: Client,
+	request: Partial<CreateDeliveryRequest> = {},
+) => {
+	const response = await client.post(paths.deliveries, {
+		title: "Ship the beta",
+		...request,
+	});
+	assert.equal(response.status, 201);
+	return Delivery.parse(await json(response));
+};
+
+export const invite = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	email: string,
+) => {
+	const response = await client.post(paths.invites(deliveryId), { email });
+	assert.equal(response.status, 201);
+	return CreatedInvite.parse(await json(response));
+};
+
+export const signUp = async (
+	app: Hono,
+	token: InviteToken,
+	displayName: string,
+): Promise<Person & { deliveryId: DeliveryId }> => {
+	const response = await clientFor(app).post(paths.signupWithInvite(token), {
+		displayName,
+		password,
+	});
+	assert.equal(response.status, 201);
+	const cookie = sessionCookieOf(response);
+	const { user, deliveryId } = SignedUpWithInvite.parse(await json(response));
+	return { client: clientFor(app, cookie), user, password, deliveryId };
+};
+
+export const inviteToJoin = async (
+	app: Hono,
+	owner: Client,
+	deliveryId: DeliveryId,
+	{ email, displayName }: { email: string; displayName: string },
+): Promise<Person> => {
+	const { token } = await invite(owner, deliveryId, email);
+	return signUp(app, token, displayName);
+};
+
+export const createMachine = async (client: Client, name = "laptop") => {
+	const response = await client.post(paths.machines, { name });
+	assert.equal(response.status, 201);
+	return CreatedMachine.parse(await json(response));
+};
+
+export const addAgent = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	handle: string,
+	host: AddAgentRequest["host"] = { kind: "server" },
+): Promise<MemberId> => {
+	const response = await client.post(paths.agents(deliveryId), {
+		handle,
+		displayName: handle,
+		model: "claude-haiku-5-5",
+		host,
+	});
+	assert.equal(response.status, 201);
+	return AddAgentResponse.parse(await json(response)).memberId;
+};
+
+export const say = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	body: string,
+) => {
+	const response = await client.post(paths.messages(deliveryId), { body });
+	assert.equal(response.status, 201);
+	return PostMessageResponse.parse(await json(response)).messageId;
+};
+
+export const cancel = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	runId: RunId,
+) => {
+	const response = await client.post(paths.cancelRun(deliveryId, runId));
+	assert.equal(response.status, 202);
+};
+
+export type Cursor = { after?: number; lastEventId?: number };
+
+export const openEvents = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	{ after, lastEventId }: Cursor = {},
+) => {
+	const query = after === undefined ? "" : `?after=${after}`;
+	const response = await client.get(
+		`${paths.events(deliveryId)}${query}`,
+		lastEventId === undefined ? {} : { "last-event-id": String(lastEventId) },
+	);
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("content-type"), "text/event-stream");
+	return response;
+};
+
+export const collect = async (
+	response: Response,
+	until: (events: TimelineEvent[]) => boolean,
+) => {
+	assert.ok(response.body);
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	const events: TimelineEvent[] = [];
+	let buffer = "";
+	try {
+		while (!until(events)) {
+			const chunk = await reader.read();
+			assert.equal(chunk.done, false, "the event stream ended early");
+			const frames = `${buffer}${chunk.value}`.split("\n\n");
+			buffer = frames.pop() ?? "";
+			for (const frame of frames) {
+				const lines = frame.split("\n");
+				const data = lines.find((line) => line.startsWith("data: "));
+				if (data === undefined) continue;
+				const event = TimelineEvent.parse(JSON.parse(data.slice(6)));
+				assert.ok(lines.includes(`id: ${event.seq}`));
+				events.push(event);
+			}
+		}
+	} finally {
+		await reader.cancel();
+	}
+	return events;
+};
+
+export const readEvents = async (
+	client: Client,
+	deliveryId: DeliveryId,
+	until: (events: TimelineEvent[]) => boolean,
+	cursor: Cursor = {},
+) => collect(await openEvents(client, deliveryId, cursor), until);
+
+export const finishedRuns = (count: number) => (events: TimelineEvent[]) =>
+	events.filter((event) => event.kind === "run.finished").length >= count;
+
+export const startedRuns = (count: number) => (events: TimelineEvent[]) =>
+	events.filter((event) => event.kind === "run.started").length >= count;
+
+export const hasMessage = (id: string) => (events: TimelineEvent[]) =>
+	events.some(
+		(event) => event.kind === "message.posted" && event.message.id === id,
+	);
+
+export const queuedRunIds = (events: TimelineEvent[]) =>
+	events.flatMap((event) =>
+		event.kind === "run.queued" ? [event.run.id] : [],
+	);
+
+export const seqOf = (
+	events: TimelineEvent[],
+	kind: "run.started" | "run.finished",
+	runId: RunId | undefined,
+) =>
+	events.find((event) => event.kind === kind && event.runId === runId)?.seq ??
+	Number.POSITIVE_INFINITY;
+
+export const outcomeOf = (
+	events: TimelineEvent[],
+	runId: RunId | undefined,
+): RunOutcome | undefined => {
+	const finished = events.find(
+		(event) => event.kind === "run.finished" && event.runId === runId,
+	);
+	return finished?.kind === "run.finished" ? finished.outcome : undefined;
+};
+
+export const listen = (app: Hono) =>
+	new Promise<{ url: string; close(): void }>((resolve) => {
+		const server = serve(
+			{ fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
+			(info) =>
+				resolve({
+					url: `http://127.0.0.1:${info.port}`,
+					close: () => {
+						server.close();
+						if ("closeAllConnections" in server) server.closeAllConnections();
+					},
+				}),
+		);
+	});

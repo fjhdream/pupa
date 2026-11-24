@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type GuardInput, guardRequest } from "./guard.ts";
+import { createGuard, type GuardInput } from "./guard.ts";
 
 const request = (overrides: Partial<GuardInput>): GuardInput => ({
 	method: "GET",
@@ -11,19 +11,41 @@ const request = (overrides: Partial<GuardInput>): GuardInput => ({
 	...overrides,
 });
 
-const codeOf = (overrides: Partial<GuardInput>) =>
-	guardRequest(request(overrides))?.code ?? null;
+const localGuard = createGuard(undefined);
+const publicGuard = createGuard(new URL("https://pupa.example.com"));
+
+const codeOf = (overrides: Partial<GuardInput>, guard = localGuard) =>
+	guard(request(overrides))?.code ?? null;
 
 test("accepts requests addressed to a loopback host", () => {
 	for (const host of ["localhost:8787", "127.0.0.1:8787", "[::1]:8787"]) {
 		assert.equal(codeOf({ host }), null);
+		assert.equal(codeOf({ host }, publicGuard), null);
 	}
 });
 
-test("rejects a host that is not loopback", () => {
+test("rejects a host that is not loopback or the public URL's", () => {
 	for (const host of ["evil.example", "evil.example:8787", "", "a b"]) {
 		assert.equal(codeOf({ host }), "forbidden_origin");
+		assert.equal(codeOf({ host }, publicGuard), "forbidden_origin");
 	}
+	assert.equal(codeOf({ host: "pupa.example.com" }), "forbidden_origin");
+});
+
+test("accepts the public URL's host and origin", () => {
+	assert.equal(codeOf({ host: "pupa.example.com" }, publicGuard), null);
+	assert.equal(
+		codeOf(
+			{
+				host: "pupa.example.com",
+				method: "POST",
+				origin: "https://pupa.example.com",
+				contentType: "application/json",
+			},
+			publicGuard,
+		),
+		null,
+	);
 });
 
 test("accepts a loopback origin and a request without one", () => {
@@ -41,10 +63,26 @@ test("rejects a foreign origin", () => {
 	for (const origin of [
 		"https://evil.example",
 		"http://localhost.evil.example",
+		"https://pupa.example.com.evil.example",
 		"null",
 	]) {
 		assert.equal(codeOf({ origin }), "forbidden_origin");
+		assert.equal(codeOf({ origin }, publicGuard), "forbidden_origin");
 	}
+});
+
+test("leaves the origin of machine routes alone but still checks their host", () => {
+	for (const path of ["/api/machine/jobs", "/api/machine/jobs/run_x/steps"]) {
+		assert.equal(codeOf({ path, origin: "https://evil.example" }), null);
+		assert.equal(
+			codeOf({ path, host: "evil.example", origin: "https://evil.example" }),
+			"forbidden_origin",
+		);
+	}
+	assert.equal(
+		codeOf({ path: "/api/machines", origin: "https://evil.example" }),
+		"forbidden_origin",
+	);
 });
 
 test("requires a JSON content type on API writes", () => {
@@ -54,7 +92,11 @@ test("requires a JSON content type on API writes", () => {
 	);
 	assert.equal(codeOf({ method: "POST" }), "invalid_request");
 	assert.equal(
-		codeOf({ method: "DELETE", path: "/api/deliveries/x" }),
+		codeOf({ method: "DELETE", path: "/api/machines/x" }),
+		"invalid_request",
+	);
+	assert.equal(
+		codeOf({ method: "POST", path: "/api/machine/jobs/x/result" }),
 		"invalid_request",
 	);
 	assert.equal(

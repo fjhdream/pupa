@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EventBody, Handle, type Member } from "../shared/events.ts";
-import { type MemberId, newId } from "../shared/ids.ts";
+import { Email, type User } from "../shared/api.ts";
+import { type EventBody, Handle, type HumanMember } from "../shared/events.ts";
+import { newId } from "../shared/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import {
 	abandonUnfinishedRuns,
+	acceptInvite,
 	addAgent,
 	finishRun,
+	foundDelivery,
+	inviteState,
+	join,
 	postMessage,
 } from "./decisions.ts";
+import type { Invite } from "./store.ts";
 
 const deliveryId = newId.delivery();
 
@@ -29,38 +35,129 @@ const queuedRunIds = (events: EventBody[]) =>
 		event.kind === "run.queued" ? [event.run.id] : [],
 	);
 
-const human = (handle: string): Member => ({
-	id: newId.member(),
-	kind: "human",
-	handle: Handle.parse(handle),
-	displayName: handle,
+const user = (email: string, displayName: string): User => ({
+	id: newId.user(),
+	email: Email.parse(email),
+	displayName,
+	isAdmin: false,
 });
 
-const ana = human("ana");
-const room = apply(emptyRoom, [{ kind: "member.joined", member: ana }]);
+const anaUser = user("ana@example.com", "Ana");
 
-const join = (state: RoomState, handle: string) => {
-	const decision = addAgent(state, {
-		handle: Handle.parse(handle),
-		displayName: handle,
-		agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+const founded = () => {
+	const decision = foundDelivery(anaUser, {
+		title: "Beta",
+		brief: "",
+		workspaceDir: null,
 	});
+	assert.ok(decision.ok);
+	const state = apply(emptyRoom, decision.events);
+	const ana = state.members[0];
+	assert.ok(ana?.kind === "human");
+	return { state, ana };
+};
+
+const { state: room, ana } = founded();
+
+const humanAt = (state: RoomState, index: number): HumanMember => {
+	const member = state.members[index];
+	assert.ok(member?.kind === "human");
+	return member;
+};
+
+const joinAgent = (state: RoomState, handle: string) => {
+	const decision = addAgent(
+		state,
+		ana,
+		{
+			handle: Handle.parse(handle),
+			displayName: handle,
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+		},
+		() => undefined,
+	);
 	assert.ok(decision.ok);
 	return { state: apply(state, decision.events), id: decision.id };
 };
 
-const post = (state: RoomState, authorId: MemberId, body: string) => {
-	const decision = postMessage(state, { authorId, body });
-	assert.ok(decision.ok);
+const post = (state: RoomState, body: string) => {
+	const decision = postMessage(state, ana, body);
 	return { state: apply(state, decision.events), decision };
 };
 
-test("adding an agent emits its member.joined", () => {
-	const decision = addAgent(room, {
-		handle: Handle.parse("claude"),
-		displayName: "Claude",
-		agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+test("founding a delivery joins its creator as the owner", () => {
+	assert.deepEqual(ana, {
+		id: ana.id,
+		kind: "human",
+		handle: "ana",
+		displayName: "Ana",
+		userId: anaUser.id,
+		role: "owner",
 	});
+});
+
+test("only an administrator may name a workspace directory", () => {
+	const request = { title: "x", brief: "", workspaceDir: "/srv/repo" };
+
+	assert.deepEqual(foundDelivery(anaUser, request), {
+		ok: false,
+		rejection: {
+			kind: "admin_only",
+			action: "choose a workspace directory on the server",
+		},
+	});
+	assert.ok(foundDelivery({ ...anaUser, isAdmin: true }, request).ok);
+});
+
+test("a joining human's handle comes from the name, else the email, else member", () => {
+	const handleOf = (joining: User) => {
+		const { events } = join(room, joining);
+		const [joined] = events;
+		assert.ok(joined?.kind === "member.joined");
+		return joined.member.handle;
+	};
+
+	assert.equal(handleOf(user("bo@example.com", "Bo Chen")), "bo-chen");
+	assert.equal(handleOf(user("li.wei@example.com", "小伟")), "li-wei");
+	assert.equal(handleOf(user("_@example.com", "小伟")), "member");
+});
+
+test("a joining human whose handle is taken gets a numeric suffix", () => {
+	const second = join(room, user("ana@other.example", "Ana"));
+	const withSecond = apply(room, second.events);
+	const third = join(withSecond, user("ana@third.example", "Ana"));
+	const withThird = apply(withSecond, third.events);
+
+	assert.deepEqual(
+		withThird.members.map((member) => member.handle),
+		["ana", "ana-2", "ana-3"],
+	);
+	assert.equal(humanAt(withThird, 1).role, "member");
+});
+
+test("joining twice keeps the first membership", () => {
+	assert.deepEqual(join(room, anaUser), { ok: true, id: ana.id, events: [] });
+});
+
+test("adding an agent emits its member.joined with its host", () => {
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "laptop",
+		createdAt: new Date().toISOString(),
+	};
+	const decision = addAgent(
+		room,
+		ana,
+		{
+			handle: Handle.parse("claude"),
+			displayName: "Claude",
+			model: "claude-haiku-5-5",
+			host: { kind: "machine", machineId: machine.id },
+		},
+		(id) => (id === machine.id ? machine : undefined),
+	);
 
 	assert.ok(decision.ok);
 	assert.deepEqual(decision.events, [
@@ -71,37 +168,51 @@ test("adding an agent emits its member.joined", () => {
 				kind: "agent",
 				handle: "claude",
 				displayName: "Claude",
-				agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+				agent: {
+					runner: "claude-code",
+					model: "claude-haiku-5-5",
+					host: {
+						kind: "machine",
+						machineId: machine.id,
+						machineName: "laptop",
+					},
+				},
 			},
 		},
 	]);
 });
 
 test("adding an agent with a handle already in the room is rejected", () => {
-	const { state } = join(room, "claude");
+	const { state } = joinAgent(room, "claude");
 
 	for (const handle of ["claude", "ana"]) {
 		assert.deepEqual(
-			addAgent(state, {
-				handle: Handle.parse(handle),
-				displayName: "Someone",
-				agent: { runner: "claude-code", model: "claude-opus-5-5" },
-			}),
-			{ ok: false, rejection: "handle_taken" },
+			addAgent(
+				state,
+				ana,
+				{
+					handle: Handle.parse(handle),
+					displayName: "Someone",
+					model: "claude-opus-5-5",
+					host: { kind: "server" },
+				},
+				() => undefined,
+			),
+			{ ok: false, rejection: { kind: "handle_taken", handle } },
 		);
 	}
 });
 
-test("a message queues one run per distinct mentioned agent", () => {
-	const claude = join(room, "claude");
-	const codex = join(claude.state, "codex");
+test("a message is authored by the posting member and queues one run per mentioned agent", () => {
+	const claude = joinAgent(room, "claude");
+	const codex = joinAgent(claude.state, "codex");
 
-	const decision = postMessage(codex.state, {
-		authorId: ana.id,
-		body: "@codex and @claude, then @claude again, cc @ana",
-	});
+	const decision = postMessage(
+		codex.state,
+		ana,
+		"@codex and @claude, then @claude again, cc @ana",
+	);
 
-	assert.ok(decision.ok);
 	assert.deepEqual(decision.events[0], {
 		kind: "message.posted",
 		message: {
@@ -127,9 +238,9 @@ test("a message queues one run per distinct mentioned agent", () => {
 });
 
 test("a message without agent mentions queues no run", () => {
-	const { state } = join(room, "claude");
+	const { state } = joinAgent(room, "claude");
 
-	const { decision } = post(state, ana.id, "notes for @ana only");
+	const { decision } = post(state, "notes for @ana only");
 
 	assert.deepEqual(
 		decision.events.map((event) => event.kind),
@@ -138,31 +249,57 @@ test("a message without agent mentions queues no run", () => {
 });
 
 test("a handle quoted as code queues no run", () => {
-	const { state } = join(room, "claude");
+	const { state } = joinAgent(room, "claude");
 
-	const decision = postMessage(state, {
-		authorId: ana.id,
-		body: "type `@claude` to assign work",
-	});
+	const decision = postMessage(state, ana, "type `@claude` to assign work");
 
-	assert.ok(decision.ok);
 	assert.deepEqual(queuedRunIds(decision.events), []);
 });
 
-test("only a human member can post", () => {
-	const claude = join(room, "claude");
+const openInvite = (overrides: Partial<Invite> = {}): Invite => ({
+	tokenHash: "hash",
+	deliveryId,
+	deliveryTitle: "Beta",
+	email: Email.parse("bo@example.com"),
+	inviterName: "Ana",
+	createdAt: "2026-11-24T00:00:00.000Z",
+	expiresAt: "2026-12-01T00:00:00.000Z",
+	acceptedAt: null,
+	...overrides,
+});
 
-	for (const authorId of [claude.id, newId.member()]) {
-		assert.deepEqual(postMessage(claude.state, { authorId, body: "hi" }), {
-			ok: false,
-			rejection: "author_not_human_member",
-		});
-	}
+test("an invite is open until it expires or someone accepts it", () => {
+	const before = new Date("2026-11-30T23:59:59.000Z");
+	const at = new Date("2026-12-01T00:00:00.000Z");
+
+	assert.equal(inviteState(openInvite(), before), "open");
+	assert.equal(inviteState(openInvite(), at), "expired");
+	assert.equal(
+		inviteState(openInvite({ acceptedAt: before.toISOString() }), before),
+		"accepted",
+	);
+});
+
+test("only the invited email can accept an open invite", () => {
+	const now = new Date("2026-11-25T00:00:00.000Z");
+	const bo = user("bo@example.com", "Bo");
+
+	const accepted = acceptInvite(room, bo, openInvite(), now);
+	assert.ok(accepted.ok);
+	assert.equal(humanAt(apply(room, accepted.events), 1).userId, bo.id);
+	assert.deepEqual(
+		acceptInvite(room, user("eve@example.com", "Eve"), openInvite(), now),
+		{ ok: false, rejection: { kind: "wrong_account" } },
+	);
+	assert.deepEqual(
+		acceptInvite(room, bo, openInvite({ acceptedAt: now.toISOString() }), now),
+		{ ok: false, rejection: { kind: "invite_closed", state: "accepted" } },
+	);
 });
 
 const queuedRun = () => {
-	const claude = join(room, "claude");
-	const { state, decision } = post(claude.state, ana.id, "@claude go");
+	const claude = joinAgent(room, "claude");
+	const { state, decision } = post(claude.state, "@claude go");
 	const [runId] = queuedRunIds(decision.events);
 	const run = runId && state.runs.get(runId);
 	assert.ok(run);
@@ -219,7 +356,7 @@ test("a thrown error fails the run and an abort cancels it", () => {
 
 test("abandoning fails every unfinished run once", () => {
 	const { state, run } = queuedRun();
-	const second = post(state, ana.id, "@claude more");
+	const second = post(state, "@claude more");
 	const finishedFirst = apply(
 		second.state,
 		finishRun(second.state, run, { kind: "aborted" }),
