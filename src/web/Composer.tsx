@@ -189,9 +189,15 @@ export const Composer = ({
 						aria-describedby={`${menuId}-status`}
 						readOnly={sending}
 						onChange={(event) => {
-							setText(event.target.value);
-							setCaret(event.target.selectionStart);
+							const { value, selectionStart } = event.target;
+							setText(value);
+							setCaret(selectionStart);
 							setHighlight(0);
+							if (
+								mentionQueryAt(value, selectionStart)?.start !== dismissedAt
+							) {
+								setDismissedAt(null);
+							}
 						}}
 						onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
 						onFocus={() => setFocused(true)}
