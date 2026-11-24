@@ -7,5 +7,5 @@ export default defineConfig({
 	root: "src/web",
 	plugins: [react()],
 	build: { outDir: "../../dist/web", emptyOutDir: true },
-	server: { proxy: { "/api": serverOrigin } },
+	server: { proxy: { "/api/": serverOrigin } },
 });
