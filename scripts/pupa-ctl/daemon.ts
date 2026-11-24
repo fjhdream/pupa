@@ -157,6 +157,30 @@ const numberFlag = (flags: Flags, name: FlagName, fallback: number) => {
 	return parsed;
 };
 
+const passwordCheckMs = 15_000;
+
+const firstOf = (
+	done: Promise<unknown>,
+	refused: Promise<unknown>,
+): Promise<"done" | "refused" | "timeout"> =>
+	Promise.race([
+		done.then(
+			() => "done" as const,
+			() => "timeout" as const,
+		),
+		refused.then(
+			() => "refused" as const,
+			() => "timeout" as const,
+		),
+	]);
+
+const childEnv = (settings: Record<string, string>) => ({
+	...Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.startsWith("PUPA_")),
+	),
+	...settings,
+});
+
 const freePort = () =>
 	new Promise<number>((done, fail) => {
 		const probe = createTcpServer();
@@ -345,11 +369,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 				{
 					cwd: repoRoot,
 					stdio: ["ignore", "pipe", "pipe"],
-					env: {
-						...process.env,
+					env: childEnv({
 						PORT: String(apiPort),
 						PUPA_DATA_DIR: dataDir,
-					},
+						PUPA_HOST: "127.0.0.1",
+					}),
 				},
 			),
 			"server",
@@ -372,7 +396,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				{
 					cwd: repoRoot,
 					stdio: ["ignore", "pipe", "pipe"],
-					env: { ...process.env, PORT: String(apiPort) },
+					env: childEnv({ PORT: String(apiPort) }),
 				},
 			),
 			"vite",
@@ -804,8 +828,9 @@ export const runDaemon = async (options: DaemonOptions) => {
 
 		"add-agent": async (io) => {
 			const dialog = page.getByRole("dialog", { name: "添加 Agent" });
+			const accepts = io.flags["accept-room-commands"] === true;
 			let added = true;
-			const placing = { missing: "" };
+			const placing = { refusal: "" };
 			await act(io, async () => {
 				await page
 					.locator(".room-header")
@@ -825,16 +850,17 @@ export const runDaemon = async (options: DaemonOptions) => {
 						.getByLabel("模型")
 						.selectOption(models.get(model) ?? model);
 				}
+				const places = dialog.getByRole("group", { name: "运行位置" });
+				await places
+					.getByText("正在载入你的机器…")
+					.waitFor({ state: "hidden" });
 				const on = textFlag(io.flags, "on");
 				if (on !== undefined) {
-					const places = dialog.getByRole("group", { name: "运行位置" });
-					await places
-						.getByText("正在载入你的机器…")
-						.waitFor({ state: "hidden" });
 					const place = places.getByRole("radio", {
 						name: on === "server" ? "服务器" : on,
 						exact: true,
 					});
+					await place.waitFor({ timeout: 3000 }).catch(() => undefined);
 					if ((await place.count()) === 0) {
 						const offered = await places
 							.getByRole("radio")
@@ -846,18 +872,33 @@ export const runDaemon = async (options: DaemonOptions) => {
 										)?.textContent ?? "",
 								),
 							);
-						placing.missing = `There is no place named ${on}. The dialog offers: ${offered.join(", ") || "none"}.`;
+						placing.refusal = `There is no place named ${on}. The dialog offers: ${offered.join(", ") || "none"}.`;
 						await page.keyboard.press("Escape");
 						return;
 					}
 					await place.check();
 				}
+				const consent = dialog.locator(".consent-check");
+				const machine = /「(.+)」/.exec(
+					(await consent.count()) > 0
+						? ((await consent.textContent()) ?? "")
+						: "",
+				)?.[1];
+				if ((machine !== undefined) !== accepts) {
+					placing.refusal =
+						machine === undefined
+							? "--accept-room-commands is for an agent on a machine, and this agent would run on the server."
+							: `Placing the agent on 「${machine}」 lets everyone in this delivery, including people who join later, @ it to run commands on that computer with your Claude credits; pass --accept-room-commands to accept that.`;
+					await page.keyboard.press("Escape");
+					return;
+				}
+				if (machine !== undefined) await consent.getByRole("checkbox").check();
 				await dialog.getByRole("button", { name: "添加 Agent" }).click();
 				await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
 					added = false;
 				});
 			});
-			if (placing.missing !== "") throw new Failure(placing.missing);
+			if (placing.refusal !== "") throw new Failure(placing.refusal);
 			if (!added) throw new Failure("The agent was not added.");
 		},
 
@@ -871,18 +912,21 @@ export const runDaemon = async (options: DaemonOptions) => {
 						: "The page does not show the sign-in screen. Run open / first, or join for an invite link.",
 				);
 			}
-			let signedIn = true;
+			const outcome = { kind: "done" };
 			await act(io, async () => {
 				await card.getByLabel("邮箱").fill(io.args[0] ?? "");
 				await card
 					.getByLabel("密码")
 					.fill(textFlag(io.flags, "password") ?? defaultPassword);
 				await card.getByRole("button", { name: "登录", exact: true }).click();
-				await card.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
-					signedIn = false;
-				});
+				outcome.kind = await firstOf(
+					card.waitFor({ state: "hidden", timeout: passwordCheckMs }),
+					card.getByRole("alert").waitFor({ timeout: passwordCheckMs }),
+				);
 			});
-			if (!signedIn) throw new Failure("The sign-in did not go through.");
+			if (outcome.kind !== "done") {
+				throw new Failure("The sign-in did not go through.");
+			}
 		},
 
 		"sign-out": async (io) => {
@@ -912,7 +956,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				.getByRole("button", { name: "邀请成员" });
 			if ((await opener.count()) === 0) {
 				throw new Failure(
-					"The page shows no 邀请成员 button. Open a room you own: only a delivery's owner invites.",
+					"The page shows no 邀请成员 button. Open a room where you may invite: its owner invites, but once it has an agent on the server only an administrator does.",
 				);
 			}
 			const dialog = page.getByRole("dialog", { name: "邀请成员" });
@@ -938,7 +982,13 @@ export const runDaemon = async (options: DaemonOptions) => {
 			if (!/^\/invite\/[^/]+\/?$/.test(new URL(link).pathname)) {
 				throw new Failure("Pass an invite link, /invite/<token>.");
 			}
-			const password = textFlag(io.flags, "password") ?? defaultPassword;
+			const given = textFlag(io.flags, "password");
+			if (given === undefined && target.kind === "attached") {
+				throw new Failure(
+					`This session is attached to ${appUrl}, which may be a real server, so join will not sign anyone up or in there with the built-in password ${defaultPassword}. Pass --password.`,
+				);
+			}
+			const password = given ?? defaultPassword;
 			const outcome = { problem: "" };
 			await act(io, async () => {
 				await page.goto(link);
@@ -962,14 +1012,91 @@ export const runDaemon = async (options: DaemonOptions) => {
 					outcome.problem = "The invite page offers no way to join.";
 					return;
 				}
-				await page
-					.getByRole("log", { name: "交付动态" })
-					.waitFor({ timeout: 5000 })
-					.catch(() => {
-						outcome.problem = "The join did not go through.";
-					});
+				const joined = await firstOf(
+					page
+						.getByRole("log", { name: "交付动态" })
+						.waitFor({ timeout: passwordCheckMs }),
+					page.getByRole("alert").waitFor({ timeout: passwordCheckMs }),
+				);
+				if (joined !== "done") outcome.problem = "The join did not go through.";
 			});
 			if (outcome.problem !== "") throw new Failure(outcome.problem);
+		},
+
+		"change-password": async (io) => {
+			await showSidebar();
+			const opener = page
+				.getByRole("region", { name: "当前账号" })
+				.getByRole("button", { name: "修改密码" });
+			if ((await opener.count()) === 0) {
+				throw new Failure("The page shows no 修改密码 button. Sign in first.");
+			}
+			const dialog = page.getByRole("dialog", { name: "修改密码" });
+			const outcome = { kind: "done" };
+			await act(io, async () => {
+				await opener.click();
+				await dialog
+					.getByLabel("当前密码")
+					.fill(textFlag(io.flags, "password") ?? defaultPassword);
+				await dialog.getByLabel("新密码").fill(io.args[0] ?? "");
+				await dialog.getByRole("button", { name: "修改密码" }).click();
+				outcome.kind = await firstOf(
+					dialog
+						.getByText("密码已经改好了", { exact: false })
+						.waitFor({ timeout: passwordCheckMs }),
+					dialog.getByRole("alert").waitFor({ timeout: passwordCheckMs }),
+				);
+				if (outcome.kind === "done") {
+					await dialog.getByRole("button", { name: "完成" }).click();
+				}
+			});
+			if (outcome.kind !== "done") {
+				throw new Failure("The password was not changed.");
+			}
+		},
+
+		"reset-password": async (io) => {
+			await showSidebar();
+			const opener = page
+				.getByRole("region", { name: "当前账号" })
+				.getByRole("button", { name: "用户", exact: true });
+			if ((await opener.count()) === 0) {
+				throw new Failure(
+					"The page shows no 用户 button. Only an administrator resets a password.",
+				);
+			}
+			const email = io.args[0] ?? "";
+			const dialog = page.getByRole("dialog", { name: "用户" });
+			const made = { password: "", problem: "" };
+			await act(io, async () => {
+				await opener.click();
+				const list = dialog.getByRole("list", { name: "用户" });
+				await list.waitFor();
+				const row = list
+					.getByRole("listitem")
+					.filter({ has: page.getByText(email, { exact: true }) });
+				const reset = row.getByRole("button", { name: /^重置 .+ 的密码$/ });
+				if ((await reset.count()) !== 1) {
+					made.problem = `No other account has the email ${email}. Reset your own password with change-password.`;
+					await page.keyboard.press("Escape");
+					return;
+				}
+				await reset.click();
+				await row.getByRole("button", { name: "确认重置" }).click();
+				made.password = await row
+					.getByRole("textbox")
+					.inputValue({ timeout: 5000 })
+					.catch(() => "");
+				if (made.password !== "") {
+					await row.getByRole("button", { name: "我已记下" }).click();
+					await dialog.getByRole("button", { name: "完成" }).click();
+				}
+			});
+			if (made.problem !== "") throw new Failure(made.problem);
+			if (made.password === "") {
+				throw new Failure("No temporary password was made.");
+			}
+			io.out(`temporary password ${made.password}`);
 		},
 
 		scroll: async ({ args, flags, out }) => {
@@ -1430,6 +1557,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 		if (ending) return;
 		ending = true;
 		rmSync(sessionFile(name), { force: true });
+		if (target.kind === "attached") {
+			await context.request
+				.post(`${appUrl}${paths.logout}`, { data: {}, timeout: 3000 })
+				.catch(() => undefined);
+		}
 		await browser.close().catch(() => undefined);
 		await stopChildren();
 		rmSync(lockFile(name), { force: true });

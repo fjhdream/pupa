@@ -35,6 +35,7 @@ export const booleanFlags = [
 	"exact",
 	"runs",
 	"dom",
+	"accept-room-commands",
 ] as const;
 
 export type FlagName =
@@ -123,11 +124,11 @@ export const catalog = {
 	"add-agent": {
 		group: "Navigation",
 		usage:
-			"add-agent [--name n] [--handle h] [--model haiku|sonnet|opus|fable] [--on p]",
+			"add-agent [--name n] [--handle h] [--model m] [--on p] [--accept-room-commands]",
 		summary:
-			"add an agent to the open room. --on is server or a machine's name",
+			"add an agent to the open room. --model is haiku, sonnet, opus or fable. --on is server or a machine's name, and a machine needs --accept-room-commands",
 		args: [0, 0],
-		flags: ["name", "handle", "model", "on"],
+		flags: ["name", "handle", "model", "on", "accept-room-commands"],
 	},
 	"sign-in": {
 		group: "People",
@@ -153,9 +154,25 @@ export const catalog = {
 	join: {
 		group: "People",
 		usage: "join <link> [--name n] [--password p]",
-		summary: "open an invite link, create the account or sign in, and join",
+		summary:
+			"open an invite link, create the account or sign in, and join. An attached session needs --password",
 		args: [1, 1],
 		flags: ["name", "password"],
+	},
+	"change-password": {
+		group: "People",
+		usage: "change-password <new password> [--password current]",
+		summary: "change the signed-in account's password in 修改密码",
+		args: [1, 1],
+		flags: ["password"],
+	},
+	"reset-password": {
+		group: "People",
+		usage: "reset-password <email>",
+		summary:
+			"as the administrator, reset an account's password in 用户 and print the temporary one",
+		args: [1, 1],
+		flags: [],
 	},
 	scroll: {
 		group: "Navigation",
@@ -329,13 +346,14 @@ export const help = () => {
 		"pupa-ctl <command> [arguments]",
 		"",
 		...sections.flatMap((section) => [section, ""]),
-		"The first command starts a session: a managed dev server with a scripted",
-		"agent, and a headless Chrome on it, signed in as the administrator",
+		"The first command starts a session: a managed dev server on 127.0.0.1 with a",
+		"scripted agent, and a headless Chrome on it, signed in as the administrator",
 		`${administrator.displayName} <${administrator.email}>. Accounts that pupa-ctl creates or signs`,
 		`in to use the password ${defaultPassword} unless you pass --password.`,
 		"These flags choose another session:",
 		"  --live        managed server that runs real Claude Code",
-		"  --url <url>   attach to an app that is already running. It creates no account",
+		"  --url <url>   attach to an app that is already running. It creates no account,",
+		"                join there needs --password, and cleanup signs its page out",
 		"  --headed      show the browser window",
 		"  --session <n> name the session, to run several side by side",
 	].join("\n");
