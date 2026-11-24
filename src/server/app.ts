@@ -124,12 +124,18 @@ export const createApp = (options: AppOptions): PupaApp => {
 		app.get("*", serveStatic({ root: webRoot, path: "index.html" }));
 	}
 
+	let closed: Promise<void> | undefined;
+	const shutDown = async () => {
+		closing.abort();
+		await scheduler.shutdown();
+		store.close();
+	};
+
 	return {
 		app,
-		close: async () => {
-			closing.abort();
-			await scheduler.shutdown();
-			store.close();
+		close: () => {
+			closed ??= shutDown();
+			return closed;
 		},
 	};
 };
