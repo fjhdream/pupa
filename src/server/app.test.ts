@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { Hono } from "hono";
 import {
@@ -21,7 +21,15 @@ import { createLogger } from "./log.ts";
 import { createScriptedRunner, defaultScript } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
 
-const tempDir = () => mkdtempSync(join(tmpdir(), "pupa-test-"));
+const tempDirs: string[] = [];
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-test-"));
+	tempDirs.push(dir);
+	return dir;
+};
+after(() => {
+	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
 
 const start = (
 	runner: AgentRunner,
