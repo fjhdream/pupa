@@ -1642,25 +1642,22 @@ textarea.input {
 	margin: 0;
 }
 
-.copy-block-body {
-	position: relative;
+.copy-block-head {
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 8px;
 }
 
 .copy-block pre {
 	margin: 0;
-	padding: 10px 92px 10px 12px;
+	padding: 10px 12px;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
 	background: var(--surface-sunken);
 	font: 12.5px / 1.65 var(--font-mono);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
-}
-
-.copy-block .copy-button {
-	position: absolute;
-	top: 6px;
-	right: 6px;
 }
 
 .invite-note {

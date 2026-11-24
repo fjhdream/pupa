@@ -48,7 +48,7 @@ export const signUpOnInvitePage = async (page: Page, name: string) => {
 	await page.getByRole("button", { name: "创建账号并加入" }).click();
 };
 
-export type Person = { page: Page; email: string; name: string };
+type Person = { page: Page; email: string; name: string };
 
 type People = {
 	open(): Promise<Page>;

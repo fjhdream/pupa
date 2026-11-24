@@ -9,7 +9,7 @@ import { LaptopIcon } from "./icons.tsx";
 import { onlineLabel } from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
 
-export const machineCommand = (origin: string, token: string) =>
+const machineCommand = (origin: string, token: string) =>
 	`pnpm machine --server ${origin} --token ${token} --dir <你的项目目录>`;
 
 export const Presence = ({ online }: { online: boolean }) => (

@@ -111,7 +111,7 @@ const EmailField = ({
 	/>
 );
 
-export type Credentials = { email: string; password: string };
+type Credentials = { email: string; password: string };
 
 export const SignInForm = ({
 	fixedEmail,
@@ -166,7 +166,7 @@ export const SignInForm = ({
 	);
 };
 
-export type NewAccount = Credentials & { displayName: string };
+type NewAccount = Credentials & { displayName: string };
 
 const accountProblem = ({ email, displayName, password }: NewAccount) =>
 	emailProblem(email) ??

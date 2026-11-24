@@ -82,13 +82,13 @@ export const CopyBlock = ({
 	value: string;
 	copyLabel: string;
 }) => (
-	<figure className="field copy-block">
-		<figcaption className="field-label">{label}</figcaption>
-		<div className="copy-block-body">
-			<pre>
-				<code>{value}</code>
-			</pre>
+	<figure className="field copy-block" aria-label={label}>
+		<div className="copy-block-head">
+			<span className="field-label">{label}</span>
 			<CopyButton text={value} label={copyLabel} />
 		</div>
+		<pre>
+			<code>{value}</code>
+		</pre>
 	</figure>
 );

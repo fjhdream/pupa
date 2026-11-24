@@ -81,6 +81,7 @@ export const MemberPanel = ({
 	const panelId = useId();
 	const people = members.filter(isHuman);
 	const agents = members.filter(isAgent);
+	if (members.length === 0) return null;
 	return (
 		<>
 			<button
