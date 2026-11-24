@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import { serve } from "@hono/node-server";
 import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
@@ -10,7 +11,13 @@ import type { AgentRunner } from "../src/server/runs.ts";
 import { e2e } from "./contract.ts";
 
 const port = Number(process.env.PORT ?? e2e.scriptedPort);
-const givenDataDir = process.env.PUPA_DATA_DIR;
+const { values: given } = parseArgs({
+	options: {
+		"data-dir": { type: "string" },
+		"verify-run": { type: "string" },
+	},
+});
+const givenDataDir = given["data-dir"];
 const dataDir = givenDataDir ?? mkdtempSync(join(tmpdir(), "pupa-e2e-"));
 
 const scripted = createScriptedRunner({

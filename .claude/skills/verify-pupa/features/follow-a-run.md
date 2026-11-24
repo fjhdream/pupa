@@ -34,7 +34,7 @@ In every step `run` is `page.getByRole("region", { name: /^Claude 的运行/ })`
 - **See a failure.** Send a request that contains `#让它失败`. `run` reaches `data-state="failed"` and shows the `failureText` from `e2e/contract.ts`. The button matching `/^Claude 运行失败/` expands to a tool step with `data-state="failed"`.
 - **See a failed step.** Send a request that contains `#拒绝一步`. `run` reaches `data-state="succeeded"` and contains `1 步失败`.
 - **Queue a second run.** Send two requests to `@claude` one after the other. `run.nth(0)` is `running`. `run.nth(1)` is `queued`, contains `排队中`, and has a `停止` button. When the first ends, the second reaches `running`.
-- **Proof.** Call `evidence()` on the running card, on the collapsed card, and on the expanded card. `pupa-verify timeline <delivery id>` shows, for each run, `run.queued`, `run.started`, its `run.progress` lines, `message.posted`, and exactly one `run.finished`.
+- **Proof.** Call `evidence()` on the running card, on the collapsed card, and on the expanded card. `pupa-verify timeline <delivery id>` shows exactly one `run.finished` for each `run.queued`. A succeeded run has `run.started`, its `run.progress` lines, and the agent's `message.posted` right before `run.finished`. A failed or stopped run ends in `run.finished` with no `message.posted` from the agent, and a run stopped while queued has no `run.started`.
 
 ## Gotchas
 
