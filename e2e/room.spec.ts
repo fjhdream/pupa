@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { z } from "zod";
 import { paths } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
 import {
@@ -183,4 +184,55 @@ test("dialogs explain what went wrong next to the field", async ({
 	);
 	await page.keyboard.press("Escape");
 	await expect(addAgent).toBeHidden();
+});
+
+test("at a narrow width the closed delivery list is out of sight and out of the keyboard's reach", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "窄屏下的列表");
+	await page.setViewportSize({ width: 600, height: 820 });
+	await page.goto(`/d/${delivery.id}`);
+	const toggle = page.getByRole("button", { name: "打开交付列表" });
+	const list = page.locator(".sidebar");
+	await expect(toggle).toBeVisible();
+	await expect(list).toBeHidden();
+
+	await toggle.focus();
+	await page.keyboard.press("Shift+Tab");
+	expect(
+		await page.evaluate(`document.activeElement.closest(".sidebar") === null`),
+	).toBe(true);
+
+	await toggle.click();
+	await expect(list).toBeVisible();
+	await expect(list.getByRole("link", { name: /窄屏下的列表/ })).toBeVisible();
+	await page.mouse.click(590, 400);
+	await expect(list).toBeHidden();
+});
+
+test("a shortened working directory still shows its last folder whole", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "很长的工作目录");
+	await page.setViewportSize({ width: 900, height: 820 });
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Operator 创建了交付")).toBeVisible();
+
+	const hidden = z.object({ front: z.number(), lastFolder: z.number() }).parse(
+		await page.evaluate(`(() => {
+			const widthHidden = (part) => {
+				const range = document.createRange();
+				range.selectNodeContents(part);
+				return range.getBoundingClientRect().width - part.getBoundingClientRect().width;
+			};
+			return {
+				front: widthHidden(document.querySelector(".path-head")),
+				lastFolder: widthHidden(document.querySelector(".path-tail")),
+			};
+		})()`),
+	);
+	expect(hidden.front).toBeGreaterThan(1);
+	expect(hidden.lastFolder).toBeLessThanOrEqual(0.01);
 });
