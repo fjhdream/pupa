@@ -254,7 +254,11 @@ try {
 	const onMachine = await runAgent({
 		title: "Smoke test on a machine",
 		handle: "laptop",
-		host: { kind: "machine", machineId: created.machine.id },
+		host: {
+			kind: "machine",
+			machineId: created.machine.id,
+			acceptsRoomCommands: true,
+		},
 		fileName,
 		workingDir: () => machineDir,
 	});

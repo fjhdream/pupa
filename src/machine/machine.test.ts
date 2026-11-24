@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { createLogger } from "../server/log.ts";
 import { createScriptedRunner } from "../server/runners/scripted.ts";
 import type { AgentRunner, RunRequest } from "../server/runs.ts";
 import {
@@ -22,10 +23,14 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { MachineList, type MachineToken, paths } from "../shared/api.ts";
+import { MachineList, MachineToken, paths } from "../shared/api.ts";
 import type { RunStep } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
-import { MachineTokenRejectedError, runMachine } from "./run-machine.ts";
+import {
+	MachineReplacedError,
+	MachineTokenRejectedError,
+	runMachine,
+} from "./run-machine.ts";
 
 const refuseOnServer: AgentRunner = async () => {
 	throw new Error("This agent must not run on the server.");
@@ -42,9 +47,12 @@ const eventually = async (check: () => Promise<boolean>, what: string) => {
 const machinesOf = async (client: Client) =>
 	MachineList.parse(await json(await client.get(paths.machines))).machines;
 
-const setUp = async (t: { after(fn: () => Promise<void>): void }) => {
+const setUp = async (
+	t: { after(fn: () => Promise<void>): void },
+	intercept?: (request: Request) => Response | undefined,
+) => {
 	const pupa = startPupa({ runner: refuseOnServer });
-	const server = await listen(pupa.app);
+	const server = await listen(pupa.app, intercept);
 	const stops: Array<() => Promise<void>> = [];
 	t.after(async () => {
 		for (const stop of stops) await stop();
@@ -67,6 +75,7 @@ const setUp = async (t: { after(fn: () => Promise<void>): void }) => {
 			runners: { "claude-code": runner },
 			log: quietLog,
 			signal: stopping.signal,
+			retryDelaysMs: [5, 5],
 		});
 		const stop = async () => {
 			stopping.abort();
@@ -88,6 +97,7 @@ const setUp = async (t: { after(fn: () => Promise<void>): void }) => {
 		addAgent(ana.client, delivery.id, "claude", {
 			kind: "machine",
 			machineId: created.machine.id,
+			acceptsRoomCommands: true,
 		});
 	return {
 		pupa,
@@ -306,4 +316,123 @@ test("a cancel reaches the agent on the machine", async (t) => {
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 	assert.deepEqual(outcomeOf(events, runId), { kind: "cancelled" });
 	await online(true);
+});
+
+test("placing an agent on a machine must say the machine takes the room's commands", async (t) => {
+	const { ana, delivery, machine } = await setUp(t);
+
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "laptop",
+			displayName: "Laptop",
+			model: "claude-haiku-5-5",
+			host: { kind: "machine", machineId: machine.id },
+		}),
+		400,
+		"invalid_request",
+	);
+});
+
+test("a second program with the same token replaces the first, which stops", async (t) => {
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const first = connect(
+		createScriptedRunner({ reply: "From the first program." }),
+	);
+	await online(true);
+
+	connect(createScriptedRunner({ reply: "From the second program." }));
+
+	await assert.rejects(first.running, MachineReplacedError);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude who is there?");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const replies = events.flatMap((event) =>
+		event.kind === "message.posted" ? [event.message.body] : [],
+	);
+	assert.ok(replies.includes("From the second program."));
+});
+
+const failing = (path: RegExp, times: number) => {
+	const failed = new Map<string, number>();
+	return {
+		failed,
+		intercept: (request: Request) => {
+			const { pathname } = new URL(request.url);
+			if (request.method !== "POST" || !path.test(pathname)) return undefined;
+			const count = failed.get(pathname) ?? 0;
+			if (count >= times) return undefined;
+			failed.set(pathname, count + 1);
+			return new Response(null, { status: 503 });
+		},
+	};
+};
+
+test("a machine retries a step or result post that fails", async (t) => {
+	const flaky = failing(/^\/api\/machine\/jobs\/[^/]+\/(steps|result)$/, 2);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		flaky.intercept,
+	);
+	const steps: RunStep[] = [{ kind: "note", text: "Through a flaky link." }];
+	connect(createScriptedRunner({ steps, reply: "Delivered anyway." }));
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude try");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual([...flaky.failed.values()], [2, 2]);
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "run.progress" ? [event.step] : [],
+		),
+		steps,
+	);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("a machine that cannot deliver a result reconnects, so the run fails instead of hanging", async (t) => {
+	const broken = failing(/\/result$/, Number.POSITIVE_INFINITY);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		broken.intercept,
+	);
+	connect(createScriptedRunner({ reply: "Lost on the way." }));
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude try");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.deepEqual([...broken.failed.values()], [3]);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+	await online(true);
+});
+
+test("a machine warns when it talks to a server over plain http beyond this computer", async () => {
+	const lines: string[] = [];
+	const stopped = AbortSignal.abort();
+	const start = (serverUrl: string) =>
+		runMachine({
+			serverUrl,
+			token: MachineToken.parse(`pmt_${"d".repeat(43)}`),
+			workspaceDir: tempDir(),
+			runners: { "claude-code": createScriptedRunner() },
+			log: createLogger((line) => lines.push(line)),
+			signal: stopped,
+		});
+
+	await start("http://127.0.0.1:8787");
+	await start("https://pupa.example.com");
+	assert.deepEqual(lines, []);
+	await start("http://192.168.1.20:8787");
+	assert.equal(lines.length, 1);
+	assert.match(
+		lines[0] ?? "",
+		/"level":"warn","event":"machine.unencrypted_server"/,
+	);
 });

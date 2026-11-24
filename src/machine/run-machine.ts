@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { isLoopbackHostname } from "../server/guard.ts";
 import type { Logger } from "../server/log.ts";
 import type { Runners } from "../server/runs.ts";
 import {
@@ -14,6 +15,7 @@ import type { RunId } from "../shared/ids.ts";
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
 const postTimeoutMs = 30_000;
+const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 
 export type MachineOptions = {
 	serverUrl: string;
@@ -22,6 +24,7 @@ export type MachineOptions = {
 	runners: Runners;
 	log: Logger;
 	signal: AbortSignal;
+	retryDelaysMs?: readonly number[];
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -33,6 +36,18 @@ export class MachineTokenRejectedError extends Error {
 		);
 	}
 }
+
+export class MachineReplacedError extends Error {
+	override name = "MachineReplacedError";
+
+	constructor(serverUrl: string) {
+		super(
+			`Another machine program connected to ${serverUrl} with this token, so this one stopped. Run only one program per machine token.`,
+		);
+	}
+}
+
+type Delivery = "delivered" | "refused" | "undelivered";
 
 const describeError = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);
@@ -92,12 +107,23 @@ export const runMachine = async ({
 	runners,
 	log,
 	signal,
+	retryDelaysMs = defaultRetryDelaysMs,
 }: MachineOptions): Promise<void> => {
 	const authorization = `Bearer ${token}`;
 	const jobs = new Map<RunId, AbortController>();
 	const settling = new Set<Promise<void>>();
+	const server = new URL(serverUrl);
+	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
+		log.warn("machine.unencrypted_server", {
+			serverUrl,
+			hint: "The machine token and the agent's work cross the network unencrypted. Use the server's https:// address if it has one.",
+		});
+	}
 
-	const post = async (path: string, body: unknown) => {
+	const postOnce = async (
+		path: string,
+		body: unknown,
+	): Promise<Delivery | "retry"> => {
 		try {
 			const response = await fetch(new URL(path, serverUrl), {
 				method: "POST",
@@ -106,18 +132,38 @@ export const runMachine = async ({
 				signal: AbortSignal.timeout(postTimeoutMs),
 			});
 			await response.body?.cancel();
-			if (!response.ok) {
-				log.error("machine.post_refused", { path, status: response.status });
+			if (response.ok) return "delivered";
+			if (response.status === 429 || response.status >= 500) {
+				log.error("machine.post_failed", { path, status: response.status });
+				return "retry";
 			}
+			log.error("machine.post_refused", { path, status: response.status });
+			return "refused";
 		} catch (error) {
 			log.error("machine.post_failed", { path, error });
+			return "retry";
 		}
 	};
 
-	const runJob = async (job: MachineJob, jobSignal: AbortSignal) => {
-		const steps = createStepSender((batch) =>
-			post(paths.machineSteps(job.runId), { steps: batch }),
-		);
+	const post = async (path: string, body: unknown): Promise<Delivery> => {
+		for (const delayMs of [...retryDelaysMs, undefined]) {
+			const outcome = await postOnce(path, body);
+			if (outcome !== "retry") return outcome;
+			if (delayMs === undefined || signal.aborted) break;
+			log.info("machine.post_retrying", { path, inMs: delayMs });
+			await sleep(delayMs, undefined, { signal }).catch(() => {});
+		}
+		return "undelivered";
+	};
+
+	const runJob = async (
+		job: MachineJob,
+		jobSignal: AbortSignal,
+		dropConnection: () => void,
+	) => {
+		const steps = createStepSender(async (batch) => {
+			await post(paths.machineSteps(job.runId), { steps: batch });
+		});
 		log.info("machine.job_started", { runId: job.runId });
 		const result = await runners[job.agent.runner](
 			{
@@ -142,26 +188,43 @@ export const runMachine = async ({
 			runId: job.runId,
 			result: jobSignal.aborted ? "aborted" : result.kind,
 		});
-		if (!jobSignal.aborted) await post(paths.machineResult(job.runId), result);
+		if (jobSignal.aborted) return;
+		const delivery = await post(paths.machineResult(job.runId), result);
+		if (delivery === "undelivered") {
+			log.error("machine.result_undelivered", {
+				runId: job.runId,
+				hint: "Reconnecting, so the server fails this run instead of waiting for it.",
+			});
+			dropConnection();
+		}
 	};
 
-	const handle = (event: MachineEvent) => {
+	const handle = (
+		event: MachineEvent,
+		dropConnection: () => void,
+	): "listening" | "replaced" => {
 		switch (event.kind) {
 			case "job": {
 				const { runId } = event.job;
-				if (jobs.has(runId)) return;
+				if (jobs.has(runId)) return "listening";
 				const controller = new AbortController();
 				jobs.set(runId, controller);
-				const done = runJob(event.job, controller.signal).finally(() => {
+				const done = runJob(
+					event.job,
+					controller.signal,
+					dropConnection,
+				).finally(() => {
 					jobs.delete(runId);
 					settling.delete(done);
 				});
 				settling.add(done);
-				return;
+				return "listening";
 			}
 			case "cancel":
 				jobs.get(event.runId)?.abort();
-				return;
+				return "listening";
+			case "replaced":
+				return "replaced";
 			default: {
 				const _exhaustive: never = event;
 				return _exhaustive;
@@ -169,12 +232,16 @@ export const runMachine = async ({
 		}
 	};
 
-	const listen = async (): Promise<"rejected" | "opened" | "unreachable"> => {
+	const listen = async (): Promise<
+		"rejected" | "opened" | "unreachable" | "replaced"
+	> => {
+		const connection = new AbortController();
+		const dropConnection = () => connection.abort();
 		let response: Response;
 		try {
 			response = await fetch(new URL(paths.machineJobs, serverUrl), {
 				headers: { authorization, accept: "text/event-stream" },
-				signal,
+				signal: AbortSignal.any([signal, connection.signal]),
 			});
 		} catch (error) {
 			if (!signal.aborted) log.error("machine.connect_failed", { error });
@@ -191,10 +258,14 @@ export const runMachine = async ({
 			for await (const data of frameData(response.body)) {
 				const event = parseEvent(data);
 				if (event === undefined) log.error("machine.event_invalid", { data });
-				else handle(event);
+				else if (handle(event, dropConnection) === "replaced") {
+					return "replaced";
+				}
 			}
 		} catch (error) {
-			if (!signal.aborted) log.error("machine.stream_failed", { error });
+			if (!signal.aborted && !connection.signal.aborted) {
+				log.error("machine.stream_failed", { error });
+			}
 		} finally {
 			for (const controller of jobs.values()) controller.abort();
 		}
@@ -209,6 +280,8 @@ export const runMachine = async ({
 			switch (outcome) {
 				case "rejected":
 					throw new MachineTokenRejectedError(serverUrl);
+				case "replaced":
+					throw new MachineReplacedError(serverUrl);
 				case "opened":
 					backoffMs = minBackoffMs;
 					break;

@@ -71,6 +71,7 @@ export const createMachineHub = () => {
 			connections.set(machineId, connection);
 			if (previous !== undefined) {
 				release(previous);
+				previous.send({ kind: "replaced" });
 				previous.close();
 			}
 			return () => disconnect(machineId, connection);

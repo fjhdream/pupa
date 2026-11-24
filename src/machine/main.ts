@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createLogger } from "../server/log.ts";
 import { claudeCodeRunner } from "../server/runners/claude-code.ts";
 import { MachineToken } from "../shared/api.ts";
+import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { runMachine } from "./run-machine.ts";
 
 const log = createLogger();
@@ -34,14 +35,25 @@ const { values } = parseArgs({
 	},
 });
 
+const tokenOf = async () => {
+	const given = values.token ?? process.env.PUPA_MACHINE_TOKEN;
+	if (given !== undefined) return given;
+	try {
+		return await askForToken(process.stdin, process.stderr);
+	} catch (error) {
+		if (!(error instanceof TokenPromptCancelledError)) throw error;
+		process.exit(130);
+	}
+};
+
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,
-	token: values.token ?? process.env.PUPA_MACHINE_TOKEN,
+	token: await tokenOf(),
 	dir: values.dir ?? process.env.PUPA_MACHINE_DIR ?? process.cwd(),
 });
 if (!settings.success) {
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url>, --token <pmt_...>, and --dir <project directory>, or set PUPA_SERVER, PUPA_MACHINE_TOKEN, and PUPA_MACHINE_DIR.",
+		hint: "Pass --server <url> and --dir <project directory>, or set PUPA_SERVER and PUPA_MACHINE_DIR. Paste the pmt_... token when asked, or pass it with --token or PUPA_MACHINE_TOKEN.",
 		issues: z.prettifyError(settings.error),
 	});
 	process.exit(1);

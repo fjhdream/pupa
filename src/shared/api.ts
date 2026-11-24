@@ -96,7 +96,11 @@ export const DeliveryList = z.object({ deliveries: z.array(Delivery) });
 
 export const AgentPlacement = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("server") }),
-	z.object({ kind: z.literal("machine"), machineId: MachineId }),
+	z.object({
+		kind: z.literal("machine"),
+		machineId: MachineId,
+		acceptsRoomCommands: z.literal(true),
+	}),
 ]);
 export type AgentPlacement = z.infer<typeof AgentPlacement>;
 
@@ -182,6 +186,7 @@ export type MachineJob = z.infer<typeof MachineJob>;
 export const MachineEvent = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("job"), job: MachineJob }),
 	z.object({ kind: z.literal("cancel"), runId: RunId }),
+	z.object({ kind: z.literal("replaced") }),
 ]);
 export type MachineEvent = z.infer<typeof MachineEvent>;
 

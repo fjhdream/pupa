@@ -398,22 +398,38 @@ test("who may act in a delivery", async (t) => {
 		"add an agent on their own machine": (who) =>
 			people[who].client.post(
 				paths.agents(delivery.id),
-				agent({ kind: "machine", machineId: machines[who] }),
+				agent({
+					kind: "machine",
+					machineId: machines[who],
+					acceptsRoomCommands: true,
+				}),
 			),
 		"add an agent on the owner's machine": (who) =>
 			people[who].client.post(
 				paths.agents(delivery.id),
-				agent({ kind: "machine", machineId: machines.owner }),
+				agent({
+					kind: "machine",
+					machineId: machines.owner,
+					acceptsRoomCommands: true,
+				}),
 			),
 		"add an agent on a revoked machine": (who) =>
 			people[who].client.post(
 				paths.agents(delivery.id),
-				agent({ kind: "machine", machineId: revoked }),
+				agent({
+					kind: "machine",
+					machineId: revoked,
+					acceptsRoomCommands: true,
+				}),
 			),
 		"add an agent on a machine that does not exist": (who) =>
 			people[who].client.post(
 				paths.agents(delivery.id),
-				agent({ kind: "machine", machineId: newId.machine() }),
+				agent({
+					kind: "machine",
+					machineId: newId.machine(),
+					acceptsRoomCommands: true,
+				}),
 			),
 		"invite someone": (who) =>
 			people[who].client.post(paths.invites(delivery.id), {
@@ -552,6 +568,7 @@ test("in a delivery with an agent on the server, only an administrator invites",
 	await addAgent(bo.client, machineOwned.id, "laptop", {
 		kind: "machine",
 		machineId: machine.id,
+		acceptsRoomCommands: true,
 	});
 	await invite(bo.client, machineOwned.id, "erin@example.com");
 });

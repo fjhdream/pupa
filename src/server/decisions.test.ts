@@ -159,7 +159,11 @@ test("adding an agent emits its member.joined with its host", () => {
 			handle: Handle.parse("claude"),
 			displayName: "Claude",
 			model: "claude-haiku-5-5",
-			host: { kind: "machine", machineId: machine.id },
+			host: {
+				kind: "machine",
+				machineId: machine.id,
+				acceptsRoomCommands: true,
+			},
 		},
 		(id) => (id === machine.id ? machine : undefined),
 	);
