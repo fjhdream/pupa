@@ -48,6 +48,7 @@ export type AppOptions = {
 	publicUrl?: URL;
 	log?: Logger;
 	limits?: Partial<Limits>;
+	passwords?: Passwords;
 };
 
 export type PupaApp = { app: Hono; close(): Promise<void> };
@@ -125,7 +126,7 @@ export const createApp = (options: AppOptions): PupaApp => {
 		}),
 		machines,
 		scheduler,
-		passwords: createPasswords(limits.hashing),
+		passwords: options.passwords ?? createPasswords(limits.hashing),
 		throttle: createThrottle({
 			firstDelayMs: limits.signInDelayMs.first,
 			maxDelayMs: limits.signInDelayMs.max,

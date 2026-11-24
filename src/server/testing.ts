@@ -25,6 +25,7 @@ import {
 import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
 import type { DeliveryId, MemberId, RunId } from "../shared/ids.ts";
 import { createApp, type Limits } from "./app.ts";
+import { createPasswords, type Passwords } from "./auth.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
@@ -52,6 +53,7 @@ export const startPupa = ({
 	host,
 	publicUrl,
 	limits,
+	passwords,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
@@ -59,6 +61,7 @@ export const startPupa = ({
 	host?: string;
 	publicUrl?: URL;
 	limits?: Partial<Limits>;
+	passwords?: Passwords;
 } = {}) => {
 	const logged: LogEntry[] = [];
 	const pupa = createApp({
@@ -68,9 +71,47 @@ export const startPupa = ({
 		host,
 		publicUrl,
 		limits,
+		passwords,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged };
+};
+
+type Hold = { reached: Promise<void>; release(): void };
+
+export const pausablePasswords = () => {
+	const real = createPasswords({ concurrency: 4, queue: 64 });
+	const armed: Record<keyof Passwords, Array<() => Promise<void>>> = {
+		hash: [],
+		verify: [],
+	};
+	const pausing =
+		<Args extends unknown[], Result>(
+			call: keyof Passwords,
+			work: (...args: Args) => Promise<Result>,
+		) =>
+		async (...args: Args): Promise<Result> => {
+			const pause = armed[call].shift();
+			const result = await work(...args);
+			await pause?.();
+			return result;
+		};
+	const passwords: Passwords = {
+		hash: pausing("hash", real.hash),
+		verify: pausing("verify", real.verify),
+	};
+	return {
+		passwords,
+		holdNext: (call: keyof Passwords): Hold => {
+			const reached = Promise.withResolvers<void>();
+			const released = Promise.withResolvers<void>();
+			armed[call].push(() => {
+				reached.resolve();
+				return released.promise;
+			});
+			return { reached: reached.promise, release: () => released.resolve() };
+		},
+	};
 };
 
 export const setupCodesIn = (logged: readonly LogEntry[]) =>
