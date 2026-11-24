@@ -1,0 +1,19 @@
+import type { Member } from "../shared/events.ts";
+import { initial } from "./format.ts";
+
+export const Avatar = ({
+	member,
+	size = "md",
+}: {
+	member: Member;
+	size?: "sm" | "md";
+}) => (
+	<span
+		className="avatar"
+		data-kind={member.kind}
+		data-size={size}
+		aria-hidden="true"
+	>
+		{initial(member.displayName)}
+	</span>
+);
