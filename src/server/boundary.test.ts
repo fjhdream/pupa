@@ -45,6 +45,7 @@ test("every route outside sign-in answers 401 without a valid session", async (t
 			client.delete(paths.machine(machine.id)),
 			client.get(paths.users),
 			client.post(paths.passwordReset(ana.user.id)),
+			client.post(paths.revokeMachinesOf(ana.user.id)),
 			client.post(paths.password, { current: password, next: password }),
 		];
 		for (const response of await Promise.all(calls)) {

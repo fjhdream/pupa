@@ -69,6 +69,9 @@ export const UserList = z.object({ users: z.array(User) });
 export const PasswordReset = z.object({ temporaryPassword: NewPassword });
 export type PasswordReset = z.infer<typeof PasswordReset>;
 
+export const RevokedMachines = z.object({ revoked: z.number().int().min(0) });
+export type RevokedMachines = z.infer<typeof RevokedMachines>;
+
 export const ChangePasswordRequest = z.object({
 	current: z.string().min(1).max(200),
 	next: NewPassword,
@@ -232,6 +235,7 @@ export const paths = {
 	password: "/api/password",
 	users: "/api/users",
 	passwordReset: (id: UserId) => `/api/users/${id}/password-reset`,
+	revokeMachinesOf: (id: UserId) => `/api/users/${id}/machines/revoke`,
 	deliveries: "/api/deliveries",
 	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
 	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,

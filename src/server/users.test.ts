@@ -2,20 +2,36 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { PasswordReset, paths, UserList } from "../shared/api.ts";
+import {
+	MachineEvent,
+	MachineList,
+	type MachineToken,
+	PasswordReset,
+	paths,
+	RevokedMachines,
+	UserList,
+} from "../shared/api.ts";
 import { newId, type UserId } from "../shared/ids.ts";
 import {
+	addAgent,
 	type Client,
 	clientFor,
 	createDelivery,
+	createMachine,
 	expectError,
+	finishedRuns,
 	inviteToJoin,
 	json,
 	openEvents,
+	outcomeOf,
 	password,
 	pausablePasswords,
+	queuedRunIds,
+	readEvents,
 	readUntilClosed,
+	say,
 	sessionCookieOf,
 	setUpAdmin,
 	startPupa,
@@ -230,4 +246,207 @@ test("of two password changes that checked the same current password, only the f
 	assert.equal(await signedIn(bo.client), true);
 	assert.equal(await signIn(pupa.app, "bo@example.com", slow), 401);
 	assert.notEqual(await signIn(pupa.app, "bo@example.com", fast), 401);
+});
+
+type App = Parameters<typeof clientFor>[0];
+
+const eventually = async (check: () => Promise<boolean>, what: string) => {
+	const deadline = Date.now() + 5000;
+	while (!(await check())) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await sleep(10);
+	}
+};
+
+const machinesOf = async (client: Client) =>
+	MachineList.parse(await json(await client.get(paths.machines))).machines;
+
+const revokeMachinesOf = async (admin: Client, id: UserId) => {
+	const response = await admin.post(paths.revokeMachinesOf(id));
+	assert.equal(response.status, 200);
+	return RevokedMachines.parse(await json(response)).revoked;
+};
+
+const asMachine = (token: MachineToken) => ({
+	authorization: `Bearer ${token}`,
+});
+
+const machineAuthenticates = async (app: App, token: MachineToken) => {
+	const steps = await app.request(paths.machineSteps(newId.run()), {
+		method: "POST",
+		headers: { "content-type": "application/json", ...asMachine(token) },
+		body: JSON.stringify({ steps: [{ kind: "note", text: "hi" }] }),
+	});
+	const result = await app.request(paths.machineResult(newId.run()), {
+		method: "POST",
+		headers: { "content-type": "application/json", ...asMachine(token) },
+		body: JSON.stringify({ kind: "replied", reply: "done" }),
+	});
+	const statuses = [steps.status, result.status];
+	if (statuses.every((status) => status === 404)) return true;
+	assert.deepEqual(statuses, [401, 401]);
+	const jobs = await app.request(paths.machineJobs, {
+		headers: asMachine(token),
+	});
+	await expectError(jobs, 401, "unauthenticated");
+	return false;
+};
+
+const connectMachine = async (app: App, token: MachineToken) => {
+	const response = await app.request(paths.machineJobs, {
+		headers: asMachine(token),
+	});
+	assert.equal(response.status, 200);
+	assert.ok(response.body);
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	const events: MachineEvent[] = [];
+	const closed = (async () => {
+		let buffer = "";
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) return;
+			const frames = `${buffer}${chunk.value}`.split("\n\n");
+			buffer = frames.pop() ?? "";
+			for (const line of frames.flatMap((frame) => frame.split("\n"))) {
+				if (line.startsWith("data: ")) {
+					events.push(MachineEvent.parse(JSON.parse(line.slice(6))));
+				}
+			}
+		}
+	})();
+	return {
+		events,
+		closesWithin: (ms: number) =>
+			Promise.race([closed.then(() => true), sleep(ms).then(() => false)]),
+		disconnect: () => reader.cancel().catch(() => {}),
+	};
+};
+
+test("only an administrator may revoke someone's machines", async (t) => {
+	const { pupa, ana, bo } = await setUp();
+	t.after(() => pupa.close());
+	const anas = await createMachine(ana.client, "Ana's laptop");
+	const bos = await createMachine(bo.client, "Bo's laptop");
+
+	await expectError(
+		await bo.client.post(paths.revokeMachinesOf(ana.user.id)),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await bo.client.post(paths.revokeMachinesOf(bo.user.id)),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await bo.client.post(paths.revokeMachinesOf(newId.user())),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await ana.client.post(paths.revokeMachinesOf(newId.user())),
+		404,
+		"not_found",
+	);
+	await expectError(
+		await clientFor(pupa.app).post(paths.revokeMachinesOf(bo.user.id)),
+		401,
+		"unauthenticated",
+	);
+
+	assert.deepEqual(await machinesOf(ana.client), [anas.machine]);
+	assert.deepEqual(await machinesOf(bo.client), [bos.machine]);
+	assert.equal(await machineAuthenticates(pupa.app, anas.token), true);
+	assert.equal(await machineAuthenticates(pupa.app, bos.token), true);
+	assert.equal(
+		pupa.logged.some((entry) => entry.event === "user.machines_revoked"),
+		false,
+	);
+});
+
+test("revoking a person's machines revokes each of theirs and nobody else's, and answers how many", async (t) => {
+	const { pupa, ana, bo, delivery } = await setUp();
+	t.after(() => pupa.close());
+	const cy = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "cy@example.com",
+		displayName: "Cy",
+	});
+	const bos = [
+		await createMachine(bo.client, "Bo's laptop"),
+		await createMachine(bo.client, "Bo's desktop"),
+	];
+	const bosOld = await createMachine(bo.client, "Bo's old laptop");
+	assert.equal(
+		(await bo.client.delete(paths.machine(bosOld.machine.id))).status,
+		204,
+	);
+	const anas = await createMachine(ana.client, "Ana's laptop");
+	const cys = await createMachine(cy.client, "Cy's laptop");
+
+	assert.equal(await revokeMachinesOf(ana.client, bo.user.id), 2);
+
+	assert.deepEqual(await machinesOf(bo.client), []);
+	for (const { token } of [...bos, bosOld]) {
+		assert.equal(await machineAuthenticates(pupa.app, token), false);
+	}
+	assert.deepEqual(await machinesOf(ana.client), [anas.machine]);
+	assert.deepEqual(await machinesOf(cy.client), [cys.machine]);
+	assert.equal(await machineAuthenticates(pupa.app, anas.token), true);
+	assert.equal(await machineAuthenticates(pupa.app, cys.token), true);
+	assert.deepEqual(
+		pupa.logged
+			.filter((entry) => entry.event === "user.machines_revoked")
+			.map(({ userId, by, count }) => ({ userId, by, count })),
+		[{ userId: bo.user.id, by: ana.user.id, count: 2 }],
+	);
+
+	assert.equal(await revokeMachinesOf(ana.client, bo.user.id), 0);
+	assert.equal(await revokeMachinesOf(ana.client, cy.user.id), 1);
+	assert.equal(await machineAuthenticates(pupa.app, cys.token), false);
+	assert.equal(await machineAuthenticates(pupa.app, anas.token), true);
+});
+
+test("revoking a person's machines drops their connected machine, fails its run in flight, and leaves its agent in the room", async (t) => {
+	const { pupa, ana, bo, delivery } = await setUp();
+	t.after(() => pupa.close());
+	const bos = await createMachine(bo.client, "Bo's laptop");
+	const anas = await createMachine(ana.client, "Ana's laptop");
+	const bosProgram = await connectMachine(pupa.app, bos.token);
+	const anasProgram = await connectMachine(pupa.app, anas.token);
+	t.after(bosProgram.disconnect);
+	t.after(anasProgram.disconnect);
+	const online = async (client: Client) =>
+		(await machinesOf(client)).every((machine) => machine.online);
+	await eventually(
+		async () => (await online(bo.client)) && (await online(ana.client)),
+		"both machines are online",
+	);
+	await addAgent(bo.client, delivery.id, "claude", {
+		kind: "machine",
+		machineId: bos.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(ana.client, delivery.id, "@claude take your time");
+	await eventually(
+		async () => bosProgram.events.some((event) => event.kind === "job"),
+		"the job reaches Bo's machine",
+	);
+
+	assert.equal(await revokeMachinesOf(ana.client, bo.user.id), 1);
+
+	assert.equal(await bosProgram.closesWithin(1000), true);
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Bo's laptop" },
+	});
+	assert.equal(await anasProgram.closesWithin(100), false);
+	assert.equal(await online(ana.client), true);
+
+	await say(ana.client, delivery.id, "@claude are you there?");
+	const later = await readEvents(ana.client, delivery.id, finishedRuns(2));
+	assert.deepEqual(outcomeOf(later, queuedRunIds(later)[1]), {
+		kind: "failed",
+		failure: { reason: "machine-offline", machineName: "Bo's laptop" },
+	});
 });
