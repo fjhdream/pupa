@@ -108,10 +108,11 @@ export const machineRoutes = (
 					heartbeatMs,
 					alive: () => store.machineByToken(tokenHash) !== undefined,
 				},
-				({ push, end }) => {
+				({ push, end, abort }) => {
 					const disconnect = machines.connect(machine.id, {
 						send: (event) => push({ data: JSON.stringify(event) }),
 						close: end,
+						abort,
 					});
 					return {
 						replay: [],

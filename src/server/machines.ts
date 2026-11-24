@@ -33,6 +33,7 @@ type Settlement = MachineResultRequest | { kind: "disconnected" };
 export type MachineConnection = {
 	send(event: MachineEvent): void;
 	close(): void;
+	abort(): void;
 };
 
 type InFlight = {
@@ -84,7 +85,7 @@ export const createMachineHub = () => {
 			const connection = connections.get(machineId);
 			if (connection === undefined) return;
 			disconnect(machineId, connection);
-			connection.close();
+			connection.abort();
 		},
 		dispatch: (
 			{ machineId, machineName }: MachineHost,

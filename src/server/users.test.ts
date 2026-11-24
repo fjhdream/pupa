@@ -13,7 +13,7 @@ import {
 	RevokedMachines,
 	UserList,
 } from "../shared/api.ts";
-import { newId, type UserId } from "../shared/ids.ts";
+import { type MachineId, newId, type UserId } from "../shared/ids.ts";
 import {
 	addAgent,
 	type Client,
@@ -26,6 +26,7 @@ import {
 	json,
 	openEvents,
 	outcomeOf,
+	type Person,
 	password,
 	pausablePasswords,
 	queuedRunIds,
@@ -34,6 +35,7 @@ import {
 	say,
 	sessionCookieOf,
 	setUpAdmin,
+	startedRuns,
 	startPupa,
 	tempDir,
 } from "./testing.ts";
@@ -450,3 +452,77 @@ test("revoking a person's machines drops their connected machine, fails its run 
 		failure: { reason: "machine-offline", machineName: "Bo's laptop" },
 	});
 });
+
+const machineEventsUntilClosed = async (response: Response) => {
+	assert.ok(response.body);
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	const timer = setTimeout(() => void reader.cancel(), 2000);
+	let text = "";
+	try {
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) break;
+			text += chunk.value;
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+	return text
+		.split("\n")
+		.filter((line) => line.startsWith("data: "))
+		.map((line) => MachineEvent.parse(JSON.parse(line.slice(6))));
+};
+
+type Revoke = (people: {
+	admin: Client;
+	owner: Person;
+	machineId: MachineId;
+}) => Promise<Response>;
+
+const revokers: Array<[string, Revoke]> = [
+	[
+		"revoking a machine",
+		({ owner, machineId }) => owner.client.delete(paths.machine(machineId)),
+	],
+	[
+		"revoking a person's machines",
+		({ admin, owner }) => admin.post(paths.revokeMachinesOf(owner.user.id)),
+	],
+];
+
+for (const [how, revoke] of revokers) {
+	test(`${how} ends its stream at once, without the jobs still queued for a slow reader`, async (t) => {
+		const { pupa, ana, bo, delivery } = await setUp();
+		t.after(() => pupa.close());
+		const { machine, token } = await createMachine(bo.client, "Bo's laptop");
+		const stream = await pupa.app.request(paths.machineJobs, {
+			headers: asMachine(token),
+		});
+		assert.equal(stream.status, 200);
+		const handles = ["one", "two", "three", "four"];
+		for (const handle of handles) {
+			await addAgent(bo.client, delivery.id, handle, {
+				kind: "machine",
+				machineId: machine.id,
+				acceptsRoomCommands: true,
+			});
+		}
+		await say(bo.client, delivery.id, handles.map((h) => `@${h}`).join(" "));
+		await readEvents(ana.client, delivery.id, startedRuns(4));
+
+		const revoked = await revoke({
+			admin: ana.client,
+			owner: bo,
+			machineId: machine.id,
+		});
+
+		assert.ok(revoked.ok);
+		const jobs = (await machineEventsUntilClosed(stream)).filter(
+			(event) => event.kind === "job",
+		);
+		assert.ok(
+			jobs.length <= 1,
+			`${jobs.length} of the 4 jobs reached the revoked machine`,
+		);
+	});
+}
