@@ -9,8 +9,8 @@ import { LaptopIcon } from "./icons.tsx";
 import { onlineLabel } from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
 
-const machineCommand = (origin: string, token: string) =>
-	`pnpm machine --server ${origin} --token ${token} --dir <你的项目目录>`;
+const machineCommand = (origin: string) =>
+	`pnpm machine --server ${origin} --dir <你的项目目录>`;
 
 export const Presence = ({ online }: { online: boolean }) => (
 	<span className="presence" data-online={online}>
@@ -200,14 +200,17 @@ const NewMachine = ({
 		<h3 className="new-machine-title">「{created.machine.name}」已添加</h3>
 		<p className="field-hint">
 			在那台电脑上进入 Pupa 的代码目录，运行下面的命令，并把
-			&lt;你的项目目录&gt; 换成 Agent
-			要工作的目录。命令连上后，这台机器显示为在线。
+			&lt;你的项目目录&gt; 换成 Agent 要工作的目录。
 		</p>
 		<CopyBlock
 			label="启动命令"
-			value={machineCommand(window.location.origin, created.token)}
+			value={machineCommand(window.location.origin)}
 			copyLabel="复制命令"
 		/>
+		<p className="field-hint">
+			程序显示 Machine token
+			时，粘贴下面的令牌并按回车。粘贴的内容不会显示出来。程序连上后，这台机器显示为在线。
+		</p>
 		<CopyField label="令牌" value={created.token} copyLabel="复制令牌" />
 		<p className="new-machine-warning">
 			令牌只显示这一次，关掉对话框后就看不到了。弄丢了就撤销这台机器，再添加一台。
