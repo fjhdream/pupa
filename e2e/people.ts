@@ -57,11 +57,10 @@ type People = {
 };
 
 type Machines = {
-	start(command: string): { stop(): Promise<void> };
+	start(command: string, token: string): { stop(): Promise<void> };
 };
 
-const machineCommand =
-	/^pnpm machine --server (\S+) --token (\S+) --dir <你的项目目录>$/;
+const machineCommand = /^pnpm machine --server (\S+) --dir <你的项目目录>$/;
 
 const stopProcess = async (child: ChildProcess) => {
 	if (child.exitCode !== null || child.signalCode !== null) return;
@@ -103,26 +102,19 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 		const children: ChildProcess[] = [];
 		const dirs: string[] = [];
 		await use({
-			start: (command) => {
+			start: (command, token) => {
 				const match = machineCommand.exec(command.trim());
 				if (match === null) throw new Error(`Unexpected command: ${command}`);
-				const [, server = "", token = ""] = match;
+				const [, server = ""] = match;
 				expect(server).toBe(baseURL);
 				const dir = mkdtempSync(join(tmpdir(), "pupa-e2e-machine-"));
 				dirs.push(dir);
 				const child = spawn(
 					process.execPath,
-					[
-						"e2e/machine.ts",
-						"--server",
-						server,
-						"--token",
-						token,
-						"--dir",
-						dir,
-					],
-					{ stdio: ["ignore", "ignore", "inherit"] },
+					["e2e/machine.ts", "--server", server, "--dir", dir],
+					{ stdio: ["pipe", "ignore", "inherit"] },
 				);
+				child.stdin?.end(`${token}\n`);
 				children.push(child);
 				return { stop: () => stopProcess(child) };
 			},

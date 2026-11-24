@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { askForToken } from "../src/machine/ask-token.ts";
 import { runMachine } from "../src/machine/run-machine.ts";
 import { createLogger } from "../src/server/log.ts";
 import { createScriptedRunner } from "../src/server/runners/scripted.ts";
@@ -15,12 +16,17 @@ const Settings = z.object({
 const { values } = parseArgs({
 	options: {
 		server: { type: "string" },
-		token: { type: "string" },
 		dir: { type: "string" },
 		log: { type: "boolean", default: false },
 	},
 });
-const settings = Settings.parse(values);
+const settings = Settings.parse({
+	server: values.server,
+	token:
+		process.env.PUPA_MACHINE_TOKEN ??
+		(await askForToken(process.stdin, process.stderr)),
+	dir: values.dir,
+});
 
 const stopping = new AbortController();
 process.once("SIGINT", () => stopping.abort());

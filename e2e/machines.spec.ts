@@ -29,16 +29,18 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 		.getByRole("figure", { name: "启动命令" })
 		.locator("pre");
 	await expect(command).toHaveText(
-		new RegExp(
-			`^pnpm machine --server http\\S+ --token ${token} --dir <你的项目目录>$`,
-		),
+		/^pnpm machine --server http\S+ --dir <你的项目目录>$/,
+	);
+	await expect(command).not.toContainText(token);
+	await expect(dialog).toContainText(
+		"程序显示 Machine token 时，粘贴下面的令牌并按回车。",
 	);
 	await expect(dialog).toContainText("令牌只显示这一次");
 	const row = dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" });
 	await expect(row).toContainText("离线");
 	await shot(ben.page, "machines-01-created");
 
-	const machine = machines.start((await command.textContent()) ?? "");
+	const machine = machines.start((await command.textContent()) ?? "", token);
 	await expect(row).toContainText("在线");
 	await shot(ben.page, "machines-02-online");
 	await ben.page.emulateMedia({ colorScheme: "dark" });
@@ -61,8 +63,20 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	).toHaveAccessibleDescription(/在线/);
 	await addAgent.getByLabel("名称").fill("Ben 的 Claude");
 	await expect(addAgent.getByLabel("提及名")).toHaveValue("ben-claude");
+	const consent = addAgent.getByRole("checkbox", {
+		name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+	});
+	await expect(addAgent).toContainText(
+		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Claude 额度。",
+	);
+	await expect(consent).not.toBeChecked();
+	const submit = addAgent.getByRole("button", { name: "添加 Agent" });
+	await expect(submit).toBeDisabled();
 	await shot(ben.page, "machines-04-add-agent");
-	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
+	await consent.check();
+	await expect(submit).toBeEnabled();
+	await shot(ben.page, "machines-04b-add-agent-consented");
+	await submit.click();
 	await expect(addAgent).toBeHidden();
 
 	await page.goto(`/d/${delivery.id}`);
