@@ -38,13 +38,31 @@ const failing: AgentRunner = async ({ signal }, emit) => {
 	throw new Error(e2e.failureText);
 };
 
+const denied = createScriptedRunner({
+	steps: [
+		{
+			kind: "tool",
+			callId: "e2e-denied",
+			tool: "Bash",
+			summary: "rm -rf build",
+		},
+		{ kind: "tool-result", callId: "e2e-denied", ok: false },
+	],
+	reply: e2e.deniedReply,
+	stepDelayMs: 0,
+});
+
 const requestSection = (prompt: string) =>
 	prompt.split("Request to act on:").at(-1) ?? "";
 
+const runnerFor = (request: string): AgentRunner => {
+	if (request.includes(e2e.failTrigger)) return failing;
+	if (request.includes(e2e.deniedTrigger)) return denied;
+	return scripted;
+};
+
 const runner: AgentRunner = (request, emit) =>
-	requestSection(request.prompt).includes(e2e.failTrigger)
-		? failing(request, emit)
-		: scripted(request, emit);
+	runnerFor(requestSection(request.prompt))(request, emit);
 
 const pupa = createApp({
 	dataDir,

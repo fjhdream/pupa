@@ -50,6 +50,10 @@ export const pairSteps = (
 	});
 };
 
+export const failedToolCount = (steps: readonly StepView[]): number =>
+	steps.filter((step) => step.kind === "tool" && step.state === "failed")
+		.length;
+
 export const elapsedMs = (run: Run, now: number): number => {
 	const { status } = run;
 	switch (status.kind) {

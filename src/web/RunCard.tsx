@@ -13,6 +13,7 @@ import {
 import { MessageBody } from "./MessageBody.tsx";
 import {
 	elapsedMs,
+	failedToolCount,
 	pairSteps,
 	type StepView,
 	type ToolState,
@@ -180,7 +181,11 @@ export const RunCard = memo(
 			steps.length > 0 ? `${steps.length} 步` : null,
 			startedAt === null ? null : duration(elapsedMs(run, now)),
 		].filter((part) => part !== null);
-		const summary = [`${agentName} ${headline[state]}`, ...meta].join(" · ");
+		const failed = failedToolCount(steps);
+		const warning = over && failed > 0 ? `${failed} 步失败` : null;
+		const summary = [`${agentName} ${headline[state]}`, ...meta, warning]
+			.filter((part) => part !== null)
+			.join(" · ");
 		const title = (
 			<>
 				<span className="run-icon">
@@ -194,6 +199,9 @@ export const RunCard = memo(
 						{part}
 					</span>
 				))}
+				{warning !== null && (
+					<span className="run-meta run-meta-warning">{warning}</span>
+				)}
 			</>
 		);
 		const toggle = () => setExpanded((open) => !open);

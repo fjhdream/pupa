@@ -69,6 +69,24 @@ test("a runner failure shows its error without a click", async ({
 	);
 });
 
+test("a finished run with a failed step says so without a click", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "有一步被拒绝");
+	await page.goto(`/d/${delivery.id}`);
+	await send(page, `@claude ${e2e.deniedTrigger} 清理构建目录`);
+
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "succeeded");
+	await expect(run).toContainText("1 步失败");
+	await expect(timeline(page)).toContainText(e2e.deniedReply);
+	await page.screenshot({
+		path: "e2e/screenshots/scripted-12-failed-step.png",
+		fullPage: true,
+	});
+});
+
 test("each delivery keeps its own timeline", async ({ page, request }) => {
 	const first = await createDelivery(request, "第一个交付");
 	const second = await createDelivery(request, "第二个交付");

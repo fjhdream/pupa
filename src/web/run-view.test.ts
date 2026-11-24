@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { RunStep } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
 import type { Run, RunStatus } from "../shared/room.ts";
-import { elapsedMs, pairSteps } from "./run-view.ts";
+import { elapsedMs, failedToolCount, pairSteps } from "./run-view.ts";
 
 const steps: RunStep[] = [
 	{ kind: "note", text: "先看看目录。" },
@@ -82,4 +82,9 @@ test("counts elapsed time from the start, to now while running and to the end on
 		),
 		0,
 	);
+});
+
+test("counts the tool calls that failed, not the ones still open", () => {
+	assert.equal(failedToolCount(pairSteps(steps, true)), 1);
+	assert.equal(failedToolCount(pairSteps(steps.slice(0, 2), true)), 0);
 });

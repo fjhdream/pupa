@@ -870,6 +870,16 @@ button.run-toggle:hover {
 	content: "·";
 }
 
+.run-meta-warning {
+	color: var(--warning);
+	font-weight: 500;
+}
+
+.run-meta-warning::before {
+	color: var(--text-faint);
+	font-weight: 400;
+}
+
 .run-chevron {
 	display: grid;
 	margin-left: auto;
