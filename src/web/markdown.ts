@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import type { Options } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { Member } from "../shared/events.ts";
 import { findMentions } from "../shared/mentions.ts";
 
@@ -60,12 +61,18 @@ const chipMentions = (node: TreeNode, members: readonly Member[]): void => {
 export const markdownOptions = (
 	mentioned: readonly Member[],
 ): Omit<Options, "children"> => ({
-	remarkPlugins:
-		mentioned.length === 0
-			? []
-			: [() => (tree: TreeNode) => chipMentions(tree, mentioned)],
+	remarkPlugins: [
+		remarkGfm,
+		() => (tree: TreeNode) => chipMentions(tree, mentioned),
+	],
 	components: {
 		a: ({ node: _node, ...props }) =>
 			createElement("a", { ...props, target: "_blank", rel: "noreferrer" }),
+		table: ({ node: _node, ...props }) =>
+			createElement(
+				"div",
+				{ className: "table-scroll" },
+				createElement("table", props),
+			),
 	},
 });

@@ -49,3 +49,18 @@ test("opens links in a new tab and drops script URLs", () => {
 		'<p><a href="https://example.com" target="_blank" rel="noreferrer">docs</a> <a href="" target="_blank" rel="noreferrer">bad</a></p>',
 	);
 });
+
+test("renders a GFM table inside a scroll wrapper, and strikethrough", () => {
+	assert.equal(
+		render("| 文件 | 状态 |\n| --- | --- |\n| a.ts | 通过 |"),
+		'<div class="table-scroll"><table><thead><tr><th>文件</th><th>状态</th></tr></thead><tbody><tr><td>a.ts</td><td>通过</td></tr></tbody></table></div>',
+	);
+	assert.equal(render("~~旧方案~~"), "<p><del>旧方案</del></p>");
+});
+
+test("links a bare URL and still chips a mention beside it", () => {
+	assert.equal(
+		render("@claude 看 https://example.com/a"),
+		'<p><span class="mention mention-agent" title="Claude · @claude">@claude</span> 看 <a href="https://example.com/a" target="_blank" rel="noreferrer">https://example.com/a</a></p>',
+	);
+});

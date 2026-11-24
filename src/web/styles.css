@@ -721,6 +721,35 @@ select {
 	color: var(--text-muted);
 }
 
+.prose .table-scroll {
+	margin: 0 0 8px;
+	overflow-x: auto;
+	scrollbar-width: thin;
+}
+
+.prose table {
+	margin: 0;
+	border-collapse: collapse;
+	overflow-wrap: break-word;
+	font-size: 13px;
+}
+
+.prose :where(th, td) {
+	padding: 5px 10px;
+	border: 1px solid var(--border);
+	text-align: left;
+	vertical-align: top;
+}
+
+.prose th {
+	background: var(--surface-sunken);
+	font-weight: 600;
+}
+
+.prose del {
+	color: var(--text-faint);
+}
+
 .prose hr {
 	margin: 12px 0;
 	border: 0;
