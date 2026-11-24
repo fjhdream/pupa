@@ -23,6 +23,7 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { machineRoutes } from "./routes/machines.ts";
+import { userRoutes } from "./routes/users.ts";
 import { createRunScheduler, type Runners, type RunScheduler } from "./runs.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
 import { openStore, type Store } from "./store.ts";
@@ -196,6 +197,7 @@ export const createApp = (options: AppOptions): PupaApp => {
 	deliveryRoutes(app, services);
 	inviteRoutes(app, services);
 	machineRoutes(app, services);
+	userRoutes(app, services);
 	app.all("/api/*", notFound);
 
 	if (existsSync(join(webRoot, "index.html"))) {

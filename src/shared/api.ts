@@ -64,6 +64,17 @@ export type LoginRequest = z.infer<typeof LoginRequest>;
 
 export const SignedIn = z.object({ user: User });
 
+export const UserList = z.object({ users: z.array(User) });
+
+export const PasswordReset = z.object({ temporaryPassword: NewPassword });
+export type PasswordReset = z.infer<typeof PasswordReset>;
+
+export const ChangePasswordRequest = z.object({
+	current: z.string().min(1).max(200),
+	next: NewPassword,
+});
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequest>;
+
 export const Delivery = z.object({
 	id: DeliveryId,
 	title: z.string().min(1),
@@ -212,6 +223,9 @@ export const paths = {
 	setup: "/api/setup",
 	login: "/api/login",
 	logout: "/api/logout",
+	password: "/api/password",
+	users: "/api/users",
+	passwordReset: (id: UserId) => `/api/users/${id}/password-reset`,
 	deliveries: "/api/deliveries",
 	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
 	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,

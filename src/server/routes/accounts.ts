@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
 import {
+	ChangePasswordRequest,
 	LoginRequest,
 	paths,
 	type Session,
@@ -12,7 +13,7 @@ import {
 import { newId } from "../../shared/ids.ts";
 import type { Services } from "../app.ts";
 import { isSetupCode } from "../auth.ts";
-import { fail, parseBody } from "../http.ts";
+import { fail, parseBody, unauthenticated } from "../http.ts";
 
 const setupDone = (c: Context) =>
 	fail(c, 409, "setup_done", "This server already has an administrator.");
@@ -109,6 +110,31 @@ export const accountRoutes = (
 		paths.logout,
 		sessions.required((c) => {
 			sessions.end(c);
+			return c.body(null, 204);
+		}),
+	);
+
+	app.post(
+		paths.password,
+		sessions.required(async (c, user, session) => {
+			const body = await parseBody(c, ChangePasswordRequest);
+			if (!body.ok) return body.response;
+			const account = store.accountById(user.id);
+			if (account === undefined) return unauthenticated(c);
+			const valid = await throttle.attempt(user.email, () =>
+				passwords.verify(body.value.current, account.passwordHash),
+			);
+			if (!valid) {
+				return fail(
+					c,
+					401,
+					"invalid_credentials",
+					"The current password is wrong.",
+				);
+			}
+			store.setPasswordHash(user.id, await passwords.hash(body.value.next));
+			sessions.endAllOf(user.id, session);
+			log.info("user.password_changed", { userId: user.id });
 			return c.body(null, 204);
 		}),
 	);

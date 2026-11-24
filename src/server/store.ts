@@ -263,6 +263,11 @@ export const openStore = (path: string) => {
 			"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 		),
 		userByEmail: db.prepare("SELECT * FROM users WHERE email = ?"),
+		userById: db.prepare("SELECT * FROM users WHERE id = ?"),
+		users: db.prepare("SELECT * FROM users ORDER BY created_at, rowid"),
+		setPasswordHash: db.prepare(
+			"UPDATE users SET password_hash = ? WHERE id = ?",
+		),
 		insertSession: db.prepare(
 			"INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
 		),
@@ -346,6 +351,13 @@ export const openStore = (path: string) => {
 		},
 		accountByEmail: (email: Email): Account | undefined =>
 			optional(statements.userByEmail.get(email), (row) => UserRow.parse(row)),
+		accountById: (id: UserId): Account | undefined =>
+			optional(statements.userById.get(id), (row) => UserRow.parse(row)),
+		users: (): User[] =>
+			statements.users.all().map((row) => UserRow.parse(row).user),
+		setPasswordHash: (id: UserId, passwordHash: string) => {
+			statements.setPasswordHash.run(passwordHash, id);
+		},
 		insertSession: (session: {
 			tokenHash: string;
 			userId: UserId;

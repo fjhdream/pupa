@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { PasswordReset, paths, UserList } from "../shared/api.ts";
+import { newId } from "../shared/ids.ts";
+import {
+	type Client,
+	clientFor,
+	createDelivery,
+	expectError,
+	inviteToJoin,
+	json,
+	openEvents,
+	password,
+	readUntilClosed,
+	sessionCookieOf,
+	setUpAdmin,
+	startPupa,
+} from "./testing.ts";
+
+const signIn = async (
+	app: Parameters<typeof clientFor>[0],
+	email: string,
+	secret: string,
+) => {
+	const response = await clientFor(app).post(paths.login, {
+		email,
+		password: secret,
+	});
+	return response.status === 200
+		? clientFor(app, sessionCookieOf(response))
+		: response.status;
+};
+
+const signedIn = async (client: Client) =>
+	(await client.get(paths.deliveries)).status === 200;
+
+const setUp = async () => {
+	const pupa = startPupa();
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	return { pupa, ana, bo, delivery };
+};
+
+test("an administrator lists every account, and nobody else may", async (t) => {
+	const { pupa, ana, bo } = await setUp();
+	t.after(() => pupa.close());
+
+	const response = await ana.client.get(paths.users);
+
+	assert.equal(response.status, 200);
+	assert.deepEqual(UserList.parse(await json(response)).users, [
+		ana.user,
+		bo.user,
+	]);
+	await expectError(await bo.client.get(paths.users), 403, "forbidden");
+	await expectError(
+		await clientFor(pupa.app).get(paths.users),
+		401,
+		"unauthenticated",
+	);
+});
+
+test("a password reset answers a temporary password once and ends every session of that person", async (t) => {
+	const { pupa, ana, bo, delivery } = await setUp();
+	t.after(() => pupa.close());
+	const boElsewhere = await signIn(pupa.app, "bo@example.com", password);
+	assert.ok(typeof boElsewhere !== "number");
+	const bosStream = await openEvents(bo.client, delivery.id);
+
+	await expectError(
+		await bo.client.post(paths.passwordReset(ana.user.id)),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await ana.client.post(paths.passwordReset(newId.user())),
+		404,
+		"not_found",
+	);
+	const response = await ana.client.post(paths.passwordReset(bo.user.id));
+
+	assert.equal(response.status, 200);
+	const { temporaryPassword } = PasswordReset.parse(await json(response));
+	await readUntilClosed(bosStream, 1000);
+	assert.equal(await signedIn(bo.client), false);
+	assert.equal(await signedIn(boElsewhere), false);
+	assert.equal(await signedIn(ana.client), true);
+	assert.equal(await signIn(pupa.app, "bo@example.com", password), 401);
+	const withTemporary = await signIn(
+		pupa.app,
+		"bo@example.com",
+		temporaryPassword,
+	);
+	assert.ok(typeof withTemporary !== "number");
+	assert.equal(await signedIn(withTemporary), true);
+});
+
+test("changing one's password needs the current one and ends one's other sessions", async (t) => {
+	const { pupa, bo, delivery } = await setUp();
+	t.after(() => pupa.close());
+	const other = await signIn(pupa.app, "bo@example.com", password);
+	assert.ok(typeof other !== "number");
+	const othersStream = await openEvents(other, delivery.id);
+	const next = "a brand new passphrase";
+
+	await expectError(
+		await bo.client.post(paths.password, { current: "not it", next }),
+		401,
+		"invalid_credentials",
+	);
+	await expectError(
+		await bo.client.post(paths.password, { current: password, next: "short" }),
+		400,
+		"invalid_request",
+	);
+	assert.equal(await signedIn(other), true);
+	const changed = await bo.client.post(paths.password, {
+		current: password,
+		next,
+	});
+
+	assert.equal(changed.status, 204);
+	await readUntilClosed(othersStream, 1000);
+	assert.equal(await signedIn(bo.client), true);
+	assert.equal(await signedIn(other), false);
+	assert.equal(await signIn(pupa.app, "bo@example.com", password), 401);
+	assert.notEqual(await signIn(pupa.app, "bo@example.com", next), 401);
+	await expectError(
+		await clientFor(pupa.app).post(paths.password, { current: next, next }),
+		401,
+		"unauthenticated",
+	);
+});
