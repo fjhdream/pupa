@@ -19,6 +19,7 @@ import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
+import { paths, Session } from "../../src/shared/api.ts";
 import { DeliveryId } from "../../src/shared/ids.ts";
 import type { CommandName, FlagName, Flags } from "./catalog.ts";
 import {
@@ -44,8 +45,10 @@ import {
 } from "./page-scripts.ts";
 import { CpuProfile, formatProfile, summarizeProfile } from "./profile.ts";
 import {
+	administrator,
 	Call,
 	codeHash,
+	defaultPassword,
 	endSessionProcesses,
 	type Frame,
 	isSessionProcess,
@@ -183,7 +186,7 @@ const answers = async (url: string) => {
 	try {
 		const signal = AbortSignal.timeout(3000);
 		const [api, page] = await Promise.all([
-			fetch(`${url}/api/deliveries`, { signal }),
+			fetch(`${url}${paths.session}`, { signal }),
 			fetch(`${url}/`, { signal }),
 		]);
 		return api.ok && page.ok;
@@ -192,8 +195,25 @@ const answers = async (url: string) => {
 	}
 };
 
-const describeState = (state: PageState) =>
+const describeAccount = (session: Session | null) => {
+	if (session === null) return "account unknown";
+	switch (session.state) {
+		case "setup":
+			return "no account yet";
+		case "anonymous":
+			return "signed out";
+		case "signed-in":
+			return `signed in as ${session.user.email}`;
+		default: {
+			const _exhaustive: never = session;
+			return _exhaustive;
+		}
+	}
+};
+
+const describeState = (state: PageState, session: Session | null) =>
 	[
+		describeAccount(session),
 		`at ${state.route}`,
 		state.heading === null ? null : `"${state.heading}"`,
 		state.messages === 0 ? null : `${state.messages} messages`,
@@ -295,7 +315,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const apiAnswers = () =>
 		apiUrl === null
 			? Promise.resolve(true)
-			: fetch(`${apiUrl}/api/deliveries`, {
+			: fetch(`${apiUrl}${paths.session}`, {
 					signal: AbortSignal.timeout(2000),
 				}).then(
 					(response) => response.ok,
@@ -329,7 +349,6 @@ export const runDaemon = async (options: DaemonOptions) => {
 						...process.env,
 						PORT: String(apiPort),
 						PUPA_DATA_DIR: dataDir,
-						PUPA_USER_NAME: "Operator",
 					},
 				},
 			),
@@ -485,8 +504,38 @@ export const runDaemon = async (options: DaemonOptions) => {
 		});
 	});
 
+	const readSession = async () => {
+		try {
+			const response = await context.request.get(`${appUrl}${paths.session}`, {
+				timeout: 3000,
+			});
+			return Session.parse(await response.json());
+		} catch {
+			return null;
+		}
+	};
+
+	const signInAdministrator = async () => {
+		const session = await readSession();
+		if (session?.state === "signed-in") return;
+		const response =
+			session?.state === "setup"
+				? await context.request.post(`${appUrl}${paths.setup}`, {
+						data: { ...administrator, password: defaultPassword },
+					})
+				: await context.request.post(`${appUrl}${paths.login}`, {
+						data: { email: administrator.email, password: defaultPassword },
+					});
+		if (!response.ok()) {
+			throw new Error(
+				`Could not sign in as ${administrator.email}: ${response.status()} ${await response.text()}`,
+			);
+		}
+	};
+
 	const counters = await context.newCDPSession(page);
 	await counters.send("Performance.enable");
+	if (target.kind === "managed") await signInAdministrator().catch(abandon);
 	await page.goto(`${appUrl}/`).catch(abandon);
 
 	const perf: {
@@ -511,7 +560,9 @@ export const runDaemon = async (options: DaemonOptions) => {
 		const seenNetwork = networkFeed.count();
 		await work();
 		await quiet(150, 1500);
-		io.out(describeState(await page.evaluate(readPageState)));
+		io.out(
+			describeState(await page.evaluate(readPageState), await readSession()),
+		);
 		for (const entry of consoleFeed.since(seenConsole).filter(isProblem)) {
 			io.out(`console ${formatConsole(entry)}`);
 		}
@@ -543,6 +594,19 @@ export const runDaemon = async (options: DaemonOptions) => {
 		return server;
 	};
 
+	const onApp = (given: string) => {
+		if (given.startsWith("/")) return `${appUrl}${given}`;
+		if (
+			URL.canParse(given) &&
+			new URL(given).origin === new URL(appUrl).origin
+		) {
+			return given;
+		}
+		throw new Failure(
+			`Pass a path such as /d/<dlv_id>, or a link on ${appUrl}, the app this session drives.`,
+		);
+	};
+
 	const showSidebar = async () => {
 		const opener = page
 			.getByRole("button", { name: "打开交付列表" })
@@ -553,11 +617,13 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const handlers = {
 		info: async ({ flags, out }) => {
 			const state = await page.evaluate(readPageState);
+			const session = await readSession();
 			const requests = networkFeed.all();
 			const facts = {
 				session: name,
 				target,
 				appUrl,
+				account: session,
 				browser: headed ? "headed" : "headless",
 				page: state,
 				console: {
@@ -591,9 +657,16 @@ export const runDaemon = async (options: DaemonOptions) => {
 			);
 			out(`app        ${appUrl}`);
 			out(
+				`account    ${describeAccount(session)}${
+					session?.state === "signed-in"
+						? `, ${session.user.displayName}${session.user.isAdmin ? ", administrator" : ""}`
+						: ""
+				}`,
+			);
+			out(
 				`browser    ${facts.browser} Chrome, ${state.viewport}, ${state.dark ? "dark" : "light"}`,
 			);
-			out(`page       ${describeState(state)}`);
+			out(`page       ${describeState(state, session)}`);
 			out(
 				`console    ${facts.console.messages} messages, ${facts.console.problems} errors`,
 			);
@@ -648,6 +721,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		home: (io) => act(io, () => page.goto(`${appUrl}/`)),
+
+		open: (io) => {
+			const url = onApp(io.args[0] ?? "");
+			return act(io, () => page.goto(url));
+		},
 
 		"new-delivery": async (io) => {
 			const title = textFlag(io.flags, "title");
@@ -727,6 +805,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		"add-agent": async (io) => {
 			const dialog = page.getByRole("dialog", { name: "添加 Agent" });
 			let added = true;
+			const placing = { missing: "" };
 			await act(io, async () => {
 				await page
 					.locator(".room-header")
@@ -746,12 +825,151 @@ export const runDaemon = async (options: DaemonOptions) => {
 						.getByLabel("模型")
 						.selectOption(models.get(model) ?? model);
 				}
+				const on = textFlag(io.flags, "on");
+				if (on !== undefined) {
+					const places = dialog.getByRole("group", { name: "运行位置" });
+					await places
+						.getByText("正在载入你的机器…")
+						.waitFor({ state: "hidden" });
+					const place = places.getByRole("radio", {
+						name: on === "server" ? "服务器" : on,
+						exact: true,
+					});
+					if ((await place.count()) === 0) {
+						const offered = await places
+							.getByRole("radio")
+							.evaluateAll((radios) =>
+								radios.map(
+									(radio) =>
+										document.getElementById(
+											radio.getAttribute("aria-labelledby") ?? "",
+										)?.textContent ?? "",
+								),
+							);
+						placing.missing = `There is no place named ${on}. The dialog offers: ${offered.join(", ") || "none"}.`;
+						await page.keyboard.press("Escape");
+						return;
+					}
+					await place.check();
+				}
 				await dialog.getByRole("button", { name: "添加 Agent" }).click();
 				await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
 					added = false;
 				});
 			});
+			if (placing.missing !== "") throw new Failure(placing.missing);
 			if (!added) throw new Failure("The agent was not added.");
+		},
+
+		"sign-in": async (io) => {
+			const card = page.getByRole("region", { name: "登录 Pupa" });
+			if (!(await card.isVisible())) {
+				const session = await readSession();
+				throw new Failure(
+					session?.state === "signed-in"
+						? `This page is ${describeAccount(session)}. Run sign-out first.`
+						: "The page does not show the sign-in screen. Run open / first, or join for an invite link.",
+				);
+			}
+			let signedIn = true;
+			await act(io, async () => {
+				await card.getByLabel("邮箱").fill(io.args[0] ?? "");
+				await card
+					.getByLabel("密码")
+					.fill(textFlag(io.flags, "password") ?? defaultPassword);
+				await card.getByRole("button", { name: "登录", exact: true }).click();
+				await card.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {
+					signedIn = false;
+				});
+			});
+			if (!signedIn) throw new Failure("The sign-in did not go through.");
+		},
+
+		"sign-out": async (io) => {
+			await showSidebar();
+			const button = page
+				.getByRole("button", { name: "退出登录" })
+				.filter({ visible: true });
+			if ((await button.count()) === 0) {
+				throw new Failure("The page shows no 退出登录 button.");
+			}
+			let left = true;
+			await act(io, async () => {
+				await button.first().click();
+				await button
+					.first()
+					.waitFor({ state: "detached", timeout: 5000 })
+					.catch(() => {
+						left = false;
+					});
+			});
+			if (!left) throw new Failure("The sign-out did not go through.");
+		},
+
+		invite: async (io) => {
+			const opener = page
+				.locator(".room-header")
+				.getByRole("button", { name: "邀请成员" });
+			if ((await opener.count()) === 0) {
+				throw new Failure(
+					"The page shows no 邀请成员 button. Open a room you own: only a delivery's owner invites.",
+				);
+			}
+			const dialog = page.getByRole("dialog", { name: "邀请成员" });
+			const made = { link: "" };
+			await act(io, async () => {
+				await opener.click();
+				await dialog.getByLabel("邮箱").fill(io.args[0] ?? "");
+				await dialog.getByRole("button", { name: "生成邀请链接" }).click();
+				made.link = await dialog
+					.getByRole("textbox", { name: "邀请链接" })
+					.inputValue({ timeout: 5000 })
+					.catch(() => "");
+				if (made.link !== "") {
+					await dialog.getByRole("button", { name: "完成" }).click();
+				}
+			});
+			if (made.link === "") throw new Failure("No invite link was made.");
+			io.out(`link ${made.link}`);
+		},
+
+		join: async (io) => {
+			const link = onApp(io.args[0] ?? "");
+			if (!/^\/invite\/[^/]+\/?$/.test(new URL(link).pathname)) {
+				throw new Failure("Pass an invite link, /invite/<token>.");
+			}
+			const password = textFlag(io.flags, "password") ?? defaultPassword;
+			const outcome = { problem: "" };
+			await act(io, async () => {
+				await page.goto(link);
+				await page.locator("h1").first().waitFor();
+				const signUp = page.getByRole("button", { name: "创建账号并加入" });
+				const signIn = page.getByRole("button", { name: "登录并加入" });
+				const join = page.getByRole("button", { name: "加入交付" });
+				if ((await signUp.count()) > 0) {
+					const email = await page.getByLabel("邮箱").inputValue();
+					await page
+						.getByLabel("名字", { exact: true })
+						.fill(textFlag(io.flags, "name") ?? email.split("@")[0] ?? email);
+					await page.getByLabel("密码", { exact: true }).fill(password);
+					await signUp.click();
+				} else if ((await signIn.count()) > 0) {
+					await page.getByLabel("密码", { exact: true }).fill(password);
+					await signIn.click();
+				} else if ((await join.count()) > 0) {
+					await join.click();
+				} else {
+					outcome.problem = "The invite page offers no way to join.";
+					return;
+				}
+				await page
+					.getByRole("log", { name: "交付动态" })
+					.waitFor({ timeout: 5000 })
+					.catch(() => {
+						outcome.problem = "The join did not go through.";
+					});
+			});
+			if (outcome.problem !== "") throw new Failure(outcome.problem);
 		},
 
 		scroll: async ({ args, flags, out }) => {

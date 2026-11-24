@@ -1,3 +1,5 @@
+import { administrator, defaultPassword } from "./session.ts";
+
 export const stringFlags = [
 	"session",
 	"url",
@@ -15,6 +17,8 @@ export const stringFlags = [
 	"depth",
 	"filter",
 	"nth",
+	"password",
+	"on",
 ] as const;
 
 export const booleanFlags = [
@@ -41,6 +45,7 @@ export type Flags = Partial<Record<FlagName, string | boolean>>;
 export const groups = [
 	"Inspection",
 	"Navigation",
+	"People",
 	"Interaction",
 	"Performance",
 	"Streaming",
@@ -94,6 +99,13 @@ export const catalog = {
 		args: [0, 0],
 		flags: [],
 	},
+	open: {
+		group: "Navigation",
+		usage: "open <path | link>",
+		summary: "open a route of the app, such as /d/<dlv_id> or /invite/<token>",
+		args: [1, 1],
+		flags: [],
+	},
 	"new-delivery": {
 		group: "Navigation",
 		usage: "new-delivery --title t [--brief b] [--workspace dir]",
@@ -111,10 +123,39 @@ export const catalog = {
 	"add-agent": {
 		group: "Navigation",
 		usage:
-			"add-agent [--name n] [--handle h] [--model haiku|sonnet|opus|fable]",
-		summary: "add an agent to the open room through the dialog",
+			"add-agent [--name n] [--handle h] [--model haiku|sonnet|opus|fable] [--on p]",
+		summary:
+			"add an agent to the open room. --on is server or a machine's name",
 		args: [0, 0],
-		flags: ["name", "handle", "model"],
+		flags: ["name", "handle", "model", "on"],
+	},
+	"sign-in": {
+		group: "People",
+		usage: "sign-in <email> [--password p]",
+		summary: "sign in from the sign-in screen",
+		args: [1, 1],
+		flags: ["password"],
+	},
+	"sign-out": {
+		group: "People",
+		usage: "sign-out",
+		summary: "sign out with the sidebar's 退出登录",
+		args: [0, 0],
+		flags: [],
+	},
+	invite: {
+		group: "People",
+		usage: "invite <email>",
+		summary: "invite an email to the open room and print the invite link",
+		args: [1, 1],
+		flags: [],
+	},
+	join: {
+		group: "People",
+		usage: "join <link> [--name n] [--password p]",
+		summary: "open an invite link, create the account or sign in, and join",
+		args: [1, 1],
+		flags: ["name", "password"],
 	},
 	scroll: {
 		group: "Navigation",
@@ -289,9 +330,12 @@ export const help = () => {
 		"",
 		...sections.flatMap((section) => [section, ""]),
 		"The first command starts a session: a managed dev server with a scripted",
-		"agent, and a headless Chrome on it. These flags choose another session:",
+		"agent, and a headless Chrome on it, signed in as the administrator",
+		`${administrator.displayName} <${administrator.email}>. Accounts that pupa-ctl creates or signs`,
+		`in to use the password ${defaultPassword} unless you pass --password.`,
+		"These flags choose another session:",
 		"  --live        managed server that runs real Claude Code",
-		"  --url <url>   attach to an app that is already running",
+		"  --url <url>   attach to an app that is already running. It creates no account",
 		"  --headed      show the browser window",
 		"  --session <n> name the session, to run several side by side",
 	].join("\n");
