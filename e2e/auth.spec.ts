@@ -1,7 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
-import { signedOut } from "./people.ts";
+import { expect, signedOut, test } from "./people.ts";
 import { composer, createDelivery, roomTitle, shot } from "./room.ts";
 
 test.use({ storageState: signedOut });
@@ -46,22 +46,77 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await expect(signInCard(page)).toBeVisible();
 });
 
-test("too many failed sign-ins for one email are refused for a while", async ({
+test("wrong passwords in a row make the next sign-in wait, the form says it is checking, and the right password still signs in", async ({
 	page,
+	request,
+	people,
 }) => {
+	const asAna = await request.post(paths.login, {
+		data: { email: e2e.ana.email, password: e2e.password },
+	});
+	expect(asAna.status()).toBe(200);
+	const wen = await people.join(
+		await createDelivery(request, "登录要等一会儿"),
+		"Wen Li",
+	);
+
 	await page.goto("/");
-	const alert = signInCard(page).getByRole("alert");
-	await page.getByLabel("邮箱").fill("mallory@example.com");
-	for (let attempt = 1; attempt <= 5; attempt += 1) {
+	const card = signInCard(page);
+	await page.getByLabel("邮箱").fill(wen.email);
+	for (let attempt = 1; attempt <= 6; attempt += 1) {
 		await page.getByLabel("密码").fill(`guess number ${attempt}`);
 		await page.getByRole("button", { name: "登录", exact: true }).click();
-		await expect(alert).toHaveText("邮箱或密码不对。");
+		await expect(card.getByRole("alert")).toHaveText("邮箱或密码不对。");
 	}
-	await page.getByLabel("密码").fill("one more guess");
+
+	await page.getByLabel("密码").fill(e2e.password);
 	await page.getByRole("button", { name: "登录", exact: true }).click();
-	await expect(alert).toHaveText(
-		"这个邮箱登录失败的次数太多了，请 10 分钟后再试。",
+	await expect(card.getByRole("button", { name: "正在登录…" })).toBeDisabled();
+	await expect(card.getByRole("status")).toHaveText(
+		"Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。",
 	);
+	await shot(page, "auth-06-checking");
+	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
+		wen.email,
+	);
+});
+
+test("when other computers can reach the server, first run asks for the setup code and sends it", async ({
+	page,
+}) => {
+	await page.route(paths.session, (route) =>
+		route.fulfill({ json: { state: "setup", needsCode: true } }),
+	);
+	const sent: unknown[] = [];
+	await page.route(paths.setup, async (route) => {
+		sent.push(route.request().postDataJSON());
+		await route.fulfill({
+			status: 403,
+			json: { error: { code: "forbidden", message: "Wrong setup code." } },
+		});
+	});
+
+	await page.goto("/");
+	const setup = page.getByRole("region", { name: "创建管理员账号" });
+	await expect(setup).toContainText("server.setup_code");
+	await page.getByLabel("邮箱").fill("first@example.com");
+	await page.getByLabel("名字", { exact: true }).fill("First Admin");
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	const submit = page.getByRole("button", { name: "创建并进入" });
+	await expect(submit).toBeDisabled();
+
+	await page.getByLabel("设置码").fill("ABCD-EFGH-JKLM");
+	await submit.click();
+	await expect(setup.getByRole("alert")).toHaveText(
+		"设置码不对。请从服务器日志里 server.setup_code 那一行重新复制，注意用最近一次启动时的那个。",
+	);
+	expect(sent).toEqual([
+		expect.objectContaining({
+			email: "first@example.com",
+			code: "ABCD-EFGH-JKLM",
+		}),
+	]);
+	await shot(page, "auth-07-setup-code");
 });
 
 test("a session that ends elsewhere sends the next action back to sign-in", async ({

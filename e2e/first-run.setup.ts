@@ -11,6 +11,7 @@ test("the first visitor creates the administrator and lands in the app", async (
 	const setup = page.getByRole("region", { name: "创建管理员账号" });
 	await expect(setup).toBeVisible();
 	await expect(page.getByLabel("邮箱")).toBeEditable();
+	await expect(page.getByLabel("设置码")).toHaveCount(0);
 
 	await page.getByLabel("邮箱").fill(e2e.ana.email);
 	await page.getByLabel("名字", { exact: true }).fill(e2e.ana.displayName);
