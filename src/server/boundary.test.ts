@@ -188,7 +188,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 	const ana = await setUpAdmin(pupa.app);
 	const { machine, token } = await createMachine(ana.client);
 	const runId = newId.run();
-	const steps = { steps: [{ kind: "note", text: "hi" }] };
+	const steps = { batch: 0, steps: [{ kind: "note", text: "hi" }] };
 	const asMachine = (authorization: string | undefined) => {
 		const headers = {
 			"content-type": "application/json",

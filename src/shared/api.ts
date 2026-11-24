@@ -191,6 +191,7 @@ export const MachineEvent = z.discriminatedUnion("kind", [
 export type MachineEvent = z.infer<typeof MachineEvent>;
 
 export const MachineStepsRequest = z.object({
+	batch: z.int().nonnegative(),
 	steps: z.array(RunStep).min(1),
 });
 export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;

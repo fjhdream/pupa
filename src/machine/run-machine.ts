@@ -7,6 +7,7 @@ import {
 	MachineEvent,
 	type MachineJob,
 	type MachineResultRequest,
+	type MachineStepsRequest,
 	type MachineToken,
 	paths,
 } from "../shared/api.ts";
@@ -132,14 +133,18 @@ const failure = (detail: string): MachineResultRequest => ({
 	failure: { reason: "agent", detail },
 });
 
-const createStepSender = (send: (steps: RunStep[]) => Promise<unknown>) => {
+const createStepSender = (
+	send: (request: MachineStepsRequest) => Promise<unknown>,
+) => {
 	let waiting: RunStep[] = [];
+	let batch = 0;
 	let flight: Promise<void> | undefined;
 	const pump = async () => {
 		while (waiting.length > 0) {
-			const batch = waiting;
+			const steps = waiting;
 			waiting = [];
-			await send(batch);
+			await send({ batch, steps });
+			batch += 1;
 		}
 		flight = undefined;
 	};
@@ -242,8 +247,8 @@ export const runMachine = async ({
 		jobSignal: AbortSignal,
 		dropConnection: () => void,
 	) => {
-		const steps = createStepSender((batch) =>
-			post(paths.machineSteps(job.runId), { steps: batch }),
+		const steps = createStepSender((request) =>
+			post(paths.machineSteps(job.runId), request),
 		);
 		log.info("machine.job_started", { runId: job.runId });
 		const result = await hidingWorkspace(runners[job.agent.runner])(

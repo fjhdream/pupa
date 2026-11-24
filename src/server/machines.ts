@@ -2,6 +2,7 @@ import type {
 	MachineEvent,
 	MachineJob,
 	MachineResultRequest,
+	MachineStepsRequest,
 } from "../shared/api.ts";
 import type { AgentHost, RunStep } from "../shared/events.ts";
 import type { MachineId, RunId } from "../shared/ids.ts";
@@ -37,6 +38,7 @@ export type MachineConnection = {
 type InFlight = {
 	machineId: MachineId;
 	connection: MachineConnection;
+	nextBatch: number;
 	emit: (step: RunStep) => void;
 	settle: (settlement: Settlement) => void;
 };
@@ -110,6 +112,7 @@ export const createMachineHub = () => {
 				inFlight.set(job.runId, {
 					machineId,
 					connection,
+					nextBatch: 0,
 					emit,
 					settle: (settlement) => {
 						inFlight.delete(job.runId);
@@ -136,10 +139,12 @@ export const createMachineHub = () => {
 		steps: (
 			machineId: MachineId,
 			runId: RunId,
-			steps: readonly RunStep[],
+			{ batch, steps }: MachineStepsRequest,
 		): boolean => {
 			const job = jobOf(machineId, runId);
 			if (job === undefined) return false;
+			if (batch < job.nextBatch) return true;
+			job.nextBatch = batch + 1;
 			for (const step of steps) job.emit(step);
 			return true;
 		},

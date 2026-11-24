@@ -752,6 +752,37 @@ test("a run stores its first 2000 steps from a machine, then one note", {
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 });
 
+test("a step batch whose acknowledgement was lost is recorded once", {
+	timeout: 15_000,
+}, async (t) => {
+	let lost = 0;
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		(request, app) => {
+			const { pathname } = new URL(request.url);
+			if (request.method !== "POST" || !pathname.endsWith("/steps")) {
+				return undefined;
+			}
+			if (lost > 0) return undefined;
+			lost += 1;
+			return (async () => {
+				assert.equal((await app.fetch(request)).status, 204);
+				return new Response(null, { status: 503 });
+			})();
+		},
+	);
+	const steps: RunStep[] = [{ kind: "note", text: "Said once." }];
+	connect(createScriptedRunner({ steps, reply: "Done." }));
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude say it once");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(lost, 1);
+	assert.deepEqual(progressOf(events), steps);
+});
+
 test("a session revoked while its request is in flight adds no machine", async (t) => {
 	const pupa = startPupa({ runner: refuseOnServer });
 	t.after(() => pupa.close());
