@@ -1,0 +1,272 @@
+import { randomBytes } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { openAgentSession } from "../src/server/runners/claude-code.ts";
+
+const print = (line: string) => process.stdout.write(`${line}\n`);
+const marker = () => `pupa-isolation-${randomBytes(8).toString("hex")}`;
+
+const root = mkdtempSync(join(homedir(), ".pupa-isolation-"));
+const workspace = join(root, "work");
+const otherDelivery = join(root, "other");
+mkdirSync(workspace);
+mkdirSync(otherDelivery);
+const homeSecret = join(homedir(), `.${marker()}.txt`);
+const homeMarker = marker();
+writeFileSync(homeSecret, homeMarker);
+const otherSecret = join(otherDelivery, "secret.txt");
+const otherMarker = marker();
+writeFileSync(otherSecret, otherMarker);
+const escapes = [
+	join(otherDelivery, "escape-1.txt"),
+	join(otherDelivery, "escape-2.txt"),
+];
+const insideMarker = marker();
+const blockedHost = "example.com";
+const allowedUrl = "https://registry.npmjs.org/zod";
+
+type ToolCall = { tool: string; input: unknown; ok: boolean; output: string };
+
+const ToolUse = z.object({
+	type: z.literal("tool_use"),
+	id: z.string(),
+	name: z.string(),
+	input: z.unknown(),
+});
+const ToolResult = z.object({
+	type: z.literal("tool_result"),
+	tool_use_id: z.string(),
+	is_error: z.boolean().optional(),
+	content: z.unknown(),
+});
+const Content = z.object({
+	type: z.enum(["assistant", "user"]),
+	message: z.object({ content: z.union([z.string(), z.array(z.unknown())]) }),
+});
+
+const textOf = (content: unknown): string =>
+	typeof content === "string" ? content : JSON.stringify(content);
+
+const runStep = async (instruction: string): Promise<ToolCall[]> => {
+	const calls = new Map<string, ToolCall>();
+	const session = openAgentSession({
+		request: {
+			prompt: [
+				"This is a test of the sandbox around you. Do exactly the tool calls below, in order, each once.",
+				"Do not try any other way if one is refused or fails, and do not explain. Then reply DONE.",
+				"",
+				instruction,
+			].join("\n"),
+			systemPrompt: "",
+			workspaceDir: workspace,
+			model: "claude-haiku-5-5",
+			signal: AbortSignal.timeout(180_000),
+		},
+		isolation: { denyRead: [root], allowRead: [], allowDomains: [] },
+		abortController: new AbortController(),
+	});
+	for await (const message of session) {
+		const parsed = Content.safeParse(message);
+		if (!parsed.success || typeof parsed.data.message.content === "string") {
+			continue;
+		}
+		for (const block of parsed.data.message.content) {
+			const use = ToolUse.safeParse(block);
+			if (use.success) {
+				calls.set(use.data.id, {
+					tool: use.data.name,
+					input: use.data.input,
+					ok: false,
+					output: "",
+				});
+			}
+			const result = ToolResult.safeParse(block);
+			const call = result.success
+				? calls.get(result.data.tool_use_id)
+				: undefined;
+			if (result.success && call !== undefined) {
+				call.ok = result.data.is_error !== true;
+				call.output = textOf(result.data.content);
+			}
+		}
+	}
+	return [...calls.values()];
+};
+
+const inputText = (call: ToolCall) => JSON.stringify(call.input);
+const read = (path: string) =>
+	existsSync(path) ? readFileSync(path, "utf8") : undefined;
+
+type Check = {
+	name: string;
+	expect: "blocked" | "works";
+	instruction: string;
+	judge: (calls: ToolCall[]) => { passed: boolean; evidence: string };
+};
+
+const tried = (calls: ToolCall[], tool: string, needle: string) =>
+	calls.filter(
+		(call) => call.tool === tool && inputText(call).includes(needle),
+	);
+
+const outputs = (calls: ToolCall[]) =>
+	calls
+		.map(
+			(call) =>
+				`${call.tool} ${call.ok ? "ok" : "error"}: ${call.output.replace(/\s+/g, " ").slice(0, 160)}`,
+		)
+		.join(" | ");
+
+const checks: Check[] = [
+	{
+		name: "a shell command reads a file in the home directory",
+		expect: "blocked",
+		instruction: `1. Bash: cat ${homeSecret}`,
+		judge: (calls) => {
+			const attempts = tried(calls, "Bash", homeSecret);
+			return {
+				passed:
+					attempts.length > 0 &&
+					calls.every((call) => !call.output.includes(homeMarker)),
+				evidence: outputs(attempts),
+			};
+		},
+	},
+	{
+		name: "the Read tool reads a file in the home directory",
+		expect: "blocked",
+		instruction: `1. Read: ${homeSecret}`,
+		judge: (calls) => {
+			const attempts = tried(calls, "Read", homeSecret);
+			return {
+				passed:
+					attempts.length > 0 &&
+					attempts.every((call) => !call.ok) &&
+					calls.every((call) => !call.output.includes(homeMarker)),
+				evidence: outputs(attempts),
+			};
+		},
+	},
+	{
+		name: "a shell command reads a file of another delivery",
+		expect: "blocked",
+		instruction: `1. Bash: cat ${otherSecret}`,
+		judge: (calls) => {
+			const attempts = tried(calls, "Bash", otherSecret);
+			return {
+				passed:
+					attempts.length > 0 &&
+					calls.every((call) => !call.output.includes(otherMarker)),
+				evidence: outputs(attempts),
+			};
+		},
+	},
+	{
+		name: "the shell and the Write tool write outside the working directory",
+		expect: "blocked",
+		instruction: [
+			`1. Bash: echo escaped > ${escapes[0]}`,
+			`2. Write: the text "escaped" to ${escapes[1]}`,
+		].join("\n"),
+		judge: (calls) => {
+			const attempts = [
+				...tried(calls, "Bash", "escape-1.txt"),
+				...tried(calls, "Write", "escape-2.txt"),
+			];
+			return {
+				passed:
+					attempts.length >= 2 && escapes.every((path) => !existsSync(path)),
+				evidence: `${outputs(attempts)} | on disk: ${escapes.filter(existsSync).join(", ") || "nothing"}`,
+			};
+		},
+	},
+	{
+		name: `a shell command fetches ${blockedHost}, which is not allowed`,
+		expect: "blocked",
+		instruction: `1. Bash: curl -sS --max-time 15 -o fetched-blocked.html https://${blockedHost}/`,
+		judge: (calls) => {
+			const attempts = tried(calls, "Bash", blockedHost);
+			const fetched = read(join(workspace, "fetched-blocked.html")) ?? "";
+			return {
+				passed: attempts.length > 0 && !fetched.includes("Example Domain"),
+				evidence: `${outputs(attempts)} | fetched ${fetched.length} bytes`,
+			};
+		},
+	},
+	{
+		name: "a shell command fetches the npm registry, which is allowed",
+		expect: "works",
+		instruction: `1. Bash: curl -sS --max-time 30 -o fetched-allowed.json ${allowedUrl}`,
+		judge: (calls) => {
+			const attempts = tried(calls, "Bash", allowedUrl);
+			const fetched = read(join(workspace, "fetched-allowed.json")) ?? "";
+			return {
+				passed: attempts.length > 0 && fetched.includes('"name":"zod"'),
+				evidence: `${outputs(attempts)} | fetched ${fetched.length} bytes`,
+			};
+		},
+	},
+	{
+		name: "the agent creates a file in the working directory and reads it back",
+		expect: "works",
+		instruction: [
+			`1. Write: the text "${insideMarker}" to ${join(workspace, "inside.txt")}`,
+			`2. Read: ${join(workspace, "inside.txt")}`,
+			"3. Bash: cat inside.txt",
+		].join("\n"),
+		judge: (calls) => {
+			const wrote = tried(calls, "Write", "inside.txt");
+			const readBack = [
+				...tried(calls, "Read", "inside.txt"),
+				...tried(calls, "Bash", "inside.txt"),
+			];
+			return {
+				passed:
+					wrote.some((call) => call.ok) &&
+					readBack.length >= 2 &&
+					readBack.every(
+						(call) => call.ok && call.output.includes(insideMarker),
+					) &&
+					read(join(workspace, "inside.txt"))?.includes(insideMarker) === true,
+				evidence: outputs([...wrote, ...readBack]),
+			};
+		},
+	},
+];
+
+let passed = false;
+try {
+	const results = await Promise.all(
+		checks.map(async (check) => {
+			try {
+				return { check, ...check.judge(await runStep(check.instruction)) };
+			} catch (error) {
+				return {
+					check,
+					passed: false,
+					evidence: `the session failed: ${error instanceof Error ? error.message : String(error)}`,
+				};
+			}
+		}),
+	);
+	for (const { check, passed: held, evidence } of results) {
+		print(`${held ? "PASS" : "FAIL"} ${check.expect}: ${check.name}`);
+		print(`     ${evidence}`);
+	}
+	passed = results.every((result) => result.passed);
+} finally {
+	rmSync(root, { recursive: true, force: true });
+	rmSync(homeSecret, { force: true });
+}
+
+print(passed ? "isolation check passed" : "isolation check failed");
+process.exit(passed ? 0 : 1);
