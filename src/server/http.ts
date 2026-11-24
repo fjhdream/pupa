@@ -125,30 +125,41 @@ export type Feed = { replay: readonly Frame[]; detach(): void };
 
 const maxFramesBehind = 2000;
 
-export const createStreamSlots = ({
-	perKey,
+export const createStreamSlots = <Holder extends string>({
 	total,
+	each,
 }: {
-	perKey: number;
 	total: number;
+	each: Record<Holder, number>;
 }) => {
+	const holders = Object.keys(each) as Holder[];
 	const held = new Map<string, number>();
 	let open = 0;
 	return {
 		open: () => open,
-		take: (key: string): (() => void) | undefined => {
-			const mine = held.get(key) ?? 0;
-			if (mine >= perKey || open >= total) return undefined;
-			held.set(key, mine + 1);
+		take: (by: Record<Holder, string>): (() => void) | undefined => {
+			const caps = holders.map((holder) => ({
+				key: `${holder} ${by[holder]}`,
+				max: each[holder],
+			}));
+			if (
+				open >= total ||
+				caps.some(({ key, max }) => (held.get(key) ?? 0) >= max)
+			) {
+				return undefined;
+			}
+			for (const { key } of caps) held.set(key, (held.get(key) ?? 0) + 1);
 			open += 1;
 			let given = false;
 			return () => {
 				if (given) return;
 				given = true;
 				open -= 1;
-				const left = (held.get(key) ?? 1) - 1;
-				if (left > 0) held.set(key, left);
-				else held.delete(key);
+				for (const { key } of caps) {
+					const left = (held.get(key) ?? 1) - 1;
+					if (left > 0) held.set(key, left);
+					else held.delete(key);
+				}
 			};
 		},
 	};

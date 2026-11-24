@@ -9,6 +9,7 @@ import {
 	eventually,
 	expectError,
 	hasMessage,
+	inviteToJoin,
 	json,
 	openEvents,
 	password,
@@ -139,4 +140,44 @@ test("a HEAD request on an event stream or the machine stream answers 405 and op
 	for (let index = 0; index < 16; index += 1) {
 		open.push(await openEvents(ana.client, delivery.id));
 	}
+});
+
+test("an account keeps at most 64 event streams open across its sessions", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const signIn = async () => {
+		const login = await clientFor(pupa.app).post(paths.login, {
+			email: ana.user.email,
+			password,
+		});
+		return clientFor(pupa.app, sessionCookieOf(login));
+	};
+	const sessions = [ana.client, await signIn(), await signIn(), await signIn()];
+	const fifth = await signIn();
+	const open: Response[] = [];
+	t.after(() => Promise.all(open.map((stream) => stream.body?.cancel())));
+	for (const session of sessions) {
+		for (let index = 0; index < 16; index += 1) {
+			open.push(await openEvents(session, delivery.id));
+		}
+	}
+
+	await expectError(
+		await fifth.get(paths.events(delivery.id)),
+		429,
+		"too_many_attempts",
+	);
+	open.push(await openEvents(bo.client, delivery.id));
+
+	await open[0]?.body?.cancel();
+	await eventually(
+		async () => (await fifth.get(paths.events(delivery.id))).status === 200,
+		"a closed stream frees its place",
+	);
 });

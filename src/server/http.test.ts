@@ -4,33 +4,38 @@ import { Hono } from "hono";
 import { createStreamSlots, type StreamControl, streamFrames } from "./http.ts";
 import { eventually } from "./testing.ts";
 
-test("stream slots are limited per key and in total, and each is given back once", () => {
-	const slots = createStreamSlots({ perKey: 2, total: 3 });
-	const first = slots.take("ana");
-	const second = slots.take("ana");
+test("stream slots are limited per session, per account and in total, and each is given back once", () => {
+	const slots = createStreamSlots({
+		total: 4,
+		each: { session: 2, account: 3 },
+	});
+	const first = slots.take({ session: "s1", account: "ana" });
+	const second = slots.take({ session: "s1", account: "ana" });
 	assert.ok(first && second);
-	assert.equal(slots.take("ana"), undefined);
-	assert.ok(slots.take("bo"));
-	assert.equal(slots.take("cy"), undefined);
+	assert.equal(slots.take({ session: "s1", account: "ana" }), undefined);
+	assert.ok(slots.take({ session: "s2", account: "ana" }));
+	assert.equal(slots.take({ session: "s3", account: "ana" }), undefined);
+	assert.ok(slots.take({ session: "s4", account: "bo" }));
+	assert.equal(slots.take({ session: "s5", account: "cy" }), undefined);
 
 	first();
 	first();
 
-	assert.equal(slots.open(), 2);
-	assert.ok(slots.take("cy"));
-	assert.equal(slots.take("ana"), undefined);
+	assert.equal(slots.open(), 3);
+	assert.ok(slots.take({ session: "s3", account: "ana" }));
+	assert.equal(slots.take({ session: "s5", account: "cy" }), undefined);
 	second();
-	assert.ok(slots.take("ana"));
+	assert.ok(slots.take({ session: "s5", account: "cy" }));
 });
 
 test("a stream gives back its slot however it closes", async (t) => {
 	const closing = new AbortController();
-	const slots = createStreamSlots({ perKey: 10, total: 10 });
+	const slots = createStreamSlots({ total: 10, each: { session: 10 } });
 	const controls: StreamControl[] = [];
 	let alive = true;
 	const app = new Hono();
 	app.get("/", (c) => {
-		const release = slots.take("ana");
+		const release = slots.take({ session: "ana" });
 		assert.ok(release);
 		return streamFrames(
 			c,

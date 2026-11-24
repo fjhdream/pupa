@@ -43,6 +43,7 @@ import type { DeliveryRecord } from "../store.ts";
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const maxStreamsPerSession = 16;
+const maxStreamsPerAccount = 64;
 const maxStreams = 2000;
 
 type Seat = {
@@ -66,8 +67,8 @@ export const deliveryRoutes = (
 	}: Services,
 ) => {
 	const streamSlots = createStreamSlots({
-		perKey: maxStreamsPerSession,
 		total: maxStreams,
+		each: { session: maxStreamsPerSession, account: maxStreamsPerAccount },
 	});
 
 	const roomOf = (id: string | undefined) => {
@@ -164,7 +165,7 @@ export const deliveryRoutes = (
 
 	app.get(
 		"/api/deliveries/:id/events",
-		seated((c, { room, session }) => {
+		seated((c, { user, room, session }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
 			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
 			if (!after.success || !lastEventId.success) {
@@ -184,7 +185,7 @@ export const deliveryRoutes = (
 				const user = sessions.userBy(session);
 				return user !== undefined && admit(room.state(), user).ok;
 			};
-			const release = streamSlots.take(session);
+			const release = streamSlots.take({ session, account: user.id });
 			if (release === undefined) {
 				return fail(
 					c,
