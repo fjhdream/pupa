@@ -3,15 +3,29 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { claudeCodeRunner } from "./runners/claude-code.ts";
+import { DatabaseInUseError } from "./store.ts";
 
 const log = createLogger();
 const config = loadConfig(process.env);
-const pupa = createApp({
-	dataDir: config.dataDir,
-	runners: { "claude-code": claudeCodeRunner },
-	userName: config.userName,
-	log,
-});
+const open = () => {
+	try {
+		return createApp({
+			dataDir: config.dataDir,
+			runners: { "claude-code": claudeCodeRunner },
+			userName: config.userName,
+			log,
+		});
+	} catch (error) {
+		if (!(error instanceof DatabaseInUseError)) throw error;
+		log.error("server.data_dir_in_use", {
+			dataDir: config.dataDir,
+			hint: "Another Pupa server is using this data directory. Stop it, or set PUPA_DATA_DIR to a different directory.",
+		});
+		process.exit(1);
+	}
+};
+
+const pupa = open();
 
 const server = serve(
 	{ fetch: pupa.app.fetch, hostname: "127.0.0.1", port: config.port },

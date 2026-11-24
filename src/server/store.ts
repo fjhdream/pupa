@@ -66,12 +66,39 @@ const EventRow = z
 		}),
 	);
 
+const sqliteBusy = 5;
+
+export class DatabaseInUseError extends Error {
+	override name = "DatabaseInUseError";
+	readonly path: string;
+
+	constructor(path: string) {
+		super(`Another process holds the database at ${path}.`);
+		this.path = path;
+	}
+}
+
+const isBusy = (error: unknown) =>
+	error instanceof Error && "errcode" in error && error.errcode === sqliteBusy;
+
+const openExclusive = (path: string) => {
+	const db = new DatabaseSync(path);
+	try {
+		db.exec(
+			"PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
+		);
+		db.exec(schema);
+		return db;
+	} catch (error) {
+		db.close();
+		throw isBusy(error) ? new DatabaseInUseError(path) : error;
+	}
+};
+
 export type Store = ReturnType<typeof openStore>;
 
 export const openStore = (path: string) => {
-	const db = new DatabaseSync(path);
-	db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-	db.exec(schema);
+	const db = openExclusive(path);
 
 	const statements = {
 		insertDelivery: db.prepare(

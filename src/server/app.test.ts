@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -20,6 +20,7 @@ import { createApp } from "./app.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner, defaultScript } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
+import { DatabaseInUseError } from "./store.ts";
 
 const tempDirs: string[] = [];
 const tempDir = () => {
@@ -418,16 +419,44 @@ test("mentions of two agents run at the same time", {
 	}
 });
 
-test("reopening the data dir fails unfinished runs exactly once", async () => {
+test("a second server on a data dir in use refuses to start and changes nothing", async (t) => {
 	const dataDir = tempDir();
-	const crashed = start(() => new Promise(() => {}), {
-		dataDir,
-		inMemory: false,
-	});
+	const first = start(waitForAbort, { dataDir, inMemory: false });
+	t.after(() => first.close());
+	const delivery = await createDelivery(first.app);
+	await addAgent(first.app, delivery.id, "claude");
+	await say(first.app, delivery, "@claude long job");
+	const before = await readEvents(first.app, delivery.id, (events) =>
+		events.some((event) => event.kind === "run.progress"),
+	);
+
+	assert.throws(
+		() => start(createScriptedRunner(), { dataDir, inMemory: false }),
+		DatabaseInUseError,
+	);
+
+	const marker = await say(first.app, delivery, "still running");
+	const after = await readEvents(first.app, delivery.id, (seen) =>
+		seen.some(
+			(event) => event.kind === "message.posted" && event.message.id === marker,
+		),
+	);
+	assert.deepEqual(
+		after.map((event) => event.kind),
+		[...before.map((event) => event.kind), "message.posted"],
+	);
+});
+
+test("opening the data a crash left behind fails unfinished runs exactly once", async (t) => {
+	const crashedDir = tempDir();
+	const crashed = start(waitForAbort, { dataDir: crashedDir, inMemory: false });
+	t.after(() => crashed.close());
 	const delivery = await createDelivery(crashed.app);
 	await addAgent(crashed.app, delivery.id, "claude");
 	await say(crashed.app, delivery, "@claude long job");
 	await readEvents(crashed.app, delivery.id, startedRuns(1));
+	const dataDir = tempDir();
+	cpSync(crashedDir, dataDir, { recursive: true });
 
 	const restarted = start(createScriptedRunner(), { dataDir, inMemory: false });
 	const events = await readEvents(restarted.app, delivery.id, finishedRuns(1));
