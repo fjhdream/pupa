@@ -1,0 +1,46 @@
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { runMachine } from "../src/machine/run-machine.ts";
+import { createLogger } from "../src/server/log.ts";
+import { createScriptedRunner } from "../src/server/runners/scripted.ts";
+import { MachineToken } from "../src/shared/api.ts";
+import { e2e } from "./contract.ts";
+
+const Settings = z.object({
+	server: z.url({ protocol: /^https?$/ }),
+	token: MachineToken,
+	dir: z.string().min(1),
+});
+
+const { values } = parseArgs({
+	options: {
+		server: { type: "string" },
+		token: { type: "string" },
+		dir: { type: "string" },
+	},
+});
+const settings = Settings.parse(values);
+
+const stopping = new AbortController();
+process.once("SIGINT", () => stopping.abort());
+process.once("SIGTERM", () => stopping.abort());
+
+await runMachine({
+	serverUrl: settings.server,
+	token: settings.token,
+	workspaceDir: settings.dir,
+	runners: {
+		"claude-code": createScriptedRunner({
+			steps: [
+				{ kind: "note", text: "我在 Ben 的电脑上看一下项目目录。" },
+				{ kind: "tool", callId: "machine-1", tool: "Bash", summary: "ls" },
+				{ kind: "tool-result", callId: "machine-1", ok: true },
+			],
+			reply: e2e.machineReply,
+			stepDelayMs: e2e.machineStepDelayMs,
+		}),
+	},
+	log: createLogger(() => {}),
+	signal: stopping.signal,
+});
+process.exit(0);

@@ -5,7 +5,8 @@ import { defineConfig } from "@playwright/test";
 import { e2e } from "./e2e/contract.ts";
 
 const live = process.env.PUPA_E2E === "live";
-const port = String(live ? e2e.livePort : e2e.scriptedPort);
+const port =
+	process.env.PUPA_E2E_PORT ?? String(live ? e2e.livePort : e2e.scriptedPort);
 const baseURL = `http://127.0.0.1:${port}`;
 
 const liveDataDir = () => {

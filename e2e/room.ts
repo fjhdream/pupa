@@ -63,7 +63,7 @@ export const messageFrom = (page: Page, text: string) =>
 	timeline(page).getByRole("article").filter({ hasText: text });
 
 export const roomTitle = (page: Page, title: string) =>
-	page.getByRole("heading", { level: 1, name: title });
+	page.getByRole("heading", { level: 1, name: title, exact: true });
 
 export const shot = (page: Page, name: string) =>
 	page.screenshot({ path: `e2e/screenshots/${name}.png`, fullPage: true });
