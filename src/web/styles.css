@@ -1345,11 +1345,16 @@ textarea.input {
 		width: min(300px, 86vw);
 		box-shadow: var(--shadow-pop);
 		transform: translateX(-102%);
-		transition: transform var(--duration) ease;
+		visibility: hidden;
+		transition:
+			transform var(--duration) ease,
+			visibility 0s linear var(--duration);
 	}
 
 	.app[data-nav="open"] .sidebar {
 		transform: none;
+		visibility: visible;
+		transition: transform var(--duration) ease;
 	}
 
 	.scrim {
