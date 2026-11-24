@@ -137,6 +137,18 @@ test("a message without agent mentions queues no run", () => {
 	);
 });
 
+test("a handle quoted as code queues no run", () => {
+	const { state } = join(room, "claude");
+
+	const decision = postMessage(state, {
+		authorId: ana.id,
+		body: "type `@claude` to assign work",
+	});
+
+	assert.ok(decision.ok);
+	assert.deepEqual(queuedRunIds(decision.events), []);
+});
+
 test("only a human member can post", () => {
 	const claude = join(room, "claude");
 

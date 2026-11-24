@@ -59,3 +59,20 @@ test("locates each mention as written, repeats included", () => {
 		{ written: "@claude", id: claude.id },
 	]);
 });
+
+test("ignores a handle written inside inline code or a fenced block", () => {
+	assert.deepEqual(parseMentions("type `@claude` to assign work", members), []);
+	assert.deepEqual(
+		parseMentions("```\n@claude\n```\nand ``a ` @claude``", members),
+		[],
+	);
+});
+
+test("still reads a mention beside code, and after a backtick that never closes", () => {
+	assert.deepEqual(parseMentions("`pnpm test` fails, @claude", members), [
+		claude.id,
+	]);
+	assert.deepEqual(parseMentions("a stray ` then @claude", members), [
+		claude.id,
+	]);
+});
