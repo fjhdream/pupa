@@ -57,7 +57,7 @@ pupa-ctl aria-click button 完成 --exact
 pupa-ctl add-agent --name "Ben 的 Claude" --on "Ben 的笔记本" --accept-room-commands
 ```
 
-`change-password <new password> [--password current]` changes the signed-in account's password. `reset-password <email>`, as the administrator, resets another account's password and prints `temporary password <value>`.
+`change-password <new password> [--password current]` changes the signed-in account's password. `reset-password <email>`, as the administrator, resets another account's password and prints `temporary password <value>`. `revoke-machines <email>`, as the administrator, revokes every machine of another account in 用户 and prints `revoked <n> machine(s)`.
 
 ## Things that bite
 

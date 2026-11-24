@@ -1099,6 +1099,54 @@ export const runDaemon = async (options: DaemonOptions) => {
 			io.out(`temporary password ${made.password}`);
 		},
 
+		"revoke-machines": async (io) => {
+			await showSidebar();
+			const opener = page
+				.getByRole("region", { name: "当前账号" })
+				.getByRole("button", { name: "用户", exact: true });
+			if ((await opener.count()) === 0) {
+				throw new Failure(
+					"The page shows no 用户 button. Only an administrator revokes someone's machines.",
+				);
+			}
+			const email = io.args[0] ?? "";
+			const dialog = page.getByRole("dialog", { name: "用户" });
+			const made = { said: "", problem: "" };
+			await act(io, async () => {
+				await opener.click();
+				const list = dialog.getByRole("list", { name: "用户" });
+				await list.waitFor();
+				const row = list
+					.getByRole("listitem")
+					.filter({ has: page.getByText(email, { exact: true }) });
+				const revoke = row.getByRole("button", { name: /^撤销 .+ 的机器$/ });
+				if ((await revoke.count()) !== 1) {
+					made.problem = `No other account has the email ${email}. Revoke your own machines with 我的机器.`;
+					await page.keyboard.press("Escape");
+					return;
+				}
+				await revoke.click();
+				await row.getByRole("button", { name: "确认撤销" }).click();
+				made.said =
+					(await row
+						.getByRole("status")
+						.textContent({ timeout: 5000 })
+						.catch(() => null)) ?? "";
+				if (made.said !== "") {
+					await row.getByRole("button", { name: "知道了" }).click();
+					await dialog.getByRole("button", { name: "完成" }).click();
+				}
+			});
+			if (made.problem !== "") throw new Failure(made.problem);
+			const count = made.said.includes("没有机器")
+				? 0
+				: Number(/的 (\d+) 台机器/.exec(made.said)?.[1] ?? Number.NaN);
+			if (!Number.isInteger(count)) {
+				throw new Failure("The machines were not revoked.");
+			}
+			io.out(`revoked ${count} machine(s)`);
+		},
+
 		scroll: async ({ args, flags, out }) => {
 			const result = await page.evaluate(scrollPage, {
 				where: args[0] ?? "bottom",

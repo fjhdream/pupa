@@ -174,6 +174,14 @@ export const catalog = {
 		args: [1, 1],
 		flags: [],
 	},
+	"revoke-machines": {
+		group: "People",
+		usage: "revoke-machines <email>",
+		summary:
+			"as the administrator, revoke every machine of an account in 用户 and print how many",
+		args: [1, 1],
+		flags: [],
+	},
 	scroll: {
 		group: "Navigation",
 		usage: "scroll <top|bottom|up|down|selector> [--by px]",
