@@ -28,13 +28,22 @@ import {
 	inviteTo,
 	postMessage,
 } from "../decisions.ts";
-import { fail, notFound, parseBody, refuse, streamFrames } from "../http.ts";
+import {
+	createStreamSlots,
+	fail,
+	notFound,
+	parseBody,
+	refuse,
+	streamFrames,
+} from "../http.ts";
 import { openRoom, type Room } from "../room.ts";
 import type { SessionKey } from "../sessions.ts";
 import type { DeliveryRecord } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+const maxStreamsPerSession = 16;
+const maxStreams = 2000;
 
 type Seat = {
 	user: User;
@@ -56,6 +65,11 @@ export const deliveryRoutes = (
 		closing,
 	}: Services,
 ) => {
+	const streamSlots = createStreamSlots({
+		perKey: maxStreamsPerSession,
+		total: maxStreams,
+	});
+
 	const roomOf = (id: string | undefined) => {
 		const parsed = DeliveryId.safeParse(id);
 		return parsed.success ? rooms.get(parsed.data) : undefined;
@@ -170,9 +184,18 @@ export const deliveryRoutes = (
 				const user = sessions.userBy(session);
 				return user !== undefined && admit(room.state(), user).ok;
 			};
+			const release = streamSlots.take(session);
+			if (release === undefined) {
+				return fail(
+					c,
+					429,
+					"too_many_attempts",
+					"Too many event streams are open. Close other tabs of Pupa, or try again in a moment.",
+				);
+			}
 			return streamFrames(
 				c,
-				{ closing, heartbeatMs, alive: stillSeated },
+				{ closing, heartbeatMs, alive: stillSeated, release },
 				({ push, abort }) => {
 					const unwatch = sessions.watch(session, abort);
 					const unsubscribe = room.subscribe((event) => push(frame(event)));

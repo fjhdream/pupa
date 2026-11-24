@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -393,9 +394,22 @@ export const outcomeOf = (
 	return finished?.kind === "run.finished" ? finished.outcome : undefined;
 };
 
+export const eventually = async (
+	check: () => boolean | Promise<boolean>,
+	what: string,
+) => {
+	const deadline = Date.now() + 5000;
+	while (!(await check())) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await sleep(10);
+	}
+};
+
 export const listen = (
 	app: Hono,
-	intercept: (request: Request) => Response | undefined = () => undefined,
+	intercept: (
+		request: Request,
+	) => Response | Promise<Response> | undefined = () => undefined,
 ) =>
 	new Promise<{ url: string; close(): void }>((resolve) => {
 		const server = serve(

@@ -125,13 +125,48 @@ export type Feed = { replay: readonly Frame[]; detach(): void };
 
 const maxFramesBehind = 2000;
 
+export const createStreamSlots = ({
+	perKey,
+	total,
+}: {
+	perKey: number;
+	total: number;
+}) => {
+	const held = new Map<string, number>();
+	let open = 0;
+	return {
+		open: () => open,
+		take: (key: string): (() => void) | undefined => {
+			const mine = held.get(key) ?? 0;
+			if (mine >= perKey || open >= total) return undefined;
+			held.set(key, mine + 1);
+			open += 1;
+			let given = false;
+			return () => {
+				if (given) return;
+				given = true;
+				open -= 1;
+				const left = (held.get(key) ?? 1) - 1;
+				if (left > 0) held.set(key, left);
+				else held.delete(key);
+			};
+		},
+	};
+};
+
 export const streamFrames = (
 	c: Context,
 	{
 		closing,
 		heartbeatMs,
 		alive,
-	}: { closing: AbortSignal; heartbeatMs: number; alive: () => boolean },
+		release = () => {},
+	}: {
+		closing: AbortSignal;
+		heartbeatMs: number;
+		alive: () => boolean;
+		release?: () => void;
+	},
 	open: (control: StreamControl) => Feed,
 ) =>
 	streamSSE(c, async (stream) => {
@@ -139,28 +174,30 @@ export const streamFrames = (
 		let behind = 0;
 		let ending = false;
 		let wake = () => {};
+		let detach = () => {};
 		const abort = () => stream.abort();
 		stream.onAbort(() => wake());
-		const { replay, detach } = open({
-			push: (frame) => {
-				queue.push(frame);
-				behind += 1;
-				if (behind > maxFramesBehind) abort();
-				else wake();
-			},
-			end: () => {
-				ending = true;
-				wake();
-			},
-			abort,
-		});
 		closing.addEventListener("abort", abort, { once: true });
 		const heartbeat = setInterval(() => {
 			if (alive()) void stream.write(": heartbeat\n\n");
 			else abort();
 		}, heartbeatMs);
 		try {
-			for (const frame of replay) {
+			const feed = open({
+				push: (frame) => {
+					queue.push(frame);
+					behind += 1;
+					if (behind > maxFramesBehind) abort();
+					else wake();
+				},
+				end: () => {
+					ending = true;
+					wake();
+				},
+				abort,
+			});
+			detach = feed.detach;
+			for (const frame of feed.replay) {
 				if (stream.aborted) break;
 				await stream.writeSSE(frame);
 			}
@@ -182,6 +219,7 @@ export const streamFrames = (
 		} finally {
 			clearInterval(heartbeat);
 			closing.removeEventListener("abort", abort);
+			release();
 			detach();
 		}
 	});
