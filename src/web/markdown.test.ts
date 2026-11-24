@@ -15,10 +15,16 @@ const claude: Member = {
 	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
 };
 
-const render = (body: string, mentioned: readonly Member[] = [claude]) =>
+const render = (
+	body: string,
+	mentioned: readonly Member[] = [claude],
+	typed = false,
+) =>
 	renderToStaticMarkup(
-		createElement(Markdown, markdownOptions(mentioned), body),
+		createElement(Markdown, markdownOptions(mentioned, { typed }), body),
 	);
+
+const typed = (body: string) => render(body, [claude], true);
 
 test("renders a mention of a member as a chip", () => {
 	assert.equal(
@@ -73,5 +79,30 @@ test("shows an image as a link and does not load it", () => {
 	assert.equal(
 		render("![](https://example.com/c.png)"),
 		'<p><a href="https://example.com/c.png" target="_blank" rel="noreferrer">https://example.com/c.png</a></p>',
+	);
+});
+
+test("typed text keeps each line break as one break", () => {
+	assert.equal(typed("第一行\n第二行"), "<p>第一行<br/>\n第二行</p>");
+	assert.equal(
+		typed("- 第一项\n  接着写\n- 第二项"),
+		"<ul>\n<li>第一项<br/>\n接着写</li>\n<li>第二项</li>\n</ul>",
+	);
+	assert.equal(typed("第一行  \n第二行"), "<p>第一行<br/>\n第二行</p>");
+	assert.equal(
+		typed("请 @claude 看\n两行"),
+		'<p>请 <span class="mention mention-agent" title="Claude · @claude">@claude</span> 看<br/>\n两行</p>',
+	);
+});
+
+test("typed text leaves the lines of a code block alone", () => {
+	assert.equal(typed("```\na\nb\n```"), "<pre><code>a\nb\n</code></pre>");
+	assert.equal(typed("`a b`"), "<p><code>a b</code></p>");
+});
+
+test("text that was not typed by a person wraps as Markdown does", () => {
+	assert.equal(
+		render("一段被折成\n两行的回复"),
+		"<p>一段被折成\n两行的回复</p>",
 	);
 });

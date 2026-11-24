@@ -60,6 +60,7 @@ pnpm app:pack
 
 - Agent 是一次 Claude Code 会话，由 Claude Agent SDK 启动，使用你本机的 Claude Code 登录。
 - Agent 的当前目录是交付的工作目录。它会读取该目录下的 `CLAUDE.md` 和 `.claude/` 里的项目设置，项目设置里的钩子会以你的权限执行。只填你信任的目录。
+- 工作目录是起点，不是边界。Agent 被要求时，能读写这台电脑上你的账户能访问的其他位置。
 - Agent 以 Claude Code 的 `auto` 权限模式运行，由 Claude Code 的分类器逐条决定是否放行命令。群里没有审批入口，所以需要人工批准的操作一律被拒绝。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - Agent 进程继承服务进程的环境变量，但不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式。
 - 每次运行都是新会话。Agent 靠运行开始时群里最近 40 条消息和工作目录里的文件了解上下文。

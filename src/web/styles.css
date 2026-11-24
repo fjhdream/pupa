@@ -18,7 +18,7 @@
 	--hover: rgb(0 0 0 / 4.5%);
 	--text: #1f1f1d;
 	--text-muted: #5f5e5a;
-	--text-faint: #8e8d88;
+	--text-faint: #706f6a;
 
 	--accent: #2f5bd3;
 	--accent-fill: #2f5bd3;
@@ -64,7 +64,7 @@
 		--hover: rgb(255 255 255 / 5.5%);
 		--text: #ebebec;
 		--text-muted: #a5a5ab;
-		--text-faint: #75757c;
+		--text-faint: #8b8b92;
 
 		--accent: #8ea6ff;
 		--accent-fill: #4465de;
@@ -392,6 +392,11 @@ select {
 	font-variant-numeric: tabular-nums;
 }
 
+.delivery-link:hover .delivery-link-date,
+.delivery-link[aria-current="page"] .delivery-link-date {
+	color: var(--text-muted);
+}
+
 .notice-view {
 	display: flex;
 	flex-direction: column;
@@ -479,8 +484,9 @@ select {
 }
 
 .path-tail {
-	flex: 0 1 auto;
+	flex: 0 0 auto;
 	min-width: 0;
+	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1182,6 +1188,10 @@ button.run-toggle:hover {
 	font-size: 12px;
 }
 
+.mention-option[aria-selected="true"] .mention-option-handle {
+	color: var(--text-muted);
+}
+
 .mention-option .badge {
 	margin-left: auto;
 }
@@ -1341,11 +1351,18 @@ textarea.input {
 		width: min(300px, 86vw);
 		box-shadow: var(--shadow-pop);
 		transform: translateX(-102%);
-		transition: transform var(--duration) ease;
+		visibility: hidden;
+		interactivity: inert;
+		transition:
+			transform var(--duration) ease,
+			visibility 0s linear var(--duration);
 	}
 
 	.app[data-nav="open"] .sidebar {
 		transform: none;
+		visibility: visible;
+		interactivity: auto;
+		transition: transform var(--duration) ease;
 	}
 
 	.scrim {

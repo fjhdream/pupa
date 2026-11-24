@@ -15,7 +15,15 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"preset": "recommended"
+			"preset": "recommended",
+			"correctness": {
+				"noUnknownProperty": {
+					"level": "error",
+					"options": {
+						"ignore": ["interactivity"]
+					}
+				}
+			}
 		}
 	},
 	"javascript": {

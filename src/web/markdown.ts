@@ -58,12 +58,33 @@ const chipMentions = (node: TreeNode, members: readonly Member[]): void => {
 	});
 };
 
+const keepLineBreaks = (node: TreeNode): void => {
+	if (node.children === undefined || opaque.has(node.type)) return;
+	node.children = node.children.flatMap((child) => {
+		if (child.type === "text" && typeof child.value === "string") {
+			return child.value
+				.split("\n")
+				.flatMap((line, index): TreeNode[] =>
+					index === 0
+						? [{ type: "text", value: line }]
+						: [{ type: "break" }, { type: "text", value: line }],
+				);
+		}
+		keepLineBreaks(child);
+		return [child];
+	});
+};
+
 export const markdownOptions = (
 	mentioned: readonly Member[],
+	{ typed }: { typed: boolean },
 ): Omit<Options, "children"> => ({
 	remarkPlugins: [
 		remarkGfm,
-		() => (tree: TreeNode) => chipMentions(tree, mentioned),
+		() => (tree: TreeNode) => {
+			if (typed) keepLineBreaks(tree);
+			chipMentions(tree, mentioned);
+		},
 	],
 	components: {
 		a: ({ node: _node, ...props }) =>

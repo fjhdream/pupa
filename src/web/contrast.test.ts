@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const stylesheet = readFileSync(
+	new URL("./styles.css", import.meta.url),
+	"utf8",
+);
+const [lightRules = "", darkRules = ""] = stylesheet.split(
+	"prefers-color-scheme: dark",
+);
+
+const tokensIn = (rules: string) =>
+	new Map(
+		[...rules.matchAll(/(--[\w-]+):\s*#([0-9a-f]{6})\b/gi)].map(
+			([, name = "", hex = ""]): [string, string] => [name, hex],
+		),
+	);
+
+const luminance = (hex: string) => {
+	const [red = 0, green = 0, blue = 0] = [0, 2, 4].map((at) => {
+		const channel = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+		return channel <= 0.03928
+			? channel / 12.92
+			: ((channel + 0.055) / 1.055) ** 2.4;
+	});
+	return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+};
+
+const contrast = (one: string, other: string) => {
+	const [lighter = 0, darker = 0] = [luminance(one), luminance(other)].sort(
+		(a, b) => b - a,
+	);
+	return (lighter + 0.05) / (darker + 0.05);
+};
+
+const textColours = ["--text", "--text-muted", "--text-faint"];
+const surfaces = [
+	"--bg",
+	"--bg-sidebar",
+	"--surface",
+	"--surface-sunken",
+	"--surface-raised",
+];
+const readable = 4.5;
+
+for (const [theme, rules] of [
+	["light", lightRules],
+	["dark", darkRules],
+] as const) {
+	test(`every text colour is readable on every surface in the ${theme} theme`, () => {
+		const tokens = tokensIn(rules);
+		const tooFaint = textColours.flatMap((text) =>
+			surfaces.flatMap((surface) => {
+				const ratio = contrast(
+					tokens.get(text) ?? "",
+					tokens.get(surface) ?? "",
+				);
+				return ratio >= readable
+					? []
+					: [`${text} on ${surface} is ${ratio.toFixed(2)} to 1`];
+			}),
+		);
+		assert.deepEqual(tooFaint, []);
+	});
+}
