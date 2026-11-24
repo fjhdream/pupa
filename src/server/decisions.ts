@@ -1,6 +1,7 @@
 import type {
 	AddAgentRequest,
 	CreateDeliveryRequest,
+	Delivery,
 	Email,
 	User,
 } from "../shared/api.ts";
@@ -27,7 +28,7 @@ import {
 	type RoomState,
 	type Run,
 } from "../shared/room.ts";
-import type { Invite, MachineRecord } from "./store.ts";
+import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -112,6 +113,14 @@ export const foundDelivery = (
 				action: "choose a workspace directory on the server",
 			})
 		: joined(emptyRoom, user, "owner");
+
+export const deliveryAsSeenBy = (
+	user: User,
+	delivery: DeliveryRecord,
+): Delivery => ({
+	...delivery,
+	workspaceDir: user.isAdmin ? delivery.workspaceDir : null,
+});
 
 export const join = (state: RoomState, user: User): Accepted<MemberId> => {
 	const member = humanOf(state, user.id);

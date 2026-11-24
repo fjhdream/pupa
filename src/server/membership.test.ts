@@ -116,6 +116,37 @@ test("a delivery is invisible to anyone who is not its member", async (t) => {
 	);
 });
 
+test("only an administrator receives a delivery's workspace path", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const shared = await createDelivery(ana.client, { title: "Shared" });
+	const bo = await inviteToJoin(pupa.app, ana.client, shared.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const bos = await createDelivery(bo.client, { title: "Bo's" });
+	const { token } = await invite(bo.client, bos.id, "ana@example.com");
+	assert.equal((await ana.client.post(paths.acceptInvite(token))).status, 200);
+	const workspaces = async (client: Client) =>
+		Object.fromEntries(
+			DeliveryList.parse(
+				await json(await client.get(paths.deliveries)),
+			).deliveries.map((delivery) => [delivery.title, delivery.workspaceDir]),
+		);
+
+	assert.equal(bos.workspaceDir, null);
+	assert.match(shared.workspaceDir ?? "", /workspaces\/dlv_/);
+	assert.deepEqual(await workspaces(bo.client), {
+		Shared: null,
+		"Bo's": null,
+	});
+	assert.deepEqual(await workspaces(ana.client), {
+		Shared: shared.workspaceDir,
+		"Bo's": shared.workspaceDir?.replace(shared.id, bos.id),
+	});
+});
+
 test("signup through an invite joins the room, which both people then share live", async (t) => {
 	const pupa = startPupa();
 	t.after(() => pupa.close());

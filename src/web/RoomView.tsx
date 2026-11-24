@@ -75,7 +75,9 @@ export const RoomView = ({
 					</button>
 					<div className="room-heading">
 						<h1 className="room-title">{delivery.title}</h1>
-						<WorkspacePath path={delivery.workspaceDir} />
+						{delivery.workspaceDir !== null && (
+							<WorkspacePath path={delivery.workspaceDir} />
+						)}
 					</div>
 					<MemberPanel members={state.members} selfId={self?.id} />
 					{isOwner && (

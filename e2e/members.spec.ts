@@ -36,6 +36,7 @@ test("only the owner invites people and places agents on the server", async ({
 	const delivery = await createRoomWithAgent(request, "谁能做什么");
 	const ben = await people.join(delivery, "Ben Okafor");
 
+	await expect(ben.page.locator(".room-header .path")).toHaveCount(0);
 	await expect(ben.page.getByRole("button", { name: "邀请成员" })).toHaveCount(
 		0,
 	);
@@ -72,6 +73,10 @@ test("only the owner invites people and places agents on the server", async ({
 	await ben.page.keyboard.press("Escape");
 
 	await page.goto(`/d/${delivery.id}`);
+	await expect(page.locator(".room-header .path")).toHaveAttribute(
+		"title",
+		delivery.workspaceDir ?? "",
+	);
 	await expect(page.getByRole("button", { name: "邀请成员" })).toBeVisible();
 	await page
 		.locator(".room-header")

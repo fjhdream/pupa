@@ -8,7 +8,6 @@ import {
 	CreateDeliveryRequest,
 	type CreatedInvite,
 	CreateInviteRequest,
-	type Delivery,
 	type DeliveryList,
 	PostMessageRequest,
 	type PostMessageResponse,
@@ -23,12 +22,14 @@ import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,
 	admit,
+	deliveryAsSeenBy,
 	foundDelivery,
 	inviteTo,
 	postMessage,
 } from "../decisions.ts";
 import { fail, notFound, parseBody, refuse, streamFrames } from "../http.ts";
 import { openRoom, type Room } from "../room.ts";
+import type { DeliveryRecord } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
@@ -75,10 +76,13 @@ export const deliveryRoutes = (
 		paths.deliveries,
 		sessions.required((c, user) =>
 			c.json({
-				deliveries: store.deliveries().filter((delivery) => {
-					const room = rooms.get(delivery.id);
-					return room !== undefined && humanOf(room.state(), user.id);
-				}),
+				deliveries: store
+					.deliveries()
+					.filter((delivery) => {
+						const room = rooms.get(delivery.id);
+						return room !== undefined && humanOf(room.state(), user.id);
+					})
+					.map((delivery) => deliveryAsSeenBy(user, delivery)),
 			} satisfies z.infer<typeof DeliveryList>),
 		),
 	);
@@ -100,7 +104,7 @@ export const deliveryRoutes = (
 					"workspaceDir must be an absolute path to an existing directory.",
 				);
 			}
-			const delivery: Delivery = {
+			const delivery: DeliveryRecord = {
 				id,
 				title: body.value.title,
 				brief: body.value.brief,
@@ -120,7 +124,7 @@ export const deliveryRoutes = (
 				userId: user.id,
 				workspaceDir,
 			});
-			return c.json(delivery, 201);
+			return c.json(deliveryAsSeenBy(user, delivery), 201);
 		}),
 	);
 

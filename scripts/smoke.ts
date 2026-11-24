@@ -7,11 +7,11 @@ import { runMachine } from "../src/machine/run-machine.ts";
 import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
 import { claudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { DeliveryRecord } from "../src/server/store.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
 	CreatedMachine,
-	Delivery,
 	MachineList,
 	PostMessageResponse,
 	paths,
@@ -152,10 +152,10 @@ const runAgent = async ({
 	handle: string;
 	host: AddAgentRequest["host"];
 	fileName: string;
-	workingDir: (delivery: Delivery) => string;
+	workingDir: (delivery: DeliveryRecord) => string;
 }) => {
 	print(`--- ${title}`);
-	const delivery = Delivery.parse(
+	const delivery = DeliveryRecord.parse(
 		await send(paths.deliveries, {
 			title,
 			brief: "Prove that an agent can work in its working directory.",

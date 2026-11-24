@@ -67,7 +67,7 @@ export const Delivery = z.object({
 	id: DeliveryId,
 	title: z.string().min(1),
 	brief: z.string(),
-	workspaceDir: z.string().min(1),
+	workspaceDir: z.string().min(1).nullable(),
 	ownerId: MemberId,
 	createdAt: z.iso.datetime(),
 });

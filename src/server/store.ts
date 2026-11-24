@@ -73,6 +73,11 @@ export type Invite = {
 	acceptedAt: string | null;
 };
 
+export const DeliveryRecord = Delivery.extend({
+	workspaceDir: z.string().min(1),
+});
+export type DeliveryRecord = z.infer<typeof DeliveryRecord>;
+
 export type MachineRecord = {
 	id: MachineId;
 	ownerId: UserId;
@@ -110,7 +115,7 @@ const DeliveryRow = z
 		created_at: z.string(),
 	})
 	.transform((row) =>
-		Delivery.parse({
+		DeliveryRecord.parse({
 			id: row.id,
 			title: row.title,
 			brief: row.brief,
@@ -355,7 +360,7 @@ export const openStore = (path: string) => {
 		deleteSession: (tokenHash: string) => {
 			statements.deleteSession.run(tokenHash);
 		},
-		insertDelivery: (delivery: Delivery) => {
+		insertDelivery: (delivery: DeliveryRecord) => {
 			statements.insertDelivery.run(
 				delivery.id,
 				delivery.title,
@@ -365,7 +370,7 @@ export const openStore = (path: string) => {
 				delivery.createdAt,
 			);
 		},
-		deliveries: (): Delivery[] =>
+		deliveries: (): DeliveryRecord[] =>
 			statements.deliveries.all().map((row) => DeliveryRow.parse(row)),
 		insertEvents: (events: readonly TimelineEvent[]) => {
 			transaction(() => {
