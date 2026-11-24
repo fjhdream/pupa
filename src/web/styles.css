@@ -1654,7 +1654,7 @@ textarea.input {
 	background: var(--surface-sunken);
 	font: 12.5px / 1.65 var(--font-mono);
 	white-space: pre-wrap;
-	word-break: break-all;
+	overflow-wrap: anywhere;
 }
 
 .copy-block .copy-button {

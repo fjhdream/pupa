@@ -39,10 +39,7 @@ export const CopyButton = ({
 			onClick={copy}
 		>
 			{state === "copied" ? <CheckIcon /> : <CopyIcon />}
-			{copyText[state]}
-			<span className="sr-only" role="status">
-				{state === "idle" ? "" : copyText[state]}
-			</span>
+			<span aria-live="polite">{copyText[state]}</span>
 		</button>
 	);
 };

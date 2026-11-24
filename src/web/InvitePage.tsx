@@ -253,7 +253,7 @@ const OpenInvite = ({
 					lead={
 						<p>
 							邀请是发给 <strong>{invite.email}</strong> 的，你现在登录的是{" "}
-							<strong>{step.user.email}</strong>。退出登录后，用 {invite.email}
+							<strong>{step.user.email}</strong>。退出登录后，用 {invite.email}{" "}
 							{invite.hasAccount ? "登录" : "创建账号"}，就能加入「
 							{invite.deliveryTitle}」。
 						</p>
