@@ -57,7 +57,10 @@ type People = {
 };
 
 type Machines = {
-	start(command: string, token: string): { stop(): Promise<void> };
+	start(
+		command: string,
+		token: string,
+	): { exited: Promise<number | null>; stop(): Promise<void> };
 };
 
 const machineCommand = /^pnpm machine --server (\S+) --dir <你的项目目录>$/;
@@ -114,9 +117,12 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 					["e2e/machine.ts", "--server", server, "--dir", dir],
 					{ stdio: ["pipe", "ignore", "inherit"] },
 				);
+				const exited = once(child, "exit").then(([code]) =>
+					typeof code === "number" ? code : null,
+				);
 				child.stdin?.end(`${token}\n`);
 				children.push(child);
-				return { stop: () => stopProcess(child) };
+				return { exited, stop: () => stopProcess(child) };
 			},
 		});
 		for (const child of children) await stopProcess(child);

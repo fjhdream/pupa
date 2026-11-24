@@ -1849,6 +1849,17 @@ textarea.input {
 	gap: 8px;
 }
 
+.user-email {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.user-actions {
+	display: flex;
+	flex: none;
+	gap: 8px;
+}
+
 .user-reset {
 	display: flex;
 	flex-direction: column;
@@ -2136,5 +2147,14 @@ textarea.input {
 
 	.auth-card {
 		padding: 24px 20px 20px;
+	}
+
+	.user-row .machine-main {
+		flex-wrap: wrap;
+	}
+
+	.user-actions {
+		justify-content: flex-end;
+		width: 100%;
 	}
 }

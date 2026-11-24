@@ -21,6 +21,7 @@ import {
 	type PostMessageRequest,
 	PostMessageResponse,
 	paths,
+	RevokedMachines,
 	Session,
 	type SetupRequest,
 	SignedIn,
@@ -117,6 +118,8 @@ export const api = {
 	users: () => request(paths.users, UserList),
 	resetPassword: (id: UserId) =>
 		request(paths.passwordReset(id), PasswordReset, post({})),
+	revokeMachinesOf: (id: UserId) =>
+		request(paths.revokeMachinesOf(id), RevokedMachines, post({})),
 	listDeliveries: () => request(paths.deliveries, DeliveryList),
 	createDelivery: (body: z.input<typeof CreateDeliveryRequest>) =>
 		request(paths.deliveries, Delivery, post(body)),

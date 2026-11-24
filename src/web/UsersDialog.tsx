@@ -10,14 +10,44 @@ type UsersLoad =
 	| { kind: "failed"; error: ClientError }
 	| { kind: "ready"; users: readonly User[] };
 
-type Reset =
-	| { kind: "idle" }
-	| { kind: "confirming"; error: ClientError | null }
-	| { kind: "resetting" }
-	| { kind: "done"; temporaryPassword: string };
+type Action = "reset" | "revoke";
 
-const resetErrorText = (error: ClientError) =>
+type Step =
+	| { kind: "idle" }
+	| { kind: "confirming"; action: Action; error: ClientError | null }
+	| { kind: "working"; action: Action }
+	| { kind: "reset"; temporaryPassword: string }
+	| { kind: "revoked"; count: number };
+
+const actionErrorText = (error: ClientError) =>
 	isApiError(error, "not_found") ? "找不到这个账号了。" : errorText(error);
+
+const confirmation = (user: User, action: Action) => {
+	switch (action) {
+		case "reset":
+			return {
+				text: (
+					<>
+						重置后，{user.displayName}
+						的旧密码立即失效，TA
+						在所有设备上的登录都会退出。你会拿到一个临时密码，交给 TA 登录。
+					</>
+				),
+				confirm: "确认重置",
+				working: "正在重置…",
+			};
+		case "revoke":
+			return {
+				text: `撤销后，${user.displayName} 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`,
+				confirm: "确认撤销",
+				working: "正在撤销…",
+			};
+		default: {
+			const _exhaustive: never = action;
+			return _exhaustive;
+		}
+	}
+};
 
 const TemporaryPassword = ({
 	user,
@@ -46,70 +76,119 @@ const TemporaryPassword = ({
 	</div>
 );
 
+const RevokeResult = ({
+	user,
+	count,
+	onDone,
+}: {
+	user: User;
+	count: number;
+	onDone: () => void;
+}) => (
+	<div className="user-reset">
+		<p className="form-status" role="status">
+			{count === 0
+				? `${user.displayName} 名下没有机器，没有可撤销的。`
+				: `已撤销 ${user.displayName} 的 ${count} 台机器。`}
+		</p>
+		<div className="machine-confirm-actions">
+			<button type="button" className="button button-small" onClick={onDone}>
+				知道了
+			</button>
+		</div>
+	</div>
+);
+
 const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
-	const [reset, setReset] = useState<Reset>({ kind: "idle" });
-	const confirm = async () => {
-		setReset({ kind: "resetting" });
-		const result = await api.resetPassword(user.id);
-		setReset(
-			result.ok
-				? { kind: "done", temporaryPassword: result.value.temporaryPassword }
-				: { kind: "confirming", error: result.error },
-		);
+	const [step, setStep] = useState<Step>({ kind: "idle" });
+	const idle = () => setStep({ kind: "idle" });
+	const confirm = async (action: Action) => {
+		setStep({ kind: "working", action });
+		switch (action) {
+			case "reset": {
+				const result = await api.resetPassword(user.id);
+				setStep(
+					result.ok
+						? {
+								kind: "reset",
+								temporaryPassword: result.value.temporaryPassword,
+							}
+						: { kind: "confirming", action, error: result.error },
+				);
+				return;
+			}
+			case "revoke": {
+				const result = await api.revokeMachinesOf(user.id);
+				setStep(
+					result.ok
+						? { kind: "revoked", count: result.value.revoked }
+						: { kind: "confirming", action, error: result.error },
+				);
+				return;
+			}
+			default: {
+				const _exhaustive: never = action;
+				return _exhaustive;
+			}
+		}
 	};
 	const panel = (() => {
-		switch (reset.kind) {
+		switch (step.kind) {
 			case "idle":
 				return null;
 			case "confirming":
-			case "resetting":
+			case "working": {
+				const {
+					text,
+					confirm: confirmLabel,
+					working,
+				} = confirmation(user, step.action);
 				return (
 					<div className="machine-confirm">
-						<p>
-							重置后，{user.displayName}
-							的旧密码立即失效，TA
-							在所有设备上的登录都会退出。你会拿到一个临时密码，交给 TA 登录。
-						</p>
-						{reset.kind === "confirming" && reset.error !== null && (
+						<p>{text}</p>
+						{step.kind === "confirming" && step.error !== null && (
 							<p className="form-error" role="alert">
-								{resetErrorText(reset.error)}
+								{actionErrorText(step.error)}
 							</p>
 						)}
 						<div className="machine-confirm-actions">
 							<button
 								type="button"
 								className="button button-small"
-								onClick={() => setReset({ kind: "idle" })}
+								onClick={idle}
 							>
 								取消
 							</button>
 							<button
 								type="button"
 								className="button button-small button-danger"
-								disabled={reset.kind === "resetting"}
-								onClick={confirm}
+								disabled={step.kind === "working"}
+								onClick={() => confirm(step.action)}
 							>
-								{reset.kind === "resetting" ? "正在重置…" : "确认重置"}
+								{step.kind === "working" ? working : confirmLabel}
 							</button>
 						</div>
 					</div>
 				);
-			case "done":
+			}
+			case "reset":
 				return (
 					<TemporaryPassword
 						user={user}
-						password={reset.temporaryPassword}
-						onDone={() => setReset({ kind: "idle" })}
+						password={step.temporaryPassword}
+						onDone={idle}
 					/>
 				);
+			case "revoked":
+				return <RevokeResult user={user} count={step.count} onDone={idle} />;
 			default: {
-				const _exhaustive: never = reset;
+				const _exhaustive: never = step;
 				return _exhaustive;
 			}
 		}
 	})();
 	return (
-		<li className="machine">
+		<li className="machine user-row">
 			<div className="machine-main">
 				<Avatar member={{ kind: "human", displayName: user.displayName }} />
 				<span className="machine-text">
@@ -118,19 +197,33 @@ const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
 						{isMe && <span className="member-row-me">（你）</span>}
 					</span>
 					<span className="machine-meta">
-						<span>{user.email}</span>
+						<span className="user-email">{user.email}</span>
 					</span>
 				</span>
 				{user.isAdmin && <span className="badge badge-owner">管理员</span>}
-				{!isMe && reset.kind === "idle" && (
-					<button
-						type="button"
-						className="button button-small"
-						aria-label={`重置 ${user.displayName} 的密码`}
-						onClick={() => setReset({ kind: "confirming", error: null })}
-					>
-						重置密码
-					</button>
+				{!isMe && step.kind === "idle" && (
+					<span className="user-actions">
+						<button
+							type="button"
+							className="button button-small"
+							aria-label={`重置 ${user.displayName} 的密码`}
+							onClick={() =>
+								setStep({ kind: "confirming", action: "reset", error: null })
+							}
+						>
+							重置密码
+						</button>
+						<button
+							type="button"
+							className="button button-small"
+							aria-label={`撤销 ${user.displayName} 的机器`}
+							onClick={() =>
+								setStep({ kind: "confirming", action: "revoke", error: null })
+							}
+						>
+							撤销机器
+						</button>
+					</span>
 				)}
 			</div>
 			{panel}
@@ -188,7 +281,8 @@ export const UsersDialog = ({
 			<div className="form">
 				<p className="dialog-lead">
 					这里列出这台服务器上的所有账号。有人忘了密码时，给 TA
-					重置一个临时密码。改你自己的密码请用「修改密码」。
+					重置一个临时密码。账号可能被别人用过时，撤销 TA
+					名下的所有机器。你自己的密码和机器，请在「修改密码」和「我的机器」里管理。
 				</p>
 				{body}
 				<div className="dialog-actions">
