@@ -76,7 +76,6 @@ const runner: AgentRunner = (request, emit) =>
 const pupa = createApp({
 	dataDir,
 	runners: { "claude-code": runner },
-	userName: "Operator",
 	log: given.log ? createLogger() : createLogger(() => {}),
 });
 

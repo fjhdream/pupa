@@ -17,6 +17,7 @@
 		"test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"smoke": "node scripts/smoke.ts",
+		"machine": "node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
 		"e2e": "vite build && playwright test",
 		"e2e:live": "vite build && PUPA_E2E=live playwright test"
