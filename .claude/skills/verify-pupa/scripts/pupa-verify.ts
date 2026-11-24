@@ -48,7 +48,7 @@ const serverEntry = {
 const machineEntry = {
 	scripted: ["e2e/machine.ts", "--log"],
 	live: ["src/machine/main.ts"],
-} as const;
+};
 const viewport = { width: 1280, height: 820 };
 const admin = {
 	email: "operator@example.com",
