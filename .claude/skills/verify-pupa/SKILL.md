@@ -45,7 +45,7 @@ A `build` failure means the source or `dist/web` changed after launch. Run `stop
 3. **Run it.** `pupa-verify drive .verify/journeys/<name>.spec.ts`. Every journey starts signed in as Operator, in `page` and in the `request` fixture.
 4. **Read the evidence.** Open each screenshot the journey saved. The journey is done when it passes and every screenshot shows the state you claim.
 
-A journey worth keeping moves to `e2e/` as a regression spec. The specs in `e2e/` set up their own accounts, so run them with `pnpm e2e`, not `drive`.
+A journey worth keeping moves to `e2e/` as a regression spec. The specs in `e2e/` expect the account that `e2e/first-run.setup.ts` creates, not Operator, so run them with `pnpm e2e`.
 
 ## Machines
 
