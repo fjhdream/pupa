@@ -1,0 +1,446 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Hono } from "hono";
+import {
+	AcceptedInvite,
+	type AddAgentRequest,
+	ApiError,
+	DeliveryList,
+	InviteToken,
+	InviteView,
+	paths,
+} from "../shared/api.ts";
+import { newId } from "../shared/ids.ts";
+import type { AgentRunner } from "./runs.ts";
+import {
+	addAgent,
+	type Client,
+	clientFor,
+	collect,
+	createDelivery,
+	createMachine,
+	expectError,
+	finishedRuns,
+	hasMessage,
+	invite,
+	inviteToJoin,
+	json,
+	openEvents,
+	outcomeOf,
+	type Person,
+	password,
+	queuedRunIds,
+	readEvents,
+	say,
+	setUpAdmin,
+	signUp,
+	startedRuns,
+	startPupa,
+	tempDir,
+} from "./testing.ts";
+
+const waitForAbort: AgentRunner = ({ signal }) =>
+	new Promise((_resolve, reject) => {
+		signal.addEventListener("abort", () => reject(signal.reason), {
+			once: true,
+		});
+	});
+
+const deliveryIds = async (client: Client) =>
+	DeliveryList.parse(
+		await json(await client.get(paths.deliveries)),
+	).deliveries.map((delivery) => delivery.id);
+
+const view = async (app: Hono, token: InviteToken) => {
+	const response = await clientFor(app).get(paths.invite(token));
+	assert.equal(response.status, 200);
+	return InviteView.parse(await json(response));
+};
+
+test("a delivery is invisible to anyone who is not its member", async (t) => {
+	const pupa = startPupa({ runner: waitForAbort });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const shared = await createDelivery(ana.client, { title: "Shared" });
+	const bo = await inviteToJoin(pupa.app, ana.client, shared.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const secret = await createDelivery(ana.client, { title: "Secret" });
+	await addAgent(ana.client, secret.id, "claude");
+	await say(ana.client, secret.id, "@claude think");
+	const [runId] = queuedRunIds(
+		await readEvents(ana.client, secret.id, startedRuns(1)),
+	);
+	assert.ok(runId);
+
+	assert.deepEqual(await deliveryIds(bo.client), [shared.id]);
+	assert.deepEqual(await deliveryIds(ana.client), [secret.id, shared.id]);
+	const routes = (id: typeof secret.id) => [
+		() => bo.client.get(paths.events(id)),
+		() =>
+			bo.client.post(paths.agents(id), {
+				handle: "spy",
+				displayName: "Spy",
+				model: "claude-haiku-5-5",
+				host: { kind: "server" },
+			}),
+		() => bo.client.post(paths.agents(id), { handle: "" }),
+		() => bo.client.post(paths.messages(id), { body: "hello?" }),
+		() => bo.client.post(paths.invites(id), { email: "eve@example.com" }),
+		() => bo.client.post(paths.cancelRun(id, runId)),
+	];
+	const missing = newId.delivery();
+	const bodies = async (id: typeof secret.id) =>
+		Promise.all(
+			routes(id).map(async (call) => {
+				const response = await call();
+				assert.equal(response.status, 404);
+				const { error } = ApiError.parse(await json(response));
+				return [error.code, error.message.replace(id, "<id>")];
+			}),
+		);
+	assert.deepEqual(await bodies(secret.id), await bodies(missing));
+	const marker = await say(ana.client, secret.id, "still private");
+	const events = await readEvents(ana.client, secret.id, hasMessage(marker));
+	assert.deepEqual(
+		events.map((event) => event.kind),
+		[
+			"member.joined",
+			"member.joined",
+			"message.posted",
+			"run.queued",
+			"run.started",
+			"message.posted",
+		],
+	);
+});
+
+test("signup through an invite joins the room, which both people then share live", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Beta launch" });
+	const issuedAt = Date.now();
+
+	const created = await invite(ana.client, delivery.id, "Bo@Example.com");
+
+	assert.equal(created.email, "bo@example.com");
+	const lifetime = Date.parse(created.expiresAt) - issuedAt;
+	assert.ok(Math.abs(lifetime - 7 * 24 * 60 * 60 * 1000) < 60_000);
+	assert.deepEqual(await view(pupa.app, created.token), {
+		email: "bo@example.com",
+		deliveryTitle: "Beta launch",
+		inviterName: "Ana Lima",
+		state: "open",
+		hasAccount: false,
+	});
+
+	const bo = await signUp(pupa.app, created.token, "Bo Chen");
+
+	assert.equal(bo.deliveryId, delivery.id);
+	assert.deepEqual(bo.user, {
+		id: bo.user.id,
+		email: "bo@example.com",
+		displayName: "Bo Chen",
+		isAdmin: false,
+	});
+	assert.deepEqual(await view(pupa.app, created.token), {
+		email: "bo@example.com",
+		deliveryTitle: "Beta launch",
+		inviterName: "Ana Lima",
+		state: "accepted",
+		hasAccount: true,
+	});
+	await expectError(
+		await clientFor(pupa.app).post(paths.signupWithInvite(created.token), {
+			displayName: "Mallory",
+			password,
+		}),
+		410,
+		"invite_not_usable",
+	);
+	assert.deepEqual(await deliveryIds(bo.client), [delivery.id]);
+
+	const bosStream = await openEvents(bo.client, delivery.id);
+	const fromAna = await say(ana.client, delivery.id, "Welcome, @bo-chen");
+	const seenByBo = await collect(bosStream, hasMessage(fromAna));
+	const fromBo = await say(bo.client, delivery.id, "Thanks, @ana-lima");
+	const seenByAna = await readEvents(
+		ana.client,
+		delivery.id,
+		hasMessage(fromBo),
+	);
+
+	const boJoined = seenByBo.find(
+		(event) =>
+			event.kind === "member.joined" &&
+			event.member.kind === "human" &&
+			event.member.userId === bo.user.id,
+	);
+	assert.ok(boJoined?.kind === "member.joined");
+	assert.deepEqual(boJoined.member, {
+		id: boJoined.member.id,
+		kind: "human",
+		handle: "bo-chen",
+		displayName: "Bo Chen",
+		userId: bo.user.id,
+		role: "member",
+	});
+	const posted = (events: typeof seenByAna, id: string) =>
+		events.find(
+			(event) => event.kind === "message.posted" && event.message.id === id,
+		);
+	const anasMessage = posted(seenByBo, fromAna);
+	const bosMessage = posted(seenByAna, fromBo);
+	assert.ok(anasMessage?.kind === "message.posted");
+	assert.ok(bosMessage?.kind === "message.posted");
+	assert.equal(anasMessage.message.authorId, delivery.ownerId);
+	assert.equal(bosMessage.message.authorId, boJoined.member.id);
+	assert.deepEqual(bosMessage.message.mentions, [delivery.ownerId]);
+});
+
+test("an existing account accepts an invite with its own email only", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const first = await createDelivery(ana.client, { title: "First" });
+	const bo = await inviteToJoin(pupa.app, ana.client, first.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const second = await createDelivery(ana.client, { title: "Second" });
+	const forBo = await invite(ana.client, second.id, "bo@example.com");
+	const forCarol = await invite(ana.client, second.id, "carol@example.com");
+
+	assert.equal((await view(pupa.app, forBo.token)).hasAccount, true);
+	await expectError(
+		await clientFor(pupa.app).post(paths.signupWithInvite(forBo.token), {
+			displayName: "Bo again",
+			password,
+		}),
+		409,
+		"email_taken",
+	);
+	await expectError(
+		await clientFor(pupa.app).post(paths.acceptInvite(forBo.token)),
+		401,
+		"unauthenticated",
+	);
+	await expectError(
+		await bo.client.post(paths.acceptInvite(forCarol.token)),
+		403,
+		"forbidden",
+	);
+	assert.deepEqual(await deliveryIds(bo.client), [first.id]);
+
+	const accepted = await bo.client.post(paths.acceptInvite(forBo.token));
+
+	assert.equal(accepted.status, 200);
+	assert.deepEqual(AcceptedInvite.parse(await json(accepted)), {
+		deliveryId: second.id,
+	});
+	assert.deepEqual(await deliveryIds(bo.client), [second.id, first.id]);
+	await expectError(
+		await bo.client.post(paths.acceptInvite(forBo.token)),
+		410,
+		"invite_not_usable",
+	);
+	await expectError(
+		await ana.client.post(paths.invites(second.id), {
+			email: "bo@example.com",
+		}),
+		409,
+		"invite_not_usable",
+	);
+	const unknown = InviteToken.parse(`inv_${"a".repeat(43)}`);
+	await expectError(
+		await clientFor(pupa.app).get(paths.invite(unknown)),
+		404,
+		"not_found",
+	);
+	await expectError(
+		await bo.client.post(paths.acceptInvite(unknown)),
+		404,
+		"not_found",
+	);
+});
+
+test("an invite expires after seven days", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const first = await createDelivery(ana.client, { title: "First" });
+	const bo = await inviteToJoin(pupa.app, ana.client, first.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const second = await createDelivery(ana.client, { title: "Second" });
+	const forBo = await invite(ana.client, second.id, "bo@example.com");
+	const forCarol = await invite(ana.client, second.id, "carol@example.com");
+
+	t.mock.timers.tick(7 * 24 * 60 * 60 * 1000);
+
+	assert.equal((await view(pupa.app, forCarol.token)).state, "expired");
+	await expectError(
+		await clientFor(pupa.app).post(paths.signupWithInvite(forCarol.token), {
+			displayName: "Carol",
+			password,
+		}),
+		410,
+		"invite_not_usable",
+	);
+	await expectError(
+		await bo.client.post(paths.acceptInvite(forBo.token)),
+		410,
+		"invite_not_usable",
+	);
+	assert.deepEqual(await deliveryIds(bo.client), [first.id]);
+});
+
+type Who = "owner" | "member" | "outsider";
+const everyone: Who[] = ["owner", "member", "outsider"];
+
+test("who may act in a delivery", async (t) => {
+	const pupa = startPupa({ runner: waitForAbort });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const elsewhere = await createDelivery(ana.client, { title: "Elsewhere" });
+	const carol = await inviteToJoin(pupa.app, ana.client, elsewhere.id, {
+		email: "carol@example.com",
+		displayName: "Carol",
+	});
+	const people: Record<Who, Person> = {
+		owner: ana,
+		member: bo,
+		outsider: carol,
+	};
+	const machineOf = async (person: Person) =>
+		(await createMachine(person.client, `${person.user.displayName}'s`)).machine
+			.id;
+	const machines: Record<Who, Awaited<ReturnType<typeof machineOf>>> = {
+		owner: await machineOf(ana),
+		member: await machineOf(bo),
+		outsider: await machineOf(carol),
+	};
+	const revoked = await machineOf(bo);
+	assert.equal((await bo.client.delete(paths.machine(revoked))).status, 204);
+	await addAgent(ana.client, delivery.id, "worker");
+	const runIdFor = async (who: Who) => {
+		const trigger = await say(ana.client, delivery.id, `@worker for ${who}`);
+		const events = await readEvents(ana.client, delivery.id, (seen) =>
+			seen.some(
+				(event) =>
+					event.kind === "run.queued" && event.run.triggerMessageId === trigger,
+			),
+		);
+		const queued = events.find(
+			(event) =>
+				event.kind === "run.queued" && event.run.triggerMessageId === trigger,
+		);
+		assert.ok(queued?.kind === "run.queued");
+		return queued.run.id;
+	};
+	let agents = 0;
+	const agent = (host: AddAgentRequest["host"]) => {
+		agents += 1;
+		return {
+			handle: `agent-${agents}`,
+			displayName: "Agent",
+			model: "claude-haiku-5-5",
+			host,
+		};
+	};
+
+	const rules: Record<string, (who: Who) => Promise<Response>> = {
+		"add a server agent": (who) =>
+			people[who].client.post(
+				paths.agents(delivery.id),
+				agent({ kind: "server" }),
+			),
+		"add an agent on their own machine": (who) =>
+			people[who].client.post(
+				paths.agents(delivery.id),
+				agent({ kind: "machine", machineId: machines[who] }),
+			),
+		"add an agent on the owner's machine": (who) =>
+			people[who].client.post(
+				paths.agents(delivery.id),
+				agent({ kind: "machine", machineId: machines.owner }),
+			),
+		"add an agent on a revoked machine": (who) =>
+			people[who].client.post(
+				paths.agents(delivery.id),
+				agent({ kind: "machine", machineId: revoked }),
+			),
+		"add an agent on a machine that does not exist": (who) =>
+			people[who].client.post(
+				paths.agents(delivery.id),
+				agent({ kind: "machine", machineId: newId.machine() }),
+			),
+		"invite someone": (who) =>
+			people[who].client.post(paths.invites(delivery.id), {
+				email: `friend-of-${who}@example.com`,
+			}),
+		"mention an agent": (who) =>
+			people[who].client.post(paths.messages(delivery.id), {
+				body: `@worker hello from ${who}`,
+			}),
+		"cancel a run": async (who) =>
+			people[who].client.post(
+				paths.cancelRun(delivery.id, await runIdFor(who)),
+			),
+		"name a workspace directory": (who) =>
+			people[who].client.post(paths.deliveries, {
+				title: `Workspace for ${who}`,
+				workspaceDir: tempDir(),
+			}),
+	};
+	const observed: Record<string, Record<Who, number>> = {};
+	for (const [rule, act] of Object.entries(rules)) {
+		const row: Record<Who, number> = { owner: 0, member: 0, outsider: 0 };
+		for (const who of everyone) {
+			row[who] = (await act(who)).status;
+		}
+		observed[rule] = row;
+	}
+
+	assert.deepEqual(observed, {
+		"add a server agent": { owner: 201, member: 403, outsider: 404 },
+		"add an agent on their own machine": {
+			owner: 201,
+			member: 201,
+			outsider: 404,
+		},
+		"add an agent on the owner's machine": {
+			owner: 201,
+			member: 403,
+			outsider: 404,
+		},
+		"add an agent on a revoked machine": {
+			owner: 403,
+			member: 403,
+			outsider: 404,
+		},
+		"add an agent on a machine that does not exist": {
+			owner: 403,
+			member: 403,
+			outsider: 404,
+		},
+		"invite someone": { owner: 201, member: 403, outsider: 404 },
+		"mention an agent": { owner: 201, member: 201, outsider: 404 },
+		"cancel a run": { owner: 202, member: 202, outsider: 404 },
+		"name a workspace directory": { owner: 201, member: 403, outsider: 403 },
+	});
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
+	const cancelled = queuedRunIds(events).filter(
+		(runId) => outcomeOf(events, runId)?.kind === "cancelled",
+	);
+	assert.equal(cancelled.length, 2);
+});
