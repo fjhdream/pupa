@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { Delivery } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { api, errorText } from "./api.ts";
+import { BrandMark } from "./BrandMark.tsx";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { RoomView } from "./RoomView.tsx";
@@ -92,10 +93,12 @@ const Notice = ({
 	title,
 	children,
 	onOpenNav,
+	mark = false,
 }: {
 	title: string;
 	children: ReactNode;
 	onOpenNav: () => void;
+	mark?: boolean;
 }) => (
 	<div className="notice-view">
 		<header className="notice-header">
@@ -109,6 +112,7 @@ const Notice = ({
 			</button>
 		</header>
 		<section className="notice">
+			{mark && <BrandMark className="notice-mark" label="Pupa" />}
 			<h1 className="notice-title">{title}</h1>
 			{children}
 		</section>
@@ -163,7 +167,7 @@ export const App = () => {
 				);
 			case "welcome":
 				return (
-					<Notice title="还没有交付" onOpenNav={openNav}>
+					<Notice title="还没有交付" onOpenNav={openNav} mark>
 						<p>
 							交付是你和 Agent 一起推进一件事的地方。写下要交付什么，添加一个
 							Agent，再用 @

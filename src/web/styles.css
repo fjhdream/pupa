@@ -317,20 +317,21 @@ select {
 	-webkit-app-region: no-drag;
 }
 
-.brand-mark {
-	position: relative;
-	width: 20px;
-	height: 20px;
-	border-radius: 6px;
-	background: var(--accent-fill);
+.brand-mark,
+.notice-mark {
+	flex: none;
+	display: block;
+	color: var(--accent);
 }
 
-.brand-mark::after {
-	position: absolute;
-	inset: 4px 6px;
-	border-radius: 50%;
-	background: var(--on-accent);
-	content: "";
+.brand-mark {
+	width: 24px;
+	height: 24px;
+}
+
+.notice-mark {
+	width: 48px;
+	height: 48px;
 }
 
 .nav-label {

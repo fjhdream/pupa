@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import type { Delivery } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
+import { BrandMark } from "./BrandMark.tsx";
 import { listDate } from "./format.ts";
 import { PlusIcon } from "./icons.tsx";
 import { deliveryHref } from "./route.ts";
@@ -32,7 +33,7 @@ export const Sidebar = ({
 	return (
 		<aside className="sidebar">
 			<div className="brand">
-				<span className="brand-mark" aria-hidden="true" />
+				<BrandMark />
 				Pupa
 			</div>
 			<button
