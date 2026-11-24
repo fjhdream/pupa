@@ -9,6 +9,8 @@ const member = (handle: string): Member => ({
 	kind: "human",
 	handle: Handle.parse(handle),
 	displayName: handle,
+	userId: newId.user(),
+	role: "member",
 });
 
 const claude = member("claude");

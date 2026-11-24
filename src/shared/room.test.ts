@@ -10,13 +10,19 @@ const owner = {
 	kind: "human",
 	handle: Handle.parse("ana"),
 	displayName: "Ana",
+	userId: newId.user(),
+	role: "owner",
 } as const;
 const agent = {
 	id: newId.member(),
 	kind: "agent",
 	handle: Handle.parse("claude"),
 	displayName: "Claude",
-	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	},
 } as const;
 const triggerId = newId.message();
 const runId = newId.run();

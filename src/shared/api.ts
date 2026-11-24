@@ -129,6 +129,10 @@ export const SignupWithInviteRequest = z.object({
 export type SignupWithInviteRequest = z.infer<typeof SignupWithInviteRequest>;
 
 export const AcceptedInvite = z.object({ deliveryId: DeliveryId });
+export const SignedUpWithInvite = z.object({
+	user: User,
+	deliveryId: DeliveryId,
+});
 
 export const Machine = z.object({
 	id: MachineId,
