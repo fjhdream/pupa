@@ -608,6 +608,86 @@ test("a machine whose result and its failure are both refused reconnects, so the
 	await online(true);
 });
 
+for (const [what, notFound] of [
+	["a page", () => new Response("<h1>Not Found</h1>", { status: 404 })],
+	["JSON", () => Response.json({ message: "No route." }, { status: 404 })],
+] as const) {
+	test(`a 404 with ${what} from something other than Pupa is a refusal, so the run fails instead of hanging`, {
+		timeout: 15_000,
+	}, async (t) => {
+		let refused = 0;
+		let streams = 0;
+		const { ana, delivery, connect, online, machineAgent } = await setUp(
+			t,
+			(request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === paths.machineJobs) streams += 1;
+				if (request.method !== "POST" || !resultPath.test(pathname)) {
+					return undefined;
+				}
+				refused += 1;
+				return notFound();
+			},
+		);
+		connect(createScriptedRunner({ reply: "Lost behind a proxy." }));
+		await online(true);
+		await machineAgent();
+
+		await say(ana.client, delivery.id, "@claude try");
+		await eventually(() => streams === 2, "the machine reconnects");
+		const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+		assert.equal(refused, 2);
+		assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+			kind: "failed",
+			failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+		});
+	});
+}
+
+test("a result Pupa answers with its own 404 is settled, and the machine stays connected", {
+	timeout: 15_000,
+}, async (t) => {
+	let lost = 0;
+	let streams = 0;
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		(request, app) => {
+			const { pathname } = new URL(request.url);
+			if (pathname === paths.machineJobs) streams += 1;
+			if (request.method !== "POST" || !resultPath.test(pathname)) {
+				return undefined;
+			}
+			if (lost > 0) return undefined;
+			lost += 1;
+			return (async () => {
+				assert.equal((await app.fetch(request)).status, 204);
+				return new Response(null, { status: 503 });
+			})();
+		},
+	);
+	const lines: string[] = [];
+	connect(createScriptedRunner({ reply: "Arrived once." }), {
+		log: createLogger((line) => lines.push(line)),
+	});
+	await online(true);
+	await machineAgent();
+
+	await say(ana.client, delivery.id, "@claude try");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	await eventually(
+		() => lines.some((line) => line.includes("machine.post_not_awaited")),
+		"the retry meets Pupa's 404",
+	);
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.equal(streams, 1);
+	assert.equal(
+		lines.some((line) => line.includes("machine.result_undelivered")),
+		false,
+	);
+});
+
 test("a machine follows no redirect from the server", {
 	timeout: 15_000,
 }, async (t) => {

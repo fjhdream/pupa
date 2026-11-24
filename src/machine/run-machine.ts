@@ -4,6 +4,8 @@ import type { Logger } from "../server/log.ts";
 import { runnerFailureOf } from "../server/runner-failure.ts";
 import { hidingWorkspace, type Runners } from "../server/runs.ts";
 import {
+	ApiError,
+	type ApiErrorCode,
 	MachineEvent,
 	type MachineJob,
 	type MachineResultRequest,
@@ -20,6 +22,7 @@ const postTimeoutMs = 30_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 const maxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
+const maxErrorChars = 16 * 1024;
 export const maxFrameChars = 8 * 1024 * 1024;
 const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes / 1024} kB of text to Pupa.]`;
 
@@ -55,6 +58,7 @@ export class MachineReplacedError extends Error {
 
 type Delivery =
 	| { kind: "delivered" }
+	| { kind: "not_waiting" }
 	| { kind: "refused"; status: number }
 	| { kind: "undelivered" };
 
@@ -88,6 +92,27 @@ async function* frameData(
 		if (buffer.length > maxFrameChars) throw frameTooLarge();
 	}
 }
+
+const errorCodeOf = async (
+	response: Response,
+): Promise<ApiErrorCode | undefined> => {
+	if (response.ok || response.body === null) {
+		await response.body?.cancel();
+		return undefined;
+	}
+	let text = "";
+	for await (const chunk of response.body.pipeThrough(
+		new TextDecoderStream(),
+	)) {
+		text += chunk;
+		if (text.length > maxErrorChars) return undefined;
+	}
+	try {
+		return ApiError.safeParse(JSON.parse(text)).data?.error.code;
+	} catch {
+		return undefined;
+	}
+};
 
 const causeOf = (error: unknown) =>
 	error instanceof Error ? error.cause : undefined;
@@ -194,14 +219,21 @@ export const runMachine = async ({
 				redirect: "error",
 				signal: AbortSignal.timeout(postTimeoutMs),
 			});
-			await response.body?.cancel();
+			const code = await errorCodeOf(response);
 			const { status } = response;
 			if (response.ok) return { kind: "delivered" };
+			if (status === 404 && code === "not_found") {
+				log.info("machine.post_not_awaited", {
+					path,
+					hint: "Pupa no longer waits for this run.",
+				});
+				return { kind: "not_waiting" };
+			}
 			if (status === 429 || status >= 500) {
 				log.error("machine.post_failed", { path, status });
 				return { kind: "retry" };
 			}
-			log.error("machine.post_refused", { path, status });
+			log.error("machine.post_refused", { path, status, code });
 			return { kind: "refused", status };
 		} catch (error) {
 			log.error("machine.post_failed", { path, error, cause: causeOf(error) });
@@ -226,10 +258,8 @@ export const runMachine = async ({
 		dropConnection: () => void,
 	) => {
 		const path = paths.machineResult(runId);
-		const notWaiting = (delivery: Delivery) =>
-			delivery.kind === "refused" && delivery.status === 404;
 		let delivery = await post(path, result);
-		if (delivery.kind === "refused" && !notWaiting(delivery)) {
+		if (delivery.kind === "refused") {
 			delivery = await post(
 				path,
 				failure(
@@ -237,7 +267,9 @@ export const runMachine = async ({
 				),
 			);
 		}
-		if (delivery.kind === "delivered" || notWaiting(delivery)) return;
+		if (delivery.kind === "delivered" || delivery.kind === "not_waiting") {
+			return;
+		}
 		log.error("machine.result_undelivered", {
 			runId,
 			hint: "Reconnecting, so the server fails this run instead of waiting for it.",
