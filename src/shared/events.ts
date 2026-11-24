@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { DeliveryId, MemberId, MessageId, RunId } from "./ids.ts";
+import {
+	DeliveryId,
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+	UserId,
+} from "./ids.ts";
 
 export const Handle = z
 	.string()
@@ -28,11 +35,28 @@ export const ClaudeModel = z.enum([
 ]);
 export type ClaudeModel = z.infer<typeof ClaudeModel>;
 
+export const AgentHost = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("server") }),
+	z.object({
+		kind: z.literal("machine"),
+		machineId: MachineId,
+		machineName: z.string().min(1).max(60),
+	}),
+]);
+export type AgentHost = z.infer<typeof AgentHost>;
+
 export const AgentConfig = z.discriminatedUnion("runner", [
-	z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
+	z.object({
+		runner: z.literal("claude-code"),
+		model: ClaudeModel,
+		host: AgentHost,
+	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;
 export type RunnerKind = AgentConfig["runner"];
+
+export const Role = z.enum(["owner", "member"]);
+export type Role = z.infer<typeof Role>;
 
 const memberBase = {
 	id: MemberId,
@@ -43,6 +67,8 @@ const memberBase = {
 export const HumanMember = z.object({
 	...memberBase,
 	kind: z.literal("human"),
+	userId: UserId,
+	role: Role,
 });
 export type HumanMember = z.infer<typeof HumanMember>;
 

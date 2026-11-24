@@ -18,11 +18,19 @@ export type MessageId = z.infer<typeof MessageId>;
 export const RunId = prefixed<"RunId">("run");
 export type RunId = z.infer<typeof RunId>;
 
+export const UserId = prefixed<"UserId">("usr");
+export type UserId = z.infer<typeof UserId>;
+
+export const MachineId = prefixed<"MachineId">("mch");
+export type MachineId = z.infer<typeof MachineId>;
+
 export const idPrefix = {
 	delivery: "dlv",
 	member: "mem",
 	message: "msg",
 	run: "run",
+	user: "usr",
+	machine: "mch",
 } as const;
 
 const randomSuffix = () =>
@@ -35,4 +43,6 @@ export const newId = {
 	member: () => MemberId.parse(`${idPrefix.member}_${randomSuffix()}`),
 	message: () => MessageId.parse(`${idPrefix.message}_${randomSuffix()}`),
 	run: () => RunId.parse(`${idPrefix.run}_${randomSuffix()}`),
+	user: () => UserId.parse(`${idPrefix.user}_${randomSuffix()}`),
+	machine: () => MachineId.parse(`${idPrefix.machine}_${randomSuffix()}`),
 };

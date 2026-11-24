@@ -1,6 +1,67 @@
 import { z } from "zod";
-import { AgentConfig, Handle } from "./events.ts";
-import { DeliveryId, MemberId, MessageId, type RunId } from "./ids.ts";
+import { ClaudeModel, Handle, RunStep } from "./events.ts";
+import {
+	DeliveryId,
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+	UserId,
+} from "./ids.ts";
+
+export const Email = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.max(254)
+	.pipe(z.email())
+	.brand<"Email">();
+export type Email = z.infer<typeof Email>;
+
+export const DisplayName = z.string().trim().min(1).max(60);
+export const NewPassword = z.string().min(8).max(200);
+
+export const InviteToken = z
+	.string()
+	.regex(/^inv_[A-Za-z0-9_-]{43}$/)
+	.brand<"InviteToken">();
+export type InviteToken = z.infer<typeof InviteToken>;
+
+export const MachineToken = z
+	.string()
+	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
+	.brand<"MachineToken">();
+export type MachineToken = z.infer<typeof MachineToken>;
+
+export const User = z.object({
+	id: UserId,
+	email: Email,
+	displayName: DisplayName,
+	isAdmin: z.boolean(),
+});
+export type User = z.infer<typeof User>;
+
+export const Session = z.discriminatedUnion("state", [
+	z.object({ state: z.literal("setup") }),
+	z.object({ state: z.literal("anonymous") }),
+	z.object({ state: z.literal("signed-in"), user: User }),
+]);
+export type Session = z.infer<typeof Session>;
+
+export const SetupRequest = z.object({
+	email: Email,
+	displayName: DisplayName,
+	password: NewPassword,
+});
+export type SetupRequest = z.infer<typeof SetupRequest>;
+
+export const LoginRequest = z.object({
+	email: Email,
+	password: z.string().min(1).max(200),
+});
+export type LoginRequest = z.infer<typeof LoginRequest>;
+
+export const SignedIn = z.object({ user: User });
 
 export const Delivery = z.object({
 	id: DeliveryId,
@@ -19,28 +80,113 @@ export const CreateDeliveryRequest = z.object({
 });
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
 
+export const DeliveryList = z.object({ deliveries: z.array(Delivery) });
+
+export const AgentPlacement = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("server") }),
+	z.object({ kind: z.literal("machine"), machineId: MachineId }),
+]);
+export type AgentPlacement = z.infer<typeof AgentPlacement>;
+
 export const AddAgentRequest = z.object({
 	handle: Handle,
-	displayName: z.string().trim().min(1).max(60),
-	agent: AgentConfig,
+	displayName: DisplayName,
+	model: ClaudeModel,
+	host: AgentPlacement,
 });
 export type AddAgentRequest = z.infer<typeof AddAgentRequest>;
+export const AddAgentResponse = z.object({ memberId: MemberId });
 
 export const PostMessageRequest = z.object({
-	authorId: MemberId,
 	body: z.string().trim().min(1).max(20000),
 });
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
-
-export const DeliveryList = z.object({ deliveries: z.array(Delivery) });
-export const AddAgentResponse = z.object({ memberId: MemberId });
 export const PostMessageResponse = z.object({ messageId: MessageId });
+
+export const CreateInviteRequest = z.object({ email: Email });
+export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
+
+export const CreatedInvite = z.object({
+	token: InviteToken,
+	email: Email,
+	expiresAt: z.iso.datetime(),
+});
+export type CreatedInvite = z.infer<typeof CreatedInvite>;
+
+export const InviteView = z.object({
+	email: Email,
+	deliveryTitle: z.string(),
+	inviterName: z.string(),
+	state: z.enum(["open", "expired", "accepted"]),
+	hasAccount: z.boolean(),
+});
+export type InviteView = z.infer<typeof InviteView>;
+
+export const SignupWithInviteRequest = z.object({
+	displayName: DisplayName,
+	password: NewPassword,
+});
+export type SignupWithInviteRequest = z.infer<typeof SignupWithInviteRequest>;
+
+export const AcceptedInvite = z.object({ deliveryId: DeliveryId });
+
+export const Machine = z.object({
+	id: MachineId,
+	name: z.string().min(1).max(60),
+	online: z.boolean(),
+	createdAt: z.iso.datetime(),
+});
+export type Machine = z.infer<typeof Machine>;
+
+export const MachineList = z.object({ machines: z.array(Machine) });
+
+export const CreateMachineRequest = z.object({
+	name: z.string().trim().min(1).max(60),
+});
+export type CreateMachineRequest = z.infer<typeof CreateMachineRequest>;
+
+export const CreatedMachine = z.object({
+	machine: Machine,
+	token: MachineToken,
+});
+export type CreatedMachine = z.infer<typeof CreatedMachine>;
+
+export const MachineJob = z.object({
+	runId: RunId,
+	prompt: z.string(),
+	systemPrompt: z.string(),
+	agent: z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
+});
+export type MachineJob = z.infer<typeof MachineJob>;
+
+export const MachineEvent = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("job"), job: MachineJob }),
+	z.object({ kind: z.literal("cancel"), runId: RunId }),
+]);
+export type MachineEvent = z.infer<typeof MachineEvent>;
+
+export const MachineStepsRequest = z.object({
+	steps: z.array(RunStep).min(1),
+});
+export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
+
+export const MachineResultRequest = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("replied"), reply: z.string() }),
+	z.object({ kind: z.literal("failed"), error: z.string() }),
+]);
+export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
 
 export const ApiErrorCode = z.enum([
 	"invalid_request",
+	"unauthenticated",
+	"forbidden",
 	"not_found",
+	"setup_done",
+	"invalid_credentials",
+	"too_many_attempts",
+	"email_taken",
 	"handle_taken",
-	"author_not_human_member",
+	"invite_not_usable",
 	"workspace_not_a_directory",
 	"forbidden_origin",
 	"internal",
@@ -53,10 +199,25 @@ export const ApiError = z.object({
 export type ApiError = z.infer<typeof ApiError>;
 
 export const paths = {
+	session: "/api/session",
+	setup: "/api/setup",
+	login: "/api/login",
+	logout: "/api/logout",
 	deliveries: "/api/deliveries",
 	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
-	members: (id: DeliveryId) => `/api/deliveries/${id}/members`,
+	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,
 	messages: (id: DeliveryId) => `/api/deliveries/${id}/messages`,
+	invites: (id: DeliveryId) => `/api/deliveries/${id}/invites`,
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		`/api/deliveries/${id}/runs/${runId}/cancel`,
+	invite: (token: InviteToken) => `/api/invites/${token}`,
+	acceptInvite: (token: InviteToken) => `/api/invites/${token}/accept`,
+	signupWithInvite: (token: InviteToken) => `/api/invites/${token}/signup`,
+	machines: "/api/machines",
+	machine: (id: MachineId) => `/api/machines/${id}`,
+	machineJobs: "/api/machine/jobs",
+	machineSteps: (runId: RunId) => `/api/machine/jobs/${runId}/steps`,
+	machineResult: (runId: RunId) => `/api/machine/jobs/${runId}/result`,
 } as const;
+
+export const invitePagePath = (token: InviteToken) => `/invite/${token}`;
