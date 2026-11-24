@@ -68,6 +68,14 @@ export const markdownOptions = (
 	components: {
 		a: ({ node: _node, ...props }) =>
 			createElement("a", { ...props, target: "_blank", rel: "noreferrer" }),
+		img: ({ src, alt }) => {
+			const href = typeof src === "string" ? src : undefined;
+			return createElement(
+				"a",
+				{ href, target: "_blank", rel: "noreferrer" },
+				alt || href,
+			);
+		},
 		table: ({ node: _node, ...props }) =>
 			createElement(
 				"div",

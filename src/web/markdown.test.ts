@@ -64,3 +64,14 @@ test("links a bare URL and still chips a mention beside it", () => {
 		'<p><span class="mention mention-agent" title="Claude · @claude">@claude</span> 看 <a href="https://example.com/a" target="_blank" rel="noreferrer">https://example.com/a</a></p>',
 	);
 });
+
+test("shows an image as a link and does not load it", () => {
+	assert.equal(
+		render("![build chart](https://example.com/c.png)"),
+		'<p><a href="https://example.com/c.png" target="_blank" rel="noreferrer">build chart</a></p>',
+	);
+	assert.equal(
+		render("![](https://example.com/c.png)"),
+		'<p><a href="https://example.com/c.png" target="_blank" rel="noreferrer">https://example.com/c.png</a></p>',
+	);
+});
