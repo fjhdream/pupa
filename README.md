@@ -15,6 +15,30 @@ pnpm start
 
 开发时用 `pnpm dev`。它同时启动服务和 Vite，界面在 <http://localhost:5173>，改代码后自动刷新。
 
+## 桌面应用
+
+Pupa 也是一个 macOS 应用。窗口里是同一套网页界面，服务在应用自己的进程里运行。
+
+```sh
+pnpm app
+```
+
+`pnpm app` 先构建界面，再用 Electron 打开窗口。
+
+要得到一个能放进「应用程序」文件夹的 `.app`，运行：
+
+```sh
+pnpm app:pack
+```
+
+产物是 `dist/desktop/Pupa.app`，再次打包会替换它。它只做了临时签名（ad-hoc），供这台 Mac 使用，没有公证，不适合分发。
+
+- 数据在 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
+- 应用启动时先读取登录 shell 的环境变量。从 Finder 或 Dock 打开时，agent 也能找到你在 shell 里配置的 `node`、`pnpm` 等命令。
+- `PORT`、`PUPA_DATA_DIR`、`PUPA_USER_NAME` 同样生效。不设 `PORT` 时，应用自己选一个空闲端口。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
+- 关闭窗口不会退出应用，正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
+- 应用和 `pnpm start` 默认用不同的数据目录，各有一份交付。要共用一份，把两边的 `PUPA_DATA_DIR` 设成同一个目录。同一时间只能有一个在用它。
+
 ## 用法
 
 1. 点「新建交付」，填标题。工作目录填你项目的绝对路径。留空时 Pupa 在数据目录下新建一个空目录。
@@ -77,6 +101,7 @@ pnpm ctl cleanup
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件，`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 SQLite 里。`decisions.ts` 是决定「发生什么事件」的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。
