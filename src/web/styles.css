@@ -1343,6 +1343,7 @@ textarea.input {
 		box-shadow: var(--shadow-pop);
 		transform: translateX(-102%);
 		visibility: hidden;
+		interactivity: inert;
 		transition:
 			transform var(--duration) ease,
 			visibility 0s linear var(--duration);
@@ -1351,6 +1352,7 @@ textarea.input {
 	.app[data-nav="open"] .sidebar {
 		transform: none;
 		visibility: visible;
+		interactivity: auto;
 		transition: transform var(--duration) ease;
 	}
 
