@@ -40,7 +40,7 @@ A `build` failure means the source or `dist/web` changed after launch. Run `stop
 
 ## Drive
 
-1. **Look.** `pupa-verify snapshot /` prints the ARIA tree of a route and saves a screenshot. `pupa-verify rooms` lists each delivery's route.
+1. **Look.** `pupa-verify snapshot /` prints the ARIA tree of a route and saves a screenshot. `pupa-verify rooms` lists each delivery's route. To explore step by step before you write a journey, use the `control-pupa` skill.
 2. **Write the journey.** Copy [`journey.template.spec.ts`](journey.template.spec.ts) to `.verify/journeys/<name>.spec.ts`, a directory `launch` creates, and replace its steps with the recipe from the feature file. Locate elements by role and accessible name. Call `evidence("<nn>-<state>")` before the action under test and after its result.
 3. **Run it.** `pupa-verify drive .verify/journeys/<name>.spec.ts`. The specs in `e2e/` run the same way.
 4. **Read the evidence.** Open each screenshot the journey saved. The journey is done when it passes and every screenshot shows the state you claim.

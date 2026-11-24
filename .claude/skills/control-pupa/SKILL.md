@@ -1,0 +1,43 @@
+---
+
+name: control-pupa
+description: Navigate and debug the running Pupa app one command at a time. Click, type, send, read the console, the network and the server log, profile. Use to explore the app, reproduce a bug, or find why something on the page is wrong.
+---
+
+# Control Pupa
+
+`scripts/pupa-ctl.ts` drives one long-lived **session**: a Pupa app and a Chrome page on it. Each command acts on that page and returns in well under a second, so you can look, act, and look again.
+
+Run it from the repo root. `pupa-ctl` below stands for `scripts/pupa-ctl.ts`. `pupa-ctl help` lists every command with its arguments.
+
+This skill is for finding out. To prove a change with evidence that someone can rerun, use the `verify-pupa` skill.
+
+## The session
+
+The first command starts the session, and later commands reuse it.
+
+- **Default.** A managed dev server on free ports, with Vite, unminified React, and a scripted agent that spends no credits. Its data lives in `.verify/ctl/<session>/data`. An edit under `src/` reaches the session by itself: the server restarts and the page hot-reloads.
+- **`--live`.** The managed server runs real Claude Code. Each `send` to an agent spends the operator's credits, so add agents with `--model haiku`.
+- **`--url <url>`.** Attach to an app that already runs. Actions there change that app's real deliveries and can start real runs.
+- **`--headed`.** Show the browser window.
+- **`--session <name>`.** A second session beside the first.
+
+`pupa-ctl info` says which of these the session is. Finish with `pupa-ctl cleanup`. It stops the session's processes, deletes its data, and keeps `.verify/ctl/<session>/artifacts/`.
+
+## The loop
+
+1. **Look.** `info` gives the page in one screen. `snapshot [selector]` gives the ARIA tree. `screenshot` gives pixels. `components <selector>` gives the React components behind an element.
+2. **Act.** `new-delivery`, `select-delivery`, `add-agent`, and `send` take the user's path through the dialogs and the composer. `aria-click <role> <name>`, `click`, `type`, and `press` do anything else. Each action prints the page's state after it, and every console error and failed request it caused.
+3. **Read what was recorded.** `console --errors`, `network-log --failed`, `network-summary`, and `server-log` hold everything since the session started. `watch --for <seconds>` follows all three live.
+4. **Measure.** Put the action between `profile start` and `profile stop` to see which functions used the CPU. Use `record start` and `record stop` for a Playwright trace, and `trace start` and `trace stop` for a Chrome performance trace. `perf-metrics` prints totals. `wait-settle [--runs]` returns when the page is quiet.
+
+You are done looking when you can name the element, the request, or the log line that shows the fault.
+
+## Things that bite
+
+- The state line after an action is what happened. A `dialog:` or `alert:` part means the action did not finish.
+- `send --wait` waits for the runs the message started. A scripted run takes about 4 seconds. Give a live run `--timeout 300`.
+- `emulate offline` fails new requests. It leaves the open event stream alone, so the reconnect banner stays hidden.
+- A session keeps running the `pupa-ctl` code it started with. After an edit under `scripts/pupa-ctl/`, run `cleanup`.
+- `doctor` checks a session without starting one. Run it when a command hangs or fails in a way you cannot explain.
+- In an attached session, `components` shows minified names when the app is a built client, and `server-log` has nothing to read.

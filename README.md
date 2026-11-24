@@ -56,10 +56,25 @@ pnpm start
 | `pnpm smoke`    | 通过 HTTP 让真实的 Claude Code 跑一次任务。消耗少量额度。     |
 | `pnpm e2e:live` | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。 |
 
+## 调试
+
+`pnpm ctl <命令>` 逐条命令地导航和调试一个运行中的 Pupa。第一条命令会启动一个会话：一个受管的开发服务，加一个无头 Chrome。之后每条命令都作用在同一个页面上。
+
+```sh
+pnpm ctl new-delivery --title "试一下"
+pnpm ctl add-agent --model haiku
+pnpm ctl send @claude 看一下工作目录 --wait
+pnpm ctl console --errors
+pnpm ctl cleanup
+```
+
+`pnpm ctl help` 列出全部命令。默认用脚本化的 agent，不花额度。`--live` 用真实的 Claude Code，`--url` 附加到一个已经在跑的 Pupa，`--headed` 显示浏览器窗口。
+
 ## 代码结构
 
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件，`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 SQLite 里。`decisions.ts` 是决定「发生什么事件」的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
 - `e2e/` 是浏览器测试。
+- `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。
