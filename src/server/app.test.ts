@@ -3,6 +3,7 @@ import {
 	cpSync,
 	mkdirSync,
 	realpathSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -615,4 +616,18 @@ test("a server agent whose sandbox cannot start fails the run for that reason", 
 			detail: "bubblewrap is missing.",
 		},
 	});
+});
+
+test("a delivery without a named directory gets a fresh git repository to work in", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const admin = await setUpAdmin(pupa.app);
+
+	const delivery = await createDelivery(admin.client);
+
+	assert.ok(delivery.workspaceDir);
+	assert.equal(
+		statSync(join(delivery.workspaceDir, ".git")).isDirectory(),
+		true,
+	);
 });

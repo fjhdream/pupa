@@ -1,5 +1,13 @@
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readlinkSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import {
 	basename,
 	dirname,
@@ -117,6 +125,13 @@ const realOf = (path: string, links = 0): string | undefined => {
 
 const realOrSelf = (path: string) => realpathOf(path) ?? path;
 
+export const scratchDirFor = (workspaceDir: string) =>
+	join(
+		realOrSelf(tmpdir()),
+		"pupa-agent",
+		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
+	);
+
 export const sandboxFor = ({
 	workspaceDir,
 	home,
@@ -137,6 +152,7 @@ export const sandboxFor = ({
 			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
 			...isolation.allowRead.map(realOrSelf),
 		],
+		allowWrite: [scratchDirFor(workspaceDir)],
 	},
 	network: {
 		allowedDomains: [...agentDomains, ...isolation.allowDomains],
@@ -153,12 +169,41 @@ const proxyVariables = new Set([
 	"ALL_PROXY",
 ]);
 
-export const agentEnvironment = (env: NodeJS.ProcessEnv) =>
-	Object.fromEntries(
+const toolSettings = (scratchDir: string) => ({
+	GIT_CONFIG_GLOBAL: join(scratchDir, "gitconfig"),
+	npm_config_userconfig: join(scratchDir, "npmrc"),
+	npm_config_cache: join(scratchDir, "npm"),
+	npm_config_store_dir: join(scratchDir, "pnpm-store"),
+	YARN_CACHE_FOLDER: join(scratchDir, "yarn"),
+	PIP_CACHE_DIR: join(scratchDir, "pip"),
+	XDG_CACHE_HOME: join(scratchDir, "cache"),
+});
+
+const gitIdentity =
+	"[user]\n\tname = Pupa Agent\n\temail = agent@pupa.invalid\n";
+
+export const prepareScratchDir = (scratchDir: string) => {
+	mkdirSync(scratchDir, { recursive: true });
+	const settings = toolSettings(scratchDir);
+	if (!existsSync(settings.GIT_CONFIG_GLOBAL)) {
+		writeFileSync(settings.GIT_CONFIG_GLOBAL, gitIdentity);
+	}
+	if (!existsSync(settings.npm_config_userconfig)) {
+		writeFileSync(settings.npm_config_userconfig, "");
+	}
+};
+
+export const agentEnvironment = (
+	env: NodeJS.ProcessEnv,
+	scratchDir: string,
+): Record<string, string | undefined> => ({
+	...Object.fromEntries(
 		Object.entries(env).filter(
 			([name]) => !proxyVariables.has(name) && !name.startsWith("PUPA_"),
 		),
-	);
+	),
+	...toolSettings(scratchDir),
+});
 
 const protectedDirs = new Set([".git", ".claude", ".vscode", ".idea"]);
 const protectedFiles = new Set([

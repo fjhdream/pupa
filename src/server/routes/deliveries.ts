@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Context, Hono } from "hono";
@@ -76,6 +77,10 @@ export const deliveryRoutes = (
 		if (requested === null) {
 			const dir = join(dataDir, "workspaces", id);
 			mkdirSync(dir, { recursive: true });
+			const started = spawnSync("git", ["init", "--quiet"], { cwd: dir });
+			if (started.status !== 0) {
+				log.info("workspace.not_a_repository", { deliveryId: id });
+			}
 			return dir;
 		}
 		if (!isAbsolute(requested)) return undefined;

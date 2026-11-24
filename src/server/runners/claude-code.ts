@@ -10,7 +10,9 @@ import {
 	agentTools,
 	fileToolVerdict,
 	type Isolation,
+	prepareScratchDir,
 	sandboxFor,
+	scratchDirFor,
 } from "./confine.ts";
 
 const summaryKeys = [
@@ -160,6 +162,8 @@ export const openAgentSession = ({
 	abortController: AbortController;
 }) => {
 	const workspace = realpathSync.native(request.workspaceDir);
+	const scratchDir = scratchDirFor(workspace);
+	prepareScratchDir(scratchDir);
 	return query({
 		prompt: request.prompt,
 		options: {
@@ -188,7 +192,7 @@ export const openAgentSession = ({
 				preset: "claude_code",
 				append: request.systemPrompt,
 			},
-			env: agentEnvironment(process.env),
+			env: agentEnvironment(process.env, scratchDir),
 		},
 	});
 };

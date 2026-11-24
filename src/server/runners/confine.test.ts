@@ -8,6 +8,7 @@ import {
 	agentEnvironment,
 	fileToolVerdict,
 	sandboxFor,
+	scratchDirFor,
 } from "./confine.ts";
 
 const layout = () => {
@@ -158,6 +159,7 @@ test("the sandbox hides the home and data directories, reopens the working direc
 		join(home, ".nvm"),
 		join(home, ".config", "tool"),
 	]);
+	assert.deepEqual(sandbox.filesystem?.allowWrite, [scratchDirFor(workspace)]);
 	assert.deepEqual(sandbox.network?.allowedDomains, [
 		...agentDomains,
 		"registry.example.com",
@@ -165,16 +167,37 @@ test("the sandbox hides the home and data directories, reopens the working direc
 	assert.equal(sandbox.network?.strictAllowlist, true);
 });
 
-test("the agent's environment has no proxy and no Pupa variable", () => {
-	assert.deepEqual(
-		agentEnvironment({
+test("the agent's environment has no proxy and no Pupa variable, and sends git and package tools to its scratch folder", () => {
+	const environment = agentEnvironment(
+		{
 			PATH: "/usr/bin",
 			HOME: "/home/a",
 			https_proxy: "http://proxy",
 			ALL_PROXY: "socks5://proxy",
 			PUPA_MACHINE_TOKEN: "pmt_secret",
 			PUPA_DATA_DIR: "/data",
-		}),
-		{ PATH: "/usr/bin", HOME: "/home/a" },
+			GIT_CONFIG_GLOBAL: "/home/a/.gitconfig",
+		},
+		"/scratch/abc",
 	);
+
+	assert.deepEqual(
+		Object.keys(environment).filter(
+			(name) => /proxy/i.test(name) || name.startsWith("PUPA_"),
+		),
+		[],
+	);
+	assert.equal(environment.PATH, "/usr/bin");
+	assert.equal(environment.HOME, "/home/a");
+	for (const name of [
+		"GIT_CONFIG_GLOBAL",
+		"npm_config_userconfig",
+		"npm_config_cache",
+		"npm_config_store_dir",
+		"YARN_CACHE_FOLDER",
+		"PIP_CACHE_DIR",
+		"XDG_CACHE_HOME",
+	]) {
+		assert.match(environment[name] ?? "", /^\/scratch\/abc\//, name);
+	}
 });
