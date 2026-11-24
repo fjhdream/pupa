@@ -62,3 +62,4 @@ pnpm start
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 SQLite 里。`decisions.ts` 是决定「发生什么事件」的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
 - `e2e/` 是浏览器测试。
+- `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

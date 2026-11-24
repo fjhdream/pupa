@@ -1,0 +1,37 @@
+# Add an agent
+
+A user adds an agent to a delivery by giving it a name, a handle to mention it by, and a model. The agent then appears in the member list and can be assigned work.
+
+## Sub-features
+
+- `agent-add` adds an agent and announces it in the timeline with its model.
+- `agent-defaults` opens the dialog with the name `Claude`, the handle `claude`, and the model Opus 5.5.
+- `agent-handle` derives the handle from the name until the user edits the handle.
+- `agent-taken` rejects a handle another member has, beside the field.
+- `agent-roster` shows the agent in the header's member list.
+
+## How to get to it (user POV)
+
+- Choose `添加 Agent` in the room header.
+- In a room with no agent, choose `添加 Agent` in the callout titled `这个交付还没有 Agent`.
+
+## Driving it with pupa-verify
+
+Preconditions:
+
+- A room is open. Create one through the browser or over HTTP.
+
+- **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. A dialog named `添加 Agent` appears.
+- **Open from the callout.** Call `page.locator(".callout").getByRole("button", { name: "添加 Agent" }).click()`. The same dialog appears.
+- **Check the defaults.** With `dialog = page.getByRole("dialog", { name: "添加 Agent" })`, `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, and `dialog.getByLabel("模型")` has `claude-opus-5-5`.
+- **Derive the handle.** Call `dialog.getByLabel("名称").fill("Code Reviewer")`. `提及名` becomes `code-reviewer`. After `dialog.getByLabel("提及名").fill("rev")`, changing the name leaves `rev` in place.
+- **Choose a model.** Call `dialog.getByLabel("模型").selectOption({ label: "Haiku 5.5" })`.
+- **Add.** Call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5`. The callout `这个交付还没有 Agent` is gone. `page.getByRole("list", { name: "成员" }).getByRole("listitem")` has one more item.
+- **Reject a taken handle.** Open the dialog again and add with the defaults. `提及名` has `aria-invalid="true"`, and the dialog contains `@claude 已经被这个交付的成员占用了`. Filling `提及名` with `claude-2` sets `aria-invalid="false"`. `page.keyboard.press("Escape")` closes the dialog.
+- **Proof.** Call `evidence()` on the filled dialog and on the room after the join line appears. `pupa-verify timeline <delivery id>` shows `member.joined agent @claude`.
+
+## Gotchas
+
+- A room with no agent has two `添加 Agent` buttons, and the dialog's submit button has the same name. Scope each locator to `.room-header`, `.callout`, or the dialog.
+- In live mode the model decides the cost. Choose `Haiku 5.5` unless the claim is about another model.
+- The handle is what `@` matches. Recipes in the other feature files assume the handle `claude` and the name `Claude`.

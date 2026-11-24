@@ -10,7 +10,8 @@ import type { AgentRunner } from "../src/server/runs.ts";
 import { e2e } from "./contract.ts";
 
 const port = Number(process.env.PORT ?? e2e.scriptedPort);
-const dataDir = mkdtempSync(join(tmpdir(), "pupa-e2e-"));
+const givenDataDir = process.env.PUPA_DATA_DIR;
+const dataDir = givenDataDir ?? mkdtempSync(join(tmpdir(), "pupa-e2e-"));
 
 const scripted = createScriptedRunner({
 	steps: [
@@ -96,7 +97,9 @@ const stop = async () => {
 	server.close();
 	if ("closeAllConnections" in server) server.closeAllConnections();
 	await pupa.close();
-	rmSync(dataDir, { recursive: true, force: true });
+	if (givenDataDir === undefined) {
+		rmSync(dataDir, { recursive: true, force: true });
+	}
 	process.exit(0);
 };
 

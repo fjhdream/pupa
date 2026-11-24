@@ -16,6 +16,7 @@
 		"skipLibCheck": true
 	},
 	"include": [
+		".claude/skills/verify-pupa",
 		"src/shared",
 		"src/server",
 		"src/web/**/*.test.ts",
