@@ -41,6 +41,13 @@ export type RunScheduler = {
 	shutdown(): Promise<void>;
 };
 
+const maxStepsPerRun = 2000;
+
+const stepsCut: RunStep = {
+	kind: "note",
+	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
+};
+
 const whenAborted = (signal: AbortSignal) =>
 	new Promise<void>((resolve) => {
 		if (signal.aborted) resolve();
@@ -181,10 +188,17 @@ export const createRunScheduler = ({
 			};
 		}
 		let open = true;
+		let recorded = 0;
 		const emit = (step: RunStep) => {
-			if (open && !signal.aborted) {
-				room.append([{ kind: "run.progress", runId: run.id, step }]);
-			}
+			if (!open || signal.aborted || recorded > maxStepsPerRun) return;
+			recorded += 1;
+			room.append([
+				{
+					kind: "run.progress",
+					runId: run.id,
+					step: recorded > maxStepsPerRun ? stepsCut : step,
+				},
+			]);
 		};
 		const settled = (async (): Promise<RunEnd> => {
 			try {
