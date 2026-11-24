@@ -6,4 +6,4 @@ export const e2e = {
 	failTrigger: "#让它失败",
 	failureText: "构建失败：pnpm build 以退出码 1 结束，找不到模块 ./missing.ts",
 	dropStreamsPath: "/__e2e/drop-streams",
-} as const;
+};

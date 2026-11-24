@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import type { DeliveryId } from "../shared/ids.ts";
 import type { Run, RunStatus } from "../shared/room.ts";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -153,98 +153,101 @@ const StopButton = ({
 	);
 };
 
-export const RunCard = ({
-	deliveryId,
-	run,
-	agentName,
-}: {
-	deliveryId: DeliveryId;
-	run: Run;
-	agentName: string;
-}) => {
-	const stepsId = useId();
-	const state = runState(run.status);
-	const over = run.status.kind === "finished";
-	const now = useNow(state === "running");
-	const [expanded, setExpanded] = useState(false);
-	const steps = pairSteps(run.steps, over);
-	const visibleSteps = expanded
-		? steps
-		: state === "running"
-			? steps.slice(-latestStepCount)
-			: [];
-	const startedAt = run.status.kind === "queued" ? null : run.status.startedAt;
-	const meta = [
-		steps.length > 0 ? `${steps.length} 步` : null,
-		startedAt === null ? null : duration(elapsedMs(run, now)),
-	].filter((part) => part !== null);
-	const summary = [`${agentName} ${headline[state]}`, ...meta].join(" · ");
-	const title = (
-		<>
-			<span className="run-icon">
-				<StatusIcon state={state} />
-			</span>
-			<span className="run-title">
-				<strong>{agentName}</strong> {headline[state]}
-			</span>
-			{meta.map((part) => (
-				<span key={part} className="run-meta">
-					{part}
+export const RunCard = memo(
+	({
+		deliveryId,
+		run,
+		agentName,
+	}: {
+		deliveryId: DeliveryId;
+		run: Run;
+		agentName: string;
+	}) => {
+		const stepsId = useId();
+		const state = runState(run.status);
+		const over = run.status.kind === "finished";
+		const now = useNow(state === "running");
+		const [expanded, setExpanded] = useState(false);
+		const steps = pairSteps(run.steps, over);
+		const visibleSteps = expanded
+			? steps
+			: state === "running"
+				? steps.slice(-latestStepCount)
+				: [];
+		const startedAt =
+			run.status.kind === "queued" ? null : run.status.startedAt;
+		const meta = [
+			steps.length > 0 ? `${steps.length} 步` : null,
+			startedAt === null ? null : duration(elapsedMs(run, now)),
+		].filter((part) => part !== null);
+		const summary = [`${agentName} ${headline[state]}`, ...meta].join(" · ");
+		const title = (
+			<>
+				<span className="run-icon">
+					<StatusIcon state={state} />
 				</span>
-			))}
-		</>
-	);
-	const toggle = () => setExpanded((open) => !open);
+				<span className="run-title">
+					<strong>{agentName}</strong> {headline[state]}
+				</span>
+				{meta.map((part) => (
+					<span key={part} className="run-meta">
+						{part}
+					</span>
+				))}
+			</>
+		);
+		const toggle = () => setExpanded((open) => !open);
 
-	return (
-		<section
-			className="run"
-			data-state={state}
-			data-expanded={expanded}
-			aria-label={`${agentName} 的运行：${headline[state]}`}
-		>
-			<div className="run-header">
-				{over && steps.length > 0 ? (
+		return (
+			<section
+				className="run"
+				data-state={state}
+				data-expanded={expanded}
+				aria-label={`${agentName} 的运行：${headline[state]}`}
+			>
+				<div className="run-header">
+					{over && steps.length > 0 ? (
+						<button
+							type="button"
+							className="run-toggle"
+							aria-label={summary}
+							aria-expanded={expanded}
+							aria-controls={stepsId}
+							onClick={toggle}
+						>
+							{title}
+							<span className="run-chevron">
+								<ChevronIcon />
+							</span>
+						</button>
+					) : (
+						<div className="run-toggle">{title}</div>
+					)}
+					{!over && <StopButton deliveryId={deliveryId} run={run} />}
+				</div>
+				{run.status.kind === "finished" &&
+					run.status.outcome.kind === "failed" && (
+						<p className="run-error">{run.status.outcome.error}</p>
+					)}
+				{visibleSteps.length > 0 && (
+					<ol id={stepsId} className="steps">
+						{visibleSteps.map((step) => (
+							<Step key={step.key} step={step} />
+						))}
+					</ol>
+				)}
+				{state === "running" && steps.length > latestStepCount && (
 					<button
 						type="button"
-						className="run-toggle"
-						aria-label={summary}
+						className="run-more"
 						aria-expanded={expanded}
 						aria-controls={stepsId}
 						onClick={toggle}
 					>
-						{title}
-						<span className="run-chevron">
-							<ChevronIcon />
-						</span>
+						{expanded ? "只看最新几步" : `显示全部 ${steps.length} 步`}
 					</button>
-				) : (
-					<div className="run-toggle">{title}</div>
 				)}
-				{!over && <StopButton deliveryId={deliveryId} run={run} />}
-			</div>
-			{run.status.kind === "finished" &&
-				run.status.outcome.kind === "failed" && (
-					<p className="run-error">{run.status.outcome.error}</p>
-				)}
-			{visibleSteps.length > 0 && (
-				<ol id={stepsId} className="steps">
-					{visibleSteps.map((step) => (
-						<Step key={step.key} step={step} />
-					))}
-				</ol>
-			)}
-			{state === "running" && steps.length > latestStepCount && (
-				<button
-					type="button"
-					className="run-more"
-					aria-expanded={expanded}
-					aria-controls={stepsId}
-					onClick={toggle}
-				>
-					{expanded ? "只看最新几步" : `显示全部 ${steps.length} 步`}
-				</button>
-			)}
-		</section>
-	);
-};
+			</section>
+		);
+	},
+);

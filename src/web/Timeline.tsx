@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Delivery } from "../shared/api.ts";
 import type { Member } from "../shared/events.ts";
 import type { MemberId } from "../shared/ids.ts";
@@ -44,42 +44,49 @@ const JoinLine = ({
 	</p>
 );
 
-const MessageRow = ({
-	item,
-	author,
-	mentioned,
-	continued,
-}: {
-	item: MessageItem;
-	author: Member | undefined;
-	mentioned: readonly Member[];
-	continued: boolean;
-}) => (
-	<article
-		className="message"
-		data-author={author?.kind ?? "human"}
-		data-continued={continued}
-	>
-		<div className="message-gutter">
-			{continued || author === undefined ? (
-				<Time at={item.at} />
-			) : (
-				<Avatar member={author} />
-			)}
-		</div>
-		<div className="message-main">
-			{!continued && (
-				<header className="message-header">
-					<span className="author">
-						{author?.displayName ?? "已离开的成员"}
-					</span>
-					{author?.kind === "agent" && <span className="badge">Agent</span>}
-					<Time at={item.at} />
-				</header>
-			)}
-			<MessageBody body={item.message.body} mentioned={mentioned} />
-		</div>
-	</article>
+const MessageRow = memo(
+	({
+		item,
+		memberById,
+		continued,
+	}: {
+		item: MessageItem;
+		memberById: ReadonlyMap<MemberId, Member>;
+		continued: boolean;
+	}) => {
+		const author = memberById.get(item.message.authorId);
+		const mentioned = item.message.mentions.flatMap((id) => {
+			const member = memberById.get(id);
+			return member === undefined ? [] : [member];
+		});
+		return (
+			<article
+				className="message"
+				data-author={author?.kind ?? "human"}
+				data-continued={continued}
+			>
+				<div className="message-gutter">
+					{continued || author === undefined ? (
+						<Time at={item.at} />
+					) : (
+						<Avatar member={author} />
+					)}
+				</div>
+				<div className="message-main">
+					{!continued && (
+						<header className="message-header">
+							<span className="author">
+								{author?.displayName ?? "未知成员"}
+							</span>
+							{author?.kind === "agent" && <span className="badge">Agent</span>}
+							<Time at={item.at} />
+						</header>
+					)}
+					<MessageBody body={item.message.body} mentioned={mentioned} />
+				</div>
+			</article>
+		);
+	},
 );
 
 export const Timeline = ({
@@ -178,11 +185,7 @@ export const Timeline = ({
 									<MessageRow
 										key={item.seq}
 										item={item}
-										author={memberById.get(item.message.authorId)}
-										mentioned={item.message.mentions.flatMap((id) => {
-											const member = memberById.get(id);
-											return member === undefined ? [] : [member];
-										})}
+										memberById={memberById}
 										continued={continues(state.items[index - 1], item)}
 									/>
 								);
