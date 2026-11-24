@@ -259,3 +259,4 @@ export const RunCard = memo(
 		);
 	},
 );
+RunCard.displayName = "RunCard";

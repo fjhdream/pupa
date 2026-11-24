@@ -88,6 +88,7 @@ const MessageRow = memo(
 		);
 	},
 );
+MessageRow.displayName = "MessageRow";
 
 export const Timeline = ({
 	delivery,
