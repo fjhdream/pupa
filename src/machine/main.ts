@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createLogger } from "../server/log.ts";
@@ -7,25 +8,40 @@ import { runMachine } from "./run-machine.ts";
 
 const log = createLogger();
 
+const existingDirectory = (path: string) => {
+	try {
+		const real = realpathSync.native(path);
+		return statSync(real).isDirectory() ? real : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
 const Settings = z.object({
 	server: z.url({ protocol: /^https?$/ }),
 	token: MachineToken,
+	dir: z
+		.string()
+		.transform(existingDirectory)
+		.pipe(z.string({ error: "--dir must be an existing directory." })),
 });
 
 const { values } = parseArgs({
 	options: {
 		server: { type: "string" },
 		token: { type: "string" },
+		dir: { type: "string" },
 	},
 });
 
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,
 	token: values.token ?? process.env.PUPA_MACHINE_TOKEN,
+	dir: values.dir ?? process.env.PUPA_MACHINE_DIR ?? process.cwd(),
 });
 if (!settings.success) {
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> and --token <pmt_...>, or set PUPA_SERVER and PUPA_MACHINE_TOKEN.",
+		hint: "Pass --server <url>, --token <pmt_...>, and --dir <project directory>, or set PUPA_SERVER, PUPA_MACHINE_TOKEN, and PUPA_MACHINE_DIR.",
 		issues: z.prettifyError(settings.error),
 	});
 	process.exit(1);
@@ -43,7 +59,7 @@ try {
 	await runMachine({
 		serverUrl: settings.data.server,
 		token: settings.data.token,
-		workspaceDir: process.cwd(),
+		workspaceDir: settings.data.dir,
 		runners: { "claude-code": claudeCodeRunner },
 		log,
 		signal: stopping.signal,
