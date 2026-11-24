@@ -94,7 +94,12 @@ export const accountRoutes = (
 			);
 			return account !== undefined && matches;
 		});
-		if (account === undefined || !valid) {
+		const verified = valid ? account : undefined;
+		const current = verified && store.accountById(verified.user.id);
+		if (
+			verified === undefined ||
+			current?.passwordHash !== verified.passwordHash
+		) {
 			return fail(
 				c,
 				401,
@@ -102,8 +107,8 @@ export const accountRoutes = (
 				"The email or the password is wrong.",
 			);
 		}
-		sessions.start(c, account.user);
-		return c.json({ user: account.user } satisfies z.infer<typeof SignedIn>);
+		sessions.start(c, current.user);
+		return c.json({ user: current.user } satisfies z.infer<typeof SignedIn>);
 	});
 
 	app.post(

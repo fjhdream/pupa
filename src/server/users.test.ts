@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { z } from "zod";
 import { PasswordReset, paths, UserList } from "../shared/api.ts";
-import { newId } from "../shared/ids.ts";
+import { newId, type UserId } from "../shared/ids.ts";
 import {
 	type Client,
 	clientFor,
@@ -11,10 +14,12 @@ import {
 	json,
 	openEvents,
 	password,
+	pausablePasswords,
 	readUntilClosed,
 	sessionCookieOf,
 	setUpAdmin,
 	startPupa,
+	tempDir,
 } from "./testing.ts";
 
 const signIn = async (
@@ -34,8 +39,8 @@ const signIn = async (
 const signedIn = async (client: Client) =>
 	(await client.get(paths.deliveries)).status === 200;
 
-const setUp = async () => {
-	const pupa = startPupa();
+const setUp = async (options: Parameters<typeof startPupa>[0] = {}) => {
+	const pupa = startPupa(options);
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
@@ -134,4 +139,46 @@ test("changing one's password needs the current one and ends one's other session
 		401,
 		"unauthenticated",
 	);
+});
+
+const sessionCount = (dataDir: string, userId: UserId) => {
+	const db = new DatabaseSync(join(dataDir, "pupa.db"), { readOnly: true });
+	try {
+		return z
+			.object({ count: z.number() })
+			.parse(
+				db
+					.prepare("SELECT count(*) AS count FROM sessions WHERE user_id = ?")
+					.get(userId),
+			).count;
+	} finally {
+		db.close();
+	}
+};
+
+test("a sign-in that checked the old password before a reset gets no session", async (t) => {
+	const dataDir = tempDir();
+	const hashing = pausablePasswords();
+	const { pupa, ana, bo } = await setUp({
+		dataDir,
+		inMemory: false,
+		passwords: hashing.passwords,
+	});
+	t.after(() => pupa.close());
+	const checked = hashing.holdNext("verify");
+	const signingIn = clientFor(pupa.app).post(paths.login, {
+		email: "bo@example.com",
+		password,
+	});
+	await checked.reached;
+
+	const reset = await ana.client.post(paths.passwordReset(bo.user.id));
+	checked.release();
+	const response = await signingIn;
+
+	assert.equal(reset.status, 200);
+	assert.equal(response.headers.get("set-cookie"), null);
+	await expectError(response, 401, "invalid_credentials");
+	await pupa.close();
+	assert.equal(sessionCount(dataDir, bo.user.id), 0);
 });
