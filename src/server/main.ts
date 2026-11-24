@@ -1,11 +1,32 @@
-import { loadConfig } from "./config.ts";
+import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { claudeCodeRunner } from "./runners/claude-code.ts";
 import { startServer } from "./start.ts";
 import { DatabaseInUseError } from "./store.ts";
 
 const log = createLogger();
-const config = loadConfig(process.env, { port: 8787, dataDir: "./data" });
+
+const refuseToStart = (
+	event: string,
+	fields: Readonly<Record<string, unknown>>,
+): never => {
+	log.error(event, fields);
+	process.exit(1);
+};
+
+const readConfig = () => {
+	try {
+		return loadConfig(process.env, { port: 8787, dataDir: "./data" });
+	} catch (error) {
+		if (!(error instanceof ConfigError)) throw error;
+		return refuseToStart("server.invalid_config", { hint: error.message });
+	}
+};
+
+const config = readConfig();
+
+const isPortInUse = (error: unknown) =>
+	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
 
 const start = async () => {
 	try {
@@ -15,12 +36,19 @@ const start = async () => {
 			log,
 		});
 	} catch (error) {
-		if (!(error instanceof DatabaseInUseError)) throw error;
-		log.error("server.data_dir_in_use", {
-			dataDir: config.dataDir,
-			hint: "Another Pupa server is using this data directory. Stop it, or set PUPA_DATA_DIR to a different directory.",
-		});
-		process.exit(1);
+		if (error instanceof DatabaseInUseError) {
+			return refuseToStart("server.data_dir_in_use", {
+				dataDir: config.dataDir,
+				hint: "Another Pupa server is using this data directory. Stop it, or set PUPA_DATA_DIR to a different directory.",
+			});
+		}
+		if (isPortInUse(error)) {
+			return refuseToStart("server.port_in_use", {
+				port: config.port,
+				hint: "Another program is listening on this port. Stop it, or set PORT to a different port.",
+			});
+		}
+		throw error;
 	}
 };
 

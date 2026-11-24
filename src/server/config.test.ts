@@ -36,3 +36,18 @@ test("rejects a port the environment sets out of range", () => {
 	assert.throws(() => loadConfig({ PORT: "70000" }, defaults));
 	assert.throws(() => loadConfig({ PORT: "http" }, defaults));
 });
+
+test("says which variable it rejects and what that variable must be", () => {
+	assert.throws(() => loadConfig({ PORT: "http" }, defaults), {
+		name: "ConfigError",
+		message: "PORT must be a whole number from 1 to 65535.",
+	});
+	assert.throws(
+		() => loadConfig({ PORT: "0", PUPA_USER_NAME: "  " }, defaults),
+		{
+			name: "ConfigError",
+			message:
+				"PORT must be a whole number from 1 to 65535. PUPA_USER_NAME must be a name that is not blank.",
+		},
+	);
+});
