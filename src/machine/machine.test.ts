@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { createLogger } from "../server/log.ts";
+import { createLogger, type Logger } from "../server/log.ts";
 import { RunnerFailedError } from "../server/runner-failure.ts";
 import { createScriptedRunner } from "../server/runners/scripted.ts";
 import type { AgentRunner, RunRequest } from "../server/runs.ts";
@@ -68,7 +68,10 @@ const setUp = async (
 	const workspaceDir = tempDir();
 	const connect = (
 		runner: AgentRunner,
-		token: MachineToken = created.token,
+		{
+			token = created.token,
+			log = quietLog,
+		}: { token?: MachineToken; log?: Logger } = {},
 	) => {
 		const stopping = new AbortController();
 		const running = runMachine({
@@ -76,7 +79,7 @@ const setUp = async (
 			token,
 			workspaceDir,
 			runners: { "claude-code": runner },
-			log: quietLog,
+			log,
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
 		});
@@ -631,7 +634,10 @@ test("a machine follows no redirect from the server", {
 			return resultPath.test(pathname) ? redirect() : undefined;
 		},
 	);
-	connect(createScriptedRunner({ reply: "Sent nowhere else." }));
+	const lines: string[] = [];
+	connect(createScriptedRunner({ reply: "Sent nowhere else." }), {
+		log: createLogger((line) => lines.push(line)),
+	});
 	await online(true);
 	await machineAgent();
 
@@ -639,6 +645,16 @@ test("a machine follows no redirect from the server", {
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	assert.deepEqual(reached, []);
+	for (const event of ["machine.connect_failed", "machine.post_failed"]) {
+		assert.ok(
+			lines.some(
+				(line) =>
+					line.includes(`"event":"${event}"`) &&
+					line.includes("unexpected redirect"),
+			),
+			`${event} names the redirect`,
+		);
+	}
 	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
 		kind: "failed",
 		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },

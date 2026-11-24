@@ -89,6 +89,9 @@ async function* frameData(
 	}
 }
 
+const causeOf = (error: unknown) =>
+	error instanceof Error ? error.cause : undefined;
+
 const parseEvent = (data: string): MachineEvent | undefined => {
 	try {
 		return MachineEvent.safeParse(JSON.parse(data)).data;
@@ -201,7 +204,7 @@ export const runMachine = async ({
 			log.error("machine.post_refused", { path, status });
 			return { kind: "refused", status };
 		} catch (error) {
-			log.error("machine.post_failed", { path, error });
+			log.error("machine.post_failed", { path, error, cause: causeOf(error) });
 			return { kind: "retry" };
 		}
 	};
@@ -331,7 +334,9 @@ export const runMachine = async ({
 				signal: AbortSignal.any([signal, connection.signal]),
 			});
 		} catch (error) {
-			if (!signal.aborted) log.error("machine.connect_failed", { error });
+			if (!signal.aborted) {
+				log.error("machine.connect_failed", { error, cause: causeOf(error) });
+			}
 			return "unreachable";
 		}
 		if (response.status === 401) return "rejected";
