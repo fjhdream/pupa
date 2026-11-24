@@ -32,7 +32,8 @@ test("dates a list entry by time today, by day this year, and by year before", (
 });
 
 test("reads a duration in the largest units that fit", () => {
-	assert.equal(duration(0), "0 秒");
+	assert.equal(duration(700), "不到 1 秒");
+	assert.equal(duration(1000), "1 秒");
 	assert.equal(duration(12_400), "12 秒");
 	assert.equal(duration(60_000), "1 分钟");
 	assert.equal(duration(65_000), "1 分 5 秒");
@@ -41,7 +42,7 @@ test("reads a duration in the largest units that fit", () => {
 });
 
 test("never shows a negative duration", () => {
-	assert.equal(duration(-1500), "0 秒");
+	assert.equal(duration(-1500), "不到 1 秒");
 });
 
 test("splits a path so its last segment survives truncation", () => {

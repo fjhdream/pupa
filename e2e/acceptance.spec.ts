@@ -96,7 +96,7 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	if (!live) await expect(reply).toContainText(`${fileName}`);
 
 	const summary = run.getByRole("button", {
-		name: /^Claude 完成 · \d+ 步 · \d+ 秒$/,
+		name: /^Claude 完成 · \d+ 步 · .+$/,
 	});
 	await expect(summary).toHaveAttribute("aria-expanded", "false");
 	await expect(run.locator(".step")).toHaveCount(0);
@@ -108,7 +108,8 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await capture(page, "08-finished-expanded");
 	await summary.click();
 
-	await page.emulateMedia({ colorScheme: "dark" });
+	await page.mouse.move(0, 0);
+	await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
 	await capture(page, "09-finished-dark");
 	await page.setViewportSize({ width: 390, height: 844 });
 	await capture(page, "10-finished-dark-narrow");

@@ -36,7 +36,8 @@ export const listDate = (iso: string, now: Date) => {
 };
 
 export const duration = (ms: number) => {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
+	const seconds = Math.floor(ms / 1000);
+	if (seconds < 1) return "不到 1 秒";
 	if (seconds < 60) return `${seconds} 秒`;
 	const minutes = Math.floor(seconds / 60);
 	if (minutes < 60) {

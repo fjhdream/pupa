@@ -173,9 +173,10 @@ export const RunCard = ({
 		: state === "running"
 			? steps.slice(-latestStepCount)
 			: [];
+	const startedAt = run.status.kind === "queued" ? null : run.status.startedAt;
 	const meta = [
-		state !== "queued" && steps.length > 0 ? `${steps.length} 步` : null,
-		state === "queued" ? null : duration(elapsedMs(run, now)),
+		steps.length > 0 ? `${steps.length} 步` : null,
+		startedAt === null ? null : duration(elapsedMs(run, now)),
 	].filter((part) => part !== null);
 	const summary = [`${agentName} ${headline[state]}`, ...meta].join(" · ");
 	const title = (

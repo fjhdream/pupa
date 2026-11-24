@@ -38,8 +38,11 @@ const failing: AgentRunner = async ({ signal }, emit) => {
 	throw new Error(e2e.failureText);
 };
 
+const requestSection = (prompt: string) =>
+	prompt.split("Request to act on:").at(-1) ?? "";
+
 const runner: AgentRunner = (request, emit) =>
-	request.prompt.includes(e2e.failTrigger)
+	requestSection(request.prompt).includes(e2e.failTrigger)
 		? failing(request, emit)
 		: scripted(request, emit);
 

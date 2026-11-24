@@ -171,6 +171,12 @@ select {
 }
 
 @media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition: none !important;
+	}
+
 	.spinner,
 	.pulse {
 		animation-duration: 2.4s;
@@ -402,19 +408,23 @@ select {
 }
 
 .room {
-	display: grid;
-	grid-template-rows: auto auto minmax(0, 1fr) auto;
+	display: flex;
+	flex-direction: column;
 	height: 100%;
 	min-height: 0;
 }
 
 .room-header {
+	flex: none;
+	border-bottom: 1px solid var(--border);
+}
+
+.room-header-inner {
 	display: flex;
 	align-items: center;
 	gap: 12px;
 	min-height: 60px;
-	padding: 10px 20px;
-	border-bottom: 1px solid var(--border);
+	padding-block: 10px;
 }
 
 .room-heading {
@@ -505,6 +515,7 @@ select {
 }
 
 .banner {
+	flex: none;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -532,6 +543,7 @@ select {
 .timeline-frame {
 	position: relative;
 	display: flex;
+	flex: 1;
 	min-height: 0;
 }
 
@@ -993,6 +1005,7 @@ button.run-toggle:hover {
 }
 
 .composer-frame {
+	flex: none;
 	padding-bottom: 12px;
 }
 
@@ -1308,9 +1321,10 @@ textarea.input {
 		padding-inline: 14px;
 	}
 
-	.room-header {
+	.room-header-inner {
 		gap: 8px;
-		padding: 8px 12px;
+		min-height: 56px;
+		padding-block: 8px;
 	}
 
 	.field-row {

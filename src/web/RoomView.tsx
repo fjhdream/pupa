@@ -59,34 +59,36 @@ export const RoomView = ({
 	return (
 		<div className="room">
 			<header className="room-header">
-				<button
-					type="button"
-					className="icon-button nav-toggle"
-					aria-label="打开交付列表"
-					onClick={onOpenNav}
-				>
-					<MenuIcon />
-				</button>
-				<div className="room-heading">
-					<h1 className="room-title">{delivery.title}</h1>
-					<WorkspacePath path={delivery.workspaceDir} />
+				<div className="column room-header-inner">
+					<button
+						type="button"
+						className="icon-button nav-toggle"
+						aria-label="打开交付列表"
+						onClick={onOpenNav}
+					>
+						<MenuIcon />
+					</button>
+					<div className="room-heading">
+						<h1 className="room-title">{delivery.title}</h1>
+						<WorkspacePath path={delivery.workspaceDir} />
+					</div>
+					<ul className="member-stack" aria-label="成员">
+						{state.members.map((member) => (
+							<li key={member.id} title={memberTitle(member)}>
+								<Avatar member={member} />
+								<span className="sr-only">{memberTitle(member)}</span>
+							</li>
+						))}
+					</ul>
+					<button
+						type="button"
+						className="button"
+						onClick={() => setAddingAgent(true)}
+					>
+						<PlusIcon />
+						添加 Agent
+					</button>
 				</div>
-				<ul className="member-stack" aria-label="成员">
-					{state.members.map((member) => (
-						<li key={member.id} title={memberTitle(member)}>
-							<Avatar member={member} />
-							<span className="sr-only">{memberTitle(member)}</span>
-						</li>
-					))}
-				</ul>
-				<button
-					type="button"
-					className="button"
-					onClick={() => setAddingAgent(true)}
-				>
-					<PlusIcon />
-					添加 Agent
-				</button>
 			</header>
 			{notice !== null && (
 				<div className="banner" role="status" data-connection={connection}>

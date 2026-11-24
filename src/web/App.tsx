@@ -175,7 +175,7 @@ export const App = () => {
 			case "pick":
 				return (
 					<Notice title="选择一个交付" onOpenNav={openNav}>
-						<p>从左侧选一个交付继续，或者新建一个。</p>
+						<p>从交付列表里选一个继续，或者新建一个。</p>
 						{newButton}
 					</Notice>
 				);
