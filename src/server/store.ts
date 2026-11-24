@@ -268,6 +268,9 @@ export const openStore = (path: string) => {
 		setPasswordHash: db.prepare(
 			"UPDATE users SET password_hash = ? WHERE id = ?",
 		),
+		replacePasswordHash: db.prepare(
+			"UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+		),
 		insertSession: db.prepare(
 			"INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
 		),
@@ -358,6 +361,9 @@ export const openStore = (path: string) => {
 		setPasswordHash: (id: UserId, passwordHash: string) => {
 			statements.setPasswordHash.run(passwordHash, id);
 		},
+		replacePasswordHash: (id: UserId, verified: string, next: string) =>
+			Number(statements.replacePasswordHash.run(next, id, verified).changes) >
+			0,
 		insertSession: (session: {
 			tokenHash: string;
 			userId: UserId;

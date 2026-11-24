@@ -18,6 +18,9 @@ import { fail, parseBody, unauthenticated } from "../http.ts";
 const setupDone = (c: Context) =>
 	fail(c, 409, "setup_done", "This server already has an administrator.");
 
+const wrongCurrentPassword = (c: Context) =>
+	fail(c, 401, "invalid_credentials", "The current password is wrong.");
+
 export const accountRoutes = (
 	app: Hono,
 	{ store, sessions, passwords, throttle, setupCode, log }: Services,
@@ -129,16 +132,20 @@ export const accountRoutes = (
 			const valid = await throttle.attempt(user.email, () =>
 				passwords.verify(body.value.current, account.passwordHash),
 			);
-			if (!valid) {
-				return fail(
-					c,
-					401,
-					"invalid_credentials",
-					"The current password is wrong.",
-				);
-			}
-			store.setPasswordHash(user.id, await passwords.hash(body.value.next));
-			sessions.endAllOf(user.id, session);
+			if (!valid) return wrongCurrentPassword(c);
+			const nextHash = await passwords.hash(body.value.next);
+			const outcome = store.transaction(() => {
+				if (sessions.userBy(session) === undefined) return "signed_out";
+				if (
+					!store.replacePasswordHash(user.id, account.passwordHash, nextHash)
+				) {
+					return "replaced_meanwhile";
+				}
+				sessions.endAllOf(user.id, session);
+				return "changed";
+			});
+			if (outcome === "signed_out") return unauthenticated(c);
+			if (outcome === "replaced_meanwhile") return wrongCurrentPassword(c);
 			log.info("user.password_changed", { userId: user.id });
 			return c.body(null, 204);
 		}),

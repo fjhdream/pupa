@@ -29,11 +29,11 @@ export const userRoutes = (
 			const target = id.success ? store.accountById(id.data) : undefined;
 			if (target === undefined) return notFound(c);
 			const temporaryPassword = randomBytes(12).toString("base64url");
-			store.setPasswordHash(
-				target.user.id,
-				await passwords.hash(temporaryPassword),
-			);
-			sessions.endAllOf(target.user.id);
+			const passwordHash = await passwords.hash(temporaryPassword);
+			store.transaction(() => {
+				store.setPasswordHash(target.user.id, passwordHash);
+				sessions.endAllOf(target.user.id);
+			});
 			log.info("user.password_reset", {
 				userId: target.user.id,
 				by: admin.id,

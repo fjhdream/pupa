@@ -182,3 +182,52 @@ test("a sign-in that checked the old password before a reset gets no session", a
 	await pupa.close();
 	assert.equal(sessionCount(dataDir, bo.user.id), 0);
 });
+
+test("a password change that checked the old password before a reset leaves the reset's password in place", async (t) => {
+	const hashing = pausablePasswords();
+	const { pupa, ana, bo } = await setUp({ passwords: hashing.passwords });
+	t.after(() => pupa.close());
+	const next = "a brand new passphrase";
+	const checked = hashing.holdNext("verify");
+	const changing = bo.client.post(paths.password, { current: password, next });
+	await checked.reached;
+
+	const reset = await ana.client.post(paths.passwordReset(bo.user.id));
+	checked.release();
+	const changed = await changing;
+
+	const { temporaryPassword } = PasswordReset.parse(await json(reset));
+	await expectError(changed, 401, "unauthenticated");
+	assert.equal(await signIn(pupa.app, "bo@example.com", next), 401);
+	const withTemporary = await signIn(
+		pupa.app,
+		"bo@example.com",
+		temporaryPassword,
+	);
+	assert.ok(typeof withTemporary !== "number");
+});
+
+test("of two password changes that checked the same current password, only the first to write counts", async (t) => {
+	const hashing = pausablePasswords();
+	const { pupa, bo } = await setUp({ passwords: hashing.passwords });
+	t.after(() => pupa.close());
+	const [slow, fast] = ["the slow new passphrase", "the fast new passphrase"];
+	const hashed = hashing.holdNext("hash");
+	const slowChange = bo.client.post(paths.password, {
+		current: password,
+		next: slow,
+	});
+	await hashed.reached;
+
+	const fastChange = await bo.client.post(paths.password, {
+		current: password,
+		next: fast,
+	});
+	hashed.release();
+
+	assert.equal(fastChange.status, 204);
+	await expectError(await slowChange, 401, "invalid_credentials");
+	assert.equal(await signedIn(bo.client), true);
+	assert.equal(await signIn(pupa.app, "bo@example.com", slow), 401);
+	assert.notEqual(await signIn(pupa.app, "bo@example.com", fast), 401);
+});
