@@ -1,4 +1,7 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -26,21 +29,34 @@ const ambientPort = "45123";
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
+const launchArgs = (profile: string) => [
+	"e2e/desktop-main.ts",
+	`--user-data-dir=${profile}`,
+];
+
+const launchEnv = (profile: string) => ({
+	...process.env,
+	PORT: ambientPort,
+	PUPA_DATA_DIR: join(profile, "data"),
+});
+
+const launch = (profile: string) =>
+	_electron.launch({
+		args: launchArgs(profile),
+		colorScheme: null,
+		env: launchEnv(profile),
+	});
+
+const expectReady = (page: Page) =>
+	expect(
+		page.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+	).toBeVisible();
+
 test.beforeAll(async () => {
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
-	desktop = await _electron.launch({
-		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
-		colorScheme: null,
-		env: {
-			...process.env,
-			PORT: ambientPort,
-			PUPA_DATA_DIR: join(userData, "data"),
-		},
-	});
+	desktop = await launch(userData);
 	window = await desktop.firstWindow();
-	await expect(
-		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
-	).toBeVisible();
+	await expectReady(window);
 	origin = new URL(window.url()).origin;
 	expect(readFileSync(join(userData, "logs", "pupa.log"), "utf8")).toContain(
 		JSON.stringify(join(userData, "data")),
@@ -235,15 +251,21 @@ test("a link to another site opens in the browser, not in the window", async () 
 	expect(window.url()).toBe(room);
 });
 
-test("closing the window keeps the app serving, and activating it opens the window again", async () => {
-	const openWindows = () =>
-		desktop.evaluate(
-			({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-		);
+const closeWindow = async () => {
 	await desktop.evaluate(({ BrowserWindow }) => {
 		BrowserWindow.getAllWindows()[0]?.close();
 	});
-	await expect.poll(openWindows).toBe(0);
+	await expect
+		.poll(() =>
+			desktop.evaluate(
+				({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+			),
+		)
+		.toBe(0);
+};
+
+test("closing the window keeps the app serving, and activating it opens the window again", async () => {
+	await closeWindow();
 	const api = await request.newContext({ baseURL: origin });
 	expect((await api.get("/api/deliveries")).status()).toBe(200);
 	await api.dispose();
@@ -253,8 +275,61 @@ test("closing the window keeps the app serving, and activating it opens the wind
 		app.emit("activate");
 	});
 	window = await reopened;
-	await expect(
-		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
-	).toBeVisible();
+	await expectReady(window);
 	expect(new URL(window.url()).origin).toBe(origin);
+});
+
+test("starting Pupa a second time exits at once and brings back the first one's window", async () => {
+	await closeWindow();
+	const reopened = desktop.waitForEvent("window");
+	const second = spawn(
+		z.string().parse(createRequire(import.meta.url)("electron")),
+		launchArgs(userData),
+		{ env: launchEnv(userData), stdio: "ignore" },
+	);
+
+	expect(await once(second, "exit")).toEqual([0, null]);
+	window = await reopened;
+	await expectReady(window);
+	expect(new URL(window.url()).origin).toBe(origin);
+});
+
+test("quitting during a run ends the run and frees the data for the next start", async () => {
+	const profile = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-quit-"));
+	const processes: ChildProcess[] = [];
+	const open = async () => {
+		const running = await launch(profile);
+		const child = running.process();
+		processes.push(child);
+		const page = await running.firstWindow();
+		await expectReady(page);
+		return { running, child, page, origin: new URL(page.url()).origin };
+	};
+	try {
+		const first = await open();
+		const api = await request.newContext({ baseURL: first.origin });
+		const delivery = await createRoomWithAgent(api, "运行到一半就退出");
+		await api.dispose();
+		await first.page.goto(`${first.origin}/d/${delivery.id}`);
+		await send(first.page, "@claude 写个文件");
+		await expect(runCard(first.page)).toHaveAttribute("data-state", "running");
+
+		const exited = once(first.child, "exit");
+		await first.running.evaluate(({ Menu }) => {
+			Menu.sendActionToFirstResponder("terminate:");
+		});
+		expect(await exited).toEqual([0, null]);
+
+		const second = await open();
+		await second.page.goto(`${second.origin}/d/${delivery.id}`);
+		await expect(runCard(second.page)).toHaveAttribute(
+			"data-state",
+			"cancelled",
+		);
+	} finally {
+		for (const child of processes) {
+			if (child.exitCode === null) child.kill("SIGKILL");
+		}
+		rmSync(profile, { recursive: true, force: true });
+	}
 });
