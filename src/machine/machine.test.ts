@@ -8,6 +8,7 @@ import type { AgentRunner, RunRequest } from "../server/runs.ts";
 import {
 	addAgent,
 	type Client,
+	clientFor,
 	createDelivery,
 	createMachine,
 	expectError,
@@ -16,10 +17,12 @@ import {
 	json,
 	listen,
 	outcomeOf,
+	password,
 	queuedRunIds,
 	quietLog,
 	readEvents,
 	say,
+	sessionCookieOf,
 	setUpAdmin,
 	startPupa,
 	tempDir,
@@ -500,4 +503,53 @@ test("a machine whose sandbox cannot start fails the run for that reason", async
 			detail: "bubblewrap is missing.",
 		},
 	});
+});
+
+test("a session revoked while its request is in flight adds no machine", async (t) => {
+	const pupa = startPupa({ runner: refuseOnServer });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const body = new TextEncoder().encode(JSON.stringify({ name: "Late" }));
+	let reading = () => {};
+	const read = new Promise<void>((resolve) => {
+		reading = resolve;
+	});
+	let finish = () => {};
+	const finished = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	const creating = pupa.app.request(paths.machines, {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			"content-type": "application/json",
+			"content-length": String(body.length),
+		},
+		body: new ReadableStream<Uint8Array>(
+			{
+				async pull(controller) {
+					reading();
+					await finished;
+					controller.enqueue(body);
+					controller.close();
+				},
+			},
+			{ highWaterMark: 0 },
+		),
+		duplex: "half",
+	});
+	await read;
+
+	assert.equal((await ana.client.post(paths.logout)).status, 204);
+	finish();
+
+	await expectError(await creating, 401, "unauthenticated");
+	const again = await clientFor(pupa.app).post(paths.login, {
+		email: ana.user.email,
+		password,
+	});
+	assert.deepEqual(
+		await machinesOf(clientFor(pupa.app, sessionCookieOf(again))),
+		[],
+	);
 });

@@ -60,9 +60,11 @@ export const machineRoutes = (
 
 	app.post(
 		paths.machines,
-		sessions.required(async (c, user) => {
+		sessions.required(async (c, _signedIn, session) => {
 			const body = await parseBody(c, CreateMachineRequest);
 			if (!body.ok) return body.response;
+			const user = sessions.userBy(session);
+			if (user === undefined) return unauthenticated(c);
 			const token = newToken.machine();
 			const machine: MachineRecord = {
 				id: newId.machine(),
