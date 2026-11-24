@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after } from "node:test";
 import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
+import { z } from "zod";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -41,6 +42,9 @@ export const tempDir = () => {
 
 export const quietLog = createLogger(() => {});
 
+const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
+export type LogEntry = z.infer<typeof LogEntry>;
+
 export const startPupa = ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
@@ -51,14 +55,17 @@ export const startPupa = ({
 	dataDir?: string;
 	inMemory?: boolean;
 	publicUrl?: URL;
-} = {}) =>
-	createApp({
+} = {}) => {
+	const logged: LogEntry[] = [];
+	const pupa = createApp({
 		dataDir,
 		databasePath: inMemory ? ":memory:" : undefined,
 		runners: { "claude-code": runner },
 		publicUrl,
-		log: quietLog,
+		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
+	return { ...pupa, logged };
+};
 
 export const json = async (response: Response): Promise<unknown> =>
 	response.json();

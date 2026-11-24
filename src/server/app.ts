@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { DeliveryId } from "../shared/ids.ts";
 import { abandonUnfinishedRuns } from "./decisions.ts";
 import { createGuard } from "./guard.ts";
@@ -40,6 +41,10 @@ export type Services = {
 };
 
 const webRoot = fileURLToPath(new URL("../../dist/web", import.meta.url));
+const maxBodyBytes = 256 * 1024;
+const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
+
+const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
 
 export const createApp = (options: AppOptions): PupaApp => {
 	const log = options.log ?? createLogger();
@@ -88,7 +93,7 @@ export const createApp = (options: AppOptions): PupaApp => {
 	app.onError((error, c) => {
 		log.error("http.unhandled", {
 			method: c.req.method,
-			path: c.req.path,
+			path: withoutSecrets(c.req.path),
 			error,
 		});
 		return fail(
@@ -97,6 +102,11 @@ export const createApp = (options: AppOptions): PupaApp => {
 			"internal",
 			"The server failed to handle this request.",
 		);
+	});
+
+	app.use("/api/*", async (c, next) => {
+		await next();
+		c.header("Cache-Control", "no-store");
 	});
 
 	app.use("*", async (c, next) => {
@@ -112,6 +122,20 @@ export const createApp = (options: AppOptions): PupaApp => {
 		}
 		await next();
 	});
+
+	app.use(
+		"/api/*",
+		bodyLimit({
+			maxSize: maxBodyBytes,
+			onError: (c) =>
+				fail(
+					c,
+					413,
+					"invalid_request",
+					"The request body is larger than 256 kB.",
+				),
+		}),
+	);
 
 	accountRoutes(app, services);
 	deliveryRoutes(app, services);

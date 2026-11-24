@@ -249,3 +249,84 @@ test("the machine routes accept only a live machine token and skip the origin ru
 		"unauthenticated",
 	);
 });
+
+test("every API answer, an error or a stream included, is marked no-store", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const events = await ana.client.get(paths.events(delivery.id));
+	t.after(() => events.body?.cancel());
+
+	const answers = [
+		await clientFor(pupa.app).get(paths.session),
+		await ana.client.post(paths.messages(delivery.id), { body: "hi" }),
+		await ana.client.get("/api/nothing-here"),
+		await clientFor(pupa.app).get(paths.deliveries),
+		await ana.client.get(paths.deliveries, { origin: "https://evil.example" }),
+		await ana.client.post(paths.messages(delivery.id), {
+			body: "x".repeat(300_000),
+		}),
+		events,
+	];
+
+	assert.deepEqual(
+		answers.map((response) => [
+			response.status,
+			response.headers.get("cache-control"),
+		]),
+		[
+			[200, "no-store"],
+			[201, "no-store"],
+			[404, "no-store"],
+			[401, "no-store"],
+			[403, "no-store"],
+			[413, "no-store"],
+			[200, "no-store"],
+		],
+	);
+});
+
+test("a request body over 256 kB is refused before it is parsed", async (t) => {
+	const pupa = startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const padding = (bytes: number) => ({
+		body: "hi",
+		padding: "x".repeat(bytes),
+	});
+
+	await expectError(
+		await ana.client.post(paths.messages(delivery.id), padding(256 * 1024)),
+		413,
+		"invalid_request",
+	);
+	assert.equal(
+		(await ana.client.post(paths.messages(delivery.id), padding(250 * 1024)))
+			.status,
+		201,
+	);
+});
+
+test("the log of an unhandled error names the path without its token", async (t) => {
+	const pupa = startPupa();
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const { token } = await invite(ana.client, delivery.id, "bo@example.com");
+	await pupa.close();
+	t.after(() => pupa.close());
+
+	await expectError(
+		await clientFor(pupa.app).get(paths.invite(token)),
+		500,
+		"internal",
+	);
+
+	const unhandled = pupa.logged.filter(
+		(entry) => entry.event === "http.unhandled",
+	);
+	assert.equal(unhandled.length, 1);
+	assert.equal(unhandled[0]?.path, "/api/invites/inv_…");
+	assert.ok(!JSON.stringify(pupa.logged).includes(token));
+});
