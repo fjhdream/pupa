@@ -110,16 +110,20 @@ const startDesktop = async ({
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const config = loadConfig(process.env, {
+	const { dataDir, userName } = loadConfig(process.env, {
 		port: 0,
 		dataDir: join(userData, "data"),
 	});
-	const server = await startServer({ ...config, runners, log }).catch(
-		(error: unknown) => {
-			log.error("desktop.start_failed", { dataDir: config.dataDir, error });
-			throw error;
-		},
-	);
+	const server = await startServer({
+		dataDir,
+		userName,
+		port: 0,
+		runners,
+		log,
+	}).catch((error: unknown) => {
+		log.error("desktop.start_failed", { dataDir, error });
+		throw error;
+	});
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();

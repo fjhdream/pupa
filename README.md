@@ -35,7 +35,8 @@ pnpm app:pack
 
 - 数据在 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
 - 应用启动时先读取登录 shell 的环境变量。从 Finder 或 Dock 打开时，agent 也能找到你在 shell 里配置的 `node`、`pnpm` 等命令。
-- `PORT`、`PUPA_DATA_DIR`、`PUPA_USER_NAME` 同样生效。不设 `PORT` 时，应用自己选一个空闲端口。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
+- `PUPA_DATA_DIR` 和 `PUPA_USER_NAME` 同样生效。从 Finder 打开时，这两个变量要写在登录 shell 的配置文件里。
+- 应用不读 `PORT`，每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
 - 关闭窗口不会退出应用，正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
 - 应用和 `pnpm start` 默认用不同的数据目录，各有一份交付。要共用一份，把两边的 `PUPA_DATA_DIR` 设成同一个目录。同一时间只能有一个在用它。
 

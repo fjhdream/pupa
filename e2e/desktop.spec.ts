@@ -22,12 +22,14 @@ let desktop: ElectronApplication;
 let window: Page;
 let origin: string;
 let userData: string;
+const ambientPort = "45123";
 
 test.beforeAll(async () => {
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
 	desktop = await _electron.launch({
 		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
 		colorScheme: null,
+		env: { ...process.env, PORT: ambientPort },
 	});
 	window = await desktop.firstWindow();
 	await expect(
@@ -102,6 +104,10 @@ test("the web room journey works in the app window and keeps its data in the pro
 	await expect(reply).toContainText("hello.txt");
 	expect(existsSync(join(userData, "data", "pupa.db"))).toBe(true);
 	await api.dispose();
+});
+
+test("the app picks its own port, whatever PORT the environment carries", async () => {
+	expect(new URL(origin).port).not.toBe(ambientPort);
 });
 
 test("the brand sits beside the window controls and nothing hides under them", async () => {
