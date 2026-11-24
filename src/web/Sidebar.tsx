@@ -4,8 +4,16 @@ import type { DeliveryId } from "../shared/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { listDate } from "./format.ts";
-import { LaptopIcon, PlusIcon, SignOutIcon } from "./icons.tsx";
+import {
+	KeyIcon,
+	LaptopIcon,
+	PlusIcon,
+	SignOutIcon,
+	UsersIcon,
+} from "./icons.tsx";
 import { deliveryHref } from "./route.ts";
+
+export type AccountDialog = "machines" | "password" | "users";
 
 export type DeliveryList =
 	| { kind: "loading" }
@@ -21,11 +29,11 @@ const opensElsewhere = (event: MouseEvent) =>
 
 const Account = ({
 	me,
-	onOpenMachines,
+	onOpen,
 	onSignOut,
 }: {
 	me: User;
-	onOpenMachines: () => void;
+	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
 	const [signingOut, setSigningOut] = useState(false);
@@ -54,10 +62,32 @@ const Account = ({
 				</p>
 			)}
 			<div className="account-actions">
-				<button type="button" className="nav-button" onClick={onOpenMachines}>
+				<button
+					type="button"
+					className="nav-button"
+					onClick={() => onOpen("machines")}
+				>
 					<LaptopIcon />
 					我的机器
 				</button>
+				<button
+					type="button"
+					className="nav-button"
+					onClick={() => onOpen("password")}
+				>
+					<KeyIcon />
+					修改密码
+				</button>
+				{me.isAdmin && (
+					<button
+						type="button"
+						className="nav-button"
+						onClick={() => onOpen("users")}
+					>
+						<UsersIcon />
+						用户
+					</button>
+				)}
 				<button
 					type="button"
 					className="nav-button"
@@ -78,7 +108,7 @@ export const Sidebar = ({
 	selectedId,
 	onNew,
 	onSelect,
-	onOpenMachines,
+	onOpen,
 	onSignOut,
 }: {
 	me: User;
@@ -86,7 +116,7 @@ export const Sidebar = ({
 	selectedId: DeliveryId | null;
 	onNew: () => void;
 	onSelect: (id: DeliveryId) => void;
-	onOpenMachines: () => void;
+	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
 	const now = new Date();
@@ -135,7 +165,7 @@ export const Sidebar = ({
 					</ul>
 				)}
 			</nav>
-			<Account me={me} onOpenMachines={onOpenMachines} onSignOut={onSignOut} />
+			<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
 		</aside>
 	);
 };

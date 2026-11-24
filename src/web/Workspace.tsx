@@ -5,9 +5,11 @@ import { api, type ClientError, errorText } from "./api.ts";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { MachinesDialog } from "./MachinesDialog.tsx";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
+import { PasswordDialog } from "./PasswordDialog.tsx";
 import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
-import { type DeliveryList, Sidebar } from "./Sidebar.tsx";
+import { type AccountDialog, type DeliveryList, Sidebar } from "./Sidebar.tsx";
+import { UsersDialog } from "./UsersDialog.tsx";
 
 type MainView =
 	| { kind: "loading" }
@@ -109,7 +111,9 @@ export const Workspace = ({
 }) => {
 	const { list, reload } = useDeliveries();
 	const [creating, setCreating] = useState(false);
-	const [machinesOpen, setMachinesOpen] = useState(false);
+	const [accountDialog, setAccountDialog] = useState<AccountDialog | null>(
+		null,
+	);
 	const [navOpen, setNavOpen] = useState(false);
 	const view = mainView(route, list);
 	useDocumentTitle(
@@ -121,10 +125,28 @@ export const Workspace = ({
 		setNavOpen(false);
 		setCreating(true);
 	};
-	const openMachines = () => {
+	const openAccountDialog = (dialog: AccountDialog) => {
 		setNavOpen(false);
-		setMachinesOpen(true);
+		setAccountDialog(dialog);
 	};
+	const openMachines = () => openAccountDialog("machines");
+	const closeAccountDialog = () => setAccountDialog(null);
+	const accountDialogView = (() => {
+		switch (accountDialog) {
+			case null:
+				return null;
+			case "machines":
+				return <MachinesDialog onClose={closeAccountDialog} />;
+			case "password":
+				return <PasswordDialog email={me.email} onClose={closeAccountDialog} />;
+			case "users":
+				return <UsersDialog me={me} onClose={closeAccountDialog} />;
+			default: {
+				const _exhaustive: never = accountDialog;
+				return _exhaustive;
+			}
+		}
+	})();
 	const newButton = (
 		<button
 			type="button"
@@ -211,7 +233,7 @@ export const Workspace = ({
 					setNavOpen(false);
 					go(deliveryHref(id));
 				}}
-				onOpenMachines={openMachines}
+				onOpen={openAccountDialog}
 				onSignOut={onSignOut}
 			/>
 			<button
@@ -233,9 +255,7 @@ export const Workspace = ({
 					}}
 				/>
 			)}
-			{machinesOpen && (
-				<MachinesDialog onClose={() => setMachinesOpen(false)} />
-			)}
+			{accountDialogView}
 		</div>
 	);
 };

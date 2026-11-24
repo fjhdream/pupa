@@ -5,6 +5,7 @@ import {
 	AddAgentResponse,
 	ApiError,
 	type ApiErrorCode,
+	type ChangePasswordRequest,
 	type CreateDeliveryRequest,
 	CreatedInvite,
 	CreatedMachine,
@@ -16,6 +17,7 @@ import {
 	InviteView,
 	type LoginRequest,
 	MachineList,
+	PasswordReset,
 	type PostMessageRequest,
 	PostMessageResponse,
 	paths,
@@ -24,8 +26,9 @@ import {
 	SignedIn,
 	SignedUpWithInvite,
 	type SignupWithInviteRequest,
+	UserList,
 } from "../shared/api.ts";
-import type { DeliveryId, MachineId, RunId } from "../shared/ids.ts";
+import type { DeliveryId, MachineId, RunId, UserId } from "../shared/ids.ts";
 
 export type ClientError =
 	| { kind: "api"; code: ApiErrorCode; message: string }
@@ -109,6 +112,11 @@ export const api = {
 	login: (body: z.input<typeof LoginRequest>) =>
 		request(paths.login, SignedIn, post(body)),
 	logout: () => request(paths.logout, z.null(), post({})),
+	changePassword: (body: z.input<typeof ChangePasswordRequest>) =>
+		request(paths.password, z.null(), post(body)),
+	users: () => request(paths.users, UserList),
+	resetPassword: (id: UserId) =>
+		request(paths.passwordReset(id), PasswordReset, post({})),
 	listDeliveries: () => request(paths.deliveries, DeliveryList),
 	createDelivery: (body: z.input<typeof CreateDeliveryRequest>) =>
 		request(paths.deliveries, Delivery, post(body)),
