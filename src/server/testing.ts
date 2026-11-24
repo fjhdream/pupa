@@ -24,7 +24,7 @@ import {
 } from "../shared/api.ts";
 import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
 import type { DeliveryId, MemberId, RunId } from "../shared/ids.ts";
-import { createApp } from "./app.ts";
+import { createApp, type Limits } from "./app.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
@@ -49,23 +49,34 @@ export const startPupa = ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
 	inMemory = true,
+	host,
 	publicUrl,
+	limits,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
 	inMemory?: boolean;
+	host?: string;
 	publicUrl?: URL;
+	limits?: Partial<Limits>;
 } = {}) => {
 	const logged: LogEntry[] = [];
 	const pupa = createApp({
 		dataDir,
 		databasePath: inMemory ? ":memory:" : undefined,
 		runners: { "claude-code": runner },
+		host,
 		publicUrl,
+		limits,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged };
 };
+
+export const setupCodesIn = (logged: readonly LogEntry[]) =>
+	logged.flatMap((entry) =>
+		entry.event === "server.setup_code" ? [z.string().parse(entry.code)] : [],
+	);
 
 export const json = async (response: Response): Promise<unknown> =>
 	response.json();
@@ -124,12 +135,14 @@ export const setUpAdmin = async (
 	{
 		email = "ana@example.com",
 		displayName = "Ana Lima",
-	}: { email?: string; displayName?: string } = {},
+		code,
+	}: { email?: string; displayName?: string; code?: string } = {},
 ): Promise<Person> => {
 	const response = await clientFor(app).post(paths.setup, {
 		email,
 		displayName,
 		password,
+		code,
 	});
 	assert.equal(response.status, 201);
 	const cookie = sessionCookieOf(response);

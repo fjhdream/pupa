@@ -5,8 +5,9 @@ import {
 	scrypt,
 	timingSafeEqual,
 } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { type Email, InviteToken, MachineToken } from "../shared/api.ts";
+import { InviteToken, MachineToken } from "../shared/api.ts";
 
 const keyLength = 32;
 const cost: Required<Pick<ScryptOptions, "N" | "r" | "p">> = {
@@ -44,7 +45,7 @@ const StoredPassword = z
 		key: Buffer.from(key, "base64url"),
 	}));
 
-export const hashPassword = async (password: string): Promise<string> => {
+const hashPassword = async (password: string): Promise<string> => {
 	const salt = randomBytes(16);
 	const key = await derive(password, salt, cost, keyLength);
 	return [
@@ -57,7 +58,7 @@ export const hashPassword = async (password: string): Promise<string> => {
 	].join("$");
 };
 
-export const verifyPassword = async (
+const verifyPassword = async (
 	password: string,
 	stored: string,
 ): Promise<boolean> => {
@@ -86,47 +87,141 @@ export const newToken = {
 export const hashToken = (token: SessionToken | InviteToken | MachineToken) =>
 	createHash("sha256").update(token).digest("hex");
 
-type Attempts = { at: number[]; lockedUntil: number };
+export class BusyError extends Error {
+	override name = "BusyError";
+}
 
-export type LoginThrottle = {
-	attempt(email: Email): boolean;
-	succeeded(email: Email): void;
+export type Passwords = {
+	hash(password: string): Promise<string>;
+	verify(password: string, stored: string): Promise<boolean>;
 };
 
-export const createLoginThrottle = ({
-	limit,
-	windowMs,
+export const createPasswords = ({
+	concurrency,
+	queue,
 }: {
-	limit: number;
-	windowMs: number;
-}): LoginThrottle => {
-	const attempts = new Map<Email, Attempts>();
-	const recent = (entry: Attempts, now: number) =>
-		entry.at.filter((at) => now - at < windowMs);
-
-	const forgetStale = (now: number) => {
-		for (const [email, entry] of attempts) {
-			if (entry.lockedUntil <= now && recent(entry, now).length === 0) {
-				attempts.delete(email);
-			}
+	concurrency: number;
+	queue: number;
+}): Passwords => {
+	let running = 0;
+	const waiting: Array<() => void> = [];
+	const acquire = async () => {
+		if (running < concurrency) {
+			running += 1;
+			return;
+		}
+		if (waiting.length >= queue) throw new BusyError();
+		await new Promise<void>((resolve) => waiting.push(resolve));
+	};
+	const release = () => {
+		const next = waiting.shift();
+		if (next === undefined) running -= 1;
+		else next();
+	};
+	const limited = async <T>(work: () => Promise<T>) => {
+		await acquire();
+		try {
+			return await work();
+		} finally {
+			release();
 		}
 	};
-
 	return {
-		attempt: (email) => {
-			const now = Date.now();
-			forgetStale(now);
-			const entry = attempts.get(email) ?? { at: [], lockedUntil: 0 };
-			if (entry.lockedUntil > now) return false;
-			const at = [...recent(entry, now), now];
-			attempts.set(email, {
-				at,
-				lockedUntil: at.length >= limit ? now + windowMs : 0,
-			});
-			return true;
-		},
-		succeeded: (email) => {
-			attempts.delete(email);
-		},
+		hash: (password) => limited(() => hashPassword(password)),
+		verify: (password, stored) =>
+			limited(() => verifyPassword(password, stored)),
 	};
 };
+
+export type Throttle = {
+	attempt(key: string, check: () => Promise<boolean>): Promise<boolean>;
+	size(): number;
+};
+
+type Attempts = { failures: number[]; waiting: number; tail: Promise<unknown> };
+
+export const createThrottle = ({
+	freeFailures = 5,
+	windowMs = 10 * 60_000,
+	firstDelayMs,
+	maxDelayMs,
+	maxWaiting = 16,
+	maxKeys = 10_000,
+}: {
+	freeFailures?: number;
+	windowMs?: number;
+	firstDelayMs: number;
+	maxDelayMs: number;
+	maxWaiting?: number;
+	maxKeys?: number;
+}): Throttle => {
+	const entries = new Map<string, Attempts>();
+	const recent = (entry: Attempts) => {
+		const now = Date.now();
+		return entry.failures.filter((at) => now - at < windowMs);
+	};
+	const makeRoom = () => {
+		for (const [key, entry] of entries) {
+			if (entry.waiting === 0 && recent(entry).length === 0) {
+				entries.delete(key);
+			}
+		}
+		for (const [key, entry] of entries) {
+			if (entries.size < maxKeys) return;
+			if (entry.waiting === 0) entries.delete(key);
+		}
+	};
+	const entryFor = (key: string) => {
+		const existing = entries.get(key);
+		if (existing !== undefined) return existing;
+		if (entries.size >= maxKeys) makeRoom();
+		const created: Attempts = {
+			failures: [],
+			waiting: 0,
+			tail: Promise.resolve(),
+		};
+		entries.set(key, created);
+		return created;
+	};
+	const delayFor = (failures: number) =>
+		failures < freeFailures
+			? 0
+			: Math.min(firstDelayMs * 2 ** (failures - freeFailures), maxDelayMs);
+
+	return {
+		attempt: (key, check) => {
+			const entry = entryFor(key);
+			if (entry.waiting >= maxWaiting) return Promise.reject(new BusyError());
+			entry.waiting += 1;
+			const turn = entry.tail
+				.then(async () => {
+					const delay = delayFor(recent(entry).length);
+					if (delay > 0) await sleep(delay);
+					const passed = await check();
+					entry.failures = passed ? [] : [...recent(entry), Date.now()];
+					return passed;
+				})
+				.finally(() => {
+					entry.waiting -= 1;
+				});
+			entry.tail = turn.catch(() => undefined);
+			return turn;
+		},
+		size: () => entries.size,
+	};
+};
+
+const setupAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const newSetupCode = () =>
+	Array.from(randomBytes(12), (byte) => setupAlphabet.charAt(byte % 32))
+		.join("")
+		.replace(/(.{4})(?=.)/g, "$1-");
+
+const setupDigest = (code: string) =>
+	createHash("sha256")
+		.update(code.toUpperCase().replace(/[\s-]/g, ""))
+		.digest();
+
+export const isSetupCode = (given: string, code: string) =>
+	timingSafeEqual(setupDigest(given), setupDigest(code));

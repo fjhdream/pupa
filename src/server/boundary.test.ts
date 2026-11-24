@@ -10,6 +10,7 @@ import {
 	invite,
 	password,
 	setUpAdmin,
+	setupCodesIn,
 	startPupa,
 } from "./testing.ts";
 
@@ -148,7 +149,9 @@ test("a request for the public URL's host is accepted", async (t) => {
 	const publicUrl = new URL("https://pupa.example.com");
 	const pupa = startPupa({ publicUrl });
 	t.after(() => pupa.close());
-	const ana = await setUpAdmin(pupa.app);
+	const ana = await setUpAdmin(pupa.app, {
+		code: setupCodesIn(pupa.logged)[0],
+	});
 	const at = (path: string) => new URL(path, publicUrl).href;
 
 	assert.equal((await pupa.app.request(at(paths.session))).status, 200);

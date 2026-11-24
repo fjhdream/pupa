@@ -16,6 +16,7 @@ import {
 	password,
 	sessionCookieOf,
 	setUpAdmin,
+	setupCodesIn,
 	startPupa,
 	tempDir,
 } from "./testing.ts";
@@ -30,7 +31,9 @@ test("setup creates the administrator once and signs them in", async (t) => {
 
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "setup",
+		needsCode: false,
 	});
+	assert.deepEqual(setupCodesIn(pupa.logged), []);
 
 	const response = await anonymous.post(paths.setup, {
 		email: "  Ana@Example.com ",
@@ -80,6 +83,7 @@ test("setup creates the administrator once and signs them in", async (t) => {
 test("the session cookie is Secure when the public URL is https", async (t) => {
 	const pupa = startPupa({ publicUrl: new URL("https://pupa.example.com") });
 	t.after(() => pupa.close());
+	const [code] = setupCodesIn(pupa.logged);
 
 	const response = await pupa.app.request(
 		`https://pupa.example.com${paths.setup}`,
@@ -93,6 +97,7 @@ test("the session cookie is Secure when the public URL is https", async (t) => {
 				email: "ana@example.com",
 				displayName: "Ana",
 				password,
+				code,
 			}),
 		},
 	);
@@ -189,46 +194,157 @@ test("a wrong password and an unknown email look the same", async (t) => {
 	);
 });
 
-test("the sixth failed login is refused until ten minutes pass", async (t) => {
-	const pupa = startPupa();
+test("a server that other computers can reach asks for the setup code from its log", async (t) => {
+	const dataDir = tempDir();
+	const first = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	const anonymous = clientFor(first.app);
+	const admin = {
+		email: "ana@example.com",
+		displayName: "Ana Lima",
+		password,
+	};
+
+	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
+		state: "setup",
+		needsCode: true,
+	});
+	await first.close();
+	const second = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	t.after(() => second.close());
+	const [old] = setupCodesIn(first.logged);
+	const codes = setupCodesIn(second.logged);
+	assert.equal(codes.length, 1);
+	const [code] = codes;
+	assert.ok(old !== undefined && code !== undefined && old !== code);
+	assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+	const client = clientFor(second.app);
+
+	for (const attempt of [{}, { code: old }, { code: "AAAA-BBBB-CCCC" }]) {
+		await expectError(
+			await client.post(paths.setup, { ...admin, ...attempt }),
+			403,
+			"forbidden",
+		);
+	}
+	const typed = code.toLowerCase().replaceAll("-", " ");
+	assert.equal(
+		(await client.post(paths.setup, { ...admin, code: typed })).status,
+		201,
+	);
+	await second.close();
+	const third = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	t.after(() => third.close());
+	assert.deepEqual(setupCodesIn(third.logged), []);
+});
+
+test("a public URL alone makes setup ask for the code", async (t) => {
+	const pupa = startPupa({ publicUrl: new URL("http://192.168.1.20:8787") });
+	t.after(() => pupa.close());
+
+	assert.equal(setupCodesIn(pupa.logged).length, 1);
+	await expectError(
+		await clientFor(pupa.app).post(paths.setup, {
+			email: "ana@example.com",
+			displayName: "Ana",
+			password,
+		}),
+		403,
+		"forbidden",
+	);
+});
+
+const timedLogin = async (
+	client: ReturnType<typeof clientFor>,
+	attempt: string,
+) => {
+	const started = performance.now();
+	const response = await client.post(paths.login, {
+		email: "ana@example.com",
+		password: attempt,
+	});
+	return { status: response.status, elapsedMs: performance.now() - started };
+};
+
+type Timed = Awaited<ReturnType<typeof timedLogin>>;
+
+test("after five failures each sign-in for that email waits longer, and the right password still signs in", async (t) => {
+	const delay = { first: 100, max: 400 };
+	const pupa = startPupa({ limits: { signInDelayMs: delay } });
 	t.after(() => pupa.close());
 	await setUpAdmin(pupa.app);
 	const anonymous = clientFor(pupa.app);
-	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
 
+	const free: Timed[] = [];
 	for (let attempt = 1; attempt <= 5; attempt += 1) {
-		await expectError(
-			await anonymous.post(paths.login, {
-				email: "ana@example.com",
-				password: `guess ${attempt}`,
-			}),
-			401,
-			"invalid_credentials",
-		);
+		free.push(await timedLogin(anonymous, `guess ${attempt}`));
 	}
-	const correct = { email: "ana@example.com", password };
+	const slowed: Timed[] = [];
+	for (let attempt = 6; attempt <= 9; attempt += 1) {
+		slowed.push(await timedLogin(anonymous, `guess ${attempt}`));
+	}
+	const [wrong, right] = await Promise.all([
+		timedLogin(anonymous, "guess 10"),
+		timedLogin(anonymous, password),
+	]);
+	const afterwards = await timedLogin(anonymous, "guess 11");
 
-	await expectError(
-		await anonymous.post(paths.login, correct),
-		429,
-		"too_many_attempts",
+	assert.ok(
+		free.every(
+			({ status, elapsedMs }) => status === 401 && elapsedMs < delay.first,
+		),
 	);
-	await expectError(
-		await anonymous.post(paths.login, {
-			email: "bo@example.com",
-			password: "guess",
+	assert.deepEqual(
+		slowed.map(({ status }) => status),
+		[401, 401, 401, 401],
+	);
+	for (const [index, waited] of [100, 200, 400, 400].entries()) {
+		const elapsedMs = slowed[index]?.elapsedMs ?? 0;
+		assert.ok(elapsedMs >= waited, `attempt ${index + 6} took ${elapsedMs}ms`);
+	}
+	assert.equal(wrong.status, 401);
+	assert.equal(right.status, 200);
+	assert.ok(right.elapsedMs >= 2 * delay.max, "one attempt at a time");
+	assert.equal(afterwards.status, 401);
+	assert.ok(afterwards.elapsedMs < delay.first);
+	const other = await clientFor(pupa.app).post(paths.login, {
+		email: "bo@example.com",
+		password,
+	});
+	assert.equal(other.status, 401);
+});
+
+test("password checks beyond the queue are refused with 429", async (t) => {
+	const pupa = startPupa({ limits: { hashing: { concurrency: 1, queue: 1 } } });
+	t.after(() => pupa.close());
+	await setUpAdmin(pupa.app);
+
+	const statuses = await Promise.all(
+		Array.from({ length: 6 }, async (_, index) => {
+			const response = await clientFor(pupa.app).post(paths.login, {
+				email: `nobody-${index}@example.com`,
+				password,
+			});
+			const { code } = ApiError.parse(await json(response)).error;
+			return `${response.status} ${code}`;
 		}),
-		401,
-		"invalid_credentials",
 	);
-	t.mock.timers.tick(9 * 60_000);
-	await expectError(
-		await anonymous.post(paths.login, correct),
-		429,
-		"too_many_attempts",
+
+	assert.ok(statuses.includes("429 too_many_attempts"), statuses.join(", "));
+	assert.ok(
+		statuses.every((status) =>
+			["401 invalid_credentials", "429 too_many_attempts"].includes(status),
+		),
+		statuses.join(", "),
 	);
-	t.mock.timers.tick(60_000);
-	assert.equal((await anonymous.post(paths.login, correct)).status, 200);
+	assert.equal(
+		(
+			await clientFor(pupa.app).post(paths.login, {
+				email: "ana@example.com",
+				password,
+			})
+		).status,
+		200,
+	);
 });
 
 const sha256 = (text: string) =>

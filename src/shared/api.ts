@@ -42,7 +42,7 @@ export const User = z.object({
 export type User = z.infer<typeof User>;
 
 export const Session = z.discriminatedUnion("state", [
-	z.object({ state: z.literal("setup") }),
+	z.object({ state: z.literal("setup"), needsCode: z.boolean() }),
 	z.object({ state: z.literal("anonymous") }),
 	z.object({ state: z.literal("signed-in"), user: User }),
 ]);
@@ -52,6 +52,7 @@ export const SetupRequest = z.object({
 	email: Email,
 	displayName: DisplayName,
 	password: NewPassword,
+	code: z.string().trim().min(1).max(100).optional(),
 });
 export type SetupRequest = z.infer<typeof SetupRequest>;
 

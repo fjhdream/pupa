@@ -10,7 +10,7 @@ import {
 } from "../../shared/api.ts";
 import { newId } from "../../shared/ids.ts";
 import type { Services } from "../app.ts";
-import { hashPassword, hashToken } from "../auth.ts";
+import { hashToken } from "../auth.ts";
 import {
 	acceptInvite,
 	inviteState,
@@ -26,7 +26,7 @@ const inviteRoute = "/api/invites/:token";
 
 export const inviteRoutes = (
 	app: Hono,
-	{ store, rooms, sessions, log }: Services,
+	{ store, rooms, sessions, passwords, log }: Services,
 ) => {
 	const found = (
 		c: Context,
@@ -73,7 +73,7 @@ export const inviteRoutes = (
 		if (early !== undefined) return refuse(c, early);
 		const body = await parseBody(c, SignupWithInviteRequest);
 		if (!body.ok) return body.response;
-		const passwordHash = await hashPassword(body.value.password);
+		const passwordHash = await passwords.hash(body.value.password);
 		const user: User = {
 			id: newId.user(),
 			email: invite.email,

@@ -11,7 +11,7 @@ import {
 } from "../../shared/api.ts";
 import { newId } from "../../shared/ids.ts";
 import type { Services } from "../app.ts";
-import { createLoginThrottle, hashPassword, verifyPassword } from "../auth.ts";
+import { isSetupCode } from "../auth.ts";
 import { fail, parseBody } from "../http.ts";
 
 const setupDone = (c: Context) =>
@@ -19,13 +19,40 @@ const setupDone = (c: Context) =>
 
 export const accountRoutes = (
 	app: Hono,
-	{ store, sessions, log }: Services,
+	{ store, sessions, passwords, throttle, setupCode, log }: Services,
 ) => {
-	const throttle = createLoginThrottle({ limit: 5, windowMs: 10 * 60_000 });
-	const decoyHash = hashPassword(randomBytes(16).toString("hex"));
+	const decoyHash = passwords.hash(randomBytes(16).toString("hex"));
+
+	const setupCodeRefusal = async (c: Context, given: string | undefined) => {
+		if (setupCode === undefined) return undefined;
+		if (given === undefined) {
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"Enter the setup code that the server wrote to its log when it started.",
+			);
+		}
+		const valid = await throttle.attempt("setup", async () =>
+			isSetupCode(given, setupCode),
+		);
+		return valid
+			? undefined
+			: fail(
+					c,
+					403,
+					"forbidden",
+					"The setup code is wrong. Copy it again from the server's log.",
+				);
+	};
 
 	app.get(paths.session, (c) => {
-		if (!store.hasUsers()) return c.json({ state: "setup" } satisfies Session);
+		if (!store.hasUsers()) {
+			return c.json({
+				state: "setup",
+				needsCode: setupCode !== undefined,
+			} satisfies Session);
+		}
 		const user = sessions.userOf(c);
 		return c.json(
 			(user === undefined
@@ -38,8 +65,10 @@ export const accountRoutes = (
 		if (store.hasUsers()) return setupDone(c);
 		const body = await parseBody(c, SetupRequest);
 		if (!body.ok) return body.response;
-		const { email, displayName, password } = body.value;
-		const passwordHash = await hashPassword(password);
+		const { email, displayName, password, code } = body.value;
+		const refusal = await setupCodeRefusal(c, code);
+		if (refusal !== undefined) return refusal;
+		const passwordHash = await passwords.hash(password);
 		const user: User = { id: newId.user(), email, displayName, isAdmin: true };
 		const created = store.transaction(() => {
 			if (store.hasUsers()) return false;
@@ -56,19 +85,14 @@ export const accountRoutes = (
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
-		if (!throttle.attempt(email)) {
-			return fail(
-				c,
-				429,
-				"too_many_attempts",
-				"Too many failed sign-ins for this email. Wait 10 minutes and try again.",
-			);
-		}
 		const account = store.accountByEmail(email);
-		const valid = await verifyPassword(
-			password,
-			account?.passwordHash ?? (await decoyHash),
-		);
+		const valid = await throttle.attempt(email, async () => {
+			const matches = await passwords.verify(
+				password,
+				account?.passwordHash ?? (await decoyHash),
+			);
+			return account !== undefined && matches;
+		});
 		if (account === undefined || !valid) {
 			return fail(
 				c,
@@ -77,7 +101,6 @@ export const accountRoutes = (
 				"The email or the password is wrong.",
 			);
 		}
-		throttle.succeeded(email);
 		sessions.start(c, account.user);
 		return c.json({ user: account.user } satisfies z.infer<typeof SignedIn>);
 	});

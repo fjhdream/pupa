@@ -18,6 +18,7 @@ const open = () => {
 		return createApp({
 			dataDir: config.dataDir,
 			runners: { "claude-code": claudeCodeRunner },
+			host: config.host,
 			publicUrl: config.publicUrl,
 			log,
 		});

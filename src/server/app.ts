@@ -5,8 +5,16 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { DeliveryId } from "../shared/ids.ts";
+import {
+	BusyError,
+	createPasswords,
+	createThrottle,
+	newSetupCode,
+	type Passwords,
+	type Throttle,
+} from "./auth.ts";
 import { abandonUnfinishedRuns } from "./decisions.ts";
-import { createGuard } from "./guard.ts";
+import { createGuard, reachableFromOtherComputers } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
 import { createLogger, type Logger } from "./log.ts";
 import { createMachineHub, type MachineHub } from "./machines.ts";
@@ -19,12 +27,26 @@ import { createRunScheduler, type Runners, type RunScheduler } from "./runs.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
 import { openStore, type Store } from "./store.ts";
 
+export type Limits = {
+	hashing: { concurrency: number; queue: number };
+	signInDelayMs: { first: number; max: number };
+	heartbeatMs: number;
+};
+
+const defaultLimits: Limits = {
+	hashing: { concurrency: 4, queue: 64 },
+	signInDelayMs: { first: 1000, max: 8000 },
+	heartbeatMs: 25_000,
+};
+
 export type AppOptions = {
 	dataDir: string;
 	databasePath?: string;
 	runners: Runners;
+	host?: string;
 	publicUrl?: URL;
 	log?: Logger;
+	limits?: Partial<Limits>;
 };
 
 export type PupaApp = { app: Hono; close(): Promise<void> };
@@ -36,6 +58,10 @@ export type Services = {
 	sessions: Sessions;
 	machines: MachineHub;
 	scheduler: RunScheduler;
+	passwords: Passwords;
+	throttle: Throttle;
+	setupCode: string | undefined;
+	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
 };
@@ -48,6 +74,7 @@ const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
 
 export const createApp = (options: AppOptions): PupaApp => {
 	const log = options.log ?? createLogger();
+	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
 	const store = openStore(
 		options.databasePath ?? join(options.dataDir, "pupa.db"),
@@ -74,6 +101,19 @@ export const createApp = (options: AppOptions): PupaApp => {
 	});
 	const closing = new AbortController();
 	const guard = createGuard(options.publicUrl);
+	const setupCode =
+		reachableFromOtherComputers(
+			options.host ?? "127.0.0.1",
+			options.publicUrl,
+		) && !store.hasUsers()
+			? newSetupCode()
+			: undefined;
+	if (setupCode !== undefined) {
+		log.info("server.setup_code", {
+			code: setupCode,
+			hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
+		});
+	}
 	const services: Services = {
 		dataDir: options.dataDir,
 		store,
@@ -84,6 +124,13 @@ export const createApp = (options: AppOptions): PupaApp => {
 		}),
 		machines,
 		scheduler,
+		passwords: createPasswords(limits.hashing),
+		throttle: createThrottle({
+			firstDelayMs: limits.signInDelayMs.first,
+			maxDelayMs: limits.signInDelayMs.max,
+		}),
+		setupCode,
+		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
 	};
@@ -91,6 +138,14 @@ export const createApp = (options: AppOptions): PupaApp => {
 	const app = new Hono();
 
 	app.onError((error, c) => {
+		if (error instanceof BusyError) {
+			return fail(
+				c,
+				429,
+				"too_many_attempts",
+				"Too many password checks are waiting. Try again in a moment.",
+			);
+		}
 		log.error("http.unhandled", {
 			method: c.req.method,
 			path: withoutSecrets(c.req.path),
