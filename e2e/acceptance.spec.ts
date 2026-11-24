@@ -109,7 +109,7 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await summary.click();
 
 	await page.mouse.move(0, 0);
-	await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+	await page.emulateMedia({ colorScheme: "dark" });
 	await capture(page, "09-finished-dark");
 	await page.setViewportSize({ width: 390, height: 844 });
 	await capture(page, "10-finished-dark-narrow");

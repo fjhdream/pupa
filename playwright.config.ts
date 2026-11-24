@@ -43,6 +43,7 @@ export default defineConfig({
 		channel: "chrome",
 		headless: true,
 		locale: "zh-CN",
+		reducedMotion: "reduce",
 		viewport: { width: 1280, height: 820 },
 		trace: "retain-on-failure",
 	},

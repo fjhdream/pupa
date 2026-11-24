@@ -1,0 +1,76 @@
+import { expect, test } from "@playwright/test";
+import { paths } from "../src/shared/api.ts";
+import { composer, createRoomWithAgent, timeline } from "./room.ts";
+
+test("the @ menu lists agents first and works from the keyboard", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "键盘提及");
+	const added = await request.post(paths.members(delivery.id), {
+		data: {
+			handle: "reviewer",
+			displayName: "Reviewer",
+			agent: { runner: "claude-code", model: "claude-sonnet-5-5" },
+		},
+	});
+	expect(added.status()).toBe(201);
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Reviewer 加入了交付")).toBeVisible();
+
+	const menu = page.getByRole("listbox", { name: "提及成员" });
+	await composer(page).pressSequentially("请 @");
+	await expect(menu.getByRole("option")).toHaveText([
+		/Claude@claude/,
+		/Reviewer@reviewer/,
+	]);
+	await expect(menu.getByRole("option", { selected: true })).toHaveText(
+		/Claude@claude/,
+	);
+	await composer(page).press("ArrowDown");
+	await expect(menu.getByRole("option", { selected: true })).toHaveText(
+		/Reviewer@reviewer/,
+	);
+	await composer(page).press("Tab");
+	await expect(composer(page)).toHaveValue("请 @reviewer ");
+
+	await composer(page).pressSequentially("和 @zz");
+	await expect(menu).toBeHidden();
+	await composer(page).pressSequentially(" 还有 @c");
+	await expect(menu.getByRole("option")).toHaveText([/Claude@claude/]);
+	await composer(page).press("Escape");
+	await expect(menu).toBeHidden();
+
+	await composer(page).press("Shift+Enter");
+	await composer(page).pressSequentially("第二行");
+	await expect(composer(page)).toHaveValue(
+		"请 @reviewer 和 @zz 还有 @c\n第二行",
+	);
+	await composer(page).press("Enter");
+	await expect(composer(page)).toHaveValue("");
+	await expect(timeline(page).getByText("第二行")).toBeVisible();
+});
+
+test("a failed send keeps the text and says why", async ({ page, request }) => {
+	const delivery = await createRoomWithAgent(request, "发送失败");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Claude 加入了交付")).toBeVisible();
+
+	await page.route(`**${paths.messages(delivery.id)}`, (route) =>
+		route.abort("connectionrefused"),
+	);
+	await composer(page).fill("这条消息第一次发不出去");
+	await composer(page).press("Enter");
+	await expect(page.getByRole("alert")).toHaveText(
+		"没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。",
+	);
+	await expect(composer(page)).toHaveValue("这条消息第一次发不出去");
+
+	await page.unroute(`**${paths.messages(delivery.id)}`);
+	await composer(page).press("Enter");
+	await expect(composer(page)).toHaveValue("");
+	await expect(page.getByRole("alert")).toBeHidden();
+	await expect(
+		timeline(page).getByText("这条消息第一次发不出去"),
+	).toBeVisible();
+});
