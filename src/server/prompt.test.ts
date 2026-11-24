@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Delivery } from "../shared/api.ts";
+import {
+	type AgentMember,
+	type EventBody,
+	Handle,
+	type HumanMember,
+	type Message,
+} from "../shared/events.ts";
+import { newId } from "../shared/ids.ts";
+import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
+import { buildRunPrompt } from "./prompt.ts";
+
+const ana: HumanMember = {
+	id: newId.member(),
+	kind: "human",
+	handle: Handle.parse("ana"),
+	displayName: "Ana Lima",
+};
+const claude: AgentMember = {
+	id: newId.member(),
+	kind: "agent",
+	handle: Handle.parse("claude"),
+	displayName: "Claude",
+	agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+};
+const delivery: Delivery = {
+	id: newId.delivery(),
+	title: "Beta launch",
+	brief: "Ship the beta by Friday.",
+	workspaceDir: "/tmp/beta",
+	ownerId: ana.id,
+	createdAt: new Date().toISOString(),
+};
+
+const message = (author: HumanMember | AgentMember, body: string): Message => ({
+	id: newId.message(),
+	authorId: author.id,
+	body,
+	mentions: [],
+});
+
+const roomWith = (messages: Message[]): RoomState => {
+	const bodies: EventBody[] = [
+		{ kind: "member.joined", member: ana },
+		{ kind: "member.joined", member: claude },
+		...messages.map(
+			(posted): EventBody => ({ kind: "message.posted", message: posted }),
+		),
+	];
+	return bodies.reduce(
+		(state, body) =>
+			reduceRoom(state, {
+				deliveryId: delivery.id,
+				seq: state.lastSeq + 1,
+				at: new Date().toISOString(),
+				...body,
+			}),
+		emptyRoom,
+	);
+};
+
+test("the system prompt names the agent, the room, and how replies are posted", () => {
+	const trigger = message(ana, "@claude 帮我看看构建");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(systemPrompt, /Claude \(@claude\)/);
+	assert.match(systemPrompt, /"Beta launch"/);
+	assert.match(systemPrompt, /final message is posted to the room/);
+	assert.match(systemPrompt, /language of the message that mentioned you/);
+});
+
+test("the prompt holds the brief, the roster, the last 40 messages, and the trigger", () => {
+	const history = Array.from({ length: 45 }, (_, index) =>
+		message(index % 2 === 0 ? ana : claude, `note ${index}`),
+	);
+	const trigger = message(ana, "@claude summarize");
+	const later = message(ana, "posted after the trigger");
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([...history, trigger, later]),
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, /Ship the beta by Friday\./);
+	assert.match(prompt, /- @ana \(Ana Lima, human\)/);
+	assert.match(prompt, /- @claude \(Claude, agent\)/);
+	assert.doesNotMatch(prompt, /: note 5\n/);
+	assert.match(prompt, /@ana: note 6\n/);
+	assert.match(prompt, /@ana: note 44\n/);
+	assert.doesNotMatch(prompt, /posted after the trigger/);
+	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude summarize"));
+});
