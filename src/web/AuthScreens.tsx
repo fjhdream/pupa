@@ -46,7 +46,7 @@ export const AuthPage = ({
 	);
 };
 
-const FormError = ({ text }: { text: string | null }) =>
+export const FormError = ({ text }: { text: string | null }) =>
 	text === null ? null : (
 		<p className="form-error" role="alert">
 			{text}
@@ -56,14 +56,32 @@ const FormError = ({ text }: { text: string | null }) =>
 const emailProblem = (email: string) =>
 	Email.safeParse(email).success ? null : "请输入有效的邮箱地址。";
 
-const TextField = ({
+export const useSlow = (pending: boolean, afterMs = 1000) => {
+	const [slow, setSlow] = useState(false);
+	useEffect(() => {
+		if (!pending) {
+			setSlow(false);
+			return;
+		}
+		const timer = setTimeout(() => setSlow(true), afterMs);
+		return () => clearTimeout(timer);
+	}, [pending, afterMs]);
+	return slow;
+};
+
+export const passwordProblem = (password: string) =>
+	NewPassword.safeParse(password).success ? null : "密码要有 8 到 200 个字符。";
+
+export const TextField = ({
 	label,
 	hint,
+	mono = false,
 	onValue,
 	...input
 }: Omit<ComponentProps<"input">, "id" | "className" | "onChange"> & {
 	label: string;
 	hint?: string;
+	mono?: boolean;
 	onValue: (value: string) => void;
 }) => {
 	const id = useId();
@@ -76,7 +94,7 @@ const TextField = ({
 			<input
 				{...input}
 				id={id}
-				className="input"
+				className={mono ? "input input-mono" : "input"}
 				aria-describedby={hint === undefined ? undefined : hintId}
 				onChange={(event) => onValue(event.target.value)}
 			/>
@@ -127,6 +145,7 @@ export const SignInForm = ({
 	const [email, setEmail] = useState(fixedEmail ?? "");
 	const [password, setPassword] = useState("");
 	const [pending, setPending] = useState(false);
+	const slow = useSlow(pending);
 	const [problem, setProblem] = useState<string | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -155,6 +174,11 @@ export const SignInForm = ({
 				onValue={setPassword}
 			/>
 			<FormError text={problem} />
+			{slow && (
+				<p className="form-status" role="status">
+					Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。
+				</p>
+			)}
 			<button
 				type="submit"
 				className="button button-primary button-block button-large"
@@ -166,48 +190,65 @@ export const SignInForm = ({
 	);
 };
 
-type NewAccount = Credentials & { displayName: string };
+type NewAccount = Credentials & { displayName: string; code: string };
 
 const accountProblem = ({ email, displayName, password }: NewAccount) =>
 	emailProblem(email) ??
 	(DisplayName.safeParse(displayName).success
 		? null
 		: "名字不能为空，最多 60 个字符。") ??
-	(NewPassword.safeParse(password).success
-		? null
-		: "密码要有 8 到 200 个字符。");
+	passwordProblem(password);
 
 export const AccountForm = ({
 	fixedEmail,
+	needsCode,
 	submitLabel,
 	pendingLabel,
+	describeError = errorText,
 	onSubmit,
 }: {
 	fixedEmail: string | null;
+	needsCode: boolean;
 	submitLabel: string;
 	pendingLabel: string;
+	describeError?: (error: ClientError) => string;
 	onSubmit: (account: NewAccount) => Promise<ClientError | null>;
 }) => {
 	const [email, setEmail] = useState(fixedEmail ?? "");
 	const [displayName, setDisplayName] = useState("");
 	const [password, setPassword] = useState("");
+	const [code, setCode] = useState("");
 	const [pending, setPending] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		const account = { email, displayName, password };
+		const account = { email, displayName, password, code };
 		const invalid = accountProblem(account);
 		setProblem(invalid);
 		if (invalid !== null) return;
 		setPending(true);
 		const error = await onSubmit(account);
 		setPending(false);
-		setProblem(error === null ? null : errorText(error));
+		setProblem(error === null ? null : describeError(error));
 	};
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
+			{needsCode && (
+				<TextField
+					label="设置码"
+					value={code}
+					maxLength={100}
+					autoComplete="off"
+					spellCheck={false}
+					autoCapitalize="characters"
+					mono
+					placeholder="XXXX-XXXX-XXXX"
+					hint="服务器每次启动都会换一个设置码，请用最近一次启动时写下的那个。"
+					onValue={setCode}
+				/>
+			)}
 			<EmailField
 				value={email}
 				fixed={fixedEmail !== null}
@@ -235,6 +276,7 @@ export const AccountForm = ({
 				type="submit"
 				className="button button-primary button-block button-large"
 				disabled={
+					(needsCode && code.trim() === "") ||
 					email.trim() === "" ||
 					displayName.trim() === "" ||
 					password === "" ||
@@ -247,33 +289,60 @@ export const AccountForm = ({
 	);
 };
 
+const setupErrorText = (error: ClientError) =>
+	isApiError(error, "forbidden")
+		? "设置码不对。请从服务器日志里 server.setup_code 那一行重新复制，注意用最近一次启动时的那个。"
+		: errorText(error);
+
 export const SetupScreen = ({
+	needsCode,
 	onSignedIn,
 	onStale,
 }: {
+	needsCode: boolean;
 	onSignedIn: (user: User) => void;
 	onStale: () => void;
 }) => (
 	<AuthPage
 		title="创建管理员账号"
 		lead={
-			<p>
-				这台 Pupa
-				服务器还没有账号。先创建管理员，之后其他人通过交付里的邀请链接加入。
-			</p>
+			<>
+				<p>
+					这台 Pupa
+					服务器还没有账号。先创建管理员，之后其他人通过交付里的邀请链接加入。
+				</p>
+				{needsCode && (
+					<p>
+						其他电脑能访问这台服务器，所以创建管理员要填设置码。设置码写在服务器的日志里，在{" "}
+						<code className="setup-code-line">server.setup_code</code> 那一行。
+					</p>
+				)}
+			</>
 		}
 	>
 		<AccountForm
 			fixedEmail={null}
+			needsCode={needsCode}
 			submitLabel="创建并进入"
 			pendingLabel="正在创建…"
-			onSubmit={async (account) => {
-				const result = await api.setup(account);
+			describeError={setupErrorText}
+			onSubmit={async ({ email, displayName, password, code }) => {
+				const result = await api.setup({
+					email,
+					displayName,
+					password,
+					code: needsCode ? code : undefined,
+				});
 				if (result.ok) {
 					onSignedIn(result.value.user);
 					return null;
 				}
-				if (isApiError(result.error, "setup_done")) onStale();
+				if (
+					isApiError(result.error, "setup_done") ||
+					(!needsCode && isApiError(result.error, "forbidden"))
+				) {
+					onStale();
+				}
 				return result.error;
 			}}
 		/>
@@ -290,7 +359,7 @@ export const SignInScreen = ({
 		foot={
 			<p>
 				还没有账号？Pupa
-				不开放注册。请交付的所有者邀请你，打开邀请链接就能创建账号并加入。
+				不开放注册。请交付的所有者或管理员邀请你，打开邀请链接就能创建账号并加入。
 			</p>
 		}
 	>

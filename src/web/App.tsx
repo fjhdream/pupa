@@ -91,7 +91,13 @@ export const App = () => {
 
 	switch (session.state) {
 		case "setup":
-			return <SetupScreen onSignedIn={signIn} onStale={() => void reload()} />;
+			return (
+				<SetupScreen
+					needsCode={session.needsCode}
+					onSignedIn={signIn}
+					onStale={() => void reload()}
+				/>
+			);
 		case "anonymous":
 			return <SignInScreen onSignedIn={signIn} />;
 		case "signed-in":

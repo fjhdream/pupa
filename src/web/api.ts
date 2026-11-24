@@ -148,7 +148,7 @@ const apiErrorText = {
 	not_found: "找不到这个交付，或者你不是它的成员。",
 	setup_done: "这个服务器已经有管理员了，请直接登录。",
 	invalid_credentials: "邮箱或密码不对。",
-	too_many_attempts: "这个邮箱登录失败的次数太多了，请 10 分钟后再试。",
+	too_many_attempts: "等待核对的密码太多了，请稍等片刻再试。",
 	email_taken: "这个邮箱已经有账号了，请登录。",
 	handle_taken: "这个提及名已被本交付的成员占用。",
 	invite_not_usable: "这个邀请已经不能用了。",

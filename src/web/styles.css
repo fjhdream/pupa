@@ -1408,6 +1408,13 @@ button.run-toggle:hover {
 	color: var(--danger);
 }
 
+.form-status {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
 .field-row + .field-hint,
 .field-row + .field-error {
 	margin-top: -8px;
@@ -1598,6 +1605,12 @@ textarea.input {
 	line-height: 1.35;
 }
 
+.auth-lead {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
 .auth-title + .auth-lead {
 	margin-top: -10px;
 }
@@ -1607,6 +1620,15 @@ textarea.input {
 	color: var(--text-muted);
 	line-height: 1.75;
 	overflow-wrap: anywhere;
+}
+
+.setup-code-line {
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: var(--surface-sunken);
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-size: 12px;
 }
 
 .auth-lead strong {
