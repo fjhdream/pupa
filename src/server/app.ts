@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { type Context, Hono } from "hono";
@@ -120,10 +120,13 @@ export const createApp = (options: AppOptions): PupaApp => {
 			mkdirSync(dir, { recursive: true });
 			return dir;
 		}
-		const isDirectory =
-			isAbsolute(requested) &&
-			statSync(requested, { throwIfNoEntry: false })?.isDirectory() === true;
-		return isDirectory ? resolve(requested) : undefined;
+		if (!isAbsolute(requested)) return undefined;
+		try {
+			const real = realpathSync.native(requested);
+			return statSync(real).isDirectory() ? real : undefined;
+		} catch {
+			return undefined;
+		}
 	};
 
 	const app = new Hono();

@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -530,6 +538,26 @@ test("lists deliveries newest first", async (t) => {
 		newer,
 		older,
 	]);
+});
+
+test("a delivery's workspace is the directory its path really points at", async (t) => {
+	const pupa = start(createScriptedRunner());
+	t.after(() => pupa.close());
+	const root = tempDir();
+	mkdirSync(join(root, "repo", "nested"), { recursive: true });
+	mkdirSync(join(root, "repo", "project"));
+	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
+
+	const response = await post(pupa.app, paths.deliveries, {
+		title: "Through a link",
+		workspaceDir: `${root}/link/../project`,
+	});
+
+	assert.equal(response.status, 201);
+	assert.equal(
+		Delivery.parse(await json(response)).workspaceDir,
+		realpathSync(join(root, "repo", "project")),
+	);
 });
 
 const expectError = async (
