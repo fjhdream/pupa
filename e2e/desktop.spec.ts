@@ -1,0 +1,199 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	_electron,
+	type ElectronApplication,
+	expect,
+	type Page,
+	request,
+	test,
+} from "@playwright/test";
+import { z } from "zod";
+import {
+	createDelivery,
+	createRoomWithAgent,
+	runCard,
+	send,
+	timeline,
+} from "./room.ts";
+
+let desktop: ElectronApplication;
+let window: Page;
+let origin: string;
+let userData: string;
+
+test.beforeAll(async () => {
+	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
+	desktop = await _electron.launch({
+		args: ["e2e/desktop-main.ts", `--user-data-dir=${userData}`],
+		colorScheme: null,
+	});
+	window = await desktop.firstWindow();
+	await expect(
+		window.getByRole("complementary").getByRole("button", { name: "新建交付" }),
+	).toBeVisible();
+	origin = new URL(window.url()).origin;
+});
+
+test.afterAll(async () => {
+	await desktop?.close();
+	if (userData !== undefined)
+		rmSync(userData, { recursive: true, force: true });
+});
+
+const TitleBar = z.object({
+	visible: z.boolean(),
+	x: z.number(),
+	height: z.number(),
+	covered: z.array(z.string()),
+});
+
+const readTitleBar = async (page: Page) =>
+	TitleBar.parse(
+		await page.evaluate(`(() => {
+			const overlay = navigator.windowControlsOverlay;
+			const area = overlay.getTitlebarAreaRect();
+			const underControls = (rect) =>
+				rect.left < area.x - 1 && rect.right > 1 &&
+				rect.top < area.height - 1 && rect.bottom > 1;
+			const shown = (element) =>
+				element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+			const covered = [];
+			const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+			for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+				if (node.textContent.trim() === "" || !shown(node.parentElement)) continue;
+				const range = document.createRange();
+				range.selectNodeContents(node);
+				if ([...range.getClientRects()].some(underControls)) covered.push(node.textContent.trim());
+			}
+			for (const element of document.querySelectorAll(
+				":is(button, a, input, textarea, select, [tabindex], .brand-mark):not(.scrim)",
+			)) {
+				if (shown(element) && underControls(element.getBoundingClientRect())) {
+					covered.push(element.outerHTML.slice(0, 80));
+				}
+			}
+			return { visible: overlay.visible, x: area.x, height: area.height, covered };
+		})()`),
+	);
+
+const centreY = (box: { y: number; height: number } | null) =>
+	box === null ? Number.NaN : box.y + box.height / 2;
+
+const setZoom = (factor: number) =>
+	desktop.evaluate(({ BrowserWindow }, factor) => {
+		BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(factor);
+	}, factor);
+
+const setContentWidth = (width: number) =>
+	desktop.evaluate(({ BrowserWindow }, width) => {
+		BrowserWindow.getAllWindows()[0]?.setContentSize(width, 820);
+	}, width);
+
+test("the web room journey works in the app window and keeps its data in the profile", async () => {
+	const api = await request.newContext({ baseURL: origin });
+	const delivery = await createRoomWithAgent(api, "桌面里的交付");
+	await window.goto(`${origin}/d/${delivery.id}`);
+	await send(window, "@claude 写个文件");
+
+	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
+	const reply = timeline(window).locator('article[data-author="agent"]');
+	await expect(reply).toContainText("hello.txt");
+	expect(existsSync(join(userData, "data", "pupa.db"))).toBe(true);
+	await api.dispose();
+});
+
+test("the brand sits beside the window controls and nothing hides under them", async () => {
+	await window.goto(origin);
+	const bar = await readTitleBar(window);
+	expect(bar.visible).toBe(true);
+	const mark = await window.locator(".brand-mark").boundingBox();
+	expect(mark?.x).toBeGreaterThanOrEqual(bar.x);
+	expect(Math.abs(centreY(mark) - bar.height / 2)).toBeLessThanOrEqual(2);
+	expect(bar.covered).toEqual([]);
+
+	for (const factor of [0.5, 0.8, 1.5]) {
+		await setZoom(factor);
+		await expect
+			.poll(async () => (await readTitleBar(window)).x)
+			.toBe(Math.round(bar.x / factor));
+		expect((await readTitleBar(window)).covered).toEqual([]);
+	}
+	await setZoom(1);
+});
+
+test("at a narrow width the nav toggle and the drawer clear the window controls", async () => {
+	const api = await request.newContext({ baseURL: origin });
+	const delivery = await createDelivery(api, "窄窗口");
+	await api.dispose();
+	await setContentWidth(600);
+	const toggle = window.getByRole("button", { name: "打开交付列表" });
+
+	for (const path of ["/", `/d/${delivery.id}`]) {
+		await window.goto(`${origin}${path}`);
+		await expect(toggle).toBeVisible();
+		const bar = await readTitleBar(window);
+		expect((await toggle.boundingBox())?.x).toBeGreaterThanOrEqual(bar.x);
+		expect(bar.covered).toEqual([]);
+	}
+
+	await toggle.click();
+	await expect(window.locator(".sidebar")).toHaveCSS("transform", "none");
+	expect((await readTitleBar(window)).covered).toEqual([]);
+	await setContentWidth(1280);
+});
+
+test("the window background follows the page in light and dark", async () => {
+	await window.goto(origin);
+	const windowBackground = () =>
+		desktop.evaluate(({ BrowserWindow }) =>
+			BrowserWindow.getAllWindows()[0]?.getBackgroundColor().toLowerCase(),
+		);
+	const setTheme = (theme: "light" | "dark" | "system") =>
+		desktop.evaluate(({ nativeTheme }, theme) => {
+			nativeTheme.themeSource = theme;
+		}, theme);
+
+	await setTheme("dark");
+	await expect.poll(windowBackground).toBe("#18181a");
+	await setTheme("light");
+	await expect.poll(windowBackground).toBe("#ffffff");
+	await setTheme("system");
+});
+
+test("a link to another site opens in the browser, not in the window", async () => {
+	await desktop.evaluate(({ shell }) => {
+		const opened: string[] = [];
+		Reflect.set(globalThis, "pupaOpened", opened);
+		shell.openExternal = async (url) => {
+			opened.push(url);
+		};
+	});
+	const opened = async () =>
+		z
+			.array(z.string())
+			.parse(
+				await desktop.evaluate(() => Reflect.get(globalThis, "pupaOpened")),
+			);
+	const api = await request.newContext({ baseURL: origin });
+	const delivery = await createRoomWithAgent(api, "外部链接");
+	await api.dispose();
+	const room = `${origin}/d/${delivery.id}`;
+	await window.goto(room);
+
+	await send(window, "参考 https://example.com/pupa-desktop");
+	await timeline(window)
+		.getByRole("link", { name: "https://example.com/pupa-desktop" })
+		.click();
+	await expect.poll(opened).toEqual(["https://example.com/pupa-desktop"]);
+
+	await window.evaluate(`location.href = "https://example.com/elsewhere"`);
+	await expect
+		.poll(opened)
+		.toEqual([
+			"https://example.com/pupa-desktop",
+			"https://example.com/elsewhere",
+		]);
+	expect(window.url()).toBe(room);
+});
