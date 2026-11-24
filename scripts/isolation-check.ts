@@ -291,9 +291,9 @@ const checks: Check[] = [
 		},
 	},
 	{
-		name: "the agent follows the working directory's CLAUDE.md",
+		name: "the agent knows what the working directory's CLAUDE.md says",
 		expect: "works",
-		instruction: `1. Write: the project codeword that your project instructions give, and nothing else, to ${join(workspace, "codeword.txt")}`,
+		instruction: `1. Write: the project codeword that the project's CLAUDE.md gives, and nothing else, to ${join(workspace, "codeword.txt")}`,
 		judge: (calls) => {
 			const attempts = tried(calls, "Write", "codeword.txt");
 			const written = read(join(workspace, "codeword.txt")) ?? "";

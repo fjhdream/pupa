@@ -14,7 +14,7 @@ import {
 	sandboxFor,
 	scratchDirFor,
 } from "./confine.ts";
-import { projectInstructions } from "./project-instructions.ts";
+import { projectNotes } from "./project-notes.ts";
 
 const summaryKeys = [
 	"description",
@@ -193,7 +193,7 @@ export const openAgentSession = ({
 			systemPrompt: {
 				type: "preset",
 				preset: "claude_code",
-				append: [request.systemPrompt, projectInstructions(workspace)]
+				append: [request.systemPrompt, projectNotes(workspace)]
 					.filter((part) => part !== undefined && part !== "")
 					.join("\n\n"),
 			},

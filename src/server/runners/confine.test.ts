@@ -141,7 +141,10 @@ test("a protected name that links to an ordinary file in the working directory i
 	symlinkSync(join(workspace, "notes.txt"), join(workspace, ".bashrc"));
 	symlinkSync(join(workspace, "src"), join(workspace, ".vscode"));
 
+	symlinkSync(join(workspace, ".bashrc"), join(workspace, "alias"));
+
 	assert.equal(allowed("Write", { file_path: ".bashrc" }), false);
+	assert.equal(allowed("Write", { file_path: "alias" }), false);
 	assert.equal(allowed("Edit", { file_path: ".vscode/a.ts" }), false);
 	assert.equal(allowed("Write", { file_path: "notes.txt" }), true);
 	assert.equal(allowed("Read", { file_path: ".bashrc" }), true);

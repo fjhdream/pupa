@@ -136,6 +136,17 @@ const realOf = (path: string, links = 0): string | undefined => {
 
 const realOrSelf = (path: string) => realpathOf(path) ?? path;
 
+const namesAlong = (path: string): string[] => {
+	const names = [path];
+	for (let links = 0; links < maxLinks; links += 1) {
+		const from = names.at(-1) ?? path;
+		const target = linkTargetOf(from);
+		if (target === undefined) break;
+		names.push(resolve(dirname(from), target));
+	}
+	return names;
+};
+
 export const scratchDirFor = (workspaceDir: string) =>
 	join(
 		realOrSelf(tmpdir()),
@@ -406,7 +417,9 @@ const verdictFor = (
 		return outside;
 	}
 	if (!write) return { allowed: true };
-	return isProtected(within) || isProtected(relative(workspace, named))
+	return [real, ...namesAlong(named)].some((name) =>
+		isProtected(relative(workspace, name)),
+	)
 		? {
 				allowed: false,
 				reason: `Pupa does not let the agent change ${within}, because programs run it outside the sandbox.`,

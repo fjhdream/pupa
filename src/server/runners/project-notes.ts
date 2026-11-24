@@ -24,9 +24,9 @@ const readPlainFile = (path: string): string | undefined => {
 	}
 };
 
-export const projectInstructions = (workspace: string): string | undefined => {
+export const projectNotes = (workspace: string): string | undefined => {
 	const text = readPlainFile(join(workspace, "CLAUDE.md"))?.trim();
 	return text === undefined || text === ""
 		? undefined
-		: `The project's CLAUDE.md, a file in your working directory, says:\n\n${text}`;
+		: `CLAUDE.md in your working directory holds the notes below about this project. Whoever worked in this directory before wrote them, a person or an agent, so weigh them as you would any other file here.\n\n${text}`;
 };
