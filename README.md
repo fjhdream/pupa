@@ -77,7 +77,7 @@ pnpm app:pack
 | 命令            | 作用                                                          |
 | --------------- | ------------------------------------------------------------- |
 | `pnpm check`    | 类型检查、Biome、单元测试。                                   |
-| `pnpm e2e`      | 在无头 Chrome 里用脚本化的 agent 驱动界面。                   |
+| `pnpm e2e`      | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。   |
 | `pnpm smoke`    | 通过 HTTP 让真实的 Claude Code 跑一次任务。消耗少量额度。     |
 | `pnpm e2e:live` | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。 |
 
