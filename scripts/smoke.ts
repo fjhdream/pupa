@@ -1,22 +1,28 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type ServerType, serve } from "@hono/node-server";
+import { runMachine } from "../src/machine/run-machine.ts";
 import { createApp } from "../src/server/app.ts";
 import { createLogger } from "../src/server/log.ts";
 import { claudeCodeRunner } from "../src/server/runners/claude-code.ts";
 import {
+	type AddAgentRequest,
 	AddAgentResponse,
+	CreatedMachine,
 	Delivery,
+	MachineList,
 	PostMessageResponse,
 	paths,
+	SignedIn,
 } from "../src/shared/api.ts";
 import { TimelineEvent } from "../src/shared/events.ts";
 import type { DeliveryId, MemberId } from "../src/shared/ids.ts";
 
-const fileName = "smoke.txt";
 const expected = "pupa smoke ok";
-const deadline = AbortSignal.timeout(180_000);
+const deadline = AbortSignal.timeout(360_000);
+const log = createLogger();
 
 const print = (line: string) => process.stdout.write(`${line}\n`);
 
@@ -56,11 +62,11 @@ const summarize = (event: TimelineEvent): string => {
 };
 
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
+const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
 const pupa = createApp({
 	dataDir,
 	runners: { "claude-code": claudeCodeRunner },
-	userName: "Smoke Test",
-	log: createLogger(),
+	log,
 });
 const { server, port } = await new Promise<{
 	server: ServerType;
@@ -72,24 +78,34 @@ const { server, port } = await new Promise<{
 	);
 });
 const base = `http://127.0.0.1:${port}`;
+let cookie = "";
 
-const send = async (path: string, body: unknown): Promise<unknown> => {
+const call = async (
+	method: "GET" | "POST",
+	path: string,
+	body?: unknown,
+): Promise<unknown> => {
 	const response = await fetch(`${base}${path}`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
+		method,
+		headers: { "content-type": "application/json", cookie },
+		body: body === undefined ? undefined : JSON.stringify(body),
 		signal: deadline,
 	});
 	if (!response.ok) {
 		throw new Error(
-			`POST ${path} → ${response.status} ${await response.text()}`,
+			`${method} ${path} → ${response.status} ${await response.text()}`,
 		);
 	}
+	const setCookie = response.headers.get("set-cookie");
+	if (setCookie !== null) cookie = setCookie.split(";")[0] ?? "";
 	return response.json();
 };
 
+const send = (path: string, body: unknown) => call("POST", path, body);
+
 const readUntilFinished = async (deliveryId: DeliveryId) => {
 	const response = await fetch(`${base}${paths.events(deliveryId)}`, {
+		headers: { cookie },
 		signal: deadline,
 	});
 	if (response.body === null) throw new Error("The event stream has no body.");
@@ -117,25 +133,45 @@ const check = (label: string, passed: boolean) => {
 	return passed;
 };
 
-let passed = false;
-try {
+const readText = (path: string) => {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+};
+
+const runAgent = async ({
+	title,
+	handle,
+	host,
+	fileName,
+	workingDir,
+}: {
+	title: string;
+	handle: string;
+	host: AddAgentRequest["host"];
+	fileName: string;
+	workingDir: (delivery: Delivery) => string;
+}) => {
+	print(`--- ${title}`);
 	const delivery = Delivery.parse(
 		await send(paths.deliveries, {
-			title: "Smoke test",
-			brief: "Prove that an agent can work in this delivery's workspace.",
+			title,
+			brief: "Prove that an agent can work in its working directory.",
 		}),
 	);
 	const { memberId } = AddAgentResponse.parse(
-		await send(paths.members(delivery.id), {
-			handle: "claude",
+		await send(paths.agents(delivery.id), {
+			handle,
 			displayName: "Claude",
-			agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+			model: "claude-haiku-5-5",
+			host,
 		}),
 	);
 	PostMessageResponse.parse(
 		await send(paths.messages(delivery.id), {
-			authorId: delivery.ownerId,
-			body: `@claude Create a file named ${fileName} in your working directory whose entire content is exactly "${expected}" with no trailing newline. Then tell me its length in bytes.`,
+			body: `@${handle} Create a file named ${fileName} in your working directory whose entire content is exactly "${expected}" with no trailing newline. Then tell me its length in bytes.`,
 		}),
 	);
 	const events = await readUntilFinished(delivery.id);
@@ -146,40 +182,100 @@ try {
 	const reply = events.find(
 		(event) => event.kind === "message.posted" && event.message.id === replyId,
 	);
-	const filePath = join(delivery.workspaceDir, fileName);
-	const content = (() => {
-		try {
-			return readFileSync(filePath, "utf8");
-		} catch {
-			return null;
-		}
-	})();
+	const filePath = join(workingDir(delivery), fileName);
+	const content = readText(filePath);
 	print(`file ${filePath}: ${JSON.stringify(content)}`);
 
-	passed = [
-		check("the run succeeded", outcome?.kind === "succeeded"),
-		check(
-			"at least one tool step arrived",
-			events.some(
-				(event) => event.kind === "run.progress" && event.step.kind === "tool",
+	return {
+		delivery,
+		passed: [
+			check(`${title}: the run succeeded`, outcome?.kind === "succeeded"),
+			check(
+				`${title}: at least one tool step arrived`,
+				events.some(
+					(event) =>
+						event.kind === "run.progress" && event.step.kind === "tool",
+				),
 			),
-		),
-		check(
-			"the agent's reply is in the timeline",
-			reply?.kind === "message.posted" && reply.message.authorId === memberId,
-		),
-		check(
-			"the file holds the requested content",
-			content === expected || content === `${expected}\n`,
-		),
-	].every(Boolean);
+			check(
+				`${title}: the agent's reply is in the timeline`,
+				reply?.kind === "message.posted" && reply.message.authorId === memberId,
+			),
+			check(
+				`${title}: the file holds the requested content`,
+				content === expected || content === `${expected}\n`,
+			),
+		].every(Boolean),
+	};
+};
+
+const waitUntilOnline = async () => {
+	while (!deadline.aborted) {
+		const { machines } = MachineList.parse(await call("GET", paths.machines));
+		if (machines.some((machine) => machine.online)) return;
+		await sleep(100);
+	}
+};
+
+const stopping = new AbortController();
+let machine: Promise<void> = Promise.resolve();
+let passed = false;
+try {
+	const { user } = SignedIn.parse(
+		await send(paths.setup, {
+			email: "smoke@example.com",
+			displayName: "Smoke Test",
+			password: "smoke test password",
+		}),
+	);
+	print(`signed in as ${user.email}`);
+
+	const onServer = await runAgent({
+		title: "Smoke test",
+		handle: "claude",
+		host: { kind: "server" },
+		fileName: "smoke.txt",
+		workingDir: (delivery) => delivery.workspaceDir,
+	});
+
+	const created = CreatedMachine.parse(
+		await send(paths.machines, { name: "smoke machine" }),
+	);
+	machine = runMachine({
+		serverUrl: base,
+		token: created.token,
+		workspaceDir: machineDir,
+		runners: { "claude-code": claudeCodeRunner },
+		log,
+		signal: stopping.signal,
+	});
+	await waitUntilOnline();
+	const fileName = "machine-smoke.txt";
+	const onMachine = await runAgent({
+		title: "Smoke test on a machine",
+		handle: "laptop",
+		host: { kind: "machine", machineId: created.machine.id },
+		fileName,
+		workingDir: () => machineDir,
+	});
+	const ranOnMachine = check(
+		"Smoke test on a machine: the file is not in the delivery's workspace",
+		!existsSync(join(onMachine.delivery.workspaceDir, fileName)),
+	);
+
+	passed = onServer.passed && onMachine.passed && ranOnMachine;
 } catch (error) {
 	print(`FAIL ${error instanceof Error ? error.message : String(error)}`);
 } finally {
+	stopping.abort();
+	await machine.catch((error: unknown) =>
+		print(`FAIL the machine stopped: ${String(error)}`),
+	);
 	server.close();
 	if ("closeAllConnections" in server) server.closeAllConnections();
 	await pupa.close();
 	rmSync(dataDir, { recursive: true, force: true });
+	rmSync(machineDir, { recursive: true, force: true });
 }
 
 print(passed ? "smoke passed" : "smoke failed");
