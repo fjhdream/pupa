@@ -1,6 +1,6 @@
 import type {
-	AgentConfig,
 	AgentMember,
+	ClaudeModel,
 	EventBody,
 	Message,
 	RunnerKind,
@@ -9,6 +9,7 @@ import type {
 import type { MemberId, RunId } from "../shared/ids.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
+import type { MachineHub } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Room } from "./room.ts";
 
@@ -16,7 +17,7 @@ export type RunRequest = {
 	prompt: string;
 	systemPrompt: string;
 	workspaceDir: string;
-	agent: AgentConfig;
+	model: ClaudeModel;
 	signal: AbortSignal;
 };
 export type AgentRunner = (
@@ -59,14 +60,63 @@ const participants = (
 
 export const createRunScheduler = ({
 	runners,
+	machines,
 	log,
 }: {
 	runners: Runners;
+	machines: Pick<MachineHub, "dispatch">;
 	log: Logger;
 }): RunScheduler => {
 	const controllers = new Map<RunId, AbortController>();
 	const queues = new Map<MemberId, Promise<unknown>>();
 	const inflight = new Set<Promise<void>>();
+
+	const start = ({
+		room,
+		run,
+		agent,
+		trigger,
+		emit,
+		signal,
+	}: {
+		room: Room;
+		run: QueuedRun;
+		agent: AgentMember;
+		trigger: Message;
+		emit: (step: RunStep) => void;
+		signal: AbortSignal;
+	}): Promise<{ reply: string }> => {
+		const prompt = buildRunPrompt({
+			delivery: room.delivery,
+			state: room.state(),
+			agent,
+			trigger,
+		});
+		const { runner, model, host } = agent.agent;
+		switch (host.kind) {
+			case "server":
+				return runners[runner](
+					{
+						...prompt,
+						workspaceDir: room.delivery.workspaceDir,
+						model,
+						signal,
+					},
+					emit,
+				);
+			case "machine":
+				return machines.dispatch(
+					host.machineId,
+					{ runId: run.id, ...prompt, agent: { runner, model } },
+					emit,
+					signal,
+				);
+			default: {
+				const _exhaustive: never = host;
+				return _exhaustive;
+			}
+		}
+	};
 
 	const invoke = async (
 		room: Room,
@@ -80,7 +130,6 @@ export const createRunScheduler = ({
 				error: "The agent or the message that started this run is missing.",
 			};
 		}
-		const { agent, trigger } = found;
 		let open = true;
 		const emit = (step: RunStep) => {
 			if (open && !signal.aborted) {
@@ -89,20 +138,7 @@ export const createRunScheduler = ({
 		};
 		const settled = (async (): Promise<RunEnd> => {
 			try {
-				const { reply } = await runners[agent.agent.runner](
-					{
-						...buildRunPrompt({
-							delivery: room.delivery,
-							state: room.state(),
-							agent,
-							trigger,
-						}),
-						workspaceDir: room.delivery.workspaceDir,
-						agent: agent.agent,
-						signal,
-					},
-					emit,
-				);
+				const { reply } = await start({ room, run, ...found, emit, signal });
 				return { kind: "replied", reply };
 			} catch (error) {
 				return { kind: "failed", error: describeError(error) };

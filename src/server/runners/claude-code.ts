@@ -132,7 +132,7 @@ export const claudeCodeRunner: AgentRunner = async (request, emit) => {
 			prompt: request.prompt,
 			options: {
 				cwd: request.workspaceDir,
-				model: request.agent.model,
+				model: request.model,
 				permissionMode: "auto",
 				permissionPrompts: "none",
 				settingSources: ["project"],
