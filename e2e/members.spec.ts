@@ -171,6 +171,37 @@ test("the next person to sign in on the same browser sees none of the first pers
 	await expect(page.locator("body")).not.toContainText(secret);
 });
 
+test("a room left open in one tab stops showing when someone else signs in from another tab", async ({
+	request,
+	people,
+}) => {
+	const anaOnly = await createDelivery(request, "留在另一个标签页里的交付");
+	const shared = await createDelivery(request, "两个人都在的交付");
+	const ben = await people.join(shared, "Ben Okafor");
+	const secret = "这句话 Ben 不该看到";
+
+	const first = await people.open();
+	await first.goto("/");
+	await signIn(first, e2e.ana.email);
+	await first.goto(`/d/${anaOnly.id}`);
+	await send(first, secret);
+	await expect(messageFrom(first, secret)).toBeVisible();
+
+	const second = await first.context().newPage();
+	await second.goto("/");
+	await second
+		.getByRole("region", { name: "当前账号" })
+		.getByRole("button", { name: "退出登录" })
+		.click();
+	await signIn(second, ben.email);
+
+	await expect(first.locator("body")).not.toContainText(secret);
+	await expect(first.locator("body")).not.toContainText(anaOnly.title);
+	await expect(first.getByRole("region", { name: "当前账号" })).toContainText(
+		ben.email,
+	);
+});
+
 test("with an agent on the server, the owner who is not an administrator reads why they cannot invite, and the administrator invites", async ({
 	page,
 	request,

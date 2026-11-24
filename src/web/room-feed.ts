@@ -3,7 +3,7 @@ import { paths } from "../shared/api.ts";
 import { TimelineEvent } from "../shared/events.ts";
 import type { DeliveryId, UserId } from "../shared/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
-import { confirmSignedIn } from "./api.ts";
+import { confirmAccount } from "./api.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
 export type RoomFeed = { state: RoomState; connection: Connection };
@@ -19,6 +19,8 @@ const feedOf = (id: DeliveryId) => feeds.get(id) ?? initialFeed;
 const notify = () => {
 	for (const listener of listeners) listener();
 };
+
+export const currentAccount = () => account;
 
 export const switchAccount = (next: UserId | null) => {
 	if (next === account) return;
@@ -100,7 +102,7 @@ const connect = (id: DeliveryId): (() => void) => {
 		current.onerror = () => {
 			setConnection("reconnecting");
 			if (current.readyState !== EventSource.CLOSED) return;
-			void confirmSignedIn();
+			void confirmAccount(account);
 			retry = setTimeout(open, retryDelayMs(failures));
 			failures += 1;
 		};

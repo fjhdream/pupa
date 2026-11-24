@@ -2,9 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { Session, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
-import { api, type ClientError, errorText, onUnauthenticated } from "./api.ts";
+import {
+	api,
+	type ClientError,
+	confirmAccount,
+	errorText,
+	onSessionChanged,
+} from "./api.ts";
 import { InvitePage } from "./InvitePage.tsx";
-import { switchAccount } from "./room-feed.ts";
+import { currentAccount, switchAccount } from "./room-feed.ts";
 import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
@@ -49,8 +55,17 @@ const useSession = () => {
 	}, [setSession]);
 	useEffect(() => {
 		void reload();
-		return onUnauthenticated(() => void reload());
+		return onSessionChanged(() => void reload());
 	}, [reload]);
+	useEffect(() => {
+		const check = () => {
+			if (document.visibilityState === "visible") {
+				void confirmAccount(currentAccount());
+			}
+		};
+		document.addEventListener("visibilitychange", check);
+		return () => document.removeEventListener("visibilitychange", check);
+	}, []);
 	const signIn = useCallback(
 		(user: User) => setSession({ state: "signed-in", user }),
 		[setSession],

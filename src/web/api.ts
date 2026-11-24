@@ -39,17 +39,17 @@ export type Result<T> =
 	| { ok: true; value: T }
 	| { ok: false; error: ClientError };
 
-const unauthenticatedListeners = new Set<() => void>();
+const sessionListeners = new Set<() => void>();
 
-export const onUnauthenticated = (listener: () => void) => {
-	unauthenticatedListeners.add(listener);
+export const onSessionChanged = (listener: () => void) => {
+	sessionListeners.add(listener);
 	return () => {
-		unauthenticatedListeners.delete(listener);
+		sessionListeners.delete(listener);
 	};
 };
 
-const announceUnauthenticated = () => {
-	for (const listener of unauthenticatedListeners) listener();
+const announceSessionChanged = () => {
+	for (const listener of sessionListeners) listener();
 };
 
 const readBody = async (response: Response): Promise<unknown> => {
@@ -101,7 +101,7 @@ const request = async <T>(
 			error: { kind: "unexpected", status: response.status },
 		};
 	}
-	if (failure.data.error.code === "unauthenticated") announceUnauthenticated();
+	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
 	return { ok: false, error: { kind: "api", ...failure.data.error } };
 };
 
@@ -142,11 +142,12 @@ export const api = {
 		request(paths.machine(id), z.null(), { method: "DELETE" }),
 };
 
-export const confirmSignedIn = async () => {
+export const confirmAccount = async (expected: UserId | null) => {
 	const result = await api.session();
-	if (result.ok && result.value.state !== "signed-in") {
-		announceUnauthenticated();
-	}
+	if (!result.ok) return;
+	const current =
+		result.value.state === "signed-in" ? result.value.user.id : null;
+	if (current !== expected) announceSessionChanged();
 };
 
 const apiErrorText = {
