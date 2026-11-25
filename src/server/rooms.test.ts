@@ -11,8 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { Email, type User } from "../shared/api.ts";
 import { newId } from "../shared/ids.ts";
+import { finishRun } from "./decisions.ts";
 import { createLogger } from "./log.ts";
 import { openRooms } from "./rooms.ts";
 import { openStore } from "./store.ts";
@@ -131,6 +133,73 @@ test("someone who is not an administrator cannot choose a server directory", asy
 	if (created.ok || created.kind !== "rejected") return;
 	assert.equal(created.rejection.kind, "admin_only");
 	assert.deepEqual(await store.deliveries(), []);
+});
+
+test("an agent patch is rebuilt inside the append transaction", async (t) => {
+	const { store, rooms } = await open();
+	t.after(() => store.close());
+	const created = await rooms.create(person("ana", false), {
+		title: "Agreement",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const room = rooms.get(created.delivery.id);
+	assert.ok(room);
+	const owner = room.state().members[0];
+	assert.equal(owner?.kind, "human");
+	if (owner?.kind !== "human") return;
+	await room.append([
+		{
+			kind: "context.patched",
+			authorId: owner.id,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	const seen = { ...room.state().context, constraints: ["A", "B"] };
+	const reply = [
+		"我改了第一条。",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "replace", field: "constraints", index: 0, value: "Z" }],
+		}),
+		"```",
+	].join("\n");
+
+	let holding = false;
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const blocking = store.transaction(async () => {
+		holding = true;
+		await hold;
+		await room.append([
+			{
+				kind: "context.patched",
+				authorId: owner.id,
+				patches: [{ op: "set-list", field: "constraints", value: ["B"] }],
+			},
+		]);
+	});
+	const deadline = Date.now() + 2_000;
+	while (!holding) {
+		assert.ok(Date.now() <= deadline, "the first transaction did not start");
+		await delay(5);
+	}
+	const finishing = room.append((state) =>
+		finishRun(
+			state,
+			{ id: newId.run(), agentId: newId.member() },
+			{ kind: "replied", reply },
+			seen,
+		),
+	);
+	release();
+	await Promise.all([blocking, finishing]);
+
+	assert.deepEqual(room.state().context.constraints, ["B"]);
 });
 
 test("reopening the database fails runs the previous process left unfinished, once", async (t) => {

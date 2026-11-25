@@ -20,6 +20,7 @@ import {
 	MachineOfflineError,
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
+import type { EventBodies } from "./room.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
 import type { DeliveryRecord } from "./store.ts";
@@ -27,7 +28,7 @@ import type { DeliveryRecord } from "./store.ts";
 export type RunTarget = {
 	readonly delivery: DeliveryRecord;
 	state(): RoomState;
-	append(bodies: readonly EventBody[]): Promise<TimelineEvent[]>;
+	append(bodies: EventBodies): Promise<TimelineEvent[]>;
 };
 
 export type RunRequest = {
@@ -305,13 +306,13 @@ export const createRunScheduler = ({
 	) => {
 		await Promise.race([previous, whenAborted(signal)]);
 		if (signal.aborted) {
-			await room.append(finishRun(room.state(), run, { kind: "aborted" }));
+			await room.append((state) => finishRun(state, run, { kind: "aborted" }));
 			return;
 		}
 		await room.append([{ kind: "run.started", runId: run.id }]);
 		log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
 		const { end, seen } = await invoke(room, run, signal);
-		await room.append(finishRun(room.state(), run, end, seen));
+		await room.append((state) => finishRun(state, run, end, seen));
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,
 			runId: run.id,

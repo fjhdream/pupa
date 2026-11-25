@@ -46,8 +46,9 @@ const createTarget = (): Target => {
 		events,
 		state: () => state,
 		append: async (bodies) => {
+			const resolved = typeof bodies === "function" ? bodies(state) : bodies;
 			const at = new Date().toISOString();
-			const appended = bodies.map(
+			const appended = resolved.map(
 				(body, index): TimelineEvent => ({
 					deliveryId: delivery.id,
 					seq: state.lastSeq + 1 + index,
@@ -351,6 +352,77 @@ test("an agent does not apply an index patch after the list it read changes", as
 			event.message.body === "我改了第一条。",
 	);
 	assert.equal(reply?.kind, "message.posted");
+	assert.equal(
+		target.events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) => patch.op === "replace" && patch.value === "Z",
+				),
+		),
+		false,
+	);
+});
+
+test("an agent rebuilds its index patch after a list edit that lands as the append starts", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reading = false;
+	const scheduler = schedulerFor(async () => {
+		reading = true;
+		await hold;
+		return {
+			reply: [
+				"我改了第一条。",
+				"```pupa-context",
+				JSON.stringify({
+					patches: [
+						{ op: "replace", field: "constraints", index: 0, value: "Z" },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	});
+	t.after(() => scheduler.shutdown());
+	const append = target.append.bind(target);
+	let landed = false;
+	target.append = async (bodies) => {
+		if (landed) {
+			landed = false;
+			await append([
+				{
+					kind: "context.patched",
+					authorId: target.delivery.ownerId,
+					patches: [{ op: "set-list", field: "constraints", value: ["B"] }],
+				},
+			]);
+		}
+		return append(bodies);
+	};
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => reading);
+		landed = true;
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.deepEqual(target.state().context.constraints, ["B"]);
 	assert.equal(
 		target.events.some(
 			(event) =>

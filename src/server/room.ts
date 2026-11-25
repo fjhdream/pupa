@@ -5,10 +5,14 @@ import type { DeliveryRecord, Store } from "./store.ts";
 
 const detached = new AsyncResource("pupa-room-notify");
 
+export type EventBodies =
+	| readonly EventBody[]
+	| ((state: RoomState) => readonly EventBody[]);
+
 export type Room = {
 	readonly delivery: DeliveryRecord;
 	state(): RoomState;
-	append(bodies: readonly EventBody[]): Promise<TimelineEvent[]>;
+	append(bodies: EventBodies): Promise<TimelineEvent[]>;
 	attach(
 		after: number,
 		listener: (event: TimelineEvent) => void,
@@ -30,8 +34,10 @@ export const openRoom = async (
 			let watchers: Array<(event: TimelineEvent) => void> = [];
 			return store
 				.transaction(async () => {
+					const resolved =
+						typeof bodies === "function" ? bodies(state) : bodies;
 					const at = new Date().toISOString();
-					const events = bodies.map(
+					const events = resolved.map(
 						(body, index): TimelineEvent => ({
 							deliveryId: delivery.id,
 							seq: state.lastSeq + 1 + index,

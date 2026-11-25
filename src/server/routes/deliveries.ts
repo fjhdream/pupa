@@ -267,7 +267,12 @@ export const deliveryRoutes = (
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const decision = postMessage(room.state(), member, body);
+				const decision = await store.transaction(async () => {
+					const decision = postMessage(room.state(), member, body);
+					if (!decision.ok) return decision;
+					await room.append(decision.events);
+					return decision;
+				});
 				if (!decision.ok) {
 					return fail(
 						c,
@@ -276,7 +281,7 @@ export const deliveryRoutes = (
 						"That agreement patch does not apply.",
 					);
 				}
-				for (const event of await room.append(decision.events)) {
+				for (const event of decision.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}
 				return c.json(

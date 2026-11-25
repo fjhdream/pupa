@@ -91,6 +91,63 @@ test("someone outside a delivery cannot patch its agreement", async (t) => {
 	);
 });
 
+test("two next steps cannot both pass when only one decision slot remains", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "One slot" });
+	const decisions = Array.from(
+		{ length: contextLimits.items - 1 },
+		(_, index) => `定了 ${index}`,
+	);
+	const filled = await ana.client.post(paths.context(delivery.id), {
+		patches: [
+			{ op: "set", field: "focus", value: "旧焦点" },
+			{ op: "set-list", field: "decisions", value: decisions },
+		],
+		base: { focus: "", decisions: [] },
+	});
+	assert.equal(filled.status, 204);
+
+	const [first, second] = await Promise.all([
+		ana.client.post(paths.messages(delivery.id), { body: "下一步：先发布甲" }),
+		ana.client.post(paths.messages(delivery.id), { body: "下一步：先发布乙" }),
+	]);
+	const responses = [first, second];
+	assert.deepEqual(
+		responses.map((response) => response.status).sort(),
+		[201, 400],
+	);
+	const rejected = responses.find((response) => response.status === 400);
+	assert.ok(rejected);
+	assert.equal(
+		ApiError.parse(await json(rejected)).error.code,
+		"invalid_request",
+	);
+
+	const events = await readEvents(ana.client, delivery.id, (timeline) => {
+		const room = timeline.reduce(reduceRoom, emptyRoom);
+		return (
+			room.context.decisions.length === contextLimits.items &&
+			room.context.focus !== "旧焦点"
+		);
+	});
+	const posted = events.filter((event) => event.kind === "message.posted");
+	assert.equal(posted.length, 1);
+	const body =
+		posted[0]?.kind === "message.posted" ? posted[0].message.body : "";
+	const focus = body === "下一步：先发布甲" ? "先发布甲" : "先发布乙";
+	const room = events.reduce(reduceRoom, emptyRoom);
+	assert.equal(room.context.focus, focus);
+	assert.equal(room.context.decisions.length, contextLimits.items);
+	assert.equal(room.context.decisions.at(-1), "旧焦点");
+	assert.equal(room.context.decisions.includes(focus), false);
+	assert.equal(
+		events.filter((event) => event.kind === "context.patched").length,
+		2,
+	);
+});
+
 test("a context patch that no longer fits is refused and not stored", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());

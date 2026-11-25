@@ -5,25 +5,31 @@ import type { RoomState } from "../shared/room.ts";
 
 const transcriptLength = 40;
 
+const oneLine = (value: string) =>
+	value
+		.replaceAll("\\", "\\\\")
+		.replaceAll("\r", "\\r")
+		.replaceAll("\n", "\\n");
+
 const linesOf = (items: readonly string[]) =>
-	items.length === 0 ? ["- (none)"] : items.map((item) => `- ${item}`);
+	items.length === 0 ? ["- (none)"] : items.map((item) => `- ${oneLine(item)}`);
 
 const agreementText = (context: SharedContext) => {
 	const lines = [
 		"Shared agreement (typed fields are the only source of truth; change them only with a pupa-context field patch):",
-		`Goal: ${context.goal === "" ? "(none)" : context.goal}`,
+		`Goal: ${context.goal === "" ? "(none)" : oneLine(context.goal)}`,
 		"Constraints:",
 		...linesOf(context.constraints),
 		"Decisions:",
 		...linesOf(context.decisions),
 		"Open questions:",
 		...linesOf(context.openQuestions),
-		`Current focus: ${context.focus === "" ? "(none)" : context.focus}`,
+		`Current focus: ${context.focus === "" ? "(none)" : oneLine(context.focus)}`,
 	];
 	if (context.summary !== "") {
 		lines.push(
 			"Display summary (not a source of truth; ignore it when it disagrees with the fields above):",
-			context.summary,
+			oneLine(context.summary),
 		);
 	}
 	return lines.join("\n");

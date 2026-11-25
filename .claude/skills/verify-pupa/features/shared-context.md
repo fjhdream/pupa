@@ -22,7 +22,40 @@ People and agents in a delivery share one agreement. The card shows the current 
 
 Preconditions:
 
-- A room is open. The filled-card steps start from an agreement whose focus is `周五中午前，发布付费功能的内测版`, with three constraints, two decisions, and one open question. Post that with `request.post("/api/deliveries/<delivery id>/context", { data: { patches } })` before opening the room. The response is 204.
+- A room is open. The filled-card steps start from an agreement whose focus is `周五中午前，发布付费功能的内测版`, with three constraints, two decisions, and one open question. Post that before opening the room. `base` is the current value of every field the patches touch, which is empty on a new room. The response is 204.
+
+  ```js
+  await request.post("/api/deliveries/<delivery id>/context", {
+    data: {
+      patches: [
+        { op: "set", field: "goal", value: "周五中午前，发布付费功能的内测版" },
+        { op: "set", field: "focus", value: "周五中午前，发布付费功能的内测版" },
+        {
+          op: "set-list",
+          field: "constraints",
+          value: ["不能动正式环境", "文案必须是中文", "不对外公开进度"],
+        },
+        {
+          op: "set-list",
+          field: "decisions",
+          value: ["只开放给内部 20 人", "入口放在设置页"],
+        },
+        {
+          op: "set-list",
+          field: "openQuestions",
+          value: ["要不要给内测用户发使用说明"],
+        },
+      ],
+      base: {
+        goal: "",
+        focus: "",
+        constraints: [],
+        decisions: [],
+        openQuestions: [],
+      },
+    },
+  });
+  ```
 - The agent steps need an agent named `Claude`. The second-agent step also needs `Reviewer`.
 
 In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
