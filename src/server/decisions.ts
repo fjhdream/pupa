@@ -427,10 +427,19 @@ export const finishRun = (
 			return [failed(run, end.failure)];
 		case "replied": {
 			const extracted = readContextReply(end.reply);
-			const patches = contextEvent(state, run.agentId, extracted.patches);
-			const stored = patches.length > 0;
-			const body = (stored ? extracted.body : end.reply).trim();
-			const visible = body === "" && stored ? "我更新了房间里的约定。" : body;
+			const applied =
+				extracted.patches.length === 0
+					? null
+					: applyContext(state.context, extracted.patches);
+			const accepted = applied?.ok === true;
+			const changed = accepted && applied.context !== state.context;
+			const patches = changed
+				? contextEvent(state, run.agentId, extracted.patches)
+				: [];
+			let body = (accepted ? extracted.body : end.reply).trim();
+			if (body === "" && changed) body = "我更新了房间里的约定。";
+			if (body === "" && accepted) body = "没有要改的约定。";
+			const visible = body;
 			if (visible === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [

@@ -573,6 +573,18 @@ test("an ordinary sentence about what comes next does not change the agreement",
 	}
 });
 
+test("a markdown quote does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	const { state, decision } = post(seeded, "> 下一步：部署正式环境");
+
+	assert.equal(
+		decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(state.context.focus, "先写公告");
+	assert.deepEqual(state.context.decisions, []);
+});
+
 test("a quoted next step does not change the agreement", () => {
 	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
 
@@ -641,6 +653,55 @@ test("a narrative reply does not overwrite the agreement", () => {
 		false,
 	);
 	assert.equal(apply(seeded, events).context.focus, "先写公告");
+});
+
+test("a valid no-op patch is removed from the reply and does not claim an update", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	const fence = [
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		}),
+		"```",
+	].join("\n");
+
+	const withProse = finishRun(seeded, run, {
+		kind: "replied",
+		reply: `记下了。\n${fence}`,
+	});
+	const prose = withProse.find((event) => event.kind === "message.posted");
+	assert.equal(
+		prose?.kind === "message.posted" && prose.message.body,
+		"记下了。",
+	);
+	assert.equal(
+		withProse.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, withProse).context.focus, "先写公告");
+
+	const onlyFence = finishRun(seeded, run, { kind: "replied", reply: fence });
+	const quiet = onlyFence.find((event) => event.kind === "message.posted");
+	assert.equal(
+		quiet?.kind === "message.posted" && quiet.message.body,
+		"没有要改的约定。",
+	);
+	assert.equal(
+		quiet?.kind === "message.posted" &&
+			quiet.message.body.includes("pupa-context"),
+		false,
+	);
+	assert.equal(
+		onlyFence.some((event) => event.kind === "context.patched"),
+		false,
+	);
 });
 
 test("a card edit that does not apply is refused, and a real one is one field patch", () => {

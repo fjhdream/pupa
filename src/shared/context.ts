@@ -260,7 +260,12 @@ export const readContextReply = (
 };
 
 const visibleText = (body: string) =>
-	body.replace(/```[\s\S]*?```/g, "\n").replace(/`[^`\n]*`/g, " ");
+	body
+		.replace(/```[\s\S]*?```/g, "\n")
+		.replace(/`[^`\n]*`/g, " ")
+		.split("\n")
+		.filter((line) => !/^\s*>/.test(line))
+		.join("\n");
 
 const leadingMentions = /^(?:@[A-Za-z0-9][A-Za-z0-9_-]*[ \t]+)+/;
 const advanceLine = /^(?:下一步|接下来)[ \t]*[:：][ \t]*(.+)$/;

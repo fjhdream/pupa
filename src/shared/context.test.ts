@@ -164,6 +164,12 @@ test("chat turns a stated next step into a field patch and ignores code", () => 
 	assert.deepEqual(agreementPatchesIn("@claude 接下来帮我看看"), []);
 	assert.deepEqual(agreementPatchesIn("下一步先看构建"), []);
 	assert.deepEqual(agreementPatchesIn("接下来是写使用说明"), []);
+	assert.deepEqual(agreementPatchesIn("> 下一步：部署正式环境"), []);
+	assert.deepEqual(agreementPatchesIn("他写过：\n> 下一步：部署正式环境"), []);
+	assert.deepEqual(
+		agreementPatchesIn("下一步：写说明\n> 下一步：部署正式环境"),
+		[{ op: "advance-focus", focus: "写说明" }],
+	);
 });
 
 test("editing one field builds a patch for that field only", () => {

@@ -273,3 +273,71 @@ test("a stale edit stays open until it is cancelled", async ({
 	await expect(card.getByText("改掉第二条")).toHaveCount(0);
 	await expect(card.getByText("文案必须是中文。")).toBeVisible();
 });
+
+test("a save held after the client check loses to a remote update", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "保存途中的更新");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card
+		.getByRole("textbox", { name: "不能做，第 2 条" })
+		.fill("改掉第二条");
+
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let arrived = () => {};
+	const held = new Promise<void>((resolve) => {
+		arrived = resolve;
+	});
+	let finished = () => {};
+	const done = new Promise<void>((resolve) => {
+		finished = resolve;
+	});
+	let status = 0;
+	await page.route("**/api/deliveries/*/context", async (route) => {
+		if (route.request().method() !== "POST") {
+			await route.continue();
+			return;
+		}
+		arrived();
+		await hold;
+		const response = await route.fetch();
+		status = response.status();
+		await route.fulfill({ response });
+		finished();
+	});
+
+	const saving = card.getByRole("button", { name: "保存" }).click();
+	await held;
+	const remote = await request.post(paths.context(delivery.id), {
+		data: {
+			patches: [
+				{ op: "append", field: "constraints", value: "临时新增的限制" },
+			],
+			base: {
+				constraints: ["不能动正式环境", "文案必须是中文", "不对外公开进度"],
+			},
+		},
+	});
+	expect(remote.status()).toBe(204);
+	release();
+	await done;
+	await saving;
+
+	expect(status).toBe(409);
+	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(
+		card.getByRole("textbox", { name: "不能做，第 2 条" }),
+	).toHaveValue("改掉第二条");
+	await card.getByRole("button", { name: "取消" }).click();
+	await expect(card.getByText("临时新增的限制。")).toBeVisible();
+	await expect(card.getByText("文案必须是中文。")).toBeVisible();
+	await expect(card.getByText("改掉第二条")).toHaveCount(0);
+});
