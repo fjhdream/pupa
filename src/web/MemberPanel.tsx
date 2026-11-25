@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type {
 	AgentHost,
 	AgentMember,
@@ -11,6 +11,21 @@ import { LaptopIcon, ServerIcon } from "./icons.tsx";
 import { hostLabel, modelLabels } from "./labels.ts";
 
 const stackSize = 4;
+const memberRailQuery = "(min-width: 1100px)";
+
+const subscribeToRail = (onChange: () => void) => {
+	const media = window.matchMedia(memberRailQuery);
+	media.addEventListener("change", onChange);
+	return () => media.removeEventListener("change", onChange);
+};
+
+const railMatches = () => window.matchMedia(memberRailQuery).matches;
+
+type MemberRosterProps = {
+	members: readonly Member[];
+	selfId: MemberId | undefined;
+	inviteNote: string | null;
+};
 
 const isHuman = (member: Member): member is HumanMember =>
 	member.kind === "human";
@@ -71,26 +86,92 @@ const AgentRow = ({ agent }: { agent: AgentMember }) => (
 	</li>
 );
 
+const MemberRoster = ({ members, selfId, inviteNote }: MemberRosterProps) => {
+	const people = members.filter(isHuman);
+	const agents = members.filter(isAgent);
+	return (
+		<>
+			<h2 className="member-group-title">人 · {people.length}</h2>
+			{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
+			<ul className="member-group" aria-label="人">
+				{people.map((person) => (
+					<PersonRow
+						key={person.id}
+						person={person}
+						isMe={person.id === selfId}
+					/>
+				))}
+			</ul>
+			<h2 className="member-group-title">Agent · {agents.length}</h2>
+			{agents.length === 0 ? (
+				<p className="member-group-empty">还没有 Agent。</p>
+			) : (
+				<ul className="member-group" aria-label="Agent">
+					{agents.map((agent) => (
+						<AgentRow key={agent.id} agent={agent} />
+					))}
+				</ul>
+			)}
+		</>
+	);
+};
+
+export const useMemberRail = () => {
+	const wide = useSyncExternalStore(subscribeToRail, railMatches, () => false);
+	const railId = useId();
+	const [open, setOpen] = useState(false);
+	const [trackedWide, setTrackedWide] = useState(wide);
+	if (wide !== trackedWide) {
+		setTrackedWide(wide);
+		if (!wide) setOpen(false);
+	}
+	const shown = wide && open;
+
+	useEffect(() => {
+		if (!shown) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (document.querySelector("dialog[open]") !== null) return;
+			setOpen(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [shown]);
+
+	return {
+		wide,
+		open: shown,
+		railId,
+		toggle: () => setOpen((value) => !value),
+	};
+};
+
 export const MemberPanel = ({
 	members,
 	selfId,
 	inviteNote,
-}: {
-	members: readonly Member[];
-	selfId: MemberId | undefined;
-	inviteNote: string | null;
+	wide,
+	open,
+	railId,
+	onToggle,
+}: MemberRosterProps & {
+	wide: boolean;
+	open: boolean;
+	railId: string;
+	onToggle: () => void;
 }) => {
 	const panelId = useId();
-	const people = members.filter(isHuman);
-	const agents = members.filter(isAgent);
 	if (members.length === 0) return null;
 	return (
 		<>
 			<button
 				type="button"
 				className="member-button"
-				popoverTarget={panelId}
+				popoverTarget={wide ? undefined : panelId}
+				aria-expanded={wide ? open : undefined}
+				aria-controls={wide && open ? railId : undefined}
 				aria-label={`成员（${members.length}）`}
+				onClick={wide ? onToggle : undefined}
 			>
 				<span className="member-stack" aria-hidden="true">
 					{members.slice(0, stackSize).map((member) => (
@@ -101,35 +182,42 @@ export const MemberPanel = ({
 					{members.length}
 				</span>
 			</button>
-			<div
-				id={panelId}
-				popover="auto"
-				className="popover member-panel"
-				role="dialog"
-				aria-label="成员"
-			>
-				<h2 className="member-group-title">人 · {people.length}</h2>
-				{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
-				<ul className="member-group" aria-label="人">
-					{people.map((person) => (
-						<PersonRow
-							key={person.id}
-							person={person}
-							isMe={person.id === selfId}
-						/>
-					))}
-				</ul>
-				<h2 className="member-group-title">Agent · {agents.length}</h2>
-				{agents.length === 0 ? (
-					<p className="member-group-empty">还没有 Agent。</p>
-				) : (
-					<ul className="member-group" aria-label="Agent">
-						{agents.map((agent) => (
-							<AgentRow key={agent.id} agent={agent} />
-						))}
-					</ul>
-				)}
-			</div>
+			{!wide && (
+				<div
+					id={panelId}
+					popover="auto"
+					className="popover member-panel"
+					role="dialog"
+					aria-label="成员"
+				>
+					<MemberRoster
+						members={members}
+						selfId={selfId}
+						inviteNote={inviteNote}
+					/>
+				</div>
+			)}
 		</>
+	);
+};
+
+export const MemberRail = ({
+	id,
+	members,
+	selfId,
+	inviteNote,
+}: MemberRosterProps & { id: string }) => {
+	if (members.length === 0) return null;
+	return (
+		<aside id={id} className="member-rail" role="dialog" aria-label="成员">
+			<div className="member-rail-drag" aria-hidden="true" />
+			<div className="member-roster">
+				<MemberRoster
+					members={members}
+					selfId={selfId}
+					inviteNote={inviteNote}
+				/>
+			</div>
+		</aside>
 	);
 };

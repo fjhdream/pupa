@@ -49,6 +49,9 @@
 	--radius-sm: 6px;
 	--radius: 8px;
 	--radius-lg: 12px;
+	--sidebar: 264px;
+	--column: 880px;
+	--rail: 300px;
 	--gutter: 42px;
 	--duration-fast: 0.15s;
 	--duration: 0.2s;
@@ -304,7 +307,7 @@ a.button {
 .app {
 	display: grid;
 	grid-template-columns:
-		max(252px, calc(env(titlebar-area-x, 0px) + 156px))
+		max(var(--sidebar), calc(env(titlebar-area-x, 0px) + 156px))
 		minmax(0, 1fr);
 	height: 100dvh;
 }
@@ -487,10 +490,12 @@ a.button {
 }
 
 .delivery-link {
+	position: relative;
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	gap: 8px;
-	padding: 6px 8px;
+	min-height: 36px;
+	padding: 4px 8px 4px 12px;
 	border-radius: var(--radius-sm);
 	color: var(--text);
 	font-size: 13px;
@@ -505,6 +510,17 @@ a.button {
 	background: var(--accent-soft);
 	color: var(--accent);
 	font-weight: 500;
+}
+
+.delivery-link[aria-current="page"]::before {
+	content: "";
+	position: absolute;
+	top: 8px;
+	bottom: 8px;
+	left: 4px;
+	width: 2px;
+	border-radius: 1px;
+	background: currentColor;
 }
 
 .delivery-link-title {
@@ -550,20 +566,29 @@ a.button {
 
 .notice-title {
 	margin: 0;
-	font-size: 20px;
+	font-size: 22px;
 	font-weight: 600;
+	line-height: 1.35;
 }
 
 .notice p {
 	margin: 0 0 4px;
 	color: var(--text-muted);
-	line-height: 1.75;
+	line-height: 1.6;
 }
 
 .room {
 	display: flex;
-	flex-direction: column;
+	flex-direction: row;
 	height: 100%;
+	min-height: 0;
+}
+
+.room-body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
 	min-height: 0;
 }
 
@@ -576,7 +601,7 @@ a.button {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	min-height: 60px;
+	min-height: max(64px, env(titlebar-area-height, 0px));
 	padding-block: 10px;
 }
 
@@ -591,7 +616,7 @@ a.button {
 .room-title {
 	margin: 0;
 	overflow: hidden;
-	font-size: 15px;
+	font-size: 16px;
 	font-weight: 600;
 	line-height: 1.4;
 	text-overflow: ellipsis;
@@ -638,6 +663,13 @@ a.button {
 
 .member-button:hover {
 	background: var(--hover);
+}
+
+.member-button[aria-expanded="true"],
+.member-button:has(+ .member-panel:popover-open) {
+	background: var(--accent-soft);
+	color: var(--accent);
+	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .member-stack {
@@ -689,6 +721,11 @@ a.button {
 	box-shadow: 0 0 0 2px var(--bg);
 }
 
+.member-button[aria-expanded="true"] .member-stack .avatar,
+.member-button:has(+ .member-panel:popover-open) .member-stack .avatar {
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .banner {
 	flex: none;
 	display: flex;
@@ -710,9 +747,13 @@ a.button {
 
 .column {
 	width: 100%;
-	max-width: 880px;
+	max-width: var(--column);
 	margin-inline: auto;
 	padding-inline: 24px;
+}
+
+.room[data-members="open"] {
+	--column: 760px;
 }
 
 .timeline-frame {
@@ -772,12 +813,11 @@ a.button {
 	display: grid;
 	grid-template-columns: 30px minmax(0, 1fr);
 	column-gap: 12px;
-	margin-top: 12px;
-	padding: 2px 0;
+	margin-top: 16px;
 }
 
 .message[data-continued="true"] {
-	margin-top: 2px;
+	margin-top: 4px;
 }
 
 .message-gutter {
@@ -1243,7 +1283,7 @@ button.run-toggle:hover {
 	gap: 8px;
 	padding: 7px 7px 7px 14px;
 	border: 1px solid var(--border-strong);
-	border-radius: var(--radius-lg);
+	border-radius: 16px;
 	background: var(--surface);
 	box-shadow: var(--shadow-sm);
 }
@@ -1361,7 +1401,7 @@ button.run-toggle:hover {
 	width: min(500px, calc(100vw - 32px));
 	padding: 20px;
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 16px;
 	background: var(--surface-raised);
 	color: var(--text);
 	box-shadow: var(--shadow-pop);
@@ -1521,12 +1561,37 @@ textarea.input {
 .member-panel {
 	position: fixed;
 	inset: auto;
-	top: 56px;
-	right: calc(max(0px, (100vw - 252px - 880px) / 2) + 24px);
+	top: calc(max(64px, env(titlebar-area-height, 0px)) + 8px);
+	right: calc(max(0px, (100vw - var(--sidebar) - 880px) / 2) + 24px);
 	width: min(320px, calc(100vw - 28px));
 	max-height: calc(100dvh - 72px);
 	overflow-y: auto;
 	scrollbar-width: thin;
+}
+
+.member-rail {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	width: var(--rail);
+	min-height: 0;
+	border-left: 1px solid var(--border);
+	background: var(--bg-sidebar);
+}
+
+.member-rail-drag {
+	flex: none;
+	height: env(titlebar-area-height, 0px);
+	-webkit-app-region: drag;
+}
+
+.member-roster {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 12px 8px 20px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	-webkit-app-region: no-drag;
 }
 
 .member-group-title {
@@ -1624,7 +1689,7 @@ textarea.input {
 	width: min(400px, 100%);
 	padding: 28px 28px 24px;
 	border: 1px solid var(--border);
-	border-radius: 14px;
+	border-radius: 16px;
 	background: var(--surface);
 	box-shadow:
 		var(--shadow-sm),
@@ -1637,7 +1702,7 @@ textarea.input {
 
 .auth-title {
 	margin: 4px 0 0;
-	font-size: 20px;
+	font-size: 22px;
 	font-weight: 600;
 	line-height: 1.35;
 }
@@ -1655,7 +1720,7 @@ textarea.input {
 .auth-lead p {
 	margin: 0;
 	color: var(--text-muted);
-	line-height: 1.75;
+	line-height: 1.6;
 	overflow-wrap: anywhere;
 }
 
@@ -2136,8 +2201,19 @@ textarea.input {
 	}
 
 	.member-panel {
-		top: 52px;
+		top: calc(max(56px, env(titlebar-area-height, 0px)) + 8px);
 		right: 14px;
+	}
+}
+
+/* Below 1100px the header stack keeps the member popover. */
+@media (max-width: 1099px) {
+	.member-rail {
+		display: none;
+	}
+
+	.room[data-members="open"] {
+		--column: 880px;
 	}
 }
 

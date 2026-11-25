@@ -7,7 +7,7 @@ import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
 import { invitePermission } from "./invite-permission.ts";
-import { MemberPanel } from "./MemberPanel.tsx";
+import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
@@ -53,6 +53,7 @@ export const RoomView = ({
 	const { state, connection } = useRoomFeed(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
+	const rail = useMemberRail();
 	const memberById = useMemo(
 		() => new Map(state.members.map((member) => [member.id, member])),
 		[state.members],
@@ -61,73 +62,88 @@ export const RoomView = ({
 	const permission = invitePermission(state, me);
 	const notice = connectionNotice(connection);
 	const close = () => setDialog("none");
+	const inviteNote =
+		permission.kind === "admin-only" && permission.isOwner
+			? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
+			: null;
+	const showRail = rail.open && state.members.length > 0;
 
 	return (
-		<div className="room">
-			<header className="room-header">
-				<div className="column room-header-inner">
-					<button
-						type="button"
-						className="icon-button nav-toggle"
-						aria-label="打开交付列表"
-						onClick={onOpenNav}
-					>
-						<MenuIcon />
-					</button>
-					<div className="room-heading">
-						<h1 className="room-title">{delivery.title}</h1>
-						{delivery.workspaceDir !== null && (
-							<WorkspacePath path={delivery.workspaceDir} />
+		<div className="room" data-members={showRail ? "open" : "closed"}>
+			<div className="room-body">
+				<header className="room-header">
+					<div className="column room-header-inner">
+						<button
+							type="button"
+							className="icon-button nav-toggle"
+							aria-label="打开交付列表"
+							onClick={onOpenNav}
+						>
+							<MenuIcon />
+						</button>
+						<div className="room-heading">
+							<h1 className="room-title">{delivery.title}</h1>
+							{delivery.workspaceDir !== null && (
+								<WorkspacePath path={delivery.workspaceDir} />
+							)}
+						</div>
+						<MemberPanel
+							members={state.members}
+							selfId={self?.id}
+							inviteNote={inviteNote}
+							wide={rail.wide}
+							open={showRail}
+							railId={rail.railId}
+							onToggle={rail.toggle}
+						/>
+						{permission.kind === "allowed" && (
+							<button
+								type="button"
+								className="button room-action"
+								onClick={() => setDialog("invite")}
+							>
+								<UserPlusIcon />
+								<span className="button-label">邀请成员</span>
+							</button>
 						)}
-					</div>
-					<MemberPanel
-						members={state.members}
-						selfId={self?.id}
-						inviteNote={
-							permission.kind === "admin-only" && permission.isOwner
-								? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
-								: null
-						}
-					/>
-					{permission.kind === "allowed" && (
 						<button
 							type="button"
 							className="button room-action"
-							onClick={() => setDialog("invite")}
+							onClick={() => setDialog("add-agent")}
 						>
-							<UserPlusIcon />
-							<span className="button-label">邀请成员</span>
+							<PlusIcon />
+							<span className="button-label">添加 Agent</span>
 						</button>
-					)}
-					<button
-						type="button"
-						className="button room-action"
-						onClick={() => setDialog("add-agent")}
-					>
-						<PlusIcon />
-						<span className="button-label">添加 Agent</span>
-					</button>
-				</div>
-			</header>
-			{notice !== null && (
-				<div className="banner" role="status" data-connection={connection}>
-					{connection === "reconnecting" && <Spinner />}
-					{notice}
-				</div>
+					</div>
+				</header>
+				{notice !== null && (
+					<div className="banner" role="status" data-connection={connection}>
+						{connection === "reconnecting" && <Spinner />}
+						{notice}
+					</div>
+				)}
+				<Timeline
+					delivery={delivery}
+					state={state}
+					memberById={memberById}
+					followSignal={followSignal}
+					onAddAgent={() => setDialog("add-agent")}
+				/>
+				<Composer
+					deliveryId={delivery.id}
+					selfId={self?.id}
+					members={state.members}
+					onSent={() => setFollowSignal((count) => count + 1)}
+				/>
+			</div>
+			{showRail && (
+				<MemberRail
+					id={rail.railId}
+					members={state.members}
+					selfId={self?.id}
+					inviteNote={inviteNote}
+				/>
 			)}
-			<Timeline
-				delivery={delivery}
-				state={state}
-				memberById={memberById}
-				followSignal={followSignal}
-				onAddAgent={() => setDialog("add-agent")}
-			/>
-			<Composer
-				deliveryId={delivery.id}
-				selfId={self?.id}
-				members={state.members}
-				onSent={() => setFollowSignal((count) => count + 1)}
-			/>
 			{dialog === "add-agent" && (
 				<AddAgentDialog
 					deliveryId={delivery.id}
