@@ -112,27 +112,28 @@ pnpm app:pack
 | 添加在自己机器上运行的 Agent               | 能           | 能           |
 
 - 服务器上的 Agent 在服务器上运行命令，交付里的每个人都能 @ 它。所以交付里有它时，只有管理员能邀请新成员。管理员添加服务器上的 Agent 时，非管理员发出、还没用掉的邀请链接立即失效。所有者在「成员」面板里能看到这个原因。
-- 添加在机器上运行的 Agent 时，要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令，花的是机器主人的 Claude 额度。
+- 添加在机器上运行的 Agent 时，要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令，花的是机器主人在所选程序上的额度：Claude Code 用 Claude 的额度，Codex 用 Codex 的额度，Cursor 用 Cursor 的额度。
 - 管理员是服务的第一个账号。只有管理员新建交付时能填「工作目录」，也就是服务器上的一个目录。也只有管理员看得到交付的工作目录路径。其他人新建的交付，工作目录是数据目录下自动新建的目录。
 
 ## 用法
 
 1. 点「新建交付」，填标题。管理员可以在「工作目录」里填项目在服务器上的绝对路径。留空时 Pupa 在数据目录下新建一个目录，装了 git 时它一开始就是一个空的 git 仓库。
-2. 在交付里点「添加 Agent」，选模型和运行位置。
+2. 在交付里点「添加 Agent」，选程序、模型和运行位置。
 3. 在输入框里写 `@claude` 加上要做的事，按 Enter 发送。
 4. 消息下方出现运行卡片，实时显示 agent 调用的工具和它的说明。完成后，agent 的回复作为一条普通消息出现在群里。
 5. 运行中可以点「停止」。
 
 ## Agent 在哪里运行
 
-添加 Agent 时，「运行位置」决定它在哪台电脑上工作，用谁的 Claude Code 登录。
+添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
 
-- 选「服务器」时，Agent 用服务器上登录的 Claude Code，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
-- 选你的一台机器时，Agent 用那台电脑上登录的 Claude Code，在启动机器程序时指定的目录里工作。每个人只能选自己添加的机器，还要勾选上面说的同意框。
+- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器上登录的 Claude Code，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
+- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑上已经登录的 Codex CLI 或 Cursor CLI（命令是 `agent`）。
+- 选你的一台机器时，Agent 在启动机器程序时指定的目录里工作。每个人只能选自己添加的机器，还要勾选上面说的同意框。
 
 ### 在自己的电脑上运行 Agent
 
-那台电脑需要 Node 24 或更高版本、pnpm、Pupa 的代码，以及已登录的 Claude Code。
+那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个可以都装，机器程序会按 Agent 的程序分别调用。
 
 1. 在 Pupa 里点侧栏的「我的机器」，填机器名称，点「添加机器」。
 2. 对话框显示「启动命令」和「令牌」。令牌只显示这一次，关掉对话框前先复制好。
@@ -159,9 +160,10 @@ pnpm app:pack
 
 ## Agent 怎么运行
 
-- Agent 是一次 Claude Code 会话，由 Claude Agent SDK 启动，使用它所在电脑上的 Claude Code 登录。
-- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里，机器上的 Agent 在 `--dir` 指定的目录里。Pupa 把该目录根上的 `CLAUDE.md` 作为项目说明交给它，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件，能让 Agent 写文件的人都能改它，改了以后影响这个目录里之后的每一次运行。同一台机器上的 Agent 共用一个目录，也就共用这份说明。它不加载 `.claude/` 里的项目设置，所以那里的钩子、权限规则、技能和子代理都不生效。
-- Agent 以 Claude Code 的 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- Claude Code 是一次 Claude Agent SDK 会话，使用它所在电脑上的 Claude Code 登录。Codex 是一次 `codex exec`，Cursor 是一次 `agent --print`。后两个只用在成员自己的电脑上，用那台电脑上已经登录的账号，服务器不会替它们执行。
+- 机器上如果找不到对应的命令，这次运行失败，运行卡片会写明缺的是 Codex 还是 Cursor。
+- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里，机器上的 Agent 在 `--dir` 指定的目录里。Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件，能让 Agent 写文件的人都能改它，改了以后影响这个目录里之后每一次 Claude Code 运行。同一台机器上的 Agent 共用一个目录。Claude Code 不加载 `.claude/` 里的项目设置，所以那里的钩子、权限规则、技能和子代理都不生效。
+- Claude Code 以 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。Agent 靠运行开始时群里最近 40 条消息和工作目录里的文件了解上下文。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行，但一台机器同时最多跑 8 个任务，多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。服务不停地发来任务、已有 32 个这样的失败还没交回时，机器程序断开重连，不再交这些失败，对应的运行标记为机器在运行结束前断开了连接。
 - 一次运行最多记录 2000 步。之后只再加一条说明，其余步骤不显示，运行照常结束。
@@ -171,7 +173,7 @@ pnpm app:pack
 
 ## Agent 能碰到什么
 
-Pupa 用两样东西限制 Agent。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上和机器上的规则相同，只是服务器上还多挡一个数据目录。
+Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上还多挡一个数据目录。下面这一节说的是 Claude Code。Codex 和 Cursor 的差别写在这一节最后。
 
 - 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径不能以 `~` 开头，路径和 Glob 的匹配模式里都不能有 `..` 这一段。
 - 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
@@ -191,7 +193,11 @@ Pupa 用两样东西限制 Agent。它的 shell 命令在 Claude Code 的沙箱�
 | `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。 |
 | `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NODE_OPTIONS`。                  |
 
-环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。
+环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。`--allow-read`、`--allow-domain` 和 `--allow-env` 只作用于 Claude Code。
+
+Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，工作目录是 `--dir`。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。它不读取用户的 `config.toml` 和 execpolicy 规则，所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入；读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
+
+Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，工作目录是 `--dir`，不传 `--force`。任务从标准输入读入，不放进命令行参数。打印模式下，工作目录以外的写入和需要批准的操作会被拒绝；shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。如果这台电脑上的 Cursor 配置把批准模式设成不受限制，CLI 会把它当成 `--force`，那一次限制就和 Claude Code 不一样。Cursor 的沙箱也不按 Claude Code 的域名表限制联网。
 
 ```sh
 PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
@@ -239,7 +245,7 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 - 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。
 - Agent 不走你设的网络代理。运行它的电脑要能直接连上 Claude 的服务。
 - Agent 能改项目里的代码和脚本。之后有人运行这些代码时，代码以那个人的权限运行，不在沙箱里。
-- @ 一个 Agent 会花它所在电脑上 Claude Code 登录的额度。服务器上的 Agent 花服务器的额度，机器上的 Agent 花机器主人的额度。交付里的任何人都能 @ 交付里的任何 Agent，包括别人机器上的 Agent。
+- @ 一个 Agent 会花它所在电脑上对应程序的额度。服务器上的 Agent 只有 Claude Code，花服务器的 Claude 额度。机器上的 Agent 花机器主人的 Claude、Codex 或 Cursor 额度，看添加时选的程序。交付里的任何人都能 @ 交付里的任何 Agent，包括别人机器上的 Agent。
 - 在 Linux 上，沙箱启动不了时让运行失败的这段处理还没有从头到尾实际跑过。
 - 同一次登录最多同时打开 16 个实时连接，同一个账号的所有登录加起来最多 64 个，整个服务最多 2000 个。超出时页面过一会儿自动重连。机器程序的连接不算在里面，一个账号能添加的机器数量也没有上限。
 - 打开一个交付时，服务一次读出它的全部历史。历史很长的交付打开得慢，也占服务的内存。服务器上的 Agent 的单个步骤没有大小上限。机器上的 Agent 每次交回的一批步骤不能超过 256 kB，超过的整批被丢弃。
@@ -284,7 +290,7 @@ pnpm ctl --session ben send @claude 你好
 ## 代码结构
 
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件，`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
-- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code，`runners/confine.ts` 定义 Agent 的沙箱和文件工具的路径检查。`start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
+- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code，`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI，`runners/confine.ts` 定义 Claude Code 的沙箱和文件工具的路径检查。`start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
 - `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。

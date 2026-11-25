@@ -1,15 +1,41 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import type { AgentPlacement, Machine } from "../shared/api.ts";
-import { ClaudeModel, Handle, handleFromName } from "../shared/events.ts";
+import {
+	type AgentModel,
+	ClaudeModel,
+	CodexModel,
+	CursorModel,
+	defaultModel,
+	Handle,
+	handleFromName,
+	modelsFor,
+	type RunnerKind,
+	runnerOrder,
+} from "../shared/events.ts";
 import type { DeliveryId, MachineId } from "../shared/ids.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
-import { LaptopIcon, ServerIcon } from "./icons.tsx";
-import { modelLabels } from "./labels.ts";
+import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
+import {
+	defaultNames,
+	modelLabels,
+	quotaLabels,
+	runnerLabels,
+} from "./labels.ts";
 import { Presence } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
 
-const defaultModel: ClaudeModel = "claude-opus-5-5";
+const runnerIcon = {
+	"claude-code": <TerminalIcon />,
+	codex: <TerminalIcon />,
+	cursor: <TerminalIcon />,
+} satisfies Record<RunnerKind, ReactNode>;
+
+const runnerDetail = {
+	"claude-code": "用这台电脑上登录的 Claude Code。服务器和你的机器都可以。",
+	codex: "用这台电脑上登录的 Codex CLI。只能放在你的机器上。",
+	cursor: "用这台电脑上登录的 Cursor CLI。只能放在你的机器上。",
+} satisfies Record<RunnerKind, string>;
 
 type HostKey = "server" | MachineId;
 
@@ -120,10 +146,12 @@ const Choice = ({
 
 const MachineConsent = ({
 	machine,
+	quota,
 	consented,
 	onConsent,
 }: {
 	machine: Machine;
+	quota: string;
 	consented: boolean;
 	onConsent: (consented: boolean) => void;
 }) => (
@@ -131,7 +159,7 @@ const MachineConsent = ({
 		<p>
 			放在「{machine.name}」上后，这个 Agent
 			归整个交付使用。交付里的每个人，包括以后加入的人，都能 @
-			它在这台电脑上运行命令，花的是你的 Claude 额度。
+			它在这台电脑上运行命令，花的是你的 {quota} 额度。
 		</p>
 		<label className="consent-check">
 			<input
@@ -197,16 +225,23 @@ export const AddAgentDialog = ({
 }) => {
 	const id = useId();
 	const { machines } = useMachines();
-	const [name, setName] = useState("Claude");
+	const [runner, setRunner] = useState<RunnerKind>("claude-code");
+	const [name, setName] = useState(defaultNames["claude-code"]);
+	const [nameEdited, setNameEdited] = useState(false);
 	const [typedHandle, setTypedHandle] = useState<string | null>(null);
-	const [model, setModel] = useState<ClaudeModel>(defaultModel);
+	const [model, setModel] = useState<AgentModel>(defaultModel["claude-code"]);
 	const [picked, setPicked] = useState<HostKey | null>(null);
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
 
 	const myMachines = readyMachines(machines);
-	const host = chooseHost({ picked, canUseServer, machines: myMachines });
+	const serverAllowed = canUseServer && runner === "claude-code";
+	const host = chooseHost({
+		picked,
+		canUseServer: serverAllowed,
+		machines: myMachines,
+	});
 	const chosenKey = host === null ? null : hostKey(host);
 	const placement = host === null ? null : placementOf(host, consentedTo);
 	const handle = typedHandle ?? handleFromName(name) ?? "";
@@ -218,17 +253,35 @@ export const AddAgentDialog = ({
 			? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
 			: null;
 
+	const requestBody = () => {
+		if (placement === null) return null;
+		const displayName = name;
+		if (runner === "claude-code") {
+			const chosen = ClaudeModel.safeParse(model);
+			return chosen.success
+				? { handle, displayName, runner, model: chosen.data, host: placement }
+				: null;
+		}
+		if (placement.kind !== "machine") return null;
+		if (runner === "codex") {
+			const chosen = CodexModel.safeParse(model);
+			return chosen.success
+				? { handle, displayName, runner, model: chosen.data, host: placement }
+				: null;
+		}
+		const chosen = CursorModel.safeParse(model);
+		return chosen.success
+			? { handle, displayName, runner, model: chosen.data, host: placement }
+			: null;
+	};
+
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (placement === null) return;
+		const body = requestBody();
+		if (body === null) return;
 		setPending(true);
 		setError(null);
-		const result = await api.addAgent(deliveryId, {
-			handle,
-			displayName: name,
-			model,
-			host: placement,
-		});
+		const result = await api.addAgent(deliveryId, body);
 		setPending(false);
 		if (result.ok) onClose();
 		else setError(result.error);
@@ -238,9 +291,8 @@ export const AddAgentDialog = ({
 		<Dialog title="添加 Agent" onClose={onClose}>
 			<form className="form" onSubmit={submit}>
 				<p className="dialog-lead">
-					Agent 是一个 Claude Code
-					会话，会自己运行命令。它只能改动工作目录里的文件，联网只能连软件包源和
-					GitHub；需要人工批准的操作会被拒绝。
+					Agent 会自己运行命令。选 Claude Code、Codex 或
+					Cursor，再选模型和它在哪台电脑上工作。它在工作目录里改文件；需要人工批准的操作会被拒绝。
 				</p>
 				<div className="field-row">
 					<label className="field">
@@ -250,7 +302,10 @@ export const AddAgentDialog = ({
 							value={name}
 							maxLength={60}
 							required
-							onChange={(event) => setName(event.target.value)}
+							onChange={(event) => {
+								setName(event.target.value);
+								setNameEdited(true);
+							}}
 						/>
 					</label>
 					<label className="field">
@@ -284,19 +339,42 @@ export const AddAgentDialog = ({
 					{handleProblem ??
 						`在消息里写 @${handle || "提及名"} 就能把工作交给它。`}
 				</p>
+				<fieldset className="field choices">
+					<legend className="field-label">程序</legend>
+					{runnerOrder.map((option) => (
+						<Choice
+							key={option}
+							name={`${id}-runner`}
+							checked={runner === option}
+							onChoose={() => {
+								setRunner(option);
+								setModel(defaultModel[option]);
+								if (!nameEdited) setName(defaultNames[option]);
+								if (option !== "claude-code" && picked === "server") {
+									setPicked(null);
+								}
+							}}
+							icon={runnerIcon[option]}
+							title={runnerLabels[option]}
+							detail={runnerDetail[option]}
+						/>
+					))}
+				</fieldset>
 				<label className="field">
 					<span className="field-label">模型</span>
 					<select
 						className="input"
 						value={model}
 						onChange={(event) => {
-							const chosen = ClaudeModel.safeParse(event.target.value);
-							if (chosen.success) setModel(chosen.data);
+							const chosen = modelsFor(runner).find(
+								(option) => option === event.target.value,
+							);
+							if (chosen !== undefined) setModel(chosen);
 						}}
 					>
-						{ClaudeModel.options.map((option) => (
+						{modelsFor(runner).map((option) => (
 							<option key={option} value={option}>
-								{option === defaultModel
+								{option === defaultModel[runner]
 									? `${modelLabels[option]}（默认）`
 									: modelLabels[option]}
 							</option>
@@ -305,7 +383,7 @@ export const AddAgentDialog = ({
 				</label>
 				<fieldset className="field choices">
 					<legend className="field-label">运行位置</legend>
-					{canUseServer && (
+					{serverAllowed && (
 						<Choice
 							name={`${id}-host`}
 							checked={chosenKey === "server"}
@@ -314,6 +392,11 @@ export const AddAgentDialog = ({
 							title="服务器"
 							detail="用服务器上的 Claude Code，在这个交付的工作目录里工作。"
 						/>
+					)}
+					{canUseServer && !serverAllowed && (
+						<p className="field-hint">
+							Codex 和 Cursor 只能放在你自己的机器上，不能放在服务器上。
+						</p>
 					)}
 					{myMachines.map((machine) => (
 						<Choice
@@ -346,6 +429,7 @@ export const AddAgentDialog = ({
 				{host?.kind === "machine" && (
 					<MachineConsent
 						machine={host.machine}
+						quota={quotaLabels[runner]}
 						consented={consentedTo === host.machine.id}
 						onConsent={(consented) =>
 							setConsentedTo(consented ? host.machine.id : null)

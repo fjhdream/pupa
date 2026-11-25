@@ -308,7 +308,28 @@ export const runMachine = async ({
 			post(paths.machineSteps(job.runId), request),
 		);
 		log.info("machine.job_started", { runId: job.runId });
-		const result = await hidingWorkspace(runners[job.agent.runner])(
+		const runner = runners[job.agent.runner];
+		if (runner === undefined) {
+			const program =
+				job.agent.runner === "codex"
+					? "Codex"
+					: job.agent.runner === "cursor"
+						? "Cursor"
+						: "Claude Code";
+			log.error("machine.runner_missing", {
+				runId: job.runId,
+				runner: job.agent.runner,
+			});
+			await settle(
+				job.runId,
+				failure(
+					`这台机器的程序不能运行 ${program}。请更新机器程序后再 @ 它一次。`,
+				),
+				dropConnection,
+			);
+			return;
+		}
+		const result = await hidingWorkspace(runner)(
 			{
 				prompt: job.prompt,
 				systemPrompt: job.systemPrompt,

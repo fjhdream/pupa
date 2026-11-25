@@ -1,11 +1,43 @@
-import type { AgentHost, ClaudeModel, RunFailure } from "../shared/events.ts";
+import type {
+	AgentHost,
+	AgentModel,
+	RunFailure,
+	RunnerKind,
+} from "../shared/events.ts";
 
 export const modelLabels = {
 	"claude-opus-5-5": "Opus 5.5",
 	"claude-sonnet-5-5": "Sonnet 5.5",
 	"claude-haiku-5-5": "Haiku 5.5",
 	"claude-fable-5-2": "Fable 5.2",
-} satisfies Record<ClaudeModel, string>;
+	"gpt-6.2-sol": "GPT-6.2 Sol",
+	"gpt-6.1-sol": "GPT-6.1 Sol",
+	"gpt-6.1-terra": "GPT-6.1 Terra",
+	"gpt-6-sol": "GPT-6 Sol",
+	"gpt-6-luna": "GPT-6 Luna",
+	"grok-4.7": "Grok 4.7",
+	"grok-4.6": "Grok 4.6",
+	"grok-4.5": "Grok 4.5",
+	"composer-2.5": "Composer 2.5",
+} satisfies Record<AgentModel, string>;
+
+export const runnerLabels = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	cursor: "Cursor",
+} satisfies Record<RunnerKind, string>;
+
+export const quotaLabels = {
+	"claude-code": "Claude",
+	codex: "Codex",
+	cursor: "Cursor",
+} satisfies Record<RunnerKind, string>;
+
+export const defaultNames = {
+	"claude-code": "Claude",
+	codex: "Codex",
+	cursor: "Cursor",
+} satisfies Record<RunnerKind, string>;
 
 const hostText = (host: AgentHost) => {
 	switch (host.kind) {

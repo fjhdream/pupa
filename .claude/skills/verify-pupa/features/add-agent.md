@@ -1,6 +1,6 @@
 # Add an agent
 
-A person in a delivery adds an agent by giving it a name, a handle to mention it by, a model, and a place to run. The agent then appears in the member panel and can be assigned work.
+A person in a delivery adds an agent by giving it a name, a handle to mention it by, a program (Claude Code, Codex, or Cursor), a model for that program, and a place to run. The agent then appears in the member panel and can be assigned work.
 
 ## Sub-features
 
@@ -26,7 +26,8 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
 
 - **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. `dialog` appears.
 - **Open from the callout.** Call `page.locator(".callout").getByRole("button", { name: "添加 Agent" }).click()`. The same dialog appears.
-- **Check the defaults.** `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, `dialog.getByLabel("模型")` has `claude-opus-5-5`, and `dialog.getByRole("radio", { name: "服务器" })` is checked.
+- **Check the defaults.** `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, the radio `Claude Code` in the group `程序` is checked, `dialog.getByLabel("模型")` has `claude-opus-5-5`, and `dialog.getByRole("radio", { name: "服务器" })` is checked.
+- **Choose Codex.** `dialog.getByRole("radio", { name: "Codex" }).check()`. The name becomes `Codex` and the handle `codex` until either was edited. The model becomes `gpt-6.2-sol`. The `服务器` radio is gone, and the dialog says Codex and Cursor cannot be placed on the server. Cursor behaves the same way, with the model `grok-4.7`.
 - **Choose a model.** Call `dialog.getByLabel("模型").selectOption({ label: "Haiku 5.5" })`.
 - **Add.** With the name and the handle still at their defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5 · 在服务器上运行`. The callout `这个交付还没有 Agent` is gone. The header button `成员（1）` becomes `成员（2）`.
 - **See it in the panel.** Call `page.getByRole("button", { name: "成员（2）" }).click()`. `page.getByRole("dialog", { name: "成员" }).getByRole("list", { name: "Agent" }).getByRole("listitem")` has one item that contains `Claude`, `@claude`, `服务器`, and `Haiku 5.5`. `Escape` closes the panel.

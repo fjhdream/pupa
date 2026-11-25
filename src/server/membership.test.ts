@@ -527,6 +527,104 @@ test("only an administrator places an agent on the server, even in a delivery so
 	);
 });
 
+test("codex and cursor agents can sit on a machine and cannot sit on the server", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const { machine } = await createMachine(ana.client, "laptop");
+	const onMachine = {
+		kind: "machine" as const,
+		machineId: machine.id,
+		acceptsRoomCommands: true as const,
+	};
+
+	for (const body of [
+		{
+			handle: "codex",
+			displayName: "Codex",
+			runner: "codex",
+			model: "gpt-6.2-sol",
+			host: { kind: "server" },
+		},
+		{
+			handle: "cursor",
+			displayName: "Cursor",
+			runner: "cursor",
+			model: "grok-4.7",
+			host: { kind: "server" },
+		},
+		{
+			handle: "codex",
+			displayName: "Codex",
+			runner: "codex",
+			model: "gpt-5.4",
+			host: onMachine,
+		},
+	]) {
+		await expectError(
+			await ana.client.post(paths.agents(delivery.id), body),
+			400,
+			"invalid_request",
+		);
+	}
+
+	assert.equal(
+		(
+			await ana.client.post(paths.agents(delivery.id), {
+				handle: "claude",
+				displayName: "Claude",
+				model: "claude-haiku-5-5",
+				host: { kind: "server" },
+			})
+		).status,
+		201,
+	);
+	for (const body of [
+		{
+			handle: "codex",
+			displayName: "Codex",
+			runner: "codex",
+			model: "gpt-6.2-sol",
+			host: onMachine,
+		},
+		{
+			handle: "cursor",
+			displayName: "Cursor",
+			runner: "cursor",
+			model: "composer-2.5",
+			host: onMachine,
+		},
+	]) {
+		assert.equal(
+			(await ana.client.post(paths.agents(delivery.id), body)).status,
+			201,
+		);
+	}
+
+	const events = await readEvents(ana.client, delivery.id, (seen) =>
+		seen.some(
+			(event) =>
+				event.kind === "member.joined" &&
+				event.member.kind === "agent" &&
+				event.member.handle === "cursor",
+		),
+	);
+	const agents = events.flatMap((event) =>
+		event.kind === "member.joined" && event.member.kind === "agent"
+			? [event.member.agent]
+			: [],
+	);
+	assert.deepEqual(
+		agents.map((agent) => agent.runner),
+		["claude-code", "codex", "cursor"],
+	);
+	assert.deepEqual(
+		agents.map((agent) => agent.host.kind),
+		["server", "machine", "machine"],
+	);
+});
+
 test("in a delivery with an agent on the server, only an administrator invites", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());

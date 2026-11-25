@@ -229,8 +229,8 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 			<div className="form">
 				<p className="dialog-lead">
 					Agent 可以在你自己的电脑上运行：先在这里添加机器，再在那台电脑上启动
-					Pupa 的机器程序。Agent 会用那台电脑上登录的 Claude
-					Code，在你指定的目录里工作。
+					Pupa 的机器程序。Claude Code、Codex 和 Cursor
+					都用那台电脑上已经登录的账号，在你指定的目录里工作。
 				</p>
 				<MachineList
 					state={machines}

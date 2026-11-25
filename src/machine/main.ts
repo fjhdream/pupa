@@ -3,11 +3,13 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createLogger } from "../server/log.ts";
 import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
+import { createCodexRunner } from "../server/runners/codex.ts";
 import {
 	AllowedDomain,
 	ReadablePath,
 	VariableName,
 } from "../server/runners/confine.ts";
+import { createCursorRunner } from "../server/runners/cursor.ts";
 import { MachineToken } from "../shared/api.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { runMachine } from "./run-machine.ts";
@@ -100,6 +102,8 @@ try {
 				allowDomains: settings.data.allowDomains,
 				allowEnv: settings.data.allowEnv,
 			}),
+			codex: createCodexRunner(),
+			cursor: createCursorRunner(),
 		},
 		log,
 		signal: stopping.signal,

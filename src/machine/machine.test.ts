@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { createLogger, type Logger } from "../server/log.ts";
 import { RunnerFailedError } from "../server/runner-failure.ts";
 import { createScriptedRunner } from "../server/runners/scripted.ts";
-import type { AgentRunner, RunRequest } from "../server/runs.ts";
+import type { AgentRunner, Runners, RunRequest } from "../server/runs.ts";
 import {
 	addAgent,
 	type Client,
@@ -71,14 +71,15 @@ const setUp = async (
 		{
 			token = created.token,
 			log = quietLog,
-		}: { token?: MachineToken; log?: Logger } = {},
+			runners,
+		}: { token?: MachineToken; log?: Logger; runners?: Runners } = {},
 	) => {
 		const stopping = new AbortController();
 		const running = runMachine({
 			serverUrl: server.url,
 			token,
 			workspaceDir,
-			runners: { "claude-code": runner },
+			runners: runners ?? { "claude-code": runner },
 			log,
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
@@ -237,6 +238,61 @@ test("a machine agent whose machine is not connected fails with the machine's na
 		kind: "failed",
 		failure: { reason: "machine-offline", machineName: "Ana's laptop" },
 	});
+});
+
+test("a codex job on a machine is dispatched to the codex runner", async (t) => {
+	const { ana, delivery, machine, connect, online, workspaceDir } =
+		await setUp(t);
+	let seen: RunRequest | undefined;
+	connect(refuseOnServer, {
+		runners: {
+			"claude-code": refuseOnServer,
+			codex: async (request, emit) => {
+				seen = request;
+				emit({
+					kind: "tool",
+					callId: "codex-1",
+					tool: "command",
+					summary: "npm test",
+				});
+				return { reply: "Codex finished the job." };
+			},
+		},
+	});
+	await online(true);
+	await addAgent(
+		ana.client,
+		delivery.id,
+		"codex",
+		{
+			kind: "machine",
+			machineId: machine.id,
+			acceptsRoomCommands: true,
+		},
+		{ runner: "codex", model: "gpt-6.2-sol", displayName: "Codex" },
+	);
+
+	await say(ana.client, delivery.id, "@codex ship the fix");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(seen?.model, "gpt-6.2-sol");
+	assert.equal(seen?.workspaceDir, workspaceDir);
+	assert.match(seen?.prompt ?? "", /@codex ship the fix/);
+	assert.ok(
+		events.some(
+			(event) =>
+				event.kind === "run.progress" &&
+				event.step.kind === "tool" &&
+				event.step.tool === "command",
+		),
+	);
+	assert.ok(
+		events.some(
+			(event) =>
+				event.kind === "message.posted" &&
+				event.message.body === "Codex finished the job.",
+		),
+	);
 });
 
 test("an agent that fails on the machine reports what it said", async (t) => {

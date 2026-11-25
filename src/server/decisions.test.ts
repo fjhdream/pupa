@@ -77,6 +77,7 @@ const joinAgent = (state: RoomState, handle: string) => {
 		{
 			handle: Handle.parse(handle),
 			displayName: handle,
+			runner: "claude-code",
 			model: "claude-haiku-5-5",
 			host: { kind: "server" },
 		},
@@ -158,6 +159,7 @@ test("adding an agent emits its member.joined with its host", () => {
 		{
 			handle: Handle.parse("claude"),
 			displayName: "Claude",
+			runner: "claude-code",
 			model: "claude-haiku-5-5",
 			host: {
 				kind: "machine",
@@ -191,10 +193,57 @@ test("adding an agent emits its member.joined with its host", () => {
 	]);
 });
 
+test("a codex agent is placed on the caller's machine", () => {
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "laptop",
+		createdAt: new Date().toISOString(),
+	};
+	const decision = addAgent(
+		room,
+		{ member: ana, isAdmin: false },
+		{
+			handle: Handle.parse("codex"),
+			displayName: "Codex",
+			runner: "codex",
+			model: "gpt-6.2-sol",
+			host: {
+				kind: "machine",
+				machineId: machine.id,
+				acceptsRoomCommands: true,
+			},
+		},
+		(id) => (id === machine.id ? machine : undefined),
+	);
+	assert.ok(decision.ok);
+	assert.deepEqual(decision.events, [
+		{
+			kind: "member.joined",
+			member: {
+				id: decision.id,
+				kind: "agent",
+				handle: "codex",
+				displayName: "Codex",
+				agent: {
+					runner: "codex",
+					model: "gpt-6.2-sol",
+					host: {
+						kind: "machine",
+						machineId: machine.id,
+						machineName: "laptop",
+					},
+				},
+			},
+		},
+	]);
+});
+
 test("only an administrator places an agent on the server, whatever their role", () => {
 	const onServer = {
 		handle: Handle.parse("claude"),
 		displayName: "Claude",
+		runner: "claude-code" as const,
 		model: "claude-haiku-5-5" as const,
 		host: { kind: "server" as const },
 	};
@@ -230,6 +279,7 @@ test("adding an agent with a handle already in the room is rejected", () => {
 				{
 					handle: Handle.parse(handle),
 					displayName: "Someone",
+					runner: "claude-code",
 					model: "claude-opus-5-5",
 					host: { kind: "server" },
 				},

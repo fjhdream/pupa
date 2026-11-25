@@ -87,6 +87,13 @@ export const LaptopIcon = () => (
 	</Icon>
 );
 
+export const TerminalIcon = () => (
+	<Icon>
+		<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+		<path d="m5 7 2 1.5L5 10M8.5 10h2.5" />
+	</Icon>
+);
+
 export const ServerIcon = () => (
 	<Icon>
 		<rect x="2.5" y="2.5" width="11" height="4.5" rx="1.25" />

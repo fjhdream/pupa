@@ -1,10 +1,10 @@
+import type { MachineJob } from "../shared/api.ts";
 import type {
 	AgentMember,
-	ClaudeModel,
+	AgentModel,
 	EventBody,
 	Message,
 	RunFailure,
-	RunnerKind,
 	RunStep,
 	TimelineEvent,
 } from "../shared/events.ts";
@@ -32,14 +32,18 @@ export type RunRequest = {
 	prompt: string;
 	systemPrompt: string;
 	workspaceDir: string;
-	model: ClaudeModel;
+	model: AgentModel;
 	signal: AbortSignal;
 };
 export type AgentRunner = (
 	request: RunRequest,
 	emit: (step: RunStep) => void,
 ) => Promise<{ reply: string }>;
-export type Runners = Record<RunnerKind, AgentRunner>;
+export type Runners = {
+	readonly "claude-code": AgentRunner;
+	readonly codex?: AgentRunner;
+	readonly cursor?: AgentRunner;
+};
 
 export type QueuedRun = Extract<EventBody, { kind: "run.queued" }>["run"];
 
@@ -133,6 +137,21 @@ export const createRunScheduler = ({
 	const queues = new Map<MemberId, Promise<unknown>>();
 	const inflight = new Set<Promise<void>>();
 
+	const taskOf = (config: AgentMember["agent"]): MachineJob["agent"] => {
+		switch (config.runner) {
+			case "claude-code":
+				return { runner: config.runner, model: config.model };
+			case "codex":
+				return { runner: config.runner, model: config.model };
+			case "cursor":
+				return { runner: config.runner, model: config.model };
+			default: {
+				const _exhaustive: never = config;
+				return _exhaustive;
+			}
+		}
+	};
+
 	const start = ({
 		room,
 		run,
@@ -154,27 +173,27 @@ export const createRunScheduler = ({
 			agent,
 			trigger,
 		});
-		const { runner, model, host } = agent.agent;
-		switch (host.kind) {
+		const config = agent.agent;
+		switch (config.host.kind) {
 			case "server":
-				return hidingWorkspace(runners[runner])(
+				return hidingWorkspace(runners["claude-code"])(
 					{
 						...prompt,
 						workspaceDir: room.delivery.workspaceDir,
-						model,
+						model: config.model,
 						signal,
 					},
 					emit,
 				);
 			case "machine":
 				return machines.dispatch(
-					host,
-					{ runId: run.id, ...prompt, agent: { runner, model } },
+					config.host,
+					{ runId: run.id, ...prompt, agent: taskOf(config) },
 					emit,
 					signal,
 				);
 			default: {
-				const _exhaustive: never = host;
+				const _exhaustive: never = config.host;
 				return _exhaustive;
 			}
 		}
