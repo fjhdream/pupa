@@ -24,6 +24,9 @@ export type UserId = z.infer<typeof UserId>;
 export const MachineId = prefixed<"MachineId">("mch");
 export type MachineId = z.infer<typeof MachineId>;
 
+export const MachineConnectionId = prefixed<"MachineConnectionId">("mcn");
+export type MachineConnectionId = z.infer<typeof MachineConnectionId>;
+
 export const idPrefix = {
 	delivery: "dlv",
 	member: "mem",
@@ -31,6 +34,7 @@ export const idPrefix = {
 	run: "run",
 	user: "usr",
 	machine: "mch",
+	machineConnection: "mcn",
 } as const;
 
 const randomSuffix = () =>
@@ -45,4 +49,8 @@ export const newId = {
 	run: () => RunId.parse(`${idPrefix.run}_${randomSuffix()}`),
 	user: () => UserId.parse(`${idPrefix.user}_${randomSuffix()}`),
 	machine: () => MachineId.parse(`${idPrefix.machine}_${randomSuffix()}`),
+	machineConnection: () =>
+		MachineConnectionId.parse(
+			`${idPrefix.machineConnection}_${randomSuffix()}`,
+		),
 };

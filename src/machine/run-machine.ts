@@ -12,10 +12,12 @@ import {
 	type MachineResultRequest,
 	type MachineStepsRequest,
 	type MachineToken,
+	machineConnectionHeader,
 	paths,
 } from "../shared/api.ts";
 import type { RunStep } from "../shared/events.ts";
 import type { RunId } from "../shared/ids.ts";
+import { MachineConnectionId } from "../shared/ids.ts";
 import { ProbeAbortedError, probePrograms } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -418,7 +420,10 @@ export const runMachine = async ({
 		}
 	};
 
-	const reportPrograms = async (connection: Connection) => {
+	const reportPrograms = async (
+		connection: Connection,
+		connectionId: MachineConnectionId,
+	) => {
 		const stop = AbortSignal.any([signal, connection.signal]);
 		let programs: MachineProgramsReport["programs"];
 		try {
@@ -435,7 +440,7 @@ export const runMachine = async ({
 		while (!stop.aborted) {
 			const outcome = await postOnce(
 				paths.machinePrograms,
-				{ programs },
+				{ connectionId, programs },
 				connection.signal,
 			);
 			if (outcome.kind === "delivered") {
@@ -496,7 +501,15 @@ export const runMachine = async ({
 			return "unreachable";
 		}
 		log.info("machine.connected", { serverUrl, workspaceDir });
-		void reportPrograms(connection);
+		const marked = MachineConnectionId.safeParse(
+			response.headers.get(machineConnectionHeader),
+		);
+		if (marked.success) void reportPrograms(connection, marked.data);
+		else {
+			log.error("machine.connection_unmarked", {
+				hint: "The server did not name this connection, so its program check cannot be reported.",
+			});
+		}
 		try {
 			for await (const data of frameData(response.body)) {
 				if (connection.signal.aborted) break;

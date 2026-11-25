@@ -6,7 +6,7 @@ import type {
 	MachineStepsRequest,
 } from "../shared/api.ts";
 import type { AgentHost, RunnerKind, RunStep } from "../shared/events.ts";
-import type { MachineId, RunId } from "../shared/ids.ts";
+import type { MachineConnectionId, MachineId, RunId } from "../shared/ids.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -66,6 +66,7 @@ type InFlight = {
 };
 
 type Slot = {
+	id: MachineConnectionId;
 	connection: MachineConnection;
 	programs: MachineProgramsReport["programs"] | null;
 	done: Promise<void>;
@@ -85,7 +86,7 @@ const whenDoneOrAbort = (done: Promise<void>, signal: AbortSignal) =>
 		else signal.addEventListener("abort", finish, { once: true });
 	});
 
-const openSlot = (connection: MachineConnection): Slot => {
+const openSlot = (connection: MachineConnection): Omit<Slot, "id"> => {
 	let finish = () => {};
 	const done = new Promise<void>((resolve) => {
 		finish = resolve;
@@ -129,38 +130,46 @@ export const createMachineHub = () => {
 		return { online: true, programs: programsFromReport(slot.programs) };
 	};
 
-	const waitUntilReady = async (
+	const readyConnection = (
 		machineId: MachineId,
 		machineName: string,
 		runner: RunnerKind,
-		signal: AbortSignal,
-	): Promise<MachineConnection> => {
-		for (;;) {
-			if (signal.aborted) throw signal.reason;
-			const slot = slots.get(machineId);
-			if (slot === undefined) throw new MachineOfflineError(machineName);
-			if (slot.programs === null) {
-				await whenDoneOrAbort(slot.done, signal);
-				continue;
-			}
-			const admission = admissionOf(
-				machineName,
-				runner,
-				true,
-				programsFromReport(slot.programs)[runner],
-			);
-			if (admission.kind !== "ready") {
-				throw new MachineNotReadyError(machineName, runner, admission.hint);
-			}
-			if (slots.get(machineId) !== slot) continue;
-			return slot.connection;
+	):
+		| { kind: "wait"; done: Promise<void> }
+		| { kind: "retry" }
+		| { kind: "offline" }
+		| { kind: "not-ready"; error: MachineNotReadyError }
+		| { kind: "send"; connection: MachineConnection } => {
+		const slot = slots.get(machineId);
+		if (slot === undefined) return { kind: "offline" };
+		const programs = slot.programs;
+		if (programs === null) return { kind: "wait", done: slot.done };
+		const admission = admissionOf(
+			machineName,
+			runner,
+			true,
+			programsFromReport(programs)[runner],
+		);
+		if (admission.kind !== "ready") {
+			return {
+				kind: "not-ready",
+				error: new MachineNotReadyError(machineName, runner, admission.hint),
+			};
 		}
+		if (slots.get(machineId) !== slot || slot.programs !== programs) {
+			return { kind: "retry" };
+		}
+		return { kind: "send", connection: slot.connection };
 	};
 
 	return {
-		connect: (machineId: MachineId, connection: MachineConnection) => {
+		connect: (
+			machineId: MachineId,
+			connectionId: MachineConnectionId,
+			connection: MachineConnection,
+		) => {
 			const previous = slots.get(machineId);
-			const slot = openSlot(connection);
+			const slot = { id: connectionId, ...openSlot(connection) };
 			slots.set(machineId, slot);
 			if (previous !== undefined) {
 				release(previous.connection);
@@ -182,10 +191,11 @@ export const createMachineHub = () => {
 		},
 		reportPrograms: (
 			machineId: MachineId,
+			connectionId: MachineConnectionId,
 			programs: MachineProgramsReport["programs"],
 		): boolean => {
 			const slot = slots.get(machineId);
-			if (slot === undefined) return false;
+			if (slot === undefined || slot.id !== connectionId) return false;
 			slot.programs = programs;
 			slot.finish();
 			return true;
@@ -204,55 +214,62 @@ export const createMachineHub = () => {
 		): Promise<{ reply: string }> =>
 			new Promise((resolve, reject) => {
 				void (async () => {
-					let connection: MachineConnection;
 					try {
-						connection = await waitUntilReady(
-							machineId,
-							machineName,
-							job.agent.runner,
-							signal,
-						);
+						for (;;) {
+							if (signal.aborted) throw signal.reason;
+							const ready = readyConnection(
+								machineId,
+								machineName,
+								job.agent.runner,
+							);
+							if (ready.kind === "retry") continue;
+							if (ready.kind === "wait") {
+								await whenDoneOrAbort(ready.done, signal);
+								continue;
+							}
+							if (ready.kind === "offline") {
+								throw new MachineOfflineError(machineName);
+							}
+							if (ready.kind === "not-ready") throw ready.error;
+							const connection = ready.connection;
+							const onAbort = () => {
+								if (inFlight.delete(job.runId)) {
+									connection.send({ kind: "cancel", runId: job.runId });
+								}
+								reject(signal.reason);
+							};
+							signal.addEventListener("abort", onAbort, { once: true });
+							inFlight.set(job.runId, {
+								machineId,
+								connection,
+								nextBatch: 0,
+								emit,
+								settle: (settlement) => {
+									inFlight.delete(job.runId);
+									signal.removeEventListener("abort", onAbort);
+									switch (settlement.kind) {
+										case "replied":
+											resolve({ reply: settlement.reply });
+											return;
+										case "failed":
+											reject(new RunnerFailedError(settlement.failure));
+											return;
+										case "disconnected":
+											reject(new MachineDisconnectedError(machineName));
+											return;
+										default: {
+											const _exhaustive: never = settlement;
+											return _exhaustive;
+										}
+									}
+								},
+							});
+							connection.send({ kind: "job", job });
+							return;
+						}
 					} catch (error) {
 						reject(error);
-						return;
 					}
-					if (signal.aborted) {
-						reject(signal.reason);
-						return;
-					}
-					const onAbort = () => {
-						if (inFlight.delete(job.runId)) {
-							connection.send({ kind: "cancel", runId: job.runId });
-						}
-						reject(signal.reason);
-					};
-					signal.addEventListener("abort", onAbort, { once: true });
-					inFlight.set(job.runId, {
-						machineId,
-						connection,
-						nextBatch: 0,
-						emit,
-						settle: (settlement) => {
-							inFlight.delete(job.runId);
-							signal.removeEventListener("abort", onAbort);
-							switch (settlement.kind) {
-								case "replied":
-									resolve({ reply: settlement.reply });
-									return;
-								case "failed":
-									reject(new RunnerFailedError(settlement.failure));
-									return;
-								case "disconnected":
-									reject(new MachineDisconnectedError(machineName));
-									return;
-								default: {
-									const _exhaustive: never = settlement;
-									return _exhaustive;
-								}
-							}
-						},
-					});
-					connection.send({ kind: "job", job });
 				})();
 			}),
 		steps: (

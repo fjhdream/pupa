@@ -17,6 +17,7 @@ import {
 	addAgent,
 	type Client,
 	clientFor,
+	connectionIdOf,
 	createDelivery,
 	createMachine,
 	expectError,
@@ -316,6 +317,7 @@ const connectMachine = async (app: App, token: MachineToken) => {
 	});
 	assert.equal(response.status, 200);
 	assert.ok(response.body);
+	const connectionId = connectionIdOf(response);
 	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
 	const events: MachineEvent[] = [];
 	const closed = (async () => {
@@ -333,6 +335,7 @@ const connectMachine = async (app: App, token: MachineToken) => {
 		}
 	})();
 	return {
+		connectionId,
 		events,
 		closesWithin: (ms: number) =>
 			Promise.race([closed.then(() => true), sleep(ms).then(() => false)]),
@@ -439,7 +442,7 @@ test("revoking a person's machines drops their connected machine, fails its run 
 		async () => (await online(bo.client)) && (await online(ana.client)),
 		"both machines are online",
 	);
-	await reportReadyPrograms(pupa.app, bos.token);
+	await reportReadyPrograms(pupa.app, bos.token, bosProgram.connectionId);
 	await addAgent(bo.client, delivery.id, "claude", {
 		kind: "machine",
 		machineId: bos.machine.id,
@@ -516,7 +519,7 @@ for (const [how, revoke] of revokers) {
 			headers: asMachine(token),
 		});
 		assert.equal(stream.status, 200);
-		await reportReadyPrograms(pupa.app, token);
+		await reportReadyPrograms(pupa.app, token, connectionIdOf(stream));
 		const handles = ["one", "two", "three", "four"];
 		for (const handle of handles) {
 			await addAgent(bo.client, delivery.id, handle, {

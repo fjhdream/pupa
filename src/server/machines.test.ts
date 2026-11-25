@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MachineEvent } from "../shared/api.ts";
-import type { MachineId } from "../shared/ids.ts";
-import { newId } from "../shared/ids.ts";
+import { type MachineId, newId } from "../shared/ids.ts";
 import { readyReport } from "../shared/programs.ts";
 import {
 	createMachineHub,
+	MachineDisconnectedError,
 	MachineNotReadyError,
 	MachineOfflineError,
 } from "./machines.ts";
@@ -47,7 +47,8 @@ test("a connected machine receives no job until it reports a usable program", as
 	const hub = createMachineHub();
 	const machineId = newId.machine();
 	const machine = link();
-	hub.connect(machineId, machine);
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, machine);
 	const pending = hub.dispatch(
 		host(machineId),
 		claudeJob(),
@@ -58,7 +59,7 @@ test("a connected machine receives no job until it reports a usable program", as
 	await sleep(30);
 	assert.equal(machine.sent.length, 0);
 	assert.equal(hub.status(machineId).programs["claude-code"].state, "checking");
-	assert.equal(hub.reportPrograms(machineId, readyReport()), true);
+	assert.equal(hub.reportPrograms(machineId, firstId, readyReport()), true);
 
 	await sleep(20);
 	const job = machine.sent.find((event) => event.kind === "job");
@@ -75,8 +76,9 @@ test("an unready program is not sent a job", async () => {
 	const hub = createMachineHub();
 	const machineId = newId.machine();
 	const machine = link();
-	hub.connect(machineId, machine);
-	hub.reportPrograms(machineId, {
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, {
 		...readyReport(),
 		codex: {
 			installed: false,
@@ -116,7 +118,7 @@ test("a job waiting on the check is not sent to a connection that already left",
 	const hub = createMachineHub();
 	const machineId = newId.machine();
 	const first = link();
-	const disconnect = hub.connect(machineId, first);
+	const disconnect = hub.connect(machineId, newId.machineConnection(), first);
 	const pending = hub.dispatch(
 		host(machineId),
 		claudeJob(),
@@ -132,7 +134,8 @@ test("a job waits through a reconnect and is sent only on the connection that re
 	const hub = createMachineHub();
 	const machineId = newId.machine();
 	const first = link();
-	hub.connect(machineId, first);
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, first);
 	const pending = hub.dispatch(
 		host(machineId),
 		claudeJob(),
@@ -140,7 +143,8 @@ test("a job waits through a reconnect and is sent only on the connection that re
 		new AbortController().signal,
 	);
 	const second = link();
-	hub.connect(machineId, second);
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
 	await sleep(20);
 	assert.equal(
 		first.sent.some((event) => event.kind === "job"),
@@ -151,7 +155,8 @@ test("a job waits through a reconnect and is sent only on the connection that re
 		false,
 	);
 
-	hub.reportPrograms(machineId, readyReport());
+	assert.equal(hub.reportPrograms(machineId, firstId, readyReport()), false);
+	hub.reportPrograms(machineId, secondId, readyReport());
 	await sleep(20);
 	const job = second.sent.find((event) => event.kind === "job");
 	assert.equal(job?.kind, "job");
@@ -162,4 +167,74 @@ test("a job waits through a reconnect and is sent only on the connection that re
 		first.sent.some((event) => event.kind === "job"),
 		false,
 	);
+});
+
+test("a job is not handed to a connection that was replaced before the send resumed", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, first);
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+
+	await sleep(20);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	assert.equal(
+		second.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(20);
+	const job = second.sent.find((event) => event.kind === "job");
+	assert.equal(job?.kind, "job");
+	if (job?.kind !== "job") return;
+	hub.finish(machineId, job.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("replacing a connection after a job was sent does not leave that run pending", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	hub.connect(machineId, newId.machineConnection(), link());
+	await assert.rejects(pending, MachineDisconnectedError);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		true,
+	);
+});
+
+test("a program report from a replaced connection does not mark the new one ready", () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, link());
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, link());
+
+	assert.equal(hub.reportPrograms(machineId, firstId, readyReport()), false);
+	assert.equal(hub.status(machineId).programs["claude-code"].state, "checking");
+	assert.equal(hub.reportPrograms(machineId, secondId, readyReport()), true);
+	assert.equal(hub.status(machineId).programs["claude-code"].state, "ready");
 });

@@ -9,6 +9,7 @@ import {
 } from "./events.ts";
 import {
 	DeliveryId,
+	MachineConnectionId,
 	MachineId,
 	MemberId,
 	MessageId,
@@ -256,7 +257,10 @@ export const CreatedMachine = z.object({
 });
 export type CreatedMachine = z.infer<typeof CreatedMachine>;
 
+export const machineConnectionHeader = "x-pupa-connection";
+
 export const MachineProgramsReport = z.object({
+	connectionId: MachineConnectionId,
 	programs: z.object({
 		"claude-code": ProgramProbe,
 		codex: ProgramProbe,

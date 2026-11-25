@@ -9,6 +9,7 @@ import {
 	MachineResultRequest,
 	MachineStepsRequest,
 	MachineToken,
+	machineConnectionHeader,
 	paths,
 } from "../../shared/api.ts";
 import { MachineId, newId, RunId } from "../../shared/ids.ts";
@@ -130,6 +131,8 @@ export const machineRoutes = (
 		paths.machineJobs,
 		authenticated((c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
+			const connectionId = newId.machineConnection();
+			c.header(machineConnectionHeader, connectionId);
 			return streamFrames(
 				c,
 				{
@@ -139,7 +142,7 @@ export const machineRoutes = (
 						(await store.machineByToken(tokenHash)) !== undefined,
 				},
 				({ push, end, abort }) => {
-					const disconnect = machines.connect(machine.id, {
+					const disconnect = machines.connect(machine.id, connectionId, {
 						send: (event) => push({ data: JSON.stringify(event) }),
 						close: end,
 						abort,
@@ -161,7 +164,13 @@ export const machineRoutes = (
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineProgramsReport);
 			if (!body.ok) return body.response;
-			if (!machines.reportPrograms(machine.id, body.value.programs)) {
+			if (
+				!machines.reportPrograms(
+					machine.id,
+					body.value.connectionId,
+					body.value.programs,
+				)
+			) {
 				return notFound(c);
 			}
 			const reported = body.value.programs;
