@@ -3,13 +3,19 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import pg from "pg";
 import { z } from "zod";
 import { paths, Session } from "../shared/api.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
-import { DatabaseInUseError } from "./store.ts";
-import { createTestDatabase } from "./test-postgres.ts";
+import {
+	DatabaseInUseError,
+	DatabaseLockLostError,
+	databaseName,
+	openStore,
+} from "./store.ts";
+import { createTestDatabase, testAdminUrl } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
 const tempDir = () => {
@@ -137,4 +143,51 @@ test("a port outside the valid range rejects and frees the database", async (t) 
 	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
 	assert.equal((await sessionAt(retry.url)).state, "setup");
+});
+
+const terminateLock = async (databaseUrl: string) => {
+	const admin = new pg.Client({ connectionString: await testAdminUrl() });
+	await admin.connect();
+	try {
+		await admin.query(
+			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND application_name = 'pupa-lock'",
+			[databaseName(databaseUrl)],
+		);
+	} finally {
+		await admin.end();
+	}
+};
+
+test("losing the advisory lock refuses later reads and stops the server", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	let lost = false;
+	const store = await openStore(databaseUrl, {
+		onLockLost: () => {
+			lost = true;
+		},
+	});
+	t.after(() => store.close());
+	await terminateLock(databaseUrl);
+	const reported = Date.now() + 5000;
+	while (!lost) {
+		assert.ok(Date.now() < reported, "the lock loss was not reported");
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	await assert.rejects(store.hasUsers(), DatabaseLockLostError);
+
+	const serving = await createTestDatabase();
+	const server = await start(tempDir(), { databaseUrl: serving });
+	t.after(() => server.close());
+	await terminateLock(serving);
+	const stopped = Date.now() + 5000;
+	let down = false;
+	while (!down) {
+		assert.ok(Date.now() < stopped, "the server kept answering");
+		try {
+			await fetch(`${server.url}${paths.session}`);
+		} catch {
+			down = true;
+		}
+		if (!down) await new Promise((resolve) => setTimeout(resolve, 20));
+	}
 });

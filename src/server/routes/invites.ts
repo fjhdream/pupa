@@ -114,7 +114,12 @@ export const inviteRoutes = (
 			if (late !== undefined) return late;
 			const now = new Date().toISOString();
 			await store.insertUser({ user, passwordHash }, now);
-			await store.acceptInvite(tokenHash, now);
+			if (!(await store.acceptInvite(tokenHash, now))) {
+				return {
+					kind: "invite_closed",
+					state: "accepted",
+				} satisfies Rejection;
+			}
 			await room.append(join(room.state(), user).events);
 			return undefined;
 		});
@@ -135,27 +140,44 @@ export const inviteRoutes = (
 	app.post(
 		`${inviteRoute}/accept`,
 		sessions.required(async (c, user) => {
-			const match = await found(c);
-			if (match === undefined) return notFound(c);
-			const { invite, inviter, tokenHash, room } = match;
-			const decision = acceptInvite(
-				room.state(),
-				user,
-				invite,
-				inviter,
-				new Date(),
-			);
-			if (!decision.ok) return refuse(c, decision.rejection);
-			await store.transaction(async () => {
-				await store.acceptInvite(tokenHash, new Date().toISOString());
-				await room.append(decision.events);
+			const token = InviteToken.safeParse(c.req.param("token"));
+			if (!token.success) return notFound(c);
+			const tokenHash = hashToken(token.data);
+			const outcome = await store.transaction(async () => {
+				const match = await read(tokenHash);
+				if (match === undefined) return { joined: false as const };
+				const decision = acceptInvite(
+					match.room.state(),
+					user,
+					match.invite,
+					match.inviter,
+					new Date(),
+				);
+				if (!decision.ok)
+					return { joined: false as const, rejection: decision.rejection };
+				if (!(await store.acceptInvite(tokenHash, new Date().toISOString()))) {
+					return {
+						joined: false as const,
+						rejection: {
+							kind: "invite_closed" as const,
+							state: "accepted" as const,
+						},
+					};
+				}
+				await match.room.append(decision.events);
+				return { joined: true as const, deliveryId: match.invite.deliveryId };
 			});
+			if (!outcome.joined) {
+				return outcome.rejection === undefined
+					? notFound(c)
+					: refuse(c, outcome.rejection);
+			}
 			log.info("invite.accepted", {
-				deliveryId: invite.deliveryId,
+				deliveryId: outcome.deliveryId,
 				userId: user.id,
 			});
 			return c.json({
-				deliveryId: invite.deliveryId,
+				deliveryId: outcome.deliveryId,
 			} satisfies z.infer<typeof AcceptedInvite>);
 		}),
 	);

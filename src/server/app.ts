@@ -46,6 +46,7 @@ export type AppOptions = {
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
+	onDatabaseLockLost?: () => void;
 };
 
 export type PupaApp = { app: Hono; close(): Promise<void> };
@@ -60,9 +61,16 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const log = options.log ?? createLogger();
 	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
-	const store = await openStore(options.databaseUrl);
+	const lost = {
+		stop: () => {
+			options.onDatabaseLockLost?.();
+		},
+	};
+	const store = await openStore(options.databaseUrl, {
+		onLockLost: () => lost.stop(),
+	});
 	try {
-		return await build(options, log, limits, store);
+		return await build(options, log, limits, store, lost);
 	} catch (error) {
 		await store.close();
 		throw error;
@@ -74,6 +82,7 @@ const build = async (
 	log: Logger,
 	limits: Limits,
 	store: Awaited<ReturnType<typeof openStore>>,
+	lost: { stop: () => void },
 ): Promise<PupaApp> => {
 	const rooms: Rooms = await openRooms({
 		dataDir: options.dataDir,
@@ -195,6 +204,10 @@ const build = async (
 		closing.abort();
 		await scheduler.shutdown();
 		await store.close();
+	};
+	lost.stop = () => {
+		closed ??= shutDown();
+		options.onDatabaseLockLost?.();
 	};
 
 	return {

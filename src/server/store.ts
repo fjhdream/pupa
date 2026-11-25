@@ -158,6 +158,14 @@ export class DatabaseInUseError extends Error {
 	}
 }
 
+export class DatabaseLockLostError extends Error {
+	override name = "DatabaseLockLostError";
+
+	constructor() {
+		super("The PostgreSQL advisory lock connection closed.");
+	}
+}
+
 export const databaseName = (databaseUrl: string) => {
 	try {
 		const name = new URL(databaseUrl).pathname.replace(/^\//, "");
@@ -207,7 +215,7 @@ export type Store = {
 	insertInvite(invite: InviteInsert): Promise<void>;
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
-	acceptInvite(tokenHash: string, at: string): Promise<void>;
+	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
 	closeInvitesFromNonAdmins(deliveryId: DeliveryId, at: string): Promise<void>;
 	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
 	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
@@ -262,7 +270,10 @@ const migrate = async (client: pg.PoolClient | pg.Client) => {
 
 type Transaction = { client: pg.PoolClient; depth: number };
 
-export const openStore = async (databaseUrl: string): Promise<Store> => {
+export const openStore = async (
+	databaseUrl: string,
+	options?: { onLockLost?: () => void },
+): Promise<Store> => {
 	const pool = new pg.Pool({
 		connectionString: databaseUrl,
 		max: 10,
@@ -273,7 +284,6 @@ export const openStore = async (databaseUrl: string): Promise<Store> => {
 		connectionString: databaseUrl,
 		application_name: "pupa-lock",
 	});
-	lock.on("error", () => undefined);
 	const release = async () => {
 		await lock.end().catch(() => undefined);
 		await pool.end().catch(() => undefined);
@@ -297,8 +307,20 @@ export const openStore = async (databaseUrl: string): Promise<Store> => {
 	const entered = new AsyncLocalStorage<true>();
 	let tail: Promise<void> = Promise.resolve();
 	let closed = false;
+	let lockLost = false;
+
+	const noteLockLost = () => {
+		if (closed || lockLost) return;
+		lockLost = true;
+		queueMicrotask(() => {
+			options?.onLockLost?.();
+		});
+	};
+	lock.on("error", noteLockLost);
+	lock.on("end", noteLockLost);
 
 	const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
+		if (lockLost) return Promise.reject(new DatabaseLockLostError());
 		if (entered.getStore() === true) return work();
 		const run = tail.then(() => entered.run(true, work));
 		tail = run.then(
@@ -309,6 +331,7 @@ export const openStore = async (databaseUrl: string): Promise<Store> => {
 	};
 
 	const query = (sql: string, params: unknown[] = []) => {
+		if (lockLost) return Promise.reject(new DatabaseLockLostError());
 		const current = tx.getStore();
 		return current === undefined
 			? pool.query(sql, params)
@@ -539,12 +562,12 @@ export const openStore = async (databaseUrl: string): Promise<Store> => {
 				),
 			),
 		acceptInvite: (tokenHash, at) =>
-			exclusive(async () => {
-				await query(
+			exclusive(() =>
+				changed(
 					"UPDATE invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
 					[at, tokenHash],
-				);
-			}),
+				),
+			),
 		closeInvitesFromNonAdmins: (deliveryId, at) =>
 			exclusive(async () => {
 				await query(
@@ -596,11 +619,10 @@ export const openStore = async (databaseUrl: string): Promise<Store> => {
 					[at, id, ownerId],
 				),
 			),
-		close: () =>
-			exclusive(async () => {
-				if (closed) return;
-				closed = true;
-				await release();
-			}),
+		close: async () => {
+			if (closed) return;
+			closed = true;
+			await release();
+		},
 	};
 };

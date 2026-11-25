@@ -630,3 +630,39 @@ test("an invite from someone who may no longer invite is closed, even when its r
 	assert.deepEqual(await deliveryIds(daveNow), [first.id]);
 	assert.equal((await view(pupa.app, fromAdmin.token)).state, "open");
 });
+
+test("two accepts of one invite add the person once", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const shared = await createDelivery(ana.client);
+	const bo = await inviteToJoin(pupa.app, ana.client, shared.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const own = await createDelivery(bo.client, { title: "Bo's" });
+	const { token } = await invite(bo.client, own.id, ana.user.email);
+
+	const [first, second] = await Promise.all([
+		ana.client.post(paths.acceptInvite(token)),
+		ana.client.post(paths.acceptInvite(token)),
+	]);
+	assert.deepEqual([first.status, second.status].sort(), [200, 410]);
+	const events = await readEvents(ana.client, own.id, (items) =>
+		items.some(
+			(event) =>
+				event.kind === "member.joined" &&
+				event.member.kind === "human" &&
+				event.member.userId === ana.user.id,
+		),
+	);
+	assert.equal(
+		events.filter(
+			(event) =>
+				event.kind === "member.joined" &&
+				event.member.kind === "human" &&
+				event.member.userId === ana.user.id,
+		).length,
+		1,
+	);
+});
