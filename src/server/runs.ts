@@ -25,7 +25,7 @@ import type { DeliveryRecord } from "./store.ts";
 export type RunTarget = {
 	readonly delivery: DeliveryRecord;
 	state(): RoomState;
-	append(bodies: readonly EventBody[]): TimelineEvent[];
+	append(bodies: readonly EventBody[]): Promise<TimelineEvent[]>;
 };
 
 export type RunRequest = {
@@ -197,16 +197,24 @@ export const createRunScheduler = ({
 		}
 		let open = true;
 		let recorded = 0;
+		const writes: Promise<unknown>[] = [];
+		let writeError: unknown;
 		const emit = (step: RunStep) => {
 			if (!open || signal.aborted || recorded > maxStepsPerRun) return;
 			recorded += 1;
-			room.append([
-				{
-					kind: "run.progress",
-					runId: run.id,
-					step: recorded > maxStepsPerRun ? stepsCut : step,
-				},
-			]);
+			writes.push(
+				room
+					.append([
+						{
+							kind: "run.progress",
+							runId: run.id,
+							step: recorded > maxStepsPerRun ? stepsCut : step,
+						},
+					])
+					.catch((error: unknown) => {
+						writeError ??= error;
+					}),
+			);
 		};
 		const settled = (async (): Promise<RunEnd> => {
 			try {
@@ -218,6 +226,11 @@ export const createRunScheduler = ({
 		})();
 		try {
 			const end = await Promise.race([settled, whenAborted(signal)]);
+			open = false;
+			await Promise.all(writes);
+			if (writeError !== undefined && !signal.aborted) {
+				return { kind: "failed", failure: failureOf(writeError) };
+			}
 			return signal.aborted || end === undefined ? { kind: "aborted" } : end;
 		} finally {
 			open = false;
@@ -232,13 +245,13 @@ export const createRunScheduler = ({
 	) => {
 		await Promise.race([previous, whenAborted(signal)]);
 		if (signal.aborted) {
-			room.append(finishRun(room.state(), run, { kind: "aborted" }));
+			await room.append(finishRun(room.state(), run, { kind: "aborted" }));
 			return;
 		}
-		room.append([{ kind: "run.started", runId: run.id }]);
+		await room.append([{ kind: "run.started", runId: run.id }]);
 		log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
 		const end = await invoke(room, run, signal);
-		room.append(finishRun(room.state(), run, end));
+		await room.append(finishRun(room.state(), run, end));
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,
 			runId: run.id,

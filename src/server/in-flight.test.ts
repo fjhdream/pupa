@@ -98,7 +98,7 @@ const writes: Array<{
 
 for (const { what, path, body, wrote } of writes) {
 	test(`a session revoked while ${what} waits for its body writes nothing`, async (t) => {
-		const pupa = startPupa();
+		const pupa = await startPupa();
 		t.after(() => pupa.close());
 		const ana = await setUpAdmin(pupa.app);
 		const delivery = await createDelivery(ana.client);

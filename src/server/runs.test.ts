@@ -22,7 +22,7 @@ test("a run stores its first 2000 steps on the server, then one note, and still 
 	const allEmitted = new Promise<void>((resolve) => {
 		emitted = resolve;
 	});
-	const pupa = startPupa({
+	const pupa = await startPupa({
 		runner: async (_request, emit) => {
 			for (const step of steps) emit(step);
 			emitted();

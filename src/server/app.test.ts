@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-	cpSync,
 	mkdirSync,
 	realpathSync,
 	statSync,
@@ -8,7 +7,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Delivery, DeliveryList, paths } from "../shared/api.ts";
@@ -16,7 +14,8 @@ import { newId } from "../shared/ids.ts";
 import { RunnerFailedError } from "./runner-failure.ts";
 import { createScriptedRunner, defaultScript } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
-import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
+import { DatabaseInUseError } from "./store.ts";
+import { cloneDatabase, createTestDatabase } from "./test-postgres.ts";
 import {
 	addAgent,
 	cancel,
@@ -70,7 +69,7 @@ const gatedRunner = () => {
 };
 
 const started = async (runner?: AgentRunner) => {
-	const pupa = startPupa({ runner });
+	const pupa = await startPupa({ runner });
 	const admin = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(admin.client);
 	return { pupa, admin, client: admin.client, delivery };
@@ -339,9 +338,14 @@ test("mentions of two agents run at the same time", {
 	}
 });
 
-test("a second server on a data dir in use refuses to start and changes nothing", async (t) => {
+test("a second server on a database in use refuses to start and changes nothing", async (t) => {
 	const dataDir = tempDir();
-	const first = startPupa({ runner: waitForAbort, dataDir, inMemory: false });
+	const databaseUrl = await createTestDatabase();
+	const first = await startPupa({
+		runner: waitForAbort,
+		dataDir,
+		databaseUrl,
+	});
 	t.after(() => first.close());
 	const { client } = await setUpAdmin(first.app);
 	const delivery = await createDelivery(client);
@@ -351,8 +355,8 @@ test("a second server on a data dir in use refuses to start and changes nothing"
 		events.some((event) => event.kind === "run.progress"),
 	);
 
-	assert.throws(
-		() => startPupa({ dataDir, inMemory: false }),
+	await assert.rejects(
+		() => startPupa({ dataDir: tempDir(), databaseUrl }),
 		DatabaseInUseError,
 	);
 
@@ -366,10 +370,9 @@ test("a second server on a data dir in use refuses to start and changes nothing"
 
 test("opening the data a crash left behind fails unfinished runs exactly once", async (t) => {
 	const crashedDir = tempDir();
-	const crashed = startPupa({
+	const crashed = await startPupa({
 		runner: waitForAbort,
 		dataDir: crashedDir,
-		inMemory: false,
 	});
 	t.after(() => crashed.close());
 	const admin = await setUpAdmin(crashed.app);
@@ -377,10 +380,9 @@ test("opening the data a crash left behind fails unfinished runs exactly once", 
 	await addAgent(admin.client, delivery.id, "claude");
 	await say(admin.client, delivery.id, "@claude long job");
 	await readEvents(admin.client, delivery.id, startedRuns(1));
-	const dataDir = tempDir();
-	cpSync(crashedDir, dataDir, { recursive: true });
+	const databaseUrl = await cloneDatabase(crashed.databaseUrl);
 
-	const restarted = startPupa({ dataDir, inMemory: false });
+	const restarted = await startPupa({ dataDir: tempDir(), databaseUrl });
 	const restartedClient = clientFor(restarted.app, admin.client.cookie);
 	const events = await readEvents(
 		restartedClient,
@@ -388,7 +390,7 @@ test("opening the data a crash left behind fails unfinished runs exactly once", 
 		finishedRuns(1),
 	);
 	await restarted.close();
-	const again = startPupa({ dataDir, inMemory: false });
+	const again = await startPupa({ dataDir: tempDir(), databaseUrl });
 	const againClient = clientFor(again.app, admin.client.cookie);
 	const marker = await say(againClient, delivery.id, "still here");
 	const replay = await readEvents(againClient, delivery.id, hasMessage(marker));
@@ -401,24 +403,6 @@ test("opening the data a crash left behind fails unfinished runs exactly once", 
 	assert.deepEqual(
 		replay.map((event) => event.kind),
 		[...events.map((event) => event.kind), "message.posted"],
-	);
-});
-
-test("a data directory from the single-user version is refused with a typed error", () => {
-	const dataDir = tempDir();
-	const legacy = new DatabaseSync(join(dataDir, "pupa.db"));
-	legacy.exec(
-		"CREATE TABLE deliveries (id TEXT PRIMARY KEY, title TEXT NOT NULL); INSERT INTO deliveries VALUES ('dlv_0000000000000000', 'Old');",
-	);
-	legacy.close();
-
-	assert.throws(
-		() => startPupa({ dataDir, inMemory: false }),
-		(error) => {
-			assert.ok(error instanceof LegacyDatabaseError);
-			assert.equal(error.version, 0);
-			return true;
-		},
 	);
 });
 
@@ -462,7 +446,7 @@ test("the event stream resumes from a cursor without gaps or duplicates", async 
 });
 
 test("lists deliveries newest first", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const { client } = await setUpAdmin(pupa.app);
 	const older = await createDelivery(client, { title: "Older" });
@@ -477,7 +461,7 @@ test("lists deliveries newest first", async (t) => {
 });
 
 test("a delivery's workspace is the directory its path really points at", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const { client } = await setUpAdmin(pupa.app);
 	const root = tempDir();
@@ -619,7 +603,7 @@ test("a server agent whose sandbox cannot start fails the run for that reason", 
 });
 
 test("a delivery without a named directory gets a fresh git repository to work in", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const admin = await setUpAdmin(pupa.app);
 

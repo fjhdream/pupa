@@ -5,11 +5,13 @@ import { test } from "node:test";
 import { loadConfig } from "./config.ts";
 
 const defaults = { port: 8787, dataDir: "./data" };
+const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
 
-test("uses the host's defaults when the environment sets nothing", () => {
-	assert.deepEqual(loadConfig({}, defaults), {
+test("uses the host's defaults when the environment sets nothing but the database", () => {
+	assert.deepEqual(loadConfig({ DATABASE_URL: databaseUrl }, defaults), {
 		port: 8787,
 		dataDir: resolve("./data"),
+		databaseUrl,
 		host: "127.0.0.1",
 		publicUrl: undefined,
 		isolation: {
@@ -20,7 +22,10 @@ test("uses the host's defaults when the environment sets nothing", () => {
 		},
 	});
 	assert.equal(
-		loadConfig({}, { port: 0, dataDir: "/tmp/pupa-user-data/data" }).port,
+		loadConfig(
+			{ DATABASE_URL: databaseUrl },
+			{ port: 0, dataDir: "/tmp/pupa-user-data/data" },
+		).port,
 		0,
 	);
 });
@@ -30,6 +35,7 @@ test("lets the environment override every default", () => {
 		loadConfig(
 			{
 				PORT: "4100",
+				DATABASE_URL: "postgresql://pupa:secret@db.example.com:5432/pupa",
 				PUPA_DATA_DIR: "/tmp/pupa-elsewhere",
 				PUPA_HOST: "0.0.0.0",
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
@@ -42,6 +48,7 @@ test("lets the environment override every default", () => {
 		{
 			port: 4100,
 			dataDir: "/tmp/pupa-elsewhere",
+			databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
 			host: "0.0.0.0",
 			publicUrl: new URL("https://pupa.example.com"),
 			isolation: {
@@ -55,27 +62,58 @@ test("lets the environment override every default", () => {
 });
 
 test("rejects a port the environment sets out of range", () => {
-	assert.throws(() => loadConfig({ PORT: "70000" }, defaults));
-	assert.throws(() => loadConfig({ PORT: "http" }, defaults));
+	assert.throws(() =>
+		loadConfig({ DATABASE_URL: databaseUrl, PORT: "70000" }, defaults),
+	);
+	assert.throws(() =>
+		loadConfig({ DATABASE_URL: databaseUrl, PORT: "http" }, defaults),
+	);
+});
+
+test("rejects a missing or non-postgres DATABASE_URL", () => {
+	assert.throws(() => loadConfig({}, defaults), {
+		name: "ConfigError",
+		message: "DATABASE_URL must be a postgres:// or postgresql:// URL.",
+	});
+	assert.throws(() =>
+		loadConfig({ DATABASE_URL: "mysql://localhost/pupa" }, defaults),
+	);
+	assert.throws(() => loadConfig({ DATABASE_URL: "" }, defaults));
 });
 
 test("rejects a public URL that is not http or https, and a relative path to read", () => {
 	assert.throws(() =>
-		loadConfig({ PUPA_PUBLIC_URL: "ftp://pupa.example.com" }, defaults),
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_PUBLIC_URL: "ftp://pupa.example.com" },
+			defaults,
+		),
 	);
 	assert.throws(() =>
-		loadConfig({ PUPA_AGENT_ALLOW_READ: "relative/dir" }, defaults),
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_READ: "relative/dir" },
+			defaults,
+		),
 	);
 });
 
 test("says which variable it rejects and what that variable must be", () => {
-	assert.throws(() => loadConfig({ PORT: "http" }, defaults), {
-		name: "ConfigError",
-		message: "PORT must be a whole number from 1 to 65535.",
-	});
+	assert.throws(
+		() => loadConfig({ DATABASE_URL: databaseUrl, PORT: "http" }, defaults),
+		{
+			name: "ConfigError",
+			message: "PORT must be a whole number from 1 to 65535.",
+		},
+	);
 	assert.throws(
 		() =>
-			loadConfig({ PORT: "0", PUPA_AGENT_ALLOW_ENV: "NOT-A-NAME" }, defaults),
+			loadConfig(
+				{
+					DATABASE_URL: databaseUrl,
+					PORT: "0",
+					PUPA_AGENT_ALLOW_ENV: "NOT-A-NAME",
+				},
+				defaults,
+			),
 		{
 			name: "ConfigError",
 			message:

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import pg from "pg";
 import { z } from "zod";
 import { ApiError, paths, Session, SignedIn } from "../shared/api.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -28,7 +27,7 @@ const sessionOf = async (response: Response) =>
 	Session.parse(await json(response));
 
 test("setup creates the administrator once and signs them in", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const anonymous = clientFor(pupa.app);
 
@@ -84,7 +83,9 @@ test("setup creates the administrator once and signs them in", async (t) => {
 });
 
 test("the session cookie is Secure when the public URL is https", async (t) => {
-	const pupa = startPupa({ publicUrl: new URL("https://pupa.example.com") });
+	const pupa = await startPupa({
+		publicUrl: new URL("https://pupa.example.com"),
+	});
 	t.after(() => pupa.close());
 	const [code] = setupCodesIn(pupa.logged);
 
@@ -110,7 +111,7 @@ test("the session cookie is Secure when the public URL is https", async (t) => {
 });
 
 test("login signs in, logout ends that session only", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const admin = await setUpAdmin(pupa.app);
 	const anonymous = clientFor(pupa.app);
@@ -148,7 +149,7 @@ test("login signs in, logout ends that session only", async (t) => {
 });
 
 test("signing in from a browser that is already signed in ends the session it had and closes its streams", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -193,7 +194,7 @@ const median = (values: number[]) =>
 	[...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 test("a wrong password and an unknown email look the same", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	await setUpAdmin(pupa.app);
 	const anonymous = clientFor(pupa.app);
@@ -228,7 +229,8 @@ test("a wrong password and an unknown email look the same", async (t) => {
 
 test("a server that other computers can reach asks for the setup code from its log", async (t) => {
 	const dataDir = tempDir();
-	const first = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	const databaseUrl = await createTestDatabase();
+	const first = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
 	const anonymous = clientFor(first.app);
 	const admin = {
 		email: "ana@example.com",
@@ -241,7 +243,7 @@ test("a server that other computers can reach asks for the setup code from its l
 		needsCode: true,
 	});
 	await first.close();
-	const second = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	const second = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
 	t.after(() => second.close());
 	const [old] = setupCodesIn(first.logged);
 	const codes = setupCodesIn(second.logged);
@@ -264,13 +266,15 @@ test("a server that other computers can reach asks for the setup code from its l
 		201,
 	);
 	await second.close();
-	const third = startPupa({ host: "0.0.0.0", dataDir, inMemory: false });
+	const third = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
 	t.after(() => third.close());
 	assert.deepEqual(setupCodesIn(third.logged), []);
 });
 
 test("a public URL alone makes setup ask for the code", async (t) => {
-	const pupa = startPupa({ publicUrl: new URL("http://192.168.1.20:8787") });
+	const pupa = await startPupa({
+		publicUrl: new URL("http://192.168.1.20:8787"),
+	});
 	t.after(() => pupa.close());
 
 	assert.equal(setupCodesIn(pupa.logged).length, 1);
@@ -301,7 +305,7 @@ type Timed = Awaited<ReturnType<typeof timedLogin>>;
 
 test("after five failures each sign-in for that email waits longer, and the right password still signs in", async (t) => {
 	const delay = { first: 400, max: 800 };
-	const pupa = startPupa({ limits: { signInDelayMs: delay } });
+	const pupa = await startPupa({ limits: { signInDelayMs: delay } });
 	t.after(() => pupa.close());
 	await setUpAdmin(pupa.app);
 	const anonymous = clientFor(pupa.app);
@@ -346,7 +350,9 @@ test("after five failures each sign-in for that email waits longer, and the righ
 });
 
 test("password checks beyond the queue are refused with 429", async (t) => {
-	const pupa = startPupa({ limits: { hashing: { concurrency: 1, queue: 1 } } });
+	const pupa = await startPupa({
+		limits: { hashing: { concurrency: 1, queue: 1 } },
+	});
 	t.after(() => pupa.close());
 	await setUpAdmin(pupa.app);
 
@@ -383,8 +389,7 @@ const sha256 = (text: string) =>
 	createHash("sha256").update(text).digest("hex");
 
 test("the database keeps hashes, never a password or a token", async (t) => {
-	const dataDir = tempDir();
-	const pupa = startPupa({ dataDir, inMemory: false });
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const admin = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(admin.client);
@@ -397,27 +402,44 @@ test("the database keeps hashes, never a password or a token", async (t) => {
 	const sessionToken = admin.client.cookie?.split("=")[1] ?? "";
 	await pupa.close();
 
-	const path = join(dataDir, "pupa.db");
-	const bytes = readFileSync(path).toString("latin1");
+	const db = new pg.Client({ connectionString: pupa.databaseUrl });
+	await db.connect();
+	t.after(() => db.end());
+	const dumped = await db.query<{ value: string | null }>(`
+		SELECT email AS value FROM users
+		UNION ALL SELECT display_name FROM users
+		UNION ALL SELECT password_hash FROM users
+		UNION ALL SELECT token_hash FROM sessions
+		UNION ALL SELECT title FROM deliveries
+		UNION ALL SELECT brief FROM deliveries
+		UNION ALL SELECT workspace_dir FROM deliveries
+		UNION ALL SELECT payload FROM events
+		UNION ALL SELECT token_hash FROM invites
+		UNION ALL SELECT email FROM invites
+		UNION ALL SELECT token_hash FROM machines
+		UNION ALL SELECT name FROM machines
+	`);
+	const bytes = dumped.rows.map((row) => row.value ?? "").join("\n");
 	for (const secret of [password, sessionToken, inviteToken, machineToken]) {
 		assert.ok(secret.length > 0);
 		assert.ok(!bytes.includes(secret), "a secret is stored in plain text");
 	}
-	const db = new DatabaseSync(path, { readOnly: true });
-	t.after(() => db.close());
-	const column = (sql: string) =>
-		z.object({ value: z.string() }).parse(db.prepare(sql).get()).value;
-	assert.match(column("SELECT password_hash AS value FROM users"), /^scrypt\$/);
+	const column = async (sql: string) =>
+		z.object({ value: z.string() }).parse((await db.query(sql)).rows[0]).value;
+	assert.match(
+		await column("SELECT password_hash AS value FROM users"),
+		/^scrypt\$/,
+	);
 	assert.equal(
-		column("SELECT token_hash AS value FROM sessions"),
+		await column("SELECT token_hash AS value FROM sessions"),
 		sha256(sessionToken),
 	);
 	assert.equal(
-		column("SELECT token_hash AS value FROM invites"),
+		await column("SELECT token_hash AS value FROM invites"),
 		sha256(inviteToken),
 	);
 	assert.equal(
-		column("SELECT token_hash AS value FROM machines"),
+		await column("SELECT token_hash AS value FROM machines"),
 		sha256(machineToken),
 	);
 });

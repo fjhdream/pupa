@@ -16,6 +16,7 @@ import { newId } from "../shared/ids.ts";
 import { createLogger } from "./log.ts";
 import { openRooms } from "./rooms.ts";
 import { openStore } from "./store.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 
 const dirs: string[] = [];
 after(() => {
@@ -37,19 +38,19 @@ const person = (name: string, isAdmin: boolean): User => ({
 	isAdmin,
 });
 
-const open = () => {
+const open = async () => {
 	const dataDir = tempDir();
-	const store = openStore(":memory:");
-	const rooms = openRooms({ dataDir, store, log: silent });
+	const store = await openStore(await createTestDatabase());
+	const rooms = await openRooms({ dataDir, store, log: silent });
 	return { dataDir, store, rooms };
 };
 
-test("a delivery without a chosen directory is created there and registered", (t) => {
-	const { dataDir, store, rooms } = open();
+test("a delivery without a chosen directory is created there and registered", async (t) => {
+	const { dataDir, store, rooms } = await open();
 	t.after(() => store.close());
 	const ana = person("ana", false);
 
-	const created = rooms.create(ana, {
+	const created = await rooms.create(ana, {
 		title: "Ship the beta",
 		brief: "notes",
 		workspaceDir: null,
@@ -67,20 +68,20 @@ test("a delivery without a chosen directory is created there and registered", (t
 	assert.equal(owner?.kind, "human");
 	assert.equal(owner?.kind === "human" ? owner.userId : undefined, ana.id);
 	assert.deepEqual(
-		store.deliveries().map((delivery) => delivery.id),
+		(await store.deliveries()).map((delivery) => delivery.id),
 		[created.delivery.id],
 	);
 });
 
-test("an administrator's workspace is the directory the path really points at", (t) => {
-	const { store, rooms } = open();
+test("an administrator's workspace is the directory the path really points at", async (t) => {
+	const { store, rooms } = await open();
 	t.after(() => store.close());
 	const root = tempDir();
 	mkdirSync(join(root, "repo", "nested"), { recursive: true });
 	mkdirSync(join(root, "repo", "project"));
 	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
 
-	const created = rooms.create(person("ana", true), {
+	const created = await rooms.create(person("ana", true), {
 		title: "Through a link",
 		brief: "",
 		workspaceDir: `${root}/link/../project`,
@@ -94,33 +95,33 @@ test("an administrator's workspace is the directory the path really points at", 
 	);
 });
 
-test("a workspace that is not a directory is refused and stores nothing", (t) => {
-	const { store, rooms } = open();
+test("a workspace that is not a directory is refused and stores nothing", async (t) => {
+	const { store, rooms } = await open();
 	t.after(() => store.close());
 	const admin = person("ana", true);
 	const file = join(tempDir(), "notes.txt");
 	writeFileSync(file, "x");
 
 	assert.deepEqual(
-		rooms.create(admin, { title: "File", brief: "", workspaceDir: file }),
+		await rooms.create(admin, { title: "File", brief: "", workspaceDir: file }),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
 	assert.deepEqual(
-		rooms.create(admin, {
+		await rooms.create(admin, {
 			title: "Relative",
 			brief: "",
 			workspaceDir: "relative/dir",
 		}),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
-	assert.deepEqual(store.deliveries(), []);
+	assert.deepEqual(await store.deliveries(), []);
 });
 
-test("someone who is not an administrator cannot choose a server directory", (t) => {
-	const { store, rooms } = open();
+test("someone who is not an administrator cannot choose a server directory", async (t) => {
+	const { store, rooms } = await open();
 	t.after(() => store.close());
 
-	const created = rooms.create(person("bo", false), {
+	const created = await rooms.create(person("bo", false), {
 		title: "Elsewhere",
 		brief: "",
 		workspaceDir: tempDir(),
@@ -129,17 +130,17 @@ test("someone who is not an administrator cannot choose a server directory", (t)
 	assert.equal(created.ok, false);
 	if (created.ok || created.kind !== "rejected") return;
 	assert.equal(created.rejection.kind, "admin_only");
-	assert.deepEqual(store.deliveries(), []);
+	assert.deepEqual(await store.deliveries(), []);
 });
 
-test("reopening the database fails runs the previous process left unfinished, once", (t) => {
+test("reopening the database fails runs the previous process left unfinished, once", async (t) => {
 	const dataDir = tempDir();
-	const databasePath = join(dataDir, "pupa.db");
+	const databaseUrl = await createTestDatabase();
 	const lines: string[] = [];
 	const log = createLogger((line) => lines.push(line));
-	const firstStore = openStore(databasePath);
-	const first = openRooms({ dataDir, store: firstStore, log });
-	const created = first.create(person("ana", true), {
+	const firstStore = await openStore(databaseUrl);
+	const first = await openRooms({ dataDir, store: firstStore, log });
+	const created = await first.create(person("ana", true), {
 		title: "Ship",
 		brief: "",
 		workspaceDir: null,
@@ -149,7 +150,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	const room = first.get(created.delivery.id);
 	assert.ok(room);
 	const runId = newId.run();
-	room.append([
+	await room.append([
 		{
 			kind: "run.queued",
 			run: {
@@ -160,12 +161,12 @@ test("reopening the database fails runs the previous process left unfinished, on
 		},
 		{ kind: "run.started", runId },
 	]);
-	firstStore.close();
+	await firstStore.close();
 
 	lines.length = 0;
-	const secondStore = openStore(databasePath);
+	const secondStore = await openStore(databaseUrl);
 	try {
-		const second = openRooms({ dataDir, store: secondStore, log });
+		const second = await openRooms({ dataDir, store: secondStore, log });
 		const restored = second.get(created.delivery.id)?.state().runs.get(runId);
 		assert.equal(restored?.status.kind, "finished");
 		if (restored?.status.kind === "finished") {
@@ -176,13 +177,13 @@ test("reopening the database fails runs the previous process left unfinished, on
 		}
 		assert.match(lines.join("\n"), /runs\.abandoned/);
 	} finally {
-		secondStore.close();
+		await secondStore.close();
 	}
 
 	lines.length = 0;
-	const thirdStore = openStore(databasePath);
+	const thirdStore = await openStore(databaseUrl);
 	t.after(() => thirdStore.close());
-	openRooms({ dataDir, store: thirdStore, log });
+	await openRooms({ dataDir, store: thirdStore, log });
 	assert.equal(
 		lines.some((line) => line.includes("runs.abandoned")),
 		false,

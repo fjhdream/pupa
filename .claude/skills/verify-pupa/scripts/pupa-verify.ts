@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, request } from "@playwright/test";
+import pg from "pg";
 import { z } from "zod";
 import {
 	askForToken,
@@ -69,6 +70,7 @@ const Instance = z.object({
 	port: z.number().int().positive(),
 	url: z.string().min(1),
 	fingerprint: z.string().min(1),
+	databaseUrl: z.string().min(1).optional(),
 	startedAt: z.string().min(1),
 	stoppedAt: z.string().nullable(),
 });
@@ -381,6 +383,7 @@ const launch = async (live: boolean) => {
 	mkdirSync(dataDirOf(runId), { recursive: true });
 	mkdirSync(artifactsOf(runId), { recursive: true });
 	mkdirSync(journeysDir, { recursive: true });
+	const databaseUrl = await freshDatabase(runId);
 	const log = openSync(join(runDirOf(runId), "server.log"), "a");
 	const child = spawn(
 		process.execPath,
@@ -397,6 +400,7 @@ const launch = async (live: boolean) => {
 				PORT: String(port),
 				PUPA_DATA_DIR: dataDirOf(runId),
 				PUPA_HOST: "127.0.0.1",
+				DATABASE_URL: databaseUrl,
 			}),
 		},
 	);
@@ -412,6 +416,7 @@ const launch = async (live: boolean) => {
 		port,
 		url,
 		fingerprint: launched,
+		databaseUrl,
 		startedAt: new Date().toISOString(),
 		stoppedAt: null,
 	};
@@ -436,6 +441,7 @@ const launch = async (live: boolean) => {
 	} catch (error) {
 		child.kill("SIGKILL");
 		writeInstance({ ...instance, stoppedAt: new Date().toISOString() });
+		await dropDatabase(runId).catch(() => undefined);
 		rmSync(dataDirOf(runId), { recursive: true, force: true });
 		throw error;
 	}
@@ -713,18 +719,63 @@ const machine = async (instance: Instance, given: string | undefined) => {
 	throw new Refusal(`The machine did not connect:\n${tailOf(logFile)}`);
 };
 
-const archiveStoredTimelines = (runId: string) => {
-	const database = join(dataDirOf(runId), "pupa.db");
-	if (!existsSync(database)) return 0;
-	const store = openStore(database);
+const archiveStoredTimelines = async (instance: Instance) => {
+	if (instance.databaseUrl === undefined) return 0;
+	const store = await openStore(instance.databaseUrl);
 	try {
-		const deliveries = store.deliveries();
+		const deliveries = await store.deliveries();
 		for (const delivery of deliveries) {
-			writeTimeline(runId, delivery.id, store.eventsAfter(delivery.id, 0));
+			writeTimeline(
+				instance.runId,
+				delivery.id,
+				await store.eventsAfter(delivery.id, 0),
+			);
 		}
 		return deliveries.length;
 	} finally {
-		store.close();
+		await store.close();
+	}
+};
+
+const adminDatabaseUrl = () => {
+	const url = process.env.DATABASE_URL?.trim() ?? "";
+	if (!/^postgres(ql)?:\/\//i.test(url)) {
+		throw new Refusal(
+			"Set DATABASE_URL to a postgres:// URL. `docker compose up -d` starts one at postgres://pupa:pupa@127.0.0.1:5432/pupa.",
+		);
+	}
+	return url;
+};
+
+const databaseNameFor = (runId: string) =>
+	`pupa_verify_${runId.replaceAll("-", "_")}`;
+
+const freshDatabase = async (runId: string) => {
+	const admin = adminDatabaseUrl();
+	const name = databaseNameFor(runId);
+	const client = new pg.Client({ connectionString: admin });
+	await client.connect();
+	try {
+		await client.query(`CREATE DATABASE ${name}`);
+	} finally {
+		await client.end();
+	}
+	const url = new URL(admin);
+	url.pathname = `/${name}`;
+	return url.toString();
+};
+
+const dropDatabase = async (runId: string) => {
+	const admin = process.env.DATABASE_URL?.trim();
+	if (admin === undefined || !/^postgres(ql)?:\/\//i.test(admin)) return;
+	const client = new pg.Client({ connectionString: admin });
+	await client.connect();
+	try {
+		await client.query(
+			`DROP DATABASE IF EXISTS ${databaseNameFor(runId)} WITH (FORCE)`,
+		);
+	} finally {
+		await client.end();
 	}
 };
 
@@ -758,16 +809,17 @@ const stop = async (instance: Instance) => {
 			await waitUntilGone(instance, 30);
 		}
 	}
-	const saved = (() => {
+	const saved = await (async () => {
 		try {
-			return archiveStoredTimelines(instance.runId);
+			return await archiveStoredTimelines(instance);
 		} catch (error) {
 			if (!(error instanceof DatabaseInUseError)) throw error;
 			throw new Refusal(
-				`A server still holds ${rel(dataDirOf(instance.runId))}. Nothing was deleted.`,
+				`A server still holds the database for ${instance.runId}. Nothing was deleted.`,
 			);
 		}
 	})();
+	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });
 	writeInstance({

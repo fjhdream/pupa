@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createLogger } from "../src/server/log.ts";
 import { startServer } from "../src/server/start.ts";
+import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { e2e } from "./contract.ts";
 import { scriptedRunners } from "./runners.ts";
 
@@ -20,8 +21,11 @@ const dataDir = givenDataDir ?? mkdtempSync(join(tmpdir(), "pupa-e2e-"));
 
 const eventStreams = new Set<{ destroy(): unknown }>();
 
+const databaseUrl = process.env.DATABASE_URL ?? (await createTestDatabase());
+
 const server = await startServer({
 	dataDir,
+	databaseUrl,
 	port,
 	runners: scriptedRunners,
 	log: given.log ? createLogger() : createLogger(() => {}),

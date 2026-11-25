@@ -1,4 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
 import { z } from "zod";
 import { Delivery, DisplayName, Email, type User } from "../shared/api.ts";
 import {
@@ -8,57 +12,13 @@ import {
 } from "../shared/events.ts";
 import { DeliveryId, MachineId, UserId } from "../shared/ids.ts";
 
-const schemaVersion = 2;
+// Rooms, the run scheduler, and machine connections live in this process.
+// The lock is held on a dedicated connection until the process exits, so a
+// second server cannot share the database and diverge from that memory.
+const advisoryLockKey1 = 1_482_186_561;
+const advisoryLockKey2 = 1;
 
-const schema = `
-CREATE TABLE users (
-	id TEXT PRIMARY KEY,
-	email TEXT NOT NULL UNIQUE,
-	display_name TEXT NOT NULL,
-	password_hash TEXT NOT NULL,
-	is_admin INTEGER NOT NULL,
-	created_at TEXT NOT NULL
-);
-CREATE TABLE sessions (
-	token_hash TEXT PRIMARY KEY,
-	user_id TEXT NOT NULL REFERENCES users (id),
-	created_at TEXT NOT NULL,
-	expires_at TEXT NOT NULL
-);
-CREATE TABLE deliveries (
-	id TEXT PRIMARY KEY,
-	title TEXT NOT NULL,
-	brief TEXT NOT NULL,
-	workspace_dir TEXT NOT NULL,
-	owner_id TEXT NOT NULL,
-	created_at TEXT NOT NULL
-);
-CREATE TABLE events (
-	delivery_id TEXT NOT NULL REFERENCES deliveries (id),
-	seq INTEGER NOT NULL,
-	at TEXT NOT NULL,
-	payload TEXT NOT NULL,
-	PRIMARY KEY (delivery_id, seq)
-);
-CREATE TABLE invites (
-	token_hash TEXT PRIMARY KEY,
-	delivery_id TEXT NOT NULL REFERENCES deliveries (id),
-	email TEXT NOT NULL,
-	created_by TEXT NOT NULL REFERENCES users (id),
-	created_at TEXT NOT NULL,
-	expires_at TEXT NOT NULL,
-	accepted_at TEXT
-);
-CREATE TABLE machines (
-	id TEXT PRIMARY KEY,
-	owner_id TEXT NOT NULL REFERENCES users (id),
-	name TEXT NOT NULL,
-	token_hash TEXT NOT NULL UNIQUE,
-	created_at TEXT NOT NULL,
-	revoked_at TEXT
-);
-PRAGMA user_version = ${schemaVersion};
-`;
+const migrationsDir = fileURLToPath(new URL("./migrations/", import.meta.url));
 
 export type Account = { user: User; passwordHash: string };
 
@@ -91,7 +51,7 @@ const UserRow = z
 		email: Email,
 		display_name: DisplayName,
 		password_hash: z.string(),
-		is_admin: z.number(),
+		is_admin: z.boolean(),
 	})
 	.transform(
 		(row): Account => ({
@@ -99,7 +59,7 @@ const UserRow = z
 				id: row.id,
 				email: row.email,
 				displayName: row.display_name,
-				isAdmin: row.is_admin === 1,
+				isAdmin: row.is_admin,
 			},
 			passwordHash: row.password_hash,
 		}),
@@ -186,283 +146,483 @@ const EventRow = z
 	);
 
 const TokenHashRow = z.object({ token_hash: z.string() });
-const VersionRow = z.object({ user_version: z.number() });
 const CountRow = z.object({ count: z.number() });
-
-const sqliteBusy = 5;
 
 export class DatabaseInUseError extends Error {
 	override name = "DatabaseInUseError";
-	readonly path: string;
+	readonly database: string;
 
-	constructor(path: string) {
-		super(`Another process holds the database at ${path}.`);
-		this.path = path;
+	constructor(database: string) {
+		super(`Another process holds the PostgreSQL database ${database}.`);
+		this.database = database;
 	}
 }
 
-export class LegacyDatabaseError extends Error {
-	override name = "LegacyDatabaseError";
-	readonly path: string;
-	readonly version: number;
+export class DatabaseLockLostError extends Error {
+	override name = "DatabaseLockLostError";
 
-	constructor(path: string, version: number) {
-		super(
-			`The database at ${path} has schema version ${version}, and this Pupa needs version ${schemaVersion}.`,
-		);
-		this.path = path;
-		this.version = version;
+	constructor() {
+		super("The PostgreSQL advisory lock connection closed.");
 	}
 }
 
-const isBusy = (error: unknown) =>
-	error instanceof Error && "errcode" in error && error.errcode === sqliteBusy;
-
-const prepareSchema = (db: DatabaseSync, path: string) => {
-	db.exec("BEGIN IMMEDIATE");
+export const databaseName = (databaseUrl: string) => {
 	try {
-		const { user_version: version } = VersionRow.parse(
-			db.prepare("PRAGMA user_version").get(),
-		);
-		if (version !== schemaVersion) {
-			const { count } = CountRow.parse(
-				db.prepare("SELECT count(*) AS count FROM sqlite_master").get(),
-			);
-			if (count > 0) throw new LegacyDatabaseError(path, version);
-			db.exec(schema);
-		}
-		db.exec("COMMIT");
-	} catch (error) {
-		if (db.isTransaction) db.exec("ROLLBACK");
-		throw error;
+		const name = new URL(databaseUrl).pathname.replace(/^\//, "");
+		return name === "" ? "postgres" : decodeURIComponent(name);
+	} catch {
+		return "postgres";
 	}
 };
 
-const openExclusive = (path: string) => {
-	const db = new DatabaseSync(path);
-	try {
-		db.exec(
-			"PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;",
-		);
-		prepareSchema(db, path);
-		return db;
-	} catch (error) {
-		db.close();
-		throw isBusy(error) ? new DatabaseInUseError(path) : error;
-	}
+type Session = {
+	tokenHash: string;
+	userId: UserId;
+	createdAt: string;
+	expiresAt: string;
 };
 
-export type Store = ReturnType<typeof openStore>;
+type InviteInsert = {
+	tokenHash: string;
+	deliveryId: DeliveryId;
+	email: Email;
+	createdBy: UserId;
+	createdAt: string;
+	expiresAt: string;
+};
 
-export const openStore = (path: string) => {
-	const db = openExclusive(path);
+export type Store = {
+	transaction<T>(work: () => Promise<T>): Promise<T>;
+	hasUsers(): Promise<boolean>;
+	insertUser(account: Account, createdAt: string): Promise<void>;
+	accountByEmail(email: Email): Promise<Account | undefined>;
+	accountById(id: UserId): Promise<Account | undefined>;
+	users(): Promise<User[]>;
+	setPasswordHash(id: UserId, passwordHash: string): Promise<void>;
+	replacePasswordHash(
+		id: UserId,
+		verified: string,
+		next: string,
+	): Promise<boolean>;
+	insertSession(session: Session): Promise<void>;
+	userBySession(tokenHash: string, now: string): Promise<User | undefined>;
+	deleteSession(tokenHash: string): Promise<void>;
+	deleteSessionsOf(userId: UserId, keep: string | null): Promise<string[]>;
+	insertDelivery(delivery: DeliveryRecord): Promise<void>;
+	deliveries(): Promise<DeliveryRecord[]>;
+	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
+	eventsAfter(deliveryId: DeliveryId, seq: number): Promise<TimelineEvent[]>;
+	insertInvite(invite: InviteInsert): Promise<void>;
+	invite(tokenHash: string): Promise<Invite | undefined>;
+	inviterOf(tokenHash: string): Promise<Account | undefined>;
+	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
+	closeInvitesFromNonAdmins(deliveryId: DeliveryId, at: string): Promise<void>;
+	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
+	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
+	machine(id: MachineId): Promise<MachineRecord | undefined>;
+	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
+	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
+	close(): Promise<void>;
+};
 
-	const statements = {
-		countUsers: db.prepare("SELECT count(*) AS count FROM users"),
-		insertUser: db.prepare(
-			"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		),
-		userByEmail: db.prepare("SELECT * FROM users WHERE email = ?"),
-		userById: db.prepare("SELECT * FROM users WHERE id = ?"),
-		users: db.prepare("SELECT * FROM users ORDER BY created_at, rowid"),
-		setPasswordHash: db.prepare(
-			"UPDATE users SET password_hash = ? WHERE id = ?",
-		),
-		replacePasswordHash: db.prepare(
-			"UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
-		),
-		insertSession: db.prepare(
-			"INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		),
-		userBySession: db.prepare(
-			"SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
-		),
-		deleteSession: db.prepare("DELETE FROM sessions WHERE token_hash = ?"),
-		deleteSessionsOf: db.prepare(
-			"DELETE FROM sessions WHERE user_id = ? AND token_hash IS NOT ? RETURNING token_hash",
-		),
-		insertDelivery: db.prepare(
-			"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		),
-		deliveries: db.prepare(
-			"SELECT * FROM deliveries ORDER BY created_at DESC, rowid DESC",
-		),
-		insertEvent: db.prepare(
-			"INSERT INTO events (delivery_id, seq, at, payload) VALUES (?, ?, ?, ?)",
-		),
-		eventsAfter: db.prepare(
-			"SELECT * FROM events WHERE delivery_id = ? AND seq > ? ORDER BY seq",
-		),
-		insertInvite: db.prepare(
-			"INSERT INTO invites (token_hash, delivery_id, email, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-		),
-		invite: db.prepare(
-			"SELECT invites.*, deliveries.title AS delivery_title, users.display_name AS inviter_name FROM invites JOIN deliveries ON deliveries.id = invites.delivery_id JOIN users ON users.id = invites.created_by WHERE invites.token_hash = ?",
-		),
-		inviterOf: db.prepare(
-			"SELECT users.* FROM invites JOIN users ON users.id = invites.created_by WHERE invites.token_hash = ?",
-		),
-		acceptInvite: db.prepare(
-			"UPDATE invites SET accepted_at = ? WHERE token_hash = ? AND accepted_at IS NULL",
-		),
-		closeInvitesFromNonAdmins: db.prepare(
-			"UPDATE invites SET expires_at = ? WHERE delivery_id = ? AND accepted_at IS NULL AND expires_at > ? AND created_by IN (SELECT id FROM users WHERE is_admin = 0)",
-		),
-		insertMachine: db.prepare(
-			"INSERT INTO machines (id, owner_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
-		),
-		machinesOf: db.prepare(
-			"SELECT * FROM machines WHERE owner_id = ? AND revoked_at IS NULL ORDER BY created_at, rowid",
-		),
-		machine: db.prepare(
-			"SELECT * FROM machines WHERE id = ? AND revoked_at IS NULL",
-		),
-		machineByToken: db.prepare(
-			"SELECT * FROM machines WHERE token_hash = ? AND revoked_at IS NULL",
-		),
-		revokeMachine: db.prepare(
-			"UPDATE machines SET revoked_at = ? WHERE id = ? AND owner_id = ? AND revoked_at IS NULL",
-		),
-	};
+const userColumns =
+	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
 
-	const transaction = <T>(work: () => T): T => {
-		db.exec("SAVEPOINT tx");
+const migrations = () =>
+	readdirSync(migrationsDir)
+		.filter((name) => /^\d+_.*\.sql$/.test(name))
+		.sort()
+		.map((name) => ({
+			version: Number(name.split("_")[0]),
+			sql: readFileSync(join(migrationsDir, name), "utf8"),
+		}));
+
+const migrate = async (client: pg.PoolClient | pg.Client) => {
+	await client.query(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version integer PRIMARY KEY,
+			applied_at text NOT NULL
+		)
+	`);
+	const applied = new Set(
+		(
+			await client.query<{ version: number }>(
+				"SELECT version FROM schema_migrations",
+			)
+		).rows.map((row) => row.version),
+	);
+	for (const migration of migrations()) {
+		if (applied.has(migration.version)) continue;
+		await client.query("BEGIN");
 		try {
-			const result = work();
-			db.exec("RELEASE tx");
-			return result;
+			await client.query(migration.sql);
+			await client.query(
+				"INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
+				[migration.version, new Date().toISOString()],
+			);
+			await client.query("COMMIT");
 		} catch (error) {
-			db.exec("ROLLBACK TO tx; RELEASE tx");
+			await client.query("ROLLBACK");
 			throw error;
 		}
+	}
+};
+
+type Transaction = { client: pg.PoolClient; depth: number };
+
+export const openStore = async (
+	databaseUrl: string,
+	options?: { onLockLost?: () => void },
+): Promise<Store> => {
+	const pool = new pg.Pool({
+		connectionString: databaseUrl,
+		max: 10,
+		application_name: "pupa",
+	});
+	pool.on("error", () => undefined);
+	const lock = new pg.Client({
+		connectionString: databaseUrl,
+		application_name: "pupa-lock",
+	});
+	const release = async () => {
+		await lock.end().catch(() => undefined);
+		await pool.end().catch(() => undefined);
+	};
+	try {
+		await lock.connect();
+		const locked = await lock.query<{ locked: boolean }>(
+			"SELECT pg_try_advisory_lock($1, $2) AS locked",
+			[advisoryLockKey1, advisoryLockKey2],
+		);
+		if (locked.rows[0]?.locked !== true) {
+			throw new DatabaseInUseError(databaseName(databaseUrl));
+		}
+		await migrate(lock);
+	} catch (error) {
+		await release();
+		throw error;
+	}
+
+	const tx = new AsyncLocalStorage<Transaction>();
+	const entered = new AsyncLocalStorage<true>();
+	let tail: Promise<void> = Promise.resolve();
+	let closed = false;
+	let lockLost = false;
+
+	const noteLockLost = () => {
+		if (closed || lockLost) return;
+		lockLost = true;
+		queueMicrotask(() => {
+			options?.onLockLost?.();
+		});
+	};
+	lock.on("error", noteLockLost);
+	lock.on("end", noteLockLost);
+
+	const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
+		if (lockLost) return Promise.reject(new DatabaseLockLostError());
+		if (entered.getStore() === true) return work();
+		const run = tail.then(() => entered.run(true, work));
+		tail = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
 	};
 
-	const optional = <T>(
-		row: unknown,
+	const query = (sql: string, params: unknown[] = []) => {
+		if (lockLost) return Promise.reject(new DatabaseLockLostError());
+		const current = tx.getStore();
+		return current === undefined
+			? pool.query(sql, params)
+			: current.client.query(sql, params);
+	};
+
+	const one = async <T>(
+		sql: string,
+		params: unknown[],
 		parse: (row: unknown) => T,
-	): T | undefined => (row === undefined ? undefined : parse(row));
+	): Promise<T | undefined> => {
+		const row = (await query(sql, params)).rows[0];
+		return row === undefined ? undefined : parse(row);
+	};
+
+	const many = async <T>(
+		sql: string,
+		params: unknown[],
+		parse: (row: unknown) => T,
+	): Promise<T[]> => (await query(sql, params)).rows.map(parse);
+
+	const changed = async (sql: string, params: unknown[]) =>
+		((await query(sql, params)).rowCount ?? 0) > 0;
+
+	const transaction = <T>(work: () => Promise<T>): Promise<T> =>
+		exclusive(async () => {
+			const current = tx.getStore();
+			if (current !== undefined) {
+				const name = `pupa_${current.depth}`;
+				current.depth += 1;
+				try {
+					await current.client.query(`SAVEPOINT ${name}`);
+					try {
+						const result = await work();
+						await current.client.query(`RELEASE SAVEPOINT ${name}`);
+						return result;
+					} catch (error) {
+						await current.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
+						await current.client.query(`RELEASE SAVEPOINT ${name}`);
+						throw error;
+					}
+				} finally {
+					current.depth -= 1;
+				}
+			}
+			const client = await pool.connect();
+			const state: Transaction = { client, depth: 0 };
+			try {
+				await client.query("BEGIN");
+				try {
+					const result = await tx.run(state, work);
+					await client.query("COMMIT");
+					return result;
+				} catch (error) {
+					await client.query("ROLLBACK");
+					throw error;
+				}
+			} finally {
+				client.release();
+			}
+		});
 
 	return {
 		transaction,
-		hasUsers: () => CountRow.parse(statements.countUsers.get()).count > 0,
-		insertUser: ({ user, passwordHash }: Account, createdAt: string) => {
-			statements.insertUser.run(
-				user.id,
-				user.email,
-				user.displayName,
-				passwordHash,
-				user.isAdmin ? 1 : 0,
-				createdAt,
-			);
-		},
-		accountByEmail: (email: Email): Account | undefined =>
-			optional(statements.userByEmail.get(email), (row) => UserRow.parse(row)),
-		accountById: (id: UserId): Account | undefined =>
-			optional(statements.userById.get(id), (row) => UserRow.parse(row)),
-		users: (): User[] =>
-			statements.users.all().map((row) => UserRow.parse(row).user),
-		setPasswordHash: (id: UserId, passwordHash: string) => {
-			statements.setPasswordHash.run(passwordHash, id);
-		},
-		replacePasswordHash: (id: UserId, verified: string, next: string) =>
-			Number(statements.replacePasswordHash.run(next, id, verified).changes) >
-			0,
-		insertSession: (session: {
-			tokenHash: string;
-			userId: UserId;
-			createdAt: string;
-			expiresAt: string;
-		}) => {
-			statements.insertSession.run(
-				session.tokenHash,
-				session.userId,
-				session.createdAt,
-				session.expiresAt,
-			);
-		},
-		userBySession: (tokenHash: string, now: string): User | undefined =>
-			optional(
-				statements.userBySession.get(tokenHash, now),
-				(row) => UserRow.parse(row).user,
+		hasUsers: () =>
+			exclusive(async () => {
+				const count = CountRow.parse(
+					(await query("SELECT count(*)::int AS count FROM users")).rows[0],
+				).count;
+				return count > 0;
+			}),
+		insertUser: (account, createdAt) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+					[
+						account.user.id,
+						account.user.email,
+						account.user.displayName,
+						account.passwordHash,
+						account.user.isAdmin,
+						createdAt,
+					],
+				);
+			}),
+		accountByEmail: (email) =>
+			exclusive(() =>
+				one(
+					`SELECT ${userColumns} FROM users WHERE email = $1`,
+					[email],
+					(row) => UserRow.parse(row),
+				),
 			),
-		deleteSession: (tokenHash: string) => {
-			statements.deleteSession.run(tokenHash);
-		},
-		deleteSessionsOf: (userId: UserId, keep: string | null): string[] =>
-			statements.deleteSessionsOf
-				.all(userId, keep)
-				.map((row) => TokenHashRow.parse(row).token_hash),
-		insertDelivery: (delivery: DeliveryRecord) => {
-			statements.insertDelivery.run(
-				delivery.id,
-				delivery.title,
-				delivery.brief,
-				delivery.workspaceDir,
-				delivery.ownerId,
-				delivery.createdAt,
-			);
-		},
-		deliveries: (): DeliveryRecord[] =>
-			statements.deliveries.all().map((row) => DeliveryRow.parse(row)),
-		insertEvents: (events: readonly TimelineEvent[]) => {
-			transaction(() => {
+		accountById: (id) =>
+			exclusive(() =>
+				one(`SELECT ${userColumns} FROM users WHERE id = $1`, [id], (row) =>
+					UserRow.parse(row),
+				),
+			),
+		users: () =>
+			exclusive(async () =>
+				(
+					await many(
+						`SELECT ${userColumns} FROM users ORDER BY users.created_at, users.row_id`,
+						[],
+						(row) => UserRow.parse(row),
+					)
+				).map((account) => account.user),
+			),
+		setPasswordHash: (id, passwordHash) =>
+			exclusive(async () => {
+				await query("UPDATE users SET password_hash = $1 WHERE id = $2", [
+					passwordHash,
+					id,
+				]);
+			}),
+		replacePasswordHash: (id, verified, next) =>
+			exclusive(() =>
+				changed(
+					"UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash = $3",
+					[next, id, verified],
+				),
+			),
+		insertSession: (session) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)",
+					[
+						session.tokenHash,
+						session.userId,
+						session.createdAt,
+						session.expiresAt,
+					],
+				);
+			}),
+		userBySession: (tokenHash, now) =>
+			exclusive(async () => {
+				const account = await one(
+					`SELECT ${userColumns} FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = $1 AND sessions.expires_at > $2`,
+					[tokenHash, now],
+					(row) => UserRow.parse(row),
+				);
+				return account?.user;
+			}),
+		deleteSession: (tokenHash) =>
+			exclusive(async () => {
+				await query("DELETE FROM sessions WHERE token_hash = $1", [tokenHash]);
+			}),
+		deleteSessionsOf: (userId, keep) =>
+			exclusive(() =>
+				many(
+					"DELETE FROM sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2 RETURNING token_hash",
+					[userId, keep],
+					(row) => TokenHashRow.parse(row).token_hash,
+				),
+			),
+		insertDelivery: (delivery) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+					[
+						delivery.id,
+						delivery.title,
+						delivery.brief,
+						delivery.workspaceDir,
+						delivery.ownerId,
+						delivery.createdAt,
+					],
+				);
+			}),
+		deliveries: () =>
+			exclusive(() =>
+				many(
+					"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries ORDER BY created_at DESC, row_id DESC",
+					[],
+					(row) => DeliveryRow.parse(row),
+				),
+			),
+		insertEvents: (events) => {
+			const write = async () => {
 				for (const { deliveryId, seq, at, ...body } of events) {
-					statements.insertEvent.run(deliveryId, seq, at, JSON.stringify(body));
+					await query(
+						"INSERT INTO events (delivery_id, seq, at, payload) VALUES ($1, $2, $3, $4)",
+						[deliveryId, seq, at, JSON.stringify(body)],
+					);
 				}
-			});
+			};
+			return tx.getStore() === undefined
+				? transaction(write)
+				: exclusive(write);
 		},
-		eventsAfter: (deliveryId: DeliveryId, seq: number): TimelineEvent[] =>
-			statements.eventsAfter
-				.all(deliveryId, seq)
-				.map((row) => EventRow.parse(row)),
-		insertInvite: (invite: {
-			tokenHash: string;
-			deliveryId: DeliveryId;
-			email: Email;
-			createdBy: UserId;
-			createdAt: string;
-			expiresAt: string;
-		}) => {
-			statements.insertInvite.run(
-				invite.tokenHash,
-				invite.deliveryId,
-				invite.email,
-				invite.createdBy,
-				invite.createdAt,
-				invite.expiresAt,
-			);
-		},
-		invite: (tokenHash: string): Invite | undefined =>
-			optional(statements.invite.get(tokenHash), (row) => InviteRow.parse(row)),
-		inviterOf: (tokenHash: string): Account | undefined =>
-			optional(statements.inviterOf.get(tokenHash), (row) =>
-				UserRow.parse(row),
+		eventsAfter: (deliveryId, seq) =>
+			exclusive(() =>
+				many(
+					"SELECT delivery_id, seq, at, payload FROM events WHERE delivery_id = $1 AND seq > $2 ORDER BY seq",
+					[deliveryId, seq],
+					(row) => EventRow.parse(row),
+				),
 			),
-		acceptInvite: (tokenHash: string, at: string) => {
-			statements.acceptInvite.run(at, tokenHash);
-		},
-		closeInvitesFromNonAdmins: (deliveryId: DeliveryId, at: string) => {
-			statements.closeInvitesFromNonAdmins.run(at, deliveryId, at);
-		},
-		insertMachine: (machine: MachineRecord, tokenHash: string) => {
-			statements.insertMachine.run(
-				machine.id,
-				machine.ownerId,
-				machine.name,
-				tokenHash,
-				machine.createdAt,
-			);
-		},
-		machinesOf: (ownerId: UserId): MachineRecord[] =>
-			statements.machinesOf.all(ownerId).map((row) => MachineRow.parse(row)),
-		machine: (id: MachineId): MachineRecord | undefined =>
-			optional(statements.machine.get(id), (row) => MachineRow.parse(row)),
-		machineByToken: (tokenHash: string): MachineRecord | undefined =>
-			optional(statements.machineByToken.get(tokenHash), (row) =>
-				MachineRow.parse(row),
+		insertInvite: (invite) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO invites (token_hash, delivery_id, email, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
+					[
+						invite.tokenHash,
+						invite.deliveryId,
+						invite.email,
+						invite.createdBy,
+						invite.createdAt,
+						invite.expiresAt,
+					],
+				);
+			}),
+		invite: (tokenHash) =>
+			exclusive(() =>
+				one(
+					"SELECT invites.*, deliveries.title AS delivery_title, users.display_name AS inviter_name FROM invites JOIN deliveries ON deliveries.id = invites.delivery_id JOIN users ON users.id = invites.created_by WHERE invites.token_hash = $1",
+					[tokenHash],
+					(row) => InviteRow.parse(row),
+				),
 			),
-		revokeMachine: (id: MachineId, ownerId: UserId, at: string): boolean =>
-			Number(statements.revokeMachine.run(at, id, ownerId).changes) > 0,
-		close: () => db.close(),
+		inviterOf: (tokenHash) =>
+			exclusive(() =>
+				one(
+					`SELECT ${userColumns} FROM invites JOIN users ON users.id = invites.created_by WHERE invites.token_hash = $1`,
+					[tokenHash],
+					(row) => UserRow.parse(row),
+				),
+			),
+		acceptInvite: (tokenHash, at) =>
+			exclusive(() =>
+				changed(
+					"UPDATE invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
+					[at, tokenHash],
+				),
+			),
+		closeInvitesFromNonAdmins: (deliveryId, at) =>
+			exclusive(async () => {
+				await query(
+					"UPDATE invites SET expires_at = $1 WHERE delivery_id = $2 AND accepted_at IS NULL AND expires_at > $3 AND created_by IN (SELECT id FROM users WHERE is_admin = false)",
+					[at, deliveryId, at],
+				);
+			}),
+		insertMachine: (machine, tokenHash) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO machines (id, owner_id, name, token_hash, created_at) VALUES ($1, $2, $3, $4, $5)",
+					[
+						machine.id,
+						machine.ownerId,
+						machine.name,
+						tokenHash,
+						machine.createdAt,
+					],
+				);
+			}),
+		machinesOf: (ownerId) =>
+			exclusive(() =>
+				many(
+					"SELECT id, owner_id, name, created_at FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id",
+					[ownerId],
+					(row) => MachineRow.parse(row),
+				),
+			),
+		machine: (id) =>
+			exclusive(() =>
+				one(
+					"SELECT id, owner_id, name, created_at FROM machines WHERE id = $1 AND revoked_at IS NULL",
+					[id],
+					(row) => MachineRow.parse(row),
+				),
+			),
+		machineByToken: (tokenHash) =>
+			exclusive(() =>
+				one(
+					"SELECT id, owner_id, name, created_at FROM machines WHERE token_hash = $1 AND revoked_at IS NULL",
+					[tokenHash],
+					(row) => MachineRow.parse(row),
+				),
+			),
+		revokeMachine: (id, ownerId, at) =>
+			exclusive(() =>
+				changed(
+					"UPDATE machines SET revoked_at = $1 WHERE id = $2 AND owner_id = $3 AND revoked_at IS NULL",
+					[at, id, ownerId],
+				),
+			),
+		close: async () => {
+			if (closed) return;
+			closed = true;
+			await release();
+		},
 	};
 };

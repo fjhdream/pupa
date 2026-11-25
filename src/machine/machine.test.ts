@@ -52,7 +52,7 @@ const setUp = async (
 		app: Hono,
 	) => Response | Promise<Response> | undefined,
 ) => {
-	const pupa = startPupa({ runner: refuseOnServer });
+	const pupa = await startPupa({ runner: refuseOnServer });
 	const server = await listen(pupa.app, (request) =>
 		intercept?.(request, pupa.app),
 	);
@@ -953,7 +953,7 @@ test("a step batch whose acknowledgement was lost is recorded once", {
 });
 
 test("a session revoked while its request is in flight adds no machine", async (t) => {
-	const pupa = startPupa({ runner: refuseOnServer });
+	const pupa = await startPupa({ runner: refuseOnServer });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const body = new TextEncoder().encode(JSON.stringify({ name: "Late" }));

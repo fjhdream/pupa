@@ -15,7 +15,7 @@ import { createGuard, reachableFromOtherComputers } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
 import { createLogger, type Logger } from "./log.ts";
 import { createMachineHub } from "./machines.ts";
-import { openRooms } from "./rooms.ts";
+import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
@@ -39,13 +39,14 @@ const defaultLimits: Limits = {
 
 export type AppOptions = {
 	dataDir: string;
-	databasePath?: string;
+	databaseUrl: string;
 	runners: Runners;
 	host?: string;
 	publicUrl?: URL;
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
+	onDatabaseLockLost?: () => void;
 };
 
 export type PupaApp = { app: Hono; close(): Promise<void> };
@@ -56,14 +57,38 @@ const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
 
 const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
 
-export const createApp = (options: AppOptions): PupaApp => {
+export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const log = options.log ?? createLogger();
 	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
-	const store = openStore(
-		options.databasePath ?? join(options.dataDir, "pupa.db"),
-	);
-	const rooms = openRooms({ dataDir: options.dataDir, store, log });
+	const lost = {
+		stop: () => {
+			options.onDatabaseLockLost?.();
+		},
+	};
+	const store = await openStore(options.databaseUrl, {
+		onLockLost: () => lost.stop(),
+	});
+	try {
+		return await build(options, log, limits, store, lost);
+	} catch (error) {
+		await store.close();
+		throw error;
+	}
+};
+
+const build = async (
+	options: AppOptions,
+	log: Logger,
+	limits: Limits,
+	store: Awaited<ReturnType<typeof openStore>>,
+	lost: { stop: () => void },
+): Promise<PupaApp> => {
+	const rooms: Rooms = await openRooms({
+		dataDir: options.dataDir,
+		store,
+		log,
+	});
 	const machines = createMachineHub();
 	const scheduler = createRunScheduler({
 		runners: options.runners,
@@ -76,7 +101,7 @@ export const createApp = (options: AppOptions): PupaApp => {
 		reachableFromOtherComputers(
 			options.host ?? "127.0.0.1",
 			options.publicUrl,
-		) && !store.hasUsers()
+		) && !(await store.hasUsers())
 			? newSetupCode()
 			: undefined;
 	if (setupCode !== undefined) {
@@ -178,7 +203,11 @@ export const createApp = (options: AppOptions): PupaApp => {
 	const shutDown = async () => {
 		closing.abort();
 		await scheduler.shutdown();
-		store.close();
+		await store.close();
+	};
+	lost.stop = () => {
+		closed ??= shutDown();
+		options.onDatabaseLockLost?.();
 	};
 
 	return {

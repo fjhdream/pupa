@@ -3,9 +3,13 @@ import { test } from "node:test";
 import { loadDesktopConfig } from "./config.ts";
 
 const userData = "/tmp/pupa-fake-profile";
+const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
+const env = { DATABASE_URL: databaseUrl };
 
 test("keeps its data under the profile, asks for a free port, and serves this computer only", () => {
-	const config = loadDesktopConfig({}, userData);
+	const config = loadDesktopConfig(env, userData);
+
+	assert.equal(config.databaseUrl, databaseUrl);
 
 	assert.equal(config.dataDir, "/tmp/pupa-fake-profile/data");
 	assert.equal(config.port, 0);
@@ -15,7 +19,7 @@ test("keeps its data under the profile, asks for a free port, and serves this co
 
 test("ignores PORT, whether it names a port or not", () => {
 	for (const PORT of ["4100", "0", "", "http", "70000"]) {
-		assert.equal(loadDesktopConfig({ PORT }, userData).port, 0);
+		assert.equal(loadDesktopConfig({ ...env, PORT }, userData).port, 0);
 	}
 });
 
@@ -24,7 +28,10 @@ test("ignores PUPA_HOST and PUPA_PUBLIC_URL, whether they are valid or not", () 
 		["0.0.0.0", "https://pupa.example.com"],
 		["", "not a url"],
 	]) {
-		const config = loadDesktopConfig({ PUPA_HOST, PUPA_PUBLIC_URL }, userData);
+		const config = loadDesktopConfig(
+			{ ...env, PUPA_HOST, PUPA_PUBLIC_URL },
+			userData,
+		);
 		assert.equal(config.host, "127.0.0.1");
 		assert.equal(config.publicUrl, undefined);
 	}
@@ -32,7 +39,7 @@ test("ignores PUPA_HOST and PUPA_PUBLIC_URL, whether they are valid or not", () 
 
 test("lets the environment move the data directory, which the agent may not read", () => {
 	const config = loadDesktopConfig(
-		{ PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },
+		{ ...env, PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },
 		userData,
 	);
 
@@ -43,6 +50,7 @@ test("lets the environment move the data directory, which the agent may not read
 test("widens what the agent may read and reach as the environment says", () => {
 	const config = loadDesktopConfig(
 		{
+			...env,
 			PUPA_AGENT_ALLOW_READ: "/opt/shared",
 			PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com",
 		},

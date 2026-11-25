@@ -21,7 +21,7 @@ import {
 } from "./testing.ts";
 
 test("logging out closes that session's event streams at once", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -43,7 +43,7 @@ test("logging out closes that session's event streams at once", async (t) => {
 
 test("a stream closes at the next heartbeat once its session has expired", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-	const pupa = startPupa({ limits: { heartbeatMs: 20 } });
+	const pupa = await startPupa({ limits: { heartbeatMs: 20 } });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -57,7 +57,7 @@ test("a stream closes at the next heartbeat once its session has expired", async
 });
 
 test("a stream whose reader falls more than 2000 frames behind is closed", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -72,7 +72,7 @@ test("a stream whose reader falls more than 2000 frames behind is closed", async
 });
 
 test("a session keeps at most 16 event streams open, and gets one back when one closes", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -102,7 +102,7 @@ test("a session keeps at most 16 event streams open, and gets one back when one 
 });
 
 test("a HEAD request on an event stream or the machine stream answers 405 and opens nothing", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -143,7 +143,7 @@ test("a HEAD request on an event stream or the machine stream answers 405 and op
 });
 
 test("an account keeps at most 64 event streams open across its sessions", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);

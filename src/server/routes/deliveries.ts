@@ -94,10 +94,9 @@ export const deliveryRoutes = (
 
 	app.get(
 		paths.deliveries,
-		sessions.required((c, user) =>
+		sessions.required(async (c, user) =>
 			c.json({
-				deliveries: store
-					.deliveries()
+				deliveries: (await store.deliveries())
 					.filter((delivery) => {
 						const room = rooms.get(delivery.id);
 						return room !== undefined && humanOf(room.state(), user.id);
@@ -109,20 +108,24 @@ export const deliveryRoutes = (
 
 	app.post(
 		paths.deliveries,
-		withBody(sessions.required, CreateDeliveryRequest, (c, body, user) => {
-			const created = rooms.create(user, body);
-			if (!created.ok) {
-				return created.kind === "workspace_not_a_directory"
-					? fail(
-							c,
-							400,
-							"workspace_not_a_directory",
-							"workspaceDir must be an absolute path to an existing directory.",
-						)
-					: refuse(c, created.rejection);
-			}
-			return c.json(created.delivery, 201);
-		}),
+		withBody(
+			sessions.required,
+			CreateDeliveryRequest,
+			async (c, body, user) => {
+				const created = await rooms.create(user, body);
+				if (!created.ok) {
+					return created.kind === "workspace_not_a_directory"
+						? fail(
+								c,
+								400,
+								"workspace_not_a_directory",
+								"workspaceDir must be an absolute path to an existing directory.",
+							)
+						: refuse(c, created.rejection);
+				}
+				return c.json(created.delivery, 201);
+			},
+		),
 	);
 
 	app.get(
@@ -143,9 +146,9 @@ export const deliveryRoutes = (
 				id: String(event.seq),
 				data: JSON.stringify(event),
 			});
-			const stillSeated = () => {
-				const user = sessions.userBy(session);
-				return user !== undefined && admit(room.state(), user).ok;
+			const stillSeated = async () => {
+				const current = await sessions.userBy(session);
+				return current !== undefined && admit(room.state(), current).ok;
 			};
 			const release = streamSlots.take({ session, account: user.id });
 			if (release === undefined) {
@@ -159,14 +162,16 @@ export const deliveryRoutes = (
 			return streamFrames(
 				c,
 				{ closing, heartbeatMs, alive: stillSeated, release },
-				({ push, abort }) => {
+				async ({ push, abort }) => {
 					const unwatch = sessions.watch(session, abort);
-					const unsubscribe = room.subscribe((event) => push(frame(event)));
+					const attached = await room.attach(cursor, (event) =>
+						push(frame(event)),
+					);
 					return {
-						replay: room.eventsAfter(cursor).map(frame),
+						replay: attached.replay.map(frame),
 						detach: () => {
 							unwatch();
-							unsubscribe();
+							attached.unsubscribe();
 						},
 					};
 				},
@@ -176,44 +181,58 @@ export const deliveryRoutes = (
 
 	app.post(
 		"/api/deliveries/:id/agents",
-		withBody(seated, AddAgentRequest, (c, body, { user, room, member }) => {
-			const decision = addAgent(
-				room.state(),
-				{ member, isAdmin: user.isAdmin },
-				body,
-				(id) => store.machine(id),
-			);
-			if (!decision.ok) return refuse(c, decision.rejection);
-			store.transaction(() => {
-				room.append(decision.events);
-				if (body.host.kind === "server") {
-					store.closeInvitesFromNonAdmins(
-						room.delivery.id,
-						new Date().toISOString(),
+		withBody(
+			seated,
+			AddAgentRequest,
+			async (c, body, { user, room, member }) => {
+				const placed = await store.transaction(async () => {
+					const machine =
+						body.host.kind === "machine"
+							? await store.machine(body.host.machineId)
+							: undefined;
+					const decision = addAgent(
+						room.state(),
+						{ member, isAdmin: user.isAdmin },
+						body,
+						(id) => (machine?.id === id ? machine : undefined),
 					);
-				}
-			});
-			return c.json(
-				{ memberId: decision.id } satisfies z.infer<typeof AddAgentResponse>,
-				201,
-			);
-		}),
+					if (!decision.ok) return decision;
+					await room.append(decision.events);
+					if (body.host.kind === "server") {
+						await store.closeInvitesFromNonAdmins(
+							room.delivery.id,
+							new Date().toISOString(),
+						);
+					}
+					return decision;
+				});
+				if (!placed.ok) return refuse(c, placed.rejection);
+				return c.json(
+					{ memberId: placed.id } satisfies z.infer<typeof AddAgentResponse>,
+					201,
+				);
+			},
+		),
 	);
 
 	app.post(
 		"/api/deliveries/:id/messages",
-		withBody(seated, PostMessageRequest, (c, { body }, { room, member }) => {
-			const decision = postMessage(room.state(), member, body);
-			for (const event of room.append(decision.events)) {
-				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
-			}
-			return c.json(
-				{ messageId: decision.id } satisfies z.infer<
-					typeof PostMessageResponse
-				>,
-				201,
-			);
-		}),
+		withBody(
+			seated,
+			PostMessageRequest,
+			async (c, { body }, { room, member }) => {
+				const decision = postMessage(room.state(), member, body);
+				for (const event of await room.append(decision.events)) {
+					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
+				}
+				return c.json(
+					{ messageId: decision.id } satisfies z.infer<
+						typeof PostMessageResponse
+					>,
+					201,
+				);
+			},
+		),
 	);
 
 	app.post(
@@ -221,11 +240,12 @@ export const deliveryRoutes = (
 		withBody(
 			seated,
 			CreateInviteRequest,
-			(c, { email }, { user, room, member }) => {
+			async (c, { email }, { user, room, member }) => {
+				const account = await store.accountByEmail(email);
 				const decision = inviteTo(
 					room.state(),
 					{ member, isAdmin: user.isAdmin },
-					{ email, userId: store.accountByEmail(email)?.user.id },
+					{ email, userId: account?.user.id },
 				);
 				if (!decision.ok) return refuse(c, decision.rejection);
 				const token = newToken.invite();
@@ -233,7 +253,7 @@ export const deliveryRoutes = (
 				const expiresAt = new Date(
 					now.getTime() + inviteLifetimeMs,
 				).toISOString();
-				store.insertInvite({
+				await store.insertInvite({
 					tokenHash: hashToken(token),
 					deliveryId: room.delivery.id,
 					email,

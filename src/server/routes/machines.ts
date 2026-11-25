@@ -59,13 +59,15 @@ export const machineRoutes = (
 				tokenHash: string,
 			) => Response | Promise<Response>,
 		) =>
-		(c: Context) => {
+		async (c: Context) => {
 			const token = MachineToken.safeParse(
 				c.req.header("authorization")?.match(bearer)?.[1],
 			);
 			const tokenHash = token.success ? hashToken(token.data) : undefined;
 			const machine =
-				tokenHash === undefined ? undefined : store.machineByToken(tokenHash);
+				tokenHash === undefined
+					? undefined
+					: await store.machineByToken(tokenHash);
 			return tokenHash === undefined || machine === undefined
 				? unauthenticated(c)
 				: handler(c, machine, tokenHash);
@@ -73,39 +75,43 @@ export const machineRoutes = (
 
 	app.get(
 		paths.machines,
-		sessions.required((c, user) =>
+		sessions.required(async (c, user) =>
 			c.json({
-				machines: store.machinesOf(user.id).map(view),
+				machines: (await store.machinesOf(user.id)).map(view),
 			} satisfies z.infer<typeof MachineList>),
 		),
 	);
 
 	app.post(
 		paths.machines,
-		withBody(sessions.required, CreateMachineRequest, (c, { name }, user) => {
-			const token = newToken.machine();
-			const machine: MachineRecord = {
-				id: newId.machine(),
-				ownerId: user.id,
-				name,
-				createdAt: new Date().toISOString(),
-			};
-			store.insertMachine(machine, hashToken(token));
-			log.info("machine.created", { machineId: machine.id, userId: user.id });
-			return c.json(
-				{ machine: view(machine), token } satisfies CreatedMachine,
-				201,
-			);
-		}),
+		withBody(
+			sessions.required,
+			CreateMachineRequest,
+			async (c, { name }, user) => {
+				const token = newToken.machine();
+				const machine: MachineRecord = {
+					id: newId.machine(),
+					ownerId: user.id,
+					name,
+					createdAt: new Date().toISOString(),
+				};
+				await store.insertMachine(machine, hashToken(token));
+				log.info("machine.created", { machineId: machine.id, userId: user.id });
+				return c.json(
+					{ machine: view(machine), token } satisfies CreatedMachine,
+					201,
+				);
+			},
+		),
 	);
 
 	app.delete(
 		"/api/machines/:id",
-		sessions.required((c, user) => {
+		sessions.required(async (c, user) => {
 			const id = MachineId.safeParse(c.req.param("id"));
 			if (
 				!id.success ||
-				!store.revokeMachine(id.data, user.id, new Date().toISOString())
+				!(await store.revokeMachine(id.data, user.id, new Date().toISOString()))
 			) {
 				return notFound(c);
 			}
@@ -124,7 +130,8 @@ export const machineRoutes = (
 				{
 					closing,
 					heartbeatMs,
-					alive: () => store.machineByToken(tokenHash) !== undefined,
+					alive: async () =>
+						(await store.machineByToken(tokenHash)) !== undefined,
 				},
 				({ push, end, abort }) => {
 					const disconnect = machines.connect(machine.id, {

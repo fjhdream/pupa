@@ -8,12 +8,15 @@ Pupa 把每个交付做成一个群。人和 agent 在同一条消息流里说�
 
 ```sh
 pnpm install
-pnpm start
+docker compose up -d
+DATABASE_URL=postgres://pupa:pupa@127.0.0.1:5432/pupa pnpm start
 ```
+
+Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里。`DATABASE_URL` 必须是 `postgres://` 或 `postgresql://`。上面的 `docker compose up -d` 在本机起一个 Postgres，账号和库名都是 `pupa`。工作目录不进数据库，仍然在磁盘上。
 
 `pnpm start` 先构建界面，再启动服务。打开 <http://127.0.0.1:8787>。
 
-开发时用 `pnpm dev`。它同时启动服务和 Vite，界面在 <http://localhost:5173>，改代码后自动刷新。
+开发时用 `pnpm dev`，同样要带上 `DATABASE_URL`。它同时启动服务和 Vite，界面在 <http://localhost:5173>，改代码后自动刷新。`pnpm test` 会自己启动一个临时的 Postgres，不用先准备数据库，也不读你的 `DATABASE_URL`。
 
 ## 桌面应用
 
@@ -34,13 +37,13 @@ pnpm app:pack
 产物是 `dist/desktop/Pupa.app`，再次打包会替换它。它只做了临时签名（ad-hoc），供这台 Mac 使用，没有公证，不适合分发。
 
 - 第一次打开时，窗口里显示「创建管理员账号」，和浏览器里一样，见[第一次打开](#第一次打开)。应用只服务这台电脑，所以不用填设置码。退出登录后，窗口里显示「登录 Pupa」。
-- 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST` 和 `PUPA_PUBLIC_URL`，每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
+- 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST` 和 `PUPA_PUBLIC_URL`，每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。它要读 `DATABASE_URL`，从 Finder 打开时把这个变量写在登录 shell 的配置文件里。
 - 邀请链接和机器的启动命令里带着应用当前的地址。所以它们只在这台电脑上能用，应用重启换了端口后，链接里的地址就打不开了。要和别人一起用 Pupa，用 `pnpm start`，见[让其他电脑访问](#让其他电脑访问)。
 - 数据在 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
 - 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，所以 agent 能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到，见[Agent 能碰到什么](#agent-能碰到什么)。从终端启动时，应用直接用终端的环境。
-- `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
+- `PUPA_DATA_DIR`、`DATABASE_URL`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。数据目录里不再放数据库，只放自动创建的工作目录。
 - 关闭窗口不会退出应用，正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
-- 应用和 `pnpm start` 默认用不同的数据目录，各有一份账号和交付。要共用一份，把两边的 `PUPA_DATA_DIR` 设成同一个目录。同一时间只能有一个在用它。
+- 应用和 `pnpm start` 用同一个 `DATABASE_URL` 时，账号和交付是同一份。同一时间只能有一个进程连着这份数据库。工作目录要看 `PUPA_DATA_DIR`；要共用工作目录时，把两边设成同一个目录。
 
 ## 第一次打开
 
@@ -174,7 +177,7 @@ Pupa 用两样东西限制 Agent。它的 shell 命令在 Claude Code 的沙箱�
 - 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
 - shell 命令能写的是工作目录、Pupa 给这个工作目录的临时目录，以及 Claude Code 自己的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
-- 在服务器上，shell 命令也读不到数据目录，所以读不到数据库和其他交付自动新建的工作目录。
+- 在服务器上，shell 命令也读不到数据目录，所以读不到其他交付自动新建的工作目录。数据库不在数据目录里。`DATABASE_URL` 和别的环境变量一样，shell 命令默认读不到，除非用 `PUPA_AGENT_ALLOW_ENV` 放行。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名，完整列表是 `src/server/runners/confine.ts` 里的 `agentDomains`。
 - 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
 - Claude Code 的进程继承服务进程或机器程序的环境变量，但不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
@@ -202,7 +205,8 @@ pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /
 | 环境变量                   | 默认值      | 含义                                                                                    |
 | -------------------------- | ----------- | --------------------------------------------------------------------------------------- |
 | `PORT`                     | `8787`      | 服务端口。                                                                              |
-| `PUPA_DATA_DIR`            | `./data`    | 数据目录。数据库是其中的 `pupa.db`，自动创建的工作目录在 `workspaces/` 下。             |
+| `DATABASE_URL`             | 无          | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。            |
+| `PUPA_DATA_DIR`            | `./data`    | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                           |
 | `PUPA_HOST`                | `127.0.0.1` | 服务监听的地址。默认只有本机能访问。                                                    |
 | `PUPA_PUBLIC_URL`          | 无          | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。 |
 | `PUPA_AGENT_ALLOW_READ`    | 无          | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](#agent-能碰到什么)。              |
@@ -231,7 +235,7 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 - 有人一直在猜某个邮箱的密码时，这个邮箱的主人登录也要排队。同一个邮箱最多有 16 次核对在排队，每次最多等 8 秒，所以排到最后一个时最坏要等两分钟左右，再加上核对密码本身的时间。队满时新的请求直接被拒绝，要稍后再试。攻击不停时，主人多半会被拒绝。Pupa 不按来源地址限流。
 - 文件工具的路径检查和工具的实际读写是先后两步。如果在两步之间，路径被换成了指向工作目录外的链接，钩子发现不了。shell 命令不受这个影响，它们始终在沙箱里。
 - shell 命令读得到主目录和数据目录以外的地方，例如 `/etc`，以及管理员放在这些地方的其他交付的工作目录。
-- 数据目录放在某个交付的工作目录里面时，这个交付的 Agent 能读到它，包括数据库。默认的 `./data` 在 Pupa 的代码目录里，所以不要把 Pupa 的代码目录当作交付的工作目录。
+- 数据目录放在某个交付的工作目录里面时，这个交付的 Agent 能读到它，包括其他交付自动新建的工作目录。默认的 `./data` 在 Pupa 的代码目录里，所以不要把 Pupa 的代码目录当作交付的工作目录。
 - 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。
 - Agent 不走你设的网络代理。运行它的电脑要能直接连上 Claude 的服务。
 - Agent 能改项目里的代码和脚本。之后有人运行这些代码时，代码以那个人的权限运行，不在沙箱里。
@@ -240,8 +244,8 @@ PUPA_HOST=0.0.0.0 PUPA_PUBLIC_URL=http://192.168.1.20:8787 pnpm start
 - 同一次登录最多同时打开 16 个实时连接，同一个账号的所有登录加起来最多 64 个，整个服务最多 2000 个。超出时页面过一会儿自动重连。机器程序的连接不算在里面，一个账号能添加的机器数量也没有上限。
 - 打开一个交付时，服务一次读出它的全部历史。历史很长的交付打开得慢，也占服务的内存。服务器上的 Agent 的单个步骤没有大小上限。机器上的 Agent 每次交回的一批步骤不能超过 256 kB，超过的整批被丢弃。
 - 服务只提供 HTTP。HTTPS 要靠服务前面的反向代理。
-- 单用户版本的数据目录不能直接打开。服务会报 `server.data_dir_from_single_user_version` 并退出，桌面应用会弹窗说明。把旧目录移走，或用 `PUPA_DATA_DIR` 指定一个新目录。
-- 一个数据目录只能被一个服务进程打开。第二个进程会报 `server.data_dir_in_use` 并退出。
+- 这一版不会把已有的 SQLite 数据搬进 PostgreSQL。第一次用一份数据库时，它是空的，服务会自己建表。
+- 房间、运行调度和机器连接都在进程内存里。服务启动后对这份数据库加一把 PostgreSQL advisory lock，直到进程退出。第二个进程会报 `server.database_in_use` 并退出，桌面应用会弹窗说明。这一版没有多进程之间的消息同步。
 
 ## 检查
 
@@ -280,7 +284,7 @@ pnpm ctl --session ben send @claude 你好
 ## 代码结构
 
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件，`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
-- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 SQLite 里。`decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code，`runners/confine.ts` 定义 Agent 的沙箱和文件工具的路径检查。`start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
+- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数，`runs.ts` 管理 agent 运行的生命周期，`runners/claude-code.ts` 对接 Claude Code，`runners/confine.ts` 定义 Agent 的沙箱和文件工具的路径检查。`start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
 - `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。

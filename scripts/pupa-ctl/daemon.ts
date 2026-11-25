@@ -19,6 +19,7 @@ import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
+import { createTestDatabase } from "../../src/server/test-postgres.ts";
 import { paths, Session } from "../../src/shared/api.ts";
 import { DeliveryId } from "../../src/shared/ids.ts";
 import type { CommandName, FlagName, Flags } from "./catalog.ts";
@@ -299,6 +300,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const dataDir = join(dir, "data");
 	mkdirSync(artifactsDir, { recursive: true });
 	if (!claimLock(name)) return;
+	const databaseUrl =
+		process.env.DATABASE_URL !== undefined &&
+		/^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL)
+			? process.env.DATABASE_URL
+			: await createTestDatabase();
 
 	const consoleFeed = createFeed<ConsoleEntry>();
 	const networkFeed = createFeed<NetworkEntry>();
@@ -373,6 +379,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 						PORT: String(apiPort),
 						PUPA_DATA_DIR: dataDir,
 						PUPA_HOST: "127.0.0.1",
+						DATABASE_URL: databaseUrl,
 					}),
 				},
 			),
