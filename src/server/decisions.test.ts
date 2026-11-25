@@ -645,14 +645,20 @@ test("a narrative reply does not overwrite the agreement", () => {
 
 test("a card edit that does not apply is refused, and a real one is one field patch", () => {
 	const seeded = withFocus("先写公告");
-	const refused = patchContext(seeded, ana, [
-		{ op: "remove", field: "constraints", index: 4 },
-	]);
-	assert.equal(refused.ok, false);
+	const refused = patchContext(
+		seeded,
+		ana,
+		[{ op: "remove", field: "constraints", index: 4 }],
+		{ constraints: [] },
+	);
+	assert.deepEqual(refused, { ok: false, reason: "invalid" });
 
-	const edited = patchContext(seeded, ana, [
-		{ op: "set", field: "focus", value: "先写公告的标题" },
-	]);
+	const edited = patchContext(
+		seeded,
+		ana,
+		[{ op: "set", field: "focus", value: "先写公告的标题" }],
+		{ focus: "先写公告" },
+	);
 	assert.equal(edited.ok, true);
 	if (!edited.ok) return;
 	assert.deepEqual(edited.events, [
@@ -663,4 +669,43 @@ test("a card edit that does not apply is refused, and a real one is one field pa
 		},
 	]);
 	assert.equal(apply(seeded, edited.events).context.goal, "");
+
+	const withList = apply(seeded, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{ op: "set-list", field: "constraints", value: ["A", "B", "C"] },
+			],
+		},
+	]);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "set-list", field: "constraints", value: ["B"] }],
+			{ constraints: ["A", "B"] },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "replace", field: "constraints", index: 1, value: "Z" }],
+			{ constraints: ["A", "B"] },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "set", field: "focus", value: "我的旧稿" }],
+			{ focus: "更旧的焦点" },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(withList.context.constraints, ["A", "B", "C"]);
+	assert.equal(withList.context.focus, "先写公告");
 });

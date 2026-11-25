@@ -1,5 +1,6 @@
 import type {
 	AddAgentRequest,
+	ContextBase,
 	CreateDeliveryRequest,
 	Delivery,
 	Email,
@@ -10,6 +11,7 @@ import {
 	applyContext,
 	type ContextPatch,
 	readContextReply,
+	type SharedContext,
 } from "../shared/context.ts";
 import {
 	AgentConfig,
@@ -349,14 +351,48 @@ export const postMessage = (
 	};
 };
 
+const touchedFields = (
+	patches: readonly ContextPatch[],
+): (keyof ContextBase)[] => [
+	...new Set(
+		patches.flatMap((patch) =>
+			patch.op === "advance-focus" || patch.op === "complete-focus"
+				? (["focus", "decisions"] as const)
+				: [patch.field],
+		),
+	),
+];
+
+const fieldMatches = (
+	current: SharedContext[keyof SharedContext],
+	expected: ContextBase[keyof ContextBase],
+) => {
+	if (typeof current === "string") return current === expected;
+	return (
+		Array.isArray(expected) &&
+		current.length === expected.length &&
+		current.every((item, index) => item === expected[index])
+	);
+};
+
 export const patchContext = (
 	state: RoomState,
 	by: HumanMember,
 	patches: readonly ContextPatch[],
-): { ok: true; events: EventBody[] } | { ok: false } => {
-	if (patches.length === 0) return { ok: false };
+	base: ContextBase,
+):
+	| { ok: true; events: EventBody[] }
+	| { ok: false; reason: "invalid" | "stale" } => {
+	if (patches.length === 0) return { ok: false, reason: "invalid" };
+	for (const field of touchedFields(patches)) {
+		const expected = base[field];
+		if (expected === undefined) return { ok: false, reason: "invalid" };
+		if (!fieldMatches(state.context[field], expected)) {
+			return { ok: false, reason: "stale" };
+		}
+	}
 	const applied = applyContext(state.context, patches);
-	if (!applied.ok) return { ok: false };
+	if (!applied.ok) return { ok: false, reason: "invalid" };
 	if (applied.context === state.context) return { ok: true, events: [] };
 	return {
 		ok: true,

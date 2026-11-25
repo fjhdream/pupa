@@ -58,12 +58,21 @@ export const ContextCard = ({
 		setError(null);
 	};
 
-	const save = async (patches: ContextPatch[]) => {
+	const save = async (
+		patches: ContextPatch[],
+		base: {
+			goal?: string;
+			focus?: string;
+			constraints?: readonly string[];
+			decisions?: readonly string[];
+			openQuestions?: readonly string[];
+		},
+	) => {
 		if (patches.length === 0) {
 			closeEditor();
 			return;
 		}
-		const parsed = PatchContextRequest.safeParse({ patches });
+		const parsed = PatchContextRequest.safeParse({ patches, base });
 		if (!parsed.success) {
 			setError(tooLong);
 			return;
@@ -92,7 +101,7 @@ export const ContextCard = ({
 			setError(conflicted);
 			return;
 		}
-		void save(decision.patches);
+		void save(decision.patches, { focus: editor.base });
 	};
 
 	const onGoal = (event: FormEvent) => {
@@ -108,7 +117,7 @@ export const ContextCard = ({
 			setError(conflicted);
 			return;
 		}
-		void save(decision.patches);
+		void save(decision.patches, { goal: editor.base });
 	};
 
 	const onList = (event: FormEvent) => {
@@ -124,7 +133,7 @@ export const ContextCard = ({
 			setError(conflicted);
 			return;
 		}
-		void save(decision.patches);
+		void save(decision.patches, { [editor.field]: editor.base });
 	};
 
 	return (

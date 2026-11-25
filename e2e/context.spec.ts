@@ -43,7 +43,16 @@ const seedAgreement = async (
 	id: DeliveryId,
 ) => {
 	const response = await request.post(paths.context(id), {
-		data: { patches: examplePatches },
+		data: {
+			patches: examplePatches,
+			base: {
+				goal: "",
+				focus: "",
+				constraints: [],
+				decisions: [],
+				openQuestions: [],
+			},
+		},
 	});
 	expect(response.status()).toBe(204);
 };
@@ -205,4 +214,62 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 		messageFrom(page, `我看到的眼前这一步：${e2e.contextWriteFocus}`),
 	).toBeVisible();
 	await other.close();
+});
+
+test("a stale edit stays open until it is cancelled", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "过期的修改");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await card
+		.getByRole("textbox", { name: "眼前这一步" })
+		.fill("我这边写的标题");
+	const focusUpdate = await request.post(paths.context(delivery.id), {
+		data: {
+			patches: [{ op: "set", field: "focus", value: "别人先改了焦点" }],
+			base: { focus },
+		},
+	});
+	expect(focusUpdate.status()).toBe(204);
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveValue(
+		"我这边写的标题",
+	);
+	await card.getByRole("button", { name: "取消" }).click();
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
+		0,
+	);
+	await expect(card.getByText("别人先改了焦点", { exact: true })).toBeVisible();
+
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card
+		.getByRole("textbox", { name: "不能做，第 2 条" })
+		.fill("改掉第二条");
+	const appended = await request.post(paths.context(delivery.id), {
+		data: {
+			patches: [
+				{ op: "append", field: "constraints", value: "临时新增的限制" },
+			],
+			base: {
+				constraints: ["不能动正式环境", "文案必须是中文", "不对外公开进度"],
+			},
+		},
+	});
+	expect(appended.status()).toBe(204);
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByRole("alert")).toContainText("约定刚被更新了");
+	await expect(
+		card.getByRole("textbox", { name: "不能做，第 2 条" }),
+	).toHaveValue("改掉第二条");
+	await card.getByRole("button", { name: "取消" }).click();
+	await expect(card.getByText("临时新增的限制。")).toBeVisible();
+	await expect(card.getByText("改掉第二条")).toHaveCount(0);
+	await expect(card.getByText("文案必须是中文。")).toBeVisible();
 });

@@ -175,6 +175,8 @@ const apiErrorText = {
 		"找不到这个目录。请填写一个已存在目录的绝对路径，或留空。",
 	forbidden_origin:
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
+	stale_context:
+		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",
 } satisfies Record<ApiErrorCode, string>;
 

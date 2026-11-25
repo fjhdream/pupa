@@ -286,20 +286,27 @@ export const deliveryRoutes = (
 		withBody(
 			seated,
 			PatchContextRequest,
-			async (c, { patches }, { room, member }) => {
+			async (c, { patches, base }, { room, member }) => {
 				const written = await store.transaction(async () => {
-					const decision = patchContext(room.state(), member, patches);
-					if (!decision.ok) return false;
+					const decision = patchContext(room.state(), member, patches, base);
+					if (!decision.ok) return decision;
 					if (decision.events.length > 0) await room.append(decision.events);
-					return true;
+					return decision;
 				});
-				if (!written) {
-					return fail(
-						c,
-						400,
-						"invalid_request",
-						"That agreement patch does not apply.",
-					);
+				if (!written.ok) {
+					return written.reason === "stale"
+						? fail(
+								c,
+								409,
+								"stale_context",
+								"The agreement changed before this edit was saved.",
+							)
+						: fail(
+								c,
+								400,
+								"invalid_request",
+								"That agreement patch does not apply.",
+							);
 				}
 				return c.body(null, 204);
 			},
