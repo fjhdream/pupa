@@ -35,6 +35,28 @@ export const ClaudeModel = z.enum([
 ]);
 export type ClaudeModel = z.infer<typeof ClaudeModel>;
 
+// Slugs published for `codex --model` / `codex exec -m` on
+// https://developers.openai.com/codex/models (read 2026-11-25).
+export const CodexModel = z.enum([
+	"gpt-6.2-sol",
+	"gpt-6.1-sol",
+	"gpt-6.1-terra",
+	"gpt-6-sol",
+	"gpt-6-luna",
+]);
+export type CodexModel = z.infer<typeof CodexModel>;
+
+// Ids published for Cursor's agent CLI and agent config:
+// `grok-4.7` and `composer-2.5` in the agent-sdk reference, and the current
+// Grok model pages (grok-4.7, grok-4.6, grok-4.5).
+export const CursorModel = z.enum([
+	"grok-4.7",
+	"grok-4.6",
+	"grok-4.5",
+	"composer-2.5",
+]);
+export type CursorModel = z.infer<typeof CursorModel>;
+
 export const AgentHost = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("server") }),
 	z.object({
@@ -45,15 +67,61 @@ export const AgentHost = z.discriminatedUnion("kind", [
 ]);
 export type AgentHost = z.infer<typeof AgentHost>;
 
+const machineHost = z.object({
+	kind: z.literal("machine"),
+	machineId: MachineId,
+	machineName: z.string().min(1).max(60),
+});
+
 export const AgentConfig = z.discriminatedUnion("runner", [
 	z.object({
 		runner: z.literal("claude-code"),
 		model: ClaudeModel,
 		host: AgentHost,
 	}),
+	z.object({
+		runner: z.literal("codex"),
+		model: CodexModel,
+		host: machineHost,
+	}),
+	z.object({
+		runner: z.literal("cursor"),
+		model: CursorModel,
+		host: machineHost,
+	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;
 export type RunnerKind = AgentConfig["runner"];
+export type AgentModel = AgentConfig["model"];
+
+export const runnerOrder = [
+	"claude-code",
+	"codex",
+	"cursor",
+] as const satisfies readonly RunnerKind[];
+
+export const defaultModel = {
+	"claude-code": "claude-opus-5-5",
+	codex: "gpt-6.2-sol",
+	cursor: "grok-4.7",
+} as const satisfies {
+	[K in RunnerKind]: Extract<AgentConfig, { runner: K }>["model"];
+};
+
+export const modelsFor = (runner: RunnerKind): readonly AgentModel[] => {
+	switch (runner) {
+		case "claude-code":
+			return ClaudeModel.options;
+		case "codex":
+			return CodexModel.options;
+		case "cursor":
+			return CursorModel.options;
+		default: {
+			const _exhaustive: never = runner;
+			return _exhaustive;
+		}
+	}
+};
 
 export const Role = z.enum(["owner", "member"]);
 export type Role = z.infer<typeof Role>;

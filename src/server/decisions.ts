@@ -6,6 +6,7 @@ import type {
 	User,
 } from "../shared/api.ts";
 import {
+	AgentConfig,
 	type AgentHost,
 	type EventBody,
 	Handle,
@@ -258,6 +259,17 @@ export const addAgent = (
 		return reject({ kind: "handle_taken", handle: request.handle });
 	}
 	const id = newId.member();
+	const agent = AgentConfig.safeParse({
+		runner: request.runner,
+		model: request.model,
+		host: placed.host,
+	});
+	if (!agent.success) {
+		return reject({
+			kind: "admin_only",
+			action: "place Codex or Cursor on the server",
+		});
+	}
 	return {
 		ok: true,
 		id,
@@ -269,11 +281,7 @@ export const addAgent = (
 					kind: "agent",
 					handle: request.handle,
 					displayName: request.displayName,
-					agent: {
-						runner: "claude-code",
-						model: request.model,
-						host: placed.host,
-					},
+					agent: agent.data,
 				},
 			},
 		],

@@ -252,12 +252,18 @@ export const addAgent = async (
 	deliveryId: DeliveryId,
 	handle: string,
 	host: AddAgentRequest["host"] = { kind: "server" },
+	extra: {
+		runner?: AddAgentRequest["runner"];
+		model?: AddAgentRequest["model"];
+		displayName?: string;
+	} = {},
 ): Promise<MemberId> => {
 	const response = await client.post(paths.agents(deliveryId), {
 		handle,
-		displayName: handle,
-		model: "claude-haiku-5-5",
+		displayName: extra.displayName ?? handle,
+		model: extra.model ?? "claude-haiku-5-5",
 		host,
+		...(extra.runner === undefined ? {} : { runner: extra.runner }),
 	});
 	assert.equal(response.status, 201);
 	return AddAgentResponse.parse(await json(response)).memberId;

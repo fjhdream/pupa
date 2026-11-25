@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { ClaudeModel, Handle, RunnerFailure, RunStep } from "./events.ts";
+import {
+	ClaudeModel,
+	CodexModel,
+	CursorModel,
+	Handle,
+	RunnerFailure,
+	RunStep,
+} from "./events.ts";
 import {
 	DeliveryId,
 	MachineId,
@@ -107,12 +114,45 @@ export const AgentPlacement = z.discriminatedUnion("kind", [
 ]);
 export type AgentPlacement = z.infer<typeof AgentPlacement>;
 
-export const AddAgentRequest = z.object({
+const machinePlacement = z.object({
+	kind: z.literal("machine"),
+	machineId: MachineId,
+	acceptsRoomCommands: z.literal(true),
+});
+
+const addAgentFields = {
 	handle: Handle,
 	displayName: DisplayName,
-	model: ClaudeModel,
-	host: AgentPlacement,
-});
+};
+
+export const AddAgentRequest = z.union([
+	z.object({
+		...addAgentFields,
+		runner: z.literal("claude-code"),
+		model: ClaudeModel,
+		host: AgentPlacement,
+	}),
+	z.object({
+		...addAgentFields,
+		runner: z.literal("codex"),
+		model: CodexModel,
+		host: machinePlacement,
+	}),
+	z.object({
+		...addAgentFields,
+		runner: z.literal("cursor"),
+		model: CursorModel,
+		host: machinePlacement,
+	}),
+	z
+		.object({
+			...addAgentFields,
+			model: ClaudeModel,
+			host: AgentPlacement,
+		})
+		.strict()
+		.transform((value) => ({ runner: "claude-code" as const, ...value })),
+]);
 export type AddAgentRequest = z.infer<typeof AddAgentRequest>;
 export const AddAgentResponse = z.object({ memberId: MemberId });
 
@@ -182,7 +222,11 @@ export const MachineJob = z.object({
 	runId: RunId,
 	prompt: z.string(),
 	systemPrompt: z.string(),
-	agent: z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
+	agent: z.discriminatedUnion("runner", [
+		z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
+		z.object({ runner: z.literal("codex"), model: CodexModel }),
+		z.object({ runner: z.literal("cursor"), model: CursorModel }),
+	]),
 });
 export type MachineJob = z.infer<typeof MachineJob>;
 
