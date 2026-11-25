@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useState } from "react";
-import type { RunFailure } from "../shared/events.ts";
-import type { DeliveryId } from "../shared/ids.ts";
-import type { Run, RunStatus } from "../shared/room.ts";
+import type { Member, RunFailure } from "../shared/events.ts";
+import type { DeliveryId, MemberId } from "../shared/ids.ts";
+import type { Run } from "../shared/room.ts";
 import { api, type ClientError, errorText } from "./api.ts";
 import { duration } from "./format.ts";
 import {
@@ -13,6 +13,20 @@ import {
 } from "./icons.tsx";
 import { failureSentence } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
+import { MessageRow } from "./MessageRow.tsx";
+import {
+	type GroupedRun,
+	groupAppearance,
+	groupExpanded,
+	groupIsActive,
+	groupSummary,
+	latestStepCount,
+	moreStepsLabel,
+	type RunState,
+	runState,
+	stepsToShow,
+	stopLabel,
+} from "./run-group.ts";
 import {
 	elapsedMs,
 	failedToolCount,
@@ -20,13 +34,6 @@ import {
 	type StepView,
 	type ToolState,
 } from "./run-view.ts";
-
-const latestStepCount = 3;
-
-type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-
-const runState = (status: RunStatus): RunState =>
-	status.kind === "finished" ? status.outcome.kind : status.kind;
 
 const headline = {
 	queued: "排队中",
@@ -159,33 +166,32 @@ const StopButton = ({
 				onClick={stop}
 			>
 				<StopIcon />
-				{stopping ? "正在停止…" : "停止"}
+				{stopLabel(stopping)}
 			</button>
 		</>
 	);
 };
 
-export const RunCard = memo(
+const RunRow = memo(
 	({
 		deliveryId,
-		run,
+		row,
 		agentName,
+		memberById,
 	}: {
 		deliveryId: DeliveryId;
-		run: Run;
+		row: GroupedRun;
 		agentName: string;
+		memberById: ReadonlyMap<MemberId, Member>;
 	}) => {
+		const { run, reply } = row;
 		const stepsId = useId();
 		const state = runState(run.status);
 		const over = run.status.kind === "finished";
 		const now = useNow(state === "running");
-		const [expanded, setExpanded] = useState(false);
+		const [stepsExpanded, setStepsExpanded] = useState(false);
 		const steps = pairSteps(run.steps, over);
-		const visibleSteps = expanded
-			? steps
-			: state === "running"
-				? steps.slice(-latestStepCount)
-				: [];
+		const visibleSteps = stepsToShow(steps, state, stepsExpanded);
 		const startedAt =
 			run.status.kind === "queued" ? null : run.status.startedAt;
 		const meta = [
@@ -215,22 +221,23 @@ export const RunCard = memo(
 				)}
 			</>
 		);
-		const toggle = () => setExpanded((open) => !open);
+		const canToggle = over && steps.length > 0;
+		const toggle = () => setStepsExpanded((open) => !open);
 
 		return (
 			<section
-				className="run"
+				className="run-agent"
 				data-state={state}
-				data-expanded={expanded}
+				data-expanded={stepsExpanded}
 				aria-label={`${agentName} 的运行：${headline[state]}`}
 			>
 				<div className="run-header">
-					{over && steps.length > 0 ? (
+					{canToggle ? (
 						<button
 							type="button"
 							className="run-toggle"
 							aria-label={summary}
-							aria-expanded={expanded}
+							aria-expanded={stepsExpanded}
 							aria-controls={stepsId}
 							onClick={toggle}
 						>
@@ -259,15 +266,80 @@ export const RunCard = memo(
 					<button
 						type="button"
 						className="run-more"
-						aria-expanded={expanded}
+						aria-expanded={stepsExpanded}
 						aria-controls={stepsId}
 						onClick={toggle}
 					>
-						{expanded ? "只看最新几步" : `显示全部 ${steps.length} 步`}
+						{moreStepsLabel(stepsExpanded, steps.length)}
 					</button>
+				)}
+				{reply !== null && (
+					<MessageRow item={reply} memberById={memberById} continued={false} />
 				)}
 			</section>
 		);
 	},
 );
-RunCard.displayName = "RunCard";
+RunRow.displayName = "RunRow";
+
+export const RunGroup = memo(
+	({
+		deliveryId,
+		runs,
+		memberById,
+	}: {
+		deliveryId: DeliveryId;
+		runs: readonly GroupedRun[];
+		memberById: ReadonlyMap<MemberId, Member>;
+	}) => {
+		const plain = runs.map((row) => row.run);
+		const active = groupIsActive(plain);
+		const [override, setOverride] = useState<boolean | null>(null);
+		const expanded = groupExpanded(active, override);
+		const summary = groupSummary(plain);
+		const appearance = groupAppearance(plain);
+		const rowsId = useId();
+		return (
+			<section
+				className="run"
+				data-state={appearance.state}
+				data-expanded={expanded}
+				aria-label={summary}
+			>
+				<div className="run-header">
+					<button
+						type="button"
+						className="run-toggle"
+						aria-expanded={expanded}
+						aria-controls={rowsId}
+						onClick={() => setOverride(!expanded)}
+					>
+						<span className="run-icon">
+							<StatusIcon state={appearance.icon} />
+						</span>
+						<span className="run-title">{summary}</span>
+						<span className="run-chevron">
+							<ChevronIcon />
+						</span>
+					</button>
+				</div>
+				{expanded && (
+					<div id={rowsId}>
+						{runs.map((row) => (
+							<RunRow
+								key={row.run.id}
+								deliveryId={deliveryId}
+								row={row}
+								agentName={
+									memberById.get(row.run.agentId)?.displayName ?? "Agent"
+								}
+								memberById={memberById}
+							/>
+						))}
+					</div>
+				)}
+			</section>
+		);
+	},
+);
+RunGroup.displayName = "RunGroup";

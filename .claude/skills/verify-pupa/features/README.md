@@ -20,7 +20,8 @@ This directory is the maintained source for verifying what a user can do in Pupa
   - Timeline: `page.getByRole("log", { name: "交付动态" })`.
   - Message: an `article` in the timeline. Its `data-author` is `human` or `agent`.
   - Composer: `page.getByRole("textbox", { name: "消息" })`.
-  - Run card: `page.getByRole("region", { name: /^Claude 的运行/ })`. Its `data-state` is `queued`, `running`, `succeeded`, `failed`, or `cancelled`.
+  - Run group: `page.getByRole("region", { name: /^\d+ 个 Agent/ })`. It stays expanded while any run it holds is queued or running, and collapses when every run has finished, failed, or been stopped. Open a collapsed group with its button before reading a row.
+  - Run card: `page.getByRole("region", { name: /^Claude 的运行/ })`, one row inside the group. Its `data-state` is `queued`, `running`, `succeeded`, `failed`, or `cancelled`.
   - Members: the room header's button `成员（N）`, where N counts people and agents.
 - Wait on a state, such as `toHaveAttribute("data-state", "running")`. Fixed sleeps race the scripted agent.
 - Set up a precondition that is not under test over HTTP with Playwright's `request` fixture. `createRoomWithAgent` in `e2e/room.ts` shows the two calls.

@@ -5,7 +5,9 @@ import {
 	composer,
 	createDelivery,
 	createRoomWithAgent,
+	expandRunGroup,
 	runCard,
+	runGroup,
 	send,
 } from "./room.ts";
 
@@ -98,19 +100,22 @@ test("text in the three text colours is readable in both themes, at rest and on 
 	await page.goto(`/d/${delivery.id}`);
 
 	await send(page, `@claude ${e2e.failTrigger} 跑一下构建`);
-	await expect(runCard(page)).toHaveAttribute("data-state", "failed");
+	const groups = runGroup(page);
+	await expect(groups.nth(0)).toHaveAttribute("data-state", "failed");
+	await expandRunGroup(groups.nth(0));
 	await send(page, "@claude 写个文件\n第二行有 ~~删掉的字~~ 和 `代码`");
 	await send(page, "@claude 排在后面的任务");
 	await expect(runCard(page).nth(1)).toHaveAttribute("data-state", "running");
 	await expect(runCard(page).nth(2)).toHaveAttribute("data-state", "queued");
 	await expectReadable(page, "a failed, a running and a queued run");
 
-	await runCard(page).nth(2).getByRole("button", { name: "停止" }).click();
-	await expect(runCard(page).nth(1)).toHaveAttribute(
-		"data-state",
-		"succeeded",
-		{ timeout: 15_000 },
-	);
+	await groups.nth(2).getByRole("button", { name: "停止" }).click();
+	await expect(groups.nth(2)).toHaveAttribute("data-state", "cancelled");
+	await expect(groups.nth(1)).toHaveAttribute("data-state", "succeeded", {
+		timeout: 15_000,
+	});
+	await expandRunGroup(groups.nth(1));
+	await expandRunGroup(groups.nth(2));
 	await runCard(page)
 		.nth(1)
 		.getByRole("button", { name: /^Claude 完成/ })

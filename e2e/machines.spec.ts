@@ -1,6 +1,14 @@
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
-import { createDelivery, runCard, send, shot, timeline } from "./room.ts";
+import {
+	createDelivery,
+	expandRunGroup,
+	runCard,
+	runGroup,
+	send,
+	shot,
+	timeline,
+} from "./room.ts";
 
 test("a member runs an agent on their own machine, and a stopped machine fails the run", async ({
 	page,
@@ -88,6 +96,9 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 
 	await send(ben.page, "@ben-claude 看一下项目目录");
 	for (const viewer of [ben.page, page]) {
+		const group = runGroup(viewer);
+		await expect(group).toHaveAttribute("data-state", "succeeded");
+		await expandRunGroup(group);
 		await expect(runCard(viewer, "Ben 的 Claude")).toHaveAttribute(
 			"data-state",
 			"succeeded",
@@ -105,6 +116,9 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 
 	await send(ben.page, "@ben-claude 再看一次");
 	for (const viewer of [ben.page, page]) {
+		const group = runGroup(viewer).last();
+		await expect(group).toHaveAttribute("data-state", "failed");
+		await expandRunGroup(group);
 		const failed = runCard(viewer, "Ben 的 Claude").last();
 		await expect(failed).toHaveAttribute("data-state", "failed");
 		await expect(failed).toContainText(

@@ -1,4 +1,9 @@
-import { type APIRequestContext, expect, type Page } from "@playwright/test";
+import {
+	type APIRequestContext,
+	expect,
+	type Locator,
+	type Page,
+} from "@playwright/test";
 import type { z } from "zod";
 import {
 	type AddAgentRequest,
@@ -55,6 +60,37 @@ export const send = async (page: Page, text: string) => {
 
 export const runCard = (page: Page, agentName = "Claude") =>
 	page.getByRole("region", { name: new RegExp(`^${agentName} 的运行`) });
+
+export const runGroup = (page: Page) =>
+	page.getByRole("region", { name: /^\d+ 个 Agent/ });
+
+export const expandRunGroup = async (group: Locator) => {
+	const toggle = group.getByRole("button", { name: /^\d+ 个 Agent/ });
+	if ((await toggle.getAttribute("aria-expanded")) === "false") {
+		await toggle.click();
+	}
+};
+
+export const clickStop = async (stop: Locator) => {
+	const page = stop.page();
+	await page.evaluate(`(() => {
+		const mark = () => {
+			if (document.body.textContent && document.body.textContent.includes("正在停止")) {
+				window.__pupaSawStopping = true;
+			}
+		};
+		new MutationObserver(mark).observe(document.body, {
+			subtree: true,
+			childList: true,
+			characterData: true,
+		});
+		mark();
+	})()`);
+	await stop.click();
+	await expect
+		.poll(() => page.evaluate("window.__pupaSawStopping === true"))
+		.toBe(true);
+};
 
 export const timeline = (page: Page) =>
 	page.getByRole("log", { name: "交付动态" });

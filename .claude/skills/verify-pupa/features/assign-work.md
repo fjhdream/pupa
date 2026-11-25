@@ -33,7 +33,7 @@ In every step `composer` is `page.getByRole("textbox", { name: "消息" })`, `me
 - **Send by button.** `page.getByRole("button", { name: "发送" })` is disabled while the composer is empty. Fill the composer and click it. The composer is empty and the timeline has the message.
 - **Add a line.** Call `composer.press("Shift+Enter")`. The composer's value gains a newline and nothing is sent.
 - **Compose with an input method.** Call `composer.dispatchEvent("keydown", { key: "Enter", isComposing: true })`. The composer's value is unchanged.
-- **Mention two agents.** Send `@claude @reviewer <request>`. A run card named `/^Reviewer 的运行/` appears, and the room gains one more card named `/^Claude 的运行/`.
+- **Mention two agents.** Send `@claude @reviewer <request>`. One group named `/^2 个 Agent/` appears under that message. Inside it, a row named `/^Reviewer 的运行/` appears, and a row named `/^Claude 的运行/`.
 - **Mention a person.** Send `@ben <text>`. The new `article` has a `.mention-human` that reads `@ben`, has no `.mention-agent`, and no run card appears.
 - **Quote a handle.** Send ``输入 `@claude` 可以派活``. The new `article` has a `code` element that reads `@claude`, has no `.mention-agent`, and no run card appears.
 - **Fail a send.** Call `page.route("**/api/deliveries/<delivery id>/messages", (route) => route.abort("connectionrefused"))` and send. `page.getByRole("alert")` reads `没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。` and the composer keeps the text. After `page.unroute(…)`, Enter sends it and the alert is hidden.

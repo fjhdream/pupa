@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { composer, runCard, timeline } from "./room.ts";
+import {
+	composer,
+	expandRunGroup,
+	runCard,
+	runGroup,
+	timeline,
+} from "./room.ts";
 
 const live = process.env.PUPA_E2E === "live";
 const runTimeout = live ? 240_000 : 15_000;
@@ -84,7 +90,8 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	const sent = timeline(page).getByRole("article").filter({ hasText: request });
 	await expect(sent.locator(".mention-agent")).toHaveText("@claude");
 
-	const run = runCard(page);
+	const group = runGroup(page);
+	await expect(group).toHaveAttribute("data-state", "running");
 	await expect(
 		page.locator('.run[data-state="running"]:has(.step) button', {
 			hasText: "停止",
@@ -92,10 +99,16 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	).toBeVisible({ timeout: runTimeout });
 	await capture(page, "06-running");
 
-	await expect(run).toHaveAttribute("data-state", "succeeded", {
+	await expect(group).toHaveAttribute("data-state", "succeeded", {
 		timeout: runTimeout,
 	});
-	const reply = timeline(page).locator('article[data-author="agent"]');
+	await expect(group).toHaveAttribute("data-expanded", "false");
+	await capture(page, "07-finished");
+	await expandRunGroup(group);
+
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "succeeded");
+	const reply = run.locator('article[data-author="agent"]');
 	await expect(reply).toHaveCount(1);
 	await expect(reply.locator(".author")).toHaveText("Claude");
 	if (!live) await expect(reply).toContainText(`${fileName}`);
@@ -105,13 +118,16 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	});
 	await expect(summary).toHaveAttribute("aria-expanded", "false");
 	await expect(run.locator(".step")).toHaveCount(0);
+	await expect(reply).toBeVisible();
 	await expect(run.getByRole("button", { name: "停止" })).toHaveCount(0);
-	await capture(page, "07-finished");
 
 	await summary.click();
 	await expect(run.locator('.step[data-kind="tool"]').first()).toBeVisible();
+	await expect(reply).toBeVisible();
 	await capture(page, "08-finished-expanded");
 	await summary.click();
+	await expect(run.locator(".step")).toHaveCount(0);
+	await expect(reply).toBeVisible();
 
 	await page.mouse.move(0, 0);
 	await page.emulateMedia({ colorScheme: "dark" });

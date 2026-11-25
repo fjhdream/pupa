@@ -110,10 +110,16 @@ test("invite a second person who runs an agent on their own machine", async ({
 	await composer.fill("@ben-claude 看一下项目目录");
 	await composer.press("Enter");
 	for (const viewer of [ben, page]) {
-		const run = viewer.getByRole("region", { name: /^Ben 的 Claude 的运行/ });
-		await expect(run).toHaveAttribute("data-state", "succeeded", {
+		const group = viewer.getByRole("region", { name: /^\d+ 个 Agent/ });
+		await expect(group).toHaveAttribute("data-state", "succeeded", {
 			timeout: runTimeout,
 		});
+		const toggle = group.getByRole("button", { name: /^\d+ 个 Agent/ });
+		if ((await toggle.getAttribute("aria-expanded")) === "false") {
+			await toggle.click();
+		}
+		const run = viewer.getByRole("region", { name: /^Ben 的 Claude 的运行/ });
+		await expect(run).toHaveAttribute("data-state", "succeeded");
 		await expect(
 			viewer
 				.getByRole("log", { name: "交付动态" })

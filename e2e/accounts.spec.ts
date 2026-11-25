@@ -7,7 +7,15 @@ import {
 } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
-import { addAgent, createDelivery, runCard, send, shot } from "./room.ts";
+import {
+	addAgent,
+	createDelivery,
+	expandRunGroup,
+	runCard,
+	runGroup,
+	send,
+	shot,
+} from "./room.ts";
 
 const account = (page: Page) => page.getByRole("region", { name: "当前账号" });
 
@@ -154,6 +162,9 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await after.getByRole("button", { name: "完成" }).click();
 
 	await send(ben.page, "@ben-claude 还在吗");
+	const group = runGroup(ben.page).last();
+	await expect(group).toHaveAttribute("data-state", "failed");
+	await expandRunGroup(group);
 	const failed = runCard(ben.page, "Ben 的 Claude").last();
 	await expect(failed).toHaveAttribute("data-state", "failed");
 	await expect(failed).toContainText(
