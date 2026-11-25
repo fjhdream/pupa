@@ -250,6 +250,51 @@ test("a run reads the shared agreement, and the next agent sees its field patch"
 	assert.match(seen[1] ?? "", /Decisions:\n- 周五中午前，发布付费功能的内测版/);
 });
 
+test("a run that has started keeps the prompt it was given", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	let seen = "";
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const scheduler = schedulerFor(async (request) => {
+		seen = request.prompt;
+		await hold;
+		return { reply: "仍用开始时的约定。" };
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => seen !== "");
+		await target.append([
+			{
+				kind: "context.patched",
+				authorId: target.delivery.ownerId,
+				patches: [{ op: "advance-focus", focus: "中途改掉的焦点" }],
+			},
+		]);
+		assert.match(seen, /Current focus: 先写公告/);
+		assert.doesNotMatch(seen, /中途改掉的焦点/);
+		assert.equal(target.state().context.focus, "中途改掉的焦点");
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.match(seen, /Current focus: 先写公告/);
+	assert.doesNotMatch(seen, /中途改掉的焦点/);
+});
+
 test("a run whose agent is missing fails after it is marked started", async (t) => {
 	const target = createTarget();
 	const messageId = seed(target);

@@ -20,7 +20,7 @@ type Row = { id: string; value: string };
 type Editor =
 	| { kind: "closed" }
 	| { kind: "focus"; value: string }
-	| { kind: "goal"; goal: string; focus: string }
+	| { kind: "goal"; value: string }
 	| { kind: "list"; field: ListField; items: Row[] };
 
 const listLabels = {
@@ -86,10 +86,7 @@ export const ContextCard = ({
 	const onGoal = (event: FormEvent) => {
 		event.preventDefault();
 		if (editor.kind !== "goal") return;
-		void save([
-			...patchesForText("goal", context.goal, editor.goal),
-			...patchesForText("focus", context.focus, editor.focus),
-		]);
+		void save(patchesForText("goal", context.goal, editor.value));
 	};
 
 	const onList = (event: FormEvent) => {
@@ -175,11 +172,7 @@ export const ContextCard = ({
 										onClick={() =>
 											setEditor(
 												section.id === "goal"
-													? {
-															kind: "goal",
-															goal: context.goal,
-															focus: context.focus,
-														}
+													? { kind: "goal", value: context.goal }
 													: {
 															kind: "list",
 															field: section.id,
@@ -198,26 +191,14 @@ export const ContextCard = ({
 							{editor.kind === "goal" && section.id === "goal" ? (
 								<form className="context-editor" onSubmit={onGoal}>
 									<label className="field">
-										<span className="field-label">眼前这一步</span>
+										<span className="sr-only">我们要做</span>
 										<textarea
 											className="input"
 											rows={2}
-											value={editor.focus}
-											aria-label="眼前这一步"
-											onChange={(event) =>
-												setEditor({ ...editor, focus: event.target.value })
-											}
-										/>
-									</label>
-									<label className="field">
-										<span className="field-label">我们要做</span>
-										<textarea
-											className="input"
-											rows={2}
-											value={editor.goal}
+											value={editor.value}
 											aria-label="我们要做"
 											onChange={(event) =>
-												setEditor({ ...editor, goal: event.target.value })
+												setEditor({ kind: "goal", value: event.target.value })
 											}
 										/>
 									</label>

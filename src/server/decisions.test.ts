@@ -555,6 +555,24 @@ test("rewriting the focus from chat does not archive the previous wording", () =
 	assert.deepEqual(state.context.decisions, []);
 });
 
+test("an ordinary sentence about what comes next does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	for (const body of [
+		"接下来我们先看构建",
+		"@claude 接下来帮我看看",
+		"下一步先看构建",
+	]) {
+		const { state, decision } = post(seeded, body);
+		assert.equal(
+			decision.events.some((event) => event.kind === "context.patched"),
+			false,
+			body,
+		);
+		assert.equal(state.context.focus, "先写公告");
+		assert.deepEqual(state.context.decisions, []);
+	}
+});
+
 test("a quoted next step does not change the agreement", () => {
 	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
 

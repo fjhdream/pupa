@@ -7,7 +7,7 @@ People and agents in a delivery share one agreement. The card shows the current 
 - `context-focus` shows 眼前这一步, one related line, and a count of what is still folded.
 - `context-expand` opens 我们要做, 不能做, 已经定了, and 还没定, then returns to the focus.
 - `context-edit` saves a field from the card, and another page of the room shows it.
-- `context-next` turns 下一步 said in the composer into the focus and keeps the previous focus.
+- `context-next` turns `下一步：` said in the composer into the focus and keeps the previous focus. A sentence without that colon leaves the agreement alone.
 - `context-agent` lets an agent read the focus, and lets that agent's field patch reach another agent.
 
 ## How to get to it (user POV)

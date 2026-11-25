@@ -89,11 +89,12 @@ export type AgreementSection = {
 export const agreementSections = (
 	context: SharedContext,
 ): AgreementSection[] => {
-	const doing = [context.focus, context.goal].filter(
-		(text, index, all) => text !== "" && all.indexOf(text) === index,
-	);
 	return [
-		{ id: "goal", label: "我们要做", text: prose(doing) },
+		{
+			id: "goal",
+			label: "我们要做",
+			text: context.goal === "" ? "" : prose([context.goal]),
+		},
 		{ id: "constraints", label: "不能做", text: prose(context.constraints) },
 		{ id: "decisions", label: "已经定了", text: prose(context.decisions) },
 		{

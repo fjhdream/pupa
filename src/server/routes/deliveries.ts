@@ -99,6 +99,21 @@ export const deliveryRoutes = (
 				: refuse(c, admitted.rejection);
 		});
 
+	const agreementSeat: Gate<[Seat]> = (handler) =>
+		sessions.required((c, user, session) => {
+			const room = roomOf(c.req.param("id"));
+			if (room === undefined) return notFound(c);
+			const admitted = admit(room.state(), user);
+			return admitted.ok
+				? handler(c, { user, room, member: admitted.member, session })
+				: fail(
+						c,
+						403,
+						"forbidden",
+						"Only a member of this delivery can change its agreement.",
+					);
+		});
+
 	app.get(
 		paths.deliveries,
 		sessions.required(async (c, user) =>
@@ -284,7 +299,7 @@ export const deliveryRoutes = (
 	app.post(
 		"/api/deliveries/:id/context",
 		withBody(
-			seated,
+			agreementSeat,
 			PatchContextRequest,
 			async (c, { patches }, { room, member }) => {
 				const decision = patchContext(room.state(), member, patches);

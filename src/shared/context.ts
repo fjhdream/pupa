@@ -243,10 +243,9 @@ const visibleText = (body: string) =>
 	body.replace(/```[\s\S]*?```/g, "\n").replace(/`[^`\n]*`/g, " ");
 
 const leadingMentions = /^(?:@[A-Za-z0-9][A-Za-z0-9_-]*[ \t]+)+/;
-const advanceLine =
-	/^(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)?[ \t]*(.+)$/;
+const advanceLine = /^(?:下一步|接下来)[ \t]*[:：][ \t]*(.+)$/;
 const embeddedAdvance =
-	/(?:^|[\s，,。；;])(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)[ \t]*([^\n。！？!?]+)$/;
+	/(?:^|[\s，,。；;])(?:下一步|接下来)[ \t]*[:：][ \t]*([^\n。！？!?]+)$/;
 const setLine = /^(?:眼前这一步|当前焦点)[ \t]*[:：][ \t]*(.+)$/;
 const rewriteLine =
 	/^把(?:眼前这一步|当前焦点)(?:改成|改为|换成|设为)[ \t]*[:：]?[ \t]*(.+)$/;
@@ -266,7 +265,7 @@ const patchFromLine = (line: string): ContextPatch | null => {
 	const bare = line.trim().replace(leadingMentions, "").trim();
 	if (bare === "") return null;
 	const doneAndNext = bare.match(
-		/^(?:这一步|这步|当前这一步)(?:已经)?(?:做完了|完成了)[，,]\s*(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)[ \t]*(.+)$/,
+		/^(?:这一步|这步|当前这一步)(?:已经)?(?:做完了|完成了)[，,]\s*(?:下一步|接下来)[ \t]*[:：][ \t]*(.+)$/,
 	);
 	if (doneAndNext?.[1] !== undefined) {
 		const focus = focusText(doneAndNext[1]);

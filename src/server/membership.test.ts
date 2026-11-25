@@ -59,6 +59,40 @@ const view = async (app: Hono, token: InviteToken) => {
 	return InviteView.parse(await json(response));
 };
 
+test("someone outside a delivery cannot patch its agreement", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const shared = await createDelivery(ana.client, { title: "Shared" });
+	const secret = await createDelivery(ana.client, { title: "Secret" });
+	const bo = await inviteToJoin(pupa.app, ana.client, shared.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+
+	await expectError(
+		await bo.client.post(paths.context(secret.id), {
+			patches: [{ op: "set", field: "focus", value: "别人的下一步" }],
+		}),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await bo.client.post(paths.context(newId.delivery()), {
+			patches: [{ op: "set", field: "focus", value: "不存在的房间" }],
+		}),
+		404,
+		"not_found",
+	);
+	const events = await readEvents(ana.client, secret.id, (timeline) =>
+		timeline.some((event) => event.kind === "member.joined"),
+	);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+});
+
 test("a delivery is invisible to anyone who is not its member", async (t) => {
 	const pupa = await startPupa({ runner: waitForAbort });
 	t.after(() => pupa.close());

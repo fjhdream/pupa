@@ -55,6 +55,9 @@ test("the expanded card is prose in a fixed order, and the summary is not a sect
 		["我们要做", "不能做", "已经定了", "还没定"],
 	);
 	assert.equal(sections[0]?.text, "周五中午前，发布付费功能的内测版。");
+	const shifted = agreementSections({ ...example(), focus: "先写内测公告" });
+	assert.equal(shifted[0]?.text, "周五中午前，发布付费功能的内测版。");
+	assert.equal(shifted[0]?.text.includes("先写内测公告"), false);
 	assert.equal(
 		sections[1]?.text,
 		"不能动正式环境。文案必须是中文。不对外公开进度。",
