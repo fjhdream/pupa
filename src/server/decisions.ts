@@ -323,7 +323,11 @@ export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
 	body: string,
-): { id: MessageId; events: EventBody[] } => {
+): { ok: true; id: MessageId; events: EventBody[] } | { ok: false } => {
+	const requested = agreementPatchesIn(body);
+	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
+		return { ok: false };
+	}
 	const id = newId.message();
 	const mentions = parseMentions(body, state.members);
 	const agentIds = new Set(
@@ -332,6 +336,7 @@ export const postMessage = (
 			.map((member) => member.id),
 	);
 	return {
+		ok: true,
 		id,
 		events: [
 			{
@@ -413,10 +418,21 @@ const failed = (run: Pick<Run, "id">, failure: RunFailure): EventBody => ({
 	outcome: { kind: "failed", failure },
 });
 
+const driftedFrom = (
+	seen: SharedContext | undefined,
+	current: SharedContext,
+	patches: readonly ContextPatch[],
+) =>
+	seen !== undefined &&
+	touchedFields(patches).some(
+		(field) => !fieldMatches(current[field], seen[field]),
+	);
+
 export const finishRun = (
 	state: RoomState,
 	run: Pick<Run, "id" | "agentId">,
 	end: RunEnd,
+	seen?: SharedContext,
 ): EventBody[] => {
 	switch (end.kind) {
 		case "aborted":
@@ -427,17 +443,20 @@ export const finishRun = (
 			return [failed(run, end.failure)];
 		case "replied": {
 			const extracted = readContextReply(end.reply);
+			const drifted = driftedFrom(seen, state.context, extracted.patches);
 			const applied =
-				extracted.patches.length === 0
+				drifted || extracted.patches.length === 0
 					? null
 					: applyContext(state.context, extracted.patches);
-			const accepted = applied?.ok === true;
-			const changed = accepted && applied.context !== state.context;
+			const accepted = drifted || applied?.ok === true;
+			const changed =
+				!drifted && applied?.ok === true && applied.context !== state.context;
 			const patches = changed
 				? contextEvent(state, run.agentId, extracted.patches)
 				: [];
 			let body = (accepted ? extracted.body : end.reply).trim();
 			if (body === "" && changed) body = "我更新了房间里的约定。";
+			if (body === "" && drifted) body = "这次没有改约定。";
 			if (body === "" && accepted) body = "没有要改的约定。";
 			const visible = body;
 			if (visible === "") return [failed(run, { reason: "no-reply" })];

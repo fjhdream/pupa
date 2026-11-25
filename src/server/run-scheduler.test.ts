@@ -295,6 +295,74 @@ test("a run that has started keeps the prompt it was given", async (t) => {
 	assert.doesNotMatch(seen, /中途改掉的焦点/);
 });
 
+test("an agent does not apply an index patch after the list it read changes", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reading = false;
+	const scheduler = schedulerFor(async () => {
+		reading = true;
+		await hold;
+		return {
+			reply: [
+				"我改了第一条。",
+				"```pupa-context",
+				JSON.stringify({
+					patches: [
+						{ op: "replace", field: "constraints", index: 0, value: "Z" },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => reading);
+		await target.append([
+			{
+				kind: "context.patched",
+				authorId: target.delivery.ownerId,
+				patches: [{ op: "set-list", field: "constraints", value: ["B"] }],
+			},
+		]);
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.deepEqual(target.state().context.constraints, ["B"]);
+	const reply = target.events.find(
+		(event) =>
+			event.kind === "message.posted" &&
+			event.message.body === "我改了第一条。",
+	);
+	assert.equal(reply?.kind, "message.posted");
+	assert.equal(
+		target.events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) => patch.op === "replace" && patch.value === "Z",
+				),
+		),
+		false,
+	);
+});
+
 test("a run whose agent is missing fails after it is marked started", async (t) => {
 	const target = createTarget();
 	const messageId = seed(target);

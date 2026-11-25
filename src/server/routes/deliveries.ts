@@ -268,6 +268,14 @@ export const deliveryRoutes = (
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
 				const decision = postMessage(room.state(), member, body);
+				if (!decision.ok) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"That agreement patch does not apply.",
+					);
+				}
 				for (const event of await room.append(decision.events)) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}

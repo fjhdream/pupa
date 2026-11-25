@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Email, type User } from "../shared/api.ts";
+import { contextLimits } from "../shared/context.ts";
 import {
 	type EventBody,
 	Handle,
@@ -90,6 +91,7 @@ const joinAgent = (state: RoomState, handle: string) => {
 
 const post = (state: RoomState, body: string) => {
 	const decision = postMessage(state, ana, body);
+	assert.ok(decision.ok);
 	return { state: apply(state, decision.events), decision };
 };
 
@@ -300,6 +302,7 @@ test("a message is authored by the posting member and queues one run per mention
 		ana,
 		"@codex and @claude, then @claude again, cc @ana",
 	);
+	assert.ok(decision.ok);
 
 	assert.deepEqual(decision.events[0], {
 		kind: "message.posted",
@@ -340,6 +343,7 @@ test("a handle quoted as code queues no run", () => {
 	const { state } = joinAgent(room, "claude");
 
 	const decision = postMessage(state, ana, "type `@claude` to assign work");
+	assert.ok(decision.ok);
 
 	assert.deepEqual(queuedRunIds(decision.events), []);
 });
@@ -573,6 +577,29 @@ test("an ordinary sentence about what comes next does not change the agreement",
 	}
 });
 
+test("a next step that cannot be kept is refused before the message is stored", () => {
+	const seeded = apply(withFocus("先写公告"), [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{
+					op: "set-list",
+					field: "decisions",
+					value: Array.from(
+						{ length: contextLimits.items },
+						(_, index) => `定了 ${index}`,
+					),
+				},
+			],
+		},
+	]);
+
+	assert.deepEqual(postMessage(seeded, ana, "下一步：发布"), { ok: false });
+	assert.equal(seeded.context.focus, "先写公告");
+	assert.equal(seeded.context.decisions.length, contextLimits.items);
+});
+
 test("a markdown quote does not change the agreement", () => {
 	const seeded = withFocus("先写公告");
 	const { state, decision } = post(seeded, "> 下一步：部署正式环境");
@@ -702,6 +729,50 @@ test("a valid no-op patch is removed from the reply and does not claim an update
 		onlyFence.some((event) => event.kind === "context.patched"),
 		false,
 	);
+});
+
+test("an agent index patch is not applied after the list it saw has changed", () => {
+	const { state, run } = queuedRun();
+	const seen = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	const later = apply(seen, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "remove", field: "constraints", index: 0 }],
+		},
+	]);
+	const fence = [
+		"我改了第一条。",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "replace", field: "constraints", index: 0, value: "Z" }],
+		}),
+		"```",
+	].join("\n");
+
+	const events = finishRun(
+		later,
+		run,
+		{ kind: "replied", reply: fence },
+		seen.context,
+	);
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(
+		posted?.kind === "message.posted" && posted.message.body,
+		"我改了第一条。",
+	);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.deepEqual(apply(later, events).context.constraints, ["B"]);
 });
 
 test("a card edit that does not apply is refused, and a real one is one field patch", () => {

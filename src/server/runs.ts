@@ -1,4 +1,5 @@
 import type { MachineJob } from "../shared/api.ts";
+import type { SharedContext } from "../shared/context.ts";
 import type {
 	AgentMember,
 	AgentModel,
@@ -175,52 +176,66 @@ export const createRunScheduler = ({
 		trigger: Message;
 		emit: (step: RunStep) => void;
 		signal: AbortSignal;
-	}): Promise<{ reply: string }> => {
+	}): Promise<{ reply: string; seen: SharedContext }> => {
+		const state = room.state();
+		const seen: SharedContext = {
+			...state.context,
+			constraints: [...state.context.constraints],
+			decisions: [...state.context.decisions],
+			openQuestions: [...state.context.openQuestions],
+		};
 		const prompt = buildRunPrompt({
 			delivery: room.delivery,
-			state: room.state(),
+			state: { ...state, context: seen },
 			agent,
 			trigger,
 		});
 		const config = agent.agent;
-		switch (config.host.kind) {
-			case "server":
-				return hidingWorkspace(runners["claude-code"])(
-					{
-						...prompt,
-						workspaceDir: room.delivery.workspaceDir,
-						model: config.model,
+		const reply = (() => {
+			switch (config.host.kind) {
+				case "server":
+					return hidingWorkspace(runners["claude-code"])(
+						{
+							...prompt,
+							workspaceDir: room.delivery.workspaceDir,
+							model: config.model,
+							signal,
+						},
+						emit,
+					);
+				case "machine":
+					return machines.dispatch(
+						config.host,
+						{ runId: run.id, ...prompt, agent: taskOf(config) },
+						emit,
 						signal,
-					},
-					emit,
-				);
-			case "machine":
-				return machines.dispatch(
-					config.host,
-					{ runId: run.id, ...prompt, agent: taskOf(config) },
-					emit,
-					signal,
-				);
-			default: {
-				const _exhaustive: never = config.host;
-				return _exhaustive;
+					);
+				default: {
+					const _exhaustive: never = config.host;
+					return _exhaustive;
+				}
 			}
-		}
+		})();
+		return reply.then((result) => ({ ...result, seen }));
 	};
 
 	const invoke = async (
 		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
-	): Promise<RunEnd> => {
+	): Promise<{ end: RunEnd; seen: SharedContext }> => {
 		const found = participants(room, run);
 		if (found === undefined) {
 			return {
-				kind: "failed",
-				failure: {
-					reason: "agent",
-					detail: "The agent or the message that started this run is missing.",
+				end: {
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail:
+							"The agent or the message that started this run is missing.",
+					},
 				},
+				seen: room.state().context,
 			};
 		}
 		let open = true;
@@ -244,22 +259,39 @@ export const createRunScheduler = ({
 					}),
 			);
 		};
-		const settled = (async (): Promise<RunEnd> => {
+		const settled = (async () => {
 			try {
-				const { reply } = await start({ room, run, ...found, emit, signal });
-				return { kind: "replied", reply };
+				const { reply, seen } = await start({
+					room,
+					run,
+					...found,
+					emit,
+					signal,
+				});
+				return { end: { kind: "replied" as const, reply }, seen };
 			} catch (error) {
-				return { kind: "failed", failure: failureOf(error) };
+				return {
+					end: { kind: "failed" as const, failure: failureOf(error) },
+					seen: room.state().context,
+				};
 			}
 		})();
 		try {
-			const end = await Promise.race([settled, whenAborted(signal)]);
+			const raced = await Promise.race([
+				settled,
+				whenAborted(signal).then(() => undefined),
+			]);
 			open = false;
 			await Promise.all(writes);
 			if (writeError !== undefined && !signal.aborted) {
-				return { kind: "failed", failure: failureOf(writeError) };
+				return {
+					end: { kind: "failed", failure: failureOf(writeError) },
+					seen: room.state().context,
+				};
 			}
-			return signal.aborted || end === undefined ? { kind: "aborted" } : end;
+			return raced === undefined
+				? { end: { kind: "aborted" }, seen: room.state().context }
+				: raced;
 		} finally {
 			open = false;
 		}
@@ -278,8 +310,8 @@ export const createRunScheduler = ({
 		}
 		await room.append([{ kind: "run.started", runId: run.id }]);
 		log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
-		const end = await invoke(room, run, signal);
-		await room.append(finishRun(room.state(), run, end));
+		const { end, seen } = await invoke(room, run, signal);
+		await room.append(finishRun(room.state(), run, end, seen));
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,
 			runId: run.id,

@@ -199,6 +199,33 @@ test("editing one field builds a patch for that field only", () => {
 	);
 });
 
+test("a long list edit is one set-list patch, not more than the request allows", () => {
+	const added = Array.from(
+		{ length: contextLimits.patches + 1 },
+		(_, index) => `条目 ${index}`,
+	);
+	assert.deepEqual(patchesForList("constraints", [], added), [
+		{ op: "set-list", field: "constraints", value: added },
+	]);
+
+	const before = Array.from(
+		{ length: contextLimits.patches + 1 },
+		(_, index) => `旧 ${index}`,
+	);
+	const after = before.map((_, index) => `新 ${index}`);
+	assert.deepEqual(patchesForList("constraints", before, after), [
+		{ op: "set-list", field: "constraints", value: after },
+	]);
+
+	const two = [...before];
+	two[0] = "甲";
+	two[1] = "乙";
+	const replaced = patchesForList("constraints", before, two);
+	assert.equal(replaced.length, 2);
+	assert.equal(replaced[0]?.op, "replace");
+	assert.equal(replaced[1]?.op, "replace");
+});
+
 test("a list edit keeps the snapshot it started from and refuses a list that moved", () => {
 	const kept = saveListEdit(
 		"constraints",

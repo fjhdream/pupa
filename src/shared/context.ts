@@ -200,20 +200,28 @@ export const patchesForList = (
 		.map((entry) => entry.trim())
 		.filter((entry) => entry !== "");
 	if (sameList(before, next)) return [];
+	const capped = (patches: ContextPatch[]) =>
+		patches.length <= contextLimits.patches
+			? patches
+			: [{ op: "set-list" as const, field, value: next }];
 	if (next.length === before.length) {
-		return next.flatMap((value, index) =>
-			value === before[index]
-				? []
-				: [{ op: "replace" as const, field, index, value }],
+		return capped(
+			next.flatMap((value, index) =>
+				value === before[index]
+					? []
+					: [{ op: "replace" as const, field, index, value }],
+			),
 		);
 	}
 	if (
 		next.length > before.length &&
 		before.every((entry, index) => next[index] === entry)
 	) {
-		return next
-			.slice(before.length)
-			.map((value) => ({ op: "append" as const, field, value }));
+		return capped(
+			next
+				.slice(before.length)
+				.map((value) => ({ op: "append" as const, field, value })),
+		);
 	}
 	return [{ op: "set-list", field, value: next }];
 };
