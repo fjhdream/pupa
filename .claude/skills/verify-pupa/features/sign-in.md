@@ -4,7 +4,7 @@ A person signs in to the server with an email and a password, works under that a
 
 ## Sub-features
 
-- `auth-sign-in` shows the `登录 Pupa` form to a visitor with no session on any route, and opens that route after sign-in.
+- `auth-sign-in` shows the `登录 Pupa` form to a visitor with no session on ordinary routes (not `/invite/…`, which uses the invite page), and opens that route after sign-in.
 - `auth-wrong` refuses a wrong password or an unknown email with `邮箱或密码不对。`.
 - `auth-slow` makes each sign-in for an email wait 1, 2, 4, then 8 seconds after 5 failures within 10 minutes, and the form says it is checking. Nothing locks.
 - `auth-sign-out` ends the session and returns to the sign-in form, which a reload keeps.
@@ -13,7 +13,7 @@ A person signs in to the server with an email and a password, works under that a
 
 ## How to get to it (user POV)
 
-- Open any route of the instance without a session cookie.
+- Open a non-invite route of the instance without a session cookie.
 - Choose `退出登录` in the `当前账号` section at the bottom of the sidebar.
 - Lose the session in another tab, then act in the room.
 

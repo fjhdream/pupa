@@ -30,7 +30,7 @@ Preconditions:
 In every step `timeline` is `page.getByRole("log", { name: "交付动态" })`.
 
 - **Reload.** Store `await timeline.textContent()`, call `page.reload()`, and wait for `Operator 创建了交付`. The timeline's text equals the stored text.
-- **Switch rooms.** Send a message in the first room, then call `page.getByRole("link", { name: /<second title>/ }).click()`. The URL is the second room's, and its timeline does not contain the first room's message. `page.goBack()` returns to the first room with its message.
+- **Switch rooms.** Send a message in the first room, then call `page.getByRole("link", { name: /<second title>/ }).click()`. Wait for the second room's `Operator 创建了交付` line, then assert its timeline does not contain the first room's message. `page.goBack()` returns to the first room with its message.
 - **Watch from a second page.** Call `const other = await page.context().newPage()` and `other.goto(page.url())`. Send a message on `page`. The timeline on `other` shows it.
 - **Watch as another person.** Open the room on `ben`. Operator's timeline shows `Ben 加入了交付`. After you send a message on `page`, its `article` on `ben` contains the author `Operator`. After you send a message on `ben`, its `article` on `page` contains the author `Ben`.
 - **Drop the connection.** Call `request.post("/__e2e/drop-streams")` and expect status 204. `page.getByRole("status")` reads `连接已断开，正在重新连接…`.

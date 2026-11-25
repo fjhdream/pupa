@@ -19,7 +19,7 @@ pupa-verify launch          # scripted agent
 pupa-verify launch --live   # real Claude Code
 ```
 
-`launch` builds the client, starts a server on a free port with an empty data directory under `.verify/<run>/`, and creates the instance's administrator: `Operator`, `operator@example.com`, password `operator-password`. It saves that sign-in as a Playwright storage state in `.verify/<run>/admin.json` and returns when the API answers and the built client is served. It prints the run id, the URL, the administrator, and the artifacts directory.
+Set `DATABASE_URL` to a Postgres URL that can run `CREATE DATABASE` (for example `postgres://pupa:pupa@127.0.0.1:5432/postgres` after `docker compose up -d`). `launch` creates a fresh database per run, builds the client, starts a server on a free port with an empty data directory under `.verify/<run>/`, and creates the instance's administrator: `Operator`, `operator@example.com`, password `operator-password`. It saves that sign-in as a Playwright storage state in `.verify/<run>/admin.json` and returns when the API answers and the built client is served. It prints the run id, the URL, the administrator, and the artifacts directory.
 
 The server listens on `127.0.0.1` only. `launch`, `drive`, and `machine` drop every `PUPA_` variable of your shell from the processes they start, and the server gets `PUPA_HOST=127.0.0.1`, so an exported `PUPA_HOST` or `PUPA_PUBLIC_URL` changes nothing.
 

@@ -70,7 +70,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Create a delivery](./create-delivery.md) covers the dialog, the brief, the administrator's working directory, the sidebar list, and room links.
 - [Invite a member](./invite-a-member.md) covers who may invite, the invite dialog, the link, and every state of the invite page.
 - [What a member may see and do](./member-access.md) covers a member's deliveries, `找不到这个交付`, who sees `邀请成员`, and the `成员（N）` panel.
-- [Add an agent](./add-agent.md) covers the dialog's defaults, the derived handle, a taken handle, and the member panel.
+- [Add an agent](./add-agent.md) covers the dialog's defaults, Claude Code / Codex / Cursor, the derived handle, a taken handle, and the member panel.
 - [Run an agent on a machine](./run-on-a-machine.md) covers `我的机器`, the token, starting a machine, the consent box, placing an agent on it, and runs while it is online and offline.
 - [Assign work](./assign-work.md) covers the composer, the @ menu, sending, and which mentions start a run.
 - [Follow a run](./follow-a-run.md) covers a run card from queued to finished, stopping, failure, and the agent's reply.

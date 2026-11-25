@@ -43,7 +43,7 @@ In every step `composer` is `page.getByRole("textbox", { name: "消息" })`, `me
 ## Gotchas
 
 - Enter picks from the menu while the menu is open. A composer that holds only `@claude` has the menu open, so the first Enter inserts the handle and sends nothing. Put text after the handle before you press Enter.
-- `Escape` keeps the menu closed for a mention typed at the same position until the next message is sent. Clearing the composer and typing `@cl` again shows no menu, and Enter then sends `@cl` as a message. Run the `Escape` step after the steps that pick from the menu.
+- `Escape` keeps the menu closed while the same mention query is still in the composer (for example typing more letters after `@cl`). Clearing the composer, or editing so the query no longer extends that dismissed prefix, opens the menu again on the next `@`. Run the `Escape` step after the steps that pick from the menu.
 - `composer.fill()` replaces the text in one step. Use `pressSequentially()` when the step under test is typing.
 - A handle the room does not know, such as `@zz`, stays plain text and opens no menu.
 - A message from a member starts a run too, as [What a member may see and do](./member-access.md) shows.
