@@ -51,14 +51,20 @@ test("assign work to an agent and read its reply", async ({
 	await expect(composer).toHaveValue("");
 
 	const run = page.getByRole("region", { name: /^Claude 的运行/ });
+	const group = page.getByRole("region", { name: /^\d+ 个 Agent/ });
 	await expect(run).toHaveAttribute("data-state", "running", {
 		timeout: runTimeout,
 	});
 	await evidence("02-run-in-progress");
 
-	await expect(run).toHaveAttribute("data-state", "succeeded", {
+	await expect(group).toHaveAttribute("data-state", "succeeded", {
 		timeout: runTimeout,
 	});
+	const toggle = group.getByRole("button", { name: /^\d+ 个 Agent/ });
+	if ((await toggle.getAttribute("aria-expanded")) === "false") {
+		await toggle.click();
+	}
+	await expect(run).toHaveAttribute("data-state", "succeeded");
 	await expect(timeline.locator('article[data-author="agent"]')).toHaveCount(1);
 	await evidence("03-reply-posted");
 });

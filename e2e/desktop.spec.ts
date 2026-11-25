@@ -19,7 +19,9 @@ import { e2e } from "./contract.ts";
 import {
 	createDelivery,
 	createRoomWithAgent,
+	expandRunGroup,
 	runCard,
+	runGroup,
 	send,
 	timeline,
 } from "./room.ts";
@@ -172,6 +174,9 @@ test("the web room journey works in the app window and keeps its data in the pro
 	await window.goto(`${origin}/d/${delivery.id}`);
 	await send(window, "@claude 写个文件");
 
+	const group = runGroup(window);
+	await expect(group).toHaveAttribute("data-state", "succeeded");
+	await expandRunGroup(group);
 	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
 	const reply = timeline(window).locator('article[data-author="agent"]');
 	await expect(reply).toContainText("hello.txt");
@@ -393,6 +398,9 @@ test("quitting during a run ends the run and frees the data for the next start",
 
 		const second = await open();
 		await second.page.goto(`${second.origin}/d/${delivery.id}`);
+		const group = runGroup(second.page);
+		await expect(group).toHaveAttribute("data-state", "cancelled");
+		await expandRunGroup(group);
 		await expect(runCard(second.page)).toHaveAttribute(
 			"data-state",
 			"cancelled",

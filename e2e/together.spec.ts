@@ -1,9 +1,10 @@
 import { e2e } from "./contract.ts";
 import { expect, signUpOnInvitePage, test, uniqueEmail } from "./people.ts";
 import {
+	expandRunGroup,
 	messageFrom,
 	roomTitle,
-	runCard,
+	runGroup,
 	send,
 	shot,
 	timeline,
@@ -85,9 +86,11 @@ test("two people share a room and see each other's messages and the agent's repl
 	).toBeVisible();
 
 	for (const viewer of [page, benPage]) {
-		await expect(runCard(viewer)).toHaveAttribute("data-state", "succeeded", {
+		const group = runGroup(viewer);
+		await expect(group).toHaveAttribute("data-state", "succeeded", {
 			timeout: 15_000,
 		});
+		await expandRunGroup(group);
 		await expect(
 			messageFrom(viewer, "共 13 个字节").getByText("Claude", {
 				exact: true,

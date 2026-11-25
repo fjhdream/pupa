@@ -1,30 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Delivery } from "../shared/api.ts";
 import type { Member } from "../shared/events.ts";
 import type { MemberId } from "../shared/ids.ts";
-import type { RoomState, TimelineItem } from "../shared/room.ts";
-import { Avatar } from "./Avatar.tsx";
-import { clockTime, fullTimestamp } from "./format.ts";
+import type { RoomState } from "../shared/room.ts";
 import { ArrowDownIcon, PlusIcon } from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
-import { RunCard } from "./RunCard.tsx";
+import { MessageRow, Time } from "./MessageRow.tsx";
+import { RunGroup } from "./RunCard.tsx";
+import { feedEntries } from "./run-group.ts";
 
-type MessageItem = Extract<TimelineItem, { kind: "message" }>;
-
-const groupWindowMs = 5 * 60_000;
 const bottomSlackPx = 32;
-
-const continues = (previous: TimelineItem | undefined, item: MessageItem) =>
-	previous?.kind === "message" &&
-	previous.message.authorId === item.message.authorId &&
-	Date.parse(item.at) - Date.parse(previous.at) < groupWindowMs;
-
-const Time = ({ at }: { at: string }) => (
-	<time className="time" dateTime={at} title={fullTimestamp(at)}>
-		{clockTime(at)}
-	</time>
-);
 
 const joinText = (member: Member) => {
 	switch (member.kind) {
@@ -45,56 +31,6 @@ const JoinLine = ({ member, at }: { member: Member; at: string }) => (
 		<Time at={at} />
 	</p>
 );
-
-const MessageRow = memo(
-	({
-		item,
-		memberById,
-		continued,
-	}: {
-		item: MessageItem;
-		memberById: ReadonlyMap<MemberId, Member>;
-		continued: boolean;
-	}) => {
-		const author = memberById.get(item.message.authorId);
-		const mentioned = item.message.mentions.flatMap((id) => {
-			const member = memberById.get(id);
-			return member === undefined ? [] : [member];
-		});
-		return (
-			<article
-				className="message"
-				data-author={author?.kind ?? "human"}
-				data-continued={continued}
-			>
-				<div className="message-gutter">
-					{continued || author === undefined ? (
-						<Time at={item.at} />
-					) : (
-						<Avatar member={author} />
-					)}
-				</div>
-				<div className="message-main">
-					{!continued && (
-						<header className="message-header">
-							<span className="author">
-								{author?.displayName ?? "未知成员"}
-							</span>
-							{author?.kind === "agent" && <span className="badge">Agent</span>}
-							<Time at={item.at} />
-						</header>
-					)}
-					<MessageBody
-						body={item.message.body}
-						mentioned={mentioned}
-						typed={author?.kind !== "agent"}
-					/>
-				</div>
-			</article>
-		);
-	},
-);
-MessageRow.displayName = "MessageRow";
 
 export const Timeline = ({
 	delivery,
@@ -174,38 +110,34 @@ export const Timeline = ({
 							<MessageBody body={delivery.brief} mentioned={[]} typed />
 						</section>
 					)}
-					{state.items.map((item, index) => {
-						switch (item.kind) {
+					{feedEntries(state.items, state.runs).map((entry) => {
+						switch (entry.kind) {
 							case "joined": {
-								const member = memberById.get(item.memberId);
+								const member = memberById.get(entry.memberId);
 								return member === undefined ? null : (
-									<JoinLine key={item.seq} member={member} at={item.at} />
+									<JoinLine key={entry.seq} member={member} at={entry.at} />
 								);
 							}
 							case "message":
 								return (
 									<MessageRow
-										key={item.seq}
-										item={item}
+										key={entry.seq}
+										item={entry}
 										memberById={memberById}
-										continued={continues(state.items[index - 1], item)}
+										continued={entry.continued}
 									/>
 								);
-							case "run": {
-								const run = state.runs.get(item.runId);
-								return run === undefined ? null : (
-									<RunCard
-										key={item.seq}
+							case "group":
+								return (
+									<RunGroup
+										key={entry.messageId}
 										deliveryId={delivery.id}
-										run={run}
-										agentName={
-											memberById.get(run.agentId)?.displayName ?? "Agent"
-										}
+										runs={entry.runs}
+										memberById={memberById}
 									/>
 								);
-							}
 							default: {
-								const _exhaustive: never = item;
+								const _exhaustive: never = entry;
 								return _exhaustive;
 							}
 						}

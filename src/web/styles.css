@@ -1047,16 +1047,20 @@ button.run-toggle:hover {
 	color: var(--text-faint);
 }
 
-.run[data-state="queued"] .run-icon,
-.run[data-state="running"] .run-icon {
+.run[data-state="queued"] > .run-header .run-icon,
+.run[data-state="running"] > .run-header .run-icon,
+.run-agent[data-state="queued"] > .run-header .run-icon,
+.run-agent[data-state="running"] > .run-header .run-icon {
 	color: var(--agent);
 }
 
-.run[data-state="succeeded"] .run-icon {
+.run[data-state="succeeded"] > .run-header .run-icon,
+.run-agent[data-state="succeeded"] > .run-header .run-icon {
 	color: var(--success);
 }
 
-.run[data-state="failed"] .run-icon {
+.run[data-state="failed"] > .run-header .run-icon,
+.run-agent[data-state="failed"] > .run-header .run-icon {
 	color: var(--danger);
 }
 
@@ -1205,11 +1209,20 @@ button.run-toggle:hover {
 	font-size: 13px;
 }
 
-.run[data-expanded="false"] .step[data-kind="note"] .prose {
+.run[data-expanded="false"] .step[data-kind="note"] .prose,
+.run-agent[data-expanded="false"] .step[data-kind="note"] .prose {
 	display: -webkit-box;
 	overflow: hidden;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 3;
+}
+
+.run-agent + .run-agent {
+	border-top: 1px solid var(--border);
+}
+
+.run-agent > .message {
+	margin: 4px 12px 10px 38px;
 }
 
 .run-more {
