@@ -19,6 +19,7 @@ import {
 	type LoginRequest,
 	MachineList,
 	PasswordReset,
+	type PatchContextRequest,
 	type PostMessageRequest,
 	PostMessageResponse,
 	paths,
@@ -128,6 +129,8 @@ export const api = {
 		request(paths.agents(id), AddAgentResponse, post(body)),
 	postMessage: (id: DeliveryId, body: z.input<typeof PostMessageRequest>) =>
 		request(paths.messages(id), PostMessageResponse, post(body)),
+	patchContext: (id: DeliveryId, body: z.input<typeof PatchContextRequest>) =>
+		request(paths.context(id), z.null(), post(body)),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		request(paths.cancelRun(id, runId), z.null(), post({})),
 	createInvite: (id: DeliveryId, body: z.input<typeof CreateInviteRequest>) =>
@@ -172,6 +175,8 @@ const apiErrorText = {
 		"找不到这个目录。请填写一个已存在目录的绝对路径，或留空。",
 	forbidden_origin:
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
+	stale_context:
+		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",
 } satisfies Record<ApiErrorCode, string>;
 

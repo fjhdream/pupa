@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Email, type User } from "../shared/api.ts";
+import { contextLimits } from "../shared/context.ts";
 import {
 	type EventBody,
 	Handle,
@@ -17,6 +18,7 @@ import {
 	foundDelivery,
 	inviteState,
 	join,
+	patchContext,
 	postMessage,
 } from "./decisions.ts";
 import type { Invite } from "./store.ts";
@@ -89,6 +91,7 @@ const joinAgent = (state: RoomState, handle: string) => {
 
 const post = (state: RoomState, body: string) => {
 	const decision = postMessage(state, ana, body);
+	assert.ok(decision.ok);
 	return { state: apply(state, decision.events), decision };
 };
 
@@ -299,6 +302,7 @@ test("a message is authored by the posting member and queues one run per mention
 		ana,
 		"@codex and @claude, then @claude again, cc @ana",
 	);
+	assert.ok(decision.ok);
 
 	assert.deepEqual(decision.events[0], {
 		kind: "message.posted",
@@ -339,6 +343,7 @@ test("a handle quoted as code queues no run", () => {
 	const { state } = joinAgent(room, "claude");
 
 	const decision = postMessage(state, ana, "type `@claude` to assign work");
+	assert.ok(decision.ok);
 
 	assert.deepEqual(queuedRunIds(decision.events), []);
 });
@@ -507,4 +512,461 @@ test("abandoning fails every unfinished run once", () => {
 		},
 	]);
 	assert.deepEqual(abandonUnfinishedRuns(apply(finishedFirst, abandoned)), []);
+});
+
+const withFocus = (focus: string) =>
+	apply(room, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: focus }],
+		},
+	]);
+
+test("saying the next step in chat writes a field patch and keeps the old focus", () => {
+	const claude = joinAgent(room, "claude-next");
+	const seeded = apply(claude.state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	const { state, decision } = post(
+		seeded,
+		"@claude-next 下一步：给内测用户发使用说明",
+	);
+
+	assert.deepEqual(
+		decision.events.map((event) => event.kind),
+		["message.posted", "context.patched", "run.queued"],
+	);
+	assert.equal(state.context.focus, "给内测用户发使用说明");
+	assert.deepEqual(state.context.decisions, ["先写公告"]);
+});
+
+test("rewriting the focus from chat does not archive the previous wording", () => {
+	const { state, decision } = post(
+		withFocus("先写公告"),
+		"当前焦点：先写公告的标题",
+	);
+
+	assert.equal(
+		decision.events.some((event) => event.kind === "run.queued"),
+		false,
+	);
+	assert.equal(state.context.focus, "先写公告的标题");
+	assert.deepEqual(state.context.decisions, []);
+});
+
+test("an ordinary sentence about what comes next does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	for (const body of [
+		"接下来我们先看构建",
+		"@claude 接下来帮我看看",
+		"下一步先看构建",
+	]) {
+		const { state, decision } = post(seeded, body);
+		assert.equal(
+			decision.events.some((event) => event.kind === "context.patched"),
+			false,
+			body,
+		);
+		assert.equal(state.context.focus, "先写公告");
+		assert.deepEqual(state.context.decisions, []);
+	}
+});
+
+test("a next step that cannot be kept is refused before the message is stored", () => {
+	const seeded = apply(withFocus("先写公告"), [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{
+					op: "set-list",
+					field: "decisions",
+					value: Array.from(
+						{ length: contextLimits.items },
+						(_, index) => `定了 ${index}`,
+					),
+				},
+			],
+		},
+	]);
+
+	assert.deepEqual(postMessage(seeded, ana, "下一步：发布"), { ok: false });
+	assert.equal(seeded.context.focus, "先写公告");
+	assert.equal(seeded.context.decisions.length, contextLimits.items);
+});
+
+test("a markdown quote does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	const { state, decision } = post(seeded, "> 下一步：部署正式环境");
+
+	assert.equal(
+		decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(state.context.focus, "先写公告");
+	assert.deepEqual(state.context.decisions, []);
+});
+
+test("a next step inside a code block does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	for (const body of [
+		"~~~\n下一步：部署正式环境\n~~~",
+		"说明\n\n    下一步：部署正式环境",
+	]) {
+		const { state, decision } = post(seeded, body);
+		assert.equal(
+			decision.events.some((event) => event.kind === "context.patched"),
+			false,
+			body,
+		);
+		assert.equal(state.context.focus, "先写公告");
+		assert.deepEqual(state.context.decisions, []);
+	}
+});
+
+test("a lazy quote continuation does not change the agreement", () => {
+	const { state, decision } = post(
+		withFocus("先写公告"),
+		"> Alice wrote:\n下一步：部署正式环境",
+	);
+
+	assert.equal(
+		decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(state.context.focus, "先写公告");
+	assert.deepEqual(state.context.decisions, []);
+});
+
+test("a quoted next step does not change the agreement", () => {
+	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
+	assert.equal(state.context.focus, "先写公告");
+
+	const longer = post(withFocus("先写公告"), "``下一步：部署正式环境``");
+	assert.equal(
+		longer.decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(longer.state.context.focus, "先写公告");
+	assert.deepEqual(longer.state.context.decisions, []);
+});
+
+test("an agent proposal counts only after its field patch is stored", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+
+	const prose = finishRun(seeded, run, {
+		kind: "replied",
+		reply: "下一步：写说明",
+	});
+	assert.equal(
+		prose.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, prose).context.focus, "先写公告");
+
+	const patched = finishRun(seeded, run, {
+		kind: "replied",
+		reply: [
+			"写好了。",
+			"```pupa-context",
+			JSON.stringify({
+				patches: [{ op: "advance-focus", focus: "写说明" }],
+			}),
+			"```",
+		].join("\n"),
+	});
+	const stored = apply(seeded, patched);
+	assert.equal(stored.context.focus, "写说明");
+	assert.deepEqual(stored.context.decisions, ["先写公告"]);
+	const posted = patched.find((event) => event.kind === "message.posted");
+	assert.equal(
+		posted?.kind === "message.posted" && posted.message.body,
+		"写好了。",
+	);
+});
+
+test("a narrative reply does not overwrite the agreement", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+
+	const events = finishRun(seeded, run, {
+		kind: "replied",
+		reply: '```pupa-context\n{"agreement":"overwrite everything"}\n```\n还在。',
+	});
+
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, events).context.focus, "先写公告");
+});
+
+test("a context sample inside a code block does not change the agreement", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	const reply = [
+		"例如：",
+		"````",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "advance-focus", focus: "写说明" }],
+		}),
+		"```",
+		"````",
+	].join("\n");
+
+	const events = finishRun(seeded, run, { kind: "replied", reply });
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(posted?.kind === "message.posted" && posted.message.body, reply);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, events).context.focus, "先写公告");
+});
+
+test("a valid no-op patch is removed from the reply and does not claim an update", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	const fence = [
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		}),
+		"```",
+	].join("\n");
+
+	const withProse = finishRun(seeded, run, {
+		kind: "replied",
+		reply: `记下了。\n${fence}`,
+	});
+	const prose = withProse.find((event) => event.kind === "message.posted");
+	assert.equal(
+		prose?.kind === "message.posted" && prose.message.body,
+		"记下了。",
+	);
+	assert.equal(
+		withProse.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, withProse).context.focus, "先写公告");
+
+	const onlyFence = finishRun(seeded, run, { kind: "replied", reply: fence });
+	const quiet = onlyFence.find((event) => event.kind === "message.posted");
+	assert.equal(
+		quiet?.kind === "message.posted" && quiet.message.body,
+		"没有要改的约定。",
+	);
+	assert.equal(
+		quiet?.kind === "message.posted" &&
+			quiet.message.body.includes("pupa-context"),
+		false,
+	);
+	assert.equal(
+		onlyFence.some((event) => event.kind === "context.patched"),
+		false,
+	);
+});
+
+test("an agent index patch is not applied after the list it saw has changed", () => {
+	const { state, run } = queuedRun();
+	const seen = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	const later = apply(seen, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "remove", field: "constraints", index: 0 }],
+		},
+	]);
+	const fence = [
+		"我改了第一条。",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "replace", field: "constraints", index: 0, value: "Z" }],
+		}),
+		"```",
+	].join("\n");
+
+	const events = finishRun(
+		later,
+		run,
+		{ kind: "replied", reply: fence },
+		seen.context,
+	);
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(
+		posted?.kind === "message.posted" && posted.message.body,
+		"我改了第一条。\n\n这次没有改约定。",
+	);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.deepEqual(apply(later, events).context.constraints, ["B"]);
+
+	const onlyFence = finishRun(
+		later,
+		run,
+		{
+			kind: "replied",
+			reply: fence.slice(fence.indexOf("```")),
+		},
+		seen.context,
+	);
+	const quiet = onlyFence.find((event) => event.kind === "message.posted");
+	assert.equal(
+		quiet?.kind === "message.posted" && quiet.message.body,
+		"这次没有改约定。",
+	);
+});
+
+test("an agent patch that does not apply is removed and does not claim an update", () => {
+	const { run } = queuedRun();
+	const seeded = apply(withFocus("先写公告"), [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{
+					op: "set-list",
+					field: "decisions",
+					value: Array.from(
+						{ length: contextLimits.items },
+						(_, index) => `定了 ${index}`,
+					),
+				},
+			],
+		},
+	]);
+	const reply = [
+		"我记下了。",
+		"```pupa-context",
+		JSON.stringify({ patches: [{ op: "advance-focus", focus: "去发布" }] }),
+		"```",
+	].join("\n");
+
+	const events = finishRun(seeded, run, { kind: "replied", reply });
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(
+		posted?.kind === "message.posted" && posted.message.body,
+		"我记下了。\n\n这次没有改约定。",
+	);
+	assert.equal(
+		posted?.kind === "message.posted" &&
+			posted.message.body.includes("pupa-context"),
+		false,
+	);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	const room = apply(seeded, events);
+	assert.equal(room.context.focus, "先写公告");
+	assert.equal(room.context.decisions.length, contextLimits.items);
+});
+
+test("a card edit that does not apply is refused, and a real one is one field patch", () => {
+	const seeded = withFocus("先写公告");
+	const refused = patchContext(
+		seeded,
+		ana,
+		[{ op: "remove", field: "constraints", index: 4 }],
+		{ constraints: [] },
+	);
+	assert.deepEqual(refused, { ok: false, reason: "invalid" });
+
+	const edited = patchContext(
+		seeded,
+		ana,
+		[{ op: "set", field: "focus", value: "先写公告的标题" }],
+		{ focus: "先写公告" },
+	);
+	assert.equal(edited.ok, true);
+	if (!edited.ok) return;
+	assert.deepEqual(edited.events, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告的标题" }],
+		},
+	]);
+	assert.equal(apply(seeded, edited.events).context.goal, "");
+
+	const withList = apply(seeded, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{ op: "set-list", field: "constraints", value: ["A", "B", "C"] },
+			],
+		},
+	]);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "set-list", field: "constraints", value: ["B"] }],
+			{ constraints: ["A", "B"] },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "replace", field: "constraints", index: 1, value: "Z" }],
+			{ constraints: ["A", "B"] },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(
+		patchContext(
+			withList,
+			ana,
+			[{ op: "set", field: "focus", value: "我的旧稿" }],
+			{ focus: "更旧的焦点" },
+		),
+		{ ok: false, reason: "stale" },
+	);
+	assert.deepEqual(withList.context.constraints, ["A", "B", "C"]);
+	assert.equal(withList.context.focus, "先写公告");
 });

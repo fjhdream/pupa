@@ -1,10 +1,18 @@
 import type {
 	AddAgentRequest,
+	ContextBase,
 	CreateDeliveryRequest,
 	Delivery,
 	Email,
 	User,
 } from "../shared/api.ts";
+import {
+	agreementPatchesIn,
+	applyContext,
+	type ContextPatch,
+	readContextReply,
+	type SharedContext,
+} from "../shared/context.ts";
 import {
 	AgentConfig,
 	type AgentHost,
@@ -300,11 +308,26 @@ export const addAgent = (
 	};
 };
 
+const contextEvent = (
+	state: RoomState,
+	authorId: MemberId,
+	patches: readonly ContextPatch[],
+): EventBody[] => {
+	if (patches.length === 0) return [];
+	const applied = applyContext(state.context, patches);
+	if (!applied.ok || applied.context === state.context) return [];
+	return [{ kind: "context.patched", authorId, patches: [...patches] }];
+};
+
 export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
 	body: string,
-): { id: MessageId; events: EventBody[] } => {
+): { ok: true; id: MessageId; events: EventBody[] } | { ok: false } => {
+	const requested = agreementPatchesIn(body);
+	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
+		return { ok: false };
+	}
 	const id = newId.message();
 	const mentions = parseMentions(body, state.members);
 	const agentIds = new Set(
@@ -313,12 +336,14 @@ export const postMessage = (
 			.map((member) => member.id),
 	);
 	return {
+		ok: true,
 		id,
 		events: [
 			{
 				kind: "message.posted",
 				message: { id, authorId: by.id, body, mentions },
 			},
+			...contextEvent(state, by.id, agreementPatchesIn(body)),
 			...mentions
 				.filter((memberId) => agentIds.has(memberId))
 				.map(
@@ -327,6 +352,57 @@ export const postMessage = (
 						run: { id: newId.run(), agentId, triggerMessageId: id },
 					}),
 				),
+		],
+	};
+};
+
+const touchedFields = (
+	patches: readonly ContextPatch[],
+): (keyof ContextBase)[] => [
+	...new Set(
+		patches.flatMap((patch) =>
+			patch.op === "advance-focus" || patch.op === "complete-focus"
+				? (["focus", "decisions"] as const)
+				: [patch.field],
+		),
+	),
+];
+
+const fieldMatches = (
+	current: SharedContext[keyof SharedContext],
+	expected: ContextBase[keyof ContextBase],
+) => {
+	if (typeof current === "string") return current === expected;
+	return (
+		Array.isArray(expected) &&
+		current.length === expected.length &&
+		current.every((item, index) => item === expected[index])
+	);
+};
+
+export const patchContext = (
+	state: RoomState,
+	by: HumanMember,
+	patches: readonly ContextPatch[],
+	base: ContextBase,
+):
+	| { ok: true; events: EventBody[] }
+	| { ok: false; reason: "invalid" | "stale" } => {
+	if (patches.length === 0) return { ok: false, reason: "invalid" };
+	for (const field of touchedFields(patches)) {
+		const expected = base[field];
+		if (expected === undefined) return { ok: false, reason: "invalid" };
+		if (!fieldMatches(state.context[field], expected)) {
+			return { ok: false, reason: "stale" };
+		}
+	}
+	const applied = applyContext(state.context, patches);
+	if (!applied.ok) return { ok: false, reason: "invalid" };
+	if (applied.context === state.context) return { ok: true, events: [] };
+	return {
+		ok: true,
+		events: [
+			{ kind: "context.patched", authorId: by.id, patches: [...patches] },
 		],
 	};
 };
@@ -342,10 +418,21 @@ const failed = (run: Pick<Run, "id">, failure: RunFailure): EventBody => ({
 	outcome: { kind: "failed", failure },
 });
 
+const driftedFrom = (
+	seen: SharedContext | undefined,
+	current: SharedContext,
+	patches: readonly ContextPatch[],
+) =>
+	seen !== undefined &&
+	touchedFields(patches).some(
+		(field) => !fieldMatches(current[field], seen[field]),
+	);
+
 export const finishRun = (
 	state: RoomState,
 	run: Pick<Run, "id" | "agentId">,
 	end: RunEnd,
+	seen?: SharedContext,
 ): EventBody[] => {
 	switch (end.kind) {
 		case "aborted":
@@ -355,8 +442,29 @@ export const finishRun = (
 		case "failed":
 			return [failed(run, end.failure)];
 		case "replied": {
-			const body = end.reply.trim();
-			if (body === "") return [failed(run, { reason: "no-reply" })];
+			const extracted = readContextReply(end.reply);
+			const drifted = driftedFrom(seen, state.context, extracted.patches);
+			const applied =
+				drifted || extracted.patches.length === 0
+					? null
+					: applyContext(state.context, extracted.patches);
+			const accepted = drifted || applied?.ok === true;
+			const rejected = applied !== null && !applied.ok;
+			const changed = applied?.ok === true && applied.context !== state.context;
+			const patches = changed
+				? contextEvent(state, run.agentId, extracted.patches)
+				: [];
+			const stripped = extracted.patches.length > 0;
+			let body = (stripped ? extracted.body : end.reply).trim();
+			if (body === "" && changed) body = "我更新了房间里的约定。";
+			if (drifted || rejected) {
+				const notice = "这次没有改约定。";
+				body = body === "" ? notice : `${body}\n\n${notice}`;
+			} else if (body === "" && accepted) {
+				body = "没有要改的约定。";
+			}
+			const visible = body;
+			if (visible === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [
 				{
@@ -364,10 +472,11 @@ export const finishRun = (
 					message: {
 						id,
 						authorId: run.agentId,
-						body,
-						mentions: parseMentions(body, state.members),
+						body: visible,
+						mentions: parseMentions(visible, state.members),
 					},
 				},
+				...patches,
 				{
 					kind: "run.finished",
 					runId: run.id,

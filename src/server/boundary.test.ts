@@ -36,6 +36,7 @@ test("every route outside sign-in answers 401 without a valid session", async (t
 			client.get(paths.events(delivery.id)),
 			client.post(paths.agents(delivery.id), {}),
 			client.post(paths.messages(delivery.id), { body: "hi" }),
+			client.post(paths.context(delivery.id), { patches: [] }),
 			client.post(paths.invites(delivery.id), { email: "eve@example.com" }),
 			client.post(paths.cancelRun(delivery.id, runId)),
 			client.post(paths.acceptInvite(token)),

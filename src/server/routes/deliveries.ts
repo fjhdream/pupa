@@ -8,6 +8,7 @@ import {
 	type CreatedInvite,
 	CreateInviteRequest,
 	type DeliveryList,
+	PatchContextRequest,
 	PostMessageRequest,
 	type PostMessageResponse,
 	paths,
@@ -23,6 +24,7 @@ import {
 	admit,
 	deliveryAsSeenBy,
 	inviteTo,
+	patchContext,
 	postMessage,
 } from "../decisions.ts";
 import {
@@ -265,8 +267,21 @@ export const deliveryRoutes = (
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const decision = postMessage(room.state(), member, body);
-				for (const event of await room.append(decision.events)) {
+				const decision = await store.transaction(async () => {
+					const decision = postMessage(room.state(), member, body);
+					if (!decision.ok) return decision;
+					await room.append(decision.events);
+					return decision;
+				});
+				if (!decision.ok) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"That agreement patch does not apply.",
+					);
+				}
+				for (const event of decision.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}
 				return c.json(
@@ -275,6 +290,38 @@ export const deliveryRoutes = (
 					>,
 					201,
 				);
+			},
+		),
+	);
+
+	app.post(
+		"/api/deliveries/:id/context",
+		withBody(
+			seated,
+			PatchContextRequest,
+			async (c, { patches, base }, { room, member }) => {
+				const written = await store.transaction(async () => {
+					const decision = patchContext(room.state(), member, patches, base);
+					if (!decision.ok) return decision;
+					if (decision.events.length > 0) await room.append(decision.events);
+					return decision;
+				});
+				if (!written.ok) {
+					return written.reason === "stale"
+						? fail(
+								c,
+								409,
+								"stale_context",
+								"The agreement changed before this edit was saved.",
+							)
+						: fail(
+								c,
+								400,
+								"invalid_request",
+								"That agreement patch does not apply.",
+							);
+				}
+				return c.body(null, 204);
 			},
 		),
 	);

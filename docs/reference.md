@@ -9,6 +9,7 @@
 | 在一个交付里                               | 所有者       | 成员         |
 | ------------------------------------------ | ------------ | ------------ |
 | 看全部消息、发消息、@ Agent 派活、停止运行 | 能           | 能           |
+| 看和改共享约定                             | 能           | 能           |
 | 邀请别人，交付里没有服务器上的 Agent 时    | 能           | 不能         |
 | 邀请别人，交付里有服务器上的 Agent 时      | 只有管理员能 | 只有管理员能 |
 | 添加在服务器上运行的 Agent                 | 只有管理员能 | 只有管理员能 |
@@ -66,7 +67,7 @@
 
 ## 代码结构
 
-- `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
+- `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
 - `src/server/runners/claude-code.ts` 对接 Claude Code。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱和文件工具的路径检查。
