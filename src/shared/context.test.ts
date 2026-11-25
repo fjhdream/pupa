@@ -224,6 +224,11 @@ test("chat turns a stated next step into a field patch and ignores code", () => 
 		{ op: "advance-focus", focus: "给内测用户发使用说明" },
 	]);
 	assert.deepEqual(agreementPatchesIn("输入 `下一步：写说明` 就行"), []);
+	assert.deepEqual(agreementPatchesIn("``下一步：部署``"), []);
+	assert.deepEqual(agreementPatchesIn("`` `下一步：部署` ``"), []);
+	assert.deepEqual(agreementPatchesIn("``下一步：部署``\n下一步：写说明"), [
+		{ op: "advance-focus", focus: "写说明" },
+	]);
 	assert.deepEqual(agreementPatchesIn("```\n下一步：写说明\n```"), []);
 	for (const body of [
 		"~~~\n下一步：部署\n~~~",

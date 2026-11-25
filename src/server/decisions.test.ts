@@ -645,9 +645,15 @@ test("a lazy quote continuation does not change the agreement", () => {
 
 test("a quoted next step does not change the agreement", () => {
 	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
-
 	assert.equal(state.context.focus, "先写公告");
-	assert.deepEqual(state.context.decisions, []);
+
+	const longer = post(withFocus("先写公告"), "``下一步：部署正式环境``");
+	assert.equal(
+		longer.decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(longer.state.context.focus, "先写公告");
+	assert.deepEqual(longer.state.context.decisions, []);
 });
 
 test("an agent proposal counts only after its field patch is stored", () => {

@@ -261,6 +261,9 @@ test("a save keeps the card from closing the field being edited", async ({
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveValue(
 		"新的一步",
 	);
+	await expect(
+		card.getByRole("textbox", { name: "眼前这一步" }),
+	).toBeDisabled();
 	release();
 	await done;
 	await saving;
@@ -270,6 +273,61 @@ test("a save keeps the card from closing the field being edited", async ({
 		0,
 	);
 	await expect(card.getByText("新的一步", { exact: true })).toBeVisible();
+});
+
+test("a slow save locks the list editor", async ({ page, request }) => {
+	const delivery = await createRoomWithAgent(request, "保存时锁住列表");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card
+		.getByRole("textbox", { name: "不能做，第 2 条" })
+		.fill("改掉第二条");
+
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let arrived = () => {};
+	const held = new Promise<void>((resolve) => {
+		arrived = resolve;
+	});
+	let finished = () => {};
+	const done = new Promise<void>((resolve) => {
+		finished = resolve;
+	});
+	await page.route("**/api/deliveries/*/context", async (route) => {
+		if (route.request().method() !== "POST") {
+			await route.continue();
+			return;
+		}
+		arrived();
+		await hold;
+		const response = await route.fetch();
+		await route.fulfill({ response });
+		finished();
+	});
+
+	const saving = card.getByRole("button", { name: "保存" }).click();
+	await held;
+	await expect(
+		card.getByRole("textbox", { name: "不能做，第 2 条" }),
+	).toBeDisabled();
+	await expect(
+		card.getByRole("button", { name: "删除不能做第 1 条" }),
+	).toBeDisabled();
+	await expect(card.getByRole("button", { name: "再加一条" })).toBeDisabled();
+	await expect(card.getByRole("button", { name: "收起全文" })).toBeDisabled();
+	release();
+	await done;
+	await saving;
+
+	await expect(
+		card.getByRole("textbox", { name: "不能做，第 2 条" }),
+	).toHaveCount(0);
+	await expect(card.getByText("改掉第二条。")).toBeVisible();
 });
 
 test("a stale edit stays open until it is cancelled", async ({

@@ -394,7 +394,45 @@ const visibleText = (body: string) => {
 		kept.push(line);
 		index += 1;
 	}
-	return kept.join("\n").replace(/`[^`\n]*`/g, " ");
+	return stripCodeSpans(kept.join("\n"));
+};
+
+const stripCodeSpans = (text: string) => {
+	let out = "";
+	let index = 0;
+	while (index < text.length) {
+		if (text[index] !== "`") {
+			out += text[index];
+			index += 1;
+			continue;
+		}
+		let width = 0;
+		while (text[index + width] === "`") width += 1;
+		let cursor = index + width;
+		let closed = false;
+		while (cursor < text.length) {
+			if (text[cursor] !== "`") {
+				cursor += 1;
+				continue;
+			}
+			let run = 0;
+			while (text[cursor + run] === "`") run += 1;
+			if (run === width) {
+				cursor += run;
+				closed = true;
+				break;
+			}
+			cursor += run;
+		}
+		if (!closed) {
+			out += text.slice(index, index + width);
+			index += width;
+			continue;
+		}
+		out += " ";
+		index = cursor;
+	}
+	return out;
 };
 
 const leadingMentions = /^(?:@[A-Za-z0-9][A-Za-z0-9_-]*[ \t]+)+/;

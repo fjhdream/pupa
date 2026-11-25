@@ -59,6 +59,13 @@ export const ContextCard = ({
 	};
 	const editorKey = (value: Editor) =>
 		value.kind === "list" ? `list:${value.field}` : value.kind;
+	const draftOf = (value: Editor) => {
+		if (value.kind === "focus" || value.kind === "goal") return value.value;
+		if (value.kind === "list") {
+			return value.items.map((item) => item.value).join("\n");
+		}
+		return "";
+	};
 
 	const save = async (
 		patches: ContextPatch[],
@@ -80,6 +87,7 @@ export const ContextCard = ({
 			return;
 		}
 		const saved = editorKey(editor);
+		const submitted = draftOf(editor);
 		setSaving(true);
 		setError(null);
 		const result = await api.patchContext(deliveryId, parsed.data);
@@ -89,7 +97,9 @@ export const ContextCard = ({
 			return;
 		}
 		setEditor((current) =>
-			editorKey(current) === saved ? { kind: "closed" } : current,
+			editorKey(current) === saved && draftOf(current) === submitted
+				? { kind: "closed" }
+				: current,
 		);
 	};
 
@@ -176,9 +186,11 @@ export const ContextCard = ({
 								rows={3}
 								value={editor.value}
 								aria-label="眼前这一步"
-								onChange={(event) =>
-									setEditor({ ...editor, value: event.target.value })
-								}
+								disabled={saving}
+								onChange={(event) => {
+									if (saving) return;
+									setEditor({ ...editor, value: event.target.value });
+								}}
 							/>
 						</label>
 						<EditorActions saving={saving} onCancel={closeEditor} />
@@ -248,9 +260,11 @@ export const ContextCard = ({
 											rows={2}
 											value={editor.value}
 											aria-label="我们要做"
-											onChange={(event) =>
-												setEditor({ ...editor, value: event.target.value })
-											}
+											disabled={saving}
+											onChange={(event) => {
+												if (saving) return;
+												setEditor({ ...editor, value: event.target.value });
+											}}
 										/>
 									</label>
 									<EditorActions saving={saving} onCancel={closeEditor} />
@@ -263,7 +277,9 @@ export const ContextCard = ({
 												className="input"
 												value={item.value}
 												aria-label={`${listLabels[editor.field]}，第 ${index + 1} 条`}
-												onChange={(event) =>
+												disabled={saving}
+												onChange={(event) => {
+													if (saving) return;
 													setEditor({
 														...editor,
 														items: editor.items.map((current) =>
@@ -271,14 +287,16 @@ export const ContextCard = ({
 																? { ...current, value: event.target.value }
 																: current,
 														),
-													})
-												}
+													});
+												}}
 											/>
 											<button
 												type="button"
 												className="link-button"
 												aria-label={`删除${listLabels[editor.field]}第 ${index + 1} 条`}
-												onClick={() =>
+												disabled={saving}
+												onClick={() => {
+													if (saving) return;
 													setEditor({
 														...editor,
 														items:
@@ -287,8 +305,8 @@ export const ContextCard = ({
 																: editor.items.filter(
 																		(current) => current.id !== item.id,
 																	),
-													})
-												}
+													});
+												}}
 											>
 												删除
 											</button>
@@ -297,12 +315,14 @@ export const ContextCard = ({
 									<button
 										type="button"
 										className="link-button"
-										onClick={() =>
+										disabled={saving}
+										onClick={() => {
+											if (saving) return;
 											setEditor({
 												...editor,
 												items: [...editor.items, nextRow()],
-											})
-										}
+											});
+										}}
 									>
 										再加一条
 									</button>
