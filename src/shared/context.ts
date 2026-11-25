@@ -240,31 +240,60 @@ const fencePayload = z.object({
 	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),
 });
 
+const readFence = (lines: readonly string[], start: number, marker: string) => {
+	let index = start + 1;
+	while (index < lines.length && !closesFence(lines[index] ?? "", marker)) {
+		index += 1;
+	}
+	const closed = index < lines.length;
+	return { closed, end: closed ? index + 1 : lines.length };
+};
+
+const contextPatches = (json: string): ContextPatch[] | undefined => {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json.trim());
+	} catch {
+		return undefined;
+	}
+	const result = fencePayload.safeParse(parsed);
+	return result.success ? result.data.patches : undefined;
+};
+
 export const readContextReply = (
 	reply: string,
 ): { body: string; patches: ContextPatch[] } => {
+	const lines = reply.split("\n");
+	const kept: string[] = [];
 	const patches: ContextPatch[] = [];
 	let removed = false;
-	const body = reply.replace(
-		/```pupa-context[^\n]*\n([\s\S]*?)```/g,
-		(full, json: string) => {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(json.trim());
-			} catch {
-				return full;
-			}
-			const result = fencePayload.safeParse(parsed);
-			if (!result.success) return full;
-			if (patches.length + result.data.patches.length > contextLimits.patches) {
-				return full;
-			}
-			patches.push(...result.data.patches);
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index] ?? "";
+		const marker = openFence(line);
+		if (marker === undefined) {
+			kept.push(line);
+			index += 1;
+			continue;
+		}
+		const block = readFence(lines, index, marker);
+		const info = line.slice(line.indexOf(marker) + marker.length);
+		const found =
+			marker === "```" && info.startsWith("pupa-context") && block.closed
+				? contextPatches(lines.slice(index + 1, block.end - 1).join("\n"))
+				: undefined;
+		if (
+			found !== undefined &&
+			patches.length + found.length <= contextLimits.patches
+		) {
+			patches.push(...found);
 			removed = true;
-			return "";
-		},
-	);
-	return { body: removed ? body.trim() : reply, patches };
+		} else {
+			kept.push(...lines.slice(index, block.end));
+		}
+		index = block.end;
+	}
+	return { body: removed ? kept.join("\n").trim() : reply, patches };
 };
 
 const indentColumns = (line: string) => {

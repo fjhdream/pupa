@@ -141,6 +141,45 @@ test("a narrative is not a field patch", () => {
 	assert.deepEqual(read.patches, [{ op: "advance-focus", focus: "写说明" }]);
 });
 
+test("a context fence inside a larger code sample is not a patch", () => {
+	const inside = JSON.stringify({
+		patches: [{ op: "advance-focus", focus: "写说明" }],
+	});
+	const sample = [
+		"例如：",
+		"````",
+		"```pupa-context",
+		inside,
+		"```",
+		"````",
+	].join("\n");
+	const nested = readContextReply(sample);
+	assert.deepEqual(nested.patches, []);
+	assert.equal(nested.body, sample);
+
+	const tilde = ["~~~", "```pupa-context", inside, "```", "~~~"].join("\n");
+	assert.deepEqual(readContextReply(tilde).patches, []);
+	assert.equal(readContextReply(tilde).body, tilde);
+
+	const indented = ["    ```pupa-context", `    ${inside}`, "    ```"].join(
+		"\n",
+	);
+	assert.deepEqual(readContextReply(indented).patches, []);
+
+	const read = readContextReply(
+		[
+			sample,
+			"```pupa-context",
+			JSON.stringify({
+				patches: [{ op: "advance-focus", focus: "写公告" }],
+			}),
+			"```",
+		].join("\n"),
+	);
+	assert.deepEqual(read.patches, [{ op: "advance-focus", focus: "写公告" }]);
+	assert.equal(read.body, sample);
+});
+
 test("chat turns a stated next step into a field patch and ignores code", () => {
 	assert.deepEqual(agreementPatchesIn("下一步：给内测用户发使用说明"), [
 		{ op: "advance-focus", focus: "给内测用户发使用说明" },

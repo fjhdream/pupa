@@ -699,6 +699,37 @@ test("a narrative reply does not overwrite the agreement", () => {
 	assert.equal(apply(seeded, events).context.focus, "先写公告");
 });
 
+test("a context sample inside a code block does not change the agreement", () => {
+	const { state, run } = queuedRun();
+	const seeded = apply(state, [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	const reply = [
+		"例如：",
+		"````",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "advance-focus", focus: "写说明" }],
+		}),
+		"```",
+		"````",
+	].join("\n");
+
+	const events = finishRun(seeded, run, { kind: "replied", reply });
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(posted?.kind === "message.posted" && posted.message.body, reply);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(apply(seeded, events).context.focus, "先写公告");
+});
+
 test("a valid no-op patch is removed from the reply and does not claim an update", () => {
 	const { state, run } = queuedRun();
 	const seeded = apply(state, [
