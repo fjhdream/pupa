@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pupa
+      POSTGRES_PASSWORD: pupa
+      POSTGRES_DB: pupa
+    ports:
+      - "5432:5432"
+    volumes:
+      - pupa-postgres:/var/lib/postgresql/data
+
+volumes:
+  pupa-postgres:

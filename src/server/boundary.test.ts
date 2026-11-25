@@ -20,7 +20,7 @@ const forged = {
 };
 
 test("every route outside sign-in answers 401 without a valid session", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -55,7 +55,7 @@ test("every route outside sign-in answers 401 without a valid session", async (t
 });
 
 test("the session, setup, login, and invite routes need no sign-in", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -106,7 +106,7 @@ test("the session, setup, login, and invite routes need no sign-in", async (t) =
 });
 
 test("a foreign origin, a foreign host, and a non-JSON write are refused", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 
@@ -151,7 +151,7 @@ test("a foreign origin, a foreign host, and a non-JSON write are refused", async
 
 test("a request for the public URL's host is accepted", async (t) => {
 	const publicUrl = new URL("https://pupa.example.com");
-	const pupa = startPupa({ publicUrl });
+	const pupa = await startPupa({ publicUrl });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app, {
 		code: setupCodesIn(pupa.logged)[0],
@@ -184,7 +184,7 @@ test("a request for the public URL's host is accepted", async (t) => {
 });
 
 test("the machine routes accept only a live machine token and skip the origin rule", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const { machine, token } = await createMachine(ana.client);
@@ -258,7 +258,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 });
 
 test("every API answer, an error or a stream included, is marked no-store", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -295,7 +295,7 @@ test("every API answer, an error or a stream included, is marked no-store", asyn
 });
 
 test("a request body over 256 kB is refused before it is parsed", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -317,7 +317,7 @@ test("a request body over 256 kB is refused before it is parsed", async (t) => {
 });
 
 test("the log of an unhandled error names the path without its token", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const { token } = await invite(ana.client, delivery.id, "bo@example.com");

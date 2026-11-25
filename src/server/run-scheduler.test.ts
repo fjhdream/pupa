@@ -45,7 +45,7 @@ const createTarget = (): Target => {
 		delivery,
 		events,
 		state: () => state,
-		append: (bodies) => {
+		append: async (bodies) => {
 			const at = new Date().toISOString();
 			const appended = bodies.map(
 				(body, index): TimelineEvent => ({

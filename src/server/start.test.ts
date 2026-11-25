@@ -9,6 +9,7 @@ import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
 import { DatabaseInUseError } from "./store.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
 const tempDir = () => {
@@ -22,14 +23,16 @@ after(() => {
 
 const LogEntry = z.looseObject({ event: z.string() });
 
-const start = (
+const start = async (
 	dataDir: string,
 	{
+		databaseUrl = createTestDatabase(),
 		port = 0,
 		host,
 		publicUrl,
 		logged = [],
 	}: {
+		databaseUrl?: string | Promise<string>;
 		port?: number;
 		host?: string;
 		publicUrl?: URL;
@@ -38,6 +41,7 @@ const start = (
 ) =>
 	startServer({
 		dataDir,
+		databaseUrl: await databaseUrl,
 		port,
 		host,
 		publicUrl,
@@ -88,46 +92,49 @@ test("with a public URL, the log names that URL and gives the setup code the fir
 	);
 });
 
-test("close stops serving and frees the data directory for the next server", async (t) => {
-	const dataDir = tempDir();
-	const first = await start(dataDir);
+test("close stops serving and frees the database for the next server", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const first = await start(tempDir(), { databaseUrl });
 	await Promise.all([first.close(), first.close()]);
 
 	await assert.rejects(fetch(`${first.url}${paths.session}`));
-	const second = await start(dataDir);
+	const second = await start(tempDir(), { databaseUrl });
 	t.after(() => second.close());
 	assert.equal((await sessionAt(second.url)).state, "setup");
 });
 
-test("a data directory in use rejects with DatabaseInUseError", async (t) => {
-	const dataDir = tempDir();
-	const first = await start(dataDir);
+test("a database in use rejects with DatabaseInUseError", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const first = await start(tempDir(), { databaseUrl });
 	t.after(() => first.close());
 
-	await assert.rejects(start(dataDir), DatabaseInUseError);
+	await assert.rejects(start(tempDir(), { databaseUrl }), DatabaseInUseError);
 });
 
-test("a taken port rejects and frees the data directory", async (t) => {
+test("a taken port rejects and frees the database", async (t) => {
 	const holder = await start(tempDir());
 	t.after(() => holder.close());
 	const takenPort = Number(new URL(holder.url).port);
-	const dataDir = tempDir();
+	const databaseUrl = await createTestDatabase();
 
-	await assert.rejects(start(dataDir, { port: takenPort }), {
+	await assert.rejects(start(tempDir(), { databaseUrl, port: takenPort }), {
 		code: "EADDRINUSE",
 	});
 
-	const retry = await start(dataDir);
+	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
 	assert.equal((await sessionAt(retry.url)).state, "setup");
 });
 
-test("a port outside the valid range rejects and frees the data directory", async (t) => {
-	const dataDir = tempDir();
+test("a port outside the valid range rejects and frees the database", async (t) => {
+	const databaseUrl = await createTestDatabase();
 
-	await assert.rejects(start(dataDir, { port: 70000 }), RangeError);
+	await assert.rejects(
+		start(tempDir(), { databaseUrl, port: 70000 }),
+		RangeError,
+	);
 
-	const retry = await start(dataDir);
+	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
 	assert.equal((await sessionAt(retry.url)).state, "setup");
 });

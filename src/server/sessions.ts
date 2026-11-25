@@ -41,10 +41,10 @@ export const createSessions = ({
 		return token === undefined ? undefined : hashToken(token);
 	};
 
-	const userBy = (key: SessionKey): User | undefined =>
+	const userBy = (key: SessionKey): Promise<User | undefined> =>
 		store.userBySession(key, new Date().toISOString());
 
-	const userOf = (c: Context): User | undefined => {
+	const userOf = async (c: Context): Promise<User | undefined> => {
 		const key = keyOf(c);
 		return key === undefined ? undefined : userBy(key);
 	};
@@ -52,15 +52,15 @@ export const createSessions = ({
 	return {
 		userOf,
 		userBy,
-		start: (c: Context, user: User) => {
+		start: async (c: Context, user: User) => {
 			const replaced = keyOf(c);
 			if (replaced !== undefined) {
-				store.deleteSession(replaced);
+				await store.deleteSession(replaced);
 				closeStreams([replaced]);
 			}
 			const token = newToken.session();
 			const now = new Date();
-			store.insertSession({
+			await store.insertSession({
 				tokenHash: hashToken(token),
 				userId: user.id,
 				createdAt: now.toISOString(),
@@ -71,16 +71,16 @@ export const createSessions = ({
 				maxAge: maxAgeSeconds,
 			});
 		},
-		end: (c: Context) => {
+		end: async (c: Context) => {
 			const key = keyOf(c);
 			if (key !== undefined) {
-				store.deleteSession(key);
+				await store.deleteSession(key);
 				closeStreams([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
 		},
-		endAllOf: (userId: UserId, keep: SessionKey | null = null) => {
-			closeStreams(store.deleteSessionsOf(userId, keep));
+		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
+			closeStreams(await store.deleteSessionsOf(userId, keep));
 		},
 		watch: (key: SessionKey, close: () => void) => {
 			const closers = streams.get(key) ?? new Set();
@@ -101,9 +101,9 @@ export const createSessions = ({
 					session: SessionKey,
 				) => Response | Promise<Response>,
 			) =>
-			(c: Context) => {
+			async (c: Context) => {
 				const key = keyOf(c);
-				const user = key === undefined ? undefined : userBy(key);
+				const user = key === undefined ? undefined : await userBy(key);
 				return key === undefined || user === undefined
 					? unauthenticated(c)
 					: handler(c, user, key);

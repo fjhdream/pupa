@@ -21,10 +21,10 @@ export type CreatedDelivery =
 
 export type Rooms = {
 	get(id: DeliveryId): Room | undefined;
-	create(user: User, request: CreateDeliveryRequest): CreatedDelivery;
+	create(user: User, request: CreateDeliveryRequest): Promise<CreatedDelivery>;
 };
 
-export const openRooms = ({
+export const openRooms = async ({
 	dataDir,
 	store,
 	log,
@@ -32,16 +32,15 @@ export const openRooms = ({
 	dataDir: string;
 	store: Store;
 	log: Logger;
-}): Rooms => {
-	const rooms = new Map<DeliveryId, Room>(
-		store
-			.deliveries()
-			.map((delivery) => [delivery.id, openRoom(store, delivery)]),
-	);
+}): Promise<Rooms> => {
+	const rooms = new Map<DeliveryId, Room>();
+	for (const delivery of await store.deliveries()) {
+		rooms.set(delivery.id, await openRoom(store, delivery));
+	}
 	for (const room of rooms.values()) {
 		const abandoned = abandonUnfinishedRuns(room.state());
 		if (abandoned.length === 0) continue;
-		room.append(abandoned);
+		await room.append(abandoned);
 		log.info("runs.abandoned", {
 			deliveryId: room.delivery.id,
 			count: abandoned.length,
@@ -69,7 +68,7 @@ export const openRooms = ({
 
 	return {
 		get: (id) => rooms.get(id),
-		create: (user, request) => {
+		create: async (user, request) => {
 			const decision = foundDelivery(user, request);
 			if (!decision.ok) {
 				return { ok: false, kind: "rejected", rejection: decision.rejection };
@@ -87,10 +86,10 @@ export const openRooms = ({
 				ownerId: decision.id,
 				createdAt: new Date().toISOString(),
 			};
-			const room = store.transaction(() => {
-				store.insertDelivery(delivery);
-				const room = openRoom(store, delivery);
-				room.append(decision.events);
+			const room = await store.transaction(async () => {
+				await store.insertDelivery(delivery);
+				const room = await openRoom(store, delivery);
+				await room.append(decision.events);
 				return room;
 			});
 			rooms.set(id, room);

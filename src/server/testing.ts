@@ -30,6 +30,7 @@ import { createPasswords, type Passwords } from "./auth.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
 after(() => {
@@ -47,10 +48,10 @@ export const quietLog = createLogger(() => {});
 const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
-export const startPupa = ({
+export const startPupa = async ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
-	inMemory = true,
+	databaseUrl = createTestDatabase(),
 	host,
 	publicUrl,
 	limits,
@@ -58,16 +59,17 @@ export const startPupa = ({
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
-	inMemory?: boolean;
+	databaseUrl?: string | Promise<string>;
 	host?: string;
 	publicUrl?: URL;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
 } = {}) => {
 	const logged: LogEntry[] = [];
-	const pupa = createApp({
+	const url = await databaseUrl;
+	const pupa = await createApp({
 		dataDir,
-		databasePath: inMemory ? ":memory:" : undefined,
+		databaseUrl: url,
 		runners: { "claude-code": runner },
 		host,
 		publicUrl,
@@ -75,7 +77,7 @@ export const startPupa = ({
 		passwords,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
-	return { ...pupa, logged };
+	return { ...pupa, logged, databaseUrl: url };
 };
 
 type Hold = { reached: Promise<void>; release(): void };

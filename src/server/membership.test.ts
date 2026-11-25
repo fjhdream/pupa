@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { Hono } from "hono";
+import pg from "pg";
 import {
 	AcceptedInvite,
 	type AddAgentRequest,
@@ -60,7 +59,7 @@ const view = async (app: Hono, token: InviteToken) => {
 };
 
 test("a delivery is invisible to anyone who is not its member", async (t) => {
-	const pupa = startPupa({ runner: waitForAbort });
+	const pupa = await startPupa({ runner: waitForAbort });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const shared = await createDelivery(ana.client, { title: "Shared" });
@@ -119,7 +118,7 @@ test("a delivery is invisible to anyone who is not its member", async (t) => {
 });
 
 test("only an administrator receives a delivery's workspace path", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const shared = await createDelivery(ana.client, { title: "Shared" });
@@ -150,7 +149,7 @@ test("only an administrator receives a delivery's workspace path", async (t) => 
 });
 
 test("signup through an invite joins the room, which both people then share live", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client, { title: "Beta launch" });
@@ -228,7 +227,7 @@ test("signup through an invite joins the room, which both people then share live
 });
 
 test("an existing account accepts an invite with its own email only", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const first = await createDelivery(ana.client, { title: "First" });
@@ -300,7 +299,7 @@ test("an existing account accepts an invite with its own email only", async (t) 
 });
 
 test("an invite expires after seven days", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const first = await createDelivery(ana.client, { title: "First" });
@@ -336,7 +335,7 @@ type Who = "owner" | "member" | "outsider";
 const everyone: Who[] = ["owner", "member", "outsider"];
 
 test("who may act in a delivery", async (t) => {
-	const pupa = startPupa({ runner: waitForAbort });
+	const pupa = await startPupa({ runner: waitForAbort });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -495,7 +494,7 @@ test("who may act in a delivery", async (t) => {
 });
 
 test("only an administrator places an agent on the server, even in a delivery someone else owns", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const first = await createDelivery(ana.client);
@@ -529,7 +528,7 @@ test("only an administrator places an agent on the server, even in a delivery so
 });
 
 test("in a delivery with an agent on the server, only an administrator invites", async (t) => {
-	const pupa = startPupa();
+	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const first = await createDelivery(ana.client);
@@ -577,7 +576,7 @@ test("in a delivery with an agent on the server, only an administrator invites",
 
 test("an invite from someone who may no longer invite is closed, even when its row says open", async (t) => {
 	const dataDir = tempDir();
-	const earlier = startPupa({ dataDir, inMemory: false });
+	const earlier = await startPupa({ dataDir });
 	const ana = await setUpAdmin(earlier.app);
 	const first = await createDelivery(ana.client);
 	const bo = await inviteToJoin(earlier.app, ana.client, first.id, {
@@ -598,13 +597,15 @@ test("an invite from someone who may no longer invite is closed, even when its r
 	const forDave = await invite(bo.client, own.id, dave.user.email);
 	await addAgent(ana.client, own.id, "claude");
 	await earlier.close();
-	const db = new DatabaseSync(join(dataDir, "pupa.db"));
-	db.prepare(
-		"UPDATE invites SET expires_at = ? WHERE delivery_id = ? AND accepted_at IS NULL",
-	).run(forCarol.expiresAt, own.id);
-	db.close();
+	const db = new pg.Client({ connectionString: earlier.databaseUrl });
+	await db.connect();
+	await db.query(
+		"UPDATE invites SET expires_at = $1 WHERE delivery_id = $2 AND accepted_at IS NULL",
+		[forCarol.expiresAt, own.id],
+	);
+	await db.end();
 
-	const pupa = startPupa({ dataDir, inMemory: false });
+	const pupa = await startPupa({ dataDir, databaseUrl: earlier.databaseUrl });
 	t.after(() => pupa.close());
 	const anaNow = clientFor(pupa.app, ana.client.cookie);
 	const daveNow = clientFor(pupa.app, dave.client.cookie);

@@ -26,7 +26,7 @@ export const startServer = async ({
 }): Promise<RunningServer> => {
 	const log = options.log ?? createLogger();
 	const host = options.host ?? "127.0.0.1";
-	const pupa = createApp({ ...options, log });
+	const pupa = await createApp({ ...options, log });
 	const listening = Promise.withResolvers<AddressInfo>();
 	let server: ServerType;
 	let address: AddressInfo;

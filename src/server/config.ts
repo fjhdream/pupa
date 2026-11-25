@@ -17,8 +17,18 @@ const commaList = z
 			.filter((item) => item !== ""),
 	);
 
+const postgresUrl = z
+	.string()
+	.trim()
+	.min(1)
+	.refine(
+		(value) => /^postgres(ql)?:\/\//i.test(value),
+		"a postgres:// or postgresql:// URL",
+	);
+
 const Environment = z.object({
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
+	DATABASE_URL: postgresUrl,
 	PUPA_DATA_DIR: z.string().min(1).optional(),
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
 	PUPA_PUBLIC_URL: z
@@ -32,6 +42,7 @@ const Environment = z.object({
 
 const expected = {
 	PORT: "a whole number from 1 to 65535",
+	DATABASE_URL: "a postgres:// or postgresql:// URL",
 	PUPA_DATA_DIR: "a path that is not empty",
 	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
 	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
@@ -49,6 +60,7 @@ export class ConfigError extends Error {
 export type Config = {
 	port: number;
 	dataDir: string;
+	databaseUrl: string;
 	host: string;
 	publicUrl: URL | undefined;
 	isolation: Isolation;
@@ -71,6 +83,7 @@ export const loadConfig = (
 	return {
 		port: parsed.data.PORT ?? defaults.port,
 		dataDir,
+		databaseUrl: parsed.data.DATABASE_URL,
 		host: parsed.data.PUPA_HOST,
 		publicUrl: parsed.data.PUPA_PUBLIC_URL,
 		isolation: {

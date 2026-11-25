@@ -14,7 +14,7 @@ import { type Gate, gateAgainAfter, notFound, refuse } from "../http.ts";
 import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
-import type { Store } from "../store.ts";
+import type { MachineRecord, Store } from "../store.ts";
 
 type Reset = {
 	userId: UserId;
@@ -49,8 +49,8 @@ export const userRoutes = (
 
 	app.get(
 		paths.users,
-		asAdmin("list the accounts")((c) =>
-			c.json({ users: store.users() } satisfies z.infer<typeof UserList>),
+		asAdmin("list the accounts")(async (c) =>
+			c.json({ users: await store.users() } satisfies z.infer<typeof UserList>),
 		),
 	);
 
@@ -60,7 +60,9 @@ export const userRoutes = (
 			asAdmin("reset a password"),
 			async (c) => {
 				const id = UserId.safeParse(c.req.param("id"));
-				const target = id.success ? store.accountById(id.data) : undefined;
+				const target = id.success
+					? await store.accountById(id.data)
+					: undefined;
 				if (target === undefined) return { ok: false, response: notFound(c) };
 				const temporaryPassword = randomBytes(12).toString("base64url");
 				const passwordHash = await passwords.hash(temporaryPassword);
@@ -69,10 +71,10 @@ export const userRoutes = (
 					value: { userId: target.user.id, temporaryPassword, passwordHash },
 				};
 			},
-			(c, { userId, temporaryPassword, passwordHash }, admin) => {
-				store.transaction(() => {
-					store.setPasswordHash(userId, passwordHash);
-					sessions.endAllOf(userId);
+			async (c, { userId, temporaryPassword, passwordHash }, admin) => {
+				await store.transaction(async () => {
+					await store.setPasswordHash(userId, passwordHash);
+					await sessions.endAllOf(userId);
 				});
 				log.info("user.password_reset", { userId, by: admin.id });
 				return c.json({ temporaryPassword } satisfies PasswordReset);
@@ -82,17 +84,21 @@ export const userRoutes = (
 
 	app.post(
 		"/api/users/:id/machines/revoke",
-		asAdmin("revoke someone's machines")((c, admin) => {
+		asAdmin("revoke someone's machines")(async (c, admin) => {
 			const id = UserId.safeParse(c.req.param("id"));
-			const target = id.success ? store.accountById(id.data) : undefined;
+			const target = id.success ? await store.accountById(id.data) : undefined;
 			if (target === undefined) return notFound(c);
 			const ownerId = target.user.id;
 			const at = new Date().toISOString();
-			const revoked = store.transaction(() =>
-				store
-					.machinesOf(ownerId)
-					.filter((machine) => store.revokeMachine(machine.id, ownerId, at)),
-			);
+			const revoked = await store.transaction(async () => {
+				const revoked: MachineRecord[] = [];
+				for (const machine of await store.machinesOf(ownerId)) {
+					if (await store.revokeMachine(machine.id, ownerId, at)) {
+						revoked.push(machine);
+					}
+				}
+				return revoked;
+			});
 			for (const machine of revoked) machines.drop(machine.id);
 			log.info("user.machines_revoked", {
 				userId: ownerId,

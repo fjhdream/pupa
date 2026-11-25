@@ -13,6 +13,7 @@ import {
 	test,
 } from "@playwright/test";
 import { z } from "zod";
+import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { paths } from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
 import {
@@ -27,6 +28,7 @@ let desktop: ElectronApplication;
 let window: Page;
 let origin: string;
 let userData: string;
+let databaseUrl = "";
 const ambientPort = "45123";
 const admin = { email: "desk@example.com", displayName: "Desk Admin" };
 
@@ -45,6 +47,7 @@ const launchEnv = (profile: string) => ({
 	PUPA_HOST: "0.0.0.0",
 	PUPA_PUBLIC_URL: "https://pupa.example.com",
 	PUPA_DATA_DIR: join(profile, "data"),
+	DATABASE_URL: databaseUrl,
 });
 
 const launch = (profile: string) =>
@@ -87,6 +90,7 @@ const enter = async (page: Page) => {
 };
 
 test.beforeAll(async () => {
+	databaseUrl = await createTestDatabase();
 	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
 	desktop = await launch(userData);
 	window = await desktop.firstWindow();
@@ -171,7 +175,9 @@ test("the web room journey works in the app window and keeps its data in the pro
 	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
 	const reply = timeline(window).locator('article[data-author="agent"]');
 	await expect(reply).toContainText("hello.txt");
-	expect(existsSync(join(userData, "data", "pupa.db"))).toBe(true);
+	expect(existsSync(join(userData, "data", "workspaces", delivery.id))).toBe(
+		true,
+	);
 	await api.dispose();
 });
 

@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
 	app,
 	BrowserWindow,
@@ -14,7 +14,7 @@ import { createLogger, type Logger } from "../server/log.ts";
 import type { Isolation } from "../server/runners/confine.ts";
 import type { Runners } from "../server/runs.ts";
 import { startServer } from "../server/start.ts";
-import { DatabaseInUseError, LegacyDatabaseError } from "../server/store.ts";
+import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
@@ -56,10 +56,7 @@ const loadShellEnvironment = async (log: Logger) => {
 
 const describeStartFailure = (error: unknown) => {
 	if (error instanceof DatabaseInUseError) {
-		return `另一个 Pupa 正在使用数据目录 ${dirname(error.path)}。先退出它，或者设置 PUPA_DATA_DIR 指向另一个目录。`;
-	}
-	if (error instanceof LegacyDatabaseError) {
-		return `数据目录 ${dirname(error.path)} 来自单人版的 Pupa，这个版本打不开它。把它移到别处，或者设置 PUPA_DATA_DIR 指向一个新目录。`;
+		return `另一个 Pupa 正在使用数据库 ${error.database}。先退出它。房间、运行调度和机器连接都在这个进程的内存里，所以同一份数据库同一时间只能有一个进程打开。`;
 	}
 	return error instanceof Error ? error.message : String(error);
 };

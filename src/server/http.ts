@@ -55,7 +55,11 @@ export type Gate<Args extends unknown[]> = (
 export const gateAgainAfter = <Args extends unknown[], T>(
 	gate: Gate<Args>,
 	prepare: (c: Context, ...args: Args) => Promise<Prepared<T>>,
-	write: (c: Context, prepared: T, ...args: Args) => Response,
+	write: (
+		c: Context,
+		prepared: T,
+		...args: Args
+	) => Response | Promise<Response>,
 ) =>
 	gate(async (c, ...args) => {
 		const prepared = await prepare(c, ...args);
@@ -67,7 +71,11 @@ export const gateAgainAfter = <Args extends unknown[], T>(
 export const withBody = <Args extends unknown[], Body>(
 	gate: Gate<Args>,
 	schema: z.ZodType<Body>,
-	write: (c: Context, body: Body, ...args: Args) => Response,
+	write: (
+		c: Context,
+		body: Body,
+		...args: Args
+	) => Response | Promise<Response>,
 ) =>
 	gateAgainAfter(gate, (c: Context, ..._: Args) => parseBody(c, schema), write);
 
@@ -202,10 +210,10 @@ export const streamFrames = (
 	}: {
 		closing: AbortSignal;
 		heartbeatMs: number;
-		alive: () => boolean;
+		alive: () => boolean | Promise<boolean>;
 		release?: () => void;
 	},
-	open: (control: StreamControl) => Feed,
+	open: (control: StreamControl) => Feed | Promise<Feed>,
 ) =>
 	streamSSE(c, async (stream) => {
 		let queue: Frame[] = [];
@@ -217,11 +225,16 @@ export const streamFrames = (
 		stream.onAbort(() => wake());
 		closing.addEventListener("abort", abort, { once: true });
 		const heartbeat = setInterval(() => {
-			if (alive()) void stream.write(": heartbeat\n\n");
-			else abort();
+			void Promise.resolve()
+				.then(alive)
+				.then((beating) => {
+					if (beating) void stream.write(": heartbeat\n\n");
+					else abort();
+				})
+				.catch(() => abort());
 		}, heartbeatMs);
 		try {
-			const feed = open({
+			const feed = await open({
 				push: (frame) => {
 					queue.push(frame);
 					behind += 1;

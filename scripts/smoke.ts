@@ -60,6 +60,13 @@ const summarize = (event: TimelineEvent): string => {
 	}
 };
 
+const databaseUrl = process.env.DATABASE_URL ?? "";
+if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
+	throw new Error(
+		"DATABASE_URL must be a postgres:// or postgresql:// URL. `docker compose up -d` starts a local database.",
+	);
+}
+
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
 const isolation = {
@@ -70,6 +77,7 @@ const isolation = {
 };
 const server = await startServer({
 	dataDir,
+	databaseUrl,
 	port: 0,
 	runners: {
 		"claude-code": createClaudeCodeRunner({

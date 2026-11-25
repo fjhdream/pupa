@@ -2,7 +2,7 @@ import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { createClaudeCodeRunner } from "./runners/claude-code.ts";
 import { startServer } from "./start.ts";
-import { DatabaseInUseError, LegacyDatabaseError } from "./store.ts";
+import { DatabaseInUseError } from "./store.ts";
 
 const log = createLogger();
 
@@ -38,15 +38,9 @@ const start = async () => {
 		});
 	} catch (error) {
 		if (error instanceof DatabaseInUseError) {
-			return refuseToStart("server.data_dir_in_use", {
-				dataDir: config.dataDir,
-				hint: "Another Pupa server is using this data directory. Stop it, or set PUPA_DATA_DIR to a different directory.",
-			});
-		}
-		if (error instanceof LegacyDatabaseError) {
-			return refuseToStart("server.data_dir_from_single_user_version", {
-				dataDir: config.dataDir,
-				hint: "This data directory comes from the single-user version of Pupa, which this version cannot open. Move it elsewhere, or set PUPA_DATA_DIR to a new directory.",
+			return refuseToStart("server.database_in_use", {
+				database: error.database,
+				hint: "Another Pupa server is using this database. Stop it. Rooms, the run scheduler, and machine connections live in this process, so only one server may hold the database.",
 			});
 		}
 		if (isPortInUse(error)) {

@@ -66,14 +66,14 @@ export const accountRoutes = (
 				);
 	};
 
-	app.get(paths.session, (c) => {
-		if (!store.hasUsers()) {
+	app.get(paths.session, async (c) => {
+		if (!(await store.hasUsers())) {
 			return c.json({
 				state: "setup",
 				needsCode: setupCode !== undefined,
 			} satisfies Session);
 		}
-		const user = sessions.userOf(c);
+		const user = await sessions.userOf(c);
 		return c.json(
 			(user === undefined
 				? { state: "anonymous" }
@@ -82,7 +82,7 @@ export const accountRoutes = (
 	});
 
 	app.post(paths.setup, async (c) => {
-		if (store.hasUsers()) return setupDone(c);
+		if (await store.hasUsers()) return setupDone(c);
 		const body = await parseBody(c, SetupRequest);
 		if (!body.ok) return body.response;
 		const { email, displayName, password, code } = body.value;
@@ -90,13 +90,13 @@ export const accountRoutes = (
 		if (refusal !== undefined) return refusal;
 		const passwordHash = await passwords.hash(password);
 		const user: User = { id: newId.user(), email, displayName, isAdmin: true };
-		const created = store.transaction(() => {
-			if (store.hasUsers()) return false;
-			store.insertUser({ user, passwordHash }, new Date().toISOString());
+		const created = await store.transaction(async () => {
+			if (await store.hasUsers()) return false;
+			await store.insertUser({ user, passwordHash }, new Date().toISOString());
 			return true;
 		});
 		if (!created) return setupDone(c);
-		sessions.start(c, user);
+		await sessions.start(c, user);
 		log.info("user.created", { userId: user.id, isAdmin: true });
 		return c.json({ user } satisfies z.infer<typeof SignedIn>, 201);
 	});
@@ -105,7 +105,7 @@ export const accountRoutes = (
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
-		const account = store.accountByEmail(email);
+		const account = await store.accountByEmail(email);
 		const valid = await throttle.attempt(email, async () => {
 			const matches = await passwords.verify(
 				password,
@@ -114,7 +114,7 @@ export const accountRoutes = (
 			return account !== undefined && matches;
 		});
 		const verified = valid ? account : undefined;
-		const current = verified && store.accountById(verified.user.id);
+		const current = verified && (await store.accountById(verified.user.id));
 		if (
 			verified === undefined ||
 			current?.passwordHash !== verified.passwordHash
@@ -126,14 +126,14 @@ export const accountRoutes = (
 				"The email or the password is wrong.",
 			);
 		}
-		sessions.start(c, current.user);
+		await sessions.start(c, current.user);
 		return c.json({ user: current.user } satisfies z.infer<typeof SignedIn>);
 	});
 
 	app.post(
 		paths.logout,
-		sessions.required((c) => {
-			sessions.end(c);
+		sessions.required(async (c) => {
+			await sessions.end(c);
 			return c.body(null, 204);
 		}),
 	);
@@ -143,21 +143,25 @@ export const accountRoutes = (
 		sessions.required(async (c, user, session) => {
 			const body = await parseBody(c, ChangePasswordRequest);
 			if (!body.ok) return body.response;
-			const account = store.accountById(user.id);
+			const account = await store.accountById(user.id);
 			if (account === undefined) return unauthenticated(c);
 			const valid = await throttle.attempt(user.email, () =>
 				passwords.verify(body.value.current, account.passwordHash),
 			);
 			if (!valid) return wrongCurrentPassword(c);
 			const nextHash = await passwords.hash(body.value.next);
-			const outcome = store.transaction(() => {
-				if (sessions.userBy(session) === undefined) return "signed_out";
+			const outcome = await store.transaction(async () => {
+				if ((await sessions.userBy(session)) === undefined) return "signed_out";
 				if (
-					!store.replacePasswordHash(user.id, account.passwordHash, nextHash)
+					!(await store.replacePasswordHash(
+						user.id,
+						account.passwordHash,
+						nextHash,
+					))
 				) {
 					return "replaced_meanwhile";
 				}
-				sessions.endAllOf(user.id, session);
+				await sessions.endAllOf(user.id, session);
 				return "changed";
 			});
 			if (outcome === "signed_out") return unauthenticated(c);

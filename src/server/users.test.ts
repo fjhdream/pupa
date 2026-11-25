@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import pg from "pg";
 import { z } from "zod";
 import {
 	MachineEvent,
@@ -37,7 +36,6 @@ import {
 	setUpAdmin,
 	startedRuns,
 	startPupa,
-	tempDir,
 } from "./testing.ts";
 
 const signIn = async (
@@ -58,7 +56,7 @@ const signedIn = async (client: Client) =>
 	(await client.get(paths.deliveries)).status === 200;
 
 const setUp = async (options: Parameters<typeof startPupa>[0] = {}) => {
-	const pupa = startPupa(options);
+	const pupa = await startPupa(options);
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
@@ -159,27 +157,28 @@ test("changing one's password needs the current one and ends one's other session
 	);
 });
 
-const sessionCount = (dataDir: string, userId: UserId) => {
-	const db = new DatabaseSync(join(dataDir, "pupa.db"), { readOnly: true });
+const sessionCount = async (databaseUrl: string, userId: UserId) => {
+	const db = new pg.Client({ connectionString: databaseUrl });
+	await db.connect();
 	try {
 		return z
 			.object({ count: z.number() })
 			.parse(
-				db
-					.prepare("SELECT count(*) AS count FROM sessions WHERE user_id = ?")
-					.get(userId),
+				(
+					await db.query(
+						"SELECT count(*)::int AS count FROM sessions WHERE user_id = $1",
+						[userId],
+					)
+				).rows[0],
 			).count;
 	} finally {
-		db.close();
+		await db.end();
 	}
 };
 
 test("a sign-in that checked the old password before a reset gets no session", async (t) => {
-	const dataDir = tempDir();
 	const hashing = pausablePasswords();
 	const { pupa, ana, bo } = await setUp({
-		dataDir,
-		inMemory: false,
 		passwords: hashing.passwords,
 	});
 	t.after(() => pupa.close());
@@ -198,7 +197,7 @@ test("a sign-in that checked the old password before a reset gets no session", a
 	assert.equal(response.headers.get("set-cookie"), null);
 	await expectError(response, 401, "invalid_credentials");
 	await pupa.close();
-	assert.equal(sessionCount(dataDir, bo.user.id), 0);
+	assert.equal(await sessionCount(pupa.databaseUrl, bo.user.id), 0);
 });
 
 test("a password change that checked the old password before a reset leaves the reset's password in place", async (t) => {
