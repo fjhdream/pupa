@@ -44,4 +44,4 @@ In every step `run` is `page.getByRole("region", { name: /^Claude 的运行/ })`
 - An expanded card repeats the reply as its last step. Scope a reply assertion to `article[data-author="agent"]`.
 - The summary button's name carries the step count and the duration. Match it with a pattern.
 - An agent on a machine runs there, and its card fails when the machine is not connected. [Run an agent on a machine](./run-on-a-machine.md) covers that card.
-- A run whose sandbox could not start fails with the reason `sandbox-unavailable`, and its card reads `Pupa 没能启动限制 Agent 的沙箱，所以 Agent 没有运行。` followed by the detail. Only real Claude Code fails this way, so no scripted journey reaches it.
+- A run whose sandbox could not start fails with the reason `sandbox-unavailable`, and its card reads `Pupa 没能启动限制 Agent 的沙箱，所以 Agent 没有运行。运行它的电脑是 Linux 时要先装好 bubblewrap，装好后再 @ 它一次。下面是具体原因。` followed by the detail. Only real Claude Code fails this way, so no scripted journey reaches it.
