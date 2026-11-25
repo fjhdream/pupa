@@ -84,8 +84,10 @@ test("codex maps command progress and the final message, and stays inside the wo
 	assert.match(codex.seen.input, /You are the agent in this room/);
 	assert.ok(codex.seen.args.includes("--sandbox"));
 	assert.ok(codex.seen.args.includes("workspace-write"));
-	assert.ok(codex.seen.args.includes("--ask-for-approval"));
-	assert.ok(codex.seen.args.includes("never"));
+	const approval = codex.seen.args.indexOf("--ask-for-approval");
+	const exec = codex.seen.args.indexOf("exec");
+	assert.ok(approval !== -1 && approval < exec);
+	assert.equal(codex.seen.args[approval + 1], "never");
 	assert.ok(codex.seen.args.includes("--model"));
 	assert.ok(codex.seen.args.includes("gpt-6.2-sol"));
 	assert.equal(codex.seen.args.includes("--yolo"), false);
@@ -192,6 +194,11 @@ test("cursor maps tool calls and the final result, without forcing every action"
 		{ kind: "tool-result", callId: "call-2", ok: false },
 	]);
 	assert.equal(cursor.seen.cwd, "/work/app");
+	assert.match(cursor.seen.input, /Ship the fix\./);
+	assert.equal(
+		cursor.seen.args.some((arg) => arg.includes("Ship the fix.")),
+		false,
+	);
 	assert.ok(cursor.seen.args.includes("--print"));
 	assert.ok(cursor.seen.args.includes("stream-json"));
 	assert.ok(cursor.seen.args.includes("--sandbox"));
@@ -199,6 +206,27 @@ test("cursor maps tool calls and the final result, without forcing every action"
 	assert.ok(cursor.seen.args.includes("grok-4.7"));
 	assert.equal(cursor.seen.args.includes("--force"), false);
 	assert.equal(cursor.seen.args.includes("--yolo"), false);
+});
+
+test("a long cursor prompt stays on stdin and off the command line", async () => {
+	const prompt = "x".repeat(140_000);
+	const cursor = scripted([
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Done.",
+		}),
+	]);
+	await createCursorRunner({ run: cursor.run })(
+		{ ...request("grok-4.7"), prompt },
+		() => {},
+	);
+	assert.equal(cursor.seen.input.includes(prompt), true);
+	assert.equal(
+		cursor.seen.args.some((arg) => arg.length > 32_000),
+		false,
+	);
 });
 
 test("a missing cursor command fails the run and names Cursor", async () => {

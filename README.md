@@ -195,9 +195,9 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 
 环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。`--allow-read`、`--allow-domain` 和 `--allow-env` 只作用于 Claude Code。
 
-Codex 用 `codex exec --sandbox workspace-write --ask-for-approval never`，工作目录是 `--dir`。它不读取用户的 `config.toml` 和 execpolicy 规则，所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入；读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
+Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，工作目录是 `--dir`。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。它不读取用户的 `config.toml` 和 execpolicy 规则，所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入；读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
 
-Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，工作目录是 `--dir`，不传 `--force`。打印模式下，工作目录以外的写入和需要批准的操作会被拒绝；shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。如果这台电脑上的 Cursor 配置把批准模式设成不受限制，CLI 会把它当成 `--force`，那一次限制就和 Claude Code 不一样。Cursor 的沙箱也不按 Claude Code 的域名表限制联网。
+Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，工作目录是 `--dir`，不传 `--force`。任务从标准输入读入，不放进命令行参数。打印模式下，工作目录以外的写入和需要批准的操作会被拒绝；shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。如果这台电脑上的 Cursor 配置把批准模式设成不受限制，CLI 会把它当成 `--force`，那一次限制就和 Claude Code 不一样。Cursor 的沙箱也不按 Claude Code 的域名表限制联网。
 
 ```sh
 PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start

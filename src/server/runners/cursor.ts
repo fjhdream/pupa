@@ -176,7 +176,6 @@ export const cursorArgs = (request: RunRequest): string[] => [
 	"enabled",
 	"--model",
 	request.model,
-	taskText(request),
 ];
 
 export const createCursorRunner =
@@ -192,7 +191,7 @@ export const createCursorRunner =
 				command,
 				args: cursorArgs(request),
 				cwd: request.workspaceDir,
-				input: "",
+				input: taskText(request),
 				signal: request.signal,
 				onLine: (line) => {
 					for (const step of transcript.push(line)) emit(step);

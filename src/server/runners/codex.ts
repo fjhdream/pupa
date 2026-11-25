@@ -179,14 +179,14 @@ export const createCodexTranscript = () => {
 };
 
 export const codexArgs = (request: RunRequest): string[] => [
+	"--ask-for-approval",
+	"never",
 	"exec",
 	"--json",
 	"--color",
 	"never",
 	"--sandbox",
 	"workspace-write",
-	"--ask-for-approval",
-	"never",
 	"--ignore-user-config",
 	"--ignore-rules",
 	"--skip-git-repo-check",
