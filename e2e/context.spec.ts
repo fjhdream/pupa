@@ -216,6 +216,62 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	await other.close();
 });
 
+test("a save keeps the card from closing the field being edited", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "保存时不收起");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await card.getByRole("textbox", { name: "眼前这一步" }).fill("新的一步");
+
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let arrived = () => {};
+	const held = new Promise<void>((resolve) => {
+		arrived = resolve;
+	});
+	let finished = () => {};
+	const done = new Promise<void>((resolve) => {
+		finished = resolve;
+	});
+	let status = 0;
+	await page.route("**/api/deliveries/*/context", async (route) => {
+		if (route.request().method() !== "POST") {
+			await route.continue();
+			return;
+		}
+		arrived();
+		await hold;
+		const response = await route.fetch();
+		status = response.status();
+		await route.fulfill({ response });
+		finished();
+	});
+
+	const saving = card.getByRole("button", { name: "保存" }).click();
+	await held;
+	await expect(
+		card.getByRole("button", { name: "查看完整约定" }),
+	).toBeDisabled();
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveValue(
+		"新的一步",
+	);
+	release();
+	await done;
+	await saving;
+
+	expect(status).toBe(204);
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
+		0,
+	);
+	await expect(card.getByText("新的一步", { exact: true })).toBeVisible();
+});
+
 test("a stale edit stays open until it is cancelled", async ({
 	page,
 	request,

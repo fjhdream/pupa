@@ -180,6 +180,33 @@ test("a context fence inside a larger code sample is not a patch", () => {
 	assert.equal(read.body, sample);
 });
 
+test("a context fence followed by prose stays in the reply", () => {
+	const sample = [
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "advance-focus", focus: "写说明" }],
+		}),
+		"```",
+		"先别用这个。",
+	].join("\n");
+	const shown = readContextReply(sample);
+	assert.deepEqual(shown.patches, []);
+	assert.equal(shown.body, sample);
+
+	const read = readContextReply(
+		[
+			sample,
+			"```pupa-context",
+			JSON.stringify({
+				patches: [{ op: "advance-focus", focus: "写公告" }],
+			}),
+			"```",
+		].join("\n"),
+	);
+	assert.deepEqual(read.patches, [{ op: "advance-focus", focus: "写公告" }]);
+	assert.equal(read.body, sample);
+});
+
 test("chat turns a stated next step into a field patch and ignores code", () => {
 	assert.deepEqual(agreementPatchesIn("下一步：给内测用户发使用说明"), [
 		{ op: "advance-focus", focus: "给内测用户发使用说明" },
@@ -225,6 +252,18 @@ test("chat turns a stated next step into a field patch and ignores code", () => 
 	assert.deepEqual(agreementPatchesIn("接下来是写使用说明"), []);
 	assert.deepEqual(agreementPatchesIn("> 下一步：部署正式环境"), []);
 	assert.deepEqual(agreementPatchesIn("他写过：\n> 下一步：部署正式环境"), []);
+	assert.deepEqual(agreementPatchesIn("> Alice wrote:\n下一步：部署"), []);
+	assert.deepEqual(
+		agreementPatchesIn("> foo\n>\n> bar\n下一步：部署正式环境"),
+		[],
+	);
+	assert.deepEqual(agreementPatchesIn("> Alice wrote:\n\n下一步：部署"), [
+		{ op: "advance-focus", focus: "部署" },
+	]);
+	assert.deepEqual(
+		agreementPatchesIn("> Alice wrote:\n下一步：部署\n\n下一步：写说明"),
+		[{ op: "advance-focus", focus: "写说明" }],
+	);
 	assert.deepEqual(
 		agreementPatchesIn("下一步：写说明\n> 下一步：部署正式环境"),
 		[{ op: "advance-focus", focus: "写说明" }],

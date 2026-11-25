@@ -282,8 +282,10 @@ export const readContextReply = (
 			marker === "```" && info.startsWith("pupa-context") && block.closed
 				? contextPatches(lines.slice(index + 1, block.end - 1).join("\n"))
 				: undefined;
+		const terminal = lines.slice(block.end).every((rest) => rest.trim() === "");
 		if (
 			found !== undefined &&
+			terminal &&
 			patches.length + found.length <= contextLimits.patches
 		) {
 			patches.push(...found);
@@ -364,7 +366,32 @@ const visibleText = (body: string) => {
 			kept.push("");
 			continue;
 		}
-		if (!/^\s*>/.test(line)) kept.push(line);
+		if (/^( {0,3})>/.test(line)) {
+			index += 1;
+			while (index < lines.length) {
+				const current = lines[index] ?? "";
+				if (/^( {0,3})>/.test(current)) {
+					index += 1;
+					continue;
+				}
+				if (current.trim() === "") {
+					let ahead = index + 1;
+					while (ahead < lines.length && (lines[ahead] ?? "").trim() === "") {
+						ahead += 1;
+					}
+					if (ahead < lines.length && /^( {0,3})>/.test(lines[ahead] ?? "")) {
+						index = ahead;
+						continue;
+					}
+					break;
+				}
+				if (openFence(current) !== undefined) break;
+				index += 1;
+			}
+			kept.push("");
+			continue;
+		}
+		kept.push(line);
 		index += 1;
 	}
 	return kept.join("\n").replace(/`[^`\n]*`/g, " ");

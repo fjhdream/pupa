@@ -449,14 +449,15 @@ export const finishRun = (
 					? null
 					: applyContext(state.context, extracted.patches);
 			const accepted = drifted || applied?.ok === true;
-			const changed =
-				!drifted && applied?.ok === true && applied.context !== state.context;
+			const rejected = applied !== null && !applied.ok;
+			const changed = applied?.ok === true && applied.context !== state.context;
 			const patches = changed
 				? contextEvent(state, run.agentId, extracted.patches)
 				: [];
-			let body = (accepted ? extracted.body : end.reply).trim();
+			const stripped = extracted.patches.length > 0;
+			let body = (stripped ? extracted.body : end.reply).trim();
 			if (body === "" && changed) body = "我更新了房间里的约定。";
-			if (drifted) {
+			if (drifted || rejected) {
 				const notice = "这次没有改约定。";
 				body = body === "" ? notice : `${body}\n\n${notice}`;
 			} else if (body === "" && accepted) {

@@ -57,6 +57,8 @@ export const ContextCard = ({
 		setEditor({ kind: "closed" });
 		setError(null);
 	};
+	const editorKey = (value: Editor) =>
+		value.kind === "list" ? `list:${value.field}` : value.kind;
 
 	const save = async (
 		patches: ContextPatch[],
@@ -77,6 +79,7 @@ export const ContextCard = ({
 			setError(tooLong);
 			return;
 		}
+		const saved = editorKey(editor);
 		setSaving(true);
 		setError(null);
 		const result = await api.patchContext(deliveryId, parsed.data);
@@ -85,7 +88,9 @@ export const ContextCard = ({
 			setError(errorText(result.error));
 			return;
 		}
-		setEditor({ kind: "closed" });
+		setEditor((current) =>
+			editorKey(current) === saved ? { kind: "closed" } : current,
+		);
 	};
 
 	const onFocus = (event: FormEvent) => {
@@ -323,7 +328,9 @@ export const ContextCard = ({
 				type="button"
 				className="button button-block"
 				aria-expanded={open}
+				disabled={saving}
 				onClick={() => {
+					if (saving) return;
 					setOpen((value) => !value);
 					setEditor({ kind: "closed" });
 				}}

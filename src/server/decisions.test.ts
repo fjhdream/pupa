@@ -629,6 +629,20 @@ test("a next step inside a code block does not change the agreement", () => {
 	}
 });
 
+test("a lazy quote continuation does not change the agreement", () => {
+	const { state, decision } = post(
+		withFocus("先写公告"),
+		"> Alice wrote:\n下一步：部署正式环境",
+	);
+
+	assert.equal(
+		decision.events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	assert.equal(state.context.focus, "先写公告");
+	assert.deepEqual(state.context.decisions, []);
+});
+
 test("a quoted next step does not change the agreement", () => {
 	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
 
@@ -836,6 +850,52 @@ test("an agent index patch is not applied after the list it saw has changed", ()
 		quiet?.kind === "message.posted" && quiet.message.body,
 		"这次没有改约定。",
 	);
+});
+
+test("an agent patch that does not apply is removed and does not claim an update", () => {
+	const { run } = queuedRun();
+	const seeded = apply(withFocus("先写公告"), [
+		{
+			kind: "context.patched",
+			authorId: ana.id,
+			patches: [
+				{
+					op: "set-list",
+					field: "decisions",
+					value: Array.from(
+						{ length: contextLimits.items },
+						(_, index) => `定了 ${index}`,
+					),
+				},
+			],
+		},
+	]);
+	const reply = [
+		"我记下了。",
+		"```pupa-context",
+		JSON.stringify({ patches: [{ op: "advance-focus", focus: "去发布" }] }),
+		"```",
+	].join("\n");
+
+	const events = finishRun(seeded, run, { kind: "replied", reply });
+	const posted = events.find((event) => event.kind === "message.posted");
+
+	assert.equal(
+		posted?.kind === "message.posted" && posted.message.body,
+		"我记下了。\n\n这次没有改约定。",
+	);
+	assert.equal(
+		posted?.kind === "message.posted" &&
+			posted.message.body.includes("pupa-context"),
+		false,
+	);
+	assert.equal(
+		events.some((event) => event.kind === "context.patched"),
+		false,
+	);
+	const room = apply(seeded, events);
+	assert.equal(room.context.focus, "先写公告");
+	assert.equal(room.context.decisions.length, contextLimits.items);
 });
 
 test("a card edit that does not apply is refused, and a real one is one field patch", () => {
