@@ -159,6 +159,26 @@ test("chat turns a stated next step into a field patch and ignores code", () => 
 	]);
 	assert.deepEqual(agreementPatchesIn("输入 `下一步：写说明` 就行"), []);
 	assert.deepEqual(agreementPatchesIn("```\n下一步：写说明\n```"), []);
+	for (const body of [
+		"~~~\n下一步：部署\n~~~",
+		"~~~~\n下一步：部署\n~~~~",
+		"~~~js\n下一步：部署\n~~~",
+		"   ~~~\n下一步：部署\n   ~~~",
+		"~~~\n下一步：部署\n```",
+		"    下一步：部署",
+		"说明\n\n    下一步：部署",
+		"\t下一步：部署",
+		"说明\n\n    下一步：部署\n\n    还在代码里",
+	]) {
+		assert.deepEqual(agreementPatchesIn(body), [], body);
+	}
+	assert.deepEqual(
+		agreementPatchesIn("~~~\n下一步：部署\n~~~\n下一步：写说明"),
+		[{ op: "advance-focus", focus: "写说明" }],
+	);
+	assert.deepEqual(agreementPatchesIn("说明\n    下一步：部署"), [
+		{ op: "advance-focus", focus: "部署" },
+	]);
 	assert.deepEqual(agreementPatchesIn("先看一下构建"), []);
 	assert.deepEqual(agreementPatchesIn("接下来我们先看构建"), []);
 	assert.deepEqual(agreementPatchesIn("@claude 接下来帮我看看"), []);

@@ -612,6 +612,23 @@ test("a markdown quote does not change the agreement", () => {
 	assert.deepEqual(state.context.decisions, []);
 });
 
+test("a next step inside a code block does not change the agreement", () => {
+	const seeded = withFocus("先写公告");
+	for (const body of [
+		"~~~\n下一步：部署正式环境\n~~~",
+		"说明\n\n    下一步：部署正式环境",
+	]) {
+		const { state, decision } = post(seeded, body);
+		assert.equal(
+			decision.events.some((event) => event.kind === "context.patched"),
+			false,
+			body,
+		);
+		assert.equal(state.context.focus, "先写公告");
+		assert.deepEqual(state.context.decisions, []);
+	}
+});
+
 test("a quoted next step does not change the agreement", () => {
 	const { state } = post(withFocus("先写公告"), "输入 `下一步：写说明` 就行");
 

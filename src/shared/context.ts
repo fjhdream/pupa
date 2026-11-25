@@ -267,13 +267,79 @@ export const readContextReply = (
 	return { body: removed ? body.trim() : reply, patches };
 };
 
-const visibleText = (body: string) =>
-	body
-		.replace(/```[\s\S]*?```/g, "\n")
-		.replace(/`[^`\n]*`/g, " ")
-		.split("\n")
-		.filter((line) => !/^\s*>/.test(line))
-		.join("\n");
+const indentColumns = (line: string) => {
+	let columns = 0;
+	for (const char of line) {
+		if (char === " ") columns += 1;
+		else if (char === "\t") columns += 4 - (columns % 4);
+		else break;
+	}
+	return columns;
+};
+
+const openFence = (line: string) => {
+	const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+	if (match === null) return undefined;
+	const marker = match[2] ?? "";
+	const info = match[3] ?? "";
+	if (marker.startsWith("`") && info.includes("`")) return undefined;
+	return marker;
+};
+
+const closesFence = (line: string, marker: string) => {
+	const char = marker[0] ?? "";
+	return new RegExp(`^ {0,3}${char}{${marker.length},}[ \\t]*$`).test(line);
+};
+
+const visibleText = (body: string) => {
+	const lines = body.split("\n");
+	const kept: string[] = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index] ?? "";
+		const marker = openFence(line);
+		if (marker !== undefined) {
+			index += 1;
+			while (index < lines.length && !closesFence(lines[index] ?? "", marker)) {
+				index += 1;
+			}
+			if (index < lines.length) index += 1;
+			kept.push("");
+			continue;
+		}
+		const previous = kept[kept.length - 1];
+		const blockStart = previous === undefined || previous.trim() === "";
+		if (blockStart && indentColumns(line) >= 4 && line.trim() !== "") {
+			index += 1;
+			while (index < lines.length) {
+				const current = lines[index] ?? "";
+				if (current.trim() === "") {
+					let ahead = index + 1;
+					while (ahead < lines.length && (lines[ahead] ?? "").trim() === "") {
+						ahead += 1;
+					}
+					const next = lines[ahead];
+					if (
+						next !== undefined &&
+						indentColumns(next) >= 4 &&
+						next.trim() !== ""
+					) {
+						index = ahead;
+						continue;
+					}
+					break;
+				}
+				if (indentColumns(current) < 4) break;
+				index += 1;
+			}
+			kept.push("");
+			continue;
+		}
+		if (!/^\s*>/.test(line)) kept.push(line);
+		index += 1;
+	}
+	return kept.join("\n").replace(/`[^`\n]*`/g, " ");
+};
 
 const leadingMentions = /^(?:@[A-Za-z0-9][A-Za-z0-9_-]*[ \t]+)+/;
 const advanceLine = /^(?:下一步|接下来)[ \t]*[:：][ \t]*(.+)$/;
