@@ -28,9 +28,10 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { MachineList, MachineToken, paths } from "../shared/api.ts";
+import { ApiError, MachineList, MachineToken, paths } from "../shared/api.ts";
 import type { RunStep, TimelineEvent } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { readyReport } from "../shared/programs.ts";
 import {
 	MachineReplacedError,
 	MachineTokenRejectedError,
@@ -72,7 +73,13 @@ const setUp = async (
 			token = created.token,
 			log = quietLog,
 			runners,
-		}: { token?: MachineToken; log?: Logger; runners?: Runners } = {},
+			probe = async () => readyReport(),
+		}: {
+			token?: MachineToken;
+			log?: Logger;
+			runners?: Runners;
+			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
+		} = {},
 	) => {
 		const stopping = new AbortController();
 		const running = runMachine({
@@ -83,6 +90,7 @@ const setUp = async (
 			log,
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
+			probe,
 		});
 		const stop = async () => {
 			stopping.abort();
@@ -93,12 +101,14 @@ const setUp = async (
 	};
 	const online = (expected: boolean) =>
 		eventually(
-			async () =>
-				(await machinesOf(ana.client)).some(
-					(machine) =>
-						machine.id === created.machine.id && machine.online === expected,
-				),
-			`the machine is ${expected ? "online" : "offline"}`,
+			async () => {
+				const machine = (await machinesOf(ana.client)).find(
+					(candidate) => candidate.id === created.machine.id,
+				);
+				if (machine === undefined || machine.online !== expected) return false;
+				return !expected || machine.programs["claude-code"].state === "ready";
+			},
+			`the machine is ${expected ? "online and ready" : "offline"}`,
 		);
 	const machineAgent = () =>
 		addAgent(ana.client, delivery.id, "claude", {
@@ -228,8 +238,12 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 });
 
 test("a machine agent whose machine is not connected fails with the machine's name", async (t) => {
-	const { ana, delivery, machineAgent } = await setUp(t);
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const running = connect(createScriptedRunner());
+	await online(true);
 	await machineAgent();
+	await running.stop();
+	await online(false);
 
 	await say(ana.client, delivery.id, "@claude anyone there?");
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
@@ -1055,4 +1069,148 @@ test("a session revoked while its request is in flight adds no machine", async (
 		await machinesOf(clientFor(pupa.app, sessionCookieOf(again))),
 		[],
 	);
+});
+
+test("a machine does not take an agent until the program check finishes", async (t) => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { ana, delivery, machine, connect, online, machineAgent } =
+		await setUp(t);
+	connect(createScriptedRunner({ reply: "Ready now." }), {
+		probe: (signal) =>
+			new Promise((resolve, reject) => {
+				const finish = () => resolve(readyReport());
+				if (signal.aborted) {
+					reject(signal.reason);
+					return;
+				}
+				gate.then(finish, reject);
+				signal.addEventListener("abort", () => reject(signal.reason), {
+					once: true,
+				});
+			}),
+	});
+
+	await eventually(async () => {
+		const listed = (await machinesOf(ana.client)).find(
+			(item) => item.id === machine.id,
+		);
+		return (
+			listed?.online === true &&
+			listed.programs["claude-code"].state === "checking" &&
+			listed.programs.codex.state === "checking"
+		);
+	}, "the machine is online and still checking its programs");
+	const blocked = await ana.client.post(paths.agents(delivery.id), {
+		handle: "claude",
+		displayName: "claude",
+		model: "claude-haiku-5-5",
+		host: {
+			kind: "machine",
+			machineId: machine.id,
+			acceptsRoomCommands: true,
+		},
+	});
+	assert.equal(blocked.status, 409);
+	assert.match(ApiError.parse(await json(blocked)).error.message, /正在检查/);
+
+	release();
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude hello");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("only a program the machine reported as usable can be added or mentioned", async (t) => {
+	const { ana, delivery, machine, connect, online } = await setUp(t);
+	const calls: string[] = [];
+	connect(
+		async () => {
+			calls.push("claude");
+			return { reply: "Claude ran." };
+		},
+		{
+			probe: async () => ({
+				...readyReport(),
+				codex: {
+					installed: false,
+					loggedIn: false,
+					hint: "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。",
+				},
+			}),
+		},
+	);
+	await online(true);
+
+	await addAgent(ana.client, delivery.id, "claude", {
+		kind: "machine",
+		machineId: machine.id,
+		acceptsRoomCommands: true,
+	});
+	const codex = await ana.client.post(paths.agents(delivery.id), {
+		handle: "codex",
+		displayName: "Codex",
+		runner: "codex",
+		model: "gpt-6.2-sol",
+		host: {
+			kind: "machine",
+			machineId: machine.id,
+			acceptsRoomCommands: true,
+		},
+	});
+	assert.equal(codex.status, 409);
+	assert.match(
+		ApiError.parse(await json(codex)).error.message,
+		/没有安装 Codex/,
+	);
+
+	await say(ana.client, delivery.id, "@claude hello");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.deepEqual(calls, ["claude"]);
+});
+
+test("mentioning an agent whose program is no longer usable does not send the job", async (t) => {
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const first = connect(createScriptedRunner({ reply: "once" }));
+	await online(true);
+	await machineAgent();
+	await first.stop();
+	await online(false);
+
+	const calls: string[] = [];
+	connect(
+		async () => {
+			calls.push("ran");
+			return { reply: "should not run" };
+		},
+		{
+			probe: async () => ({
+				...readyReport(),
+				"claude-code": {
+					installed: true,
+					loggedIn: false,
+					hint: "Claude Code 还没登录。请在这台电脑上登录后再重新连接。",
+				},
+			}),
+		},
+	);
+	await eventually(async () => {
+		const listed = await machinesOf(ana.client);
+		return listed.some(
+			(item) =>
+				item.online && item.programs["claude-code"].state === "not-ready",
+		);
+	}, "the reconnected machine reports Claude Code logged out");
+
+	const sent = await ana.client.post(paths.messages(delivery.id), {
+		body: "@claude again",
+	});
+	assert.equal(sent.status, 409);
+	assert.match(ApiError.parse(await json(sent)).error.message, /还没登录/);
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.deepEqual(calls, []);
 });

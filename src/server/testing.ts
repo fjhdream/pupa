@@ -17,6 +17,7 @@ import {
 	CreatedMachine,
 	Delivery,
 	type InviteToken,
+	type MachineToken,
 	PostMessageResponse,
 	paths,
 	SignedIn,
@@ -25,6 +26,7 @@ import {
 } from "../shared/api.ts";
 import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
 import type { DeliveryId, MemberId, RunId } from "../shared/ids.ts";
+import { readyReport } from "../shared/programs.ts";
 import { createApp, type Limits } from "./app.ts";
 import { createPasswords, type Passwords } from "./auth.ts";
 import { createLogger } from "./log.ts";
@@ -245,6 +247,44 @@ export const createMachine = async (client: Client, name = "laptop") => {
 	const response = await client.post(paths.machines, { name });
 	assert.equal(response.status, 201);
 	return CreatedMachine.parse(await json(response));
+};
+
+export const reportReadyPrograms = async (app: Hono, token: MachineToken) => {
+	await eventually(async () => {
+		const response = await app.request(paths.machinePrograms, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${token}`,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({ programs: readyReport() }),
+		});
+		await response.body?.cancel();
+		return response.status === 204;
+	}, "the machine reports its programs");
+};
+
+export const openReadyMachine = async (app: Hono, token: MachineToken) => {
+	const response = await app.request(paths.machineJobs, {
+		headers: { authorization: `Bearer ${token}` },
+	});
+	assert.equal(response.status, 200);
+	assert.ok(response.body);
+	const reader = response.body.getReader();
+	const reading = (async () => {
+		try {
+			while (!(await reader.read()).done) {
+				// Keep the stream open so the machine stays connected.
+			}
+		} catch {
+			// Closing the reader ends the stream.
+		}
+	})();
+	await reportReadyPrograms(app, token);
+	return async () => {
+		await reader.cancel().catch(() => {});
+		await reading;
+	};
 };
 
 export const addAgent = async (

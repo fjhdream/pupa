@@ -197,10 +197,48 @@ export const SignedUpWithInvite = z.object({
 	deliveryId: DeliveryId,
 });
 
+export const ProgramProbe = z
+	.object({
+		installed: z.boolean(),
+		loggedIn: z.boolean(),
+		hint: z.string().trim().min(1).max(200).nullable(),
+	})
+	.refine((probe) => {
+		if (probe.loggedIn && !probe.installed) return false;
+		const usable = probe.installed && probe.loggedIn;
+		return usable ? probe.hint === null : probe.hint !== null;
+	}, "a usable program has no hint; anything else names what to fix");
+export type ProgramProbe = z.infer<typeof ProgramProbe>;
+
+export const ProgramStatus = z.discriminatedUnion("state", [
+	z.object({ state: z.literal("offline") }),
+	z.object({ state: z.literal("checking") }),
+	z.object({
+		state: z.literal("ready"),
+		installed: z.literal(true),
+		loggedIn: z.literal(true),
+	}),
+	z.object({
+		state: z.literal("not-ready"),
+		installed: z.boolean(),
+		loggedIn: z.boolean(),
+		hint: z.string().min(1).max(200),
+	}),
+]);
+export type ProgramStatus = z.infer<typeof ProgramStatus>;
+
+export const MachinePrograms = z.object({
+	"claude-code": ProgramStatus,
+	codex: ProgramStatus,
+	cursor: ProgramStatus,
+});
+export type MachinePrograms = z.infer<typeof MachinePrograms>;
+
 export const Machine = z.object({
 	id: MachineId,
 	name: z.string().min(1).max(60),
 	online: z.boolean(),
+	programs: MachinePrograms,
 	createdAt: z.iso.datetime(),
 });
 export type Machine = z.infer<typeof Machine>;
@@ -217,6 +255,25 @@ export const CreatedMachine = z.object({
 	token: MachineToken,
 });
 export type CreatedMachine = z.infer<typeof CreatedMachine>;
+
+export const MachineProgramsReport = z.object({
+	programs: z.object({
+		"claude-code": ProgramProbe,
+		codex: ProgramProbe,
+		cursor: ProgramProbe,
+	}),
+});
+export type MachineProgramsReport = z.infer<typeof MachineProgramsReport>;
+
+export const AgentReadinessList = z.object({
+	blocked: z.array(
+		z.object({
+			memberId: MemberId,
+			hint: z.string().min(1).max(400),
+		}),
+	),
+});
+export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
 
 export const MachineJob = z.object({
 	runId: RunId,
@@ -260,6 +317,7 @@ export const ApiErrorCode = z.enum([
 	"email_taken",
 	"handle_taken",
 	"invite_not_usable",
+	"program_not_ready",
 	"workspace_not_a_directory",
 	"forbidden_origin",
 	"internal",
@@ -293,6 +351,8 @@ export const paths = {
 	machines: "/api/machines",
 	machine: (id: MachineId) => `/api/machines/${id}`,
 	machineJobs: "/api/machine/jobs",
+	machinePrograms: "/api/machine/programs",
+	agentReadiness: (id: DeliveryId) => `/api/deliveries/${id}/agent-readiness`,
 	machineSteps: (runId: RunId) => `/api/machine/jobs/${runId}/steps`,
 	machineResult: (runId: RunId) => `/api/machine/jobs/${runId}/result`,
 } as const;

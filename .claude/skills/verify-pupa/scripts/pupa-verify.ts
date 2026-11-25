@@ -706,8 +706,12 @@ const machine = async (instance: Instance, given: string | undefined) => {
 	const { pid } = child;
 	const alive = () =>
 		pid !== undefined && carriesMachineTitle(commandOf(pid), instance.runId);
-	for (let attempt = 0; attempt < 100 && alive(); attempt += 1) {
-		if (readFileSync(logFile, "utf8").includes('"event":"machine.connected"')) {
+	for (let attempt = 0; attempt < 300 && alive(); attempt += 1) {
+		if (
+			readFileSync(logFile, "utf8").includes(
+				'"event":"machine.programs_reported"',
+			)
+		) {
 			say(`machine   ${index}, pid ${pid}, connected to ${instance.url}`);
 			say(`dir       ${rel(workDir)}`);
 			say(`log       ${rel(logFile)}`);

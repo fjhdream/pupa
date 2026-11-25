@@ -1397,6 +1397,33 @@ button.run-toggle:hover {
 	margin-left: auto;
 }
 
+.mention-blocked {
+	margin: 0;
+	padding: 4px 8px 6px;
+	border-top: 1px solid var(--border);
+	list-style: none;
+}
+
+.mention-menu:not(:has(.mention-option)) .mention-blocked {
+	border-top: 0;
+}
+
+.mention-menu .mention-blocked-item {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px 4px;
+	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.mention-blocked-handle {
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-weight: 600;
+}
+
 .dialog {
 	width: min(500px, calc(100vw - 32px));
 	padding: 20px;
@@ -1900,6 +1927,54 @@ textarea.input {
 	gap: 0 10px;
 	color: var(--text-faint);
 	font-size: 12px;
+}
+
+.machine-wait {
+	margin: 0 12px 10px 52px;
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.machine-programs {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0 12px 10px 52px;
+	padding: 0;
+	list-style: none;
+}
+
+.program-line {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 8px;
+	align-items: baseline;
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.program-name {
+	font-weight: 600;
+}
+
+.program[data-state="ready"] .program-state {
+	color: var(--success);
+}
+
+.program[data-state="checking"] .program-state,
+.program-detail,
+.program-hint {
+	color: var(--text-muted);
+}
+
+.program[data-state="not-ready"] .program-state {
+	color: var(--warning);
+}
+
+.program-hint {
+	display: block;
+	line-height: 1.5;
 }
 
 .machine-confirm {

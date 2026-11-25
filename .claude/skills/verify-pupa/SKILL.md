@@ -63,7 +63,7 @@ execFileSync(
 );
 ```
 
-`machine [--dir <project directory>]` reads a token from the `我的机器` dialog on its standard input, starts the machine program against the instance, writes the token to the program's standard input, and returns when it connects. No token is ever in a command line. Call it from the journey that read the token, as `together.template.spec.ts` does. A token typed into a shell command, even piped, sits in that shell's command line. A scripted instance runs `e2e/machine.ts`, which answers every job with a fixed reply. A live instance runs `src/machine/main.ts`, which runs real Claude Code. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`.
+`machine [--dir <project directory>]` reads a token from the `我的机器` dialog on its standard input, starts the machine program against the instance, writes the token to the program's standard input, and returns when that program has reported which of Claude Code, Codex, and Cursor are usable. No token is ever in a command line. Call it from the journey that read the token, as `together.template.spec.ts` does. A token typed into a shell command, even piped, sits in that shell's command line. A scripted instance runs `e2e/machine.ts`, which reports all three programs ready and answers every job with a fixed reply. A live instance runs `src/machine/main.ts`, which probes the CLIs on that computer and runs real Claude Code only when that probe says it is usable. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`.
 
 ## Evidence
 

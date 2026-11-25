@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { MachineEvent } from "../shared/api.ts";
+import type { MachineId } from "../shared/ids.ts";
+import { newId } from "../shared/ids.ts";
+import { readyReport } from "../shared/programs.ts";
+import {
+	createMachineHub,
+	MachineNotReadyError,
+	MachineOfflineError,
+} from "./machines.ts";
+
+const claudeJob = () => ({
+	runId: newId.run(),
+	prompt: "hello",
+	systemPrompt: "",
+	agent: { runner: "claude-code" as const, model: "claude-haiku-5-5" as const },
+});
+
+const codexJob = () => ({
+	runId: newId.run(),
+	prompt: "hello",
+	systemPrompt: "",
+	agent: { runner: "codex" as const, model: "gpt-6.2-sol" as const },
+});
+
+const link = () => {
+	const sent: MachineEvent[] = [];
+	return {
+		sent,
+		send: (event: MachineEvent) => {
+			sent.push(event);
+		},
+		close: () => {},
+		abort: () => {},
+	};
+};
+
+const host = (machineId: MachineId) => ({
+	kind: "machine" as const,
+	machineId,
+	machineName: "笔记本",
+});
+
+test("a connected machine receives no job until it reports a usable program", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	hub.connect(machineId, machine);
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+
+	await sleep(30);
+	assert.equal(machine.sent.length, 0);
+	assert.equal(hub.status(machineId).programs["claude-code"].state, "checking");
+	assert.equal(hub.reportPrograms(machineId, readyReport()), true);
+
+	await sleep(20);
+	const job = machine.sent.find((event) => event.kind === "job");
+	assert.equal(job?.kind, "job");
+	if (job?.kind !== "job") return;
+	assert.equal(
+		hub.finish(machineId, job.job.runId, { kind: "replied", reply: "好" }),
+		true,
+	);
+	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("an unready program is not sent a job", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	hub.connect(machineId, machine);
+	hub.reportPrograms(machineId, {
+		...readyReport(),
+		codex: {
+			installed: false,
+			loggedIn: false,
+			hint: "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。",
+		},
+	});
+
+	const claude = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	await sleep(20);
+	const sent = machine.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
+	await claude;
+
+	await assert.rejects(
+		hub.dispatch(
+			host(machineId),
+			codexJob(),
+			() => {},
+			new AbortController().signal,
+		),
+		(error: unknown) =>
+			error instanceof MachineNotReadyError &&
+			/没有安装 Codex/.test(error.hint),
+	);
+	assert.equal(machine.sent.filter((event) => event.kind === "job").length, 1);
+});
+
+test("a job waiting on the check is not sent to a connection that already left", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const disconnect = hub.connect(machineId, first);
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	disconnect();
+	await assert.rejects(pending, MachineOfflineError);
+	assert.deepEqual(first.sent, []);
+});
+
+test("a job waits through a reconnect and is sent only on the connection that reported ready", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	hub.connect(machineId, first);
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	const second = link();
+	hub.connect(machineId, second);
+	await sleep(20);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	assert.equal(
+		second.sent.some((event) => event.kind === "job"),
+		false,
+	);
+
+	hub.reportPrograms(machineId, readyReport());
+	await sleep(20);
+	const job = second.sent.find((event) => event.kind === "job");
+	assert.equal(job?.kind, "job");
+	if (job?.kind !== "job") return;
+	hub.finish(machineId, job.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+});

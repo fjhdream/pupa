@@ -47,7 +47,7 @@ pupa-ctl --session ben send @claude 看一下
 
 `invite` works where the room header shows `邀请成员`: for the owner while the room has no agent on the server, and for an administrator once it has one.
 
-`add-agent --on server` or `--on <machine name>` chooses where the agent runs. Only an administrator can choose `server`. An agent on a machine needs `--accept-room-commands`, because everyone in the delivery can then make it run commands on that computer with its owner's Claude credits. Without the flag `add-agent` refuses and says so. A machine appears only to the person who added it:
+`add-agent --on server` or `--on <machine name>` chooses where the agent runs. Only an administrator can choose `server`. An agent on a machine needs `--accept-room-commands`, because everyone in the delivery can then make it run commands on that computer with its owner's Claude credits. Without the flag `add-agent` refuses and says so. The machine program must already be connected and that program must say `可以正常使用` in `我的机器`; otherwise `add-agent` refuses and the dialog says whether to wait, install, log in, or reconnect. A machine appears only to the person who added it:
 
 ```sh
 pupa-ctl aria-click button 我的机器

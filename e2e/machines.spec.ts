@@ -42,6 +42,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 
 	const machine = machines.start((await command.textContent()) ?? "", token);
 	await expect(row).toContainText("在线");
+	await expect(row).toContainText("可以正常使用");
 	await shot(ben.page, "machines-02-online");
 	await ben.page.emulateMedia({ colorScheme: "dark" });
 	await shot(ben.page, "machines-03-online-dark");

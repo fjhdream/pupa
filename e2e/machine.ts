@@ -5,6 +5,7 @@ import { runMachine } from "../src/machine/run-machine.ts";
 import { createLogger } from "../src/server/log.ts";
 import { createScriptedRunner } from "../src/server/runners/scripted.ts";
 import { MachineToken } from "../src/shared/api.ts";
+import { readyReport } from "../src/shared/programs.ts";
 import { e2e } from "./contract.ts";
 
 const Settings = z.object({
@@ -49,5 +50,6 @@ await runMachine({
 	},
 	log: values.log ? createLogger() : createLogger(() => {}),
 	signal: stopping.signal,
+	probe: async () => readyReport(),
 });
 process.exit(0);

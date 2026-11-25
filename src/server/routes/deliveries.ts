@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
+	type AgentReadinessList,
 	CreateDeliveryRequest,
 	type CreatedInvite,
 	CreateInviteRequest,
@@ -14,6 +15,7 @@ import {
 } from "../../shared/api.ts";
 import type { HumanMember, TimelineEvent } from "../../shared/events.ts";
 import { DeliveryId, RunId } from "../../shared/ids.ts";
+import { mentionBlock } from "../../shared/programs.ts";
 import { humanOf } from "../../shared/room.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
@@ -33,6 +35,7 @@ import {
 	withBody,
 } from "../http.ts";
 import type { Logger } from "../log.ts";
+import type { MachineHub } from "../machines.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RunScheduler } from "../runs.ts";
@@ -58,6 +61,7 @@ export const deliveryRoutes = (
 		store,
 		rooms,
 		sessions,
+		machines,
 		scheduler,
 		heartbeatMs,
 		log,
@@ -66,6 +70,7 @@ export const deliveryRoutes = (
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
+		machines: MachineHub;
 		scheduler: RunScheduler;
 		heartbeatMs: number;
 		log: Logger;
@@ -195,6 +200,12 @@ export const deliveryRoutes = (
 						{ member, isAdmin: user.isAdmin },
 						body,
 						(id) => (machine?.id === id ? machine : undefined),
+						(id, runner) =>
+							machines.admission(
+								id,
+								machine?.id === id ? machine.name : "这台机器",
+								runner,
+							),
 					);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
@@ -215,12 +226,45 @@ export const deliveryRoutes = (
 		),
 	);
 
+	app.get(
+		"/api/deliveries/:id/agent-readiness",
+		seated((c, { room }) => {
+			const blocked = room.state().members.flatMap((member) => {
+				if (member.kind !== "agent" || member.agent.host.kind !== "machine") {
+					return [];
+				}
+				const host = member.agent.host;
+				const admission = machines.admission(
+					host.machineId,
+					host.machineName,
+					member.agent.runner,
+				);
+				return admission.kind === "checking" || admission.kind === "not-ready"
+					? [{ memberId: member.id, hint: admission.hint }]
+					: [];
+			});
+			return c.json({ blocked } satisfies AgentReadinessList);
+		}),
+	);
+
 	app.post(
 		"/api/deliveries/:id/messages",
 		withBody(
 			seated,
 			PostMessageRequest,
 			async (c, { body }, { room, member }) => {
+				const block = mentionBlock(room.state().members, body, (agent) => {
+					if (agent.agent.host.kind !== "machine") return { kind: "ready" };
+					const host = agent.agent.host;
+					return machines.admission(
+						host.machineId,
+						host.machineName,
+						agent.agent.runner,
+					);
+				});
+				if (block !== null) {
+					return refuse(c, { kind: "program_not_ready", hint: block });
+				}
 				const decision = postMessage(room.state(), member, body);
 				for (const event of await room.append(decision.events)) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);

@@ -40,7 +40,7 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
 ## Gotchas
 
 - Only an administrator sees the `服务器` radio, in any delivery they belong to. Operator is the administrator of a verify instance. Everyone else places an agent on one of their own machines, as [Run an agent on a machine](./run-on-a-machine.md) shows.
-- `服务器` needs no consent box. A machine radio does, so a step that picks a machine also ticks the checkbox named `我同意交付里的所有人让它在「<machine>」上运行命令`.
+- `服务器` needs no consent box. A machine radio does, so a step that picks a machine also ticks the checkbox named `我同意交付里的所有人让它在「<machine>」上运行命令`. The machine's chosen program must already say `可以正常使用`. While it says `正在检查` or `还不能用`, `添加 Agent` stays disabled and the dialog says what to wait for or fix.
 - Adding an agent on the server closes the open invite links of every inviter in the delivery who is not an administrator, as [Invite a member](./invite-a-member.md) shows.
 - The dialog keeps what you typed until it closes. Add the agent the later steps rely on from a newly opened dialog.
 - A room with no agent has two `添加 Agent` buttons, and the dialog's submit button has the same name. Scope each locator to `.room-header`, `.callout`, or the dialog.

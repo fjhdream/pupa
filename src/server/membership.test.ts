@@ -27,6 +27,7 @@ import {
 	inviteToJoin,
 	json,
 	openEvents,
+	openReadyMachine,
 	outcomeOf,
 	type Person,
 	password,
@@ -353,9 +354,15 @@ test("who may act in a delivery", async (t) => {
 		member: bo,
 		outsider: carol,
 	};
-	const machineOf = async (person: Person) =>
-		(await createMachine(person.client, `${person.user.displayName}'s`)).machine
-			.id;
+	const machineOf = async (person: Person) => {
+		const created = await createMachine(
+			person.client,
+			`${person.user.displayName}'s`,
+		);
+		const close = await openReadyMachine(pupa.app, created.token);
+		t.after(close);
+		return created.machine.id;
+	};
 	const machines: Record<Who, Awaited<ReturnType<typeof machineOf>>> = {
 		owner: await machineOf(ana),
 		member: await machineOf(bo),
@@ -532,7 +539,9 @@ test("codex and cursor agents can sit on a machine and cannot sit on the server"
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
-	const { machine } = await createMachine(ana.client, "laptop");
+	const { machine, token } = await createMachine(ana.client, "laptop");
+	const closeMachine = await openReadyMachine(pupa.app, token);
+	t.after(closeMachine);
 	const onMachine = {
 		kind: "machine" as const,
 		machineId: machine.id,
@@ -663,7 +672,9 @@ test("in a delivery with an agent on the server, only an administrator invites",
 	const fromAdmin = await invite(ana.client, own.id, "dave@example.com");
 	assert.equal((await view(pupa.app, fromAdmin.token)).state, "open");
 	const machineOwned = await createDelivery(bo.client, { title: "Bo's other" });
-	const { machine } = await createMachine(bo.client);
+	const { machine, token } = await createMachine(bo.client);
+	const closeMachine = await openReadyMachine(pupa.app, token);
+	t.after(closeMachine);
 	await addAgent(bo.client, machineOwned.id, "laptop", {
 		kind: "machine",
 		machineId: machine.id,

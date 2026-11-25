@@ -1,0 +1,126 @@
+import type {
+	MachinePrograms,
+	MachineProgramsReport,
+	ProgramProbe,
+	ProgramStatus,
+} from "./api.ts";
+import type { AgentMember, Member, RunnerKind } from "./events.ts";
+import { parseMentions } from "./mentions.ts";
+
+const programTitle = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	cursor: "Cursor",
+} as const satisfies Record<RunnerKind, string>;
+
+const offline = (): ProgramStatus => ({ state: "offline" });
+const checking = (): ProgramStatus => ({ state: "checking" });
+
+export const offlinePrograms = (): MachinePrograms => ({
+	"claude-code": offline(),
+	codex: offline(),
+	cursor: offline(),
+});
+
+export const checkingPrograms = (): MachinePrograms => ({
+	"claude-code": checking(),
+	codex: checking(),
+	cursor: checking(),
+});
+
+export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
+	probe.installed && probe.loggedIn
+		? { state: "ready", installed: true, loggedIn: true }
+		: {
+				state: "not-ready",
+				installed: probe.installed,
+				loggedIn: probe.loggedIn && probe.installed,
+				hint: probe.hint ?? "还不能用。请重新连接这台机器。",
+			};
+
+export const programsFromReport = (
+	programs: MachineProgramsReport["programs"],
+): MachinePrograms => ({
+	"claude-code": statusFromProbe(programs["claude-code"]),
+	codex: statusFromProbe(programs.codex),
+	cursor: statusFromProbe(programs.cursor),
+});
+
+const usableProbe = {
+	installed: true,
+	loggedIn: true,
+	hint: null,
+} as const satisfies ProgramProbe;
+
+export const readyReport = (): MachineProgramsReport["programs"] => ({
+	"claude-code": { ...usableProbe },
+	codex: { ...usableProbe },
+	cursor: { ...usableProbe },
+});
+
+export type Admission =
+	| { kind: "ready" }
+	| { kind: "offline"; hint: string }
+	| { kind: "checking"; hint: string }
+	| { kind: "not-ready"; hint: string };
+
+export const admissionOf = (
+	machineName: string,
+	runner: RunnerKind,
+	online: boolean,
+	status: ProgramStatus,
+): Admission => {
+	const program = programTitle[runner];
+	if (!online || status.state === "offline") {
+		return {
+			kind: "offline",
+			hint: `「${machineName}」还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
+		};
+	}
+	switch (status.state) {
+		case "checking":
+			return {
+				kind: "checking",
+				hint: `正在检查「${machineName}」上的 ${program}，请稍等几秒再试。`,
+			};
+		case "ready":
+			return { kind: "ready" };
+		case "not-ready":
+			return {
+				kind: "not-ready",
+				hint: `「${machineName}」上的 ${program} 还不能用。${status.hint}`,
+			};
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
+export const mentionBlock = (
+	members: readonly Member[],
+	body: string,
+	admissionFor: (agent: AgentMember) => Admission,
+): string | null => {
+	for (const id of parseMentions(body, members)) {
+		const member = members.find((candidate) => candidate.id === id);
+		if (member?.kind !== "agent") continue;
+		const admission = admissionFor(member);
+		if (admission.kind === "checking" || admission.kind === "not-ready") {
+			return admission.hint;
+		}
+	}
+	return null;
+};
+
+export const firstMentionBlock = (
+	body: string,
+	members: readonly Member[],
+	hints: ReadonlyMap<string, string>,
+): string | null => {
+	for (const id of parseMentions(body, members)) {
+		const hint = hints.get(id);
+		if (hint !== undefined) return hint;
+	}
+	return null;
+};

@@ -13,12 +13,15 @@ import {
 	runnerOrder,
 } from "../shared/events.ts";
 import type { DeliveryId, MachineId } from "../shared/ids.ts";
+import { admissionOf } from "../shared/programs.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
 import {
 	defaultNames,
 	modelLabels,
+	programFacts,
+	programStateLabel,
 	quotaLabels,
 	runnerLabels,
 } from "./labels.ts";
@@ -244,6 +247,17 @@ export const AddAgentDialog = ({
 	});
 	const chosenKey = host === null ? null : hostKey(host);
 	const placement = host === null ? null : placementOf(host, consentedTo);
+	const admission =
+		host?.kind === "machine"
+			? admissionOf(
+					host.machine.name,
+					runner,
+					host.machine.online,
+					host.machine.programs[runner],
+				)
+			: null;
+	const programHint =
+		admission !== null && admission.kind !== "ready" ? admission.hint : null;
 	const handle = typedHandle ?? handleFromName(name) ?? "";
 	const handleMalformed = handle !== "" && !Handle.safeParse(handle).success;
 	const handleTaken = error !== null && isApiError(error, "handle_taken");
@@ -409,6 +423,10 @@ export const AddAgentDialog = ({
 							detail={
 								<>
 									<Presence online={machine.online} />
+									<span>{programStateLabel(machine.programs[runner])}</span>
+									{programFacts(machine.programs[runner]) !== null && (
+										<span>{programFacts(machine.programs[runner])}</span>
+									)}
 									<span>你的机器，在启动命令的 --dir 目录里工作</span>
 								</>
 							}
@@ -426,6 +444,16 @@ export const AddAgentDialog = ({
 						</button>
 					)}
 				</fieldset>
+				{programHint !== null && (
+					<p
+						className={
+							admission?.kind === "checking" ? "field-hint" : "field-error"
+						}
+						role="status"
+					>
+						{programHint}
+					</p>
+				)}
 				{host?.kind === "machine" && (
 					<MachineConsent
 						machine={host.machine}
@@ -453,6 +481,7 @@ export const AddAgentDialog = ({
 							handle === "" ||
 							handleMalformed ||
 							placement === null ||
+							programHint !== null ||
 							pending
 						}
 					>
