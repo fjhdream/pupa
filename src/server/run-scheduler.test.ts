@@ -171,6 +171,85 @@ test("a server run receives the workspace and records the reply", async (t) => {
 	assert.ok(started < reply.seq && reply.seq < finished);
 });
 
+test("a run reads the shared agreement, and the next agent sees its field patch", async (t) => {
+	const target = createTarget();
+	const reviewerId = newId.member();
+	const reviewer = agent(reviewerId, "reviewer");
+	const messageId = seed(target, [claude, reviewer]);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [
+				{
+					op: "set",
+					field: "focus",
+					value: "周五中午前，发布付费功能的内测版",
+				},
+				{ op: "set", field: "summary", value: "Ship it whenever." },
+			],
+		},
+	]);
+	const seen: string[] = [];
+	const scheduler = schedulerFor(async (request) => {
+		seen.push(request.prompt);
+		if (seen.length === 1) {
+			return {
+				reply: [
+					"已记下下一步。",
+					"```pupa-context",
+					JSON.stringify({
+						patches: [{ op: "advance-focus", focus: "给内部 20 人发使用说明" }],
+					}),
+					"```",
+				].join("\n"),
+			};
+		}
+		return { reply: "第二位看到了。" };
+	});
+	t.after(() => scheduler.shutdown());
+	const first = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, first);
+	await until(() => outcomeOf(target.events, first.id) !== undefined);
+
+	assert.match(
+		seen[0] ?? "",
+		/Current focus: 周五中午前，发布付费功能的内测版/,
+	);
+	assert.match(seen[0] ?? "", /not a source of truth/);
+	assert.match(seen[0] ?? "", /Ship it whenever\./);
+	assert.equal(target.state().context.focus, "给内部 20 人发使用说明");
+	assert.deepEqual(target.state().context.decisions, [
+		"周五中午前，发布付费功能的内测版",
+	]);
+	const posted = target.events.find(
+		(event) =>
+			event.kind === "message.posted" &&
+			event.message.body === "已记下下一步。",
+	);
+	assert.equal(posted?.kind, "message.posted");
+
+	const followUp = newId.message();
+	await target.append([
+		{
+			kind: "message.posted",
+			message: {
+				id: followUp,
+				authorId: target.delivery.ownerId,
+				body: "@reviewer 看约定",
+				mentions: [reviewerId],
+			},
+		},
+	]);
+	const second = queue(target, reviewerId, followUp);
+	scheduler.enqueue(target, second);
+	await until(() => outcomeOf(target.events, second.id) !== undefined);
+
+	assert.match(seen[1] ?? "", /Current focus: 给内部 20 人发使用说明/);
+	assert.match(seen[1] ?? "", /Decisions:\n- 周五中午前，发布付费功能的内测版/);
+});
+
 test("a run whose agent is missing fails after it is marked started", async (t) => {
 	const target = createTarget();
 	const messageId = seed(target);

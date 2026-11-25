@@ -116,6 +116,36 @@ test("an event at or below the last seq leaves the state unchanged", () => {
 	assert.equal(fold(conversation.slice(2, 4), state), state);
 });
 
+test("a field patch updates the agreement and adds no timeline row", () => {
+	const state = fold(conversation);
+	const patched = fold(
+		[
+			{
+				deliveryId,
+				seq: 8,
+				at: "2026-11-24T00:00:08.000Z",
+				kind: "context.patched",
+				authorId: owner.id,
+				patches: [
+					{
+						op: "set",
+						field: "focus",
+						value: "周五中午前，发布付费功能的内测版",
+					},
+					{ op: "append", field: "constraints", value: "不能动正式环境" },
+				],
+			},
+		],
+		state,
+	);
+
+	assert.equal(patched.lastSeq, 8);
+	assert.equal(patched.items.length, state.items.length);
+	assert.equal(patched.context.focus, "周五中午前，发布付费功能的内测版");
+	assert.deepEqual(patched.context.constraints, ["不能动正式环境"]);
+	assert.equal(patched.context.goal, "");
+});
+
 test("folding a prefix then the rest equals folding everything once", () => {
 	const prefix = fold(conversation.slice(0, 4));
 

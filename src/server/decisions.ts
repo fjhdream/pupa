@@ -6,6 +6,12 @@ import type {
 	User,
 } from "../shared/api.ts";
 import {
+	agreementPatchesIn,
+	applyContext,
+	type ContextPatch,
+	readContextReply,
+} from "../shared/context.ts";
+import {
 	AgentConfig,
 	type AgentHost,
 	type EventBody,
@@ -300,6 +306,17 @@ export const addAgent = (
 	};
 };
 
+const contextEvent = (
+	state: RoomState,
+	authorId: MemberId,
+	patches: readonly ContextPatch[],
+): EventBody[] => {
+	if (patches.length === 0) return [];
+	const applied = applyContext(state.context, patches);
+	if (!applied.ok || applied.context === state.context) return [];
+	return [{ kind: "context.patched", authorId, patches: [...patches] }];
+};
+
 export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
@@ -319,6 +336,7 @@ export const postMessage = (
 				kind: "message.posted",
 				message: { id, authorId: by.id, body, mentions },
 			},
+			...contextEvent(state, by.id, agreementPatchesIn(body)),
 			...mentions
 				.filter((memberId) => agentIds.has(memberId))
 				.map(
@@ -327,6 +345,23 @@ export const postMessage = (
 						run: { id: newId.run(), agentId, triggerMessageId: id },
 					}),
 				),
+		],
+	};
+};
+
+export const patchContext = (
+	state: RoomState,
+	by: HumanMember,
+	patches: readonly ContextPatch[],
+): { ok: true; events: EventBody[] } | { ok: false } => {
+	if (patches.length === 0) return { ok: false };
+	const applied = applyContext(state.context, patches);
+	if (!applied.ok) return { ok: false };
+	if (applied.context === state.context) return { ok: true, events: [] };
+	return {
+		ok: true,
+		events: [
+			{ kind: "context.patched", authorId: by.id, patches: [...patches] },
 		],
 	};
 };
@@ -355,8 +390,12 @@ export const finishRun = (
 		case "failed":
 			return [failed(run, end.failure)];
 		case "replied": {
-			const body = end.reply.trim();
-			if (body === "") return [failed(run, { reason: "no-reply" })];
+			const extracted = readContextReply(end.reply);
+			const patches = contextEvent(state, run.agentId, extracted.patches);
+			const stored = patches.length > 0;
+			const body = (stored ? extracted.body : end.reply).trim();
+			const visible = body === "" && stored ? "我更新了房间里的约定。" : body;
+			if (visible === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [
 				{
@@ -364,10 +403,11 @@ export const finishRun = (
 					message: {
 						id,
 						authorId: run.agentId,
-						body,
-						mentions: parseMentions(body, state.members),
+						body: visible,
+						mentions: parseMentions(visible, state.members),
 					},
 				},
+				...patches,
 				{
 					kind: "run.finished",
 					runId: run.id,

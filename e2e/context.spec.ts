@@ -1,0 +1,208 @@
+import { expect, type Page, test } from "@playwright/test";
+import { paths } from "../src/shared/api.ts";
+import type { DeliveryId } from "../src/shared/ids.ts";
+import { e2e } from "./contract.ts";
+import {
+	addAgent,
+	createDelivery,
+	createRoomWithAgent,
+	expandRunGroup,
+	messageFrom,
+	runGroup,
+	send,
+	timeline,
+} from "./room.ts";
+
+const focus = "周五中午前，发布付费功能的内测版";
+
+const agreement = (page: Page) =>
+	page.getByRole("region", { name: "共享约定" });
+
+const examplePatches = [
+	{ op: "set", field: "goal", value: focus },
+	{ op: "set", field: "focus", value: focus },
+	{
+		op: "set-list",
+		field: "constraints",
+		value: ["不能动正式环境", "文案必须是中文", "不对外公开进度"],
+	},
+	{
+		op: "set-list",
+		field: "decisions",
+		value: ["只开放给内部 20 人", "入口放在设置页"],
+	},
+	{
+		op: "set-list",
+		field: "openQuestions",
+		value: ["要不要给内测用户发使用说明"],
+	},
+];
+
+const seedAgreement = async (
+	request: Parameters<typeof createDelivery>[0],
+	id: DeliveryId,
+) => {
+	const response = await request.post(paths.context(id), {
+		data: { patches: examplePatches },
+	});
+	expect(response.status()).toBe(204);
+};
+
+test("a room shows the shared agreement, collapsed to the current focus", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "还没有约定");
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await expect(card.getByText("眼前这一步", { exact: true })).toBeVisible();
+	await expect(card.getByText("还没有写下眼前这一步")).toBeVisible();
+
+	const seeded = await createRoomWithAgent(request, "付费功能内测");
+	await seedAgreement(request, seeded.id);
+	await page.goto(`/d/${seeded.id}`);
+	const agreed = agreement(page);
+	await expect(agreed.getByText(focus, { exact: true })).toBeVisible();
+	await expect(agreed.getByText("与此相关：不能动正式环境")).toBeVisible();
+	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toBeVisible();
+	await expect(
+		agreed.getByRole("button", { name: "查看完整约定" }),
+	).toHaveAttribute("aria-expanded", "false");
+	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
+		0,
+	);
+
+	await agreed.getByRole("button", { name: "查看完整约定" }).click();
+	await expect(
+		agreed.getByRole("button", { name: "收起全文" }),
+	).toHaveAttribute("aria-expanded", "true");
+	await expect(agreed.getByRole("heading", { name: "我们要做" })).toBeVisible();
+	await expect(agreed.getByRole("heading", { name: "不能做" })).toBeVisible();
+	await expect(agreed.getByRole("heading", { name: "已经定了" })).toBeVisible();
+	await expect(agreed.getByRole("heading", { name: "还没定" })).toBeVisible();
+	await expect(agreed.getByText(`${focus}。`)).toBeVisible();
+	await expect(
+		agreed.getByText("不能动正式环境。文案必须是中文。不对外公开进度。"),
+	).toBeVisible();
+	await expect(
+		agreed.getByText("只开放给内部 20 人。入口放在设置页。"),
+	).toBeVisible();
+	await expect(agreed.getByText("要不要给内测用户发使用说明。")).toBeVisible();
+	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toHaveCount(
+		0,
+	);
+
+	await agreed.getByRole("button", { name: "收起全文" }).click();
+	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toBeVisible();
+	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
+		0,
+	);
+});
+
+test("a person can edit a field on the card, and another page sees the patch", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "在卡片上改约定");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const other = await page.context().newPage();
+	await other.goto(page.url());
+	const card = agreement(page);
+
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByText("先写内测公告", { exact: true })).toBeVisible();
+	await expect(
+		agreement(other).getByText("先写内测公告", { exact: true }),
+	).toBeVisible();
+
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await card.getByRole("button", { name: "修改不能做" }).click();
+	await card
+		.getByRole("textbox", { name: "不能做，第 2 条" })
+		.fill("文案必须是中文，而且要短");
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByText("文案必须是中文，而且要短。")).toBeVisible();
+	await agreement(other).getByRole("button", { name: "查看完整约定" }).click();
+	await expect(
+		agreement(other).getByText("文案必须是中文，而且要短。"),
+	).toBeVisible();
+	await other.close();
+});
+
+test("saying the next step in chat updates the focus and keeps the old one", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "在聊天里说下一步");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+
+	await send(page, "下一步：核对内测名单");
+
+	await expect(timeline(page).getByRole("article")).toContainText(
+		"下一步：核对内测名单",
+	);
+	await expect(card.getByText("核对内测名单", { exact: true })).toBeVisible();
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expect(
+		card.getByText(`只开放给内部 20 人。入口放在设置页。${focus}。`),
+	).toBeVisible();
+});
+
+test("a bot reads the shared focus and a field patch reaches the other bot", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "约定同步给 Agent");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	const other = await page.context().newPage();
+	await other.goto(page.url());
+
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
+	await card.getByRole("button", { name: "保存" }).click();
+	await expect(card.getByText("先写内测公告", { exact: true })).toBeVisible();
+
+	await send(page, `@claude ${e2e.contextReadTrigger}`);
+	const read = runGroup(page);
+	await expect(read).toHaveAttribute("data-state", "succeeded");
+	await expandRunGroup(read);
+	await expect(
+		messageFrom(page, "我看到的眼前这一步：先写内测公告"),
+	).toBeVisible();
+
+	await send(page, `@claude ${e2e.contextWriteTrigger}`);
+	const wrote = runGroup(page).nth(1);
+	await expect(wrote).toHaveAttribute("data-state", "succeeded");
+	await expandRunGroup(wrote);
+	await expect(messageFrom(page, "我把眼前这一步往后移了。")).toBeVisible();
+	await expect(messageFrom(page, "pupa-context")).toHaveCount(0);
+	await expect(
+		card.getByText(e2e.contextWriteFocus, { exact: true }),
+	).toBeVisible();
+	await expect(
+		agreement(other).getByText(e2e.contextWriteFocus, { exact: true }),
+	).toBeVisible();
+	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expect(card.getByText(/先写内测公告。/)).toBeVisible();
+
+	await addAgent(request, delivery.id, {
+		handle: "reviewer",
+		displayName: "Reviewer",
+	});
+	await expect(timeline(page).getByText("Reviewer 加入了交付")).toBeVisible();
+	await send(page, `@reviewer ${e2e.contextReadTrigger}`);
+	const reviewer = runGroup(page).nth(2);
+	await expect(reviewer).toHaveAttribute("data-state", "succeeded");
+	await expandRunGroup(reviewer);
+	await expect(
+		messageFrom(page, `我看到的眼前这一步：${e2e.contextWriteFocus}`),
+	).toBeVisible();
+	await other.close();
+});

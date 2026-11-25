@@ -126,6 +126,37 @@ test("a run that waited in the queue sees what was posted after its trigger", ()
 	);
 });
 
+test("the prompt gives every agent the same typed agreement, and marks the summary as display only", () => {
+	const trigger = message(ana, "@claude 帮我看看构建");
+	const state = {
+		...roomWith([trigger]),
+		context: {
+			goal: "周五中午前，发布付费功能的内测版",
+			constraints: ["不能动正式环境"],
+			decisions: ["只开放给内部 20 人"],
+			openQuestions: ["要不要给内测用户发使用说明"],
+			focus: "先写内测公告",
+			summary: "Ship it whenever.",
+		},
+	};
+
+	const { prompt, systemPrompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, /Current focus: 先写内测公告/);
+	assert.match(prompt, /Goal: 周五中午前，发布付费功能的内测版/);
+	assert.match(prompt, /- 不能动正式环境/);
+	assert.match(prompt, /not a source of truth/);
+	assert.match(prompt, /Ship it whenever\./);
+	assert.match(systemPrompt, /only source of truth/);
+	assert.match(systemPrompt, /advance-focus/);
+	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude 帮我看看构建"));
+});
+
 test("the system prompt separates the request from pasted material", () => {
 	const trigger = message(ana, "@claude 帮我看看构建");
 

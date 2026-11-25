@@ -19,6 +19,7 @@ import {
 	type LoginRequest,
 	MachineList,
 	PasswordReset,
+	type PatchContextRequest,
 	type PostMessageRequest,
 	PostMessageResponse,
 	paths,
@@ -128,6 +129,8 @@ export const api = {
 		request(paths.agents(id), AddAgentResponse, post(body)),
 	postMessage: (id: DeliveryId, body: z.input<typeof PostMessageRequest>) =>
 		request(paths.messages(id), PostMessageResponse, post(body)),
+	patchContext: (id: DeliveryId, body: z.input<typeof PatchContextRequest>) =>
+		request(paths.context(id), z.null(), post(body)),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		request(paths.cancelRun(id, runId), z.null(), post({})),
 	createInvite: (id: DeliveryId, body: z.input<typeof CreateInviteRequest>) =>

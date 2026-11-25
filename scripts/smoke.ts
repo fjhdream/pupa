@@ -53,6 +53,8 @@ const summarize = (event: TimelineEvent): string => {
 			}
 		case "run.finished":
 			return `${event.runId} ${JSON.stringify(event.outcome)}`;
+		case "context.patched":
+			return `${event.patches.length} field patch(es)`;
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;

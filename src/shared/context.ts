@@ -1,0 +1,302 @@
+import { z } from "zod";
+
+export const contextLimits = {
+	text: 500,
+	summary: 2_000,
+	items: 40,
+	patches: 20,
+} as const;
+
+const listField = z.enum(["constraints", "decisions", "openQuestions"]);
+export type ListField = z.infer<typeof listField>;
+
+const item = z.string().trim().min(1).max(contextLimits.text);
+
+export const ContextPatch = z.discriminatedUnion("op", [
+	z.object({
+		op: z.literal("set"),
+		field: z.enum(["goal", "focus", "summary"]),
+		value: z.string().trim().max(contextLimits.summary),
+	}),
+	z.object({
+		op: z.literal("set-list"),
+		field: listField,
+		value: z.array(item).max(contextLimits.items),
+	}),
+	z.object({
+		op: z.literal("append"),
+		field: listField,
+		value: item,
+	}),
+	z.object({
+		op: z.literal("replace"),
+		field: listField,
+		index: z.number().int().nonnegative(),
+		value: item,
+	}),
+	z.object({
+		op: z.literal("remove"),
+		field: listField,
+		index: z.number().int().nonnegative(),
+	}),
+	z.object({
+		op: z.literal("advance-focus"),
+		focus: item,
+	}),
+	z.object({ op: z.literal("complete-focus") }),
+]);
+export type ContextPatch = z.infer<typeof ContextPatch>;
+
+export const SharedContext = z.object({
+	goal: z.string().max(contextLimits.text),
+	constraints: z.array(item).max(contextLimits.items),
+	decisions: z.array(item).max(contextLimits.items),
+	openQuestions: z.array(item).max(contextLimits.items),
+	focus: z.string().max(contextLimits.text),
+	summary: z.string().max(contextLimits.summary),
+});
+export type SharedContext = z.infer<typeof SharedContext>;
+
+export const emptyContext: SharedContext = {
+	goal: "",
+	constraints: [],
+	decisions: [],
+	openQuestions: [],
+	focus: "",
+	summary: "",
+};
+
+export type ApplyResult =
+	| { ok: true; context: SharedContext }
+	| { ok: false; reason: string };
+
+const reject = (reason: string): ApplyResult => ({ ok: false, reason });
+
+const withList = (
+	context: SharedContext,
+	field: ListField,
+	value: readonly string[],
+): SharedContext => ({ ...context, [field]: [...value] });
+
+const keepFocus = (context: SharedContext): ApplyResult => {
+	const focus = context.focus.trim();
+	if (focus === "") return { ok: true, context };
+	if (context.decisions.includes(focus)) {
+		return { ok: true, context: { ...context, focus: "" } };
+	}
+	if (context.decisions.length >= contextLimits.items) {
+		return reject("decisions are full, so the current focus cannot be kept");
+	}
+	return {
+		ok: true,
+		context: {
+			...context,
+			decisions: [...context.decisions, focus],
+			focus: "",
+		},
+	};
+};
+
+const applyOne = (context: SharedContext, patch: ContextPatch): ApplyResult => {
+	switch (patch.op) {
+		case "set": {
+			const limit =
+				patch.field === "summary" ? contextLimits.summary : contextLimits.text;
+			if (patch.value.length > limit) return reject("value is too long");
+			if (context[patch.field] === patch.value) return { ok: true, context };
+			return { ok: true, context: { ...context, [patch.field]: patch.value } };
+		}
+		case "set-list":
+			return { ok: true, context: withList(context, patch.field, patch.value) };
+		case "append": {
+			const items = context[patch.field];
+			if (items.length >= contextLimits.items) {
+				return reject(`${patch.field} is full`);
+			}
+			return {
+				ok: true,
+				context: withList(context, patch.field, [...items, patch.value]),
+			};
+		}
+		case "replace": {
+			const items = context[patch.field];
+			if (items[patch.index] === undefined)
+				return reject("index is outside the list");
+			const next = items.map((value, index) =>
+				index === patch.index ? patch.value : value,
+			);
+			return { ok: true, context: withList(context, patch.field, next) };
+		}
+		case "remove": {
+			const items = context[patch.field];
+			if (items[patch.index] === undefined)
+				return reject("index is outside the list");
+			return {
+				ok: true,
+				context: withList(
+					context,
+					patch.field,
+					items.filter((_, index) => index !== patch.index),
+				),
+			};
+		}
+		case "advance-focus": {
+			if (patch.focus === context.focus) return { ok: true, context };
+			const kept = keepFocus(context);
+			if (!kept.ok) return kept;
+			return { ok: true, context: { ...kept.context, focus: patch.focus } };
+		}
+		case "complete-focus":
+			return keepFocus(context);
+		default: {
+			const _exhaustive: never = patch;
+			return _exhaustive;
+		}
+	}
+};
+
+export const applyContext = (
+	context: SharedContext,
+	patches: readonly ContextPatch[],
+): ApplyResult => {
+	let current = context;
+	for (const patch of patches) {
+		const applied = applyOne(current, patch);
+		if (!applied.ok) return applied;
+		current = applied.context;
+	}
+	return { ok: true, context: current };
+};
+
+const sameList = (left: readonly string[], right: readonly string[]) =>
+	left.length === right.length &&
+	left.every((item, index) => item === right[index]);
+
+export const patchesForText = (
+	field: "goal" | "focus" | "summary",
+	before: string,
+	after: string,
+): ContextPatch[] => {
+	const value = after.trim();
+	return value === before ? [] : [{ op: "set", field, value }];
+};
+
+export const patchesForList = (
+	field: ListField,
+	before: readonly string[],
+	after: readonly string[],
+): ContextPatch[] => {
+	const next = after
+		.map((entry) => entry.trim())
+		.filter((entry) => entry !== "");
+	if (sameList(before, next)) return [];
+	if (next.length === before.length) {
+		return next.flatMap((value, index) =>
+			value === before[index]
+				? []
+				: [{ op: "replace" as const, field, index, value }],
+		);
+	}
+	if (
+		next.length > before.length &&
+		before.every((entry, index) => next[index] === entry)
+	) {
+		return next
+			.slice(before.length)
+			.map((value) => ({ op: "append" as const, field, value }));
+	}
+	return [{ op: "set-list", field, value: next }];
+};
+
+const fencePayload = z.object({
+	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),
+});
+
+export const readContextReply = (
+	reply: string,
+): { body: string; patches: ContextPatch[] } => {
+	const patches: ContextPatch[] = [];
+	let removed = false;
+	const body = reply.replace(
+		/```pupa-context[^\n]*\n([\s\S]*?)```/g,
+		(full, json: string) => {
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(json.trim());
+			} catch {
+				return full;
+			}
+			const result = fencePayload.safeParse(parsed);
+			if (!result.success) return full;
+			if (patches.length + result.data.patches.length > contextLimits.patches) {
+				return full;
+			}
+			patches.push(...result.data.patches);
+			removed = true;
+			return "";
+		},
+	);
+	return { body: removed ? body.trim() : reply, patches };
+};
+
+const visibleText = (body: string) =>
+	body.replace(/```[\s\S]*?```/g, "\n").replace(/`[^`\n]*`/g, " ");
+
+const leadingMentions = /^(?:@[A-Za-z0-9][A-Za-z0-9_-]*[ \t]+)+/;
+const advanceLine =
+	/^(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)?[ \t]*(.+)$/;
+const embeddedAdvance =
+	/(?:^|[\s，,。；;])(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)[ \t]*([^\n。！？!?]+)$/;
+const setLine = /^(?:眼前这一步|当前焦点)[ \t]*[:：][ \t]*(.+)$/;
+const rewriteLine =
+	/^把(?:眼前这一步|当前焦点)(?:改成|改为|换成|设为)[ \t]*[:：]?[ \t]*(.+)$/;
+const doneLine =
+	/^(?:这一步|这步|当前这一步)(?:已经)?(?:做完了|完成了)[。.!！]?$|^(?:完成了这一步|这一步完成)[。.!！]?$/;
+
+const focusText = (raw: string): string | null => {
+	const text = raw
+		.trim()
+		.replace(/[。.!！？?\s]+$/u, "")
+		.trim();
+	if (text.length < 2 || text.length > contextLimits.text) return null;
+	return text;
+};
+
+const patchFromLine = (line: string): ContextPatch | null => {
+	const bare = line.trim().replace(leadingMentions, "").trim();
+	if (bare === "") return null;
+	const doneAndNext = bare.match(
+		/^(?:这一步|这步|当前这一步)(?:已经)?(?:做完了|完成了)[，,]\s*(?:下一步|接下来)(?:[ \t]*[:：]|[ \t]*是|[ \t]*为)[ \t]*(.+)$/,
+	);
+	if (doneAndNext?.[1] !== undefined) {
+		const focus = focusText(doneAndNext[1]);
+		return focus === null ? null : { op: "advance-focus", focus };
+	}
+	const advanced = bare.match(advanceLine)?.[1];
+	if (advanced !== undefined) {
+		const focus = focusText(advanced);
+		return focus === null ? null : { op: "advance-focus", focus };
+	}
+	const embedded = bare.match(embeddedAdvance);
+	if (embedded?.[1] !== undefined) {
+		const focus = focusText(embedded[1]);
+		return focus === null ? null : { op: "advance-focus", focus };
+	}
+	const rewrite = bare.match(rewriteLine) ?? bare.match(setLine);
+	if (rewrite?.[1] !== undefined) {
+		const value = focusText(rewrite[1]);
+		return value === null ? null : { op: "set", field: "focus", value };
+	}
+	if (doneLine.test(bare)) return { op: "complete-focus" };
+	return null;
+};
+
+export const agreementPatchesIn = (body: string): ContextPatch[] => {
+	const patches: ContextPatch[] = [];
+	for (const line of visibleText(body).split("\n")) {
+		if (patches.length >= contextLimits.patches) break;
+		const patch = patchFromLine(line);
+		if (patch !== null) patches.push(patch);
+	}
+	return patches;
+};

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContextPatch, contextLimits } from "./context.ts";
 import {
 	ClaudeModel,
 	CodexModel,
@@ -162,6 +163,11 @@ export const PostMessageRequest = z.object({
 });
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 export const PostMessageResponse = z.object({ messageId: MessageId });
+
+export const PatchContextRequest = z.object({
+	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),
+});
+export type PatchContextRequest = z.infer<typeof PatchContextRequest>;
 
 export const CreateInviteRequest = z.object({ email: Email });
 export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
@@ -346,6 +352,7 @@ export const paths = {
 	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
 	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,
 	messages: (id: DeliveryId) => `/api/deliveries/${id}/messages`,
+	context: (id: DeliveryId) => `/api/deliveries/${id}/context`,
 	invites: (id: DeliveryId) => `/api/deliveries/${id}/invites`,
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		`/api/deliveries/${id}/runs/${runId}/cancel`,

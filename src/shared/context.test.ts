@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	agreementPatchesIn,
+	applyContext,
+	type ContextPatch,
+	contextLimits,
+	emptyContext,
+	patchesForList,
+	patchesForText,
+	readContextReply,
+	type SharedContext,
+} from "./context.ts";
+
+const focus = "周五中午前，发布付费功能的内测版";
+
+const agreed = (patch: ContextPatch[]): SharedContext => {
+	const applied = applyContext(emptyContext, patch);
+	if (!applied.ok) throw new Error(applied.reason);
+	return applied.context;
+};
+
+test("typed fields are the agreement, and a summary does not change them", () => {
+	const context = agreed([
+		{ op: "set", field: "goal", value: focus },
+		{ op: "set", field: "focus", value: focus },
+		{ op: "set-list", field: "constraints", value: ["不能动正式环境"] },
+		{ op: "set", field: "summary", value: "Ship the paid beta whenever." },
+	]);
+
+	const summarized = applyContext(context, [
+		{ op: "set", field: "summary", value: "A different story." },
+	]);
+	assert.equal(summarized.ok, true);
+	if (!summarized.ok) return;
+	assert.equal(summarized.context.summary, "A different story.");
+	assert.equal(summarized.context.goal, focus);
+	assert.equal(summarized.context.focus, focus);
+	assert.deepEqual(summarized.context.constraints, ["不能动正式环境"]);
+});
+
+test("advancing the focus keeps the previous one, and a rewrite does not", () => {
+	const context = agreed([{ op: "set", field: "focus", value: "先写公告" }]);
+
+	const advanced = applyContext(context, [
+		{ op: "advance-focus", focus: "给内测用户发使用说明" },
+	]);
+	assert.equal(advanced.ok, true);
+	if (!advanced.ok) return;
+	assert.equal(advanced.context.focus, "给内测用户发使用说明");
+	assert.deepEqual(advanced.context.decisions, ["先写公告"]);
+
+	const rewritten = applyContext(context, [
+		{ op: "set", field: "focus", value: "先写公告的标题" },
+	]);
+	assert.equal(rewritten.ok, true);
+	if (!rewritten.ok) return;
+	assert.equal(rewritten.context.focus, "先写公告的标题");
+	assert.deepEqual(rewritten.context.decisions, []);
+});
+
+test("completing the focus records it once and clears it", () => {
+	const context = agreed([
+		{ op: "set", field: "focus", value: "先写公告" },
+		{ op: "append", field: "decisions", value: "入口放在设置页" },
+	]);
+	const completed = applyContext(context, [{ op: "complete-focus" }]);
+	assert.equal(completed.ok, true);
+	if (!completed.ok) return;
+	assert.equal(completed.context.focus, "");
+	assert.deepEqual(completed.context.decisions, ["入口放在设置页", "先写公告"]);
+
+	const again = applyContext(completed.context, [{ op: "complete-focus" }]);
+	assert.equal(again.ok, true);
+	if (!again.ok) return;
+	assert.equal(again.context, completed.context);
+});
+
+test("a full decision list refuses to drop the current focus", () => {
+	const context = agreed([
+		{ op: "set", field: "focus", value: "先写公告" },
+		{
+			op: "set-list",
+			field: "decisions",
+			value: Array.from(
+				{ length: contextLimits.items },
+				(_, index) => `定了 ${index}`,
+			),
+		},
+	]);
+	const advanced = applyContext(context, [
+		{ op: "advance-focus", focus: "下一步" },
+	]);
+	assert.deepEqual(advanced, {
+		ok: false,
+		reason: "decisions are full, so the current focus cannot be kept",
+	});
+});
+
+test("a list patch stays inside its field", () => {
+	const context = agreed([
+		{ op: "set", field: "goal", value: focus },
+		{ op: "append", field: "constraints", value: "不能动正式环境" },
+		{ op: "append", field: "openQuestions", value: "要不要发说明" },
+	]);
+	const replaced = applyContext(context, [
+		{ op: "replace", field: "constraints", index: 0, value: "文案必须是中文" },
+	]);
+	assert.equal(replaced.ok, true);
+	if (!replaced.ok) return;
+	assert.deepEqual(replaced.context.constraints, ["文案必须是中文"]);
+	assert.equal(replaced.context.goal, focus);
+	assert.deepEqual(replaced.context.openQuestions, ["要不要发说明"]);
+	assert.equal(
+		applyContext(context, [{ op: "remove", field: "constraints", index: 3 }])
+			.ok,
+		false,
+	);
+});
+
+test("a narrative is not a field patch", () => {
+	assert.equal(
+		readContextReply(
+			'```pupa-context\n{"agreement":"overwrite everything"}\n```',
+		).patches.length,
+		0,
+	);
+	const read = readContextReply(
+		[
+			"写好了。",
+			"```pupa-context",
+			JSON.stringify({
+				patches: [{ op: "advance-focus", focus: "写说明" }],
+			}),
+			"```",
+		].join("\n"),
+	);
+	assert.equal(read.body, "写好了。");
+	assert.deepEqual(read.patches, [{ op: "advance-focus", focus: "写说明" }]);
+});
+
+test("chat turns a stated next step into a field patch and ignores code", () => {
+	assert.deepEqual(agreementPatchesIn("下一步：给内测用户发使用说明"), [
+		{ op: "advance-focus", focus: "给内测用户发使用说明" },
+	]);
+	assert.deepEqual(agreementPatchesIn("@claude 下一步：写使用说明"), [
+		{ op: "advance-focus", focus: "写使用说明" },
+	]);
+	assert.deepEqual(agreementPatchesIn("当前焦点：先写公告的标题"), [
+		{ op: "set", field: "focus", value: "先写公告的标题" },
+	]);
+	assert.deepEqual(agreementPatchesIn("这一步完成了"), [
+		{ op: "complete-focus" },
+	]);
+	assert.deepEqual(agreementPatchesIn("输入 `下一步：写说明` 就行"), []);
+	assert.deepEqual(agreementPatchesIn("```\n下一步：写说明\n```"), []);
+	assert.deepEqual(agreementPatchesIn("先看一下构建"), []);
+});
+
+test("editing one field builds a patch for that field only", () => {
+	assert.deepEqual(patchesForText("focus", "旧的", "新的"), [
+		{ op: "set", field: "focus", value: "新的" },
+	]);
+	assert.deepEqual(patchesForText("focus", "一样", "一样"), []);
+	assert.deepEqual(
+		patchesForList(
+			"constraints",
+			["不能动正式环境", "文案必须是中文"],
+			["不能动正式环境", "文案要短"],
+		),
+		[{ op: "replace", field: "constraints", index: 1, value: "文案要短" }],
+	);
+	assert.deepEqual(
+		patchesForList(
+			"decisions",
+			["只开放给内部 20 人"],
+			["只开放给内部 20 人", "入口放在设置页"],
+		),
+		[{ op: "append", field: "decisions", value: "入口放在设置页" }],
+	);
+	assert.deepEqual(
+		patchesForList("openQuestions", ["要不要发说明", "谁来写"], ["谁来写"]),
+		[{ op: "set-list", field: "openQuestions", value: ["谁来写"] }],
+	);
+});

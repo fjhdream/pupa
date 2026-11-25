@@ -46,9 +46,34 @@ const denied = createScriptedRunner({
 const requestSection = (prompt: string) =>
 	prompt.split("Request to act on:").at(-1) ?? "";
 
+const currentFocus = (prompt: string) => {
+	const line = prompt
+		.split("\n")
+		.find((item) => item.startsWith("Current focus:"));
+	const value = line?.slice("Current focus:".length).trim() ?? "";
+	return value === "" || value === "(none)" ? "（还没有）" : value;
+};
+
+const reading: AgentRunner = async (request) => ({
+	reply: `我看到的眼前这一步：${currentFocus(request.prompt)}`,
+});
+
+const writing: AgentRunner = async () => ({
+	reply: [
+		"我把眼前这一步往后移了。",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [{ op: "advance-focus", focus: e2e.contextWriteFocus }],
+		}),
+		"```",
+	].join("\n"),
+});
+
 const runnerFor = (request: string): AgentRunner => {
 	if (request.includes(e2e.failTrigger)) return failing;
 	if (request.includes(e2e.deniedTrigger)) return denied;
+	if (request.includes(e2e.contextReadTrigger)) return reading;
+	if (request.includes(e2e.contextWriteTrigger)) return writing;
 	return scripted;
 };
 

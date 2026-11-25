@@ -8,6 +8,7 @@ import {
 	type CreatedInvite,
 	CreateInviteRequest,
 	type DeliveryList,
+	PatchContextRequest,
 	PostMessageRequest,
 	type PostMessageResponse,
 	paths,
@@ -23,6 +24,7 @@ import {
 	admit,
 	deliveryAsSeenBy,
 	inviteTo,
+	patchContext,
 	postMessage,
 } from "../decisions.ts";
 import {
@@ -275,6 +277,27 @@ export const deliveryRoutes = (
 					>,
 					201,
 				);
+			},
+		),
+	);
+
+	app.post(
+		"/api/deliveries/:id/context",
+		withBody(
+			seated,
+			PatchContextRequest,
+			async (c, { patches }, { room, member }) => {
+				const decision = patchContext(room.state(), member, patches);
+				if (!decision.ok) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"That agreement patch does not apply.",
+					);
+				}
+				if (decision.events.length > 0) await room.append(decision.events);
+				return c.body(null, 204);
 			},
 		),
 	);
