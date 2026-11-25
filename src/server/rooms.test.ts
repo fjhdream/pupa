@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Email, type User } from "../shared/api.ts";
+import { newId } from "../shared/ids.ts";
+import { createLogger } from "./log.ts";
+import { openRooms } from "./rooms.ts";
+import { openStore } from "./store.ts";
+
+const dirs: string[] = [];
+after(() => {
+	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-rooms-"));
+	dirs.push(dir);
+	return dir;
+};
+
+const silent = createLogger(() => {});
+
+const person = (name: string, isAdmin: boolean): User => ({
+	id: newId.user(),
+	email: Email.parse(`${name}@example.com`),
+	displayName: name,
+	isAdmin,
+});
+
+const open = () => {
+	const dataDir = tempDir();
+	const store = openStore(":memory:");
+	const rooms = openRooms({ dataDir, store, log: silent });
+	return { dataDir, store, rooms };
+};
+
+test("a delivery without a chosen directory is created there and registered", (t) => {
+	const { dataDir, store, rooms } = open();
+	t.after(() => store.close());
+	const ana = person("ana", false);
+
+	const created = rooms.create(ana, {
+		title: "Ship the beta",
+		brief: "notes",
+		workspaceDir: null,
+	});
+
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const workspace = join(dataDir, "workspaces", created.delivery.id);
+	assert.equal(created.delivery.workspaceDir, null);
+	assert.equal(created.delivery.brief, "notes");
+	assert.equal(statSync(join(workspace, ".git")).isDirectory(), true);
+	const room = rooms.get(created.delivery.id);
+	assert.equal(room?.delivery.workspaceDir, workspace);
+	const [owner] = room?.state().members ?? [];
+	assert.equal(owner?.kind, "human");
+	assert.equal(owner?.kind === "human" ? owner.userId : undefined, ana.id);
+	assert.deepEqual(
+		store.deliveries().map((delivery) => delivery.id),
+		[created.delivery.id],
+	);
+});
+
+test("an administrator's workspace is the directory the path really points at", (t) => {
+	const { store, rooms } = open();
+	t.after(() => store.close());
+	const root = tempDir();
+	mkdirSync(join(root, "repo", "nested"), { recursive: true });
+	mkdirSync(join(root, "repo", "project"));
+	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
+
+	const created = rooms.create(person("ana", true), {
+		title: "Through a link",
+		brief: "",
+		workspaceDir: `${root}/link/../project`,
+	});
+
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	assert.equal(
+		created.delivery.workspaceDir,
+		realpathSync(join(root, "repo", "project")),
+	);
+});
+
+test("a workspace that is not a directory is refused and stores nothing", (t) => {
+	const { store, rooms } = open();
+	t.after(() => store.close());
+	const admin = person("ana", true);
+	const file = join(tempDir(), "notes.txt");
+	writeFileSync(file, "x");
+
+	assert.deepEqual(
+		rooms.create(admin, { title: "File", brief: "", workspaceDir: file }),
+		{ ok: false, kind: "workspace_not_a_directory" },
+	);
+	assert.deepEqual(
+		rooms.create(admin, {
+			title: "Relative",
+			brief: "",
+			workspaceDir: "relative/dir",
+		}),
+		{ ok: false, kind: "workspace_not_a_directory" },
+	);
+	assert.deepEqual(store.deliveries(), []);
+});
+
+test("someone who is not an administrator cannot choose a server directory", (t) => {
+	const { store, rooms } = open();
+	t.after(() => store.close());
+
+	const created = rooms.create(person("bo", false), {
+		title: "Elsewhere",
+		brief: "",
+		workspaceDir: tempDir(),
+	});
+
+	assert.equal(created.ok, false);
+	if (created.ok || created.kind !== "rejected") return;
+	assert.equal(created.rejection.kind, "admin_only");
+	assert.deepEqual(store.deliveries(), []);
+});
+
+test("reopening the database fails runs the previous process left unfinished, once", (t) => {
+	const dataDir = tempDir();
+	const databasePath = join(dataDir, "pupa.db");
+	const lines: string[] = [];
+	const log = createLogger((line) => lines.push(line));
+	const firstStore = openStore(databasePath);
+	const first = openRooms({ dataDir, store: firstStore, log });
+	const created = first.create(person("ana", true), {
+		title: "Ship",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const room = first.get(created.delivery.id);
+	assert.ok(room);
+	const runId = newId.run();
+	room.append([
+		{
+			kind: "run.queued",
+			run: {
+				id: runId,
+				agentId: newId.member(),
+				triggerMessageId: newId.message(),
+			},
+		},
+		{ kind: "run.started", runId },
+	]);
+	firstStore.close();
+
+	lines.length = 0;
+	const secondStore = openStore(databasePath);
+	try {
+		const second = openRooms({ dataDir, store: secondStore, log });
+		const restored = second.get(created.delivery.id)?.state().runs.get(runId);
+		assert.equal(restored?.status.kind, "finished");
+		if (restored?.status.kind === "finished") {
+			assert.deepEqual(restored.status.outcome, {
+				kind: "failed",
+				failure: { reason: "server-restarted" },
+			});
+		}
+		assert.match(lines.join("\n"), /runs\.abandoned/);
+	} finally {
+		secondStore.close();
+	}
+
+	lines.length = 0;
+	const thirdStore = openStore(databasePath);
+	t.after(() => thirdStore.close());
+	openRooms({ dataDir, store: thirdStore, log });
+	assert.equal(
+		lines.some((line) => line.includes("runs.abandoned")),
+		false,
+	);
+});

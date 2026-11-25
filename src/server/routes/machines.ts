@@ -11,7 +11,6 @@ import {
 	paths,
 } from "../../shared/api.ts";
 import { MachineId, newId, RunId } from "../../shared/ids.ts";
-import type { Services } from "../app.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	notFound,
@@ -20,13 +19,30 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
-import type { MachineRecord } from "../store.ts";
+import type { Logger } from "../log.ts";
+import type { MachineHub } from "../machines.ts";
+import type { Sessions } from "../sessions.ts";
+import type { MachineRecord, Store } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
 export const machineRoutes = (
 	app: Hono,
-	{ store, sessions, machines, heartbeatMs, log, closing }: Services,
+	{
+		store,
+		sessions,
+		machines,
+		heartbeatMs,
+		log,
+		closing,
+	}: {
+		store: Store;
+		sessions: Sessions;
+		machines: MachineHub;
+		heartbeatMs: number;
+		log: Logger;
+		closing: AbortSignal;
+	},
 ) => {
 	const view = (machine: MachineRecord): Machine => ({
 		id: machine.id,

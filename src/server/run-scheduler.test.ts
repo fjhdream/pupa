@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type {
+	AgentMember,
+	HumanMember,
+	TimelineEvent,
+} from "../shared/events.ts";
+import { Handle } from "../shared/events.ts";
+import { type MemberId, newId, type RunId } from "../shared/ids.ts";
+import { emptyRoom, reduceRoom } from "../shared/room.ts";
+import { createLogger } from "./log.ts";
+import type { AgentRunner } from "./runs.ts";
+import { createRunScheduler, type RunTarget } from "./runs.ts";
+import type { DeliveryRecord } from "./store.ts";
+
+const log = createLogger(() => {});
+const noMachine = {
+	dispatch: () => Promise.reject(new Error("this run is not on a machine")),
+};
+
+const until = async (ready: () => boolean) => {
+	const deadline = Date.now() + 2_000;
+	while (!ready()) {
+		assert.ok(Date.now() <= deadline, "the scheduler did not settle");
+		await delay(5);
+	}
+};
+
+type Target = RunTarget & { events: TimelineEvent[] };
+
+const createTarget = (): Target => {
+	const ownerId = newId.member();
+	const delivery: DeliveryRecord = {
+		id: newId.delivery(),
+		title: "Ship the beta",
+		brief: "",
+		workspaceDir: "/work/beta",
+		ownerId,
+		createdAt: "2026-01-01T00:00:00.000Z",
+	};
+	let state = emptyRoom;
+	const events: TimelineEvent[] = [];
+	return {
+		delivery,
+		events,
+		state: () => state,
+		append: (bodies) => {
+			const at = new Date().toISOString();
+			const appended = bodies.map(
+				(body, index): TimelineEvent => ({
+					deliveryId: delivery.id,
+					seq: state.lastSeq + 1 + index,
+					at,
+					...body,
+				}),
+			);
+			state = appended.reduce(reduceRoom, state);
+			events.push(...appended);
+			return appended;
+		},
+	};
+};
+
+const agent = (id: MemberId, handle: string): AgentMember => ({
+	id,
+	kind: "agent",
+	handle: Handle.parse(handle),
+	displayName: handle,
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+	},
+});
+
+const claudeId = newId.member();
+const claude = agent(claudeId, "claude");
+
+const owner = (id: MemberId): HumanMember => ({
+	id,
+	kind: "human",
+	handle: Handle.parse("ana"),
+	displayName: "Ana",
+	userId: newId.user(),
+	role: "owner",
+});
+
+const seed = (target: Target, members: readonly AgentMember[] = [claude]) => {
+	target.append([
+		{ kind: "member.joined", member: owner(target.delivery.ownerId) },
+		...members.map((member) => ({
+			kind: "member.joined" as const,
+			member,
+		})),
+	]);
+	const messageId = newId.message();
+	target.append([
+		{
+			kind: "message.posted",
+			message: {
+				id: messageId,
+				authorId: target.delivery.ownerId,
+				body: "@claude please ship",
+				mentions: members.map((member) => member.id),
+			},
+		},
+	]);
+	return messageId;
+};
+
+const queue = (
+	target: Target,
+	agentId: MemberId,
+	messageId: ReturnType<typeof seed>,
+) => {
+	const run = { id: newId.run(), agentId, triggerMessageId: messageId };
+	target.append([{ kind: "run.queued", run }]);
+	return run;
+};
+
+const outcomeOf = (events: readonly TimelineEvent[], runId: RunId) => {
+	const finished = events.find(
+		(event) => event.kind === "run.finished" && event.runId === runId,
+	);
+	return finished?.kind === "run.finished" ? finished.outcome : undefined;
+};
+
+const seqOf = (
+	events: readonly TimelineEvent[],
+	kind: "run.started" | "run.finished",
+	runId: RunId,
+) => events.find((event) => event.kind === kind && event.runId === runId)?.seq;
+
+const schedulerFor = (runner: AgentRunner) =>
+	createRunScheduler({
+		runners: { "claude-code": runner },
+		machines: noMachine,
+		log,
+	});
+
+test("a server run receives the workspace and records the reply", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	let seen = { workspaceDir: "", prompt: "" };
+	const scheduler = schedulerFor(async (request, emit) => {
+		seen = { workspaceDir: request.workspaceDir, prompt: request.prompt };
+		emit({ kind: "note", text: "Working." });
+		return { reply: "Shipped." };
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.equal(seen.workspaceDir, target.delivery.workspaceDir);
+	assert.match(seen.prompt, /@claude please ship/);
+	const reply = target.events.find(
+		(event) =>
+			event.kind === "message.posted" && event.message.body === "Shipped.",
+	);
+	assert.equal(reply?.kind, "message.posted");
+	if (reply?.kind !== "message.posted") return;
+	assert.deepEqual(outcomeOf(target.events, run.id), {
+		kind: "succeeded",
+		replyMessageId: reply.message.id,
+	});
+	const started = seqOf(target.events, "run.started", run.id) ?? 0;
+	const finished = seqOf(target.events, "run.finished", run.id) ?? 0;
+	assert.ok(started < reply.seq && reply.seq < finished);
+});
+
+test("a run whose agent is missing fails after it is marked started", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	const scheduler = schedulerFor(async () => ({ reply: "unused" }));
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, newId.member(), messageId);
+
+	scheduler.enqueue(target, run);
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.ok(seqOf(target.events, "run.started", run.id));
+	assert.deepEqual(outcomeOf(target.events, run.id), {
+		kind: "failed",
+		failure: {
+			reason: "agent",
+			detail: "The agent or the message that started this run is missing.",
+		},
+	});
+});
+
+const gatedRunner = () => {
+	const releases: Array<() => void> = [];
+	const runner: AgentRunner = ({ signal }) =>
+		new Promise((resolve, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason), {
+				once: true,
+			});
+			releases.push(() => resolve({ reply: "Released." }));
+		});
+	return { runner, releases };
+};
+
+test("one agent's next run starts only after the previous one finishes", async (t) => {
+	const gated = gatedRunner();
+	const scheduler = schedulerFor(gated.runner);
+	t.after(() => scheduler.shutdown());
+	const target = createTarget();
+	const messageId = seed(target);
+	const first = queue(target, claudeId, messageId);
+	const second = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, first);
+	scheduler.enqueue(target, second);
+	await until(
+		() => seqOf(target.events, "run.started", first.id) !== undefined,
+	);
+
+	assert.equal(seqOf(target.events, "run.started", second.id), undefined);
+	assert.equal(gated.releases.length, 1);
+	gated.releases[0]?.();
+	await until(
+		() => seqOf(target.events, "run.started", second.id) !== undefined,
+	);
+	assert.ok(
+		(seqOf(target.events, "run.finished", first.id) ??
+			Number.POSITIVE_INFINITY) <
+			(seqOf(target.events, "run.started", second.id) ?? 0),
+	);
+});
+
+test("two agents run at the same time", async (t) => {
+	const gated = gatedRunner();
+	const scheduler = schedulerFor(gated.runner);
+	t.after(() => scheduler.shutdown());
+	const target = createTarget();
+	const codex = agent(newId.member(), "codex");
+	const messageId = seed(target, [claude, codex]);
+	const first = queue(target, claudeId, messageId);
+	const other = queue(target, codex.id, messageId);
+
+	scheduler.enqueue(target, first);
+	scheduler.enqueue(target, other);
+	await until(() => gated.releases.length === 2);
+
+	assert.equal(outcomeOf(target.events, first.id), undefined);
+	assert.equal(outcomeOf(target.events, other.id), undefined);
+	for (const release of gated.releases) release();
+	await until(
+		() =>
+			outcomeOf(target.events, first.id)?.kind === "succeeded" &&
+			outcomeOf(target.events, other.id)?.kind === "succeeded",
+	);
+});
+
+test("cancelling a queued run skips it and keeps the agent's later run behind the one in progress", async (t) => {
+	const gated = gatedRunner();
+	const scheduler = schedulerFor(gated.runner);
+	t.after(() => scheduler.shutdown());
+	const target = createTarget();
+	const messageId = seed(target);
+	const first = queue(target, claudeId, messageId);
+	const second = queue(target, claudeId, messageId);
+	const third = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, first);
+	scheduler.enqueue(target, second);
+	scheduler.enqueue(target, third);
+	await until(
+		() => seqOf(target.events, "run.started", first.id) !== undefined,
+	);
+	scheduler.cancel(second.id);
+	await until(() => outcomeOf(target.events, second.id)?.kind === "cancelled");
+
+	assert.equal(seqOf(target.events, "run.started", second.id), undefined);
+	assert.equal(seqOf(target.events, "run.started", third.id), undefined);
+	assert.equal(outcomeOf(target.events, first.id), undefined);
+	gated.releases[0]?.();
+	await until(
+		() => seqOf(target.events, "run.started", third.id) !== undefined,
+	);
+	assert.ok(
+		(seqOf(target.events, "run.finished", first.id) ??
+			Number.POSITIVE_INFINITY) <
+			(seqOf(target.events, "run.started", third.id) ?? 0),
+	);
+	assert.equal(seqOf(target.events, "run.started", second.id), undefined);
+});
+
+test("shutdown cancels a run that is still in progress", async () => {
+	const scheduler = schedulerFor(
+		({ signal }) =>
+			new Promise((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), {
+					once: true,
+				});
+			}),
+	);
+	const target = createTarget();
+	const messageId = seed(target);
+	const run = queue(target, claudeId, messageId);
+	scheduler.enqueue(target, run);
+	await until(() => seqOf(target.events, "run.started", run.id) !== undefined);
+
+	await scheduler.shutdown();
+
+	assert.deepEqual(outcomeOf(target.events, run.id), { kind: "cancelled" });
+});

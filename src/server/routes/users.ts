@@ -9,8 +9,12 @@ import {
 	type UserList,
 } from "../../shared/api.ts";
 import { UserId } from "../../shared/ids.ts";
-import type { Services } from "../app.ts";
+import type { Passwords } from "../auth.ts";
 import { type Gate, gateAgainAfter, notFound, refuse } from "../http.ts";
+import type { Logger } from "../log.ts";
+import type { MachineHub } from "../machines.ts";
+import type { Sessions } from "../sessions.ts";
+import type { Store } from "../store.ts";
 
 type Reset = {
 	userId: UserId;
@@ -20,7 +24,19 @@ type Reset = {
 
 export const userRoutes = (
 	app: Hono,
-	{ store, sessions, passwords, machines, log }: Services,
+	{
+		store,
+		sessions,
+		passwords,
+		machines,
+		log,
+	}: {
+		store: Store;
+		sessions: Sessions;
+		passwords: Passwords;
+		machines: MachineHub;
+		log: Logger;
+	},
 ) => {
 	const asAdmin =
 		(action: string): Gate<[User]> =>

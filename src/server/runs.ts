@@ -6,8 +6,10 @@ import type {
 	RunFailure,
 	RunnerKind,
 	RunStep,
+	TimelineEvent,
 } from "../shared/events.ts";
 import type { MemberId, RunId } from "../shared/ids.ts";
+import type { RoomState } from "../shared/room.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
 import {
@@ -16,9 +18,15 @@ import {
 	MachineOfflineError,
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
-import type { Room } from "./room.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
+import type { DeliveryRecord } from "./store.ts";
+
+export type RunTarget = {
+	readonly delivery: DeliveryRecord;
+	state(): RoomState;
+	append(bodies: readonly EventBody[]): TimelineEvent[];
+};
 
 export type RunRequest = {
 	prompt: string;
@@ -36,7 +44,7 @@ export type Runners = Record<RunnerKind, AgentRunner>;
 export type QueuedRun = Extract<EventBody, { kind: "run.queued" }>["run"];
 
 export type RunScheduler = {
-	enqueue(room: Room, run: QueuedRun): void;
+	enqueue(room: RunTarget, run: QueuedRun): void;
 	cancel(runId: RunId): void;
 	shutdown(): Promise<void>;
 };
@@ -98,7 +106,7 @@ const failureOf = (error: unknown): RunFailure => {
 };
 
 const participants = (
-	room: Room,
+	room: RunTarget,
 	run: QueuedRun,
 ): { agent: AgentMember; trigger: Message } | undefined => {
 	const { members, items } = room.state();
@@ -133,7 +141,7 @@ export const createRunScheduler = ({
 		emit,
 		signal,
 	}: {
-		room: Room;
+		room: RunTarget;
 		run: QueuedRun;
 		agent: AgentMember;
 		trigger: Message;
@@ -173,7 +181,7 @@ export const createRunScheduler = ({
 	};
 
 	const invoke = async (
-		room: Room,
+		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
 	): Promise<RunEnd> => {
@@ -217,7 +225,7 @@ export const createRunScheduler = ({
 	};
 
 	const execute = async (
-		room: Room,
+		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
 		previous: Promise<unknown>,
