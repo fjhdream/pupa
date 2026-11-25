@@ -1,0 +1,81 @@
+# Agent 怎么工作
+
+本文说明 Agent 在哪里运行、一次运行怎么执行，以及它能碰到哪些路径、域名和环境变量。
+
+操作步骤见[在自己的电脑上运行 Agent](../README.md#在自己的电脑上运行-agent)。权限表见[谁能做什么](reference.md#谁能做什么)。
+
+## Agent 在哪里运行
+
+添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
+
+- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器上登录的 Claude Code，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
+- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑上已经登录的 Codex CLI 或 Cursor CLI（命令是 `agent`）。
+- 选你的一台机器时，Agent 在启动机器程序时指定的目录里工作。每个人只能选自己添加的机器，还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
+
+## Agent 怎么运行
+
+- Claude Code 是一次 Claude Agent SDK 会话，使用它所在电脑上的 Claude Code 登录。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。后两个只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
+- 机器上如果找不到对应的命令，这次运行失败。运行卡片会写明缺的是 Codex 还是 Cursor。
+- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里。机器上的 Agent 在 `--dir` 指定的目录里。
+- Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。同一台机器上的 Agent 共用一个目录。
+- Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
+- Claude Code 以 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- 每次运行都是新会话。Agent 靠运行开始时群里最近 40 条消息和工作目录里的文件了解上下文。
+- 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
+- 服务不停地发来任务、已有 32 个这样的失败还没交回时，机器程序断开重连，不再交这些失败。对应的运行标记为机器在运行结束前断开了连接。
+- 一次运行最多记录 2000 步。之后只再加一条说明，其余步骤不显示。运行照常结束。
+- 机器上的 Agent 的回复按 JSON 编码后超过 128 kB 时，机器程序把它截断，并在末尾加一行说明。
+- 服务明确拒收机器交回的结果时，这次运行失败。卡片上写着被拒收和 HTTP 状态码。反向代理替 Pupa 答 404 时也算拒收。这个失败交不回去，或者结果重试几次仍然交不回去时，机器程序断开重连。运行标记为机器在运行结束前断开了连接。
+- 只有人发的消息能触发运行。Agent 的回复里即使提到另一个 agent，也不会触发运行。写在行内代码或代码块里的 `@handle` 也不会触发运行。
+- 服务重启时，没跑完的运行被标记为失败。机器在运行中途断开时也一样。重新 @ 一次即可重试。
+
+## Agent 能碰到什么
+
+Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上还多挡一个数据目录。
+
+下面这一节说的是 Claude Code。Codex 和 Cursor 的差别写在这一节最后。
+
+- 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径不能以 `~` 开头。路径和 Glob 的匹配模式里都不能有 `..` 这一段。
+- 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
+- shell 命令能写的是工作目录、Pupa 给这个工作目录的临时目录，以及 Claude Code 自己的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。
+- git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
+- shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
+- 在服务器上，shell 命令也读不到数据目录，所以读不到其他交付自动新建的工作目录。数据库不在数据目录里。
+- `DATABASE_URL` 和别的环境变量一样，shell 命令默认读不到，除非用 `PUPA_AGENT_ALLOW_ENV` 放行。
+- shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/server/runners/confine.ts` 里的 `agentDomains`。
+- 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
+- Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
+- shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/server/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
+
+要让 Agent 多读一些路径、多连一些域名或多读几个环境变量，在服务器上设环境变量，在机器上加参数：
+
+| 服务器和桌面应用           | 机器程序                | 含义                                                                     |
+| -------------------------- | ----------------------- | ------------------------------------------------------------------------ |
+| `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                     |
+| `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。 |
+| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NODE_OPTIONS`。                  |
+
+环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。`--allow-read`、`--allow-domain` 和 `--allow-env` 只作用于 Claude Code。
+
+```sh
+PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
+pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
+```
+
+沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
+
+### Codex
+
+Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，工作目录是 `--dir`。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
+
+它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。
+
+它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入。读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
+
+### Cursor
+
+Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，工作目录是 `--dir`，不传 `--force`。任务从标准输入读入，不放进命令行参数。
+
+打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
+
+如果这台电脑上的 Cursor 配置把批准模式设成不受限制，CLI 会把它当成 `--force`。那一次限制就和 Claude Code 不一样。Cursor 的沙箱也不按 Claude Code 的域名表限制联网。
