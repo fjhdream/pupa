@@ -70,20 +70,16 @@ test("someone outside a delivery cannot patch its agreement", async (t) => {
 		displayName: "Bo",
 	});
 
-	await expectError(
-		await bo.client.post(paths.context(secret.id), {
+	const missing = newId.delivery();
+	const refusal = async (id: typeof secret.id) => {
+		const response = await bo.client.post(paths.context(id), {
 			patches: [{ op: "set", field: "focus", value: "别人的下一步" }],
-		}),
-		403,
-		"forbidden",
-	);
-	await expectError(
-		await bo.client.post(paths.context(newId.delivery()), {
-			patches: [{ op: "set", field: "focus", value: "不存在的房间" }],
-		}),
-		404,
-		"not_found",
-	);
+		});
+		assert.equal(response.status, 404);
+		const { error } = ApiError.parse(await json(response));
+		return [error.code, error.message.replaceAll(id, "<id>")];
+	};
+	assert.deepEqual(await refusal(secret.id), await refusal(missing));
 	const events = await readEvents(ana.client, secret.id, (timeline) =>
 		timeline.some((event) => event.kind === "member.joined"),
 	);
