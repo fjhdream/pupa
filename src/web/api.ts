@@ -3,6 +3,7 @@ import {
 	AcceptedInvite,
 	type AddAgentRequest,
 	AddAgentResponse,
+	AgentReadinessList,
 	ApiError,
 	type ApiErrorCode,
 	type ChangePasswordRequest,
@@ -143,6 +144,8 @@ export const api = {
 		request(paths.machines, CreatedMachine, post(body)),
 	revokeMachine: (id: MachineId) =>
 		request(paths.machine(id), z.null(), { method: "DELETE" }),
+	agentReadiness: (id: DeliveryId) =>
+		request(paths.agentReadiness(id), AgentReadinessList),
 };
 
 export const confirmAccount = async (expected: UserId | null) => {
@@ -164,6 +167,7 @@ const apiErrorText = {
 	email_taken: "这个邮箱已经有账号了，请登录。",
 	handle_taken: "这个提及名已被本交付的成员占用。",
 	invite_not_usable: "这个邀请已经不能用了。",
+	program_not_ready: "这台机器上的程序还不能用。",
 	workspace_not_a_directory:
 		"找不到这个目录。请填写一个已存在目录的绝对路径，或留空。",
 	forbidden_origin:
@@ -174,7 +178,9 @@ const apiErrorText = {
 export const errorText = (error: ClientError): string => {
 	switch (error.kind) {
 		case "api":
-			return apiErrorText[error.code];
+			return error.code === "program_not_ready" && error.message !== ""
+				? error.message
+				: apiErrorText[error.code];
 		case "network":
 			return "连不上 Pupa 服务。请确认它正在运行，然后重试。";
 		case "unexpected":

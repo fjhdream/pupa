@@ -1,5 +1,10 @@
 import type { Page } from "@playwright/test";
-import { CreatedMachine, paths, Session } from "../src/shared/api.ts";
+import {
+	CreatedMachine,
+	MachineList,
+	paths,
+	Session,
+} from "../src/shared/api.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import { addAgent, createDelivery, runCard, send, shot } from "./room.ts";
@@ -88,6 +93,16 @@ test("an administrator revokes a member's machines, the machine program exits, a
 		`pnpm machine --server ${baseURL} --dir <你的项目目录>`,
 		token,
 	);
+	await expect
+		.poll(async () => {
+			const listed = MachineList.parse(
+				await (await ben.page.request.get(paths.machines)).json(),
+			);
+			return listed.machines.find((item) => item.id === machine.id)?.programs[
+				"claude-code"
+			].state;
+		})
+		.toBe("ready");
 	await addAgent(ben.page.request, delivery.id, {
 		handle: "ben-claude",
 		displayName: "Ben 的 Claude",

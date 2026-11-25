@@ -15,6 +15,7 @@ import type { Logger } from "./log.ts";
 import {
 	MachineDisconnectedError,
 	type MachineHub,
+	MachineNotReadyError,
 	MachineOfflineError,
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
@@ -105,6 +106,14 @@ const failureOf = (error: unknown): RunFailure => {
 	}
 	if (error instanceof MachineDisconnectedError) {
 		return { reason: "machine-disconnected", machineName: error.machineName };
+	}
+	if (error instanceof MachineNotReadyError) {
+		return {
+			reason: "machine-not-ready",
+			machineName: error.machineName,
+			runner: error.runner,
+			hint: error.hint,
+		};
 	}
 	return runnerFailureOf(error);
 };

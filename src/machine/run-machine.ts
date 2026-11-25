@@ -8,13 +8,17 @@ import {
 	type ApiErrorCode,
 	MachineEvent,
 	type MachineJob,
+	type MachineProgramsReport,
 	type MachineResultRequest,
 	type MachineStepsRequest,
 	type MachineToken,
+	machineConnectionHeader,
 	paths,
 } from "../shared/api.ts";
 import type { RunStep } from "../shared/events.ts";
 import type { RunId } from "../shared/ids.ts";
+import { MachineConnectionId } from "../shared/ids.ts";
+import { ProbeAbortedError, probePrograms } from "./probe.ts";
 
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
@@ -35,6 +39,7 @@ export type MachineOptions = {
 	log: Logger;
 	signal: AbortSignal;
 	retryDelaysMs?: readonly number[];
+	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -203,6 +208,7 @@ export const runMachine = async ({
 	log,
 	signal,
 	retryDelaysMs = defaultRetryDelaysMs,
+	probe = probePrograms,
 }: MachineOptions): Promise<void> => {
 	const authorization = `Bearer ${token}`;
 	const jobs = new Map<RunId, AbortController>();
@@ -414,6 +420,58 @@ export const runMachine = async ({
 		}
 	};
 
+	const reportPrograms = async (
+		connection: Connection,
+		connectionId: MachineConnectionId,
+	) => {
+		const stop = AbortSignal.any([signal, connection.signal]);
+		let programs: MachineProgramsReport["programs"];
+		try {
+			programs = await probe(stop);
+		} catch (error) {
+			if (stop.aborted || error instanceof ProbeAbortedError) return;
+			log.error("machine.probe_failed", { error });
+			connection.drop();
+			return;
+		}
+		if (stop.aborted) return;
+		let delayMs = minBackoffMs;
+		let logged = false;
+		while (!stop.aborted) {
+			const outcome = await postOnce(
+				paths.machinePrograms,
+				{ connectionId, programs },
+				connection.signal,
+			);
+			if (outcome.kind === "delivered") {
+				log.info("machine.programs_reported", {
+					claudeCode: programs["claude-code"].loggedIn,
+					codex: programs.codex.loggedIn,
+					cursor: programs.cursor.loggedIn,
+				});
+				return;
+			}
+			if (outcome.kind === "cancelled" || stop.aborted) return;
+			if (
+				outcome.kind === "refused" &&
+				(outcome.status === 400 || outcome.status === 401)
+			) {
+				log.error("machine.programs_rejected", { status: outcome.status });
+				connection.drop();
+				return;
+			}
+			if (!logged) {
+				log.error("machine.programs_unreported", {
+					outcome: outcome.kind,
+					...(outcome.kind === "refused" ? { status: outcome.status } : {}),
+				});
+				logged = true;
+			}
+			await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
+			delayMs = Math.min(delayMs * 2, maxBackoffMs);
+		}
+	};
+
 	const listen = async (): Promise<
 		"rejected" | "opened" | "unreachable" | "replaced"
 	> => {
@@ -443,6 +501,15 @@ export const runMachine = async ({
 			return "unreachable";
 		}
 		log.info("machine.connected", { serverUrl, workspaceDir });
+		const marked = MachineConnectionId.safeParse(
+			response.headers.get(machineConnectionHeader),
+		);
+		if (marked.success) void reportPrograms(connection, marked.data);
+		else {
+			log.error("machine.connection_unmarked", {
+				hint: "The server did not name this connection, so its program check cannot be reported.",
+			});
+		}
 		try {
 			for await (const data of frameData(response.body)) {
 				if (connection.signal.aborted) break;

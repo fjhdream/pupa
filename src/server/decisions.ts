@@ -23,6 +23,7 @@ import {
 	type UserId,
 } from "../shared/ids.ts";
 import { parseMentions } from "../shared/mentions.ts";
+import type { Admission } from "../shared/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
@@ -36,6 +37,7 @@ export type Rejection =
 	| { kind: "owner_only"; action: string }
 	| { kind: "admin_only"; action: string }
 	| { kind: "machine_unavailable" }
+	| { kind: "program_not_ready"; hint: string }
 	| { kind: "handle_taken"; handle: Handle }
 	| { kind: "already_member"; email: Email }
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
@@ -217,6 +219,7 @@ const hostFor = (
 	by: Caller,
 	request: AddAgentRequest,
 	machineOf: (id: MachineId) => MachineRecord | undefined,
+	programOf: (id: MachineId, runner: AddAgentRequest["runner"]) => Admission,
 ): { ok: true; host: AgentHost } | Rejected => {
 	const placement = request.host;
 	switch (placement.kind) {
@@ -229,16 +232,21 @@ const hostFor = (
 					});
 		case "machine": {
 			const machine = machineOf(placement.machineId);
-			return machine?.ownerId === by.member.userId
-				? {
-						ok: true,
-						host: {
-							kind: "machine",
-							machineId: machine.id,
-							machineName: machine.name,
-						},
-					}
-				: reject({ kind: "machine_unavailable" });
+			if (machine?.ownerId !== by.member.userId) {
+				return reject({ kind: "machine_unavailable" });
+			}
+			const admission = programOf(machine.id, request.runner);
+			if (admission.kind !== "ready") {
+				return reject({ kind: "program_not_ready", hint: admission.hint });
+			}
+			return {
+				ok: true,
+				host: {
+					kind: "machine",
+					machineId: machine.id,
+					machineName: machine.name,
+				},
+			};
 		}
 		default: {
 			const _exhaustive: never = placement;
@@ -252,8 +260,12 @@ export const addAgent = (
 	by: Caller,
 	request: AddAgentRequest,
 	machineOf: (id: MachineId) => MachineRecord | undefined,
+	programOf: (
+		id: MachineId,
+		runner: AddAgentRequest["runner"],
+	) => Admission = () => ({ kind: "ready" }),
 ): Decision<MemberId> => {
-	const placed = hostFor(by, request, machineOf);
+	const placed = hostFor(by, request, machineOf, programOf);
 	if (!placed.ok) return placed;
 	if (state.members.some((member) => member.handle === request.handle)) {
 		return reject({ kind: "handle_taken", handle: request.handle });

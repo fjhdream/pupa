@@ -5,9 +5,11 @@ import {
 	CreateMachineRequest,
 	type Machine,
 	type MachineList,
+	MachineProgramsReport,
 	MachineResultRequest,
 	MachineStepsRequest,
 	MachineToken,
+	machineConnectionHeader,
 	paths,
 } from "../../shared/api.ts";
 import { MachineId, newId, RunId } from "../../shared/ids.ts";
@@ -44,12 +46,16 @@ export const machineRoutes = (
 		closing: AbortSignal;
 	},
 ) => {
-	const view = (machine: MachineRecord): Machine => ({
-		id: machine.id,
-		name: machine.name,
-		online: machines.isOnline(machine.id),
-		createdAt: machine.createdAt,
-	});
+	const view = (machine: MachineRecord): Machine => {
+		const status = machines.status(machine.id);
+		return {
+			id: machine.id,
+			name: machine.name,
+			online: status.online,
+			programs: status.programs,
+			createdAt: machine.createdAt,
+		};
+	};
 
 	const authenticated =
 		(
@@ -125,6 +131,8 @@ export const machineRoutes = (
 		paths.machineJobs,
 		authenticated((c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
+			const connectionId = newId.machineConnection();
+			c.header(machineConnectionHeader, connectionId);
 			return streamFrames(
 				c,
 				{
@@ -134,7 +142,7 @@ export const machineRoutes = (
 						(await store.machineByToken(tokenHash)) !== undefined,
 				},
 				({ push, end, abort }) => {
-					const disconnect = machines.connect(machine.id, {
+					const disconnect = machines.connect(machine.id, connectionId, {
 						send: (event) => push({ data: JSON.stringify(event) }),
 						close: end,
 						abort,
@@ -148,6 +156,32 @@ export const machineRoutes = (
 					};
 				},
 			);
+		}),
+	);
+
+	app.post(
+		paths.machinePrograms,
+		authenticated(async (c, machine) => {
+			const body = await parseBody(c, MachineProgramsReport);
+			if (!body.ok) return body.response;
+			if (
+				!machines.reportPrograms(
+					machine.id,
+					body.value.connectionId,
+					body.value.programs,
+				)
+			) {
+				return notFound(c);
+			}
+			const reported = body.value.programs;
+			log.info("machine.programs", {
+				machineId: machine.id,
+				claudeCode:
+					reported["claude-code"].installed && reported["claude-code"].loggedIn,
+				codex: reported.codex.installed && reported.codex.loggedIn,
+				cursor: reported.cursor.installed && reported.cursor.loggedIn,
+			});
+			return c.body(null, 204);
 		}),
 	);
 

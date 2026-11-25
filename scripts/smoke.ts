@@ -222,7 +222,14 @@ const runAgent = async ({
 const waitUntilOnline = async () => {
 	while (!deadline.aborted) {
 		const { machines } = MachineList.parse(await call("GET", paths.machines));
-		if (machines.some((machine) => machine.online)) return;
+		if (
+			machines.some(
+				(machine) =>
+					machine.online && machine.programs["claude-code"].state === "ready",
+			)
+		) {
+			return;
+		}
 		await sleep(100);
 	}
 };

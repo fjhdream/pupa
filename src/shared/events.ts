@@ -198,6 +198,12 @@ export const RunFailure = z.discriminatedUnion("reason", [
 		reason: z.literal("machine-disconnected"),
 		machineName: z.string(),
 	}),
+	z.object({
+		reason: z.literal("machine-not-ready"),
+		machineName: z.string(),
+		runner: z.enum(runnerOrder),
+		hint: z.string(),
+	}),
 	z.object({ reason: z.literal("server-restarted") }),
 ]);
 export type RunFailure = z.infer<typeof RunFailure>;

@@ -1,3 +1,4 @@
+import type { ProgramStatus } from "../shared/api.ts";
 import type {
 	AgentHost,
 	AgentModel,
@@ -61,6 +62,38 @@ export const runsWhere = (host: AgentHost) => hostText(host).runs;
 
 export const onlineLabel = (online: boolean) => (online ? "在线" : "离线");
 
+export const programStateLabel = (status: ProgramStatus) => {
+	switch (status.state) {
+		case "offline":
+			return "离线";
+		case "checking":
+			return "正在检查";
+		case "ready":
+			return "可以正常使用";
+		case "not-ready":
+			return "还不能用";
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
+export const programFacts = (status: ProgramStatus) => {
+	switch (status.state) {
+		case "offline":
+		case "checking":
+			return null;
+		case "ready":
+		case "not-ready":
+			return `${status.installed ? "已安装" : "未安装"} · ${status.loggedIn ? "已登录" : "未登录"}`;
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
 export const failureSentence = (failure: RunFailure) => {
 	switch (failure.reason) {
 		case "agent":
@@ -73,6 +106,8 @@ export const failureSentence = (failure: RunFailure) => {
 			return `「${failure.machineName}」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`;
 		case "machine-disconnected":
 			return `「${failure.machineName}」在运行结束前断开了连接。再 @ 一次即可重试。`;
+		case "machine-not-ready":
+			return failure.hint;
 		case "server-restarted":
 			return "服务在这次运行结束前重启了。再 @ 一次即可重试。";
 		default: {

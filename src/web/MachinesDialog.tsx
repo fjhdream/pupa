@@ -1,12 +1,18 @@
 import { type FormEvent, useId, useState } from "react";
-import type { CreatedMachine, Machine } from "../shared/api.ts";
+import type { CreatedMachine, Machine, ProgramStatus } from "../shared/api.ts";
+import { runnerOrder } from "../shared/events.ts";
 import type { MachineId } from "../shared/ids.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyBlock, CopyField } from "./CopyField.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { listDate } from "./format.ts";
 import { LaptopIcon } from "./icons.tsx";
-import { onlineLabel } from "./labels.ts";
+import {
+	onlineLabel,
+	programFacts,
+	programStateLabel,
+	runnerLabels,
+} from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
 
 const machineCommand = (origin: string) =>
@@ -18,6 +24,32 @@ export const Presence = ({ online }: { online: boolean }) => (
 		{onlineLabel(online)}
 	</span>
 );
+
+const ProgramStatusList = ({ machine }: { machine: Machine }) =>
+	machine.online ? (
+		<ul className="machine-programs" aria-label="连接状态">
+			{runnerOrder.map((runner) => {
+				const status: ProgramStatus = machine.programs[runner];
+				const facts = programFacts(status);
+				return (
+					<li key={runner} className="program" data-state={status.state}>
+						<span className="program-line">
+							<span className="program-name">{runnerLabels[runner]}</span>
+							<span className="program-state">{programStateLabel(status)}</span>
+							{facts !== null && (
+								<span className="program-detail">{facts}</span>
+							)}
+						</span>
+						{status.state === "not-ready" && (
+							<span className="program-hint">{status.hint}</span>
+						)}
+					</li>
+				);
+			})}
+		</ul>
+	) : (
+		<p className="machine-wait">连上后会检查 Claude Code、Codex 和 Cursor。</p>
+	);
 
 const revokeErrorText = (error: ClientError) =>
 	isApiError(error, "not_found")
@@ -66,6 +98,7 @@ const MachineRow = ({
 					</button>
 				)}
 			</div>
+			<ProgramStatusList machine={machine} />
 			{confirming && (
 				<div className="machine-confirm">
 					<p>
@@ -209,7 +242,7 @@ const NewMachine = ({
 		/>
 		<p className="field-hint">
 			程序显示 Machine token
-			时，粘贴下面的令牌并按回车。粘贴的内容不会显示出来。程序连上后，这台机器显示为在线。
+			时，粘贴下面的令牌并按回车。粘贴的内容不会显示出来。程序连上后，这台机器显示为在线，并开始检查上面的程序。
 		</p>
 		<CopyField label="令牌" value={created.token} copyLabel="复制令牌" />
 		<p className="new-machine-warning">
@@ -229,8 +262,8 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 			<div className="form">
 				<p className="dialog-lead">
 					Agent 可以在你自己的电脑上运行：先在这里添加机器，再在那台电脑上启动
-					Pupa 的机器程序。Claude Code、Codex 和 Cursor
-					都用那台电脑上已经登录的账号，在你指定的目录里工作。
+					Pupa 的机器程序。连上后会检查 Claude Code、Codex 和
+					Cursor，只有显示「可以正常使用」的程序才能添加，也才能被 @。
 				</p>
 				<MachineList
 					state={machines}

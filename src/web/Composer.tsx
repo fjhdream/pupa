@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Member } from "../shared/events.ts";
 import type { DeliveryId, MemberId } from "../shared/ids.ts";
+import { firstMentionBlock } from "../shared/programs.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";
@@ -19,6 +20,7 @@ import {
 	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
+import { useBlockedAgents } from "./readiness.ts";
 
 const safariCompositionKeyCode = 229;
 
@@ -53,14 +55,18 @@ export const Composer = ({
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
+	const blocked = useBlockedAgents(deliveryId);
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
 		!focused || query === null || stillDismissed(query, dismissed)
 			? []
 			: suggestMembers(members, query.query, selfId);
-	const activeIndex = Math.min(highlight, suggestions.length - 1);
-	const active = suggestions[activeIndex];
+	const open = suggestions.filter((member) => !blocked.has(member.id));
+	const closed = suggestions.filter((member) => blocked.has(member.id));
+	const activeIndex = Math.min(highlight, open.length - 1);
+	const active = open[activeIndex];
+	const block = firstMentionBlock(text, members, blocked);
 
 	useEffect(() => {
 		field.current?.focus();
@@ -88,7 +94,7 @@ export const Composer = ({
 
 	const send = async () => {
 		const body = text.trim();
-		if (body === "" || sending) return;
+		if (body === "" || sending || block !== null) return;
 		setSending(true);
 		setError(null);
 		const result = await api.postMessage(deliveryId, { body });
@@ -106,7 +112,7 @@ export const Composer = ({
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (isComposing(event)) return;
 		if (active !== undefined && query !== null) {
-			const count = suggestions.length;
+			const count = open.length;
 			switch (event.key) {
 				case "ArrowDown":
 					event.preventDefault();
@@ -138,40 +144,60 @@ export const Composer = ({
 		void send();
 	};
 
+	const status =
+		error !== null
+			? `没有发出去：${errorText(error)}`
+			: block !== null
+				? block
+				: "Enter 发送 · Shift+Enter 换行 · @ 提及成员";
+
 	return (
 		<div className="composer-frame">
 			<form className="column composer" onSubmit={submit}>
-				{active !== undefined && (
-					<div
-						id={menuId}
-						className="mention-menu"
-						role="listbox"
-						aria-label="提及成员"
-					>
-						{suggestions.map((member, index) => (
-							<div
-								key={member.id}
-								id={`${menuId}-${member.id}`}
-								className="mention-option"
-								role="option"
-								aria-selected={index === activeIndex}
-								tabIndex={-1}
-								onMouseDown={(event) => {
-									event.preventDefault();
-									choose(member);
-								}}
-								onMouseMove={() => setHighlight(index)}
-							>
-								<Avatar member={member} size="sm" />
-								<span className="mention-option-name">
-									{member.displayName}
-								</span>
-								<span className="mention-option-handle">@{member.handle}</span>
-								{member.kind === "agent" && (
-									<span className="badge">Agent</span>
-								)}
+				{(open.length > 0 || closed.length > 0) && (
+					<div className="mention-menu">
+						{open.length > 0 && (
+							<div id={menuId} role="listbox" aria-label="提及成员">
+								{open.map((member, index) => (
+									<div
+										key={member.id}
+										id={`${menuId}-${member.id}`}
+										className="mention-option"
+										role="option"
+										aria-selected={index === activeIndex}
+										tabIndex={-1}
+										onMouseDown={(event) => {
+											event.preventDefault();
+											choose(member);
+										}}
+										onMouseMove={() => setHighlight(index)}
+									>
+										<Avatar member={member} size="sm" />
+										<span className="mention-option-name">
+											{member.displayName}
+										</span>
+										<span className="mention-option-handle">
+											@{member.handle}
+										</span>
+										{member.kind === "agent" && (
+											<span className="badge">Agent</span>
+										)}
+									</div>
+								))}
 							</div>
-						))}
+						)}
+						{closed.length > 0 && (
+							<ul className="mention-blocked" aria-label="还不能提及">
+								{closed.map((member) => (
+									<li key={member.id} className="mention-blocked-item">
+										<span className="mention-blocked-handle">
+											@{member.handle}
+										</span>
+										<span>{blocked.get(member.id)}</span>
+									</li>
+								))}
+							</ul>
+						)}
 					</div>
 				)}
 				<div className="composer-box">
@@ -183,7 +209,7 @@ export const Composer = ({
 						placeholder={placeholderFor(members)}
 						aria-label="消息"
 						aria-autocomplete="list"
-						aria-controls={active === undefined ? undefined : menuId}
+						aria-controls={open.length === 0 ? undefined : menuId}
 						aria-activedescendant={
 							active === undefined ? undefined : `${menuId}-${active.id}`
 						}
@@ -212,19 +238,21 @@ export const Composer = ({
 						type="submit"
 						className="send"
 						aria-label="发送"
-						disabled={text.trim() === "" || sending}
+						disabled={text.trim() === "" || sending || block !== null}
 					>
 						<SendIcon />
 					</button>
 				</div>
 				<p
 					id={`${menuId}-status`}
-					className={error === null ? "composer-hint" : "composer-error"}
-					role={error === null ? undefined : "alert"}
+					className={
+						error === null && block === null
+							? "composer-hint"
+							: "composer-error"
+					}
+					role={error === null && block === null ? undefined : "alert"}
 				>
-					{error === null
-						? "Enter 发送 · Shift+Enter 换行 · @ 提及成员"
-						: `没有发出去：${errorText(error)}`}
+					{status}
 				</p>
 			</form>
 		</div>
