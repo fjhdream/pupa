@@ -456,8 +456,12 @@ export const finishRun = (
 				: [];
 			let body = (accepted ? extracted.body : end.reply).trim();
 			if (body === "" && changed) body = "我更新了房间里的约定。";
-			if (body === "" && drifted) body = "这次没有改约定。";
-			if (body === "" && accepted) body = "没有要改的约定。";
+			if (drifted) {
+				const notice = "这次没有改约定。";
+				body = body === "" ? notice : `${body}\n\n${notice}`;
+			} else if (body === "" && accepted) {
+				body = "没有要改的约定。";
+			}
 			const visible = body;
 			if (visible === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();

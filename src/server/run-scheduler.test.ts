@@ -349,9 +349,13 @@ test("an agent does not apply an index patch after the list it read changes", as
 	const reply = target.events.find(
 		(event) =>
 			event.kind === "message.posted" &&
-			event.message.body === "我改了第一条。",
+			event.message.body.startsWith("我改了第一条。"),
 	);
 	assert.equal(reply?.kind, "message.posted");
+	assert.equal(
+		reply?.kind === "message.posted" && reply.message.body,
+		"我改了第一条。\n\n这次没有改约定。",
+	);
 	assert.equal(
 		target.events.some(
 			(event) =>

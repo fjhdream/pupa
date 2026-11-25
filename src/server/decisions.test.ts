@@ -783,13 +783,28 @@ test("an agent index patch is not applied after the list it saw has changed", ()
 
 	assert.equal(
 		posted?.kind === "message.posted" && posted.message.body,
-		"我改了第一条。",
+		"我改了第一条。\n\n这次没有改约定。",
 	);
 	assert.equal(
 		events.some((event) => event.kind === "context.patched"),
 		false,
 	);
 	assert.deepEqual(apply(later, events).context.constraints, ["B"]);
+
+	const onlyFence = finishRun(
+		later,
+		run,
+		{
+			kind: "replied",
+			reply: fence.slice(fence.indexOf("```")),
+		},
+		seen.context,
+	);
+	const quiet = onlyFence.find((event) => event.kind === "message.posted");
+	assert.equal(
+		quiet?.kind === "message.posted" && quiet.message.body,
+		"这次没有改约定。",
+	);
 });
 
 test("a card edit that does not apply is refused, and a real one is one field patch", () => {
