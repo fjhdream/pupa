@@ -287,8 +287,13 @@ export const deliveryRoutes = (
 			seated,
 			PatchContextRequest,
 			async (c, { patches }, { room, member }) => {
-				const decision = patchContext(room.state(), member, patches);
-				if (!decision.ok) {
+				const written = await store.transaction(async () => {
+					const decision = patchContext(room.state(), member, patches);
+					if (!decision.ok) return false;
+					if (decision.events.length > 0) await room.append(decision.events);
+					return true;
+				});
+				if (!written) {
 					return fail(
 						c,
 						400,
@@ -296,7 +301,6 @@ export const deliveryRoutes = (
 						"That agreement patch does not apply.",
 					);
 				}
-				if (decision.events.length > 0) await room.append(decision.events);
 				return c.body(null, 204);
 			},
 		),

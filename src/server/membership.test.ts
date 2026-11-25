@@ -11,7 +11,9 @@ import {
 	InviteView,
 	paths,
 } from "../shared/api.ts";
+import { contextLimits } from "../shared/context.ts";
 import { newId } from "../shared/ids.ts";
+import { emptyRoom, reduceRoom } from "../shared/room.ts";
 import type { AgentRunner } from "./runs.ts";
 import {
 	addAgent,
@@ -86,6 +88,62 @@ test("someone outside a delivery cannot patch its agreement", async (t) => {
 	assert.equal(
 		events.some((event) => event.kind === "context.patched"),
 		false,
+	);
+});
+
+test("a context patch that no longer fits is refused and not stored", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Full" });
+	const filled = await ana.client.post(paths.context(delivery.id), {
+		patches: [
+			{
+				op: "set-list",
+				field: "constraints",
+				value: Array.from(
+					{ length: contextLimits.items - 1 },
+					(_, index) => `限制 ${index}`,
+				),
+			},
+		],
+	});
+	assert.equal(filled.status, 204);
+
+	const [first, second] = await Promise.all([
+		ana.client.post(paths.context(delivery.id), {
+			patches: [{ op: "append", field: "constraints", value: "甲" }],
+		}),
+		ana.client.post(paths.context(delivery.id), {
+			patches: [{ op: "append", field: "constraints", value: "乙" }],
+		}),
+	]);
+	const responses = [first, second];
+	assert.deepEqual(
+		responses.map((response) => response.status).sort(),
+		[204, 400],
+	);
+	const rejected = responses.find((response) => response.status === 400);
+	assert.ok(rejected);
+	assert.equal(
+		ApiError.parse(await json(rejected)).error.code,
+		"invalid_request",
+	);
+
+	const events = await readEvents(ana.client, delivery.id, (timeline) => {
+		const room = timeline.reduce(reduceRoom, emptyRoom);
+		return room.context.constraints.length === contextLimits.items;
+	});
+	assert.equal(
+		events.filter((event) => event.kind === "context.patched").length,
+		2,
+	);
+	const room = events.reduce(reduceRoom, emptyRoom);
+	assert.equal(room.context.constraints.length, contextLimits.items);
+	assert.equal(
+		room.context.constraints.includes("甲") !==
+			room.context.constraints.includes("乙"),
+		true,
 	);
 });
 

@@ -10,6 +10,8 @@ import {
 	patchesForText,
 	readContextReply,
 	type SharedContext,
+	saveListEdit,
+	saveTextEdit,
 } from "./context.ts";
 
 const focus = "周五中午前，发布付费功能的内测版";
@@ -188,5 +190,32 @@ test("editing one field builds a patch for that field only", () => {
 	assert.deepEqual(
 		patchesForList("openQuestions", ["要不要发说明", "谁来写"], ["谁来写"]),
 		[{ op: "set-list", field: "openQuestions", value: ["谁来写"] }],
+	);
+});
+
+test("a list edit keeps the snapshot it started from and refuses a list that moved", () => {
+	const kept = saveListEdit(
+		"constraints",
+		["不能动正式环境", "文案必须是中文"],
+		["不能动正式环境", "文案要短"],
+		["不能动正式环境", "文案必须是中文"],
+	);
+	assert.deepEqual(kept, {
+		ok: true,
+		patches: [
+			{ op: "replace", field: "constraints", index: 1, value: "文案要短" },
+		],
+	});
+
+	const moved = saveListEdit(
+		"constraints",
+		["不能动正式环境", "文案必须是中文"],
+		["不能动正式环境", "文案要短"],
+		["不能动正式环境", "文案必须是中文", "不对外公开进度"],
+	);
+	assert.deepEqual(moved, { ok: false });
+	assert.equal(
+		saveTextEdit("focus", "先写公告", "先写标题", "别人刚写的").ok,
+		false,
 	);
 });

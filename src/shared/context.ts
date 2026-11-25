@@ -181,6 +181,16 @@ export const patchesForText = (
 	return value === before ? [] : [{ op: "set", field, value }];
 };
 
+export const saveTextEdit = (
+	field: "goal" | "focus" | "summary",
+	base: string,
+	draft: string,
+	live: string,
+): { ok: true; patches: ContextPatch[] } | { ok: false } =>
+	base === live
+		? { ok: true, patches: patchesForText(field, live, draft) }
+		: { ok: false };
+
 export const patchesForList = (
 	field: ListField,
 	before: readonly string[],
@@ -207,6 +217,16 @@ export const patchesForList = (
 	}
 	return [{ op: "set-list", field, value: next }];
 };
+
+export const saveListEdit = (
+	field: ListField,
+	base: readonly string[],
+	draft: readonly string[],
+	live: readonly string[],
+): { ok: true; patches: ContextPatch[] } | { ok: false } =>
+	sameList(base, live)
+		? { ok: true, patches: patchesForList(field, live, draft) }
+		: { ok: false };
 
 const fencePayload = z.object({
 	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),

@@ -3,9 +3,9 @@ import { PatchContextRequest } from "../shared/api.ts";
 import {
 	type ContextPatch,
 	type ListField,
-	patchesForList,
-	patchesForText,
 	type SharedContext,
+	saveListEdit,
+	saveTextEdit,
 } from "../shared/context.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { api, errorText } from "./api.ts";
@@ -19,9 +19,9 @@ type Row = { id: string; value: string };
 
 type Editor =
 	| { kind: "closed" }
-	| { kind: "focus"; value: string }
-	| { kind: "goal"; value: string }
-	| { kind: "list"; field: ListField; items: Row[] };
+	| { kind: "focus"; value: string; base: string }
+	| { kind: "goal"; value: string; base: string }
+	| { kind: "list"; field: ListField; items: Row[]; base: readonly string[] };
 
 const listLabels = {
 	constraints: "不能做",
@@ -30,6 +30,8 @@ const listLabels = {
 } as const satisfies Record<ListField, string>;
 
 const tooLong = "这条没有写进去。请把每条写在 500 字以内，并且不要超过 40 条。";
+const conflicted =
+	"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。";
 
 export const ContextCard = ({
 	deliveryId,
@@ -80,25 +82,49 @@ export const ContextCard = ({
 	const onFocus = (event: FormEvent) => {
 		event.preventDefault();
 		if (editor.kind !== "focus") return;
-		void save(patchesForText("focus", context.focus, editor.value));
+		const decision = saveTextEdit(
+			"focus",
+			editor.base,
+			editor.value,
+			context.focus,
+		);
+		if (!decision.ok) {
+			setError(conflicted);
+			return;
+		}
+		void save(decision.patches);
 	};
 
 	const onGoal = (event: FormEvent) => {
 		event.preventDefault();
 		if (editor.kind !== "goal") return;
-		void save(patchesForText("goal", context.goal, editor.value));
+		const decision = saveTextEdit(
+			"goal",
+			editor.base,
+			editor.value,
+			context.goal,
+		);
+		if (!decision.ok) {
+			setError(conflicted);
+			return;
+		}
+		void save(decision.patches);
 	};
 
 	const onList = (event: FormEvent) => {
 		event.preventDefault();
 		if (editor.kind !== "list") return;
-		void save(
-			patchesForList(
-				editor.field,
-				context[editor.field],
-				editor.items.map((item) => item.value),
-			),
+		const decision = saveListEdit(
+			editor.field,
+			editor.base,
+			editor.items.map((item) => item.value),
+			context[editor.field],
 		);
+		if (!decision.ok) {
+			setError(conflicted);
+			return;
+		}
+		void save(decision.patches);
 	};
 
 	return (
@@ -115,7 +141,13 @@ export const ContextCard = ({
 							type="button"
 							className="link-button"
 							aria-label="修改眼前这一步"
-							onClick={() => setEditor({ kind: "focus", value: context.focus })}
+							onClick={() =>
+								setEditor({
+									kind: "focus",
+									value: context.focus,
+									base: context.focus,
+								})
+							}
 						>
 							修改
 						</button>
@@ -131,7 +163,7 @@ export const ContextCard = ({
 								value={editor.value}
 								aria-label="眼前这一步"
 								onChange={(event) =>
-									setEditor({ kind: "focus", value: event.target.value })
+									setEditor({ ...editor, value: event.target.value })
 								}
 							/>
 						</label>
@@ -172,10 +204,15 @@ export const ContextCard = ({
 										onClick={() =>
 											setEditor(
 												section.id === "goal"
-													? { kind: "goal", value: context.goal }
+													? {
+															kind: "goal",
+															value: context.goal,
+															base: context.goal,
+														}
 													: {
 															kind: "list",
 															field: section.id,
+															base: context[section.id],
 															items: (context[section.id].length === 0
 																? [""]
 																: context[section.id]
@@ -198,7 +235,7 @@ export const ContextCard = ({
 											value={editor.value}
 											aria-label="我们要做"
 											onChange={(event) =>
-												setEditor({ kind: "goal", value: event.target.value })
+												setEditor({ ...editor, value: event.target.value })
 											}
 										/>
 									</label>
