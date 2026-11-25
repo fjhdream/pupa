@@ -20,15 +20,15 @@
 
 ## 配置
 
-| 环境变量                   | 默认值      | 含义                                                                                    |
-| -------------------------- | ----------- | --------------------------------------------------------------------------------------- |
-| `PORT`                     | `8787`      | 服务端口。                                                                              |
-| `DATABASE_URL`             | 无          | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。            |
-| `PUPA_DATA_DIR`            | `./data`    | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                           |
-| `PUPA_HOST`                | `127.0.0.1` | 服务监听的地址。默认只有本机能访问。                                                    |
-| `PUPA_PUBLIC_URL`          | 无          | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。 |
-| `PUPA_AGENT_ALLOW_READ`    | 无          | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。     |
-| `PUPA_AGENT_ALLOW_DOMAINS` | 无          | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。     |
+| 环境变量                   | 默认值      | 含义                                                                                          |
+| -------------------------- | ----------- | --------------------------------------------------------------------------------------------- |
+| `PORT`                     | `8787`      | 服务端口。                                                                                    |
+| `DATABASE_URL`             | 无          | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。                  |
+| `PUPA_DATA_DIR`            | `./data`    | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                                 |
+| `PUPA_HOST`                | `127.0.0.1` | 服务监听的地址。默认只有本机能访问。                                                          |
+| `PUPA_PUBLIC_URL`          | 无          | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。       |
+| `PUPA_AGENT_ALLOW_READ`    | 无          | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。           |
+| `PUPA_AGENT_ALLOW_DOMAINS` | 无          | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。           |
 | `PUPA_AGENT_ALLOW_ENV`     | 无          | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。 |
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
