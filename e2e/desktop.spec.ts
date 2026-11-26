@@ -29,30 +29,36 @@ import {
 let desktop: ElectronApplication;
 let window: Page;
 let origin: string;
-let userData: string;
-let databaseUrl = "";
+let shared: Profile;
 const ambientPort = "45123";
 const admin = { email: "desk@example.com", displayName: "Desk Admin" };
 
-const logOf = () => readFileSync(join(userData, "logs", "pupa.log"), "utf8");
+const logOf = () => readFileSync(join(shared.dir, "logs", "pupa.log"), "utf8");
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
-const launchArgs = (profile: string) => [
+type Profile = { dir: string; databaseUrl: string };
+
+const createProfile = async (prefix: string): Promise<Profile> => ({
+	databaseUrl: await createTestDatabase(),
+	dir: mkdtempSync(join(tmpdir(), prefix)),
+});
+
+const launchArgs = (profile: Profile) => [
 	"e2e/desktop-main.ts",
-	`--user-data-dir=${profile}`,
+	`--user-data-dir=${profile.dir}`,
 ];
 
-const launchEnv = (profile: string) => ({
+const launchEnv = (profile: Profile) => ({
 	...process.env,
 	PORT: ambientPort,
 	PUPA_HOST: "0.0.0.0",
 	PUPA_PUBLIC_URL: "https://pupa.example.com",
-	PUPA_DATA_DIR: join(profile, "data"),
-	DATABASE_URL: databaseUrl,
+	PUPA_DATA_DIR: join(profile.dir, "data"),
+	DATABASE_URL: profile.databaseUrl,
 });
 
-const launch = (profile: string) =>
+const launch = (profile: Profile) =>
 	_electron.launch({
 		args: launchArgs(profile),
 		colorScheme: null,
@@ -92,22 +98,21 @@ const enter = async (page: Page) => {
 };
 
 test.beforeAll(async () => {
-	databaseUrl = await createTestDatabase();
-	userData = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-"));
-	desktop = await launch(userData);
+	shared = await createProfile("pupa-desktop-e2e-");
+	desktop = await launch(shared);
 	window = await desktop.firstWindow();
 	origin = new URL(window.url()).origin;
 
 	await expect(firstRun(window)).toBeVisible();
 	await expect(window.getByLabel("设置码")).toHaveCount(0);
 	await createAdmin(window);
-	expect(logOf()).toContain(JSON.stringify(join(userData, "data")));
+	expect(logOf()).toContain(JSON.stringify(join(shared.dir, "data")));
 });
 
 test.afterAll(async () => {
 	await desktop?.close();
-	if (userData !== undefined)
-		rmSync(userData, { recursive: true, force: true });
+	if (shared !== undefined)
+		rmSync(shared.dir, { recursive: true, force: true });
 });
 
 const TitleBar = z.object({
@@ -180,7 +185,7 @@ test("the web room journey works in the app window and keeps its data in the pro
 	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
 	const reply = timeline(window).locator('article[data-author="agent"]');
 	await expect(reply).toContainText("hello.txt");
-	expect(existsSync(join(userData, "data", "workspaces", delivery.id))).toBe(
+	expect(existsSync(join(shared.dir, "data", "workspaces", delivery.id))).toBe(
 		true,
 	);
 	await api.dispose();
@@ -360,8 +365,8 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 	const reopened = desktop.waitForEvent("window");
 	const second = spawn(
 		z.string().parse(createRequire(import.meta.url)("electron")),
-		launchArgs(userData),
-		{ env: launchEnv(userData), stdio: "ignore" },
+		launchArgs(shared),
+		{ env: launchEnv(shared), stdio: "ignore" },
 	);
 
 	expect(await once(second, "exit")).toEqual([0, null]);
@@ -371,7 +376,7 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 });
 
 test("quitting during a run ends the run and frees the data for the next start", async () => {
-	const profile = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-quit-"));
+	const profile = await createProfile("pupa-desktop-e2e-quit-");
 	const processes: ChildProcess[] = [];
 	const open = async () => {
 		const running = await launch(profile);
@@ -409,6 +414,6 @@ test("quitting during a run ends the run and frees the data for the next start",
 		for (const child of processes) {
 			if (child.exitCode === null) child.kill("SIGKILL");
 		}
-		rmSync(profile, { recursive: true, force: true });
+		rmSync(profile.dir, { recursive: true, force: true });
 	}
 });
