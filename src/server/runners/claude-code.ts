@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	cpSync,
 	mkdirSync,
 	mkdtempSync,
@@ -25,6 +26,7 @@ import {
 import {
 	agentEnvironment,
 	agentTools,
+	confineRuntimeDir,
 	type Isolation,
 	prepareScratchDir,
 	sandboxFor,
@@ -52,13 +54,18 @@ const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
 
 let installedConfineHook: string | undefined;
 
-// The hook runs outside the sandbox, so it must not be a file inside the
-// workspace. A copy made when this process starts stays put for later runs.
-const confineHookPath = () => {
+const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+// The copy lives under the home directory, not the temporary directory, so a
+// workspace set to TMPDIR does not contain it. The packaged app's executable
+// is Electron renamed to Pupa; ELECTRON_RUN_AS_NODE makes that binary run
+// this script instead of opening a second app.
+const confineHookLauncher = () => {
 	if (installedConfineHook !== undefined) return installedConfineHook;
-	const hookDir = join(mkdtempSync(join(tmpdir(), "pupa-confine-")), "hook");
+	const hookDir = confineRuntimeDir();
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
-	cpSync(confineHookSource, join(hookDir, "confine-hook.ts"));
+	const script = join(hookDir, "confine-hook.ts");
+	cpSync(confineHookSource, script);
 	cpSync(confineSource, join(hookDir, "confine.ts"));
 	const zodPackage = dirname(
 		createRequire(import.meta.url).resolve("zod/package.json"),
@@ -67,7 +74,17 @@ const confineHookPath = () => {
 		recursive: true,
 		dereference: true,
 	});
-	installedConfineHook = join(hookDir, "confine-hook.ts");
+	const launcher = join(hookDir, "run-hook.sh");
+	writeFileSync(
+		launcher,
+		`#!/bin/sh
+export ELECTRON_RUN_AS_NODE=1
+exec ${quoteSh(process.execPath)} ${quoteSh(script)} "$1"
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(launcher, 0o755);
+	installedConfineHook = launcher;
 	return installedConfineHook;
 };
 
@@ -197,24 +214,26 @@ const sessionSettings = (
 	privateDir: string | undefined,
 ) => ({
 	disableClaudeAiConnectors: true,
-	sandbox:
-		privateDir === undefined
-			? sandbox
-			: {
-					...sandbox,
-					filesystem: {
-						...sandbox.filesystem,
-						denyRead: [...sandbox.filesystem.denyRead, privateDir],
-					},
-				},
+	sandbox: {
+		...sandbox,
+		filesystem: {
+			...sandbox.filesystem,
+			denyRead: [
+				...sandbox.filesystem.denyRead,
+				...(privateDir === undefined ? [] : [privateDir]),
+				confineRuntimeDir(),
+			],
+			denyWrite: [confineRuntimeDir()],
+		},
+	},
 	hooks: {
 		PreToolUse: [
 			{
 				hooks: [
 					{
 						type: "command",
-						command: process.execPath,
-						args: [confineHookPath(), workspace],
+						command: confineHookLauncher(),
+						args: [workspace],
 						onFailure: "block",
 					},
 				],

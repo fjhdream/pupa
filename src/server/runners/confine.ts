@@ -28,6 +28,7 @@ export type SandboxSettings = {
 		denyRead: string[];
 		allowRead: string[];
 		allowWrite: string[];
+		denyWrite?: string[];
 	};
 	network: {
 		allowedDomains: string[];
@@ -164,6 +165,21 @@ const namesAlong = (path: string): string[] => {
 	}
 	return names;
 };
+
+export const confineRuntimeDir = () =>
+	join(homedir(), ".pupa", "confine-runtime");
+
+const withinDir = (root: string, path: string) =>
+	path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+const runtimeRoots = () => {
+	const named = confineRuntimeDir();
+	const real = realOf(named);
+	return real !== undefined && real !== named ? [named, real] : [named];
+};
+
+const inConfineRuntime = (path: string) =>
+	runtimeRoots().some((root) => withinDir(root, path));
 
 export const scratchDirFor = (workspaceDir: string) =>
 	join(
@@ -430,6 +446,13 @@ const verdictFor = (
 	const named = isAbsolute(path) ? path : join(workspace, path);
 	const real = realOf(named);
 	if (real === undefined) return outside;
+	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
+		return {
+			allowed: false,
+			reason:
+				"Pupa does not let the agent change the program that checks its file tools.",
+		};
+	}
 	const within = relative(workspace, real);
 	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
 		return outside;

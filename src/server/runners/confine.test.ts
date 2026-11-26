@@ -7,12 +7,14 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir } from "../testing.ts";
 import {
 	agentDomains,
 	agentEnvironment,
+	confineRuntimeDir,
 	fileToolVerdict,
 	hiddenFromCommands,
 	prepareScratchDir,
@@ -175,6 +177,25 @@ test("a file tool call whose path cannot be read is refused, and other tools are
 	assert.equal(allowed("Read", {}), false);
 	assert.equal(allowed("Write", { path: "a.txt" }), false);
 	assert.equal(allowed("Bash", { command: "cat ~/.ssh/id_rsa" }), true);
+});
+
+test("file tools cannot change the confinement hook even when its directory is inside the working directory", () => {
+	const runtime = confineRuntimeDir();
+	mkdirSync(runtime, { recursive: true });
+	const hook = join(runtime, "run-hook.sh");
+	const verdict = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: hook },
+		workspace: homedir(),
+	});
+	assert.equal(verdict.allowed, false);
+	if (!verdict.allowed) assert.match(verdict.reason, /file tools/);
+	const read = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: hook },
+		workspace: homedir(),
+	});
+	assert.equal(read.allowed, false);
 });
 
 test("the sandbox hides the home and data directories, reopens the working directory and tool installs, and reaches only listed domains", () => {
