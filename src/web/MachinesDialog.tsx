@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import type { CreatedMachine, Machine, ProgramStatus } from "../shared/api.ts";
 import { runnerOrder } from "../shared/events.ts";
 import type { MachineId } from "../shared/ids.ts";
@@ -14,6 +14,8 @@ import {
 	runnerLabels,
 } from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
+
+const pollMs = 2000;
 
 const machineCommand = (origin: string) =>
 	`pnpm -C <Pupa 的代码目录> machine --server ${origin}`;
@@ -255,6 +257,62 @@ const NewMachine = ({
 	</section>
 );
 
+const ReconnectComputer = ({
+	onReconnected,
+}: {
+	onReconnected: () => void;
+}) => {
+	const [needed, setNeeded] = useState(false);
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<ClientError | null>(null);
+	useEffect(() => {
+		let stop = false;
+		const load = async () => {
+			const result = await api.desktopReconnect();
+			if (!stop && result.ok) setNeeded(result.value.needed);
+		};
+		void load();
+		const timer = setInterval(() => void load(), pollMs);
+		return () => {
+			stop = true;
+			clearInterval(timer);
+		};
+	}, []);
+	if (!needed) return null;
+	const reconnect = async () => {
+		setPending(true);
+		setError(null);
+		const result = await api.reconnectDesktop();
+		setPending(false);
+		if (!result.ok) {
+			setError(result.error);
+			return;
+		}
+		setNeeded(false);
+		onReconnected();
+	};
+	return (
+		<div className="field">
+			<p className="field-hint">这台电脑的自动连接已经撤销。</p>
+			<button
+				type="button"
+				className="button"
+				disabled={pending}
+				onClick={() => void reconnect()}
+			>
+				{pending ? "正在重新连接…" : "重新连接这台电脑"}
+			</button>
+			{error !== null && (
+				<p className="form-error" role="alert">
+					{isApiError(error, "not_found")
+						? "现在不需要重新连接。"
+						: errorText(error)}
+				</p>
+			)}
+		</div>
+	);
+};
+
 export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 	const { machines, refresh } = useMachines();
 	const [created, setCreated] = useState<CreatedMachine | null>(null);
@@ -273,6 +331,7 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 						void refresh();
 					}}
 				/>
+				<ReconnectComputer onReconnected={() => void refresh()} />
 				{created === null ? (
 					<AddMachineForm
 						onCreated={(next) => {

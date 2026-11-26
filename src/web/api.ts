@@ -14,6 +14,7 @@ import {
 	type CreateMachineRequest,
 	Delivery,
 	DeliveryList,
+	DesktopReconnect,
 	type InviteToken,
 	InviteView,
 	type LoginRequest,
@@ -143,6 +144,8 @@ export const api = {
 	acceptInvite: (token: InviteToken) =>
 		request(paths.acceptInvite(token), AcceptedInvite, post({})),
 	machines: () => request(paths.machines, MachineList),
+	desktopReconnect: () => request(paths.desktopReconnect, DesktopReconnect),
+	reconnectDesktop: () => request(paths.desktopReconnect, z.null(), post({})),
 	createMachine: (body: z.input<typeof CreateMachineRequest>) =>
 		request(paths.machines, CreatedMachine, post(body)),
 	revokeMachine: (id: MachineId) =>

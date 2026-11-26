@@ -3,6 +3,7 @@ import type { Context, Hono } from "hono";
 import type { z } from "zod";
 import {
 	ChangePasswordRequest,
+	type DesktopReconnect,
 	LoginRequest,
 	paths,
 	type Session,
@@ -12,7 +13,7 @@ import {
 } from "../../shared/api.ts";
 import { newId } from "../../shared/ids.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
-import { fail, parseBody, unauthenticated } from "../http.ts";
+import { fail, notFound, parseBody, unauthenticated } from "../http.ts";
 import type { LocalComputer } from "../local-computer.ts";
 import type { Logger } from "../log.ts";
 import type { Sessions } from "../sessions.ts";
@@ -171,6 +172,29 @@ export const accountRoutes = (
 			if (outcome === "signed_out") return unauthenticated(c);
 			if (outcome === "replaced_meanwhile") return wrongCurrentPassword(c);
 			log.info("user.password_changed", { userId: user.id });
+			return c.body(null, 204);
+		}),
+	);
+
+	app.get(
+		paths.desktopReconnect,
+		sessions.required((c, user) =>
+			c.json({
+				needed: localComputer?.reconnectNeeded(user.id) ?? false,
+			} satisfies DesktopReconnect),
+		),
+	);
+
+	app.post(
+		paths.desktopReconnect,
+		sessions.required((c, user) => {
+			if (
+				localComputer === undefined ||
+				!localComputer.reconnectNeeded(user.id)
+			) {
+				return notFound(c);
+			}
+			localComputer.reconnect(user);
 			return c.body(null, 204);
 		}),
 	);

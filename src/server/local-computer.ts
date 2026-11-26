@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +31,23 @@ const CredentialFile = z.object({
 
 type DesktopMachineCredential = z.infer<typeof CredentialFile>;
 
+type ReadCredential =
+	| { kind: "missing" }
+	| { kind: "present"; credential: DesktopMachineCredential }
+	| { kind: "unreadable" };
+
+type MachineStore = Pick<Store, "insertMachine" | "revokeMachine">;
+
+const tokenText = /\bpmt_[A-Za-z0-9_-]{43}\b/g;
+
+const loggedError = (error: unknown) => {
+	if (!(error instanceof Error)) return { name: "Error", message: "unknown" };
+	return {
+		name: error.name,
+		message: error.message.replace(tokenText, "pmt_…"),
+	};
+};
+
 type DesktopLink =
 	| { status: "stopped" }
 	| { status: "starting"; userId: UserId; generation: number }
@@ -52,6 +71,8 @@ export type LocalComputerConfig = {
 export type LocalComputer = {
 	signedIn(user: User): void;
 	signedOut(): void;
+	reconnect(user: User): void;
+	reconnectNeeded(userId: UserId): boolean;
 	bind(url: string): void;
 	stop(): Promise<void>;
 };
@@ -65,7 +86,7 @@ export const createLocalComputer = ({
 	runners,
 	probe,
 }: LocalComputerConfig & {
-	store: Store;
+	store: MachineStore;
 	log: Logger;
 }): LocalComputer => {
 	let state: DesktopLink = { status: "stopped" };
@@ -81,33 +102,46 @@ export const createLocalComputer = ({
 
 	const credentialPath = (userId: UserId) => join(bindingDir, `${userId}.json`);
 
-	const readCredential = (
-		userId: UserId,
-	): DesktopMachineCredential | undefined => {
+	const readCredential = (userId: UserId): ReadCredential => {
+		let text: string;
 		try {
-			const parsed = CredentialFile.safeParse(
-				JSON.parse(readFileSync(credentialPath(userId), "utf8")),
-			);
-			return parsed.success && parsed.data.userId === userId
-				? parsed.data
-				: undefined;
-		} catch {
-			return undefined;
+			text = readFileSync(credentialPath(userId), "utf8");
+		} catch (error) {
+			const code =
+				error instanceof Error && "code" in error ? error.code : undefined;
+			if (code === "ENOENT") return { kind: "missing" };
+			log.error("desktop.credential_unreadable", { userId });
+			return { kind: "unreadable" };
 		}
+		try {
+			const parsed = CredentialFile.safeParse(JSON.parse(text));
+			if (parsed.success && parsed.data.userId === userId) {
+				return { kind: "present", credential: parsed.data };
+			}
+		} catch {}
+		log.error("desktop.credential_unreadable", { userId });
+		return { kind: "unreadable" };
 	};
 
 	const writeCredential = (credential: DesktopMachineCredential) => {
-		mkdirSync(bindingDir, { recursive: true, mode: 0o700 });
+		mkdirSync(bindingDir, { recursive: true });
 		chmodSync(bindingDir, 0o700);
 		const path = credentialPath(credential.userId);
 		const temporary = join(
 			bindingDir,
-			`.${credential.userId}.${process.pid}.tmp`,
+			`.${credential.userId}.${randomBytes(8).toString("hex")}.tmp`,
 		);
-		writeFileSync(temporary, `${JSON.stringify(credential)}\n`, {
-			mode: 0o600,
-		});
-		renameSync(temporary, path);
+		try {
+			writeFileSync(temporary, `${JSON.stringify(credential)}\n`, {
+				mode: 0o600,
+			});
+			renameSync(temporary, path);
+		} catch (error) {
+			try {
+				unlinkSync(temporary);
+			} catch {}
+			throw error;
+		}
 		chmodSync(path, 0o600);
 	};
 
@@ -126,7 +160,20 @@ export const createLocalComputer = ({
 			token,
 			revoked: false,
 		};
-		writeCredential(credential);
+		try {
+			writeCredential(credential);
+		} catch (error) {
+			await store
+				.revokeMachine(machine.id, user.id, new Date().toISOString())
+				.catch((revokeError: unknown) => {
+					log.error("desktop.machine_unrecorded", {
+						machineId: machine.id,
+						userId: user.id,
+						error: loggedError(revokeError),
+					});
+				});
+			throw error;
+		}
 		log.info("desktop.machine_created", {
 			machineId: machine.id,
 			userId: user.id,
@@ -145,7 +192,12 @@ export const createLocalComputer = ({
 		generation += 1;
 		const turn = generation;
 		state = { status: "starting", userId: user.id, generation: turn };
-		let credential = readCredential(user.id);
+		const read = readCredential(user.id);
+		if (read.kind === "unreadable") {
+			if (generation === turn) state = { status: "stopped" };
+			return;
+		}
+		let credential = read.kind === "present" ? read.credential : undefined;
 		if (credential === undefined) {
 			credential = await mint(user);
 			if (generation !== turn) return;
@@ -158,11 +210,17 @@ export const createLocalComputer = ({
 			};
 			return;
 		}
+		if (generation !== turn) return;
+		startLoop(credential);
+	};
 
+	const startLoop = (credential: DesktopMachineCredential) => {
+		generation += 1;
+		const turn = generation;
 		const abort = new AbortController();
 		state = {
 			status: "live",
-			userId: user.id,
+			userId: credential.userId,
 			machineId: credential.machineId,
 			generation: turn,
 			abort,
@@ -171,6 +229,23 @@ export const createLocalComputer = ({
 		settling = Promise.all([settling, done]).then(
 			() => undefined,
 			() => undefined,
+		);
+	};
+
+	const enqueue = (user: User, work: () => Promise<void> | void) => {
+		const queuedAt = epoch;
+		const run = tail.then(() => {
+			if (epoch !== queuedAt) return;
+			return work();
+		});
+		tail = run.then(
+			() => undefined,
+			(error: unknown) => {
+				log.error("desktop.machine_failed", {
+					userId: user.id,
+					error: loggedError(error),
+				});
+			},
 		);
 	};
 
@@ -201,8 +276,11 @@ export const createLocalComputer = ({
 					log.error("desktop.machine_revoke_unrecorded", {
 						machineId: credential.machineId,
 						userId: credential.userId,
-						error: writeError,
+						error: loggedError(writeError),
 					});
+					if (generation === turn && state.status === "live") {
+						state = { status: "stopped" };
+					}
 					return;
 				}
 				log.info("desktop.machine_revoked", {
@@ -225,7 +303,7 @@ export const createLocalComputer = ({
 				log.error("desktop.machine_stopped", {
 					machineId: credential.machineId,
 					userId: credential.userId,
-					error,
+					error: loggedError(error),
 				});
 			}
 		}
@@ -246,18 +324,24 @@ export const createLocalComputer = ({
 	};
 
 	return {
-		signedIn: (user) => {
-			const queuedAt = epoch;
-			const run = tail.then(() => {
-				if (epoch !== queuedAt) return;
-				return attach(user);
+		signedIn: (user) => enqueue(user, () => attach(user)),
+		reconnectNeeded: (userId) => {
+			if (state.status === "revoked" && state.userId === userId) return true;
+			const read = readCredential(userId);
+			return read.kind === "present" && read.credential.revoked;
+		},
+		reconnect: (user) => {
+			enqueue(user, async () => {
+				const read = readCredential(user.id);
+				const remembered =
+					state.status === "revoked" && state.userId === user.id;
+				const fileRevoked = read.kind === "present" && read.credential.revoked;
+				if (!fileRevoked && !remembered) return;
+				if (state.status === "live") state.abort.abort();
+				generation += 1;
+				state = { status: "stopped" };
+				startLoop(await mint(user));
 			});
-			tail = run.then(
-				() => undefined,
-				(error: unknown) => {
-					log.error("desktop.machine_failed", { userId: user.id, error });
-				},
-			);
 		},
 		signedOut: leave,
 		bind: (url) => {

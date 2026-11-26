@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { MachineList, paths, SignedIn, type User } from "../shared/api.ts";
-import { UserId } from "../shared/ids.ts";
+import {
+	DesktopReconnect,
+	MachineList,
+	paths,
+	SignedIn,
+	User,
+} from "../shared/api.ts";
 import { readyReport } from "../shared/programs.ts";
 import {
 	createLocalComputer,
@@ -16,7 +21,6 @@ import {
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
-import type { Store } from "./store.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { eventually, password } from "./testing.ts";
 
@@ -157,7 +161,12 @@ test("opening a signed-in desktop connects this computer once and hides the toke
 
 	const other = client(server.url);
 	await signIn(other);
-	assert.equal((await readyMachine(other)).id, machine.id);
+	const afterLogin = await machinesOf(other);
+	assert.deepEqual(
+		afterLogin.map((item) => item.id),
+		[machine.id],
+	);
+	assert.equal(afterLogin[0]?.online, true);
 	const loggedOut = await api.send(paths.logout, {
 		method: "POST",
 		body: "{}",
@@ -165,11 +174,20 @@ test("opening a signed-in desktop connects this computer once and hides the toke
 	assert.equal(loggedOut.status, 204);
 	await eventually(async () => {
 		const machines = await machinesOf(other);
-		return machines.length === 1 && machines[0]?.online === false;
+		return (
+			machines.length === 1 &&
+			machines[0]?.id === machine.id &&
+			machines[0].online === false
+		);
 	}, "logout takes this computer offline");
 
-	await other.send(paths.session);
-	assert.equal((await readyMachine(other)).id, machine.id);
+	await signIn(other);
+	const restored = await readyMachine(other);
+	assert.equal(restored.id, machine.id);
+	assert.deepEqual(
+		(await machinesOf(other)).map((item) => item.id),
+		[machine.id],
+	);
 });
 
 test("revoking the desktop machine stays revoked across a restart", async (t) => {
@@ -178,6 +196,7 @@ test("revoking the desktop machine stays revoked across a restart", async (t) =>
 	const databaseUrl = await createTestDatabase();
 	const config = computer(root, async () => readyReport());
 	const server = await start(root, databaseUrl, lines, config);
+	t.after(() => server.close());
 	const api = client(server.url);
 	await signUp(api);
 	const machine = await readyMachine(api);
@@ -186,18 +205,73 @@ test("revoking the desktop machine stays revoked across a restart", async (t) =>
 		method: "DELETE",
 	});
 	assert.equal(revoked.status, 204);
-	await api.send(paths.session);
-	await sleep(1500);
-	assert.deepEqual(await machinesOf(api), []);
+	const loggedOut = await api.send(paths.logout, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(loggedOut.status, 204);
+	await signIn(api);
+	const emptyUntil = Date.now() + 2_000;
+	while (Date.now() < emptyUntil) {
+		assert.deepEqual(await machinesOf(api), []);
+		await sleep(50);
+	}
 
 	await server.close();
 	const restarted = await start(root, databaseUrl, lines, config);
 	t.after(() => restarted.close());
 	const again = client(restarted.url);
 	await signIn(again);
-	await again.send(paths.session);
-	await sleep(1500);
-	assert.deepEqual(await machinesOf(again), []);
+	const stillEmpty = Date.now() + 2_000;
+	while (Date.now() < stillEmpty) {
+		assert.deepEqual(await machinesOf(again), []);
+		await sleep(50);
+	}
+	assert.equal(
+		`${lines.join("\n")}\n${api.bodies.join("\n")}\n${again.bodies.join("\n")}`.includes(
+			"pmt_",
+		),
+		false,
+	);
+});
+
+const stays = async (
+	read: () => Promise<readonly { id: string; online: boolean }[]>,
+	expected: readonly { id: string; online: boolean }[],
+) => {
+	const until = Date.now() + 1_000;
+	while (Date.now() < until) {
+		assert.deepEqual(
+			(await read()).map((machine) => ({
+				id: machine.id,
+				online: machine.online,
+			})),
+			expected,
+		);
+		await sleep(50);
+	}
+};
+
+test("an unreadable credential does not add another machine", async (t) => {
+	const root = tempDir();
+	const lines: string[] = [];
+	const databaseUrl = await createTestDatabase();
+	const config = computer(root, async () => readyReport());
+	const server = await start(root, databaseUrl, lines, config);
+	t.after(() => server.close());
+	const api = client(server.url);
+	const user = await signUp(api);
+	const machine = await readyMachine(api);
+	writeFileSync(join(root, "desktop-machines", `${user.id}.json`), "{", {
+		mode: 0o600,
+	});
+
+	await server.close();
+	const restarted = await start(root, databaseUrl, lines, config);
+	t.after(() => restarted.close());
+	const again = client(restarted.url);
+	await signIn(again);
+	await stays(() => machinesOf(again), [{ id: machine.id, online: false }]);
 	assert.equal(lines.join("\n").includes("pmt_"), false);
 });
 
@@ -210,7 +284,8 @@ test("a sign-in that was waiting does not connect after sign-out", async () => {
 			inserts += 1;
 			await new Promise<void>((resolve) => gates.push(resolve));
 		},
-	} as unknown as Store;
+		revokeMachine: async () => false,
+	};
 	const hits: string[] = [];
 	const http = createServer((request, response) => {
 		hits.push(request.url ?? "");
@@ -227,12 +302,12 @@ test("a sign-in that was waiting does not connect after sign-out", async () => {
 		log: createLogger(() => {}),
 	});
 	link.bind(`http://127.0.0.1:${port}`);
-	const user = {
-		id: UserId.parse("usr_abcdefghijklmnop"),
+	const user = User.parse({
+		id: "usr_abcdefghijklmnop",
 		email: "ana@example.com",
 		displayName: "Ana Lima",
 		isAdmin: true,
-	} as User;
+	});
 	try {
 		link.signedIn(user);
 		await eventually(
@@ -254,6 +329,70 @@ test("a sign-in that was waiting does not connect after sign-out", async () => {
 	}
 });
 
+const reconnectNeeded = async (api: ReturnType<typeof client>) => {
+	const response = await api.send(paths.desktopReconnect);
+	assert.equal(response.status, 200);
+	return DesktopReconnect.parse(await response.json()).needed;
+};
+
+test("the reconnect button is the only way back after revoke", async (t) => {
+	const root = tempDir();
+	const lines: string[] = [];
+	const server = await start(
+		root,
+		await createTestDatabase(),
+		lines,
+		computer(root, async () => readyReport()),
+	);
+	t.after(() => server.close());
+	const api = client(server.url);
+	await signUp(api);
+	const first = await readyMachine(api);
+	assert.equal(await reconnectNeeded(api), false);
+	const early = await api.send(paths.desktopReconnect, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(early.status, 404);
+	assert.deepEqual(
+		(await machinesOf(api)).map((machine) => machine.id),
+		[first.id],
+	);
+
+	const revoked = await api.send(paths.machine(first.id), { method: "DELETE" });
+	assert.equal(revoked.status, 204);
+	await eventually(
+		() => reconnectNeeded(api),
+		"the saved desktop credential is revoked",
+	);
+	assert.deepEqual(await machinesOf(api), []);
+
+	const reconnect = await api.send(paths.desktopReconnect, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(reconnect.status, 204);
+	const next = await readyMachine(api);
+	assert.notEqual(next.id, first.id);
+	await eventually(
+		async () => !(await reconnectNeeded(api)),
+		"reconnect is no longer offered",
+	);
+	const repeat = await api.send(paths.desktopReconnect, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(repeat.status, 404);
+	assert.deepEqual(
+		(await machinesOf(api)).map((machine) => machine.id),
+		[next.id],
+	);
+	assert.equal(
+		`${lines.join("\n")}\n${api.bodies.join("\n")}`.includes("pmt_"),
+		false,
+	);
+});
+
 test("a server that is not the desktop app does not connect a machine on sign-in", async (t) => {
 	const root = tempDir();
 	const server = await start(root, await createTestDatabase(), []);
@@ -263,4 +402,5 @@ test("a server that is not the desktop app does not connect a machine on sign-in
 	await api.send(paths.session);
 	await sleep(200);
 	assert.deepEqual(await machinesOf(api), []);
+	assert.equal(await reconnectNeeded(api), false);
 });

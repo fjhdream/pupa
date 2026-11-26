@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
@@ -129,14 +129,19 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
 	const { isolation, ...config } = loadDesktopConfig(process.env, userData);
+	const bindingDir = join(userData, "desktop-machines");
+	const workspaceDir = join(app.getPath("documents"), "Pupa");
+	mkdirSync(bindingDir, { recursive: true });
+	chmodSync(bindingDir, 0o700);
+	mkdirSync(workspaceDir, { recursive: true });
 	const machineName = hostname().trim().slice(0, 60);
 	const server = await startServer({
 		...config,
 		runners: runners(isolation),
 		log,
 		localComputer: {
-			bindingDir: join(userData, "desktop-machines"),
-			workspaceDir: join(app.getPath("documents"), "Pupa"),
+			bindingDir,
+			workspaceDir,
 			machineName: machineName === "" ? "这台电脑" : machineName,
 			runners: {
 				"claude-code": createClaudeCodeRunner(isolation),
