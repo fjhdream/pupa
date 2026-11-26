@@ -85,7 +85,7 @@ export const NewDeliveryDialog = ({
 						>
 							{workspaceRejected
 								? errorText(error)
-								: "填写服务器上已存在目录的绝对路径。留空则新建一个空目录。服务器上的 Agent 只在这个目录里工作。"}
+								: "填写服务器上已存在目录的绝对路径。留空则新建一个空目录。Agent 在这个目录里工作。放在一台机器上时，这个目录也要在那台电脑上。"}
 						</span>
 					</label>
 				)}

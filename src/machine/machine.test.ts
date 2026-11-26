@@ -170,15 +170,8 @@ test("a member creates, lists, and revokes their own machines", async (t) => {
 });
 
 test("a mention of a machine agent runs on the machine and posts its reply", async (t) => {
-	const {
-		ana,
-		delivery,
-		machine,
-		workspaceDir,
-		connect,
-		online,
-		machineAgent,
-	} = await setUp(t);
+	const { ana, delivery, machine, connect, online, machineAgent } =
+		await setUp(t);
 	const steps: RunStep[] = [
 		{ kind: "note", text: "Looking at the machine's files." },
 		{ kind: "tool", callId: "m-1", tool: "Bash", summary: "ls" },
@@ -229,7 +222,7 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 		{ author: agentId, body: "Done on the laptop." },
 	);
 	assert.equal(requests.length, 1);
-	assert.equal(requests[0]?.workspaceDir, workspaceDir);
+	assert.equal(requests[0]?.workspaceDir, delivery.workspaceDir);
 	assert.equal(requests[0]?.model, "claude-haiku-5-5");
 	assert.ok(
 		requests[0]?.prompt.endsWith(
@@ -256,8 +249,7 @@ test("a machine agent whose machine is not connected fails with the machine's na
 });
 
 test("a codex job on a machine is dispatched to the codex runner", async (t) => {
-	const { ana, delivery, machine, connect, online, workspaceDir } =
-		await setUp(t);
+	const { ana, delivery, machine, connect, online } = await setUp(t);
 	let seen: RunRequest | undefined;
 	connect(refuseOnServer, {
 		runners: {
@@ -291,7 +283,7 @@ test("a codex job on a machine is dispatched to the codex runner", async (t) => 
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	assert.equal(seen?.model, "gpt-6.2-sol");
-	assert.equal(seen?.workspaceDir, workspaceDir);
+	assert.equal(seen?.workspaceDir, delivery.workspaceDir);
 	assert.match(seen?.prompt ?? "", /@codex ship the fix/);
 	assert.ok(
 		events.some(
@@ -327,7 +319,7 @@ test("a machine agent starts in the delivery directory when the machine process 
 	assert.notEqual(roomDir, machineDir);
 
 	const started: string[] = [];
-	connect((request) => {
+	connect(async (request) => {
 		const printed = spawnSync(
 			process.execPath,
 			["-e", "process.stdout.write(process.cwd())"],
@@ -937,6 +929,7 @@ test("a machine whose reports for jobs over its limit pile up past 32 reconnects
 			runId: newId.run(),
 			prompt: "Busy work.",
 			systemPrompt: "",
+			workspaceDir: "/work/delivery",
 			agent: { runner: "claude-code", model: "claude-haiku-5-5" },
 		},
 	});

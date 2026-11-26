@@ -79,7 +79,7 @@ const settings = Settings.safeParse({
 });
 if (!settings.success) {
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> or set PUPA_SERVER. The agent works in the directory you start the program from, or in --dir <project directory> or PUPA_MACHINE_DIR when given; a relative path counts from where you started. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
+		hint: "Pass --server <url> or set PUPA_SERVER. The agent works in the delivery's directory on this computer. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
 		issues: z.prettifyError(settings.error),
 	});
 	process.exit(1);
