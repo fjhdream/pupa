@@ -208,17 +208,33 @@ const call = (record: SessionRecord, body: Call) =>
 		outgoing.end(JSON.stringify(body));
 	});
 
+const sayChecks = (
+	json: boolean,
+	checks: { name: string; ok: boolean; detail: string }[],
+) => {
+	const ok = checks.every((check) => check.ok);
+	if (json) say(JSON.stringify({ ok, checks }, null, 2));
+	else {
+		for (const check of checks) {
+			say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+		}
+	}
+	return ok ? 0 : 1;
+};
+
 const doctor = async (name: string, json: boolean) => {
 	const record = readRecord(name);
 	if (record === null) {
 		const left = sessionProcesses(name, ["daemon", "server", "vite"]).length;
 		if (left === 0) {
-			say(`No session named ${name} is running. Any command starts one.`);
+			const detail = `No session named ${name} is running. Any command starts one.`;
+			if (json) return sayChecks(true, [{ name: "session", ok: true, detail }]);
+			say(detail);
 			return 0;
 		}
-		say(
-			`FAIL session: ${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`,
-		);
+		const detail = `${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`;
+		if (json) return sayChecks(true, [{ name: "session", ok: false, detail }]);
+		say(`FAIL session: ${detail}`);
 		return 1;
 	}
 	const status = await readStatus(record);
@@ -273,28 +289,14 @@ const doctor = async (name: string, json: boolean) => {
 				] satisfies [string, boolean, string][])
 			: []),
 	];
-	const ok = checks.every(([, passed]) => passed);
-	if (json) {
-		say(
-			JSON.stringify(
-				{
-					ok,
-					checks: checks.map(([label, passed, detail]) => ({
-						name: label,
-						ok: passed,
-						detail,
-					})),
-				},
-				null,
-				2,
-			),
-		);
-	} else {
-		for (const [label, passed, detail] of checks) {
-			say(`${passed ? "ok  " : "FAIL"} ${label}: ${detail}`);
-		}
-	}
-	return ok ? 0 : 1;
+	return sayChecks(
+		json,
+		checks.map(([label, passed, detail]) => ({
+			name: label,
+			ok: passed,
+			detail,
+		})),
+	);
 };
 
 const cleanupPlan = (name: string) => {

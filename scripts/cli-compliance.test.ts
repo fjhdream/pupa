@@ -80,6 +80,21 @@ test("pupa-ctl help for one command and a dry-run plan", async () => {
 	};
 	assert.equal(resetPlan.changed, false);
 	assert.deepEqual(resetPlan.arguments, ["ben@example.com"]);
+
+	const absent = await command("scripts/pupa-ctl.ts", [
+		"doctor",
+		"--json",
+		"--session",
+		"absent-145f",
+	]);
+	assert.equal(absent.code, 0, absent.stderr);
+	const doctor = JSON.parse(absent.stdout) as {
+		ok: boolean;
+		checks: { name: string; ok: boolean; detail: string }[];
+	};
+	assert.equal(doctor.ok, true);
+	assert.equal(doctor.checks[0]?.name, "session");
+	assert.match(doctor.checks[0]?.detail ?? "", /Any command starts one/);
 });
 
 test("pupa-verify names the missing argument and dry-run deletes nothing", async () => {
