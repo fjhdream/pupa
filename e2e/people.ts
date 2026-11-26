@@ -1,8 +1,10 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import {
 	type APIRequestContext,
 	type BrowserContext,
@@ -18,6 +20,7 @@ import {
 } from "../src/shared/api.ts";
 import type { DeliveryId } from "../src/shared/ids.ts";
 import { e2e } from "./contract.ts";
+import { fakePrograms } from "./fake-programs.ts";
 import { roomTitle } from "./room.ts";
 
 export const signedOut = { cookies: [], origins: [] };
@@ -56,20 +59,71 @@ type People = {
 	join(delivery: Delivery, name: string): Promise<Person>;
 };
 
-type Machines = {
-	start(
-		command: string,
-		token: string,
-	): { exited: Promise<number | null>; stop(): Promise<void> };
+type Machine = {
+	projectDir: string;
+	output(): string;
+	exited: Promise<number | null>;
+	stop(): Promise<void>;
 };
 
-const machineCommand = /^pnpm machine --server (\S+) --dir <你的项目目录>$/;
+type Machines = {
+	start(command: string, token: string): Promise<Machine>;
+};
 
-const stopProcess = async (child: ChildProcess) => {
-	if (child.exitCode !== null || child.signalCode !== null) return;
-	const exited = once(child, "exit");
-	child.kill("SIGTERM");
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+const fakeProgramsFile = fileURLToPath(
+	new URL("./fake-programs.ts", import.meta.url),
+);
+const tokenPrompt = "Machine token (input hidden): ";
+// Node has no pty, so python3's pty module plays the terminal a person types into.
+const inTerminal =
+	"import pty, sys; sys.exit(pty.spawn(['/bin/sh', '-c', sys.argv[1]]) >> 8)";
+
+const shellQuoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+const filledIn = (command: string, values: Record<string, string>) =>
+	command.trim().replace(/<[^<>]*>/g, (placeholder) => {
+		const value = values[placeholder];
+		if (value === undefined) {
+			throw new Error(`The test cannot fill ${placeholder} in: ${command}`);
+		}
+		return shellQuoted(value);
+	});
+
+type Terminal = ChildProcessByStdio<Writable, Readable, null>;
+
+const askedForToken = (terminal: Terminal, machine: Machine) =>
+	new Promise<void>((resolve, reject) => {
+		const fail = (why: string) =>
+			reject(new Error(`${why} Its terminal showed:\n${machine.output()}`));
+		const timer = setTimeout(
+			() => fail("The machine program did not ask for the token in 10 s."),
+			10_000,
+		);
+		const onOutput = () => {
+			if (!machine.output().includes(tokenPrompt)) return;
+			clearTimeout(timer);
+			terminal.stdout.off("data", onOutput);
+			resolve();
+		};
+		terminal.stdout.on("data", onOutput);
+		void machine.exited.then((code) => {
+			clearTimeout(timer);
+			fail(
+				`The machine program exited with code ${code} before it asked for the token.`,
+			);
+		});
+	});
+
+const stopMachine = async (
+	terminal: Terminal,
+	exited: Promise<number | null>,
+) => {
+	if (terminal.exitCode !== null || terminal.signalCode !== null) return;
+	terminal.stdin.write("\u0003");
+	const kill = setTimeout(() => terminal.kill("SIGKILL"), 10_000);
 	await exited;
+	clearTimeout(kill);
 };
 
 export const test = base.extend<{ people: People; machines: Machines }>({
@@ -101,31 +155,65 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 		});
 		for (const context of contexts) await context.close();
 	},
-	machines: async ({ baseURL }, use) => {
-		const children: ChildProcess[] = [];
-		const dirs: string[] = [];
+	// biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's dependencies from this pattern.
+	machines: async ({}, use) => {
+		const fakeBin = mkdtempSync(join(tmpdir(), "pupa-e2e-bin-"));
+		for (const name of Object.keys(fakePrograms)) {
+			writeFileSync(
+				join(fakeBin, name),
+				`#!/bin/sh\nexec "${process.execPath}" "${fakeProgramsFile}" ${name} "$@"\n`,
+				{ mode: 0o755 },
+			);
+		}
+		const dirs = [fakeBin];
+		const started: { machine: Machine; token: string }[] = [];
 		await use({
-			start: (command, token) => {
-				const match = machineCommand.exec(command.trim());
-				if (match === null) throw new Error(`Unexpected command: ${command}`);
-				const [, server = ""] = match;
-				expect(server).toBe(baseURL);
-				const dir = mkdtempSync(join(tmpdir(), "pupa-e2e-machine-"));
-				dirs.push(dir);
-				const child = spawn(
-					process.execPath,
-					["e2e/machine.ts", "--server", server, "--dir", dir],
-					{ stdio: ["pipe", "ignore", "inherit"] },
+			start: async (command, token) => {
+				const projectDir = mkdtempSync(join(tmpdir(), "pupa-e2e-project-"));
+				dirs.push(projectDir);
+				const terminal = spawn(
+					"python3",
+					[
+						"-c",
+						inTerminal,
+						filledIn(command, {
+							"<Pupa 的代码目录>": repoRoot,
+							"<你的项目目录>": projectDir,
+						}),
+					],
+					{
+						cwd: projectDir,
+						env: {
+							...process.env,
+							PATH: `${fakeBin}${delimiter}${process.env.PATH}`,
+						},
+						stdio: ["pipe", "pipe", "inherit"],
+					},
 				);
-				const exited = once(child, "exit").then(([code]) =>
+				let shown = "";
+				terminal.stdout.setEncoding("utf8");
+				terminal.stdout.on("data", (chunk: string) => {
+					shown += chunk;
+				});
+				const exited = once(terminal, "exit").then(([code]) =>
 					typeof code === "number" ? code : null,
 				);
-				child.stdin?.end(`${token}\n`);
-				children.push(child);
-				return { exited, stop: () => stopProcess(child) };
+				const machine: Machine = {
+					projectDir,
+					output: () => shown,
+					exited,
+					stop: () => stopMachine(terminal, exited),
+				};
+				started.push({ machine, token });
+				await askedForToken(terminal, machine);
+				terminal.stdin.write(`${token}\r`);
+				return machine;
 			},
 		});
-		for (const child of children) await stopProcess(child);
+		for (const { machine, token } of started) {
+			await machine.stop();
+			expect(machine.output()).not.toContain(token);
+		}
 		for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 	},
 });
