@@ -393,15 +393,15 @@ export const createClaudeCodeRunner =
 		const abort = () => abortController.abort(request.signal.reason);
 		request.signal.throwIfAborted();
 		request.signal.addEventListener("abort", abort, { once: true });
+		const session = openAgentSession({
+			request,
+			isolation,
+			abortController,
+			command,
+			run,
+			env,
+		});
 		try {
-			const session = openAgentSession({
-				request,
-				isolation,
-				abortController,
-				command,
-				run,
-				env,
-			});
 			let reply: string | undefined;
 			for (;;) {
 				const next = await session.next();
@@ -430,6 +430,13 @@ export const createClaudeCodeRunner =
 			}
 			throw error;
 		} finally {
-			request.signal.removeEventListener("abort", abort);
+			// A throw while reading a yielded message leaves the generator
+			// suspended. Closing it removes the prompt file and stops a
+			// command that is still running.
+			try {
+				await session.return({ code: null, stderr: "" });
+			} finally {
+				request.signal.removeEventListener("abort", abort);
+			}
 		}
 	};

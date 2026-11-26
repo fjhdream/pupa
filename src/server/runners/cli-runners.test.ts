@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	existsSync,
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
@@ -422,6 +423,52 @@ test("a result that says the sandbox could not start fails the run", async () =>
 				return true;
 			},
 		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("an error result closes the session, removes its prompt file, and stops the command", async () => {
+	const root = workspace();
+	let promptFile = "";
+	let stopped = false;
+	const run: CommandRun = ({ args, signal, onLine }) =>
+		new Promise((resolve) => {
+			promptFile = args[args.indexOf("--append-system-prompt-file") + 1] ?? "";
+			onLine(
+				JSON.stringify({
+					type: "result",
+					subtype: "error_during_execution",
+					is_error: true,
+					errors: ["Sandbox required but unavailable: bubblewrap is missing."],
+					startup_failure_reason: "sandbox_required_unavailable",
+				}),
+			);
+			const timer = setTimeout(() => {
+				resolve({ code: null, stderr: "the session was not closed" });
+			}, 1_000);
+			signal.addEventListener("abort", () => {
+				clearTimeout(timer);
+				stopped = true;
+				resolve({ code: null, stderr: "" });
+			});
+		});
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "sandbox-unavailable");
+				return true;
+			},
+		);
+		assert.equal(stopped, true);
+		assert.notEqual(promptFile, "");
+		assert.equal(existsSync(promptFile), false);
+		assert.equal(existsSync(dirname(promptFile)), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
