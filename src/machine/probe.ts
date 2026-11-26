@@ -1,4 +1,16 @@
 import { spawn } from "node:child_process";
+import { claudeVersionSupported } from "../server/runners/claude-version.ts";
+import {
+	envWithSafePath,
+	lookupCommand,
+	spawnTarget,
+	stopChild,
+	withoutNodeStartup,
+} from "../server/runners/command.ts";
+import {
+	blockedLaunchRoots,
+	confineRuntimeDir,
+} from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
 import { type RunnerKind, runnerOrder } from "../shared/events.ts";
 
@@ -21,6 +33,9 @@ export type ProbeCommand = (options: {
 	args: readonly string[];
 	timeoutMs: number;
 	signal: AbortSignal;
+	env?: NodeJS.ProcessEnv;
+	cwd?: string;
+	blocked?: readonly string[];
 }) => Promise<ProbeOutcome>;
 
 type Spec = {
@@ -85,6 +100,18 @@ const hints = {
 		broken: string;
 	}
 >;
+
+const outdatedClaude = (): ProgramProbe => ({
+	installed: true,
+	loggedIn: false,
+	hint: "Claude Code 版本太旧。请升级到 2.1.295 或更高，然后重新连接。",
+});
+
+const insideWorkspace = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
+});
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
@@ -167,34 +194,33 @@ const looksInstalled = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) => {
 	return /\d+\.\d+/.test(text);
 };
 
-const stopChild = (child: ReturnType<typeof spawn>) => {
-	if (child.pid === undefined) {
-		child.kill("SIGTERM");
-		return;
-	}
-	try {
-		process.kill(-child.pid, "SIGTERM");
-	} catch {
-		child.kill("SIGTERM");
-	}
-};
-
 export const runProbeCommand: ProbeCommand = ({
 	command,
 	args,
 	timeoutMs,
 	signal,
+	env,
+	cwd = process.cwd(),
+	blocked = [cwd],
 }) =>
 	new Promise((resolve) => {
 		if (signal.aborted) {
 			resolve({ kind: "aborted" });
 			return;
 		}
-		const child = spawn(command, [...args], {
+		const childEnv = env ?? process.env;
+		const target = spawnTarget(command, args, process.platform, {
+			cwd,
+			env: childEnv,
+			blocked,
+		});
+		const child = spawn(target.command, target.args, {
 			stdio: ["ignore", "pipe", "pipe"],
-			env: process.env,
+			cwd,
+			env: childEnv,
 			detached: process.platform !== "win32",
 			windowsHide: true,
+			windowsVerbatimArguments: target.verbatim,
 		});
 		let stdout = "";
 		let stderr = "";
@@ -206,12 +232,13 @@ export const runProbeCommand: ProbeCommand = ({
 			signal.removeEventListener("abort", onAbort);
 			resolve(outcome);
 		};
+		const stop = () => stopChild(child, { cwd, env: childEnv, blocked });
 		const onAbort = () => {
-			stopChild(child);
+			stop();
 			finish({ kind: "aborted" });
 		};
 		const timer = setTimeout(() => {
-			stopChild(child);
+			stop();
 			finish({ kind: "timeout" });
 		}, timeoutMs);
 		signal.addEventListener("abort", onAbort, { once: true });
@@ -248,26 +275,76 @@ const runChecked = async (
 	args: readonly string[],
 	timeoutMs: number,
 	signal: AbortSignal,
+	env: NodeJS.ProcessEnv | undefined,
+	cwd: string,
+	blocked: readonly string[],
 ): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
 	if (signal.aborted) throw new ProbeAbortedError();
-	const outcome = await run({ command, args, timeoutMs, signal });
+	const outcome = await run({
+		command,
+		args,
+		timeoutMs,
+		signal,
+		env,
+		cwd,
+		blocked,
+	});
 	if (outcome.kind === "aborted") throw new ProbeAbortedError();
 	if (signal.aborted) throw new ProbeAbortedError();
 	return outcome;
+};
+
+const claudeCommand = (
+	workspaceDir: string | undefined,
+	env: NodeJS.ProcessEnv,
+): { command: string } | ProgramProbe => {
+	if (workspaceDir === undefined) return { command: "claude" };
+	const looked = lookupCommand(
+		"claude",
+		workspaceDir,
+		env,
+		blockedLaunchRoots(workspaceDir),
+	);
+	if (looked.kind === "found") return { command: looked.path };
+	return looked.kind === "blocked"
+		? insideWorkspace()
+		: missingProbe("claude-code");
 };
 
 const probeOne = async (
 	runner: RunnerKind,
 	run: ProbeCommand,
 	signal: AbortSignal,
+	workspaceDir: string | undefined,
+	env: NodeJS.ProcessEnv,
 ): Promise<ProgramProbe> => {
 	const spec = specs[runner];
+	let command: string = spec.command;
+	let spawnEnv: NodeJS.ProcessEnv | undefined;
+	const blocked =
+		workspaceDir === undefined
+			? [confineRuntimeDir()]
+			: blockedLaunchRoots(workspaceDir);
+	const cwd = workspaceDir ?? process.cwd();
+	if (runner === "claude-code") {
+		const resolved = claudeCommand(workspaceDir, env);
+		if (!("command" in resolved)) return resolved;
+		command = resolved.command;
+		spawnEnv = withoutNodeStartup(
+			workspaceDir === undefined
+				? env
+				: envWithSafePath(env, workspaceDir, blocked),
+		);
+	}
 	const version = await runChecked(
 		run,
-		spec.command,
+		command,
 		spec.versionArgs,
 		versionTimeoutMs,
 		signal,
+		spawnEnv,
+		cwd,
+		blocked,
 	);
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") return notReady(runner, false, "timeout");
@@ -277,12 +354,18 @@ const probeOne = async (
 			? missingProbe(runner)
 			: notReady(runner, true, "broken");
 	}
+	if (runner === "claude-code" && !claudeVersionSupported(textOf(version))) {
+		return outdatedClaude();
+	}
 	const auth = await runChecked(
 		run,
-		spec.command,
+		command,
 		spec.authArgs,
 		authTimeoutMs,
 		signal,
+		spawnEnv,
+		cwd,
+		blocked,
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") return notReady(runner, true, "timeout");
@@ -297,15 +380,23 @@ const probeOne = async (
 export const probePrograms = async (
 	signal: AbortSignal,
 	run: ProbeCommand = runProbeCommand,
+	options?: { workspaceDir?: string; env?: NodeJS.ProcessEnv },
 ): Promise<MachineProgramsReport["programs"]> => {
 	const programs: MachineProgramsReport["programs"] = {
 		"claude-code": missingProbe("claude-code"),
 		codex: missingProbe("codex"),
 		cursor: missingProbe("cursor"),
 	};
+	const env = options?.env ?? process.env;
 	await Promise.all(
 		runnerOrder.map(async (runner) => {
-			programs[runner] = await probeOne(runner, run, signal);
+			programs[runner] = await probeOne(
+				runner,
+				run,
+				signal,
+				options?.workspaceDir,
+				env,
+			);
 		}),
 	);
 	return programs;

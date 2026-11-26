@@ -44,6 +44,27 @@ const createProfile = async (prefix: string): Promise<Profile> => ({
 	dir: mkdtempSync(join(tmpdir(), prefix)),
 });
 
+const removeDir = async (dir: string) => {
+	let last: unknown;
+	for (let attempt = 0; attempt < 25; attempt += 1) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			return;
+		} catch (error) {
+			last = error;
+			const code =
+				error instanceof Error && "code" in error
+					? (error as NodeJS.ErrnoException).code
+					: undefined;
+			if (code !== "ENOTEMPTY" && code !== "EBUSY" && code !== "EPERM") {
+				throw error;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+	}
+	throw last;
+};
+
 const launchArgs = (profile: Profile) => [
 	"e2e/desktop-main.ts",
 	`--user-data-dir=${profile.dir}`,
@@ -111,8 +132,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
 	await desktop?.close();
-	if (shared !== undefined)
-		rmSync(shared.dir, { recursive: true, force: true });
+	if (shared !== undefined) await removeDir(shared.dir);
 });
 
 const TitleBar = z.object({
@@ -417,6 +437,6 @@ test("quitting during a run ends the run and frees the data for the next start",
 			await running.close();
 			await exited;
 		}
-		rmSync(profile.dir, { recursive: true, force: true });
+		await removeDir(profile.dir);
 	}
 });

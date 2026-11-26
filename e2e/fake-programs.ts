@@ -49,7 +49,7 @@ const codexRun = [
 
 export const fakePrograms = {
 	claude: [
-		{ argv: ["--version"], stdout: ["2.1.0 (Claude Code)"] },
+		{ argv: ["--version"], stdout: ["2.1.295 (Claude Code)"] },
 		{
 			argv: ["auth", "status"],
 			stdout: [JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })],

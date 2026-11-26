@@ -7,17 +7,20 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir } from "../testing.ts";
 import {
 	agentDomains,
 	agentEnvironment,
+	confineRuntimeDir,
 	fileToolVerdict,
 	hiddenFromCommands,
 	prepareScratchDir,
 	sandboxFor,
 	scratchDirFor,
+	VariableName,
 } from "./confine.ts";
 
 const layout = () => {
@@ -177,6 +180,25 @@ test("a file tool call whose path cannot be read is refused, and other tools are
 	assert.equal(allowed("Bash", { command: "cat ~/.ssh/id_rsa" }), true);
 });
 
+test("file tools cannot change the confinement hook even when its directory is inside the working directory", () => {
+	const runtime = confineRuntimeDir();
+	mkdirSync(runtime, { recursive: true });
+	const hook = join(runtime, "run-hook.sh");
+	const verdict = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: hook },
+		workspace: homedir(),
+	});
+	assert.equal(verdict.allowed, false);
+	if (!verdict.allowed) assert.match(verdict.reason, /file tools/);
+	const read = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: hook },
+		workspace: homedir(),
+	});
+	assert.equal(read.allowed, false);
+});
+
 test("the sandbox hides the home and data directories, reopens the working directory and tool installs, and reaches only listed domains", () => {
 	const root = realpathSync(tempDir());
 	const home = join(root, "home");
@@ -214,6 +236,21 @@ test("the sandbox hides the home and data directories, reopens the working direc
 	assert.equal(sandbox.network?.strictAllowlist, true);
 });
 
+test("a startup variable cannot be named as one the agent may read", () => {
+	assert.equal(VariableName.safeParse("NPM_TOKEN").success, true);
+	assert.equal(VariableName.safeParse("NODE_OPTIONS").success, false);
+	assert.equal(VariableName.safeParse("ld_preload").success, false);
+	assert.equal(VariableName.safeParse("DYLD_INSERT_LIBRARIES").success, false);
+	assert.equal(
+		VariableName.safeParse("DYLD_VERSIONED_LIBRARY_PATH").success,
+		false,
+	);
+	assert.equal(
+		VariableName.safeParse("DYLD_VERSIONED_FRAMEWORK_PATH").success,
+		false,
+	);
+});
+
 test("commands see the variables that find tools and the ones the operator names, and nothing else the agent's process inherited", () => {
 	const env = agentEnvironment(
 		{
@@ -229,10 +266,10 @@ test("commands see the variables that find tools and the ones the operator names
 		"/scratch/abc",
 	);
 
-	assert.deepEqual(hiddenFromCommands(env, ["NODE_OPTIONS"]), [
+	assert.deepEqual(hiddenFromCommands(env, ["DATABASE_URL"]), [
 		"ANTHROPIC_API_KEY",
 		"GITHUB_TOKEN",
-		"DATABASE_URL",
+		"NODE_OPTIONS",
 	]);
 	assert.deepEqual(
 		sandboxFor({
@@ -242,14 +279,14 @@ test("commands see the variables that find tools and the ones the operator names
 				denyRead: [],
 				allowRead: [],
 				allowDomains: [],
-				allowEnv: ["NODE_OPTIONS"],
+				allowEnv: ["DATABASE_URL"],
 			},
 			env,
 		}).credentials?.envVars,
 		[
 			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
 			{ name: "GITHUB_TOKEN", mode: "deny" },
-			{ name: "DATABASE_URL", mode: "deny" },
+			{ name: "NODE_OPTIONS", mode: "deny" },
 		],
 	);
 });

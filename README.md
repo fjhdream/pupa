@@ -6,7 +6,7 @@ Pupa 把每个交付做成一个群。人和 agent 在同一条消息流里说�
 
 ## 运行
 
-你需要 Node 24 或更高版本和 pnpm。服务器上的 Agent 还需要服务器上已登录的 Claude Code。
+你需要 Node 24 或更高版本和 pnpm。服务器上的 Agent 还需要服务器 PATH 上已登录的 Claude Code（命令 `claude`，2.1.295 或更高）。
 
 ```sh
 pnpm install
@@ -106,7 +106,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 ## 在自己的电脑上运行 Agent
 
-那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个可以都装。机器程序会按 Agent 的程序分别调用。
+那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code（命令 `claude`，2.1.295 或更高）、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个都从 PATH 解析，可以都装。机器程序会按 Agent 的程序分别调用 PATH 上的同名命令。换掉其中一个命令，下一次运行就会换成新的程序。
 
 1. 在 Pupa 里点侧栏的「我的机器」，填机器名称，点「添加机器」。
 2. 对话框显示「启动命令」和「令牌」。令牌只显示这一次。关掉对话框前先复制好。
@@ -156,7 +156,7 @@ pnpm app:pack
 - 它要读 `DATABASE_URL`。从 Finder 打开时，把这个变量写在登录 shell 的配置文件里。
 - 邀请链接和机器的启动命令里带着应用当前的地址。所以它们只在这台电脑上能用。应用重启换了端口后，链接里的地址就打不开了。要和别人一起用 Pupa，用 `pnpm start`。见[让其他电脑访问](#让其他电脑访问)。
 - 数据在 `~/Library/Application Support/Pupa/data/`。日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
-- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以 agent 能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到。见[Agent 能碰到什么](docs/agents.md#agent-能碰到什么)。
+- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以服务能找到 PATH 上的 `claude`，agent 也能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到。见[Agent 能碰到什么](docs/agents.md#agent-能碰到什么)。
 - 从终端启动时，应用直接用终端的环境。
 - `PUPA_DATA_DIR`、`DATABASE_URL`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。数据目录里不再放数据库，只放自动创建的工作目录。
 - 关闭窗口不会退出应用。正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。

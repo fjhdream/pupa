@@ -17,8 +17,27 @@ import {
 	resolve,
 	sep,
 } from "node:path";
-import type { SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+
+export type SandboxSettings = {
+	enabled: boolean;
+	failIfUnavailable: boolean;
+	autoAllowBashIfSandboxed: boolean;
+	allowUnsandboxedCommands: boolean;
+	filesystem: {
+		denyRead: string[];
+		allowRead: string[];
+		allowWrite: string[];
+		denyWrite?: string[];
+	};
+	network: {
+		allowedDomains: string[];
+		strictAllowlist: boolean;
+	};
+	credentials: {
+		envVars: { name: string; mode: "deny" }[];
+	};
+};
 
 export const ReadablePath = z
 	.string()
@@ -39,12 +58,33 @@ export const AllowedDomain = z
 
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// These execute code before Claude's sandbox or the confinement hook starts.
+// Allowing one would put it back into the process that was stripped of it.
+export const unsandboxedStartupVariables = new Set([
+	"node_options",
+	"node_path",
+	"ld_preload",
+	"ld_library_path",
+	"ld_audit",
+	"dyld_insert_libraries",
+	"dyld_library_path",
+	"dyld_framework_path",
+	"dyld_fallback_library_path",
+	"dyld_fallback_framework_path",
+	"dyld_versioned_library_path",
+	"dyld_versioned_framework_path",
+]);
+
 export const VariableName = z
 	.string()
 	.trim()
 	.regex(
 		variableName,
-		"must be the name of an environment variable such as NODE_OPTIONS",
+		"must be the name of an environment variable such as NPM_TOKEN",
+	)
+	.refine(
+		(name) => !unsandboxedStartupVariables.has(name.toLowerCase()),
+		"cannot be NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable, because those run code before the sandbox",
 	);
 
 export type Isolation = {
@@ -147,12 +187,35 @@ const namesAlong = (path: string): string[] => {
 	return names;
 };
 
+export const confineRuntimeDir = () =>
+	join(homedir(), ".pupa", "confine-runtime");
+
+const withinDir = (root: string, path: string) =>
+	path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+const runtimeRoots = () => {
+	const named = confineRuntimeDir();
+	const real = realOf(named);
+	return real !== undefined && real !== named ? [named, real] : [named];
+};
+
+const inConfineRuntime = (path: string) =>
+	runtimeRoots().some((root) => withinDir(root, path));
+
 export const scratchDirFor = (workspaceDir: string) =>
 	join(
 		realOrSelf(tmpdir()),
 		"pupa-agent",
 		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
 	);
+
+// The sandbox lets the agent write the scratch directory, so a later launch
+// must not treat programs placed there as trusted.
+export const blockedLaunchRoots = (workspaceDir: string) => [
+	workspaceDir,
+	scratchDirFor(workspaceDir),
+	confineRuntimeDir(),
+];
 
 export const sandboxFor = ({
 	workspaceDir,
@@ -412,6 +475,13 @@ const verdictFor = (
 	const named = isAbsolute(path) ? path : join(workspace, path);
 	const real = realOf(named);
 	if (real === undefined) return outside;
+	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
+		return {
+			allowed: false,
+			reason:
+				"Pupa does not let the agent change the program that checks its file tools.",
+		};
+	}
 	const within = relative(workspace, real);
 	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
 		return outside;

@@ -18,7 +18,7 @@ import {
 import type { RunStep } from "../shared/events.ts";
 import type { RunId } from "../shared/ids.ts";
 import { MachineConnectionId } from "../shared/ids.ts";
-import { ProbeAbortedError, probePrograms } from "./probe.ts";
+import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
@@ -208,8 +208,12 @@ export const runMachine = async ({
 	log,
 	signal,
 	retryDelaysMs = defaultRetryDelaysMs,
-	probe = probePrograms,
+	probe,
 }: MachineOptions): Promise<void> => {
+	const check =
+		probe ??
+		((stop: AbortSignal) =>
+			probePrograms(stop, runProbeCommand, { workspaceDir }));
 	const authorization = `Bearer ${token}`;
 	const jobs = new Map<RunId, AbortController>();
 	const settling = new Set<Promise<void>>();
@@ -427,7 +431,7 @@ export const runMachine = async ({
 		const stop = AbortSignal.any([signal, connection.signal]);
 		let programs: MachineProgramsReport["programs"];
 		try {
-			programs = await probe(stop);
+			programs = await check(stop);
 		} catch (error) {
 			if (stop.aborted || error instanceof ProbeAbortedError) return;
 			log.error("machine.probe_failed", { error });

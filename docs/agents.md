@@ -8,13 +8,13 @@
 
 添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
 
-- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器上登录的 Claude Code，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
-- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑上已经登录的 Codex CLI 或 Cursor CLI（命令是 `agent`）。
+- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器 PATH 上的 `claude` 和服务器上的登录，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
+- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑 PATH 上已经登录的 `codex` 和 `agent`。
 - 选你的一台机器时，Agent 在启动机器程序时指定的目录里工作。每个人只能选自己添加的机器。这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](#连接门禁)。还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
 
 ## 连接门禁
 
-机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex 和 Cursor。检查用的就是之后会执行的命令。
+机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex 和 Cursor。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex` 或 `agent`，下一次检查和下一次运行都会换成新的程序。
 
 | 程序        | 有没有安装         | 登没登录             |
 | ----------- | ------------------ | -------------------- |
@@ -22,17 +22,17 @@
 | Codex       | `codex --version`  | `codex login status` |
 | Cursor      | `agent --version`  | `agent status`       |
 
-Cursor 的命令是 `agent`，和运行时用的是同一个。
+三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES` 和带版本号的 `DYLD_VERSIONED_LIBRARY_PATH` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。Windows 上 `.cmd` 要执行的程序如果落在工作目录或临时目录里，这份 `.cmd` 也不会被启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 
 - 正在检查。还没出结果。这台机器先不接任务。
-- 可以正常使用。命令在，而且 CLI 报告已经登录。
-- 还不能用。没安装、没登录，或这次没能确认登录。旁边写着已安装或未安装、已登录或未登录，以及要安装、登录，还是重新连接。
+- 可以正常使用。命令在，而且 CLI 报告已经登录。Claude Code 还要是 2.1.295 或更高。再低的版本要么不认识运行时用的 `--permission-prompts`，会在任务开始前退出，要么在路径检查的钩子起不来时仍放行文件工具。
+- 还不能用。没安装、没登录、版本太旧，或这次没能确认登录。旁边写着已安装或未安装、已登录或未登录，以及要安装、登录、升级，还是重新连接。版本太旧时，说明里写着要升级到 2.1.295 或更高。
 
 三个程序分开算。通过的可以添加，也可以被 @。没通过的不能添加。@ 它的消息发不出去，输入框说明原因。
 
-服务器上的 Claude Code 不在这次检查里。它仍由服务器上的登录运行。
+服务器上的 Claude Code 不在这次检查里。它仍用服务器 PATH 上的 `claude` 和服务器上的登录。服务器和桌面应用在派任务前也会看版本，低于 2.1.295 就直接失败，不会在钩子起不来时放行文件工具。
 
 检查只看 CLI 自己的登录状态，不会为了探测去开一次模型会话。退出码是 0 本身不算已登录。看不出登录与否、不认识子命令，或检查超时，都算还不能用。连上之后如果又退出登录，要等机器程序重新连接才会再查。
 
@@ -40,7 +40,7 @@ Cursor 的命令是 `agent`，和运行时用的是同一个。
 
 ## Agent 怎么运行
 
-- Claude Code 是一次 Claude Agent SDK 会话，使用它所在电脑上的 Claude Code 登录。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。后两个只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
+- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。三个都用那台电脑 PATH 上已经登录的命令。Codex 和 Cursor 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
 - Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里。机器上的 Agent 在启动机器程序的目录里，给了 `--dir` 时在它指定的目录里。
 - Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。同一台机器上的 Agent 共用一个目录。
@@ -75,20 +75,26 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 
 要让 Agent 多读一些路径、多连一些域名或多读几个环境变量，在服务器上设环境变量，在机器上加参数：
 
-| 服务器和桌面应用           | 机器程序                | 含义                                                                     |
-| -------------------------- | ----------------------- | ------------------------------------------------------------------------ |
-| `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                     |
-| `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。 |
-| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NODE_OPTIONS`。                  |
+| 服务器和桌面应用           | 机器程序                | 含义                                                                                                                         |
+| -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                                                                         |
+| `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。                                                     |
+| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NPM_TOKEN`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和动态库加载变量不能写在这里。 |
 
 环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。`--allow-read`、`--allow-domain` 和 `--allow-env` 只作用于 Claude Code。
 
 ```sh
-PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
-pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
+PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NPM_TOKEN pnpm start
+pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NPM_TOKEN
 ```
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
+
+### Claude Code
+
+Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+
+这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 
 ### Codex
 

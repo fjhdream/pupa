@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { scratchDirFor } from "../server/runners/confine.ts";
 import {
 	ProbeAbortedError,
 	type ProbeCommand,
@@ -31,7 +41,7 @@ const scripted = (
 
 test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are reported separately", async () => {
 	const { run, calls } = scripted({
-		"claude --version": exited(0, "2.1.0"),
+		"claude --version": exited(0, "2.1.295 (Claude Code)"),
 		"claude auth status": exited(
 			0,
 			JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }),
@@ -59,7 +69,7 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 
 test("login text is not enough when the status JSON says logged out", async () => {
 	const { run } = scripted({
-		"claude --version": exited(0, "2.1.0"),
+		"claude --version": exited(0, "2.1.300"),
 		"claude auth status": exited(
 			0,
 			`logged in\n${JSON.stringify({ loggedIn: false })}`,
@@ -79,6 +89,25 @@ test("login text is not enough when the status JSON says logged out", async () =
 	assert.match(programs.cursor.hint ?? "", /没能确认 Cursor 是否已登录/);
 });
 
+test("a Claude Code older than 2.1.295 stays not ready and is not asked to log in", async () => {
+	const { run, calls } = scripted({
+		"claude --version": exited(0, "2.1.294 (Claude Code)"),
+		"codex --version": exited(0, "codex 0.1.0"),
+		"codex login status": exited(0, "Logged in using ChatGPT"),
+		"agent --version": exited(0, "1.0.0"),
+		"agent status": exited(0, JSON.stringify({ loggedIn: true })),
+	});
+
+	const programs = await probePrograms(new AbortController().signal, run);
+
+	assert.equal(programs["claude-code"].installed, true);
+	assert.equal(programs["claude-code"].loggedIn, false);
+	assert.match(programs["claude-code"].hint ?? "", /2\.1\.295/);
+	assert.equal(calls.includes("claude auth status"), false);
+	assert.equal(programs.codex.loggedIn, true);
+	assert.equal(programs.cursor.loggedIn, true);
+});
+
 test("a version timeout and an auth timeout both stay not ready", async () => {
 	const { run } = scripted({
 		"claude --version": { kind: "timeout" },
@@ -96,6 +125,99 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 	assert.match(programs.codex.hint ?? "", /超时/);
 	assert.equal(programs.cursor.installed, false);
 	assert.match(programs.cursor.hint ?? "", /没有安装 Cursor/);
+});
+
+test("the probe runs the claude outside the workspace, not one placed inside it", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const insideBin = join(workspace, "bin");
+	mkdirSync(insideBin);
+	const write = (dir: string, version: string) => {
+		const bin = join(dir, "claude");
+		writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, {
+			mode: 0o755,
+		});
+		chmodSync(bin, 0o755);
+	};
+	write(insideBin, "9.9.9");
+	write(outside, "2.1.295");
+	const calls: string[] = [];
+	const run: ProbeCommand = async ({ command, args }) => {
+		calls.push([command, ...args].join(" "));
+		if (command === join(outside, "claude") && args[0] === "--version") {
+			return exited(0, "2.1.295 (Claude Code)");
+		}
+		if (
+			command === join(outside, "claude") &&
+			args.join(" ") === "auth status"
+		) {
+			return exited(0, JSON.stringify({ loggedIn: true }));
+		}
+		if (command === "codex" || command === "agent") return { kind: "missing" };
+		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${insideBin}${delimiter}${outside}` },
+		});
+		assert.equal(programs["claude-code"].loggedIn, true);
+		assert.equal(programs["claude-code"].hint, null);
+		assert.equal(
+			calls.some((call) => call.startsWith(insideBin)),
+			false,
+		);
+		assert.ok(calls.some((call) => call.startsWith(join(outside, "claude"))));
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("the probe skips a claude placed in the agent scratch directory", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const scratchBin = join(scratchDirFor(workspace), "bin");
+	mkdirSync(scratchBin, { recursive: true });
+	const write = (dir: string, version: string) => {
+		const bin = join(dir, "claude");
+		writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, {
+			mode: 0o755,
+		});
+		chmodSync(bin, 0o755);
+	};
+	write(scratchBin, "9.9.9");
+	write(outside, "2.1.295");
+	const calls: string[] = [];
+	const run: ProbeCommand = async ({ command, args }) => {
+		calls.push([command, ...args].join(" "));
+		if (command === join(outside, "claude") && args[0] === "--version") {
+			return exited(0, "2.1.295 (Claude Code)");
+		}
+		if (
+			command === join(outside, "claude") &&
+			args.join(" ") === "auth status"
+		) {
+			return exited(0, JSON.stringify({ loggedIn: true }));
+		}
+		if (command === "codex" || command === "agent") return { kind: "missing" };
+		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${scratchBin}${delimiter}${outside}` },
+		});
+		assert.equal(programs["claude-code"].loggedIn, true);
+		assert.equal(
+			calls.some((call) => call.startsWith(scratchBin)),
+			false,
+		);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
+	}
 });
 
 test("an aborted probe does not report a guess", async () => {

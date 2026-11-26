@@ -43,7 +43,7 @@
 - 文件工具的路径检查和工具的实际读写是先后两步。如果在两步之间，路径被换成了指向工作目录外的链接，钩子发现不了。shell 命令不受这个影响。它们始终在沙箱里。
 - shell 命令读得到主目录和数据目录以外的地方，例如 `/etc`，以及管理员放在这些地方的其他交付的工作目录。
 - 数据目录放在某个交付的工作目录里面时，这个交付的 Agent 能读到它，包括其他交付自动新建的工作目录。默认的 `./data` 在 Pupa 的代码目录里。所以不要把 Pupa 的代码目录当作交付的工作目录。
-- 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。
+- 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和动态库加载变量不能放行，写上时程序会拒绝启动。
 - Agent 不走你设的网络代理。运行它的电脑要能直接连上 Claude 的服务。
 - Agent 能改项目里的代码和脚本。之后有人运行这些代码时，代码以那个人的权限运行，不在沙箱里。
 - @ 一个 Agent 会花它所在电脑上对应程序的额度。服务器上的 Agent 只有 Claude Code，花服务器的 Claude 额度。机器上的 Agent 花机器主人的 Claude、Codex 或 Cursor 额度，看添加时选的程序。
@@ -70,7 +70,7 @@
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
-- `src/server/runners/claude-code.ts` 对接 Claude Code。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱和文件工具的路径检查。
+- `src/server/runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。

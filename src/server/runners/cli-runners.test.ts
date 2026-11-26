@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
+import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
+import { type Isolation, scratchDirFor } from "./confine.ts";
 import { createCursorRunner } from "./cursor.ts";
 
 const request = (model: RunRequest["model"]): RunRequest => ({
@@ -20,12 +36,23 @@ const scripted = (
 	stderr = "",
 ): {
 	run: CommandRun;
-	seen: { args: readonly string[]; cwd: string; input: string };
+	seen: {
+		command: string;
+		args: readonly string[];
+		cwd: string;
+		input: string;
+	};
 } => {
-	const captured = { args: [] as readonly string[], cwd: "", input: "" };
+	const captured = {
+		command: "",
+		args: [] as readonly string[],
+		cwd: "",
+		input: "",
+	};
 	return {
 		seen: captured,
-		run: async ({ args, cwd, input, onLine }) => {
+		run: async ({ command, args, cwd, input, onLine }) => {
+			captured.command = command;
 			captured.args = args;
 			captured.cwd = cwd;
 			captured.input = input;
@@ -34,6 +61,15 @@ const scripted = (
 		},
 	};
 };
+
+const isolation: Isolation = {
+	denyRead: [],
+	allowRead: [],
+	allowDomains: [],
+	allowEnv: [],
+};
+
+const workspace = () => mkdtempSync(join(tmpdir(), "pupa-claude-work-"));
 
 test("codex maps command progress and the final message, and stays inside the workspace", async () => {
 	const steps: unknown[] = [];
@@ -227,6 +263,659 @@ test("a long cursor prompt stays on stdin and off the command line", async () =>
 		cursor.seen.args.some((arg) => arg.length > 32_000),
 		false,
 	);
+});
+
+test("claude maps tool progress and the reply from the CLI on PATH", async () => {
+	const root = workspace();
+	writeFileSync(join(root, "CLAUDE.md"), "The codeword is river.\n");
+	const steps: unknown[] = [];
+	const claude = scripted([
+		JSON.stringify({
+			type: "assistant",
+			message: {
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_01",
+						name: "Read",
+						input: { file_path: "CLAUDE.md" },
+					},
+				],
+			},
+		}),
+		JSON.stringify({
+			type: "user",
+			message: {
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "toolu_01" }],
+			},
+		}),
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Read the notes.",
+		}),
+	]);
+	let notes = "";
+	let settingsText = "";
+	const run: CommandRun = async (options) => {
+		const append =
+			options.args[options.args.indexOf("--append-system-prompt-file") + 1];
+		notes = readFileSync(append ?? "", "utf8");
+		const settingsPath =
+			options.args[options.args.indexOf("--settings") + 1] ?? "";
+		assert.equal(isAbsolute(settingsPath), true);
+		assert.equal(settingsPath.includes("{"), false);
+		settingsText = readFileSync(settingsPath, "utf8");
+		return claude.run(options);
+	};
+	try {
+		const reply = await createClaudeCodeRunner(isolation, { run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "You are the agent in this room.",
+			},
+			(step) => steps.push(step),
+		);
+		assert.deepEqual(reply, { reply: "Read the notes." });
+		assert.deepEqual(steps, [
+			{ kind: "tool", callId: "toolu_01", tool: "Read", summary: "CLAUDE.md" },
+			{ kind: "tool-result", callId: "toolu_01", ok: true },
+		]);
+		assert.equal(claude.seen.command, "claude");
+		assert.equal(claude.seen.cwd, realpathSync(root));
+		assert.equal(claude.seen.input, "Ship the fix.");
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("Ship the fix.")),
+			false,
+		);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("You are the agent")),
+			false,
+		);
+		assert.ok(claude.seen.args.includes("--print"));
+		assert.ok(claude.seen.args.includes("stream-json"));
+		assert.ok(claude.seen.args.includes("--verbose"));
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-mode") + 1],
+			"auto",
+		);
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-prompts") + 1],
+			"none",
+		);
+		assert.ok(claude.seen.args.includes("--no-session-persistence"));
+		assert.ok(claude.seen.args.includes("--strict-mcp-config"));
+		assert.ok(claude.seen.args.includes("--setting-sources="));
+		assert.ok(claude.seen.args.includes("claude-haiku-5-5"));
+		assert.equal(
+			claude.seen.args.includes("--dangerously-skip-permissions"),
+			false,
+		);
+		const settingsPath =
+			claude.seen.args[claude.seen.args.indexOf("--settings") + 1] ?? "";
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("disableClaudeAiConnectors")),
+			false,
+		);
+		const settings = JSON.parse(settingsText);
+		assert.equal(settings.disableClaudeAiConnectors, true);
+		assert.equal(settings.sandbox.enabled, true);
+		assert.equal(settings.sandbox.failIfUnavailable, true);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		const hook = settings.hooks.PreToolUse[0].hooks[0];
+		const workspacePath = realpathSync(root);
+		assert.ok(relative(workspacePath, settingsPath).startsWith(".."));
+		const script = String(hook.args[0]);
+		assert.equal(hook.command, process.execPath);
+		assert.equal(isAbsolute(script), true);
+		assert.ok(script.endsWith(`${join("confine-runtime", "confine-hook.ts")}`));
+		assert.ok(relative(workspacePath, script).startsWith(".."));
+		assert.equal(hook.onFailure, "block");
+		assert.deepEqual(hook.args, [script, workspacePath]);
+		assert.ok(settings.sandbox.filesystem.denyWrite.includes(dirname(script)));
+		const denied = spawnSync(process.execPath, [script, workspacePath], {
+			input: JSON.stringify({
+				hook_event_name: "PreToolUse",
+				tool_name: "Write",
+				tool_input: { file_path: script },
+			}),
+			encoding: "utf8",
+		});
+		assert.equal(denied.status, 0);
+		assert.equal(
+			JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision,
+			"deny",
+		);
+		const append =
+			claude.seen.args[
+				claude.seen.args.indexOf("--append-system-prompt-file") + 1
+			];
+		assert.equal(typeof append, "string");
+		assert.match(notes, /You are the agent in this room/);
+		assert.match(notes, /The codeword is river/);
+		assert.ok(
+			settings.sandbox.filesystem.denyRead.includes(dirname(append ?? "")),
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a large claude settings list stays in a file and off the command line", async () => {
+	const root = workspace();
+	const allowRead = Array.from(
+		{ length: 200 },
+		(_, index) => `/opt/datasets/${"p".repeat(40)}-${index}`,
+	);
+	let commandLine = "";
+	let settingsText = "";
+	const run: CommandRun = async ({ args, onLine }) => {
+		commandLine = args.join(" ");
+		const settingsPath = args[args.indexOf("--settings") + 1] ?? "";
+		settingsText = readFileSync(settingsPath, "utf8");
+		onLine(
+			JSON.stringify({
+				type: "result",
+				subtype: "success",
+				is_error: false,
+				result: "ok",
+			}),
+		);
+		return { code: 0, stderr: "" };
+	};
+	try {
+		await createClaudeCodeRunner({ ...isolation, allowRead }, { run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.ok(settingsText.length > 8_191);
+		assert.match(settingsText, /\/opt\/datasets\//);
+		assert.ok(commandLine.length < 8_191);
+		assert.equal(commandLine.includes("/opt/datasets/"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a long claude prompt stays on stdin and off the command line", async () => {
+	const root = workspace();
+	const prompt = "x".repeat(140_000);
+	const claude = scripted([
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Done.",
+		}),
+	]);
+	try {
+		await createClaudeCodeRunner(isolation, { run: claude.run })(
+			{ ...request("claude-haiku-5-5"), workspaceDir: root, prompt },
+			() => {},
+		);
+		assert.equal(claude.seen.input, prompt);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.length > 32_000),
+			false,
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a result that says the sandbox could not start fails the run", async () => {
+	const root = workspace();
+	const claude = scripted([
+		JSON.stringify({
+			type: "result",
+			subtype: "error_during_execution",
+			is_error: true,
+			errors: ["Sandbox required but unavailable: bubblewrap is missing."],
+			startup_failure_reason: "sandbox_required_unavailable",
+		}),
+	]);
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run: claude.run })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "sandbox-unavailable");
+				assert.match(error.failure.detail, /bubblewrap is missing/);
+				return true;
+			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("an error result closes the session, removes its prompt file, and stops the command", async () => {
+	const root = workspace();
+	let promptFile = "";
+	let stopped = false;
+	const run: CommandRun = ({ args, signal, onLine }) =>
+		new Promise((resolve) => {
+			promptFile = args[args.indexOf("--append-system-prompt-file") + 1] ?? "";
+			onLine(
+				JSON.stringify({
+					type: "result",
+					subtype: "error_during_execution",
+					is_error: true,
+					errors: ["Sandbox required but unavailable: bubblewrap is missing."],
+					startup_failure_reason: "sandbox_required_unavailable",
+				}),
+			);
+			const timer = setTimeout(() => {
+				resolve({ code: null, stderr: "the session was not closed" });
+			}, 1_000);
+			signal.addEventListener("abort", () => {
+				clearTimeout(timer);
+				stopped = true;
+				resolve({ code: null, stderr: "" });
+			});
+		});
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "sandbox-unavailable");
+				return true;
+			},
+		);
+		assert.equal(stopped, true);
+		assert.notEqual(promptFile, "");
+		assert.equal(existsSync(promptFile), false);
+		assert.equal(existsSync(dirname(promptFile)), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a missing claude command fails the run and names Claude Code", async () => {
+	const root = workspace();
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { command: "pupa-missing-claude" })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "agent");
+				assert.match(error.failure.detail, /Claude Code/);
+				assert.match(error.failure.detail, /pupa-missing-claude/);
+				return true;
+			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+const writeClaude = (dir: string, marker: string) => {
+	const bin = join(dir, "claude");
+	writeFileSync(
+		bin,
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+printf '%s\\n' "$0" > ${shellQuote(join(dir, "command"))}
+printf '%s\\n' "$@" > ${shellQuote(join(dir, "argv"))}
+cat > ${shellQuote(join(dir, "stdin"))}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: marker }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(bin, 0o755);
+};
+
+test("the claude command on PATH is what runs, and replacing it changes the run", async () => {
+	const root = workspace();
+	const first = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const replacement = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	writeClaude(first, "first-claude");
+	writeClaude(replacement, "replacement-claude");
+	const base = process.env.PATH ?? "";
+	const runAt = (dir: string) =>
+		createClaudeCodeRunner(isolation, {
+			env: { ...process.env, PATH: `${dir}${delimiter}${base}` },
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "Room rules.",
+			},
+			() => {},
+		);
+	try {
+		const started = await runAt(first);
+		assert.deepEqual(started, { reply: "first-claude" });
+		const argv = readFileSync(join(first, "argv"), "utf8");
+		assert.match(argv, /--print/);
+		assert.match(argv, /stream-json/);
+		assert.equal(argv.includes("Ship the fix."), false);
+		assert.equal(argv.includes("Room rules."), false);
+		assert.equal(readFileSync(join(first, "stdin"), "utf8"), "Ship the fix.");
+		const command = readFileSync(join(first, "command"), "utf8").trim();
+		assert.equal(command.includes("claude-agent-sdk"), false);
+		assert.equal(command === "claude" || command.endsWith("/claude"), true);
+
+		const swapped = await runAt(replacement);
+		assert.deepEqual(swapped, { reply: "replacement-claude" });
+		const nextCommand = readFileSync(
+			join(replacement, "command"),
+			"utf8",
+		).trim();
+		assert.equal(nextCommand.includes(first), false);
+		assert.equal(nextCommand.includes("claude-agent-sdk"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(first, { recursive: true, force: true });
+		rmSync(replacement, { recursive: true, force: true });
+	}
+});
+
+test("a claude executable inside the workspace is not launched", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const insideBin = join(root, "bin");
+	mkdirSync(insideBin);
+	writeClaude(insideBin, "inside-claude");
+	writeClaude(outside, "outside-claude");
+	const base = process.env.PATH ?? "";
+	const env = {
+		...process.env,
+		PATH: `${insideBin}${delimiter}${outside}${delimiter}${base}`,
+	};
+	try {
+		const reply = await createClaudeCodeRunner(isolation, { env })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-claude" });
+		assert.equal(existsSync(join(insideBin, "command")), false);
+
+		writeFileSync(join(outside, "claude"), "");
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, {
+				env: { ...process.env, PATH: insideBin },
+			})(
+				{
+					...request("claude-haiku-5-5"),
+					workspaceDir: root,
+					systemPrompt: "",
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /工作目录/);
+				return true;
+			},
+		);
+		assert.equal(existsSync(join(insideBin, "command")), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a claude executable in the agent scratch directory is not launched", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const scratch = scratchDirFor(root);
+	const scratchBin = join(scratch, "bin");
+	mkdirSync(scratchBin, { recursive: true });
+	writeClaude(scratchBin, "scratch-claude");
+	const pathFile = join(root, "path.txt");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+printf '%s' "$PATH" > ${shellQuote(pathFile)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "outside-claude" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${scratchBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-claude" });
+		assert.equal(existsSync(join(scratchBin, "command")), false);
+		assert.equal(readFileSync(pathFile, "utf8").includes(scratch), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(scratch, { recursive: true, force: true });
+	}
+});
+
+test("a node executable inside the workspace is not used to start claude", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const insideBin = join(root, "bin");
+	mkdirSync(insideBin);
+	const marker = join(root, "who-ran");
+	writeFileSync(
+		join(insideBin, "node"),
+		`#!/bin/sh\nprintf '%s\\n' fake > ${shellQuote(marker)}\n`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(insideBin, "node"), 0o755);
+	const result = JSON.stringify({
+		type: "result",
+		subtype: "success",
+		is_error: false,
+		result: "outside-node",
+	});
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "real")'
+printf '%s\\n' ${shellQuote(result)}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${insideBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-node" });
+		assert.equal(readFileSync(marker, "utf8"), "real");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a node symlink that points into the workspace is not used to start claude", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const marker = join(root, "who-ran");
+	writeFileSync(
+		join(root, "node"),
+		`#!/bin/sh\nprintf '%s\\n' fake > ${shellQuote(marker)}\n`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(root, "node"), 0o755);
+	symlinkSync(join(root, "node"), join(outside, "node"));
+	const result = JSON.stringify({
+		type: "result",
+		subtype: "success",
+		is_error: false,
+		result: "outside-node",
+	});
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "real")'
+printf '%s\\n' ${shellQuote(result)}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-node" });
+		assert.equal(readFileSync(marker, "utf8"), "real");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("claude and its hook do not inherit NODE_OPTIONS", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const seen = join(root, "node-options");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+printf '%s' "$NODE_OPTIONS" > ${shellQuote(seen)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "checked" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				NODE_OPTIONS: "--require ./instrumentation.cjs",
+				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "checked" });
+		assert.equal(readFileSync(seen, "utf8"), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a claude older than 2.1.295 is not given the task", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const marker = join(root, "ran");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.294 (Claude Code)'
+  exit 0
+fi
+printf '%s\\n' ran > ${shellQuote(marker)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "should-not-run" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, {
+				env: {
+					...process.env,
+					PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+				},
+			})(
+				{
+					...request("claude-haiku-5-5"),
+					workspaceDir: root,
+					systemPrompt: "",
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /2\.1\.295/);
+				return true;
+			},
+		);
+		assert.equal(existsSync(marker), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
 });
 
 test("a missing cursor command fails the run and names Cursor", async () => {

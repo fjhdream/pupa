@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { mapSdkMessage } from "./claude-code.ts";
 
@@ -181,6 +186,62 @@ test("any other result throws an error that names the subtype", () => {
 		() => mapSdkMessage(result({ is_error: true, result: "API Error: 529" })),
 		/success \(is_error\): API Error: 529/,
 	);
+});
+
+const confineHook = fileURLToPath(
+	new URL("./confine-hook.ts", import.meta.url),
+);
+
+const runHook = (workspace: string, input: unknown) =>
+	spawnSync(process.execPath, [confineHook, workspace], {
+		input: JSON.stringify(input),
+		encoding: "utf8",
+	});
+
+test("the confine hook denies a file tool outside the working directory and allows one inside", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-hook-"));
+	const inside = join(workspace, "note.txt");
+	writeFileSync(inside, "hi");
+	try {
+		const denied = runHook(workspace, {
+			session_id: "session-1",
+			cwd: workspace,
+			hook_event_name: "PreToolUse",
+			tool_name: "Read",
+			tool_input: { file_path: join(tmpdir(), "outside.txt") },
+			tool_use_id: "toolu_01",
+		});
+		assert.equal(denied.status, 0);
+		const decision = JSON.parse(denied.stdout);
+		assert.equal(decision.hookSpecificOutput.hookEventName, "PreToolUse");
+		assert.equal(decision.hookSpecificOutput.permissionDecision, "deny");
+		assert.match(
+			decision.hookSpecificOutput.permissionDecisionReason,
+			/working directory/,
+		);
+
+		const allowed = runHook(workspace, {
+			hook_event_name: "PreToolUse",
+			tool_name: "Read",
+			tool_input: { file_path: inside },
+			tool_use_id: "toolu_02",
+		});
+		assert.equal(allowed.status, 0);
+		assert.equal(allowed.stdout, "");
+
+		const bash = runHook(workspace, {
+			hook_event_name: "PreToolUse",
+			tool_name: "Bash",
+			tool_input: { command: "pwd" },
+		});
+		assert.equal(bash.status, 0);
+		assert.equal(bash.stdout, "");
+
+		const broken = runHook(workspace, { tool_name: "Read" });
+		assert.equal(broken.status, 2);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+	}
 });
 
 test("a result that says the sandbox could not start fails the run for that reason", () => {

@@ -28,7 +28,6 @@
 		"app:pack": "vite build && node scripts/pack-desktop.ts"
 	},
 	"dependencies": {
-		"@anthropic-ai/claude-agent-sdk": "^0.3.331",
 		"@hono/node-server": "^2.1.11",
 		"hono": "^4.13.21",
 		"pg": "^8.23.1",
