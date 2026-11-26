@@ -129,9 +129,9 @@ const build = async (
 		sessions: createSessions({
 			store,
 			secure: options.publicUrl?.protocol === "https:",
-			onStart: (user) => localComputer?.signedIn(user),
-			onEnd: () => localComputer?.signedOut(),
-			onEnded: (userId) => localComputer?.signedOut(userId),
+			onStart: (user, session) => localComputer?.signedIn(user, session),
+			onEnd: (session) => localComputer?.signedOut({ session }),
+			onEnded: (userId) => localComputer?.signedOut({ user: userId }),
 		}),
 		machines,
 		scheduler,

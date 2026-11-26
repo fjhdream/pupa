@@ -23,8 +23,8 @@ export const createSessions = ({
 }: {
 	store: Store;
 	secure: boolean;
-	onStart?: (user: User) => void;
-	onEnd?: () => void;
+	onStart?: (user: User, session: SessionKey) => void;
+	onEnd?: (session: SessionKey) => void;
 	onEnded?: (userId: UserId) => void;
 }) => {
 	const cookieOptions: CookieOptions = {
@@ -58,6 +58,7 @@ export const createSessions = ({
 	return {
 		userOf,
 		userBy,
+		sessionOf: keyOf,
 		start: async (c: Context, user: User) => {
 			const replaced = keyOf(c);
 			if (replaced !== undefined) {
@@ -76,7 +77,7 @@ export const createSessions = ({
 				...cookieOptions,
 				maxAge: maxAgeSeconds,
 			});
-			onStart?.(user);
+			onStart?.(user, hashToken(token));
 		},
 		end: async (c: Context) => {
 			const key = keyOf(c);
@@ -85,7 +86,7 @@ export const createSessions = ({
 				closeStreams([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
-			onEnd?.();
+			if (key !== undefined) onEnd?.(key);
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			closeStreams(await store.deleteSessionsOf(userId, keep));

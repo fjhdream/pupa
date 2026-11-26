@@ -16,6 +16,7 @@ import {
 	DesktopReconnect,
 	MachineList,
 	paths,
+	Session,
 	SignedIn,
 	User,
 } from "../shared/api.ts";
@@ -173,19 +174,32 @@ test("opening a signed-in desktop connects this computer once and hides the toke
 		[machine.id],
 	);
 	assert.equal(afterLogin[0]?.online, true);
+	const firstCookie = api.cookie();
 	const loggedOut = await api.send(paths.logout, {
 		method: "POST",
 		body: "{}",
 	});
 	assert.equal(loggedOut.status, 204);
-	await eventually(async () => {
-		const machines = await machinesOf(other);
-		return (
-			machines.length === 1 &&
-			machines[0]?.id === machine.id &&
-			machines[0].online === false
-		);
-	}, "logout takes this computer offline");
+	await sleep(200);
+	const staying = await machinesOf(other);
+	assert.equal(staying[0]?.id, machine.id);
+	assert.equal(staying[0]?.online, true);
+	const stale = await fetch(new URL(paths.session, server.url), {
+		headers: { cookie: firstCookie ?? "" },
+	});
+	assert.equal(Session.parse(await stale.json()).state, "anonymous");
+	await sleep(200);
+	assert.equal((await machinesOf(other))[0]?.online, true);
+
+	const otherOut = await other.send(paths.logout, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(otherOut.status, 204);
+	await eventually(
+		() => lines.some((line) => line.includes("machine.disconnected")),
+		"the active session's logout stops the computer",
+	);
 
 	await signIn(other);
 	const restored = await readyMachine(other);
@@ -315,13 +329,13 @@ test("a sign-in that was waiting does not connect after sign-out", async () => {
 		isAdmin: true,
 	});
 	try {
-		link.signedIn(user);
+		link.signedIn(user, "session-a");
 		await eventually(
 			() => inserts === 1,
 			"the first sign-in creates a machine",
 		);
-		link.signedIn(user);
-		link.signedOut();
+		link.signedIn(user, "session-a");
+		link.signedOut({ session: "session-a" });
 		gates.shift()?.();
 		await new Promise((resolve) => setImmediate(resolve));
 		await new Promise((resolve) => setImmediate(resolve));
@@ -479,20 +493,16 @@ test("a rejected session or a password reset disconnects this computer", async (
 	const machine = await readyMachine(api);
 
 	const bare = await fetch(new URL(paths.session, server.url));
-	assert.equal((await bare.json()).state, "anonymous");
+	assert.equal(Session.parse(await bare.json()).state, "anonymous");
 	assert.equal((await machinesOf(api))[0]?.online, true);
 
 	const dead = await fetch(new URL(paths.session, server.url), {
 		headers: { cookie: `pupa_session=pss_${"b".repeat(43)}` },
 	});
-	assert.equal((await dead.json()).state, "anonymous");
-	await eventually(async () => {
-		const machines = await machinesOf(api);
-		return machines.length === 1 && machines[0]?.online === false;
-	}, "a rejected session stops the computer");
-
-	await api.send(paths.session);
-	assert.equal((await readyMachine(api)).id, machine.id);
+	assert.equal(Session.parse(await dead.json()).state, "anonymous");
+	await sleep(200);
+	assert.equal((await machinesOf(api))[0]?.online, true);
+	assert.equal((await machinesOf(api))[0]?.id, machine.id);
 
 	const resets = () =>
 		lines.filter((line) => line.includes("machine.disconnected")).length;

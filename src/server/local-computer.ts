@@ -20,6 +20,7 @@ import { MachineId, newId, UserId } from "../shared/ids.ts";
 import { hashToken, newToken } from "./auth.ts";
 import type { Logger } from "./log.ts";
 import type { Runners } from "./runs.ts";
+import type { SessionKey } from "./sessions.ts";
 import type { MachineRecord, Store } from "./store.ts";
 
 const CredentialFile = z.object({
@@ -69,8 +70,8 @@ export type LocalComputerConfig = {
 };
 
 export type LocalComputer = {
-	signedIn(user: User): void;
-	signedOut(): void;
+	signedIn(user: User, session: SessionKey): void;
+	signedOut(match?: { session: SessionKey } | { user: UserId }): void;
 	reconnect(user: User): void;
 	reconnectNeeded(userId: UserId): boolean;
 	bind(url: string): void;
@@ -90,6 +91,7 @@ export const createLocalComputer = ({
 	log: Logger;
 }): LocalComputer => {
 	let state: DesktopLink = { status: "stopped" };
+	let activated: SessionKey | undefined;
 	let generation = 0;
 	let epoch = 0;
 	let serverUrl: string | undefined;
@@ -184,14 +186,18 @@ export const createLocalComputer = ({
 	const current = () =>
 		state.status === "live" || state.status === "revoked" ? state : undefined;
 
-	const attach = async (user: User) => {
+	const attach = async (user: User, session: SessionKey) => {
 		const active = current();
-		if (active?.userId === user.id) return;
+		if (active?.userId === user.id) {
+			activated = session;
+			return;
+		}
 		if (state.status === "live") state.abort.abort();
 
 		generation += 1;
 		const turn = generation;
 		state = { status: "starting", userId: user.id, generation: turn };
+		activated = session;
 		const read = readCredential(user.id);
 		if (read.kind === "unreadable") {
 			if (generation === turn) state = { status: "stopped" };
@@ -317,6 +323,7 @@ export const createLocalComputer = ({
 	};
 
 	const leave = () => {
+		activated = undefined;
 		epoch += 1;
 		generation += 1;
 		if (state.status === "live") state.abort.abort();
@@ -324,7 +331,7 @@ export const createLocalComputer = ({
 	};
 
 	return {
-		signedIn: (user) => enqueue(user, () => attach(user)),
+		signedIn: (user, session) => enqueue(user, () => attach(user, session)),
 		reconnectNeeded: (userId) => {
 			if (state.status === "revoked" && state.userId === userId) return true;
 			const read = readCredential(userId);
@@ -346,15 +353,16 @@ export const createLocalComputer = ({
 				startLoop(credential);
 			});
 		},
-		signedOut: (userId?: UserId) => {
-			if (
-				userId !== undefined &&
-				state.status !== "stopped" &&
-				state.userId !== userId
-			) {
+		signedOut: (match) => {
+			if (match === undefined) {
+				leave();
 				return;
 			}
-			leave();
+			if ("session" in match) {
+				if (activated === match.session) leave();
+				return;
+			}
+			if (state.status !== "stopped" && state.userId === match.user) leave();
 		},
 		bind: (url) => {
 			if (serverUrl !== undefined) return;
