@@ -201,10 +201,11 @@ test("the web room journey works in the app window and keeps its data in the pro
 
 	const group = runGroup(window);
 	await expect(group).toHaveAttribute("data-state", "succeeded");
-	await expandRunGroup(group);
-	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
+	await expect(group).toHaveAttribute("data-expanded", "false");
 	const reply = timeline(window).locator('article[data-author="agent"]');
 	await expect(reply).toContainText("hello.txt");
+	await expandRunGroup(group);
+	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
 	expect(existsSync(join(shared.dir, "data", "workspaces", delivery.id))).toBe(
 		true,
 	);

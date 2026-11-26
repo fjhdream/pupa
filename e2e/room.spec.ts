@@ -10,6 +10,7 @@ import {
 	createDelivery,
 	createRoomWithAgent,
 	expandRunGroup,
+	messageFrom,
 	runCard,
 	runGroup,
 	send,
@@ -75,26 +76,34 @@ test("a runner failure shows its error without a click", async ({
 
 	const group = runGroup(page);
 	await expect(group).toHaveAttribute("data-state", "failed");
-	await expandRunGroup(group);
-	const run = runCard(page);
-	await expect(run).toHaveAttribute("data-state", "failed");
-	await expect(run.locator(".step")).toHaveCount(0);
-	await expect(
-		run.getByText("Agent 运行出错，下面是它报告的原因。"),
-	).toBeVisible();
-	await expect(run.getByText(e2e.failureText)).toBeVisible();
-	await expect(run).toContainText("Claude 运行失败");
-
+	await expect(group).toHaveAttribute("data-expanded", "false");
+	const conclusion = timeline(page).locator(".run-conclusion");
+	await expect(conclusion).toBeVisible();
+	await expect(conclusion).toContainText("Claude 运行失败");
+	await expect(conclusion).toContainText(
+		"Agent 运行出错，下面是它报告的原因。",
+	);
+	await expect(conclusion).toContainText(e2e.failureText);
+	await expect(runCard(page)).toHaveCount(0);
 	await page.screenshot({
 		path: "e2e/screenshots/scripted-13-runner-failure.png",
 		fullPage: true,
 	});
+
+	await expandRunGroup(group);
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "failed");
+	await expect(run.locator(".step")).toHaveCount(0);
+	await expect(run).toContainText("Claude 运行失败");
+	await expect(run.locator(".run-error")).toHaveCount(0);
+	await expect(conclusion).toBeVisible();
 
 	await run.getByRole("button", { name: /^Claude 运行失败/ }).click();
 	await expect(run.locator('.step[data-kind="tool"]')).toHaveAttribute(
 		"data-state",
 		"failed",
 	);
+	await expect(conclusion).toContainText(e2e.failureText);
 });
 
 test("a finished run with a failed step says so without a click", async ({
@@ -107,16 +116,21 @@ test("a finished run with a failed step says so without a click", async ({
 
 	const group = runGroup(page);
 	await expect(group).toHaveAttribute("data-state", "succeeded");
+	await expect(group).toHaveAttribute("data-expanded", "false");
 	await expect(group).toContainText("1 步失败");
-	await expandRunGroup(group);
-	const run = runCard(page);
-	await expect(run).toHaveAttribute("data-state", "succeeded");
-	await expect(run).toContainText("1 步失败");
-	await expect(run.locator("article")).toContainText(e2e.deniedReply);
+	await expect(messageFrom(page, e2e.deniedReply)).toBeVisible();
+	await expect(runCard(page)).toHaveCount(0);
 	await page.screenshot({
 		path: "e2e/screenshots/scripted-12-failed-step.png",
 		fullPage: true,
 	});
+
+	await expandRunGroup(group);
+	const run = runCard(page);
+	await expect(run).toHaveAttribute("data-state", "succeeded");
+	await expect(run).toContainText("1 步失败");
+	await expect(run.locator("article")).toHaveCount(0);
+	await expect(messageFrom(page, e2e.deniedReply)).toBeVisible();
 });
 
 test("each delivery keeps its own timeline", async ({ page, request }) => {

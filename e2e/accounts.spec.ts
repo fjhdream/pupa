@@ -15,6 +15,7 @@ import {
 	runGroup,
 	send,
 	shot,
+	timeline,
 } from "./room.ts";
 
 const account = (page: Page) => page.getByRole("region", { name: "当前账号" });
@@ -165,12 +166,13 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await send(ben.page, "@ben-claude 还在吗");
 	const group = runGroup(ben.page).last();
 	await expect(group).toHaveAttribute("data-state", "failed");
+	await expect(group).toHaveAttribute("data-expanded", "false");
+	await expect(timeline(ben.page).locator(".run-conclusion")).toContainText(
+		"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
+	);
 	await expandRunGroup(group);
 	const failed = runCard(ben.page, "Ben 的 Claude").last();
 	await expect(failed).toHaveAttribute("data-state", "failed");
-	await expect(failed).toContainText(
-		"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
-	);
 	await shot(ben.page, "users-06-agent-on-revoked-machine");
 });
 

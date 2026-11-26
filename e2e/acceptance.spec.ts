@@ -103,15 +103,17 @@ test("the operator assigns work to an agent and watches it finish", async ({
 		timeout: runTimeout,
 	});
 	await expect(group).toHaveAttribute("data-expanded", "false");
+	const reply = timeline(page).locator('article[data-author="agent"]');
+	await expect(reply).toHaveCount(1);
+	await expect(reply.locator(".author")).toHaveText("Claude");
+	if (!live) await expect(reply).toContainText(`${fileName}`);
 	await capture(page, "07-finished");
 	await expandRunGroup(group);
 
 	const run = runCard(page);
 	await expect(run).toHaveAttribute("data-state", "succeeded");
-	const reply = run.locator('article[data-author="agent"]');
-	await expect(reply).toHaveCount(1);
-	await expect(reply.locator(".author")).toHaveText("Claude");
-	if (!live) await expect(reply).toContainText(`${fileName}`);
+	await expect(run.locator("article")).toHaveCount(0);
+	await expect(reply).toBeVisible();
 
 	const summary = run.getByRole("button", {
 		name: /^Claude 完成 · \d+ 步 · .+$/,
