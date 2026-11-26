@@ -1,8 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	_electron,
@@ -35,7 +41,9 @@ const admin = { email: "desk@example.com", displayName: "Desk Admin" };
 
 const logOf = () => readFileSync(join(shared.dir, "logs", "pupa.log"), "utf8");
 
-test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
+const macOnly = () => {
+	test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
+};
 
 type Profile = { dir: string; databaseUrl: string };
 
@@ -135,7 +143,63 @@ test.afterAll(async () => {
 	if (shared !== undefined) await removeDir(shared.dir);
 });
 
+test("opening the app connects this computer and checks its programs", async () => {
+	test.setTimeout(60_000);
+	await window.goto(origin);
+	const settled = () =>
+		window.evaluate(async () => {
+			const response = await fetch("/api/machines");
+			if (!response.ok) return "";
+			const body = (await response.json()) as {
+				machines?: Array<{
+					online?: boolean;
+					programs: Record<string, { state: string }>;
+				}>;
+			};
+			const machine = body.machines?.find((item) => item.online);
+			if (machine === undefined) return "";
+			const states = ["claude-code", "codex", "cursor"].map(
+				(runner) => machine.programs[runner]?.state ?? "",
+			);
+			return states.every((state) => state === "checking")
+				? "checking"
+				: states.every((state) => state !== "checking" && state !== "offline")
+					? states.join(",")
+					: "";
+		});
+	await expect.poll(settled, { timeout: 20_000 }).not.toBe("");
+
+	const account = window.getByRole("region", { name: "当前账号" });
+	await account.getByRole("button").first().click();
+	await account.getByRole("button", { name: "我的机器" }).click();
+	const dialog = window.getByRole("dialog", { name: "我的机器" });
+	const name = hostname().trim().slice(0, 60) || "这台电脑";
+	const row = dialog.getByRole("listitem").filter({ hasText: name });
+	await expect(row.getByText("在线")).toBeVisible();
+	await expect(dialog.getByRole("textbox", { name: "令牌" })).toHaveCount(0);
+	const programs = row.getByRole("list", { name: "连接状态" });
+	await expect(
+		programs.getByText("Claude Code", { exact: true }),
+	).toBeVisible();
+	await expect(programs.getByText("Codex", { exact: true })).toBeVisible();
+	await expect(programs.getByText("Cursor", { exact: true })).toBeVisible();
+	mkdirSync("/opt/cursor/artifacts", { recursive: true });
+	if ((await programs.getByText("正在检查").count()) > 0) {
+		await dialog.screenshot({
+			path: "/opt/cursor/artifacts/desktop-checking.png",
+		});
+	}
+	await expect.poll(settled, { timeout: 30_000 }).toMatch(/ready|not-ready/);
+	await expect(programs.getByText("正在检查")).toHaveCount(0);
+	await expect(row.getByText("连上后会检查")).toHaveCount(0);
+	await dialog.screenshot({
+		path: "/opt/cursor/artifacts/desktop-programs.png",
+	});
+	expect(logOf()).not.toContain("pmt_");
+});
+
 test("copying a new machine token and its start command puts them on the clipboard", async () => {
+	macOnly();
 	await window.goto(origin);
 	await window
 		.getByRole("region", { name: "当前账号" })
@@ -224,6 +288,7 @@ const setContentWidth = (width: number) =>
 	}, width);
 
 test("the web room journey works in the app window and keeps its data in the profile", async () => {
+	macOnly();
 	const api = await signedInApi();
 	const delivery = await createRoomWithAgent(api, "桌面里的交付");
 	await window.goto(`${origin}/d/${delivery.id}`);
@@ -243,16 +308,19 @@ test("the web room journey works in the app window and keeps its data in the pro
 });
 
 test("the app picks its own port, whatever PORT the environment carries", async () => {
+	macOnly();
 	expect(new URL(origin).port).not.toBe(ambientPort);
 });
 
 test("the app serves this computer only and asks for no setup code, whatever PUPA_HOST or PUPA_PUBLIC_URL the environment carries", async () => {
+	macOnly();
 	expect(new URL(origin).hostname).toBe("127.0.0.1");
 	expect(logOf()).toContain(JSON.stringify(origin));
 	expect(logOf()).not.toContain("server.setup_code");
 });
 
 test("the brand sits beside the window controls and nothing hides under them", async () => {
+	macOnly();
 	await window.goto(origin);
 	const bar = await readTitleBar(window);
 	expect(bar.visible).toBe(true);
@@ -272,6 +340,7 @@ test("the brand sits beside the window controls and nothing hides under them", a
 });
 
 test("at a narrow width the nav toggle and the drawer clear the window controls", async () => {
+	macOnly();
 	const api = await signedInApi();
 	const delivery = await createDelivery(api, "窄窗口");
 	await api.dispose();
@@ -293,6 +362,7 @@ test("at a narrow width the nav toggle and the drawer clear the window controls"
 });
 
 test("the window background follows the page in light and dark", async () => {
+	macOnly();
 	await window.goto(origin);
 	const windowBackground = () =>
 		desktop.evaluate(({ BrowserWindow }) =>
@@ -333,6 +403,7 @@ test("the window background follows the page in light and dark", async () => {
 });
 
 test("a link to another site opens in the browser, not in the window", async () => {
+	macOnly();
 	await desktop.evaluate(({ shell }) => {
 		const opened: string[] = [];
 		Reflect.set(globalThis, "pupaOpened", opened);
@@ -369,6 +440,7 @@ test("a link to another site opens in the browser, not in the window", async () 
 });
 
 test("signing out shows the sign-in page clear of the window controls, and signing in returns to the deliveries", async () => {
+	macOnly();
 	await window.goto(origin);
 	const account = window.getByRole("region", { name: "当前账号" });
 	await account.getByRole("button").click();
@@ -396,6 +468,7 @@ const closeWindow = async () => {
 };
 
 test("closing the window keeps the app serving, and activating it opens the window again", async () => {
+	macOnly();
 	await closeWindow();
 	const api = await signedInApi();
 	expect((await api.get("/api/deliveries")).status()).toBe(200);
@@ -411,6 +484,7 @@ test("closing the window keeps the app serving, and activating it opens the wind
 });
 
 test("starting Pupa a second time exits at once and brings back the first one's window", async () => {
+	macOnly();
 	await closeWindow();
 	const reopened = desktop.waitForEvent("window");
 	const second = spawn(
@@ -426,6 +500,7 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 });
 
 test("quitting during a run ends the run and frees the data for the next start", async () => {
+	macOnly();
 	const profile = await createProfile("pupa-desktop-e2e-quit-");
 	const launched: { running: ElectronApplication; child: ChildProcess }[] = [];
 	const open = async () => {
