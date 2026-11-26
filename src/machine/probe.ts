@@ -31,6 +31,8 @@ export type ProbeCommand = (options: {
 	timeoutMs: number;
 	signal: AbortSignal;
 	env?: NodeJS.ProcessEnv;
+	cwd?: string;
+	blocked?: readonly string[];
 }) => Promise<ProbeOutcome>;
 
 type Spec = {
@@ -195,16 +197,24 @@ export const runProbeCommand: ProbeCommand = ({
 	timeoutMs,
 	signal,
 	env,
+	cwd = process.cwd(),
+	blocked = [cwd],
 }) =>
 	new Promise((resolve) => {
 		if (signal.aborted) {
 			resolve({ kind: "aborted" });
 			return;
 		}
-		const target = spawnTarget(command, args);
+		const childEnv = env ?? process.env;
+		const target = spawnTarget(command, args, process.platform, {
+			cwd,
+			env: childEnv,
+			blocked,
+		});
 		const child = spawn(target.command, target.args, {
 			stdio: ["ignore", "pipe", "pipe"],
-			env: env ?? process.env,
+			cwd,
+			env: childEnv,
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			windowsVerbatimArguments: target.verbatim,
@@ -219,12 +229,13 @@ export const runProbeCommand: ProbeCommand = ({
 			signal.removeEventListener("abort", onAbort);
 			resolve(outcome);
 		};
+		const stop = () => stopChild(child, { cwd, env: childEnv, blocked });
 		const onAbort = () => {
-			stopChild(child);
+			stop();
 			finish({ kind: "aborted" });
 		};
 		const timer = setTimeout(() => {
-			stopChild(child);
+			stop();
 			finish({ kind: "timeout" });
 		}, timeoutMs);
 		signal.addEventListener("abort", onAbort, { once: true });
@@ -261,10 +272,20 @@ const runChecked = async (
 	args: readonly string[],
 	timeoutMs: number,
 	signal: AbortSignal,
-	env?: NodeJS.ProcessEnv,
+	env: NodeJS.ProcessEnv | undefined,
+	cwd: string,
+	blocked: readonly string[],
 ): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
 	if (signal.aborted) throw new ProbeAbortedError();
-	const outcome = await run({ command, args, timeoutMs, signal, env });
+	const outcome = await run({
+		command,
+		args,
+		timeoutMs,
+		signal,
+		env,
+		cwd,
+		blocked,
+	});
 	if (outcome.kind === "aborted") throw new ProbeAbortedError();
 	if (signal.aborted) throw new ProbeAbortedError();
 	return outcome;
@@ -295,6 +316,11 @@ const probeOne = async (
 	const spec = specs[runner];
 	let command: string = spec.command;
 	let spawnEnv: NodeJS.ProcessEnv | undefined;
+	const blocked = [
+		...(workspaceDir === undefined ? [] : [workspaceDir]),
+		confineRuntimeDir(),
+	];
+	const cwd = workspaceDir ?? process.cwd();
 	if (runner === "claude-code") {
 		const resolved = claudeCommand(workspaceDir, env);
 		if (!("command" in resolved)) return resolved;
@@ -302,10 +328,7 @@ const probeOne = async (
 		spawnEnv = withoutNodeStartup(
 			workspaceDir === undefined
 				? env
-				: envWithSafePath(env, workspaceDir, [
-						workspaceDir,
-						confineRuntimeDir(),
-					]),
+				: envWithSafePath(env, workspaceDir, blocked),
 		);
 	}
 	const version = await runChecked(
@@ -315,6 +338,8 @@ const probeOne = async (
 		versionTimeoutMs,
 		signal,
 		spawnEnv,
+		cwd,
+		blocked,
 	);
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") return notReady(runner, false, "timeout");
@@ -334,6 +359,8 @@ const probeOne = async (
 		authTimeoutMs,
 		signal,
 		spawnEnv,
+		cwd,
+		blocked,
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") return notReady(runner, true, "timeout");

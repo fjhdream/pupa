@@ -247,6 +247,8 @@ const sessionSettings = (
 								script: confineHookScript(),
 								workspace,
 								electron: interpreter.electron,
+								env,
+								blocked: [workspace, confineRuntimeDir()],
 							}),
 							onFailure: "block",
 						},
@@ -346,6 +348,7 @@ const streamCommand = async function* (
 		input: string;
 		env: NodeJS.ProcessEnv;
 		signal: AbortSignal;
+		blocked?: readonly string[];
 	},
 	abort: AbortController,
 ): AsyncGenerator<unknown, CommandResult> {
@@ -430,11 +433,9 @@ export async function* openAgentSession({
 		const launch = prepareLaunch(request, isolation, env);
 		cleanup = launch.cleanup;
 		let executable = command;
+		const blocked = [launch.cwd, confineRuntimeDir()];
 		if (run === runCommand) {
-			const looked = lookupCommand(command, launch.cwd, launch.env, [
-				launch.cwd,
-				confineRuntimeDir(),
-			]);
+			const looked = lookupCommand(command, launch.cwd, launch.env, blocked);
 			if (looked.kind === "blocked") {
 				throw new RunnerFailedError({
 					reason: "agent",
@@ -450,12 +451,7 @@ export async function* openAgentSession({
 		}
 		const childEnv =
 			run === runCommand
-				? withoutNodeStartup(
-						envWithSafePath(launch.env, launch.cwd, [
-							launch.cwd,
-							confineRuntimeDir(),
-						]),
-					)
+				? withoutNodeStartup(envWithSafePath(launch.env, launch.cwd, blocked))
 				: launch.env;
 		if (run === runCommand) {
 			let versionText = "";
@@ -465,6 +461,7 @@ export async function* openAgentSession({
 				cwd: launch.cwd,
 				input: "",
 				env: childEnv,
+				blocked,
 				signal: abortController.signal,
 				onLine: (line) => {
 					versionText += `${line}\n`;
@@ -486,6 +483,7 @@ export async function* openAgentSession({
 				cwd: launch.cwd,
 				input: launch.input,
 				env: childEnv,
+				blocked,
 				signal: abortController.signal,
 			},
 			abortController,

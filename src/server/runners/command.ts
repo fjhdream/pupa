@@ -26,6 +26,7 @@ export type CommandRun = (options: {
 	signal: AbortSignal;
 	onLine: (line: string) => void;
 	env?: NodeJS.ProcessEnv;
+	blocked?: readonly string[];
 }) => Promise<CommandResult>;
 
 export const taskText = (
@@ -105,6 +106,11 @@ const pathValue = (env: NodeJS.ProcessEnv) => {
 	return (key === undefined ? undefined : env[key]) ?? "";
 };
 
+const envValue = (env: NodeJS.ProcessEnv, name: string) => {
+	const key = envKey(env, name);
+	return key === undefined ? undefined : env[key];
+};
+
 export const commandNames = (
 	command: string,
 	env: NodeJS.ProcessEnv,
@@ -152,10 +158,29 @@ export const pathOutside = (
 		if (roots.some((root) => within(root, real) || within(root, absolute))) {
 			continue;
 		}
+		// `#!/usr/bin/env node` runs whatever `node` this directory holds.
+		// A symlink here can point at a file the agent is allowed to replace.
+		if (nodeResolvesInside(absolute, env, roots)) continue;
 		kept.push(dir);
 	}
 	return kept.join(delimiter);
 };
+
+const nodeResolvesInside = (
+	dir: string,
+	env: NodeJS.ProcessEnv,
+	roots: readonly string[],
+) =>
+	commandNames("node", env).some((name) => {
+		const candidate = join(dir, name);
+		if (!executableFile(candidate)) return false;
+		try {
+			const real = realpathSync.native(candidate);
+			return roots.some((root) => within(root, real));
+		} catch {
+			return true;
+		}
+	});
 
 const nodeStartupVariables = new Set([
 	"node_options",
@@ -230,6 +255,35 @@ export const lookupCommand = (
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
 };
 
+// Prefer a PATH hit outside the blocked roots. Otherwise use the copy in
+// System32, and only when that copy is outside them too.
+export const trustedCommand = (
+	command: string,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+	systemName?: string,
+): string | undefined => {
+	const looked = lookupCommand(command, cwd, env, blocked);
+	if (looked.kind === "found") return looked.path;
+	if (systemName === undefined) return undefined;
+	const root = envValue(env, "SystemRoot");
+	if (root === undefined || root === "") return undefined;
+	const candidate = join(root, "System32", systemName);
+	if (!executableFile(candidate)) return undefined;
+	let real: string;
+	try {
+		real = realpathSync.native(candidate);
+	} catch {
+		return undefined;
+	}
+	const roots = blockedRoots(blocked);
+	if (roots.some((item) => within(item, real) || within(item, candidate))) {
+		return undefined;
+	}
+	return real;
+};
+
 export const selectHookExecutable = ({
 	execPath,
 	workspace,
@@ -275,14 +329,38 @@ export const selectHookExecutable = ({
 export const windowsStopArgs = (pid: number) =>
 	["/pid", String(pid), "/t", "/f"] as const;
 
-export const stopChild = (child: ReturnType<typeof spawn>) => {
+export const stopChild = (
+	child: ReturnType<typeof spawn>,
+	options?: {
+		cwd?: string;
+		env?: NodeJS.ProcessEnv;
+		blocked?: readonly string[];
+	},
+) => {
 	if (process.platform === "win32") {
 		if (child.pid === undefined) {
 			child.kill();
 			return;
 		}
+		const cwd = options?.cwd ?? process.cwd();
+		const env = options?.env ?? process.env;
+		const blocked = options?.blocked ?? [cwd];
 		// cmd.exe does not take its Node child with it. /t kills that tree.
-		const killer = spawn("taskkill", [...windowsStopArgs(child.pid)], {
+		// A bare name would follow PATH into the workspace.
+		const command = trustedCommand(
+			"taskkill",
+			cwd,
+			env,
+			blocked,
+			"taskkill.exe",
+		);
+		if (command === undefined) {
+			child.kill();
+			return;
+		}
+		const killer = spawn(command, [...windowsStopArgs(child.pid)], {
+			cwd,
+			env: envWithSafePath(env, cwd, blocked),
 			windowsHide: true,
 			stdio: "ignore",
 		});
@@ -307,26 +385,45 @@ const quoteCmd = (value: string) =>
 
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+const commandProcessor = (
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+) => {
+	const given = envValue(env, "ComSpec");
+	return (
+		trustedCommand(
+			given !== undefined && given !== "" ? given : "cmd.exe",
+			cwd,
+			env,
+			blocked,
+			"cmd.exe",
+		) ?? "cmd.exe"
+	);
+};
+
 export const confineHookCommand = ({
 	executable,
 	script,
 	workspace,
 	electron,
 	platform = process.platform,
-	comSpec = process.env.ComSpec,
+	env = process.env,
+	blocked = [workspace],
 }: {
 	executable: string;
 	script: string;
 	workspace: string;
 	electron: boolean;
 	platform?: NodeJS.Platform;
-	comSpec?: string;
+	env?: NodeJS.ProcessEnv;
+	blocked?: readonly string[];
 }): { command: string; args: string[] } => {
 	if (!electron) return { command: executable, args: [script, workspace] };
 	if (platform === "win32") {
 		const line = `set ELECTRON_RUN_AS_NODE=1&& ${quoteCmd(executable)} ${quoteCmd(script)} ${quoteCmd(workspace)}`;
 		return {
-			command: comSpec || "cmd.exe",
+			command: commandProcessor(workspace, env, blocked),
 			args: ["/d", "/s", "/c", `"${line}"`],
 		};
 	}
@@ -347,6 +444,11 @@ export const spawnTarget = (
 	command: string,
 	args: readonly string[],
 	platform = process.platform,
+	options?: {
+		cwd?: string;
+		env?: NodeJS.ProcessEnv;
+		blocked?: readonly string[];
+	},
 ): { command: string; args: string[]; verbatim: boolean } => {
 	if (
 		platform !== "win32" ||
@@ -354,9 +456,12 @@ export const spawnTarget = (
 	) {
 		return { command, args: [...args], verbatim: false };
 	}
+	const cwd = options?.cwd ?? process.cwd();
+	const env = options?.env ?? process.env;
+	const blocked = options?.blocked ?? [cwd];
 	const line = [command, ...args].map(quoteCmd).join(" ");
 	return {
-		command: process.env.ComSpec || "cmd.exe",
+		command: commandProcessor(cwd, env, blocked),
 		args: ["/d", "/s", "/c", `"${line}"`],
 		verbatim: true,
 	};
@@ -370,17 +475,23 @@ export const runCommand: CommandRun = ({
 	signal,
 	onLine,
 	env,
+	blocked = [cwd],
 }) =>
 	new Promise((resolve, reject) => {
 		if (signal.aborted) {
 			reject(signal.reason ?? new Error("aborted"));
 			return;
 		}
-		const target = spawnTarget(command, args);
+		const childEnv = env ?? process.env;
+		const target = spawnTarget(command, args, process.platform, {
+			cwd,
+			env: childEnv,
+			blocked,
+		});
 		const child = spawn(target.command, target.args, {
 			cwd,
 			stdio: ["pipe", "pipe", "pipe"],
-			env: env ?? process.env,
+			env: childEnv,
 			detached: process.platform !== "win32",
 			windowsVerbatimArguments: target.verbatim,
 		});
@@ -393,7 +504,7 @@ export const runCommand: CommandRun = ({
 			signal.removeEventListener("abort", stop);
 			settle();
 		};
-		const stop = () => stopChild(child);
+		const stop = () => stopChild(child, { cwd, env: childEnv, blocked });
 		signal.addEventListener("abort", stop, { once: true });
 		child.once("error", (error) => finish(() => reject(error)));
 		child.stdout.setEncoding("utf8");

@@ -8,6 +8,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -667,6 +668,58 @@ printf '%s\\n' ${shellQuote(result)}
 			env: {
 				...process.env,
 				PATH: `${insideBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-node" });
+		assert.equal(readFileSync(marker, "utf8"), "real");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a node symlink that points into the workspace is not used to start claude", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const marker = join(root, "who-ran");
+	writeFileSync(
+		join(root, "node"),
+		`#!/bin/sh\nprintf '%s\\n' fake > ${shellQuote(marker)}\n`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(root, "node"), 0o755);
+	symlinkSync(join(root, "node"), join(outside, "node"));
+	const result = JSON.stringify({
+		type: "result",
+		subtype: "success",
+		is_error: false,
+		result: "outside-node",
+	});
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "real")'
+printf '%s\\n' ${shellQuote(result)}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
 			},
 		})(
 			{

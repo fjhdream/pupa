@@ -22,7 +22,7 @@
 | Codex       | `codex --version`  | `codex login status` |
 | Cursor      | `agent --version`  | `agent status`       |
 
-三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Pupa 用工作目录以外的那一个。传给它的 PATH 也会拿掉工作目录里的条目，所以 `#!/usr/bin/env node` 不会跑到工作目录里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和 `DYLD_INSERT_LIBRARIES` 也不会传给 Claude 或路径检查钩子。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。
+三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Pupa 用工作目录以外的那一个。传给它的 PATH 会拿掉工作目录里的条目，也会拿掉 `node` 指向工作目录的条目，所以 `#!/usr/bin/env node` 不会跑到工作目录里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和 `DYLD_INSERT_LIBRARIES` 也不会传给 Claude 或路径检查钩子。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 

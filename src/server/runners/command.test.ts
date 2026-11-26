@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import {
 	pathOutside,
 	selectHookExecutable,
 	spawnTarget,
+	trustedCommand,
 	windowsStopArgs,
 	withoutNodeStartup,
 } from "./command.ts";
@@ -59,9 +61,9 @@ test("Electron runs as Node only for the confinement hook", () => {
 		workspace: "C:\\work app",
 		electron: true,
 		platform: "win32",
-		comSpec: "C:\\Windows\\System32\\cmd.exe",
+		env: {},
 	});
-	assert.equal(windows.command, "C:\\Windows\\System32\\cmd.exe");
+	assert.equal(windows.command, "cmd.exe");
 	assert.deepEqual(windows.args.slice(0, 3), ["/d", "/s", "/c"]);
 	assert.match(windows.args[3] ?? "", /ELECTRON_RUN_AS_NODE/);
 	assert.match(windows.args[3] ?? "", /confine-hook\.ts/);
@@ -72,8 +74,9 @@ test("a windows cmd shim is launched through cmd.exe", () => {
 		"C:\\Program Files\\claude.cmd",
 		["--version", 'say "hi"'],
 		"win32",
+		{ env: {}, blocked: [] },
 	);
-	assert.equal(target.command, process.env.ComSpec || "cmd.exe");
+	assert.equal(target.command, "cmd.exe");
 	assert.equal(target.verbatim, true);
 	assert.deepEqual(target.args.slice(0, 3), ["/d", "/s", "/c"]);
 	assert.match(target.args[3] ?? "", /claude\.cmd/);
@@ -157,5 +160,78 @@ test("pathOutside drops a PATH entry inside the workspace, including a relative 
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("pathOutside drops a directory whose node symlink points into the workspace", () => {
+	const root = mkdtempSync(join(tmpdir(), "pupa-path-work-"));
+	const linked = mkdtempSync(join(tmpdir(), "pupa-path-linked-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-path-bin-"));
+	const inside = join(root, "node");
+	writeFileSync(inside, "");
+	chmodSync(inside, 0o755);
+	symlinkSync(inside, join(linked, "node"));
+	writeFileSync(join(outside, "node"), "");
+	chmodSync(join(outside, "node"), 0o755);
+	try {
+		assert.equal(
+			pathOutside({ PATH: `${linked}${delimiter}${outside}` }, root, [root]),
+			outside,
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(linked, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("taskkill and cmd.exe inside the workspace are not the ones launched", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-win-work-"));
+	const system = mkdtempSync(join(tmpdir(), "pupa-win-system-"));
+	mkdirSync(join(system, "System32"), { recursive: true });
+	const write = (path: string) => {
+		writeFileSync(path, "");
+		chmodSync(path, 0o755);
+	};
+	write(join(workspace, "taskkill"));
+	write(join(workspace, "cmd.exe"));
+	write(join(system, "System32", "taskkill.exe"));
+	write(join(system, "System32", "cmd.exe"));
+	const env = {
+		PATH: `${workspace}${delimiter}${system}`,
+		ComSpec: join(workspace, "cmd.exe"),
+		SystemRoot: system,
+	};
+	try {
+		assert.equal(
+			trustedCommand("taskkill", workspace, env, [workspace], "taskkill.exe"),
+			realpathSync(join(system, "System32", "taskkill.exe")),
+		);
+		const target = spawnTarget(
+			join(system, "claude.cmd"),
+			["--version"],
+			"win32",
+			{ cwd: workspace, env, blocked: [workspace] },
+		);
+		assert.equal(
+			target.command,
+			realpathSync(join(system, "System32", "cmd.exe")),
+		);
+		const hook = confineHookCommand({
+			executable: join(system, "Pupa.exe"),
+			script: join(system, "confine-hook.ts"),
+			workspace,
+			electron: true,
+			platform: "win32",
+			env,
+			blocked: [workspace],
+		});
+		assert.equal(
+			hook.command,
+			realpathSync(join(system, "System32", "cmd.exe")),
+		);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(system, { recursive: true, force: true });
 	}
 });
