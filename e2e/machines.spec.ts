@@ -137,6 +137,8 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	).toBe(e2e.machineFile.text);
 
 	await machine.stop();
+	expect(machine.output()).not.toContain("ELIFECYCLE");
+	expect(await machine.exited).toBe(0);
 	const again = await openMachines();
 	await expect(
 		again.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),

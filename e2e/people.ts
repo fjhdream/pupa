@@ -176,10 +176,7 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 					[
 						"-c",
 						inTerminal,
-						filledIn(command, {
-							"<Pupa 的代码目录>": repoRoot,
-							"<你的项目目录>": projectDir,
-						}),
+						filledIn(command, { "<Pupa 的代码目录>": repoRoot }),
 					],
 					{
 						cwd: projectDir,
