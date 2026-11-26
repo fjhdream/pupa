@@ -6,7 +6,7 @@ Pupa 把每个交付做成一个群。人和 agent 在同一条消息流里说�
 
 ## 运行
 
-你需要 Node 24 或更高版本和 pnpm。服务器上的 Agent 还需要服务器 PATH 上已登录的 Claude Code（命令 `claude`）。
+你需要 Node 24 或更高版本和 pnpm。服务器上的 Agent 还需要服务器 PATH 上已登录的 Claude Code（命令 `claude`，2.1.259 或更高）。
 
 ```sh
 pnpm install
@@ -106,7 +106,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 ## 在自己的电脑上运行 Agent
 
-那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code（命令 `claude`）、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个都从 PATH 解析，可以都装。机器程序会按 Agent 的程序分别调用 PATH 上的同名命令。换掉其中一个命令，下一次运行就会换成新的程序。
+那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code（命令 `claude`，2.1.259 或更高）、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个都从 PATH 解析，可以都装。机器程序会按 Agent 的程序分别调用 PATH 上的同名命令。换掉其中一个命令，下一次运行就会换成新的程序。
 
 1. 在 Pupa 里点侧栏的「我的机器」，填机器名称，点「添加机器」。
 2. 对话框显示「启动命令」和「令牌」。令牌只显示这一次。关掉对话框前先复制好。

@@ -5,7 +5,7 @@ A person adds their own computer as a machine, starts the machine program there 
 ## Sub-features
 
 - `machine-add` adds a machine in `我的机器` and shows its start command, which has no token, and its token once.
-- `machine-online` shows a machine as `在线` while its program is connected and `离线` otherwise. While it is online, `连接状态` lists Claude Code, Codex, and Cursor as `正在检查`, `可以正常使用`, or `还不能用`. `可以正常使用` means that program is installed and logged in. `还不能用` also says `已安装` or `未安装`, `已登录` or `未登录`, and what to fix. A scripted machine reports all three ready. A live machine probes `claude`, `codex`, and `agent` on PATH, and a run uses the same command the probe accepted.
+- `machine-online` shows a machine as `在线` while its program is connected and `离线` otherwise. While it is online, `连接状态` lists Claude Code, Codex, and Cursor as `正在检查`, `可以正常使用`, or `还不能用`. `可以正常使用` means that program is installed and logged in. Claude Code also needs version 2.1.259 or newer; an older `claude` stays `还不能用` and the note says to upgrade. `还不能用` also says `已安装` or `未安装`, `已登录` or `未登录`, and what to fix. A scripted machine reports all three ready. A live machine probes `claude`, `codex`, and `agent` on PATH, and a run uses the same command the probe accepted.
 - `machine-place` offers each of the person's own machines as a `运行位置` radio, beside `服务器` for the administrator.
 - `machine-consent` explains that everyone in the delivery, later members included, can make the agent run commands on the machine with its owner's Claude credits, and enables `添加 Agent` only after the owner ticks the consent box.
 - `machine-run` runs the agent's work on the machine and shows the run and the reply to everyone in the room.

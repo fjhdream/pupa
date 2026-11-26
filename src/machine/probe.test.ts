@@ -31,7 +31,7 @@ const scripted = (
 
 test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are reported separately", async () => {
 	const { run, calls } = scripted({
-		"claude --version": exited(0, "2.1.0"),
+		"claude --version": exited(0, "2.1.259 (Claude Code)"),
 		"claude auth status": exited(
 			0,
 			JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }),
@@ -59,7 +59,7 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 
 test("login text is not enough when the status JSON says logged out", async () => {
 	const { run } = scripted({
-		"claude --version": exited(0, "2.1.0"),
+		"claude --version": exited(0, "2.1.300"),
 		"claude auth status": exited(
 			0,
 			`logged in\n${JSON.stringify({ loggedIn: false })}`,
@@ -77,6 +77,25 @@ test("login text is not enough when the status JSON says logged out", async () =
 	assert.equal(programs.codex.loggedIn, true);
 	assert.equal(programs.cursor.loggedIn, false);
 	assert.match(programs.cursor.hint ?? "", /没能确认 Cursor 是否已登录/);
+});
+
+test("a Claude Code older than 2.1.259 stays not ready and is not asked to log in", async () => {
+	const { run, calls } = scripted({
+		"claude --version": exited(0, "2.1.258 (Claude Code)"),
+		"codex --version": exited(0, "codex 0.1.0"),
+		"codex login status": exited(0, "Logged in using ChatGPT"),
+		"agent --version": exited(0, "1.0.0"),
+		"agent status": exited(0, JSON.stringify({ loggedIn: true })),
+	});
+
+	const programs = await probePrograms(new AbortController().signal, run);
+
+	assert.equal(programs["claude-code"].installed, true);
+	assert.equal(programs["claude-code"].loggedIn, false);
+	assert.match(programs["claude-code"].hint ?? "", /2\.1\.259/);
+	assert.equal(calls.includes("claude auth status"), false);
+	assert.equal(programs.codex.loggedIn, true);
+	assert.equal(programs.cursor.loggedIn, true);
 });
 
 test("a version timeout and an auth timeout both stay not ready", async () => {

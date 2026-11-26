@@ -49,6 +49,26 @@ const specs = {
 	},
 } as const satisfies Record<RunnerKind, Spec>;
 
+// `claude --permission-prompts` exits on anything older than this.
+const minimumClaudeVersion = [2, 1, 259] as const;
+
+const versionNumbers = (text: string): [number, number, number] | undefined => {
+	const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
+	if (match === null) return undefined;
+	return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+};
+
+const claudeVersionSupported = (text: string) => {
+	const found = versionNumbers(text);
+	if (found === undefined) return false;
+	for (let index = 0; index < minimumClaudeVersion.length; index += 1) {
+		const part = found[index] ?? 0;
+		const minimum = minimumClaudeVersion[index] ?? 0;
+		if (part !== minimum) return part > minimum;
+	}
+	return true;
+};
+
 const hints = {
 	"claude-code": {
 		missing: "没有安装 Claude Code。请先安装，然后重新连接这台机器。",
@@ -85,6 +105,12 @@ const hints = {
 		broken: string;
 	}
 >;
+
+const outdatedClaude = (): ProgramProbe => ({
+	installed: true,
+	loggedIn: false,
+	hint: "Claude Code 版本太旧。请升级到 2.1.259 或更高，然后重新连接。",
+});
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
@@ -276,6 +302,9 @@ const probeOne = async (
 			version.code === 127
 			? missingProbe(runner)
 			: notReady(runner, true, "broken");
+	}
+	if (runner === "claude-code" && !claudeVersionSupported(textOf(version))) {
+		return outdatedClaude();
 	}
 	const auth = await runChecked(
 		run,
