@@ -35,6 +35,46 @@ test("windows command lookup tries PATHEXT and leaves a named extension alone", 
 	assert.deepEqual(commandNames("claude", {}, "linux"), ["claude"]);
 });
 
+test("windows lookup rejects a cmd shim whose target links into the workspace", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-shim-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-shim-bin-"));
+	const safe = mkdtempSync(join(tmpdir(), "pupa-shim-safe-"));
+	const payload = join(workspace, "cli.js");
+	writeFileSync(payload, "");
+	symlinkSync(payload, join(outside, "cli.js"));
+	writeFileSync(
+		join(outside, "claude.cmd"),
+		'@ECHO off\r\n"%_prog%" "%dp0%\\cli.js" %*\r\n',
+	);
+	chmodSync(join(outside, "claude.cmd"), 0o755);
+	writeFileSync(join(safe, "cli.js"), "");
+	writeFileSync(
+		join(safe, "claude.cmd"),
+		'@ECHO off\r\n"%_prog%" "%dp0%\\cli.js" %*\r\n',
+	);
+	chmodSync(join(safe, "claude.cmd"), 0o755);
+	const env = {
+		PATH: `${outside}${delimiter}${safe}`,
+		PATHEXT: ".cmd",
+	};
+	try {
+		const skipped = lookupCommand(
+			"claude",
+			workspace,
+			env,
+			[workspace],
+			"win32",
+		);
+		assert.equal(skipped.kind, "found");
+		if (skipped.kind !== "found") return;
+		assert.equal(skipped.path, realpathSync(join(safe, "claude.cmd")));
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(safe, { recursive: true, force: true });
+	}
+});
+
 test("windows lookup skips the extensionless shim and launches the cmd file", () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-win-shim-"));
 	writeFileSync(join(dir, "claude"), "#!/bin/sh\n");
@@ -132,6 +172,8 @@ test("node startup hooks are removed from the Claude environment", () => {
 		Node_Path: "/work/app/node_modules",
 		LD_PRELOAD: "/work/app/hook.so",
 		DYLD_INSERT_LIBRARIES: "/work/app/hook.dylib",
+		DYLD_VERSIONED_LIBRARY_PATH: "/work/app/lib",
+		DYLD_VERSIONED_FRAMEWORK_PATH: "/work/app/frameworks",
 		HOME: "/home/a",
 	});
 	assert.equal(cleaned.PATH, "/bin");
@@ -140,6 +182,8 @@ test("node startup hooks are removed from the Claude environment", () => {
 	assert.equal("Node_Path" in cleaned, false);
 	assert.equal("LD_PRELOAD" in cleaned, false);
 	assert.equal("DYLD_INSERT_LIBRARIES" in cleaned, false);
+	assert.equal("DYLD_VERSIONED_LIBRARY_PATH" in cleaned, false);
+	assert.equal("DYLD_VERSIONED_FRAMEWORK_PATH" in cleaned, false);
 });
 
 test("the hook does not run an interpreter that lives in the workspace", () => {

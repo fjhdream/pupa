@@ -1,7 +1,14 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import {
+	accessSync,
+	constants,
+	readFileSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import {
 	delimiter,
+	dirname,
 	extname,
 	isAbsolute,
 	join,
@@ -220,7 +227,7 @@ export const lookupCommand = (
 		} catch {
 			return undefined;
 		}
-		return blockedAt(real)
+		return blockedAt(real) || shimReachesBlocked(real, roots)
 			? { kind: "blocked" }
 			: { kind: "found", path: real };
 	};
@@ -241,6 +248,43 @@ export const lookupCommand = (
 		}
 	}
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
+};
+
+// npm's .cmd runs a path relative to the shim, not the shim itself.
+// That path can be a link into a directory the agent can replace.
+const shimReachesBlocked = (shimPath: string, roots: readonly string[]) => {
+	const ext = extname(shimPath).toLowerCase();
+	if (ext !== ".cmd" && ext !== ".bat") return false;
+	let text: string;
+	try {
+		text = readFileSync(shimPath, "utf8");
+	} catch {
+		return true;
+	}
+	const dir = dirname(shimPath);
+	const inside = (path: string) => roots.some((root) => within(root, path));
+	const reaches = (candidate: string) => {
+		let current = candidate;
+		for (let hop = 0; hop < 64; hop += 1) {
+			if (inside(current)) return true;
+			try {
+				return inside(realpathSync.native(current));
+			} catch {
+				const parent = dirname(current);
+				if (parent === current) return false;
+				current = parent;
+			}
+		}
+		return true;
+	};
+	for (const match of text.matchAll(/%dp0%\\([^"%\r\n]*)/gi)) {
+		const parts = (match[1] ?? "")
+			.split(/[\\/]+/)
+			.filter((part) => part !== "");
+		const target = parts.length === 0 ? dir : join(dir, ...parts);
+		if (reaches(target)) return true;
+	}
+	return false;
 };
 
 // Prefer a PATH hit outside the blocked roots. Otherwise use the copy in

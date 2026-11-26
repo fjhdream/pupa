@@ -71,6 +71,8 @@ export const unsandboxedStartupVariables = new Set([
 	"dyld_framework_path",
 	"dyld_fallback_library_path",
 	"dyld_fallback_framework_path",
+	"dyld_versioned_library_path",
+	"dyld_versioned_framework_path",
 ]);
 
 export const VariableName = z

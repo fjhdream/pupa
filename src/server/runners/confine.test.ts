@@ -241,6 +241,10 @@ test("a startup variable cannot be named as one the agent may read", () => {
 	assert.equal(VariableName.safeParse("NODE_OPTIONS").success, false);
 	assert.equal(VariableName.safeParse("ld_preload").success, false);
 	assert.equal(VariableName.safeParse("DYLD_INSERT_LIBRARIES").success, false);
+	assert.equal(
+		VariableName.safeParse("DYLD_VERSIONED_LIBRARY_PATH").success,
+		false,
+	);
 });
 
 test("commands see the variables that find tools and the ones the operator names, and nothing else the agent's process inherited", () => {
