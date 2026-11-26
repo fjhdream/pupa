@@ -204,6 +204,7 @@ export const createCodexRunner =
 		command = "codex",
 		run = runCommand,
 		env,
+		pathBase,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		const transcript = createCodexTranscript();
@@ -216,6 +217,7 @@ export const createCodexRunner =
 							request.workspaceDir,
 							env ?? process.env,
 							"Codex",
+							pathBase,
 						)
 					: undefined;
 			outcome = await run({

@@ -60,19 +60,21 @@ export type CliRunnerOptions = {
 	command?: string;
 	run?: CommandRun;
 	env?: NodeJS.ProcessEnv;
+	pathBase?: string;
 };
 
-// A relative PATH entry is resolved against the working directory. The
-// delivery directory is that directory, so the command the probe saw in the
-// machine's startup directory is not the one to run.
+// Relative PATH entries are resolved from pathBase, the directory the machine
+// program started in, so they name the same file the probe ran. Programs that
+// resolve inside the delivery directory are still skipped.
 export const launchOutsideWorkspace = (
 	command: string,
 	workspaceDir: string,
 	env: NodeJS.ProcessEnv,
 	program: string,
+	pathBase = workspaceDir,
 ): { command: string; env: NodeJS.ProcessEnv; blocked: readonly string[] } => {
 	const blocked = blockedLaunchRoots(workspaceDir);
-	const looked = lookupCommand(command, workspaceDir, env, blocked);
+	const looked = lookupCommand(command, pathBase, env, blocked);
 	if (looked.kind === "blocked") {
 		throw new RunnerFailedError({
 			reason: "agent",

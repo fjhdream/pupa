@@ -178,6 +178,34 @@ test("codex runs the installed command when PATH starts with a relative entry", 
 	}
 });
 
+test("codex resolves a relative PATH entry from the machine startup directory", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pupa-codex-base-"));
+	const pathBase = join(root, "machine", "here");
+	const tools = join(root, "machine", "tools", "bin");
+	const delivery = join(root, "other", "place");
+	mkdirSync(pathBase, { recursive: true });
+	mkdirSync(tools, { recursive: true });
+	mkdirSync(delivery, { recursive: true });
+	executable(
+		join(delivery, "codex"),
+		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
+	);
+	executable(
+		join(tools, "codex"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"from the machine path"}}\'\nprintf \'%s\\n\' \'{"type":"turn.completed"}\'\n',
+	);
+	try {
+		const reply = await createCodexRunner({
+			env: { PATH: `.${delimiter}${join("..", "tools", "bin")}` },
+			pathBase,
+		})({ ...request("gpt-6.2-sol"), workspaceDir: delivery }, () => {});
+		assert.equal(reply.reply, "from the machine path");
+		assert.equal(existsSync(join(delivery, "hijacked.txt")), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("codex refuses a command that exists only inside the delivery directory", async () => {
 	const workspace = mkdtempSync(join(tmpdir(), "pupa-codex-only-"));
 	executable(

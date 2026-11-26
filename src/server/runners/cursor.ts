@@ -184,6 +184,7 @@ export const createCursorRunner =
 		command = "agent",
 		run = runCommand,
 		env,
+		pathBase,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		const transcript = createCursorTranscript();
@@ -196,6 +197,7 @@ export const createCursorRunner =
 							request.workspaceDir,
 							env ?? process.env,
 							"Cursor",
+							pathBase,
 						)
 					: undefined;
 			outcome = await run({

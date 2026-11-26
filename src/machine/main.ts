@@ -100,14 +100,17 @@ try {
 		token: settings.data.token,
 		workspaceDir: settings.data.dir,
 		runners: {
-			"claude-code": createClaudeCodeRunner({
-				denyRead: [],
-				allowRead: settings.data.allowRead,
-				allowDomains: settings.data.allowDomains,
-				allowEnv: settings.data.allowEnv,
-			}),
-			codex: createCodexRunner(),
-			cursor: createCursorRunner(),
+			"claude-code": createClaudeCodeRunner(
+				{
+					denyRead: [],
+					allowRead: settings.data.allowRead,
+					allowDomains: settings.data.allowDomains,
+					allowEnv: settings.data.allowEnv,
+				},
+				{ pathBase: settings.data.dir },
+			),
+			codex: createCodexRunner({ pathBase: settings.data.dir }),
+			cursor: createCursorRunner({ pathBase: settings.data.dir }),
 		},
 		log,
 		signal: stopping.signal,
