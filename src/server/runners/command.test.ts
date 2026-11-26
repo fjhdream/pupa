@@ -75,6 +75,42 @@ test("windows lookup rejects a cmd shim whose target links into the workspace", 
 	}
 });
 
+test("windows lookup rejects a cmd shim whose node.exe links into the workspace", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-shim-node-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-shim-node-bin-"));
+	const safe = mkdtempSync(join(tmpdir(), "pupa-shim-node-safe-"));
+	writeFileSync(join(workspace, "node.exe"), "");
+	symlinkSync(join(workspace, "node.exe"), join(outside, "node.exe"));
+	writeFileSync(join(outside, "cli.js"), "");
+	writeFileSync(join(safe, "node.exe"), "");
+	writeFileSync(join(safe, "cli.js"), "");
+	const shim = (dir: string) => {
+		writeFileSync(
+			join(dir, "claude.cmd"),
+			'@ECHO off\r\nIF EXIST "%dp0%\\node.exe" SET "_prog=%dp0%\\node.exe"\r\n"%_prog%" "%dp0%\\cli.js" %*\r\n',
+		);
+		chmodSync(join(dir, "claude.cmd"), 0o755);
+	};
+	shim(outside);
+	shim(safe);
+	try {
+		const found = lookupCommand(
+			"claude",
+			workspace,
+			{ PATH: `${outside}${delimiter}${safe}`, PATHEXT: ".cmd" },
+			[workspace],
+			"win32",
+		);
+		assert.equal(found.kind, "found");
+		if (found.kind !== "found") return;
+		assert.equal(found.path, realpathSync(join(safe, "claude.cmd")));
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(safe, { recursive: true, force: true });
+	}
+});
+
 test("windows lookup skips the extensionless shim and launches the cmd file", () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-win-shim-"));
 	writeFileSync(join(dir, "claude"), "#!/bin/sh\n");
