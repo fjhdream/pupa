@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 import type { RunRequest } from "../runs.ts";
 
 const stderrLimit = 8_000;
@@ -67,6 +69,72 @@ export const isMissingCommand = (error: unknown) =>
 	error instanceof Error &&
 	"code" in error &&
 	(error as NodeJS.ErrnoException).code === "ENOENT";
+
+const within = (root: string, path: string) => {
+	const from = relative(root, path);
+	return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+};
+
+const executableFile = (path: string) => {
+	try {
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+export type CommandLookup =
+	| { kind: "found"; path: string }
+	| { kind: "missing" }
+	| { kind: "blocked" };
+
+// Skip a PATH entry whose file sits inside a directory the agent can write.
+// Node resolves a relative PATH entry against the working directory.
+export const lookupCommand = (
+	command: string,
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+): CommandLookup => {
+	const roots = blocked.flatMap((root) => {
+		try {
+			const real = realpathSync.native(root);
+			return real === root ? [root] : [root, real];
+		} catch {
+			return [root];
+		}
+	});
+	const blockedAt = (path: string) => roots.some((root) => within(root, path));
+	const consider = (candidate: string): CommandLookup | undefined => {
+		if (!executableFile(candidate)) return undefined;
+		let real: string;
+		try {
+			real = realpathSync.native(candidate);
+		} catch {
+			return undefined;
+		}
+		return blockedAt(real)
+			? { kind: "blocked" }
+			: { kind: "found", path: real };
+	};
+	if (command.includes("/") || command.includes("\\")) {
+		const candidate = isAbsolute(command) ? command : resolve(cwd, command);
+		return consider(candidate) ?? { kind: "missing" };
+	}
+	let sawBlocked = false;
+	for (const dir of (env.PATH ?? "").split(delimiter)) {
+		if (dir === "") continue;
+		const candidate = isAbsolute(dir)
+			? join(dir, command)
+			: resolve(cwd, dir, command);
+		const found = consider(candidate);
+		if (found?.kind === "found") return found;
+		if (found?.kind === "blocked") sawBlocked = true;
+	}
+	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
+};
 
 const stopChild = (child: ReturnType<typeof spawn>) => {
 	if (child.pid === undefined) {

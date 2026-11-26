@@ -1,4 +1,13 @@
 import assert from "node:assert/strict";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import {
 	ProbeAbortedError,
@@ -115,6 +124,53 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 	assert.match(programs.codex.hint ?? "", /超时/);
 	assert.equal(programs.cursor.installed, false);
 	assert.match(programs.cursor.hint ?? "", /没有安装 Cursor/);
+});
+
+test("the probe runs the claude outside the workspace, not one placed inside it", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const insideBin = join(workspace, "bin");
+	mkdirSync(insideBin);
+	const write = (dir: string, version: string) => {
+		const bin = join(dir, "claude");
+		writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, {
+			mode: 0o755,
+		});
+		chmodSync(bin, 0o755);
+	};
+	write(insideBin, "9.9.9");
+	write(outside, "2.1.295");
+	const calls: string[] = [];
+	const run: ProbeCommand = async ({ command, args }) => {
+		calls.push([command, ...args].join(" "));
+		if (command === join(outside, "claude") && args[0] === "--version") {
+			return exited(0, "2.1.295 (Claude Code)");
+		}
+		if (
+			command === join(outside, "claude") &&
+			args.join(" ") === "auth status"
+		) {
+			return exited(0, JSON.stringify({ loggedIn: true }));
+		}
+		if (command === "codex" || command === "agent") return { kind: "missing" };
+		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${insideBin}${delimiter}${outside}` },
+		});
+		assert.equal(programs["claude-code"].loggedIn, true);
+		assert.equal(programs["claude-code"].hint, null);
+		assert.equal(
+			calls.some((call) => call.startsWith(insideBin)),
+			false,
+		);
+		assert.ok(calls.some((call) => call.startsWith(join(outside, "claude"))));
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
 });
 
 test("an aborted probe does not report a guess", async () => {

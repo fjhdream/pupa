@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { lookupCommand } from "../server/runners/command.ts";
+import { confineRuntimeDir } from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
 import { type RunnerKind, runnerOrder } from "../shared/events.ts";
 
@@ -111,6 +113,12 @@ const outdatedClaude = (): ProgramProbe => ({
 	installed: true,
 	loggedIn: false,
 	hint: "Claude Code 版本太旧。请升级到 2.1.295 或更高，然后重新连接。",
+});
+
+const insideWorkspace = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	hint: "PATH 上先找到的 claude 在工作目录里。请把 Claude Code 装到工作目录以外，然后重新连接。",
 });
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
@@ -283,15 +291,38 @@ const runChecked = async (
 	return outcome;
 };
 
+const claudeCommand = (
+	workspaceDir: string | undefined,
+	env: NodeJS.ProcessEnv,
+): { command: string } | ProgramProbe => {
+	if (workspaceDir === undefined) return { command: "claude" };
+	const looked = lookupCommand("claude", workspaceDir, env, [
+		workspaceDir,
+		confineRuntimeDir(),
+	]);
+	if (looked.kind === "found") return { command: looked.path };
+	return looked.kind === "blocked"
+		? insideWorkspace()
+		: missingProbe("claude-code");
+};
+
 const probeOne = async (
 	runner: RunnerKind,
 	run: ProbeCommand,
 	signal: AbortSignal,
+	workspaceDir: string | undefined,
+	env: NodeJS.ProcessEnv,
 ): Promise<ProgramProbe> => {
 	const spec = specs[runner];
+	let command: string = spec.command;
+	if (runner === "claude-code") {
+		const resolved = claudeCommand(workspaceDir, env);
+		if (!("command" in resolved)) return resolved;
+		command = resolved.command;
+	}
 	const version = await runChecked(
 		run,
-		spec.command,
+		command,
 		spec.versionArgs,
 		versionTimeoutMs,
 		signal,
@@ -309,7 +340,7 @@ const probeOne = async (
 	}
 	const auth = await runChecked(
 		run,
-		spec.command,
+		command,
 		spec.authArgs,
 		authTimeoutMs,
 		signal,
@@ -327,15 +358,23 @@ const probeOne = async (
 export const probePrograms = async (
 	signal: AbortSignal,
 	run: ProbeCommand = runProbeCommand,
+	options?: { workspaceDir?: string; env?: NodeJS.ProcessEnv },
 ): Promise<MachineProgramsReport["programs"]> => {
 	const programs: MachineProgramsReport["programs"] = {
 		"claude-code": missingProbe("claude-code"),
 		codex: missingProbe("codex"),
 		cursor: missingProbe("cursor"),
 	};
+	const env = options?.env ?? process.env;
 	await Promise.all(
 		runnerOrder.map(async (runner) => {
-			programs[runner] = await probeOne(runner, run, signal);
+			programs[runner] = await probeOne(
+				runner,
+				run,
+				signal,
+				options?.workspaceDir,
+				env,
+			);
 		}),
 	);
 	return programs;

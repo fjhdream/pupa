@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
@@ -578,6 +579,55 @@ test("the claude command on PATH is what runs, and replacing it changes the run"
 		rmSync(root, { recursive: true, force: true });
 		rmSync(first, { recursive: true, force: true });
 		rmSync(replacement, { recursive: true, force: true });
+	}
+});
+
+test("a claude executable inside the workspace is not launched", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const insideBin = join(root, "bin");
+	mkdirSync(insideBin);
+	writeClaude(insideBin, "inside-claude");
+	writeClaude(outside, "outside-claude");
+	const base = process.env.PATH ?? "";
+	const env = {
+		...process.env,
+		PATH: `${insideBin}${delimiter}${outside}${delimiter}${base}`,
+	};
+	try {
+		const reply = await createClaudeCodeRunner(isolation, { env })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-claude" });
+		assert.equal(existsSync(join(insideBin, "command")), false);
+
+		writeFileSync(join(outside, "claude"), "");
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, {
+				env: { ...process.env, PATH: insideBin },
+			})(
+				{
+					...request("claude-haiku-5-5"),
+					workspaceDir: root,
+					systemPrompt: "",
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /工作目录/);
+				return true;
+			},
+		);
+		assert.equal(existsSync(join(insideBin, "command")), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
 	}
 });
 

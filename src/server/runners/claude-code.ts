@@ -21,6 +21,7 @@ import {
 	type CommandRun,
 	finishCli,
 	isMissingCommand,
+	lookupCommand,
 	runCommand,
 } from "./command.ts";
 import {
@@ -414,10 +415,29 @@ export async function* openAgentSession({
 	try {
 		const launch = prepareLaunch(request, isolation, env);
 		cleanup = launch.cleanup;
+		let executable = command;
+		if (run === runCommand) {
+			const looked = lookupCommand(command, launch.cwd, launch.env, [
+				launch.cwd,
+				confineRuntimeDir(),
+			]);
+			if (looked.kind === "blocked") {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail: `PATH 上先找到的 ${command} 在工作目录里，Pupa 不会运行它。请把 Claude Code 装到工作目录以外，然后再 @ 它一次。`,
+				});
+			}
+			if (looked.kind === "missing") {
+				const missing = new Error(`spawn ${command} ENOENT`);
+				(missing as NodeJS.ErrnoException).code = "ENOENT";
+				throw missing;
+			}
+			executable = looked.path;
+		}
 		return yield* streamCommand(
 			run,
 			{
-				command,
+				command: executable,
 				args: launch.args,
 				cwd: launch.cwd,
 				input: launch.input,
