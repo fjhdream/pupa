@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -15,6 +17,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	request,
 	people,
 	machines,
+	baseURL,
 }) => {
 	const delivery = await createDelivery(request, "在我的电脑上跑");
 	const ben = await people.join(delivery, "Ben Okafor");
@@ -37,9 +40,12 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 		.getByRole("figure", { name: "启动命令" })
 		.locator("pre");
 	await expect(command).toHaveText(
-		/^pnpm machine --server http\S+ --dir <你的项目目录>$/,
+		`pnpm -C <Pupa 的代码目录> machine --server ${baseURL}`,
 	);
 	await expect(command).not.toContainText(token);
+	await expect(dialog).toContainText(
+		"在那台电脑上进入 Agent 要工作的目录，运行下面的命令。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
+	);
 	await expect(dialog).toContainText(
 		"程序显示 Machine token 时，粘贴下面的令牌并按回车。",
 	);
@@ -48,9 +54,22 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	await expect(row).toContainText("离线");
 	await shot(ben.page, "machines-01-created");
 
-	const machine = machines.start((await command.textContent()) ?? "", token);
+	const machine = await machines.start(
+		(await command.textContent()) ?? "",
+		token,
+	);
 	await expect(row).toContainText("在线");
-	await expect(row).toContainText("可以正常使用");
+	const program = (name: string) =>
+		row
+			.getByRole("list", { name: "连接状态" })
+			.getByRole("listitem")
+			.filter({ hasText: name });
+	await expect(program("Claude Code")).toContainText("可以正常使用");
+	await expect(program("Codex")).toContainText("可以正常使用");
+	await expect(program("Cursor")).toContainText("还不能用");
+	await expect(program("Cursor")).toContainText(
+		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
+	);
 	await shot(ben.page, "machines-02-online");
 	await ben.page.emulateMedia({ colorScheme: "dark" });
 	await shot(ben.page, "machines-03-online-dark");
@@ -70,14 +89,21 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
 	).toHaveAccessibleDescription(/在线/);
-	await addAgent.getByLabel("名称").fill("Ben 的 Claude");
-	await expect(addAgent.getByLabel("提及名")).toHaveValue("ben-claude");
-	const consent = addAgent.getByRole("checkbox", {
-		name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
-	});
 	await expect(addAgent).toContainText(
 		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Claude 额度。",
 	);
+	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
+	await expect(
+		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
+	).toHaveAccessibleDescription(/可以正常使用.*在启动机器程序的目录里工作/);
+	await expect(addAgent).toContainText(
+		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Codex 额度。",
+	);
+	await addAgent.getByLabel("名称").fill("Ben 的 Codex");
+	await expect(addAgent.getByLabel("提及名")).toHaveValue("ben-codex");
+	const consent = addAgent.getByRole("checkbox", {
+		name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+	});
 	await expect(consent).not.toBeChecked();
 	const submit = addAgent.getByRole("button", { name: "添加 Agent" });
 	await expect(submit).toBeDisabled();
@@ -90,36 +116,40 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 
 	await page.goto(`/d/${delivery.id}`);
 	const joined =
-		"Ben 的 Claude 加入了交付 · Opus 5.5 · 在「Ben 的笔记本」上运行";
+		"Ben 的 Codex 加入了交付 · GPT-6.2 Sol · 在「Ben 的笔记本」上运行";
 	await expect(timeline(page).getByText(joined)).toBeVisible();
 	await expect(timeline(ben.page).getByText(joined)).toBeVisible();
 
-	await send(ben.page, "@ben-claude 看一下项目目录");
+	await send(ben.page, "@ben-codex 在项目目录里写一份说明");
 	for (const viewer of [ben.page, page]) {
 		const group = runGroup(viewer);
 		await expect(group).toHaveAttribute("data-state", "succeeded");
 		await expandRunGroup(group);
-		await expect(runCard(viewer, "Ben 的 Claude")).toHaveAttribute(
+		await expect(runCard(viewer, "Ben 的 Codex")).toHaveAttribute(
 			"data-state",
 			"succeeded",
 		);
 		await expect(timeline(viewer)).toContainText(e2e.machineReply);
 	}
 	await shot(page, "machines-05-ana-sees-the-machine-run");
+	expect(
+		readFileSync(join(machine.projectDir, e2e.machineFile.name), "utf8"),
+	).toBe(e2e.machineFile.text);
 
 	await machine.stop();
+	expect(machine.output()).not.toContain("ELIFECYCLE");
 	const again = await openMachines();
 	await expect(
 		again.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
 	).toContainText("离线");
 	await again.getByRole("button", { name: "完成" }).click();
 
-	await send(ben.page, "@ben-claude 再看一次");
+	await send(ben.page, "@ben-codex 再写一次");
 	for (const viewer of [ben.page, page]) {
 		const group = runGroup(viewer).last();
 		await expect(group).toHaveAttribute("data-state", "failed");
 		await expandRunGroup(group);
-		const failed = runCard(viewer, "Ben 的 Claude").last();
+		const failed = runCard(viewer, "Ben 的 Codex").last();
 		await expect(failed).toHaveAttribute("data-state", "failed");
 		await expect(failed).toContainText(
 			"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",

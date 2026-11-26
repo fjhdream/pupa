@@ -1,4 +1,5 @@
 import { realpathSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createLogger } from "../server/log.ts";
@@ -66,17 +67,19 @@ const tokenOf = async () => {
 	}
 };
 
+const startedIn = process.env.INIT_CWD ?? process.cwd();
+
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,
 	token: await tokenOf(),
-	dir: values.dir ?? process.env.PUPA_MACHINE_DIR ?? process.cwd(),
+	dir: resolve(startedIn, values.dir ?? process.env.PUPA_MACHINE_DIR ?? "."),
 	allowRead: values["allow-read"],
 	allowDomains: values["allow-domain"],
 	allowEnv: values["allow-env"],
 });
 if (!settings.success) {
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> and --dir <project directory>, or set PUPA_SERVER and PUPA_MACHINE_DIR. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
+		hint: "Pass --server <url> or set PUPA_SERVER. The agent works in the directory you start the program from, or in --dir <project directory> or PUPA_MACHINE_DIR when given; a relative path counts from where you started. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
 		issues: z.prettifyError(settings.error),
 	});
 	process.exit(1);
@@ -84,11 +87,12 @@ if (!settings.success) {
 
 const stopping = new AbortController();
 const stop = (signal: NodeJS.Signals) => {
+	if (stopping.signal.aborted) return;
 	log.info("machine.stopping", { signal });
 	stopping.abort();
 };
-process.once("SIGINT", stop);
-process.once("SIGTERM", stop);
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
 
 try {
 	await runMachine({

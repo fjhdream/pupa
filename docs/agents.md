@@ -38,13 +38,11 @@ Cursor 的命令是 `agent`，和运行时用的是同一个。
 
 已经加好的 Agent，机器后来离线时，@ 它仍会开始一次运行。卡片上写着机器没有连接。机器重新连上后会再检查。还在检查或没通过时，不能把新任务派给那个程序。
 
-脚本化的验证机器不探测本机 CLI。它直接报告三个程序都可以用。
-
 ## Agent 怎么运行
 
 - Claude Code 是一次 Claude Agent SDK 会话，使用它所在电脑上的 Claude Code 登录。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。后两个只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
-- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里。机器上的 Agent 在 `--dir` 指定的目录里。
+- Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里。机器上的 Agent 在启动机器程序的目录里，给了 `--dir` 时在它指定的目录里。
 - Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。同一台机器上的 Agent 共用一个目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
 - Claude Code 以 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
@@ -87,14 +85,14 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 
 ```sh
 PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
-pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
+pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
 ```
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
 
 ### Codex
 
-Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，工作目录是 `--dir`。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
+Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
 它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。
 
@@ -102,7 +100,7 @@ Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，工�
 
 ### Cursor
 
-Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，工作目录是 `--dir`，不传 `--force`。任务从标准输入读入，不放进命令行参数。
+Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。任务从标准输入读入，不放进命令行参数。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 

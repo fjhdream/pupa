@@ -14,6 +14,6 @@ export const e2e = {
 	ana: { email: "ana@example.com", displayName: "Ana Lima" },
 	password: "correct horse battery",
 	anaState: "e2e/.auth/ana.json",
-	machineReply: "这是在 Ben 的电脑上跑出来的结果：工作目录里没有要改的东西。",
-	machineStepDelayMs: 300,
+	machineReply: "我在 Ben 的电脑上写好了 from-codex.md。",
+	machineFile: { name: "from-codex.md", text: "Codex 在 Ben 的电脑上写的。\n" },
 };
