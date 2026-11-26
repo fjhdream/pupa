@@ -157,7 +157,18 @@ export const pathOutside = (
 	return kept.join(delimiter);
 };
 
-const nodeStartupVariables = new Set(["node_options", "node_path"]);
+const nodeStartupVariables = new Set([
+	"node_options",
+	"node_path",
+	"ld_preload",
+	"ld_library_path",
+	"ld_audit",
+	"dyld_insert_libraries",
+	"dyld_library_path",
+	"dyld_framework_path",
+	"dyld_fallback_library_path",
+	"dyld_fallback_framework_path",
+]);
 
 export const withoutNodeStartup = (
 	env: NodeJS.ProcessEnv,
@@ -217,6 +228,48 @@ export const lookupCommand = (
 		}
 	}
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
+};
+
+export const selectHookExecutable = ({
+	execPath,
+	workspace,
+	env,
+	runtimeDir,
+	electron,
+}: {
+	execPath: string;
+	workspace: string;
+	env: NodeJS.ProcessEnv;
+	runtimeDir: string;
+	electron: boolean;
+}): { executable: string; electron: boolean; copyFrom?: string } => {
+	let own = execPath;
+	try {
+		own = realpathSync.native(execPath);
+	} catch {
+		own = execPath;
+	}
+	const roots = [workspace, runtimeDir];
+	const inside = (path: string) =>
+		roots.some((root) => {
+			let base = root;
+			try {
+				base = realpathSync.native(root);
+			} catch {
+				base = root;
+			}
+			return within(base, path) || within(root, path);
+		});
+	if (!inside(own)) return { executable: own, electron };
+	const looked = lookupCommand("node", workspace, env, roots);
+	if (looked.kind === "found") {
+		return { executable: looked.path, electron: false };
+	}
+	return {
+		executable: join(runtimeDir, "node"),
+		electron,
+		copyFrom: execPath,
+	};
 };
 
 export const windowsStopArgs = (pid: number) =>

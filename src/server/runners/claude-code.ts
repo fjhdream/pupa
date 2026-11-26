@@ -1,5 +1,7 @@
 import {
+	chmodSync,
 	cpSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	realpathSync,
@@ -25,6 +27,7 @@ import {
 	isMissingCommand,
 	lookupCommand,
 	runCommand,
+	selectHookExecutable,
 	withoutNodeStartup,
 } from "./command.ts";
 import {
@@ -202,39 +205,57 @@ const sessionSettings = (
 	sandbox: ReturnType<typeof sandboxFor>,
 	workspace: string,
 	privateDir: string | undefined,
-) => ({
-	disableClaudeAiConnectors: true,
-	sandbox: {
-		...sandbox,
-		filesystem: {
-			...sandbox.filesystem,
-			denyRead: [
-				...sandbox.filesystem.denyRead,
-				...(privateDir === undefined ? [] : [privateDir]),
-				confineRuntimeDir(),
-			],
-			denyWrite: [confineRuntimeDir()],
-		},
-	},
-	hooks: {
-		PreToolUse: [
-			{
-				hooks: [
-					{
-						type: "command",
-						...confineHookCommand({
-							executable: process.execPath,
-							script: confineHookScript(),
-							workspace,
-							electron: process.versions.electron !== undefined,
-						}),
-						onFailure: "block",
-					},
+	env: NodeJS.ProcessEnv,
+) => {
+	const interpreter = selectHookExecutable({
+		execPath: process.execPath,
+		workspace,
+		env,
+		runtimeDir: confineRuntimeDir(),
+		electron: process.versions.electron !== undefined,
+	});
+	if (
+		interpreter.copyFrom !== undefined &&
+		!existsSync(interpreter.executable)
+	) {
+		mkdirSync(dirname(interpreter.executable), { recursive: true });
+		cpSync(interpreter.copyFrom, interpreter.executable);
+		chmodSync(interpreter.executable, 0o755);
+	}
+	return {
+		disableClaudeAiConnectors: true,
+		sandbox: {
+			...sandbox,
+			filesystem: {
+				...sandbox.filesystem,
+				denyRead: [
+					...sandbox.filesystem.denyRead,
+					...(privateDir === undefined ? [] : [privateDir]),
+					confineRuntimeDir(),
 				],
+				denyWrite: [confineRuntimeDir()],
 			},
-		],
-	},
-});
+		},
+		hooks: {
+			PreToolUse: [
+				{
+					hooks: [
+						{
+							type: "command",
+							...confineHookCommand({
+								executable: interpreter.executable,
+								script: confineHookScript(),
+								workspace,
+								electron: interpreter.electron,
+							}),
+							onFailure: "block",
+						},
+					],
+				},
+			],
+		},
+	};
+};
 
 const claudeArgs = (
 	model: string,
@@ -302,7 +323,7 @@ const prepareLaunch = (
 		return {
 			args: claudeArgs(
 				request.model,
-				JSON.stringify(sessionSettings(sandbox, workspace, privateDir)),
+				JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
 				appendFile,
 			),
 			cwd: workspace,

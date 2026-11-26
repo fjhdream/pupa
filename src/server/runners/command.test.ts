@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +14,7 @@ import {
 	commandNames,
 	confineHookCommand,
 	pathOutside,
+	selectHookExecutable,
 	spawnTarget,
 	windowsStopArgs,
 	withoutNodeStartup,
@@ -87,12 +95,44 @@ test("node startup hooks are removed from the Claude environment", () => {
 		PATH: "/bin",
 		NODE_OPTIONS: "--require ./instrumentation.cjs",
 		Node_Path: "/work/app/node_modules",
+		LD_PRELOAD: "/work/app/hook.so",
+		DYLD_INSERT_LIBRARIES: "/work/app/hook.dylib",
 		HOME: "/home/a",
 	});
 	assert.equal(cleaned.PATH, "/bin");
 	assert.equal(cleaned.HOME, "/home/a");
 	assert.equal("NODE_OPTIONS" in cleaned, false);
 	assert.equal("Node_Path" in cleaned, false);
+	assert.equal("LD_PRELOAD" in cleaned, false);
+	assert.equal("DYLD_INSERT_LIBRARIES" in cleaned, false);
+});
+
+test("the hook does not run an interpreter that lives in the workspace", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-hook-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-hook-node-"));
+	const runtime = mkdtempSync(join(tmpdir(), "pupa-hook-runtime-"));
+	const execPath = join(workspace, "node_modules", "electron", "Electron");
+	mkdirSync(join(workspace, "node_modules", "electron"), { recursive: true });
+	writeFileSync(execPath, "");
+	chmodSync(execPath, 0o755);
+	writeFileSync(join(outside, "node"), "");
+	chmodSync(join(outside, "node"), 0o755);
+	try {
+		const selected = selectHookExecutable({
+			execPath,
+			workspace,
+			env: { PATH: outside },
+			runtimeDir: runtime,
+			electron: true,
+		});
+		assert.equal(selected.executable, realpathSync(join(outside, "node")));
+		assert.equal(selected.electron, false);
+		assert.equal(selected.copyFrom, undefined);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(runtime, { recursive: true, force: true });
+	}
 });
 
 test("pathOutside drops a PATH entry inside the workspace, including a relative one", () => {
