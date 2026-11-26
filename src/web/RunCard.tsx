@@ -15,6 +15,7 @@ import { failureSentence } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import {
+	conclusionPlacement,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
@@ -22,7 +23,9 @@ import {
 	groupSummary,
 	latestStepCount,
 	moreStepsLabel,
+	type RunConclusion,
 	type RunState,
+	runConclusion,
 	runState,
 	stepsToShow,
 	stopLabel,
@@ -125,12 +128,39 @@ const StatusIcon = ({ state }: { state: RunState }) => {
 	}
 };
 
-const FailureNote = ({ failure }: { failure: RunFailure }) => (
-	<div className="run-error">
+const FailureCopy = ({ failure }: { failure: RunFailure }) => (
+	<>
 		<p>{failureSentence(failure)}</p>
 		{"detail" in failure && (
 			<p className="run-error-detail">{failure.detail}</p>
 		)}
+	</>
+);
+
+const FailureNote = ({ failure }: { failure: RunFailure }) => (
+	<div className="run-error">
+		<FailureCopy failure={failure} />
+	</div>
+);
+
+const FailureConclusion = ({
+	agentName,
+	failure,
+}: {
+	agentName: string;
+	failure: RunFailure;
+}) => (
+	<div className="run-conclusion">
+		<p className="run-conclusion-who">
+			<span className="run-conclusion-mark" aria-hidden="true">
+				<CrossIcon />
+			</span>
+			<span>
+				<strong>{agentName}</strong>{" "}
+				<span className="run-conclusion-state">{headline.failed}</span>
+			</span>
+		</p>
+		<FailureCopy failure={failure} />
 	</div>
 );
 
@@ -178,11 +208,13 @@ const RunRow = memo(
 		row,
 		agentName,
 		memberById,
+		nestOutcome,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
 		agentName: string;
 		memberById: ReadonlyMap<MemberId, Member>;
+		nestOutcome: boolean;
 	}) => {
 		const { run, reply } = row;
 		const stepsId = useId();
@@ -251,7 +283,8 @@ const RunRow = memo(
 					)}
 					{!over && <StopButton deliveryId={deliveryId} run={run} />}
 				</div>
-				{run.status.kind === "finished" &&
+				{nestOutcome &&
+					run.status.kind === "finished" &&
 					run.status.outcome.kind === "failed" && (
 						<FailureNote failure={run.status.outcome.failure} />
 					)}
@@ -273,7 +306,7 @@ const RunRow = memo(
 						{moreStepsLabel(stepsExpanded, steps.length)}
 					</button>
 				)}
-				{reply !== null && (
+				{nestOutcome && reply !== null && (
 					<MessageRow item={reply} memberById={memberById} continued={false} />
 				)}
 			</section>
@@ -281,6 +314,35 @@ const RunRow = memo(
 	},
 );
 RunRow.displayName = "RunRow";
+
+const RunConclusionView = ({
+	conclusion,
+	agentName,
+	memberById,
+}: {
+	conclusion: RunConclusion;
+	agentName: string;
+	memberById: ReadonlyMap<MemberId, Member>;
+}) => {
+	switch (conclusion.kind) {
+		case "reply":
+			return (
+				<MessageRow
+					item={conclusion.message}
+					memberById={memberById}
+					continued={false}
+				/>
+			);
+		case "failure":
+			return (
+				<FailureConclusion agentName={agentName} failure={conclusion.failure} />
+			);
+		default: {
+			const _exhaustive: never = conclusion;
+			return _exhaustive;
+		}
+	}
+};
 
 export const RunGroup = memo(
 	({
@@ -298,47 +360,66 @@ export const RunGroup = memo(
 		const expanded = groupExpanded(active, override);
 		const summary = groupSummary(plain);
 		const appearance = groupAppearance(plain);
+		const outside = conclusionPlacement(active) === "before-summary";
 		const rowsId = useId();
+		const agentName = (row: GroupedRun) =>
+			memberById.get(row.run.agentId)?.displayName ?? "Agent";
+		const conclusions = outside
+			? runs.flatMap((row) => {
+					const conclusion = runConclusion(row);
+					return conclusion === null ? [] : [{ row, conclusion }];
+				})
+			: [];
 		return (
-			<section
-				className="run"
-				data-state={appearance.state}
-				data-expanded={expanded}
-				aria-label={summary}
-			>
-				<div className="run-header">
-					<button
-						type="button"
-						className="run-toggle"
-						aria-expanded={expanded}
-						aria-controls={rowsId}
-						onClick={() => setOverride(!expanded)}
-					>
-						<span className="run-icon">
-							<StatusIcon state={appearance.icon} />
-						</span>
-						<span className="run-title">{summary}</span>
-						<span className="run-chevron">
-							<ChevronIcon />
-						</span>
-					</button>
-				</div>
-				{expanded && (
-					<div id={rowsId}>
-						{runs.map((row) => (
-							<RunRow
-								key={row.run.id}
-								deliveryId={deliveryId}
-								row={row}
-								agentName={
-									memberById.get(row.run.agentId)?.displayName ?? "Agent"
-								}
-								memberById={memberById}
-							/>
-						))}
+			<>
+				{conclusions.map(({ row, conclusion }) => (
+					<RunConclusionView
+						key={row.run.id}
+						conclusion={conclusion}
+						agentName={agentName(row)}
+						memberById={memberById}
+					/>
+				))}
+				<section
+					className="run"
+					data-state={appearance.state}
+					data-expanded={expanded}
+					data-has-conclusion={conclusions.length > 0}
+					aria-label={summary}
+				>
+					<div className="run-header">
+						<button
+							type="button"
+							className="run-toggle"
+							aria-expanded={expanded}
+							aria-controls={rowsId}
+							onClick={() => setOverride(!expanded)}
+						>
+							<span className="run-icon">
+								<StatusIcon state={appearance.icon} />
+							</span>
+							<span className="run-title">{summary}</span>
+							<span className="run-chevron">
+								<ChevronIcon />
+							</span>
+						</button>
 					</div>
-				)}
-			</section>
+					{expanded && (
+						<div id={rowsId}>
+							{runs.map((row) => (
+								<RunRow
+									key={row.run.id}
+									deliveryId={deliveryId}
+									row={row}
+									agentName={agentName(row)}
+									memberById={memberById}
+									nestOutcome={!outside}
+								/>
+							))}
+						</div>
+					)}
+				</section>
+			</>
 		);
 	},
 );

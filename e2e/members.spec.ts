@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
+import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, inviteLink, test, uniqueEmail } from "./people.ts";
 import {
@@ -16,9 +17,8 @@ const signIn = async (page: Page, email: string) => {
 	await page.getByLabel("邮箱").fill(email);
 	await page.getByLabel("密码").fill(e2e.password);
 	await page.getByRole("button", { name: "登录", exact: true }).click();
-	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
-		email,
-	);
+	await expect((await openAccountMenu(page)).getByText(email)).toBeVisible();
+	await page.keyboard.press("Escape");
 };
 
 test("a member sees only the deliveries they belong to", async ({
@@ -148,6 +148,7 @@ test("the next person to sign in on the same browser sees none of the first pers
 	await expect(messageFrom(page, secret)).toBeVisible();
 	await nav.getByRole("link", { name: shared.title }).click();
 	await expect(roomTitle(page, shared.title)).toBeVisible();
+	await openAccountMenu(page);
 	await page
 		.getByRole("region", { name: "当前账号" })
 		.getByRole("button", { name: "退出登录" })
@@ -189,6 +190,7 @@ test("a room left open in one tab stops showing when someone else signs in from 
 
 	const second = await first.context().newPage();
 	await second.goto("/");
+	await openAccountMenu(second);
 	await second
 		.getByRole("region", { name: "当前账号" })
 		.getByRole("button", { name: "退出登录" })
@@ -198,7 +200,7 @@ test("a room left open in one tab stops showing when someone else signs in from 
 	await expect(first.locator("body")).not.toContainText(secret);
 	await expect(first.locator("body")).not.toContainText(anaOnly.title);
 	await expect(first.getByRole("region", { name: "当前账号" })).toContainText(
-		ben.email,
+		"Ben Okafor",
 	);
 });
 

@@ -14,12 +14,14 @@ import {
 	reduceRoom,
 } from "../shared/room.ts";
 import {
+	conclusionPlacement,
 	feedEntries,
 	groupAppearance,
 	groupExpanded,
 	groupIsActive,
 	groupSummary,
 	moreStepsLabel,
+	runConclusion,
 	stepsToShow,
 	stopLabel,
 } from "./run-group.ts";
@@ -288,6 +290,64 @@ test("a message that mentions nobody stays a message", () => {
 		feedEntries(state.items, state.runs).map((entry) => entry.kind),
 		["joined", "message"],
 	);
+});
+
+test("a settled run concludes with its reply or its failure, above the summary", () => {
+	const reply = {
+		kind: "message" as const,
+		seq: 3,
+		at: at(2),
+		message: {
+			id: newId.message(),
+			authorId: claude.id,
+			body: "工作目录不对。请改成这个交付的目录后再 @ 我一次。",
+			mentions: [],
+		},
+	};
+	const succeededWithReply = {
+		run: succeeded(failedTool),
+		reply,
+	};
+	assert.deepEqual(runConclusion(succeededWithReply), {
+		kind: "reply",
+		message: reply,
+	});
+
+	const failed = {
+		run: bare(
+			finished({
+				kind: "failed",
+				failure: {
+					reason: "agent",
+					detail: "当前目录不是这个交付的工作目录。",
+				},
+			}),
+		),
+		reply: null,
+	};
+	assert.deepEqual(runConclusion(failed), {
+		kind: "failure",
+		failure: {
+			reason: "agent",
+			detail: "当前目录不是这个交付的工作目录。",
+		},
+	});
+	assert.equal(
+		runConclusion({
+			run: bare(finished({ kind: "cancelled" })),
+			reply: null,
+		}),
+		null,
+	);
+	assert.equal(
+		runConclusion({
+			run: bare({ kind: "running", startedAt: at(1) }),
+			reply: null,
+		}),
+		null,
+	);
+	assert.equal(conclusionPlacement(true), "in-row");
+	assert.equal(conclusionPlacement(false), "before-summary");
 });
 
 test("a live or mixed group stays expanded and a finished group collapses", () => {

@@ -14,7 +14,7 @@ A person adds their own computer as a machine, starts the machine program there 
 
 ## How to get to it (user POV)
 
-- Choose `我的机器` in the `当前账号` section of the sidebar.
+- Open the account row at the bottom of the sidebar, then choose `我的机器`.
 - Choose `打开我的机器` or `管理我的机器` in the `添加 Agent` dialog.
 
 ## Driving it with pupa-verify
@@ -26,7 +26,7 @@ Preconditions:
 
 In every step `dialog` is `ben.getByRole("dialog", { name: "我的机器" })`, and `row` is `dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" })`.
 
-- **Open the dialog.** Call `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "我的机器" }).click()`. `dialog` contains `还没有机器。`, and its `添加机器` button is disabled.
+- **Open the dialog.** Call `ben.getByRole("region", { name: "当前账号" }).getByRole("button").click()`, then `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "我的机器" }).click()`. `dialog` contains `还没有机器。`, and its `添加机器` button is disabled.
 - **Add a machine.** Fill `dialog.getByLabel("机器名称")` with `Ben 的笔记本` and click `添加机器`. `dialog.getByRole("region", { name: "新机器的令牌" })` contains `「Ben 的笔记本」已添加`. `dialog.getByRole("textbox", { name: "令牌" })` holds a value that matches `/^pmt_[A-Za-z0-9_-]{43}$/`. `dialog.getByRole("figure", { name: "启动命令" }).locator("pre")` reads `pnpm -C <Pupa 的代码目录> machine --server http://127.0.0.1:<port>` and does not contain the token. `dialog` contains `在那台电脑上运行下面的命令。Agent 在交付的工作目录里工作，这个目录要在那台电脑上。`, `程序显示 Machine token 时，粘贴下面的令牌并按回车。`, and `令牌只显示这一次`, and `row` contains `离线`.
 - **Start it.** Call ``execFileSync(process.execPath, [".claude/skills/verify-pupa/scripts/pupa-verify.ts", "machine", `--run=${process.env.PUPA_VERIFY_RUN}`], { input: `${token}\n`, encoding: "utf8" })``. It returns a line that matches `/^machine\s+\d{2}, pid (\d+), connected to http/m`. `row` comes to contain `在线` and `可以正常使用`. Until a program says `可以正常使用`, `添加 Agent` stays disabled for it, even after the consent box is ticked, and a message that `@`s an agent on it does not send.
 - **See the token only once.** Click `完成` and open the dialog again. `row` is there, the `令牌` textbox has count 0, and `机器名称` is back.
@@ -35,7 +35,7 @@ In every step `dialog` is `ben.getByRole("dialog", { name: "我的机器" })`, a
 - **Place an agent as the administrator.** Add a machine named `Operator 的台式机` in Operator's own `我的机器`. Its list has no `Ben 的笔记本`. In Operator's `添加 Agent`, the radio `服务器` is checked and the dialog has no consent box. The radio `Operator 的台式机` is beside it and not checked, and there is no radio `Ben 的笔记本`. Checking `Operator 的台式机` shows the consent box and disables `添加 Agent`.
 - **Run on it.** On `ben`, send `@ben-claude 看一下项目目录`. On both pages, the group `/^\d+ 个 Agent/` reaches `succeeded`. Open it. The card `/^Ben 的 Claude 的运行/` is `succeeded`, and the timeline contains `这是在 Ben 的电脑上跑出来的结果：工作目录里没有要改的东西。`. On `page`, click `成员（3）`, and the `Agent` list in the dialog `成员` has a row with `@ben-claude`, `Ben 的笔记本`, and `Opus 5.5`.
 - **Stop the machine.** Call `process.kill(pid, "SIGTERM")` with the pid that `machine` printed. Open `dialog` again. `row` contains `离线`.
-- **Run while it is stopped.** On `ben`, send `@ben-claude 再看一次`. On both pages, the last group `/^\d+ 个 Agent/` reaches `failed`. Open it. The last card `/^Ben 的 Claude 的运行/` is `failed` and contains `「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`
+- **Run while it is stopped.** On `ben`, send `@ben-claude 再看一次`. On both pages, the last group `/^\d+ 个 Agent/` reaches `failed` and is collapsed. Without opening it, the timeline contains `「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`. Open it. The last card `/^Ben 的 Claude 的运行/` is `failed`.
 - **Revoke it.** Call `dialog.getByRole("button", { name: "撤销「Ben 的笔记本」" }).click()`. `dialog` contains `撤销后，这台机器的令牌立即失效`. Click `确认撤销`. `dialog` contains `还没有机器。`. Running `machine` again with the old token on its standard input throws. Its stderr contains `The machine did not connect` and `rejected this machine token`.
 - **Proof.** Call `evidence()` on `dialog` with the token, with the machine online, and with it offline, and on a room after each run. `pupa-verify timeline <delivery id>` shows `member.joined agent @ben-claude on machine "Ben 的笔记本"`. The first run has `run.progress` lines and ends in `run.finished` with `"kind":"succeeded"`. The second ends in `run.finished` with `"kind":"failed"` and `"reason":"machine-offline"`.
 

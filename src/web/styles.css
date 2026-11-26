@@ -406,17 +406,41 @@ a.button {
 	display: flex;
 	flex: none;
 	flex-direction: column;
-	gap: 4px;
-	padding-top: 10px;
+	padding-top: 8px;
 	border-top: 1px solid var(--border);
 }
 
-.account-who {
+.account-trigger {
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	width: 100%;
 	min-width: 0;
-	padding: 2px 6px 6px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	anchor-name: --account-trigger;
+}
+
+.account-trigger:hover,
+.account-trigger:has(+ .account-menu:popover-open) {
+	background: var(--hover);
+}
+
+.account-chevron {
+	display: grid;
+	flex: none;
+	color: var(--text-faint);
+	transform: rotate(-90deg);
+	transition: transform var(--duration-fast) ease;
+}
+
+.account-trigger:has(+ .account-menu:popover-open) .account-chevron {
+	transform: rotate(90deg);
 }
 
 .account-text {
@@ -438,19 +462,37 @@ a.button {
 	font-weight: 600;
 }
 
+.account-trigger .account-name {
+	flex: 1;
+	min-width: 0;
+}
+
 .account-email {
 	color: var(--text-faint);
 	font-size: 12px;
 }
 
-.account-actions {
+.account-menu-who {
 	display: flex;
-	flex-direction: column;
-	gap: 1px;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 6px 8px 8px;
+}
+
+.account-menu-who .account-text {
+	flex: 1;
+}
+
+.account-menu-rule {
+	height: 1px;
+	margin: 4px 8px;
+	border: 0;
+	background: var(--border);
 }
 
 .account-error {
-	margin: 0 8px;
+	margin: 2px 8px 4px;
 	color: var(--danger);
 	font-size: 12px;
 }
@@ -478,6 +520,15 @@ a.button {
 .nav-button:disabled {
 	cursor: default;
 	opacity: 0.6;
+}
+
+.nav-button-danger {
+	color: var(--danger);
+}
+
+.nav-button-danger:hover:not(:disabled) {
+	background: var(--danger-soft);
+	color: var(--danger);
 }
 
 .delivery-list {
@@ -1009,6 +1060,17 @@ a.button {
 	color: var(--text-muted);
 }
 
+.run[data-has-conclusion="true"] {
+	margin-top: 2px;
+	border-color: transparent;
+	background: transparent;
+}
+
+.run[data-has-conclusion="true"][data-expanded="true"] {
+	border-color: var(--border);
+	background: var(--surface);
+}
+
 .run-header {
 	display: flex;
 	align-items: center;
@@ -1075,6 +1137,15 @@ button.run-toggle:hover {
 	font-weight: 600;
 }
 
+.run[data-has-conclusion="true"][data-expanded="false"] > .run-header {
+	min-height: 32px;
+}
+
+.run[data-has-conclusion="true"][data-expanded="false"] .run-title {
+	color: var(--text-muted);
+	font-size: 13px;
+}
+
 .run-meta {
 	flex: none;
 	color: var(--text-faint);
@@ -1133,6 +1204,55 @@ button.run-toggle:hover {
 	margin-top: 4px;
 	font-family: var(--font-mono);
 	font-size: 12px;
+}
+
+.run-conclusion {
+	margin: 16px 0 0 var(--gutter);
+	padding: 10px 12px;
+	border-radius: var(--radius);
+	background: var(--danger-soft);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+
+.run-conclusion p {
+	margin: 0;
+}
+
+.run-conclusion-who {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 4px;
+	line-height: 1.45;
+}
+
+.run-conclusion-mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	color: var(--danger);
+}
+
+.run-conclusion-who strong {
+	color: var(--agent);
+	font-weight: 600;
+}
+
+.run-conclusion-state {
+	color: var(--danger);
+	font-weight: 600;
+}
+
+.run-conclusion .run-error-detail {
+	margin-top: 6px;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	white-space: pre-wrap;
 }
 
 .steps {
@@ -1596,6 +1716,18 @@ textarea.input {
 	background: var(--surface-raised);
 	color: var(--text);
 	box-shadow: var(--shadow-pop);
+}
+
+.popover.account-menu {
+	position: fixed;
+	inset: auto;
+	bottom: calc(anchor(top) + 6px);
+	left: anchor(left);
+	width: anchor-size(width);
+	max-height: min(320px, calc(100dvh - 16px));
+	margin: 0;
+	overflow: auto;
+	position-anchor: --account-trigger;
 }
 
 .member-panel {

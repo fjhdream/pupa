@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
+import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, signedOut, test } from "./people.ts";
 import { composer, createDelivery, roomTitle, shot } from "./room.ts";
@@ -37,9 +38,11 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await page.getByRole("button", { name: "登录", exact: true }).click();
 	const account = page.getByRole("region", { name: "当前账号" });
 	await expect(account).toContainText(e2e.ana.displayName);
-	await expect(account).toContainText(e2e.ana.email);
+	await expect(account.getByText(e2e.ana.email)).not.toBeVisible();
 
-	await account.getByRole("button", { name: "退出登录" }).click();
+	const open = await openAccountMenu(page);
+	await expect(open.getByText(e2e.ana.email)).toBeVisible();
+	await open.getByRole("button", { name: "退出登录" }).click();
 	await expect(signInCard(page)).toBeVisible();
 	await expect(page).toHaveURL("/");
 	await page.reload();
@@ -76,9 +79,9 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 		"Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。",
 	);
 	await shot(page, "auth-06-checking");
-	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
-		wen.email,
-	);
+	await expect(
+		(await openAccountMenu(page)).getByText(wen.email),
+	).toBeVisible();
 });
 
 test("when other computers can reach the server, first run asks for the setup code and sends it", async ({

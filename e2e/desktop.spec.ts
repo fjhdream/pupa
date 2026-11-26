@@ -201,10 +201,11 @@ test("the web room journey works in the app window and keeps its data in the pro
 
 	const group = runGroup(window);
 	await expect(group).toHaveAttribute("data-state", "succeeded");
-	await expandRunGroup(group);
-	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
+	await expect(group).toHaveAttribute("data-expanded", "false");
 	const reply = timeline(window).locator('article[data-author="agent"]');
 	await expect(reply).toContainText("hello.txt");
+	await expandRunGroup(group);
+	await expect(runCard(window)).toHaveAttribute("data-state", "succeeded");
 	expect(existsSync(join(shared.dir, "data", "workspaces", delivery.id))).toBe(
 		true,
 	);
@@ -339,10 +340,9 @@ test("a link to another site opens in the browser, not in the window", async () 
 
 test("signing out shows the sign-in page clear of the window controls, and signing in returns to the deliveries", async () => {
 	await window.goto(origin);
-	await window
-		.getByRole("region", { name: "当前账号" })
-		.getByRole("button", { name: "退出登录" })
-		.click();
+	const account = window.getByRole("region", { name: "当前账号" });
+	await account.getByRole("button").click();
+	await account.getByRole("button", { name: "退出登录" }).click();
 	await expect(signInForm(window)).toBeVisible();
 	expect((await readTitleBar(window)).covered).toEqual([]);
 
