@@ -14,7 +14,7 @@ A person adds their own computer as a machine, starts the machine program there 
 
 ## How to get to it (user POV)
 
-- Choose `我的机器` in the `当前账号` section of the sidebar.
+- Open the account row at the bottom of the sidebar, then choose `我的机器`.
 - Choose `打开我的机器` or `管理我的机器` in the `添加 Agent` dialog.
 
 ## Driving it with pupa-verify
@@ -26,7 +26,7 @@ Preconditions:
 
 In every step `dialog` is `ben.getByRole("dialog", { name: "我的机器" })`, and `row` is `dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" })`.
 
-- **Open the dialog.** Call `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "我的机器" }).click()`. `dialog` contains `还没有机器。`, and its `添加机器` button is disabled.
+- **Open the dialog.** Call `ben.getByRole("region", { name: "当前账号" }).getByRole("button").click()`, then `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "我的机器" }).click()`. `dialog` contains `还没有机器。`, and its `添加机器` button is disabled.
 - **Add a machine.** Fill `dialog.getByLabel("机器名称")` with `Ben 的笔记本` and click `添加机器`. `dialog.getByRole("region", { name: "新机器的令牌" })` contains `「Ben 的笔记本」已添加`. `dialog.getByRole("textbox", { name: "令牌" })` holds a value that matches `/^pmt_[A-Za-z0-9_-]{43}$/`. `dialog.getByRole("figure", { name: "启动命令" }).locator("pre")` reads `pnpm -C <Pupa 的代码目录> machine --server http://127.0.0.1:<port>` and does not contain the token. `dialog` contains `在那台电脑上进入 Agent 要工作的目录，运行下面的命令。`, `程序显示 Machine token 时，粘贴下面的令牌并按回车。`, and `令牌只显示这一次`, and `row` contains `离线`.
 - **Start it.** Call ``execFileSync(process.execPath, [".claude/skills/verify-pupa/scripts/pupa-verify.ts", "machine", `--run=${process.env.PUPA_VERIFY_RUN}`], { input: `${token}\n`, encoding: "utf8" })``. It returns a line that matches `/^machine\s+\d{2}, pid (\d+), connected to http/m`. `row` comes to contain `在线` and `可以正常使用`. Until a program says `可以正常使用`, `添加 Agent` stays disabled for it, even after the consent box is ticked, and a message that `@`s an agent on it does not send.
 - **See the token only once.** Click `完成` and open the dialog again. `row` is there, the `令牌` textbox has count 0, and `机器名称` is back.

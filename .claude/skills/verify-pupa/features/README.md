@@ -16,7 +16,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 - Each journey creates its own delivery with a title no other journey uses, so journeys can share an instance.
 - Locate by role and accessible name. These handles recur in every recipe:
   - Sidebar: `page.getByRole("complementary")`. Main area: `page.getByRole("main")`.
-  - Account: `page.getByRole("region", { name: "当前账号" })` holds the buttons `我的机器`, `修改密码`, and `退出登录`, and, for an administrator, `用户`.
+  - Account: `page.getByRole("region", { name: "当前账号" })`. Its closed row is the only button, and it shows the display name. Click that button to open the menu `账号菜单`, which holds `我的机器`, `修改密码`, and `退出登录`, and, for an administrator, `用户` between `我的机器` and the divider. The closed row shows neither the email nor those actions. The open menu shows the name and the email.
   - Timeline: `page.getByRole("log", { name: "交付动态" })`.
   - Message: an `article` in the timeline. Its `data-author` is `human` or `agent`.
   - Composer: `page.getByRole("textbox", { name: "消息" })`.

@@ -5,6 +5,7 @@ import {
 	paths,
 	Session,
 } from "../src/shared/api.ts";
+import { accountMenu, accountRegion, openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -18,7 +19,7 @@ import {
 	timeline,
 } from "./room.ts";
 
-const account = (page: Page) => page.getByRole("region", { name: "当前账号" });
+const account = accountRegion;
 
 const signIn = async (page: Page, email: string, password: string) => {
 	await page.getByLabel("邮箱").fill(email);
@@ -31,6 +32,97 @@ const refused = (page: Page) =>
 		page.getByRole("region", { name: "登录 Pupa" }).getByRole("alert"),
 	).toHaveText("邮箱或密码不对。");
 
+const boxOf = async (locator: ReturnType<Page["locator"]>) => {
+	const box = await locator.boundingBox();
+	expect(box).not.toBeNull();
+	if (box === null) throw new Error("missing box");
+	return box;
+};
+
+test("the account footer is one row, and its menu opens upward", async ({
+	page,
+}) => {
+	await page.goto("/");
+	const mine = account(page);
+	const row = mine.getByRole("button", { name: e2e.ana.displayName });
+	await expect(row).toContainText(e2e.ana.displayName);
+	await expect(mine.getByText(e2e.ana.email)).not.toBeVisible();
+	await expect(mine.getByRole("button", { name: "我的机器" })).toHaveCount(0);
+	await expect(mine.getByRole("button", { name: "退出登录" })).toHaveCount(0);
+
+	const sidebar = page.getByRole("complementary");
+	const closedRow = await boxOf(row);
+	const closedAccount = await boxOf(mine);
+	const sidebarBox = await boxOf(sidebar);
+	expect(closedRow.height).toBeLessThan(56);
+	expect(closedAccount.height).toBeLessThan(72);
+	expect(
+		sidebarBox.y + sidebarBox.height - (closedRow.y + closedRow.height),
+	).toBeLessThan(20);
+
+	await row.click();
+	const menu = accountMenu(page);
+	await expect(menu.getByText(e2e.ana.displayName)).toBeVisible();
+	await expect(menu.getByText(e2e.ana.email)).toBeVisible();
+	await expect(menu.getByRole("button")).toHaveText([
+		"我的机器",
+		"用户",
+		"修改密码",
+		"退出登录",
+	]);
+	const openRow = await boxOf(row);
+	const menuBox = await boxOf(menu);
+	expect(menuBox.y + menuBox.height).toBeLessThan(openRow.y);
+	expect(Math.abs(menuBox.width - openRow.width)).toBeLessThan(2);
+	expect(menuBox.y).toBeGreaterThanOrEqual(0);
+	const users = menu.getByRole("button", { name: "用户", exact: true });
+	const rule = menu.getByRole("separator");
+	const password = menu.getByRole("button", { name: "修改密码" });
+	const usersBox = await boxOf(users);
+	const ruleBox = await boxOf(rule);
+	const passwordBox = await boxOf(password);
+	expect(usersBox.y).toBeLessThan(ruleBox.y);
+	expect(ruleBox.y).toBeLessThan(passwordBox.y);
+
+	await page.keyboard.press("Escape");
+	await expect(menu).toBeHidden();
+	await row.click();
+	await page
+		.getByRole("complementary")
+		.getByText("Pupa", { exact: true })
+		.click();
+	await expect(menu).toBeHidden();
+
+	await row.focus();
+	await page.keyboard.press("Enter");
+	await expect(menu).toBeVisible();
+	await page.keyboard.press("Tab");
+	await expect(menu.getByRole("button", { name: "我的机器" })).toBeFocused();
+	await page.keyboard.press("Enter");
+	const machines = page.getByRole("dialog", { name: "我的机器" });
+	await expect(machines).toBeVisible();
+	await expect(menu).toBeHidden();
+	await page.keyboard.press("Escape");
+	await expect(machines).toBeHidden();
+
+	await page.setViewportSize({ width: 390, height: 700 });
+	await page.getByRole("button", { name: "打开交付列表" }).click();
+	await row.click();
+	const narrowMenu = await boxOf(menu);
+	const narrowRow = await boxOf(row);
+	expect(narrowMenu.y + narrowMenu.height).toBeLessThan(narrowRow.y);
+	expect(narrowMenu.x).toBeGreaterThanOrEqual(0);
+	expect(narrowMenu.x + narrowMenu.width).toBeLessThanOrEqual(390);
+	expect(narrowMenu.width).toBeGreaterThan(160);
+	await page.keyboard.press("Escape");
+
+	await page.setViewportSize({ width: 1280, height: 640 });
+	await row.click();
+	const shortMenu = await boxOf(menu);
+	expect(shortMenu.y).toBeGreaterThanOrEqual(0);
+	expect(shortMenu.y + shortMenu.height).toBeLessThanOrEqual(640);
+});
+
 test("an administrator resets a member's password, the member signs in with it and changes it, and the old ones stop working", async ({
 	page,
 	request,
@@ -42,7 +134,10 @@ test("an administrator resets a member's password, the member signs in with it a
 	);
 
 	await page.goto("/");
-	await account(page).getByRole("button", { name: "用户" }).click();
+	await openAccountMenu(page);
+	await account(page)
+		.getByRole("button", { name: "用户", exact: true })
+		.click();
 	const users = page.getByRole("dialog", { name: "用户" });
 	const row = users.getByRole("listitem").filter({ hasText: ben.email });
 	await row.getByRole("button", { name: "重置 Ben Okafor 的密码" }).click();
@@ -64,9 +159,10 @@ test("an administrator resets a member's password, the member signs in with it a
 	await signIn(ben.page, ben.email, e2e.password);
 	await refused(ben.page);
 	await signIn(ben.page, ben.email, temporary);
-	await expect(account(ben.page)).toContainText(ben.email);
+	const benAccount = await openAccountMenu(ben.page);
+	await expect(benAccount.getByText(ben.email)).toBeVisible();
 
-	await account(ben.page).getByRole("button", { name: "修改密码" }).click();
+	await benAccount.getByRole("button", { name: "修改密码" }).click();
 	const change = ben.page.getByRole("dialog", { name: "修改密码" });
 	await change.getByLabel("当前密码").fill(temporary);
 	await change.getByLabel("新密码").fill("a password Ben chose");
@@ -81,7 +177,9 @@ test("an administrator resets a member's password, the member signs in with it a
 	await signIn(later, ben.email, temporary);
 	await refused(later);
 	await signIn(later, ben.email, "a password Ben chose");
-	await expect(account(later)).toContainText(ben.email);
+	await expect(
+		(await openAccountMenu(later)).getByText(ben.email),
+	).toBeVisible();
 });
 
 test("an administrator revokes a member's machines, the machine program exits, and the member's agent on it fails as offline", async ({
@@ -118,6 +216,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 		host: { kind: "machine", machineId: machine.id, acceptsRoomCommands: true },
 	});
 	const openMachines = async () => {
+		await openAccountMenu(ben.page);
 		await account(ben.page).getByRole("button", { name: "我的机器" }).click();
 		return ben.page.getByRole("dialog", { name: "我的机器" });
 	};
@@ -128,7 +227,10 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await before.getByRole("button", { name: "完成" }).click();
 
 	await page.goto("/");
-	await account(page).getByRole("button", { name: "用户" }).click();
+	await openAccountMenu(page);
+	await account(page)
+		.getByRole("button", { name: "用户", exact: true })
+		.click();
 	const users = page.getByRole("dialog", { name: "用户" });
 	const me = users.getByRole("listitem").filter({ hasText: "（你）" });
 	await expect(me.getByRole("button")).toHaveCount(0);
@@ -185,12 +287,29 @@ test("a person who is not an administrator has no 用户 entry and cannot revoke
 		"Ben Okafor",
 	);
 
+	const benAccount = await openAccountMenu(ben.page);
 	await expect(
-		account(ben.page).getByRole("button", { name: "修改密码" }),
+		benAccount.getByRole("button", { name: "Ben Okafor" }),
 	).toBeVisible();
+	await expect(accountMenu(ben.page).getByRole("button")).toHaveText([
+		"我的机器",
+		"修改密码",
+		"退出登录",
+	]);
 	await expect(
-		account(ben.page).getByRole("button", { name: "用户" }),
+		benAccount.getByRole("button", { name: "用户", exact: true }),
 	).toHaveCount(0);
+	const machines = benAccount.getByRole("button", { name: "我的机器" });
+	const rule = accountMenu(ben.page).getByRole("separator");
+	const password = benAccount.getByRole("button", { name: "修改密码" });
+	const machinesBox = await machines.boundingBox();
+	const ruleBox = await rule.boundingBox();
+	const passwordBox = await password.boundingBox();
+	expect(machinesBox && ruleBox && passwordBox).toBeTruthy();
+	if (machinesBox && ruleBox && passwordBox) {
+		expect(machinesBox.y).toBeLessThan(ruleBox.y);
+		expect(ruleBox.y).toBeLessThan(passwordBox.y);
+	}
 	expect((await ben.page.request.get(paths.users)).status()).toBe(403);
 	const session = Session.parse(
 		await (await ben.page.request.get(paths.session)).json(),

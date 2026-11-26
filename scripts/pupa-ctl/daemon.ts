@@ -645,6 +645,16 @@ export const runDaemon = async (options: DaemonOptions) => {
 		if ((await opener.count()) > 0) await opener.first().click();
 	};
 
+	const openAccountMenu = async () => {
+		await showSidebar();
+		const account = page.getByRole("region", { name: "当前账号" });
+		const menu = page.getByRole("dialog", { name: "账号菜单" });
+		if ((await account.count()) > 0 && !(await menu.isVisible())) {
+			await account.getByRole("button").click();
+		}
+		return account;
+	};
+
 	const handlers = {
 		info: async ({ flags, out }) => {
 			const state = await page.evaluate(readPageState);
@@ -937,10 +947,12 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		"sign-out": async (io) => {
-			await showSidebar();
-			const button = page
-				.getByRole("button", { name: "退出登录" })
-				.filter({ visible: true });
+			const visibleSignOut = () =>
+				page
+					.getByRole("button", { name: "退出登录" })
+					.filter({ visible: true });
+			if ((await visibleSignOut().count()) === 0) await openAccountMenu();
+			const button = visibleSignOut();
 			if ((await button.count()) === 0) {
 				throw new Failure("The page shows no 退出登录 button.");
 			}
@@ -1031,10 +1043,8 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		"change-password": async (io) => {
-			await showSidebar();
-			const opener = page
-				.getByRole("region", { name: "当前账号" })
-				.getByRole("button", { name: "修改密码" });
+			const account = await openAccountMenu();
+			const opener = account.getByRole("button", { name: "修改密码" });
 			if ((await opener.count()) === 0) {
 				throw new Failure("The page shows no 修改密码 button. Sign in first.");
 			}
@@ -1063,10 +1073,8 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		"reset-password": async (io) => {
-			await showSidebar();
-			const opener = page
-				.getByRole("region", { name: "当前账号" })
-				.getByRole("button", { name: "用户", exact: true });
+			const account = await openAccountMenu();
+			const opener = account.getByRole("button", { name: "用户", exact: true });
 			if ((await opener.count()) === 0) {
 				throw new Failure(
 					"The page shows no 用户 button. Only an administrator resets a password.",
@@ -1107,10 +1115,8 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		"revoke-machines": async (io) => {
-			await showSidebar();
-			const opener = page
-				.getByRole("region", { name: "当前账号" })
-				.getByRole("button", { name: "用户", exact: true });
+			const account = await openAccountMenu();
+			const opener = account.getByRole("button", { name: "用户", exact: true });
 			if ((await opener.count()) === 0) {
 				throw new Failure(
 					"The page shows no 用户 button. Only an administrator revokes someone's machines.",

@@ -1,4 +1,4 @@
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, useId, useRef, useState } from "react";
 import type { Delivery, User } from "../shared/api.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -6,6 +6,7 @@ import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { listDate } from "./format.ts";
 import {
+	ChevronIcon,
 	KeyIcon,
 	LaptopIcon,
 	PlusIcon,
@@ -28,6 +29,10 @@ const opensElsewhere = (event: MouseEvent) =>
 	event.shiftKey ||
 	event.altKey;
 
+const hideMenu = (menu: HTMLElement | null) => {
+	if (menu?.matches(":popover-open")) menu.hidePopover();
+};
+
 const Account = ({
 	me,
 	onOpen,
@@ -37,67 +42,98 @@ const Account = ({
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
+	const menuId = useId();
+	const menuRef = useRef<HTMLDivElement>(null);
 	const [signingOut, setSigningOut] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
+	const choose = (dialog: AccountDialog) => {
+		hideMenu(menuRef.current);
+		onOpen(dialog);
+	};
 	const signOut = async () => {
 		setSigningOut(true);
 		setError(null);
 		const failure = await onSignOut();
 		setSigningOut(false);
 		setError(failure);
+		const menu = menuRef.current;
+		if (failure !== null && menu !== null && !menu.matches(":popover-open")) {
+			menu.showPopover();
+		}
 	};
+	const person = { kind: "human" as const, displayName: me.displayName };
 	return (
 		<section className="account" aria-label="当前账号">
-			<div className="account-who">
-				<Avatar member={{ kind: "human", displayName: me.displayName }} />
-				<div className="account-text">
-					<span className="account-name">{me.displayName}</span>
-					<span className="account-email" title={me.email}>
-						{me.email}
-					</span>
+			<button
+				type="button"
+				className="account-trigger"
+				popoverTarget={menuId}
+				aria-haspopup="dialog"
+			>
+				<Avatar member={person} />
+				<span className="account-name">{me.displayName}</span>
+				<span className="account-chevron">
+					<ChevronIcon />
+				</span>
+			</button>
+			<div
+				ref={menuRef}
+				id={menuId}
+				popover="auto"
+				className="popover account-menu"
+				role="dialog"
+				aria-label="账号菜单"
+			>
+				<div className="account-menu-who">
+					<Avatar member={person} />
+					<div className="account-text">
+						<span className="account-name">{me.displayName}</span>
+						<span className="account-email" title={me.email}>
+							{me.email}
+						</span>
+					</div>
 				</div>
-			</div>
-			{error !== null && (
-				<p className="account-error" role="alert">
-					没能退出：{errorText(error)}
-				</p>
-			)}
-			<div className="account-actions">
 				<button
 					type="button"
 					className="nav-button"
-					onClick={() => onOpen("machines")}
+					onClick={() => choose("machines")}
 				>
 					<LaptopIcon />
 					我的机器
-				</button>
-				<button
-					type="button"
-					className="nav-button"
-					onClick={() => onOpen("password")}
-				>
-					<KeyIcon />
-					修改密码
 				</button>
 				{me.isAdmin && (
 					<button
 						type="button"
 						className="nav-button"
-						onClick={() => onOpen("users")}
+						onClick={() => choose("users")}
 					>
 						<UsersIcon />
 						用户
 					</button>
 				)}
+				<hr className="account-menu-rule" />
 				<button
 					type="button"
 					className="nav-button"
+					onClick={() => choose("password")}
+				>
+					<KeyIcon />
+					修改密码
+				</button>
+				<button
+					type="button"
+					className="nav-button nav-button-danger"
 					disabled={signingOut}
 					onClick={signOut}
 				>
 					<SignOutIcon />
 					{signingOut ? "正在退出…" : "退出登录"}
 				</button>
+				{error !== null && (
+					<p className="account-error" role="alert">
+						没能退出：{errorText(error)}
+					</p>
+				)}
 			</div>
 		</section>
 	);

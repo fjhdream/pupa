@@ -76,6 +76,10 @@ test("invite a second person who runs an agent on their own machine", async ({
 
 	await ben
 		.getByRole("region", { name: "当前账号" })
+		.getByRole("button")
+		.click();
+	await ben
+		.getByRole("region", { name: "当前账号" })
 		.getByRole("button", { name: "我的机器" })
 		.click();
 	const machines = ben.getByRole("dialog", { name: "我的机器" });
