@@ -19,12 +19,12 @@ import {
 	type CliRunnerOptions,
 	type CommandResult,
 	type CommandRun,
+	confineHookCommand,
 	envWithSafePath,
 	finishCli,
 	isMissingCommand,
 	lookupCommand,
 	runCommand,
-	withNodeMode,
 } from "./command.ts";
 import {
 	agentEnvironment,
@@ -58,9 +58,7 @@ const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
 let installedConfineHook: string | undefined;
 
 // The copy lives under the home directory, not the temporary directory, so a
-// workspace set to TMPDIR does not contain it. The command is this process's
-// executable: node.exe on Windows, and the Pupa app on macOS. The app runs
-// the script as Node when ELECTRON_RUN_AS_NODE is set on the child.
+// workspace set to TMPDIR does not contain it.
 const confineHookScript = () => {
 	if (installedConfineHook !== undefined) return installedConfineHook;
 	const hookDir = confineRuntimeDir();
@@ -223,8 +221,12 @@ const sessionSettings = (
 				hooks: [
 					{
 						type: "command",
-						command: process.execPath,
-						args: [confineHookScript(), workspace],
+						...confineHookCommand({
+							executable: process.execPath,
+							script: confineHookScript(),
+							workspace,
+							electron: process.versions.electron !== undefined,
+						}),
 						onFailure: "block",
 					},
 				],
@@ -426,12 +428,10 @@ export async function* openAgentSession({
 		}
 		const childEnv =
 			run === runCommand
-				? withNodeMode(
-						envWithSafePath(launch.env, launch.cwd, [
-							launch.cwd,
-							confineRuntimeDir(),
-						]),
-					)
+				? envWithSafePath(launch.env, launch.cwd, [
+						launch.cwd,
+						confineRuntimeDir(),
+					])
 				: launch.env;
 		if (run === runCommand) {
 			let versionText = "";

@@ -5,10 +5,10 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import {
 	commandNames,
+	confineHookCommand,
 	pathOutside,
 	spawnTarget,
 	windowsStopArgs,
-	withNodeMode,
 } from "./command.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
@@ -22,12 +22,40 @@ test("windows command lookup tries PATHEXT and leaves a named extension alone", 
 	assert.deepEqual(commandNames("claude", {}, "linux"), ["claude"]);
 });
 
-test("the packaged app marks its child environment so Electron runs as Node", () => {
-	assert.equal(
-		withNodeMode({ PATH: "/bin" }, false).ELECTRON_RUN_AS_NODE,
-		undefined,
-	);
-	assert.equal(withNodeMode({ PATH: "/bin" }, true).ELECTRON_RUN_AS_NODE, "1");
+test("Electron runs as Node only for the confinement hook", () => {
+	const direct = confineHookCommand({
+		executable: "/usr/bin/node",
+		script: "/opt/pupa/confine-hook.ts",
+		workspace: "/work/app",
+		electron: false,
+	});
+	assert.deepEqual(direct, {
+		command: "/usr/bin/node",
+		args: ["/opt/pupa/confine-hook.ts", "/work/app"],
+	});
+	const unix = confineHookCommand({
+		executable: "/Pupa.app/Contents/MacOS/Pupa",
+		script: "/opt/pupa/confine-hook.ts",
+		workspace: "/work/app",
+		electron: true,
+		platform: "darwin",
+	});
+	assert.equal(unix.command, "/bin/sh");
+	assert.match(unix.args[1] ?? "", /ELECTRON_RUN_AS_NODE=1/);
+	assert.match(unix.args[1] ?? "", /confine-hook\.ts/);
+	assert.equal(unix.args.at(-1), "/work/app");
+	const windows = confineHookCommand({
+		executable: "C:\\Pupa.exe",
+		script: "C:\\pupa\\confine-hook.ts",
+		workspace: "C:\\work app",
+		electron: true,
+		platform: "win32",
+		comSpec: "C:\\Windows\\System32\\cmd.exe",
+	});
+	assert.equal(windows.command, "C:\\Windows\\System32\\cmd.exe");
+	assert.deepEqual(windows.args.slice(0, 3), ["/d", "/s", "/c"]);
+	assert.match(windows.args[3] ?? "", /ELECTRON_RUN_AS_NODE/);
+	assert.match(windows.args[3] ?? "", /confine-hook\.ts/);
 });
 
 test("a windows cmd shim is launched through cmd.exe", () => {

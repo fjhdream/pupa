@@ -157,12 +157,6 @@ export const pathOutside = (
 	return kept.join(delimiter);
 };
 
-export const withNodeMode = (
-	env: NodeJS.ProcessEnv,
-	electron = process.versions.electron !== undefined,
-): NodeJS.ProcessEnv =>
-	electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env;
-
 export const envWithSafePath = (
 	env: NodeJS.ProcessEnv,
 	cwd: string,
@@ -245,6 +239,42 @@ export const stopChild = (child: ReturnType<typeof spawn>) => {
 
 const quoteCmd = (value: string) =>
 	`"${value.replace(/%/g, "%%").replace(/"/g, '""')}"`;
+
+const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+export const confineHookCommand = ({
+	executable,
+	script,
+	workspace,
+	electron,
+	platform = process.platform,
+	comSpec = process.env.ComSpec,
+}: {
+	executable: string;
+	script: string;
+	workspace: string;
+	electron: boolean;
+	platform?: NodeJS.Platform;
+	comSpec?: string;
+}): { command: string; args: string[] } => {
+	if (!electron) return { command: executable, args: [script, workspace] };
+	if (platform === "win32") {
+		const line = `set ELECTRON_RUN_AS_NODE=1&& ${quoteCmd(executable)} ${quoteCmd(script)} ${quoteCmd(workspace)}`;
+		return {
+			command: comSpec || "cmd.exe",
+			args: ["/d", "/s", "/c", `"${line}"`],
+		};
+	}
+	return {
+		command: "/bin/sh",
+		args: [
+			"-c",
+			`export ELECTRON_RUN_AS_NODE=1; exec ${quoteSh(executable)} ${quoteSh(script)} "$1"`,
+			"pupa-hook",
+			workspace,
+		],
+	};
+};
 
 const commandExtensions = new Set([".cmd", ".bat"]);
 
