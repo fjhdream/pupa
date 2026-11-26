@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { type MouseEvent, useEffect, useId, useState } from "react";
 import { CheckIcon, CopyIcon } from "./icons.tsx";
 
 type CopyState = "idle" | "copied" | "failed";
@@ -8,6 +8,26 @@ const copyText = {
 	copied: "已复制",
 	failed: "复制失败",
 } satisfies Record<CopyState, string>;
+
+const copySelection = (text: string, parent: ParentNode) => {
+	const area = document.createElement("textarea");
+	area.value = text;
+	area.readOnly = true;
+	area.setAttribute("aria-hidden", "true");
+	area.style.position = "fixed";
+	area.style.top = "0";
+	area.style.left = "0";
+	area.style.opacity = "0";
+	parent.append(area);
+	area.select();
+	try {
+		return document.execCommand("copy");
+	} catch {
+		return false;
+	} finally {
+		area.remove();
+	}
+};
 
 export const CopyButton = ({
 	text,
@@ -22,12 +42,17 @@ export const CopyButton = ({
 		const timer = setTimeout(() => setState("idle"), 2000);
 		return () => clearTimeout(timer);
 	}, [state]);
-	const copy = async () => {
+	const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+		// Capture the dialog before the await. writeText rejects in the desktop
+		// app, which denies clipboard-sanitized-write, and it is missing entirely
+		// on an http origin that is not loopback. The selection copy still works
+		// there, including inside the open dialog.
+		const parent = event.currentTarget.closest("dialog") ?? document.body;
 		try {
 			await navigator.clipboard.writeText(text);
 			setState("copied");
 		} catch {
-			setState("failed");
+			setState(copySelection(text, parent) ? "copied" : "failed");
 		}
 	};
 	return (

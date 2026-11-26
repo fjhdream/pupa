@@ -16,6 +16,7 @@ import type { Runners } from "../server/runs.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
+import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
@@ -172,7 +173,7 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 };
 
 export const runDesktop = async (options: DesktopOptions) => {
-	app.setName("Pupa");
+	app.setName(desktopIdentity.productName);
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 		return;

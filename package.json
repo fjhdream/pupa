@@ -24,7 +24,7 @@
 		"ctl": "node scripts/pupa-ctl.ts",
 		"e2e": "vite build && playwright test",
 		"e2e:live": "vite build && PUPA_E2E=live playwright test",
-		"app": "vite build && electron .",
+		"app": "vite build && node scripts/launch-desktop.ts",
 		"app:pack": "vite build && node scripts/pack-desktop.ts"
 	},
 	"dependencies": {

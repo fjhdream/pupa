@@ -50,6 +50,7 @@ pupa-ctl --session ben send @claude 看一下
 `add-agent --on server` or `--on <machine name>` chooses where the agent runs. Only an administrator can choose `server`. An agent on a machine needs `--accept-room-commands`, because everyone in the delivery can then make it run commands on that computer with its owner's Claude credits. Without the flag `add-agent` refuses and says so. The machine program must already be connected and that program must say `可以正常使用` in `我的机器`; otherwise `add-agent` refuses and the dialog says whether to wait, install, log in, or reconnect. A machine appears only to the person who added it:
 
 ```sh
+pupa-ctl aria-click button Operator   # the name in the sidebar footer; then the menu opens upward
 pupa-ctl aria-click button 我的机器
 pupa-ctl type "Ben 的笔记本" --into 'internal:label="机器名称"'
 pupa-ctl aria-click button 添加机器              # snapshot dialog now shows the token, once

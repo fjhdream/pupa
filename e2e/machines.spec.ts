@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -22,6 +23,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	const delivery = await createDelivery(request, "在我的电脑上跑");
 	const ben = await people.join(delivery, "Ben Okafor");
 	const openMachines = async () => {
+		await openAccountMenu(ben.page);
 		await ben.page
 			.getByRole("region", { name: "当前账号" })
 			.getByRole("button", { name: "我的机器" })
@@ -148,12 +150,13 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	for (const viewer of [ben.page, page]) {
 		const group = runGroup(viewer).last();
 		await expect(group).toHaveAttribute("data-state", "failed");
+		await expect(group).toHaveAttribute("data-expanded", "false");
+		await expect(timeline(viewer).locator(".run-conclusion")).toContainText(
+			"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
+		);
 		await expandRunGroup(group);
 		const failed = runCard(viewer, "Ben 的 Codex").last();
 		await expect(failed).toHaveAttribute("data-state", "failed");
-		await expect(failed).toContainText(
-			"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
-		);
 	}
 	await shot(ben.page, "machines-06-offline-run");
 });

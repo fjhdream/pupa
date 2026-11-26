@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { expect, test } from "@playwright/test";
+import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { shot } from "./room.ts";
 
@@ -28,7 +29,11 @@ test("the first visitor creates the administrator and lands in the app", async (
 	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
 	const account = page.getByRole("region", { name: "当前账号" });
 	await expect(account).toContainText(e2e.ana.displayName);
-	await expect(account).toContainText(e2e.ana.email);
+	await expect(account.getByText(e2e.ana.email)).not.toBeVisible();
+	await expect(
+		(await openAccountMenu(page)).getByText(e2e.ana.email),
+	).toBeVisible();
+	await page.keyboard.press("Escape");
 	await shot(page, "auth-02-welcome");
 
 	mkdirSync(dirname(e2e.anaState), { recursive: true });
