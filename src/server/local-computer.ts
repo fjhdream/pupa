@@ -339,8 +339,11 @@ export const createLocalComputer = ({
 				if (!fileRevoked && !remembered) return;
 				if (state.status === "live") state.abort.abort();
 				generation += 1;
+				const turn = generation;
 				state = { status: "stopped" };
-				startLoop(await mint(user));
+				const credential = await mint(user);
+				if (generation !== turn) return;
+				startLoop(credential);
 			});
 		},
 		signedOut: leave,
