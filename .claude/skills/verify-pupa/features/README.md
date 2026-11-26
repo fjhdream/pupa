@@ -39,7 +39,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 
 Keep Operator's saved session alive. Every spec in one `drive` shares it.
 
-- Sign out, and open invite links for other emails, only on a page of its own context. A sign-out on `page`, including the one on the wrong-account invite page, or `request.post("/api/logout")`, ends the saved session. The specs after it in the same `drive` then start signed out. The next `drive`, `snapshot`, `rooms`, `timeline`, or `machine` prints `signed in again as operator@example.com`.
+- Sign out, and open invite links for other emails, only on a page of its own context. A sign-out on `page`, including the one on the wrong-account invite page, or `request.post("/api/logout")`, ends the saved session. The specs after it in the same `drive` then start signed out. The next `drive`, `snapshot`, `rooms`, `timeline`, or `machine` writes `signed in again as operator@example.com` to standard error. `rooms --json` keeps a single JSON object on standard output.
 - Sign up and sign in only through another person's page. A sign-up or sign-in through the `request` fixture replaces its cookie, and later `request` calls act as that person.
 - After 5 failed password checks for one email within 10 minutes, each later check for it waits 1, 2, 4, then 8 seconds, until one succeeds. Nothing locks, so Operator's sign-in still works, only slower.
 - Change or reset Operator's password only on an instance you then stop. The tool signs Operator in again with `operator-password`, and a changed password makes it fail.

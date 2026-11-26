@@ -83,6 +83,7 @@ type Instance = z.infer<typeof Instance>;
 class Refusal extends Error {}
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
+const note = (line: string) => process.stderr.write(`${line}\n`);
 const rel = (path: string) => relative(repoRoot, path) || ".";
 
 const git = (...args: string[]) =>
@@ -300,7 +301,7 @@ const signInAgain = async (instance: Instance) => {
 		email: admin.email,
 		password: admin.password,
 	});
-	say(`signed in again as ${admin.email}`);
+	note(`signed in again as ${admin.email}`);
 };
 
 type Check = { name: string; ok: boolean; detail: string };
