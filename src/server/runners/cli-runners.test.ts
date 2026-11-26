@@ -631,6 +631,55 @@ test("a claude executable inside the workspace is not launched", async () => {
 	}
 });
 
+test("a node executable inside the workspace is not used to start claude", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const insideBin = join(root, "bin");
+	mkdirSync(insideBin);
+	const marker = join(root, "who-ran");
+	writeFileSync(
+		join(insideBin, "node"),
+		`#!/bin/sh\nprintf '%s\\n' fake > ${shellQuote(marker)}\n`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(insideBin, "node"), 0o755);
+	const result = JSON.stringify({
+		type: "result",
+		subtype: "success",
+		is_error: false,
+		result: "outside-node",
+	});
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "real")'
+printf '%s\\n' ${shellQuote(result)}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${insideBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-node" });
+		assert.equal(readFileSync(marker, "utf8"), "real");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
 test("a missing cursor command fails the run and names Cursor", async () => {
 	await assert.rejects(
 		createCursorRunner({ command: "pupa-missing-cursor" })(

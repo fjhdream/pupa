@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lookupCommand } from "../server/runners/command.ts";
+import { envWithSafePath, lookupCommand } from "../server/runners/command.ts";
 import { confineRuntimeDir } from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
 import { type RunnerKind, runnerOrder } from "../shared/events.ts";
@@ -23,6 +23,7 @@ export type ProbeCommand = (options: {
 	args: readonly string[];
 	timeoutMs: number;
 	signal: AbortSignal;
+	env?: NodeJS.ProcessEnv;
 }) => Promise<ProbeOutcome>;
 
 type Spec = {
@@ -219,6 +220,7 @@ export const runProbeCommand: ProbeCommand = ({
 	args,
 	timeoutMs,
 	signal,
+	env,
 }) =>
 	new Promise((resolve) => {
 		if (signal.aborted) {
@@ -227,7 +229,7 @@ export const runProbeCommand: ProbeCommand = ({
 		}
 		const child = spawn(command, [...args], {
 			stdio: ["ignore", "pipe", "pipe"],
-			env: process.env,
+			env: env ?? process.env,
 			detached: process.platform !== "win32",
 			windowsHide: true,
 		});
@@ -283,9 +285,10 @@ const runChecked = async (
 	args: readonly string[],
 	timeoutMs: number,
 	signal: AbortSignal,
+	env?: NodeJS.ProcessEnv,
 ): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
 	if (signal.aborted) throw new ProbeAbortedError();
-	const outcome = await run({ command, args, timeoutMs, signal });
+	const outcome = await run({ command, args, timeoutMs, signal, env });
 	if (outcome.kind === "aborted") throw new ProbeAbortedError();
 	if (signal.aborted) throw new ProbeAbortedError();
 	return outcome;
@@ -315,10 +318,17 @@ const probeOne = async (
 ): Promise<ProgramProbe> => {
 	const spec = specs[runner];
 	let command: string = spec.command;
+	let spawnEnv: NodeJS.ProcessEnv | undefined;
 	if (runner === "claude-code") {
 		const resolved = claudeCommand(workspaceDir, env);
 		if (!("command" in resolved)) return resolved;
 		command = resolved.command;
+		if (workspaceDir !== undefined) {
+			spawnEnv = envWithSafePath(env, workspaceDir, [
+				workspaceDir,
+				confineRuntimeDir(),
+			]);
+		}
 	}
 	const version = await runChecked(
 		run,
@@ -326,6 +336,7 @@ const probeOne = async (
 		spec.versionArgs,
 		versionTimeoutMs,
 		signal,
+		spawnEnv,
 	);
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") return notReady(runner, false, "timeout");
@@ -344,6 +355,7 @@ const probeOne = async (
 		spec.authArgs,
 		authTimeoutMs,
 		signal,
+		spawnEnv,
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") return notReady(runner, true, "timeout");

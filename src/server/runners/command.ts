@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
+import {
+	delimiter,
+	extname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import type { RunRequest } from "../runs.ts";
 
 const stderrLimit = 8_000;
@@ -90,6 +97,75 @@ export type CommandLookup =
 	| { kind: "missing" }
 	| { kind: "blocked" };
 
+const envKey = (env: NodeJS.ProcessEnv, name: string) =>
+	Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase());
+
+const pathValue = (env: NodeJS.ProcessEnv) => {
+	const key = envKey(env, "PATH");
+	return (key === undefined ? undefined : env[key]) ?? "";
+};
+
+export const commandNames = (
+	command: string,
+	env: NodeJS.ProcessEnv,
+	platform = process.platform,
+) => {
+	if (platform !== "win32" || extname(command) !== "") return [command];
+	const key = envKey(env, "PATHEXT");
+	const raw =
+		(key === undefined ? undefined : env[key]) ?? ".COM;.EXE;.BAT;.CMD";
+	return [
+		command,
+		...raw
+			.split(";")
+			.filter((ext) => ext !== "")
+			.map((ext) => `${command}${ext.startsWith(".") ? ext : `.${ext}`}`),
+	];
+};
+
+const blockedRoots = (blocked: readonly string[]) =>
+	blocked.flatMap((root) => {
+		try {
+			const real = realpathSync.native(root);
+			return real === root ? [root] : [root, real];
+		} catch {
+			return [root];
+		}
+	});
+
+export const pathOutside = (
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	blocked: readonly string[],
+) => {
+	const roots = blockedRoots(blocked);
+	const kept: string[] = [];
+	for (const dir of pathValue(env).split(delimiter)) {
+		if (dir === "") continue;
+		const absolute = isAbsolute(dir) ? dir : resolve(cwd, dir);
+		let real = absolute;
+		try {
+			real = realpathSync.native(absolute);
+		} catch {
+			real = absolute;
+		}
+		if (roots.some((root) => within(root, real) || within(root, absolute))) {
+			continue;
+		}
+		kept.push(dir);
+	}
+	return kept.join(delimiter);
+};
+
+export const envWithSafePath = (
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	blocked: readonly string[],
+): NodeJS.ProcessEnv => {
+	const key = envKey(env, "PATH") ?? "PATH";
+	return { ...env, [key]: pathOutside(env, cwd, blocked) };
+};
+
 // Skip a PATH entry whose file sits inside a directory the agent can write.
 // Node resolves a relative PATH entry against the working directory.
 export const lookupCommand = (
@@ -98,14 +174,7 @@ export const lookupCommand = (
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],
 ): CommandLookup => {
-	const roots = blocked.flatMap((root) => {
-		try {
-			const real = realpathSync.native(root);
-			return real === root ? [root] : [root, real];
-		} catch {
-			return [root];
-		}
-	});
+	const roots = blockedRoots(blocked);
 	const blockedAt = (path: string) => roots.some((root) => within(root, path));
 	const consider = (candidate: string): CommandLookup | undefined => {
 		if (!executableFile(candidate)) return undefined;
@@ -124,14 +193,16 @@ export const lookupCommand = (
 		return consider(candidate) ?? { kind: "missing" };
 	}
 	let sawBlocked = false;
-	for (const dir of (env.PATH ?? "").split(delimiter)) {
+	for (const dir of pathValue(env).split(delimiter)) {
 		if (dir === "") continue;
-		const candidate = isAbsolute(dir)
-			? join(dir, command)
-			: resolve(cwd, dir, command);
-		const found = consider(candidate);
-		if (found?.kind === "found") return found;
-		if (found?.kind === "blocked") sawBlocked = true;
+		for (const name of commandNames(command, env)) {
+			const candidate = isAbsolute(dir)
+				? join(dir, name)
+				: resolve(cwd, dir, name);
+			const found = consider(candidate);
+			if (found?.kind === "found") return found;
+			if (found?.kind === "blocked") sawBlocked = true;
+		}
 	}
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
 };

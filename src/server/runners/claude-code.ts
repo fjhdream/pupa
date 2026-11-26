@@ -19,6 +19,7 @@ import {
 	type CliRunnerOptions,
 	type CommandResult,
 	type CommandRun,
+	envWithSafePath,
 	finishCli,
 	isMissingCommand,
 	lookupCommand,
@@ -434,6 +435,13 @@ export async function* openAgentSession({
 			}
 			executable = looked.path;
 		}
+		const childEnv =
+			run === runCommand
+				? envWithSafePath(launch.env, launch.cwd, [
+						launch.cwd,
+						confineRuntimeDir(),
+					])
+				: launch.env;
 		return yield* streamCommand(
 			run,
 			{
@@ -441,7 +449,7 @@ export async function* openAgentSession({
 				args: launch.args,
 				cwd: launch.cwd,
 				input: launch.input,
-				env: launch.env,
+				env: childEnv,
 				signal: abortController.signal,
 			},
 			abortController,

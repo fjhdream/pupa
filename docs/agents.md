@@ -22,7 +22,7 @@
 | Codex       | `codex --version`  | `codex login status` |
 | Cursor      | `agent --version`  | `agent status`       |
 
-三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Pupa 用工作目录以外的那一个。
+三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Pupa 用工作目录以外的那一个。传给它的 PATH 也会拿掉工作目录里的条目，所以 `#!/usr/bin/env node` 不会跑到工作目录里的 `node`。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 
