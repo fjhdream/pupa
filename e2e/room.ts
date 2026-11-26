@@ -16,8 +16,11 @@ import type { DeliveryId } from "../src/shared/ids.ts";
 export const createDelivery = async (
 	request: APIRequestContext,
 	title: string,
+	extra: { brief?: string } = {},
 ): Promise<Delivery> => {
-	const response = await request.post(paths.deliveries, { data: { title } });
+	const response = await request.post(paths.deliveries, {
+		data: { title, ...extra },
+	});
 	expect(response.status()).toBe(201);
 	return Delivery.parse(await response.json());
 };

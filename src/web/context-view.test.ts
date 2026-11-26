@@ -1,17 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	applyContext,
-	emptyContext,
-	type SharedContext,
-} from "../shared/context.ts";
-import {
-	agreementSections,
-	foldedSummary,
-	relatedLine,
-} from "./context-view.ts";
+import { applyContext, emptyContext } from "../shared/context.ts";
+import { agreementSections } from "./context-view.ts";
 
-const example = (): SharedContext => {
+const example = () => {
 	const applied = applyContext(emptyContext, [
 		{ op: "set", field: "goal", value: "周五中午前，发布付费功能的内测版" },
 		{ op: "set", field: "focus", value: "周五中午前，发布付费功能的内测版" },
@@ -36,18 +28,7 @@ const example = (): SharedContext => {
 	return applied.context;
 };
 
-test("the collapsed card names the focus, one related line, and what stays folded", () => {
-	const context = example();
-	const related = relatedLine(context);
-
-	assert.deepEqual(related, { field: "constraints", text: "不能动正式环境" });
-	assert.equal(
-		foldedSummary(context, related),
-		"另有 2 条限制、1 个问题未展开",
-	);
-});
-
-test("the expanded card is prose in a fixed order, and the summary is not a section", () => {
+test("the opened agreement is prose in a fixed order, and the summary is not a section", () => {
 	const sections = agreementSections(example());
 
 	assert.deepEqual(
@@ -67,49 +48,5 @@ test("the expanded card is prose in a fixed order, and the summary is not a sect
 	assert.equal(
 		sections.some((section) => section.text.includes("不能当约定的摘要")),
 		false,
-	);
-});
-
-test("an empty agreement has no count line", () => {
-	assert.equal(relatedLine(emptyContext), null);
-	assert.equal(foldedSummary(emptyContext, null), null);
-});
-
-test("a related question still leaves every question in the count", () => {
-	const context: SharedContext = {
-		...emptyContext,
-		focus: "谁来写使用说明",
-		constraints: ["不能动正式环境"],
-		openQuestions: ["谁来写标题"],
-	};
-	const related = relatedLine(context);
-
-	assert.deepEqual(related, {
-		field: "openQuestions",
-		text: "谁来写标题",
-	});
-	assert.equal(
-		foldedSummary(context, related),
-		"另有 1 条限制、1 个问题未展开",
-	);
-});
-
-test("the folded count hides a zero", () => {
-	const context: SharedContext = {
-		...emptyContext,
-		focus: "先写公告",
-		constraints: ["不能动正式环境"],
-	};
-
-	assert.equal(
-		foldedSummary(context, { field: "constraints", text: "不能动正式环境" }),
-		null,
-	);
-	assert.equal(
-		foldedSummary(
-			{ ...context, openQuestions: ["谁来写"] },
-			{ field: "constraints", text: "不能动正式环境" },
-		),
-		"另有 1 个问题未展开",
 	);
 });
