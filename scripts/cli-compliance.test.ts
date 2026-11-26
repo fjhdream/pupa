@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const node = process.execPath;
+const repo = fileURLToPath(new URL("..", import.meta.url));
+
+const command = async (
+	file: string,
+	args: string[],
+	env?: Record<string, string>,
+) => {
+	try {
+		const result = await run(node, [file, ...args], {
+			cwd: repo,
+			env: { ...process.env, ...env },
+			encoding: "utf8",
+		});
+		return { code: 0, stdout: result.stdout, stderr: result.stderr };
+	} catch (error) {
+		const failed = error as { code?: number; stdout?: string; stderr?: string };
+		return {
+			code: failed.code ?? 1,
+			stdout: failed.stdout ?? "",
+			stderr: failed.stderr ?? "",
+		};
+	}
+};
+
+test("pupa-ctl help for one command and a dry-run plan", async () => {
+	const help = await command("scripts/pupa-ctl.ts", ["help", "cleanup"]);
+	assert.equal(help.code, 0);
+	assert.match(help.stdout, /--dry-run/);
+	assert.match(help.stdout, /change nothing/);
+
+	const refused = await command("scripts/pupa-ctl.ts", [
+		"send",
+		"hello",
+		"--dry-run",
+	]);
+	assert.equal(refused.code, 1);
+	assert.match(refused.stderr, /does not take --dry-run/);
+	assert.match(refused.stderr, /pupa-ctl help send/);
+
+	const missing = await command("scripts/pupa-ctl.ts", ["press"]);
+	assert.equal(missing.code, 1);
+	assert.match(missing.stderr, /pupa-ctl help press/);
+
+	const plan = await command("scripts/pupa-ctl.ts", ["cleanup", "--dry-run"]);
+	assert.equal(plan.code, 0, plan.stderr);
+	const parsed = JSON.parse(plan.stdout) as {
+		dryRun: boolean;
+		changed: boolean;
+	};
+	assert.equal(parsed.dryRun, true);
+	assert.equal(parsed.changed, false);
+
+	const reset = await command("scripts/pupa-ctl.ts", [
+		"reset-password",
+		"ben@example.com",
+		"--dry-run",
+	]);
+	assert.equal(reset.code, 0, reset.stderr);
+	assert.equal(reset.stderr.includes("starting session"), false);
+	const resetPlan = JSON.parse(reset.stdout) as {
+		changed: boolean;
+		arguments: string[];
+	};
+	assert.equal(resetPlan.changed, false);
+	assert.deepEqual(resetPlan.arguments, ["ben@example.com"]);
+});
+
+test("pupa-verify names the missing argument and dry-run deletes nothing", async () => {
+	const missing = await command(
+		".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+		["snapshot"],
+	);
+	assert.equal(missing.code, 1);
+	assert.match(missing.stderr, /Pass the route/);
+
+	const noDryRun = await command(
+		".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+		["launch", "--dry-run"],
+	);
+	assert.equal(noDryRun.code, 1);
+	assert.match(noDryRun.stderr, /has no --dry-run/);
+
+	const runId = "20260101010101-abcd";
+	const runDir = join(repo, ".verify", runId);
+	const dataDir = join(runDir, "data");
+	mkdirSync(dataDir, { recursive: true });
+	writeFileSync(join(dataDir, "keep.txt"), "stay");
+	writeFileSync(
+		join(runDir, "instance.json"),
+		`${JSON.stringify({
+			runId,
+			mode: "scripted",
+			pid: 1,
+			port: 9,
+			url: "http://127.0.0.1:9",
+			fingerprint: "ignored",
+			startedAt: "2026-01-01T00:00:00.000Z",
+			stoppedAt: null,
+		})}\n`,
+	);
+	try {
+		const plan = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["stop", "--dry-run", `--run=${runId}`],
+		);
+		assert.equal(plan.code, 0, plan.stderr);
+		const parsed = JSON.parse(plan.stdout) as {
+			dryRun: boolean;
+			changed: boolean;
+		};
+		assert.equal(parsed.dryRun, true);
+		assert.equal(parsed.changed, false);
+		assert.equal(readFileSync(join(dataDir, "keep.txt"), "utf8"), "stay");
+	} finally {
+		rmSync(runDir, { recursive: true, force: true });
+	}
+});
+
+test("machine --help and --dry-run do not connect", async () => {
+	const help = await command("src/machine/main.ts", ["--help"]);
+	assert.equal(help.code, 0);
+	assert.match(help.stdout, /--dry-run/);
+	assert.match(help.stdout, /PUPA_MACHINE_TOKEN/);
+
+	const missing = await command("src/machine/main.ts", ["--dry-run"]);
+	assert.equal(missing.code, 1);
+	assert.match(missing.stderr, /machine.invalid_settings/);
+
+	const dir = mkdtempSync(join(tmpdir(), "pupa-machine-"));
+	try {
+		const plan = await command("src/machine/main.ts", [
+			"--dry-run",
+			"--server",
+			"http://127.0.0.1:9",
+			"--dir",
+			dir,
+		]);
+		assert.equal(plan.code, 0, plan.stderr);
+		const parsed = JSON.parse(plan.stdout) as Record<string, unknown>;
+		assert.equal(parsed.dryRun, true);
+		assert.equal(parsed.changed, false);
+		assert.equal(parsed.server, "http://127.0.0.1:9");
+		assert.equal("token" in parsed, false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

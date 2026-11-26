@@ -34,6 +34,7 @@ Each launch is a separate instance with its own port and data. When several run,
 
 ```sh
 pupa-verify doctor
+pupa-verify doctor --json
 ```
 
 Read-only. It passes when the process is the one this run started, the URL serves the API and the client, and both the source and the built client are the ones the instance was launched from. It also says whether the saved sign-in still works. `drive`, `snapshot`, `rooms`, `timeline`, and `machine` run it first, refuse a failing instance, and sign Operator in again when a journey ended that session.
@@ -86,9 +87,10 @@ Proof standards for Pupa:
 
 ```sh
 pupa-verify stop
+pupa-verify stop --dry-run
 ```
 
-`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory and `admin.json`. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
+`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory and `admin.json`. `stop --dry-run` prints one JSON object that names those steps and deletes nothing. `doctor --json` and `rooms --json` print one JSON object. The other commands print prose. `launch` has no `--dry-run`. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
 
 The artifacts, the machine directories, `instance.json`, and `server.log` stay in `.verify/<run>/`. `.verify/` is ignored by git. A journey's screenshots, ARIA snapshots, and `trace.zip` can show the instance's invite links, machine tokens, temporary passwords, and session cookies. None of them works after `stop`, because the database that would accept them is gone.
 

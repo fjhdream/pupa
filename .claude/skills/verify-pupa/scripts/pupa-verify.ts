@@ -348,11 +348,15 @@ const examine = async (instance: Instance): Promise<Check[]> => {
 	];
 };
 
-const report = (checks: Check[]) => {
-	for (const check of checks) {
-		say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+const report = (checks: Check[], json = false) => {
+	const ok = checks.every((check) => check.ok);
+	if (json) say(JSON.stringify({ ok, checks }, null, 2));
+	else {
+		for (const check of checks) {
+			say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+		}
 	}
-	return checks.every((check) => check.ok);
+	return ok;
 };
 
 const requireHealthy = async (instance: Instance) => {
@@ -639,14 +643,25 @@ const timeline = async (instance: Instance, id: string) => {
 	say(`evidence  ${rel(writeTimeline(instance.runId, parsed.data, events))}`);
 };
 
-const rooms = async (instance: Instance) => {
+const rooms = async (instance: Instance, json: boolean) => {
 	await requireHealthy(instance);
 	const listed = await get(
 		`${instance.url}${paths.deliveries}`,
 		asAdmin(instance.runId),
 	);
-	for (const delivery of DeliveryList.parse(await listed.json()).deliveries) {
-		say(`/d/${delivery.id}  ${delivery.title}`);
+	const deliveries = DeliveryList.parse(await listed.json()).deliveries.map(
+		(delivery) => ({
+			id: delivery.id,
+			title: delivery.title,
+			route: `/d/${delivery.id}`,
+		}),
+	);
+	if (json) {
+		say(JSON.stringify({ deliveries }, null, 2));
+		return;
+	}
+	for (const delivery of deliveries) {
+		say(`${delivery.route}  ${delivery.title}`);
 	}
 };
 
@@ -806,6 +821,21 @@ const stopMachines = async (runId: string) => {
 	return found.length;
 };
 
+const stopPlan = (instance: Instance) => ({
+	command: "stop",
+	dryRun: true,
+	changed: false,
+	runId: instance.runId,
+	wouldStopServer: instance.stoppedAt === null && isOurs(instance),
+	wouldStopMachinePids: runningMachines(instance.runId),
+	wouldDropDatabase: instance.databaseUrl !== undefined,
+	wouldDelete: [
+		rel(dataDirOf(instance.runId)),
+		rel(signInFile(instance.runId)),
+	],
+	wouldKeep: rel(artifactsOf(instance.runId)),
+});
+
 const stop = async (instance: Instance) => {
 	const machines = await stopMachines(instance.runId);
 	if (instance.stoppedAt === null && isOurs(instance)) {
@@ -841,13 +871,18 @@ const stop = async (instance: Instance) => {
 const usage = `pupa-verify <command>
 
   launch [--live]                build, start an isolated instance on 127.0.0.1, create its administrator
-  doctor [--run id]              read-only: is this instance worth driving?
-  rooms [--run id]               list the route and title of each delivery the administrator is in
+  doctor [--run id] [--json]     read-only. Is this instance worth driving?
+  rooms [--run id] [--json]      list the route and title of each delivery the administrator is in
   snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
   drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
-  timeline <dlv_id> [--run id]   print and save a delivery's events so far
+  timeline <dlv_id> [--run id]   print and save a delivery's events so far. The saved file is JSON lines
   machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
-  stop [--run id]                stop the machines and the instance, save its stored timelines, delete its data and sign-in`;
+  stop [--run id] [--dry-run]    stop the machines and the instance, save its stored timelines, delete its data and sign-in
+
+stop --dry-run prints one JSON object and deletes nothing. Evidence under .verify/<run>/artifacts stays either way.
+doctor --json and rooms --json print one JSON object. Other commands print prose.
+launch creates a database and an administrator. It has no --dry-run, because skipping the build would not be the launch you run.
+Pass --help to print this text and do nothing else.`;
 
 const positionalCounts = {
 	launch: [0, 0],
@@ -863,25 +898,66 @@ const positionalCounts = {
 const isCommand = (name: string): name is keyof typeof positionalCounts =>
 	Object.hasOwn(positionalCounts, name);
 
+const argumentHint = (command: keyof typeof positionalCounts) => {
+	switch (command) {
+		case "snapshot":
+			return "Pass the route, for example `/`.";
+		case "timeline":
+			return "Pass a delivery id, the dlv_… part of the room URL.";
+		case "drive":
+			return "Pass a spec path, such as `.verify/journeys/<name>.spec.ts`.";
+		default:
+			return "This command takes no path argument.";
+	}
+};
+
 const main = async () => {
-	const { values, positionals } = parseArgs({
-		allowPositionals: true,
-		options: {
-			live: { type: "boolean", default: false },
-			run: { type: "string" },
-			dir: { type: "string" },
-		},
-	});
+	let values: {
+		live: boolean;
+		run?: string;
+		dir?: string;
+		"dry-run": boolean;
+		json: boolean;
+		help: boolean;
+	};
+	let positionals: string[];
+	try {
+		({ values, positionals } = parseArgs({
+			allowPositionals: true,
+			options: {
+				live: { type: "boolean", default: false },
+				run: { type: "string" },
+				dir: { type: "string" },
+				"dry-run": { type: "boolean", default: false },
+				json: { type: "boolean", default: false },
+				help: { type: "boolean", default: false },
+			},
+		}));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Refusal(`${message}\n\n${usage}`);
+	}
 	const [command, ...rest] = positionals;
-	if (command === undefined || !isCommand(command)) {
+	if (values.help || command === undefined || !isCommand(command)) {
 		say(usage);
-		process.exitCode = command === undefined ? 0 : 1;
+		process.exitCode = values.help || command === undefined ? 0 : 1;
 		return;
+	}
+	if (values["dry-run"] && command !== "stop") {
+		throw new Refusal(
+			`\`${command}\` has no --dry-run.\n\`stop --dry-run\` prints one JSON object and deletes nothing.\n\`launch\` creates a database and an administrator. A plan that skips the build would not be that launch.\n\n${usage}`,
+		);
+	}
+	if (values.json && command !== "doctor" && command !== "rooms") {
+		throw new Refusal(
+			`\`${command}\` has no --json.\n\`doctor --json\` and \`rooms --json\` print one JSON object. This command prints prose.\nThe instance record is \`.verify/<run>/instance.json\`, and \`timeline\` writes JSON lines under the artifacts directory.\n\n${usage}`,
+		);
 	}
 	const [least, most] = positionalCounts[command];
 	if (rest.length < least || rest.length > most) {
+		const span = least === most ? `${least}` : `${least} or more`;
 		throw new Refusal(
-			`\`${command}\` got ${rest.length} argument(s). Name a run with --run <id>.\n\n${usage}`,
+			`\`${command}\` takes ${span} argument(s) and got ${rest.length}.\n${argumentHint(command)}\nPass --run <id> only when more than one instance is running.\n\n${usage}`,
 		);
 	}
 	const [first = ""] = rest;
@@ -889,12 +965,15 @@ const main = async () => {
 		case "launch":
 			return launch(values.live);
 		case "doctor": {
-			const healthy = report(await examine(pickInstance(values.run)));
+			const healthy = report(
+				await examine(pickInstance(values.run)),
+				values.json,
+			);
 			process.exitCode = healthy ? 0 : 1;
 			return;
 		}
 		case "rooms":
-			return rooms(pickInstance(values.run));
+			return rooms(pickInstance(values.run), values.json);
 		case "snapshot":
 			return snapshot(pickInstance(values.run), first);
 		case "drive":
@@ -903,8 +982,14 @@ const main = async () => {
 			return timeline(pickInstance(values.run), first);
 		case "machine":
 			return machine(pickInstance(values.run), values.dir);
-		case "stop":
-			return stop(pickInstance(values.run));
+		case "stop": {
+			const instance = pickInstance(values.run);
+			if (values["dry-run"]) {
+				say(JSON.stringify(stopPlan(instance), null, 2));
+				return;
+			}
+			return stop(instance);
+		}
 		default: {
 			const _exhaustive: never = command;
 			return _exhaustive;
