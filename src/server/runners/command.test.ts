@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { commandNames, pathOutside } from "./command.ts";
+import { commandNames, pathOutside, withNodeMode } from "./command.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
 	assert.deepEqual(
@@ -14,6 +14,14 @@ test("windows command lookup tries PATHEXT and leaves a named extension alone", 
 		"claude.exe",
 	]);
 	assert.deepEqual(commandNames("claude", {}, "linux"), ["claude"]);
+});
+
+test("the packaged app marks its child environment so Electron runs as Node", () => {
+	assert.equal(
+		withNodeMode({ PATH: "/bin" }, false).ELECTRON_RUN_AS_NODE,
+		undefined,
+	);
+	assert.equal(withNodeMode({ PATH: "/bin" }, true).ELECTRON_RUN_AS_NODE, "1");
 });
 
 test("pathOutside drops a PATH entry inside the workspace, including a relative one", () => {

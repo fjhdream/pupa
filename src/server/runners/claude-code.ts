@@ -1,5 +1,4 @@
 import {
-	chmodSync,
 	cpSync,
 	mkdirSync,
 	mkdtempSync,
@@ -24,6 +23,7 @@ import {
 	isMissingCommand,
 	lookupCommand,
 	runCommand,
+	withNodeMode,
 } from "./command.ts";
 import {
 	agentEnvironment,
@@ -56,13 +56,11 @@ const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
 
 let installedConfineHook: string | undefined;
 
-const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
 // The copy lives under the home directory, not the temporary directory, so a
-// workspace set to TMPDIR does not contain it. The packaged app's executable
-// is Electron renamed to Pupa; ELECTRON_RUN_AS_NODE makes that binary run
-// this script instead of opening a second app.
-const confineHookLauncher = () => {
+// workspace set to TMPDIR does not contain it. The command is this process's
+// executable: node.exe on Windows, and the Pupa app on macOS. The app runs
+// the script as Node when ELECTRON_RUN_AS_NODE is set on the child.
+const confineHookScript = () => {
 	if (installedConfineHook !== undefined) return installedConfineHook;
 	const hookDir = confineRuntimeDir();
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
@@ -76,17 +74,7 @@ const confineHookLauncher = () => {
 		recursive: true,
 		dereference: true,
 	});
-	const launcher = join(hookDir, "run-hook.sh");
-	writeFileSync(
-		launcher,
-		`#!/bin/sh
-export ELECTRON_RUN_AS_NODE=1
-exec ${quoteSh(process.execPath)} ${quoteSh(script)} "$1"
-`,
-		{ mode: 0o755 },
-	);
-	chmodSync(launcher, 0o755);
-	installedConfineHook = launcher;
+	installedConfineHook = script;
 	return installedConfineHook;
 };
 
@@ -234,8 +222,8 @@ const sessionSettings = (
 				hooks: [
 					{
 						type: "command",
-						command: confineHookLauncher(),
-						args: [workspace],
+						command: process.execPath,
+						args: [confineHookScript(), workspace],
 						onFailure: "block",
 					},
 				],
@@ -437,10 +425,12 @@ export async function* openAgentSession({
 		}
 		const childEnv =
 			run === runCommand
-				? envWithSafePath(launch.env, launch.cwd, [
-						launch.cwd,
-						confineRuntimeDir(),
-					])
+				? withNodeMode(
+						envWithSafePath(launch.env, launch.cwd, [
+							launch.cwd,
+							confineRuntimeDir(),
+						]),
+					)
 				: launch.env;
 		return yield* streamCommand(
 			run,

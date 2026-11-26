@@ -357,23 +357,19 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
 		const hook = settings.hooks.PreToolUse[0].hooks[0];
 		const workspacePath = realpathSync(root);
-		const launcher = String(hook.command);
-		assert.equal(isAbsolute(launcher), true);
-		assert.notEqual(launcher, process.execPath);
-		assert.ok(relative(workspacePath, launcher).startsWith(".."));
+		const script = String(hook.args[0]);
+		assert.equal(hook.command, process.execPath);
+		assert.equal(isAbsolute(script), true);
+		assert.ok(script.endsWith(`${join("confine-runtime", "confine-hook.ts")}`));
+		assert.ok(relative(workspacePath, script).startsWith(".."));
 		assert.equal(hook.onFailure, "block");
-		assert.deepEqual(hook.args, [workspacePath]);
-		const launcherText = readFileSync(launcher, "utf8");
-		assert.match(launcherText, /ELECTRON_RUN_AS_NODE=1/);
-		assert.match(launcherText, /confine-hook\.ts/);
-		assert.ok(
-			settings.sandbox.filesystem.denyWrite.includes(dirname(launcher)),
-		);
-		const denied = spawnSync(launcher, [workspacePath], {
+		assert.deepEqual(hook.args, [script, workspacePath]);
+		assert.ok(settings.sandbox.filesystem.denyWrite.includes(dirname(script)));
+		const denied = spawnSync(process.execPath, [script, workspacePath], {
 			input: JSON.stringify({
 				hook_event_name: "PreToolUse",
 				tool_name: "Write",
-				tool_input: { file_path: launcher },
+				tool_input: { file_path: script },
 			}),
 			encoding: "utf8",
 		});

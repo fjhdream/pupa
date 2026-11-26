@@ -157,6 +157,12 @@ export const pathOutside = (
 	return kept.join(delimiter);
 };
 
+export const withNodeMode = (
+	env: NodeJS.ProcessEnv,
+	electron = process.versions.electron !== undefined,
+): NodeJS.ProcessEnv =>
+	electron ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env;
+
 export const envWithSafePath = (
 	env: NodeJS.ProcessEnv,
 	cwd: string,
