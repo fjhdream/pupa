@@ -71,6 +71,7 @@ In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
 ## Gotchas
 
 - A room always opens on the compact row. `写一下` starts the focus editor; `完整约定` opens the sections for reading. Saving or cancelling an edit leaves the panel open.
+- The compact preview is `aria-live="polite"`, outside the action button, so a focus changed by another person, a chat step, or an agent is announced while the row stays collapsed.
 - `下一步：` keeps the old focus under 已经定了. Editing the focus in the panel replaces it.
 - An agent changes the agreement only when its reply contains a `pupa-context` field patch. A next step written as ordinary prose does not.
 - `#读约定` and `#更新约定` are scripted-mode triggers. They do not exercise a live model.

@@ -21,6 +21,10 @@ const agreement = (page: Page) =>
 const disclosure = (card: Locator) =>
 	card.getByRole("button", { name: /写一下|完整约定|收起/ });
 
+const compactRow = (card: Locator) => card.locator(".context-compact");
+
+const spokenFocus = (card: Locator) => card.locator(".context-compact-text");
+
 const expandAgreement = async (card: Locator) => {
 	const button = disclosure(card);
 	await button.click();
@@ -88,11 +92,13 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	});
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
-	const row = disclosure(card);
-	await expect(row).toHaveAttribute("aria-expanded", "false");
+	const row = compactRow(card);
+	const toggle = disclosure(card);
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
 	await expect(row).toContainText("共享约定");
-	await expect(row).toContainText("还没有写下眼前这一步");
-	await expect(row).toContainText("写一下");
+	await expect(spokenFocus(card)).toHaveAttribute("aria-live", "polite");
+	await expect(spokenFocus(card)).toHaveText("还没有写下眼前这一步");
+	await expect(toggle).toHaveText("写一下");
 	await expect(card.getByRole("textbox")).toHaveCount(0);
 	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
 	const rowBox = await boxOf(row);
@@ -100,9 +106,9 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	expect(rowBox.height).toBeLessThan(52);
 	expect(briefBox.y - (rowBox.y + rowBox.height)).toBeLessThan(40);
 
-	await row.click();
-	await expect(row).toHaveAttribute("aria-expanded", "true");
-	await expect(row).toContainText("收起");
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await expect(toggle).toHaveText("收起");
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toBeFocused();
 	await expect(card.getByRole("heading", { name: "眼前这一步" })).toBeVisible();
 	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
@@ -118,27 +124,27 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 		card.getByRole("button", { name: "修改眼前这一步" }),
 	).toBeVisible();
 	await page.keyboard.press("Escape");
-	await expect(row).toHaveAttribute("aria-expanded", "false");
-	await expect(row).toBeFocused();
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(toggle).toBeFocused();
 	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
 
 	const seeded = await createRoomWithAgent(request, "付费功能内测");
 	await seedAgreement(request, seeded.id);
 	await page.goto(`/d/${seeded.id}`);
 	const agreed = agreement(page);
-	const agreedRow = disclosure(agreed);
-	await expect(agreedRow).toContainText(focus);
-	await expect(agreedRow).toContainText("完整约定");
-	await expect(agreedRow).toHaveAttribute("aria-expanded", "false");
+	const agreedToggle = disclosure(agreed);
+	await expect(spokenFocus(agreed)).toHaveText(focus);
+	await expect(agreedToggle).toHaveText("完整约定");
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
 	await expect(agreed.getByText("与此相关：不能动正式环境")).toHaveCount(0);
 	await expect(agreed.getByText(/另有 \d+ 条限制/)).toHaveCount(0);
 	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
 		0,
 	);
 
-	await agreedRow.click();
-	await expect(agreedRow).toHaveAttribute("aria-expanded", "true");
-	await expect(agreedRow).toContainText("收起");
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "true");
+	await expect(agreedToggle).toHaveText("收起");
 	await expect(agreed.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
 		0,
 	);
@@ -156,17 +162,17 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	await expect(agreed.getByText("要不要给内测用户发使用说明。")).toBeVisible();
 
 	await page.keyboard.press("Escape");
-	await expect(agreedRow).toHaveAttribute("aria-expanded", "false");
-	await expect(agreedRow).toBeFocused();
-	await expect(agreedRow).toContainText("完整约定");
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
+	await expect(agreedToggle).toBeFocused();
+	await expect(agreedToggle).toHaveText("完整约定");
 	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
 		0,
 	);
 
-	await agreedRow.click();
-	await expect(agreedRow).toContainText("收起");
-	await agreedRow.click();
-	await expect(agreedRow).toHaveAttribute("aria-expanded", "false");
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveText("收起");
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
 });
 
 test("escape during composition keeps the unsaved draft", async ({
@@ -202,7 +208,7 @@ test("escape during composition keeps the unsaved draft", async ({
 
 	await page.keyboard.press("Escape");
 	await expect(field).toHaveCount(0);
-	await expect(disclosure(card)).toContainText(focus);
+	await expect(spokenFocus(card)).toHaveText(focus);
 	await expect(card.getByText("组字中的草稿")).toHaveCount(0);
 });
 
@@ -242,11 +248,11 @@ test("the compact row stays under the room title at a narrow width", async ({
 		level: 1,
 		name: "窄屏里的约定",
 	});
-	const row = disclosure(agreement(page));
+	const row = compactRow(agreement(page));
 	await expect(title).toBeVisible();
 	await expect(row).toContainText("共享约定");
-	await expect(row).toContainText("还没有写下眼前这一步");
-	await expect(row).toContainText("写一下");
+	await expect(spokenFocus(agreement(page))).toHaveText("还没有写下眼前这一步");
+	await expect(disclosure(agreement(page))).toHaveText("写一下");
 	const titleBox = await boxOf(title);
 	const rowBox = await boxOf(row);
 	expect(rowBox.y).toBeGreaterThan(titleBox.y + titleBox.height - 1);
@@ -265,8 +271,8 @@ test("the compact row stays under the room title at a narrow width", async ({
 		},
 	});
 	expect(written.status()).toBe(204);
-	await expect(row).toContainText("完整约定");
-	await expect(row).toContainText("先把顶栏和侧栏的暗色对比做完");
+	await expect(disclosure(agreement(page))).toHaveText("完整约定");
+	await expect(spokenFocus(agreement(page))).toHaveText(longFocus);
 	const writtenBox = await boxOf(row);
 	expect(writtenBox.height).toBeLessThan(52);
 	expect(writtenBox.x + writtenBox.width).toBeLessThanOrEqual(390);
@@ -289,8 +295,8 @@ test("a person can edit a field on the card, and another page sees the patch", a
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
 	await card.getByRole("button", { name: "保存" }).click();
-	await expect(disclosure(card)).toContainText("先写内测公告");
-	await expect(disclosure(agreement(other))).toContainText("先写内测公告");
+	await expect(spokenFocus(card)).toHaveText("先写内测公告");
+	await expect(spokenFocus(agreement(other))).toHaveText("先写内测公告");
 
 	await card.getByRole("button", { name: "修改不能做" }).click();
 	await card
@@ -319,7 +325,7 @@ test("saying the next step in chat updates the focus and keeps the old one", asy
 	await expect(timeline(page).getByRole("article")).toContainText(
 		"下一步：核对内测名单",
 	);
-	await expect(disclosure(card)).toContainText("核对内测名单");
+	await expect(spokenFocus(card)).toHaveText("核对内测名单");
 	await expandAgreement(card);
 	await expect(
 		card.getByText(`只开放给内部 20 人。入口放在设置页。${focus}。`),
@@ -341,7 +347,7 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
 	await card.getByRole("button", { name: "保存" }).click();
-	await expect(disclosure(card)).toContainText("先写内测公告");
+	await expect(spokenFocus(card)).toHaveText("先写内测公告");
 
 	await send(page, `@claude ${e2e.contextReadTrigger}`);
 	const read = runGroup(page);
@@ -357,10 +363,8 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	await expandRunGroup(wrote);
 	await expect(messageFrom(page, "我把眼前这一步往后移了。")).toBeVisible();
 	await expect(messageFrom(page, "pupa-context")).toHaveCount(0);
-	await expect(disclosure(card)).toContainText(e2e.contextWriteFocus);
-	await expect(disclosure(agreement(other))).toContainText(
-		e2e.contextWriteFocus,
-	);
+	await expect(spokenFocus(card)).toHaveText(e2e.contextWriteFocus);
+	await expect(spokenFocus(agreement(other))).toHaveText(e2e.contextWriteFocus);
 	await expect(card.getByText(/先写内测公告。/)).toBeVisible();
 
 	await addAgent(request, delivery.id, {
@@ -522,7 +526,7 @@ test("a stale edit stays open until it is cancelled", async ({
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
 		0,
 	);
-	await expect(disclosure(card)).toContainText("别人先改了焦点");
+	await expect(spokenFocus(card)).toHaveText("别人先改了焦点");
 	await expect(card.getByRole("heading", { name: "不能做" })).toBeVisible();
 
 	await card.getByRole("button", { name: "修改不能做" }).click();

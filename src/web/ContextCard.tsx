@@ -219,36 +219,32 @@ export const ContextCard = ({
 			aria-label="共享约定"
 			data-expanded={open ? "true" : "false"}
 		>
-			<button
-				ref={toggleRef}
-				type="button"
-				className="context-compact"
-				aria-expanded={open}
-				aria-controls={open ? panelId : undefined}
-				disabled={saving}
-				onClick={() => {
-					if (saving) return;
-					if (open) closePanel();
-					else openPanel();
-				}}
-			>
-				{[
-					<span key="label" className="context-compact-label">
-						共享约定
-					</span>,
-					<span
-						key="text"
-						className="context-compact-text"
-						data-empty={written ? "false" : "true"}
-						title={written ? preview : undefined}
-					>
-						{written ? preview : "还没有写下眼前这一步"}
-					</span>,
-					<span key="action" className="context-compact-action">
-						{open ? "收起" : written ? "完整约定" : "写一下"}
-					</span>,
-				]}
-			</button>
+			<div className="context-compact" data-busy={saving ? "true" : "false"}>
+				<span className="context-compact-label">共享约定</span>
+				<span
+					className="context-compact-text"
+					data-empty={written ? "false" : "true"}
+					aria-live="polite"
+				>
+					{written ? preview : "还没有写下眼前这一步"}
+				</span>
+				<button
+					ref={toggleRef}
+					type="button"
+					className="context-compact-action"
+					aria-expanded={open}
+					aria-controls={open ? panelId : undefined}
+					disabled={saving}
+					title={written ? preview : undefined}
+					onClick={() => {
+						if (saving) return;
+						if (open) closePanel();
+						else openPanel();
+					}}
+				>
+					{open ? "收起" : written ? "完整约定" : "写一下"}
+				</button>
+			</div>
 			{open && (
 				<div className="context-body" id={panelId}>
 					{error !== null && (
