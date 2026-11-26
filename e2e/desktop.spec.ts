@@ -339,10 +339,9 @@ test("a link to another site opens in the browser, not in the window", async () 
 
 test("signing out shows the sign-in page clear of the window controls, and signing in returns to the deliveries", async () => {
 	await window.goto(origin);
-	await window
-		.getByRole("region", { name: "当前账号" })
-		.getByRole("button", { name: "退出登录" })
-		.click();
+	const account = window.getByRole("region", { name: "当前账号" });
+	await account.getByRole("button").click();
+	await account.getByRole("button", { name: "退出登录" }).click();
 	await expect(signInForm(window)).toBeVisible();
 	expect((await readTitleBar(window)).covered).toEqual([]);
 

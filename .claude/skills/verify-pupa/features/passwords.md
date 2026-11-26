@@ -13,8 +13,8 @@ A signed-in person changes their own password in `修改密码`. An administrato
 
 ## How to get to it (user POV)
 
-- Choose `修改密码` in the `当前账号` section of the sidebar.
-- As the administrator, choose `用户` in the same section.
+- Open the account row at the bottom of the sidebar, then choose `修改密码`.
+- As the administrator, open the same row, then choose `用户`.
 
 ## Driving it with pupa-verify
 
@@ -23,14 +23,14 @@ Preconditions:
 - Ben has an account and his own page `ben`, as [the index](./README.md) describes, with the password `ben-password`.
 - A page with no session for signing in again: `const visitor = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage()`.
 
-In every step `account` is the page's `getByRole("region", { name: "当前账号" })`, `change` is `ben.getByRole("dialog", { name: "修改密码" })`, and `users` is `page.getByRole("dialog", { name: "用户" })`.
+In every step `account` is the page's `getByRole("region", { name: "当前账号" })`, `change` is `ben.getByRole("dialog", { name: "修改密码" })`, and `users` is `page.getByRole("dialog", { name: "用户" })`. While the menu is closed, `account.getByRole("button")` is the account row. Click it before choosing an action. A closed menu hides every action, including an administrator's `用户`, so count `用户` only while the menu is open.
 
-- **Open 修改密码.** Call `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "修改密码" }).click()`. `change` has the fields `当前密码` and `新密码`, and its `修改密码` button is disabled until both have text.
+- **Open 修改密码.** Call `account.getByRole("button").click()`, then `account.getByRole("button", { name: "修改密码" }).click()`. `change` has the fields `当前密码` and `新密码`, and its `修改密码` button is disabled until both have text.
 - **Refuse a wrong current password.** Fill `当前密码` with `wrong-password` and `新密码` with `ben-new-password`, then click `change.getByRole("button", { name: "修改密码" })`. `change.getByRole("alert")` reads `当前密码不对。`, and Ben is still signed in.
 - **Refuse a short password.** Fill `新密码` with `short` and submit. The alert reads `密码要有 8 到 200 个字符。`.
 - **Change it.** Fill `当前密码` with `ben-password` and `新密码` with `ben-new-password`, then submit. `change.getByRole("status")` reads `密码已经改好了。你在其他浏览器和设备上的登录都已退出，这里仍然登录着。`. Click `完成`. Signing in on `visitor` with `ben-password` shows `邮箱或密码不对。`, and with `ben-new-password` works.
-- **Find no 用户 as a member.** `ben.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "用户", exact: true })` has count 0. `ben.request.get("/api/users")` answers 403.
-- **List the users.** Call `page.getByRole("region", { name: "当前账号" }).getByRole("button", { name: "用户", exact: true }).click()`. `users.getByRole("list", { name: "用户" }).getByRole("listitem")` has one item for each account. Operator's row contains `（你）` and `管理员` and has no reset button. `benRow = users.getByRole("listitem").filter({ hasText: <Ben's email> })` has the button `重置 Ben 的密码`.
+- **Find no 用户 as a member.** Open Ben's menu with `account.getByRole("button").click()`. `account.getByRole("button", { name: "用户", exact: true })` has count 0. `ben.request.get("/api/users")` answers 403.
+- **List the users.** Call `account.getByRole("button").click()`, then `account.getByRole("button", { name: "用户", exact: true }).click()`. `users.getByRole("list", { name: "用户" }).getByRole("listitem")` has one item for each account. Operator's row contains `（你）` and `管理员` and has no reset button. `benRow = users.getByRole("listitem").filter({ hasText: <Ben's email> })` has the button `重置 Ben 的密码`.
 - **Reset Ben's password.** Click `重置 Ben 的密码`. `benRow` contains `重置后，Ben的旧密码立即失效`. Click `benRow.getByRole("button", { name: "确认重置" })`. `benRow.getByRole("textbox", { name: "Ben 的临时密码" })` holds a 16-character value, and `benRow` contains `临时密码只显示这一次`. After `ben.reload()`, `ben` shows the `登录 Pupa` form, because the reset ended Ben's sessions.
 - **See it only once.** Click `我已记下`. The textbox has count 0 and `重置 Ben 的密码` is back.
 - **Sign in with it.** On `visitor`, sign in with Ben's email and the temporary password. The account area shows `Ben`. Change it with `修改密码` as above.

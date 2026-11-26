@@ -14,7 +14,7 @@ A person signs in to the server with an email and a password, works under that a
 ## How to get to it (user POV)
 
 - Open a non-invite route of the instance without a session cookie.
-- Choose `退出登录` in the `当前账号` section at the bottom of the sidebar.
+- Open the account row at the bottom of the sidebar, then choose `退出登录`.
 - Lose the session in another tab, then act in the room.
 
 ## Driving it with pupa-verify
@@ -29,8 +29,8 @@ In every step `card` is `visitor.getByRole("region", { name: "登录 Pupa" })`, 
 - **See the form.** Call `visitor.goto("/")`. `card` is visible and contains `打开邀请链接就能创建账号并加入`. The `登录` button is disabled until both fields have text.
 - **Reject a malformed email.** Sign in with the email `operator`. `card.getByRole("alert")` reads `请输入有效的邮箱地址。`.
 - **Reject wrong credentials.** Sign in as `operator@example.com` with a wrong password. `card.getByRole("alert")` reads `邮箱或密码不对。`. An email with no account gets the same text.
-- **Sign in.** Sign in as `operator@example.com` with `operator-password`. `account` contains `Operator` and `operator@example.com`.
-- **Sign out.** Call `account.getByRole("button", { name: "退出登录" }).click()`. `card` is visible and the URL is `/`. After `visitor.reload()`, `card` is still visible.
+- **Sign in.** Sign in as `operator@example.com` with `operator-password`. `account` contains `Operator` and does not contain `operator@example.com`. Click `account.getByRole("button")` to open the menu. The menu contains `operator@example.com`.
+- **Sign out.** With the menu open, call `account.getByRole("button", { name: "退出登录" }).click()`. If the menu is closed, click `account.getByRole("button")` first. `card` is visible and the URL is `/`. After `visitor.reload()`, `card` is still visible.
 - **Open a room link without a session.** Call `visitor.goto("/d/<delivery id>")`. `card` is visible and the URL stays `/d/<delivery id>`. After signing in, the level 1 heading is the delivery's title.
 - **End the session elsewhere.** With the room open, call `visitor.request.post("/api/logout", { data: {} })` and expect status 204. Send a message from the composer. `card` appears and the URL stays `/d/<delivery id>`. Signing in again opens the same room.
 - **Wait for a slow check.** Sign in 6 times as an email no journey uses, such as `slow.<stamp>@example.com`, with wrong passwords. Each attempt ends in `邮箱或密码不对。`, the first 5 at once and the 6th after about 1 second. On the 7th, which waits about 2 seconds, the button reads `正在登录…` and `card.getByRole("status")` reads `Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。` before the alert returns.

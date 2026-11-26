@@ -406,17 +406,41 @@ a.button {
 	display: flex;
 	flex: none;
 	flex-direction: column;
-	gap: 4px;
-	padding-top: 10px;
+	padding-top: 8px;
 	border-top: 1px solid var(--border);
 }
 
-.account-who {
+.account-trigger {
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	width: 100%;
 	min-width: 0;
-	padding: 2px 6px 6px;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	anchor-name: --account-trigger;
+}
+
+.account-trigger:hover,
+.account-trigger:has(+ .account-menu:popover-open) {
+	background: var(--hover);
+}
+
+.account-chevron {
+	display: grid;
+	flex: none;
+	color: var(--text-faint);
+	transform: rotate(-90deg);
+	transition: transform var(--duration-fast) ease;
+}
+
+.account-trigger:has(+ .account-menu:popover-open) .account-chevron {
+	transform: rotate(90deg);
 }
 
 .account-text {
@@ -438,19 +462,37 @@ a.button {
 	font-weight: 600;
 }
 
+.account-trigger .account-name {
+	flex: 1;
+	min-width: 0;
+}
+
 .account-email {
 	color: var(--text-faint);
 	font-size: 12px;
 }
 
-.account-actions {
+.account-menu-who {
 	display: flex;
-	flex-direction: column;
-	gap: 1px;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 6px 8px 8px;
+}
+
+.account-menu-who .account-text {
+	flex: 1;
+}
+
+.account-menu-rule {
+	height: 1px;
+	margin: 4px 8px;
+	border: 0;
+	background: var(--border);
 }
 
 .account-error {
-	margin: 0 8px;
+	margin: 2px 8px 4px;
 	color: var(--danger);
 	font-size: 12px;
 }
@@ -478,6 +520,15 @@ a.button {
 .nav-button:disabled {
 	cursor: default;
 	opacity: 0.6;
+}
+
+.nav-button-danger {
+	color: var(--danger);
+}
+
+.nav-button-danger:hover:not(:disabled) {
+	background: var(--danger-soft);
+	color: var(--danger);
 }
 
 .delivery-list {
@@ -1596,6 +1647,18 @@ textarea.input {
 	background: var(--surface-raised);
 	color: var(--text);
 	box-shadow: var(--shadow-pop);
+}
+
+.popover.account-menu {
+	position: fixed;
+	inset: auto;
+	bottom: calc(anchor(top) + 6px);
+	left: anchor(left);
+	width: anchor-size(width);
+	max-height: min(320px, calc(100dvh - 16px));
+	margin: 0;
+	overflow: auto;
+	position-anchor: --account-trigger;
 }
 
 .member-panel {
