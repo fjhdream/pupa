@@ -6,12 +6,10 @@ test("a denied clipboard write still copies the machine token and the start comm
 	page,
 }) => {
 	await page.goto("/");
-	await page.evaluate(() => {
+	await page.evaluate(`(() => {
 		navigator.clipboard.writeText = () =>
-			Promise.reject(
-				new DOMException("Write permission denied.", "NotAllowedError"),
-			);
-	});
+			Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+	})()`);
 	await page
 		.getByRole("region", { name: "当前账号" })
 		.getByRole("button", { name: "我的机器" })
