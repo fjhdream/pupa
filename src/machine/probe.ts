@@ -49,8 +49,9 @@ const specs = {
 	},
 } as const satisfies Record<RunnerKind, Spec>;
 
-// `claude --permission-prompts` exits on anything older than this.
-const minimumClaudeVersion = [2, 1, 259] as const;
+// 2.1.259 accepts `--permission-prompts`. 2.1.295 makes a failed
+// confinement hook block the tool instead of letting it through.
+const minimumClaudeVersion = [2, 1, 295] as const;
 
 const versionNumbers = (text: string): [number, number, number] | undefined => {
 	const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
@@ -109,7 +110,7 @@ const hints = {
 const outdatedClaude = (): ProgramProbe => ({
 	installed: true,
 	loggedIn: false,
-	hint: "Claude Code 版本太旧。请升级到 2.1.259 或更高，然后重新连接。",
+	hint: "Claude Code 版本太旧。请升级到 2.1.295 或更高，然后重新连接。",
 });
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({

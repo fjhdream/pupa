@@ -204,8 +204,9 @@ const claudeArgs = (
 	"--verbose",
 	"--permission-mode",
 	"auto",
-	// Older than 2.1.259 exits on this flag. The machine probe rejects those
-	// versions before a run is dispatched.
+	// Older than 2.1.295 either rejects this flag or lets a failed
+	// confinement hook through. The machine probe rejects those versions
+	// before a run is dispatched.
 	"--permission-prompts",
 	"none",
 	"--no-session-persistence",
