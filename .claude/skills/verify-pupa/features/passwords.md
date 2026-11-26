@@ -41,7 +41,7 @@ To revoke Ben's machines, first give Ben a running machine and an agent on it, a
 - **Revoke Ben's machines.** Open `users`. Operator's row has no buttons. `benRow` has the button `撤销 Ben 的机器`. Click it. `benRow` contains `撤销后，Ben 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`, and `重置 Ben 的密码` is hidden. Click `benRow.getByRole("button", { name: "确认撤销" })`. `benRow.getByRole("status")` reads `已撤销 Ben 的 1 台机器。`. Click `知道了`.
 - **See the machine program exit.** Within a few seconds `process.kill(pid, 0)` throws `ESRCH`. The program's `machine.log` contains `rejected this machine token`.
 - **See the machine gone.** Ben's `我的机器` contains `还没有机器。`.
-- **Run on the revoked machine.** On `ben`, send `@ben-claude 还在吗`. The last group `/^\d+ 个 Agent/` reaches `failed`. Open it. The last card `/^Ben 的 Claude 的运行/` is `failed` and contains `「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`. The agent is still in `成员（3）`.
+- **Run on the revoked machine.** On `ben`, send `@ben-claude 还在吗`. The last group `/^\d+ 个 Agent/` reaches `failed` and is collapsed. Without opening it, the timeline contains `「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`. Open it. The last card `/^Ben 的 Claude 的运行/` is `failed`. The agent is still in `成员（3）`.
 - **Revoke with none left.** Click `撤销 Ben 的机器` and `确认撤销` again. The status reads `Ben 名下没有机器，没有可撤销的。`.
 - **Proof.** Call `evidence()` on `page` with the confirmation and with the count, and on `ben` after the failed run. `pupa-verify timeline <delivery id>` ends the last run in `run.finished` with `"kind":"failed"` and `"reason":"machine-offline"`.
 

@@ -1,4 +1,4 @@
-import type { Message } from "../shared/events.ts";
+import type { Message, RunFailure } from "../shared/events.ts";
 import type { MemberId, MessageId, RunId } from "../shared/ids.ts";
 import type { Run, RunStatus, TimelineItem } from "../shared/room.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
@@ -38,9 +38,30 @@ export const runState = (status: RunStatus): RunState =>
 export const groupIsActive = (runs: readonly Run[]): boolean =>
 	runs.some((run) => run.status.kind !== "finished");
 
-/** A live group stays open. A finished group collapses unless the reader opened or closed it. */
+/** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
 export const groupExpanded = (active: boolean, override: boolean | null) =>
 	override ?? active;
+
+export type RunConclusion =
+	| { kind: "reply"; message: MessageItem }
+	| { kind: "failure"; failure: RunFailure };
+
+/** The text a person came for: the reply, or the failure that says what to do next. A stop has neither. */
+export const runConclusion = (row: GroupedRun): RunConclusion | null => {
+	if (row.reply !== null) return { kind: "reply", message: row.reply };
+	if (
+		row.run.status.kind === "finished" &&
+		row.run.status.outcome.kind === "failed"
+	) {
+		return { kind: "failure", failure: row.run.status.outcome.failure };
+	}
+	return null;
+};
+
+/** A live group keeps each conclusion in its row. A settled group puts it above the summary. */
+export const conclusionPlacement = (
+	active: boolean,
+): "in-row" | "before-summary" => (active ? "in-row" : "before-summary");
 
 export const groupAppearance = (
 	runs: readonly Run[],

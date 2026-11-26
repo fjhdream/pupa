@@ -1009,6 +1009,17 @@ a.button {
 	color: var(--text-muted);
 }
 
+.run[data-has-conclusion="true"] {
+	margin-top: 2px;
+	border-color: transparent;
+	background: transparent;
+}
+
+.run[data-has-conclusion="true"][data-expanded="true"] {
+	border-color: var(--border);
+	background: var(--surface);
+}
+
 .run-header {
 	display: flex;
 	align-items: center;
@@ -1075,6 +1086,15 @@ button.run-toggle:hover {
 	font-weight: 600;
 }
 
+.run[data-has-conclusion="true"][data-expanded="false"] > .run-header {
+	min-height: 32px;
+}
+
+.run[data-has-conclusion="true"][data-expanded="false"] .run-title {
+	color: var(--text-muted);
+	font-size: 13px;
+}
+
 .run-meta {
 	flex: none;
 	color: var(--text-faint);
@@ -1133,6 +1153,55 @@ button.run-toggle:hover {
 	margin-top: 4px;
 	font-family: var(--font-mono);
 	font-size: 12px;
+}
+
+.run-conclusion {
+	margin: 16px 0 0 var(--gutter);
+	padding: 10px 12px;
+	border-radius: var(--radius);
+	background: var(--danger-soft);
+	color: var(--text);
+	overflow-wrap: anywhere;
+}
+
+.run-conclusion p {
+	margin: 0;
+}
+
+.run-conclusion-who {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 4px;
+	line-height: 1.45;
+}
+
+.run-conclusion-mark {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	color: var(--danger);
+}
+
+.run-conclusion-who strong {
+	color: var(--agent);
+	font-weight: 600;
+}
+
+.run-conclusion-state {
+	color: var(--danger);
+	font-weight: 600;
+}
+
+.run-conclusion .run-error-detail {
+	margin-top: 6px;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	white-space: pre-wrap;
 }
 
 .steps {
