@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { MachineList, paths, SignedIn } from "../shared/api.ts";
+import { MachineList, paths, SignedIn, type User } from "../shared/api.ts";
+import { UserId } from "../shared/ids.ts";
 import { readyReport } from "../shared/programs.ts";
-import type { LocalComputerConfig } from "./local-computer.ts";
+import {
+	createLocalComputer,
+	type LocalComputerConfig,
+} from "./local-computer.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
+import type { Store } from "./store.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { eventually, password } from "./testing.ts";
 
@@ -193,6 +199,59 @@ test("revoking the desktop machine stays revoked across a restart", async (t) =>
 	await sleep(1500);
 	assert.deepEqual(await machinesOf(again), []);
 	assert.equal(lines.join("\n").includes("pmt_"), false);
+});
+
+test("a sign-in that was waiting does not connect after sign-out", async () => {
+	const root = tempDir();
+	const gates: Array<() => void> = [];
+	let inserts = 0;
+	const store = {
+		insertMachine: async () => {
+			inserts += 1;
+			await new Promise<void>((resolve) => gates.push(resolve));
+		},
+	} as unknown as Store;
+	const hits: string[] = [];
+	const http = createServer((request, response) => {
+		hits.push(request.url ?? "");
+		response.writeHead(401);
+		response.end();
+	});
+	await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+	const address = http.address();
+	const port =
+		typeof address === "object" && address !== null ? address.port : 0;
+	const link = createLocalComputer({
+		...computer(root, async () => readyReport()),
+		store,
+		log: createLogger(() => {}),
+	});
+	link.bind(`http://127.0.0.1:${port}`);
+	const user = {
+		id: UserId.parse("usr_abcdefghijklmnop"),
+		email: "ana@example.com",
+		displayName: "Ana Lima",
+		isAdmin: true,
+	} as User;
+	try {
+		link.signedIn(user);
+		await eventually(
+			() => inserts === 1,
+			"the first sign-in creates a machine",
+		);
+		link.signedIn(user);
+		link.signedOut();
+		gates.shift()?.();
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		await sleep(200);
+		assert.equal(inserts, 1);
+		assert.deepEqual(hits, []);
+	} finally {
+		for (const open of gates) open();
+		await link.stop();
+		await new Promise((resolve) => http.close(() => resolve(undefined)));
+	}
 });
 
 test("a server that is not the desktop app does not connect a machine on sign-in", async (t) => {

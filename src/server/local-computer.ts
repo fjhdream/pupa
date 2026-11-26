@@ -70,6 +70,7 @@ export const createLocalComputer = ({
 }): LocalComputer => {
 	let state: DesktopLink = { status: "stopped" };
 	let generation = 0;
+	let epoch = 0;
 	let serverUrl: string | undefined;
 	let resolveUrl: (url: string) => void = () => {};
 	const urlReady = new Promise<string>((resolve) => {
@@ -237,9 +238,20 @@ export const createLocalComputer = ({
 		}
 	};
 
+	const leave = () => {
+		epoch += 1;
+		generation += 1;
+		if (state.status === "live") state.abort.abort();
+		state = { status: "stopped" };
+	};
+
 	return {
 		signedIn: (user) => {
-			const run = tail.then(() => attach(user));
+			const queuedAt = epoch;
+			const run = tail.then(() => {
+				if (epoch !== queuedAt) return;
+				return attach(user);
+			});
 			tail = run.then(
 				() => undefined,
 				(error: unknown) => {
@@ -247,20 +259,14 @@ export const createLocalComputer = ({
 				},
 			);
 		},
-		signedOut: () => {
-			generation += 1;
-			if (state.status === "live") state.abort.abort();
-			state = { status: "stopped" };
-		},
+		signedOut: leave,
 		bind: (url) => {
 			if (serverUrl !== undefined) return;
 			serverUrl = url;
 			resolveUrl(url);
 		},
 		stop: async () => {
-			generation += 1;
-			if (state.status === "live") state.abort.abort();
-			state = { status: "stopped" };
+			leave();
 			if (serverUrl === undefined) {
 				serverUrl = "";
 				resolveUrl("");
