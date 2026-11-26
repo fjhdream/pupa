@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
@@ -354,7 +354,8 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		assert.equal(settings.sandbox.failIfUnavailable, true);
 		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
 		const hook = settings.hooks.PreToolUse[0].hooks[0];
-		assert.equal(hook.command, "node");
+		assert.equal(hook.command, process.execPath);
+		assert.equal(isAbsolute(hook.command), true);
 		assert.equal(hook.onFailure, "block");
 		assert.equal(hook.args[1], realpathSync(root));
 		assert.equal(String(hook.args[0]).endsWith("confine-hook.ts"), true);

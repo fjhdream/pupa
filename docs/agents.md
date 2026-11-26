@@ -96,7 +96,7 @@ pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /
 
 Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
-这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。会话不写入磁盘。
+这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子用的是启动 Pupa 的那个 Node 的绝对路径，不从 PATH 里再找一个叫 `node` 的程序。会话不写入磁盘。
 
 ### Codex
 

@@ -183,7 +183,7 @@ const sessionSettings = (
 				hooks: [
 					{
 						type: "command",
-						command: "node",
+						command: process.execPath,
 						args: [confineHook, workspace],
 						onFailure: "block",
 					},
