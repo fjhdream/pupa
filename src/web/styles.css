@@ -2340,3 +2340,117 @@ textarea.input {
 		width: 100%;
 	}
 }
+
+.context-slot {
+	flex: none;
+	padding-top: 12px;
+	padding-bottom: 0;
+}
+
+.context-card {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	box-shadow: var(--shadow-sm);
+}
+
+.context-card[data-expanded="true"] {
+	max-height: min(52vh, 480px);
+}
+
+.context-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+}
+
+.context-card[data-expanded="true"] .context-body {
+	overflow-y: auto;
+}
+
+.context-section-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.context-kicker,
+.context-label {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.context-focus {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 1.45;
+}
+
+.context-focus[data-empty="true"] {
+	color: var(--text-faint);
+	font-size: 14px;
+	font-weight: 500;
+}
+
+.context-related {
+	margin: 0;
+	color: var(--text-muted);
+}
+
+.context-folded,
+.context-hint,
+.context-summary {
+	margin: 0;
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.context-section {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-top: 10px;
+	border-top: 1px solid var(--border);
+}
+
+.context-prose {
+	margin: 0;
+}
+
+.context-summary {
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+}
+
+.context-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.context-actions,
+.context-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.context-row .input {
+	flex: 1;
+	min-width: 0;
+}
+
+.context-card .button-block {
+	flex: none;
+}

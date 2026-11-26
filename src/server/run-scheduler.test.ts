@@ -46,8 +46,9 @@ const createTarget = (): Target => {
 		events,
 		state: () => state,
 		append: async (bodies) => {
+			const resolved = typeof bodies === "function" ? bodies(state) : bodies;
 			const at = new Date().toISOString();
-			const appended = bodies.map(
+			const appended = resolved.map(
 				(body, index): TimelineEvent => ({
 					deliveryId: delivery.id,
 					seq: state.lastSeq + 1 + index,
@@ -169,6 +170,273 @@ test("a server run receives the workspace and records the reply", async (t) => {
 	const started = seqOf(target.events, "run.started", run.id) ?? 0;
 	const finished = seqOf(target.events, "run.finished", run.id) ?? 0;
 	assert.ok(started < reply.seq && reply.seq < finished);
+});
+
+test("a run reads the shared agreement, and the next agent sees its field patch", async (t) => {
+	const target = createTarget();
+	const reviewerId = newId.member();
+	const reviewer = agent(reviewerId, "reviewer");
+	const messageId = seed(target, [claude, reviewer]);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [
+				{
+					op: "set",
+					field: "focus",
+					value: "周五中午前，发布付费功能的内测版",
+				},
+				{ op: "set", field: "summary", value: "Ship it whenever." },
+			],
+		},
+	]);
+	const seen: string[] = [];
+	const scheduler = schedulerFor(async (request) => {
+		seen.push(request.prompt);
+		if (seen.length === 1) {
+			return {
+				reply: [
+					"已记下下一步。",
+					"```pupa-context",
+					JSON.stringify({
+						patches: [{ op: "advance-focus", focus: "给内部 20 人发使用说明" }],
+					}),
+					"```",
+				].join("\n"),
+			};
+		}
+		return { reply: "第二位看到了。" };
+	});
+	t.after(() => scheduler.shutdown());
+	const first = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, first);
+	await until(() => outcomeOf(target.events, first.id) !== undefined);
+
+	assert.match(
+		seen[0] ?? "",
+		/Current focus: 周五中午前，发布付费功能的内测版/,
+	);
+	assert.match(seen[0] ?? "", /not a source of truth/);
+	assert.match(seen[0] ?? "", /Ship it whenever\./);
+	assert.equal(target.state().context.focus, "给内部 20 人发使用说明");
+	assert.deepEqual(target.state().context.decisions, [
+		"周五中午前，发布付费功能的内测版",
+	]);
+	const posted = target.events.find(
+		(event) =>
+			event.kind === "message.posted" &&
+			event.message.body === "已记下下一步。",
+	);
+	assert.equal(posted?.kind, "message.posted");
+
+	const followUp = newId.message();
+	await target.append([
+		{
+			kind: "message.posted",
+			message: {
+				id: followUp,
+				authorId: target.delivery.ownerId,
+				body: "@reviewer 看约定",
+				mentions: [reviewerId],
+			},
+		},
+	]);
+	const second = queue(target, reviewerId, followUp);
+	scheduler.enqueue(target, second);
+	await until(() => outcomeOf(target.events, second.id) !== undefined);
+
+	assert.match(seen[1] ?? "", /Current focus: 给内部 20 人发使用说明/);
+	assert.match(seen[1] ?? "", /Decisions:\n- 周五中午前，发布付费功能的内测版/);
+});
+
+test("a run that has started keeps the prompt it was given", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set", field: "focus", value: "先写公告" }],
+		},
+	]);
+	let seen = "";
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const scheduler = schedulerFor(async (request) => {
+		seen = request.prompt;
+		await hold;
+		return { reply: "仍用开始时的约定。" };
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => seen !== "");
+		await target.append([
+			{
+				kind: "context.patched",
+				authorId: target.delivery.ownerId,
+				patches: [{ op: "advance-focus", focus: "中途改掉的焦点" }],
+			},
+		]);
+		assert.match(seen, /Current focus: 先写公告/);
+		assert.doesNotMatch(seen, /中途改掉的焦点/);
+		assert.equal(target.state().context.focus, "中途改掉的焦点");
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.match(seen, /Current focus: 先写公告/);
+	assert.doesNotMatch(seen, /中途改掉的焦点/);
+});
+
+test("an agent does not apply an index patch after the list it read changes", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reading = false;
+	const scheduler = schedulerFor(async () => {
+		reading = true;
+		await hold;
+		return {
+			reply: [
+				"我改了第一条。",
+				"```pupa-context",
+				JSON.stringify({
+					patches: [
+						{ op: "replace", field: "constraints", index: 0, value: "Z" },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => reading);
+		await target.append([
+			{
+				kind: "context.patched",
+				authorId: target.delivery.ownerId,
+				patches: [{ op: "set-list", field: "constraints", value: ["B"] }],
+			},
+		]);
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.deepEqual(target.state().context.constraints, ["B"]);
+	const reply = target.events.find(
+		(event) =>
+			event.kind === "message.posted" &&
+			event.message.body.startsWith("我改了第一条。"),
+	);
+	assert.equal(reply?.kind, "message.posted");
+	assert.equal(
+		reply?.kind === "message.posted" && reply.message.body,
+		"我改了第一条。\n\n这次没有改约定。",
+	);
+	assert.equal(
+		target.events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) => patch.op === "replace" && patch.value === "Z",
+				),
+		),
+		false,
+	);
+});
+
+test("an agent rebuilds its index patch after a list edit that lands as the append starts", async (t) => {
+	const target = createTarget();
+	const messageId = seed(target);
+	await target.append([
+		{
+			kind: "context.patched",
+			authorId: target.delivery.ownerId,
+			patches: [{ op: "set-list", field: "constraints", value: ["A", "B"] }],
+		},
+	]);
+	let release = () => {};
+	const hold = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let reading = false;
+	const scheduler = schedulerFor(async () => {
+		reading = true;
+		await hold;
+		return {
+			reply: [
+				"我改了第一条。",
+				"```pupa-context",
+				JSON.stringify({
+					patches: [
+						{ op: "replace", field: "constraints", index: 0, value: "Z" },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	});
+	t.after(() => scheduler.shutdown());
+	const append = target.append.bind(target);
+	let landed = false;
+	target.append = async (bodies) => {
+		if (landed) {
+			landed = false;
+			await append([
+				{
+					kind: "context.patched",
+					authorId: target.delivery.ownerId,
+					patches: [{ op: "set-list", field: "constraints", value: ["B"] }],
+				},
+			]);
+		}
+		return append(bodies);
+	};
+	const run = queue(target, claudeId, messageId);
+
+	scheduler.enqueue(target, run);
+	try {
+		await until(() => reading);
+		landed = true;
+	} finally {
+		release();
+	}
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.deepEqual(target.state().context.constraints, ["B"]);
+	assert.equal(
+		target.events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) => patch.op === "replace" && patch.value === "Z",
+				),
+		),
+		false,
+	);
 });
 
 test("a run whose agent is missing fails after it is marked started", async (t) => {

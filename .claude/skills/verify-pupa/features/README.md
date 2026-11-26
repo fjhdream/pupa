@@ -76,3 +76,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Assign work](./assign-work.md) covers the composer, the @ menu, sending, and which mentions start a run.
 - [Follow a run](./follow-a-run.md) covers a run card from queued to finished, stopping, failure, and the agent's reply.
 - [Room sync](./room-sync.md) covers reload, separate rooms, a second page, a second person, and reconnecting after the stream drops.
+- [Shared agreement](./shared-context.md) covers the room's agreement card, editing a field, saying the next step, and a patch reaching the room's agents.

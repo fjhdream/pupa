@@ -3,6 +3,7 @@ import type { Delivery, User } from "../shared/api.ts";
 import { humanOf } from "../shared/room.ts";
 import { AddAgentDialog } from "./AddAgentDialog.tsx";
 import { Composer } from "./Composer.tsx";
+import { ContextCard } from "./ContextCard.tsx";
 import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
@@ -122,6 +123,13 @@ export const RoomView = ({
 						{notice}
 					</div>
 				)}
+				<div className="column context-slot">
+					<ContextCard
+						key={delivery.id}
+						deliveryId={delivery.id}
+						context={state.context}
+					/>
+				</div>
 				<Timeline
 					delivery={delivery}
 					state={state}

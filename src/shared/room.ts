@@ -1,3 +1,4 @@
+import { applyContext, emptyContext, type SharedContext } from "./context.ts";
 import type {
 	HumanMember,
 	Member,
@@ -37,6 +38,7 @@ export type RoomState = {
 	members: readonly Member[];
 	items: readonly TimelineItem[];
 	runs: ReadonlyMap<RunId, Run>;
+	context: SharedContext;
 };
 
 export const emptyRoom: RoomState = {
@@ -44,6 +46,7 @@ export const emptyRoom: RoomState = {
 	members: [],
 	items: [],
 	runs: new Map(),
+	context: emptyContext,
 };
 
 const withRun = (
@@ -135,6 +138,13 @@ export const reduceRoom = (
 					},
 				})),
 			};
+		case "context.patched": {
+			const applied = applyContext(state.context, event.patches);
+			return {
+				...next,
+				context: applied.ok ? applied.context : state.context,
+			};
+		}
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;

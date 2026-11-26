@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContextPatch, contextLimits } from "./context.ts";
 import {
 	ClaudeModel,
 	CodexModel,
@@ -163,6 +164,29 @@ export const PostMessageRequest = z.object({
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 export const PostMessageResponse = z.object({ messageId: MessageId });
 
+const contextBaseText = z.string().max(contextLimits.text);
+const contextBaseList = z
+	.array(z.string().max(contextLimits.text))
+	.max(contextLimits.items);
+
+export const ContextBase = z
+	.object({
+		goal: contextBaseText.optional(),
+		focus: contextBaseText.optional(),
+		summary: z.string().max(contextLimits.summary).optional(),
+		constraints: contextBaseList.optional(),
+		decisions: contextBaseList.optional(),
+		openQuestions: contextBaseList.optional(),
+	})
+	.strict();
+export type ContextBase = z.infer<typeof ContextBase>;
+
+export const PatchContextRequest = z.object({
+	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),
+	base: ContextBase,
+});
+export type PatchContextRequest = z.infer<typeof PatchContextRequest>;
+
 export const CreateInviteRequest = z.object({ email: Email });
 export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
 
@@ -324,6 +348,7 @@ export const ApiErrorCode = z.enum([
 	"program_not_ready",
 	"workspace_not_a_directory",
 	"forbidden_origin",
+	"stale_context",
 	"internal",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
@@ -346,6 +371,7 @@ export const paths = {
 	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
 	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,
 	messages: (id: DeliveryId) => `/api/deliveries/${id}/messages`,
+	context: (id: DeliveryId) => `/api/deliveries/${id}/context`,
 	invites: (id: DeliveryId) => `/api/deliveries/${id}/invites`,
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		`/api/deliveries/${id}/runs/${runId}/cancel`,

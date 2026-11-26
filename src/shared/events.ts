@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContextPatch } from "./context.ts";
 import {
 	DeliveryId,
 	MachineId,
@@ -232,6 +233,11 @@ export const EventBody = z.discriminatedUnion("kind", [
 		kind: z.literal("run.finished"),
 		runId: RunId,
 		outcome: RunOutcome,
+	}),
+	z.object({
+		kind: z.literal("context.patched"),
+		authorId: MemberId,
+		patches: z.array(ContextPatch).min(1).max(20),
 	}),
 ]);
 export type EventBody = z.infer<typeof EventBody>;
