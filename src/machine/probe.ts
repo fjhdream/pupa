@@ -4,6 +4,7 @@ import {
 	envWithSafePath,
 	lookupCommand,
 	spawnTarget,
+	stopChild,
 } from "../server/runners/command.ts";
 import { confineRuntimeDir } from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
@@ -185,18 +186,6 @@ const looksInstalled = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) => {
 		return false;
 	}
 	return /\d+\.\d+/.test(text);
-};
-
-const stopChild = (child: ReturnType<typeof spawn>) => {
-	if (child.pid === undefined) {
-		child.kill("SIGTERM");
-		return;
-	}
-	try {
-		process.kill(-child.pid, "SIGTERM");
-	} catch {
-		child.kill("SIGTERM");
-	}
 };
 
 export const runProbeCommand: ProbeCommand = ({

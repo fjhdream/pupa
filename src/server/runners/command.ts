@@ -213,7 +213,25 @@ export const lookupCommand = (
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
 };
 
-const stopChild = (child: ReturnType<typeof spawn>) => {
+export const windowsStopArgs = (pid: number) =>
+	["/pid", String(pid), "/t", "/f"] as const;
+
+export const stopChild = (child: ReturnType<typeof spawn>) => {
+	if (process.platform === "win32") {
+		if (child.pid === undefined) {
+			child.kill();
+			return;
+		}
+		// cmd.exe does not take its Node child with it. /t kills that tree.
+		const killer = spawn("taskkill", [...windowsStopArgs(child.pid)], {
+			windowsHide: true,
+			stdio: "ignore",
+		});
+		killer.once("error", () => {
+			child.kill();
+		});
+		return;
+	}
 	if (child.pid === undefined) {
 		child.kill("SIGTERM");
 		return;

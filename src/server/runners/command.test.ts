@@ -7,6 +7,7 @@ import {
 	commandNames,
 	pathOutside,
 	spawnTarget,
+	windowsStopArgs,
 	withNodeMode,
 } from "./command.ts";
 
@@ -46,6 +47,10 @@ test("a windows cmd shim is launched through cmd.exe", () => {
 	assert.equal(direct.command, "/usr/local/bin/claude");
 	assert.deepEqual(direct.args, ["--version"]);
 	assert.equal(direct.verbatim, false);
+});
+
+test("stopping a windows shim kills the process tree", () => {
+	assert.deepEqual(windowsStopArgs(42), ["/pid", "42", "/t", "/f"]);
 });
 
 test("pathOutside drops a PATH entry inside the workspace, including a relative one", () => {
