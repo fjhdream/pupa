@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
 import type { DeliveryId } from "../src/shared/ids.ts";
 import { e2e } from "./contract.ts";
@@ -17,6 +17,32 @@ const focus = "周五中午前，发布付费功能的内测版";
 
 const agreement = (page: Page) =>
 	page.getByRole("region", { name: "共享约定" });
+
+const disclosure = (card: Locator) =>
+	card.getByRole("button", { name: /写一下|完整约定|收起/ });
+
+const compactRow = (card: Locator) => card.locator(".context-compact");
+
+const spokenFocus = (card: Locator) => card.locator(".context-compact-text");
+
+const expandAgreement = async (card: Locator) => {
+	const button = disclosure(card);
+	await button.click();
+	await expect(button).toHaveAttribute("aria-expanded", "true");
+};
+
+const boxOf = async (locator: Locator) => {
+	const box = await locator.boundingBox();
+	expect(box).not.toBeNull();
+	if (box === null) throw new Error("missing box");
+	return box;
+};
+
+const fitsOnOneLine = (locator: Locator) =>
+	locator.evaluate((element) => {
+		const node = element as { scrollWidth: number; clientWidth: number };
+		return node.scrollWidth <= node.clientWidth + 1;
+	});
 
 const examplePatches = [
 	{ op: "set", field: "goal", value: focus },
@@ -57,34 +83,71 @@ const seedAgreement = async (
 	expect(response.status()).toBe(204);
 };
 
-test("a room shows the shared agreement, collapsed to the current focus", async ({
+test("a room keeps the agreement on one compact row until it is opened", async ({
 	page,
 	request,
 }) => {
-	const delivery = await createDelivery(request, "还没有约定");
+	const delivery = await createDelivery(request, "还没有约定", {
+		brief: "先把对话留在眼前。",
+	});
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
-	await expect(card.getByText("眼前这一步", { exact: true })).toBeVisible();
-	await expect(card.getByText("还没有写下眼前这一步")).toBeVisible();
+	const row = compactRow(card);
+	const toggle = disclosure(card);
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(row).toContainText("共享约定");
+	await expect(spokenFocus(card)).toHaveAttribute("aria-live", "polite");
+	await expect(spokenFocus(card)).toHaveText("还没有写下眼前这一步");
+	await expect(toggle).toHaveText("写一下");
+	await expect(card.getByRole("textbox")).toHaveCount(0);
+	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
+	const rowBox = await boxOf(row);
+	const briefBox = await boxOf(page.getByRole("region", { name: "交付说明" }));
+	expect(rowBox.height).toBeLessThan(52);
+	expect(briefBox.y - (rowBox.y + rowBox.height)).toBeLessThan(40);
+
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await expect(toggle).toHaveText("收起");
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toBeFocused();
+	await expect(card.getByRole("heading", { name: "眼前这一步" })).toBeVisible();
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+	await expect(card.getByRole("heading", { name: "不能做" })).toBeVisible();
+	await expect(card.getByRole("heading", { name: "已经定了" })).toBeVisible();
+	await expect(card.getByRole("heading", { name: "还没定" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
+		0,
+	);
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+	await expect(
+		card.getByRole("button", { name: "修改眼前这一步" }),
+	).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(toggle).toBeFocused();
+	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
 
 	const seeded = await createRoomWithAgent(request, "付费功能内测");
 	await seedAgreement(request, seeded.id);
 	await page.goto(`/d/${seeded.id}`);
 	const agreed = agreement(page);
-	await expect(agreed.getByText(focus, { exact: true })).toBeVisible();
-	await expect(agreed.getByText("与此相关：不能动正式环境")).toBeVisible();
-	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toBeVisible();
-	await expect(
-		agreed.getByRole("button", { name: "查看完整约定" }),
-	).toHaveAttribute("aria-expanded", "false");
+	const agreedToggle = disclosure(agreed);
+	await expect(spokenFocus(agreed)).toHaveText(focus);
+	await expect(agreedToggle).toHaveText("完整约定");
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
+	await expect(agreed.getByText("与此相关：不能动正式环境")).toHaveCount(0);
+	await expect(agreed.getByText(/另有 \d+ 条限制/)).toHaveCount(0);
 	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
 		0,
 	);
 
-	await agreed.getByRole("button", { name: "查看完整约定" }).click();
-	await expect(
-		agreed.getByRole("button", { name: "收起全文" }),
-	).toHaveAttribute("aria-expanded", "true");
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "true");
+	await expect(agreedToggle).toHaveText("收起");
+	await expect(agreed.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
+		0,
+	);
 	await expect(agreed.getByRole("heading", { name: "我们要做" })).toBeVisible();
 	await expect(agreed.getByRole("heading", { name: "不能做" })).toBeVisible();
 	await expect(agreed.getByRole("heading", { name: "已经定了" })).toBeVisible();
@@ -97,15 +160,124 @@ test("a room shows the shared agreement, collapsed to the current focus", async 
 		agreed.getByText("只开放给内部 20 人。入口放在设置页。"),
 	).toBeVisible();
 	await expect(agreed.getByText("要不要给内测用户发使用说明。")).toBeVisible();
-	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toHaveCount(
-		0,
-	);
 
-	await agreed.getByRole("button", { name: "收起全文" }).click();
-	await expect(agreed.getByText("另有 2 条限制、1 个问题未展开")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
+	await expect(agreedToggle).toBeFocused();
+	await expect(agreedToggle).toHaveText("完整约定");
 	await expect(agreed.getByRole("heading", { name: "我们要做" })).toHaveCount(
 		0,
 	);
+
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveText("收起");
+	await agreedToggle.click();
+	await expect(agreedToggle).toHaveAttribute("aria-expanded", "false");
+});
+
+test("escape during composition keeps the unsaved draft", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "组字时按 Esc");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await expandAgreement(card);
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	const field = card.getByRole("textbox", { name: "眼前这一步" });
+	await field.fill("组字中的草稿");
+
+	const composingEscape = {
+		key: "Escape",
+		bubbles: true,
+		cancelable: true,
+	};
+	await field.dispatchEvent("keydown", {
+		...composingEscape,
+		isComposing: true,
+	});
+	await field.dispatchEvent("keydown", {
+		...composingEscape,
+		keyCode: 229,
+	});
+
+	await expect(field).toHaveValue("组字中的草稿");
+	await expect(field).toBeFocused();
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(field).toHaveCount(0);
+	await expect(spokenFocus(card)).toHaveText(focus);
+	await expect(card.getByText("组字中的草稿")).toHaveCount(0);
+});
+
+test("escape closes the member rail before the agreement", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "成员栏和约定");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await expandAgreement(card);
+	await page.getByRole("button", { name: /成员（/ }).click();
+	const rail = page.getByRole("dialog", { name: "成员" });
+	await expect(rail).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(rail).toBeHidden();
+	await expect(disclosure(card)).toHaveAttribute("aria-expanded", "true");
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(disclosure(card)).toHaveAttribute("aria-expanded", "false");
+	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
+});
+
+test("the compact row stays under the room title at a narrow width", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "窄屏里的约定", {
+		brief: "标题留在顶栏。",
+	});
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.goto(`/d/${delivery.id}`);
+	const title = page.getByRole("heading", {
+		level: 1,
+		name: "窄屏里的约定",
+	});
+	const row = compactRow(agreement(page));
+	await expect(title).toBeVisible();
+	await expect(row).toContainText("共享约定");
+	await expect(spokenFocus(agreement(page))).toHaveText("还没有写下眼前这一步");
+	await expect(disclosure(agreement(page))).toHaveText("写一下");
+	const titleBox = await boxOf(title);
+	const rowBox = await boxOf(row);
+	expect(rowBox.y).toBeGreaterThan(titleBox.y + titleBox.height - 1);
+	expect(rowBox.height).toBeLessThan(52);
+	expect(rowBox.x).toBeGreaterThanOrEqual(0);
+	expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(390);
+	expect(await fitsOnOneLine(row)).toBe(true);
+	const briefBox = await boxOf(page.getByRole("region", { name: "交付说明" }));
+	expect(briefBox.y).toBeGreaterThan(rowBox.y + rowBox.height - 1);
+
+	const longFocus = "先把顶栏和侧栏的暗色对比做完，并且不要把房间标题挤出顶栏";
+	const written = await request.post(paths.context(delivery.id), {
+		data: {
+			patches: [{ op: "set", field: "focus", value: longFocus }],
+			base: { focus: "" },
+		},
+	});
+	expect(written.status()).toBe(204);
+	await expect(disclosure(agreement(page))).toHaveText("完整约定");
+	await expect(spokenFocus(agreement(page))).toHaveText(longFocus);
+	const writtenBox = await boxOf(row);
+	expect(writtenBox.height).toBeLessThan(52);
+	expect(writtenBox.x + writtenBox.width).toBeLessThanOrEqual(390);
+	expect(writtenBox.y).toBeGreaterThan(titleBox.y + titleBox.height - 1);
+	expect(await fitsOnOneLine(row)).toBe(true);
 });
 
 test("a person can edit a field on the card, and another page sees the patch", async ({
@@ -118,23 +290,21 @@ test("a person can edit a field on the card, and another page sees the patch", a
 	const other = await page.context().newPage();
 	await other.goto(page.url());
 	const card = agreement(page);
+	await expandAgreement(card);
 
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
 	await card.getByRole("button", { name: "保存" }).click();
-	await expect(card.getByText("先写内测公告", { exact: true })).toBeVisible();
-	await expect(
-		agreement(other).getByText("先写内测公告", { exact: true }),
-	).toBeVisible();
+	await expect(spokenFocus(card)).toHaveText("先写内测公告");
+	await expect(spokenFocus(agreement(other))).toHaveText("先写内测公告");
 
-	await card.getByRole("button", { name: "查看完整约定" }).click();
 	await card.getByRole("button", { name: "修改不能做" }).click();
 	await card
 		.getByRole("textbox", { name: "不能做，第 2 条" })
 		.fill("文案必须是中文，而且要短");
 	await card.getByRole("button", { name: "保存" }).click();
 	await expect(card.getByText("文案必须是中文，而且要短。")).toBeVisible();
-	await agreement(other).getByRole("button", { name: "查看完整约定" }).click();
+	await expandAgreement(agreement(other));
 	await expect(
 		agreement(other).getByText("文案必须是中文，而且要短。"),
 	).toBeVisible();
@@ -155,8 +325,8 @@ test("saying the next step in chat updates the focus and keeps the old one", asy
 	await expect(timeline(page).getByRole("article")).toContainText(
 		"下一步：核对内测名单",
 	);
-	await expect(card.getByText("核对内测名单", { exact: true })).toBeVisible();
-	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expect(spokenFocus(card)).toHaveText("核对内测名单");
+	await expandAgreement(card);
 	await expect(
 		card.getByText(`只开放给内部 20 人。入口放在设置页。${focus}。`),
 	).toBeVisible();
@@ -172,11 +342,12 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	const card = agreement(page);
 	const other = await page.context().newPage();
 	await other.goto(page.url());
+	await expandAgreement(card);
 
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("先写内测公告");
 	await card.getByRole("button", { name: "保存" }).click();
-	await expect(card.getByText("先写内测公告", { exact: true })).toBeVisible();
+	await expect(spokenFocus(card)).toHaveText("先写内测公告");
 
 	await send(page, `@claude ${e2e.contextReadTrigger}`);
 	const read = runGroup(page);
@@ -192,13 +363,8 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	await expandRunGroup(wrote);
 	await expect(messageFrom(page, "我把眼前这一步往后移了。")).toBeVisible();
 	await expect(messageFrom(page, "pupa-context")).toHaveCount(0);
-	await expect(
-		card.getByText(e2e.contextWriteFocus, { exact: true }),
-	).toBeVisible();
-	await expect(
-		agreement(other).getByText(e2e.contextWriteFocus, { exact: true }),
-	).toBeVisible();
-	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expect(spokenFocus(card)).toHaveText(e2e.contextWriteFocus);
+	await expect(spokenFocus(agreement(other))).toHaveText(e2e.contextWriteFocus);
 	await expect(card.getByText(/先写内测公告。/)).toBeVisible();
 
 	await addAgent(request, delivery.id, {
@@ -224,6 +390,7 @@ test("a save keeps the card from closing the field being edited", async ({
 	await seedAgreement(request, delivery.id);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
+	await expandAgreement(card);
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("新的一步");
 
@@ -255,9 +422,8 @@ test("a save keeps the card from closing the field being edited", async ({
 
 	const saving = card.getByRole("button", { name: "保存" }).click();
 	await held;
-	await expect(
-		card.getByRole("button", { name: "查看完整约定" }),
-	).toBeDisabled();
+	await expect(disclosure(card)).toBeDisabled();
+	await page.keyboard.press("Escape");
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveValue(
 		"新的一步",
 	);
@@ -272,7 +438,7 @@ test("a save keeps the card from closing the field being edited", async ({
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
 		0,
 	);
-	await expect(card.getByText("新的一步", { exact: true })).toBeVisible();
+	await expect(card.getByText("新的一步", { exact: true })).toHaveCount(2);
 });
 
 test("a slow save locks the list editor", async ({ page, request }) => {
@@ -280,7 +446,7 @@ test("a slow save locks the list editor", async ({ page, request }) => {
 	await seedAgreement(request, delivery.id);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
-	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expandAgreement(card);
 	await card.getByRole("button", { name: "修改不能做" }).click();
 	await card
 		.getByRole("textbox", { name: "不能做，第 2 条" })
@@ -319,7 +485,7 @@ test("a slow save locks the list editor", async ({ page, request }) => {
 		card.getByRole("button", { name: "删除不能做第 1 条" }),
 	).toBeDisabled();
 	await expect(card.getByRole("button", { name: "再加一条" })).toBeDisabled();
-	await expect(card.getByRole("button", { name: "收起全文" })).toBeDisabled();
+	await expect(disclosure(card)).toBeDisabled();
 	release();
 	await done;
 	await saving;
@@ -338,6 +504,7 @@ test("a stale edit stays open until it is cancelled", async ({
 	await seedAgreement(request, delivery.id);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
+	await expandAgreement(card);
 
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
 	await card
@@ -359,9 +526,9 @@ test("a stale edit stays open until it is cancelled", async ({
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toHaveCount(
 		0,
 	);
-	await expect(card.getByText("别人先改了焦点", { exact: true })).toBeVisible();
+	await expect(spokenFocus(card)).toHaveText("别人先改了焦点");
+	await expect(card.getByRole("heading", { name: "不能做" })).toBeVisible();
 
-	await card.getByRole("button", { name: "查看完整约定" }).click();
 	await card.getByRole("button", { name: "修改不能做" }).click();
 	await card
 		.getByRole("textbox", { name: "不能做，第 2 条" })
@@ -396,7 +563,7 @@ test("a save held after the client check loses to a remote update", async ({
 	await seedAgreement(request, delivery.id);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
-	await card.getByRole("button", { name: "查看完整约定" }).click();
+	await expandAgreement(card);
 	await card.getByRole("button", { name: "修改不能做" }).click();
 	await card
 		.getByRole("textbox", { name: "不能做，第 2 条" })
