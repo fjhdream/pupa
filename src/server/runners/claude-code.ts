@@ -25,6 +25,7 @@ import {
 	isMissingCommand,
 	lookupCommand,
 	runCommand,
+	withoutNodeStartup,
 } from "./command.ts";
 import {
 	agentEnvironment,
@@ -428,10 +429,12 @@ export async function* openAgentSession({
 		}
 		const childEnv =
 			run === runCommand
-				? envWithSafePath(launch.env, launch.cwd, [
-						launch.cwd,
-						confineRuntimeDir(),
-					])
+				? withoutNodeStartup(
+						envWithSafePath(launch.env, launch.cwd, [
+							launch.cwd,
+							confineRuntimeDir(),
+						]),
+					)
 				: launch.env;
 		if (run === runCommand) {
 			let versionText = "";

@@ -5,6 +5,7 @@ import {
 	lookupCommand,
 	spawnTarget,
 	stopChild,
+	withoutNodeStartup,
 } from "../server/runners/command.ts";
 import { confineRuntimeDir } from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
@@ -298,12 +299,14 @@ const probeOne = async (
 		const resolved = claudeCommand(workspaceDir, env);
 		if (!("command" in resolved)) return resolved;
 		command = resolved.command;
-		if (workspaceDir !== undefined) {
-			spawnEnv = envWithSafePath(env, workspaceDir, [
-				workspaceDir,
-				confineRuntimeDir(),
-			]);
-		}
+		spawnEnv = withoutNodeStartup(
+			workspaceDir === undefined
+				? env
+				: envWithSafePath(env, workspaceDir, [
+						workspaceDir,
+						confineRuntimeDir(),
+					]),
+		);
 	}
 	const version = await runChecked(
 		run,

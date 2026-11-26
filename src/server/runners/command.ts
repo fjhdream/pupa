@@ -157,6 +157,18 @@ export const pathOutside = (
 	return kept.join(delimiter);
 };
 
+const nodeStartupVariables = new Set(["node_options", "node_path"]);
+
+export const withoutNodeStartup = (
+	env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv => {
+	const next = { ...env };
+	for (const key of Object.keys(next)) {
+		if (nodeStartupVariables.has(key.toLowerCase())) delete next[key];
+	}
+	return next;
+};
+
 export const envWithSafePath = (
 	env: NodeJS.ProcessEnv,
 	cwd: string,

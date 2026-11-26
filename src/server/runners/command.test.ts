@@ -9,6 +9,7 @@ import {
 	pathOutside,
 	spawnTarget,
 	windowsStopArgs,
+	withoutNodeStartup,
 } from "./command.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
@@ -79,6 +80,19 @@ test("a windows cmd shim is launched through cmd.exe", () => {
 
 test("stopping a windows shim kills the process tree", () => {
 	assert.deepEqual(windowsStopArgs(42), ["/pid", "42", "/t", "/f"]);
+});
+
+test("node startup hooks are removed from the Claude environment", () => {
+	const cleaned = withoutNodeStartup({
+		PATH: "/bin",
+		NODE_OPTIONS: "--require ./instrumentation.cjs",
+		Node_Path: "/work/app/node_modules",
+		HOME: "/home/a",
+	});
+	assert.equal(cleaned.PATH, "/bin");
+	assert.equal(cleaned.HOME, "/home/a");
+	assert.equal("NODE_OPTIONS" in cleaned, false);
+	assert.equal("Node_Path" in cleaned, false);
 });
 
 test("pathOutside drops a PATH entry inside the workspace, including a relative one", () => {

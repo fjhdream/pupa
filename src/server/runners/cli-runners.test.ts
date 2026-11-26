@@ -684,6 +684,46 @@ printf '%s\\n' ${shellQuote(result)}
 	}
 });
 
+test("claude and its hook do not inherit NODE_OPTIONS", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const seen = join(root, "node-options");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+printf '%s' "$NODE_OPTIONS" > ${shellQuote(seen)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "checked" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				NODE_OPTIONS: "--require ./instrumentation.cjs",
+				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "checked" });
+		assert.equal(readFileSync(seen, "utf8"), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
 test("a claude older than 2.1.295 is not given the task", async () => {
 	const root = workspace();
 	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
