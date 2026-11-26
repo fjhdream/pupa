@@ -13,6 +13,7 @@ import {
 import { newId } from "../../shared/ids.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
 import { fail, parseBody, unauthenticated } from "../http.ts";
+import type { LocalComputer } from "../local-computer.ts";
 import type { Logger } from "../log.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
@@ -32,6 +33,7 @@ export const accountRoutes = (
 		throttle,
 		setupCode,
 		log,
+		localComputer,
 	}: {
 		store: Store;
 		sessions: Sessions;
@@ -39,6 +41,7 @@ export const accountRoutes = (
 		throttle: Throttle;
 		setupCode: string | undefined;
 		log: Logger;
+		localComputer?: LocalComputer;
 	},
 ) => {
 	const decoyHash = passwords.hash(randomBytes(16).toString("hex"));
@@ -74,6 +77,7 @@ export const accountRoutes = (
 			} satisfies Session);
 		}
 		const user = await sessions.userOf(c);
+		if (user !== undefined) localComputer?.signedIn(user);
 		return c.json(
 			(user === undefined
 				? { state: "anonymous" }

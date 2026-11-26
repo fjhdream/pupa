@@ -17,9 +17,13 @@ export type Sessions = ReturnType<typeof createSessions>;
 export const createSessions = ({
 	store,
 	secure,
+	onStart,
+	onEnd,
 }: {
 	store: Store;
 	secure: boolean;
+	onStart?: (user: User) => void;
+	onEnd?: () => void;
 }) => {
 	const cookieOptions: CookieOptions = {
 		httpOnly: true,
@@ -70,6 +74,7 @@ export const createSessions = ({
 				...cookieOptions,
 				maxAge: maxAgeSeconds,
 			});
+			onStart?.(user);
 		},
 		end: async (c: Context) => {
 			const key = keyOf(c);
@@ -78,6 +83,7 @@ export const createSessions = ({
 				closeStreams([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
+			onEnd?.();
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			closeStreams(await store.deleteSessionsOf(userId, keep));
