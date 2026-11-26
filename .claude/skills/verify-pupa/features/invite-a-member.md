@@ -52,5 +52,6 @@ In every step `dialog` is `page.getByRole("dialog", { name: "邀请成员" })`.
 - Open invite links on the invitee's page, never on `page`. On `page` a link for another email shows the wrong-account step, and its `退出登录` ends Operator's saved session.
 - The page picks its step from the session and the email. An email that already has an account gets the sign-in step, the invited account signed in gets `加入交付`, and any other signed-in account gets the wrong-account step.
 - The server expires an invite after 7 days by its own clock. Inside a journey, an expired invite comes only from an administrator adding an agent on the server, which closes the open links of every inviter who is not an administrator. Operator's own links stay open.
-- Operator is an administrator, so Operator may invite in any delivery Operator belongs to, with or without an agent on the server.
+- Without an agent on the server, only the owner can invite. Administrator status is not consulted. Operator can invite in a delivery Operator owns. In someone else's delivery that has no server agent, Operator sees no `邀请成员`. After a server agent joins, only an administrator can invite.
+- If `navigator.clipboard.writeText` rejects, the copy button tries a selection copy. It reads `已复制` when that works and `复制失败` when both fail. The copy step grants clipboard permission, so it takes the first path.
 - The handle comes from the name, so `Ben` joins as `@ben`.

@@ -6,7 +6,7 @@ A signed-in person creates a delivery from a title, an optional brief, and, as t
 
 - `delivery-create` creates a delivery from a title and opens its room, with the creator as its owner.
 - `delivery-brief` shows the brief at the top of the room's timeline.
-- `delivery-workspace` lets the administrator give an existing absolute directory, and rejects anything else beside the field.
+- `delivery-workspace` lets the administrator give an existing absolute directory. A blank field creates a directory. A relative path, a missing path, and a file are rejected beside the field.
 - `delivery-list` lists the deliveries the person belongs to in the sidebar, newest first, and marks the open one.
 - `delivery-link` opens a room from its URL.
 
@@ -39,6 +39,6 @@ In every step `dialog` is `page.getByRole("dialog", { name: "新建交付" })`.
 
 - `工作目录` shows only for the administrator. A member's dialog has no such field, as [What a member may see and do](./member-access.md) shows.
 - The main area and the sidebar each have a `新建交付` button. Scope the locator to `complementary` or `main`.
-- The stored working directory is the real path. On macOS a temp directory typed as `/var/…` is stored as `/private/var/…`.
+- A typed directory is stored as its real path. On macOS a temp directory typed as `/var/…` is stored as `/private/var/…`. The directory Pupa creates for a blank field is the joined path, with no realpath.
 - An empty `工作目录` creates `data/workspaces/<delivery id>` inside the run directory, which `pupa-verify stop` deletes.
 - `/` on an instance where Operator has deliveries shows the heading `选择一个交付`. It does not open the newest room.

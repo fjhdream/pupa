@@ -13,7 +13,14 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import {
+	basename,
+	delimiter,
+	dirname,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -50,10 +57,7 @@ const serverEntry = {
 	scripted: "e2e/serve.ts",
 	live: "src/server/main.ts",
 } as const;
-const machineEntry = {
-	scripted: ["e2e/machine.ts", "--log"],
-	live: ["src/machine/main.ts"],
-};
+const machineEntry = ["src/machine/main.ts"];
 const viewport = { width: 1280, height: 820 };
 const admin = {
 	email: "operator@example.com",
@@ -681,6 +685,21 @@ const readMachineToken = async () => {
 	return parsed.data;
 };
 
+const scriptedPrograms = (instance: Instance) => {
+	if (instance.mode !== "scripted") return "";
+	const bin = join(runDirOf(instance.runId), "fake-bin");
+	mkdirSync(bin, { recursive: true });
+	const script = join(repoRoot, "e2e/fake-programs.ts");
+	for (const name of ["claude", "codex", "agent"]) {
+		writeFileSync(
+			join(bin, name),
+			`#!/bin/sh\nexec "${process.execPath}" "${script}" ${name} "$@"\n`,
+			{ mode: 0o755 },
+		);
+	}
+	return `${bin}${delimiter}`;
+};
+
 const machine = async (instance: Instance, given: string | undefined) => {
 	const token = await readMachineToken();
 	const project = given === undefined ? undefined : resolve(given);
@@ -705,7 +724,7 @@ const machine = async (instance: Instance, given: string | undefined) => {
 		process.execPath,
 		[
 			`--title=${machineTitle(instance.runId, index)}`,
-			...machineEntry[instance.mode],
+			...machineEntry,
 			"--server",
 			instance.url,
 			"--dir",
@@ -715,7 +734,9 @@ const machine = async (instance: Instance, given: string | undefined) => {
 			cwd: repoRoot,
 			detached: true,
 			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
-			env: childEnv({}),
+			env: childEnv({
+				PATH: `${scriptedPrograms(instance)}${process.env.PATH ?? ""}`,
+			}),
 		},
 	);
 	child.stdin?.end(`${token}\n`);

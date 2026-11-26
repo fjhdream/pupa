@@ -38,12 +38,12 @@ In every step `composer` is `page.getByRole("textbox", { name: "消息" })`, `me
 - **Quote a handle.** Send ``输入 `@claude` 可以派活``. The new `article` has a `code` element that reads `@claude`, has no `.mention-agent`, and no run card appears.
 - **Fail a send.** Call `page.route("**/api/deliveries/<delivery id>/messages", (route) => route.abort("connectionrefused"))` and send. `page.getByRole("alert")` reads `没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。` and the composer keeps the text. After `page.unroute(…)`, Enter sends it and the alert is hidden.
 - **Close the menu.** Call `composer.pressSequentially("@cl")` and `composer.press("Escape")`. `menu` is hidden and the composer still holds `@cl`.
-- **Proof.** Call `evidence()` with the composer filled and again after the run card appears. `pupa-verify timeline <delivery id>` shows each mentioning `message.posted` followed right away by one `run.queued` for each agent it mentions. For the person and the quoted handle it shows `message.posted` with no `run.queued` after it.
+- **Proof.** Call `evidence()` with the composer filled and again after the run card appears. `pupa-verify timeline <delivery id>` shows each mentioning `message.posted` followed by one `run.queued` for each agent it mentions. An agreement line, such as `下一步：`, inserts `context.patched` between them. A message with no agreement line has nothing between them. For the person and the quoted handle it shows `message.posted` with no `run.queued` after it.
 
 ## Gotchas
 
 - Enter picks from the menu while the menu is open. A composer that holds only `@claude` has the menu open, so the first Enter inserts the handle and sends nothing. Put text after the handle before you press Enter.
-- `Escape` keeps the menu closed while the same mention query is still in the composer (for example typing more letters after `@cl`). Clearing the composer, or editing so the query no longer extends that dismissed prefix, opens the menu again on the next `@`. Run the `Escape` step after the steps that pick from the menu.
+- `Escape` keeps the menu closed while the query still starts with the dismissed text, for example typing more letters after `@cl`. Shortening that query, such as back to `@c`, opens the menu on that edit. Clearing the composer waits for the next `@`. Run the `Escape` step after the steps that pick from the menu.
 - `composer.fill()` replaces the text in one step. Use `pressSequentially()` when the step under test is typing.
 - A handle the room does not know, such as `@zz`, stays plain text and opens no menu.
 - A message from a member starts a run too, as [What a member may see and do](./member-access.md) shows.

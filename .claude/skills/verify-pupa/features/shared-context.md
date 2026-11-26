@@ -7,13 +7,13 @@ People and agents in a delivery share one agreement. The room shows it as one co
 - `context-focus` shows the current 眼前这一步 on the compact row. An empty agreement says 还没有写下眼前这一步.
 - `context-expand` opens 眼前这一步, 我们要做, 不能做, 已经定了, and 还没定, then returns to the compact row.
 - `context-edit` saves a field from the opened agreement, and another page of the room shows it on its compact row.
-- `context-next` turns `下一步：` said in the composer into the focus and keeps the previous focus. A sentence without that colon leaves the agreement alone.
+- `context-next` turns `下一步：` or `接下来：` said in the composer into the focus and keeps the previous focus. `眼前这一步：` and `当前焦点：` replace the focus. `把眼前这一步改成` replaces it too. `这一步完成了` completes it. Another sentence leaves the agreement alone.
 - `context-agent` lets an agent read the focus, and lets that agent's field patch reach another agent.
 
 ## How to get to it (user POV)
 
 - Open a delivery. The compact row is under the room header, above the timeline. A room opens on that row.
-- Choose 写一下 when nothing is written, or 完整约定 when a step is written. Choose 收起 to return to the row. Esc closes an open editor first, then the panel. Esc while an IME composition is active leaves the draft alone. Esc while the wide member rail is open closes that rail and leaves the agreement as it is.
+- Choose 写一下 when nothing is written, or 完整约定 when a step is written. Choose 收起 to return to the row. Esc closes an open editor first, then the panel. Esc while a save is in flight leaves the draft open. Esc while an IME composition is active leaves the draft alone. Esc while the wide member rail is open closes that rail and leaves the agreement as it is.
 - Choose 修改 on the focus or on a section, edit, and choose 保存.
 - Send `下一步：…` from the composer.
 - Mention an agent. Its reply can read the focus, or carry a field patch.
@@ -73,5 +73,5 @@ In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
 - A room always opens on the compact row. `写一下` starts the focus editor; `完整约定` opens the sections for reading. Saving or cancelling an edit leaves the panel open.
 - The compact preview is `aria-live="polite"`, outside the action button, so a focus changed by another person, a chat step, or an agent is announced while the row stays collapsed.
 - `下一步：` keeps the old focus under 已经定了. Editing the focus in the panel replaces it.
-- An agent changes the agreement only when its reply contains a `pupa-context` field patch. A next step written as ordinary prose does not.
+- An agent changes the agreement only when its reply ends with a closed `pupa-context` fence and nothing but blank lines after that fence. A fence with a later sentence stays in the reply and does not change the agreement. A next step written as ordinary prose does not either.
 - `#读约定` and `#更新约定` are scripted-mode triggers. They do not exercise a live model.
