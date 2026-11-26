@@ -117,16 +117,15 @@ export const commandNames = (
 	platform = process.platform,
 ) => {
 	if (platform !== "win32" || extname(command) !== "") return [command];
+	// npm also writes an extensionless Bash shim. On Windows, X_OK only checks
+	// that the file exists, so trying that shim first would skip claude.cmd.
 	const key = envKey(env, "PATHEXT");
 	const raw =
 		(key === undefined ? undefined : env[key]) ?? ".COM;.EXE;.BAT;.CMD";
-	return [
-		command,
-		...raw
-			.split(";")
-			.filter((ext) => ext !== "")
-			.map((ext) => `${command}${ext.startsWith(".") ? ext : `.${ext}`}`),
-	];
+	return raw
+		.split(";")
+		.filter((ext) => ext !== "")
+		.map((ext) => `${command}${ext.startsWith(".") ? ext : `.${ext}`}`);
 };
 
 const blockedRoots = (blocked: readonly string[]) =>
@@ -221,6 +220,7 @@ export const lookupCommand = (
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],
+	platform = process.platform,
 ): CommandLookup => {
 	const roots = blockedRoots(blocked);
 	const blockedAt = (path: string) => roots.some((root) => within(root, path));
@@ -243,7 +243,7 @@ export const lookupCommand = (
 	let sawBlocked = false;
 	for (const dir of pathValue(env).split(delimiter)) {
 		if (dir === "") continue;
-		for (const name of commandNames(command, env)) {
+		for (const name of commandNames(command, env, platform)) {
 			const candidate = isAbsolute(dir)
 				? join(dir, name)
 				: resolve(cwd, dir, name);

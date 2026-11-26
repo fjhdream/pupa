@@ -14,6 +14,7 @@ import { test } from "node:test";
 import {
 	commandNames,
 	confineHookCommand,
+	lookupCommand,
 	pathOutside,
 	selectHookExecutable,
 	spawnTarget,
@@ -24,13 +25,43 @@ import {
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
 	assert.deepEqual(
-		commandNames("claude", { PATHEXT: ".COM;.EXE;.BAT" }, "win32"),
-		["claude", "claude.COM", "claude.EXE", "claude.BAT"],
+		commandNames("claude", { PATHEXT: ".COM;.EXE;.BAT;.CMD" }, "win32"),
+		["claude.COM", "claude.EXE", "claude.BAT", "claude.CMD"],
 	);
 	assert.deepEqual(commandNames("claude.exe", { PATHEXT: ".EXE" }, "win32"), [
 		"claude.exe",
 	]);
 	assert.deepEqual(commandNames("claude", {}, "linux"), ["claude"]);
+});
+
+test("windows lookup skips the extensionless shim and launches the cmd file", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-win-shim-"));
+	writeFileSync(join(dir, "claude"), "#!/bin/sh\n");
+	chmodSync(join(dir, "claude"), 0o755);
+	writeFileSync(join(dir, "claude.cmd"), "@echo off\r\n");
+	chmodSync(join(dir, "claude.cmd"), 0o755);
+	try {
+		const found = lookupCommand(
+			"claude",
+			dir,
+			{ PATH: dir, PATHEXT: ".cmd" },
+			[],
+			"win32",
+		);
+		assert.equal(found.kind, "found");
+		if (found.kind !== "found") return;
+		assert.equal(found.path, realpathSync(join(dir, "claude.cmd")));
+		const target = spawnTarget(found.path, ["--version"], "win32", {
+			cwd: dir,
+			env: {},
+			blocked: [],
+		});
+		assert.equal(target.command, "cmd.exe");
+		assert.equal(target.verbatim, true);
+		assert.match(target.args[3] ?? "", /claude\.cmd/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("Electron runs as Node only for the confinement hook", () => {
