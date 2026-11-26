@@ -9,13 +9,15 @@ import {
 	utimesSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { desktopIdentity } from "../src/desktop/identity.ts";
+import { brandMacApp, electronAppBundle, signMacApp } from "./brand-mac-app.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = join(root, "dist", "desktop");
-const target = join(outDir, "Pupa.app");
+const target = join(outDir, `${desktopIdentity.productName}.app`);
 const work = join(outDir, ".pack");
 
 const fail = (message: string): never => {
@@ -58,49 +60,7 @@ const writePayload = (dir: string) => {
 	);
 };
 
-const writeIcon = (icns: string) => {
-	const drawing = join(root, "src/desktop/app-icon.svg");
-	const iconset = join(work, "pupa.iconset");
-	mkdirSync(iconset);
-	for (const size of [16, 32, 128, 256, 512]) {
-		for (const [scale, suffix] of [
-			[1, ""],
-			[2, "@2x"],
-		] as const) {
-			const pixels = String(size * scale);
-			run(
-				"sips",
-				[
-					"-s",
-					"format",
-					"png",
-					"-z",
-					pixels,
-					pixels,
-					drawing,
-					"--out",
-					join(iconset, `icon_${size}x${size}${suffix}.png`),
-				],
-				{ stdio: ["ignore", "ignore", "inherit"] },
-			);
-		}
-	}
-	run("iconutil", ["--convert", "icns", "--output", icns, iconset]);
-};
-
-const writeInfo = (plist: string, version: string) => {
-	const strings = {
-		CFBundleName: "Pupa",
-		CFBundleDisplayName: "Pupa",
-		CFBundleIdentifier: "com.github.h-ai-data.pupa",
-		CFBundleExecutable: "Pupa",
-		CFBundleShortVersionString: version,
-		CFBundleVersion: version,
-		CFBundleIconFile: "pupa.icns",
-	};
-	for (const [key, value] of Object.entries(strings)) {
-		run("plutil", ["-replace", key, "-string", value, plist]);
-	}
+const dropAsarIntegrity = (plist: string) => {
 	run("plutil", ["-remove", "ElectronAsarIntegrity", plist]);
 };
 
@@ -117,21 +77,19 @@ const electronBinary = z
 
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
-const bundle = join(work, "Pupa.app");
+const bundle = join(work, `${desktopIdentity.productName}.app`);
 const contents = join(bundle, "Contents");
 const resources = join(contents, "Resources");
-run("ditto", [resolve(electronBinary, "../../.."), bundle]);
-renameSync(
-	join(contents, "MacOS", "Electron"),
-	join(contents, "MacOS", "Pupa"),
-);
+run("ditto", [electronAppBundle(electronBinary), bundle]);
+brandMacApp(bundle, {
+	version,
+	drawing: join(root, desktopIdentity.iconDrawing),
+	scratch: join(work, "icon"),
+});
 rmSync(join(resources, "default_app.asar"));
-rmSync(join(resources, "electron.icns"));
+dropAsarIntegrity(join(contents, "Info.plist"));
 writePayload(join(resources, "app"));
-writeIcon(join(resources, "pupa.icns"));
-writeInfo(join(contents, "Info.plist"), version);
-run("codesign", ["--force", "--deep", "--sign", "-", bundle]);
-run("codesign", ["--verify", "--deep", "--strict", bundle]);
+signMacApp(bundle);
 rmSync(target, { recursive: true, force: true });
 renameSync(bundle, target);
 utimesSync(target, new Date(), new Date());
