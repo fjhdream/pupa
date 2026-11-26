@@ -98,7 +98,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	expect(created.status()).toBe(201);
 	const { machine, token } = CreatedMachine.parse(await created.json());
 	const program = await machines.start(
-		`pnpm machine --server ${baseURL} --dir <你的项目目录>`,
+		`pnpm -C <Pupa 的代码目录> machine --server ${baseURL}`,
 		token,
 	);
 	await expect

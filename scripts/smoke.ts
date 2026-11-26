@@ -1,8 +1,10 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { runMachine } from "../src/machine/run-machine.ts";
+import { fileURLToPath } from "node:url";
 import { createLogger } from "../src/server/log.ts";
 import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
 import { startServer } from "../src/server/start.ts";
@@ -69,22 +71,19 @@ if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
 	);
 }
 
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
-const isolation = {
-	denyRead: [],
-	allowRead: [],
-	allowDomains: [],
-	allowEnv: [],
-};
 const server = await startServer({
 	dataDir,
 	databaseUrl,
 	port: 0,
 	runners: {
 		"claude-code": createClaudeCodeRunner({
-			...isolation,
 			denyRead: [dataDir],
+			allowRead: [],
+			allowDomains: [],
+			allowEnv: [],
 		}),
 	},
 	log,
@@ -221,8 +220,8 @@ const runAgent = async ({
 	};
 };
 
-const waitUntilOnline = async () => {
-	while (!deadline.aborted) {
+const waitUntilOnline = async (program: ChildProcess) => {
+	while (!deadline.aborted && program.exitCode === null) {
 		const { machines } = MachineList.parse(await call("GET", paths.machines));
 		if (
 			machines.some(
@@ -236,8 +235,7 @@ const waitUntilOnline = async () => {
 	}
 };
 
-const stopping = new AbortController();
-let machine: Promise<void> = Promise.resolve();
+let stopMachine = async () => {};
 let passed = false;
 try {
 	const { user } = SignedIn.parse(
@@ -260,15 +258,18 @@ try {
 	const created = CreatedMachine.parse(
 		await send(paths.machines, { name: "smoke machine" }),
 	);
-	machine = runMachine({
-		serverUrl: base,
-		token: created.token,
-		workspaceDir: machineDir,
-		runners: { "claude-code": createClaudeCodeRunner(isolation) },
-		log,
-		signal: stopping.signal,
+	const program = spawn("pnpm", ["-C", repoRoot, "machine", "--server", base], {
+		cwd: machineDir,
+		stdio: ["pipe", "inherit", "inherit"],
 	});
-	await waitUntilOnline();
+	const exited = once(program, "exit");
+	program.stdin.end(`${created.token}\n`);
+	stopMachine = async () => {
+		program.kill("SIGINT");
+		const [code] = await exited;
+		if (code !== 0) print(`FAIL the machine program exited with code ${code}`);
+	};
+	await waitUntilOnline(program);
 	const fileName = "machine-smoke.txt";
 	const onMachine = await runAgent({
 		title: "Smoke test on a machine",
@@ -290,10 +291,7 @@ try {
 } catch (error) {
 	print(`FAIL ${error instanceof Error ? error.message : String(error)}`);
 } finally {
-	stopping.abort();
-	await machine.catch((error: unknown) =>
-		print(`FAIL the machine stopped: ${String(error)}`),
-	);
+	await stopMachine();
 	await server.close();
 	rmSync(dataDir, { recursive: true, force: true });
 	rmSync(machineDir, { recursive: true, force: true });

@@ -110,10 +110,10 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 1. 在 Pupa 里点侧栏的「我的机器」，填机器名称，点「添加机器」。
 2. 对话框显示「启动命令」和「令牌」。令牌只显示这一次。关掉对话框前先复制好。
-3. 在那台电脑上进入 Pupa 的代码目录，运行 `pnpm install`，再运行启动命令。把 `<你的项目目录>` 换成 Agent 要工作的目录的绝对路径：
+3. 在那台电脑上的 Pupa 代码目录里运行一次 `pnpm install`。再进入 Agent 要工作的目录，运行启动命令。把 `<Pupa 的代码目录>` 换成 Pupa 代码所在的目录：
 
    ```sh
-   pnpm machine --server <Pupa 的地址> --dir <你的项目目录>
+   pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址>
    ```
 
 4. 程序显示 `Machine token (input hidden):` 时，粘贴令牌，按回车。屏幕上不显示你粘贴的内容。
@@ -121,9 +121,9 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 启动命令里没有令牌。命令行参数会留在 shell 历史里，也会出现在进程列表里。
 
-不在终端里运行时，程序从标准输入读第一行作为令牌，例如 `pnpm machine --server <Pupa 的地址> --dir <你的项目目录> < token.txt`。程序也接受 `PUPA_MACHINE_TOKEN` 环境变量。它不接受 `--token` 参数。带着这个参数启动时，程序报 `machine.token_on_command_line` 并退出。
+不在终端里运行时，程序从标准输入读第一行作为令牌，例如 `pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> < token.txt`。程序也接受 `PUPA_MACHINE_TOKEN` 环境变量。它不接受 `--token` 参数。带着这个参数启动时，程序报 `machine.token_on_command_line` 并退出。
 
-`--dir` 的相对路径从 Pupa 的代码目录算起，不是从你所在的目录算起。也可以用环境变量 `PUPA_SERVER` 和 `PUPA_MACHINE_DIR` 代替 `--server` 和 `--dir`。
+`--dir` 可以不写。这时 Agent 在你运行命令的目录里工作。`--dir` 的相对路径也从这个目录算起。也可以用环境变量 `PUPA_SERVER` 和 `PUPA_MACHINE_DIR` 代替 `--server` 和 `--dir`。
 
 `--server` 要写 Pupa 的最终地址。机器程序不跟随重定向。地址被重定向时，例如反向代理把 `http://` 转到 `https://`，程序连不上。日志里的 `machine.connect_failed` 写着 `unexpected redirect`。
 

@@ -427,7 +427,7 @@ export const AddAgentDialog = ({
 									{programFacts(machine.programs[runner]) !== null && (
 										<span>{programFacts(machine.programs[runner])}</span>
 									)}
-									<span>你的机器，在启动命令的 --dir 目录里工作</span>
+									<span>你的机器，在启动机器程序的目录里工作</span>
 								</>
 							}
 						/>

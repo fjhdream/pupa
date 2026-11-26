@@ -41,6 +41,7 @@ const readHidden = (input: NodeJS.ReadStream, output: NodeJS.WriteStream) =>
 			}
 		};
 		input.setRawMode(true);
+		output.write("Machine token (input hidden): ");
 		input.on("data", onData);
 		input.resume();
 	});
@@ -50,6 +51,5 @@ export const askForToken = async (
 	output: NodeJS.WriteStream,
 ) => {
 	if (!input.isTTY) return (await readLine(input)).trim();
-	output.write("Machine token (input hidden): ");
 	return (await readHidden(input, output)).trim();
 };
