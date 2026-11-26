@@ -135,6 +135,36 @@ test.afterAll(async () => {
 	if (shared !== undefined) await removeDir(shared.dir);
 });
 
+test("copying a new machine token and its start command puts them on the clipboard", async () => {
+	await window.goto(origin);
+	await window
+		.getByRole("region", { name: "当前账号" })
+		.getByRole("button", { name: "我的机器" })
+		.click();
+	const dialog = window.getByRole("dialog", { name: "我的机器" });
+	await dialog.getByLabel("机器名称").fill("复制用的笔记本");
+	await dialog.getByRole("button", { name: "添加机器" }).click();
+	const token = dialog.getByRole("textbox", { name: "令牌" });
+	await expect(token).toHaveValue(/^pmt_[A-Za-z0-9_-]{43}$/);
+	const copyToken = dialog.getByRole("button", { name: "复制令牌" });
+	await copyToken.click();
+	await expect(copyToken).toHaveText("已复制");
+	const clipboard = () =>
+		desktop.evaluate(({ clipboard }) => clipboard.readText());
+	await expect
+		.poll(async () => (await clipboard()) === (await token.inputValue()))
+		.toBe(true);
+
+	const copyCommand = dialog.getByRole("button", { name: "复制命令" });
+	await copyCommand.click();
+	await expect(copyCommand).toHaveText("已复制");
+	await expect
+		.poll(clipboard)
+		.toBe(`pnpm -C <Pupa 的代码目录> machine --server ${origin}`);
+	await dialog.getByRole("button", { name: "完成" }).click();
+	await expect(dialog).toBeHidden();
+});
+
 const TitleBar = z.object({
 	visible: z.boolean(),
 	x: z.number(),
