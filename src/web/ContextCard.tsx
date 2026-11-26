@@ -108,7 +108,10 @@ export const ContextCard = ({
 			if (isComposingKey(event)) return;
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			if (savingRef.current) return;
-			if (document.querySelector("dialog[open], :popover-open") !== null) {
+			if (
+				document.querySelector("dialog[open], :popover-open, .member-rail") !==
+				null
+			) {
 				return;
 			}
 			event.preventDefault();

@@ -206,6 +206,29 @@ test("escape during composition keeps the unsaved draft", async ({
 	await expect(card.getByText("组字中的草稿")).toHaveCount(0);
 });
 
+test("escape closes the member rail before the agreement", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "成员栏和约定");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await expandAgreement(card);
+	await page.getByRole("button", { name: /成员（/ }).click();
+	const rail = page.getByRole("dialog", { name: "成员" });
+	await expect(rail).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(rail).toBeHidden();
+	await expect(disclosure(card)).toHaveAttribute("aria-expanded", "true");
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(disclosure(card)).toHaveAttribute("aria-expanded", "false");
+	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
+});
+
 test("the compact row stays under the room title at a narrow width", async ({
 	page,
 	request,
