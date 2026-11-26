@@ -522,6 +522,10 @@ const writeClaude = (dir: string, marker: string) => {
 	writeFileSync(
 		bin,
 		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
 printf '%s\\n' "$0" > ${shellQuote(join(dir, "command"))}
 printf '%s\\n' "$@" > ${shellQuote(join(dir, "argv"))}
 cat > ${shellQuote(join(dir, "stdin"))}
@@ -648,6 +652,10 @@ test("a node executable inside the workspace is not used to start claude", async
 	writeFileSync(
 		join(outside, "claude"),
 		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
 node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "real")'
 printf '%s\\n' ${shellQuote(result)}
 `,
@@ -670,6 +678,51 @@ printf '%s\\n' ${shellQuote(result)}
 		);
 		assert.deepEqual(reply, { reply: "outside-node" });
 		assert.equal(readFileSync(marker, "utf8"), "real");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a claude older than 2.1.295 is not given the task", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const marker = join(root, "ran");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.294 (Claude Code)'
+  exit 0
+fi
+printf '%s\\n' ran > ${shellQuote(marker)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "should-not-run" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, {
+				env: {
+					...process.env,
+					PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
+				},
+			})(
+				{
+					...request("claude-haiku-5-5"),
+					workspaceDir: root,
+					systemPrompt: "",
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /2\.1\.295/);
+				return true;
+			},
+		);
+		assert.equal(existsSync(marker), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });

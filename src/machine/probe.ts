@@ -1,5 +1,10 @@
 import { spawn } from "node:child_process";
-import { envWithSafePath, lookupCommand } from "../server/runners/command.ts";
+import { claudeVersionSupported } from "../server/runners/claude-version.ts";
+import {
+	envWithSafePath,
+	lookupCommand,
+	spawnTarget,
+} from "../server/runners/command.ts";
 import { confineRuntimeDir } from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
 import { type RunnerKind, runnerOrder } from "../shared/events.ts";
@@ -51,27 +56,6 @@ const specs = {
 		authArgs: ["status"],
 	},
 } as const satisfies Record<RunnerKind, Spec>;
-
-// 2.1.259 accepts `--permission-prompts`. 2.1.295 makes a failed
-// confinement hook block the tool instead of letting it through.
-const minimumClaudeVersion = [2, 1, 295] as const;
-
-const versionNumbers = (text: string): [number, number, number] | undefined => {
-	const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
-	if (match === null) return undefined;
-	return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
-};
-
-const claudeVersionSupported = (text: string) => {
-	const found = versionNumbers(text);
-	if (found === undefined) return false;
-	for (let index = 0; index < minimumClaudeVersion.length; index += 1) {
-		const part = found[index] ?? 0;
-		const minimum = minimumClaudeVersion[index] ?? 0;
-		if (part !== minimum) return part > minimum;
-	}
-	return true;
-};
 
 const hints = {
 	"claude-code": {
@@ -227,11 +211,13 @@ export const runProbeCommand: ProbeCommand = ({
 			resolve({ kind: "aborted" });
 			return;
 		}
-		const child = spawn(command, [...args], {
+		const target = spawnTarget(command, args);
+		const child = spawn(target.command, target.args, {
 			stdio: ["ignore", "pipe", "pipe"],
 			env: env ?? process.env,
 			detached: process.platform !== "win32",
 			windowsHide: true,
+			windowsVerbatimArguments: target.verbatim,
 		});
 		let stdout = "";
 		let stderr = "";

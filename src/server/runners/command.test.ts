@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { commandNames, pathOutside, withNodeMode } from "./command.ts";
+import {
+	commandNames,
+	pathOutside,
+	spawnTarget,
+	withNodeMode,
+} from "./command.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
 	assert.deepEqual(
@@ -22,6 +27,25 @@ test("the packaged app marks its child environment so Electron runs as Node", ()
 		undefined,
 	);
 	assert.equal(withNodeMode({ PATH: "/bin" }, true).ELECTRON_RUN_AS_NODE, "1");
+});
+
+test("a windows cmd shim is launched through cmd.exe", () => {
+	const target = spawnTarget(
+		"C:\\Program Files\\claude.cmd",
+		["--version", 'say "hi"'],
+		"win32",
+	);
+	assert.equal(target.command, process.env.ComSpec || "cmd.exe");
+	assert.equal(target.verbatim, true);
+	assert.deepEqual(target.args.slice(0, 3), ["/d", "/s", "/c"]);
+	assert.match(target.args[3] ?? "", /claude\.cmd/);
+	assert.match(target.args[3] ?? "", /--version/);
+	assert.equal(target.args[3]?.startsWith('"'), true);
+	assert.equal(target.args[3]?.endsWith('"'), true);
+	const direct = spawnTarget("/usr/local/bin/claude", ["--version"], "linux");
+	assert.equal(direct.command, "/usr/local/bin/claude");
+	assert.deepEqual(direct.args, ["--version"]);
+	assert.equal(direct.verbatim, false);
 });
 
 test("pathOutside drops a PATH entry inside the workspace, including a relative one", () => {

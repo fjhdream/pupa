@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
+import { claudeVersionSupported } from "./claude-version.ts";
 import {
 	type CliRunnerOptions,
 	type CommandResult,
@@ -432,6 +433,27 @@ export async function* openAgentSession({
 						]),
 					)
 				: launch.env;
+		if (run === runCommand) {
+			let versionText = "";
+			const version = await runCommand({
+				command: executable,
+				args: ["--version"],
+				cwd: launch.cwd,
+				input: "",
+				env: childEnv,
+				signal: abortController.signal,
+				onLine: (line) => {
+					versionText += `${line}\n`;
+				},
+			});
+			if (!claudeVersionSupported(`${versionText}\n${version.stderr}`)) {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail:
+						"Claude Code 版本太旧。请升级到 2.1.295 或更高，然后再 @ 它一次。",
+				});
+			}
+		}
 		return yield* streamCommand(
 			run,
 			{

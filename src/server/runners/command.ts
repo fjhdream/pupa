@@ -225,6 +225,30 @@ const stopChild = (child: ReturnType<typeof spawn>) => {
 	}
 };
 
+const quoteCmd = (value: string) =>
+	`"${value.replace(/%/g, "%%").replace(/"/g, '""')}"`;
+
+const commandExtensions = new Set([".cmd", ".bat"]);
+
+export const spawnTarget = (
+	command: string,
+	args: readonly string[],
+	platform = process.platform,
+): { command: string; args: string[]; verbatim: boolean } => {
+	if (
+		platform !== "win32" ||
+		!commandExtensions.has(extname(command).toLowerCase())
+	) {
+		return { command, args: [...args], verbatim: false };
+	}
+	const line = [command, ...args].map(quoteCmd).join(" ");
+	return {
+		command: process.env.ComSpec || "cmd.exe",
+		args: ["/d", "/s", "/c", `"${line}"`],
+		verbatim: true,
+	};
+};
+
 export const runCommand: CommandRun = ({
 	command,
 	args,
@@ -239,11 +263,13 @@ export const runCommand: CommandRun = ({
 			reject(signal.reason ?? new Error("aborted"));
 			return;
 		}
-		const child = spawn(command, [...args], {
+		const target = spawnTarget(command, args);
+		const child = spawn(target.command, target.args, {
 			cwd,
 			stdio: ["pipe", "pipe", "pipe"],
 			env: env ?? process.env,
 			detached: process.platform !== "win32",
+			windowsVerbatimArguments: target.verbatim,
 		});
 		let stderr = "";
 		let buffer = "";
