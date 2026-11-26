@@ -5,7 +5,12 @@ import {
 	paths,
 	Session,
 } from "../src/shared/api.ts";
-import { accountMenu, accountRegion, openAccountMenu } from "./account.ts";
+import {
+	accountMenu,
+	accountRegion,
+	openAccountMenu,
+	openMachinesDialog,
+} from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -215,11 +220,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 		displayName: "Ben 的 Claude",
 		host: { kind: "machine", machineId: machine.id, acceptsRoomCommands: true },
 	});
-	const openMachines = async () => {
-		await openAccountMenu(ben.page);
-		await account(ben.page).getByRole("button", { name: "我的机器" }).click();
-		return ben.page.getByRole("dialog", { name: "我的机器" });
-	};
+	const openMachines = () => openMachinesDialog(ben.page);
 	const before = await openMachines();
 	await expect(
 		before.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
