@@ -60,7 +60,7 @@ Preconditions:
 
 In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
 
-- **Opening step.** Open a new delivery. `card` shows `眼前这一步` and a step summarized from the title, the brief, and the chosen directory. It does not show `还没有写下眼前这一步`. Clearing that step in the card brings the empty copy back.
+- **Opening step.** Open a new delivery. `card` shows `眼前这一步` and a step summarized from the title, the brief, and the chosen directory's folder name. It does not show the server path or `还没有写下眼前这一步`. Clearing that step in the card brings the empty copy back.
 - **Collapsed.** On the filled agreement, `card` shows the focus, `与此相关：不能动正式环境`, and `另有 2 条限制、1 个问题未展开`. The button `查看完整约定` has `aria-expanded="false"`.
 - **Expand.** Click `查看完整约定`. Headings `我们要做`, `不能做`, `已经定了`, and `还没定` are visible, and the count line is gone. Click `收起全文`. The count line returns and those headings are gone.
 - **Edit.** Click `修改眼前这一步`, fill `先写内测公告`, and click `保存`. The card shows that sentence. A second page of the room shows it too. The same path edits `不能做`.

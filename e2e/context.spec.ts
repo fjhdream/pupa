@@ -1,6 +1,6 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
 import type { DeliveryId } from "../src/shared/ids.ts";
@@ -123,7 +123,7 @@ test("creating a delivery shows the current step from the title, the brief, and 
 	const workspace = realpathSync(mkdtempSync(join(tmpdir(), "pupa-opening-")));
 	const title = "给 pupa 增加日间夜间模式";
 	const brief = "默认随 system 切换，设置里可以改回手动。";
-	const step = `在 ${workspace}：${title}。${brief}`;
+	const step = `在 ${basename(workspace)}：${title}。${brief}`;
 	try {
 		await page.goto("/");
 		await page
@@ -143,6 +143,7 @@ test("creating a delivery shows the current step from the title, the brief, and 
 		).toBeVisible();
 		const card = agreement(page);
 		await expect(card.getByText(step, { exact: true })).toBeVisible();
+		await expect(card.getByText(workspace)).toHaveCount(0);
 		await expect(card.getByText("还没有写下眼前这一步")).toHaveCount(0);
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });

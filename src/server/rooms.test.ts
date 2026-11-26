@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Email, type User } from "../shared/api.ts";
@@ -95,7 +95,7 @@ test("an administrator's workspace is the directory the path really points at", 
 	assert.equal(created.delivery.workspaceDir, place);
 	assert.equal(
 		rooms.get(created.delivery.id)?.state().context.focus,
-		`在 ${place}：Through a link`,
+		`在 ${basename(place)}：Through a link`,
 	);
 });
 
@@ -116,7 +116,11 @@ test("creating a delivery writes the current step from the title, the brief, and
 	if (!created.ok) return;
 	const room = rooms.get(created.delivery.id);
 	assert.ok(room);
-	assert.equal(room.state().context.focus, `在 ${project}：${title}。${brief}`);
+	assert.equal(
+		room.state().context.focus,
+		`在 ${basename(project)}：${title}。${brief}`,
+	);
+	assert.equal(room.state().context.focus.includes(project), false);
 	assert.equal(room.state().context.goal, "");
 	assert.deepEqual(room.state().context.decisions, []);
 
@@ -140,7 +144,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 	if (!titled.ok) return;
 	assert.equal(
 		rooms.get(titled.delivery.id)?.state().context.focus,
-		`在 ${project}：只有标题和目录`,
+		`在 ${basename(project)}：只有标题和目录`,
 	);
 });
 

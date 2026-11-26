@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { Hono } from "hono";
 import pg from "pg";
@@ -399,6 +401,38 @@ test("only an administrator receives a delivery's workspace path", async (t) => 
 		Shared: shared.workspaceDir,
 		"Bo's": shared.workspaceDir?.replace(shared.id, bos.id),
 	});
+});
+
+test("a chosen directory's server path stays out of the shared step", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const root = tempDir();
+	const project = join(root, "night-mode");
+	mkdirSync(project);
+	const delivery = await createDelivery(ana.client, {
+		title: "日间夜间模式",
+		brief: "",
+		workspaceDir: project,
+	});
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+
+	const events = await readEvents(bo.client, delivery.id, (timeline) =>
+		timeline.some((event) => event.kind === "context.patched"),
+	);
+	const room = events.reduce(reduceRoom, emptyRoom);
+	const real = realpathSync(project);
+	assert.equal(room.context.focus, "在 night-mode：日间夜间模式");
+	assert.equal(JSON.stringify(events).includes(dirname(real)), false);
+	assert.equal(JSON.stringify(events).includes(root), false);
+	assert.equal(
+		DeliveryList.parse(await json(await bo.client.get(paths.deliveries)))
+			.deliveries[0]?.workspaceDir,
+		null,
+	);
 });
 
 test("signup through an invite joins the room, which both people then share live", async (t) => {

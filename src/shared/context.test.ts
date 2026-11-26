@@ -388,11 +388,17 @@ test("the opening step summarizes the title, the brief, and the directory", () =
 			brief: "跟随\n系统  ",
 			workspaceDir: directory,
 		}),
-		`在 ${directory}：给官网加上暗色模式。跟随 系统`,
+		"在 pupa：给官网加上暗色模式。跟随 系统",
 	);
 	assert.equal(
 		openingFocus({ title, brief: "", workspaceDir: directory }),
-		`在 ${directory}：${title}`,
+		`在 pupa：${title}`,
+	);
+	assert.equal(
+		openingFocus({ title, brief: "", workspaceDir: directory }).includes(
+			"/Users/carota",
+		),
+		false,
 	);
 });
 
@@ -411,7 +417,7 @@ test("the opening step fits in the focus field", () => {
 	assert.equal(applied.context.focus, clipped);
 	assert.deepEqual(applied.context.decisions, []);
 
-	const place = `${"x".repeat(590)}/pupa`;
+	const place = `/hidden/${"x".repeat(590)}`;
 	const located = openingFocus({
 		title,
 		brief: "说明",
@@ -419,7 +425,8 @@ test("the opening step fits in the focus field", () => {
 	});
 	assert.equal(located.length, contextLimits.text);
 	assert.equal(located.startsWith("…"), true);
-	assert.equal(located.endsWith("/pupa"), true);
+	assert.equal(located.endsWith("x"), true);
+	assert.equal(located.includes("hidden"), false);
 	assert.equal(located.includes("说明"), false);
 	const locatedApplied = applyContext(emptyContext, [
 		{ op: "set", field: "focus", value: located },

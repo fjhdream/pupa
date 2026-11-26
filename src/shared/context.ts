@@ -80,6 +80,13 @@ const clip = (text: string, max: number) =>
 const clipTail = (text: string, max: number) =>
 	text.length <= max ? text : `…${text.slice(-(max - 1))}`;
 
+const directoryName = (workspaceDir: string): string => {
+	const trimmed = oneLine(workspaceDir).replace(/[\\/]+$/u, "");
+	const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+	const name = slash < 0 ? trimmed : trimmed.slice(slash + 1);
+	return name === "" || name === "." || name === ".." ? "" : name;
+};
+
 export const openingFocus = ({
 	title,
 	brief,
@@ -93,7 +100,7 @@ export const openingFocus = ({
 			: detail.startsWith(name)
 				? detail
 				: `${name}。${detail}`;
-	const place = workspaceDir === null ? "" : oneLine(workspaceDir);
+	const place = workspaceDir === null ? "" : directoryName(workspaceDir);
 	const limit = contextLimits.text;
 	if (place === "") return clip(body, limit);
 	const lead = `在 ${place}：`;
