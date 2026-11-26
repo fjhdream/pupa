@@ -8,6 +8,7 @@ import {
 	clipSummary,
 	finishCli,
 	isMissingCommand,
+	launchOutsideWorkspace,
 	runCommand,
 	taskText,
 } from "./command.ts";
@@ -182,17 +183,29 @@ export const createCursorRunner =
 	({
 		command = "agent",
 		run = runCommand,
+		env,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		const transcript = createCursorTranscript();
 		let outcome: CommandResult;
 		try {
+			const launch =
+				run === runCommand
+					? launchOutsideWorkspace(
+							command,
+							request.workspaceDir,
+							env ?? process.env,
+							"Cursor",
+						)
+					: undefined;
 			outcome = await run({
-				command,
+				command: launch?.command ?? command,
 				args: cursorArgs(request),
 				cwd: request.workspaceDir,
 				input: taskText(request),
 				signal: request.signal,
+				env: launch?.env,
+				blocked: launch?.blocked,
 				onLine: (line) => {
 					for (const step of transcript.push(line)) emit(step);
 				},
