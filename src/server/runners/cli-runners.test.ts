@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -9,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
@@ -357,8 +358,24 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		assert.equal(hook.command, process.execPath);
 		assert.equal(isAbsolute(hook.command), true);
 		assert.equal(hook.onFailure, "block");
-		assert.equal(hook.args[1], realpathSync(root));
-		assert.equal(String(hook.args[0]).endsWith("confine-hook.ts"), true);
+		const workspacePath = realpathSync(root);
+		const hookPath = String(hook.args[0]);
+		assert.equal(hook.args[1], workspacePath);
+		assert.equal(isAbsolute(hookPath), true);
+		assert.ok(relative(workspacePath, hookPath).startsWith(".."));
+		const denied = spawnSync(process.execPath, [hookPath, workspacePath], {
+			input: JSON.stringify({
+				hook_event_name: "PreToolUse",
+				tool_name: "Write",
+				tool_input: { file_path: hookPath },
+			}),
+			encoding: "utf8",
+		});
+		assert.equal(denied.status, 0);
+		assert.equal(
+			JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision,
+			"deny",
+		);
 		const append =
 			claude.seen.args[
 				claude.seen.args.indexOf("--append-system-prompt-file") + 1

@@ -1,6 +1,14 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
@@ -37,9 +45,31 @@ const summaryKeys = [
 	"skill",
 ] as const;
 const summaryLength = 160;
-const confineHook = fileURLToPath(
+const confineHookSource = fileURLToPath(
 	new URL("./confine-hook.ts", import.meta.url),
 );
+const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
+
+let installedConfineHook: string | undefined;
+
+// The hook runs outside the sandbox, so it must not be a file inside the
+// workspace. A copy made when this process starts stays put for later runs.
+const confineHookPath = () => {
+	if (installedConfineHook !== undefined) return installedConfineHook;
+	const hookDir = join(mkdtempSync(join(tmpdir(), "pupa-confine-")), "hook");
+	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
+	cpSync(confineHookSource, join(hookDir, "confine-hook.ts"));
+	cpSync(confineSource, join(hookDir, "confine.ts"));
+	const zodPackage = dirname(
+		createRequire(import.meta.url).resolve("zod/package.json"),
+	);
+	cpSync(zodPackage, join(hookDir, "node_modules", "zod"), {
+		recursive: true,
+		dereference: true,
+	});
+	installedConfineHook = join(hookDir, "confine-hook.ts");
+	return installedConfineHook;
+};
 
 const Typed = z.object({ type: z.string() });
 const AssistantMessage = z.object({
@@ -184,7 +214,7 @@ const sessionSettings = (
 					{
 						type: "command",
 						command: process.execPath,
-						args: [confineHook, workspace],
+						args: [confineHookPath(), workspace],
 						onFailure: "block",
 					},
 				],
