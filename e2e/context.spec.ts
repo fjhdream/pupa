@@ -1,3 +1,6 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paths } from "../src/shared/api.ts";
 import type { DeliveryId } from "../src/shared/ids.ts";
@@ -41,13 +44,14 @@ const examplePatches = [
 const seedAgreement = async (
 	request: Parameters<typeof createDelivery>[0],
 	id: DeliveryId,
+	title: string,
 ) => {
 	const response = await request.post(paths.context(id), {
 		data: {
 			patches: examplePatches,
 			base: {
 				goal: "",
-				focus: "",
+				focus: title,
 				constraints: [],
 				decisions: [],
 				openQuestions: [],
@@ -65,10 +69,15 @@ test("a room shows the shared agreement, collapsed to the current focus", async 
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 	await expect(card.getByText("眼前这一步", { exact: true })).toBeVisible();
+	await expect(card.getByText("还没有约定", { exact: true })).toBeVisible();
+	await expect(card.getByText("还没有写下眼前这一步")).toHaveCount(0);
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await card.getByRole("textbox", { name: "眼前这一步" }).fill("");
+	await card.getByRole("button", { name: "保存" }).click();
 	await expect(card.getByText("还没有写下眼前这一步")).toBeVisible();
 
 	const seeded = await createRoomWithAgent(request, "付费功能内测");
-	await seedAgreement(request, seeded.id);
+	await seedAgreement(request, seeded.id, "付费功能内测");
 	await page.goto(`/d/${seeded.id}`);
 	const agreed = agreement(page);
 	await expect(agreed.getByText(focus, { exact: true })).toBeVisible();
@@ -108,12 +117,44 @@ test("a room shows the shared agreement, collapsed to the current focus", async 
 	);
 });
 
+test("creating a delivery shows the current step from the title, the brief, and the directory", async ({
+	page,
+}) => {
+	const workspace = realpathSync(mkdtempSync(join(tmpdir(), "pupa-opening-")));
+	const title = "给 pupa 增加日间夜间模式";
+	const brief = "默认随 system 切换，设置里可以改回手动。";
+	const step = `在 ${workspace}：${title}。${brief}`;
+	try {
+		await page.goto("/");
+		await page
+			.getByRole("complementary")
+			.getByRole("button", { name: "新建交付" })
+			.click();
+		const dialog = page.getByRole("dialog", { name: "新建交付" });
+		await dialog.getByLabel("标题").fill(title);
+		await expect(dialog.getByText(title, { exact: true })).toBeVisible();
+		await dialog.getByLabel("交付说明").fill(brief);
+		await dialog.getByLabel("工作目录").fill(workspace);
+		await expect(dialog.getByText(step)).toBeVisible();
+		await dialog.getByRole("button", { name: "创建交付" }).click();
+		await expect(dialog).toBeHidden();
+		await expect(
+			page.getByRole("heading", { level: 1, name: title }),
+		).toBeVisible();
+		const card = agreement(page);
+		await expect(card.getByText(step, { exact: true })).toBeVisible();
+		await expect(card.getByText("还没有写下眼前这一步")).toHaveCount(0);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+	}
+});
+
 test("a person can edit a field on the card, and another page sees the patch", async ({
 	page,
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "在卡片上改约定");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const other = await page.context().newPage();
 	await other.goto(page.url());
@@ -146,7 +187,7 @@ test("saying the next step in chat updates the focus and keeps the old one", asy
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "在聊天里说下一步");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 
@@ -167,7 +208,7 @@ test("a bot reads the shared focus and a field patch reaches the other bot", asy
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "约定同步给 Agent");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 	const other = await page.context().newPage();
@@ -221,7 +262,7 @@ test("a save keeps the card from closing the field being edited", async ({
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "保存时不收起");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 	await card.getByRole("button", { name: "修改眼前这一步" }).click();
@@ -277,7 +318,7 @@ test("a save keeps the card from closing the field being edited", async ({
 
 test("a slow save locks the list editor", async ({ page, request }) => {
 	const delivery = await createRoomWithAgent(request, "保存时锁住列表");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 	await card.getByRole("button", { name: "查看完整约定" }).click();
@@ -335,7 +376,7 @@ test("a stale edit stays open until it is cancelled", async ({
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "过期的修改");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 
@@ -393,7 +434,7 @@ test("a save held after the client check loses to a remote update", async ({
 	request,
 }) => {
 	const delivery = await createRoomWithAgent(request, "保存途中的更新");
-	await seedAgreement(request, delivery.id);
+	await seedAgreement(request, delivery.id, delivery.title);
 	await page.goto(`/d/${delivery.id}`);
 	const card = agreement(page);
 	await card.getByRole("button", { name: "查看完整约定" }).click();

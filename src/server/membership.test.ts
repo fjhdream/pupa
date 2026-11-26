@@ -86,7 +86,16 @@ test("someone outside a delivery cannot patch its agreement", async (t) => {
 		timeline.some((event) => event.kind === "member.joined"),
 	);
 	assert.equal(
-		events.some((event) => event.kind === "context.patched"),
+		events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) =>
+						patch.op === "set" &&
+						patch.field === "focus" &&
+						patch.value === "别人的下一步",
+				),
+		),
 		false,
 	);
 });
@@ -105,7 +114,7 @@ test("two next steps cannot both pass when only one decision slot remains", asyn
 			{ op: "set", field: "focus", value: "旧焦点" },
 			{ op: "set-list", field: "decisions", value: decisions },
 		],
-		base: { focus: "", decisions: [] },
+		base: { focus: "One slot", decisions: [] },
 	});
 	assert.equal(filled.status, 204);
 
@@ -144,7 +153,7 @@ test("two next steps cannot both pass when only one decision slot remains", asyn
 	assert.equal(room.context.decisions.includes(focus), false);
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		2,
+		3,
 	);
 });
 
@@ -191,7 +200,7 @@ test("a context patch that no longer fits is refused and not stored", async (t) 
 	});
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		2,
+		3,
 	);
 	const room = events.reduce(reduceRoom, emptyRoom);
 	assert.equal(room.context.constraints.length, contextLimits.items);
@@ -224,7 +233,7 @@ test("a stale edit is rejected inside the write and the newer field stays", asyn
 	assert.equal(
 		(
 			await post([{ op: "set", field: "focus", value: "旧焦点" }], {
-				focus: "",
+				focus: "Race",
 			})
 		).status,
 		204,
@@ -294,7 +303,7 @@ test("a stale edit is rejected inside the write and the newer field stays", asyn
 	});
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		4,
+		5,
 	);
 	const room = events.reduce(reduceRoom, emptyRoom);
 	assert.deepEqual(room.context.constraints, ["A", "B", "C"]);
@@ -351,6 +360,7 @@ test("a delivery is invisible to anyone who is not its member", async (t) => {
 		events.map((event) => event.kind),
 		[
 			"member.joined",
+			"context.patched",
 			"member.joined",
 			"message.posted",
 			"run.queued",
