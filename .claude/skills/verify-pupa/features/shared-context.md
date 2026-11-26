@@ -13,7 +13,7 @@ People and agents in a delivery share one agreement. The room shows it as one co
 ## How to get to it (user POV)
 
 - Open a delivery. The compact row is under the room header, above the timeline. A room opens on that row.
-- Choose 写一下 when nothing is written, or 完整约定 when a step is written. Choose 收起 to return to the row. Esc closes an open editor first, then the panel.
+- Choose 写一下 when nothing is written, or 完整约定 when a step is written. Choose 收起 to return to the row. Esc closes an open editor first, then the panel. Esc while an IME composition is active leaves the draft alone.
 - Choose 修改 on the focus or on a section, edit, and choose 保存.
 - Send `下一步：…` from the composer.
 - Mention an agent. Its reply can read the focus, or carry a field patch.

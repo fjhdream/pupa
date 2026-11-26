@@ -31,6 +31,11 @@ const conflicted =
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
+const safariCompositionKeyCode = 229;
+
+const isComposingKey = (event: KeyboardEvent) =>
+	event.isComposing || event.keyCode === safariCompositionKeyCode;
+
 export const ContextCard = ({
 	deliveryId,
 	context,
@@ -100,6 +105,7 @@ export const ContextCard = ({
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (isComposingKey(event)) return;
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			if (savingRef.current) return;
 			if (document.querySelector("dialog[open], :popover-open") !== null) {

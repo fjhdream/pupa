@@ -169,6 +169,43 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	await expect(agreedRow).toHaveAttribute("aria-expanded", "false");
 });
 
+test("escape during composition keeps the unsaved draft", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "组字时按 Esc");
+	await seedAgreement(request, delivery.id);
+	await page.goto(`/d/${delivery.id}`);
+	const card = agreement(page);
+	await expandAgreement(card);
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	const field = card.getByRole("textbox", { name: "眼前这一步" });
+	await field.fill("组字中的草稿");
+
+	const composingEscape = {
+		key: "Escape",
+		bubbles: true,
+		cancelable: true,
+	};
+	await field.dispatchEvent("keydown", {
+		...composingEscape,
+		isComposing: true,
+	});
+	await field.dispatchEvent("keydown", {
+		...composingEscape,
+		keyCode: 229,
+	});
+
+	await expect(field).toHaveValue("组字中的草稿");
+	await expect(field).toBeFocused();
+	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();
+
+	await page.keyboard.press("Escape");
+	await expect(field).toHaveCount(0);
+	await expect(disclosure(card)).toContainText(focus);
+	await expect(card.getByText("组字中的草稿")).toHaveCount(0);
+});
+
 test("the compact row stays under the room title at a narrow width", async ({
 	page,
 	request,
