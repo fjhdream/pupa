@@ -397,11 +397,11 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 
 test("quitting during a run ends the run and frees the data for the next start", async () => {
 	const profile = await createProfile("pupa-desktop-e2e-quit-");
-	const processes: ChildProcess[] = [];
+	const launched: { running: ElectronApplication; child: ChildProcess }[] = [];
 	const open = async () => {
 		const running = await launch(profile);
 		const child = running.process();
-		processes.push(child);
+		launched.push({ running, child });
 		const page = await running.firstWindow();
 		await enter(page);
 		return { running, child, page, origin: new URL(page.url()).origin };
@@ -431,13 +431,12 @@ test("quitting during a run ends the run and frees the data for the next start",
 			"cancelled",
 		);
 	} finally {
-		await Promise.all(
-			processes.map(async (child) => {
-				if (child.exitCode !== null) return;
-				child.kill("SIGKILL");
-				await once(child, "exit");
-			}),
-		);
+		for (const { running, child } of launched) {
+			if (child.exitCode !== null) continue;
+			const exited = once(child, "exit");
+			await running.close();
+			await exited;
+		}
 		await removeDir(profile.dir);
 	}
 });

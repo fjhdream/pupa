@@ -20,7 +20,7 @@
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"smoke": "node scripts/smoke.ts",
 		"isolation-check": "node scripts/isolation-check.ts",
-		"machine": "node src/machine/main.ts",
+		"machine": "exec node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
 		"e2e": "vite build && playwright test",
 		"e2e:live": "vite build && PUPA_E2E=live playwright test",

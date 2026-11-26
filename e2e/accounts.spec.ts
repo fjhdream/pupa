@@ -97,8 +97,8 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	});
 	expect(created.status()).toBe(201);
 	const { machine, token } = CreatedMachine.parse(await created.json());
-	const program = machines.start(
-		`pnpm machine --server ${baseURL} --dir <你的项目目录>`,
+	const program = await machines.start(
+		`pnpm -C <Pupa 的代码目录> machine --server ${baseURL}`,
 		token,
 	);
 	await expect
@@ -148,6 +148,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await row.getByRole("button", { name: "知道了" }).click();
 	await expect(row.getByRole("status")).toHaveCount(0);
 	expect(await program.exited).toBe(1);
+	expect(program.output()).toContain("rejected this machine token");
 
 	await row.getByRole("button", { name: "撤销 Ben Okafor 的机器" }).click();
 	await row.getByRole("button", { name: "确认撤销" }).click();
