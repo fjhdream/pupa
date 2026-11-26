@@ -87,11 +87,12 @@ if (!settings.success) {
 
 const stopping = new AbortController();
 const stop = (signal: NodeJS.Signals) => {
+	if (stopping.signal.aborted) return;
 	log.info("machine.stopping", { signal });
 	stopping.abort();
 };
-process.once("SIGINT", stop);
-process.once("SIGTERM", stop);
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
 
 try {
 	await runMachine({
