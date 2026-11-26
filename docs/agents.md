@@ -92,7 +92,7 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 ### Claude Code
 
-Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
 这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 

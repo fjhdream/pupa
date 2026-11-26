@@ -299,10 +299,16 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		}),
 	]);
 	let notes = "";
+	let settingsText = "";
 	const run: CommandRun = async (options) => {
 		const append =
 			options.args[options.args.indexOf("--append-system-prompt-file") + 1];
 		notes = readFileSync(append ?? "", "utf8");
+		const settingsPath =
+			options.args[options.args.indexOf("--settings") + 1] ?? "";
+		assert.equal(isAbsolute(settingsPath), true);
+		assert.equal(settingsPath.includes("{"), false);
+		settingsText = readFileSync(settingsPath, "utf8");
 		return claude.run(options);
 	};
 	try {
@@ -349,15 +355,20 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 			claude.seen.args.includes("--dangerously-skip-permissions"),
 			false,
 		);
-		const settings = JSON.parse(
-			claude.seen.args[claude.seen.args.indexOf("--settings") + 1] ?? "",
+		const settingsPath =
+			claude.seen.args[claude.seen.args.indexOf("--settings") + 1] ?? "";
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("disableClaudeAiConnectors")),
+			false,
 		);
+		const settings = JSON.parse(settingsText);
 		assert.equal(settings.disableClaudeAiConnectors, true);
 		assert.equal(settings.sandbox.enabled, true);
 		assert.equal(settings.sandbox.failIfUnavailable, true);
 		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
 		const hook = settings.hooks.PreToolUse[0].hooks[0];
 		const workspacePath = realpathSync(root);
+		assert.ok(relative(workspacePath, settingsPath).startsWith(".."));
 		const script = String(hook.args[0]);
 		assert.equal(hook.command, process.execPath);
 		assert.equal(isAbsolute(script), true);
@@ -389,6 +400,46 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		assert.ok(
 			settings.sandbox.filesystem.denyRead.includes(dirname(append ?? "")),
 		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a large claude settings list stays in a file and off the command line", async () => {
+	const root = workspace();
+	const allowRead = Array.from(
+		{ length: 200 },
+		(_, index) => `/opt/datasets/${"p".repeat(40)}-${index}`,
+	);
+	let commandLine = "";
+	let settingsText = "";
+	const run: CommandRun = async ({ args, onLine }) => {
+		commandLine = args.join(" ");
+		const settingsPath = args[args.indexOf("--settings") + 1] ?? "";
+		settingsText = readFileSync(settingsPath, "utf8");
+		onLine(
+			JSON.stringify({
+				type: "result",
+				subtype: "success",
+				is_error: false,
+				result: "ok",
+			}),
+		);
+		return { code: 0, stderr: "" };
+	};
+	try {
+		await createClaudeCodeRunner({ ...isolation, allowRead }, { run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.ok(settingsText.length > 8_191);
+		assert.match(settingsText, /\/opt\/datasets\//);
+		assert.ok(commandLine.length < 8_191);
+		assert.equal(commandLine.includes("/opt/datasets/"), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

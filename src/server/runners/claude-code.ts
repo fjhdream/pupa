@@ -310,8 +310,10 @@ const prepareLaunch = (
 		}
 	};
 	try {
+		// Windows launches a .cmd shim through cmd.exe, whose command line
+		// stops at 8,191 characters. The settings JSON lives in this file.
+		privateDir = mkdtempSync(join(tmpdir(), "pupa-claude-"));
 		if (append !== "") {
-			privateDir = mkdtempSync(join(tmpdir(), "pupa-claude-"));
 			appendFile = join(privateDir, "append.txt");
 			writeFileSync(appendFile, append, { mode: 0o600 });
 		}
@@ -322,12 +324,14 @@ const prepareLaunch = (
 			isolation,
 			env: agentEnvironment(env, scratchDir),
 		});
+		const settingsFile = join(privateDir, "settings.json");
+		writeFileSync(
+			settingsFile,
+			JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
+			{ mode: 0o600 },
+		);
 		return {
-			args: claudeArgs(
-				request.model,
-				JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
-				appendFile,
-			),
+			args: claudeArgs(request.model, settingsFile, appendFile),
 			cwd: workspace,
 			input: request.prompt,
 			env: childEnvironment(env, scratchDir),
