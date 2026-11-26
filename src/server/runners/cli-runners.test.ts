@@ -19,7 +19,7 @@ import type { RunRequest } from "../runs.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
-import type { Isolation } from "./confine.ts";
+import { type Isolation, scratchDirFor } from "./confine.ts";
 import { createCursorRunner } from "./cursor.ts";
 
 const request = (model: RunRequest["model"]): RunRequest => ({
@@ -680,6 +680,51 @@ test("a claude executable inside the workspace is not launched", async () => {
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("a claude executable in the agent scratch directory is not launched", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const scratch = scratchDirFor(root);
+	const scratchBin = join(scratch, "bin");
+	mkdirSync(scratchBin, { recursive: true });
+	writeClaude(scratchBin, "scratch-claude");
+	const pathFile = join(root, "path.txt");
+	writeFileSync(
+		join(outside, "claude"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' '2.1.295 (Claude Code)'
+  exit 0
+fi
+printf '%s' "$PATH" > ${shellQuote(pathFile)}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "outside-claude" }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(join(outside, "claude"), 0o755);
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			env: {
+				...process.env,
+				PATH: `${scratchBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-claude" });
+		assert.equal(existsSync(join(scratchBin, "command")), false);
+		assert.equal(readFileSync(pathFile, "utf8").includes(scratch), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(scratch, { recursive: true, force: true });
 	}
 });
 

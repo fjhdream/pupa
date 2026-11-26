@@ -33,6 +33,7 @@ import {
 import {
 	agentEnvironment,
 	agentTools,
+	blockedLaunchRoots,
 	confineRuntimeDir,
 	type Isolation,
 	prepareScratchDir,
@@ -248,7 +249,7 @@ const sessionSettings = (
 								workspace,
 								electron: interpreter.electron,
 								env,
-								blocked: [workspace, confineRuntimeDir()],
+								blocked: blockedLaunchRoots(workspace),
 							}),
 							onFailure: "block",
 						},
@@ -437,13 +438,13 @@ export async function* openAgentSession({
 		const launch = prepareLaunch(request, isolation, env);
 		cleanup = launch.cleanup;
 		let executable = command;
-		const blocked = [launch.cwd, confineRuntimeDir()];
+		const blocked = blockedLaunchRoots(launch.cwd);
 		if (run === runCommand) {
 			const looked = lookupCommand(command, launch.cwd, launch.env, blocked);
 			if (looked.kind === "blocked") {
 				throw new RunnerFailedError({
 					reason: "agent",
-					detail: `PATH 上先找到的 ${command} 在工作目录里，Pupa 不会运行它。请把 Claude Code 装到工作目录以外，然后再 @ 它一次。`,
+					detail: `PATH 上先找到的 ${command} 在工作目录或 Agent 的临时目录里，Pupa 不会运行它。请把 Claude Code 装到这些目录以外，然后再 @ 它一次。`,
 				});
 			}
 			if (looked.kind === "missing") {

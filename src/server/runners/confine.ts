@@ -188,6 +188,14 @@ export const scratchDirFor = (workspaceDir: string) =>
 		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
 	);
 
+// The sandbox lets the agent write the scratch directory, so a later launch
+// must not treat programs placed there as trusted.
+export const blockedLaunchRoots = (workspaceDir: string) => [
+	workspaceDir,
+	scratchDirFor(workspaceDir),
+	confineRuntimeDir(),
+];
+
 export const sandboxFor = ({
 	workspaceDir,
 	home,

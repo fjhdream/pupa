@@ -9,6 +9,7 @@ import {
 	resolve,
 } from "node:path";
 import type { RunRequest } from "../runs.ts";
+import { scratchDirFor } from "./confine.ts";
 
 const stderrLimit = 8_000;
 const summaryLength = 160;
@@ -303,7 +304,7 @@ export const selectHookExecutable = ({
 	} catch {
 		own = execPath;
 	}
-	const roots = [workspace, runtimeDir];
+	const roots = [workspace, scratchDirFor(workspace), runtimeDir];
 	const inside = (path: string) =>
 		roots.some((root) => {
 			let base = root;

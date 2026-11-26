@@ -7,7 +7,10 @@ import {
 	stopChild,
 	withoutNodeStartup,
 } from "../server/runners/command.ts";
-import { confineRuntimeDir } from "../server/runners/confine.ts";
+import {
+	blockedLaunchRoots,
+	confineRuntimeDir,
+} from "../server/runners/confine.ts";
 import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
 import { type RunnerKind, runnerOrder } from "../shared/events.ts";
 
@@ -107,7 +110,7 @@ const outdatedClaude = (): ProgramProbe => ({
 const insideWorkspace = (): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
-	hint: "PATH 上先找到的 claude 在工作目录里。请把 Claude Code 装到工作目录以外，然后重新连接。",
+	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
 });
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
@@ -296,10 +299,12 @@ const claudeCommand = (
 	env: NodeJS.ProcessEnv,
 ): { command: string } | ProgramProbe => {
 	if (workspaceDir === undefined) return { command: "claude" };
-	const looked = lookupCommand("claude", workspaceDir, env, [
+	const looked = lookupCommand(
+		"claude",
 		workspaceDir,
-		confineRuntimeDir(),
-	]);
+		env,
+		blockedLaunchRoots(workspaceDir),
+	);
 	if (looked.kind === "found") return { command: looked.path };
 	return looked.kind === "blocked"
 		? insideWorkspace()
@@ -316,10 +321,10 @@ const probeOne = async (
 	const spec = specs[runner];
 	let command: string = spec.command;
 	let spawnEnv: NodeJS.ProcessEnv | undefined;
-	const blocked = [
-		...(workspaceDir === undefined ? [] : [workspaceDir]),
-		confineRuntimeDir(),
-	];
+	const blocked =
+		workspaceDir === undefined
+			? [confineRuntimeDir()]
+			: blockedLaunchRoots(workspaceDir);
 	const cwd = workspaceDir ?? process.cwd();
 	if (runner === "claude-code") {
 		const resolved = claudeCommand(workspaceDir, env);

@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
+import { scratchDirFor } from "../server/runners/confine.ts";
 import {
 	ProbeAbortedError,
 	type ProbeCommand,
@@ -170,6 +171,52 @@ test("the probe runs the claude outside the workspace, not one placed inside it"
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("the probe skips a claude placed in the agent scratch directory", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const scratchBin = join(scratchDirFor(workspace), "bin");
+	mkdirSync(scratchBin, { recursive: true });
+	const write = (dir: string, version: string) => {
+		const bin = join(dir, "claude");
+		writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, {
+			mode: 0o755,
+		});
+		chmodSync(bin, 0o755);
+	};
+	write(scratchBin, "9.9.9");
+	write(outside, "2.1.295");
+	const calls: string[] = [];
+	const run: ProbeCommand = async ({ command, args }) => {
+		calls.push([command, ...args].join(" "));
+		if (command === join(outside, "claude") && args[0] === "--version") {
+			return exited(0, "2.1.295 (Claude Code)");
+		}
+		if (
+			command === join(outside, "claude") &&
+			args.join(" ") === "auth status"
+		) {
+			return exited(0, JSON.stringify({ loggedIn: true }));
+		}
+		if (command === "codex" || command === "agent") return { kind: "missing" };
+		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${scratchBin}${delimiter}${outside}` },
+		});
+		assert.equal(programs["claude-code"].loggedIn, true);
+		assert.equal(
+			calls.some((call) => call.startsWith(scratchBin)),
+			false,
+		);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
 	}
 });
 

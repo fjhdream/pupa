@@ -22,6 +22,7 @@ import {
 	windowsStopArgs,
 	withoutNodeStartup,
 } from "./command.ts";
+import { scratchDirFor } from "./confine.ts";
 
 test("windows command lookup tries PATHEXT and leaves a named extension alone", () => {
 	assert.deepEqual(
@@ -166,6 +167,38 @@ test("the hook does not run an interpreter that lives in the workspace", () => {
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
 		rmSync(runtime, { recursive: true, force: true });
+	}
+});
+
+test("the hook does not run a node placed in the agent scratch directory", () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-hook-work-"));
+	const outside = mkdtempSync(join(tmpdir(), "pupa-hook-node-"));
+	const runtime = mkdtempSync(join(tmpdir(), "pupa-hook-runtime-"));
+	const scratchBin = join(scratchDirFor(workspace), "bin");
+	const execPath = join(workspace, "node_modules", "electron", "Electron");
+	mkdirSync(join(workspace, "node_modules", "electron"), { recursive: true });
+	mkdirSync(scratchBin, { recursive: true });
+	writeFileSync(execPath, "");
+	chmodSync(execPath, 0o755);
+	writeFileSync(join(scratchBin, "node"), "");
+	chmodSync(join(scratchBin, "node"), 0o755);
+	writeFileSync(join(outside, "node"), "");
+	chmodSync(join(outside, "node"), 0o755);
+	try {
+		const selected = selectHookExecutable({
+			execPath,
+			workspace,
+			env: { PATH: `${scratchBin}${delimiter}${outside}` },
+			runtimeDir: runtime,
+			electron: true,
+		});
+		assert.equal(selected.executable, realpathSync(join(outside, "node")));
+		assert.equal(selected.electron, false);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(runtime, { recursive: true, force: true });
+		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
 	}
 });
 
