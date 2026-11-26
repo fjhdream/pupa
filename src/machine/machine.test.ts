@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { createLogger, type Logger } from "../server/log.ts";
@@ -307,6 +308,47 @@ test("a codex job on a machine is dispatched to the codex runner", async (t) => 
 				event.message.body === "Codex finished the job.",
 		),
 	);
+});
+
+test("a machine agent starts in the delivery directory when the machine process started elsewhere", async (t) => {
+	const {
+		ana,
+		machine,
+		workspaceDir: machineDir,
+		connect,
+		online,
+	} = await setUp(t);
+	const delivery = await createDelivery(ana.client, {
+		title: "Pupa",
+		workspaceDir: tempDir(),
+	});
+	const roomDir = delivery.workspaceDir;
+	assert.ok(roomDir);
+	assert.notEqual(roomDir, machineDir);
+
+	const started: string[] = [];
+	connect((request) => {
+		const printed = spawnSync(
+			process.execPath,
+			["-e", "process.stdout.write(process.cwd())"],
+			{ cwd: request.workspaceDir, encoding: "utf8" },
+		);
+		assert.equal(printed.status, 0);
+		started.push(printed.stdout);
+		return { reply: "Started." };
+	});
+	await online(true);
+	await addAgent(ana.client, delivery.id, "claude", {
+		kind: "machine",
+		machineId: machine.id,
+		acceptsRoomCommands: true,
+	});
+
+	await say(ana.client, delivery.id, "@claude look around");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	assert.deepEqual(started, [roomDir]);
 });
 
 test("an agent that fails on the machine reports what it said", async (t) => {
