@@ -22,7 +22,7 @@
 | Codex       | `codex --version`  | `codex login status` |
 | Cursor      | `agent --version`  | `agent status`       |
 
-三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和 `DYLD_INSERT_LIBRARIES` 也不会传给 Claude 或路径检查钩子。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
+三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。工作目录里的 `claude` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和 `DYLD_INSERT_LIBRARIES` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 
@@ -75,17 +75,17 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 
 要让 Agent 多读一些路径、多连一些域名或多读几个环境变量，在服务器上设环境变量，在机器上加参数：
 
-| 服务器和桌面应用           | 机器程序                | 含义                                                                     |
-| -------------------------- | ----------------------- | ------------------------------------------------------------------------ |
-| `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                     |
-| `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。 |
-| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NODE_OPTIONS`。                  |
+| 服务器和桌面应用           | 机器程序                | 含义                                                                                                                         |
+| -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `PUPA_AGENT_ALLOW_READ`    | `--allow-read <路径>`   | shell 命令还能读的路径。写绝对路径，或以 `~/` 开头。                                                                         |
+| `PUPA_AGENT_ALLOW_DOMAINS` | `--allow-domain <域名>` | shell 命令还能连的域名，例如 `registry.example.com` 或 `*.example.com`。                                                     |
+| `PUPA_AGENT_ALLOW_ENV`     | `--allow-env <变量名>`  | shell 命令还能读的环境变量的名字，例如 `NPM_TOKEN`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和动态库加载变量不能写在这里。 |
 
 环境变量里的多个值用逗号分隔。机器程序的参数可以重复写。`--allow-read`、`--allow-domain` 和 `--allow-env` 只作用于 Claude Code。
 
 ```sh
-PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NODE_OPTIONS pnpm start
-pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NODE_OPTIONS
+PUPA_AGENT_ALLOW_READ=/opt/datasets,~/shared PUPA_AGENT_ALLOW_DOMAINS=registry.example.com PUPA_AGENT_ALLOW_ENV=NPM_TOKEN pnpm start
+pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /opt/datasets --allow-domain registry.example.com --allow-env NPM_TOKEN
 ```
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。

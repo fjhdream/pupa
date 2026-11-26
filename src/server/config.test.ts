@@ -41,7 +41,7 @@ test("lets the environment override every default", () => {
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
 				PUPA_AGENT_ALLOW_READ: "/opt/shared, ~/notes",
 				PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com,*.Example.org",
-				PUPA_AGENT_ALLOW_ENV: "NODE_OPTIONS, DATABASE_URL",
+				PUPA_AGENT_ALLOW_ENV: "NPM_TOKEN, DATABASE_URL",
 			},
 			{ port: 0, dataDir: "/tmp/pupa-user-data/data" },
 		),
@@ -55,9 +55,30 @@ test("lets the environment override every default", () => {
 				denyRead: ["/tmp/pupa-elsewhere"],
 				allowRead: ["/opt/shared", join(homedir(), "notes")],
 				allowDomains: ["registry.example.com", "*.example.org"],
-				allowEnv: ["NODE_OPTIONS", "DATABASE_URL"],
+				allowEnv: ["NPM_TOKEN", "DATABASE_URL"],
 			},
 		},
+	);
+});
+
+test("rejects an environment variable that runs code before the sandbox", () => {
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_ENV: "NODE_OPTIONS" },
+				defaults,
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_AGENT_ALLOW_ENV must be names of environment variables, separated by commas, and not NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable.",
+		},
+	);
+	assert.throws(() =>
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_ENV: "LD_PRELOAD" },
+			defaults,
+		),
 	);
 });
 
@@ -117,7 +138,7 @@ test("says which variable it rejects and what that variable must be", () => {
 		{
 			name: "ConfigError",
 			message:
-				"PORT must be a whole number from 1 to 65535. PUPA_AGENT_ALLOW_ENV must be names of environment variables, separated by commas.",
+				"PORT must be a whole number from 1 to 65535. PUPA_AGENT_ALLOW_ENV must be names of environment variables, separated by commas, and not NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable.",
 		},
 	);
 });

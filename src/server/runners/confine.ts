@@ -58,12 +58,31 @@ export const AllowedDomain = z
 
 const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// These execute code before Claude's sandbox or the confinement hook starts.
+// Allowing one would put it back into the process that was stripped of it.
+export const unsandboxedStartupVariables = new Set([
+	"node_options",
+	"node_path",
+	"ld_preload",
+	"ld_library_path",
+	"ld_audit",
+	"dyld_insert_libraries",
+	"dyld_library_path",
+	"dyld_framework_path",
+	"dyld_fallback_library_path",
+	"dyld_fallback_framework_path",
+]);
+
 export const VariableName = z
 	.string()
 	.trim()
 	.regex(
 		variableName,
-		"must be the name of an environment variable such as NODE_OPTIONS",
+		"must be the name of an environment variable such as NPM_TOKEN",
+	)
+	.refine(
+		(name) => !unsandboxedStartupVariables.has(name.toLowerCase()),
+		"cannot be NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable, because those run code before the sandbox",
 	);
 
 export type Isolation = {

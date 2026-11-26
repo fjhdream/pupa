@@ -9,7 +9,7 @@ import {
 	resolve,
 } from "node:path";
 import type { RunRequest } from "../runs.ts";
-import { scratchDirFor } from "./confine.ts";
+import { scratchDirFor, unsandboxedStartupVariables } from "./confine.ts";
 
 const stderrLimit = 8_000;
 const summaryLength = 160;
@@ -182,25 +182,12 @@ const nodeResolvesInside = (
 		}
 	});
 
-const nodeStartupVariables = new Set([
-	"node_options",
-	"node_path",
-	"ld_preload",
-	"ld_library_path",
-	"ld_audit",
-	"dyld_insert_libraries",
-	"dyld_library_path",
-	"dyld_framework_path",
-	"dyld_fallback_library_path",
-	"dyld_fallback_framework_path",
-]);
-
 export const withoutNodeStartup = (
 	env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv => {
 	const next = { ...env };
 	for (const key of Object.keys(next)) {
-		if (nodeStartupVariables.has(key.toLowerCase())) delete next[key];
+		if (unsandboxedStartupVariables.has(key.toLowerCase())) delete next[key];
 	}
 	return next;
 };
