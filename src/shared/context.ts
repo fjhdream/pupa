@@ -66,6 +66,41 @@ export const emptyContext: SharedContext = {
 	summary: "",
 };
 
+export type OpeningStep = {
+	title: string;
+	brief: string;
+	workspaceDir: string | null;
+};
+
+const oneLine = (value: string) => value.trim().replace(/\s+/gu, " ");
+
+const clip = (text: string, max: number) =>
+	text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+
+const clipTail = (text: string, max: number) =>
+	text.length <= max ? text : `…${text.slice(-(max - 1))}`;
+
+export const openingFocus = ({
+	title,
+	brief,
+	workspaceDir,
+}: OpeningStep): string => {
+	const name = oneLine(title);
+	const detail = oneLine(brief);
+	const body =
+		detail === "" || detail === name
+			? name
+			: detail.startsWith(name)
+				? detail
+				: `${name}。${detail}`;
+	const place = workspaceDir === null ? "" : oneLine(workspaceDir);
+	const limit = contextLimits.text;
+	if (place === "") return clip(body, limit);
+	const lead = `在 ${place}：`;
+	if (lead.length < limit) return lead + clip(body, limit - lead.length);
+	return clipTail(`在 ${place}`, limit);
+};
+
 export type ApplyResult =
 	| { ok: true; context: SharedContext }
 	| { ok: false; reason: string };
