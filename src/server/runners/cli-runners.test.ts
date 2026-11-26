@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
+import {
+	chmodSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
+import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
+import type { Isolation } from "./confine.ts";
 import { createCursorRunner } from "./cursor.ts";
 
 const request = (model: RunRequest["model"]): RunRequest => ({
@@ -20,12 +32,23 @@ const scripted = (
 	stderr = "",
 ): {
 	run: CommandRun;
-	seen: { args: readonly string[]; cwd: string; input: string };
+	seen: {
+		command: string;
+		args: readonly string[];
+		cwd: string;
+		input: string;
+	};
 } => {
-	const captured = { args: [] as readonly string[], cwd: "", input: "" };
+	const captured = {
+		command: "",
+		args: [] as readonly string[],
+		cwd: "",
+		input: "",
+	};
 	return {
 		seen: captured,
-		run: async ({ args, cwd, input, onLine }) => {
+		run: async ({ command, args, cwd, input, onLine }) => {
+			captured.command = command;
 			captured.args = args;
 			captured.cwd = cwd;
 			captured.input = input;
@@ -34,6 +57,15 @@ const scripted = (
 		},
 	};
 };
+
+const isolation: Isolation = {
+	denyRead: [],
+	allowRead: [],
+	allowDomains: [],
+	allowEnv: [],
+};
+
+const workspace = () => mkdtempSync(join(tmpdir(), "pupa-claude-work-"));
 
 test("codex maps command progress and the final message, and stays inside the workspace", async () => {
 	const steps: unknown[] = [];
@@ -227,6 +259,256 @@ test("a long cursor prompt stays on stdin and off the command line", async () =>
 		cursor.seen.args.some((arg) => arg.length > 32_000),
 		false,
 	);
+});
+
+test("claude maps tool progress and the reply from the CLI on PATH", async () => {
+	const root = workspace();
+	writeFileSync(join(root, "CLAUDE.md"), "The codeword is river.\n");
+	const steps: unknown[] = [];
+	const claude = scripted([
+		JSON.stringify({
+			type: "assistant",
+			message: {
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_01",
+						name: "Read",
+						input: { file_path: "CLAUDE.md" },
+					},
+				],
+			},
+		}),
+		JSON.stringify({
+			type: "user",
+			message: {
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "toolu_01" }],
+			},
+		}),
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Read the notes.",
+		}),
+	]);
+	let notes = "";
+	const run: CommandRun = async (options) => {
+		const append =
+			options.args[options.args.indexOf("--append-system-prompt-file") + 1];
+		notes = readFileSync(append ?? "", "utf8");
+		return claude.run(options);
+	};
+	try {
+		const reply = await createClaudeCodeRunner(isolation, { run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "You are the agent in this room.",
+			},
+			(step) => steps.push(step),
+		);
+		assert.deepEqual(reply, { reply: "Read the notes." });
+		assert.deepEqual(steps, [
+			{ kind: "tool", callId: "toolu_01", tool: "Read", summary: "CLAUDE.md" },
+			{ kind: "tool-result", callId: "toolu_01", ok: true },
+		]);
+		assert.equal(claude.seen.command, "claude");
+		assert.equal(claude.seen.cwd, realpathSync(root));
+		assert.equal(claude.seen.input, "Ship the fix.");
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("Ship the fix.")),
+			false,
+		);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.includes("You are the agent")),
+			false,
+		);
+		assert.ok(claude.seen.args.includes("--print"));
+		assert.ok(claude.seen.args.includes("stream-json"));
+		assert.ok(claude.seen.args.includes("--verbose"));
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-mode") + 1],
+			"auto",
+		);
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-prompts") + 1],
+			"none",
+		);
+		assert.ok(claude.seen.args.includes("--no-session-persistence"));
+		assert.ok(claude.seen.args.includes("--strict-mcp-config"));
+		assert.ok(claude.seen.args.includes("--setting-sources="));
+		assert.ok(claude.seen.args.includes("claude-haiku-5-5"));
+		assert.equal(
+			claude.seen.args.includes("--dangerously-skip-permissions"),
+			false,
+		);
+		const settings = JSON.parse(
+			claude.seen.args[claude.seen.args.indexOf("--settings") + 1] ?? "",
+		);
+		assert.equal(settings.disableClaudeAiConnectors, true);
+		assert.equal(settings.sandbox.enabled, true);
+		assert.equal(settings.sandbox.failIfUnavailable, true);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		const hook = settings.hooks.PreToolUse[0].hooks[0];
+		assert.equal(hook.command, "node");
+		assert.equal(hook.onFailure, "block");
+		assert.equal(hook.args[1], realpathSync(root));
+		assert.equal(String(hook.args[0]).endsWith("confine-hook.ts"), true);
+		const append =
+			claude.seen.args[
+				claude.seen.args.indexOf("--append-system-prompt-file") + 1
+			];
+		assert.equal(typeof append, "string");
+		assert.match(notes, /You are the agent in this room/);
+		assert.match(notes, /The codeword is river/);
+		assert.ok(
+			settings.sandbox.filesystem.denyRead.includes(dirname(append ?? "")),
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a long claude prompt stays on stdin and off the command line", async () => {
+	const root = workspace();
+	const prompt = "x".repeat(140_000);
+	const claude = scripted([
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Done.",
+		}),
+	]);
+	try {
+		await createClaudeCodeRunner(isolation, { run: claude.run })(
+			{ ...request("claude-haiku-5-5"), workspaceDir: root, prompt },
+			() => {},
+		);
+		assert.equal(claude.seen.input, prompt);
+		assert.equal(
+			claude.seen.args.some((arg) => arg.length > 32_000),
+			false,
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a result that says the sandbox could not start fails the run", async () => {
+	const root = workspace();
+	const claude = scripted([
+		JSON.stringify({
+			type: "result",
+			subtype: "error_during_execution",
+			is_error: true,
+			errors: ["Sandbox required but unavailable: bubblewrap is missing."],
+			startup_failure_reason: "sandbox_required_unavailable",
+		}),
+	]);
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run: claude.run })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "sandbox-unavailable");
+				assert.match(error.failure.detail, /bubblewrap is missing/);
+				return true;
+			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a missing claude command fails the run and names Claude Code", async () => {
+	const root = workspace();
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { command: "pupa-missing-claude" })(
+				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(error.failure.reason, "agent");
+				assert.match(error.failure.detail, /Claude Code/);
+				assert.match(error.failure.detail, /pupa-missing-claude/);
+				return true;
+			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+const writeClaude = (dir: string, marker: string) => {
+	const bin = join(dir, "claude");
+	writeFileSync(
+		bin,
+		`#!/bin/sh
+printf '%s\\n' "$0" > ${shellQuote(join(dir, "command"))}
+printf '%s\\n' "$@" > ${shellQuote(join(dir, "argv"))}
+cat > ${shellQuote(join(dir, "stdin"))}
+printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: marker }))}
+`,
+		{ mode: 0o755 },
+	);
+	chmodSync(bin, 0o755);
+};
+
+test("the claude command on PATH is what runs, and replacing it changes the run", async () => {
+	const root = workspace();
+	const first = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const replacement = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	writeClaude(first, "first-claude");
+	writeClaude(replacement, "replacement-claude");
+	const base = process.env.PATH ?? "";
+	const runAt = (dir: string) =>
+		createClaudeCodeRunner(isolation, {
+			env: { ...process.env, PATH: `${dir}${delimiter}${base}` },
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "Room rules.",
+			},
+			() => {},
+		);
+	try {
+		const started = await runAt(first);
+		assert.deepEqual(started, { reply: "first-claude" });
+		const argv = readFileSync(join(first, "argv"), "utf8");
+		assert.match(argv, /--print/);
+		assert.match(argv, /stream-json/);
+		assert.equal(argv.includes("Ship the fix."), false);
+		assert.equal(argv.includes("Room rules."), false);
+		assert.equal(readFileSync(join(first, "stdin"), "utf8"), "Ship the fix.");
+		const command = readFileSync(join(first, "command"), "utf8").trim();
+		assert.equal(command.includes("claude-agent-sdk"), false);
+		assert.equal(command === "claude" || command.endsWith("/claude"), true);
+
+		const swapped = await runAt(replacement);
+		assert.deepEqual(swapped, { reply: "replacement-claude" });
+		const nextCommand = readFileSync(
+			join(replacement, "command"),
+			"utf8",
+		).trim();
+		assert.equal(nextCommand.includes(first), false);
+		assert.equal(nextCommand.includes("claude-agent-sdk"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(first, { recursive: true, force: true });
+		rmSync(replacement, { recursive: true, force: true });
+	}
 });
 
 test("a missing cursor command fails the run and names Cursor", async () => {

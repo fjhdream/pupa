@@ -8,13 +8,13 @@
 
 添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
 
-- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器上登录的 Claude Code，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
-- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑上已经登录的 Codex CLI 或 Cursor CLI（命令是 `agent`）。
+- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器 PATH 上的 `claude` 和服务器上的登录，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
+- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑 PATH 上已经登录的 `codex` 和 `agent`。
 - 选你的一台机器时，Agent 在启动机器程序时指定的目录里工作。每个人只能选自己添加的机器。这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](#连接门禁)。还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
 
 ## 连接门禁
 
-机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex 和 Cursor。检查用的就是之后会执行的命令。
+机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex 和 Cursor。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex` 或 `agent`，下一次检查和下一次运行都会换成新的程序。
 
 | 程序        | 有没有安装         | 登没登录             |
 | ----------- | ------------------ | -------------------- |
@@ -22,7 +22,7 @@
 | Codex       | `codex --version`  | `codex login status` |
 | Cursor      | `agent --version`  | `agent status`       |
 
-Cursor 的命令是 `agent`，和运行时用的是同一个。
+三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上先找到哪个，检查和运行就用哪个。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 
@@ -32,7 +32,7 @@ Cursor 的命令是 `agent`，和运行时用的是同一个。
 
 三个程序分开算。通过的可以添加，也可以被 @。没通过的不能添加。@ 它的消息发不出去，输入框说明原因。
 
-服务器上的 Claude Code 不在这次检查里。它仍由服务器上的登录运行。
+服务器上的 Claude Code 不在这次检查里。它仍用服务器 PATH 上的 `claude` 和服务器上的登录。
 
 检查只看 CLI 自己的登录状态，不会为了探测去开一次模型会话。退出码是 0 本身不算已登录。看不出登录与否、不认识子命令，或检查超时，都算还不能用。连上之后如果又退出登录，要等机器程序重新连接才会再查。
 
@@ -42,7 +42,7 @@ Cursor 的命令是 `agent`，和运行时用的是同一个。
 
 ## Agent 怎么运行
 
-- Claude Code 是一次 Claude Agent SDK 会话，使用它所在电脑上的 Claude Code 登录。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。后两个只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
+- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。三个都用那台电脑 PATH 上已经登录的命令。Codex 和 Cursor 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
 - Agent 的当前目录是它的工作目录。服务器上的 Agent 在交付的工作目录里。机器上的 Agent 在 `--dir` 指定的目录里。
 - Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。同一台机器上的 Agent 共用一个目录。
@@ -91,6 +91,12 @@ pnpm machine --server <Pupa 的地址> --dir <你的项目目录> --allow-read /
 ```
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
+
+### Claude Code
+
+Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+
+这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。会话不写入磁盘。
 
 ### Codex
 

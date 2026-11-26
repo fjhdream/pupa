@@ -17,8 +17,26 @@ import {
 	resolve,
 	sep,
 } from "node:path";
-import type { SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+
+export type SandboxSettings = {
+	enabled: boolean;
+	failIfUnavailable: boolean;
+	autoAllowBashIfSandboxed: boolean;
+	allowUnsandboxedCommands: boolean;
+	filesystem: {
+		denyRead: string[];
+		allowRead: string[];
+		allowWrite: string[];
+	};
+	network: {
+		allowedDomains: string[];
+		strictAllowlist: boolean;
+	};
+	credentials: {
+		envVars: { name: string; mode: "deny" }[];
+	};
+};
 
 export const ReadablePath = z
 	.string()

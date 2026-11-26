@@ -16,6 +16,7 @@ export type CommandRun = (options: {
 	input: string;
 	signal: AbortSignal;
 	onLine: (line: string) => void;
+	env?: NodeJS.ProcessEnv;
 }) => Promise<CommandResult>;
 
 export const taskText = (
@@ -86,6 +87,7 @@ export const runCommand: CommandRun = ({
 	input,
 	signal,
 	onLine,
+	env,
 }) =>
 	new Promise((resolve, reject) => {
 		if (signal.aborted) {
@@ -95,7 +97,7 @@ export const runCommand: CommandRun = ({
 		const child = spawn(command, [...args], {
 			cwd,
 			stdio: ["pipe", "pipe", "pipe"],
-			env: process.env,
+			env: env ?? process.env,
 			detached: process.platform !== "win32",
 		});
 		let stderr = "";

@@ -70,7 +70,7 @@
 - `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
-- `src/server/runners/claude-code.ts` 对接 Claude Code。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱和文件工具的路径检查。
+- `src/server/runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
 - `src/web/` 是 React 界面。房间状态全部来自事件流。
