@@ -384,6 +384,14 @@ test("the opening step summarizes the title, the brief, and the directory", () =
 	);
 	assert.equal(
 		openingFocus({
+			title: "App",
+			brief: "Apply database migrations",
+			workspaceDir: null,
+		}),
+		"App。Apply database migrations",
+	);
+	assert.equal(
+		openingFocus({
 			title: "  给官网加上暗色模式 \n",
 			brief: "跟随\n系统  ",
 			workspaceDir: directory,
@@ -432,4 +440,25 @@ test("the opening step fits in the focus field", () => {
 		{ op: "set", field: "focus", value: located },
 	]);
 	assert.equal(locatedApplied.ok, true);
+
+	const emoji = "😀";
+	const marked = `${"说".repeat(498)}${emoji}${"说".repeat(10)}`;
+	const clippedMark = openingFocus({
+		title: marked,
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(clippedMark.isWellFormed(), true);
+	assert.equal(clippedMark.endsWith("…"), true);
+	assert.equal(clippedMark.includes(emoji), false);
+
+	const tail = `/${emoji}${"y".repeat(498)}`;
+	const clippedTail = openingFocus({
+		title: "标题",
+		brief: "说明",
+		workspaceDir: tail,
+	});
+	assert.equal(clippedTail.isWellFormed(), true);
+	assert.equal(clippedTail.includes(emoji), false);
+	assert.equal(clippedTail.endsWith("y"), true);
 });

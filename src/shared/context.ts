@@ -74,11 +74,35 @@ export type OpeningStep = {
 
 const oneLine = (value: string) => value.trim().replace(/\s+/gu, " ");
 
-const clip = (text: string, max: number) =>
-	text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+const highSurrogate = (text: string, index: number) => {
+	const code = text.charCodeAt(index);
+	return code >= 0xd800 && code <= 0xdbff;
+};
 
-const clipTail = (text: string, max: number) =>
-	text.length <= max ? text : `…${text.slice(-(max - 1))}`;
+const lowSurrogate = (text: string, index: number) => {
+	const code = text.charCodeAt(index);
+	return code >= 0xdc00 && code <= 0xdfff;
+};
+
+const clip = (text: string, max: number) => {
+	if (text.length <= max) return text;
+	let end = Math.max(0, max - 1);
+	if (end > 0 && highSurrogate(text, end - 1)) end -= 1;
+	return `${text.slice(0, end)}…`;
+};
+
+const clipTail = (text: string, max: number) => {
+	if (text.length <= max) return text;
+	let start = text.length - (max - 1);
+	if (lowSurrogate(text, start)) start += 1;
+	return `…${text.slice(start)}`;
+};
+
+const titleStandsAlone = (detail: string, name: string) => {
+	if (name === "" || !detail.startsWith(name)) return false;
+	const next = detail.charAt(name.length);
+	return next === "" || !/\p{L}|\p{N}/u.test(next);
+};
 
 const directoryName = (workspaceDir: string): string => {
 	const trimmed = oneLine(workspaceDir).replace(/[\\/]+$/u, "");
@@ -97,7 +121,7 @@ export const openingFocus = ({
 	const body =
 		detail === "" || detail === name
 			? name
-			: detail.startsWith(name)
+			: name === "" || titleStandsAlone(detail, name)
 				? detail
 				: `${name}。${detail}`;
 	const place = workspaceDir === null ? "" : directoryName(workspaceDir);
