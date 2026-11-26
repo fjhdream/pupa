@@ -131,6 +131,7 @@ const build = async (
 			secure: options.publicUrl?.protocol === "https:",
 			onStart: (user) => localComputer?.signedIn(user),
 			onEnd: () => localComputer?.signedOut(),
+			onEnded: (userId) => localComputer?.signedOut(userId),
 		}),
 		machines,
 		scheduler,

@@ -346,7 +346,16 @@ export const createLocalComputer = ({
 				startLoop(credential);
 			});
 		},
-		signedOut: leave,
+		signedOut: (userId?: UserId) => {
+			if (
+				userId !== undefined &&
+				state.status !== "stopped" &&
+				state.userId !== userId
+			) {
+				return;
+			}
+			leave();
+		},
 		bind: (url) => {
 			if (serverUrl !== undefined) return;
 			serverUrl = url;

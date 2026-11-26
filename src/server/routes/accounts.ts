@@ -16,7 +16,7 @@ import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
 import { fail, notFound, parseBody, unauthenticated } from "../http.ts";
 import type { LocalComputer } from "../local-computer.ts";
 import type { Logger } from "../log.ts";
-import type { Sessions } from "../sessions.ts";
+import { type Sessions, sessionCookie } from "../sessions.ts";
 import type { Store } from "../store.ts";
 
 const setupDone = (c: Context) =>
@@ -79,6 +79,9 @@ export const accountRoutes = (
 		}
 		const user = await sessions.userOf(c);
 		if (user !== undefined) localComputer?.signedIn(user);
+		else if (c.req.header("cookie")?.includes(`${sessionCookie}=`)) {
+			localComputer?.signedOut();
+		}
 		return c.json(
 			(user === undefined
 				? { state: "anonymous" }

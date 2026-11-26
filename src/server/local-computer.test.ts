@@ -464,6 +464,50 @@ test("the reconnect button is the only way back after revoke", async (t) => {
 	);
 });
 
+test("a rejected session or a password reset disconnects this computer", async (t) => {
+	const root = tempDir();
+	const lines: string[] = [];
+	const server = await start(
+		root,
+		await createTestDatabase(),
+		lines,
+		computer(root, async () => readyReport()),
+	);
+	t.after(() => server.close());
+	const api = client(server.url);
+	const user = await signUp(api);
+	const machine = await readyMachine(api);
+
+	const bare = await fetch(new URL(paths.session, server.url));
+	assert.equal((await bare.json()).state, "anonymous");
+	assert.equal((await machinesOf(api))[0]?.online, true);
+
+	const dead = await fetch(new URL(paths.session, server.url), {
+		headers: { cookie: `pupa_session=pss_${"b".repeat(43)}` },
+	});
+	assert.equal((await dead.json()).state, "anonymous");
+	await eventually(async () => {
+		const machines = await machinesOf(api);
+		return machines.length === 1 && machines[0]?.online === false;
+	}, "a rejected session stops the computer");
+
+	await api.send(paths.session);
+	assert.equal((await readyMachine(api)).id, machine.id);
+
+	const resets = () =>
+		lines.filter((line) => line.includes("machine.disconnected")).length;
+	const before = resets();
+	const reset = await api.send(paths.passwordReset(user.id), {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(reset.status, 200);
+	await eventually(
+		() => resets() > before,
+		"resetting the password stops the computer",
+	);
+});
+
 test("a server that is not the desktop app does not connect a machine on sign-in", async (t) => {
 	const root = tempDir();
 	const server = await start(root, await createTestDatabase(), []);
