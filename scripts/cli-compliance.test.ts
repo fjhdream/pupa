@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -275,6 +276,74 @@ test("scripted shims stay outside the project the probe blocks", () => {
 		rmSync(bin, { recursive: true, force: true });
 		rmSync(away, { recursive: true, force: true });
 		rmSync(join(repo, ".verify", runId), { recursive: true, force: true });
+	}
+});
+
+test("stop reports a database drop only when it can connect", async () => {
+	const runId = "20260101010101-5701";
+	const runDir = join(repo, ".verify", runId);
+	const shim = join(tmpdir(), "elsewhere", "pupa-verify-bin", runId);
+	const decoy = join(tmpdir(), "not-a-shim");
+	const record = {
+		runId,
+		mode: "scripted",
+		pid: 1,
+		port: 9,
+		url: "http://127.0.0.1:9",
+		fingerprint: "ignored",
+		databaseUrl: "postgres://pupa:pupa@127.0.0.1:1/pupa_verify_x",
+		startedAt: "2026-01-01T00:00:00.000Z",
+		stoppedAt: "2026-01-01T00:00:00.000Z",
+	};
+	mkdirSync(shim, { recursive: true });
+	mkdirSync(decoy, { recursive: true });
+	mkdirSync(runDir, { recursive: true });
+	writeFileSync(join(shim, "claude"), "shim");
+	writeFileSync(join(runDir, "scripted-programs"), `${shim}\n${decoy}\n`);
+	writeFileSync(join(runDir, "instance.json"), `${JSON.stringify(record)}\n`);
+	try {
+		const without = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["stop", "--dry-run", `--run=${runId}`],
+			{ DATABASE_URL: "" },
+		);
+		assert.equal(without.code, 0, without.stderr);
+		const denied = JSON.parse(without.stdout) as {
+			wouldDropDatabase: boolean;
+			wouldDelete: string[];
+		};
+		assert.equal(denied.wouldDropDatabase, false);
+		assert.equal(denied.wouldDelete.includes(shim), true);
+		assert.equal(denied.wouldDelete.includes(decoy), false);
+
+		const withUrl = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["stop", "--dry-run", `--run=${runId}`],
+			{ DATABASE_URL: "postgres://pupa:pupa@127.0.0.1:1/pupa" },
+		);
+		assert.equal(withUrl.code, 0, withUrl.stderr);
+		const allowed = JSON.parse(withUrl.stdout) as {
+			wouldDropDatabase: boolean;
+		};
+		assert.equal(allowed.wouldDropDatabase, true);
+
+		writeFileSync(
+			join(runDir, "instance.json"),
+			`${JSON.stringify({ ...record, databaseUrl: undefined })}\n`,
+		);
+		const done = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["stop", `--run=${runId}`],
+			{ DATABASE_URL: "" },
+		);
+		assert.equal(done.code, 0, done.stderr);
+		assert.equal(existsSync(shim), false);
+		assert.equal(existsSync(decoy), true);
+		assert.equal(existsSync(join(runDir, "scripted-programs")), false);
+	} finally {
+		rmSync(runDir, { recursive: true, force: true });
+		rmSync(shim, { recursive: true, force: true });
+		rmSync(decoy, { recursive: true, force: true });
 	}
 });
 

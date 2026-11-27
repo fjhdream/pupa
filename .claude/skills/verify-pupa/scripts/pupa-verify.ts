@@ -812,6 +812,7 @@ export const scriptedProgramDir = (runId: string, project: string) => {
 const scriptedPrograms = (instance: Instance, project: string) => {
 	if (instance.mode !== "scripted") return "";
 	const bin = scriptedProgramDir(instance.runId, project);
+	rememberProgramDir(instance.runId, bin);
 	mkdirSync(bin, { recursive: true });
 	const script = join(repoRoot, "e2e/fake-programs.ts");
 	for (const name of ["claude", "codex", "agent"]) {
@@ -822,6 +823,33 @@ const scriptedPrograms = (instance: Instance, project: string) => {
 		);
 	}
 	return `${bin}${delimiter}`;
+};
+
+const scriptedProgramsFile = (runId: string) =>
+	join(runDirOf(runId), "scripted-programs");
+
+const isRecordedShim = (runId: string, dir: string) =>
+	basename(dir) === runId &&
+	(basename(dirname(dir)) === "pupa-verify-bin" ||
+		basename(dirname(dir)) === "verify-bin");
+
+const rememberedPrograms = (runId: string) => {
+	const file = scriptedProgramsFile(runId);
+	if (!existsSync(file)) return [];
+	return [
+		...new Set(
+			readFileSync(file, "utf8")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => isAbsolute(line) && isRecordedShim(runId, line)),
+		),
+	];
+};
+
+const rememberProgramDir = (runId: string, dir: string) => {
+	const next = new Set(rememberedPrograms(runId));
+	next.add(dir);
+	writeFileSync(scriptedProgramsFile(runId), `${[...next].join("\n")}\n`);
 };
 
 const machine = async (instance: Instance, given: string | undefined) => {
@@ -904,8 +932,8 @@ const archiveStoredTimelines = async (instance: Instance) => {
 };
 
 const adminDatabaseUrl = () => {
-	const url = process.env.DATABASE_URL?.trim() ?? "";
-	if (!/^postgres(ql)?:\/\//i.test(url)) {
+	const url = dropConnection();
+	if (url === undefined) {
 		throw new Refusal(
 			"Set DATABASE_URL to a postgres:// URL. `docker compose up -d` starts one at postgres://pupa:pupa@127.0.0.1:5432/pupa.",
 		);
@@ -931,9 +959,14 @@ const freshDatabase = async (runId: string) => {
 	return url.toString();
 };
 
+const dropConnection = () => {
+	const admin = process.env.DATABASE_URL?.trim() ?? "";
+	return /^postgres(ql)?:\/\//i.test(admin) ? admin : undefined;
+};
+
 const dropDatabase = async (runId: string) => {
-	const admin = process.env.DATABASE_URL?.trim();
-	if (admin === undefined || !/^postgres(ql)?:\/\//i.test(admin)) return;
+	const admin = dropConnection();
+	if (admin === undefined) return;
 	const client = new pg.Client({ connectionString: admin });
 	await client.connect();
 	try {
@@ -973,11 +1006,15 @@ const stopPlan = (instance: Instance) => ({
 	runId: instance.runId,
 	wouldStopServer: instance.stoppedAt === null && isOurs(instance),
 	wouldStopMachinePids: runningMachines(instance.runId),
-	wouldDropDatabase: instance.databaseUrl !== undefined,
+	wouldDropDatabase:
+		instance.databaseUrl !== undefined && dropConnection() !== undefined,
 	wouldDelete: [
 		rel(dataDirOf(instance.runId)),
 		rel(signInFile(instance.runId)),
-		...scriptedProgramCandidates(instance.runId),
+		...rememberedPrograms(instance.runId),
+		...(existsSync(scriptedProgramsFile(instance.runId))
+			? [rel(scriptedProgramsFile(instance.runId))]
+			: []),
 	],
 	wouldKeep: rel(artifactsOf(instance.runId)),
 });
@@ -1012,9 +1049,10 @@ const stop = async (instance: Instance) => {
 	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });
-	for (const dir of scriptedProgramCandidates(instance.runId)) {
+	for (const dir of rememberedPrograms(instance.runId)) {
 		rmSync(dir, { recursive: true, force: true });
 	}
+	rmSync(scriptedProgramsFile(instance.runId), { force: true });
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),
