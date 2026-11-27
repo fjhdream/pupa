@@ -35,11 +35,11 @@ This directory is the maintained source for verifying what a user can do in Pupa
 
   The sign-up answers 201, and from then on `ben` and `ben.request` act as Ben, with the handle `@ben`. Call `ben.context().close()` at the end. `together.template.spec.ts` shows the same person joining through the invite page.
 - Start a machine from a journey by running `pupa-verify machine --run=${process.env.PUPA_VERIFY_RUN}` through `execFileSync` with the token as its standard input, ``{ input: `${token}\n` }``, as `together.template.spec.ts` does. Never put a token in arguments. It returns once the machine is connected, and its output names the machine's pid. `pupa-verify timeline <delivery id>` runs from a journey the same way, so a journey can assert the stored events.
-- The scripted agent is defined in `e2e/serve.ts`, with its texts and timings in `e2e/contract.ts`. It pauses 700 ms before each step, so a run stays `running` for about 4 seconds.
+- The scripted agent is defined in `e2e/serve.ts`, with its texts and timings in `e2e/contract.ts`. It pauses 700 ms before each of the six steps and once more before the reply, so a run stays `running` for about 5 seconds.
 
 Keep Operator's saved session alive. Every spec in one `drive` shares it.
 
-- Sign out, and open invite links for other emails, only on a page of its own context. A sign-out on `page`, including the one on the wrong-account invite page, or `request.post("/api/logout")`, ends the saved session. The specs after it in the same `drive` then start signed out. The next `drive`, `snapshot`, `rooms`, `timeline`, or `machine` prints `signed in again as operator@example.com`.
+- Sign out, and open invite links for other emails, only on a page of its own context. A sign-out on `page`, including the one on the wrong-account invite page, or `request.post("/api/logout")`, ends the saved session. The specs after it in the same `drive` then start signed out. The next `drive`, `snapshot`, `rooms`, `timeline`, or `machine` writes `signed in again as operator@example.com` to standard error. `rooms --json` keeps a single JSON object on standard output.
 - Sign up and sign in only through another person's page. A sign-up or sign-in through the `request` fixture replaces its cookie, and later `request` calls act as that person.
 - After 5 failed password checks for one email within 10 minutes, each later check for it waits 1, 2, 4, then 8 seconds, until one succeeds. Nothing locks, so Operator's sign-in still works, only slower.
 - Change or reset Operator's password only on an instance you then stop. The tool signs Operator in again with `operator-password`, and a changed password makes it fail.

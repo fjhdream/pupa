@@ -1,6 +1,6 @@
 # Follow a run
 
-A message that mentions agents groups every run it starts under that message, one row per agent. The group stays open while any of those runs is still queued or working. Once every run has finished, failed, or been stopped, the steps collapse to a summary such as `1 个 Agent · 1 完成 · 1 步失败`, and each finished or failed run's conclusion stays visible above that summary: the agent's reply, or the failure text that says what to do next. A stopped run has no reply. The user can open the summary to see the rows again. Inside a row, the chevron shows or hides that agent's steps.
+A message that mentions agents groups every run it starts under that message, one row per agent. The group starts open while any of those runs is still queued or working. The same summary button can close it early, and then the reply stays inside the rows. Once every run has finished, failed, or been stopped, the steps collapse to a summary such as `1 个 Agent · 1 完成` or `1 个 Agent · 1 完成 · 1 步失败`, and each finished or failed run's conclusion stays visible above that summary: the agent's reply, or the failure text that says what to do next. A stopped run has no reply. The user can open the summary to see the rows again. A finished row's chevron shows or hides that agent's steps. A running row shows the latest steps, and `显示全部 N 步` when there are more than three.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ A message that mentions agents groups every run it starts under that message, on
 - `run-reply` shows the agent's reply in its row while the group is still working, and above the summary once every run has settled.
 - `run-stop` ends a queued or running run as `已停止` with no reply.
 - `run-failure` shows a failed run's error text without opening the summary or the steps. While another run in the group is still going, that text sits in the row.
-- `run-failed-step` marks a finished run that had a refused or failed step with `N 步失败`, on the row and in a finished group's summary.
+- `run-failed-step` marks a finished row that had a refused or failed step with `N 步失败`. The group's summary adds `N 步失败` only when no row's outcome is failed. A failed run's summary says `N 失败` and does not repeat `N 步失败`.
 - `run-queue` holds a second run for a busy agent as `排队中` and starts it when the first ends. A second message is its own group.
 
 ## How to get to it (user POV)
@@ -41,7 +41,7 @@ In every step `group` is `page.getByRole("region", { name: /^\d+ 个 Agent/ })`,
 ## Gotchas
 
 - `run` matches every open row in the room. A collapsed group does not contain its rows. With more than one open row, select with `.nth()` or `.last()`.
-- The scripted agent stays `running` for about 4 seconds. Click `停止` as soon as the row is `running`.
+- The scripted agent stays `running` for about 5 seconds. It pauses 700 ms before each of six steps and once more before the reply. Click `停止` as soon as the row is `running`.
 - An expanded row repeats the reply as its last step. Scope a reply assertion to `article[data-author="agent"]`. Once the group has settled, that article sits above the summary, not inside the row.
 - The summary button's name carries the step count and the duration. Match it with a pattern.
 - An agent on a machine runs there, and its card fails when the machine is not connected. [Run an agent on a machine](./run-on-a-machine.md) covers that card.

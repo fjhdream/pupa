@@ -53,7 +53,8 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			return {
 				status: 403,
 				code: "forbidden_origin",
-				message: "This server does not answer requests for this host name.",
+				message:
+					"This server does not answer requests for this host name. Use the host it was started with, or a loopback host.",
 			};
 		}
 		if (
@@ -64,7 +65,8 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			return {
 				status: 403,
 				code: "forbidden_origin",
-				message: "Requests from other origins are not allowed.",
+				message:
+					"Requests from other origins are not allowed. Send the request from the Pupa page's origin.",
 			};
 		}
 		const isApi = request.path === "/api" || request.path.startsWith("/api/");
@@ -72,7 +74,7 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			return {
 				status: 405,
 				code: "invalid_request",
-				message: "The API does not answer HEAD requests.",
+				message: "The API does not answer HEAD. Use GET.",
 			};
 		}
 		const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
