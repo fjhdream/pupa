@@ -1583,6 +1583,24 @@ button.run-toggle:hover {
 	font-size: 13px;
 }
 
+.opening-focus {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-sunken);
+}
+
+.opening-focus-text {
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
 .dialog-actions {
 	display: flex;
 	justify-content: flex-end;
@@ -2475,23 +2493,115 @@ textarea.input {
 
 .context-slot {
 	flex: none;
-	padding-top: 12px;
+	padding-top: 8px;
 	padding-bottom: 0;
 }
 
 .context-card {
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
-	padding: 16px;
+	min-width: 0;
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
 	background: var(--surface);
-	box-shadow: var(--shadow-sm);
 }
 
 .context-card[data-expanded="true"] {
-	max-height: min(52vh, 480px);
+	max-height: min(52vh, 520px);
+}
+
+.context-compact {
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-width: 0;
+	min-height: 38px;
+	margin: 0;
+	padding: 7px 12px;
+	border-radius: calc(var(--radius-lg) - 1px);
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	line-height: 1.4;
+	text-align: start;
+	cursor: pointer;
+}
+
+.context-card[data-expanded="true"] .context-compact {
+	border-bottom: 1px solid var(--border);
+	border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+}
+
+.context-compact:hover:not([data-busy="true"]) {
+	background: var(--hover);
+}
+
+.context-compact[data-busy="true"] {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.context-compact-label,
+.context-compact-action {
+	flex: none;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.context-compact-label {
+	font-weight: 600;
+}
+
+.context-compact-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 400;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.context-compact-text[data-empty="true"] {
+	color: var(--text-muted);
+}
+
+.context-compact-action {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+	font-weight: 500;
+	line-height: inherit;
+	cursor: pointer;
+}
+
+.context-compact-action::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+}
+
+.context-compact-action:disabled {
+	cursor: default;
+}
+
+.context-compact-action:focus-visible {
+	outline: none;
+}
+
+.context-compact:has(.context-compact-action:focus-visible) {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.context-compact:hover:not([data-busy="true"]) .context-compact-action {
+	text-decoration: underline;
 }
 
 .context-body {
@@ -2499,10 +2609,14 @@ textarea.input {
 	flex-direction: column;
 	gap: 10px;
 	min-height: 0;
+	padding: 12px 14px 14px;
+	overflow-y: auto;
 }
 
-.context-card[data-expanded="true"] .context-body {
-	overflow-y: auto;
+.context-focus-block {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 }
 
 .context-section-head {
@@ -2512,7 +2626,6 @@ textarea.input {
 	gap: 8px;
 }
 
-.context-kicker,
 .context-label {
 	margin: 0;
 	color: var(--text-muted);
@@ -2522,23 +2635,13 @@ textarea.input {
 
 .context-focus {
 	margin: 0;
-	font-size: 18px;
-	font-weight: 600;
-	line-height: 1.45;
+	white-space: pre-wrap;
 }
 
 .context-focus[data-empty="true"] {
-	color: var(--text-faint);
-	font-size: 14px;
-	font-weight: 500;
-}
-
-.context-related {
-	margin: 0;
 	color: var(--text-muted);
 }
 
-.context-folded,
 .context-hint,
 .context-summary {
 	margin: 0;
@@ -2581,8 +2684,4 @@ textarea.input {
 .context-row .input {
 	flex: 1;
 	min-width: 0;
-}
-
-.context-card .button-block {
-	flex: none;
 }

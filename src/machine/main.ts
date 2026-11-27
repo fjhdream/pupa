@@ -38,22 +38,117 @@ const Settings = z.object({
 	allowEnv: z.array(VariableName),
 });
 
-const { values } = parseArgs({
-	options: {
-		server: { type: "string" },
-		token: { type: "string" },
-		dir: { type: "string" },
-		"allow-read": { type: "string", multiple: true, default: [] },
-		"allow-domain": { type: "string", multiple: true, default: [] },
-		"allow-env": { type: "string", multiple: true, default: [] },
-	},
-});
+const machineHelp = `pnpm machine --server <url> [--dir <project directory>] [--allow-read <path>] [--allow-domain <host>] [--allow-env <name>]
+
+Connect this computer to one Pupa server and run agents in the project directory.
+The token is not a flag. Paste it when asked, pipe it on standard input, or set PUPA_MACHINE_TOKEN.
+
+--server <url>       Pupa's address. PUPA_SERVER replaces this flag.
+--dir <directory>    Where agents work. A relative path starts from the directory you started in. PUPA_MACHINE_DIR replaces this flag.
+--allow-read <path>  An extra path shell commands may read. Absolute, or starting with ~/. Repeat the flag for another path.
+--allow-domain <host> An extra host shell commands may connect to. Repeat the flag for another host.
+--allow-env <name>   An extra environment variable shell commands may read. Repeat the flag for another name.
+--dry-run            Check the flags, print one JSON object, and do not connect. The token is not read.
+--help               Print this text and do nothing else.
+
+If this fails, read the hint on standard error.
+machine.token_on_command_line means you passed --token. Start again without it, then paste the token, pipe it, or set PUPA_MACHINE_TOKEN.
+machine.invalid_settings means a flag or an environment variable is missing or not usable. The hint names which one.`;
+
+let values: {
+	server?: string;
+	token?: string;
+	dir?: string;
+	"allow-read": string[];
+	"allow-domain": string[];
+	"allow-env": string[];
+	"dry-run": boolean;
+	help: boolean;
+};
+try {
+	({ values } = parseArgs({
+		options: {
+			server: { type: "string" },
+			token: { type: "string" },
+			dir: { type: "string" },
+			"allow-read": { type: "string", multiple: true, default: [] },
+			"allow-domain": { type: "string", multiple: true, default: [] },
+			"allow-env": { type: "string", multiple: true, default: [] },
+			"dry-run": { type: "boolean", default: false },
+			help: { type: "boolean", default: false },
+		},
+	}));
+} catch (error) {
+	const message = error instanceof Error ? error.message : String(error);
+	process.stderr.write(`${message}\n${machineHelp}\n`);
+	process.exit(1);
+}
 
 if (values.token !== undefined) {
 	log.error("machine.token_on_command_line", {
 		hint: "A token on the command line shows up in the process list and in the shell history. Start again without --token and paste the token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. Delete this machine in 我的机器 and add it again to get a token nobody else has seen.",
 	});
 	process.exit(1);
+}
+
+if (values.help) {
+	process.stdout.write(`${machineHelp}\n`);
+	process.exit(0);
+}
+
+const startedIn = process.env.INIT_CWD ?? process.cwd();
+
+if (values["dry-run"]) {
+	const server = values.server ?? process.env.PUPA_SERVER;
+	const dir = resolve(
+		startedIn,
+		values.dir ?? process.env.PUPA_MACHINE_DIR ?? ".",
+	);
+	const checked = z
+		.object({
+			server: z.url({ protocol: /^https?$/ }),
+			dir: z
+				.string()
+				.transform(existingDirectory)
+				.pipe(z.string({ error: "--dir must be an existing directory." })),
+			allowRead: z.array(ReadablePath),
+			allowDomains: z.array(AllowedDomain),
+			allowEnv: z.array(VariableName),
+		})
+		.safeParse({
+			server,
+			dir,
+			allowRead: values["allow-read"],
+			allowDomains: values["allow-domain"],
+			allowEnv: values["allow-env"],
+		});
+	if (!checked.success) {
+		log.error("machine.invalid_settings", {
+			hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <project directory> or set PUPA_MACHINE_DIR when the start directory is wrong. A relative path counts from where you started. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable. All three repeat. --dry-run does not read a token and does not connect.",
+			issues: z.prettifyError(checked.error),
+		});
+		process.exit(1);
+	}
+	const plan = `${JSON.stringify(
+		{
+			command: "machine",
+			dryRun: true,
+			changed: false,
+			server: checked.data.server,
+			dir: checked.data.dir,
+			allowRead: checked.data.allowRead,
+			allowDomains: checked.data.allowDomains,
+			allowEnv: checked.data.allowEnv,
+			would:
+				"Connect to the server and run agents in that directory. No token was read.",
+		},
+		null,
+		2,
+	)}\n`;
+	await new Promise<void>((done) => {
+		process.stdout.write(plan, () => done());
+	});
+	process.exit(0);
 }
 
 const tokenOf = async () => {
@@ -66,8 +161,6 @@ const tokenOf = async () => {
 		process.exit(130);
 	}
 };
-
-const startedIn = process.env.INIT_CWD ?? process.cwd();
 
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,

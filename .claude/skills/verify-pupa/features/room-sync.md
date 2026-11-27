@@ -29,7 +29,7 @@ Preconditions:
 
 In every step `timeline` is `page.getByRole("log", { name: "交付动态" })`.
 
-- **Reload.** Store `await timeline.textContent()`, call `page.reload()`, and wait for `Operator 创建了交付`. The timeline's text equals the stored text.
+- **Reload.** Store `await timeline.textContent()` only after the message under test is visible. Call `page.reload()`, and wait until the log contains that message, not only `Operator 创建了交付`. The replay paints one frame at a time, so the creation line can appear while a later message is still queued. Then the timeline's text equals the stored text.
 - **Switch rooms.** Send a message in the first room, then call `page.getByRole("link", { name: /<second title>/ }).click()`. Wait for the second room's `Operator 创建了交付` line, then assert its timeline does not contain the first room's message. `page.goBack()` returns to the first room with its message.
 - **Watch from a second page.** Call `const other = await page.context().newPage()` and `other.goto(page.url())`. Send a message on `page`. The timeline on `other` shows it.
 - **Watch as another person.** Open the room on `ben`. Operator's timeline shows `Ben 加入了交付`. After you send a message on `page`, its `article` on `ben` contains the author `Operator`. After you send a message on `ben`, its `article` on `page` contains the author `Ben`.
@@ -41,4 +41,4 @@ In every step `timeline` is `page.getByRole("log", { name: "交付动态" })`.
 
 - Chrome waits about 3 seconds before it retries a dropped stream. Give the banner's disappearance a timeout of 15 seconds.
 - `/__e2e/drop-streams` drops every open room stream on the instance. A second person's page shows the banner too, and then the message posted meanwhile.
-- Posting over HTTP is the outage's precondition here, since the page under test is disconnected. The `request` fixture posts as Operator, because it carries Operator's cookie. A message under test goes through the composer.
+- `/__e2e/drop-streams` closes the event sockets only. The composer can still post, and `request.post` still answers 201 while the banner is up. The stream delivers that message after it reconnects. The `request` fixture posts as Operator, because it carries Operator's cookie. A message under test goes through the composer.

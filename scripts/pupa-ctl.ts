@@ -7,9 +7,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import {
 	booleanFlags,
+	type CommandName,
+	catalog,
 	check,
 	type Flags,
 	help,
+	helpTopic,
 	isCommand,
 	stringFlags,
 } from "./pupa-ctl/catalog.ts";
@@ -205,17 +208,33 @@ const call = (record: SessionRecord, body: Call) =>
 		outgoing.end(JSON.stringify(body));
 	});
 
-const doctor = async (name: string) => {
+const sayChecks = (
+	json: boolean,
+	checks: { name: string; ok: boolean; detail: string }[],
+) => {
+	const ok = checks.every((check) => check.ok);
+	if (json) say(JSON.stringify({ ok, checks }, null, 2));
+	else {
+		for (const check of checks) {
+			say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+		}
+	}
+	return ok ? 0 : 1;
+};
+
+const doctor = async (name: string, json: boolean) => {
 	const record = readRecord(name);
 	if (record === null) {
 		const left = sessionProcesses(name, ["daemon", "server", "vite"]).length;
 		if (left === 0) {
-			say(`No session named ${name} is running. Any command starts one.`);
+			const detail = `No session named ${name} is running. Any command starts one.`;
+			if (json) return sayChecks(true, [{ name: "session", ok: true, detail }]);
+			say(detail);
 			return 0;
 		}
-		say(
-			`FAIL session: ${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`,
-		);
+		const detail = `${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`;
+		if (json) return sayChecks(true, [{ name: "session", ok: false, detail }]);
+		say(`FAIL session: ${detail}`);
 		return 1;
 	}
 	const status = await readStatus(record);
@@ -270,11 +289,53 @@ const doctor = async (name: string) => {
 				] satisfies [string, boolean, string][])
 			: []),
 	];
-	for (const [label, ok, detail] of checks) {
-		say(`${ok ? "ok  " : "FAIL"} ${label}: ${detail}`);
-	}
-	return checks.every(([, ok]) => ok) ? 0 : 1;
+	return sayChecks(
+		json,
+		checks.map(([label, passed, detail]) => ({
+			name: label,
+			ok: passed,
+			detail,
+		})),
+	);
 };
+
+const cleanupPlan = (name: string) => {
+	const record = readRecord(name);
+	const pid = record?.pid ?? lockHolder(name);
+	const present = (path: string) =>
+		existsSync(path) ? relative(repoRoot, path) : null;
+	return {
+		command: "cleanup",
+		session: name,
+		dryRun: true,
+		changed: false,
+		daemonAnswers: pid !== null && isDaemon(pid, name),
+		wouldStopPids: sessionProcesses(name, ["daemon", "server", "vite"]),
+		wouldDelete: [
+			present(join(sessionDir(name), "data")),
+			present(sessionFile(name)),
+			present(lockFile(name)),
+		].filter((path) => path !== null),
+		wouldKeep: present(join(sessionDir(name), "artifacts")),
+	};
+};
+
+const dryRunPlan = (
+	command: CommandName,
+	args: readonly string[],
+	name: string,
+) =>
+	command === "cleanup"
+		? cleanupPlan(name)
+		: {
+				command,
+				session: name,
+				dryRun: true,
+				changed: false,
+				would: catalog[command].summary,
+				arguments: command === "change-password" ? ["<redacted>"] : [...args],
+				note: "Nothing was opened and nothing was changed.",
+			};
 
 const lockHolder = (name: string) => {
 	try {
@@ -345,6 +406,25 @@ const readArguments = () => {
 const main = async () => {
 	const { values, positionals } = readArguments();
 	const [command, ...args] = positionals;
+	if (values.help === true || command === undefined || command === "help") {
+		if (command === "help" && args.length > 1) {
+			throw new Refusal(
+				"`help` takes one command or one group.\nRun `pupa-ctl help`.",
+			);
+		}
+		const topic =
+			command === "help" ? args[0] : values.help === true ? command : undefined;
+		if (topic === undefined) {
+			say(help());
+			return;
+		}
+		const text = helpTopic(topic);
+		if (text === null) {
+			throw new Refusal(`${topic} is not a command or a group.\n\n${help()}`);
+		}
+		say(text);
+		return;
+	}
 	const named = SessionName.safeParse(
 		values.session ?? process.env.PUPA_CTL_SESSION ?? "default",
 	);
@@ -368,12 +448,10 @@ const main = async () => {
 		const { runDaemon } = await import("./pupa-ctl/daemon.ts");
 		return runDaemon({ name, ...creation });
 	}
-	if (command === undefined || command === "help") {
-		say(help());
-		return;
-	}
 	if (!isCommand(command)) {
-		throw new Refusal(`${command} is not a command.\n\n${help()}`);
+		throw new Refusal(
+			`${command} is not a command.\nRun \`pupa-ctl help\`.\n\n${help()}`,
+		);
 	}
 	const flags: Flags = Object.fromEntries(
 		[...stringFlags, ...booleanFlags].flatMap((flag) => {
@@ -383,8 +461,12 @@ const main = async () => {
 	);
 	const problem = check(command, args, flags);
 	if (problem !== null) throw new Refusal(problem);
+	if (values["dry-run"] === true) {
+		say(JSON.stringify(dryRunPlan(command, args, name), null, 2));
+		return;
+	}
 	if (command === "doctor") {
-		process.exitCode = await doctor(name);
+		process.exitCode = await doctor(name, values.json === true);
 		return;
 	}
 	if (command === "cleanup") {

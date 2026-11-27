@@ -18,7 +18,12 @@ import type { Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
 
 const setupDone = (c: Context) =>
-	fail(c, 409, "setup_done", "This server already has an administrator.");
+	fail(
+		c,
+		409,
+		"setup_done",
+		"This server already has an administrator. Sign in. The server does not create another one.",
+	);
 
 const wrongCurrentPassword = (c: Context) =>
 	fail(c, 401, "invalid_credentials", "The current password is wrong.");

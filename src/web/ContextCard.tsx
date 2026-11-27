@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { PatchContextRequest } from "../shared/api.ts";
 import {
 	type ContextPatch,
@@ -9,11 +9,7 @@ import {
 } from "../shared/context.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { api, errorText } from "./api.ts";
-import {
-	agreementSections,
-	foldedSummary,
-	relatedLine,
-} from "./context-view.ts";
+import { agreementSections } from "./context-view.ts";
 
 type Row = { id: string; value: string };
 
@@ -33,6 +29,13 @@ const tooLong = "这条没有写进去。请把每条写在 500 字以内，并�
 const conflicted =
 	"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。";
 
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+const safariCompositionKeyCode = 229;
+
+const isComposingKey = (event: KeyboardEvent) =>
+	event.isComposing || event.keyCode === safariCompositionKeyCode;
+
 export const ContextCard = ({
 	deliveryId,
 	context,
@@ -45,13 +48,20 @@ export const ContextCard = ({
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const rows = useRef(0);
+	const toggleRef = useRef<HTMLButtonElement>(null);
+	const focusFieldRef = useRef<HTMLTextAreaElement>(null);
+	const editorKind = useRef(editor.kind);
+	const savingRef = useRef(saving);
+	const panelId = useId();
+	editorKind.current = editor.kind;
+	savingRef.current = saving;
 	const nextRow = (value = ""): Row => {
 		rows.current += 1;
 		return { id: `row-${rows.current}`, value };
 	};
 
-	const related = relatedLine(context);
-	const folded = foldedSummary(context, related);
+	const preview = oneLine(context.focus);
+	const written = preview !== "";
 	const sections = agreementSections(context);
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
@@ -66,6 +76,58 @@ export const ContextCard = ({
 		}
 		return "";
 	};
+
+	const closePanel = () => {
+		setOpen(false);
+		setEditor({ kind: "closed" });
+		setError(null);
+		toggleRef.current?.focus();
+	};
+
+	const openPanel = () => {
+		setError(null);
+		if (preview === "") {
+			setEditor({
+				kind: "focus",
+				value: context.focus,
+				base: context.focus,
+			});
+		} else {
+			setEditor({ kind: "closed" });
+		}
+		setOpen(true);
+	};
+
+	useEffect(() => {
+		if (open && editor.kind === "focus") focusFieldRef.current?.focus();
+	}, [open, editor.kind]);
+
+	useEffect(() => {
+		if (!open) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isComposingKey(event)) return;
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (savingRef.current) return;
+			if (
+				document.querySelector("dialog[open], :popover-open, .member-rail") !==
+				null
+			) {
+				return;
+			}
+			event.preventDefault();
+			if (editorKind.current !== "closed") {
+				setEditor({ kind: "closed" });
+				setError(null);
+				toggleRef.current?.focus();
+				return;
+			}
+			setOpen(false);
+			setError(null);
+			toggleRef.current?.focus();
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [open]);
 
 	const save = async (
 		patches: ContextPatch[],
@@ -157,68 +219,93 @@ export const ContextCard = ({
 			aria-label="共享约定"
 			data-expanded={open ? "true" : "false"}
 		>
-			<div className="context-body">
-				<div className="context-section-head">
-					<p className="context-kicker">眼前这一步</p>
-					{editor.kind === "closed" && (
-						<button
-							type="button"
-							className="link-button"
-							aria-label="修改眼前这一步"
-							onClick={() =>
-								setEditor({
-									kind: "focus",
-									value: context.focus,
-									base: context.focus,
-								})
-							}
-						>
-							修改
-						</button>
-					)}
-				</div>
-				{editor.kind === "focus" ? (
-					<form className="context-editor" onSubmit={onFocus}>
-						<label className="field">
-							<span className="sr-only">眼前这一步</span>
-							<textarea
-								className="input"
-								rows={3}
-								value={editor.value}
-								aria-label="眼前这一步"
-								disabled={saving}
-								onChange={(event) => {
-									if (saving) return;
-									setEditor({ ...editor, value: event.target.value });
-								}}
-							/>
-						</label>
-						<EditorActions saving={saving} onCancel={closeEditor} />
-					</form>
-				) : (
-					<>
-						<p
-							className="context-focus"
-							data-empty={context.focus === "" ? "true" : "false"}
-							aria-live="polite"
-						>
-							{context.focus === "" ? "还没有写下眼前这一步" : context.focus}
+			<div className="context-compact" data-busy={saving ? "true" : "false"}>
+				<span className="context-compact-label">共享约定</span>
+				<span
+					className="context-compact-text"
+					data-empty={written ? "false" : "true"}
+					aria-live="polite"
+				>
+					{written ? preview : "还没有写下眼前这一步"}
+				</span>
+				<button
+					ref={toggleRef}
+					type="button"
+					className="context-compact-action"
+					aria-expanded={open}
+					aria-controls={open ? panelId : undefined}
+					disabled={saving}
+					title={written ? preview : undefined}
+					onClick={() => {
+						if (saving) return;
+						if (open) closePanel();
+						else openPanel();
+					}}
+				>
+					{open ? "收起" : written ? "完整约定" : "写一下"}
+				</button>
+			</div>
+			{open && (
+				<div className="context-body" id={panelId}>
+					{error !== null && (
+						<p className="field-error" role="alert">
+							{error}
 						</p>
-						{context.focus === "" && (
+					)}
+					<div className="context-focus-block">
+						<div className="context-section-head">
+							<h2 className="context-label">眼前这一步</h2>
+							{editor.kind === "closed" && (
+								<button
+									type="button"
+									className="link-button"
+									aria-label="修改眼前这一步"
+									onClick={() =>
+										setEditor({
+											kind: "focus",
+											value: context.focus,
+											base: context.focus,
+										})
+									}
+								>
+									修改
+								</button>
+							)}
+						</div>
+						{editor.kind === "focus" ? (
+							<form className="context-editor" onSubmit={onFocus}>
+								<label className="field">
+									<span className="sr-only">眼前这一步</span>
+									<textarea
+										ref={focusFieldRef}
+										className="input"
+										rows={3}
+										value={editor.value}
+										aria-label="眼前这一步"
+										disabled={saving}
+										onChange={(event) => {
+											if (saving) return;
+											setEditor({ ...editor, value: event.target.value });
+										}}
+									/>
+								</label>
+								<EditorActions saving={saving} onCancel={closeEditor} />
+							</form>
+						) : (
+							<p
+								className="context-focus"
+								data-empty={written ? "false" : "true"}
+							>
+								{written ? context.focus : "还没有写下眼前这一步"}
+							</p>
+						)}
+						{!written && (
 							<p className="context-hint">
 								在聊天里发「下一步：…」，也可以在这里改。
 							</p>
 						)}
-					</>
-				)}
-				{!open && editor.kind !== "focus" && related !== null && (
-					<p className="context-related">与此相关：{related.text}</p>
-				)}
-				{!open && editor.kind !== "focus" && folded !== null && (
-					<p className="context-folded">{folded}</p>
-				)}
-				{open &&
-					sections.map((section) => (
+					</div>
+					{sections.map((section) => (
 						<div className="context-section" key={section.id}>
 							<div className="context-section-head">
 								<h2 className="context-label">{section.label}</h2>
@@ -335,28 +422,13 @@ export const ContextCard = ({
 							)}
 						</div>
 					))}
-				{open && context.summary !== "" && editor.kind === "closed" && (
-					<p className="context-summary">整理（仅供阅读）：{context.summary}</p>
-				)}
-			</div>
-			{error !== null && (
-				<p className="field-error" role="alert">
-					{error}
-				</p>
+					{context.summary !== "" && editor.kind === "closed" && (
+						<p className="context-summary">
+							整理（仅供阅读）：{context.summary}
+						</p>
+					)}
+				</div>
 			)}
-			<button
-				type="button"
-				className="button button-block"
-				aria-expanded={open}
-				disabled={saving}
-				onClick={() => {
-					if (saving) return;
-					setOpen((value) => !value);
-					setEditor({ kind: "closed" });
-				}}
-			>
-				{open ? "收起全文" : "查看完整约定"}
-			</button>
 		</section>
 	);
 };
