@@ -2760,6 +2760,10 @@ textarea.input {
 	margin-top: 1px;
 }
 
+.hint-inline.machine-wait {
+	margin: 0 12px 10px 52px;
+}
+
 .fact-badges {
 	display: inline-flex;
 	flex-wrap: wrap;
