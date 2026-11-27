@@ -164,10 +164,7 @@ test("opening the app connects this computer and checks its programs", async ({
 		});
 	await expect.poll(settled, { timeout: 20_000 }).not.toBe("");
 
-	const account = window.getByRole("region", { name: "当前账号" });
-	await account.getByRole("button").first().click();
-	await account.getByRole("button", { name: "我的机器" }).click();
-	const dialog = window.getByRole("dialog", { name: "我的机器" });
+	const dialog = await openMachinesDialog(window);
 	const name = hostname().trim().slice(0, 60) || "这台电脑";
 	const row = dialog.getByRole("listitem").filter({ hasText: name });
 	await expect(row.getByText("在线")).toBeVisible();
