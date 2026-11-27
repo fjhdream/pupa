@@ -75,9 +75,9 @@
 
 ## 契约版本
 
-页面、服务和机器程序之间的约定写在 `src/contract/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
+页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
 
-`src/contract/version.ts` 里有两个版本号，页面一个，机器程序一个。约定变了就把对应的版本号加一，然后运行 `pnpm contract:record`，把新版本的样本录进 `src/contract/fixtures/`。录好的样本不再改。`pnpm check` 会用今天的代码去读每个版本的样本。
+`packages/contract/src/version.ts` 里有两个版本号，页面一个，机器程序一个。约定变了就把对应的版本号加一，然后运行 `pnpm contract:record`，把新版本的样本录进 `packages/contract/src/fixtures/`。录好的样本不再改。`pnpm check` 会用今天的代码去读每个版本的样本。
 
 页面和机器程序的每个请求都带着自己的版本号，请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按版本 1 算。服务在 `src/server/app.ts` 的 `oldestAccepted` 里记着还接受的最老版本。版本更老的请求得到 426 和错误码 `client_outdated`。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestAccepted.web` 之前要先给它们加上。页面这时显示「Pupa 已经更新」和「刷新页面」按钮。机器程序记一条 `machine.outdated` 并退出。
 
@@ -88,7 +88,7 @@
 
 ## 代码结构
 
-- `src/contract/` 是服务端、浏览器和机器程序共用的契约，只依赖 zod。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
+- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约，只依赖 zod。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时：`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。

@@ -1,5 +1,5 @@
-import { DeliveryId } from "../contract/ids.ts";
-import { InviteToken } from "../contract/web-api.ts";
+import { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { InviteToken } from "../../packages/contract/src/web-api.ts";
 
 export type WorkspaceRoute =
 	| { kind: "home" }

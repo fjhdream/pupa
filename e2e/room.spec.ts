@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
-import { Delivery, paths } from "../src/contract/web-api.ts";
+import { Delivery, paths } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import {
 	clickStop,

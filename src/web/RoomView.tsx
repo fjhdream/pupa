@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { humanOf, invitePermission } from "../contract/room.ts";
-import type { Delivery, User } from "../contract/web-api.ts";
+import { humanOf, invitePermission } from "../../packages/contract/src/room.ts";
+import type { Delivery, User } from "../../packages/contract/src/web-api.ts";
 import { AddAgentDialog } from "./AddAgentDialog.tsx";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";

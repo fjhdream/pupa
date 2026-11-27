@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { machinePaths } from "../contract/machine-api.ts";
-import { MachineList, paths } from "../contract/web-api.ts";
+import { machinePaths } from "../../packages/contract/src/machine-api.ts";
+import { MachineList, paths } from "../../packages/contract/src/web-api.ts";
 import {
 	clientFor,
 	collect,

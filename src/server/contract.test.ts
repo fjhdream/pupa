@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newId } from "../contract/ids.ts";
-import { MachineToken, machinePaths } from "../contract/machine-api.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
 import {
 	contractHeader,
 	contractQuery,
 	contractVersion,
-} from "../contract/version.ts";
-import { paths } from "../contract/web-api.ts";
+} from "../../packages/contract/src/version.ts";
+import { paths } from "../../packages/contract/src/web-api.ts";
 import { expectError, startPupa } from "./testing.ts";
 
 const forgedToken = MachineToken.parse(`pmt_${"c".repeat(43)}`);

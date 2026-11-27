@@ -9,7 +9,7 @@ import {
 	utimesSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { desktopIdentity } from "../src/desktop/identity.ts";
@@ -36,13 +36,22 @@ const run = (
 ) => execFileSync(command, args, { cwd, stdio });
 
 const writePayload = (dir: string) => {
-	for (const file of ["package.json", "pnpm-lock.yaml"]) {
+	// The workspace file makes the payload its own workspace root, so pnpm does
+	// not climb into the checkout it was built in.
+	for (const file of [
+		"package.json",
+		"pnpm-lock.yaml",
+		"pnpm-workspace.yaml",
+	]) {
 		cpSync(join(root, file), join(dir, file));
 	}
 	for (const folder of payloadFolders) {
 		cpSync(join(root, folder), join(dir, folder), {
 			recursive: true,
-			filter: (source) => !source.endsWith(".test.ts"),
+			// A package folder brings its development node_modules, whose links
+			// point into this checkout. The payload installs its own.
+			filter: (source) =>
+				!source.endsWith(".test.ts") && basename(source) !== "node_modules",
 		});
 	}
 	run(

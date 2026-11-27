@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { MachineToken } from "../contract/machine-api.ts";
+import { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { createCodexRunner } from "../runtime/runners/codex.ts";

@@ -2,7 +2,7 @@ import {
 	applyContext,
 	type ContextPatch,
 	type SharedContext,
-} from "../contract/context.ts";
+} from "../../packages/contract/src/context.ts";
 import {
 	AgentConfig,
 	type AgentHost,
@@ -12,24 +12,27 @@ import {
 	handleFromName,
 	type Role,
 	type RunFailure,
-} from "../contract/events.ts";
+} from "../../packages/contract/src/events.ts";
 import {
 	type MachineId,
 	type MemberId,
 	type MessageId,
 	newId,
 	type UserId,
-} from "../contract/ids.ts";
-import { parseMentions } from "../contract/mentions.ts";
-import { loosensAccess, runPermissions } from "../contract/permissions.ts";
-import type { Admission } from "../contract/programs.ts";
+} from "../../packages/contract/src/ids.ts";
+import { parseMentions } from "../../packages/contract/src/mentions.ts";
+import {
+	loosensAccess,
+	runPermissions,
+} from "../../packages/contract/src/permissions.ts";
+import type { Admission } from "../../packages/contract/src/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
 	invitePermission,
 	type RoomState,
 	type Run,
-} from "../contract/room.ts";
+} from "../../packages/contract/src/room.ts";
 import type {
 	AddAgentRequest,
 	ContextBase,
@@ -37,7 +40,7 @@ import type {
 	Delivery,
 	Email,
 	User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
 import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 

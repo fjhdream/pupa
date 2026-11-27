@@ -16,11 +16,14 @@ import {
 	modelsFor,
 	type RunnerKind,
 	runnerOrder,
-} from "../contract/events.ts";
-import type { DeliveryId, MachineId } from "../contract/ids.ts";
-import { defaultClaudePermissions } from "../contract/permissions.ts";
-import { admissionOf } from "../contract/programs.ts";
-import type { AgentPlacement, Machine } from "../contract/web-api.ts";
+} from "../../packages/contract/src/events.ts";
+import type { DeliveryId, MachineId } from "../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { admissionOf } from "../../packages/contract/src/programs.ts";
+import type {
+	AgentPlacement,
+	Machine,
+} from "../../packages/contract/src/web-api.ts";
 import {
 	AddAgentPermissions,
 	type PermissionGate,

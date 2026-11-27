@@ -2,18 +2,31 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { ApiError } from "../contract/errors.ts";
-import type { RunStep, TimelineEvent } from "../contract/events.ts";
-import { newId } from "../contract/ids.ts";
-import { MachineToken, machinePaths } from "../contract/machine-api.ts";
+import { ApiError } from "../../packages/contract/src/errors.ts";
+import type {
+	RunStep,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	runPermissions,
-} from "../contract/permissions.ts";
-import { readyReport } from "../contract/programs.ts";
-import { contractHeader, contractVersion } from "../contract/version.ts";
-import { AgentReadinessList, MachineList, paths } from "../contract/web-api.ts";
+} from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	AgentReadinessList,
+	MachineList,
+	paths,
+} from "../../packages/contract/src/web-api.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { AgentRunner, Runners, RunRequest } from "../runtime/runner.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";

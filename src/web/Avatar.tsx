@@ -1,4 +1,4 @@
-import type { Member } from "../contract/events.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
 import { initial } from "./format.ts";
 
 export const Avatar = ({

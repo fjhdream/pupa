@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { paths } from "../contract/web-api.ts";
+import { paths } from "../../packages/contract/src/web-api.ts";
 import { startPupa, tempDir } from "./testing.ts";
 
 test("without a page to serve, the server answers only /api", async (t) => {

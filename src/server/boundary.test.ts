@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { z } from "zod";
-import { newId } from "../contract/ids.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
 import {
 	MachineToken,
 	machineApi,
 	machinePaths,
-} from "../contract/machine-api.ts";
-import { type AnyRoute, pathOf } from "../contract/route.ts";
-import { InviteToken, paths, webApi } from "../contract/web-api.ts";
+} from "../../packages/contract/src/machine-api.ts";
+import { type AnyRoute, pathOf } from "../../packages/contract/src/route.ts";
+import {
+	InviteToken,
+	paths,
+	webApi,
+} from "../../packages/contract/src/web-api.ts";
 import {
 	clientFor,
 	createDelivery,

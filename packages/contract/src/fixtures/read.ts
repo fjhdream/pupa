@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import type { ContractClient } from "../version.ts";
 
-// Reads the wire samples in src/contract/fixtures. Tests use them to check
+// Reads the wire samples in this folder. Tests use them to check
 // that today's code still reads what earlier versions sent and stored.
 const folder = new URL("./", import.meta.url);
 

@@ -2,7 +2,7 @@ import {
 	type ContextPatch,
 	contextLimits,
 	type ListField,
-} from "../contract/context.ts";
+} from "../../packages/contract/src/context.ts";
 
 const sameList = (left: readonly string[], right: readonly string[]) =>
 	left.length === right.length &&

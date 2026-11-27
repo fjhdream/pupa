@@ -31,14 +31,17 @@ import { parseArgs } from "node:util";
 import { chromium, request } from "@playwright/test";
 import pg from "pg";
 import { z } from "zod";
-import { type Member, TimelineEvent } from "../../../../src/contract/events.ts";
-import { DeliveryId } from "../../../../src/contract/ids.ts";
-import { MachineToken } from "../../../../src/contract/machine-api.ts";
+import {
+	type Member,
+	TimelineEvent,
+} from "../../../../packages/contract/src/events.ts";
+import { DeliveryId } from "../../../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../../../packages/contract/src/machine-api.ts";
 import {
 	DeliveryList,
 	paths,
 	Session,
-} from "../../../../src/contract/web-api.ts";
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	askForToken,
 	TokenPromptCancelledError,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextLimits } from "../contract/context.ts";
+import { contextLimits } from "../../packages/contract/src/context.ts";
 import {
 	patchesForList,
 	patchesForText,

@@ -1,8 +1,8 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { CookieOptions } from "hono/utils/cookie";
-import type { UserId } from "../contract/ids.ts";
-import type { User } from "../contract/web-api.ts";
+import type { UserId } from "../../packages/contract/src/ids.ts";
+import type { User } from "../../packages/contract/src/web-api.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
 import { unauthenticated } from "./http.ts";
 import type { Store } from "./store.ts";

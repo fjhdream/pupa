@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Member } from "../contract/events.ts";
-import type { MemberId } from "../contract/ids.ts";
-import type { RoomState } from "../contract/room.ts";
-import type { Delivery } from "../contract/web-api.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
+import type { MemberId } from "../../packages/contract/src/ids.ts";
+import type { RoomState } from "../../packages/contract/src/room.ts";
+import type { Delivery } from "../../packages/contract/src/web-api.ts";
 import { ArrowDownIcon, BotIcon, PlusIcon } from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";

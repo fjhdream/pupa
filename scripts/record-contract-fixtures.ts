@@ -1,5 +1,5 @@
 // Records wire samples for the current contract version:
-// src/contract/fixtures/web/v<N>.json and src/contract/fixtures/machine/v<N>.json.
+// packages/contract/src/fixtures/web/v<N>.json and .../machine/v<N>.json.
 // A file that already exists is never overwritten, because a released
 // version's samples must stay as they were. Run it after raising a version:
 //   pnpm contract:record
@@ -8,13 +8,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { TimelineEvent } from "../src/contract/events.ts";
-import { newId } from "../src/contract/ids.ts";
-import { machineApi } from "../src/contract/machine-api.ts";
-import { defaultClaudePermissions } from "../src/contract/permissions.ts";
-import { readyReport } from "../src/contract/programs.ts";
-import { contractVersion } from "../src/contract/version.ts";
-import { paths, webApi } from "../src/contract/web-api.ts";
+import type { TimelineEvent } from "../packages/contract/src/events.ts";
+import { newId } from "../packages/contract/src/ids.ts";
+import { machineApi } from "../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../packages/contract/src/permissions.ts";
+import { readyReport } from "../packages/contract/src/programs.ts";
+import { contractVersion } from "../packages/contract/src/version.ts";
+import { paths, webApi } from "../packages/contract/src/web-api.ts";
 import {
 	clientFor,
 	collect,
@@ -29,7 +29,7 @@ import {
 } from "../src/server/testing.ts";
 
 const fixtures = fileURLToPath(
-	new URL("../src/contract/fixtures/", import.meta.url),
+	new URL("../packages/contract/src/fixtures/", import.meta.url),
 );
 
 type Samples = Record<string, unknown[]>;

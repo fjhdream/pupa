@@ -3,12 +3,16 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { z } from "zod";
-import { type MachineId, newId, type UserId } from "../contract/ids.ts";
+import {
+	type MachineId,
+	newId,
+	type UserId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	MachineEvent,
 	type MachineToken,
 	machinePaths,
-} from "../contract/machine-api.ts";
+} from "../../packages/contract/src/machine-api.ts";
 import {
 	AgentReadinessList,
 	MachineList,
@@ -16,7 +20,7 @@ import {
 	paths,
 	RevokedMachines,
 	UserList,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
 	type Client,

@@ -1,19 +1,27 @@
-import type { AgentHost, RunnerKind, RunStep } from "../contract/events.ts";
-import type { MachineConnectionId, MachineId, RunId } from "../contract/ids.ts";
+import type {
+	AgentHost,
+	RunnerKind,
+	RunStep,
+} from "../../packages/contract/src/events.ts";
+import type {
+	MachineConnectionId,
+	MachineId,
+	RunId,
+} from "../../packages/contract/src/ids.ts";
 import type {
 	MachineEvent,
 	MachineJob,
 	MachineProgramsReport,
 	MachineResultRequest,
 	MachineStepsRequest,
-} from "../contract/machine-api.ts";
+} from "../../packages/contract/src/machine-api.ts";
 import {
 	type Admission,
 	admissionOf,
 	checkingPrograms,
 	offlinePrograms,
 	programsFromReport,
-} from "../contract/programs.ts";
+} from "../../packages/contract/src/programs.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;

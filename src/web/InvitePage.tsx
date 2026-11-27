@@ -1,11 +1,11 @@
 import { type MouseEvent, useCallback, useEffect, useState } from "react";
-import type { DeliveryId } from "../contract/ids.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
 import type {
 	InviteToken,
 	InviteView,
 	Session,
 	User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { inviteStep, type OpenInvite } from "./invite-step.ts";

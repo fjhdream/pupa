@@ -1,6 +1,13 @@
 import { AsyncResource } from "node:async_hooks";
-import type { EventBody, TimelineEvent } from "../contract/events.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
+import type {
+	EventBody,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import {
+	emptyRoom,
+	type RoomState,
+	reduceRoom,
+} from "../../packages/contract/src/room.ts";
 import type { DeliveryRecord, Store } from "./store.ts";
 
 const detached = new AsyncResource("pupa-room-notify");

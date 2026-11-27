@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RunStep } from "../contract/events.ts";
-import { newId } from "../contract/ids.ts";
-import type { Run, RunStatus } from "../contract/room.ts";
+import type { RunStep } from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import type { Run, RunStatus } from "../../packages/contract/src/room.ts";
 import { elapsedMs, failedToolCount, pairSteps } from "./run-view.ts";
 
 const steps: RunStep[] = [

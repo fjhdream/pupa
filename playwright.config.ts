@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { e2e } from "./e2e/contract.ts";
-import { contractQuery, contractVersion } from "./src/contract/version.ts";
-import { paths } from "./src/contract/web-api.ts";
+import {
+	contractQuery,
+	contractVersion,
+} from "./packages/contract/src/version.ts";
+import { paths } from "./packages/contract/src/web-api.ts";
 
 const live = process.env.PUPA_E2E === "live";
 const port =

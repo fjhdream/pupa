@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newId } from "../contract/ids.ts";
-import { Email, type User } from "../contract/web-api.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { inviteStep, type OpenInvite } from "./invite-step.ts";
 
 const invite = (overrides: Partial<OpenInvite> = {}): OpenInvite => ({

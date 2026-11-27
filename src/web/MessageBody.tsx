@@ -1,5 +1,5 @@
 import Markdown from "react-markdown";
-import type { Member } from "../contract/events.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
 import { markdownOptions } from "./markdown.ts";
 
 export const MessageBody = ({

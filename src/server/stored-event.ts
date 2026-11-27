@@ -1,4 +1,4 @@
-import { EventBody } from "../contract/events.ts";
+import { EventBody } from "../../packages/contract/src/events.ts";
 
 // Events are stored as JSON text and never rewritten. Every read goes through
 // here, so when an event's shape changes, the code that turns an old stored

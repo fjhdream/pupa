@@ -19,7 +19,7 @@ import {
 	defaultCodexPermissions,
 	defaultCursorPermissions,
 	runPermissions,
-} from "../../contract/permissions.ts";
+} from "../../../packages/contract/src/permissions.ts";
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { paths } from "../src/contract/web-api.ts";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, signedOut, test } from "./people.ts";

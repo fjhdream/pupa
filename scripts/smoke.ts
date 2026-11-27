@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { TimelineEvent } from "../src/contract/events.ts";
-import type { DeliveryId, MemberId } from "../src/contract/ids.ts";
+import { TimelineEvent } from "../packages/contract/src/events.ts";
+import type { DeliveryId, MemberId } from "../packages/contract/src/ids.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -15,7 +15,7 @@ import {
 	PostMessageResponse,
 	paths,
 	SignedIn,
-} from "../src/contract/web-api.ts";
+} from "../packages/contract/src/web-api.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
 import { startServer } from "../src/server/start.ts";

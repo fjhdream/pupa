@@ -1,4 +1,4 @@
-import type { ApiErrorCode } from "../contract/errors.ts";
+import type { ApiErrorCode } from "../../packages/contract/src/errors.ts";
 import { isLoopbackHostname, loopbackHostnames } from "../runtime/loopback.ts";
 
 export const reachableFromOtherComputers = (

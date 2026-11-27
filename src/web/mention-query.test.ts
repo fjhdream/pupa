@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Handle, type Member } from "../contract/events.ts";
-import { newId } from "../contract/ids.ts";
-import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { Handle, type Member } from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import {
 	insertMention,
 	mentionQueryAt,

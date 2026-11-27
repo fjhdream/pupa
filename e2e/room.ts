@@ -5,14 +5,14 @@ import {
 	type Page,
 } from "@playwright/test";
 import type { z } from "zod";
-import { ApiError } from "../src/contract/errors.ts";
-import type { DeliveryId } from "../src/contract/ids.ts";
+import { ApiError } from "../packages/contract/src/errors.ts";
+import type { DeliveryId } from "../packages/contract/src/ids.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
 	Delivery,
 	paths,
-} from "../src/contract/web-api.ts";
+} from "../packages/contract/src/web-api.ts";
 
 export const createDelivery = async (
 	request: APIRequestContext,

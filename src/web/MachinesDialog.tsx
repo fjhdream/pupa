@@ -1,11 +1,11 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { runnerOrder } from "../contract/events.ts";
-import type { MachineId } from "../contract/ids.ts";
+import { runnerOrder } from "../../packages/contract/src/events.ts";
+import type { MachineId } from "../../packages/contract/src/ids.ts";
 import type {
 	CreatedMachine,
 	Machine,
 	ProgramStatus,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyBlock, CopyField } from "./CopyField.tsx";
 import { Dialog } from "./Dialog.tsx";

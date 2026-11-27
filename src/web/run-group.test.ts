@@ -5,15 +5,15 @@ import {
 	Handle,
 	type RunOutcome,
 	type RunStep,
-} from "../contract/events.ts";
-import { newId } from "../contract/ids.ts";
-import { defaultClaudePermissions } from "../contract/permissions.ts";
+} from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import {
 	emptyRoom,
 	type Run,
 	type RunStatus,
 	reduceRoom,
-} from "../contract/room.ts";
+} from "../../packages/contract/src/room.ts";
 import {
 	conclusionPlacement,
 	feedEntries,

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { readyReport } from "../contract/programs.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	DesktopReconnect,
 	MachineList,
@@ -20,7 +20,7 @@ import {
 	Session,
 	SignedIn,
 	User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { linkLocalMachine } from "../machine/link.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";

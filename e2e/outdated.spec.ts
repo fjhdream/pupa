@@ -1,4 +1,7 @@
-import { contractHeader, contractVersion } from "../src/contract/version.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../packages/contract/src/version.ts";
 import { expect, test } from "./people.ts";
 
 test("a page the server no longer serves asks to be refreshed, and a refresh recovers", async ({

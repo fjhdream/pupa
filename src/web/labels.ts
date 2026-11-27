@@ -3,8 +3,8 @@ import type {
 	AgentModel,
 	RunFailure,
 	RunnerKind,
-} from "../contract/events.ts";
-import type { ProgramStatus } from "../contract/web-api.ts";
+} from "../../packages/contract/src/events.ts";
+import type { ProgramStatus } from "../../packages/contract/src/web-api.ts";
 import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {

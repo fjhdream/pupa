@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Hono } from "hono";
-import type { TimelineEvent } from "../contract/events.ts";
-import type { DeliveryId } from "../contract/ids.ts";
-import { DeliveryList, paths } from "../contract/web-api.ts";
+import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { DeliveryList, paths } from "../../packages/contract/src/web-api.ts";
 import {
 	clientFor,
 	createDelivery,

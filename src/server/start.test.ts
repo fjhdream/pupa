@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import pg from "pg";
 import { z } from "zod";
-import { paths, Session } from "../contract/web-api.ts";
+import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { startServer } from "./start.ts";

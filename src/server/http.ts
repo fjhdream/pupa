@@ -2,8 +2,11 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import type { ApiError, ApiErrorCode } from "../contract/errors.ts";
-import type { AnyRoute } from "../contract/route.ts";
+import type {
+	ApiError,
+	ApiErrorCode,
+} from "../../packages/contract/src/errors.ts";
+import type { AnyRoute } from "../../packages/contract/src/route.ts";
 import type { Rejection } from "./decisions.ts";
 
 export const fail = (

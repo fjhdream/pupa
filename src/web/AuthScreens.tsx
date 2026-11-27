@@ -11,7 +11,7 @@ import {
 	Email,
 	NewPassword,
 	type User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 

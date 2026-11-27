@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useState } from "react";
-import type { Member, RunFailure } from "../contract/events.ts";
-import type { DeliveryId, MemberId } from "../contract/ids.ts";
-import type { Run } from "../contract/room.ts";
+import type { Member, RunFailure } from "../../packages/contract/src/events.ts";
+import type { DeliveryId, MemberId } from "../../packages/contract/src/ids.ts";
+import type { Run } from "../../packages/contract/src/room.ts";
 import { api, type ClientError, errorText } from "./api.ts";
 import { duration } from "./format.ts";
 import {

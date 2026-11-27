@@ -1,4 +1,4 @@
-import type { RunnerFailure } from "../contract/events.ts";
+import type { RunnerFailure } from "../../packages/contract/src/events.ts";
 
 export class RunnerFailedError extends Error {
 	override name = "RunnerFailedError";

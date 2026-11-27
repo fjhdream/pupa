@@ -1,10 +1,10 @@
 import { type FormEvent, useId, useState } from "react";
-import type { DeliveryId } from "../contract/ids.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
 import {
 	type CreatedInvite,
 	Email,
 	invitePagePath,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyField } from "./CopyField.tsx";
 import { Dialog } from "./Dialog.tsx";

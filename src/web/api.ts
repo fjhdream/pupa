@@ -1,15 +1,29 @@
 import { z } from "zod";
-import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
-import type { DeliveryId, MachineId, RunId, UserId } from "../contract/ids.ts";
+import {
+	ApiError,
+	type ApiErrorCode,
+} from "../../packages/contract/src/errors.ts";
+import type {
+	DeliveryId,
+	MachineId,
+	RunId,
+	UserId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	type AnyRoute,
 	type BodyOf,
 	fillPattern,
 	type ParamsOf,
 	type ReplyOf,
-} from "../contract/route.ts";
-import { contractHeader, contractVersion } from "../contract/version.ts";
-import { type InviteToken, webApi } from "../contract/web-api.ts";
+} from "../../packages/contract/src/route.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	type InviteToken,
+	webApi,
+} from "../../packages/contract/src/web-api.ts";
 
 const UnknownApiError = z.object({
 	error: z.object({ code: z.string(), message: z.string().min(1) }),

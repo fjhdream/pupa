@@ -7,21 +7,30 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
-import { type RunOutcome, TimelineEvent } from "../contract/events.ts";
+import {
+	ApiError,
+	type ApiErrorCode,
+} from "../../packages/contract/src/errors.ts";
+import {
+	type RunOutcome,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
 	MachineConnectionId,
 	type MemberId,
 	type RunId,
-} from "../contract/ids.ts";
+} from "../../packages/contract/src/ids.ts";
 import {
 	type MachineToken,
 	machineConnectionHeader,
 	machinePaths,
-} from "../contract/machine-api.ts";
-import { readyReport } from "../contract/programs.ts";
-import { contractHeader, contractVersion } from "../contract/version.ts";
+} from "../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -35,7 +44,7 @@ import {
 	SignedIn,
 	SignedUpWithInvite,
 	type User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";

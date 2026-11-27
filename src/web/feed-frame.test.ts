@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newId } from "../contract/ids.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
 import { readFeedFrame } from "./feed-frame.ts";
 
 const envelope = {

@@ -1,10 +1,17 @@
 import { useEffect, useSyncExternalStore } from "react";
-import type { TimelineEvent } from "../contract/events.ts";
-import type { DeliveryId, UserId } from "../contract/ids.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
-import { pathOf } from "../contract/route.ts";
-import { contractQuery, contractVersion } from "../contract/version.ts";
-import { webApi } from "../contract/web-api.ts";
+import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import type { DeliveryId, UserId } from "../../packages/contract/src/ids.ts";
+import {
+	emptyRoom,
+	type RoomState,
+	reduceRoom,
+} from "../../packages/contract/src/room.ts";
+import { pathOf } from "../../packages/contract/src/route.ts";
+import {
+	contractQuery,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import { webApi } from "../../packages/contract/src/web-api.ts";
 import { confirmAccount } from "./api.ts";
 import { readFeedFrame } from "./feed-frame.ts";
 

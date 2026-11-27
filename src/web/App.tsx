@@ -5,8 +5,8 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import type { DeliveryId } from "../contract/ids.ts";
-import type { Session, User } from "../contract/web-api.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import type { Session, User } from "../../packages/contract/src/web-api.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
 import {
 	api,

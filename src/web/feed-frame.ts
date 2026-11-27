@@ -1,5 +1,8 @@
-import { EventEnvelope, type TimelineEvent } from "../contract/events.ts";
-import { webApi } from "../contract/web-api.ts";
+import {
+	EventEnvelope,
+	type TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import { webApi } from "../../packages/contract/src/web-api.ts";
 
 // What the room feed makes of one frame. A frame with a valid envelope but a
 // body this page cannot read comes from a newer server: the page skips it,

@@ -1,5 +1,5 @@
-import type { Member } from "../contract/events.ts";
-import type { MemberId } from "../contract/ids.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
+import type { MemberId } from "../../packages/contract/src/ids.ts";
 
 export type MentionQuery = { start: number; end: number; query: string };
 

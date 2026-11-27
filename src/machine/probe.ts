@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
-import { type RunnerKind, runnerOrder } from "../contract/events.ts";
+import {
+	type RunnerKind,
+	runnerOrder,
+} from "../../packages/contract/src/events.ts";
 import type {
 	MachineProgramsReport,
 	ProgramProbe,
-} from "../contract/machine-api.ts";
+} from "../../packages/contract/src/machine-api.ts";
 import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,

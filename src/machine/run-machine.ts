@@ -1,8 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
-import type { RunStep } from "../contract/events.ts";
-import type { RunId } from "../contract/ids.ts";
-import { MachineConnectionId } from "../contract/ids.ts";
+import {
+	ApiError,
+	type ApiErrorCode,
+} from "../../packages/contract/src/errors.ts";
+import type { RunStep } from "../../packages/contract/src/events.ts";
+import type { RunId } from "../../packages/contract/src/ids.ts";
+import { MachineConnectionId } from "../../packages/contract/src/ids.ts";
 import {
 	MachineEvent,
 	type MachineJob,
@@ -12,9 +15,12 @@ import {
 	type MachineToken,
 	machineConnectionHeader,
 	machinePaths,
-} from "../contract/machine-api.ts";
-import { runPermissions } from "../contract/permissions.ts";
-import { contractHeader, contractVersion } from "../contract/version.ts";
+} from "../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../packages/contract/src/permissions.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
 import { hidingWorkspace, type Runners } from "../runtime/runner.ts";

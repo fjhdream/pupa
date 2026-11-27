@@ -4,7 +4,7 @@ import {
 	MachineList,
 	paths,
 	Session,
-} from "../src/contract/web-api.ts";
+} from "../packages/contract/src/web-api.ts";
 import {
 	accountMenu,
 	accountRegion,

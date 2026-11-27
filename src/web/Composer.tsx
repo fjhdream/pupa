@@ -7,8 +7,8 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { Member } from "../contract/events.ts";
-import type { DeliveryId, MemberId } from "../contract/ids.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
+import type { DeliveryId, MemberId } from "../../packages/contract/src/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";

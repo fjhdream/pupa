@@ -1,5 +1,8 @@
-import type { AgentModel, RunStep } from "../contract/events.ts";
-import type { RunPermissions } from "../contract/permissions.ts";
+import type {
+	AgentModel,
+	RunStep,
+} from "../../packages/contract/src/events.ts";
+import type { RunPermissions } from "../../packages/contract/src/permissions.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
 

@@ -9,9 +9,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { MachineId, newId, UserId } from "../contract/ids.ts";
-import { MachineToken } from "../contract/machine-api.ts";
-import type { User } from "../contract/web-api.ts";
+import { MachineId, newId, UserId } from "../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../packages/contract/src/machine-api.ts";
+import type { User } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import { hashToken, newToken } from "./auth.ts";
 import type { SessionKey } from "./sessions.ts";

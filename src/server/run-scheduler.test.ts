@@ -5,12 +5,16 @@ import type {
 	AgentMember,
 	HumanMember,
 	TimelineEvent,
-} from "../contract/events.ts";
-import { Handle } from "../contract/events.ts";
-import { type MemberId, newId, type RunId } from "../contract/ids.ts";
-import type { MachineJob } from "../contract/machine-api.ts";
-import { defaultClaudePermissions } from "../contract/permissions.ts";
-import { emptyRoom, reduceRoom } from "../contract/room.ts";
+} from "../../packages/contract/src/events.ts";
+import { Handle } from "../../packages/contract/src/events.ts";
+import {
+	type MemberId,
+	newId,
+	type RunId,
+} from "../../packages/contract/src/ids.ts";
+import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";

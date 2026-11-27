@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { machineApi } from "../contract/machine-api.ts";
+import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
 	type ContractClient,
 	type ContractWindows,
@@ -12,7 +12,7 @@ import {
 	contractVersion,
 	skewOf,
 	versionOf,
-} from "../contract/version.ts";
+} from "../../packages/contract/src/version.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import {

@@ -6,11 +6,15 @@ import {
 	Handle,
 	type HumanMember,
 	type Message,
-} from "../contract/events.ts";
-import { newId } from "../contract/ids.ts";
-import { defaultClaudePermissions } from "../contract/permissions.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
-import type { Delivery } from "../contract/web-api.ts";
+} from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import {
+	emptyRoom,
+	type RoomState,
+	reduceRoom,
+} from "../../packages/contract/src/room.ts";
+import type { Delivery } from "../../packages/contract/src/web-api.ts";
 import { buildRunPrompt } from "./prompt.ts";
 
 const ana: HumanMember = {

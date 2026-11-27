@@ -1,14 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { openingFocus } from "../contract/context.ts";
-import type { DeliveryId } from "../contract/ids.ts";
-import { newId } from "../contract/ids.ts";
+import { openingFocus } from "../../packages/contract/src/context.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
 import type {
 	CreateDeliveryRequest,
 	Delivery,
 	User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import {
 	abandonUnfinishedRuns,

@@ -1,5 +1,5 @@
-import type { Member } from "../contract/events.ts";
-import { parseMentions } from "../contract/mentions.ts";
+import type { Member } from "../../packages/contract/src/events.ts";
+import { parseMentions } from "../../packages/contract/src/mentions.ts";
 
 export const firstMentionBlock = (
 	body: string,

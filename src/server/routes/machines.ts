@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { MachineId, newId, RunId } from "../../contract/ids.ts";
+import { MachineId, newId, RunId } from "../../../packages/contract/src/ids.ts";
 import {
 	MachineProgramsReport,
 	MachineResultRequest,
@@ -8,14 +8,14 @@ import {
 	MachineToken,
 	machineApi,
 	machineConnectionHeader,
-} from "../../contract/machine-api.ts";
+} from "../../../packages/contract/src/machine-api.ts";
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
 	type Machine,
 	type MachineList,
 	webApi,
-} from "../../contract/web-api.ts";
+} from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {

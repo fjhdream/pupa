@@ -4,14 +4,21 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
-import { EventEnvelope, type TimelineEvent } from "../contract/events.ts";
-import { DeliveryId, MachineId, UserId } from "../contract/ids.ts";
+import {
+	EventEnvelope,
+	type TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import {
+	DeliveryId,
+	MachineId,
+	UserId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	Delivery,
 	DisplayName,
 	Email,
 	type User,
-} from "../contract/web-api.ts";
+} from "../../packages/contract/src/web-api.ts";
 import { readStoredEvent } from "./stored-event.ts";
 
 // Rooms, the run scheduler, and machine connections live in this process.

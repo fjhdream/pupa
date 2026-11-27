@@ -13,7 +13,7 @@ import {
 	test,
 } from "@playwright/test";
 import { z } from "zod";
-import { paths } from "../src/contract/web-api.ts";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { accountMenu, openAccountMenu, openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";

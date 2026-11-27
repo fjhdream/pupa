@@ -4,20 +4,20 @@ import type {
 	HumanMember,
 	Member,
 	TimelineEvent,
-} from "../../contract/events.ts";
+} from "../../../packages/contract/src/events.ts";
 import {
 	DeliveryId,
 	type MachineId,
 	type MemberId,
 	RunId,
-} from "../../contract/ids.ts";
+} from "../../../packages/contract/src/ids.ts";
 import {
 	type Admission,
 	admissionOf,
 	blocksMention,
 	type MachinePresence,
-} from "../../contract/programs.ts";
-import { humanOf } from "../../contract/room.ts";
+} from "../../../packages/contract/src/programs.ts";
+import { humanOf } from "../../../packages/contract/src/room.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -31,7 +31,7 @@ import {
 	type PostMessageResponse,
 	type User,
 	webApi,
-} from "../../contract/web-api.ts";
+} from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {

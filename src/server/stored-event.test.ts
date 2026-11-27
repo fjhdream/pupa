@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recordedVersions, webFixture } from "../contract/fixtures/read.ts";
+import {
+	recordedVersions,
+	webFixture,
+} from "../../packages/contract/src/fixtures/read.ts";
 import { readStoredEvent } from "./stored-event.ts";
 
 test("every event any version ever recorded still reads from storage", () => {
