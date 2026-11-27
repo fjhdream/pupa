@@ -4,7 +4,7 @@ import type {
 	ProgramProbe,
 	ProgramStatus,
 } from "./api.ts";
-import type { AgentMember, Member, RunnerKind } from "./events.ts";
+import type { Member, RunnerKind } from "./events.ts";
 import { parseMentions } from "./mentions.ts";
 
 const programTitle = {
@@ -106,16 +106,20 @@ export const admissionOf = (
 	}
 };
 
+export type BlockedAdmission = Exclude<Admission, { kind: "ready" }>;
+
+export const blocksMention = (
+	admission: Admission,
+): admission is BlockedAdmission => admission.kind !== "ready";
+
 export const mentionBlock = (
 	members: readonly Member[],
 	body: string,
-	admissionFor: (agent: AgentMember) => Admission,
+	admissions: ReadonlyMap<string, Admission>,
 ): string | null => {
 	for (const id of parseMentions(body, members)) {
-		const member = members.find((candidate) => candidate.id === id);
-		if (member?.kind !== "agent") continue;
-		const admission = admissionFor(member);
-		if (admission.kind === "checking" || admission.kind === "not-ready") {
+		const admission = admissions.get(id);
+		if (admission !== undefined && blocksMention(admission)) {
 			return admission.hint;
 		}
 	}

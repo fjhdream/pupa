@@ -300,6 +300,7 @@ export const AgentReadinessList = z.object({
 	blocked: z.array(
 		z.object({
 			memberId: MemberId,
+			state: z.enum(["revoked", "offline", "checking", "not-ready"]),
 			hint: z.string().min(1).max(400),
 		}),
 	),

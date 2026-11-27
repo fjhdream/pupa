@@ -15,6 +15,7 @@ import {
 	eventually,
 	expectError,
 	finishedRuns,
+	hasMessage,
 	inviteToJoin,
 	json,
 	listen,
@@ -29,7 +30,13 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { ApiError, MachineList, MachineToken, paths } from "../shared/api.ts";
+import {
+	AgentReadinessList,
+	ApiError,
+	MachineList,
+	MachineToken,
+	paths,
+} from "../shared/api.ts";
 import type { RunStep, TimelineEvent } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
 import { readyReport } from "../shared/programs.ts";
@@ -231,21 +238,52 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 	);
 });
 
-test("a machine agent whose machine is not connected fails with the machine's name", async (t) => {
-	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+test("an agent on a stopped or revoked machine shows why and cannot be mentioned", async (t) => {
+	const { ana, delivery, machine, connect, online, machineAgent } =
+		await setUp(t);
 	const running = connect(createScriptedRunner());
 	await online(true);
-	await machineAgent();
+	const agentId = await machineAgent();
+	const readiness = async () =>
+		AgentReadinessList.parse(
+			await json(await ana.client.get(paths.agentReadiness(delivery.id))),
+		).blocked;
+	const refused = async (body: string) => {
+		const sent = await ana.client.post(paths.messages(delivery.id), { body });
+		assert.equal(sent.status, 409);
+		const { error } = ApiError.parse(await json(sent));
+		assert.equal(error.code, "program_not_ready");
+		return error.message;
+	};
+	assert.deepEqual(await readiness(), []);
+
 	await running.stop();
 	await online(false);
+	const [offline] = await readiness();
+	assert.equal(offline?.memberId, agentId);
+	assert.equal(offline?.state, "offline");
+	assert.match(offline?.hint ?? "", /「Ana's laptop」还没连上/);
+	assert.equal(await refused("@claude anyone there?"), offline?.hint);
 
-	await say(ana.client, delivery.id, "@claude anyone there?");
-	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(
+		(await ana.client.delete(paths.machine(machine.id))).status,
+		204,
+	);
+	const [revoked] = await readiness();
+	assert.equal(revoked?.memberId, agentId);
+	assert.equal(revoked?.state, "revoked");
+	assert.match(revoked?.hint ?? "", /「Ana's laptop」已经撤销/);
+	assert.equal(await refused("@claude still there?"), revoked?.hint);
 
-	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
-		kind: "failed",
-		failure: { reason: "machine-offline", machineName: "Ana's laptop" },
-	});
+	const plain = await say(ana.client, delivery.id, "nobody to ask");
+	const events = await readEvents(ana.client, delivery.id, hasMessage(plain));
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "message.posted" ? [event.message.body] : [],
+		),
+		["nobody to ask"],
+	);
+	assert.deepEqual(queuedRunIds(events), []);
 });
 
 test("a codex job on a machine is dispatched to the codex runner", async (t) => {
