@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import { Handle, type Member } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import { markdownOptions } from "./markdown.ts";
 
 const claude: Member = {
@@ -16,6 +17,7 @@ const claude: Member = {
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
+		permissions: defaultClaudePermissions,
 	},
 };
 

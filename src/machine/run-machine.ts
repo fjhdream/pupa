@@ -18,6 +18,7 @@ import {
 import type { RunStep } from "../shared/events.ts";
 import type { RunId } from "../shared/ids.ts";
 import { MachineConnectionId } from "../shared/ids.ts";
+import { runPermissions } from "../shared/permissions.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -345,6 +346,7 @@ export const runMachine = async ({
 				systemPrompt: job.systemPrompt,
 				workspaceDir: job.workspaceDir,
 				model: job.agent.model,
+				permissions: runPermissions(job.agent),
 				signal: jobSignal,
 			},
 			(step) => {

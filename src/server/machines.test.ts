@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MachineEvent } from "../shared/api.ts";
 import { type MachineId, newId } from "../shared/ids.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+} from "../shared/permissions.ts";
 import { readyReport } from "../shared/programs.ts";
 import {
 	createMachineHub,
@@ -16,7 +20,11 @@ const claudeJob = () => ({
 	prompt: "hello",
 	systemPrompt: "",
 	workspaceDir: "/work/delivery",
-	agent: { runner: "claude-code" as const, model: "claude-haiku-5-5" as const },
+	agent: {
+		runner: "claude-code" as const,
+		model: "claude-haiku-5-5" as const,
+		permissions: defaultClaudePermissions,
+	},
 });
 
 const codexJob = () => ({
@@ -24,7 +32,11 @@ const codexJob = () => ({
 	prompt: "hello",
 	systemPrompt: "",
 	workspaceDir: "/work/delivery",
-	agent: { runner: "codex" as const, model: "gpt-6.2-sol" as const },
+	agent: {
+		runner: "codex" as const,
+		model: "gpt-6.2-sol" as const,
+		permissions: defaultCodexPermissions,
+	},
 });
 
 const link = () => {

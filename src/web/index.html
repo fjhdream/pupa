@@ -17,6 +17,23 @@
 			href="/icon-dark.svg"
 			media="(prefers-color-scheme: dark)"
 		/>
+		<script>
+			(() => {
+				const name = "pupa.theme";
+				let choice = null;
+				try {
+					choice = document.cookie
+						.split("; ")
+						.find((cookie) => cookie.startsWith(`${name}=`))
+						?.slice(name.length + 1);
+				} catch {}
+				const dark =
+					choice === "dark" ||
+					(choice !== "light" &&
+						matchMedia("(prefers-color-scheme: dark)").matches);
+				document.documentElement.dataset.theme = dark ? "dark" : "light";
+			})();
+		</script>
 	</head>
 	<body>
 		<div id="root"></div>

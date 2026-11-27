@@ -1,4 +1,10 @@
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useCallback,
+	useId,
+	useState,
+} from "react";
 import type { AgentPlacement, Machine } from "../shared/api.ts";
 import {
 	type AgentModel,
@@ -13,7 +19,12 @@ import {
 	runnerOrder,
 } from "../shared/events.ts";
 import type { DeliveryId, MachineId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import { admissionOf } from "../shared/programs.ts";
+import {
+	AddAgentPermissions,
+	type PermissionGate,
+} from "./AddAgentPermissions.tsx";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
@@ -238,6 +249,17 @@ export const AddAgentDialog = ({
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
+	const [permissions, setPermissions] = useState<PermissionGate>({
+		runner: "claude-code",
+		blocked: false,
+		acceptsRisk: false,
+		permissions: defaultClaudePermissions,
+	});
+	const onPermissions = useCallback((gate: PermissionGate) => {
+		setPermissions((current) =>
+			JSON.stringify(current) === JSON.stringify(gate) ? current : gate,
+		);
+	}, []);
 
 	const myMachines = readyMachines(machines);
 	const serverAllowed = canUseServer && runner === "claude-code";
@@ -269,24 +291,59 @@ export const AddAgentDialog = ({
 			: null;
 
 	const requestBody = () => {
-		if (placement === null) return null;
+		if (
+			placement === null ||
+			permissions.blocked ||
+			permissions.permissions === null ||
+			permissions.runner !== runner
+		) {
+			return null;
+		}
 		const displayName = name;
-		if (runner === "claude-code") {
+		const acceptsRisk = permissions.acceptsRisk
+			? ({ acceptsRisk: true } as const)
+			: {};
+		if (runner === "claude-code" && permissions.runner === "claude-code") {
 			const chosen = ClaudeModel.safeParse(model);
 			return chosen.success
-				? { handle, displayName, runner, model: chosen.data, host: placement }
+				? {
+						handle,
+						displayName,
+						runner,
+						model: chosen.data,
+						host: placement,
+						permissions: permissions.permissions,
+						...acceptsRisk,
+					}
 				: null;
 		}
 		if (placement.kind !== "machine") return null;
-		if (runner === "codex") {
+		if (runner === "codex" && permissions.runner === "codex") {
 			const chosen = CodexModel.safeParse(model);
 			return chosen.success
-				? { handle, displayName, runner, model: chosen.data, host: placement }
+				? {
+						handle,
+						displayName,
+						runner,
+						model: chosen.data,
+						host: placement,
+						permissions: permissions.permissions,
+						...acceptsRisk,
+					}
 				: null;
 		}
+		if (runner !== "cursor" || permissions.runner !== "cursor") return null;
 		const chosen = CursorModel.safeParse(model);
 		return chosen.success
-			? { handle, displayName, runner, model: chosen.data, host: placement }
+			? {
+					handle,
+					displayName,
+					runner,
+					model: chosen.data,
+					host: placement,
+					permissions: permissions.permissions,
+					...acceptsRisk,
+				}
 			: null;
 	};
 
@@ -457,6 +514,7 @@ export const AddAgentDialog = ({
 						}
 					/>
 				)}
+				<AddAgentPermissions runner={runner} onChange={onPermissions} />
 				{error !== null && !handleTaken && (
 					<p className="form-error" role="alert">
 						{addErrorText(error)}
@@ -475,6 +533,8 @@ export const AddAgentDialog = ({
 							handleMalformed ||
 							placement === null ||
 							programHint !== null ||
+							permissions.blocked ||
+							permissions.runner !== runner ||
 							pending
 						}
 					>

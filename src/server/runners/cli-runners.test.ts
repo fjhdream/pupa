@@ -11,15 +11,21 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+	defaultCursorPermissions,
+	runPermissions,
+} from "../../shared/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
-import { type Isolation, scratchDirFor } from "./confine.ts";
+import { agentTools, type Isolation, scratchDirFor } from "./confine.ts";
 import { createCursorRunner } from "./cursor.ts";
 
 const request = (model: RunRequest["model"]): RunRequest => ({
@@ -1035,4 +1041,249 @@ test("a missing cursor command fails the run and names Cursor", async () => {
 			return true;
 		},
 	);
+});
+
+const finished = JSON.stringify({
+	type: "result",
+	subtype: "success",
+	is_error: false,
+	result: "ok",
+});
+
+const withoutFiles = (args: readonly string[]) =>
+	args.map((arg, index, all) =>
+		all[index - 1] === "--settings" ||
+		all[index - 1] === "--append-system-prompt-file"
+			? "<file>"
+			: arg,
+	);
+
+test("stored default permissions launch each program with today's arguments", async () => {
+	const root = workspace();
+	const claude = scripted([finished]);
+	const claudeStored = scripted([finished]);
+	const codex = scripted([
+		JSON.stringify({ type: "turn.completed" }),
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "ok" },
+		}),
+	]);
+	const cursor = scripted([finished]);
+	try {
+		await createClaudeCodeRunner(isolation, { run: claude.run })(
+			{ ...request("claude-haiku-5-5"), workspaceDir: root, systemPrompt: "" },
+			() => {},
+		);
+		await createClaudeCodeRunner(isolation, { run: claudeStored.run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+				permissions: runPermissions({
+					runner: "claude-code",
+					permissions: defaultClaudePermissions,
+				}),
+			},
+			() => {},
+		);
+		assert.deepEqual(
+			withoutFiles(claude.seen.args),
+			withoutFiles(claudeStored.seen.args),
+		);
+		assert.deepEqual(claude.seen.args.slice(0, 15), [
+			"--print",
+			"--output-format",
+			"stream-json",
+			"--verbose",
+			"--permission-mode",
+			"auto",
+			"--permission-prompts",
+			"none",
+			"--no-session-persistence",
+			"--strict-mcp-config",
+			"--setting-sources=",
+			"--tools",
+			agentTools.join(","),
+			"--model",
+			"claude-haiku-5-5",
+		]);
+		assert.equal(claude.seen.args[15], "--settings");
+
+		await createCodexRunner({ run: codex.run })(
+			{
+				...request("gpt-6.2-sol"),
+				permissions: runPermissions({
+					runner: "codex",
+					permissions: defaultCodexPermissions,
+				}),
+			},
+			() => {},
+		);
+		assert.deepEqual(codex.seen.args, [
+			"--ask-for-approval",
+			"never",
+			"exec",
+			"--json",
+			"--color",
+			"never",
+			"--sandbox",
+			"workspace-write",
+			"--ignore-user-config",
+			"--ignore-rules",
+			"--skip-git-repo-check",
+			"--ephemeral",
+			"--cd",
+			"/work/app",
+			"--model",
+			"gpt-6.2-sol",
+			"-",
+		]);
+
+		await createCursorRunner({ run: cursor.run })(
+			{
+				...request("grok-4.7"),
+				permissions: runPermissions({
+					runner: "cursor",
+					permissions: defaultCursorPermissions,
+				}),
+			},
+			() => {},
+		);
+		assert.deepEqual(cursor.seen.args, [
+			"--print",
+			"--output-format",
+			"stream-json",
+			"--sandbox",
+			"enabled",
+			"--model",
+			"grok-4.7",
+		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a stored permission replaces only that program's flag", async () => {
+	const root = workspace();
+	let settingsText = "";
+	const claude = scripted([finished]);
+	const readSettings: CommandRun = async (options) => {
+		const settingsPath =
+			options.args[options.args.indexOf("--settings") + 1] ?? "";
+		settingsText = readFileSync(settingsPath, "utf8");
+		return claude.run(options);
+	};
+	const codex = scripted([
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "ok" },
+		}),
+	]);
+	const cursor = scripted([finished]);
+	try {
+		await createClaudeCodeRunner(
+			{ ...isolation, allowRead: ["/opt/shared"] },
+			{
+				run: readSettings,
+				env: {
+					...process.env,
+					NPM_TOKEN: "secret",
+					OTHER_SECRET: "hidden",
+				},
+			},
+		)(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+				permissions: runPermissions({
+					runner: "claude-code",
+					permissions: {
+						...defaultClaudePermissions,
+						permissionMode: "plan",
+						allowRead: ["~/datasets"],
+						allowDomains: ["registry.example.com"],
+						allowEnv: ["NPM_TOKEN"],
+					},
+				}),
+			},
+			() => {},
+		);
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-mode") + 1],
+			"plan",
+		);
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-prompts") + 1],
+			"none",
+		);
+		const settings = JSON.parse(settingsText);
+		assert.equal(settings.sandbox.enabled, true);
+		assert.equal(settings.sandbox.failIfUnavailable, true);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		assert.ok(settings.sandbox.filesystem.allowRead.includes("/opt/shared"));
+		assert.ok(
+			settings.sandbox.filesystem.allowRead.includes(
+				join(homedir(), "datasets"),
+			),
+		);
+		assert.ok(
+			settings.sandbox.network.allowedDomains.includes("registry.example.com"),
+		);
+		const hidden = settings.sandbox.credentials.envVars.map(
+			(entry: { name: string }) => entry.name,
+		);
+		assert.equal(hidden.includes("NPM_TOKEN"), false);
+		assert.equal(hidden.includes("OTHER_SECRET"), true);
+
+		await createCodexRunner({ run: codex.run })(
+			{
+				...request("gpt-6.2-sol"),
+				permissions: runPermissions({
+					runner: "codex",
+					permissions: {
+						...defaultCodexPermissions,
+						sandbox: "danger-full-access",
+					},
+				}),
+			},
+			() => {},
+		);
+		assert.equal(
+			codex.seen.args[codex.seen.args.indexOf("--sandbox") + 1],
+			"danger-full-access",
+		);
+		assert.equal(
+			codex.seen.args[codex.seen.args.indexOf("--ask-for-approval") + 1],
+			"never",
+		);
+		assert.equal(
+			codex.seen.args.includes("--dangerously-bypass-approvals-and-sandbox"),
+			false,
+		);
+
+		await createCursorRunner({ run: cursor.run })(
+			{
+				...request("grok-4.7"),
+				permissions: runPermissions({
+					runner: "cursor",
+					permissions: { sandbox: "disabled", force: true },
+				}),
+			},
+			() => {},
+		);
+		assert.deepEqual(cursor.seen.args, [
+			"--print",
+			"--output-format",
+			"stream-json",
+			"--sandbox",
+			"disabled",
+			"--force",
+			"--model",
+			"grok-4.7",
+		]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

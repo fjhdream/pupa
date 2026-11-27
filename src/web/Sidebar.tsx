@@ -14,6 +14,8 @@ import {
 	UsersIcon,
 } from "./icons.tsx";
 import { deliveryHref } from "./route.ts";
+import { chooseTheme, useThemeChoice } from "./theme.ts";
+import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
 
 export type AccountDialog = "machines" | "password" | "users";
 
@@ -31,6 +33,36 @@ const opensElsewhere = (event: MouseEvent) =>
 
 const hideMenu = (menu: HTMLElement | null) => {
 	if (menu?.matches(":popover-open")) menu.hidePopover();
+};
+
+const themeLabels: Record<ThemeChoice, string> = {
+	system: "跟随系统",
+	light: "日间",
+	dark: "夜间",
+};
+
+const ThemePicker = () => {
+	const current = useThemeChoice();
+	const name = useId();
+	return (
+		<fieldset className="theme-picker">
+			<legend className="theme-picker-label">外观</legend>
+			<div className="segmented">
+				{themeChoices.map((choice) => (
+					<label key={choice} className="segmented-option">
+						<input
+							type="radio"
+							name={name}
+							value={choice}
+							checked={choice === current}
+							onChange={() => chooseTheme(choice)}
+						/>
+						{themeLabels[choice]}
+					</label>
+				))}
+			</div>
+		</fieldset>
+	);
 };
 
 const Account = ({
@@ -111,6 +143,8 @@ const Account = ({
 						用户
 					</button>
 				)}
+				<hr className="account-menu-rule" />
+				<ThemePicker />
 				<hr className="account-menu-rule" />
 				<button
 					type="button"

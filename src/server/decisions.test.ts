@@ -9,6 +9,10 @@ import {
 	type RunFailure,
 } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+} from "../shared/permissions.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import {
 	abandonUnfinishedRuns,
@@ -190,6 +194,7 @@ test("adding an agent emits its member.joined with its host", () => {
 						machineId: machine.id,
 						machineName: "laptop",
 					},
+					permissions: defaultClaudePermissions,
 				},
 			},
 		},
@@ -236,6 +241,7 @@ test("a codex agent is placed on the caller's machine", () => {
 						machineId: machine.id,
 						machineName: "laptop",
 					},
+					permissions: defaultCodexPermissions,
 				},
 			},
 		},
@@ -268,6 +274,121 @@ test("only an administrator places an agent on the server, whatever their role",
 	assert.equal(bo.role, "member");
 	assert.ok(
 		addAgent(room, { member: bo, isAdmin: true }, onServer, () => undefined).ok,
+	);
+});
+
+test("a loosening permission is stored only after it is confirmed", () => {
+	const request = {
+		handle: Handle.parse("claude"),
+		displayName: "Claude",
+		runner: "claude-code" as const,
+		model: "claude-haiku-5-5" as const,
+		host: { kind: "server" as const },
+		permissions: {
+			...defaultClaudePermissions,
+			permissionMode: "bypassPermissions" as const,
+		},
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: true }, request, () => undefined),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	const confirmed = addAgent(
+		room,
+		{ member: ana, isAdmin: true },
+		{ ...request, acceptsRisk: true },
+		() => undefined,
+	);
+	assert.ok(confirmed.ok);
+	assert.equal(confirmed.events[0]?.kind, "member.joined");
+	if (confirmed.events[0]?.kind !== "member.joined") return;
+	assert.equal(confirmed.events[0].member.kind, "agent");
+	if (confirmed.events[0].member.kind !== "agent") return;
+	assert.equal(confirmed.events[0].member.agent.runner, "claude-code");
+	if (confirmed.events[0].member.agent.runner !== "claude-code") return;
+	assert.equal(
+		confirmed.events[0].member.agent.permissions?.permissionMode,
+		"bypassPermissions",
+	);
+});
+
+test("codex and cursor loosening is stored only after it is confirmed", () => {
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "laptop",
+		createdAt: new Date().toISOString(),
+	};
+	const host = {
+		kind: "machine" as const,
+		machineId: machine.id,
+		acceptsRoomCommands: true as const,
+	};
+	const codex = {
+		handle: Handle.parse("codex"),
+		displayName: "Codex",
+		runner: "codex" as const,
+		model: "gpt-6.2-sol" as const,
+		host,
+		permissions: {
+			...defaultCodexPermissions,
+			sandbox: "danger-full-access" as const,
+		},
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: false }, codex, (id) =>
+			id === machine.id ? machine : undefined,
+		),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	assert.equal(
+		addAgent(
+			room,
+			{ member: ana, isAdmin: false },
+			{ ...codex, acceptsRisk: true },
+			(id) => (id === machine.id ? machine : undefined),
+		).ok,
+		true,
+	);
+
+	const cursor = {
+		handle: Handle.parse("cursor"),
+		displayName: "Cursor",
+		runner: "cursor" as const,
+		model: "grok-4.7" as const,
+		host,
+		permissions: { sandbox: "disabled" as const, force: true },
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: false }, cursor, (id) =>
+			id === machine.id ? machine : undefined,
+		),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	const disabledOnly = {
+		...cursor,
+		handle: Handle.parse("cursor-box"),
+		permissions: { sandbox: "disabled" as const, force: false },
+	};
+	assert.equal(
+		addAgent(room, { member: ana, isAdmin: false }, disabledOnly, (id) =>
+			id === machine.id ? machine : undefined,
+		).ok,
+		false,
+	);
+	const forceOnly = {
+		...cursor,
+		handle: Handle.parse("cursor-force"),
+		permissions: { sandbox: "enabled" as const, force: true },
+	};
+	assert.equal(
+		addAgent(
+			room,
+			{ member: ana, isAdmin: false },
+			{ ...forceOnly, acceptsRisk: true },
+			(id) => (id === machine.id ? machine : undefined),
+		).ok,
+		true,
 	);
 });
 

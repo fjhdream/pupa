@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle, type Member } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import {
 	insertMention,
 	mentionQueryAt,
@@ -27,6 +28,7 @@ const agent = (handle: string, displayName = handle): Member => ({
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
+		permissions: defaultClaudePermissions,
 	},
 });
 
