@@ -364,10 +364,10 @@ const report = (checks: Check[], json = false) => {
 	return ok;
 };
 
-const requireHealthy = async (instance: Instance) => {
+const requireHealthy = async (instance: Instance, json = false) => {
 	const checks = await examine(instance);
 	if (!checks.every((check) => check.ok)) {
-		report(checks);
+		report(checks, json);
 		throw new Refusal("The instance failed the doctor. It was not driven.");
 	}
 	await signInAgain(instance);
@@ -649,7 +649,7 @@ const timeline = async (instance: Instance, id: string) => {
 };
 
 const rooms = async (instance: Instance, json: boolean) => {
-	await requireHealthy(instance);
+	await requireHealthy(instance, json);
 	const listed = await get(
 		`${instance.url}${paths.deliveries}`,
 		asAdmin(instance.runId),
