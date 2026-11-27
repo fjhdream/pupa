@@ -3,6 +3,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	realpathSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -16,6 +17,10 @@ import {
 	type ProbeOutcome,
 	probePrograms,
 } from "./probe.ts";
+
+// macOS hands out tmpdir() through the /var -> /private/var link, while the
+// runners resolve the workspace's real path. Real paths keep both in step.
+const tmp = realpathSync(tmpdir());
 
 const exited = (
 	code: number | null,
@@ -128,8 +133,8 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 });
 
 test("the probe runs the claude outside the workspace, not one placed inside it", async () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
-	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmp, "pupa-probe-bin-"));
 	const insideBin = join(workspace, "bin");
 	mkdirSync(insideBin);
 	const write = (dir: string, version: string) => {
@@ -175,8 +180,8 @@ test("the probe runs the claude outside the workspace, not one placed inside it"
 });
 
 test("the probe skips a claude placed in the agent scratch directory", async () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-probe-work-"));
-	const outside = mkdtempSync(join(tmpdir(), "pupa-probe-bin-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-probe-work-"));
+	const outside = mkdtempSync(join(tmp, "pupa-probe-bin-"));
 	const scratchBin = join(scratchDirFor(workspace), "bin");
 	mkdirSync(scratchBin, { recursive: true });
 	const write = (dir: string, version: string) => {

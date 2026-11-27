@@ -28,6 +28,10 @@ import type { CommandRun } from "./command.ts";
 import { agentTools, type Isolation, scratchDirFor } from "./confine.ts";
 import { createCursorRunner } from "./cursor.ts";
 
+// macOS hands out tmpdir() through the /var -> /private/var link, while the
+// runners resolve the workspace's real path. Real paths keep both in step.
+const tmp = realpathSync(tmpdir());
+
 const request = (model: RunRequest["model"]): RunRequest => ({
 	prompt: "Ship the fix.",
 	systemPrompt: "You are the agent in this room.",
@@ -75,7 +79,7 @@ const isolation: Isolation = {
 	allowEnv: [],
 };
 
-const workspace = () => mkdtempSync(join(tmpdir(), "pupa-claude-work-"));
+const workspace = () => mkdtempSync(join(tmp, "pupa-claude-work-"));
 
 test("codex maps command progress and the final message, and stays inside the workspace", async () => {
 	const steps: unknown[] = [];
@@ -162,8 +166,8 @@ const executable = (path: string, text: string) => {
 };
 
 test("codex runs the installed command when PATH starts with a relative entry", async () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-codex-work-"));
-	const bin = mkdtempSync(join(tmpdir(), "pupa-codex-bin-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-codex-work-"));
+	const bin = mkdtempSync(join(tmp, "pupa-codex-bin-"));
 	executable(
 		join(workspace, "codex"),
 		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
@@ -185,7 +189,7 @@ test("codex runs the installed command when PATH starts with a relative entry", 
 });
 
 test("codex resolves a relative PATH entry from the machine startup directory", async () => {
-	const root = mkdtempSync(join(tmpdir(), "pupa-codex-base-"));
+	const root = mkdtempSync(join(tmp, "pupa-codex-base-"));
 	const pathBase = join(root, "machine", "here");
 	const tools = join(root, "machine", "tools", "bin");
 	const delivery = join(root, "other", "place");
@@ -213,7 +217,7 @@ test("codex resolves a relative PATH entry from the machine startup directory", 
 });
 
 test("codex refuses a command that exists only inside the delivery directory", async () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-codex-only-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-codex-only-"));
 	executable(
 		join(workspace, "codex"),
 		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
@@ -237,8 +241,8 @@ test("codex refuses a command that exists only inside the delivery directory", a
 });
 
 test("cursor runs the installed command when PATH starts with a relative entry", async () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-cursor-work-"));
-	const bin = mkdtempSync(join(tmpdir(), "pupa-cursor-bin-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-cursor-work-"));
+	const bin = mkdtempSync(join(tmp, "pupa-cursor-bin-"));
 	executable(
 		join(workspace, "agent"),
 		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
@@ -699,8 +703,8 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 
 test("the claude command on PATH is what runs, and replacing it changes the run", async () => {
 	const root = workspace();
-	const first = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
-	const replacement = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const first = mkdtempSync(join(tmp, "pupa-claude-bin-"));
+	const replacement = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	writeClaude(first, "first-claude");
 	writeClaude(replacement, "replacement-claude");
 	const base = process.env.PATH ?? "";
@@ -745,7 +749,7 @@ test("the claude command on PATH is what runs, and replacing it changes the run"
 
 test("a claude executable inside the workspace is not launched", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const insideBin = join(root, "bin");
 	mkdirSync(insideBin);
 	writeClaude(insideBin, "inside-claude");
@@ -794,7 +798,7 @@ test("a claude executable inside the workspace is not launched", async () => {
 
 test("a claude executable in the agent scratch directory is not launched", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const scratch = scratchDirFor(root);
 	const scratchBin = join(scratch, "bin");
 	mkdirSync(scratchBin, { recursive: true });
@@ -839,7 +843,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 
 test("a node executable inside the workspace is not used to start claude", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const insideBin = join(root, "bin");
 	mkdirSync(insideBin);
 	const marker = join(root, "who-ran");
@@ -892,7 +896,7 @@ printf '%s\\n' ${shellQuote(result)}
 
 test("a node symlink that points into the workspace is not used to start claude", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const marker = join(root, "who-ran");
 	writeFileSync(
 		join(root, "node"),
@@ -944,7 +948,7 @@ printf '%s\\n' ${shellQuote(result)}
 
 test("claude and its hook do not inherit NODE_OPTIONS", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const seen = join(root, "node-options");
 	writeFileSync(
 		join(outside, "claude"),
@@ -984,7 +988,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 
 test("a claude older than 2.1.295 is not given the task", async () => {
 	const root = workspace();
-	const outside = mkdtempSync(join(tmpdir(), "pupa-claude-bin-"));
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
 	const marker = join(root, "ran");
 	writeFileSync(
 		join(outside, "claude"),
