@@ -3,6 +3,7 @@ import {
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
+	ProblemField,
 	RunnerFailure,
 	RunStep,
 } from "./events.ts";
@@ -28,6 +29,8 @@ export const ProgramProbe = z
 		installed: z.boolean(),
 		loggedIn: z.boolean(),
 		hint: z.string().trim().min(1).max(200).nullable(),
+		// Since machine contract 1.2.0.
+		problem: ProblemField,
 	})
 	.refine((probe) => {
 		if (probe.loggedIn && !probe.installed) return false;

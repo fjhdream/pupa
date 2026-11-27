@@ -20,9 +20,11 @@ import {
 	clientFor,
 	collect,
 	createDelivery,
+	eventually,
 	finishedRuns,
 	json,
 	openEvents,
+	openReadyMachine,
 	password,
 	sessionCookieOf,
 	startPupa,
@@ -164,8 +166,43 @@ try {
 	await recorded("acceptInvite", bo.post(paths.acceptInvite(secondToken)));
 
 	const machine = { name: "laptop" };
-	await recorded("createMachine", ana.post(paths.machines, machine), machine);
+	const createdMachine = webApi.createMachine.reply.parse(
+		await json(
+			await recorded(
+				"createMachine",
+				ana.post(paths.machines, machine),
+				machine,
+			),
+		),
+	);
 	await recorded("machines", ana.get(paths.machines));
+	// An agent added while its machine is connected, then left behind when the
+	// machine disconnects, so readiness lists it as offline.
+	const disconnect = await openReadyMachine(app, createdMachine.token);
+	const onLaptop = {
+		handle: "laptop-codex",
+		displayName: "Laptop Codex",
+		runner: "codex",
+		model: "gpt-6.2-sol",
+		host: {
+			kind: "machine",
+			machineId: createdMachine.machine.id,
+			acceptsRoomCommands: true,
+		},
+	};
+	await recorded(
+		"addAgent",
+		ana.post(paths.agents(delivery.id), onLaptop),
+		onLaptop,
+	);
+	await disconnect();
+	await eventually(async () => {
+		const readiness = webApi.agentReadiness.reply.parse(
+			await json(await ana.get(paths.agentReadiness(delivery.id))),
+		);
+		return readiness.blocked.length > 0;
+	}, "the laptop's agent shows as blocked");
+	await recorded("agentReadiness", ana.get(paths.agentReadiness(delivery.id)));
 	const boSession = webApi.session.reply.parse(
 		await json(await bo.get(paths.session)),
 	);
@@ -201,6 +238,18 @@ try {
 		requests: {
 			programs: [
 				{ connectionId: newId.machineConnection(), programs: readyReport() },
+				{
+					connectionId: newId.machineConnection(),
+					programs: {
+						...readyReport(),
+						codex: {
+							installed: false,
+							loggedIn: false,
+							problem: "missing",
+							hint: "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。",
+						},
+					},
+				},
 			],
 			steps: [{ batch: 0, steps }],
 			result: [

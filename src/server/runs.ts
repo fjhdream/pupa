@@ -61,11 +61,14 @@ const failureOf = (error: unknown): RunFailure => {
 		return { reason: "machine-disconnected", machineName: error.machineName };
 	}
 	if (error instanceof MachineNotReadyError) {
+		const { kind, machineName, runner, problem, hint } = error.blocked;
 		return {
 			reason: "machine-not-ready",
-			machineName: error.machineName,
-			runner: error.runner,
-			hint: error.hint,
+			machineName,
+			runner,
+			state: kind,
+			...(problem === undefined ? {} : { problem }),
+			hint,
 		};
 	}
 	return runnerFailureOf(error);

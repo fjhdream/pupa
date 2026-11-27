@@ -66,10 +66,12 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 	assert.equal(programs.codex.installed, false);
 	assert.equal(programs.codex.loggedIn, false);
 	assert.match(programs.codex.hint ?? "", /没有安装 Codex/);
+	assert.equal(programs.codex.problem, "missing");
 	assert.equal(calls.includes("codex login status"), false);
 	assert.equal(programs.cursor.installed, true);
 	assert.equal(programs.cursor.loggedIn, false);
 	assert.match(programs.cursor.hint ?? "", /agent login/);
+	assert.equal(programs.cursor.problem, "logged-out");
 });
 
 test("login text is not enough when the status JSON says logged out", async () => {
@@ -92,6 +94,7 @@ test("login text is not enough when the status JSON says logged out", async () =
 	assert.equal(programs.codex.loggedIn, true);
 	assert.equal(programs.cursor.loggedIn, false);
 	assert.match(programs.cursor.hint ?? "", /没能确认 Cursor 是否已登录/);
+	assert.equal(programs.cursor.problem, "login-unknown");
 });
 
 test("a Claude Code older than 2.1.295 stays not ready and is not asked to log in", async () => {
@@ -108,6 +111,7 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 	assert.equal(programs["claude-code"].installed, true);
 	assert.equal(programs["claude-code"].loggedIn, false);
 	assert.match(programs["claude-code"].hint ?? "", /2\.1\.295/);
+	assert.equal(programs["claude-code"].problem, "outdated");
 	assert.equal(calls.includes("claude auth status"), false);
 	assert.equal(programs.codex.loggedIn, true);
 	assert.equal(programs.cursor.loggedIn, true);
@@ -128,6 +132,7 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 	assert.equal(programs.codex.installed, true);
 	assert.equal(programs.codex.loggedIn, false);
 	assert.match(programs.codex.hint ?? "", /超时/);
+	assert.equal(programs.codex.problem, "timeout");
 	assert.equal(programs.cursor.installed, false);
 	assert.match(programs.cursor.hint ?? "", /没有安装 Cursor/);
 });

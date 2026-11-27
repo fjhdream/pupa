@@ -1,4 +1,4 @@
-import type { RunnerKind } from "./events.ts";
+import type { BlockedState, ProbeProblem, RunnerKind } from "./events.ts";
 import type { MachineProgramsReport, ProgramProbe } from "./machine-api.ts";
 import type { MachinePrograms, ProgramStatus } from "./web-api.ts";
 
@@ -30,6 +30,7 @@ export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
 				state: "not-ready",
 				installed: probe.installed,
 				loggedIn: probe.loggedIn && probe.installed,
+				...(probe.problem === undefined ? {} : { problem: probe.problem }),
 				hint: probe.hint ?? "还不能用。请重新连接这台机器。",
 			};
 
@@ -55,12 +56,17 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 
 export type MachinePresence = "online" | "offline" | "revoked";
 
-export type Admission =
-	| { kind: "ready" }
-	| { kind: "revoked"; hint: string }
-	| { kind: "offline"; hint: string }
-	| { kind: "checking"; hint: string }
-	| { kind: "not-ready"; hint: string };
+// Why an agent cannot run, as facts the page words itself. hint is the
+// wording pages before contract 1.2.0 show, and goes away at 2.0.0.
+export type Blocked = {
+	kind: BlockedState;
+	machineName: string;
+	runner: RunnerKind;
+	problem?: ProbeProblem;
+	hint: string;
+};
+
+export type Admission = { kind: "ready" } | Blocked;
 
 export const admissionOf = (
 	machineName: string,
@@ -69,15 +75,18 @@ export const admissionOf = (
 	status: ProgramStatus,
 ): Admission => {
 	const program = programTitle[runner];
+	const about = { machineName, runner };
 	if (presence === "revoked") {
 		return {
 			kind: "revoked",
+			...about,
 			hint: `「${machineName}」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`,
 		};
 	}
 	if (presence === "offline" || status.state === "offline") {
 		return {
 			kind: "offline",
+			...about,
 			hint: `「${machineName}」还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
 		};
 	}
@@ -85,6 +94,7 @@ export const admissionOf = (
 		case "checking":
 			return {
 				kind: "checking",
+				...about,
 				hint: `正在检查「${machineName}」上的 ${program}，请稍等几秒再试。`,
 			};
 		case "ready":
@@ -92,6 +102,8 @@ export const admissionOf = (
 		case "not-ready":
 			return {
 				kind: "not-ready",
+				...about,
+				...(status.problem === undefined ? {} : { problem: status.problem }),
 				hint: `「${machineName}」上的 ${program} 还不能用。${status.hint}`,
 			};
 		default: {
@@ -101,7 +113,7 @@ export const admissionOf = (
 	}
 };
 
-export type BlockedAdmission = Exclude<Admission, { kind: "ready" }>;
+export type BlockedAdmission = Blocked;
 
 export const blocksMention = (
 	admission: Admission,

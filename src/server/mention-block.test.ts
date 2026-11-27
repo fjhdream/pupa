@@ -35,11 +35,12 @@ const agent = (handle: string): Member => ({
 test("a mention is blocked whenever the agent it names is not ready", () => {
 	const ana = human("ana");
 	const ready = agent("ready");
+	const laptop = { machineName: "笔记本", runner: "codex" } as const;
 	const notReady = [
-		{ kind: "revoked", hint: "「旧电脑」已经撤销。" },
-		{ kind: "offline", hint: "「笔记本」还没连上。" },
-		{ kind: "checking", hint: "正在检查「笔记本」上的 Codex。" },
-		{ kind: "not-ready", hint: "Codex 还没登录。" },
+		{ kind: "revoked", ...laptop, hint: "「旧电脑」已经撤销。" },
+		{ kind: "offline", ...laptop, hint: "「笔记本」还没连上。" },
+		{ kind: "checking", ...laptop, hint: "正在检查「笔记本」上的 Codex。" },
+		{ kind: "not-ready", ...laptop, hint: "Codex 还没登录。" },
 	] as const satisfies readonly Admission[];
 	const blocked = notReady.map((admission, index) => ({
 		member: agent(`agent-${index}`),

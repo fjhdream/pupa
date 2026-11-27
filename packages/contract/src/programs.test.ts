@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ProgramProbe } from "./machine-api.ts";
 import {
 	admissionOf,
 	programsFromReport,
@@ -73,4 +74,22 @@ test("admission tells the person to connect, wait, fix that program, or replace 
 		assert.match(blocked.hint, /Cursor 还不能用/);
 		assert.match(blocked.hint, /agent login/);
 	}
+});
+
+test("a probe's problem reaches the program status, and one this side does not know reads as missing", () => {
+	const probe = {
+		installed: false,
+		loggedIn: false,
+		hint: "没有安装 Codex。",
+		problem: "missing",
+	} as const;
+	const status = statusFromProbe(probe);
+	assert.equal(status.state === "not-ready" && status.problem, "missing");
+	const future = ProgramProbe.parse({ ...probe, problem: "needs-a-reboot" });
+	assert.equal(future.problem, undefined);
+	assert.equal(future.hint, "没有安装 Codex。");
+	assert.equal(
+		admissionOf("笔记本", "codex", "online", status).kind,
+		"not-ready",
+	);
 });

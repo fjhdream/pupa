@@ -123,7 +123,7 @@ test("an unready program is not sent a job", async () => {
 		),
 		(error: unknown) =>
 			error instanceof MachineNotReadyError &&
-			/没有安装 Codex/.test(error.hint),
+			/没有安装 Codex/.test(error.blocked.hint),
 	);
 	assert.equal(machine.sent.filter((event) => event.kind === "job").length, 1);
 });

@@ -1,6 +1,8 @@
 import type {
 	AgentHost,
 	AgentModel,
+	BlockedState,
+	ProbeProblem,
 	RunFailure,
 	RunnerKind,
 } from "@pupa/contract/events.ts";
@@ -151,11 +153,105 @@ export const failureSentence = (failure: RunFailure) => {
 		case "machine-disconnected":
 			return `「${failure.machineName}」在运行结束前断开了连接。再 @ 一次即可重试。`;
 		case "machine-not-ready":
-			return failure.hint;
+			return failure.state === undefined
+				? failure.hint
+				: blockedText({ ...failure, state: failure.state });
 		case "server-restarted":
 			return "服务在这次运行结束前重启了。再 @ 一次即可重试。";
 		default: {
 			const _exhaustive: never = failure;
+			return _exhaustive;
+		}
+	}
+};
+
+// The page words why a program or an agent on a member's machine cannot run.
+// The server and the machine program still send a hint for pages older than
+// contract 1.2.0. This page shows that hint only when a reply or a stored
+// event lacks the facts.
+
+const command = {
+	"claude-code": "claude",
+	codex: "codex",
+	cursor: "agent",
+} as const satisfies Record<RunnerKind, string>;
+
+const install = {
+	"claude-code": "请先安装",
+	codex: "请先安装 Codex CLI",
+	cursor: "请先安装 Cursor CLI（命令 agent）",
+} as const satisfies Record<RunnerKind, string>;
+
+const logIn = {
+	"claude-code": "请在这台电脑上登录后再重新连接。",
+	codex: "请在这台电脑上运行 codex login，然后再重新连接。",
+	cursor: "请在这台电脑上运行 agent login，然后再重新连接。",
+} as const satisfies Record<RunnerKind, string>;
+
+export const problemText = (
+	runner: RunnerKind,
+	problem: ProbeProblem,
+): string => {
+	const program = runnerLabels[runner];
+	const runs = `请确认命令 ${command[runner]} 能直接运行，然后重新连接。`;
+	switch (problem) {
+		case "missing":
+			return `没有安装 ${program}。${install[runner]}，然后重新连接这台机器。`;
+		case "logged-out":
+			return `${program} 还没登录。${logIn[runner]}`;
+		case "login-unknown":
+			return `没能确认 ${program} 是否已登录。请先登录，然后重新连接这台机器。`;
+		case "timeout":
+			return `检查 ${program} 超时了。${runs}`;
+		case "broken":
+			return `${program} 没有正常响应。${runs}`;
+		case "outdated":
+			return `${program} 版本太旧。请升级到 2.1.295 或更高，然后重新连接。`;
+		case "inside-workspace":
+			return `PATH 上先找到的 ${command[runner]} 在工作目录或 Agent 的临时目录里。请把 ${program} 装到这些目录以外，然后重新连接。`;
+		default: {
+			const _exhaustive: never = problem;
+			return _exhaustive;
+		}
+	}
+};
+
+// A program on a machine, as the machines dialog lists it.
+export const programProblemText = (
+	runner: RunnerKind,
+	status: { problem?: ProbeProblem | undefined; hint: string },
+) =>
+	status.problem === undefined
+		? status.hint
+		: problemText(runner, status.problem);
+
+export type BlockedFacts = {
+	state: BlockedState;
+	machineName?: string | undefined;
+	runner?: RunnerKind | undefined;
+	problem?: ProbeProblem | undefined;
+	hint: string;
+};
+
+// Why an agent cannot be mentioned or did not run.
+export const blockedText = (blocked: BlockedFacts): string => {
+	const { machineName, runner } = blocked;
+	if (machineName === undefined || runner === undefined) return blocked.hint;
+	const machine = `「${machineName}」`;
+	const program = runnerLabels[runner];
+	switch (blocked.state) {
+		case "revoked":
+			return `${machine}已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`;
+		case "offline":
+			return `${machine}还没连上。请先在那台电脑上启动机器程序，连上后再试。`;
+		case "checking":
+			return `正在检查${machine}上的 ${program}，请稍等几秒再试。`;
+		case "not-ready":
+			return blocked.problem === undefined
+				? blocked.hint
+				: `${machine}上的 ${program} 还不能用。${problemText(runner, blocked.problem)}`;
+		default: {
+			const _exhaustive: never = blocked.state;
 			return _exhaustive;
 		}
 	}

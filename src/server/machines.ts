@@ -18,6 +18,7 @@ import type {
 import {
 	type Admission,
 	admissionOf,
+	type BlockedAdmission,
 	checkingPrograms,
 	offlinePrograms,
 	programsFromReport,
@@ -45,15 +46,11 @@ export class MachineDisconnectedError extends Error {
 }
 
 export class MachineNotReadyError extends Error {
-	readonly machineName: string;
-	readonly runner: RunnerKind;
-	readonly hint: string;
-	constructor(machineName: string, runner: RunnerKind, hint: string) {
-		super(hint);
+	readonly blocked: BlockedAdmission;
+	constructor(blocked: BlockedAdmission) {
+		super(blocked.hint);
 		this.name = "MachineNotReadyError";
-		this.machineName = machineName;
-		this.runner = runner;
-		this.hint = hint;
+		this.blocked = blocked;
 	}
 }
 
@@ -161,7 +158,7 @@ export const createMachineHub = () => {
 		if (admission.kind !== "ready") {
 			return {
 				kind: "not-ready",
-				error: new MachineNotReadyError(machineName, runner, admission.hint),
+				error: new MachineNotReadyError(admission),
 			};
 		}
 		if (slots.get(machineId) !== slot || slot.programs !== programs) {
