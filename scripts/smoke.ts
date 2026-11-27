@@ -280,11 +280,11 @@ try {
 			acceptsRoomCommands: true,
 		},
 		fileName,
-		workingDir: () => machineDir,
+		workingDir: (delivery) => delivery.workspaceDir,
 	});
 	const ranOnMachine = check(
-		"Smoke test on a machine: the file is not in the delivery's workspace",
-		!existsSync(join(onMachine.delivery.workspaceDir, fileName)),
+		"Smoke test on a machine: the file is not in the directory where the machine started",
+		!existsSync(join(machineDir, fileName)),
 	);
 
 	passed = onServer.passed && onMachine.passed && ranOnMachine;
