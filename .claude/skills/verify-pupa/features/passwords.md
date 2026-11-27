@@ -8,7 +8,7 @@ A signed-in person changes their own password in `修改密码`. An administrato
 - `password-wrong-current` refuses a wrong current password beside the form and keeps the session.
 - `users-list` shows an administrator every account on the server, with `（你）` and `管理员` marks.
 - `users-reset` resets another account's password after a confirmation, shows the temporary password once, and ends that person's sessions.
-- `users-revoke-machines` revokes every machine of another account after a confirmation and says how many. The machine programs exit, and the agents on those machines stay in their rooms, where a run fails as offline.
+- `users-revoke-machines` revokes every machine of another account after a confirmation and says how many. The machine programs exit, and the agents on those machines stay in their rooms marked `已撤销`, where nobody can `@` them.
 - `users-admin-only` gives the `用户` button, the user list, and both actions to the administrator only.
 
 ## How to get to it (user POV)
@@ -38,12 +38,12 @@ In every step `account` is the page's `getByRole("region", { name: "当前账号
 
 To revoke Ben's machines, first give Ben a running machine and an agent on it, as [Run an agent on a machine](./run-on-a-machine.md) describes: a machine `Ben 的笔记本` started with `pupa-verify machine`, whose printed pid is `pid`, and an agent `Ben 的 Claude` with the handle `@ben-claude` on it, in a room that Operator and Ben share.
 
-- **Revoke Ben's machines.** Open `users`. Operator's row has no buttons. `benRow` has the button `撤销 Ben 的机器`. Click it. `benRow` contains `撤销后，Ben 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`, and `重置 Ben 的密码` is hidden. Click `benRow.getByRole("button", { name: "确认撤销" })`. `benRow.getByRole("status")` reads `已撤销 Ben 的 1 台机器。`. Click `知道了`.
+- **Revoke Ben's machines.** Open `users`. Operator's row has no buttons. `benRow` has the button `撤销 Ben 的机器`. Click it. `benRow` contains `撤销后，Ben 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但不能再 @ 它们。TA 要重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`, and `重置 Ben 的密码` is hidden. Click `benRow.getByRole("button", { name: "确认撤销" })`. `benRow.getByRole("status")` reads `已撤销 Ben 的 1 台机器。`. Click `知道了`.
 - **See the machine program exit.** Within a few seconds `process.kill(pid, 0)` throws `ESRCH`. The program's `machine.log` contains `rejected this machine token`.
 - **See the machine gone.** Ben's `我的机器` contains `还没有机器。`.
-- **Run on the revoked machine.** On `ben`, send `@ben-claude 还在吗`. The last group `/^\d+ 个 Agent/` reaches `failed` and is collapsed. Without opening it, the timeline contains `「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`. Open it. The last card `/^Ben 的 Claude 的运行/` is `failed`. The agent is still in `成员（3）`.
+- **Mention the agent on the revoked machine.** The hint is `「Ben 的笔记本」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`. On `ben`, click `成员（3）`. The agent is still there: in `ben.getByRole("dialog", { name: "成员" }).getByRole("list", { name: "Agent" })`, the row with `@ben-claude` has the badge `已撤销`, whose `title` is the hint. Fill `消息` with `@ben-claude`. `ben.getByRole("list", { name: "还不能提及" })` contains `@ben-claude` and the hint. Fill `消息` with `@ben-claude 还在吗`. `发送` is disabled, and `消息` has the hint as its accessible description. `ben.request.post("/api/deliveries/<id>/messages", { data: { body: "@ben-claude 还在吗" } })` answers 409 with the code `program_not_ready`, and the timeline does not contain `还在吗`.
 - **Revoke with none left.** Click `撤销 Ben 的机器` and `确认撤销` again. The status reads `Ben 名下没有机器，没有可撤销的。`.
-- **Proof.** Call `evidence()` on `page` with the confirmation and with the count, and on `ben` after the failed run. `pupa-verify timeline <delivery id>` ends the last run in `run.finished` with `"kind":"failed"` and `"reason":"machine-offline"`.
+- **Proof.** Call `evidence()` on `page` with the confirmation and with the count, and on `ben` with the refused draft. `pupa-verify timeline <delivery id>` has no `message.posted` for `@ben-claude 还在吗` and no `run.queued` after the revocation.
 
 ## Gotchas
 

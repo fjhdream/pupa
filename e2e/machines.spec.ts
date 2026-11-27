@@ -4,8 +4,10 @@ import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
+	composer,
 	createDelivery,
 	expandRunGroup,
+	expectUnmentionable,
 	runCard,
 	runGroup,
 	send,
@@ -13,7 +15,7 @@ import {
 	timeline,
 } from "./room.ts";
 
-test("a member runs an agent on their own machine, and a stopped machine fails the run", async ({
+test("a member runs an agent on their own machine, and an agent on a stopped machine cannot be mentioned", async ({
 	page,
 	request,
 	people,
@@ -137,6 +139,10 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 		false,
 	);
 
+	await expect(composer(ben.page)).toHaveAttribute(
+		"placeholder",
+		"输入 @ben-codex 把工作交给 Ben 的 Codex，Enter 发送",
+	);
 	await machine.stop();
 	expect(machine.output()).not.toContain("ELIFECYCLE");
 	const again = await openMachines();
@@ -145,17 +151,14 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	).toContainText("离线");
 	await again.getByRole("button", { name: "完成" }).click();
 
-	await send(ben.page, "@ben-codex 再写一次");
-	for (const viewer of [ben.page, page]) {
-		const group = runGroup(viewer).last();
-		await expect(group).toHaveAttribute("data-state", "failed");
-		await expect(group).toHaveAttribute("data-expanded", "false");
-		await expect(timeline(viewer).locator(".run-conclusion")).toContainText(
-			"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
-		);
-		await expandRunGroup(group);
-		const failed = runCard(viewer, "Ben 的 Codex").last();
-		await expect(failed).toHaveAttribute("data-state", "failed");
-	}
-	await shot(ben.page, "machines-06-offline-run");
+	await expectUnmentionable(ben.page, delivery.id, {
+		handle: "ben-codex",
+		badge: "离线",
+		hint: "「Ben 的笔记本」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
+	});
+	await expect(composer(ben.page)).toHaveAttribute(
+		"placeholder",
+		"写点什么…… 添加 Agent 后，输入 @ 就能把工作交给它",
+	);
+	await shot(ben.page, "machines-06-offline-agent");
 });
