@@ -106,6 +106,30 @@ export type AgentConfig = z.infer<typeof AgentConfig>;
 export type RunnerKind = AgentConfig["runner"];
 export type AgentModel = AgentConfig["model"];
 
+// Why a program on a member's machine cannot run yet. The page words each
+// one; a value this page does not know reads as undefined, and the page
+// falls back to the hint the server or machine wrote.
+export const ProbeProblem = z.enum([
+	"missing",
+	"logged-out",
+	"login-unknown",
+	"timeout",
+	"broken",
+	"outdated",
+	"inside-workspace",
+]);
+export type ProbeProblem = z.infer<typeof ProbeProblem>;
+export const ProblemField = ProbeProblem.optional().catch(undefined);
+
+// Why an agent on a member's machine cannot be mentioned or run.
+export const BlockedState = z.enum([
+	"revoked",
+	"offline",
+	"checking",
+	"not-ready",
+]);
+export type BlockedState = z.infer<typeof BlockedState>;
+
 export const runnerOrder = [
 	"claude-code",
 	"codex",
@@ -214,6 +238,9 @@ export const RunFailure = z.discriminatedUnion("reason", [
 		reason: z.literal("machine-not-ready"),
 		machineName: z.string(),
 		runner: z.enum(runnerOrder),
+		// Since contract 1.2.0. Older stored events carry only the hint.
+		state: BlockedState.optional().catch(undefined),
+		problem: ProblemField,
 		hint: z.string(),
 	}),
 	z.object({ reason: z.literal("server-restarted") }),

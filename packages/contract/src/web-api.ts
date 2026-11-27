@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { ContextPatch, contextLimits } from "./context.ts";
 import {
+	BlockedState,
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
 	Handle,
+	ProblemField,
+	runnerOrder,
 	TimelineEvent,
 } from "./events.ts";
 import {
@@ -238,6 +241,8 @@ export const ProgramStatus = z.discriminatedUnion("state", [
 		state: z.literal("not-ready"),
 		installed: z.boolean(),
 		loggedIn: z.boolean(),
+		// Since web contract 1.2.0.
+		problem: ProblemField,
 		hint: z.string().min(1).max(200),
 	}),
 ]);
@@ -279,7 +284,11 @@ export const AgentReadinessList = z.object({
 	blocked: z.array(
 		z.object({
 			memberId: MemberId,
-			state: z.enum(["revoked", "offline", "checking", "not-ready"]),
+			state: BlockedState,
+			// Since web contract 1.2.0, so the page can word the reason itself.
+			machineName: z.string().min(1).max(60).optional(),
+			runner: z.enum(runnerOrder).optional(),
+			problem: ProblemField,
 			hint: z.string().min(1).max(400),
 		}),
 	),

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import {
+	type ProbeProblem,
 	type RunnerKind,
 	runnerOrder,
 } from "../../packages/contract/src/events.ts";
@@ -107,21 +108,33 @@ const hints = {
 	}
 >;
 
+// The hints above are the wording for servers and pages before contract
+// 1.2.0. Newer pages word the problem themselves.
+const problemOf = {
+	login: "logged-out",
+	unknown: "login-unknown",
+	timeout: "timeout",
+	broken: "broken",
+} as const satisfies Record<string, ProbeProblem>;
+
 const outdatedClaude = (): ProgramProbe => ({
 	installed: true,
 	loggedIn: false,
+	problem: "outdated",
 	hint: "Claude Code 版本太旧。请升级到 2.1.295 或更高，然后重新连接。",
 });
 
 const insideWorkspace = (): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
+	problem: "inside-workspace",
 	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
 });
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
+	problem: "missing",
 	hint: hints[runner].missing,
 });
 
@@ -132,6 +145,7 @@ const notReady = (
 ): ProgramProbe => ({
 	installed,
 	loggedIn: false,
+	problem: problemOf[kind],
 	hint: hints[runner][kind],
 });
 

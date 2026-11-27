@@ -286,7 +286,18 @@ export const deliveryRoutes = (
 			const admissions = await admissionsOf(room.state().members);
 			const blocked = [...admissions].flatMap(([memberId, admission]) =>
 				blocksMention(admission)
-					? [{ memberId, state: admission.kind, hint: admission.hint }]
+					? [
+							{
+								memberId,
+								state: admission.kind,
+								machineName: admission.machineName,
+								runner: admission.runner,
+								...(admission.problem === undefined
+									? {}
+									: { problem: admission.problem }),
+								hint: admission.hint,
+							},
+						]
 					: [],
 			);
 			return c.json({ blocked } satisfies AgentReadinessList);
