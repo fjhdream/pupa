@@ -8,16 +8,18 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import {
 	basename,
 	delimiter,
 	dirname,
+	isAbsolute,
 	join,
 	relative,
 	resolve,
@@ -32,6 +34,7 @@ import {
 	askForToken,
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
+import { blockedLaunchRoots } from "../../../../src/server/runners/confine.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
 import {
 	DeliveryList,
@@ -747,12 +750,53 @@ const readMachineToken = async () => {
 	return parsed.data;
 };
 
-export const scriptedProgramDir = (runId: string) =>
-	join(tmpdir(), "pupa-verify-bin", runId);
+const scriptedProgramCandidates = (runId: string) => [
+	join(tmpdir(), "pupa-verify-bin", runId),
+	join(homedir(), ".pupa", "verify-bin", runId),
+];
 
-const scriptedPrograms = (instance: Instance) => {
+const realOf = (path: string) => {
+	const absolute = resolve(path);
+	let current = absolute;
+	for (;;) {
+		try {
+			const real = realpathSync.native(current);
+			const rest = relative(current, absolute);
+			return rest === "" ? real : join(real, rest);
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return absolute;
+			current = parent;
+		}
+	}
+};
+
+const within = (root: string, path: string) => {
+	const from = relative(root, path);
+	return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+};
+
+const shimInsideProbeBlock = (dir: string, project: string) => {
+	const place = realOf(dir);
+	return blockedLaunchRoots(project).some((root) => {
+		const blocked = realOf(root);
+		return within(blocked, place) || within(resolve(root), place);
+	});
+};
+
+export const scriptedProgramDir = (runId: string, project: string) => {
+	const chosen = scriptedProgramCandidates(runId).find(
+		(dir) => !shimInsideProbeBlock(dir, project),
+	);
+	if (chosen !== undefined) return chosen;
+	throw new Refusal(
+		`The scripted claude, codex, and agent commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+	);
+};
+
+const scriptedPrograms = (instance: Instance, project: string) => {
 	if (instance.mode !== "scripted") return "";
-	const bin = scriptedProgramDir(instance.runId);
+	const bin = scriptedProgramDir(instance.runId, project);
 	mkdirSync(bin, { recursive: true });
 	const script = join(repoRoot, "e2e/fake-programs.ts");
 	for (const name of ["claude", "codex", "agent"]) {
@@ -800,7 +844,7 @@ const machine = async (instance: Instance, given: string | undefined) => {
 			detached: true,
 			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
 			env: childEnv({
-				PATH: `${scriptedPrograms(instance)}${process.env.PATH ?? ""}`,
+				PATH: `${scriptedPrograms(instance, workDir)}${process.env.PATH ?? ""}`,
 			}),
 		},
 	);
@@ -918,7 +962,7 @@ const stopPlan = (instance: Instance) => ({
 	wouldDelete: [
 		rel(dataDirOf(instance.runId)),
 		rel(signInFile(instance.runId)),
-		scriptedProgramDir(instance.runId),
+		...scriptedProgramCandidates(instance.runId),
 	],
 	wouldKeep: rel(artifactsOf(instance.runId)),
 });
@@ -953,7 +997,9 @@ const stop = async (instance: Instance) => {
 	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });
-	rmSync(scriptedProgramDir(instance.runId), { recursive: true, force: true });
+	for (const dir of scriptedProgramCandidates(instance.runId)) {
+		rmSync(dir, { recursive: true, force: true });
+	}
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),

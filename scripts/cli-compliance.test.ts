@@ -207,13 +207,17 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 
 test("scripted shims stay outside the project the probe blocks", () => {
 	const runId = "20260101010101-shim";
-	const bin = scriptedProgramDir(runId);
+	const bin = scriptedProgramDir(runId, repo);
+	const away = scriptedProgramDir(runId, tmpdir());
 	const inside = join(repo, ".verify", runId, "fake-bin");
 	mkdirSync(bin, { recursive: true });
+	mkdirSync(away, { recursive: true });
 	mkdirSync(inside, { recursive: true });
 	writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	writeFileSync(join(away, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	writeFileSync(join(inside, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	try {
+		assert.notEqual(bin, away);
 		const accepted = lookupCommand(
 			"claude",
 			repo,
@@ -221,6 +225,13 @@ test("scripted shims stay outside the project the probe blocks", () => {
 			blockedLaunchRoots(repo),
 		);
 		assert.equal(accepted.kind, "found");
+		const acceptedAway = lookupCommand(
+			"claude",
+			tmpdir(),
+			{ PATH: away },
+			blockedLaunchRoots(tmpdir()),
+		);
+		assert.equal(acceptedAway.kind, "found");
 		const rejected = lookupCommand(
 			"claude",
 			repo,
@@ -228,8 +239,13 @@ test("scripted shims stay outside the project the probe blocks", () => {
 			blockedLaunchRoots(repo),
 		);
 		assert.equal(rejected.kind, "blocked");
+		assert.throws(
+			() => scriptedProgramDir(runId, "/"),
+			/Pass --dir for a project that contains neither/,
+		);
 	} finally {
 		rmSync(bin, { recursive: true, force: true });
+		rmSync(away, { recursive: true, force: true });
 		rmSync(join(repo, ".verify", runId), { recursive: true, force: true });
 	}
 });
