@@ -61,11 +61,17 @@
 | 命令                   | 作用                                                                                                                                              |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm check`           | 类型检查、Biome、单元测试。                                                                                                                       |
+| `pnpm check:contract` | 只跑契约的测试，包括用今天的代码读每个版本的样本。不用 PostgreSQL。 |
+| `pnpm check:web` | 只检查界面：类型检查和界面的单元测试。不用 PostgreSQL。 |
+| `pnpm check:server` | 只检查服务、机器程序、桌面应用和脚本。会启动一个临时的 PostgreSQL。 |
+| `pnpm e2e:skew` | 拿上一个版本（默认 `origin/main`）的界面和它的 `e2e/skew.spec.ts`，对着这份代码的服务跑一遍，相当于没刷新的旧页面连上升级后的服务。 |
 | `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                                                       |
 | `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
 | `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，工作目录里的钩子不会运行，允许的操作照常能做。消耗少量额度。 |
 | `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                                                     |
 | `pnpm contract:record` | 升了契约版本以后，录下新版本的线上样本。已经存在的版本文件不会被改写。                                                                            |
+
+`check:contract`、`check:web` 和 `check:server` 加起来就是 `pnpm check` 里的全部类型检查和单元测试，Biome 另由 `pnpm lint` 检查。CI 按改动的文件决定跑哪几项：只改界面时不跑 `check:server`，只改服务时不跑 `check:web`，改了契约就都跑。`pnpm e2e`、`pnpm e2e:skew` 和桌面用例每次都跑。分支保护只需要要求 `done` 这一项。
 
 ## 契约版本
 

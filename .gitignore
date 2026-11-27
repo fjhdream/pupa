@@ -7,4 +7,5 @@ playwright-report/
 .DS_Store
 e2e/screenshots/
 .verify/
+.skew/
 .claude/worktrees/

@@ -29,7 +29,12 @@ const server = await startServer({
 	databaseUrl,
 	port,
 	runners: scriptedRunners,
-	web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
+	// pnpm e2e:skew points this at an earlier release's built page.
+	web: {
+		root:
+			process.env.PUPA_E2E_WEB_DIR ??
+			fileURLToPath(new URL("../dist/web", import.meta.url)),
+	},
 	log: given.log ? createLogger() : createLogger(() => {}),
 	wrapFetch: (fetch) => (request, env) => {
 		const { pathname } = new URL(request.url);

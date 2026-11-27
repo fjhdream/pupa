@@ -21,7 +21,6 @@
 		"src/server",
 		"src/machine",
 		"src/desktop",
-		"src/web/**/*.test.ts",
 		"e2e",
 		"scripts",
 		"vite.config.ts",

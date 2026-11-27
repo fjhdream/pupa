@@ -25,7 +25,8 @@ const server: { command: string; env: Record<string, string> } = live
 	: { command: "node e2e/serve.ts", env: { PORT: port } };
 
 export default defineConfig({
-	testDir: "e2e",
+	// pnpm e2e:skew runs an earlier release's specs against this server.
+	testDir: process.env.PUPA_E2E_SPECS ?? "e2e",
 	timeout: live ? 300_000 : 30_000,
 	expect: { timeout: 10_000 },
 	workers: 1,
