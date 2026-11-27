@@ -1,0 +1,44 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const repo = fileURLToPath(new URL("..", import.meta.url));
+
+const relativeSpecifier =
+	/\bfrom\s+["'](\.{1,2}\/[^"']+)["']|\bimport\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g;
+
+export const toRepoPath = (file: string) =>
+	relative(repo, file).split(sep).join("/");
+
+export const relativeImportsOf = (file: string): string[] => {
+	const source = readFileSync(file, "utf8");
+	const targets = new Set<string>();
+	for (const match of source.matchAll(relativeSpecifier)) {
+		const specifier = match[1] ?? match[2];
+		if (specifier === undefined) continue;
+		const target = resolve(dirname(file), specifier);
+		if (existsSync(target)) targets.add(target);
+	}
+	return [...targets];
+};
+
+export const sourceFilesUnder = (dir: string): string[] =>
+	readdirSync(dir, { withFileTypes: true, recursive: true })
+		.filter(
+			(entry) =>
+				entry.isFile() &&
+				/\.tsx?$/.test(entry.name) &&
+				!entry.parentPath.split(sep).includes("node_modules"),
+		)
+		.map((entry) => join(entry.parentPath, entry.name));
+
+export const closureOf = (entry: string): Set<string> => {
+	const reached = new Set<string>();
+	const pending = [entry];
+	for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+		if (reached.has(file)) continue;
+		reached.add(file);
+		pending.push(...relativeImportsOf(file));
+	}
+	return reached;
+};
