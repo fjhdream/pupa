@@ -20,6 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
 import { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { createTestDatabase } from "../../src/server/test-postgres.ts";
 import type { CommandName, FlagName, Flags } from "./catalog.ts";
@@ -211,7 +212,10 @@ const answers = async (url: string) => {
 	try {
 		const signal = AbortSignal.timeout(3000);
 		const [api, page] = await Promise.all([
-			fetch(`${url}${paths.session}`, { signal }),
+			fetch(`${url}${paths.session}`, {
+				headers: versionHeaders("web"),
+				signal,
+			}),
 			fetch(`${url}/`, { signal }),
 		]);
 		return api.ok && page.ok;
@@ -346,6 +350,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		apiUrl === null
 			? Promise.resolve(true)
 			: fetch(`${apiUrl}${paths.session}`, {
+					headers: versionHeaders("web"),
 					signal: AbortSignal.timeout(2000),
 				}).then(
 					(response) => response.ok,
@@ -538,6 +543,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const readSession = async () => {
 		try {
 			const response = await context.request.get(`${appUrl}${paths.session}`, {
+				headers: versionHeaders("web"),
 				timeout: 3000,
 			});
 			return Session.parse(await response.json());
@@ -552,9 +558,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 		const response =
 			session?.state === "setup"
 				? await context.request.post(`${appUrl}${paths.setup}`, {
+						headers: versionHeaders("web"),
 						data: { ...administrator, password: defaultPassword },
 					})
 				: await context.request.post(`${appUrl}${paths.login}`, {
+						headers: versionHeaders("web"),
 						data: { email: administrator.email, password: defaultPassword },
 					});
 		if (!response.ok()) {
