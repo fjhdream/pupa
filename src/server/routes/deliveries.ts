@@ -16,7 +16,6 @@ import {
 	admissionOf,
 	blocksMention,
 	type MachinePresence,
-	mentionBlock,
 } from "../../contract/programs.ts";
 import { humanOf } from "../../contract/room.ts";
 import {
@@ -53,6 +52,7 @@ import {
 } from "../http.ts";
 import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
+import { mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RunScheduler } from "../runs.ts";

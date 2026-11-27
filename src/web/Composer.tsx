@@ -9,10 +9,10 @@ import {
 } from "react";
 import type { Member } from "../contract/events.ts";
 import type { DeliveryId, MemberId } from "../contract/ids.ts";
-import { firstMentionBlock } from "../contract/programs.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";
+import { firstMentionBlock } from "./mention-block.ts";
 import {
 	type Dismissal,
 	insertMention,

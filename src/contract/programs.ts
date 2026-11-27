@@ -1,6 +1,5 @@
-import type { Member, RunnerKind } from "./events.ts";
+import type { RunnerKind } from "./events.ts";
 import type { MachineProgramsReport, ProgramProbe } from "./machine-api.ts";
-import { parseMentions } from "./mentions.ts";
 import type { MachinePrograms, ProgramStatus } from "./web-api.ts";
 
 const programTitle = {
@@ -107,29 +106,3 @@ export type BlockedAdmission = Exclude<Admission, { kind: "ready" }>;
 export const blocksMention = (
 	admission: Admission,
 ): admission is BlockedAdmission => admission.kind !== "ready";
-
-export const mentionBlock = (
-	members: readonly Member[],
-	body: string,
-	admissions: ReadonlyMap<string, Admission>,
-): string | null => {
-	for (const id of parseMentions(body, members)) {
-		const admission = admissions.get(id);
-		if (admission !== undefined && blocksMention(admission)) {
-			return admission.hint;
-		}
-	}
-	return null;
-};
-
-export const firstMentionBlock = (
-	body: string,
-	members: readonly Member[],
-	blocked: ReadonlyMap<string, { hint: string }>,
-): string | null => {
-	for (const id of parseMentions(body, members)) {
-		const block = blocked.get(id);
-		if (block !== undefined) return block.hint;
-	}
-	return null;
-};

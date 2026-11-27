@@ -160,3 +160,28 @@ export const humanOf = (
 		(member): member is HumanMember =>
 			member.kind === "human" && member.userId === userId,
 	);
+
+export type InvitePermission =
+	| { kind: "allowed" }
+	| { kind: "admin-only"; isOwner: boolean }
+	| { kind: "owner-only" };
+
+const hasServerAgent = (state: RoomState) =>
+	state.members.some(
+		(member) => member.kind === "agent" && member.agent.host.kind === "server",
+	);
+
+// The server enforces this rule. The page calls the same function to decide
+// whether to show the invite button.
+export const invitePermission = (
+	state: RoomState,
+	caller: { id: UserId; isAdmin: boolean },
+): InvitePermission => {
+	const isOwner = humanOf(state, caller.id)?.role === "owner";
+	if (hasServerAgent(state)) {
+		return caller.isAdmin
+			? { kind: "allowed" }
+			: { kind: "admin-only", isOwner };
+	}
+	return isOwner ? { kind: "allowed" } : { kind: "owner-only" };
+};

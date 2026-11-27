@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { humanOf } from "../contract/room.ts";
+import { humanOf, invitePermission } from "../contract/room.ts";
 import type { Delivery, User } from "../contract/web-api.ts";
 import { AddAgentDialog } from "./AddAgentDialog.tsx";
 import { Composer } from "./Composer.tsx";
@@ -7,7 +7,6 @@ import { ContextCard } from "./ContextCard.tsx";
 import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
-import { invitePermission } from "./invite-permission.ts";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
 import { useBlockedAgents } from "./readiness.ts";
 import { type Connection, useRoomFeed } from "./room-feed.ts";

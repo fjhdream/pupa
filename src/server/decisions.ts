@@ -1,8 +1,6 @@
 import {
-	agreementPatchesIn,
 	applyContext,
 	type ContextPatch,
-	readContextReply,
 	type SharedContext,
 } from "../contract/context.ts";
 import {
@@ -28,6 +26,7 @@ import type { Admission } from "../contract/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
+	invitePermission,
 	type RoomState,
 	type Run,
 } from "../contract/room.ts";
@@ -39,6 +38,7 @@ import type {
 	Email,
 	User,
 } from "../contract/web-api.ts";
+import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
 import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 
 export type Rejection =
@@ -184,23 +184,26 @@ export const acceptInvite = (
 
 export type Caller = { member: HumanMember; isAdmin: boolean };
 
-const hasServerAgent = (state: RoomState) =>
-	state.members.some(
-		(member) => member.kind === "agent" && member.agent.host.kind === "server",
-	);
-
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
-	if (hasServerAgent(state)) {
-		return by.isAdmin
-			? { ok: true }
-			: reject({
-					kind: "admin_only",
-					action: "invite people to a delivery with an agent on the server",
-				});
+	const permission = invitePermission(state, {
+		id: by.member.userId,
+		isAdmin: by.isAdmin,
+	});
+	switch (permission.kind) {
+		case "allowed":
+			return { ok: true };
+		case "admin-only":
+			return reject({
+				kind: "admin_only",
+				action: "invite people to a delivery with an agent on the server",
+			});
+		case "owner-only":
+			return reject({ kind: "owner_only", action: "invite people" });
+		default: {
+			const _exhaustive: never = permission;
+			return _exhaustive;
+		}
 	}
-	return by.member.role === "owner"
-		? { ok: true }
-		: reject({ kind: "owner_only", action: "invite people" });
 };
 
 const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
