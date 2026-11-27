@@ -292,6 +292,22 @@ test("machine --help and --dry-run do not connect", async () => {
 		assert.equal(parsed.changed, false);
 		assert.equal(parsed.server, "http://127.0.0.1:9");
 		assert.equal("token" in parsed, false);
+
+		const hosts = Array.from(
+			{ length: 8000 },
+			(_, index) => `h${index}.example.com`,
+		);
+		const large = await command("src/machine/main.ts", [
+			"--dry-run",
+			"--server",
+			"http://127.0.0.1:9",
+			"--dir",
+			dir,
+			...hosts.flatMap((host) => ["--allow-domain", host]),
+		]);
+		assert.equal(large.code, 0, large.stderr);
+		const listed = JSON.parse(large.stdout) as { allowDomains: string[] };
+		assert.deepEqual(listed.allowDomains, hosts);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

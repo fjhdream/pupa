@@ -129,24 +129,25 @@ if (values["dry-run"]) {
 		});
 		process.exit(1);
 	}
-	process.stdout.write(
-		`${JSON.stringify(
-			{
-				command: "machine",
-				dryRun: true,
-				changed: false,
-				server: checked.data.server,
-				dir: checked.data.dir,
-				allowRead: checked.data.allowRead,
-				allowDomains: checked.data.allowDomains,
-				allowEnv: checked.data.allowEnv,
-				would:
-					"Connect to the server and run agents in that directory. No token was read.",
-			},
-			null,
-			2,
-		)}\n`,
-	);
+	const plan = `${JSON.stringify(
+		{
+			command: "machine",
+			dryRun: true,
+			changed: false,
+			server: checked.data.server,
+			dir: checked.data.dir,
+			allowRead: checked.data.allowRead,
+			allowDomains: checked.data.allowDomains,
+			allowEnv: checked.data.allowEnv,
+			would:
+				"Connect to the server and run agents in that directory. No token was read.",
+		},
+		null,
+		2,
+	)}\n`;
+	await new Promise<void>((done) => {
+		process.stdout.write(plan, () => done());
+	});
 	process.exit(0);
 }
 
