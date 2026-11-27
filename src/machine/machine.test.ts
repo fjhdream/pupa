@@ -286,6 +286,32 @@ test("an agent on a stopped or revoked machine shows why and cannot be mentioned
 	assert.deepEqual(queuedRunIds(events), []);
 });
 
+test("a run still queued when its machine stops fails with the machine's name", async (t) => {
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	const waiting = waitingRunner();
+	const { stop } = connect(waiting.runner);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude take your time");
+	await readEvents(ana.client, delivery.id, (events) =>
+		events.some((event) => event.kind === "run.progress"),
+	);
+	await say(ana.client, delivery.id, "@claude then this");
+	await readEvents(
+		ana.client,
+		delivery.id,
+		(events) => queuedRunIds(events).length === 2,
+	);
+
+	await stop();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
+
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[1]), {
+		kind: "failed",
+		failure: { reason: "machine-offline", machineName: "Ana's laptop" },
+	});
+});
+
 test("a codex job on a machine is dispatched to the codex runner", async (t) => {
 	const { ana, delivery, machine, connect, online } = await setUp(t);
 	let seen: RunRequest | undefined;
