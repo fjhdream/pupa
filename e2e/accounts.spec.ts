@@ -72,7 +72,7 @@ test("the account footer is one row, and its menu opens upward", async ({
 	expect(Math.abs(menuBox.width - openRow.width)).toBeLessThan(2);
 	expect(menuBox.y).toBeGreaterThanOrEqual(0);
 	const users = menu.getByRole("button", { name: "用户", exact: true });
-	const rule = menu.getByRole("separator");
+	const rule = menu.getByRole("separator").first();
 	const password = menu.getByRole("button", { name: "修改密码" });
 	const usersBox = await boxOf(users);
 	const ruleBox = await boxOf(rule);
@@ -117,6 +117,57 @@ test("the account footer is one row, and its menu opens upward", async ({
 	const shortMenu = await boxOf(menu);
 	expect(shortMenu.y).toBeGreaterThanOrEqual(0);
 	expect(shortMenu.y + shortMenu.height).toBeLessThanOrEqual(640);
+});
+
+test("the theme follows the system until someone picks 日间 or 夜间, and the pick survives a reload", async ({
+	page,
+}) => {
+	const theme = () => page.evaluate("document.documentElement.dataset.theme");
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.goto("/");
+	await expect.poll(theme).toBe("dark");
+	await page.emulateMedia({ colorScheme: "light" });
+	await expect.poll(theme).toBe("light");
+
+	await openAccountMenu(page);
+	const picker = accountMenu(page).getByRole("group", { name: "外观" });
+	await expect(picker.getByRole("radio", { name: "跟随系统" })).toBeChecked();
+	await picker.getByText("夜间", { exact: true }).click();
+	await expect(picker.getByRole("radio", { name: "夜间" })).toBeChecked();
+	await expect.poll(theme).toBe("dark");
+
+	await page.reload();
+	await expect.poll(theme).toBe("dark");
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.emulateMedia({ colorScheme: "light" });
+	await expect.poll(theme).toBe("dark");
+
+	await openAccountMenu(page);
+	await picker.getByText("跟随系统", { exact: true }).click();
+	await expect.poll(theme).toBe("light");
+	await page.reload();
+	await expect.poll(theme).toBe("light");
+});
+
+test("a theme picked in one tab turns the other open tabs too", async ({
+	page,
+}) => {
+	const other = await page.context().newPage();
+	const themeOf = (tab: Page) => () =>
+		tab.evaluate("document.documentElement.dataset.theme");
+	for (const tab of [page, other]) {
+		await tab.emulateMedia({ colorScheme: "light" });
+		await tab.goto("/");
+		await expect.poll(themeOf(tab)).toBe("light");
+	}
+
+	await openAccountMenu(page);
+	const picker = accountMenu(page).getByRole("group", { name: "外观" });
+	await picker.getByText("夜间", { exact: true }).click();
+	await expect.poll(themeOf(other)).toBe("dark");
+	await picker.getByText("跟随系统", { exact: true }).click();
+	await expect.poll(themeOf(other)).toBe("light");
+	await other.close();
 });
 
 test("an administrator resets a member's password, the member signs in with it and changes it, and the old ones stop working", async ({
@@ -287,7 +338,7 @@ test("a person who is not an administrator has no 用户 entry and cannot revoke
 		benAccount.getByRole("button", { name: "用户", exact: true }),
 	).toHaveCount(0);
 	const machines = benAccount.getByRole("button", { name: "我的机器" });
-	const rule = accountMenu(ben.page).getByRole("separator");
+	const rule = accountMenu(ben.page).getByRole("separator").first();
 	const password = benAccount.getByRole("button", { name: "修改密码" });
 	const machinesBox = await machines.boundingBox();
 	const ruleBox = await rule.boundingBox();

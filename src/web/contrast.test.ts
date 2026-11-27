@@ -7,7 +7,7 @@ const stylesheet = readFileSync(
 	"utf8",
 );
 const [lightRules = "", darkRules = ""] = stylesheet.split(
-	"prefers-color-scheme: dark",
+	':root[data-theme="dark"]',
 );
 
 const tokensIn = (rules: string) =>
