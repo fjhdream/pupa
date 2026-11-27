@@ -138,7 +138,7 @@ const build = async (
 				c,
 				429,
 				"too_many_attempts",
-				"Too many password checks are waiting. Try again in a moment.",
+				"Too many password checks are waiting. Wait for one to finish, then try that check again.",
 			);
 		}
 		log.error("http.unhandled", {
@@ -150,7 +150,7 @@ const build = async (
 			c,
 			500,
 			"internal",
-			"The server failed to handle this request.",
+			"The server failed to handle this request. Retry it once. If it fails again, read the server log event http.unhandled.",
 		);
 	});
 

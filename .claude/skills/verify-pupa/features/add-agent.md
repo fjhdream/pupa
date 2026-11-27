@@ -6,7 +6,7 @@ A person in a delivery adds an agent by giving it a name, a handle to mention it
 
 - `agent-add` adds an agent and announces it in the timeline with its model and where it runs.
 - `agent-defaults` opens the dialog with the name `Claude`, the handle `claude`, the program `Claude Code`, the model Opus 5.5, and, for an administrator, the place `服务器`.
-- `agent-program` switches among Claude Code, Codex, and Cursor: each resets the default name, handle, and model when the name was not edited, and only Claude Code may use `服务器`.
+- `agent-program` switches among Claude Code, Codex, and Cursor. The model changes to that program's default on every switch. The name changes only while the name field is untouched. The handle changes only while the handle field is untouched, and then it is derived from the current name. Only Claude Code may use `服务器`.
 - `agent-handle` derives the handle from the name until the user edits the handle.
 - `agent-taken` rejects a handle another member has, beside the field.
 - `agent-roster` counts the agent on the header's `成员（N）` button and lists it in the member panel.
@@ -28,8 +28,8 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
 - **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. `dialog` appears.
 - **Open from the callout.** Call `page.locator(".callout").getByRole("button", { name: "添加 Agent" }).click()`. The same dialog appears.
 - **Check the defaults.** `dialog.getByLabel("名称")` has the value `Claude`, `dialog.getByLabel("提及名")` has `claude`, the radio `Claude Code` in the group `程序` is checked, `dialog.getByLabel("模型")` has `claude-opus-5-5`, and `dialog.getByRole("radio", { name: "服务器" })` is checked.
-- **Choose Codex.** `dialog.getByRole("radio", { name: "Codex" }).check()`. The name becomes `Codex` and the handle `codex` until either was edited. The model becomes `gpt-6.2-sol`. The `服务器` radio is gone, and the dialog says Codex and Cursor cannot be placed on the server. Cursor behaves the same way, with the model `grok-4.7`.
-- **Return to Claude Code.** `dialog.getByRole("radio", { name: "Claude Code" }).check()`. The name, handle, and model return to the Claude defaults when the name was not edited, and `服务器` is available again.
+- **Choose Codex.** `dialog.getByRole("radio", { name: "Codex" }).check()` before either field is edited. The name becomes `Codex`, the handle becomes `codex`, and the model becomes `gpt-6.2-sol`. The `服务器` radio is gone, and the dialog says Codex and Cursor cannot be placed on the server. Cursor behaves the same way, with the model `grok-4.7`. A typed handle stays. A typed name stays, and an untyped handle follows that name rather than becoming `codex`.
+- **Return to Claude Code.** `dialog.getByRole("radio", { name: "Claude Code" }).check()`. The model returns to the Claude default. The name returns only when it was never edited. The handle returns only when it was never typed. `服务器` is available again.
 - **Choose a model.** Call `dialog.getByLabel("模型").selectOption({ label: "Haiku 5.5" })`.
 - **Add.** With the name and the handle still at their Claude defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5 · 在服务器上运行`. The callout `这个交付还没有 Agent` is gone. The header button `成员（1）` becomes `成员（2）`.
 - **See it in the panel.** Call `page.getByRole("button", { name: "成员（2）" }).click()`. `page.getByRole("dialog", { name: "成员" }).getByRole("list", { name: "Agent" }).getByRole("listitem")` has one item that contains `Claude`, `@claude`, `服务器`, and `Haiku 5.5`. `Escape` closes the panel.

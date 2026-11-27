@@ -8,7 +8,7 @@ description: Navigate and debug the running Pupa app one command at a time. Clic
 
 `scripts/pupa-ctl.ts` drives one long-lived **session**: a Pupa app and a Chrome page on it. Each command acts on that page and returns in well under a second, so you can look, act, and look again.
 
-Run it from the repo root. `pupa-ctl` below stands for `scripts/pupa-ctl.ts`. `pupa-ctl help` lists every command with its arguments.
+Run it from the repo root. `pupa-ctl` below stands for `scripts/pupa-ctl.ts`. `pupa-ctl help` lists every command with its arguments. `pupa-ctl help <command>` says what that command changes and what to do when it fails. `cleanup`, `change-password`, `reset-password`, `revoke-machines`, and `eval` take `--dry-run`, which prints one JSON object and changes nothing. `info --json`, `perf-metrics --json`, and `doctor --json` print one JSON object. Other commands print prose.
 
 This skill is for finding out. To prove a change with evidence that someone can rerun, use the `verify-pupa` skill.
 
