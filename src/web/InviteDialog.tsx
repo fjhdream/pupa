@@ -4,6 +4,7 @@ import type { DeliveryId } from "../shared/ids.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyField } from "./CopyField.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { MailOffIcon } from "./icons.tsx";
 
 const inviteErrorText = (error: ClientError, email: string) => {
 	if (isApiError(error, "invite_not_usable")) {
@@ -18,12 +19,10 @@ const inviteErrorText = (error: ClientError, email: string) => {
 
 const InviteForm = ({
 	deliveryId,
-	deliveryTitle,
 	onCreated,
 	onClose,
 }: {
 	deliveryId: DeliveryId;
-	deliveryTitle: string;
 	onCreated: (invite: CreatedInvite) => void;
 	onClose: () => void;
 }) => {
@@ -48,10 +47,6 @@ const InviteForm = ({
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
-			<p className="dialog-lead">
-				被邀请的人用这个邮箱创建账号或登录后，就能进入「{deliveryTitle}
-				」，看到全部消息，也能 @ Agent 派活。
-			</p>
 			<div className="field">
 				<label className="field-label" htmlFor={`${id}-input`}>
 					邮箱
@@ -74,10 +69,17 @@ const InviteForm = ({
 				/>
 				<span
 					id={`${id}-email`}
-					className={problem === null ? "field-hint" : "field-error"}
+					className={problem === null ? "hint-inline" : "field-error"}
 					role={problem === null ? undefined : "alert"}
 				>
-					{problem ?? "Pupa 不发邮件。生成链接后，由你把链接发给对方。"}
+					{problem === null ? (
+						<>
+							<MailOffIcon />
+							<span>不发邮件，请把链接发给对方</span>
+						</>
+					) : (
+						problem
+					)}
 				</span>
 			</div>
 			<div className="dialog-actions">
@@ -131,11 +133,9 @@ const InviteLink = ({
 
 export const InviteDialog = ({
 	deliveryId,
-	deliveryTitle,
 	onClose,
 }: {
 	deliveryId: DeliveryId;
-	deliveryTitle: string;
 	onClose: () => void;
 }) => {
 	const [created, setCreated] = useState<CreatedInvite | null>(null);
@@ -144,7 +144,6 @@ export const InviteDialog = ({
 			{created === null ? (
 				<InviteForm
 					deliveryId={deliveryId}
-					deliveryTitle={deliveryTitle}
 					onCreated={setCreated}
 					onClose={onClose}
 				/>

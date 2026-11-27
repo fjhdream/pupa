@@ -182,12 +182,7 @@ export const Workspace = ({
 			case "welcome":
 				return (
 					<Notice title="还没有交付" onOpenNav={openNav} mark>
-						<p>
-							交付是你和 Agent 一起推进一件事的地方。写下要交付什么，添加一个
-							Agent，再用 @
-							把工作交给它。它的进展和结果都会出现在同一条消息流里。
-						</p>
-						<p>别人邀请你加入的交付也会出现在这里。</p>
+						<p>和 Agent 一起推进一件事。可以新建，也可以等别人邀请。</p>
 						{newButton}
 					</Notice>
 				);

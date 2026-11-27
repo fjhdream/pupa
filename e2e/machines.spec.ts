@@ -27,7 +27,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	const openMachines = () => openMachinesDialog(ben.page);
 
 	const dialog = await openMachines();
-	await expect(dialog).toContainText("还没有机器。");
+	await expect(dialog).toContainText("还没有机器");
 	await dialog.getByLabel("机器名称").fill("Ben 的笔记本");
 	await dialog.getByRole("button", { name: "添加机器" }).click();
 	const token = await dialog
@@ -61,8 +61,8 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 			.getByRole("list", { name: "连接状态" })
 			.getByRole("listitem")
 			.filter({ hasText: name });
-	await expect(program("Claude Code")).toContainText("可以正常使用");
-	await expect(program("Codex")).toContainText("可以正常使用");
+	await expect(program("Claude Code")).toContainText("可用");
+	await expect(program("Codex")).toContainText("可用");
 	await expect(program("Cursor")).toContainText("还不能用");
 	await expect(program("Cursor")).toContainText(
 		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
@@ -141,7 +141,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 
 	await expect(composer(ben.page)).toHaveAttribute(
 		"placeholder",
-		"输入 @ben-codex 把工作交给 Ben 的 Codex，Enter 发送",
+		"用 @ben-codex 交办",
 	);
 	await machine.stop();
 	expect(machine.output()).not.toContain("ELIFECYCLE");
@@ -158,7 +158,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	});
 	await expect(composer(ben.page)).toHaveAttribute(
 		"placeholder",
-		"写点什么…… 添加 Agent 后，输入 @ 就能把工作交给它",
+		"写点什么… 用 @ 交办",
 	);
 	await shot(ben.page, "machines-06-offline-agent");
 });

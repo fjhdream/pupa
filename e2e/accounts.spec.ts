@@ -304,7 +304,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await shot(page, "users-05-no-machines-to-revoke");
 
 	const after = await openMachines();
-	await expect(after).toContainText("还没有机器。");
+	await expect(after).toContainText("还没有机器");
 	await expect(after.getByRole("listitem")).toHaveCount(0);
 	await after.getByRole("button", { name: "完成" }).click();
 

@@ -48,7 +48,9 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await expect(
 		page.getByRole("link", { name: /写一个问候文件/ }),
 	).toHaveAttribute("aria-current", "page");
-	await expect(page.getByText("这个交付还没有 Agent")).toBeVisible();
+	await expect(
+		page.getByRole("heading", { name: "还没有 Agent" }),
+	).toBeVisible();
 	await capture(page, "03-room-without-agent");
 
 	await page
@@ -66,7 +68,9 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await expect(
 		timeline(page).getByText("Claude 加入了交付 · Haiku 5.5 · 在服务器上运行"),
 	).toBeVisible();
-	await expect(page.getByText("这个交付还没有 Agent")).toBeHidden();
+	await expect(
+		page.getByRole("heading", { name: "还没有 Agent" }),
+	).toBeHidden();
 
 	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
 	await composer(page).pressSequentially("@cl");

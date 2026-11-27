@@ -87,14 +87,50 @@ export const programStateLabel = (status: ProgramStatus) => {
 	}
 };
 
-export const programFacts = (status: ProgramStatus) => {
+export const programStateShort = (status: ProgramStatus) => {
+	switch (status.state) {
+		case "offline":
+			return "离线";
+		case "checking":
+			return "检查中";
+		case "ready":
+			return "可用";
+		case "not-ready":
+			return "还不能用";
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
+export type ProgramFact = {
+	kind: "installed" | "signed-in";
+	on: boolean;
+	label: string;
+};
+
+export const programFactMarks = (
+	status: ProgramStatus,
+): readonly ProgramFact[] | null => {
 	switch (status.state) {
 		case "offline":
 		case "checking":
 			return null;
 		case "ready":
 		case "not-ready":
-			return `${status.installed ? "已安装" : "未安装"} · ${status.loggedIn ? "已登录" : "未登录"}`;
+			return [
+				{
+					kind: "installed",
+					on: status.installed,
+					label: status.installed ? "已安装" : "未安装",
+				},
+				{
+					kind: "signed-in",
+					on: status.loggedIn,
+					label: status.loggedIn ? "已登录" : "未登录",
+				},
+			];
 		default: {
 			const _exhaustive: never = status;
 			return _exhaustive;

@@ -1,8 +1,14 @@
 import type { ReactNode } from "react";
 
-const Icon = ({ children }: { children: ReactNode }) => (
+const Icon = ({
+	children,
+	className,
+}: {
+	children: ReactNode;
+	className?: string;
+}) => (
 	<svg
-		className="icon"
+		className={className === undefined ? "icon" : `icon ${className}`}
 		viewBox="0 0 16 16"
 		width="16"
 		height="16"
@@ -55,8 +61,8 @@ export const StopIcon = () => (
 	</Icon>
 );
 
-export const ChevronIcon = () => (
-	<Icon>
+export const ChevronIcon = ({ className }: { className?: string }) => (
+	<Icon className={className}>
 		<path d="m6 3.5 4.5 4.5L6 12.5" />
 	</Icon>
 );
@@ -126,6 +132,124 @@ export const UsersIcon = () => (
 	<Icon>
 		<circle cx="6" cy="5.5" r="2.5" />
 		<path d="M1.75 13.5c0-2.5 1.9-4 4.25-4s4.25 1.5 4.25 4M10.5 3.25a2.5 2.5 0 0 1 0 4.5M12.25 9.75c1.25.6 2 1.9 2 3.75" />
+	</Icon>
+);
+
+export const PencilIcon = () => (
+	<Icon>
+		<path d="M10.2 2.6 13.4 5.8 5.6 13.6H2.4v-3.2z" />
+		<path d="m8.6 4.2 3.2 3.2" />
+	</Icon>
+);
+
+export const DocumentIcon = () => (
+	<Icon>
+		<path d="M4.5 2.25h4.75L12.5 5.5v7.75a.75.75 0 0 1-.75.75h-7a.75.75 0 0 1-.75-.75v-10A.75.75 0 0 1 4.75 2.25z" />
+		<path d="M9.25 2.4v3.1h3.1" />
+	</Icon>
+);
+
+export const FlagIcon = () => (
+	<Icon>
+		<path d="M4 13.5V2.75" />
+		<path d="M4 3.25h7.75L10.2 5.6l1.55 2.35H4" />
+	</Icon>
+);
+
+export const TargetIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.25" />
+		<circle cx="8" cy="8" r="1.6" />
+	</Icon>
+);
+
+export const BanIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.25" />
+		<path d="m4.6 4.6 6.8 6.8" />
+	</Icon>
+);
+
+export const LockIcon = () => (
+	<Icon>
+		<rect x="3.5" y="7" width="9" height="6.25" rx="1.25" />
+		<path d="M5.5 7V5.1a2.5 2.5 0 0 1 5 0V7" />
+	</Icon>
+);
+
+export const HelpIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.25" />
+		<path d="M6.3 6.4a1.7 1.7 0 1 1 2.4 1.55c-.45.25-.7.65-.7 1.1" />
+		<path d="M8 11.4h.01" />
+	</Icon>
+);
+
+export const ChatIcon = () => (
+	<Icon>
+		<path d="M3.25 3.75h9.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7.2L4.25 13v-2.25h-1a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z" />
+	</Icon>
+);
+
+export const InfoIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="5.25" />
+		<path d="M8 7.2v3.8" />
+		<path d="M8 5.15h.01" />
+	</Icon>
+);
+
+export const AlertIcon = () => (
+	<Icon>
+		<path d="M8 2.6 14.1 13.4H1.9z" />
+		<path d="M8 6.4v3.1" />
+		<path d="M8 11.35h.01" />
+	</Icon>
+);
+
+export const DownloadIcon = () => (
+	<Icon>
+		<path d="M8 2.5v7" />
+		<path d="m5 7 3 3 3-3" />
+		<path d="M3.5 13.25h9" />
+	</Icon>
+);
+
+export const UserCheckIcon = () => (
+	<Icon>
+		<circle cx="6" cy="5.4" r="2.15" />
+		<path d="M2.1 13c.35-2.15 1.9-3.4 3.9-3.4 1 0 1.9.28 2.55.75" />
+		<path d="m9.4 10.4 1.45 1.45 2.9-3.15" />
+	</Icon>
+);
+
+export const RefreshIcon = () => (
+	<Icon>
+		<path d="M13 8.2A5 5 0 1 1 11.6 4" />
+		<path d="M13.2 2.4V5h-2.6" />
+	</Icon>
+);
+
+export const MailOffIcon = () => (
+	<Icon>
+		<rect x="2.4" y="3.75" width="11.2" height="8.5" rx="1.25" />
+		<path d="m3 4.8 5 3.4 5-3.4" />
+		<path d="m3.4 12.4 9.2-9" />
+	</Icon>
+);
+
+export const BotIcon = () => (
+	<Icon>
+		<rect x="3" y="5.25" width="10" height="7.25" rx="2" />
+		<path d="M8 5.25V3.2" />
+		<circle cx="8" cy="2.7" r="0.7" fill="currentColor" stroke="none" />
+		<path d="M6.1 8.7h.01M9.9 8.7h.01" />
+	</Icon>
+);
+
+export const DotIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" />
 	</Icon>
 );
 
