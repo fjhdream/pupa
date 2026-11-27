@@ -29,6 +29,7 @@ import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
 import {
+	blockedText,
 	defaultNames,
 	modelLabels,
 	quotaLabels,
@@ -280,7 +281,9 @@ export const AddAgentDialog = ({
 				)
 			: null;
 	const programHint =
-		admission !== null && admission.kind !== "ready" ? admission.hint : null;
+		admission !== null && admission.kind !== "ready"
+			? blockedText({ ...admission, state: admission.kind })
+			: null;
 	const handle = typedHandle ?? handleFromName(name) ?? "";
 	const handleMalformed = handle !== "" && !Handle.safeParse(handle).success;
 	const handleTaken = error !== null && isApiError(error, "handle_taken");

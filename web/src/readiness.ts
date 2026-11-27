@@ -2,6 +2,7 @@ import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import type { AgentReadinessList } from "@pupa/contract/web-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
+import { blockedText } from "./labels.ts";
 
 const pollMs = 2000;
 
@@ -25,9 +26,9 @@ export const useBlockedAgents = (deliveryId: DeliveryId) => {
 		answered.current = ask;
 		setBlocked(
 			new Map(
-				result.value.blocked.map(({ memberId, state, hint }) => [
-					memberId,
-					{ state, hint },
+				result.value.blocked.map((entry) => [
+					entry.memberId,
+					{ state: entry.state, hint: blockedText(entry) },
 				]),
 			),
 		);

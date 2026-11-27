@@ -25,6 +25,7 @@ import {
 	onlineLabel,
 	type ProgramFact,
 	programFactMarks,
+	programProblemText,
 	programStateLabel,
 	programStateShort,
 	runnerLabels,
@@ -102,7 +103,9 @@ const ProgramStatusList = ({ machine }: { machine: Machine }) =>
 							<ProgramMarks status={status} />
 						</span>
 						{status.state === "not-ready" && (
-							<span className="program-hint">{status.hint}</span>
+							<span className="program-hint">
+								{programProblemText(runner, status)}
+							</span>
 						)}
 					</li>
 				);
