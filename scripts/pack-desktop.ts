@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { desktopIdentity } from "../src/desktop/identity.ts";
 import { brandMacApp, electronAppBundle, signMacApp } from "./brand-mac-app.ts";
+import { payloadFolders } from "./desktop-payload.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = join(root, "dist", "desktop");
@@ -33,8 +34,6 @@ const run = (
 		stdio = "inherit",
 	}: { cwd?: string; stdio?: StdioOptions } = {},
 ) => execFileSync(command, args, { cwd, stdio });
-
-const payloadFolders = ["src/desktop", "src/server", "src/shared", "dist/web"];
 
 const writePayload = (dir: string) => {
 	for (const file of ["package.json", "pnpm-lock.yaml"]) {
