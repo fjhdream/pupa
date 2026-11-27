@@ -1,8 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { TimelineEvent } from "../contract/events.ts";
+import type { TimelineEvent } from "../contract/events.ts";
 import type { DeliveryId, UserId } from "../contract/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
-import { paths } from "../contract/web-api.ts";
+import { pathOf } from "../contract/route.ts";
+import { webApi } from "../contract/web-api.ts";
 import { confirmAccount } from "./api.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
@@ -39,7 +40,7 @@ const subscribe = (listener: () => void) => {
 
 const parseEvent = (data: string): TimelineEvent | null => {
 	try {
-		const parsed = TimelineEvent.safeParse(JSON.parse(data));
+		const parsed = webApi.events.reply.safeParse(JSON.parse(data));
 		return parsed.success ? parsed.data : null;
 	} catch {
 		return null;
@@ -83,7 +84,9 @@ const connect = (id: DeliveryId): (() => void) => {
 	};
 
 	const open = () => {
-		const current = new EventSource(`${paths.events(id)}?after=${cursor}`);
+		const current = new EventSource(
+			`${pathOf(webApi.events, { id })}?after=${cursor}`,
+		);
 		source = current;
 		current.onopen = () => {
 			failures = 0;

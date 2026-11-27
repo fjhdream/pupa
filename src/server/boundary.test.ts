@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { z } from "zod";
 import { newId } from "../contract/ids.ts";
-import { MachineToken, machinePaths } from "../contract/machine-api.ts";
-import { InviteToken, paths } from "../contract/web-api.ts";
+import {
+	MachineToken,
+	machineApi,
+	machinePaths,
+} from "../contract/machine-api.ts";
+import { type AnyRoute, pathOf } from "../contract/route.ts";
+import { InviteToken, paths, webApi } from "../contract/web-api.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -20,37 +26,76 @@ const forged = {
 	machine: MachineToken.parse(`pmt_${"c".repeat(43)}`),
 };
 
-test("every route outside sign-in answers 401 without a valid session", async (t) => {
+test("the server mounts exactly the routes in the contract's route tables", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const key = (route: { method: string; path: string }) =>
+		`${route.method} ${route.path}`;
+	const mounted = pupa.app.routes
+		.filter((route) => route.method !== "ALL" && route.path.startsWith("/api/"))
+		.map(key)
+		.sort();
+	const tabled = [...Object.values(webApi), ...Object.values(machineApi)]
+		.map((route) => key({ method: route.method, path: route.pattern }))
+		.sort();
+	assert.deepEqual(mounted, tabled);
+});
+
+test("every route that needs a session answers 401 without a valid one", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const { token } = await invite(ana.client, delivery.id, "bo@example.com");
 	const { machine } = await createMachine(ana.client);
-	const runId = newId.run();
+	const id = delivery.id;
+	const params: {
+		[K in keyof typeof webApi]: z.input<(typeof webApi)[K]["params"]>;
+	} = {
+		session: {},
+		setup: {},
+		login: {},
+		logout: {},
+		changePassword: {},
+		users: {},
+		resetPassword: { id: ana.user.id },
+		revokeMachinesOf: { id: ana.user.id },
+		deliveries: {},
+		createDelivery: {},
+		events: { id },
+		addAgent: { id },
+		agentReadiness: { id },
+		postMessage: { id },
+		patchContext: { id },
+		createInvite: { id },
+		cancelRun: { id, runId: newId.run() },
+		invite: { token },
+		signupWithInvite: { token },
+		acceptInvite: { token },
+		machines: {},
+		createMachine: {},
+		revokeMachine: { id: machine.id },
+		desktopReconnect: {},
+		reconnectDesktop: {},
+	};
+	const needSession = Object.entries(webApi).filter(
+		([, route]) => route.access === "session",
+	);
+	assert.ok(needSession.length > 10);
 
 	for (const cookie of [undefined, "pupa_session=pss_forged", "other=1"]) {
 		const client = clientFor(pupa.app, cookie);
-		const calls = [
-			client.get(paths.deliveries),
-			client.post(paths.deliveries, { title: "x" }),
-			client.get(paths.events(delivery.id)),
-			client.post(paths.agents(delivery.id), {}),
-			client.post(paths.messages(delivery.id), { body: "hi" }),
-			client.post(paths.context(delivery.id), { patches: [] }),
-			client.post(paths.invites(delivery.id), { email: "eve@example.com" }),
-			client.post(paths.cancelRun(delivery.id, runId)),
-			client.post(paths.acceptInvite(token)),
-			client.post(paths.logout),
-			client.get(paths.machines),
-			client.post(paths.machines, { name: "x" }),
-			client.delete(paths.machine(machine.id)),
-			client.get(paths.users),
-			client.post(paths.passwordReset(ana.user.id)),
-			client.post(paths.revokeMachinesOf(ana.user.id)),
-			client.post(paths.password, { current: password, next: password }),
-		];
-		for (const response of await Promise.all(calls)) {
+		for (const [name, route] of needSession) {
+			const path = pathOf(
+				route as AnyRoute,
+				params[name as keyof typeof webApi],
+			);
+			const response =
+				route.method === "GET"
+					? await client.get(path)
+					: route.method === "DELETE"
+						? await client.delete(path)
+						: await client.post(path, {});
 			await expectError(response, 401, "unauthenticated");
 		}
 	}

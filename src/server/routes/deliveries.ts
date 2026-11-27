@@ -29,8 +29,8 @@ import {
 	PatchContextRequest,
 	PostMessageRequest,
 	type PostMessageResponse,
-	paths,
 	type User,
+	webApi,
 } from "../../contract/web-api.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
@@ -45,6 +45,7 @@ import {
 	createStreamSlots,
 	fail,
 	type Gate,
+	mount,
 	notFound,
 	refuse,
 	streamFrames,
@@ -145,8 +146,9 @@ export const deliveryRoutes = (
 				: refuse(c, admitted.rejection);
 		});
 
-	app.get(
-		paths.deliveries,
+	mount(
+		app,
+		webApi.deliveries,
 		sessions.required(async (c, user) =>
 			c.json({
 				deliveries: (await store.deliveries())
@@ -159,8 +161,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		paths.deliveries,
+	mount(
+		app,
+		webApi.createDelivery,
 		withBody(
 			sessions.required,
 			CreateDeliveryRequest,
@@ -181,8 +184,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.get(
-		"/api/deliveries/:id/events",
+	mount(
+		app,
+		webApi.events,
 		seated((c, { user, room, session }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
 			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
@@ -232,8 +236,9 @@ export const deliveryRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/deliveries/:id/agents",
+	mount(
+		app,
+		webApi.addAgent,
 		withBody(
 			seated,
 			AddAgentRequest,
@@ -274,8 +279,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.get(
-		"/api/deliveries/:id/agent-readiness",
+	mount(
+		app,
+		webApi.agentReadiness,
 		seated(async (c, { room }) => {
 			const admissions = await admissionsOf(room.state().members);
 			const blocked = [...admissions].flatMap(([memberId, admission]) =>
@@ -287,8 +293,9 @@ export const deliveryRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/deliveries/:id/messages",
+	mount(
+		app,
+		webApi.postMessage,
 		withBody(
 			seated,
 			PostMessageRequest,
@@ -325,8 +332,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/context",
+	mount(
+		app,
+		webApi.patchContext,
 		withBody(
 			seated,
 			PatchContextRequest,
@@ -357,8 +365,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/invites",
+	mount(
+		app,
+		webApi.createInvite,
 		withBody(
 			seated,
 			CreateInviteRequest,
@@ -392,8 +401,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/runs/:runId/cancel",
+	mount(
+		app,
+		webApi.cancelRun,
 		seated((c, { room }) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);

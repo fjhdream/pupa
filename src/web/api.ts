@@ -1,37 +1,14 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
 import type { DeliveryId, MachineId, RunId, UserId } from "../contract/ids.ts";
 import {
-	AcceptedInvite,
-	type AddAgentRequest,
-	AddAgentResponse,
-	AgentReadinessList,
-	type ChangePasswordRequest,
-	type CreateDeliveryRequest,
-	CreatedInvite,
-	CreatedMachine,
-	type CreateInviteRequest,
-	type CreateMachineRequest,
-	Delivery,
-	DeliveryList,
-	DesktopReconnect,
-	type InviteToken,
-	InviteView,
-	type LoginRequest,
-	MachineList,
-	PasswordReset,
-	type PatchContextRequest,
-	type PostMessageRequest,
-	PostMessageResponse,
-	paths,
-	RevokedMachines,
-	Session,
-	type SetupRequest,
-	SignedIn,
-	SignedUpWithInvite,
-	type SignupWithInviteRequest,
-	UserList,
-} from "../contract/web-api.ts";
+	type AnyRoute,
+	type BodyOf,
+	fillPattern,
+	type ParamsOf,
+	type ReplyOf,
+} from "../contract/route.ts";
+import { type InviteToken, webApi } from "../contract/web-api.ts";
 
 export type ClientError =
 	| { kind: "api"; code: ApiErrorCode; message: string }
@@ -65,14 +42,10 @@ const readBody = async (response: Response): Promise<unknown> => {
 	}
 };
 
-type Write = { method: "POST" | "DELETE"; body?: unknown };
-
-const post = (body: unknown): Write => ({ method: "POST", body });
-
 const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
-	write?: Write,
+	write?: { method: "POST" | "DELETE"; body?: unknown },
 ): Promise<Result<T>> => {
 	let response: Response;
 	try {
@@ -108,49 +81,69 @@ const request = async <T>(
 	return { ok: false, error: { kind: "api", ...failure.data.error } };
 };
 
+type Input<R extends AnyRoute> = {
+	params?: ParamsOf<R>;
+	body?: BodyOf<R>;
+};
+
+// Calls one route from the contract's table and reads the reply with the
+// table's schema. A POST without a body schema still sends {} as JSON,
+// because the server takes API writes only as application/json.
+const call = <R extends AnyRoute>(
+	route: R,
+	input: Input<R> = {},
+): Promise<Result<ReplyOf<R>>> =>
+	request(
+		fillPattern(route.pattern, input.params),
+		route.reply as z.ZodType<ReplyOf<R>>,
+		route.method === "GET"
+			? undefined
+			: {
+					method: route.method,
+					body: route.method === "POST" ? (input.body ?? {}) : undefined,
+				},
+	);
+
 export const api = {
-	session: () => request(paths.session, Session),
-	setup: (body: z.input<typeof SetupRequest>) =>
-		request(paths.setup, SignedIn, post(body)),
-	login: (body: z.input<typeof LoginRequest>) =>
-		request(paths.login, SignedIn, post(body)),
-	logout: () => request(paths.logout, z.null(), post({})),
-	changePassword: (body: z.input<typeof ChangePasswordRequest>) =>
-		request(paths.password, z.null(), post(body)),
-	users: () => request(paths.users, UserList),
-	resetPassword: (id: UserId) =>
-		request(paths.passwordReset(id), PasswordReset, post({})),
+	session: () => call(webApi.session),
+	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
+	login: (body: BodyOf<typeof webApi.login>) => call(webApi.login, { body }),
+	logout: () => call(webApi.logout),
+	changePassword: (body: BodyOf<typeof webApi.changePassword>) =>
+		call(webApi.changePassword, { body }),
+	users: () => call(webApi.users),
+	resetPassword: (id: UserId) => call(webApi.resetPassword, { params: { id } }),
 	revokeMachinesOf: (id: UserId) =>
-		request(paths.revokeMachinesOf(id), RevokedMachines, post({})),
-	listDeliveries: () => request(paths.deliveries, DeliveryList),
-	createDelivery: (body: z.input<typeof CreateDeliveryRequest>) =>
-		request(paths.deliveries, Delivery, post(body)),
-	addAgent: (id: DeliveryId, body: z.input<typeof AddAgentRequest>) =>
-		request(paths.agents(id), AddAgentResponse, post(body)),
-	postMessage: (id: DeliveryId, body: z.input<typeof PostMessageRequest>) =>
-		request(paths.messages(id), PostMessageResponse, post(body)),
-	patchContext: (id: DeliveryId, body: z.input<typeof PatchContextRequest>) =>
-		request(paths.context(id), z.null(), post(body)),
+		call(webApi.revokeMachinesOf, { params: { id } }),
+	listDeliveries: () => call(webApi.deliveries),
+	createDelivery: (body: BodyOf<typeof webApi.createDelivery>) =>
+		call(webApi.createDelivery, { body }),
+	addAgent: (id: DeliveryId, body: BodyOf<typeof webApi.addAgent>) =>
+		call(webApi.addAgent, { params: { id }, body }),
+	postMessage: (id: DeliveryId, body: BodyOf<typeof webApi.postMessage>) =>
+		call(webApi.postMessage, { params: { id }, body }),
+	patchContext: (id: DeliveryId, body: BodyOf<typeof webApi.patchContext>) =>
+		call(webApi.patchContext, { params: { id }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
-		request(paths.cancelRun(id, runId), z.null(), post({})),
-	createInvite: (id: DeliveryId, body: z.input<typeof CreateInviteRequest>) =>
-		request(paths.invites(id), CreatedInvite, post(body)),
-	invite: (token: InviteToken) => request(paths.invite(token), InviteView),
+		call(webApi.cancelRun, { params: { id, runId } }),
+	createInvite: (id: DeliveryId, body: BodyOf<typeof webApi.createInvite>) =>
+		call(webApi.createInvite, { params: { id }, body }),
+	invite: (token: InviteToken) => call(webApi.invite, { params: { token } }),
 	signUpWithInvite: (
 		token: InviteToken,
-		body: z.input<typeof SignupWithInviteRequest>,
-	) => request(paths.signupWithInvite(token), SignedUpWithInvite, post(body)),
+		body: BodyOf<typeof webApi.signupWithInvite>,
+	) => call(webApi.signupWithInvite, { params: { token }, body }),
 	acceptInvite: (token: InviteToken) =>
-		request(paths.acceptInvite(token), AcceptedInvite, post({})),
-	machines: () => request(paths.machines, MachineList),
-	desktopReconnect: () => request(paths.desktopReconnect, DesktopReconnect),
-	reconnectDesktop: () => request(paths.desktopReconnect, z.null(), post({})),
-	createMachine: (body: z.input<typeof CreateMachineRequest>) =>
-		request(paths.machines, CreatedMachine, post(body)),
+		call(webApi.acceptInvite, { params: { token } }),
+	machines: () => call(webApi.machines),
+	desktopReconnect: () => call(webApi.desktopReconnect),
+	reconnectDesktop: () => call(webApi.reconnectDesktop),
+	createMachine: (body: BodyOf<typeof webApi.createMachine>) =>
+		call(webApi.createMachine, { body }),
 	revokeMachine: (id: MachineId) =>
-		request(paths.machine(id), z.null(), { method: "DELETE" }),
+		call(webApi.revokeMachine, { params: { id } }),
 	agentReadiness: (id: DeliveryId) =>
-		request(paths.agentReadiness(id), AgentReadinessList),
+		call(webApi.agentReadiness, { params: { id } }),
 };
 
 export const confirmAccount = async (expected: UserId | null) => {

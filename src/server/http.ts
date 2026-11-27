@@ -1,8 +1,9 @@
-import type { Context } from "hono";
+import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import type { ApiError, ApiErrorCode } from "../contract/errors.ts";
+import type { AnyRoute } from "../contract/route.ts";
 import type { Rejection } from "./decisions.ts";
 
 export const fail = (
@@ -283,3 +284,13 @@ export const streamFrames = (
 			detach();
 		}
 	});
+
+// Registers a route from the contract's route table, so the server never
+// writes a path or a method of its own.
+export const mount = (
+	app: Hono,
+	route: AnyRoute,
+	handler: (c: Context) => Response | Promise<Response>,
+) => {
+	app.on(route.method, route.pattern, handler);
+};

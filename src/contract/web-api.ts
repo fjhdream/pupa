@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { ContextPatch, contextLimits } from "./context.ts";
-import { ClaudeModel, CodexModel, CursorModel, Handle } from "./events.ts";
+import {
+	ClaudeModel,
+	CodexModel,
+	CursorModel,
+	Handle,
+	TimelineEvent,
+} from "./events.ts";
 import {
 	DeliveryId,
 	MachineId,
 	MemberId,
 	MessageId,
-	type RunId,
+	RunId,
 	UserId,
 } from "./ids.ts";
 import { MachineToken } from "./machine-api.ts";
@@ -15,6 +21,7 @@ import {
 	CodexPermissions,
 	CursorPermissions,
 } from "./permissions.ts";
+import { pathOf, route } from "./route.ts";
 
 export const Email = z
 	.string()
@@ -279,30 +286,204 @@ export const AgentReadinessList = z.object({
 });
 export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
 
+const inDelivery = z.object({ id: DeliveryId });
+const byToken = z.object({ token: InviteToken });
+
+// Every route the browser calls. The server mounts each entry and the page
+// calls it through the same entry, so a path is written only here.
+export const webApi = {
+	session: route({
+		method: "GET",
+		pattern: "/api/session",
+		access: "public",
+		reply: Session,
+	}),
+	setup: route({
+		method: "POST",
+		pattern: "/api/setup",
+		access: "public",
+		body: SetupRequest,
+		reply: SignedIn,
+	}),
+	login: route({
+		method: "POST",
+		pattern: "/api/login",
+		access: "public",
+		body: LoginRequest,
+		reply: SignedIn,
+	}),
+	logout: route({ method: "POST", pattern: "/api/logout", access: "session" }),
+	changePassword: route({
+		method: "POST",
+		pattern: "/api/password",
+		access: "session",
+		body: ChangePasswordRequest,
+	}),
+	users: route({
+		method: "GET",
+		pattern: "/api/users",
+		access: "session",
+		reply: UserList,
+	}),
+	resetPassword: route({
+		method: "POST",
+		pattern: "/api/users/:id/password-reset",
+		access: "session",
+		params: z.object({ id: UserId }),
+		reply: PasswordReset,
+	}),
+	revokeMachinesOf: route({
+		method: "POST",
+		pattern: "/api/users/:id/machines/revoke",
+		access: "session",
+		params: z.object({ id: UserId }),
+		reply: RevokedMachines,
+	}),
+	deliveries: route({
+		method: "GET",
+		pattern: "/api/deliveries",
+		access: "session",
+		reply: DeliveryList,
+	}),
+	createDelivery: route({
+		method: "POST",
+		pattern: "/api/deliveries",
+		access: "session",
+		body: CreateDeliveryRequest,
+		reply: Delivery,
+	}),
+	events: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/events",
+		access: "session",
+		params: inDelivery,
+		reply: TimelineEvent,
+		stream: true,
+	}),
+	addAgent: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/agents",
+		access: "session",
+		params: inDelivery,
+		body: AddAgentRequest,
+		reply: AddAgentResponse,
+	}),
+	agentReadiness: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/agent-readiness",
+		access: "session",
+		params: inDelivery,
+		reply: AgentReadinessList,
+	}),
+	postMessage: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/messages",
+		access: "session",
+		params: inDelivery,
+		body: PostMessageRequest,
+		reply: PostMessageResponse,
+	}),
+	patchContext: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/context",
+		access: "session",
+		params: inDelivery,
+		body: PatchContextRequest,
+	}),
+	createInvite: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/invites",
+		access: "session",
+		params: inDelivery,
+		body: CreateInviteRequest,
+		reply: CreatedInvite,
+	}),
+	cancelRun: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/runs/:runId/cancel",
+		access: "session",
+		params: z.object({ id: DeliveryId, runId: RunId }),
+	}),
+	invite: route({
+		method: "GET",
+		pattern: "/api/invites/:token",
+		access: "public",
+		params: byToken,
+		reply: InviteView,
+	}),
+	signupWithInvite: route({
+		method: "POST",
+		pattern: "/api/invites/:token/signup",
+		access: "public",
+		params: byToken,
+		body: SignupWithInviteRequest,
+		reply: SignedUpWithInvite,
+	}),
+	acceptInvite: route({
+		method: "POST",
+		pattern: "/api/invites/:token/accept",
+		access: "session",
+		params: byToken,
+		reply: AcceptedInvite,
+	}),
+	machines: route({
+		method: "GET",
+		pattern: "/api/machines",
+		access: "session",
+		reply: MachineList,
+	}),
+	createMachine: route({
+		method: "POST",
+		pattern: "/api/machines",
+		access: "session",
+		body: CreateMachineRequest,
+		reply: CreatedMachine,
+	}),
+	revokeMachine: route({
+		method: "DELETE",
+		pattern: "/api/machines/:id",
+		access: "session",
+		params: z.object({ id: MachineId }),
+	}),
+	desktopReconnect: route({
+		method: "GET",
+		pattern: "/api/desktop/reconnect",
+		access: "session",
+		reply: DesktopReconnect,
+	}),
+	reconnectDesktop: route({
+		method: "POST",
+		pattern: "/api/desktop/reconnect",
+		access: "session",
+	}),
+} as const;
+
+// Paths built from webApi, for tests and scripts that send raw requests.
 export const paths = {
-	session: "/api/session",
-	setup: "/api/setup",
-	login: "/api/login",
-	logout: "/api/logout",
-	password: "/api/password",
-	users: "/api/users",
-	passwordReset: (id: UserId) => `/api/users/${id}/password-reset`,
-	revokeMachinesOf: (id: UserId) => `/api/users/${id}/machines/revoke`,
-	deliveries: "/api/deliveries",
-	events: (id: DeliveryId) => `/api/deliveries/${id}/events`,
-	agents: (id: DeliveryId) => `/api/deliveries/${id}/agents`,
-	messages: (id: DeliveryId) => `/api/deliveries/${id}/messages`,
-	context: (id: DeliveryId) => `/api/deliveries/${id}/context`,
-	invites: (id: DeliveryId) => `/api/deliveries/${id}/invites`,
+	session: pathOf(webApi.session),
+	setup: pathOf(webApi.setup),
+	login: pathOf(webApi.login),
+	logout: pathOf(webApi.logout),
+	password: pathOf(webApi.changePassword),
+	users: pathOf(webApi.users),
+	passwordReset: (id: UserId) => pathOf(webApi.resetPassword, { id }),
+	revokeMachinesOf: (id: UserId) => pathOf(webApi.revokeMachinesOf, { id }),
+	deliveries: pathOf(webApi.deliveries),
+	events: (id: DeliveryId) => pathOf(webApi.events, { id }),
+	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
+	messages: (id: DeliveryId) => pathOf(webApi.postMessage, { id }),
+	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
+	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
-		`/api/deliveries/${id}/runs/${runId}/cancel`,
-	invite: (token: InviteToken) => `/api/invites/${token}`,
-	acceptInvite: (token: InviteToken) => `/api/invites/${token}/accept`,
-	signupWithInvite: (token: InviteToken) => `/api/invites/${token}/signup`,
-	machines: "/api/machines",
-	machine: (id: MachineId) => `/api/machines/${id}`,
-	desktopReconnect: "/api/desktop/reconnect",
-	agentReadiness: (id: DeliveryId) => `/api/deliveries/${id}/agent-readiness`,
+		pathOf(webApi.cancelRun, { id, runId }),
+	invite: (token: InviteToken) => pathOf(webApi.invite, { token }),
+	acceptInvite: (token: InviteToken) => pathOf(webApi.acceptInvite, { token }),
+	signupWithInvite: (token: InviteToken) =>
+		pathOf(webApi.signupWithInvite, { token }),
+	machines: pathOf(webApi.machines),
+	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
+	desktopReconnect: pathOf(webApi.desktopReconnect),
+	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
 } as const;
 
 export const invitePagePath = (token: InviteToken) => `/invite/${token}`;

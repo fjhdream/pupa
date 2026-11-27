@@ -15,6 +15,7 @@ import {
 	codexPermissionsDefault,
 	cursorPermissionsDefault,
 } from "./permissions.ts";
+import { pathOf, route } from "./route.ts";
 
 export const MachineToken = z
 	.string()
@@ -91,9 +92,41 @@ export const MachineResultRequest = z.discriminatedUnion("kind", [
 ]);
 export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
 
+// Every route the machine program calls, with its token as the credential.
+export const machineApi = {
+	jobs: route({
+		method: "GET",
+		pattern: "/api/machine/jobs",
+		access: "machine",
+		reply: MachineEvent,
+		stream: true,
+	}),
+	programs: route({
+		method: "POST",
+		pattern: "/api/machine/programs",
+		access: "machine",
+		body: MachineProgramsReport,
+	}),
+	steps: route({
+		method: "POST",
+		pattern: "/api/machine/jobs/:runId/steps",
+		access: "machine",
+		params: z.object({ runId: RunId }),
+		body: MachineStepsRequest,
+	}),
+	result: route({
+		method: "POST",
+		pattern: "/api/machine/jobs/:runId/result",
+		access: "machine",
+		params: z.object({ runId: RunId }),
+		body: MachineResultRequest,
+	}),
+} as const;
+
+// Paths built from machineApi, for tests that send raw requests.
 export const machinePaths = {
-	jobs: "/api/machine/jobs",
-	programs: "/api/machine/programs",
-	steps: (runId: RunId) => `/api/machine/jobs/${runId}/steps`,
-	result: (runId: RunId) => `/api/machine/jobs/${runId}/result`,
+	jobs: pathOf(machineApi.jobs),
+	programs: pathOf(machineApi.programs),
+	steps: (runId: RunId) => pathOf(machineApi.steps, { runId }),
+	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
 } as const;
