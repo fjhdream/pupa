@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMachinesDialog } from "./account.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -10,11 +11,7 @@ test("a denied clipboard write still copies the machine token and the start comm
 		navigator.clipboard.writeText = () =>
 			Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
 	})()`);
-	await page
-		.getByRole("region", { name: "当前账号" })
-		.getByRole("button", { name: "我的机器" })
-		.click();
-	const dialog = page.getByRole("dialog", { name: "我的机器" });
+	const dialog = await openMachinesDialog(page);
 	await dialog.getByLabel("机器名称").fill("复制用的笔记本");
 	await dialog.getByRole("button", { name: "添加机器" }).click();
 	const token = dialog.getByRole("textbox", { name: "令牌" });
