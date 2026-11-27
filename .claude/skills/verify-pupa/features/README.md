@@ -35,7 +35,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 
   The sign-up answers 201, and from then on `ben` and `ben.request` act as Ben, with the handle `@ben`. Call `ben.context().close()` at the end. `together.template.spec.ts` shows the same person joining through the invite page.
 - Start a machine from a journey by running `pupa-verify machine --run=${process.env.PUPA_VERIFY_RUN}` through `execFileSync` with the token as its standard input, ``{ input: `${token}\n` }``, as `together.template.spec.ts` does. Never put a token in arguments. It returns once the machine is connected, and its output names the machine's pid. `pupa-verify timeline <delivery id>` runs from a journey the same way, so a journey can assert the stored events.
-- The scripted agent is defined in `e2e/serve.ts`, with its texts and timings in `e2e/contract.ts`. It pauses 700 ms before each of the six steps and once more before the reply, so a run stays `running` for about 5 seconds.
+- The scripted agent is defined in `e2e/serve.ts`, with its texts and timings in `e2e/contract.ts`. It pauses 700 ms before each of its six step events, which the run card counts as `4 步`, and once more before the reply, so a run stays `running` for about 5 seconds.
 
 Keep Operator's saved session alive. Every spec in one `drive` shares it.
 

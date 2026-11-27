@@ -23,7 +23,7 @@ A room shows the same timeline to every page that has it open, for every person 
 Preconditions:
 
 - A room is open that holds at least one message.
-- The switch step needs a second delivery that Operator belongs to.
+- The switch step needs a second delivery that Operator belongs to, created before the room is opened. The sidebar reads the list when the page loads, so a delivery created later has no link until a reload.
 - The people step needs a second person in the room, set up as [the index](./README.md) describes.
 - The reconnect step needs scripted mode.
 

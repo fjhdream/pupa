@@ -34,6 +34,8 @@ test("invite a second person who runs an agent on their own machine", async ({
 	const stamp = `${testInfo.testId.slice(0, 6)} ${Date.now()}`;
 	const title = `一起验证 ${stamp}`;
 	const benEmail = `ben.${Date.now()}@example.com`;
+	const agentName = live ? "Ben 的 Claude" : "Ben 的 Codex";
+	const handle = live ? "ben-claude" : "ben-codex";
 
 	await page.goto("/");
 	await page
@@ -99,8 +101,14 @@ test("invite a second person who runs an agent on their own machine", async ({
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
 	const addAgent = ben.getByRole("dialog", { name: "添加 Agent" });
-	await addAgent.getByLabel("名称").fill("Ben 的 Claude");
-	await addAgent.getByLabel("模型").selectOption({ label: "Haiku 5.5" });
+	// A scripted machine's `claude` only answers the probe, so a scripted run uses Codex.
+	await addAgent
+		.getByRole("radio", { name: live ? "Claude Code" : "Codex", exact: true })
+		.check();
+	await addAgent.getByLabel("名称").fill(agentName);
+	if (live) {
+		await addAgent.getByLabel("模型").selectOption({ label: "Haiku 5.5" });
+	}
 	await addAgent.getByRole("radio", { name: "Ben 的笔记本" }).check();
 	await addAgent
 		.getByRole("checkbox", {
@@ -111,7 +119,7 @@ test("invite a second person who runs an agent on their own machine", async ({
 	await expect(addAgent).toBeHidden();
 
 	const composer = ben.getByRole("textbox", { name: "消息" });
-	await composer.fill("@ben-claude 看一下项目目录");
+	await composer.fill(`@${handle} 看一下项目目录`);
 	await composer.press("Enter");
 	for (const viewer of [ben, page]) {
 		const group = viewer.getByRole("region", { name: /^\d+ 个 Agent/ });
@@ -122,13 +130,15 @@ test("invite a second person who runs an agent on their own machine", async ({
 		if ((await toggle.getAttribute("aria-expanded")) === "false") {
 			await toggle.click();
 		}
-		const run = viewer.getByRole("region", { name: /^Ben 的 Claude 的运行/ });
+		const run = viewer.getByRole("region", { name: `${agentName} 的运行` });
 		await expect(run).toHaveAttribute("data-state", "succeeded");
-		await expect(
-			viewer
-				.getByRole("log", { name: "交付动态" })
-				.locator('article[data-author="agent"]'),
-		).toHaveCount(1);
+		const replies = viewer
+			.getByRole("log", { name: "交付动态" })
+			.locator('article[data-author="agent"]');
+		await expect(replies).toHaveCount(1);
+		if (!live) {
+			await expect(replies).toContainText("from-codex.md");
+		}
 	}
 	await evidence(page, "04-operator-sees-the-reply");
 	await evidence(ben, "05-ben-sees-the-reply");
