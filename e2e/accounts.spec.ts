@@ -158,6 +158,27 @@ test("the theme follows the system until someone picks 日间 or 夜间, and the
 	await expect.poll(theme).toBe("light");
 });
 
+test("a theme picked in one tab turns the other open tabs too", async ({
+	page,
+}) => {
+	const other = await page.context().newPage();
+	const themeOf = (tab: Page) => () =>
+		tab.evaluate("document.documentElement.dataset.theme");
+	for (const tab of [page, other]) {
+		await tab.emulateMedia({ colorScheme: "light" });
+		await tab.goto("/");
+		await expect.poll(themeOf(tab)).toBe("light");
+	}
+
+	await openAccountMenu(page);
+	const picker = accountMenu(page).getByRole("group", { name: "外观" });
+	await picker.getByText("夜间", { exact: true }).click();
+	await expect.poll(themeOf(other)).toBe("dark");
+	await picker.getByText("跟随系统", { exact: true }).click();
+	await expect.poll(themeOf(other)).toBe("light");
+	await other.close();
+});
+
 test("an administrator resets a member's password, the member signs in with it and changes it, and the old ones stop working", async ({
 	page,
 	request,

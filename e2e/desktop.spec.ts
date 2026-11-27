@@ -490,6 +490,65 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 	expect(new URL(window.url()).origin).toBe(origin);
 });
 
+test("a theme picked in the app is still picked after quitting and starting it again", async () => {
+	const profile = await createProfile("pupa-desktop-e2e-theme-");
+	const launched: { running: ElectronApplication; child: ChildProcess }[] = [];
+	const open = async () => {
+		const running = await launch(profile);
+		const child = running.process();
+		launched.push({ running, child });
+		await running.evaluate(({ nativeTheme }) => {
+			nativeTheme.themeSource = "light";
+		});
+		const page = await running.firstWindow();
+		await enter(page);
+		await openAccountMenu(page);
+		return {
+			running,
+			child,
+			page,
+			origin: new URL(page.url()).origin,
+			picker: accountMenu(page).getByRole("group", { name: "外观" }),
+			theme: () => page.evaluate("document.documentElement.dataset.theme"),
+		};
+	};
+	const quit = async ({
+		running,
+		child,
+	}: {
+		running: ElectronApplication;
+		child: ChildProcess;
+	}) => {
+		const exited = once(child, "exit");
+		await running.evaluate(({ Menu }) => {
+			Menu.sendActionToFirstResponder("terminate:");
+		});
+		expect(await exited).toEqual([0, null]);
+	};
+	try {
+		const first = await open();
+		await first.picker.getByText("夜间", { exact: true }).click();
+		await expect.poll(first.theme).toBe("dark");
+		await quit(first);
+
+		const second = await open();
+		expect(second.origin).not.toBe(first.origin);
+		await expect(
+			second.picker.getByRole("radio", { name: "夜间" }),
+		).toBeChecked();
+		expect(await second.theme()).toBe("dark");
+		await quit(second);
+	} finally {
+		for (const { running, child } of launched) {
+			if (child.exitCode !== null) continue;
+			const exited = once(child, "exit");
+			await running.close();
+			await exited;
+		}
+		await removeDir(profile.dir);
+	}
+});
+
 test("quitting during a run ends the run and frees the data for the next start", async () => {
 	const profile = await createProfile("pupa-desktop-e2e-quit-");
 	const launched: { running: ElectronApplication; child: ChildProcess }[] = [];

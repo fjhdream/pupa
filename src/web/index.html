@@ -19,9 +19,13 @@
 		/>
 		<script>
 			(() => {
+				const name = "pupa.theme";
 				let choice = null;
 				try {
-					choice = localStorage.getItem("pupa.theme");
+					choice = document.cookie
+						.split("; ")
+						.find((cookie) => cookie.startsWith(`${name}=`))
+						?.slice(name.length + 1);
 				} catch {}
 				const dark =
 					choice === "dark" ||

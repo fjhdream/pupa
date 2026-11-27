@@ -3,21 +3,33 @@ import {
 	parseThemeChoice,
 	resolveTheme,
 	type ThemeChoice,
-	themeStorageKey,
+	themeChoiceInCookies,
+	themeCookie,
+	themeCookieName,
 } from "./theme-choice.ts";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 
 const storedChoice = (): ThemeChoice => {
 	try {
-		return parseThemeChoice(localStorage.getItem(themeStorageKey));
+		return themeChoiceInCookies(document.cookie);
 	} catch {
 		return "system";
 	}
 };
 
+const store = (next: ThemeChoice) => {
+	try {
+		// biome-ignore lint/suspicious/noDocumentCookie: index.html must read the cookie before the first paint, which only document.cookie can do synchronously; writing it the same way keeps one format.
+		document.cookie = themeCookie(next);
+	} catch {
+		// Without cookies the choice lasts for this page only.
+	}
+};
+
 let choice: ThemeChoice = "system";
 const listeners = new Set<() => void>();
+const otherTabs = new BroadcastChannel(themeCookieName);
 
 const themeColor = () => {
 	const existing = document.querySelector<HTMLMetaElement>(
@@ -45,23 +57,18 @@ const update = (next: ThemeChoice) => {
 
 export const startTheme = () => {
 	choice = storedChoice();
+	// Writing it back restarts the cookie's expiry from this visit.
+	store(choice);
 	apply();
 	matchMedia(darkQuery).addEventListener("change", apply);
-	addEventListener("storage", (event) => {
-		if (event.key === themeStorageKey || event.key === null) {
-			update(storedChoice());
-		}
-	});
+	otherTabs.onmessage = (event: MessageEvent<unknown>) =>
+		update(parseThemeChoice(String(event.data)));
 };
 
 export const chooseTheme = (next: ThemeChoice) => {
-	try {
-		if (next === "system") localStorage.removeItem(themeStorageKey);
-		else localStorage.setItem(themeStorageKey, next);
-	} catch {
-		// Without storage the choice lasts for this page only.
-	}
+	store(next);
 	update(next);
+	otherTabs.postMessage(next);
 };
 
 const subscribe = (listener: () => void) => {
