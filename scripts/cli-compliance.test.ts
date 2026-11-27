@@ -160,6 +160,20 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 			checks.checks.some((check) => check.name === "process" && !check.ok),
 			true,
 		);
+
+		const missingRun = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["doctor", "--json", "--run=nope"],
+		);
+		assert.equal(missingRun.code, 1);
+		assert.match(missingRun.stderr, /not a run id/);
+		const selected = JSON.parse(missingRun.stdout) as {
+			ok: boolean;
+			checks: { name: string; ok: boolean; detail: string }[];
+		};
+		assert.equal(selected.ok, false);
+		assert.equal(selected.checks[0]?.name, "instance");
+		assert.match(selected.checks[0]?.detail ?? "", /not a run id/);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
 	}

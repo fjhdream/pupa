@@ -229,6 +229,21 @@ const pickInstance = (runId: string | undefined): Instance => {
 	return only;
 };
 
+const selectionFailure = (error: Refusal) => ({
+	ok: false,
+	checks: [{ name: "instance", ok: false, detail: error.message }],
+});
+
+const pickForJson = (runId: string | undefined, json: boolean): Instance => {
+	try {
+		return pickInstance(runId);
+	} catch (error) {
+		if (!(json && error instanceof Refusal)) throw error;
+		say(JSON.stringify(selectionFailure(error), null, 2));
+		throw error;
+	}
+};
+
 const get = (url: string, headers: Record<string, string> = {}) =>
 	fetch(url, { headers, signal: AbortSignal.timeout(3000) });
 
@@ -988,14 +1003,14 @@ const main = async () => {
 			return launch(values.live);
 		case "doctor": {
 			const healthy = report(
-				await examine(pickInstance(values.run)),
+				await examine(pickForJson(values.run, values.json)),
 				values.json,
 			);
 			process.exitCode = healthy ? 0 : 1;
 			return;
 		}
 		case "rooms":
-			return rooms(pickInstance(values.run), values.json);
+			return rooms(pickForJson(values.run, values.json), values.json);
 		case "snapshot":
 			return snapshot(pickInstance(values.run), first);
 		case "drive":
