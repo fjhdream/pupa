@@ -19,6 +19,7 @@
 		"test": "node scripts/with-test-postgres.ts -- --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"smoke": "node scripts/smoke.ts",
+		"contract:record": "node scripts/with-test-postgres.ts -- scripts/record-contract-fixtures.ts",
 		"isolation-check": "node scripts/isolation-check.ts",
 		"machine": "exec node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",

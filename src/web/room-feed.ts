@@ -5,11 +5,22 @@ import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
 import { pathOf } from "../contract/route.ts";
 import { webApi } from "../contract/web-api.ts";
 import { confirmAccount } from "./api.ts";
+import { readFeedFrame } from "./feed-frame.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
-export type RoomFeed = { state: RoomState; connection: Connection };
+// stale: the feed skipped at least one event it could not read, so the
+// room may be missing something until the page is refreshed.
+export type RoomFeed = {
+	state: RoomState;
+	connection: Connection;
+	stale: boolean;
+};
 
-const initialFeed: RoomFeed = { state: emptyRoom, connection: "connecting" };
+const initialFeed: RoomFeed = {
+	state: emptyRoom,
+	connection: "connecting",
+	stale: false,
+};
 const feeds = new Map<DeliveryId, RoomFeed>();
 const listeners = new Set<() => void>();
 let account: UserId | null = null;
@@ -36,15 +47,6 @@ const subscribe = (listener: () => void) => {
 	return () => {
 		listeners.delete(listener);
 	};
-};
-
-const parseEvent = (data: string): TimelineEvent | null => {
-	try {
-		const parsed = webApi.events.reply.safeParse(JSON.parse(data));
-		return parsed.success ? parsed.data : null;
-	} catch {
-		return null;
-	}
 };
 
 const retryDelayMs = (failures: number) => Math.min(500 * 2 ** failures, 8000);
@@ -95,12 +97,18 @@ const connect = (id: DeliveryId): (() => void) => {
 			reopened = true;
 		};
 		current.onmessage = (message: MessageEvent<string>) => {
-			const event = parseEvent(message.data);
-			if (event === null) {
+			const read = readFeedFrame(message.data);
+			if (read.kind === "malformed") {
 				stop();
 				setConnection("broken");
 				return;
 			}
+			if (read.kind === "unrecognized") {
+				cursor = Math.max(cursor, read.seq);
+				update((feed) => (feed.stale ? feed : { ...feed, stale: true }));
+				return;
+			}
+			const { event } = read;
 			cursor = Math.max(cursor, event.seq);
 			pending.push(event);
 			if (frame === 0) frame = requestAnimationFrame(flush);

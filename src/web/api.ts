@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
 import type { DeliveryId, MachineId, RunId, UserId } from "../contract/ids.ts";
 import {
@@ -10,9 +10,15 @@ import {
 } from "../contract/route.ts";
 import { type InviteToken, webApi } from "../contract/web-api.ts";
 
+const UnknownApiError = z.object({
+	error: z.object({ code: z.string(), message: z.string().min(1) }),
+});
+
 export type ClientError =
 	| { kind: "api"; code: ApiErrorCode; message: string }
 	| { kind: "network" }
+	// A newer server answered with an error code this page does not know.
+	| { kind: "unrecognized"; message: string }
 	| { kind: "unexpected"; status: number };
 
 export type Result<T> =
@@ -72,9 +78,12 @@ const request = async <T>(
 	}
 	const failure = ApiError.safeParse(payload);
 	if (!failure.success) {
+		const other = UnknownApiError.safeParse(payload);
 		return {
 			ok: false,
-			error: { kind: "unexpected", status: response.status },
+			error: other.success
+				? { kind: "unrecognized", message: other.data.error.message }
+				: { kind: "unexpected", status: response.status },
 		};
 	}
 	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
@@ -183,6 +192,8 @@ export const errorText = (error: ClientError): string => {
 				: apiErrorText[error.code];
 		case "network":
 			return "连不上 Pupa 服务。请确认它正在运行，然后重试。";
+		case "unrecognized":
+			return error.message;
 		case "unexpected":
 			return `Pupa 服务返回了无法识别的响应（HTTP ${error.status}）。`;
 		default: {

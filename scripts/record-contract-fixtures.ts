@@ -1,0 +1,250 @@
+// Records wire samples for the current contract version:
+// src/contract/fixtures/web/v<N>.json and src/contract/fixtures/machine/v<N>.json.
+// A file that already exists is never overwritten, because a released
+// version's samples must stay as they were. Run it after raising a version:
+//   pnpm contract:record
+import assert from "node:assert/strict";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { TimelineEvent } from "../src/contract/events.ts";
+import { newId } from "../src/contract/ids.ts";
+import { machineApi } from "../src/contract/machine-api.ts";
+import { defaultClaudePermissions } from "../src/contract/permissions.ts";
+import { readyReport } from "../src/contract/programs.ts";
+import { contractVersion } from "../src/contract/version.ts";
+import { paths, webApi } from "../src/contract/web-api.ts";
+import {
+	clientFor,
+	collect,
+	createDelivery,
+	finishedRuns,
+	json,
+	openEvents,
+	password,
+	sessionCookieOf,
+	startPupa,
+	tempDir,
+} from "../src/server/testing.ts";
+
+const fixtures = fileURLToPath(
+	new URL("../src/contract/fixtures/", import.meta.url),
+);
+
+type Samples = Record<string, unknown[]>;
+const web = {
+	requests: {} as Samples,
+	replies: {} as Samples,
+	events: [] as TimelineEvent[],
+};
+
+const keep = (into: Samples, name: string, value: unknown) => {
+	into[name] = [...(into[name] ?? []), value];
+};
+
+const recorded = async (
+	name: keyof typeof webApi,
+	response: Promise<Response>,
+	body?: unknown,
+) => {
+	const answer = await response;
+	assert.ok(answer.ok, `${name} answered ${answer.status}`);
+	if (body !== undefined) keep(web.requests, name, body);
+	const text = await answer.clone().text();
+	if (text !== "") keep(web.replies, name, JSON.parse(text));
+	return answer;
+};
+
+const dataDir = tempDir();
+const pupa = await startPupa({ dataDir });
+// The samples go into the repository, so they name a neutral data directory
+// in place of this machine's temporary one.
+const neutral = (text: string) =>
+	[realpathSync(dataDir), dataDir].reduce(
+		(result, local) => result.replaceAll(local, "/srv/pupa/data"),
+		text,
+	);
+try {
+	const { app } = pupa;
+	const anonymous = clientFor(app);
+	await recorded("session", anonymous.get(paths.session));
+
+	const setup = { email: "ana@example.com", displayName: "Ana Lima", password };
+	const ana = clientFor(
+		app,
+		sessionCookieOf(
+			await recorded("setup", anonymous.post(paths.setup, setup), setup),
+		),
+	);
+	await recorded("session", ana.get(paths.session));
+	await recorded("session", clientFor(app).get(paths.session));
+	const login = { email: "ana@example.com", password };
+	await recorded("login", anonymous.post(paths.login, login), login);
+	await recorded("users", ana.get(paths.users));
+
+	const deliveryRequest = { title: "Ship the beta", brief: "周五前发布内测版" };
+	const delivery = await createDelivery(ana, deliveryRequest);
+	keep(web.requests, "createDelivery", deliveryRequest);
+	keep(web.replies, "createDelivery", delivery);
+	await recorded("deliveries", ana.get(paths.deliveries));
+
+	for (const agent of [
+		{
+			handle: "claude",
+			displayName: "Claude",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+		},
+		{
+			handle: "helper",
+			displayName: "Helper",
+			runner: "claude-code",
+			model: "claude-sonnet-5-5",
+			host: { kind: "server" },
+			permissions: defaultClaudePermissions,
+		},
+	]) {
+		await recorded(
+			"addAgent",
+			ana.post(paths.agents(delivery.id), agent),
+			agent,
+		);
+	}
+	await recorded("agentReadiness", ana.get(paths.agentReadiness(delivery.id)));
+
+	const message = { body: "@claude 看一下工作目录" };
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), message),
+		message,
+	);
+	await collect(await openEvents(ana, delivery.id), finishedRuns(1));
+
+	const patch = {
+		patches: [
+			{ op: "set", field: "goal", value: "周五中午前发布内测版" },
+			{ op: "append", field: "constraints", value: "不能动正式环境" },
+		],
+		base: { goal: "", constraints: [] },
+	};
+	await recorded(
+		"patchContext",
+		ana.post(paths.context(delivery.id), patch),
+		patch,
+	);
+
+	const toBo = { email: "bo@example.com" };
+	const created = await recorded(
+		"createInvite",
+		ana.post(paths.invites(delivery.id), toBo),
+		toBo,
+	);
+	const { token } = webApi.createInvite.reply.parse(await json(created));
+	await recorded("invite", anonymous.get(paths.invite(token)));
+	const signup = { displayName: "Bo", password };
+	const bo = clientFor(
+		app,
+		sessionCookieOf(
+			await recorded(
+				"signupWithInvite",
+				anonymous.post(paths.signupWithInvite(token), signup),
+				signup,
+			),
+		),
+	);
+	await recorded("invite", anonymous.get(paths.invite(token)));
+
+	const second = await createDelivery(ana, { title: "Write the docs" });
+	const again = await ana.post(paths.invites(second.id), toBo);
+	const { token: secondToken } = webApi.createInvite.reply.parse(
+		await json(again),
+	);
+	await recorded("acceptInvite", bo.post(paths.acceptInvite(secondToken)));
+
+	const machine = { name: "laptop" };
+	await recorded("createMachine", ana.post(paths.machines, machine), machine);
+	await recorded("machines", ana.get(paths.machines));
+	const boSession = webApi.session.reply.parse(
+		await json(await bo.get(paths.session)),
+	);
+	assert.equal(boSession.state, "signed-in");
+	if (boSession.state !== "signed-in") throw new Error("Bo is not signed in.");
+	await recorded(
+		"resetPassword",
+		ana.post(paths.passwordReset(boSession.user.id)),
+	);
+	await recorded(
+		"revokeMachinesOf",
+		ana.post(paths.revokeMachinesOf(boSession.user.id)),
+	);
+	await recorded("desktopReconnect", ana.get(paths.desktopReconnect));
+	const change = { current: password, next: `${password} again` };
+	await recorded("changePassword", ana.post(paths.password, change), change);
+
+	web.events = await collect(
+		await openEvents(ana, delivery.id),
+		(events) =>
+			events.some((event) => event.kind === "context.patched") &&
+			events.some(
+				(event) =>
+					event.kind === "member.joined" && event.member.displayName === "Bo",
+			),
+	);
+
+	const steps = web.events.flatMap((event) =>
+		event.kind === "run.progress" ? [event.step] : [],
+	);
+	const runId = newId.run();
+	const machineSamples = {
+		requests: {
+			programs: [
+				{ connectionId: newId.machineConnection(), programs: readyReport() },
+			],
+			steps: [{ batch: 0, steps }],
+			result: [
+				{ kind: "replied", reply: "工作目录里有 README.md 和 src/。" },
+				{
+					kind: "failed",
+					failure: { reason: "agent", detail: "claude exited with code 1" },
+				},
+			],
+		},
+		frames: [
+			{
+				kind: "job",
+				job: {
+					runId,
+					prompt: "@claude 看一下工作目录",
+					systemPrompt: "You are an agent in a Pupa delivery room.",
+					workspaceDir: "/Users/ana/work/beta",
+					agent: {
+						runner: "claude-code",
+						model: "claude-haiku-5-5",
+						permissions: defaultClaudePermissions,
+					},
+				},
+			},
+			{ kind: "cancel", runId },
+			{ kind: "replaced" },
+		],
+	};
+	for (const [name, samples] of Object.entries(machineSamples.requests)) {
+		const route = machineApi[name as keyof typeof machineApi];
+		for (const sample of samples) route.body?.parse(sample);
+	}
+	for (const frame of machineSamples.frames) machineApi.jobs.reply.parse(frame);
+
+	const write = (client: "web" | "machine", data: unknown) => {
+		const file = join(fixtures, client, `v${contractVersion[client]}.json`);
+		if (existsSync(file)) {
+			process.stdout.write(`kept ${file}: a recorded version never changes\n`);
+			return;
+		}
+		writeFileSync(file, `${neutral(JSON.stringify(data, null, "\t"))}\n`);
+		process.stdout.write(`wrote ${file}\n`);
+	};
+	write("web", web);
+	write("machine", machineSamples);
+} finally {
+	await pupa.close();
+}

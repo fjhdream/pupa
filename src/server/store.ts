@@ -4,11 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
-import {
-	EventBody,
-	EventEnvelope,
-	type TimelineEvent,
-} from "../contract/events.ts";
+import { EventEnvelope, type TimelineEvent } from "../contract/events.ts";
 import { DeliveryId, MachineId, UserId } from "../contract/ids.ts";
 import {
 	Delivery,
@@ -16,6 +12,7 @@ import {
 	Email,
 	type User,
 } from "../contract/web-api.ts";
+import { readStoredEvent } from "./stored-event.ts";
 
 // Rooms, the run scheduler, and machine connections live in this process.
 // The lock is held on a dedicated connection until the process exits, so a
@@ -146,7 +143,7 @@ const EventRow = z
 				seq: row.seq,
 				at: row.at,
 			}),
-			...EventBody.parse(parseJson(row.payload)),
+			...readStoredEvent(parseJson(row.payload)),
 		}),
 	);
 

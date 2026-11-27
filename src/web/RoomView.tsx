@@ -51,7 +51,7 @@ export const RoomView = ({
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
 }) => {
-	const { state, connection } = useRoomFeed(delivery.id);
+	const { state, connection, stale } = useRoomFeed(delivery.id);
 	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
@@ -62,7 +62,9 @@ export const RoomView = ({
 	);
 	const self = humanOf(state, me.id);
 	const permission = invitePermission(state, me);
-	const notice = connectionNotice(connection);
+	const notice =
+		connectionNotice(connection) ??
+		(stale ? "Pupa 已更新，刷新页面后才能看到全部内容。" : null);
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
@@ -120,7 +122,12 @@ export const RoomView = ({
 					</div>
 				</header>
 				{notice !== null && (
-					<div className="banner" role="status" data-connection={connection}>
+					<div
+						className="banner"
+						role="status"
+						data-connection={connection}
+						data-stale={stale}
+					>
 						{connection === "reconnecting" && <Spinner />}
 						{notice}
 					</div>

@@ -17,5 +17,5 @@
 		"skipLibCheck": true
 	},
 	"include": ["src/contract", "src/web"],
-	"exclude": ["src/**/*.test.ts"]
+	"exclude": ["src/**/*.test.ts", "src/contract/fixtures"]
 }
