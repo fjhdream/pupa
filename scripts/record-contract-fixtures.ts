@@ -1,7 +1,7 @@
 // Records wire samples for the current contract version:
-// packages/contract/src/fixtures/web/v<N>.json and .../machine/v<N>.json.
+// packages/contract/src/fixtures/<client>/<major>.<minor>.json.
 // A file that already exists is never overwritten, because a released
-// version's samples must stay as they were. Run it after raising a version:
+// version's samples must stay as they were. Run it after a MINOR or MAJOR bump:
 //   pnpm contract:record
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -9,11 +9,12 @@ import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TimelineEvent } from "../packages/contract/src/events.ts";
+import { fixtureName } from "../packages/contract/src/fixtures/read.ts";
 import { newId } from "../packages/contract/src/ids.ts";
 import { machineApi } from "../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../packages/contract/src/permissions.ts";
 import { readyReport } from "../packages/contract/src/programs.ts";
-import { contractVersion } from "../packages/contract/src/version.ts";
+import { contractVersion, version } from "../packages/contract/src/version.ts";
 import { paths, webApi } from "../packages/contract/src/web-api.ts";
 import {
 	clientFor,
@@ -236,7 +237,11 @@ try {
 	for (const frame of machineSamples.frames) machineApi.jobs.reply.parse(frame);
 
 	const write = (client: "web" | "machine", data: unknown) => {
-		const file = join(fixtures, client, `v${contractVersion[client]}.json`);
+		const file = join(
+			fixtures,
+			client,
+			fixtureName(version(contractVersion[client])),
+		);
 		if (existsSync(file)) {
 			process.stdout.write(`kept ${file}: a recorded version never changes\n`);
 			return;

@@ -9,45 +9,47 @@ import {
 	contractHeader,
 	contractQuery,
 	contractVersion,
+	version,
 } from "../../packages/contract/src/version.ts";
 import { paths } from "../../packages/contract/src/web-api.ts";
 import { expectError, startPupa } from "./testing.ts";
 
 const forgedToken = MachineToken.parse(`pmt_${"c".repeat(43)}`);
 
-test("a page or machine older than the server's window is told it is outdated", async (t) => {
+test("a page or machine from a major the server no longer serves is told it is outdated", async (t) => {
 	const pupa = await startPupa({
 		contract: {
-			web: { current: 3, oldest: 2 },
-			machine: { current: 3, oldest: 3 },
+			web: { current: version("3.1.0"), oldestMajor: 2 },
+			machine: { current: version("3.1.0"), oldestMajor: 3 },
 		},
 	});
 	t.after(() => pupa.close());
-	const asPage = (version?: number) =>
+	const asPage = (sent?: string) =>
 		pupa.app.request(paths.session, {
-			headers: version === undefined ? {} : { [contractHeader]: `${version}` },
+			headers: sent === undefined ? {} : { [contractHeader]: sent },
 		});
 
 	await expectError(await asPage(), 426, "client_outdated");
-	await expectError(await asPage(1), 426, "client_outdated");
-	assert.equal((await asPage(2)).status, 200);
+	await expectError(await asPage("1.9.9"), 426, "client_outdated");
+	assert.equal((await asPage("2.0.0")).status, 200);
+	assert.equal((await asPage("3.4.0")).status, 200);
 	await expectError(
 		await pupa.app.request(
-			`${paths.events(newId.delivery())}?${contractQuery}=1`,
+			`${paths.events(newId.delivery())}?${contractQuery}=1.1.0`,
 		),
 		426,
 		"client_outdated",
 	);
 
-	const asMachine = (version: number) =>
+	const asMachine = (sent: string) =>
 		pupa.app.request(machinePaths.jobs, {
 			headers: {
-				[contractHeader]: `${version}`,
+				[contractHeader]: sent,
 				authorization: `Bearer ${forgedToken}`,
 			},
 		});
-	await expectError(await asMachine(2), 426, "client_outdated");
-	await expectError(await asMachine(3), 401, "unauthenticated");
+	await expectError(await asMachine("2.9.0"), 426, "client_outdated");
+	await expectError(await asMachine("3.0.0"), 401, "unauthenticated");
 });
 
 test("today's clients and unversioned ones are both served by default", async (t) => {
@@ -56,7 +58,8 @@ test("today's clients and unversioned ones are both served by default", async (t
 	for (const headers of [
 		{},
 		{ [contractHeader]: `${contractVersion.web}` },
-		{ [contractHeader]: `${contractVersion.web + 1}` },
+		{ [contractHeader]: "1.99.0" },
+		{ [contractHeader]: "2.0.0" },
 	]) {
 		assert.equal(
 			(await pupa.app.request(paths.session, { headers })).status,

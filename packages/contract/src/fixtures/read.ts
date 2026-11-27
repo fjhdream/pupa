@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import type { ContractClient } from "../version.ts";
+import {
+	type ContractClient,
+	compareVersions,
+	type Version,
+} from "../version.ts";
 
 // Reads the wire samples in this folder. Tests use them to check
 // that today's code still reads what earlier versions sent and stored.
@@ -18,21 +22,28 @@ export const MachineFixture = z.object({
 	frames: z.array(z.unknown()),
 });
 
-export const recordedVersions = (client: ContractClient): number[] =>
+// Samples are kept per MAJOR.MINOR, in <major>.<minor>.json. A patch sends
+// nothing new over the wire, so it needs no samples of its own.
+export const fixtureName = ({ major, minor }: Version) =>
+	`${major}.${minor}.json`;
+
+export const recordedVersions = (client: ContractClient): Version[] =>
 	readdirSync(new URL(`${client}/`, folder))
 		.flatMap((name) => {
-			const match = /^v(\d+)\.json$/.exec(name);
-			return match?.[1] === undefined ? [] : [Number(match[1])];
+			const match = /^(\d+)\.(\d+)\.json$/.exec(name);
+			return match === null
+				? []
+				: [{ major: Number(match[1]), minor: Number(match[2]), patch: 0 }];
 		})
-		.sort((left, right) => left - right);
+		.sort(compareVersions);
 
-const read = (client: ContractClient, version: number): unknown =>
+const read = (client: ContractClient, version: Version): unknown =>
 	JSON.parse(
-		readFileSync(new URL(`${client}/v${version}.json`, folder), "utf8"),
+		readFileSync(new URL(`${client}/${fixtureName(version)}`, folder), "utf8"),
 	);
 
-export const webFixture = (version: number) =>
+export const webFixture = (version: Version) =>
 	WebFixture.parse(read("web", version));
 
-export const machineFixture = (version: number) =>
+export const machineFixture = (version: Version) =>
 	MachineFixture.parse(read("machine", version));

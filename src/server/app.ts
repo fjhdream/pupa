@@ -9,7 +9,7 @@ import {
 	type ContractWindows,
 	contractHeader,
 	contractQuery,
-	contractVersion,
+	defaultWindows,
 	skewOf,
 	versionOf,
 } from "../../packages/contract/src/version.ts";
@@ -75,15 +75,6 @@ export type PupaApp = {
 	app: Hono;
 	bindLocalComputer(url: string): void;
 	close(): Promise<void>;
-};
-
-// The oldest page and machine program this server still serves. Raise one
-// only as the last step of a breaking change; see docs/reference.md「契约版本」.
-const oldestAccepted = { web: 1, machine: 1 } as const;
-
-const defaultContract: ContractWindows = {
-	web: { current: contractVersion.web, oldest: oldestAccepted.web },
-	machine: { current: contractVersion.machine, oldest: oldestAccepted.machine },
 };
 
 const maxBodyBytes = 256 * 1024;
@@ -216,7 +207,7 @@ const build = async (
 		await next();
 	});
 
-	const contract = { ...defaultContract, ...options.contract };
+	const contract = { ...defaultWindows, ...options.contract };
 	app.use("/api/*", async (c, next) => {
 		const client: ContractClient = isMachinePath(c.req.path)
 			? "machine"

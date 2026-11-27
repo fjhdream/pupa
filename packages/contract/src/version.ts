@@ -1,10 +1,15 @@
-import { z } from "zod";
+// The contract each client speaks, versioned with SemVer. docs/reference.md
+//「契约版本」 has the rules:
+// - MAJOR: a breaking change. Raise oldestMajor to it only as the last step.
+// - MINOR: an addition older clients of the same major can ignore.
+// - PATCH: a change that sends nothing new over the wire.
+// The page and the machine program move separately, so a breaking change for
+// one does not make the other update.
+export const contractVersion = { web: "1.1.0", machine: "1.1.0" } as const;
 
-// The contract version this source implements, one number for the page and
-// one for the machine program. docs/reference.md「契约版本」says when each one
-// goes up. fixtures/<client>/v<N>.json next to this file holds samples from
-// version N; compat tests read every sample with today's schemas.
-export const contractVersion = { web: 2, machine: 2 } as const;
+// The oldest major a client may still have and be served. The compat tests
+// keep reading samples from every major at or above it.
+export const oldestMajor = { web: 1, machine: 1 } as const;
 
 export type ContractClient = keyof typeof contractVersion;
 
@@ -13,26 +18,61 @@ export type ContractClient = keyof typeof contractVersion;
 export const contractHeader = "x-pupa-contract";
 export const contractQuery = "contract";
 
-// Clients from before version 2 send no version at all.
-export const unversioned = 1;
+export type Version = { major: number; minor: number; patch: number };
 
-export const ContractWindow = z.object({
-	current: z.int().positive(),
-	oldest: z.int().positive(),
-});
-export type ContractWindow = z.infer<typeof ContractWindow>;
+const pattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+export const parseVersion = (text: string): Version | undefined => {
+	const match = pattern.exec(text);
+	return match === null
+		? undefined
+		: {
+				major: Number(match[1]),
+				minor: Number(match[2]),
+				patch: Number(match[3]),
+			};
+};
+
+export const version = (text: string): Version => {
+	const parsed = parseVersion(text);
+	if (parsed === undefined) {
+		throw new Error(`${text} is not a MAJOR.MINOR.PATCH version.`);
+	}
+	return parsed;
+};
+
+export const compareVersions = (left: Version, right: Version) =>
+	left.major - right.major ||
+	left.minor - right.minor ||
+	left.patch - right.patch;
+
+export const formatVersion = ({ major, minor, patch }: Version) =>
+	`${major}.${minor}.${patch}`;
+
+// Clients from before 1.1.0 send no version.
+export const unversioned: Version = { major: 1, minor: 0, patch: 0 };
+
+export const versionOf = (sent: string | undefined): Version =>
+	(sent === undefined ? undefined : parseVersion(sent)) ?? unversioned;
+
+export type ContractWindow = { current: Version; oldestMajor: number };
 export type ContractWindows = Record<ContractClient, ContractWindow>;
 
-export const versionOf = (sent: string | undefined): number => {
-	const parsed = z.coerce.number().int().positive().safeParse(sent);
-	return sent !== undefined && parsed.success ? parsed.data : unversioned;
+export const defaultWindows: ContractWindows = {
+	web: { current: version(contractVersion.web), oldestMajor: oldestMajor.web },
+	machine: {
+		current: version(contractVersion.machine),
+		oldestMajor: oldestMajor.machine,
+	},
 };
 
 export type Skew = "ok" | "client-too-old" | "server-too-old";
 
-export const skewOf = (client: number, server: ContractWindow): Skew =>
-	client < server.oldest
+// A client the server no longer serves is too old. A client newer than the
+// server is still served; the server cannot judge what it lacks.
+export const skewOf = (client: Version, server: ContractWindow): Skew =>
+	client.major < server.oldestMajor
 		? "client-too-old"
-		: client > server.current
+		: compareVersions(client, server.current) > 0
 			? "server-too-old"
 			: "ok";

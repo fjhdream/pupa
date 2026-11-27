@@ -69,7 +69,7 @@
 | `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
 | `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，工作目录里的钩子不会运行，允许的操作照常能做。消耗少量额度。 |
 | `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                                                     |
-| `pnpm contract:record` | 升了契约版本以后，录下新版本的线上样本。已经存在的版本文件不会被改写。                                                                            |
+| `pnpm contract:record` | 契约的 MINOR 或 MAJOR 升了以后，录下新版本的线上样本。已经存在的版本文件不会被改写。                                                              |
 
 `check:contract`、`check:web` 和 `check:server` 加起来就是 `pnpm check` 里的全部类型检查和单元测试，Biome 另由 `pnpm lint` 检查。CI 按改动的文件决定跑哪几项：只改界面时不跑 `check:server`，只改服务时不跑 `check:web`，改了契约就都跑。`pnpm e2e`、`pnpm e2e:skew` 和桌面用例每次都跑。分支保护只需要要求 `done` 这一项。
 
@@ -77,14 +77,22 @@
 
 页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
 
-`packages/contract/src/version.ts` 里有两个版本号，页面一个，机器程序一个。约定变了就把对应的版本号加一，然后运行 `pnpm contract:record`，把新版本的样本录进 `packages/contract/src/fixtures/`。录好的样本不再改。`pnpm check` 会用今天的代码去读每个版本的样本。
+`packages/contract/src/version.ts` 里有两个 SemVer 版本号：`contractVersion.web` 给页面，`contractVersion.machine` 给机器程序。两者分开升，机器程序的破坏性改动不会让所有页面都刷新，页面的破坏性改动也不会让成员去更新机器程序。
 
-页面和机器程序的每个请求都带着自己的版本号，请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按版本 1 算。服务在 `src/server/app.ts` 的 `oldestAccepted` 里记着还接受的最老版本。版本更老的请求得到 426 和错误码 `client_outdated`。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestAccepted.web` 之前要先给它们加上。页面这时显示「Pupa 已经更新」和「刷新页面」按钮。机器程序记一条 `machine.outdated` 并退出。
+| 改动                                                                     | 升哪一位 | 还要做什么                                          |
+| ------------------------------------------------------------------------ | -------- | --------------------------------------------------- |
+| 破坏性的改动，例如删掉字段、改名、收紧校验、加一种旧客户端不能跳过的事件 | MAJOR    | 按下面的规则 3 分步做，最后一步才抬 `oldestMajor`。 |
+| 只做加法，例如加一条路由、在回复里加一个字段、加一种旧页面可以跳过的事件 | MINOR    | 运行 `pnpm contract:record`。                       |
+| 线上发送的内容不变，例如改注释、改内部写法、修 `reduceRoom` 的 bug       | PATCH    | 不用录样本。                                        |
 
-1. 只做加法时，旧版本照常能用。加一条路由、在回复里加一个字段、加一种旧页面可以跳过的事件，都算加法。
+`pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
+
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：页面显示「Pupa 已经更新」和「刷新页面」按钮，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestMajor.web` 之前要先给它们加上。
+
+1. 只做加法时，旧版本照常能用。
 2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。页面收到不认识的错误码时，显示服务给的说明。
-3. 破坏性的改动分三步：先加新的形状，新旧都接受；再改页面和机器程序；最后删掉旧的形状。旧页面不能跳过的新事件也算破坏性的改动，例如会改变运行状态的事件。
-4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删。
+3. 破坏性的改动分三步：先加新的形状，新旧都接受，升 MINOR；再改页面和机器程序；最后删掉旧的形状，升 MAJOR，并把 `oldestMajor` 抬到新的 MAJOR。
+4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删，不管 `oldestMajor` 是多少。
 
 ## 代码结构
 

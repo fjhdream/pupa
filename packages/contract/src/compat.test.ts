@@ -9,7 +9,13 @@ import {
 } from "./fixtures/read.ts";
 import { MachineEvent, machineApi } from "./machine-api.ts";
 import type { AnyRoute } from "./route.ts";
-import { contractVersion } from "./version.ts";
+import {
+	type ContractClient,
+	contractVersion,
+	formatVersion,
+	oldestMajor,
+	version,
+} from "./version.ts";
 import { webApi } from "./web-api.ts";
 
 const routeIn = (table: Record<string, AnyRoute>, name: string) => {
@@ -37,46 +43,52 @@ const readsAll = (
 	}
 };
 
+// Samples from every major the server still serves.
+const servedVersions = (client: ContractClient) =>
+	recordedVersions(client).filter(
+		(recorded) => recorded.major >= oldestMajor[client],
+	);
+
 const kindsOf = (union: { options: readonly z.ZodObject[] }) =>
 	union.options.map((option) => z.string().parse(option.shape.kind?.value));
 
-test("today's server still accepts requests every recorded page version sent", () => {
-	for (const version of recordedVersions("web")) {
+test("today's server still accepts requests every served page version sent", () => {
+	for (const version of servedVersions("web")) {
 		readsAll(
 			webApi,
 			webFixture(version).requests,
 			(route) => route.body,
-			`web v${version}`,
+			`web ${formatVersion(version)}`,
 		);
 	}
 });
 
-test("today's page still reads replies and events every recorded server sent", () => {
-	for (const version of recordedVersions("web")) {
+test("today's page still reads replies and events every served version sent", () => {
+	for (const version of servedVersions("web")) {
 		const fixture = webFixture(version);
 		readsAll(
 			webApi,
 			fixture.replies,
 			(route) => route.reply,
-			`web v${version}`,
+			`web ${formatVersion(version)}`,
 		);
 		for (const event of fixture.events) {
 			assert.ok(
 				webApi.events.reply.safeParse(event).success,
-				`web v${version}: an event of kind ${String(event.kind)} no longer reads`,
+				`web ${formatVersion(version)}: an event of kind ${String(event.kind)} no longer reads`,
 			);
 		}
 	}
 });
 
 test("today's server and machine still read every recorded machine message", () => {
-	for (const version of recordedVersions("machine")) {
+	for (const version of servedVersions("machine")) {
 		const fixture = machineFixture(version);
 		readsAll(
 			machineApi,
 			fixture.requests,
 			(route) => route.body,
-			`machine v${version}`,
+			`machine ${formatVersion(version)}`,
 		);
 		for (const frame of fixture.frames) {
 			assert.ok(machineApi.jobs.reply.safeParse(frame).success);
@@ -85,10 +97,8 @@ test("today's server and machine still read every recorded machine message", () 
 });
 
 test("the current version's samples cover every route and every message kind", () => {
-	assert.ok(recordedVersions("web").includes(contractVersion.web));
-	assert.ok(recordedVersions("machine").includes(contractVersion.machine));
-	const web = webFixture(contractVersion.web);
-	const machine = machineFixture(contractVersion.machine);
+	const web = webFixture(version(contractVersion.web));
+	const machine = machineFixture(version(contractVersion.machine));
 	const missing: string[] = [];
 	const tables = [
 		["web", webApi, web.requests, web.replies],
