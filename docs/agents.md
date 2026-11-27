@@ -45,7 +45,7 @@
 - Agent 的当前目录是这个交付的工作目录。服务器上和机器上的 Agent 都在这个目录里。机器上的这个目录要在那台电脑上。
 - Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。每台机器可以跑多个交付，每次运行用的是那一次交付的工作目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
-- Claude Code 以 `auto` 权限模式运行。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- 添加 Agent 时可以改这个程序自己的运行权限，改动记在这个 Agent 上，之后每次启动都用这一份。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Cursor 默认是 `--sandbox enabled`，不传 `--force`。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及工作目录里的文件。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
 - 服务不停地发来任务、已有 32 个这样的失败还没交回时，机器程序断开重连，不再交这些失败。对应的运行标记为机器在运行结束前断开了连接。
@@ -73,7 +73,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
 - shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/server/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
 
-要让 Agent 多读一些路径、多连一些域名或多读几个环境变量，在服务器上设环境变量，在机器上加参数：
+要让 Claude Code 多读一些路径、多连一些域名或多读几个环境变量，添加这个 Agent 时填写 `--allow-read`、`--allow-domain` 和 `--allow-env`。环境变量只填名字。这三项只对 Claude Code 生效，Codex 和 Cursor 配不了。服务器环境变量和机器程序参数仍然生效，和这个 Agent 自己填的加在一起：
 
 | 服务器和桌面应用           | 机器程序                | 含义                                                                                                                         |
 | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -90,15 +90,17 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 沙箱启动不了时，这次运行失败。运行卡片说明原因。Agent 不会在沙箱外运行。运行它的电脑是 Linux 时，要先装好 bubblewrap。
 
+添加 Agent 时，对话框按所选程序列出它自己的参数。选定的值存在这个 Agent 上，每次启动都用。没改过的，就是下面原来写死的那一组。`--permission-prompts` 的 `host` 和 Codex `--ask-for-approval` 的 `on-request` 现在不能选，因为这两项要等人在群里回答批准，群里还没有审批入口。
+
 ### Claude Code
 
-Claude Code 用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
 这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 
 ### Codex
 
-Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
+Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
 它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。
 
@@ -106,7 +108,7 @@ Codex 用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 
 
 ### Cursor
 
-Cursor 用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。任务从标准输入读入，不放进命令行参数。
+Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。任务从标准输入读入，不放进命令行参数。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 
