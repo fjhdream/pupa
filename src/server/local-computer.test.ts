@@ -414,6 +414,66 @@ test("quitting during reconnect does not start the new loop", async () => {
 	}
 });
 
+test("a password reset during reconnect does not start the new loop", async () => {
+	const root = tempDir();
+	const bindingDir = join(root, "desktop-machines");
+	mkdirSync(bindingDir, { recursive: true });
+	const user = User.parse({
+		id: "usr_abcdefghijklmnop",
+		email: "ana@example.com",
+		displayName: "Ana Lima",
+		isAdmin: true,
+	});
+	writeFileSync(
+		join(bindingDir, `${user.id}.json`),
+		`${JSON.stringify({
+			userId: user.id,
+			machineId: "mch_abcdefghijklmnop",
+			token: `pmt_${"a".repeat(43)}`,
+			revoked: true,
+		})}\n`,
+		{ mode: 0o600 },
+	);
+	const gates: Array<() => void> = [];
+	let inserts = 0;
+	const store = {
+		insertMachine: async () => {
+			inserts += 1;
+			await new Promise<void>((resolve) => gates.push(resolve));
+		},
+		revokeMachine: async () => true,
+	};
+	const hits: string[] = [];
+	const http = createServer((request, response) => {
+		hits.push(request.url ?? "");
+		response.writeHead(200, { "content-type": "text/event-stream" });
+	});
+	await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+	const address = http.address();
+	const port =
+		typeof address === "object" && address !== null ? address.port : 0;
+	const link = createLocalComputer({
+		...computer(root, async () => readyReport()),
+		store,
+		log: createLogger(() => {}),
+	});
+	link.bind(`http://127.0.0.1:${port}`);
+	try {
+		link.reconnect(user);
+		await eventually(() => inserts === 1, "reconnect creates a machine");
+		link.signedOut({ user: user.id });
+		gates.shift()?.();
+		await new Promise((resolve) => setImmediate(resolve));
+		await sleep(200);
+		assert.deepEqual(hits, []);
+	} finally {
+		for (const open of gates) open();
+		await link.stop();
+		http.closeAllConnections?.();
+		await new Promise((resolve) => http.close(() => resolve(undefined)));
+	}
+});
+
 const reconnectNeeded = async (api: ReturnType<typeof client>) => {
 	const response = await api.send(paths.desktopReconnect);
 	assert.equal(response.status, 200);

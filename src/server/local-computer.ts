@@ -347,7 +347,7 @@ export const createLocalComputer = ({
 				if (state.status === "live") state.abort.abort();
 				generation += 1;
 				const turn = generation;
-				state = { status: "stopped" };
+				state = { status: "starting", userId: user.id, generation: turn };
 				const credential = await mint(user);
 				if (generation !== turn) return;
 				startLoop(credential);
