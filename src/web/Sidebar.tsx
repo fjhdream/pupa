@@ -1,6 +1,6 @@
 import { type MouseEvent, useId, useRef, useState } from "react";
-import type { Delivery, User } from "../shared/api.ts";
-import type { DeliveryId } from "../shared/ids.ts";
+import type { DeliveryId } from "../contract/ids.ts";
+import type { Delivery, User } from "../contract/web-api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";

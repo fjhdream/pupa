@@ -1,11 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { isLoopbackHostname } from "../server/guard.ts";
-import type { Logger } from "../server/log.ts";
-import { runnerFailureOf } from "../server/runner-failure.ts";
-import { hidingWorkspace, type Runners } from "../server/runs.ts";
+import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
+import type { RunStep } from "../contract/events.ts";
+import type { RunId } from "../contract/ids.ts";
+import { MachineConnectionId } from "../contract/ids.ts";
 import {
-	ApiError,
-	type ApiErrorCode,
 	MachineEvent,
 	type MachineJob,
 	type MachineProgramsReport,
@@ -13,12 +11,13 @@ import {
 	type MachineStepsRequest,
 	type MachineToken,
 	machineConnectionHeader,
-	paths,
-} from "../shared/api.ts";
-import type { RunStep } from "../shared/events.ts";
-import type { RunId } from "../shared/ids.ts";
-import { MachineConnectionId } from "../shared/ids.ts";
-import { runPermissions } from "../shared/permissions.ts";
+	machinePaths,
+} from "../contract/machine-api.ts";
+import { runPermissions } from "../contract/permissions.ts";
+import { isLoopbackHostname } from "../server/guard.ts";
+import type { Logger } from "../server/log.ts";
+import { runnerFailureOf } from "../server/runner-failure.ts";
+import { hidingWorkspace, type Runners } from "../server/runs.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -285,7 +284,7 @@ export const runMachine = async ({
 		dropConnection: () => void,
 		cancel?: AbortSignal,
 	) => {
-		const path = paths.machineResult(runId);
+		const path = machinePaths.result(runId);
 		let delivery = await post(path, result, cancel);
 		if (delivery.kind === "refused") {
 			delivery = await post(
@@ -316,7 +315,7 @@ export const runMachine = async ({
 		dropConnection: () => void,
 	) => {
 		const steps = createStepSender((request) =>
-			post(paths.machineSteps(job.runId), request),
+			post(machinePaths.steps(job.runId), request),
 		);
 		log.info("machine.job_started", { runId: job.runId });
 		const runner = runners[job.agent.runner];
@@ -445,7 +444,7 @@ export const runMachine = async ({
 		let logged = false;
 		while (!stop.aborted) {
 			const outcome = await postOnce(
-				paths.machinePrograms,
+				machinePaths.programs,
 				{ connectionId, programs },
 				connection.signal,
 			);
@@ -489,7 +488,7 @@ export const runMachine = async ({
 		};
 		let response: Response;
 		try {
-			response = await fetch(new URL(paths.machineJobs, serverUrl), {
+			response = await fetch(new URL(machinePaths.jobs, serverUrl), {
 				headers: { authorization, accept: "text/event-stream" },
 				redirect: "error",
 				signal: AbortSignal.any([signal, connection.signal]),

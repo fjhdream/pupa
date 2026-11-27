@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Session, User } from "../shared/api.ts";
-import type { DeliveryId } from "../shared/ids.ts";
+import type { DeliveryId } from "../contract/ids.ts";
+import type { Session, User } from "../contract/web-api.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
 import {
 	api,

@@ -7,7 +7,8 @@ import {
 } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { InviteToken, MachineToken } from "../shared/api.ts";
+import { MachineToken } from "../contract/machine-api.ts";
+import { InviteToken } from "../contract/web-api.ts";
 
 const keyLength = 32;
 const cost: Required<Pick<ScryptOptions, "N" | "r" | "p">> = {

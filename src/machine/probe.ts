@@ -1,4 +1,9 @@
 import { spawn } from "node:child_process";
+import { type RunnerKind, runnerOrder } from "../contract/events.ts";
+import type {
+	MachineProgramsReport,
+	ProgramProbe,
+} from "../contract/machine-api.ts";
 import { claudeVersionSupported } from "../server/runners/claude-version.ts";
 import {
 	envWithSafePath,
@@ -11,8 +16,6 @@ import {
 	blockedLaunchRoots,
 	confineRuntimeDir,
 } from "../server/runners/confine.ts";
-import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
-import { type RunnerKind, runnerOrder } from "../shared/events.ts";
 
 const versionTimeoutMs = 8_000;
 const authTimeoutMs = 12_000;

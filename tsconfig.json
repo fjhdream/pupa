@@ -17,7 +17,7 @@
 	},
 	"include": [
 		".claude/skills/verify-pupa",
-		"src/shared",
+		"src/contract",
 		"src/server",
 		"src/machine",
 		"src/desktop",

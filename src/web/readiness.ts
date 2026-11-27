@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentReadinessList } from "../shared/api.ts";
-import type { DeliveryId, MemberId } from "../shared/ids.ts";
+import type { DeliveryId, MemberId } from "../contract/ids.ts";
+import type { AgentReadinessList } from "../contract/web-api.ts";
 import { api } from "./api.ts";
 
 const pollMs = 2000;

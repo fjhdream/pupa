@@ -6,7 +6,12 @@ import {
 	useId,
 	useState,
 } from "react";
-import { DisplayName, Email, NewPassword, type User } from "../shared/api.ts";
+import {
+	DisplayName,
+	Email,
+	NewPassword,
+	type User,
+} from "../contract/web-api.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 

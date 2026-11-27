@@ -4,13 +4,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
-import { Delivery, DisplayName, Email, type User } from "../shared/api.ts";
 import {
 	EventBody,
 	EventEnvelope,
 	type TimelineEvent,
-} from "../shared/events.ts";
-import { DeliveryId, MachineId, UserId } from "../shared/ids.ts";
+} from "../contract/events.ts";
+import { DeliveryId, MachineId, UserId } from "../contract/ids.ts";
+import {
+	Delivery,
+	DisplayName,
+	Email,
+	type User,
+} from "../contract/web-api.ts";
 
 // Rooms, the run scheduler, and machine connections live in this process.
 // The lock is held on a dedicated connection until the process exits, so a

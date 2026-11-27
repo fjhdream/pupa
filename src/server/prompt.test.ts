@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Delivery } from "../shared/api.ts";
 import {
 	type AgentMember,
 	type EventBody,
 	Handle,
 	type HumanMember,
 	type Message,
-} from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
-import { defaultClaudePermissions } from "../shared/permissions.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
+} from "../contract/events.ts";
+import { newId } from "../contract/ids.ts";
+import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
+import type { Delivery } from "../contract/web-api.ts";
 import { buildRunPrompt } from "./prompt.ts";
 
 const ana: HumanMember = {

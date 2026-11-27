@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Machine } from "../shared/api.ts";
+import type { Machine } from "../contract/web-api.ts";
 import { api, type ClientError } from "./api.ts";
 
 export type MachinesState =

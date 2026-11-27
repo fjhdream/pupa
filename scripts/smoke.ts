@@ -5,10 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { createLogger } from "../src/server/log.ts";
-import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
-import { startServer } from "../src/server/start.ts";
-import { DeliveryRecord } from "../src/server/store.ts";
+import { TimelineEvent } from "../src/contract/events.ts";
+import type { DeliveryId, MemberId } from "../src/contract/ids.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -17,9 +15,11 @@ import {
 	PostMessageResponse,
 	paths,
 	SignedIn,
-} from "../src/shared/api.ts";
-import { TimelineEvent } from "../src/shared/events.ts";
-import type { DeliveryId, MemberId } from "../src/shared/ids.ts";
+} from "../src/contract/web-api.ts";
+import { createLogger } from "../src/server/log.ts";
+import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { startServer } from "../src/server/start.ts";
+import { DeliveryRecord } from "../src/server/store.ts";
 
 const expected = "pupa smoke ok";
 const deadline = AbortSignal.timeout(360_000);

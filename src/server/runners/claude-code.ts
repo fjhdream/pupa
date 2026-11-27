@@ -14,11 +14,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { RunStep } from "../../shared/events.ts";
+import type { RunStep } from "../../contract/events.ts";
 import {
 	type ClaudePermissions,
 	claudePermissionsOf,
-} from "../../shared/permissions.ts";
+} from "../../contract/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
 import { claudeVersionSupported } from "./claude-version.ts";
@@ -64,7 +64,7 @@ const confineHookSource = fileURLToPath(
 );
 const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
 const permissionsSource = fileURLToPath(
-	new URL("../../shared/permissions.ts", import.meta.url),
+	new URL("../../contract/permissions.ts", import.meta.url),
 );
 
 let installedConfineHook: string | undefined;
@@ -81,7 +81,7 @@ const confineHookScript = () => {
 	writeFileSync(
 		join(hookDir, "confine.ts"),
 		readFileSync(confineSource, "utf8").replaceAll(
-			'from "../../shared/permissions.ts"',
+			'from "../../contract/permissions.ts"',
 			'from "./permissions.ts"',
 		),
 	);

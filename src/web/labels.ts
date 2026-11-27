@@ -1,10 +1,10 @@
-import type { ProgramStatus } from "../shared/api.ts";
 import type {
 	AgentHost,
 	AgentModel,
 	RunFailure,
 	RunnerKind,
-} from "../shared/events.ts";
+} from "../contract/events.ts";
+import type { ProgramStatus } from "../contract/web-api.ts";
 import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {

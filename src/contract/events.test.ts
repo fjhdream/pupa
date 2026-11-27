@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AddAgentRequest, MachineJob } from "./api.ts";
 import { AgentConfig, EventBody, handleFromName } from "./events.ts";
 import { newId } from "./ids.ts";
+import { MachineJob } from "./machine-api.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
 	runPermissions,
 } from "./permissions.ts";
+import { AddAgentRequest } from "./web-api.ts";
 
 test("derives a handle from a display name", () => {
 	assert.equal(handleFromName("Claude"), "claude");

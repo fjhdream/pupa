@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Email, type User } from "../shared/api.ts";
-import { type AgentHost, Handle, type Member } from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
-import { defaultClaudePermissions } from "../shared/permissions.ts";
-import { emptyRoom, type RoomState } from "../shared/room.ts";
+import { type AgentHost, Handle, type Member } from "../contract/events.ts";
+import { newId } from "../contract/ids.ts";
+import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { emptyRoom, type RoomState } from "../contract/room.ts";
+import { Email, type User } from "../contract/web-api.ts";
 import { invitePermission } from "./invite-permission.ts";
 
 const person = (isAdmin: boolean): User => ({

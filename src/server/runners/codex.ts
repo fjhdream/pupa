@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { RunStep } from "../../shared/events.ts";
-import { codexPermissionsOf } from "../../shared/permissions.ts";
+import type { RunStep } from "../../contract/events.ts";
+import { codexPermissionsOf } from "../../contract/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
 import {

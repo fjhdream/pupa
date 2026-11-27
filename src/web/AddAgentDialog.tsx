@@ -5,7 +5,6 @@ import {
 	useId,
 	useState,
 } from "react";
-import type { AgentPlacement, Machine } from "../shared/api.ts";
 import {
 	type AgentModel,
 	ClaudeModel,
@@ -17,10 +16,11 @@ import {
 	modelsFor,
 	type RunnerKind,
 	runnerOrder,
-} from "../shared/events.ts";
-import type { DeliveryId, MachineId } from "../shared/ids.ts";
-import { defaultClaudePermissions } from "../shared/permissions.ts";
-import { admissionOf } from "../shared/programs.ts";
+} from "../contract/events.ts";
+import type { DeliveryId, MachineId } from "../contract/ids.ts";
+import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { admissionOf } from "../contract/programs.ts";
+import type { AgentPlacement, Machine } from "../contract/web-api.ts";
 import {
 	AddAgentPermissions,
 	type PermissionGate,

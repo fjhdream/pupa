@@ -7,9 +7,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { Member } from "../shared/events.ts";
-import type { DeliveryId, MemberId } from "../shared/ids.ts";
-import { firstMentionBlock } from "../shared/programs.ts";
+import type { Member } from "../contract/events.ts";
+import type { DeliveryId, MemberId } from "../contract/ids.ts";
+import { firstMentionBlock } from "../contract/programs.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { SendIcon } from "./icons.tsx";

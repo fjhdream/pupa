@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InviteToken, MachineToken, paths } from "../shared/api.ts";
-import { newId } from "../shared/ids.ts";
+import { newId } from "../contract/ids.ts";
+import { MachineToken, machinePaths } from "../contract/machine-api.ts";
+import { InviteToken, paths } from "../contract/web-api.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -197,13 +198,13 @@ test("the machine routes accept only a live machine token and skip the origin ru
 			...(authorization === undefined ? {} : { authorization }),
 		};
 		return [
-			pupa.app.request(paths.machineJobs, { headers }),
-			pupa.app.request(paths.machineSteps(runId), {
+			pupa.app.request(machinePaths.jobs, { headers }),
+			pupa.app.request(machinePaths.steps(runId), {
 				method: "POST",
 				headers,
 				body: JSON.stringify(steps),
 			}),
-			pupa.app.request(paths.machineResult(runId), {
+			pupa.app.request(machinePaths.result(runId), {
 				method: "POST",
 				headers,
 				body: JSON.stringify({ kind: "replied", reply: "done" }),
@@ -222,12 +223,12 @@ test("the machine routes accept only a live machine token and skip the origin ru
 		}
 	}
 	await expectError(
-		await ana.client.get(paths.machineJobs),
+		await ana.client.get(machinePaths.jobs),
 		401,
 		"unauthenticated",
 	);
 	await expectError(
-		await pupa.app.request(paths.machineSteps(runId), {
+		await pupa.app.request(machinePaths.steps(runId), {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -245,7 +246,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 		204,
 	);
 	await expectError(
-		await pupa.app.request(paths.machineSteps(runId), {
+		await pupa.app.request(machinePaths.steps(runId), {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",

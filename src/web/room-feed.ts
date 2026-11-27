@@ -1,8 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { paths } from "../shared/api.ts";
-import { TimelineEvent } from "../shared/events.ts";
-import type { DeliveryId, UserId } from "../shared/ids.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
+import { TimelineEvent } from "../contract/events.ts";
+import type { DeliveryId, UserId } from "../contract/ids.ts";
+import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
+import { paths } from "../contract/web-api.ts";
 import { confirmAccount } from "./api.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyContext, emptyContext } from "../shared/context.ts";
+import { applyContext, emptyContext } from "../contract/context.ts";
 import { agreementSections } from "./context-view.ts";
 
 const example = () => {

@@ -4,8 +4,8 @@ import type {
 	AgentMember,
 	HumanMember,
 	Member,
-} from "../shared/events.ts";
-import type { MemberId } from "../shared/ids.ts";
+} from "../contract/events.ts";
+import type { MemberId } from "../contract/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { LaptopIcon, ServerIcon } from "./icons.tsx";
 import { agentBlockLabels, hostLabel, modelLabels } from "./labels.ts";

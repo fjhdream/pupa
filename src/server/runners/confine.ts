@@ -23,7 +23,7 @@ import {
 	unsandboxedStartupVariables,
 	VariableName,
 	variableNamePattern,
-} from "../../shared/permissions.ts";
+} from "../../contract/permissions.ts";
 
 export { AllowedDomain, unsandboxedStartupVariables, VariableName };
 

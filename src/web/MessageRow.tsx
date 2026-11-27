@@ -1,6 +1,6 @@
 import { memo } from "react";
-import type { Member } from "../shared/events.ts";
-import type { MemberId } from "../shared/ids.ts";
+import type { Member } from "../contract/events.ts";
+import type { MemberId } from "../contract/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { clockTime, fullTimestamp } from "./format.ts";
 import { MessageBody } from "./MessageBody.tsx";

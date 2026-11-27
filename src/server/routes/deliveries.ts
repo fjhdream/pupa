@@ -1,5 +1,24 @@
 import type { Hono } from "hono";
 import { z } from "zod";
+import type {
+	HumanMember,
+	Member,
+	TimelineEvent,
+} from "../../contract/events.ts";
+import {
+	DeliveryId,
+	type MachineId,
+	type MemberId,
+	RunId,
+} from "../../contract/ids.ts";
+import {
+	type Admission,
+	admissionOf,
+	blocksMention,
+	type MachinePresence,
+	mentionBlock,
+} from "../../contract/programs.ts";
+import { humanOf } from "../../contract/room.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -13,26 +32,7 @@ import {
 	type PostMessageResponse,
 	paths,
 	type User,
-} from "../../shared/api.ts";
-import type {
-	HumanMember,
-	Member,
-	TimelineEvent,
-} from "../../shared/events.ts";
-import {
-	DeliveryId,
-	type MachineId,
-	type MemberId,
-	RunId,
-} from "../../shared/ids.ts";
-import {
-	type Admission,
-	admissionOf,
-	blocksMention,
-	type MachinePresence,
-	mentionBlock,
-} from "../../shared/programs.ts";
-import { humanOf } from "../../shared/room.ts";
+} from "../../contract/web-api.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,

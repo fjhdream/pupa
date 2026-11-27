@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { paths } from "../shared/api.ts";
-import type { TimelineEvent } from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
-import { defaultClaudePermissions } from "../shared/permissions.ts";
+import type { TimelineEvent } from "../contract/events.ts";
+import { newId } from "../contract/ids.ts";
+import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { paths } from "../contract/web-api.ts";
 import {
 	createDelivery,
 	expectError,

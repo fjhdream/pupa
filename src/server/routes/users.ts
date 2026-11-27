@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import type { z } from "zod";
+import { UserId } from "../../contract/ids.ts";
 import {
 	type PasswordReset,
 	paths,
 	type RevokedMachines,
 	type User,
 	type UserList,
-} from "../../shared/api.ts";
-import { UserId } from "../../shared/ids.ts";
+} from "../../contract/web-api.ts";
 import type { Passwords } from "../auth.ts";
 import { type Gate, gateAgainAfter, notFound, refuse } from "../http.ts";
 import type { Logger } from "../log.ts";

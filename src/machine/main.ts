@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { MachineToken } from "../contract/machine-api.ts";
 import { createLogger } from "../server/log.ts";
 import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
 import { createCodexRunner } from "../server/runners/codex.ts";
@@ -11,7 +12,6 @@ import {
 	VariableName,
 } from "../server/runners/confine.ts";
 import { createCursorRunner } from "../server/runners/cursor.ts";
-import { MachineToken } from "../shared/api.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { runMachine } from "./run-machine.ts";
 

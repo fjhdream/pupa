@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
+import { readyReport } from "../contract/programs.ts";
 import {
 	DesktopReconnect,
 	MachineList,
@@ -19,8 +20,7 @@ import {
 	Session,
 	SignedIn,
 	User,
-} from "../shared/api.ts";
-import { readyReport } from "../shared/programs.ts";
+} from "../contract/web-api.ts";
 import {
 	createLocalComputer,
 	type LocalComputerConfig,

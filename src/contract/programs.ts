@@ -1,11 +1,7 @@
-import type {
-	MachinePrograms,
-	MachineProgramsReport,
-	ProgramProbe,
-	ProgramStatus,
-} from "./api.ts";
 import type { Member, RunnerKind } from "./events.ts";
+import type { MachineProgramsReport, ProgramProbe } from "./machine-api.ts";
 import { parseMentions } from "./mentions.ts";
+import type { MachinePrograms, ProgramStatus } from "./web-api.ts";
 
 const programTitle = {
 	"claude-code": "Claude Code",

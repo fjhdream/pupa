@@ -6,15 +6,15 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { PatchContextRequest } from "../shared/api.ts";
 import {
 	type ContextPatch,
 	type ListField,
 	type SharedContext,
 	saveListEdit,
 	saveTextEdit,
-} from "../shared/context.ts";
-import type { DeliveryId } from "../shared/ids.ts";
+} from "../contract/context.ts";
+import type { DeliveryId } from "../contract/ids.ts";
+import { PatchContextRequest, PatchContextRequest } from "../contract/web-api.ts";
 import { api, errorText } from "./api.ts";
 import { agreementSections, type SectionId } from "./context-view.ts";
 import {

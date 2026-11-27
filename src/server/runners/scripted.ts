@@ -1,4 +1,4 @@
-import type { RunStep } from "../../shared/events.ts";
+import type { RunStep } from "../../contract/events.ts";
 import type { AgentRunner } from "../runs.ts";
 
 export type Script = {

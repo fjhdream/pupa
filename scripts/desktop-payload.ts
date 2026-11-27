@@ -3,7 +3,7 @@
 export const payloadFolders = [
 	"src/desktop",
 	"src/server",
-	"src/shared",
+	"src/contract",
 	"src/machine",
 	"dist/web",
 ] as const;

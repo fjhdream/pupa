@@ -1,4 +1,4 @@
-import type { ListField, SharedContext } from "../shared/context.ts";
+import type { ListField, SharedContext } from "../contract/context.ts";
 
 export const sentence = (text: string) =>
 	`${text.replace(/[。.!！？?]+$/u, "")}。`;

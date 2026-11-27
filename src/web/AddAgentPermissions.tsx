@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import type { RunnerKind } from "../shared/events.ts";
+import type { RunnerKind } from "../contract/events.ts";
 import {
 	AllowedDomain,
 	type ClaudePermissionMode,
@@ -19,7 +19,7 @@ import {
 	splitPermissionList,
 	unsandboxedStartupVariables,
 	VariableName,
-} from "../shared/permissions.ts";
+} from "../contract/permissions.ts";
 import { ArrowDownIcon } from "./icons.tsx";
 
 export type PermissionGate =

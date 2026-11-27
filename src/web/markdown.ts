@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import type { Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Member } from "../shared/events.ts";
-import { findMentions } from "../shared/mentions.ts";
+import type { Member } from "../contract/events.ts";
+import { findMentions } from "../contract/mentions.ts";
 
 type TreeNode = {
 	type: string;

@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
+import { newId } from "../../contract/ids.ts";
 import {
 	type AcceptedInvite,
 	InviteToken,
@@ -7,8 +8,7 @@ import {
 	type SignedUpWithInvite,
 	SignupWithInviteRequest,
 	type User,
-} from "../../shared/api.ts";
-import { newId } from "../../shared/ids.ts";
+} from "../../contract/web-api.ts";
 import { hashToken, type Passwords } from "../auth.ts";
 import {
 	acceptInvite,

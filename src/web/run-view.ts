@@ -1,5 +1,5 @@
-import type { RunStep } from "../shared/events.ts";
-import type { Run } from "../shared/room.ts";
+import type { RunStep } from "../contract/events.ts";
+import type { Run } from "../contract/room.ts";
 
 export type ToolState = "running" | "succeeded" | "failed" | "interrupted";
 

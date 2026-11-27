@@ -1,29 +1,19 @@
 import { z } from "zod";
 import { ContextPatch, contextLimits } from "./context.ts";
-import {
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
-	Handle,
-	RunnerFailure,
-	RunStep,
-} from "./events.ts";
+import { ClaudeModel, CodexModel, CursorModel, Handle } from "./events.ts";
 import {
 	DeliveryId,
-	MachineConnectionId,
 	MachineId,
 	MemberId,
 	MessageId,
-	RunId,
+	type RunId,
 	UserId,
 } from "./ids.ts";
+import { MachineToken } from "./machine-api.ts";
 import {
 	ClaudePermissions,
 	CodexPermissions,
 	CursorPermissions,
-	claudePermissionsDefault,
-	codexPermissionsDefault,
-	cursorPermissionsDefault,
 } from "./permissions.ts";
 
 export const Email = z
@@ -43,12 +33,6 @@ export const InviteToken = z
 	.regex(/^inv_[A-Za-z0-9_-]{43}$/)
 	.brand<"InviteToken">();
 export type InviteToken = z.infer<typeof InviteToken>;
-
-export const MachineToken = z
-	.string()
-	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
-	.brand<"MachineToken">();
-export type MachineToken = z.infer<typeof MachineToken>;
 
 export const User = z.object({
 	id: UserId,
@@ -235,19 +219,6 @@ export const SignedUpWithInvite = z.object({
 	deliveryId: DeliveryId,
 });
 
-export const ProgramProbe = z
-	.object({
-		installed: z.boolean(),
-		loggedIn: z.boolean(),
-		hint: z.string().trim().min(1).max(200).nullable(),
-	})
-	.refine((probe) => {
-		if (probe.loggedIn && !probe.installed) return false;
-		const usable = probe.installed && probe.loggedIn;
-		return usable ? probe.hint === null : probe.hint !== null;
-	}, "a usable program has no hint; anything else names what to fix");
-export type ProgramProbe = z.infer<typeof ProgramProbe>;
-
 export const ProgramStatus = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("offline") }),
 	z.object({ state: z.literal("checking") }),
@@ -297,18 +268,6 @@ export type CreatedMachine = z.infer<typeof CreatedMachine>;
 export const DesktopReconnect = z.object({ needed: z.boolean() });
 export type DesktopReconnect = z.infer<typeof DesktopReconnect>;
 
-export const machineConnectionHeader = "x-pupa-connection";
-
-export const MachineProgramsReport = z.object({
-	connectionId: MachineConnectionId,
-	programs: z.object({
-		"claude-code": ProgramProbe,
-		codex: ProgramProbe,
-		cursor: ProgramProbe,
-	}),
-});
-export type MachineProgramsReport = z.infer<typeof MachineProgramsReport>;
-
 export const AgentReadinessList = z.object({
 	blocked: z.array(
 		z.object({
@@ -319,74 +278,6 @@ export const AgentReadinessList = z.object({
 	),
 });
 export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
-
-export const MachineJob = z.object({
-	runId: RunId,
-	prompt: z.string(),
-	systemPrompt: z.string(),
-	workspaceDir: z.string().min(1),
-	agent: z.discriminatedUnion("runner", [
-		z.object({
-			runner: z.literal("claude-code"),
-			model: ClaudeModel,
-			permissions: ClaudePermissions.default(claudePermissionsDefault),
-		}),
-		z.object({
-			runner: z.literal("codex"),
-			model: CodexModel,
-			permissions: CodexPermissions.default(codexPermissionsDefault),
-		}),
-		z.object({
-			runner: z.literal("cursor"),
-			model: CursorModel,
-			permissions: CursorPermissions.default(cursorPermissionsDefault),
-		}),
-	]),
-});
-export type MachineJob = z.infer<typeof MachineJob>;
-
-export const MachineEvent = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("job"), job: MachineJob }),
-	z.object({ kind: z.literal("cancel"), runId: RunId }),
-	z.object({ kind: z.literal("replaced") }),
-]);
-export type MachineEvent = z.infer<typeof MachineEvent>;
-
-export const MachineStepsRequest = z.object({
-	batch: z.int().nonnegative(),
-	steps: z.array(RunStep).min(1),
-});
-export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
-
-export const MachineResultRequest = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("replied"), reply: z.string() }),
-	z.object({ kind: z.literal("failed"), failure: RunnerFailure }),
-]);
-export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
-
-export const ApiErrorCode = z.enum([
-	"invalid_request",
-	"unauthenticated",
-	"forbidden",
-	"not_found",
-	"setup_done",
-	"invalid_credentials",
-	"too_many_attempts",
-	"email_taken",
-	"handle_taken",
-	"invite_not_usable",
-	"program_not_ready",
-	"workspace_not_a_directory",
-	"forbidden_origin",
-	"stale_context",
-	"internal",
-]);
-export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
-
-export const ApiError = z.object({
-	error: z.object({ code: ApiErrorCode, message: z.string() }),
-});
-export type ApiError = z.infer<typeof ApiError>;
 
 export const paths = {
 	session: "/api/session",
@@ -411,11 +302,7 @@ export const paths = {
 	machines: "/api/machines",
 	machine: (id: MachineId) => `/api/machines/${id}`,
 	desktopReconnect: "/api/desktop/reconnect",
-	machineJobs: "/api/machine/jobs",
-	machinePrograms: "/api/machine/programs",
 	agentReadiness: (id: DeliveryId) => `/api/deliveries/${id}/agent-readiness`,
-	machineSteps: (runId: RunId) => `/api/machine/jobs/${runId}/steps`,
-	machineResult: (runId: RunId) => `/api/machine/jobs/${runId}/result`,
 } as const;
 
 export const invitePagePath = (token: InviteToken) => `/invite/${token}`;

@@ -1,5 +1,4 @@
-import type { MachineJob } from "../shared/api.ts";
-import type { SharedContext } from "../shared/context.ts";
+import type { SharedContext } from "../contract/context.ts";
 import type {
 	AgentMember,
 	AgentModel,
@@ -8,11 +7,12 @@ import type {
 	RunFailure,
 	RunStep,
 	TimelineEvent,
-} from "../shared/events.ts";
-import type { MemberId, RunId } from "../shared/ids.ts";
-import type { RunPermissions } from "../shared/permissions.ts";
-import { runPermissions } from "../shared/permissions.ts";
-import type { RoomState } from "../shared/room.ts";
+} from "../contract/events.ts";
+import type { MemberId, RunId } from "../contract/ids.ts";
+import type { MachineJob } from "../contract/machine-api.ts";
+import type { RunPermissions } from "../contract/permissions.ts";
+import { runPermissions } from "../contract/permissions.ts";
+import type { RoomState } from "../contract/room.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
 import {

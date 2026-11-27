@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
+import type { DeliveryId, MachineId, RunId, UserId } from "../contract/ids.ts";
 import {
 	AcceptedInvite,
 	type AddAgentRequest,
 	AddAgentResponse,
 	AgentReadinessList,
-	ApiError,
-	type ApiErrorCode,
 	type ChangePasswordRequest,
 	type CreateDeliveryRequest,
 	CreatedInvite,
@@ -31,8 +31,7 @@ import {
 	SignedUpWithInvite,
 	type SignupWithInviteRequest,
 	UserList,
-} from "../shared/api.ts";
-import type { DeliveryId, MachineId, RunId, UserId } from "../shared/ids.ts";
+} from "../contract/web-api.ts";
 
 export type ClientError =
 	| { kind: "api"; code: ApiErrorCode; message: string }

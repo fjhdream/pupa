@@ -9,14 +9,15 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { MachineId, newId, UserId } from "../contract/ids.ts";
+import { MachineToken } from "../contract/machine-api.ts";
+import type { User } from "../contract/web-api.ts";
 import {
 	type MachineOptions,
 	MachineReplacedError,
 	MachineTokenRejectedError,
 	runMachine,
 } from "../machine/run-machine.ts";
-import { MachineToken, type User } from "../shared/api.ts";
-import { MachineId, newId, UserId } from "../shared/ids.ts";
 import { hashToken, newToken } from "./auth.ts";
 import type { Logger } from "./log.ts";
 import type { Runners } from "./runs.ts";

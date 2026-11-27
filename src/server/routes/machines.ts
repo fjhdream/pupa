@@ -1,18 +1,21 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
+import { MachineId, newId, RunId } from "../../contract/ids.ts";
 import {
-	type CreatedMachine,
-	CreateMachineRequest,
-	type Machine,
-	type MachineList,
 	MachineProgramsReport,
 	MachineResultRequest,
 	MachineStepsRequest,
 	MachineToken,
 	machineConnectionHeader,
+	machinePaths,
+} from "../../contract/machine-api.ts";
+import {
+	type CreatedMachine,
+	CreateMachineRequest,
+	type Machine,
+	type MachineList,
 	paths,
-} from "../../shared/api.ts";
-import { MachineId, newId, RunId } from "../../shared/ids.ts";
+} from "../../contract/web-api.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	notFound,
@@ -128,7 +131,7 @@ export const machineRoutes = (
 	);
 
 	app.get(
-		paths.machineJobs,
+		machinePaths.jobs,
 		authenticated((c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
 			const connectionId = newId.machineConnection();
@@ -160,7 +163,7 @@ export const machineRoutes = (
 	);
 
 	app.post(
-		paths.machinePrograms,
+		machinePaths.programs,
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineProgramsReport);
 			if (!body.ok) return body.response;

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type { MachineJob } from "../shared/api.ts";
 import type {
 	AgentMember,
 	HumanMember,
 	TimelineEvent,
-} from "../shared/events.ts";
-import { Handle } from "../shared/events.ts";
-import { type MemberId, newId, type RunId } from "../shared/ids.ts";
-import { defaultClaudePermissions } from "../shared/permissions.ts";
-import { emptyRoom, reduceRoom } from "../shared/room.ts";
+} from "../contract/events.ts";
+import { Handle } from "../contract/events.ts";
+import { type MemberId, newId, type RunId } from "../contract/ids.ts";
+import type { MachineJob } from "../contract/machine-api.ts";
+import { defaultClaudePermissions } from "../contract/permissions.ts";
+import { emptyRoom, reduceRoom } from "../contract/room.ts";
 import { createLogger } from "./log.ts";
 import type { AgentRunner } from "./runs.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";

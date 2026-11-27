@@ -1,6 +1,6 @@
 import { type FormEvent, useId, useState } from "react";
-import type { Delivery } from "../shared/api.ts";
-import { openingFocus } from "../shared/context.ts";
+import { openingFocus } from "../contract/context.ts";
+import type { Delivery } from "../contract/web-api.ts";
 import { api, type ClientError, errorText } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 

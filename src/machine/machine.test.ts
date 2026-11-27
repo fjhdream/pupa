@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { ApiError } from "../contract/errors.ts";
+import type { RunStep, TimelineEvent } from "../contract/events.ts";
+import { newId } from "../contract/ids.ts";
+import { MachineToken, machinePaths } from "../contract/machine-api.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+	runPermissions,
+} from "../contract/permissions.ts";
+import { readyReport } from "../contract/programs.ts";
+import { AgentReadinessList, MachineList, paths } from "../contract/web-api.ts";
 import { createLogger, type Logger } from "../server/log.ts";
 import { RunnerFailedError } from "../server/runner-failure.ts";
 import { createScriptedRunner } from "../server/runners/scripted.ts";
@@ -30,21 +41,6 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import {
-	AgentReadinessList,
-	ApiError,
-	MachineList,
-	MachineToken,
-	paths,
-} from "../shared/api.ts";
-import type { RunStep, TimelineEvent } from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
-import {
-	defaultClaudePermissions,
-	defaultCodexPermissions,
-	runPermissions,
-} from "../shared/permissions.ts";
-import { readyReport } from "../shared/programs.ts";
 import {
 	MachineReplacedError,
 	MachineTokenRejectedError,
@@ -805,7 +801,7 @@ for (const [what, notFound] of [
 			t,
 			(request) => {
 				const { pathname } = new URL(request.url);
-				if (pathname === paths.machineJobs) streams += 1;
+				if (pathname === machinePaths.jobs) streams += 1;
 				if (request.method !== "POST" || !resultPath.test(pathname)) {
 					return undefined;
 				}
@@ -838,7 +834,7 @@ test("a result Pupa answers with its own 404 is settled, and the machine stays c
 		t,
 		(request, app) => {
 			const { pathname } = new URL(request.url);
-			if (pathname === paths.machineJobs) streams += 1;
+			if (pathname === machinePaths.jobs) streams += 1;
 			if (request.method !== "POST" || !resultPath.test(pathname)) {
 				return undefined;
 			}
@@ -891,7 +887,7 @@ test("a machine follows no redirect from the server", {
 					status: 307,
 					headers: { location: `${decoy.url}${pathname}` },
 				});
-			if (pathname === paths.machineJobs) {
+			if (pathname === machinePaths.jobs) {
 				streams += 1;
 				return streams === 1 ? redirect() : undefined;
 			}
@@ -931,7 +927,7 @@ test("a machine drops a stream frame longer than its limit and reconnects", {
 	let streams = 0;
 	let oversizedClosed = false;
 	const { connect, online } = await setUp(t, (request) => {
-		if (new URL(request.url).pathname !== paths.machineJobs) return undefined;
+		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
 		streams += 1;
 		if (streams > 1) return undefined;
 		const body = new ReadableStream<Uint8Array>({
@@ -1027,7 +1023,7 @@ test("a machine whose reports for jobs over its limit pile up past 32 reconnects
 	const reports = { started: 0, cancelled: 0 };
 	const { connect, online } = await setUp(t, (request) => {
 		const { pathname } = new URL(request.url);
-		if (pathname === paths.machineJobs) {
+		if (pathname === machinePaths.jobs) {
 			streams += 1;
 			if (streams > 1) return undefined;
 			return new Response(

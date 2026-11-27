@@ -19,9 +19,9 @@ import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
+import { DeliveryId } from "../../src/contract/ids.ts";
+import { paths, Session } from "../../src/contract/web-api.ts";
 import { createTestDatabase } from "../../src/server/test-postgres.ts";
-import { paths, Session } from "../../src/shared/api.ts";
-import { DeliveryId } from "../../src/shared/ids.ts";
 import type { CommandName, FlagName, Flags } from "./catalog.ts";
 import {
 	type ConsoleEntry,

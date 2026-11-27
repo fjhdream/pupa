@@ -1,18 +1,10 @@
-import type {
-	AddAgentRequest,
-	ContextBase,
-	CreateDeliveryRequest,
-	Delivery,
-	Email,
-	User,
-} from "../shared/api.ts";
 import {
 	agreementPatchesIn,
 	applyContext,
 	type ContextPatch,
 	readContextReply,
 	type SharedContext,
-} from "../shared/context.ts";
+} from "../contract/context.ts";
 import {
 	AgentConfig,
 	type AgentHost,
@@ -22,23 +14,31 @@ import {
 	handleFromName,
 	type Role,
 	type RunFailure,
-} from "../shared/events.ts";
+} from "../contract/events.ts";
 import {
 	type MachineId,
 	type MemberId,
 	type MessageId,
 	newId,
 	type UserId,
-} from "../shared/ids.ts";
-import { parseMentions } from "../shared/mentions.ts";
-import { loosensAccess, runPermissions } from "../shared/permissions.ts";
-import type { Admission } from "../shared/programs.ts";
+} from "../contract/ids.ts";
+import { parseMentions } from "../contract/mentions.ts";
+import { loosensAccess, runPermissions } from "../contract/permissions.ts";
+import type { Admission } from "../contract/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
 	type RoomState,
 	type Run,
-} from "../shared/room.ts";
+} from "../contract/room.ts";
+import type {
+	AddAgentRequest,
+	ContextBase,
+	CreateDeliveryRequest,
+	Delivery,
+	Email,
+	User,
+} from "../contract/web-api.ts";
 import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 
 export type Rejection =

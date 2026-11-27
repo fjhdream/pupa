@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InviteToken, invitePagePath } from "../shared/api.ts";
-import { newId } from "../shared/ids.ts";
+import { newId } from "../contract/ids.ts";
+import { InviteToken, invitePagePath } from "../contract/web-api.ts";
 import { deliveryHref, parseRoute } from "./route.ts";
 
 test("reads a delivery link back into the same delivery", () => {

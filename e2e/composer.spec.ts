@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
-import { paths } from "../src/shared/api.ts";
+import { paths } from "../src/contract/web-api.ts";
 import { addAgent, composer, createRoomWithAgent, timeline } from "./room.ts";
 
 test("the @ menu lists agents first and works from the keyboard", async ({

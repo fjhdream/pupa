@@ -1,4 +1,4 @@
-import type { ApiErrorCode } from "../shared/api.ts";
+import type { ApiErrorCode } from "../contract/errors.ts";
 
 const loopbackHostnames = ["localhost", "127.0.0.1", "[::1]"];
 

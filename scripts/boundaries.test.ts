@@ -9,11 +9,11 @@ import {
 } from "./import-graph.ts";
 
 const mayImport = {
-	"src/shared": [],
-	"src/web": ["src/shared"],
-	"src/server": ["src/shared"],
-	"src/machine": ["src/shared"],
-	"src/desktop": ["src/shared", "src/server", "src/machine"],
+	"src/contract": [],
+	"src/web": ["src/contract"],
+	"src/server": ["src/contract"],
+	"src/machine": ["src/contract"],
+	"src/desktop": ["src/contract", "src/server", "src/machine"],
 } as const satisfies Record<string, readonly string[]>;
 
 type Area = keyof typeof mayImport;
@@ -78,7 +78,7 @@ test("src folders import only the folders their rule allows", () => {
 	assert.deepEqual(
 		added,
 		[],
-		"These imports cross a boundary. Import through src/shared, or move the code so the rule allows it.",
+		"These imports cross a boundary. Import through src/contract, or move the code so the rule allows it.",
 	);
 	assert.deepEqual(
 		gone,

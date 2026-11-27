@@ -9,8 +9,8 @@ import {
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { Delivery, DeliveryList, paths } from "../shared/api.ts";
-import { newId } from "../shared/ids.ts";
+import { newId } from "../contract/ids.ts";
+import { Delivery, DeliveryList, paths } from "../contract/web-api.ts";
 import { RunnerFailedError } from "./runner-failure.ts";
 import { createScriptedRunner, defaultScript } from "./runners/scripted.ts";
 import type { AgentRunner } from "./runs.ts";

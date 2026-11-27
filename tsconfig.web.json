@@ -16,6 +16,6 @@
 		"noEmit": true,
 		"skipLibCheck": true
 	},
-	"include": ["src/shared", "src/web"],
+	"include": ["src/contract", "src/web"],
 	"exclude": ["src/**/*.test.ts"]
 }

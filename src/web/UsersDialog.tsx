@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { User } from "../shared/api.ts";
+import type { User } from "../contract/web-api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyField } from "./CopyField.tsx";

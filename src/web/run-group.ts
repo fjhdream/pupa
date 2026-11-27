@@ -1,6 +1,6 @@
-import type { Message, RunFailure } from "../shared/events.ts";
-import type { MemberId, MessageId, RunId } from "../shared/ids.ts";
-import type { Run, RunStatus, TimelineItem } from "../shared/room.ts";
+import type { Message, RunFailure } from "../contract/events.ts";
+import type { MemberId, MessageId, RunId } from "../contract/ids.ts";
+import type { Run, RunStatus, TimelineItem } from "../contract/room.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =

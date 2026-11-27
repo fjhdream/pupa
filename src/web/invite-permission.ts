@@ -1,5 +1,5 @@
-import type { User } from "../shared/api.ts";
-import { humanOf, type RoomState } from "../shared/room.ts";
+import { humanOf, type RoomState } from "../contract/room.ts";
+import type { User } from "../contract/web-api.ts";
 
 export type InvitePermission =
 	| { kind: "allowed" }

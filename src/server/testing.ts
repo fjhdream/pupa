@@ -7,32 +7,34 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 import { z } from "zod";
-import {
-	type AddAgentRequest,
-	AddAgentResponse,
-	ApiError,
-	type ApiErrorCode,
-	type CreateDeliveryRequest,
-	CreatedInvite,
-	CreatedMachine,
-	Delivery,
-	type InviteToken,
-	type MachineToken,
-	machineConnectionHeader,
-	PostMessageResponse,
-	paths,
-	SignedIn,
-	SignedUpWithInvite,
-	type User,
-} from "../shared/api.ts";
-import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
+import { ApiError, type ApiErrorCode } from "../contract/errors.ts";
+import { type RunOutcome, TimelineEvent } from "../contract/events.ts";
 import {
 	type DeliveryId,
 	MachineConnectionId,
 	type MemberId,
 	type RunId,
-} from "../shared/ids.ts";
-import { readyReport } from "../shared/programs.ts";
+} from "../contract/ids.ts";
+import {
+	type MachineToken,
+	machineConnectionHeader,
+	machinePaths,
+} from "../contract/machine-api.ts";
+import { readyReport } from "../contract/programs.ts";
+import {
+	type AddAgentRequest,
+	AddAgentResponse,
+	type CreateDeliveryRequest,
+	CreatedInvite,
+	CreatedMachine,
+	Delivery,
+	type InviteToken,
+	PostMessageResponse,
+	paths,
+	SignedIn,
+	SignedUpWithInvite,
+	type User,
+} from "../contract/web-api.ts";
 import { createApp, type Limits } from "./app.ts";
 import { createPasswords, type Passwords } from "./auth.ts";
 import { createLogger } from "./log.ts";
@@ -270,7 +272,7 @@ export const reportReadyPrograms = async (
 	connectionId: MachineConnectionId,
 ) => {
 	await eventually(async () => {
-		const response = await app.request(paths.machinePrograms, {
+		const response = await app.request(machinePaths.programs, {
 			method: "POST",
 			headers: {
 				authorization: `Bearer ${token}`,
@@ -284,7 +286,7 @@ export const reportReadyPrograms = async (
 };
 
 export const openReadyMachine = async (app: Hono, token: MachineToken) => {
-	const response = await app.request(paths.machineJobs, {
+	const response = await app.request(machinePaths.jobs, {
 		headers: { authorization: `Bearer ${token}` },
 	});
 	assert.equal(response.status, 200);

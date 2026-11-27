@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import type { ApiError, ApiErrorCode } from "../shared/api.ts";
+import type { ApiError, ApiErrorCode } from "../contract/errors.ts";
 import type { Rejection } from "./decisions.ts";
 
 export const fail = (

@@ -1,4 +1,4 @@
-import type { InviteView, Session, User } from "../shared/api.ts";
+import type { InviteView, Session, User } from "../contract/web-api.ts";
 
 export type OpenInvite = Extract<InviteView, { state: "open" }>;
 

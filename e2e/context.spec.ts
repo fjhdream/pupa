@@ -2,8 +2,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { paths } from "../src/shared/api.ts";
-import type { DeliveryId } from "../src/shared/ids.ts";
+import type { DeliveryId } from "../src/contract/ids.ts";
+import { paths } from "../src/contract/web-api.ts";
 import { e2e } from "./contract.ts";
 import {
 	addAgent,
