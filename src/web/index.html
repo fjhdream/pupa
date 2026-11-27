@@ -17,6 +17,19 @@
 			href="/icon-dark.svg"
 			media="(prefers-color-scheme: dark)"
 		/>
+		<script>
+			(() => {
+				let choice = null;
+				try {
+					choice = localStorage.getItem("pupa.theme");
+				} catch {}
+				const dark =
+					choice === "dark" ||
+					(choice !== "light" &&
+						matchMedia("(prefers-color-scheme: dark)").matches);
+				document.documentElement.dataset.theme = dark ? "dark" : "light";
+			})();
+		</script>
 	</head>
 	<body>
 		<div id="root"></div>
