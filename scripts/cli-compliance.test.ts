@@ -413,6 +413,16 @@ test("machine --help and --dry-run do not connect", async () => {
 	assert.match(help.stdout, /--dry-run/);
 	assert.match(help.stdout, /PUPA_MACHINE_TOKEN/);
 
+	const exposed = await command("src/machine/main.ts", [
+		"--token",
+		"pmt_secret",
+		"--help",
+	]);
+	assert.equal(exposed.code, 1);
+	assert.match(exposed.stderr, /machine.token_on_command_line/);
+	assert.match(exposed.stderr, /Delete this machine/);
+	assert.equal(exposed.stdout.includes("pnpm machine --server"), false);
+
 	const missing = await command("src/machine/main.ts", ["--dry-run"]);
 	assert.equal(missing.code, 1);
 	assert.match(missing.stderr, /machine.invalid_settings/);

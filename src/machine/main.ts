@@ -84,16 +84,16 @@ try {
 	process.exit(1);
 }
 
-if (values.help) {
-	process.stdout.write(`${machineHelp}\n`);
-	process.exit(0);
-}
-
 if (values.token !== undefined) {
 	log.error("machine.token_on_command_line", {
 		hint: "A token on the command line shows up in the process list and in the shell history. Start again without --token and paste the token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. Delete this machine in 我的机器 and add it again to get a token nobody else has seen.",
 	});
 	process.exit(1);
+}
+
+if (values.help) {
+	process.stdout.write(`${machineHelp}\n`);
+	process.exit(0);
 }
 
 const startedIn = process.env.INIT_CWD ?? process.cwd();
