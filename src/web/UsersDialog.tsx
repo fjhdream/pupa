@@ -38,7 +38,7 @@ const confirmation = (user: User, action: Action) => {
 			};
 		case "revoke":
 			return {
-				text: `撤销后，${user.displayName} 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`,
+				text: `撤销后，${user.displayName} 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但不能再 @ 它们。TA 要重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`,
 				confirm: "确认撤销",
 				working: "正在撤销…",
 			};

@@ -8,7 +8,8 @@ import type {
 import type { MemberId } from "../shared/ids.ts";
 import { Avatar } from "./Avatar.tsx";
 import { LaptopIcon, ServerIcon } from "./icons.tsx";
-import { hostLabel, modelLabels } from "./labels.ts";
+import { agentBlockLabels, hostLabel, modelLabels } from "./labels.ts";
+import type { AgentBlock, BlockedAgents } from "./readiness.ts";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";
@@ -23,6 +24,7 @@ const railMatches = () => window.matchMedia(memberRailQuery).matches;
 
 type MemberRosterProps = {
 	members: readonly Member[];
+	blocked: BlockedAgents;
 	selfId: MemberId | undefined;
 	inviteNote: string | null;
 };
@@ -68,7 +70,13 @@ const PersonRow = ({
 	</li>
 );
 
-const AgentRow = ({ agent }: { agent: AgentMember }) => (
+const AgentRow = ({
+	agent,
+	block,
+}: {
+	agent: AgentMember;
+	block: AgentBlock | undefined;
+}) => (
 	<li className="member-row">
 		<Avatar member={agent} />
 		<span className="member-row-text">
@@ -83,10 +91,27 @@ const AgentRow = ({ agent }: { agent: AgentMember }) => (
 				<span>{modelLabels[agent.agent.model]}</span>
 			</span>
 		</span>
+		{block !== undefined && (
+			<>
+				<span
+					className="badge badge-blocked"
+					data-state={block.state}
+					title={block.hint}
+				>
+					{agentBlockLabels[block.state]}
+				</span>
+				<span className="sr-only">{block.hint}</span>
+			</>
+		)}
 	</li>
 );
 
-const MemberRoster = ({ members, selfId, inviteNote }: MemberRosterProps) => {
+const MemberRoster = ({
+	members,
+	blocked,
+	selfId,
+	inviteNote,
+}: MemberRosterProps) => {
 	const people = members.filter(isHuman);
 	const agents = members.filter(isAgent);
 	return (
@@ -108,7 +133,11 @@ const MemberRoster = ({ members, selfId, inviteNote }: MemberRosterProps) => {
 			) : (
 				<ul className="member-group" aria-label="Agent">
 					{agents.map((agent) => (
-						<AgentRow key={agent.id} agent={agent} />
+						<AgentRow
+							key={agent.id}
+							agent={agent}
+							block={blocked.get(agent.id)}
+						/>
 					))}
 				</ul>
 			)}
@@ -148,6 +177,7 @@ export const useMemberRail = () => {
 
 export const MemberPanel = ({
 	members,
+	blocked,
 	selfId,
 	inviteNote,
 	wide,
@@ -192,6 +222,7 @@ export const MemberPanel = ({
 				>
 					<MemberRoster
 						members={members}
+						blocked={blocked}
 						selfId={selfId}
 						inviteNote={inviteNote}
 					/>
@@ -204,6 +235,7 @@ export const MemberPanel = ({
 export const MemberRail = ({
 	id,
 	members,
+	blocked,
 	selfId,
 	inviteNote,
 }: MemberRosterProps & { id: string }) => {
@@ -214,6 +246,7 @@ export const MemberRail = ({
 			<div className="member-roster">
 				<MemberRoster
 					members={members}
+					blocked={blocked}
 					selfId={selfId}
 					inviteNote={inviteNote}
 				/>

@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AgentReadinessList } from "../shared/api.ts";
 import type { DeliveryId, MemberId } from "../shared/ids.ts";
 import { api } from "./api.ts";
 
 const pollMs = 2000;
 
+export type AgentBlock = Omit<
+	AgentReadinessList["blocked"][number],
+	"memberId"
+>;
+
+export type BlockedAgents = ReadonlyMap<MemberId, AgentBlock>;
+
 export const useBlockedAgents = (deliveryId: DeliveryId) => {
-	const [hints, setHints] = useState<ReadonlyMap<MemberId, string>>(new Map());
+	const [blocked, setBlocked] = useState<BlockedAgents>(new Map());
 	const asked = useRef(0);
 	const answered = useRef(0);
 
@@ -15,9 +23,12 @@ export const useBlockedAgents = (deliveryId: DeliveryId) => {
 		const result = await api.agentReadiness(deliveryId);
 		if (ask < answered.current || !result.ok) return;
 		answered.current = ask;
-		setHints(
+		setBlocked(
 			new Map(
-				result.value.blocked.map((agent) => [agent.memberId, agent.hint]),
+				result.value.blocked.map(({ memberId, state, hint }) => [
+					memberId,
+					{ state, hint },
+				]),
 			),
 		);
 	}, [deliveryId]);
@@ -28,5 +39,5 @@ export const useBlockedAgents = (deliveryId: DeliveryId) => {
 		return () => clearInterval(timer);
 	}, [refresh]);
 
-	return hints;
+	return blocked;
 };

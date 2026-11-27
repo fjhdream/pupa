@@ -5,6 +5,7 @@ import type {
 	RunFailure,
 	RunnerKind,
 } from "../shared/events.ts";
+import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {
 	"claude-opus-5-5": "Opus 5.5",
@@ -59,6 +60,13 @@ const hostText = (host: AgentHost) => {
 export const hostLabel = (host: AgentHost) => hostText(host).label;
 
 export const runsWhere = (host: AgentHost) => hostText(host).runs;
+
+export const agentBlockLabels = {
+	revoked: "已撤销",
+	offline: "离线",
+	checking: "正在检查",
+	"not-ready": "还不能用",
+} satisfies Record<AgentBlock["state"], string>;
 
 export const onlineLabel = (online: boolean) => (online ? "在线" : "离线");
 

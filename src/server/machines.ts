@@ -147,7 +147,7 @@ export const createMachineHub = () => {
 		const admission = admissionOf(
 			machineName,
 			runner,
-			true,
+			"online",
 			programsFromReport(programs)[runner],
 		);
 		if (admission.kind !== "ready") {
@@ -187,7 +187,12 @@ export const createMachineHub = () => {
 			runner: RunnerKind,
 		): Admission => {
 			const { online, programs } = statusOf(machineId);
-			return admissionOf(machineName, runner, online, programs[runner]);
+			return admissionOf(
+				machineName,
+				runner,
+				online ? "online" : "offline",
+				programs[runner],
+			);
 		},
 		reportPrograms: (
 			machineId: MachineId,

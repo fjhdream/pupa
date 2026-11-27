@@ -14,9 +14,24 @@ import {
 	paths,
 	type User,
 } from "../../shared/api.ts";
-import type { HumanMember, TimelineEvent } from "../../shared/events.ts";
-import { DeliveryId, RunId } from "../../shared/ids.ts";
-import { mentionBlock } from "../../shared/programs.ts";
+import type {
+	HumanMember,
+	Member,
+	TimelineEvent,
+} from "../../shared/events.ts";
+import {
+	DeliveryId,
+	type MachineId,
+	type MemberId,
+	RunId,
+} from "../../shared/ids.ts";
+import {
+	type Admission,
+	admissionOf,
+	blocksMention,
+	type MachinePresence,
+	mentionBlock,
+} from "../../shared/programs.ts";
 import { humanOf } from "../../shared/room.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
@@ -87,6 +102,37 @@ export const deliveryRoutes = (
 	const roomOf = (id: string | undefined) => {
 		const parsed = DeliveryId.safeParse(id);
 		return parsed.success ? rooms.get(parsed.data) : undefined;
+	};
+
+	const presenceOf = async (machineId: MachineId): Promise<MachinePresence> => {
+		if (machines.isOnline(machineId)) return "online";
+		return (await store.machine(machineId)) === undefined
+			? "revoked"
+			: "offline";
+	};
+
+	const admissionsOf = async (members: readonly Member[]) => {
+		const presence = new Map<MachineId, Promise<MachinePresence>>();
+		const admissions = new Map<MemberId, Admission>();
+		for (const member of members) {
+			if (member.kind !== "agent" || member.agent.host.kind !== "machine") {
+				continue;
+			}
+			const { machineId, machineName } = member.agent.host;
+			const known = presence.get(machineId) ?? presenceOf(machineId);
+			presence.set(machineId, known);
+			const { runner } = member.agent;
+			admissions.set(
+				member.id,
+				admissionOf(
+					machineName,
+					runner,
+					await known,
+					machines.status(machineId).programs[runner],
+				),
+			);
+		}
+		return admissions;
 	};
 
 	const seated: Gate<[Seat]> = (handler) =>
@@ -230,21 +276,13 @@ export const deliveryRoutes = (
 
 	app.get(
 		"/api/deliveries/:id/agent-readiness",
-		seated((c, { room }) => {
-			const blocked = room.state().members.flatMap((member) => {
-				if (member.kind !== "agent" || member.agent.host.kind !== "machine") {
-					return [];
-				}
-				const host = member.agent.host;
-				const admission = machines.admission(
-					host.machineId,
-					host.machineName,
-					member.agent.runner,
-				);
-				return admission.kind === "checking" || admission.kind === "not-ready"
-					? [{ memberId: member.id, hint: admission.hint }]
-					: [];
-			});
+		seated(async (c, { room }) => {
+			const admissions = await admissionsOf(room.state().members);
+			const blocked = [...admissions].flatMap(([memberId, admission]) =>
+				blocksMention(admission)
+					? [{ memberId, state: admission.kind, hint: admission.hint }]
+					: [],
+			);
 			return c.json({ blocked } satisfies AgentReadinessList);
 		}),
 	);
@@ -255,15 +293,8 @@ export const deliveryRoutes = (
 			seated,
 			PostMessageRequest,
 			async (c, { body }, { room, member }) => {
-				const block = mentionBlock(room.state().members, body, (agent) => {
-					if (agent.agent.host.kind !== "machine") return { kind: "ready" };
-					const host = agent.agent.host;
-					return machines.admission(
-						host.machineId,
-						host.machineName,
-						agent.agent.runner,
-					);
-				});
+				const { members } = room.state();
+				const block = mentionBlock(members, body, await admissionsOf(members));
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}

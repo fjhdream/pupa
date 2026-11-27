@@ -4,7 +4,7 @@ import type {
 	ProgramProbe,
 	ProgramStatus,
 } from "./api.ts";
-import type { AgentMember, Member, RunnerKind } from "./events.ts";
+import type { Member, RunnerKind } from "./events.ts";
 import { parseMentions } from "./mentions.ts";
 
 const programTitle = {
@@ -58,8 +58,11 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 	cursor: { ...usableProbe },
 });
 
+export type MachinePresence = "online" | "offline" | "revoked";
+
 export type Admission =
 	| { kind: "ready" }
+	| { kind: "revoked"; hint: string }
 	| { kind: "offline"; hint: string }
 	| { kind: "checking"; hint: string }
 	| { kind: "not-ready"; hint: string };
@@ -67,11 +70,17 @@ export type Admission =
 export const admissionOf = (
 	machineName: string,
 	runner: RunnerKind,
-	online: boolean,
+	presence: MachinePresence,
 	status: ProgramStatus,
 ): Admission => {
 	const program = programTitle[runner];
-	if (!online || status.state === "offline") {
+	if (presence === "revoked") {
+		return {
+			kind: "revoked",
+			hint: `「${machineName}」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`,
+		};
+	}
+	if (presence === "offline" || status.state === "offline") {
 		return {
 			kind: "offline",
 			hint: `「${machineName}」还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
@@ -97,16 +106,20 @@ export const admissionOf = (
 	}
 };
 
+export type BlockedAdmission = Exclude<Admission, { kind: "ready" }>;
+
+export const blocksMention = (
+	admission: Admission,
+): admission is BlockedAdmission => admission.kind !== "ready";
+
 export const mentionBlock = (
 	members: readonly Member[],
 	body: string,
-	admissionFor: (agent: AgentMember) => Admission,
+	admissions: ReadonlyMap<string, Admission>,
 ): string | null => {
 	for (const id of parseMentions(body, members)) {
-		const member = members.find((candidate) => candidate.id === id);
-		if (member?.kind !== "agent") continue;
-		const admission = admissionFor(member);
-		if (admission.kind === "checking" || admission.kind === "not-ready") {
+		const admission = admissions.get(id);
+		if (admission !== undefined && blocksMention(admission)) {
 			return admission.hint;
 		}
 	}
@@ -116,11 +129,11 @@ export const mentionBlock = (
 export const firstMentionBlock = (
 	body: string,
 	members: readonly Member[],
-	hints: ReadonlyMap<string, string>,
+	blocked: ReadonlyMap<string, { hint: string }>,
 ): string | null => {
 	for (const id of parseMentions(body, members)) {
-		const hint = hints.get(id);
-		if (hint !== undefined) return hint;
+		const block = blocked.get(id);
+		if (block !== undefined) return block.hint;
 	}
 	return null;
 };

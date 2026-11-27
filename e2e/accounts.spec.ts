@@ -13,16 +13,7 @@ import {
 } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
-import {
-	addAgent,
-	createDelivery,
-	expandRunGroup,
-	runCard,
-	runGroup,
-	send,
-	shot,
-	timeline,
-} from "./room.ts";
+import { addAgent, createDelivery, expectUnmentionable, shot } from "./room.ts";
 
 const account = accountRegion;
 
@@ -187,7 +178,7 @@ test("an administrator resets a member's password, the member signs in with it a
 	).toBeVisible();
 });
 
-test("an administrator revokes a member's machines, the machine program exits, and the member's agent on it fails as offline", async ({
+test("an administrator revokes a member's machines, the machine program exits, and the member's agent on it cannot be mentioned", async ({
 	page,
 	request,
 	people,
@@ -238,7 +229,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	const row = users.getByRole("listitem").filter({ hasText: ben.email });
 	await row.getByRole("button", { name: "撤销 Ben Okafor 的机器" }).click();
 	await expect(row).toContainText(
-		"撤销后，Ben Okafor 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但运行都会失败，直到 TA 重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。",
+		"撤销后，Ben Okafor 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但不能再 @ 它们。TA 要重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。",
 	);
 	await expect(
 		row.getByRole("button", { name: "重置 Ben Okafor 的密码" }),
@@ -266,16 +257,11 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	await expect(after.getByRole("listitem")).toHaveCount(0);
 	await after.getByRole("button", { name: "完成" }).click();
 
-	await send(ben.page, "@ben-claude 还在吗");
-	const group = runGroup(ben.page).last();
-	await expect(group).toHaveAttribute("data-state", "failed");
-	await expect(group).toHaveAttribute("data-expanded", "false");
-	await expect(timeline(ben.page).locator(".run-conclusion")).toContainText(
-		"「Ben 的笔记本」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。",
-	);
-	await expandRunGroup(group);
-	const failed = runCard(ben.page, "Ben 的 Claude").last();
-	await expect(failed).toHaveAttribute("data-state", "failed");
+	await expectUnmentionable(ben.page, delivery.id, {
+		handle: "ben-claude",
+		badge: "已撤销",
+		hint: "「Ben 的笔记本」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。",
+	});
 	await shot(ben.page, "users-06-agent-on-revoked-machine");
 });
 

@@ -20,15 +20,17 @@ import {
 	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
-import { useBlockedAgents } from "./readiness.ts";
+import type { BlockedAgents } from "./readiness.ts";
 
 const safariCompositionKeyCode = 229;
 
 const isComposing = (event: KeyboardEvent) =>
 	event.nativeEvent.isComposing || event.keyCode === safariCompositionKeyCode;
 
-const placeholderFor = (members: readonly Member[]) => {
-	const agent = members.find((member) => member.kind === "agent");
+const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
+	const agent = members.find(
+		(member) => member.kind === "agent" && !blocked.has(member.id),
+	);
 	return agent === undefined
 		? "写点什么…… 添加 Agent 后，输入 @ 就能把工作交给它"
 		: `输入 @${agent.handle} 把工作交给 ${agent.displayName}，Enter 发送`;
@@ -38,11 +40,13 @@ export const Composer = ({
 	deliveryId,
 	selfId,
 	members,
+	blocked,
 	onSent,
 }: {
 	deliveryId: DeliveryId;
 	selfId: MemberId | undefined;
 	members: readonly Member[];
+	blocked: BlockedAgents;
 	onSent: () => void;
 }) => {
 	const menuId = useId();
@@ -55,7 +59,6 @@ export const Composer = ({
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
-	const blocked = useBlockedAgents(deliveryId);
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
@@ -193,7 +196,7 @@ export const Composer = ({
 										<span className="mention-blocked-handle">
 											@{member.handle}
 										</span>
-										<span>{blocked.get(member.id)}</span>
+										<span>{blocked.get(member.id)?.hint}</span>
 									</li>
 								))}
 							</ul>
@@ -206,7 +209,7 @@ export const Composer = ({
 						className="composer-input"
 						rows={1}
 						value={text}
-						placeholder={placeholderFor(members)}
+						placeholder={placeholderFor(members, blocked)}
 						aria-label="消息"
 						aria-autocomplete="list"
 						aria-controls={open.length === 0 ? undefined : menuId}

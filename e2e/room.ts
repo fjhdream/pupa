@@ -8,6 +8,7 @@ import type { z } from "zod";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
+	ApiError,
 	Delivery,
 	paths,
 } from "../src/shared/api.ts";
@@ -97,6 +98,47 @@ export const clickStop = async (stop: Locator) => {
 
 export const timeline = (page: Page) =>
 	page.getByRole("log", { name: "交付动态" });
+
+export const expectUnmentionable = async (
+	page: Page,
+	deliveryId: DeliveryId,
+	agent: { handle: string; badge: string; hint: string },
+) => {
+	await page.getByRole("button", { name: /^成员（/ }).click();
+	const row = page
+		.getByRole("dialog", { name: "成员" })
+		.getByRole("list", { name: "Agent" })
+		.getByRole("listitem")
+		.filter({ hasText: `@${agent.handle}` });
+	await expect(row.getByText(agent.badge, { exact: true })).toHaveAttribute(
+		"title",
+		agent.hint,
+	);
+
+	await composer(page).fill(`@${agent.handle}`);
+	const blocked = page
+		.getByRole("list", { name: "还不能提及" })
+		.getByRole("listitem");
+	await expect(blocked).toContainText(`@${agent.handle}`);
+	await expect(blocked).toContainText(agent.hint);
+	await expect(page.getByRole("listbox", { name: "提及成员" })).toHaveCount(0);
+
+	const draft = `@${agent.handle} 还在吗`;
+	await composer(page).fill(draft);
+	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
+	await expect(composer(page)).toHaveAccessibleDescription(agent.hint);
+	await composer(page).press("Enter");
+	await expect(composer(page)).toHaveValue(draft);
+
+	const refused = await page.request.post(paths.messages(deliveryId), {
+		data: { body: draft },
+	});
+	expect(refused.status()).toBe(409);
+	expect(ApiError.parse(await refused.json()).error.code).toBe(
+		"program_not_ready",
+	);
+	await expect(timeline(page)).not.toContainText(draft);
+};
 
 export const messageFrom = (page: Page, text: string) =>
 	timeline(page).getByRole("article").filter({ hasText: text });

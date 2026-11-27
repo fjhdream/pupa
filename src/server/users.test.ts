@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { z } from "zod";
 import {
+	AgentReadinessList,
 	MachineEvent,
 	MachineList,
 	type MachineToken,
@@ -427,7 +428,7 @@ test("revoking a person's machines revokes each of theirs and nobody else's, and
 	assert.equal(await machineAuthenticates(pupa.app, anas.token), true);
 });
 
-test("revoking a person's machines drops their connected machine, fails its run in flight, and leaves its agent in the room", async (t) => {
+test("revoking a person's machines drops their connected machine, fails its run in flight, and leaves its agent in the room as revoked", async (t) => {
 	const { pupa, ana, bo, delivery } = await setUp();
 	t.after(() => pupa.close());
 	const bos = await createMachine(bo.client, "Bo's laptop");
@@ -443,7 +444,7 @@ test("revoking a person's machines drops their connected machine, fails its run 
 		"both machines are online",
 	);
 	await reportReadyPrograms(pupa.app, bos.token, bosProgram.connectionId);
-	await addAgent(bo.client, delivery.id, "claude", {
+	const agentId = await addAgent(bo.client, delivery.id, "claude", {
 		kind: "machine",
 		machineId: bos.machine.id,
 		acceptsRoomCommands: true,
@@ -465,12 +466,20 @@ test("revoking a person's machines drops their connected machine, fails its run 
 	assert.equal(await anasProgram.closesWithin(100), false);
 	assert.equal(await online(ana.client), true);
 
-	await say(ana.client, delivery.id, "@claude are you there?");
-	const later = await readEvents(ana.client, delivery.id, finishedRuns(2));
-	assert.deepEqual(outcomeOf(later, queuedRunIds(later)[1]), {
-		kind: "failed",
-		failure: { reason: "machine-offline", machineName: "Bo's laptop" },
-	});
+	const readiness = AgentReadinessList.parse(
+		await json(await ana.client.get(paths.agentReadiness(delivery.id))),
+	);
+	assert.deepEqual(
+		readiness.blocked.map(({ memberId, state }) => ({ memberId, state })),
+		[{ memberId: agentId, state: "revoked" }],
+	);
+	await expectError(
+		await ana.client.post(paths.messages(delivery.id), {
+			body: "@claude are you there?",
+		}),
+		409,
+		"program_not_ready",
+	);
 });
 
 const machineEventsUntilClosed = async (response: Response) => {
