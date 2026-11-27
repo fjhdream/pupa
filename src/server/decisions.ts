@@ -31,6 +31,7 @@ import {
 	type UserId,
 } from "../shared/ids.ts";
 import { parseMentions } from "../shared/mentions.ts";
+import { loosensAccess, runPermissions } from "../shared/permissions.ts";
 import type { Admission } from "../shared/programs.ts";
 import {
 	emptyRoom,
@@ -47,6 +48,7 @@ export type Rejection =
 	| { kind: "machine_unavailable" }
 	| { kind: "program_not_ready"; hint: string }
 	| { kind: "handle_taken"; handle: Handle }
+	| { kind: "risk_unconfirmed" }
 	| { kind: "already_member"; email: Email }
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "wrong_account" }
@@ -278,12 +280,76 @@ export const addAgent = (
 	if (state.members.some((member) => member.handle === request.handle)) {
 		return reject({ kind: "handle_taken", handle: request.handle });
 	}
+	const built = (() => {
+		switch (request.runner) {
+			case "claude-code": {
+				const resolved = runPermissions({
+					runner: "claude-code",
+					permissions: request.permissions,
+				});
+				return {
+					loosened: loosensAccess(resolved),
+					agent: {
+						runner: resolved.runner,
+						model: request.model,
+						host: placed.host,
+						permissions: {
+							permissionMode: resolved.permissionMode,
+							permissionPrompts: resolved.permissionPrompts,
+							allowRead: resolved.allowRead,
+							allowDomains: resolved.allowDomains,
+							allowEnv: resolved.allowEnv,
+						},
+					},
+				};
+			}
+			case "codex": {
+				const resolved = runPermissions({
+					runner: "codex",
+					permissions: request.permissions,
+				});
+				return {
+					loosened: loosensAccess(resolved),
+					agent: {
+						runner: resolved.runner,
+						model: request.model,
+						host: placed.host,
+						permissions: {
+							askForApproval: resolved.askForApproval,
+							sandbox: resolved.sandbox,
+						},
+					},
+				};
+			}
+			case "cursor": {
+				const resolved = runPermissions({
+					runner: "cursor",
+					permissions: request.permissions,
+				});
+				return {
+					loosened: loosensAccess(resolved),
+					agent: {
+						runner: resolved.runner,
+						model: request.model,
+						host: placed.host,
+						permissions: {
+							sandbox: resolved.sandbox,
+							force: resolved.force,
+						},
+					},
+				};
+			}
+			default: {
+				const _exhaustive: never = request;
+				return _exhaustive;
+			}
+		}
+	})();
+	if (built.loosened && request.acceptsRisk !== true) {
+		return reject({ kind: "risk_unconfirmed" });
+	}
 	const id = newId.member();
-	const agent = AgentConfig.safeParse({
-		runner: request.runner,
-		model: request.model,
-		host: placed.host,
-	});
+	const agent = AgentConfig.safeParse(built.agent);
 	if (!agent.success) {
 		return reject({
 			kind: "admin_only",

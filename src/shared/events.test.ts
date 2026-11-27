@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AddAgentRequest } from "./api.ts";
-import { AgentConfig, handleFromName } from "./events.ts";
+import { AddAgentRequest, MachineJob } from "./api.ts";
+import { AgentConfig, EventBody, handleFromName } from "./events.ts";
 import { newId } from "./ids.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+	defaultCursorPermissions,
+	runPermissions,
+} from "./permissions.ts";
 
 test("derives a handle from a display name", () => {
 	assert.equal(handleFromName("Claude"), "claude");
@@ -101,4 +107,131 @@ test("adding an agent still accepts a claude payload without a runner", () => {
 		},
 	});
 	assert.equal(placed.success, true);
+});
+
+test("two agents saved without permissions do not share one allow list", () => {
+	const saved = () =>
+		AgentConfig.parse({
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+		});
+	const first = saved();
+	const second = saved();
+	assert.equal(first.runner, "claude-code");
+	assert.equal(second.runner, "claude-code");
+	if (first.runner !== "claude-code" || second.runner !== "claude-code") return;
+	first.permissions.allowRead.push("/tmp/only-the-first");
+	assert.deepEqual(second.permissions.allowRead, []);
+});
+
+test("an agent saved before permissions existed still runs with today's flags", () => {
+	const parsed = EventBody.parse({
+		kind: "member.joined",
+		member: {
+			id: newId.member(),
+			kind: "agent",
+			handle: "claude",
+			displayName: "Claude",
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				host: { kind: "server" },
+			},
+		},
+	});
+	assert.equal(parsed.kind, "member.joined");
+	if (parsed.kind !== "member.joined" || parsed.member.kind !== "agent") return;
+	assert.deepEqual(parsed.member.agent.permissions, defaultClaudePermissions);
+	assert.deepEqual(runPermissions(parsed.member.agent), {
+		runner: "claude-code",
+		...defaultClaudePermissions,
+	});
+
+	const codex = EventBody.parse({
+		kind: "member.joined",
+		member: {
+			id: newId.member(),
+			kind: "agent",
+			handle: "codex",
+			displayName: "Codex",
+			agent: {
+				runner: "codex",
+				model: "gpt-6.2-sol",
+				host: {
+					kind: "machine",
+					machineId: newId.machine(),
+					machineName: "laptop",
+				},
+			},
+		},
+	});
+	assert.equal(codex.kind, "member.joined");
+	if (codex.kind !== "member.joined" || codex.member.kind !== "agent") return;
+	assert.deepEqual(codex.member.agent.permissions, defaultCodexPermissions);
+
+	const cursor = EventBody.parse({
+		kind: "member.joined",
+		member: {
+			id: newId.member(),
+			kind: "agent",
+			handle: "cursor",
+			displayName: "Cursor",
+			agent: {
+				runner: "cursor",
+				model: "grok-4.7",
+				host: {
+					kind: "machine",
+					machineId: newId.machine(),
+					machineName: "laptop",
+				},
+			},
+		},
+	});
+	assert.equal(cursor.kind, "member.joined");
+	if (cursor.kind !== "member.joined" || cursor.member.kind !== "agent") return;
+	assert.deepEqual(cursor.member.agent.permissions, defaultCursorPermissions);
+
+	const job = MachineJob.parse({
+		runId: newId.run(),
+		prompt: "hello",
+		systemPrompt: "",
+		workspaceDir: "/work",
+		agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	});
+	assert.equal(job.agent.runner, "claude-code");
+	if (job.agent.runner !== "claude-code") return;
+	assert.deepEqual(job.agent.permissions, defaultClaudePermissions);
+});
+
+test("approval prompts that the group cannot answer are not a permission value", () => {
+	assert.equal(
+		AddAgentRequest.safeParse({
+			handle: "claude",
+			displayName: "Claude",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: {
+				permissionMode: "auto",
+				permissionPrompts: "host",
+			},
+		}).success,
+		false,
+	);
+	assert.equal(
+		AddAgentRequest.safeParse({
+			handle: "codex",
+			displayName: "Codex",
+			runner: "codex",
+			model: "gpt-6.2-sol",
+			host: {
+				kind: "machine",
+				machineId: newId.machine(),
+				acceptsRoomCommands: true,
+			},
+			permissions: { askForApproval: "on-request", sandbox: "read-only" },
+		}).success,
+		false,
+	);
 });

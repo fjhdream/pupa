@@ -113,6 +113,13 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"handle_taken",
 				`@${rejection.handle} is already a member of this delivery.`,
 			);
+		case "risk_unconfirmed":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Confirm that everyone who can mention this agent, including people who join later, may use the loosened limits.",
+			);
 		case "already_member":
 			return fail(
 				c,

@@ -8,6 +8,14 @@ import {
 	RunId,
 	UserId,
 } from "./ids.ts";
+import {
+	ClaudePermissions,
+	CodexPermissions,
+	CursorPermissions,
+	claudePermissionsDefault,
+	codexPermissionsDefault,
+	cursorPermissionsDefault,
+} from "./permissions.ts";
 
 export const Handle = z
 	.string()
@@ -79,16 +87,19 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		runner: z.literal("claude-code"),
 		model: ClaudeModel,
 		host: AgentHost,
+		permissions: ClaudePermissions.default(claudePermissionsDefault),
 	}),
 	z.object({
 		runner: z.literal("codex"),
 		model: CodexModel,
 		host: machineHost,
+		permissions: CodexPermissions.default(codexPermissionsDefault),
 	}),
 	z.object({
 		runner: z.literal("cursor"),
 		model: CursorModel,
 		host: machineHost,
+		permissions: CursorPermissions.default(cursorPermissionsDefault),
 	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;

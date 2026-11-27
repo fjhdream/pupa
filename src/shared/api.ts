@@ -17,6 +17,14 @@ import {
 	RunId,
 	UserId,
 } from "./ids.ts";
+import {
+	ClaudePermissions,
+	CodexPermissions,
+	CursorPermissions,
+	claudePermissionsDefault,
+	codexPermissionsDefault,
+	cursorPermissionsDefault,
+} from "./permissions.ts";
 
 export const Email = z
 	.string()
@@ -125,6 +133,7 @@ const machinePlacement = z.object({
 const addAgentFields = {
 	handle: Handle,
 	displayName: DisplayName,
+	acceptsRisk: z.literal(true).optional(),
 };
 
 export const AddAgentRequest = z.union([
@@ -133,24 +142,28 @@ export const AddAgentRequest = z.union([
 		runner: z.literal("claude-code"),
 		model: ClaudeModel,
 		host: AgentPlacement,
+		permissions: ClaudePermissions.optional(),
 	}),
 	z.object({
 		...addAgentFields,
 		runner: z.literal("codex"),
 		model: CodexModel,
 		host: machinePlacement,
+		permissions: CodexPermissions.optional(),
 	}),
 	z.object({
 		...addAgentFields,
 		runner: z.literal("cursor"),
 		model: CursorModel,
 		host: machinePlacement,
+		permissions: CursorPermissions.optional(),
 	}),
 	z
 		.object({
 			...addAgentFields,
 			model: ClaudeModel,
 			host: AgentPlacement,
+			permissions: ClaudePermissions.optional(),
 		})
 		.strict()
 		.transform((value) => ({ runner: "claude-code" as const, ...value })),
@@ -313,9 +326,21 @@ export const MachineJob = z.object({
 	systemPrompt: z.string(),
 	workspaceDir: z.string().min(1),
 	agent: z.discriminatedUnion("runner", [
-		z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
-		z.object({ runner: z.literal("codex"), model: CodexModel }),
-		z.object({ runner: z.literal("cursor"), model: CursorModel }),
+		z.object({
+			runner: z.literal("claude-code"),
+			model: ClaudeModel,
+			permissions: ClaudePermissions.default(claudePermissionsDefault),
+		}),
+		z.object({
+			runner: z.literal("codex"),
+			model: CodexModel,
+			permissions: CodexPermissions.default(codexPermissionsDefault),
+		}),
+		z.object({
+			runner: z.literal("cursor"),
+			model: CursorModel,
+			permissions: CursorPermissions.default(cursorPermissionsDefault),
+		}),
 	]),
 });
 export type MachineJob = z.infer<typeof MachineJob>;

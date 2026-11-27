@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type EventBody, Handle, type TimelineEvent } from "./events.ts";
 import { newId } from "./ids.ts";
+import { defaultClaudePermissions } from "./permissions.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "./room.ts";
 
 const deliveryId = newId.delivery();
@@ -22,6 +23,7 @@ const agent = {
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
+		permissions: defaultClaudePermissions,
 	},
 } as const;
 const triggerId = newId.message();

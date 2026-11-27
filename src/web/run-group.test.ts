@@ -7,6 +7,7 @@ import {
 	type RunStep,
 } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import {
 	emptyRoom,
 	type Run,
@@ -43,6 +44,7 @@ const claude = {
 		runner: "claude-code" as const,
 		model: "claude-haiku-5-5" as const,
 		host: { kind: "server" as const },
+		permissions: defaultClaudePermissions,
 	},
 };
 const reviewer = {
@@ -54,6 +56,7 @@ const reviewer = {
 		runner: "claude-code" as const,
 		model: "claude-sonnet-5-5" as const,
 		host: { kind: "server" as const },
+		permissions: defaultClaudePermissions,
 	},
 };
 const scribe = {
@@ -65,6 +68,7 @@ const scribe = {
 		runner: "claude-code" as const,
 		model: "claude-haiku-5-5" as const,
 		host: { kind: "server" as const },
+		permissions: defaultClaudePermissions,
 	},
 };
 

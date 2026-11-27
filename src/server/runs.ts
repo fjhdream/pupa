@@ -10,6 +10,8 @@ import type {
 	TimelineEvent,
 } from "../shared/events.ts";
 import type { MemberId, RunId } from "../shared/ids.ts";
+import type { RunPermissions } from "../shared/permissions.ts";
+import { runPermissions } from "../shared/permissions.ts";
 import type { RoomState } from "../shared/room.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { Logger } from "./log.ts";
@@ -37,6 +39,7 @@ export type RunRequest = {
 	workspaceDir: string;
 	model: AgentModel;
 	signal: AbortSignal;
+	permissions?: RunPermissions;
 };
 export type AgentRunner = (
 	request: RunRequest,
@@ -150,12 +153,42 @@ export const createRunScheduler = ({
 
 	const taskOf = (config: AgentMember["agent"]): MachineJob["agent"] => {
 		switch (config.runner) {
-			case "claude-code":
-				return { runner: config.runner, model: config.model };
-			case "codex":
-				return { runner: config.runner, model: config.model };
-			case "cursor":
-				return { runner: config.runner, model: config.model };
+			case "claude-code": {
+				const permissions = runPermissions(config);
+				return {
+					runner: config.runner,
+					model: config.model,
+					permissions: {
+						permissionMode: permissions.permissionMode,
+						permissionPrompts: permissions.permissionPrompts,
+						allowRead: permissions.allowRead,
+						allowDomains: permissions.allowDomains,
+						allowEnv: permissions.allowEnv,
+					},
+				};
+			}
+			case "codex": {
+				const permissions = runPermissions(config);
+				return {
+					runner: config.runner,
+					model: config.model,
+					permissions: {
+						askForApproval: permissions.askForApproval,
+						sandbox: permissions.sandbox,
+					},
+				};
+			}
+			case "cursor": {
+				const permissions = runPermissions(config);
+				return {
+					runner: config.runner,
+					model: config.model,
+					permissions: {
+						sandbox: permissions.sandbox,
+						force: permissions.force,
+					},
+				};
+			}
 			default: {
 				const _exhaustive: never = config;
 				return _exhaustive;
@@ -201,6 +234,7 @@ export const createRunScheduler = ({
 							workspaceDir: room.delivery.workspaceDir,
 							model: config.model,
 							signal,
+							permissions: runPermissions(config),
 						},
 						emit,
 					);
