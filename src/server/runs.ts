@@ -207,7 +207,12 @@ export const createRunScheduler = ({
 				case "machine":
 					return machines.dispatch(
 						config.host,
-						{ runId: run.id, ...prompt, agent: taskOf(config) },
+						{
+							runId: run.id,
+							...prompt,
+							workspaceDir: room.delivery.workspaceDir,
+							agent: taskOf(config),
+						},
 						emit,
 						signal,
 					);

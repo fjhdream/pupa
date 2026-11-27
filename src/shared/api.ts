@@ -310,6 +310,7 @@ export const MachineJob = z.object({
 	runId: RunId,
 	prompt: z.string(),
 	systemPrompt: z.string(),
+	workspaceDir: z.string().min(1),
 	agent: z.discriminatedUnion("runner", [
 		z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
 		z.object({ runner: z.literal("codex"), model: CodexModel }),

@@ -234,7 +234,8 @@ const NewMachine = ({
 	<section className="new-machine" aria-label="新机器的令牌">
 		<h3 className="new-machine-title">「{created.machine.name}」已添加</h3>
 		<p className="field-hint">
-			在那台电脑上进入 Agent 要工作的目录，运行下面的命令。先把 &lt;Pupa
+			在那台电脑上运行下面的命令。Agent
+			在交付的工作目录里工作，这个目录要在那台电脑上。先把 &lt;Pupa
 			的代码目录&gt; 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm
 			install。
 		</p>

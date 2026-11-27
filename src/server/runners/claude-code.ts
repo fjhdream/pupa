@@ -22,10 +22,9 @@ import {
 	type CommandResult,
 	type CommandRun,
 	confineHookCommand,
-	envWithSafePath,
 	finishCli,
 	isMissingCommand,
-	lookupCommand,
+	launchOutsideWorkspace,
 	runCommand,
 	selectHookExecutable,
 	withoutNodeStartup,
@@ -425,6 +424,7 @@ export async function* openAgentSession({
 	command = "claude",
 	run = runCommand,
 	env = process.env,
+	pathBase,
 }: {
 	request: RunRequest;
 	isolation: Isolation;
@@ -432,32 +432,26 @@ export async function* openAgentSession({
 	command?: string;
 	run?: CommandRun;
 	env?: NodeJS.ProcessEnv;
+	pathBase?: string;
 }): AsyncGenerator<unknown, CommandResult> {
 	let cleanup = () => {};
 	try {
 		const launch = prepareLaunch(request, isolation, env);
 		cleanup = launch.cleanup;
-		let executable = command;
-		const blocked = blockedLaunchRoots(launch.cwd);
-		if (run === runCommand) {
-			const looked = lookupCommand(command, launch.cwd, launch.env, blocked);
-			if (looked.kind === "blocked") {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `PATH 上先找到的 ${command} 在工作目录或 Agent 的临时目录里，Pupa 不会运行它。请把 Claude Code 装到这些目录以外，然后再 @ 它一次。`,
-				});
-			}
-			if (looked.kind === "missing") {
-				const missing = new Error(`spawn ${command} ENOENT`);
-				(missing as NodeJS.ErrnoException).code = "ENOENT";
-				throw missing;
-			}
-			executable = looked.path;
-		}
-		const childEnv =
+		const resolved =
 			run === runCommand
-				? withoutNodeStartup(envWithSafePath(launch.env, launch.cwd, blocked))
-				: launch.env;
+				? launchOutsideWorkspace(
+						command,
+						launch.cwd,
+						launch.env,
+						"Claude Code",
+						pathBase,
+					)
+				: undefined;
+		const executable = resolved?.command ?? command;
+		const blocked = resolved?.blocked ?? blockedLaunchRoots(launch.cwd);
+		const childEnv =
+			resolved === undefined ? launch.env : withoutNodeStartup(resolved.env);
 		if (run === runCommand) {
 			let versionText = "";
 			const version = await runCommand({
@@ -505,6 +499,7 @@ export const createClaudeCodeRunner =
 			command = "claude",
 			run = runCommand,
 			env = process.env,
+			pathBase,
 		}: ClaudeRunnerOptions = {},
 	): AgentRunner =>
 	async (request, emit) => {
@@ -519,6 +514,7 @@ export const createClaudeCodeRunner =
 			command,
 			run,
 			env,
+			pathBase,
 		});
 		try {
 			let reply: string | undefined;

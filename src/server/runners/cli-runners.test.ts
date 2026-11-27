@@ -150,6 +150,109 @@ test("a codex turn failure becomes the run's error", async () => {
 	);
 });
 
+const executable = (path: string, text: string) => {
+	writeFileSync(path, text, { mode: 0o755 });
+	chmodSync(path, 0o755);
+};
+
+test("codex runs the installed command when PATH starts with a relative entry", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-codex-work-"));
+	const bin = mkdtempSync(join(tmpdir(), "pupa-codex-bin-"));
+	executable(
+		join(workspace, "codex"),
+		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
+	);
+	executable(
+		join(bin, "codex"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"from the installed codex"}}\'\nprintf \'%s\\n\' \'{"type":"turn.completed"}\'\n',
+	);
+	try {
+		const reply = await createCodexRunner({
+			env: { PATH: `.${delimiter}${bin}` },
+		})({ ...request("gpt-6.2-sol"), workspaceDir: workspace }, () => {});
+		assert.equal(reply.reply, "from the installed codex");
+		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(bin, { recursive: true, force: true });
+	}
+});
+
+test("codex resolves a relative PATH entry from the machine startup directory", async () => {
+	const root = mkdtempSync(join(tmpdir(), "pupa-codex-base-"));
+	const pathBase = join(root, "machine", "here");
+	const tools = join(root, "machine", "tools", "bin");
+	const delivery = join(root, "other", "place");
+	mkdirSync(pathBase, { recursive: true });
+	mkdirSync(tools, { recursive: true });
+	mkdirSync(delivery, { recursive: true });
+	executable(
+		join(delivery, "codex"),
+		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
+	);
+	executable(
+		join(tools, "codex"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"from the machine path"}}\'\nprintf \'%s\\n\' \'{"type":"turn.completed"}\'\n',
+	);
+	try {
+		const reply = await createCodexRunner({
+			env: { PATH: `.${delimiter}${join("..", "tools", "bin")}` },
+			pathBase,
+		})({ ...request("gpt-6.2-sol"), workspaceDir: delivery }, () => {});
+		assert.equal(reply.reply, "from the machine path");
+		assert.equal(existsSync(join(delivery, "hijacked.txt")), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("codex refuses a command that exists only inside the delivery directory", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-codex-only-"));
+	executable(
+		join(workspace, "codex"),
+		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
+	);
+	try {
+		await assert.rejects(
+			createCodexRunner({ env: { PATH: "." } })(
+				{ ...request("gpt-6.2-sol"), workspaceDir: workspace },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /工作目录/);
+				return true;
+			},
+		);
+		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+	}
+});
+
+test("cursor runs the installed command when PATH starts with a relative entry", async () => {
+	const workspace = mkdtempSync(join(tmpdir(), "pupa-cursor-work-"));
+	const bin = mkdtempSync(join(tmpdir(), "pupa-cursor-bin-"));
+	executable(
+		join(workspace, "agent"),
+		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
+	);
+	executable(
+		join(bin, "agent"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from the installed agent"}\'\n',
+	);
+	try {
+		const reply = await createCursorRunner({
+			env: { PATH: `.${delimiter}${bin}` },
+		})({ ...request("grok-4.7"), workspaceDir: workspace }, () => {});
+		assert.equal(reply.reply, "from the installed agent");
+		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(bin, { recursive: true, force: true });
+	}
+});
+
 test("a missing codex command fails the run and names Codex", async () => {
 	await assert.rejects(
 		createCodexRunner({ command: "pupa-missing-codex" })(
