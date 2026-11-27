@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -14,6 +15,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
+import {
+	type ClaudePermissions,
+	claudePermissionsOf,
+} from "../../shared/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
 import { claudeVersionSupported } from "./claude-version.ts";
@@ -58,6 +63,9 @@ const confineHookSource = fileURLToPath(
 	new URL("./confine-hook.ts", import.meta.url),
 );
 const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
+const permissionsSource = fileURLToPath(
+	new URL("../../shared/permissions.ts", import.meta.url),
+);
 
 let installedConfineHook: string | undefined;
 
@@ -69,7 +77,14 @@ const confineHookScript = () => {
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
 	const script = join(hookDir, "confine-hook.ts");
 	cpSync(confineHookSource, script);
-	cpSync(confineSource, join(hookDir, "confine.ts"));
+	cpSync(permissionsSource, join(hookDir, "permissions.ts"));
+	writeFileSync(
+		join(hookDir, "confine.ts"),
+		readFileSync(confineSource, "utf8").replaceAll(
+			'from "../../shared/permissions.ts"',
+			'from "./permissions.ts"',
+		),
+	);
 	const zodPackage = dirname(
 		createRequire(import.meta.url).resolve("zod/package.json"),
 	);
@@ -263,18 +278,19 @@ const claudeArgs = (
 	model: string,
 	settings: string,
 	appendFile: string | undefined,
+	permissions: ClaudePermissions,
 ): string[] => [
 	"--print",
 	"--output-format",
 	"stream-json",
 	"--verbose",
 	"--permission-mode",
-	"auto",
+	permissions.permissionMode,
 	// Older than 2.1.295 either rejects this flag or lets a failed
 	// confinement hook through. The machine probe rejects those versions
 	// before a run is dispatched.
 	"--permission-prompts",
-	"none",
+	permissions.permissionPrompts,
 	"--no-session-persistence",
 	"--strict-mcp-config",
 	// An empty value has to sit in this one argument. A following empty
@@ -318,11 +334,15 @@ const prepareLaunch = (
 			writeFileSync(appendFile, append, { mode: 0o600 });
 		}
 		const home = realpathSync.native(homedir());
+		const permissions = claudePermissionsOf(request.permissions);
 		const sandbox = sandboxFor({
 			workspaceDir: workspace,
 			home,
 			isolation,
 			env: agentEnvironment(env, scratchDir),
+			agentAllowRead: permissions.allowRead,
+			agentAllowDomains: permissions.allowDomains,
+			agentAllowEnv: permissions.allowEnv,
 		});
 		const settingsFile = join(privateDir, "settings.json");
 		writeFileSync(
@@ -331,7 +351,7 @@ const prepareLaunch = (
 			{ mode: 0o600 },
 		);
 		return {
-			args: claudeArgs(request.model, settingsFile, appendFile),
+			args: claudeArgs(request.model, settingsFile, appendFile, permissions),
 			cwd: workspace,
 			input: request.prompt,
 			env: childEnvironment(env, scratchDir),

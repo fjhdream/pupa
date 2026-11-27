@@ -21,6 +21,9 @@ import {
 	ClaudePermissions,
 	CodexPermissions,
 	CursorPermissions,
+	claudePermissionsDefault,
+	codexPermissionsDefault,
+	cursorPermissionsDefault,
 } from "./permissions.ts";
 
 export const Email = z
@@ -323,9 +326,21 @@ export const MachineJob = z.object({
 	systemPrompt: z.string(),
 	workspaceDir: z.string().min(1),
 	agent: z.discriminatedUnion("runner", [
-		z.object({ runner: z.literal("claude-code"), model: ClaudeModel }),
-		z.object({ runner: z.literal("codex"), model: CodexModel }),
-		z.object({ runner: z.literal("cursor"), model: CursorModel }),
+		z.object({
+			runner: z.literal("claude-code"),
+			model: ClaudeModel,
+			permissions: ClaudePermissions.default(claudePermissionsDefault),
+		}),
+		z.object({
+			runner: z.literal("codex"),
+			model: CodexModel,
+			permissions: CodexPermissions.default(codexPermissionsDefault),
+		}),
+		z.object({
+			runner: z.literal("cursor"),
+			model: CursorModel,
+			permissions: CursorPermissions.default(cursorPermissionsDefault),
+		}),
 	]),
 });
 export type MachineJob = z.infer<typeof MachineJob>;

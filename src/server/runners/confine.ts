@@ -185,16 +185,25 @@ export const blockedLaunchRoots = (workspaceDir: string) => [
 	confineRuntimeDir(),
 ];
 
+const expandStoredPath = (path: string) =>
+	path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+
 export const sandboxFor = ({
 	workspaceDir,
 	home,
 	isolation,
 	env,
+	agentAllowRead = [],
+	agentAllowDomains = [],
+	agentAllowEnv = [],
 }: {
 	workspaceDir: string;
 	home: string;
 	isolation: Isolation;
 	env: Record<string, string | undefined>;
+	agentAllowRead?: readonly string[];
+	agentAllowDomains?: readonly string[];
+	agentAllowEnv?: readonly string[];
 }): SandboxSettings => ({
 	enabled: true,
 	failIfUnavailable: true,
@@ -206,15 +215,23 @@ export const sandboxFor = ({
 			workspaceDir,
 			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
 			...isolation.allowRead.map(realOrSelf),
+			...agentAllowRead.map((path) => realOrSelf(expandStoredPath(path))),
 		],
 		allowWrite: [scratchDirFor(workspaceDir)],
 	},
 	network: {
-		allowedDomains: [...agentDomains, ...isolation.allowDomains],
+		allowedDomains: [
+			...agentDomains,
+			...isolation.allowDomains,
+			...agentAllowDomains,
+		],
 		strictAllowlist: true,
 	},
 	credentials: {
-		envVars: hiddenFromCommands(env, isolation.allowEnv).map((name) => ({
+		envVars: hiddenFromCommands(env, [
+			...isolation.allowEnv,
+			...agentAllowEnv,
+		]).map((name) => ({
 			name,
 			mode: "deny",
 		})),

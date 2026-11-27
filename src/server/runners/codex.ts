@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
+import { codexPermissionsOf } from "../../shared/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
 import {
@@ -179,25 +180,28 @@ export const createCodexTranscript = () => {
 	};
 };
 
-export const codexArgs = (request: RunRequest): string[] => [
-	"--ask-for-approval",
-	"never",
-	"exec",
-	"--json",
-	"--color",
-	"never",
-	"--sandbox",
-	"workspace-write",
-	"--ignore-user-config",
-	"--ignore-rules",
-	"--skip-git-repo-check",
-	"--ephemeral",
-	"--cd",
-	request.workspaceDir,
-	"--model",
-	request.model,
-	"-",
-];
+export const codexArgs = (request: RunRequest): string[] => {
+	const permissions = codexPermissionsOf(request.permissions);
+	return [
+		"--ask-for-approval",
+		permissions.askForApproval,
+		"exec",
+		"--json",
+		"--color",
+		"never",
+		"--sandbox",
+		permissions.sandbox,
+		"--ignore-user-config",
+		"--ignore-rules",
+		"--skip-git-repo-check",
+		"--ephemeral",
+		"--cd",
+		request.workspaceDir,
+		"--model",
+		request.model,
+		"-",
+	];
+};
 
 export const createCodexRunner =
 	({

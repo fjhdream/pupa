@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RunStep } from "../../shared/events.ts";
+import { cursorPermissionsOf } from "../../shared/permissions.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import type { AgentRunner, RunRequest } from "../runs.ts";
 import {
@@ -169,15 +170,19 @@ export const createCursorTranscript = () => {
 	};
 };
 
-export const cursorArgs = (request: RunRequest): string[] => [
-	"--print",
-	"--output-format",
-	"stream-json",
-	"--sandbox",
-	"enabled",
-	"--model",
-	request.model,
-];
+export const cursorArgs = (request: RunRequest): string[] => {
+	const permissions = cursorPermissionsOf(request.permissions);
+	return [
+		"--print",
+		"--output-format",
+		"stream-json",
+		"--sandbox",
+		permissions.sandbox,
+		...(permissions.force ? ["--force"] : []),
+		"--model",
+		request.model,
+	];
+};
 
 export const createCursorRunner =
 	({

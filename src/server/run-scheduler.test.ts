@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { MachineJob } from "../shared/api.ts";
 import type {
 	AgentMember,
 	HumanMember,
@@ -577,4 +578,49 @@ test("shutdown cancels a run that is still in progress", async () => {
 	await scheduler.shutdown();
 
 	assert.deepEqual(outcomeOf(target.events, run.id), { kind: "cancelled" });
+});
+
+test("a machine job carries the agent's saved permissions", async (t) => {
+	const target = createTarget();
+	const id = newId.member();
+	const member: AgentMember = {
+		id,
+		kind: "agent",
+		handle: Handle.parse("claude"),
+		displayName: "claude",
+		agent: {
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: {
+				kind: "machine",
+				machineId: newId.machine(),
+				machineName: "laptop",
+			},
+			permissions: {
+				...defaultClaudePermissions,
+				permissionMode: "plan",
+			},
+		},
+	};
+	const messageId = seed(target, [member]);
+	let seen: MachineJob | undefined;
+	const scheduler = createRunScheduler({
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		machines: {
+			dispatch: async (_host, job) => {
+				seen = job;
+				return { reply: "Ran on the laptop." };
+			},
+		},
+		log,
+	});
+	t.after(() => scheduler.shutdown());
+	const run = queue(target, id, messageId);
+	scheduler.enqueue(target, run);
+	await until(() => outcomeOf(target.events, run.id) !== undefined);
+
+	assert.equal(seen?.agent.runner, "claude-code");
+	if (seen?.agent.runner !== "claude-code") return;
+	assert.equal(seen.agent.permissions.permissionMode, "plan");
+	assert.equal(outcomeOf(target.events, run.id)?.kind, "succeeded");
 });

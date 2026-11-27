@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AddAgentRequest } from "./api.ts";
+import { AddAgentRequest, MachineJob } from "./api.ts";
 import { AgentConfig, EventBody, handleFromName } from "./events.ts";
 import { newId } from "./ids.ts";
 import {
@@ -191,6 +191,17 @@ test("an agent saved before permissions existed still runs with today's flags", 
 	assert.equal(cursor.kind, "member.joined");
 	if (cursor.kind !== "member.joined" || cursor.member.kind !== "agent") return;
 	assert.deepEqual(cursor.member.agent.permissions, defaultCursorPermissions);
+
+	const job = MachineJob.parse({
+		runId: newId.run(),
+		prompt: "hello",
+		systemPrompt: "",
+		workspaceDir: "/work",
+		agent: { runner: "claude-code", model: "claude-haiku-5-5" },
+	});
+	assert.equal(job.agent.runner, "claude-code");
+	if (job.agent.runner !== "claude-code") return;
+	assert.deepEqual(job.agent.permissions, defaultClaudePermissions);
 });
 
 test("approval prompts that the group cannot answer are not a permission value", () => {

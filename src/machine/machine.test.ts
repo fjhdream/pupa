@@ -39,6 +39,11 @@ import {
 } from "../shared/api.ts";
 import type { RunStep, TimelineEvent } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+	runPermissions,
+} from "../shared/permissions.ts";
 import { readyReport } from "../shared/programs.ts";
 import {
 	MachineReplacedError,
@@ -231,6 +236,13 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0]?.workspaceDir, delivery.workspaceDir);
 	assert.equal(requests[0]?.model, "claude-haiku-5-5");
+	assert.deepEqual(
+		requests[0]?.permissions,
+		runPermissions({
+			runner: "claude-code",
+			permissions: defaultClaudePermissions,
+		}),
+	);
 	assert.ok(
 		requests[0]?.prompt.endsWith(
 			"Request to act on:\n@ana-lima: @claude check the laptop",
@@ -347,6 +359,10 @@ test("a codex job on a machine is dispatched to the codex runner", async (t) => 
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	assert.equal(seen?.model, "gpt-6.2-sol");
+	assert.deepEqual(
+		seen?.permissions,
+		runPermissions({ runner: "codex", permissions: defaultCodexPermissions }),
+	);
 	assert.equal(seen?.workspaceDir, delivery.workspaceDir);
 	assert.match(seen?.prompt ?? "", /@codex ship the fix/);
 	assert.ok(
