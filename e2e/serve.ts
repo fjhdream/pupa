@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createLogger } from "../src/server/log.ts";
 import { startServer } from "../src/server/start.ts";
@@ -28,6 +29,7 @@ const server = await startServer({
 	databaseUrl,
 	port,
 	runners: scriptedRunners,
+	web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
 	log: given.log ? createLogger() : createLogger(() => {}),
 	wrapFetch: (fetch) => (request, env) => {
 		const { pathname } = new URL(request.url);

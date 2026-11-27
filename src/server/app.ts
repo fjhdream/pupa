@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -67,6 +66,8 @@ export type AppOptions = {
 	onDatabaseLockLost?: () => void;
 	localComputer?: LocalComputerConfig;
 	contract?: Partial<ContractWindows>;
+	// The built page to serve. Without it the server answers only /api.
+	web?: { root: string };
 };
 
 export type PupaApp = {
@@ -84,7 +85,6 @@ const defaultContract: ContractWindows = {
 	machine: { current: contractVersion.machine, oldest: oldestAccepted.machine },
 };
 
-const webRoot = fileURLToPath(new URL("../../dist/web", import.meta.url));
 const maxBodyBytes = 256 * 1024;
 const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
 
@@ -264,9 +264,15 @@ const build = async (
 	userRoutes(app, services);
 	app.all("/api/*", notFound);
 
-	if (existsSync(join(webRoot, "index.html"))) {
-		app.use("*", serveStatic({ root: webRoot }));
-		app.get("*", serveStatic({ root: webRoot, path: "index.html" }));
+	const web = options.web?.root;
+	if (web !== undefined && existsSync(join(web, "index.html"))) {
+		app.use("*", serveStatic({ root: web }));
+		app.get("*", serveStatic({ root: web, path: "index.html" }));
+	} else if (web !== undefined) {
+		log.info("server.web_missing", {
+			root: web,
+			hint: "There is no built page here, so the server answers only /api. Run pnpm build, or set PUPA_WEB_DIR to a built page.",
+		});
 	}
 
 	let closed: Promise<void> | undefined;

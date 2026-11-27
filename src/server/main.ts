@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig } from "./config.ts";
 import { createLogger } from "./log.ts";
 import { createClaudeCodeRunner } from "./runners/claude-code.ts";
@@ -17,14 +18,18 @@ const refuseToStart = async (
 
 const readConfig = async () => {
 	try {
-		return loadConfig(process.env, { port: 8787, dataDir: "./data" });
+		return loadConfig(process.env, {
+			port: 8787,
+			dataDir: "./data",
+			webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+		});
 	} catch (error) {
 		if (!(error instanceof ConfigError)) throw error;
 		return refuseToStart("server.invalid_config", { hint: error.message });
 	}
 };
 
-const { isolation, ...config } = await readConfig();
+const { isolation, webDir, ...config } = await readConfig();
 
 const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
@@ -33,6 +38,7 @@ const start = async () => {
 	try {
 		return await startServer({
 			...config,
+			web: { root: webDir },
 			runners: { "claude-code": createClaudeCodeRunner(isolation) },
 			log,
 		});

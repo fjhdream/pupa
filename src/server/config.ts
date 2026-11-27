@@ -30,6 +30,7 @@ const Environment = z.object({
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
 	DATABASE_URL: postgresUrl,
 	PUPA_DATA_DIR: z.string().min(1).optional(),
+	PUPA_WEB_DIR: z.string().min(1).optional(),
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
 	PUPA_PUBLIC_URL: z
 		.url({ protocol: /^https?$/ })
@@ -44,6 +45,7 @@ const expected = {
 	PORT: "a whole number from 1 to 65535",
 	DATABASE_URL: "a postgres:// or postgresql:// URL",
 	PUPA_DATA_DIR: "a path that is not empty",
+	PUPA_WEB_DIR: "a path that is not empty",
 	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
 	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
 	PUPA_AGENT_ALLOW_READ:
@@ -61,6 +63,7 @@ export class ConfigError extends Error {
 export type Config = {
 	port: number;
 	dataDir: string;
+	webDir: string;
 	databaseUrl: string;
 	host: string;
 	publicUrl: URL | undefined;
@@ -69,7 +72,7 @@ export type Config = {
 
 export const loadConfig = (
 	env: NodeJS.ProcessEnv,
-	defaults: { port: number; dataDir: string },
+	defaults: { port: number; dataDir: string; webDir: string },
 ): Config => {
 	const parsed = Environment.safeParse(env);
 	if (!parsed.success) {
@@ -84,6 +87,7 @@ export const loadConfig = (
 	return {
 		port: parsed.data.PORT ?? defaults.port,
 		dataDir,
+		webDir: resolve(parsed.data.PUPA_WEB_DIR ?? defaults.webDir),
 		databaseUrl: parsed.data.DATABASE_URL,
 		host: parsed.data.PUPA_HOST,
 		publicUrl: parsed.data.PUPA_PUBLIC_URL,

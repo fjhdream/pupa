@@ -4,13 +4,14 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "./config.ts";
 
-const defaults = { port: 8787, dataDir: "./data" };
+const defaults = { port: 8787, dataDir: "./data", webDir: "./dist/web" };
 const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
 
 test("uses the host's defaults when the environment sets nothing but the database", () => {
 	assert.deepEqual(loadConfig({ DATABASE_URL: databaseUrl }, defaults), {
 		port: 8787,
 		dataDir: resolve("./data"),
+		webDir: resolve("./dist/web"),
 		databaseUrl,
 		host: "127.0.0.1",
 		publicUrl: undefined,
@@ -24,7 +25,7 @@ test("uses the host's defaults when the environment sets nothing but the databas
 	assert.equal(
 		loadConfig(
 			{ DATABASE_URL: databaseUrl },
-			{ port: 0, dataDir: "/tmp/pupa-user-data/data" },
+			{ port: 0, dataDir: "/tmp/pupa-user-data/data", webDir: "/tmp/pupa-web" },
 		).port,
 		0,
 	);
@@ -37,17 +38,19 @@ test("lets the environment override every default", () => {
 				PORT: "4100",
 				DATABASE_URL: "postgresql://pupa:secret@db.example.com:5432/pupa",
 				PUPA_DATA_DIR: "/tmp/pupa-elsewhere",
+				PUPA_WEB_DIR: "/srv/pupa-web",
 				PUPA_HOST: "0.0.0.0",
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
 				PUPA_AGENT_ALLOW_READ: "/opt/shared, ~/notes",
 				PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com,*.Example.org",
 				PUPA_AGENT_ALLOW_ENV: "NPM_TOKEN, DATABASE_URL",
 			},
-			{ port: 0, dataDir: "/tmp/pupa-user-data/data" },
+			{ port: 0, dataDir: "/tmp/pupa-user-data/data", webDir: "/tmp/pupa-web" },
 		),
 		{
 			port: 4100,
 			dataDir: "/tmp/pupa-elsewhere",
+			webDir: "/srv/pupa-web",
 			databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
 			host: "0.0.0.0",
 			publicUrl: new URL("https://pupa.example.com"),

@@ -67,6 +67,7 @@ export const startPupa = async ({
 	limits,
 	passwords,
 	contract,
+	web,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
@@ -76,6 +77,7 @@ export const startPupa = async ({
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
 	contract?: AppOptions["contract"];
+	web?: AppOptions["web"];
 } = {}) => {
 	const logged: LogEntry[] = [];
 	const url = await databaseUrl;
@@ -88,6 +90,7 @@ export const startPupa = async ({
 		limits,
 		passwords,
 		contract,
+		web,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged, databaseUrl: url };
