@@ -188,6 +188,45 @@ export const blockedLaunchRoots = (workspaceDir: string) => [
 const expandStoredPath = (path: string) =>
 	path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
 
+const covers = (outer: string, inner: string) => withinDir(outer, inner);
+
+// Claude's allow list punches a hole through a broader deny. An agent path
+// must not name a denied directory, something inside it, or a parent of it.
+const reopensDeniedRead = (
+	path: string,
+	shield: { root: string; blockInside: boolean },
+) => {
+	const roots = [shield.root, realOrSelf(shield.root)];
+	const candidates = [path, realOrSelf(path)];
+	return roots.some((root) =>
+		candidates.some((candidate) => {
+			if (covers(candidate, root)) return true;
+			return shield.blockInside && covers(root, candidate);
+		}),
+	);
+};
+
+const agentReadPaths = (
+	paths: readonly string[],
+	home: string,
+	denyRead: readonly string[],
+	protectedRead: readonly string[],
+) => {
+	const shields = [
+		{ root: home, blockInside: false },
+		...denyRead.map((root) => ({ root, blockInside: true })),
+		{ root: confineRuntimeDir(), blockInside: true },
+		...protectedRead.map((root) => ({ root, blockInside: true })),
+	];
+	const kept: string[] = [];
+	for (const stored of paths) {
+		const resolved = realOrSelf(expandStoredPath(stored));
+		if (shields.some((shield) => reopensDeniedRead(resolved, shield))) continue;
+		if (!kept.includes(resolved)) kept.push(resolved);
+	}
+	return kept;
+};
+
 export const sandboxFor = ({
 	workspaceDir,
 	home,
@@ -196,6 +235,7 @@ export const sandboxFor = ({
 	agentAllowRead = [],
 	agentAllowDomains = [],
 	agentAllowEnv = [],
+	protectedRead = [],
 }: {
 	workspaceDir: string;
 	home: string;
@@ -204,6 +244,7 @@ export const sandboxFor = ({
 	agentAllowRead?: readonly string[];
 	agentAllowDomains?: readonly string[];
 	agentAllowEnv?: readonly string[];
+	protectedRead?: readonly string[];
 }): SandboxSettings => ({
 	enabled: true,
 	failIfUnavailable: true,
@@ -215,7 +256,12 @@ export const sandboxFor = ({
 			workspaceDir,
 			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
 			...isolation.allowRead.map(realOrSelf),
-			...agentAllowRead.map((path) => realOrSelf(expandStoredPath(path))),
+			...agentReadPaths(
+				agentAllowRead,
+				home,
+				isolation.denyRead,
+				protectedRead,
+			),
 		],
 		allowWrite: [scratchDirFor(workspaceDir)],
 	},

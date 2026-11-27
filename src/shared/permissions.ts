@@ -40,6 +40,13 @@ export const AllowedDomain = z
 		"must be a host name such as registry.example.com or *.example.com",
 	);
 
+// `~/` alone is the home directory. The sandbox already denies that directory,
+// and an allow entry equal to it would open the whole home.
+export const namesHomeDirectory = (path: string) => {
+	const rest = path === "~" ? "" : path.startsWith("~/") ? path.slice(2) : null;
+	return rest === "" || rest === "." || rest === "./";
+};
+
 // Stored as written. `~/` is expanded on the computer that launches the agent,
 // not on the server that saved the delivery.
 export const StoredPath = z
@@ -47,10 +54,11 @@ export const StoredPath = z
 	.trim()
 	.refine(
 		(path) =>
-			path.startsWith("~/") ||
-			path.startsWith("/") ||
-			/^[A-Za-z]:[\\/]/.test(path),
-		"must be an absolute path or start with ~/",
+			(path.startsWith("~/") ||
+				path.startsWith("/") ||
+				/^[A-Za-z]:[\\/]/.test(path)) &&
+			!namesHomeDirectory(path),
+		"must be an absolute path or start with ~/, and not the home directory itself",
 	);
 
 const listed = <T extends z.ZodType>(item: T) =>
@@ -208,7 +216,12 @@ export const cursorPermissionsOf = (
 export const loosensAccess = (permissions: RunPermissions): boolean => {
 	switch (permissions.runner) {
 		case "claude-code":
-			return permissions.permissionMode === "bypassPermissions";
+			return (
+				permissions.permissionMode === "bypassPermissions" ||
+				permissions.allowRead.length > 0 ||
+				permissions.allowDomains.length > 0 ||
+				permissions.allowEnv.length > 0
+			);
 		case "codex":
 			return permissions.sandbox === "danger-full-access";
 		case "cursor":

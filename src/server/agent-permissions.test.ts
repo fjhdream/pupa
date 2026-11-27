@@ -145,13 +145,71 @@ test("a chosen permission mode is stored, and loosening needs the acknowledgemen
 		400,
 		"invalid_request",
 	);
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "database",
+			displayName: "Database",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: { allowEnv: ["DATABASE_URL"] },
+		}),
+		400,
+		"invalid_request",
+	);
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "reads",
+			displayName: "Reads",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: { allowRead: ["/opt/datasets"] },
+		}),
+		400,
+		"invalid_request",
+	);
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "domains",
+			displayName: "Domains",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: { allowDomains: ["registry.example.com"] },
+		}),
+		400,
+		"invalid_request",
+	);
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "home",
+			displayName: "Home",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: { allowRead: ["~/"] },
+		}),
+		400,
+		"invalid_request",
+	);
+	const widened = await ana.client.post(paths.agents(delivery.id), {
+		handle: "database",
+		displayName: "Database",
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: { kind: "server" },
+		permissions: { allowEnv: ["DATABASE_URL"] },
+		acceptsRisk: true,
+	});
+	assert.equal(widened.status, 201);
 
 	const events = await readEvents(ana.client, delivery.id, (seen) =>
 		seen.some(
 			(event) =>
 				event.kind === "member.joined" &&
 				event.member.kind === "agent" &&
-				event.member.handle === "loose",
+				event.member.handle === "database",
 		),
 	);
 	const planner = agentOf(events, "planner");
@@ -167,6 +225,11 @@ test("a chosen permission mode is stored, and loosening needs the acknowledgemen
 	if (loose?.runner === "claude-code") {
 		assert.equal(loose.permissions.permissionMode, "bypassPermissions");
 	}
+	const database = agentOf(events, "database");
+	assert.equal(database?.runner, "claude-code");
+	if (database?.runner === "claude-code") {
+		assert.deepEqual(database.permissions.allowEnv, ["DATABASE_URL"]);
+	}
 	assert.equal(
 		events.some(
 			(event) =>
@@ -175,7 +238,10 @@ test("a chosen permission mode is stored, and loosening needs the acknowledgemen
 				(event.member.handle === "hosty" ||
 					event.member.handle === "asking" ||
 					event.member.handle === "paths" ||
-					event.member.handle === "envy"),
+					event.member.handle === "envy" ||
+					event.member.handle === "reads" ||
+					event.member.handle === "domains" ||
+					event.member.handle === "home"),
 		),
 		false,
 	);

@@ -14,6 +14,7 @@ import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
+	namesHomeDirectory,
 	StoredPath,
 	splitPermissionList,
 	unsandboxedStartupVariables,
@@ -136,12 +137,25 @@ const listError = (
 	return bad === undefined ? null : message(bad);
 };
 
-const pathError = (value: string) =>
-	listError(
+const pathError = (value: string) => {
+	const home = splitPermissionList(value).find((item) =>
+		namesHomeDirectory(item),
+	);
+	if (home !== undefined) {
+		return `「${home}」是整个主目录。这里要写主目录里的一个路径，例如 ~/datasets。`;
+	}
+	return listError(
 		value,
 		(item) => StoredPath.safeParse(item).success,
 		(item) => `「${item}」不符合规则：要写绝对路径，或以 ~/ 开头。`,
 	);
+};
+
+const claudeStillLoose = (draft: ClaudeDraft) =>
+	draft.permissionMode === "bypassPermissions" ||
+	splitPermissionList(draft.allowRead).length > 0 ||
+	splitPermissionList(draft.allowDomain).length > 0 ||
+	splitPermissionList(draft.allowEnv).length > 0;
 
 const domainError = (value: string) =>
 	listError(
@@ -351,7 +365,12 @@ export const AddAgentPermissions = ({
 			case "claude-code": {
 				const errors =
 					readError !== null || domainProblem !== null || envProblem !== null;
-				const loosened = claude.permissionMode === "bypassPermissions";
+				const loosened =
+					claude.permissionMode === "bypassPermissions" ||
+					(!errors &&
+						(splitPermissionList(claude.allowRead).length > 0 ||
+							splitPermissionList(claude.allowDomain).length > 0 ||
+							splitPermissionList(claude.allowEnv).length > 0));
 				const blocked =
 					claude.permissionPrompts === "host" ||
 					errors ||
@@ -470,14 +489,18 @@ export const AddAgentPermissions = ({
 									onChange={(value) => {
 										const parsed = ClaudePermissionModeSchema.safeParse(value);
 										if (!parsed.success) return;
-										setClaude((current) => ({
-											...current,
-											permissionMode: parsed.data,
-											acceptsRisk:
-												parsed.data === "bypassPermissions"
+										setClaude((current) => {
+											const next = {
+												...current,
+												permissionMode: parsed.data,
+											};
+											return {
+												...next,
+												acceptsRisk: claudeStillLoose(next)
 													? current.acceptsRisk
 													: false,
-										}));
+											};
+										});
 									}}
 								/>
 							</FlagRow>
@@ -544,7 +567,15 @@ export const AddAgentPermissions = ({
 										error={readError}
 										placeholder="例如 /opt/datasets"
 										onChange={(allowRead) =>
-											setClaude((current) => ({ ...current, allowRead }))
+											setClaude((current) => {
+												const next = { ...current, allowRead };
+												return {
+													...next,
+													acceptsRisk: claudeStillLoose(next)
+														? current.acceptsRisk
+														: false,
+												};
+											})
 										}
 									/>
 									<WidenField
@@ -554,7 +585,15 @@ export const AddAgentPermissions = ({
 										error={domainProblem}
 										placeholder="例如 registry.example.com"
 										onChange={(allowDomain) =>
-											setClaude((current) => ({ ...current, allowDomain }))
+											setClaude((current) => {
+												const next = { ...current, allowDomain };
+												return {
+													...next,
+													acceptsRisk: claudeStillLoose(next)
+														? current.acceptsRisk
+														: false,
+												};
+											})
 										}
 									/>
 									<WidenField
@@ -564,13 +603,25 @@ export const AddAgentPermissions = ({
 										error={envProblem}
 										placeholder="例如 NPM_TOKEN"
 										onChange={(allowEnv) =>
-											setClaude((current) => ({ ...current, allowEnv }))
+											setClaude((current) => {
+												const next = { ...current, allowEnv };
+												return {
+													...next,
+													acceptsRisk: claudeStillLoose(next)
+														? current.acceptsRisk
+														: false,
+												};
+											})
 										}
 									/>
 								</div>
 							</FlagRow>
 						</div>
-						{claude.permissionMode === "bypassPermissions" ? (
+						{claude.permissionMode === "bypassPermissions" ||
+						(widenFilled &&
+							readError === null &&
+							domainProblem === null &&
+							envProblem === null) ? (
 							<Risk
 								checked={claude.acceptsRisk}
 								onChange={(acceptsRisk) =>
@@ -578,21 +629,23 @@ export const AddAgentPermissions = ({
 								}
 								action={
 									<>
-										把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
-										<code>bypassPermissions</code> 后，询问和安全检查会被跳过。
+										{claude.permissionMode === "bypassPermissions" ? (
+											<>
+												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
+												<code>bypassPermissions</code>{" "}
+												后，询问和安全检查会被跳过。
+											</>
+										) : null}
+										{widenFilled ? (
+											<>
+												这些放宽只对 Claude Code
+												生效。多出来的可读路径、可连域名或可读取的环境变量，会作用于这个交付里所有能
+												@ 这个 Agent 的人，包括以后加入的人。
+											</>
+										) : null}
 									</>
 								}
 							/>
-						) : null}
-						{widenFilled &&
-						readError === null &&
-						domainProblem === null &&
-						envProblem === null ? (
-							<p className="perm-widen-note">
-								这些放宽只对 Claude Code
-								生效。多出来的可读路径、可连域名或可读取的环境变量，会作用于这个交付里所有能
-								@ 这个 Agent 的人，包括以后加入的人。
-							</p>
 						) : null}
 						{claude.permissionPrompts === "host" ? (
 							<NewCapability

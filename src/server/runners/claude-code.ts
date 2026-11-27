@@ -343,6 +343,7 @@ const prepareLaunch = (
 			agentAllowRead: permissions.allowRead,
 			agentAllowDomains: permissions.allowDomains,
 			agentAllowEnv: permissions.allowEnv,
+			protectedRead: [privateDir],
 		});
 		const settingsFile = join(privateDir, "settings.json");
 		writeFileSync(

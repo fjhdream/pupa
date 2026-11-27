@@ -312,6 +312,86 @@ test("a loosening permission is stored only after it is confirmed", () => {
 	);
 });
 
+test("codex and cursor loosening is stored only after it is confirmed", () => {
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "laptop",
+		createdAt: new Date().toISOString(),
+	};
+	const host = {
+		kind: "machine" as const,
+		machineId: machine.id,
+		acceptsRoomCommands: true as const,
+	};
+	const codex = {
+		handle: Handle.parse("codex"),
+		displayName: "Codex",
+		runner: "codex" as const,
+		model: "gpt-6.2-sol" as const,
+		host,
+		permissions: {
+			...defaultCodexPermissions,
+			sandbox: "danger-full-access" as const,
+		},
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: false }, codex, (id) =>
+			id === machine.id ? machine : undefined,
+		),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	assert.equal(
+		addAgent(
+			room,
+			{ member: ana, isAdmin: false },
+			{ ...codex, acceptsRisk: true },
+			(id) => (id === machine.id ? machine : undefined),
+		).ok,
+		true,
+	);
+
+	const cursor = {
+		handle: Handle.parse("cursor"),
+		displayName: "Cursor",
+		runner: "cursor" as const,
+		model: "grok-4.7" as const,
+		host,
+		permissions: { sandbox: "disabled" as const, force: true },
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: false }, cursor, (id) =>
+			id === machine.id ? machine : undefined,
+		),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	const disabledOnly = {
+		...cursor,
+		handle: Handle.parse("cursor-box"),
+		permissions: { sandbox: "disabled" as const, force: false },
+	};
+	assert.equal(
+		addAgent(room, { member: ana, isAdmin: false }, disabledOnly, (id) =>
+			id === machine.id ? machine : undefined,
+		).ok,
+		false,
+	);
+	const forceOnly = {
+		...cursor,
+		handle: Handle.parse("cursor-force"),
+		permissions: { sandbox: "enabled" as const, force: true },
+	};
+	assert.equal(
+		addAgent(
+			room,
+			{ member: ana, isAdmin: false },
+			{ ...forceOnly, acceptsRisk: true },
+			(id) => (id === machine.id ? machine : undefined),
+		).ok,
+		true,
+	);
+});
+
 test("adding an agent with a handle already in the room is rejected", () => {
 	const { state } = joinAgent(room, "claude");
 

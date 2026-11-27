@@ -335,3 +335,64 @@ test("the agent's environment has no proxy and no Pupa variable, and sends git a
 		assert.match(environment[name] ?? "", /^\/scratch\/abc\//, name);
 	}
 });
+
+test("an agent read path cannot reopen a denied directory, even through a symlink", () => {
+	const root = realpathSync(tempDir());
+	const home = join(root, "home");
+	const dataDir = join(root, "data");
+	const other = join(dataDir, "other-delivery");
+	const workspace = join(root, "work");
+	const outside = join(root, "datasets");
+	const operator = join(outside, "operator");
+	const operatorInside = join(dataDir, "operator-kept");
+	const runtime = join(root, "confine-runtime");
+	const privateDir = join(root, "private");
+	mkdirSync(home, { recursive: true });
+	mkdirSync(other, { recursive: true });
+	mkdirSync(workspace, { recursive: true });
+	mkdirSync(operator, { recursive: true });
+	mkdirSync(operatorInside, { recursive: true });
+	mkdirSync(runtime, { recursive: true });
+	mkdirSync(privateDir, { recursive: true });
+	symlinkSync(other, join(workspace, "via-link"));
+
+	const sandbox = sandboxFor({
+		workspaceDir: workspace,
+		home,
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: [operator, operatorInside],
+			allowDomains: [],
+			allowEnv: [],
+		},
+		env: {},
+		agentAllowRead: [
+			other,
+			dataDir,
+			root,
+			join(workspace, "via-link"),
+			outside,
+			runtime,
+			join(privateDir, "settings.json"),
+			home,
+		],
+		protectedRead: [privateDir, runtime],
+	});
+	const allowed = sandbox.filesystem?.allowRead ?? [];
+	assert.ok(allowed.includes(workspace));
+	assert.ok(allowed.includes(outside));
+	assert.ok(allowed.includes(operator));
+	assert.ok(allowed.includes(operatorInside));
+	for (const blocked of [
+		other,
+		dataDir,
+		root,
+		realpathSync(join(workspace, "via-link")),
+		runtime,
+		privateDir,
+		join(privateDir, "settings.json"),
+		home,
+	]) {
+		assert.equal(allowed.includes(blocked), false, blocked);
+	}
+});
