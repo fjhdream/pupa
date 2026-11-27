@@ -2695,3 +2695,223 @@ textarea.input {
 	flex: 1;
 	min-width: 0;
 }
+
+fieldset.field {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+fieldset.field > legend {
+	padding: 0;
+}
+
+.perm-rows {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+	overflow: hidden;
+}
+
+.perm-row-panel {
+	padding: 4px 8px 10px;
+	background: var(--surface-sunken);
+}
+
+.perm-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	margin: 0;
+	padding: 8px 10px;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.perm-row + .perm-row,
+.perm-row-panel + .perm-row,
+.perm-row + .perm-row-panel {
+	border-top: 1px solid var(--border);
+}
+
+.perm-row:hover {
+	background: var(--hover);
+}
+
+.perm-row[aria-expanded="true"] {
+	background: var(--surface-sunken);
+}
+
+.perm-row-name {
+	flex: 1 1 auto;
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	font-weight: 650;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.field
+	:is(
+		.perm-row-name,
+		.perm-note,
+		.perm-risk,
+		.perm-cannot,
+		.perm-help,
+		.perm-widen
+	)
+	code {
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+}
+
+.perm-row-value {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	min-width: 0;
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	white-space: nowrap;
+}
+
+.perm-row-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.perm-row .icon {
+	flex: none;
+	color: var(--text-faint);
+	transition: transform var(--duration-fast) ease;
+}
+
+.perm-row[aria-expanded="true"] .icon {
+	transform: rotate(180deg);
+}
+
+.perm-options {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.perm-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: var(--radius-sm);
+	font-size: 13px;
+}
+
+.perm-option:hover {
+	background: var(--hover);
+}
+
+.perm-option[data-tone="danger"]:has(input:checked) {
+	background: var(--danger-soft);
+}
+
+.perm-option[data-tone="new"]:has(input:checked) {
+	background: var(--warning-soft);
+}
+
+.perm-tag {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-family: var(--font-sans);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.perm-tag-ok {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.perm-tag-danger {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.perm-tag-new {
+	background: var(--warning-soft);
+	color: var(--warning);
+}
+
+.perm-help,
+.perm-cannot,
+.perm-widen-note,
+.perm-note,
+.perm-risk {
+	margin: 0;
+	font-size: 12.5px;
+	line-height: 1.55;
+}
+
+.perm-help,
+.perm-cannot {
+	color: var(--text-muted);
+}
+
+.perm-widen {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.perm-risk,
+.perm-note,
+.perm-widen-note,
+.perm-cannot,
+.consent-check[data-tone="danger"] {
+	margin-top: 8px;
+}
+
+.perm-risk {
+	padding: 10px 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--danger-soft);
+}
+
+.perm-risk p + p {
+	margin-top: 6px;
+}
+
+.perm-note {
+	padding: 10px 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--warning-soft);
+}
+
+.consent-check[data-tone="danger"] {
+	padding: 8px 10px;
+	border-radius: var(--radius);
+	background: var(--danger-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.perm-row .icon {
+		transition: none;
+	}
+}
