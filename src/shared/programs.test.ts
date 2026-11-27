@@ -72,26 +72,40 @@ test("a usable probe becomes ready, and any other probe keeps its hint", () => {
 	assert.equal(programsFromReport(readyReport()).cursor.state, "ready");
 });
 
-test("admission tells the person to connect, wait, or fix that program", () => {
+test("admission tells the person to connect, wait, fix that program, or replace the agent", () => {
 	assert.deepEqual(
-		admissionOf("笔记本", "claude-code", true, {
+		admissionOf("笔记本", "claude-code", "online", {
 			state: "ready",
 			installed: true,
 			loggedIn: true,
 		}),
 		{ kind: "ready" },
 	);
-	const offline = admissionOf("笔记本", "claude-code", false, {
-		state: "offline",
+	const offline = admissionOf("笔记本", "claude-code", "offline", {
+		state: "ready",
+		installed: true,
+		loggedIn: true,
 	});
 	assert.equal(offline.kind, "offline");
-	if (offline.kind === "offline") assert.match(offline.hint, /还没连上/);
-	const checking = admissionOf("笔记本", "codex", true, { state: "checking" });
+	if (offline.kind === "offline") {
+		assert.match(offline.hint, /「笔记本」还没连上/);
+	}
+	const revoked = admissionOf("旧电脑", "claude-code", "revoked", {
+		state: "offline",
+	});
+	assert.equal(revoked.kind, "revoked");
+	if (revoked.kind === "revoked") {
+		assert.match(revoked.hint, /「旧电脑」已经撤销/);
+		assert.match(revoked.hint, /别的机器/);
+	}
+	const checking = admissionOf("笔记本", "codex", "online", {
+		state: "checking",
+	});
 	assert.equal(checking.kind, "checking");
 	if (checking.kind === "checking") {
 		assert.match(checking.hint, /正在检查「笔记本」上的 Codex/);
 	}
-	const blocked = admissionOf("笔记本", "cursor", true, {
+	const blocked = admissionOf("笔记本", "cursor", "online", {
 		state: "not-ready",
 		installed: true,
 		loggedIn: false,

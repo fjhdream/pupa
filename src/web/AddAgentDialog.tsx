@@ -252,7 +252,7 @@ export const AddAgentDialog = ({
 			? admissionOf(
 					host.machine.name,
 					runner,
-					host.machine.online,
+					host.machine.online ? "online" : "offline",
 					host.machine.programs[runner],
 				)
 			: null;

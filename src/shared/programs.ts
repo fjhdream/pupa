@@ -58,8 +58,11 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 	cursor: { ...usableProbe },
 });
 
+export type MachinePresence = "online" | "offline" | "revoked";
+
 export type Admission =
 	| { kind: "ready" }
+	| { kind: "revoked"; hint: string }
 	| { kind: "offline"; hint: string }
 	| { kind: "checking"; hint: string }
 	| { kind: "not-ready"; hint: string };
@@ -67,11 +70,17 @@ export type Admission =
 export const admissionOf = (
 	machineName: string,
 	runner: RunnerKind,
-	online: boolean,
+	presence: MachinePresence,
 	status: ProgramStatus,
 ): Admission => {
 	const program = programTitle[runner];
-	if (!online || status.state === "offline") {
+	if (presence === "revoked") {
+		return {
+			kind: "revoked",
+			hint: `「${machineName}」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`,
+		};
+	}
+	if (presence === "offline" || status.state === "offline") {
 		return {
 			kind: "offline",
 			hint: `「${machineName}」还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
