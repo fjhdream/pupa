@@ -355,6 +355,8 @@ test("an agent read path cannot reopen a denied directory, even through a symlin
 	mkdirSync(runtime, { recursive: true });
 	mkdirSync(privateDir, { recursive: true });
 	symlinkSync(other, join(workspace, "via-link"));
+	symlinkSync(join(other, "not-yet"), join(workspace, "dangling"));
+	symlinkSync(other, join(workspace, "gate"));
 
 	const sandbox = sandboxFor({
 		workspaceDir: workspace,
@@ -371,6 +373,8 @@ test("an agent read path cannot reopen a denied directory, even through a symlin
 			dataDir,
 			root,
 			join(workspace, "via-link"),
+			join(workspace, "dangling"),
+			join(workspace, "gate", "future-file"),
 			outside,
 			runtime,
 			join(privateDir, "settings.json"),
@@ -388,6 +392,9 @@ test("an agent read path cannot reopen a denied directory, even through a symlin
 		dataDir,
 		root,
 		realpathSync(join(workspace, "via-link")),
+		join(workspace, "dangling"),
+		join(other, "not-yet"),
+		join(workspace, "gate", "future-file"),
 		runtime,
 		privateDir,
 		join(privateDir, "settings.json"),

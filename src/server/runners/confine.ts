@@ -196,14 +196,15 @@ const reopensDeniedRead = (
 	path: string,
 	shield: { root: string; blockInside: boolean },
 ) => {
-	const roots = [shield.root, realOrSelf(shield.root)];
-	const candidates = [path, realOrSelf(path)];
-	return roots.some((root) =>
-		candidates.some((candidate) => {
-			if (covers(candidate, root)) return true;
-			return shield.blockInside && covers(root, candidate);
-		}),
-	);
+	const real = realOf(shield.root);
+	const roots =
+		real !== undefined && real !== shield.root
+			? [shield.root, real]
+			: [shield.root];
+	return roots.some((root) => {
+		if (covers(path, root)) return true;
+		return shield.blockInside && covers(root, path);
+	});
 };
 
 const agentReadPaths = (
@@ -220,7 +221,10 @@ const agentReadPaths = (
 	];
 	const kept: string[] = [];
 	for (const stored of paths) {
-		const resolved = realOrSelf(expandStoredPath(stored));
+		// realpath stops at a dangling link. Walk the link and the deepest
+		// existing ancestor so the target is what the shield sees.
+		const resolved = realOf(expandStoredPath(stored));
+		if (resolved === undefined) continue;
 		if (shields.some((shield) => reopensDeniedRead(resolved, shield))) continue;
 		if (!kept.includes(resolved)) kept.push(resolved);
 	}
