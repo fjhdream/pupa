@@ -663,24 +663,58 @@ const timeline = async (instance: Instance, id: string) => {
 	say(`evidence  ${rel(writeTimeline(instance.runId, parsed.data, events))}`);
 };
 
+export const deliveryListOutcome = (status: number, body: unknown) => {
+	const parsed = DeliveryList.safeParse(body);
+	if (parsed.success) {
+		return {
+			ok: true as const,
+			deliveries: parsed.data.deliveries.map((delivery) => ({
+				id: delivery.id,
+				title: delivery.title,
+				route: `/d/${delivery.id}`,
+			})),
+		};
+	}
+	const detail =
+		status >= 200 && status < 300
+			? "The delivery list was not the expected JSON. Run `pupa-verify doctor`."
+			: `GET /api/deliveries answered ${status}. Run \`pupa-verify doctor\`.`;
+	return { ok: false as const, detail };
+};
+
 const rooms = async (instance: Instance, json: boolean) => {
 	await requireHealthy(instance, json);
 	const listed = await get(
 		`${instance.url}${paths.deliveries}`,
 		asAdmin(instance.runId),
 	);
-	const deliveries = DeliveryList.parse(await listed.json()).deliveries.map(
-		(delivery) => ({
-			id: delivery.id,
-			title: delivery.title,
-			route: `/d/${delivery.id}`,
-		}),
-	);
+	let body: unknown;
+	try {
+		body = await listed.json();
+	} catch {
+		body = undefined;
+	}
+	const outcome = deliveryListOutcome(listed.status, body);
+	if (!outcome.ok) {
+		if (json) {
+			say(
+				JSON.stringify(
+					{
+						ok: false,
+						checks: [{ name: "deliveries", ok: false, detail: outcome.detail }],
+					},
+					null,
+					2,
+				),
+			);
+		}
+		throw new Refusal(outcome.detail);
+	}
 	if (json) {
-		say(JSON.stringify({ deliveries }, null, 2));
+		say(JSON.stringify({ deliveries: outcome.deliveries }, null, 2));
 		return;
 	}
-	for (const delivery of deliveries) {
+	for (const delivery of outcome.deliveries) {
 		say(`${delivery.route}  ${delivery.title}`);
 	}
 };
@@ -1034,8 +1068,11 @@ const main = async () => {
 	}
 };
 
-main().catch((error: unknown) => {
-	if (!(error instanceof Refusal)) throw error;
-	process.stderr.write(`${error.message}\n`);
-	process.exitCode = 1;
-});
+const entry = process.argv[1];
+if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+	main().catch((error: unknown) => {
+		if (!(error instanceof Refusal)) throw error;
+		process.stderr.write(`${error.message}\n`);
+		process.exitCode = 1;
+	});
+}

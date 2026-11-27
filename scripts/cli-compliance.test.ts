@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { deliveryListOutcome } from "../.claude/skills/verify-pupa/scripts/pupa-verify.ts";
 
 const run = promisify(execFile);
 const node = process.execPath;
@@ -207,4 +208,20 @@ test("machine --help and --dry-run do not connect", async () => {
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("a bad delivery list becomes one JSON check", () => {
+	const refused = deliveryListOutcome(500, {
+		error: { code: "internal", message: "The database is down." },
+	});
+	assert.equal(refused.ok, false);
+	if (!refused.ok) assert.match(refused.detail, /answered 500/);
+
+	const malformed = deliveryListOutcome(200, { deliveries: "nope" });
+	assert.equal(malformed.ok, false);
+	if (!malformed.ok) assert.match(malformed.detail, /not the expected JSON/);
+
+	const empty = deliveryListOutcome(200, { deliveries: [] });
+	assert.equal(empty.ok, true);
+	if (empty.ok) assert.deepEqual(empty.deliveries, []);
 });
