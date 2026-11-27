@@ -13,6 +13,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import {
 	basename,
 	delimiter,
@@ -746,9 +747,12 @@ const readMachineToken = async () => {
 	return parsed.data;
 };
 
+export const scriptedProgramDir = (runId: string) =>
+	join(tmpdir(), "pupa-verify-bin", runId);
+
 const scriptedPrograms = (instance: Instance) => {
 	if (instance.mode !== "scripted") return "";
-	const bin = join(runDirOf(instance.runId), "fake-bin");
+	const bin = scriptedProgramDir(instance.runId);
 	mkdirSync(bin, { recursive: true });
 	const script = join(repoRoot, "e2e/fake-programs.ts");
 	for (const name of ["claude", "codex", "agent"]) {
@@ -914,6 +918,7 @@ const stopPlan = (instance: Instance) => ({
 	wouldDelete: [
 		rel(dataDirOf(instance.runId)),
 		rel(signInFile(instance.runId)),
+		scriptedProgramDir(instance.runId),
 	],
 	wouldKeep: rel(artifactsOf(instance.runId)),
 });
@@ -948,6 +953,7 @@ const stop = async (instance: Instance) => {
 	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });
+	rmSync(scriptedProgramDir(instance.runId), { recursive: true, force: true });
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),

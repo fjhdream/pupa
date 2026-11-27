@@ -13,7 +13,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { deliveryListOutcome } from "../.claude/skills/verify-pupa/scripts/pupa-verify.ts";
+import {
+	deliveryListOutcome,
+	scriptedProgramDir,
+} from "../.claude/skills/verify-pupa/scripts/pupa-verify.ts";
+import { lookupCommand } from "../src/server/runners/command.ts";
+import { blockedLaunchRoots } from "../src/server/runners/confine.ts";
 
 const run = promisify(execFile);
 const node = process.execPath;
@@ -197,6 +202,35 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 		assert.match(selected.checks[0]?.detail ?? "", /not a run id/);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
+	}
+});
+
+test("scripted shims stay outside the project the probe blocks", () => {
+	const runId = "20260101010101-shim";
+	const bin = scriptedProgramDir(runId);
+	const inside = join(repo, ".verify", runId, "fake-bin");
+	mkdirSync(bin, { recursive: true });
+	mkdirSync(inside, { recursive: true });
+	writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	writeFileSync(join(inside, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	try {
+		const accepted = lookupCommand(
+			"claude",
+			repo,
+			{ PATH: bin },
+			blockedLaunchRoots(repo),
+		);
+		assert.equal(accepted.kind, "found");
+		const rejected = lookupCommand(
+			"claude",
+			repo,
+			{ PATH: inside },
+			blockedLaunchRoots(repo),
+		);
+		assert.equal(rejected.kind, "blocked");
+	} finally {
+		rmSync(bin, { recursive: true, force: true });
+		rmSync(join(repo, ".verify", runId), { recursive: true, force: true });
 	}
 });
 

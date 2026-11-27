@@ -22,7 +22,7 @@ A person adds their own computer as a machine, starts the machine program there 
 Preconditions:
 
 - A room is open that Operator owns, and Ben joined it as [the index](./README.md) describes. `ben` is his page and has no machine.
-- `pupa-verify machine` runs `src/machine/main.ts`. On a scripted instance it puts fake `claude`, `codex`, and `agent` ahead on `PATH`, from `e2e/fake-programs.ts`. A Codex job finishes with `machineReply` from `e2e/contract.ts` and writes `from-codex.md`. There is no `e2e/machine.ts`.
+- `pupa-verify machine` runs `src/machine/main.ts`. On a scripted instance it puts fake `claude`, `codex`, and `agent` ahead on `PATH`, from `e2e/fake-programs.ts`. Those shims are under the system temporary directory, outside the project directory. A Codex job finishes with `machineReply` from `e2e/contract.ts` and writes `from-codex.md`. There is no `e2e/machine.ts`.
 
 In every step `dialog` is `ben.getByRole("dialog", { name: "我的机器" })`, and `row` is `dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" })`.
 
