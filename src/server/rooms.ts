@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { CreateDeliveryRequest, Delivery, User } from "../shared/api.ts";
+import { openingFocus } from "../shared/context.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { newId } from "../shared/ids.ts";
 import {
@@ -89,7 +90,25 @@ export const openRooms = async ({
 			const room = await store.transaction(async () => {
 				await store.insertDelivery(delivery);
 				const room = await openRoom(store, delivery);
-				await room.append(decision.events);
+				await room.append([
+					...decision.events,
+					{
+						kind: "context.patched",
+						authorId: decision.id,
+						patches: [
+							{
+								op: "set",
+								field: "focus",
+								value: openingFocus({
+									title: request.title,
+									brief: request.brief,
+									workspaceDir:
+										request.workspaceDir === null ? null : workspaceDir,
+								}),
+							},
+						],
+					},
+				]);
 				return room;
 			});
 			rooms.set(id, room);

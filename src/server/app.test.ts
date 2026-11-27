@@ -87,18 +87,23 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 		events.map((event) => [event.seq, event.kind]),
 		[
 			[1, "member.joined"],
-			[2, "member.joined"],
-			[3, "message.posted"],
-			[4, "run.queued"],
-			[5, "run.started"],
-			[6, "run.progress"],
+			[2, "context.patched"],
+			[3, "member.joined"],
+			[4, "message.posted"],
+			[5, "run.queued"],
+			[6, "run.started"],
 			[7, "run.progress"],
 			[8, "run.progress"],
-			[9, "message.posted"],
-			[10, "run.finished"],
+			[9, "run.progress"],
+			[10, "message.posted"],
+			[11, "run.finished"],
 		],
 	);
-	const [owner, agent, request, queued, runStarted, ...rest] = events;
+	const [owner, opened, agent, request, queued, runStarted, ...rest] = events;
+	assert.ok(opened?.kind === "context.patched");
+	assert.deepEqual(opened.patches, [
+		{ op: "set", field: "focus", value: "Ship the beta" },
+	]);
 	const reply = rest.at(-2);
 	const finished = rest.at(-1);
 	assert.ok(owner?.kind === "member.joined");

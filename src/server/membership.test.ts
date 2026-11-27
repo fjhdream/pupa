@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { Hono } from "hono";
 import pg from "pg";
@@ -86,7 +88,16 @@ test("someone outside a delivery cannot patch its agreement", async (t) => {
 		timeline.some((event) => event.kind === "member.joined"),
 	);
 	assert.equal(
-		events.some((event) => event.kind === "context.patched"),
+		events.some(
+			(event) =>
+				event.kind === "context.patched" &&
+				event.patches.some(
+					(patch) =>
+						patch.op === "set" &&
+						patch.field === "focus" &&
+						patch.value === "别人的下一步",
+				),
+		),
 		false,
 	);
 });
@@ -105,7 +116,7 @@ test("two next steps cannot both pass when only one decision slot remains", asyn
 			{ op: "set", field: "focus", value: "旧焦点" },
 			{ op: "set-list", field: "decisions", value: decisions },
 		],
-		base: { focus: "", decisions: [] },
+		base: { focus: "One slot", decisions: [] },
 	});
 	assert.equal(filled.status, 204);
 
@@ -144,7 +155,7 @@ test("two next steps cannot both pass when only one decision slot remains", asyn
 	assert.equal(room.context.decisions.includes(focus), false);
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		2,
+		3,
 	);
 });
 
@@ -191,7 +202,7 @@ test("a context patch that no longer fits is refused and not stored", async (t) 
 	});
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		2,
+		3,
 	);
 	const room = events.reduce(reduceRoom, emptyRoom);
 	assert.equal(room.context.constraints.length, contextLimits.items);
@@ -224,7 +235,7 @@ test("a stale edit is rejected inside the write and the newer field stays", asyn
 	assert.equal(
 		(
 			await post([{ op: "set", field: "focus", value: "旧焦点" }], {
-				focus: "",
+				focus: "Race",
 			})
 		).status,
 		204,
@@ -294,7 +305,7 @@ test("a stale edit is rejected inside the write and the newer field stays", asyn
 	});
 	assert.equal(
 		events.filter((event) => event.kind === "context.patched").length,
-		4,
+		5,
 	);
 	const room = events.reduce(reduceRoom, emptyRoom);
 	assert.deepEqual(room.context.constraints, ["A", "B", "C"]);
@@ -351,6 +362,7 @@ test("a delivery is invisible to anyone who is not its member", async (t) => {
 		events.map((event) => event.kind),
 		[
 			"member.joined",
+			"context.patched",
 			"member.joined",
 			"message.posted",
 			"run.queued",
@@ -389,6 +401,38 @@ test("only an administrator receives a delivery's workspace path", async (t) => 
 		Shared: shared.workspaceDir,
 		"Bo's": shared.workspaceDir?.replace(shared.id, bos.id),
 	});
+});
+
+test("a chosen directory's server path stays out of the shared step", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const root = tempDir();
+	const project = join(root, "night-mode");
+	mkdirSync(project);
+	const delivery = await createDelivery(ana.client, {
+		title: "日间夜间模式",
+		brief: "",
+		workspaceDir: project,
+	});
+	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+
+	const events = await readEvents(bo.client, delivery.id, (timeline) =>
+		timeline.some((event) => event.kind === "context.patched"),
+	);
+	const room = events.reduce(reduceRoom, emptyRoom);
+	const real = realpathSync(project);
+	assert.equal(room.context.focus, "在 night-mode：日间夜间模式");
+	assert.equal(JSON.stringify(events).includes(dirname(real)), false);
+	assert.equal(JSON.stringify(events).includes(root), false);
+	assert.equal(
+		DeliveryList.parse(await json(await bo.client.get(paths.deliveries)))
+			.deliveries[0]?.workspaceDir,
+		null,
+	);
 });
 
 test("signup through an invite joins the room, which both people then share live", async (t) => {
