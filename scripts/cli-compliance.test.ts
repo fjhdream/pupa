@@ -200,6 +200,34 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 		assert.equal(selected.ok, false);
 		assert.equal(selected.checks[0]?.name, "instance");
 		assert.match(selected.checks[0]?.detail ?? "", /not a run id/);
+
+		writeFileSync(join(runDir, "instance.json"), "{");
+		const truncated = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["doctor", "--json", `--run=${runId}`],
+		);
+		assert.equal(truncated.code, 1);
+		assert.match(truncated.stderr, /is not JSON/);
+		const broken = JSON.parse(truncated.stdout) as {
+			ok: boolean;
+			checks: { name: string; detail: string }[];
+		};
+		assert.equal(broken.ok, false);
+		assert.equal(broken.checks[0]?.name, "instance");
+		assert.match(broken.checks[0]?.detail ?? "", /is not JSON/);
+
+		writeFileSync(join(runDir, "instance.json"), "{}\n");
+		const invalid = await command(
+			".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+			["rooms", "--json", `--run=${runId}`],
+		);
+		assert.equal(invalid.code, 1);
+		const unreadable = JSON.parse(invalid.stdout) as {
+			ok: boolean;
+			checks: { name: string; detail: string }[];
+		};
+		assert.equal(unreadable.ok, false);
+		assert.match(unreadable.checks[0]?.detail ?? "", /not an instance record/);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
 	}

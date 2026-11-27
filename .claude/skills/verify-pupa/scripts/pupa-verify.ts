@@ -161,7 +161,22 @@ const readInstance = (runId: string): Instance => {
 		throw new Refusal(`${runId} is not a run id. \`launch\` prints one.`);
 	}
 	if (!isRunDir(runId)) throw new Refusal(`No run named ${runId}.`);
-	return Instance.parse(JSON.parse(readFileSync(instanceFile(runId), "utf8")));
+	const file = rel(instanceFile(runId));
+	let body: unknown;
+	try {
+		body = JSON.parse(readFileSync(instanceFile(runId), "utf8"));
+	} catch {
+		throw new Refusal(
+			`${file} is not JSON. Remove \`.verify/${runId}\` and run \`pupa-verify launch\` again.`,
+		);
+	}
+	const instance = Instance.safeParse(body);
+	if (!instance.success) {
+		throw new Refusal(
+			`${file} is not an instance record. Remove \`.verify/${runId}\` and run \`pupa-verify launch\` again.`,
+		);
+	}
+	return instance.data;
 };
 
 const writeInstance = (instance: Instance) =>
