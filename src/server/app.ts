@@ -132,6 +132,7 @@ const build = async (
 			onStart: (user, session) => localComputer?.signedIn(user, session),
 			onEnd: (session) => localComputer?.signedOut({ session }),
 			onEnded: (userId) => localComputer?.signedOut({ user: userId }),
+			onKept: (userId, session) => localComputer?.keepSession(userId, session),
 		}),
 		machines,
 		scheduler,

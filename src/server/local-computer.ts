@@ -72,6 +72,7 @@ export type LocalComputerConfig = {
 export type LocalComputer = {
 	signedIn(user: User, session: SessionKey): void;
 	signedOut(match?: { session: SessionKey } | { user: UserId }): void;
+	keepSession(userId: UserId, session: SessionKey): void;
 	reconnect(user: User): void;
 	reconnectNeeded(userId: UserId): boolean;
 	bind(url: string): void;
@@ -363,6 +364,10 @@ export const createLocalComputer = ({
 				return;
 			}
 			if (state.status !== "stopped" && state.userId === match.user) leave();
+		},
+		keepSession: (userId, session) => {
+			if (state.status === "stopped" || state.userId !== userId) return;
+			activated = session;
 		},
 		bind: (url) => {
 			if (serverUrl !== undefined) return;

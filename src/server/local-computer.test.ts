@@ -538,7 +538,7 @@ test("the reconnect button is the only way back after revoke", async (t) => {
 	);
 });
 
-test("a rejected session or a password reset disconnects this computer", async (t) => {
+test("a stale session does not disconnect the computer another session owns", async (t) => {
 	const root = tempDir();
 	const lines: string[] = [];
 	const server = await start(
@@ -549,7 +549,7 @@ test("a rejected session or a password reset disconnects this computer", async (
 	);
 	t.after(() => server.close());
 	const api = client(server.url);
-	const user = await signUp(api);
+	await signUp(api);
 	const machine = await readyMachine(api);
 
 	const bare = await fetch(new URL(paths.session, server.url));
@@ -564,6 +564,44 @@ test("a rejected session or a password reset disconnects this computer", async (
 	assert.equal((await machinesOf(api))[0]?.online, true);
 	assert.equal((await machinesOf(api))[0]?.id, machine.id);
 
+	const other = client(server.url);
+	await signIn(other);
+	await api.send(paths.session);
+	const changed = await other.send(paths.password, {
+		method: "POST",
+		body: JSON.stringify({ current: password, next: "replacement-password" }),
+	});
+	assert.equal(changed.status, 204);
+	assert.equal((await machinesOf(other))[0]?.online, true);
+	const before = lines.filter((line) =>
+		line.includes("machine.disconnected"),
+	).length;
+	const loggedOut = await other.send(paths.logout, {
+		method: "POST",
+		body: "{}",
+	});
+	assert.equal(loggedOut.status, 204);
+	await eventually(
+		() =>
+			lines.filter((line) => line.includes("machine.disconnected")).length >
+			before,
+		"the kept session's logout stops the computer",
+	);
+});
+
+test("a password reset disconnects this computer", async (t) => {
+	const root = tempDir();
+	const lines: string[] = [];
+	const server = await start(
+		root,
+		await createTestDatabase(),
+		lines,
+		computer(root, async () => readyReport()),
+	);
+	t.after(() => server.close());
+	const api = client(server.url);
+	const user = await signUp(api);
+	await readyMachine(api);
 	const resets = () =>
 		lines.filter((line) => line.includes("machine.disconnected")).length;
 	const before = resets();

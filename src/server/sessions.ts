@@ -20,12 +20,14 @@ export const createSessions = ({
 	onStart,
 	onEnd,
 	onEnded,
+	onKept,
 }: {
 	store: Store;
 	secure: boolean;
 	onStart?: (user: User, session: SessionKey) => void;
 	onEnd?: (session: SessionKey) => void;
 	onEnded?: (userId: UserId) => void;
+	onKept?: (userId: UserId, session: SessionKey) => void;
 }) => {
 	const cookieOptions: CookieOptions = {
 		httpOnly: true,
@@ -91,6 +93,7 @@ export const createSessions = ({
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			closeStreams(await store.deleteSessionsOf(userId, keep));
 			if (keep === null) onEnded?.(userId);
+			else onKept?.(userId, keep);
 		},
 		watch: (key: SessionKey, close: () => void) => {
 			const closers = streams.get(key) ?? new Set();
