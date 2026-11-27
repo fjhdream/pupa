@@ -73,6 +73,18 @@
 
 `check:contract`、`check:web` 和 `check:server` 加起来就是 `pnpm check` 里的全部类型检查和单元测试，Biome 另由 `pnpm lint` 检查。CI 按改动的文件决定跑哪几项：只改界面时不跑 `check:server`，只改服务时不跑 `check:web`，改了契约就都跑。`pnpm e2e`、`pnpm e2e:skew` 和桌面用例每次都跑。分支保护只需要要求 `done` 这一项。
 
+## 产品版本
+
+Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 里，按 SemVer 升。桌面应用把它当作应用的版本号。`@pupa/web` 和 `@pupa/contract` 不发布，所以没有自己的版本号。页面、服务和机器程序之间能不能一起用，看的是下面的契约版本，不看产品版本。
+
+发版时这样定产品版本：
+
+- 任何一个契约的 MAJOR 升了，或者升了 `oldestMajor`，产品升 MAJOR。旧页面要刷新，或者成员要更新机器程序。
+- 加了功能，或者契约升了 MINOR，产品升 MINOR。
+- 只修了 bug，产品升 PATCH。
+
+在 1.0.0 之前，上面每一条都往后挪一位：MAJOR 的情况升 MINOR，其余的升 PATCH。
+
 ## 契约版本
 
 页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
@@ -87,7 +99,7 @@
 
 `pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
 
-页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：页面显示「Pupa 已经更新」和「刷新页面」按钮，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestMajor.web` 之前要先给它们加上。
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：页面显示「Pupa 已经更新」和「刷新页面」按钮，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。e2e 里用 Playwright 的 `request` 直接发的请求不带版本号，按 `1.0.0` 算。所以抬高 `oldestMajor.web` 的那个 PR 里 e2e 会失败，到时候给它们一起加上。
 
 1. 只做加法时，旧版本照常能用。
 2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。页面收到不认识的错误码时，显示服务给的说明。

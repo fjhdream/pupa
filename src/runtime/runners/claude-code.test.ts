@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { mapSdkMessage } from "./claude-code.ts";
+
+// macOS hands out tmpdir() through the /var -> /private/var link, while the
+// runners resolve the workspace's real path. Real paths keep both in step.
+const tmp = realpathSync(tmpdir());
 
 const assistant = (...content: unknown[]) => ({
 	type: "assistant",
@@ -199,7 +203,7 @@ const runHook = (workspace: string, input: unknown) =>
 	});
 
 test("the confine hook denies a file tool outside the working directory and allows one inside", () => {
-	const workspace = mkdtempSync(join(tmpdir(), "pupa-hook-"));
+	const workspace = mkdtempSync(join(tmp, "pupa-hook-"));
 	const inside = join(workspace, "note.txt");
 	writeFileSync(inside, "hi");
 	try {
@@ -208,7 +212,7 @@ test("the confine hook denies a file tool outside the working directory and allo
 			cwd: workspace,
 			hook_event_name: "PreToolUse",
 			tool_name: "Read",
-			tool_input: { file_path: join(tmpdir(), "outside.txt") },
+			tool_input: { file_path: join(tmp, "outside.txt") },
 			tool_use_id: "toolu_01",
 		});
 		assert.equal(denied.status, 0);

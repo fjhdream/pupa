@@ -76,3 +76,8 @@ export const skewOf = (client: Version, server: ContractWindow): Skew =>
 		: compareVersions(client, server.current) > 0
 			? "server-too-old"
 			: "ok";
+
+// What a tool from this checkout sends when it calls the API directly.
+export const versionHeaders = (client: ContractClient) => ({
+	[contractHeader]: contractVersion[client],
+});

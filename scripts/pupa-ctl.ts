@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { versionHeaders } from "../packages/contract/src/version.ts";
 import {
 	booleanFlags,
 	type CommandName,
@@ -67,7 +68,10 @@ const ask = (record: SessionRecord, path: string) =>
 	});
 
 const answers = (url: string) =>
-	fetch(url, { signal: AbortSignal.timeout(3000) }).then(
+	fetch(url, {
+		headers: versionHeaders("web"),
+		signal: AbortSignal.timeout(3000),
+	}).then(
 		(response) => response.ok,
 		() => false,
 	);

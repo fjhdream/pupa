@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
-import { createTestDatabase } from "../src/server/test-postgres.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+} from "../src/server/test-postgres.ts";
 import { e2e } from "./contract.ts";
 import { scriptedRunners } from "./runners.ts";
 
@@ -52,8 +55,11 @@ const server = await startServer({
 	},
 });
 
+// The test cluster runs as its own process. Stop it, or every e2e run leaves
+// a postmaster behind.
 const stop = async () => {
 	await server.close();
+	await stopTestPostgres();
 	if (givenDataDir === undefined) {
 		rmSync(dataDir, { recursive: true, force: true });
 	}

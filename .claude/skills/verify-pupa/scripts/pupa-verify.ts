@@ -37,6 +37,7 @@ import {
 } from "../../../../packages/contract/src/events.ts";
 import { DeliveryId } from "../../../../packages/contract/src/ids.ts";
 import { MachineToken } from "../../../../packages/contract/src/machine-api.ts";
+import { versionHeaders } from "../../../../packages/contract/src/version.ts";
 import {
 	DeliveryList,
 	paths,
@@ -269,7 +270,10 @@ const pickForJson = (runId: string | undefined, json: boolean): Instance => {
 };
 
 const get = (url: string, headers: Record<string, string> = {}) =>
-	fetch(url, { headers, signal: AbortSignal.timeout(3000) });
+	fetch(url, {
+		headers: { ...versionHeaders("web"), ...headers },
+		signal: AbortSignal.timeout(3000),
+	});
 
 const answers = async (url: string) => {
 	try {
@@ -320,7 +324,10 @@ const saveSignIn = async (
 	path: string,
 	body: Record<string, string>,
 ) => {
-	const api = await request.newContext({ baseURL: url });
+	const api = await request.newContext({
+		baseURL: url,
+		extraHTTPHeaders: versionHeaders("web"),
+	});
 	try {
 		const response = await api.post(path, { data: body });
 		if (!response.ok()) {
@@ -630,7 +637,7 @@ const readLiveTimeline = async ({ url, runId }: Instance, id: DeliveryId) => {
 	const events: TimelineEvent[] = [];
 	try {
 		const response = await fetch(`${url}${paths.events(id)}?after=0`, {
-			headers: asAdmin(runId),
+			headers: { ...versionHeaders("web"), ...asAdmin(runId) },
 			signal: quiet.signal,
 		});
 		if (!response.ok || response.body === null) {
