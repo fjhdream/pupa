@@ -304,6 +304,16 @@ a.button {
 	color: var(--accent);
 }
 
+.badge-blocked {
+	background: var(--warning-soft);
+	color: var(--warning);
+}
+
+.badge-blocked[data-state="revoked"] {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
 .app {
 	display: grid;
 	grid-template-columns:

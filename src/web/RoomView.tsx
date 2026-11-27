@@ -9,6 +9,7 @@ import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
 import { invitePermission } from "./invite-permission.ts";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
+import { useBlockedAgents } from "./readiness.ts";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
@@ -52,6 +53,7 @@ export const RoomView = ({
 	onOpenMachines: () => void;
 }) => {
 	const { state, connection } = useRoomFeed(delivery.id);
+	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
 	const rail = useMemberRail();
@@ -90,6 +92,7 @@ export const RoomView = ({
 						</div>
 						<MemberPanel
 							members={state.members}
+							blocked={blocked}
 							selfId={self?.id}
 							inviteNote={inviteNote}
 							wide={rail.wide}
@@ -141,6 +144,7 @@ export const RoomView = ({
 					deliveryId={delivery.id}
 					selfId={self?.id}
 					members={state.members}
+					blocked={blocked}
 					onSent={() => setFollowSignal((count) => count + 1)}
 				/>
 			</div>
@@ -148,6 +152,7 @@ export const RoomView = ({
 				<MemberRail
 					id={rail.railId}
 					members={state.members}
+					blocked={blocked}
 					selfId={self?.id}
 					inviteNote={inviteNote}
 				/>

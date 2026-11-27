@@ -142,7 +142,7 @@ test("the room's blocked agents stop a draft that mentions one of them", () => {
 		firstMentionBlock(
 			"@claude 看一下",
 			members,
-			new Map([[claude.id, "正在检查。"]]),
+			new Map([[claude.id, { hint: "正在检查。" }]]),
 		),
 		"正在检查。",
 	);

@@ -129,11 +129,11 @@ export const mentionBlock = (
 export const firstMentionBlock = (
 	body: string,
 	members: readonly Member[],
-	hints: ReadonlyMap<string, string>,
+	blocked: ReadonlyMap<string, { hint: string }>,
 ): string | null => {
 	for (const id of parseMentions(body, members)) {
-		const hint = hints.get(id);
-		if (hint !== undefined) return hint;
+		const block = blocked.get(id);
+		if (block !== undefined) return block.hint;
 	}
 	return null;
 };
