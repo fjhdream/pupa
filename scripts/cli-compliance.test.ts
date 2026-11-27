@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -276,6 +278,29 @@ test("scripted shims stay outside the project the probe blocks", () => {
 		rmSync(bin, { recursive: true, force: true });
 		rmSync(away, { recursive: true, force: true });
 		rmSync(join(repo, ".verify", runId), { recursive: true, force: true });
+	}
+});
+
+test("scripted shims do not follow a prepared symlink", () => {
+	const runId = "20260101010101-51a1";
+	const target = mkdtempSync(join(tmpdir(), "pupa-shim-target-"));
+	const link = join(tmpdir(), "pupa-verify-bin", runId);
+	writeFileSync(join(target, "claude"), "original");
+	mkdirSync(dirname(link), { recursive: true });
+	symlinkSync(target, link);
+	try {
+		const chosen = scriptedProgramDir(runId, repo);
+		assert.notEqual(realpathSync(chosen), realpathSync(target));
+		assert.equal(readFileSync(join(target, "claude"), "utf8"), "original");
+		const stat = lstatSync(chosen);
+		assert.equal(stat.isSymbolicLink(), false);
+		assert.equal(stat.isDirectory(), true);
+		assert.equal(stat.mode & 0o777, 0o700);
+	} finally {
+		rmSync(link, { force: true });
+		rmSync(target, { recursive: true, force: true });
+		const chosen = join(homedir(), ".pupa", "verify-bin", runId);
+		rmSync(chosen, { recursive: true, force: true });
 	}
 });
 

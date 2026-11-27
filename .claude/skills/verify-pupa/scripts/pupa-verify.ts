@@ -2,6 +2,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -799,13 +800,62 @@ const shimInsideProbeBlock = (dir: string, project: string) => {
 	});
 };
 
+const privateDirectory = (dir: string, exclusive: boolean) => {
+	try {
+		mkdirSync(dir, { mode: 0o700 });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EEXIST") throw error;
+		if (exclusive) return false;
+	}
+	const stat = lstatSync(dir, { throwIfNoEntry: false });
+	const owned =
+		typeof process.getuid !== "function" || stat?.uid === process.getuid();
+	if (
+		stat === undefined ||
+		stat.isSymbolicLink() ||
+		!stat.isDirectory() ||
+		!owned
+	) {
+		return false;
+	}
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		return false;
+	}
+	const checked = lstatSync(dir);
+	return (
+		!checked.isSymbolicLink() &&
+		checked.isDirectory() &&
+		(checked.mode & 0o777) === 0o700 &&
+		(typeof process.getuid !== "function" || checked.uid === process.getuid())
+	);
+};
+
+const claimPrivateDir = (dir: string) => {
+	const parent = dirname(dir);
+	const above = dirname(parent);
+	if (above !== tmpdir() && above !== homedir()) {
+		if (!privateDirectory(above, false)) return false;
+	}
+	return privateDirectory(parent, false) && privateDirectory(dir, true);
+};
+
 export const scriptedProgramDir = (runId: string, project: string) => {
-	const chosen = scriptedProgramCandidates(runId).find(
+	const choices = scriptedProgramCandidates(runId).filter(
 		(dir) => !shimInsideProbeBlock(dir, project),
 	);
-	if (chosen !== undefined) return chosen;
+	if (choices.length === 0) {
+		throw new Refusal(
+			`The scripted claude, codex, and agent commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+		);
+	}
+	for (const dir of choices) {
+		if (claimPrivateDir(dir)) return dir;
+	}
 	throw new Refusal(
-		`The scripted claude, codex, and agent commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+		`A directory for the scripted claude, codex, and agent commands already exists or is a symlink. Remove ${choices.join(" and ")} and run machine again.`,
 	);
 };
 
@@ -813,7 +863,6 @@ const scriptedPrograms = (instance: Instance, project: string) => {
 	if (instance.mode !== "scripted") return "";
 	const bin = scriptedProgramDir(instance.runId, project);
 	rememberProgramDir(instance.runId, bin);
-	mkdirSync(bin, { recursive: true });
 	const script = join(repoRoot, "e2e/fake-programs.ts");
 	for (const name of ["claude", "codex", "agent"]) {
 		writeFileSync(
