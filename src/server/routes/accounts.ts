@@ -12,10 +12,10 @@ import {
 	type User,
 	webApi,
 } from "../../contract/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
 import { fail, mount, notFound, parseBody, unauthenticated } from "../http.ts";
 import type { LocalComputer } from "../local-computer.ts";
-import type { Logger } from "../log.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
 

@@ -2,14 +2,22 @@ import assert from "node:assert/strict";
 import {
 	linkSync,
 	mkdirSync,
+	mkdtempSync,
 	realpathSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { tempDir } from "../testing.ts";
+import { after, test } from "node:test";
 import { projectNotes } from "./project-notes.ts";
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-test-"));
+	after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+};
 
 const layout = () => {
 	const root = realpathSync(tempDir());

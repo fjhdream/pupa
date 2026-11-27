@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
-import { scratchDirFor } from "../server/runners/confine.ts";
+import { scratchDirFor } from "../runtime/runners/confine.ts";
 import {
 	ProbeAbortedError,
 	type ProbeCommand,

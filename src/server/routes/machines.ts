@@ -16,6 +16,7 @@ import {
 	type MachineList,
 	webApi,
 } from "../../contract/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	mount,
@@ -25,7 +26,6 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";

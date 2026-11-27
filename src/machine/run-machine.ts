@@ -15,10 +15,10 @@ import {
 } from "../contract/machine-api.ts";
 import { runPermissions } from "../contract/permissions.ts";
 import { contractHeader, contractVersion } from "../contract/version.ts";
-import { isLoopbackHostname } from "../server/guard.ts";
-import type { Logger } from "../server/log.ts";
-import { runnerFailureOf } from "../server/runner-failure.ts";
-import { hidingWorkspace, type Runners } from "../server/runs.ts";
+import type { Logger } from "../runtime/log.ts";
+import { isLoopbackHostname } from "../runtime/loopback.ts";
+import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
+import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;

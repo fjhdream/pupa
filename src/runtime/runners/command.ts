@@ -15,8 +15,8 @@ import {
 	relative,
 	resolve,
 } from "node:path";
+import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
-import type { RunRequest } from "../runs.ts";
 import {
 	blockedLaunchRoots,
 	scratchDirFor,

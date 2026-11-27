@@ -1,5 +1,5 @@
 import type { RunStep } from "../../contract/events.ts";
-import type { AgentRunner } from "../runs.ts";
+import type { AgentRunner } from "../runner.ts";
 
 export type Script = {
 	steps: readonly RunStep[];

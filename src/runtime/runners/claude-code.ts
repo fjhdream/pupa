@@ -19,8 +19,8 @@ import {
 	type ClaudePermissions,
 	claudePermissionsOf,
 } from "../../contract/permissions.ts";
+import type { AgentRunner, RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
-import type { AgentRunner, RunRequest } from "../runs.ts";
 import { claudeVersionSupported } from "./claude-version.ts";
 import {
 	type CliRunnerOptions,

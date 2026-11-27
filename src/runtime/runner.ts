@@ -1,0 +1,56 @@
+import type { AgentModel, RunStep } from "../contract/events.ts";
+import type { RunPermissions } from "../contract/permissions.ts";
+import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
+import { workspaceScrubber } from "./runners/scrub.ts";
+
+// What runs one agent turn, on the server or on a member's machine.
+export type RunRequest = {
+	prompt: string;
+	systemPrompt: string;
+	workspaceDir: string;
+	model: AgentModel;
+	signal: AbortSignal;
+	permissions?: RunPermissions;
+};
+export type AgentRunner = (
+	request: RunRequest,
+	emit: (step: RunStep) => void,
+) => Promise<{ reply: string }>;
+export type Runners = {
+	readonly "claude-code": AgentRunner;
+	readonly codex?: AgentRunner;
+	readonly cursor?: AgentRunner;
+};
+
+const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {
+	switch (step.kind) {
+		case "note":
+			return { ...step, text: scrub(step.text) };
+		case "tool":
+			return { ...step, summary: scrub(step.summary) };
+		case "tool-result":
+			return step;
+		default: {
+			const _exhaustive: never = step;
+			return _exhaustive;
+		}
+	}
+};
+
+export const hidingWorkspace =
+	(runner: AgentRunner): AgentRunner =>
+	async (request, emit) => {
+		const scrub = workspaceScrubber(request.workspaceDir);
+		try {
+			const { reply } = await runner(request, (step) =>
+				emit(scrubStep(step, scrub)),
+			);
+			return { reply: scrub(reply) };
+		} catch (error) {
+			const failure = runnerFailureOf(error);
+			throw new RunnerFailedError({
+				...failure,
+				detail: scrub(failure.detail),
+			});
+		}
+	};

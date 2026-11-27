@@ -16,7 +16,7 @@ import {
 	InviteView,
 	paths,
 } from "../contract/web-api.ts";
-import type { AgentRunner } from "./runs.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
 import {
 	addAgent,
 	type Client,

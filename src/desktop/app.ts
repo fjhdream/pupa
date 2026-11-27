@@ -2,12 +2,13 @@ import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { createLogger, type Logger } from "../server/log.ts";
-import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
-import { createCodexRunner } from "../server/runners/codex.ts";
-import type { Isolation } from "../server/runners/confine.ts";
-import { createCursorRunner } from "../server/runners/cursor.ts";
-import type { Runners } from "../server/runs.ts";
+import { linkLocalMachine } from "../machine/link.ts";
+import { createLogger, type Logger } from "../runtime/log.ts";
+import type { Runners } from "../runtime/runner.ts";
+import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
+import { createCodexRunner } from "../runtime/runners/codex.ts";
+import type { Isolation } from "../runtime/runners/confine.ts";
+import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
@@ -121,11 +122,13 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 			bindingDir,
 			workspaceDir,
 			machineName: machineName === "" ? "这台电脑" : machineName,
-			runners: {
-				"claude-code": createClaudeCodeRunner(isolation),
-				codex: createCodexRunner(),
-				cursor: createCursorRunner(),
-			},
+			connect: linkLocalMachine({
+				runners: {
+					"claude-code": createClaudeCodeRunner(isolation),
+					codex: createCodexRunner(),
+					cursor: createCursorRunner(),
+				},
+			}),
 		},
 	}).catch((error: unknown) => {
 		log.error("desktop.start_failed", { dataDir: config.dataDir, error });

@@ -5,7 +5,7 @@ import {
 	type Isolation,
 	ReadablePath,
 	VariableName,
-} from "./runners/confine.ts";
+} from "../runtime/runners/confine.ts";
 
 const commaList = z
 	.string()

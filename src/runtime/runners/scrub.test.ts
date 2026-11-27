@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { tempDir } from "../testing.ts";
+import { after, test } from "node:test";
 import { workspaceScrubber } from "./scrub.ts";
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-test-"));
+	after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+};
 
 test("the working directory's path becomes . wherever it appears", () => {
 	const scrub = workspaceScrubber("/srv/work/proj");

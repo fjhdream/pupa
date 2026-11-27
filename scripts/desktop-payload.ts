@@ -5,5 +5,6 @@ export const payloadFolders = [
 	"src/server",
 	"src/contract",
 	"src/machine",
+	"src/runtime",
 	"dist/web",
 ] as const;

@@ -11,8 +11,8 @@ import { type MemberId, newId, type RunId } from "../contract/ids.ts";
 import type { MachineJob } from "../contract/machine-api.ts";
 import { defaultClaudePermissions } from "../contract/permissions.ts";
 import { emptyRoom, reduceRoom } from "../contract/room.ts";
-import { createLogger } from "./log.ts";
-import type { AgentRunner } from "./runs.ts";
+import { createLogger } from "../runtime/log.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";
 import type { DeliveryRecord } from "./store.ts";
 

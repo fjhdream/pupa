@@ -20,8 +20,8 @@ import {
 	deliveryListOutcome,
 	scriptedProgramDir,
 } from "../.claude/skills/verify-pupa/scripts/pupa-verify.ts";
-import { lookupCommand } from "../src/server/runners/command.ts";
-import { blockedLaunchRoots } from "../src/server/runners/confine.ts";
+import { lookupCommand } from "../src/runtime/runners/command.ts";
+import { blockedLaunchRoots } from "../src/runtime/runners/confine.ts";
 
 const run = promisify(execFile);
 const node = process.execPath;

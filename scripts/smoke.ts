@@ -16,8 +16,8 @@ import {
 	paths,
 	SignedIn,
 } from "../src/contract/web-api.ts";
-import { createLogger } from "../src/server/log.ts";
-import { createClaudeCodeRunner } from "../src/server/runners/claude-code.ts";
+import { createLogger } from "../src/runtime/log.ts";
+import { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
 import { startServer } from "../src/server/start.ts";
 import { DeliveryRecord } from "../src/server/store.ts";
 

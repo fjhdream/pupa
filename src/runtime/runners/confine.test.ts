@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import {
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readFileSync,
 	realpathSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { tempDir } from "../testing.ts";
+import { after, test } from "node:test";
 import {
 	agentDomains,
 	agentEnvironment,
@@ -22,6 +23,12 @@ import {
 	scratchDirFor,
 	VariableName,
 } from "./confine.ts";
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-test-"));
+	after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+};
 
 const layout = () => {
 	const root = realpathSync(tempDir());

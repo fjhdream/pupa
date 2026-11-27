@@ -14,7 +14,7 @@ import {
 	offlinePrograms,
 	programsFromReport,
 } from "../contract/programs.ts";
-import { RunnerFailedError } from "./runner-failure.ts";
+import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { RunStep } from "../../contract/events.ts";
 import { cursorPermissionsOf } from "../../contract/permissions.ts";
+import type { AgentRunner, RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
-import type { AgentRunner, RunRequest } from "../runs.ts";
 import {
 	type CliRunnerOptions,
 	type CommandResult,

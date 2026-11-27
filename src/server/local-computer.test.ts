@@ -21,12 +21,13 @@ import {
 	SignedIn,
 	User,
 } from "../contract/web-api.ts";
+import { linkLocalMachine } from "../machine/link.ts";
+import { createLogger } from "../runtime/log.ts";
+import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
 	createLocalComputer,
 	type LocalComputerConfig,
 } from "./local-computer.ts";
-import { createLogger } from "./log.ts";
-import { createScriptedRunner } from "./runners/scripted.ts";
 import { startServer } from "./start.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { eventually, password } from "./testing.ts";
@@ -45,13 +46,15 @@ const LogEntry = z.looseObject({ event: z.string() });
 
 const computer = (
 	root: string,
-	probe: LocalComputerConfig["probe"],
+	probe: Parameters<typeof linkLocalMachine>[0]["probe"],
 ): LocalComputerConfig => ({
 	bindingDir: join(root, "desktop-machines"),
 	workspaceDir: join(root, "Pupa"),
 	machineName: "这台电脑",
-	runners: { "claude-code": createScriptedRunner() },
-	probe,
+	connect: linkLocalMachine({
+		runners: { "claude-code": createScriptedRunner() },
+		probe,
+	}),
 });
 
 const start = async (

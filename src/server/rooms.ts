@@ -9,13 +9,13 @@ import type {
 	Delivery,
 	User,
 } from "../contract/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
 import {
 	abandonUnfinishedRuns,
 	deliveryAsSeenBy,
 	foundDelivery,
 	type Rejection,
 } from "./decisions.ts";
-import type { Logger } from "./log.ts";
 import { openRoom, type Room } from "./room.ts";
 import type { DeliveryRecord, Store } from "./store.ts";
 

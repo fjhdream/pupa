@@ -14,10 +14,10 @@ import {
 import { readyReport } from "../contract/programs.ts";
 import { contractHeader, contractVersion } from "../contract/version.ts";
 import { AgentReadinessList, MachineList, paths } from "../contract/web-api.ts";
-import { createLogger, type Logger } from "../server/log.ts";
-import { RunnerFailedError } from "../server/runner-failure.ts";
-import { createScriptedRunner } from "../server/runners/scripted.ts";
-import type { AgentRunner, Runners, RunRequest } from "../server/runs.ts";
+import { createLogger, type Logger } from "../runtime/log.ts";
+import type { AgentRunner, Runners, RunRequest } from "../runtime/runner.ts";
+import { RunnerFailedError } from "../runtime/runner-failure.ts";
+import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
 	addAgent,
 	type Client,

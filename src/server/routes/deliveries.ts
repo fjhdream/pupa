@@ -32,6 +32,7 @@ import {
 	type User,
 	webApi,
 } from "../../contract/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,
@@ -51,7 +52,6 @@ import {
 	streamFrames,
 	withBody,
 } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
 import { mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createLogger } from "../src/server/log.ts";
+import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { e2e } from "./contract.ts";

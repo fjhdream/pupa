@@ -43,7 +43,7 @@ import {
 	askForToken,
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
-import { blockedLaunchRoots } from "../../../../src/server/runners/confine.ts";
+import { blockedLaunchRoots } from "../../../../src/runtime/runners/confine.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");

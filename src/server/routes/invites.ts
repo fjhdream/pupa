@@ -10,6 +10,7 @@ import {
 	type User,
 	webApi,
 } from "../../contract/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, type Passwords } from "../auth.ts";
 import {
 	acceptInvite,
@@ -20,7 +21,6 @@ import {
 	usableInvite,
 } from "../decisions.ts";
 import { mount, notFound, parseBody, refuse } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { Sessions } from "../sessions.ts";

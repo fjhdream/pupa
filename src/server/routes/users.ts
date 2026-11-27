@@ -9,9 +9,9 @@ import {
 	type UserList,
 	webApi,
 } from "../../contract/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import type { Passwords } from "../auth.ts";
 import { type Gate, gateAgainAfter, mount, notFound, refuse } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
