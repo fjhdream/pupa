@@ -3,7 +3,7 @@ import type { Delivery } from "../shared/api.ts";
 import type { Member } from "../shared/events.ts";
 import type { MemberId } from "../shared/ids.ts";
 import type { RoomState } from "../shared/room.ts";
-import { ArrowDownIcon, PlusIcon } from "./icons.tsx";
+import { ArrowDownIcon, BotIcon, PlusIcon } from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
@@ -144,11 +144,14 @@ export const Timeline = ({
 					})}
 					{loaded && !hasAgent && (
 						<section className="callout">
-							<h2 className="callout-title">这个交付还没有 Agent</h2>
+							<span className="empty-glyph" aria-hidden="true">
+								<BotIcon />
+							</span>
+							<h2 className="callout-title">还没有 Agent</h2>
 							<p>
-								添加一个 Agent，然后在消息里写{" "}
+								添加后，在消息里写{" "}
 								<span className="mention mention-agent">@claude</span>{" "}
-								这样的提及，就能把工作交给它。
+								即可交办。
 							</p>
 							<button
 								type="button"

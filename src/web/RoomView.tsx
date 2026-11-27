@@ -166,11 +166,7 @@ export const RoomView = ({
 				/>
 			)}
 			{dialog === "invite" && (
-				<InviteDialog
-					deliveryId={delivery.id}
-					deliveryTitle={delivery.title}
-					onClose={close}
-				/>
+				<InviteDialog deliveryId={delivery.id} onClose={close} />
 			)}
 		</div>
 	);

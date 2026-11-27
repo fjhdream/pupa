@@ -20,12 +20,10 @@ import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
 import {
 	defaultNames,
 	modelLabels,
-	programFacts,
-	programStateLabel,
 	quotaLabels,
 	runnerLabels,
 } from "./labels.ts";
-import { Presence } from "./MachinesDialog.tsx";
+import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
 
 const runnerIcon = {
@@ -35,9 +33,9 @@ const runnerIcon = {
 } satisfies Record<RunnerKind, ReactNode>;
 
 const runnerDetail = {
-	"claude-code": "用这台电脑上登录的 Claude Code。服务器和你的机器都可以。",
-	codex: "用这台电脑上登录的 Codex CLI。只能放在你的机器上。",
-	cursor: "用这台电脑上登录的 Cursor CLI。只能放在你的机器上。",
+	"claude-code": "服务器或你的机器都可以",
+	codex: "只能放在你的机器上",
+	cursor: "只能放在你的机器上",
 } satisfies Record<RunnerKind, string>;
 
 type HostKey = "server" | MachineId;
@@ -194,9 +192,12 @@ const NoPlacement = ({
 		case "ready":
 			return (
 				<div className="choice-empty">
-					<p>
-						你还没有可以运行 Agent 的机器。只有管理员能把 Agent
-						放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
+					<p className="hint-inline">
+						<LaptopIcon />
+						<span>
+							你还没有可以运行 Agent 的机器。只有管理员能把 Agent
+							放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
+						</span>
 					</p>
 					<button
 						type="button"
@@ -304,10 +305,6 @@ export const AddAgentDialog = ({
 	return (
 		<Dialog title="添加 Agent" onClose={onClose}>
 			<form className="form" onSubmit={submit}>
-				<p className="dialog-lead">
-					Agent 会自己运行命令。选 Claude Code、Codex 或
-					Cursor，再选模型和它在哪台电脑上工作。它在工作目录里改文件；需要人工批准的操作会被拒绝。
-				</p>
 				<div className="field-row">
 					<label className="field">
 						<span className="field-label">名称</span>
@@ -350,8 +347,7 @@ export const AddAgentDialog = ({
 					id={`${id}-handle`}
 					className={handleProblem === null ? "field-hint" : "field-error"}
 				>
-					{handleProblem ??
-						`在消息里写 @${handle || "提及名"} 就能把工作交给它。`}
+					{handleProblem ?? `消息里写 @${handle || "提及名"} 即可交办`}
 				</p>
 				<fieldset className="field choices">
 					<legend className="field-label">程序</legend>
@@ -404,7 +400,7 @@ export const AddAgentDialog = ({
 							onChoose={() => setPicked("server")}
 							icon={<ServerIcon />}
 							title="服务器"
-							detail="用服务器上的 Claude Code，在这个交付的工作目录里工作。"
+							detail="在这个交付的工作目录里工作"
 						/>
 					)}
 					{canUseServer && !serverAllowed && (
@@ -423,10 +419,7 @@ export const AddAgentDialog = ({
 							detail={
 								<>
 									<Presence online={machine.online} />
-									<span>{programStateLabel(machine.programs[runner])}</span>
-									{programFacts(machine.programs[runner]) !== null && (
-										<span>{programFacts(machine.programs[runner])}</span>
-									)}
+									<ProgramMarks status={machine.programs[runner]} />
 									<span>你的机器，在这个交付的工作目录里工作</span>
 								</>
 							}

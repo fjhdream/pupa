@@ -6,11 +6,23 @@ import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { CopyBlock, CopyField } from "./CopyField.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { listDate } from "./format.ts";
-import { LaptopIcon } from "./icons.tsx";
+import {
+	AlertIcon,
+	CheckIcon,
+	DotIcon,
+	DownloadIcon,
+	InfoIcon,
+	LaptopIcon,
+	RefreshIcon,
+	Spinner,
+	UserCheckIcon,
+} from "./icons.tsx";
 import {
 	onlineLabel,
-	programFacts,
+	type ProgramFact,
+	programFactMarks,
 	programStateLabel,
+	programStateShort,
 	runnerLabels,
 } from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
@@ -27,20 +39,63 @@ export const Presence = ({ online }: { online: boolean }) => (
 	</span>
 );
 
+const ProgramStateIcon = ({ status }: { status: ProgramStatus }) => {
+	switch (status.state) {
+		case "ready":
+			return <CheckIcon />;
+		case "not-ready":
+			return <AlertIcon />;
+		case "checking":
+			return <Spinner />;
+		case "offline":
+			return <DotIcon />;
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
+
+const FactIcon = ({ kind }: { kind: ProgramFact["kind"] }) =>
+	kind === "installed" ? <DownloadIcon /> : <UserCheckIcon />;
+
+export const ProgramMarks = ({ status }: { status: ProgramStatus }) => {
+	const facts = programFactMarks(status);
+	return (
+		<>
+			<span className="program-state" title={programStateLabel(status)}>
+				<ProgramStateIcon status={status} />
+				<span aria-hidden="true">{programStateShort(status)}</span>
+				<span className="sr-only">{programStateLabel(status)}</span>
+			</span>
+			{facts !== null && (
+				<span className="fact-badges">
+					{facts.map((fact) => (
+						<span
+							key={fact.kind}
+							className="fact-badge"
+							data-on={fact.on ? "true" : "false"}
+						>
+							<FactIcon kind={fact.kind} />
+							<span>{fact.label}</span>
+						</span>
+					))}
+				</span>
+			)}
+		</>
+	);
+};
+
 const ProgramStatusList = ({ machine }: { machine: Machine }) =>
 	machine.online ? (
 		<ul className="machine-programs" aria-label="连接状态">
 			{runnerOrder.map((runner) => {
 				const status: ProgramStatus = machine.programs[runner];
-				const facts = programFacts(status);
 				return (
 					<li key={runner} className="program" data-state={status.state}>
 						<span className="program-line">
 							<span className="program-name">{runnerLabels[runner]}</span>
-							<span className="program-state">{programStateLabel(status)}</span>
-							{facts !== null && (
-								<span className="program-detail">{facts}</span>
-							)}
+							<ProgramMarks status={status} />
 						</span>
 						{status.state === "not-ready" && (
 							<span className="program-hint">{status.hint}</span>
@@ -50,7 +105,13 @@ const ProgramStatusList = ({ machine }: { machine: Machine }) =>
 			})}
 		</ul>
 	) : (
-		<p className="machine-wait">连上后会检查 Claude Code、Codex 和 Cursor。</p>
+		<p className="hint-inline machine-wait">
+			<InfoIcon />
+			<span aria-hidden="true">连上后会检查程序</span>
+			<span className="sr-only">
+				连上后会检查 Claude Code、Codex 和 Cursor。
+			</span>
+		</p>
 	);
 
 const revokeErrorText = (error: ClientError) =>
@@ -156,7 +217,12 @@ const MachineList = ({
 			);
 		case "ready":
 			return state.machines.length === 0 ? (
-				<p className="machines-empty">还没有机器。</p>
+				<div className="machines-empty-block">
+					<span className="empty-glyph" aria-hidden="true">
+						<LaptopIcon />
+					</span>
+					<p className="machines-empty">还没有机器</p>
+				</div>
 			) : (
 				<ul className="machines" aria-label="机器">
 					{state.machines.map((machine) => (
@@ -294,13 +360,18 @@ const ReconnectComputer = ({
 	};
 	return (
 		<div className="field">
-			<p className="field-hint">这台电脑的自动连接已经撤销。</p>
+			<p className="hint-inline">
+				<AlertIcon />
+				<span aria-hidden="true">连接已撤销</span>
+				<span className="sr-only">这台电脑的自动连接已经撤销。</span>
+			</p>
 			<button
 				type="button"
 				className="button"
 				disabled={pending}
 				onClick={() => void reconnect()}
 			>
+				<RefreshIcon />
 				{pending ? "正在重新连接…" : "重新连接这台电脑"}
 			</button>
 			{error !== null && (
@@ -321,9 +392,7 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 		<Dialog title="我的机器" onClose={onClose}>
 			<div className="form">
 				<p className="dialog-lead">
-					Agent 可以在你自己的电脑上运行：先在这里添加机器，再在那台电脑上启动
-					Pupa 的机器程序。连上后会检查 Claude Code、Codex 和
-					Cursor，只有显示「可以正常使用」的程序才能添加，也才能被 @。
+					Agent 可在你的电脑上运行。只有「可用」的程序才能被添加和 @。
 				</p>
 				<MachineList
 					state={machines}

@@ -1,4 +1,11 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { PatchContextRequest } from "../shared/api.ts";
 import {
 	type ContextPatch,
@@ -9,7 +16,18 @@ import {
 } from "../shared/context.ts";
 import type { DeliveryId } from "../shared/ids.ts";
 import { api, errorText } from "./api.ts";
-import { agreementSections } from "./context-view.ts";
+import { agreementSections, type SectionId } from "./context-view.ts";
+import {
+	BanIcon,
+	ChatIcon,
+	ChevronIcon,
+	DocumentIcon,
+	FlagIcon,
+	HelpIcon,
+	LockIcon,
+	PencilIcon,
+	TargetIcon,
+} from "./icons.tsx";
 
 type Row = { id: string; value: string };
 
@@ -24,6 +42,13 @@ const listLabels = {
 	decisions: "已经定了",
 	openQuestions: "还没定",
 } as const satisfies Record<ListField, string>;
+
+const sectionIcons = {
+	goal: <TargetIcon />,
+	constraints: <BanIcon />,
+	decisions: <LockIcon />,
+	openQuestions: <HelpIcon />,
+} satisfies Record<SectionId, ReactNode>;
 
 const tooLong = "这条没有写进去。请把每条写在 500 字以内，并且不要超过 40 条。";
 const conflicted =
@@ -63,6 +88,8 @@ export const ContextCard = ({
 	const preview = oneLine(context.focus);
 	const written = preview !== "";
 	const sections = agreementSections(context);
+	const actionLabel = open ? "收起" : written ? "完整约定" : "写一下";
+	const actionTitle = !open && written ? `完整约定 · ${preview}` : actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
 		setError(null);
@@ -226,7 +253,7 @@ export const ContextCard = ({
 					data-empty={written ? "false" : "true"}
 					aria-live="polite"
 				>
-					{written ? preview : "还没有写下眼前这一步"}
+					{written ? preview : "还没写眼前这一步"}
 				</span>
 				<button
 					ref={toggleRef}
@@ -234,15 +261,22 @@ export const ContextCard = ({
 					className="context-compact-action"
 					aria-expanded={open}
 					aria-controls={open ? panelId : undefined}
+					aria-label={actionLabel}
 					disabled={saving}
-					title={written ? preview : undefined}
+					title={actionTitle}
 					onClick={() => {
 						if (saving) return;
 						if (open) closePanel();
 						else openPanel();
 					}}
 				>
-					{open ? "收起" : written ? "完整约定" : "写一下"}
+					{open ? (
+						<ChevronIcon className="icon-up" />
+					) : written ? (
+						<DocumentIcon />
+					) : (
+						<PencilIcon />
+					)}
 				</button>
 			</div>
 			{open && (
@@ -254,12 +288,13 @@ export const ContextCard = ({
 					)}
 					<div className="context-focus-block">
 						<div className="context-section-head">
-							<h2 className="context-label">眼前这一步</h2>
+							<span className="context-label-row">
+								<FlagIcon />
+								<h2 className="context-label">眼前这一步</h2>
+							</span>
 							{editor.kind === "closed" && (
-								<button
-									type="button"
-									className="link-button"
-									aria-label="修改眼前这一步"
+								<EditButton
+									label="修改眼前这一步"
 									onClick={() =>
 										setEditor({
 											kind: "focus",
@@ -267,9 +302,7 @@ export const ContextCard = ({
 											base: context.focus,
 										})
 									}
-								>
-									修改
-								</button>
+								/>
 							)}
 						</div>
 						{editor.kind === "focus" ? (
@@ -296,24 +329,26 @@ export const ContextCard = ({
 								className="context-focus"
 								data-empty={written ? "false" : "true"}
 							>
-								{written ? context.focus : "还没有写下眼前这一步"}
+								{written ? context.focus : "还没写"}
 							</p>
 						)}
 						{!written && (
-							<p className="context-hint">
-								在聊天里发「下一步：…」，也可以在这里改。
+							<p className="hint-inline">
+								<ChatIcon />
+								<span>聊天里发「下一步：…」也可以改</span>
 							</p>
 						)}
 					</div>
 					{sections.map((section) => (
 						<div className="context-section" key={section.id}>
 							<div className="context-section-head">
-								<h2 className="context-label">{section.label}</h2>
+								<span className="context-label-row">
+									{sectionIcons[section.id]}
+									<h2 className="context-label">{section.label}</h2>
+								</span>
 								{editor.kind === "closed" && (
-									<button
-										type="button"
-										className="link-button"
-										aria-label={`修改${section.label}`}
+									<EditButton
+										label={`修改${section.label}`}
 										onClick={() =>
 											setEditor(
 												section.id === "goal"
@@ -333,9 +368,7 @@ export const ContextCard = ({
 														},
 											)
 										}
-									>
-										修改
-									</button>
+									/>
 								)}
 							</div>
 							{editor.kind === "goal" && section.id === "goal" ? (
@@ -432,6 +465,24 @@ export const ContextCard = ({
 		</section>
 	);
 };
+
+const EditButton = ({
+	label,
+	onClick,
+}: {
+	label: string;
+	onClick: () => void;
+}) => (
+	<button
+		type="button"
+		className="link-button is-icon"
+		aria-label={label}
+		title={label}
+		onClick={onClick}
+	>
+		<PencilIcon />
+	</button>
+);
 
 const EditorActions = ({
 	saving,

@@ -32,8 +32,8 @@ const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 		(member) => member.kind === "agent" && !blocked.has(member.id),
 	);
 	return agent === undefined
-		? "写点什么…… 添加 Agent 后，输入 @ 就能把工作交给它"
-		: `输入 @${agent.handle} 把工作交给 ${agent.displayName}，Enter 发送`;
+		? "写点什么… 用 @ 交办"
+		: `用 @${agent.handle} 交办`;
 };
 
 export const Composer = ({
@@ -147,12 +147,13 @@ export const Composer = ({
 		void send();
 	};
 
+	const blockedOrFailed = error !== null || block !== null;
 	const status =
 		error !== null
 			? `没有发出去：${errorText(error)}`
 			: block !== null
 				? block
-				: "Enter 发送 · Shift+Enter 换行 · @ 提及成员";
+				: null;
 
 	return (
 		<div className="composer-frame">
@@ -248,14 +249,29 @@ export const Composer = ({
 				</div>
 				<p
 					id={`${menuId}-status`}
-					className={
-						error === null && block === null
-							? "composer-hint"
-							: "composer-error"
-					}
-					role={error === null && block === null ? undefined : "alert"}
+					className={blockedOrFailed ? "composer-error" : "composer-hint"}
+					role={blockedOrFailed ? "alert" : undefined}
 				>
-					{status}
+					{blockedOrFailed ? (
+						status
+					) : (
+						<>
+							<span className="sr-only">
+								Enter 发送，Shift+Enter 换行，@ 提及成员
+							</span>
+							<span className="composer-hint-row" aria-hidden="true">
+								<span className="hint-chip">
+									<kbd>↵</kbd> 发送
+								</span>
+								<span className="hint-chip">
+									<kbd>⇧↵</kbd> 换行
+								</span>
+								<span className="hint-chip">
+									<kbd>@</kbd> 提及
+								</span>
+							</span>
+						</>
+					)}
 				</p>
 			</form>
 		</div>
