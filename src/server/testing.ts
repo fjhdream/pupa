@@ -35,7 +35,7 @@ import {
 	SignedUpWithInvite,
 	type User,
 } from "../contract/web-api.ts";
-import { createApp, type Limits } from "./app.ts";
+import { type AppOptions, createApp, type Limits } from "./app.ts";
 import { createPasswords, type Passwords } from "./auth.ts";
 import { createLogger } from "./log.ts";
 import { createScriptedRunner } from "./runners/scripted.ts";
@@ -66,6 +66,7 @@ export const startPupa = async ({
 	publicUrl,
 	limits,
 	passwords,
+	contract,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
@@ -74,6 +75,7 @@ export const startPupa = async ({
 	publicUrl?: URL;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
+	contract?: AppOptions["contract"];
 } = {}) => {
 	const logged: LogEntry[] = [];
 	const url = await databaseUrl;
@@ -85,6 +87,7 @@ export const startPupa = async ({
 		publicUrl,
 		limits,
 		passwords,
+		contract,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged, databaseUrl: url };

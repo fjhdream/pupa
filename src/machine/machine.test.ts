@@ -12,6 +12,7 @@ import {
 	runPermissions,
 } from "../contract/permissions.ts";
 import { readyReport } from "../contract/programs.ts";
+import { contractHeader, contractVersion } from "../contract/version.ts";
 import { AgentReadinessList, MachineList, paths } from "../contract/web-api.ts";
 import { createLogger, type Logger } from "../server/log.ts";
 import { RunnerFailedError } from "../server/runner-failure.ts";
@@ -42,6 +43,7 @@ import {
 	tempDir,
 } from "../server/testing.ts";
 import {
+	MachineOutdatedError,
 	MachineReplacedError,
 	MachineTokenRejectedError,
 	maxFrameChars,
@@ -175,6 +177,26 @@ test("a member creates, lists, and revokes their own machines", async (t) => {
 		404,
 		"not_found",
 	);
+});
+
+test("a machine the server no longer serves stops and says to update its code", async (t) => {
+	const sent: Array<string | null> = [];
+	const { connect } = await setUp(t, (request) => {
+		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
+		sent.push(request.headers.get(contractHeader));
+		return Response.json(
+			{ error: { code: "client_outdated", message: "Update Pupa." } },
+			{ status: 426 },
+		);
+	});
+	const lines: string[] = [];
+	const { running } = connect(createScriptedRunner(), {
+		log: createLogger((line) => lines.push(line)),
+	});
+
+	await assert.rejects(running, MachineOutdatedError);
+	assert.deepEqual(sent, [String(contractVersion.machine)]);
+	assert.ok(lines.some((line) => line.includes('"machine.outdated"')));
 });
 
 test("a mention of a machine agent runs on the machine and posts its reply", async (t) => {

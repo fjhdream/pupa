@@ -4,6 +4,16 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { machineApi } from "../contract/machine-api.ts";
+import {
+	type ContractClient,
+	type ContractWindows,
+	contractHeader,
+	contractQuery,
+	contractVersion,
+	skewOf,
+	versionOf,
+} from "../contract/version.ts";
 import {
 	BusyError,
 	createPasswords,
@@ -11,7 +21,11 @@ import {
 	newSetupCode,
 	type Passwords,
 } from "./auth.ts";
-import { createGuard, reachableFromOtherComputers } from "./guard.ts";
+import {
+	createGuard,
+	isMachinePath,
+	reachableFromOtherComputers,
+} from "./guard.ts";
 import { fail, notFound } from "./http.ts";
 import {
 	createLocalComputer,
@@ -52,12 +66,22 @@ export type AppOptions = {
 	passwords?: Passwords;
 	onDatabaseLockLost?: () => void;
 	localComputer?: LocalComputerConfig;
+	contract?: Partial<ContractWindows>;
 };
 
 export type PupaApp = {
 	app: Hono;
 	bindLocalComputer(url: string): void;
 	close(): Promise<void>;
+};
+
+// The oldest page and machine program this server still serves. Raise one
+// only as the last step of a breaking change; see docs/reference.md「契约版本」.
+const oldestAccepted = { web: 1, machine: 1 } as const;
+
+const defaultContract: ContractWindows = {
+	web: { current: contractVersion.web, oldest: oldestAccepted.web },
+	machine: { current: contractVersion.machine, oldest: oldestAccepted.machine },
 };
 
 const webRoot = fileURLToPath(new URL("../../dist/web", import.meta.url));
@@ -187,6 +211,34 @@ const build = async (
 		});
 		if (rejection !== null) {
 			return fail(c, rejection.status, rejection.code, rejection.message);
+		}
+		await next();
+	});
+
+	const contract = { ...defaultContract, ...options.contract };
+	app.use("/api/*", async (c, next) => {
+		const client: ContractClient = isMachinePath(c.req.path)
+			? "machine"
+			: "web";
+		const sent = c.req.header(contractHeader) ?? c.req.query(contractQuery);
+		if (
+			sent === undefined &&
+			client === "machine" &&
+			c.req.path === machineApi.jobs.pattern
+		) {
+			log.warn("machine.contract_missing", {
+				hint: "This machine program is older than contract versions. Update Pupa's code on that computer.",
+			});
+		}
+		if (skewOf(versionOf(sent), contract[client]) === "client-too-old") {
+			return fail(
+				c,
+				426,
+				"client_outdated",
+				client === "machine"
+					? "This machine program is too old for this server. Update Pupa's code on that computer, then start the machine again."
+					: "This page is too old for this server. Refresh the page.",
+			);
 		}
 		await next();
 	});

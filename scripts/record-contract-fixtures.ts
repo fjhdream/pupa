@@ -4,6 +4,7 @@
 // version's samples must stay as they were. Run it after raising a version:
 //   pnpm contract:record
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -241,6 +242,9 @@ try {
 			return;
 		}
 		writeFileSync(file, `${neutral(JSON.stringify(data, null, "\t"))}\n`);
+		execFileSync("pnpm", ["exec", "biome", "format", "--write", file], {
+			stdio: "ignore",
+		});
 		process.stdout.write(`wrote ${file}\n`);
 	};
 	write("web", web);

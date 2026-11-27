@@ -8,6 +8,7 @@ import {
 	type ParamsOf,
 	type ReplyOf,
 } from "../contract/route.ts";
+import { contractHeader, contractVersion } from "../contract/version.ts";
 import { type InviteToken, webApi } from "../contract/web-api.ts";
 
 const UnknownApiError = z.object({
@@ -48,6 +49,28 @@ const readBody = async (response: Response): Promise<unknown> => {
 	}
 };
 
+const versioned = { [contractHeader]: String(contractVersion.web) };
+
+const outdatedListeners = new Set<() => void>();
+let outdated = false;
+
+// The server answers client_outdated once it no longer serves this page's
+// contract version. The page then asks to be refreshed.
+export const onOutdated = (listener: () => void) => {
+	outdatedListeners.add(listener);
+	return () => {
+		outdatedListeners.delete(listener);
+	};
+};
+
+export const isOutdated = () => outdated;
+
+const announceOutdated = () => {
+	if (outdated) return;
+	outdated = true;
+	for (const listener of outdatedListeners) listener();
+};
+
 const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
@@ -58,10 +81,10 @@ const request = async <T>(
 		response = await fetch(
 			path,
 			write === undefined
-				? undefined
+				? { headers: versioned }
 				: {
 						method: write.method,
-						headers: { "content-type": "application/json" },
+						headers: { ...versioned, "content-type": "application/json" },
 						body:
 							write.body === undefined ? undefined : JSON.stringify(write.body),
 					},
@@ -87,6 +110,7 @@ const request = async <T>(
 		};
 	}
 	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+	if (failure.data.error.code === "client_outdated") announceOutdated();
 	return { ok: false, error: { kind: "api", ...failure.data.error } };
 };
 
@@ -182,6 +206,7 @@ const apiErrorText = {
 	stale_context:
 		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",
+	client_outdated: "Pupa 已经更新，请刷新页面。",
 } satisfies Record<ApiErrorCode, string>;
 
 export const errorText = (error: ClientError): string => {

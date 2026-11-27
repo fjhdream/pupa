@@ -16,6 +16,7 @@ export const ApiErrorCode = z.enum([
 	"forbidden_origin",
 	"stale_context",
 	"internal",
+	"client_outdated",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
 

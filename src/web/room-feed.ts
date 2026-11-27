@@ -3,6 +3,7 @@ import type { TimelineEvent } from "../contract/events.ts";
 import type { DeliveryId, UserId } from "../contract/ids.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../contract/room.ts";
 import { pathOf } from "../contract/route.ts";
+import { contractQuery, contractVersion } from "../contract/version.ts";
 import { webApi } from "../contract/web-api.ts";
 import { confirmAccount } from "./api.ts";
 import { readFeedFrame } from "./feed-frame.ts";
@@ -87,7 +88,7 @@ const connect = (id: DeliveryId): (() => void) => {
 
 	const open = () => {
 		const current = new EventSource(
-			`${pathOf(webApi.events, { id })}?after=${cursor}`,
+			`${pathOf(webApi.events, { id })}?after=${cursor}&${contractQuery}=${contractVersion.web}`,
 		);
 		source = current;
 		current.onopen = () => {

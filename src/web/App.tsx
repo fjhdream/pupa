@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import type { DeliveryId } from "../contract/ids.ts";
 import type { Session, User } from "../contract/web-api.ts";
 import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
@@ -7,6 +13,8 @@ import {
 	type ClientError,
 	confirmAccount,
 	errorText,
+	isOutdated,
+	onOutdated,
 	onSessionChanged,
 } from "./api.ts";
 import { InvitePage } from "./InvitePage.tsx";
@@ -96,7 +104,26 @@ const useSession = () => {
 export const App = () => {
 	const { route, go } = useRoute();
 	const { session, reload, signIn, signOut } = useSession();
+	const outdated = useSyncExternalStore(onOutdated, isOutdated);
 
+	if (outdated) {
+		return (
+			<AuthPage
+				title="Pupa 已经更新"
+				lead={
+					<p>这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。</p>
+				}
+			>
+				<button
+					type="button"
+					className="button button-block button-large"
+					onClick={() => window.location.reload()}
+				>
+					刷新页面
+				</button>
+			</AuthPage>
+		);
+	}
 	if (session.state === "loading") return null;
 	if (session.state === "unreachable") {
 		return (
