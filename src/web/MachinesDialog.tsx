@@ -362,8 +362,7 @@ const ReconnectComputer = ({
 		<div className="field">
 			<p className="hint-inline">
 				<AlertIcon />
-				<span aria-hidden="true">连接已撤销</span>
-				<span className="sr-only">这台电脑的自动连接已经撤销。</span>
+				这台电脑的自动连接已经撤销。
 			</p>
 			<button
 				type="button"

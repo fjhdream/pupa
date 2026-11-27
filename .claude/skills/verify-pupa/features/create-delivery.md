@@ -25,10 +25,10 @@ Preconditions:
 
 In every step `dialog` is `page.getByRole("dialog", { name: "新建交付" })`.
 
-- **Open from the main area.** Call `page.goto("/")`, then `page.getByRole("main").getByRole("button", { name: "新建交付" }).click()`. `dialog` appears. On an instance with no deliveries the main area also contains `别人邀请你加入的交付也会出现在这里。`.
+- **Open from the main area.** Call `page.goto("/")`, then `page.getByRole("main").getByRole("button", { name: "新建交付" }).click()`. `dialog` appears. On an instance with no deliveries the main area also contains `和 Agent 一起推进一件事。可以新建，也可以等别人邀请。`.
 - **Open from the sidebar.** Call `page.getByRole("complementary").getByRole("button", { name: "新建交付" }).click()`. `dialog` appears, and `dialog.getByRole("button", { name: "创建交付" })` is disabled.
 - **Fill it.** Call `dialog.getByLabel("标题").fill(title)` and `dialog.getByLabel("交付说明").fill(brief)`. After the title is filled, and while the brief and directory are empty, the dialog shows `眼前这一步` and the title. After a brief that does not open with the title, the preview is the title, a `。`, and the brief. A directory adds `在 <folder name>：` in front and does not show the full path.
-- **Create.** Call `dialog.getByRole("button", { name: "创建交付" }).click()`. The URL matches `/\/d\/dlv_[0-9a-z]{16}$/`. The level 1 heading is the title. The compact row `共享约定` shows that opening step, not `还没有写下眼前这一步`. The timeline shows `Operator 创建了交付`, and its region named `交付说明` holds the brief.
+- **Create.** Call `dialog.getByRole("button", { name: "创建交付" }).click()`. The URL matches `/\/d\/dlv_[0-9a-z]{16}$/`. The level 1 heading is the title. The compact row `共享约定` shows that opening step, not `还没写眼前这一步`. The button's accessible name is `完整约定`. The timeline shows `Operator 创建了交付`, and its region named `交付说明` holds the brief.
 - **Check the list.** `page.getByRole("link", { name: new RegExp(title) })` has `aria-current="page"`. A delivery created later sits above it in the navigation named `交付`.
 - **Reject a directory.** In a newly opened dialog, fill `标题`, fill `工作目录` with `/definitely/not/a/real/dir`, and create. The field has `aria-invalid="true"`, `dialog` contains `找不到这个目录`, and `dialog` stays open. `dialog.getByRole("button", { name: "取消" }).click()` closes it.
 - **Accept a directory.** In a newly opened dialog, fill `标题`, fill `工作目录` with a directory the journey made with `mkdtempSync`, and create. The room opens, and `page.locator(".path")` has a `title` equal to `realpathSync` of that directory.

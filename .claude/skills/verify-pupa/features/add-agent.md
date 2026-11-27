@@ -15,7 +15,7 @@ A person in a delivery adds an agent by giving it a name, a handle to mention it
 ## How to get to it (user POV)
 
 - Choose `添加 Agent` in the room header.
-- In a room with no agent, choose `添加 Agent` in the callout titled `这个交付还没有 Agent`.
+- In a room with no agent, choose `添加 Agent` in the callout titled `还没有 Agent`. The line under it reads `添加后，在消息里写 @claude 即可交办。`.
 
 ## Driving it with pupa-verify
 
@@ -31,7 +31,7 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
 - **Choose Codex.** `dialog.getByRole("radio", { name: "Codex" }).check()` before either field is edited. The name becomes `Codex`, the handle becomes `codex`, and the model becomes `gpt-6.2-sol`. The `服务器` radio is gone, and the dialog says Codex and Cursor cannot be placed on the server. Cursor behaves the same way, with the model `grok-4.7`. A typed handle stays. A typed name stays, and an untyped handle follows that name rather than becoming `codex`.
 - **Return to Claude Code.** `dialog.getByRole("radio", { name: "Claude Code" }).check()`. The model returns to the Claude default. The name returns only when it was never edited. The handle returns only when it was never typed. `服务器` is available again.
 - **Choose a model.** Call `dialog.getByLabel("模型").selectOption({ label: "Haiku 5.5" })`.
-- **Add.** With the name and the handle still at their Claude defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5 · 在服务器上运行`. The callout `这个交付还没有 Agent` is gone. The header button `成员（1）` becomes `成员（2）`.
+- **Add.** With the name and the handle still at their Claude defaults, call `dialog.getByRole("button", { name: "添加 Agent" }).click()`. The dialog closes. The timeline shows `Claude 加入了交付 · Haiku 5.5 · 在服务器上运行`. The heading `还没有 Agent` is gone. The header button `成员（1）` becomes `成员（2）`. The empty-room placeholder `写点什么… 用 @ 交办` becomes `用 @claude 交办`.
 - **See it in the panel.** Call `page.getByRole("button", { name: "成员（2）" }).click()`. `page.getByRole("dialog", { name: "成员" }).getByRole("list", { name: "Agent" }).getByRole("listitem")` has one item that contains `Claude`, `@claude`, `服务器`, and `Haiku 5.5`. `Escape` closes the panel.
 - **Reject a taken handle.** Open the dialog again and add with the defaults. `提及名` has `aria-invalid="true"`, and `dialog` contains `@claude 已经被这个交付的成员占用了`. Filling `提及名` with `claude-2` sets `aria-invalid="false"`. Close with `page.keyboard.press("Escape")`.
 - **Derive the handle.** In a newly opened dialog, call `dialog.getByLabel("名称").fill("Code Reviewer")` before you touch `提及名`. `提及名` becomes `code-reviewer`. After `dialog.getByLabel("提及名").fill("rev")`, changing the name leaves `rev` in place. Close with `page.keyboard.press("Escape")` so the edited agent is not added.
@@ -40,7 +40,7 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })`.
 ## Gotchas
 
 - Only an administrator sees the `服务器` radio, in any delivery they belong to. Operator is the administrator of a verify instance. Everyone else places an agent on one of their own machines, as [Run an agent on a machine](./run-on-a-machine.md) shows.
-- `服务器` needs no consent box. A machine radio does, so a step that picks a machine also ticks the checkbox named `我同意交付里的所有人让它在「<machine>」上运行命令`. The machine's chosen program must already say `可以正常使用`. While it says `正在检查` or `还不能用`, `添加 Agent` stays disabled and the dialog says what to wait for or fix.
+- `服务器` needs no consent box. A machine radio does, so a step that picks a machine also ticks the checkbox named `我同意交付里的所有人让它在「<machine>」上运行命令`. The machine's chosen program must already show `可用`. Its accessible name is still `可以正常使用`. While it shows `检查中` or `还不能用`, `添加 Agent` stays disabled and the dialog says what to wait for or fix. The accessible name of `检查中` is `正在检查`.
 - Adding an agent on the server closes the open invite links of every inviter in the delivery who is not an administrator, as [Invite a member](./invite-a-member.md) shows.
 - The dialog keeps what you typed until it closes. Add the agent the later steps rely on from a newly opened dialog.
 - A room with no agent has two `添加 Agent` buttons, and the dialog's submit button has the same name. Scope each locator to `.room-header`, `.callout`, or the dialog.

@@ -104,6 +104,7 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	await expect(spokenFocus(card)).toHaveAttribute("aria-live", "polite");
 	await expect(spokenFocus(card)).toHaveText(step);
 	await expect(toggle).toHaveAccessibleName("完整约定");
+	await expect(toggle).toHaveAttribute("title", `完整约定 · ${step}`);
 	await expect(card.getByText("还没写眼前这一步")).toHaveCount(0);
 	await expect(card.getByRole("textbox")).toHaveCount(0);
 	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
@@ -113,17 +114,21 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	expect(briefBox.y - (rowBox.y + rowBox.height)).toBeLessThan(40);
 
 	await toggle.click();
-	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	const editFocus = card.getByRole("button", { name: "修改眼前这一步" });
+	await expect(editFocus).toHaveAttribute("title", "修改眼前这一步");
+	await editFocus.click();
 	await card.getByRole("textbox", { name: "眼前这一步" }).fill("");
 	await card.getByRole("button", { name: "保存" }).click();
 	await expect(spokenFocus(card)).toHaveText("还没写眼前这一步");
 	await page.keyboard.press("Escape");
 	await expect(toggle).toHaveAttribute("aria-expanded", "false");
 	await expect(toggle).toHaveAccessibleName("写一下");
+	await expect(toggle).toHaveAttribute("title", "写一下");
 
 	await toggle.click();
 	await expect(toggle).toHaveAttribute("aria-expanded", "true");
 	await expect(toggle).toHaveAccessibleName("收起");
+	await expect(toggle).toHaveAttribute("title", "收起");
 	await expect(card.getByRole("textbox", { name: "眼前这一步" })).toBeFocused();
 	await expect(card.getByRole("heading", { name: "眼前这一步" })).toBeVisible();
 	await expect(card.getByRole("heading", { name: "我们要做" })).toBeVisible();

@@ -32,7 +32,7 @@ Preconditions:
 
 In every step `dialog` is `page.getByRole("dialog", { name: "邀请成员" })`.
 
-- **Open the dialog.** Call `page.getByRole("button", { name: "邀请成员" }).click()`. `dialog` contains `Pupa 不发邮件。生成链接后，由你把链接发给对方。`, and `dialog.getByRole("button", { name: "生成邀请链接" })` is disabled.
+- **Open the dialog.** Call `page.getByRole("button", { name: "邀请成员" }).click()`. `dialog` contains `不发邮件，请把链接发给对方`, and `dialog.getByRole("button", { name: "生成邀请链接" })` is disabled.
 - **Reject a malformed email.** Fill `dialog.getByLabel("邮箱")` with `ben` and click `生成邀请链接`. The field has `aria-invalid="true"`, and `dialog.getByRole("alert")` reads `请输入有效的邮箱地址。`.
 - **Refuse a member.** Fill `邮箱` with `operator@example.com` and click `生成邀请链接`. The alert reads `operator@example.com 已经是这个交付的成员了。`.
 - **Create the link.** Fill `邮箱` with a new email and click `生成邀请链接`. `dialog.getByRole("textbox", { name: "邀请链接" })` has a value that matches `/^http:\/\/127\.0\.0\.1:\d+\/invite\/inv_[A-Za-z0-9_-]{43}$/`, and `dialog` contains `这个链接 7 天内有效，只能由 <email> 使用一次`.
