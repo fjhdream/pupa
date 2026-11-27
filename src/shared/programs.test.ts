@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle, type Member } from "./events.ts";
 import { newId } from "./ids.ts";
+import { defaultClaudePermissions } from "./permissions.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -34,6 +35,7 @@ const agent = (handle: string): Member => ({
 			machineId: newId.machine(),
 			machineName: "笔记本",
 		},
+		permissions: defaultClaudePermissions,
 	},
 });
 

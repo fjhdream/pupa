@@ -18,6 +18,14 @@ import {
 	sep,
 } from "node:path";
 import { z } from "zod";
+import {
+	AllowedDomain,
+	unsandboxedStartupVariables,
+	VariableName,
+	variableNamePattern,
+} from "../../shared/permissions.ts";
+
+export { AllowedDomain, unsandboxedStartupVariables, VariableName };
 
 export type SandboxSettings = {
 	enabled: boolean;
@@ -46,46 +54,6 @@ export const ReadablePath = z
 		path.startsWith("~/") ? join(homedir(), path.slice(2)) : path,
 	)
 	.refine(isAbsolute, "must be an absolute path or start with ~/");
-
-export const AllowedDomain = z
-	.string()
-	.trim()
-	.toLowerCase()
-	.regex(
-		/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$/,
-		"must be a host name such as registry.example.com or *.example.com",
-	);
-
-const variableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-// These execute code before Claude's sandbox or the confinement hook starts.
-// Allowing one would put it back into the process that was stripped of it.
-export const unsandboxedStartupVariables = new Set([
-	"node_options",
-	"node_path",
-	"ld_preload",
-	"ld_library_path",
-	"ld_audit",
-	"dyld_insert_libraries",
-	"dyld_library_path",
-	"dyld_framework_path",
-	"dyld_fallback_library_path",
-	"dyld_fallback_framework_path",
-	"dyld_versioned_library_path",
-	"dyld_versioned_framework_path",
-]);
-
-export const VariableName = z
-	.string()
-	.trim()
-	.regex(
-		variableName,
-		"must be the name of an environment variable such as NPM_TOKEN",
-	)
-	.refine(
-		(name) => !unsandboxedStartupVariables.has(name.toLowerCase()),
-		"cannot be NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable, because those run code before the sandbox",
-	);
 
 export type Isolation = {
 	denyRead: readonly string[];
@@ -301,7 +269,7 @@ export const agentEnvironment = (
 	...Object.fromEntries(
 		Object.entries(env).filter(
 			([name]) =>
-				variableName.test(name) &&
+				variableNamePattern.test(name) &&
 				!proxyVariables.has(name) &&
 				!name.startsWith("PUPA_"),
 		),

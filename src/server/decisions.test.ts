@@ -9,6 +9,10 @@ import {
 	type RunFailure,
 } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+} from "../shared/permissions.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import {
 	abandonUnfinishedRuns,
@@ -190,6 +194,7 @@ test("adding an agent emits its member.joined with its host", () => {
 						machineId: machine.id,
 						machineName: "laptop",
 					},
+					permissions: defaultClaudePermissions,
 				},
 			},
 		},
@@ -236,6 +241,7 @@ test("a codex agent is placed on the caller's machine", () => {
 						machineId: machine.id,
 						machineName: "laptop",
 					},
+					permissions: defaultCodexPermissions,
 				},
 			},
 		},
@@ -268,6 +274,41 @@ test("only an administrator places an agent on the server, whatever their role",
 	assert.equal(bo.role, "member");
 	assert.ok(
 		addAgent(room, { member: bo, isAdmin: true }, onServer, () => undefined).ok,
+	);
+});
+
+test("a loosening permission is stored only after it is confirmed", () => {
+	const request = {
+		handle: Handle.parse("claude"),
+		displayName: "Claude",
+		runner: "claude-code" as const,
+		model: "claude-haiku-5-5" as const,
+		host: { kind: "server" as const },
+		permissions: {
+			...defaultClaudePermissions,
+			permissionMode: "bypassPermissions" as const,
+		},
+	};
+	assert.deepEqual(
+		addAgent(room, { member: ana, isAdmin: true }, request, () => undefined),
+		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
+	);
+	const confirmed = addAgent(
+		room,
+		{ member: ana, isAdmin: true },
+		{ ...request, acceptsRisk: true },
+		() => undefined,
+	);
+	assert.ok(confirmed.ok);
+	assert.equal(confirmed.events[0]?.kind, "member.joined");
+	if (confirmed.events[0]?.kind !== "member.joined") return;
+	assert.equal(confirmed.events[0].member.kind, "agent");
+	if (confirmed.events[0].member.kind !== "agent") return;
+	assert.equal(confirmed.events[0].member.agent.runner, "claude-code");
+	if (confirmed.events[0].member.agent.runner !== "claude-code") return;
+	assert.equal(
+		confirmed.events[0].member.agent.permissions?.permissionMode,
+		"bypassPermissions",
 	);
 });
 

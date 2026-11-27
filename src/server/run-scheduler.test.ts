@@ -8,6 +8,7 @@ import type {
 } from "../shared/events.ts";
 import { Handle } from "../shared/events.ts";
 import { type MemberId, newId, type RunId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import { emptyRoom, reduceRoom } from "../shared/room.ts";
 import { createLogger } from "./log.ts";
 import type { AgentRunner } from "./runs.ts";
@@ -72,6 +73,7 @@ const agent = (id: MemberId, handle: string): AgentMember => ({
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
+		permissions: defaultClaudePermissions,
 	},
 });
 

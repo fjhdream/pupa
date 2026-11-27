@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Email, type User } from "../shared/api.ts";
 import { type AgentHost, Handle, type Member } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import { emptyRoom, type RoomState } from "../shared/room.ts";
 import { invitePermission } from "./invite-permission.ts";
 
@@ -27,7 +28,12 @@ const agentOn = (host: AgentHost): Member => ({
 	kind: "agent",
 	handle: Handle.parse(`a-${newId.member().slice(-8)}`),
 	displayName: "Claude",
-	agent: { runner: "claude-code", model: "claude-haiku-5-5", host },
+	agent: {
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host,
+		permissions: defaultClaudePermissions,
+	},
 });
 
 const room = (...members: Member[]): RoomState => ({ ...emptyRoom, members });

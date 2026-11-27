@@ -125,6 +125,13 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 			runner: "claude-code",
 			model: "claude-haiku-5-5",
 			host: { kind: "server" },
+			permissions: {
+				permissionMode: "auto",
+				permissionPrompts: "none",
+				allowRead: [],
+				allowDomains: [],
+				allowEnv: [],
+			},
 		},
 	});
 	assert.ok(request?.kind === "message.posted");

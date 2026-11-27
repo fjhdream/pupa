@@ -9,6 +9,7 @@ import {
 	type Message,
 } from "../shared/events.ts";
 import { newId } from "../shared/ids.ts";
+import { defaultClaudePermissions } from "../shared/permissions.ts";
 import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
 import { buildRunPrompt } from "./prompt.ts";
 
@@ -29,6 +30,7 @@ const claude: AgentMember = {
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
+		permissions: defaultClaudePermissions,
 	},
 };
 const delivery: Delivery = {

@@ -17,6 +17,11 @@ import {
 	RunId,
 	UserId,
 } from "./ids.ts";
+import {
+	ClaudePermissions,
+	CodexPermissions,
+	CursorPermissions,
+} from "./permissions.ts";
 
 export const Email = z
 	.string()
@@ -125,6 +130,7 @@ const machinePlacement = z.object({
 const addAgentFields = {
 	handle: Handle,
 	displayName: DisplayName,
+	acceptsRisk: z.literal(true).optional(),
 };
 
 export const AddAgentRequest = z.union([
@@ -133,24 +139,28 @@ export const AddAgentRequest = z.union([
 		runner: z.literal("claude-code"),
 		model: ClaudeModel,
 		host: AgentPlacement,
+		permissions: ClaudePermissions.optional(),
 	}),
 	z.object({
 		...addAgentFields,
 		runner: z.literal("codex"),
 		model: CodexModel,
 		host: machinePlacement,
+		permissions: CodexPermissions.optional(),
 	}),
 	z.object({
 		...addAgentFields,
 		runner: z.literal("cursor"),
 		model: CursorModel,
 		host: machinePlacement,
+		permissions: CursorPermissions.optional(),
 	}),
 	z
 		.object({
 			...addAgentFields,
 			model: ClaudeModel,
 			host: AgentPlacement,
+			permissions: ClaudePermissions.optional(),
 		})
 		.strict()
 		.transform((value) => ({ runner: "claude-code" as const, ...value })),
