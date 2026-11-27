@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { paths } from "../src/shared/api.ts";
+import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import {
 	createDelivery,
@@ -137,11 +138,7 @@ test.afterAll(async () => {
 
 test("copying a new machine token and its start command puts them on the clipboard", async () => {
 	await window.goto(origin);
-	await window
-		.getByRole("region", { name: "当前账号" })
-		.getByRole("button", { name: "我的机器" })
-		.click();
-	const dialog = window.getByRole("dialog", { name: "我的机器" });
+	const dialog = await openMachinesDialog(window);
 	await dialog.getByLabel("机器名称").fill("复制用的笔记本");
 	await dialog.getByRole("button", { name: "添加机器" }).click();
 	const token = dialog.getByRole("textbox", { name: "令牌" });

@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Email, type User } from "../shared/api.ts";
@@ -91,9 +91,60 @@ test("an administrator's workspace is the directory the path really points at", 
 
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
+	const place = realpathSync(join(root, "repo", "project"));
+	assert.equal(created.delivery.workspaceDir, place);
 	assert.equal(
-		created.delivery.workspaceDir,
-		realpathSync(join(root, "repo", "project")),
+		rooms.get(created.delivery.id)?.state().context.focus,
+		`在 ${basename(place)}：Through a link`,
+	);
+});
+
+test("creating a delivery writes the current step from the title, the brief, and the directory", async (t) => {
+	const { dataDir, store, rooms } = await open();
+	t.after(() => store.close());
+	const admin = person("ana", true);
+	const project = realpathSync(tempDir());
+	const title = "给 pupa 增加日间夜间模式";
+	const brief = "默认随 system 切换，设置里可以改回手动。";
+
+	const created = await rooms.create(admin, {
+		title,
+		brief,
+		workspaceDir: project,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const room = rooms.get(created.delivery.id);
+	assert.ok(room);
+	assert.equal(
+		room.state().context.focus,
+		`在 ${basename(project)}：${title}。${brief}`,
+	);
+	assert.equal(room.state().context.focus.includes(project), false);
+	assert.equal(room.state().context.goal, "");
+	assert.deepEqual(room.state().context.decisions, []);
+
+	const plain = await rooms.create(person("bo", false), {
+		title: "只有标题",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(plain.ok, true);
+	if (!plain.ok) return;
+	const plainRoom = rooms.get(plain.delivery.id);
+	assert.equal(plainRoom?.state().context.focus, "只有标题");
+	assert.equal(plainRoom?.state().context.focus.includes(dataDir), false);
+
+	const titled = await rooms.create(admin, {
+		title: "只有标题和目录",
+		brief: "",
+		workspaceDir: project,
+	});
+	assert.equal(titled.ok, true);
+	if (!titled.ok) return;
+	assert.equal(
+		rooms.get(titled.delivery.id)?.state().context.focus,
+		`在 ${basename(project)}：只有标题和目录`,
 	);
 });
 

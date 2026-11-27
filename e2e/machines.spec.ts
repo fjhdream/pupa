@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { openAccountMenu } from "./account.ts";
+import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -22,14 +22,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 }) => {
 	const delivery = await createDelivery(request, "在我的电脑上跑");
 	const ben = await people.join(delivery, "Ben Okafor");
-	const openMachines = async () => {
-		await openAccountMenu(ben.page);
-		await ben.page
-			.getByRole("region", { name: "当前账号" })
-			.getByRole("button", { name: "我的机器" })
-			.click();
-		return ben.page.getByRole("dialog", { name: "我的机器" });
-	};
+	const openMachines = () => openMachinesDialog(ben.page);
 
 	const dialog = await openMachines();
 	await expect(dialog).toContainText("还没有机器。");
