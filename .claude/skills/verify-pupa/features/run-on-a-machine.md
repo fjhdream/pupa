@@ -22,7 +22,7 @@ A person adds their own computer as a machine, starts the machine program there 
 Preconditions:
 
 - A room is open that Operator owns, and Ben joined it as [the index](./README.md) describes. `ben` is his page and has no machine.
-- `pupa-verify machine` runs `src/machine/main.ts`. On a scripted instance it puts fake `claude`, `codex`, and `agent` ahead on `PATH`, from `e2e/fake-programs.ts`. Those shims are outside the project directory, under the system temporary directory or `~/.pupa/verify-bin`. The directory is created with mode `0700`, and an existing directory or a symlink is refused. `machine` records the directory it chose, and `stop` removes that directory. `machine` refuses when both sit inside the project. A Codex job finishes with `machineReply` from `e2e/contract.ts` and writes `from-codex.md`. There is no `e2e/machine.ts`.
+- `pupa-verify machine` runs `src/machine/main.ts`. On a scripted instance it puts fake `claude`, `codex`, and `agent` ahead on `PATH`, from `e2e/fake-programs.ts`. Those shims are outside the project directory, under the system temporary directory or `~/.pupa/verify-bin`. The directory is created with mode `0700`. A symlink or another user's directory is refused, and another machine in the run reuses the directory when this user still owns it. `machine` records the directory it chose, and `stop` removes that directory. `machine` refuses when both sit inside the project. A Codex job finishes with `machineReply` from `e2e/contract.ts` and writes `from-codex.md`. There is no `e2e/machine.ts`.
 
 In every step `dialog` is `ben.getByRole("dialog", { name: "我的机器" })`, and `row` is `dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" })`.
 

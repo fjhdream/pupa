@@ -839,7 +839,10 @@ const claimPrivateDir = (dir: string) => {
 	if (above !== tmpdir() && above !== homedir()) {
 		if (!privateDirectory(above, false)) return false;
 	}
-	return privateDirectory(parent, false) && privateDirectory(dir, true);
+	return (
+		privateDirectory(parent, false) &&
+		(privateDirectory(dir, true) || privateDirectory(dir, false))
+	);
 };
 
 export const scriptedProgramDir = (runId: string, project: string) => {

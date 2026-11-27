@@ -304,6 +304,24 @@ test("scripted shims do not follow a prepared symlink", () => {
 	}
 });
 
+test("scripted shims are reused by the next machine in the run", () => {
+	const runId = "20260101010101-51a2";
+	const first = scriptedProgramDir(runId, repo);
+	writeFileSync(join(first, "marker"), "kept");
+	try {
+		const second = scriptedProgramDir(runId, repo);
+		const third = scriptedProgramDir(runId, repo);
+		assert.equal(second, first);
+		assert.equal(third, first);
+		assert.equal(readFileSync(join(first, "marker"), "utf8"), "kept");
+		const stat = lstatSync(first);
+		assert.equal(stat.isSymbolicLink(), false);
+		assert.equal(stat.mode & 0o777, 0o700);
+	} finally {
+		rmSync(first, { recursive: true, force: true });
+	}
+});
+
 test("stop reports a database drop only when it can connect", async () => {
 	const runId = "20260101010101-5701";
 	const runDir = join(repo, ".verify", runId);
