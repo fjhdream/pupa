@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,6 +114,25 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 	assert.equal(noDryRun.code, 1);
 	assert.match(noDryRun.stderr, /has no --dry-run/);
 
+	const unpicked = await command(
+		".claude/skills/verify-pupa/scripts/pupa-verify.ts",
+		["stop", "--dry-run", "--run=nope"],
+	);
+	assert.equal(unpicked.code, 1);
+	assert.match(unpicked.stderr, /not a run id/);
+	const refusedPlan = JSON.parse(unpicked.stdout) as {
+		command: string;
+		dryRun: boolean;
+		changed: boolean;
+		ok: boolean;
+		detail: string;
+	};
+	assert.equal(refusedPlan.command, "stop");
+	assert.equal(refusedPlan.dryRun, true);
+	assert.equal(refusedPlan.changed, false);
+	assert.equal(refusedPlan.ok, false);
+	assert.match(refusedPlan.detail, /not a run id/);
+
 	const runId = "20260101010101-abcd";
 	const runDir = join(repo, ".verify", runId);
 	const dataDir = join(runDir, "data");
@@ -177,6 +197,23 @@ test("pupa-verify names the missing argument and dry-run deletes nothing", async
 		assert.match(selected.checks[0]?.detail ?? "", /not a run id/);
 	} finally {
 		rmSync(runDir, { recursive: true, force: true });
+	}
+});
+
+test("pupa-verify runs when the entry is a symlink", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-verify-"));
+	const link = join(dir, "pupa-verify.ts");
+	symlinkSync(
+		join(repo, ".claude/skills/verify-pupa/scripts/pupa-verify.ts"),
+		link,
+	);
+	try {
+		const help = await command(link, ["--help"]);
+		assert.equal(help.code, 0, help.stderr);
+		assert.match(help.stdout, /pupa-verify <command>/);
+		assert.equal(help.stdout.includes("ok  "), false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
 

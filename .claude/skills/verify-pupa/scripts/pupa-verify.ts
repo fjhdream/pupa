@@ -918,6 +918,14 @@ const stopPlan = (instance: Instance) => ({
 	wouldKeep: rel(artifactsOf(instance.runId)),
 });
 
+const stopSelectionPlan = (detail: string) => ({
+	command: "stop",
+	dryRun: true,
+	changed: false,
+	ok: false,
+	detail,
+});
+
 const stop = async (instance: Instance) => {
 	const machines = await stopMachines(instance.runId);
 	if (instance.stoppedAt === null && isOurs(instance)) {
@@ -961,7 +969,7 @@ const usage = `pupa-verify <command>
   machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
   stop [--run id] [--dry-run]    stop the machines and the instance, save its stored timelines, delete its data and sign-in
 
-stop --dry-run prints one JSON object and deletes nothing. Evidence under .verify/<run>/artifacts stays either way.
+stop --dry-run prints one JSON object and deletes nothing. When it cannot pick one instance, that object has ok false. Evidence under .verify/<run>/artifacts stays either way.
 doctor --json and rooms --json print one JSON object. Other commands print prose.
 launch creates a database and an administrator. It has no --dry-run, because skipping the build would not be the launch you run.
 Pass --help to print this text and do nothing else.`;
@@ -1065,7 +1073,14 @@ const main = async () => {
 		case "machine":
 			return machine(pickInstance(values.run), values.dir);
 		case "stop": {
-			const instance = pickInstance(values.run);
+			let instance: Instance;
+			try {
+				instance = pickInstance(values.run);
+			} catch (error) {
+				if (!(values["dry-run"] && error instanceof Refusal)) throw error;
+				say(JSON.stringify(stopSelectionPlan(error.message), null, 2));
+				throw error;
+			}
 			if (values["dry-run"]) {
 				say(JSON.stringify(stopPlan(instance), null, 2));
 				return;
@@ -1079,8 +1094,7 @@ const main = async () => {
 	}
 };
 
-const entry = process.argv[1];
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
 	main().catch((error: unknown) => {
 		if (!(error instanceof Refusal)) throw error;
 		process.stderr.write(`${error.message}\n`);
