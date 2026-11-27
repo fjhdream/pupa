@@ -15,6 +15,7 @@ const claudeJob = () => ({
 	runId: newId.run(),
 	prompt: "hello",
 	systemPrompt: "",
+	workspaceDir: "/work/delivery",
 	agent: { runner: "claude-code" as const, model: "claude-haiku-5-5" as const },
 });
 
@@ -22,6 +23,7 @@ const codexJob = () => ({
 	runId: newId.run(),
 	prompt: "hello",
 	systemPrompt: "",
+	workspaceDir: "/work/delivery",
 	agent: { runner: "codex" as const, model: "gpt-6.2-sol" as const },
 });
 

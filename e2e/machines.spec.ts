@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
@@ -39,7 +39,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	);
 	await expect(command).not.toContainText(token);
 	await expect(dialog).toContainText(
-		"在那台电脑上进入 Agent 要工作的目录，运行下面的命令。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
+		"在那台电脑上运行下面的命令。Agent 在交付的工作目录里工作，这个目录要在那台电脑上。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
 	);
 	await expect(dialog).toContainText(
 		"程序显示 Machine token 时，粘贴下面的令牌并按回车。",
@@ -90,7 +90,7 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
-	).toHaveAccessibleDescription(/可以正常使用.*在启动机器程序的目录里工作/);
+	).toHaveAccessibleDescription(/可以正常使用.*在这个交付的工作目录里工作/);
 	await expect(addAgent).toContainText(
 		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Codex 额度。",
 	);
@@ -127,9 +127,15 @@ test("a member runs an agent on their own machine, and a stopped machine fails t
 		await expect(timeline(viewer)).toContainText(e2e.machineReply);
 	}
 	await shot(page, "machines-05-ana-sees-the-machine-run");
+	if (delivery.workspaceDir === null) {
+		throw new Error("The delivery has no workspace directory.");
+	}
 	expect(
-		readFileSync(join(machine.projectDir, e2e.machineFile.name), "utf8"),
+		readFileSync(join(delivery.workspaceDir, e2e.machineFile.name), "utf8"),
 	).toBe(e2e.machineFile.text);
+	expect(existsSync(join(machine.projectDir, e2e.machineFile.name))).toBe(
+		false,
+	);
 
 	await machine.stop();
 	expect(machine.output()).not.toContain("ELIFECYCLE");

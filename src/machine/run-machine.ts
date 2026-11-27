@@ -343,7 +343,7 @@ export const runMachine = async ({
 			{
 				prompt: job.prompt,
 				systemPrompt: job.systemPrompt,
-				workspaceDir,
+				workspaceDir: job.workspaceDir,
 				model: job.agent.model,
 				signal: jobSignal,
 			},

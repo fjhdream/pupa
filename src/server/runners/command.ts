@@ -15,8 +15,13 @@ import {
 	relative,
 	resolve,
 } from "node:path";
+import { RunnerFailedError } from "../runner-failure.ts";
 import type { RunRequest } from "../runs.ts";
-import { scratchDirFor, unsandboxedStartupVariables } from "./confine.ts";
+import {
+	blockedLaunchRoots,
+	scratchDirFor,
+	unsandboxedStartupVariables,
+} from "./confine.ts";
 
 const stderrLimit = 8_000;
 const summaryLength = 160;
@@ -54,6 +59,38 @@ export const clipSummary = (text: string) => {
 export type CliRunnerOptions = {
 	command?: string;
 	run?: CommandRun;
+	env?: NodeJS.ProcessEnv;
+	pathBase?: string;
+};
+
+// Relative PATH entries are resolved from pathBase, the directory the machine
+// program started in, so they name the same file the probe ran. Programs that
+// resolve inside the delivery directory are still skipped.
+export const launchOutsideWorkspace = (
+	command: string,
+	workspaceDir: string,
+	env: NodeJS.ProcessEnv,
+	program: string,
+	pathBase = workspaceDir,
+): { command: string; env: NodeJS.ProcessEnv; blocked: readonly string[] } => {
+	const blocked = blockedLaunchRoots(workspaceDir);
+	const looked = lookupCommand(command, pathBase, env, blocked);
+	if (looked.kind === "blocked") {
+		throw new RunnerFailedError({
+			reason: "agent",
+			detail: `PATH 上先找到的 ${command} 在工作目录或 Agent 的临时目录里，Pupa 不会运行它。请把 ${program} 装到这些目录以外，然后再 @ 它一次。`,
+		});
+	}
+	if (looked.kind === "missing") {
+		const missing = new Error(`spawn ${command} ENOENT`);
+		(missing as NodeJS.ErrnoException).code = "ENOENT";
+		throw missing;
+	}
+	return {
+		command: looked.path,
+		env: envWithSafePath(env, workspaceDir, blocked),
+		blocked,
+	};
 };
 
 export const finishCli = (
