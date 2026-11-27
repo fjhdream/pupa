@@ -368,6 +368,8 @@ const examine = async (instance: Instance): Promise<Check[]> => {
 	];
 };
 
+class ReportedRefusal extends Refusal {}
+
 const report = (checks: Check[], json = false) => {
 	const ok = checks.every((check) => check.ok);
 	if (json) say(JSON.stringify({ ok, checks }, null, 2));
@@ -379,11 +381,16 @@ const report = (checks: Check[], json = false) => {
 	return ok;
 };
 
+const jsonCheck = (name: string, detail: string) =>
+	JSON.stringify({ ok: false, checks: [{ name, ok: false, detail }] }, null, 2);
+
 const requireHealthy = async (instance: Instance, json = false) => {
 	const checks = await examine(instance);
 	if (!checks.every((check) => check.ok)) {
 		report(checks, json);
-		throw new Refusal("The instance failed the doctor. It was not driven.");
+		throw new ReportedRefusal(
+			"The instance failed the doctor. It was not driven.",
+		);
 	}
 	await signInAgain(instance);
 };
@@ -683,39 +690,43 @@ export const deliveryListOutcome = (status: number, body: unknown) => {
 };
 
 const rooms = async (instance: Instance, json: boolean) => {
-	await requireHealthy(instance, json);
-	const listed = await get(
-		`${instance.url}${paths.deliveries}`,
-		asAdmin(instance.runId),
-	);
-	let body: unknown;
 	try {
-		body = await listed.json();
-	} catch {
-		body = undefined;
-	}
-	const outcome = deliveryListOutcome(listed.status, body);
-	if (!outcome.ok) {
-		if (json) {
-			say(
-				JSON.stringify(
-					{
-						ok: false,
-						checks: [{ name: "deliveries", ok: false, detail: outcome.detail }],
-					},
-					null,
-					2,
-				),
+		await requireHealthy(instance, json);
+		let listed: Response;
+		try {
+			listed = await get(
+				`${instance.url}${paths.deliveries}`,
+				asAdmin(instance.runId),
 			);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			if (json) say(jsonCheck("deliveries", detail));
+			throw new ReportedRefusal(`Could not read the delivery list. ${detail}`);
 		}
-		throw new Refusal(outcome.detail);
-	}
-	if (json) {
-		say(JSON.stringify({ deliveries: outcome.deliveries }, null, 2));
-		return;
-	}
-	for (const delivery of outcome.deliveries) {
-		say(`${delivery.route}  ${delivery.title}`);
+		let body: unknown;
+		try {
+			body = await listed.json();
+		} catch {
+			body = undefined;
+		}
+		const outcome = deliveryListOutcome(listed.status, body);
+		if (!outcome.ok) {
+			if (json) say(jsonCheck("deliveries", outcome.detail));
+			throw new ReportedRefusal(outcome.detail);
+		}
+		if (json) {
+			say(JSON.stringify({ deliveries: outcome.deliveries }, null, 2));
+			return;
+		}
+		for (const delivery of outcome.deliveries) {
+			say(`${delivery.route}  ${delivery.title}`);
+		}
+	} catch (error) {
+		if (!json || error instanceof ReportedRefusal) throw error;
+		const detail = error instanceof Error ? error.message : String(error);
+		say(jsonCheck("rooms", detail));
+		if (error instanceof Refusal) throw error;
+		throw new Refusal(detail);
 	}
 };
 
