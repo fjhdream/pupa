@@ -42,7 +42,7 @@ In every step `composer` is `page.getByRole("textbox", { name: "消息" })`, `me
 
 ## Gotchas
 
-- Enter picks from the menu while the menu is open. A composer that holds only `@claude` has the menu open, so the first Enter inserts the handle and sends nothing. Put text after the handle before you press Enter.
+- Enter and `Shift+Enter` both pick from the menu while the menu is open. A composer that holds only `@claude` has the menu open, so the first Enter inserts the handle and sends nothing. Put text after the handle before you press Enter.
 - `Escape` keeps the menu closed while the query still starts with the dismissed text, for example typing more letters after `@cl`. Shortening that query, such as back to `@c`, opens the menu on that edit. Clearing the composer waits for the next `@`. Run the `Escape` step after the steps that pick from the menu.
 - `composer.fill()` replaces the text in one step. Use `pressSequentially()` when the step under test is typing.
 - A handle the room does not know, such as `@zz`, stays plain text and opens no menu.

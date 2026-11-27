@@ -10,7 +10,7 @@ A message that mentions agents groups every run it starts under that message, on
 - `run-reply` shows the agent's reply in its row while the group is still working, and above the summary once every run has settled.
 - `run-stop` ends a queued or running run as `已停止` with no reply.
 - `run-failure` shows a failed run's error text without opening the summary or the steps. While another run in the group is still going, that text sits in the row.
-- `run-failed-step` marks a finished row that had a refused or failed step with `N 步失败`. The group's summary adds `N 步失败` only when no row's outcome is failed. A failed run's summary says `N 失败` and does not repeat `N 步失败`.
+- `run-failed-step` marks a finished row that had a refused or failed step with `N 步失败`. The group's summary adds `N 步失败` only when no row's outcome is failed. A failed run's group summary says `N 失败` and does not repeat `N 步失败`. The failed row's own button still does, as in `Claude 运行失败 · 2 步 · 不到 1 秒 · 1 步失败`.
 - `run-queue` holds a second run for a busy agent as `排队中` and starts it when the first ends. A second message is its own group.
 
 ## How to get to it (user POV)
@@ -41,7 +41,8 @@ In every step `group` is `page.getByRole("region", { name: /^\d+ 个 Agent/ })`,
 ## Gotchas
 
 - `run` matches every open row in the room. A collapsed group does not contain its rows. With more than one open row, select with `.nth()` or `.last()`.
-- The scripted agent stays `running` for about 5 seconds. It pauses 700 ms before each of six steps and once more before the reply. Click `停止` as soon as the row is `running`.
+- The default scripted run stays `running` for about 5 seconds. It pauses 700 ms before each of its six step events, which the card counts as `4 步`, and once more before the reply. A `#让它失败` run ends after about 0.7 seconds, and a `#拒绝一步` run ends at once. Click `停止` as soon as the row is `running`.
+- A scripted stop ends the run within a moment, so `正在停止…` can vanish before an `expect` sees it. Watch for it with a `MutationObserver` set up before the click, as `clickStop` in `e2e/room.ts` does.
 - An expanded row repeats the reply as its last step. Scope a reply assertion to `article[data-author="agent"]`. Once the group has settled, that article sits above the summary, not inside the row.
 - The summary button's name carries the step count and the duration. Match it with a pattern.
 - An agent on a machine runs there, and its card fails when the machine is not connected. [Run an agent on a machine](./run-on-a-machine.md) covers that card.

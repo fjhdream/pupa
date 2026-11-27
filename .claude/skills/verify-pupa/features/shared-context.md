@@ -61,13 +61,13 @@ Preconditions:
 In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
 
 - **Opening step.** Open a new delivery. The compact row shows a step summarized from the title, the brief, and the chosen directory's folder name. The button is `完整约定`. It does not show the server path or `还没有写下眼前这一步`.
-- **Empty.** Clear that step. The row shows `共享约定`, `还没有写下眼前这一步`, and the button `写一下` with `aria-expanded="false"`. It is one line. Headings such as `我们要做` are absent, and there is no text field.
+- **Empty.** Clear that step, then choose `收起`, because saving leaves the panel open. The row shows `共享约定`, `还没有写下眼前这一步`, and the button `写一下` with `aria-expanded="false"`. It is one line. Headings such as `我们要做` are absent, and there is no text field.
 - **Written.** On the filled agreement, the row shows the focus and the button `完整约定` with `aria-expanded="false"`. It does not show `与此相关` or `另有`.
 - **Expand.** Click `写一下` on an empty agreement. The focus field is ready to edit, and headings `眼前这一步`, `我们要做`, `不能做`, `已经定了`, and `还没定` are visible. Esc closes the editor and leaves the panel open. Esc again, or `收起`, returns to the row. Click `完整约定` on the filled agreement. The same headings are visible and the focus is not in an editor. `收起` or Esc returns to the row.
 - **Edit.** On the filled agreement, click `完整约定`, then `修改眼前这一步`, fill `先写内测公告`, and click `保存`. The row shows that sentence. A second page of the room shows it on its own row. The same path edits `不能做`.
 - **Next step.** Send `下一步：核对内测名单`. The row's focus becomes that sentence. After expanding, `已经定了` also contains the previous focus.
 - **Agent.** Send `@claude #读约定`. The reply contains `我看到的眼前这一步：` and the focus. Send `@claude #更新约定`. The card's focus becomes `给内部 20 人发使用说明`, the reply does not show `pupa-context`, and the previous focus is under `已经定了`. A second page shows the new focus. `@reviewer #读约定` replies with that new focus.
-- **Proof.** Call `evidence()` on the compact row, the opened agreement, and after a patch. `pupa-verify timeline <delivery id>` shows `context.patched` for each edit, chat step, and agent patch, and does not add a timeline row for it.
+- **Proof.** Call `evidence()` on the compact row, the opened agreement, and after a patch. `pupa-verify timeline <delivery id>` shows `context.patched` for the opening step, each edit, chat step, and agent patch, and does not add a timeline row for it.
 
 ## Gotchas
 
