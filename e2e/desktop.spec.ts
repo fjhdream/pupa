@@ -14,7 +14,10 @@ import {
 } from "@playwright/test";
 import { z } from "zod";
 import { paths } from "../packages/contract/src/web-api.ts";
-import { createTestDatabase } from "../src/server/test-postgres.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+} from "../src/server/test-postgres.ts";
 import { accountMenu, openAccountMenu, openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import {
@@ -134,6 +137,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
 	await desktop?.close();
 	if (shared !== undefined) await removeDir(shared.dir);
+	await stopTestPostgres();
 });
 
 test("opening the app connects this computer and checks its programs", async ({
