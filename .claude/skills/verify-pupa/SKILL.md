@@ -34,6 +34,7 @@ Each launch is a separate instance with its own port and data. When several run,
 
 ```sh
 pupa-verify doctor
+pupa-verify doctor --json
 ```
 
 Read-only. It passes when the process is the one this run started, the URL serves the API and the client, and both the source and the built client are the ones the instance was launched from. It also says whether the saved sign-in still works. `drive`, `snapshot`, `rooms`, `timeline`, and `machine` run it first, refuse a failing instance, and sign Operator in again when a journey ended that session.
@@ -63,7 +64,7 @@ execFileSync(
 );
 ```
 
-`machine [--dir <project directory>]` reads a token from the `我的机器` dialog on its standard input, starts the machine program against the instance, writes the token to the program's standard input, and returns when that program has reported which of Claude Code, Codex, and Cursor are usable. No token is ever in a command line. Call it from the journey that read the token, as `together.template.spec.ts` does. A token typed into a shell command, even piped, sits in that shell's command line. A scripted instance runs `e2e/machine.ts`, which reports all three programs ready and answers every job with a fixed reply. A live instance runs `src/machine/main.ts`, which probes the `claude`, `codex`, and `agent` commands on that computer's PATH and runs the same command the probe accepted. A different `claude` earlier on PATH is the Claude Code that runs. Real Claude Code runs only when that probe says `claude` is usable. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`.
+`machine [--dir <project directory>]` reads a token from the `我的机器` dialog on its standard input, starts the machine program against the instance, writes the token to the program's standard input, and returns when that program has reported which of Claude Code, Codex, and Cursor are usable. No token is ever in a command line. Call it from the journey that read the token, as `together.template.spec.ts` does. A token typed into a shell command, even piped, sits in that shell's command line. Both modes run `src/machine/main.ts`. A scripted instance puts fake `claude`, `codex`, and `agent` commands ahead on `PATH`, from `e2e/fake-programs.ts`. The shims are written outside the project, under the system temporary directory or `~/.pupa/verify-bin`, and that directory is recorded for the run. The directory is created with mode `0700`. A symlink or another user's directory is refused. Another machine in the run reuses the directory when this user still owns it. `stop` removes the recorded directory. When both of those sit inside the project, `machine` refuses and names a `--dir` that contains neither. Claude Code and Codex report ready. Cursor reports that it is not logged in. A Codex job replies with `machineReply` from `e2e/contract.ts` and writes `from-codex.md`. A live instance probes the `claude`, `codex`, and `agent` commands already on that computer's PATH and runs the same command the probe accepted. A different `claude` earlier on PATH is the Claude Code that runs. Real Claude Code runs only when that probe says `claude` is usable. Without `--dir`, the project directory is `.verify/<run>/machines/<nn>/project`.
 
 ## Evidence
 
@@ -86,9 +87,10 @@ Proof standards for Pupa:
 
 ```sh
 pupa-verify stop
+pupa-verify stop --dry-run
 ```
 
-`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory and `admin.json`. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
+`stop` stops every machine this run started, then the server, reads every delivery's timeline from its database into the artifacts, and deletes the data directory and `admin.json`. `stop --dry-run` prints one JSON object that names those steps and deletes nothing. When `--run` does not name one instance, that object has `ok: false` and names the refusal. `wouldDropDatabase` is true only when the instance has a database and `DATABASE_URL` is still a postgres URL. `doctor --json` and `rooms --json` print one JSON object. When the instance fails the doctor, `--run` does not name one running instance, the instance record is unreadable, sign-in cannot be restored, the delivery list cannot be read, or that list is not the expected JSON, `rooms --json` and `doctor --json` print one check object and the refusal stays on standard error. The other commands print prose. `launch` has no `--dry-run`. It identifies the server by the recorded pid and by the run id on its command line, and each machine by a process title that carries the run id. A run still in flight ends as `cancelled`, because the server cancels it on shutdown. Run `stop` after a failed journey too.
 
 The artifacts, the machine directories, `instance.json`, and `server.log` stay in `.verify/<run>/`. `.verify/` is ignored by git. A journey's screenshots, ARIA snapshots, and `trace.zip` can show the instance's invite links, machine tokens, temporary passwords, and session cookies. None of them works after `stop`, because the database that would accept them is gone.
 

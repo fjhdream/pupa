@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { catalog, check, groups, help, isCommand } from "./catalog.ts";
+import {
+	catalog,
+	check,
+	groups,
+	help,
+	helpTopic,
+	isCommand,
+} from "./catalog.ts";
 
 test("a command rejects the wrong number of arguments with its usage", () => {
 	assert.equal(check("press", ["Enter"], {}), null);
@@ -24,4 +31,37 @@ test("help lists every command under its group", () => {
 		assert.ok(isCommand(name));
 		assert.ok(text.includes(entry.usage), entry.usage);
 	}
+	assert.match(text, /help <command>/);
+	assert.match(text, /--json/);
+	assert.match(text, /--dry-run/);
+});
+
+test("only a command that destroys state accepts --dry-run", () => {
+	for (const [name, entry] of Object.entries(catalog)) {
+		assert.equal(
+			entry.flags.some((flag) => flag === "dry-run"),
+			entry.effect === "destroy",
+			name,
+		);
+	}
+});
+
+test("help for one command says what to do when it fails", () => {
+	const cleanup = helpTopic("cleanup");
+	const send = helpTopic("send");
+	const group = helpTopic("inspection");
+	assert.match(cleanup ?? "", /--dry-run/);
+	assert.match(cleanup ?? "", /change nothing/);
+	assert.match(send ?? "", /no --dry-run/);
+	assert.match(send ?? "", /snapshot/);
+	assert.match(group ?? "", /snapshot/);
+	assert.equal(helpTopic("nope"), null);
+});
+
+test("a missing argument names the help command to run", () => {
+	assert.match(check("press", [], {}) ?? "", /pupa-ctl help press/);
+	assert.match(
+		check("send", ["hi"], { "dry-run": true }) ?? "",
+		/does not take --dry-run/,
+	);
 });

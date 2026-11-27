@@ -126,7 +126,7 @@ export const deliveryRoutes = (
 								c,
 								400,
 								"workspace_not_a_directory",
-								"workspaceDir must be an absolute path to an existing directory.",
+								"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
 							)
 						: refuse(c, created.rejection);
 				}
@@ -278,7 +278,7 @@ export const deliveryRoutes = (
 						c,
 						400,
 						"invalid_request",
-						"That agreement patch does not apply.",
+						"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
 					);
 				}
 				for (const event of decision.events) {
@@ -312,13 +312,13 @@ export const deliveryRoutes = (
 								c,
 								409,
 								"stale_context",
-								"The agreement changed before this edit was saved.",
+								"The agreement changed before this edit was saved. Read the agreement again and send the patch with that base.",
 							)
 						: fail(
 								c,
 								400,
 								"invalid_request",
-								"That agreement patch does not apply.",
+								"That agreement patch does not apply. Send a non-empty patch, and include the current value of each field you change as base.",
 							);
 				}
 				return c.body(null, 204);

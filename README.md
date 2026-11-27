@@ -127,6 +127,8 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 `--dir` 可以不写。这时 Agent 在你运行命令的目录里工作。`--dir` 的相对路径也从这个目录算起。也可以用环境变量 `PUPA_SERVER` 和 `PUPA_MACHINE_DIR` 代替 `--server` 和 `--dir`。
 
+`--help` 只打印用法。`--dry-run` 检查地址和目录，打印一份 JSON，不读取令牌，也不连接。
+
 `--server` 要写 Pupa 的最终地址。机器程序不跟随重定向。地址被重定向时，例如反向代理把 `http://` 转到 `https://`，程序连不上。日志里的 `machine.connect_failed` 写着 `unexpected redirect`。
 
 机器程序要一直开着。连接断开后，它会自己重连，并重新检查程序。机器离线时，@ 它上面的 Agent 会让这次运行失败。运行卡片上写着机器没有连接。重新启动机器程序后再 @ 一次即可。

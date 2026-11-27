@@ -1,6 +1,6 @@
 # What a member may see and do
 
-A member is a person who joined a delivery through an invite. They see only the deliveries they belong to, and in those rooms they send messages and assign work like the owner. They cannot place an agent on the server, and, unless they are the administrator, they cannot invite people or choose a working directory.
+A member is a person who joined a delivery through an invite. They see only the deliveries they belong to, and in those rooms they send messages and assign work like the owner. A member who is not an administrator cannot place an agent on the server or choose a working directory. That member can invite only while they own the delivery and it has no agent on the server. An administrator can place an agent on the server. An administrator can invite in someone else's delivery only after that delivery has an agent on the server.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ A member is a person who joined a delivery through an invite. They see only the 
 - `member-owner-note` tells an owner who is not an administrator, in the member panel, why `邀请成员` went away when an agent on the server joined.
 - `member-no-server` offers a member only their own machines under `运行位置`.
 - `member-no-workspace` hides `工作目录` from everyone but the administrator.
-- `member-assign` lets a member assign work to any agent in the room, including one on the server.
+- `member-assign` lets a member assign work to an agent on the server, and to a machine agent whose program says `可以正常使用`. A machine agent that is still being checked, or is not ready, is refused.
 - `member-panel` lists people and agents under the header's `成员（N）` button, with the owner, the viewer, and each agent's host and model.
 
 ## How to get to it (user POV)

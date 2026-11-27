@@ -36,6 +36,8 @@ export const booleanFlags = [
 	"runs",
 	"dom",
 	"accept-room-commands",
+	"dry-run",
+	"help",
 ] as const;
 
 export type FlagName =
@@ -54,12 +56,17 @@ export const groups = [
 ] as const;
 type Group = (typeof groups)[number];
 
+export type Effect = "read" | "local" | "navigate" | "write" | "destroy";
+
 type Entry = {
 	group: Group;
 	usage: string;
 	summary: string;
 	args: readonly [least: number, most: number];
 	flags: readonly FlagName[];
+	effect: Effect;
+	instead: string;
+	note?: string;
 };
 
 const any = Number.POSITIVE_INFINITY;
@@ -71,6 +78,8 @@ export const catalog = {
 		summary: "what the session targets and what the page shows now",
 		args: [0, 0],
 		flags: ["json"],
+		effect: "read",
+		instead: "Run `pupa-ctl doctor` when the session does not answer.",
 	},
 	snapshot: {
 		group: "Inspection",
@@ -78,6 +87,9 @@ export const catalog = {
 		summary: "ARIA tree of the page or of one element",
 		args: [0, 1],
 		flags: [],
+		effect: "read",
+		instead:
+			"Omit the selector for the whole page, or pass one that a previous snapshot printed.",
 	},
 	screenshot: {
 		group: "Inspection",
@@ -85,6 +97,8 @@ export const catalog = {
 		summary: "save a PNG in the session's artifacts and print its path",
 		args: [0, 1],
 		flags: ["full", "name"],
+		effect: "local",
+		instead: "Pass `--name <label>` and read the path the command prints.",
 	},
 	components: {
 		group: "Inspection",
@@ -92,6 +106,9 @@ export const catalog = {
 		summary: "React component tree under an element, with its owner chain",
 		args: [0, 1],
 		flags: ["depth", "dom"],
+		effect: "read",
+		instead:
+			"Pass a selector from `snapshot`. On an attached built client the names are minified.",
 	},
 	home: {
 		group: "Navigation",
@@ -99,6 +116,9 @@ export const catalog = {
 		summary: "open the start page",
 		args: [0, 0],
 		flags: [],
+		effect: "navigate",
+		instead:
+			"Run `pupa-ctl info` and read the page URL if the room stays open.",
 	},
 	open: {
 		group: "Navigation",
@@ -106,6 +126,8 @@ export const catalog = {
 		summary: "open a route of the app, such as /d/<dlv_id> or /invite/<token>",
 		args: [1, 1],
 		flags: [],
+		effect: "navigate",
+		instead: "Pass a path such as `/d/<dlv_id>` or `/invite/<token>`.",
 	},
 	"new-delivery": {
 		group: "Navigation",
@@ -113,6 +135,9 @@ export const catalog = {
 		summary: "create a delivery through the dialog and open its room",
 		args: [0, 0],
 		flags: ["title", "brief", "workspace"],
+		effect: "write",
+		instead:
+			"Pass `--title`. A line that starts with `dialog:` means the dialog is still open. Run `pupa-ctl snapshot`.",
 	},
 	"select-delivery": {
 		group: "Navigation",
@@ -120,6 +145,9 @@ export const catalog = {
 		summary: "open a delivery's room",
 		args: [1, any],
 		flags: [],
+		effect: "navigate",
+		instead:
+			"When several titles match, the command lists their ids. Pass one id.",
 	},
 	"add-agent": {
 		group: "Navigation",
@@ -129,6 +157,9 @@ export const catalog = {
 			"add an agent to the open room. --model is haiku, sonnet, opus or fable. --on is server or a machine's name, and a machine needs --accept-room-commands",
 		args: [0, 0],
 		flags: ["name", "handle", "model", "on", "accept-room-commands"],
+		effect: "write",
+		instead:
+			"Pass `--accept-room-commands` for a machine. If the dialog refuses, run `pupa-ctl snapshot` and read it.",
 	},
 	"sign-in": {
 		group: "People",
@@ -136,6 +167,9 @@ export const catalog = {
 		summary: "sign in from the sign-in screen",
 		args: [1, 1],
 		flags: ["password"],
+		effect: "write",
+		instead:
+			"Pass the email. The password is `pupa-ctl-password` unless you pass `--password`.",
 	},
 	"sign-out": {
 		group: "People",
@@ -143,6 +177,8 @@ export const catalog = {
 		summary: "sign out with the sidebar's 退出登录",
 		args: [0, 0],
 		flags: [],
+		effect: "write",
+		instead: "Run `pupa-ctl sign-in <email>` to sign that account in again.",
 	},
 	invite: {
 		group: "People",
@@ -150,6 +186,9 @@ export const catalog = {
 		summary: "invite an email to the open room and print the invite link",
 		args: [1, 1],
 		flags: [],
+		effect: "write",
+		instead:
+			"The room header has to show 邀请成员. Run `pupa-ctl snapshot` and read the header.",
 	},
 	join: {
 		group: "People",
@@ -158,29 +197,41 @@ export const catalog = {
 			"open an invite link, create the account or sign in, and join. An attached session needs --password",
 		args: [1, 1],
 		flags: ["name", "password"],
+		effect: "write",
+		instead:
+			"Pass the link that `invite` printed. An attached session also needs `--password`.",
 	},
 	"change-password": {
 		group: "People",
-		usage: "change-password <new password> [--password current]",
+		usage: "change-password <new password> [--password current] [--dry-run]",
 		summary: "change the signed-in account's password in 修改密码",
 		args: [1, 1],
-		flags: ["password"],
+		flags: ["password", "dry-run"],
+		effect: "destroy",
+		instead:
+			"Pass the new password, and `--password` when the current one is not `pupa-ctl-password`. Pass `--dry-run` before you change it.",
 	},
 	"reset-password": {
 		group: "People",
-		usage: "reset-password <email>",
+		usage: "reset-password <email> [--dry-run]",
 		summary:
 			"as the administrator, reset an account's password in 用户 and print the temporary one",
 		args: [1, 1],
-		flags: [],
+		flags: ["dry-run"],
+		effect: "destroy",
+		instead:
+			"Sign in as the administrator. The email has to belong to an account. Pass `--dry-run` before you reset it.",
 	},
 	"revoke-machines": {
 		group: "People",
-		usage: "revoke-machines <email>",
+		usage: "revoke-machines <email> [--dry-run]",
 		summary:
 			"as the administrator, revoke every machine of an account in 用户 and print how many",
 		args: [1, 1],
-		flags: [],
+		flags: ["dry-run"],
+		effect: "destroy",
+		instead:
+			"Sign in as the administrator. This does not remove agents from deliveries. Pass `--dry-run` before you revoke.",
 	},
 	scroll: {
 		group: "Navigation",
@@ -188,6 +239,8 @@ export const catalog = {
 		summary: "scroll the timeline, or bring an element into view",
 		args: [1, 1],
 		flags: ["by"],
+		effect: "navigate",
+		instead: "Pass `top`, `bottom`, `up`, `down`, or a selector.",
 	},
 	send: {
 		group: "Interaction",
@@ -195,6 +248,9 @@ export const catalog = {
 		summary: "send a message from the composer, optionally wait for its runs",
 		args: [1, any],
 		flags: ["wait", "timeout"],
+		effect: "write",
+		instead:
+			"A line that starts with `dialog:` or `alert:` means the message was not sent. Run `pupa-ctl snapshot`. On `--live`, a send spends credits. Use a scripted session unless you mean that.",
 	},
 	click: {
 		group: "Interaction",
@@ -202,6 +258,9 @@ export const catalog = {
 		summary: "click the first element a selector matches",
 		args: [1, 1],
 		flags: [],
+		effect: "write",
+		instead:
+			"Prefer `aria-click <role> <name>`. Take the selector from `snapshot`.",
 	},
 	"click-xy": {
 		group: "Interaction",
@@ -209,6 +268,9 @@ export const catalog = {
 		summary: "click a viewport coordinate",
 		args: [2, 2],
 		flags: [],
+		effect: "write",
+		instead:
+			"Prefer `aria-click`. A coordinate changes when the window size changes.",
 	},
 	"aria-click": {
 		group: "Interaction",
@@ -216,6 +278,9 @@ export const catalog = {
 		summary: "click by role and accessible name",
 		args: [2, any],
 		flags: ["exact", "nth"],
+		effect: "write",
+		instead:
+			"Pass `--exact` when the name is also part of another name, such as 完成.",
 	},
 	type: {
 		group: "Interaction",
@@ -223,6 +288,9 @@ export const catalog = {
 		summary: "type key by key into the focused element or a selector",
 		args: [1, any],
 		flags: ["into"],
+		effect: "write",
+		instead:
+			"Pass `--into <selector>` when the focused element is the wrong one.",
 	},
 	press: {
 		group: "Interaction",
@@ -230,13 +298,18 @@ export const catalog = {
 		summary: "press a key or chord, such as Enter or Shift+Enter",
 		args: [1, 1],
 		flags: [],
+		effect: "write",
+		instead: "Pass a key such as `Enter` or `Shift+Enter`.",
 	},
 	eval: {
 		group: "Interaction",
-		usage: "eval <expression…>",
+		usage: "eval <expression…> [--dry-run]",
 		summary: "evaluate JavaScript in the page and print the result",
 		args: [1, any],
-		flags: [],
+		flags: ["dry-run"],
+		effect: "destroy",
+		instead:
+			"Prefer `aria-click`, `type`, or `send`. Pass `--dry-run` to print the expression and not run it.",
 	},
 	emulate: {
 		group: "Interaction",
@@ -244,6 +317,9 @@ export const catalog = {
 		summary: "switch theme, viewport, or connectivity",
 		args: [1, 1],
 		flags: [],
+		effect: "navigate",
+		note: "This changes the viewport, the color scheme, or the network. It does not change a delivery. There is no --dry-run.",
+		instead: "Pass `dark`, `light`, `narrow`, `wide`, `offline`, or `online`.",
 	},
 	trace: {
 		group: "Performance",
@@ -251,6 +327,8 @@ export const catalog = {
 		summary: "Chrome performance trace for the DevTools Performance panel",
 		args: [1, 1],
 		flags: [],
+		effect: "local",
+		instead: "Pass `start`, do the action, then pass `stop`.",
 	},
 	profile: {
 		group: "Performance",
@@ -258,6 +336,8 @@ export const catalog = {
 		summary: "CPU profile, with the functions that used the most time",
 		args: [1, 1],
 		flags: ["top"],
+		effect: "local",
+		instead: "Pass `start`, do the action, then pass `stop`.",
 	},
 	record: {
 		group: "Performance",
@@ -265,6 +345,8 @@ export const catalog = {
 		summary: "Playwright trace: filmstrip, DOM snapshots, network, console",
 		args: [1, 1],
 		flags: [],
+		effect: "local",
+		instead: "Pass `start`, do the action, then pass `stop`.",
 	},
 	"perf-metrics": {
 		group: "Performance",
@@ -272,6 +354,8 @@ export const catalog = {
 		summary: "heap, DOM size, layout and script time, load and paint timing",
 		args: [0, 0],
 		flags: ["json"],
+		effect: "read",
+		instead: "Pass `--json` when a later step has to parse the numbers.",
 	},
 	"wait-settle": {
 		group: "Performance",
@@ -279,6 +363,9 @@ export const catalog = {
 		summary: "wait until requests stop and the DOM is still for 300 ms",
 		args: [0, 0],
 		flags: ["timeout", "runs"],
+		effect: "read",
+		instead:
+			"Pass `--timeout` of at least 500. Pass `--runs` to also wait until runs finish.",
 	},
 	console: {
 		group: "Streaming",
@@ -286,6 +373,9 @@ export const catalog = {
 		summary: "browser console messages and uncaught errors",
 		args: [0, 0],
 		flags: ["errors", "follow", "for", "clear"],
+		effect: "local",
+		note: "This reads the browser console. `--clear` drops the saved messages. Read them first. There is no --dry-run.",
+		instead: "Pass `--errors` for problems only.",
 	},
 	"network-log": {
 		group: "Streaming",
@@ -294,6 +384,10 @@ export const catalog = {
 		summary: "each request with status, time, and size",
 		args: [0, 0],
 		flags: ["failed", "filter", "follow", "for", "clear"],
+		effect: "local",
+		note: "This reads requests. `--clear` drops the saved requests. Read them first. There is no --dry-run.",
+		instead:
+			"Pass `--failed` for failures, or `--filter <text>` to narrow the list.",
 	},
 	"network-summary": {
 		group: "Streaming",
@@ -301,6 +395,8 @@ export const catalog = {
 		summary: "request counts by status and path, failures, the slowest",
 		args: [0, 0],
 		flags: [],
+		effect: "read",
+		instead: "Run `network-log --failed` for one request's status and URL.",
 	},
 	"server-log": {
 		group: "Streaming",
@@ -308,20 +404,29 @@ export const catalog = {
 		summary: "log lines of the managed Pupa server",
 		args: [0, 0],
 		flags: ["follow", "for"],
+		effect: "read",
+		instead:
+			"An attached session has no managed server log. Run `pupa-ctl doctor`.",
 	},
 	doctor: {
 		group: "Health & cleanup",
-		usage: "doctor",
+		usage: "doctor [--json]",
 		summary: "read-only check of the session, the browser, and the app",
 		args: [0, 0],
-		flags: [],
+		flags: ["json"],
+		effect: "read",
+		instead:
+			"Read the FAIL line. It names the next command. `cleanup` is the usual one.",
 	},
 	cleanup: {
 		group: "Health & cleanup",
-		usage: "cleanup",
+		usage: "cleanup [--dry-run]",
 		summary: "stop the session's processes and delete its scratch data",
 		args: [0, 0],
-		flags: [],
+		flags: ["dry-run"],
+		effect: "destroy",
+		instead:
+			"Pass `--dry-run` first. It prints the plan as JSON and deletes nothing. Artifacts stay either way.",
 	},
 	watch: {
 		group: "Health & cleanup",
@@ -329,6 +434,9 @@ export const catalog = {
 		summary: "follow server log, console, and failed requests in one stream",
 		args: [0, 0],
 		flags: ["restart", "for"],
+		effect: "write",
+		note: "This follows logs. `--restart` restarts the managed server and drops work that server had in flight. Leave `--restart` off unless you mean that. There is no --dry-run.",
+		instead: "Pass `--for <seconds>` to stop following. Leave off `--restart`.",
 	},
 } satisfies Record<string, Entry>;
 
@@ -338,6 +446,54 @@ export const isCommand = (name: string): name is CommandName =>
 	Object.hasOwn(catalog, name);
 
 const sessionFlags: readonly FlagName[] = ["session", "live", "url", "headed"];
+
+const effectText = (entry: Entry) => {
+	if (entry.note !== undefined) return entry.note;
+	switch (entry.effect) {
+		case "read":
+			return "This does not change the app.";
+		case "local":
+			return "This does not change the app. It can write a file under the session directory.";
+		case "navigate":
+			return "This moves the page. It does not change a delivery. There is no --dry-run.";
+		case "write":
+			return "This writes through the page. There is no --dry-run. Look with `pupa-ctl info` or `pupa-ctl snapshot` first.";
+		case "destroy":
+			return "This destroys state. Pass --dry-run to print one JSON object and change nothing.";
+	}
+};
+
+export const helpCommand = (name: CommandName) => {
+	const entry: Entry = catalog[name];
+	return [
+		`pupa-ctl ${entry.usage}`,
+		"",
+		entry.summary,
+		"",
+		effectText(entry),
+		entry.instead,
+	].join("\n");
+};
+
+export const helpGroup = (group: Group) => {
+	const lines = Object.values(catalog)
+		.filter((entry) => entry.group === group)
+		.map((entry) => `  ${entry.usage}  ${entry.summary}`);
+	return [
+		group,
+		...lines,
+		"",
+		"Run `pupa-ctl help <command>` for what one command changes and what to do when it fails.",
+	].join("\n");
+};
+
+export const helpTopic = (topic: string): string | null => {
+	if (isCommand(topic)) return helpCommand(topic);
+	const group = groups.find(
+		(item) => item.toLowerCase() === topic.toLowerCase(),
+	);
+	return group === undefined ? null : helpGroup(group);
+};
 
 export const help = () => {
 	const entries: [string, Entry][] = Object.entries(catalog);
@@ -364,6 +520,13 @@ export const help = () => {
 		"                join there needs --password, and cleanup signs its page out",
 		"  --headed      show the browser window",
 		"  --session <n> name the session, to run several side by side",
+		"",
+		"Run `pupa-ctl help <group>` for one group, or `pupa-ctl help <command>` for what",
+		"that command changes and what to do when it fails. `--help` on a command does the same.",
+		"`info --json`, `perf-metrics --json`, and `doctor --json` print one JSON object.",
+		"Other commands print prose.",
+		"`cleanup`, `change-password`, `reset-password`, `revoke-machines`, and `eval` accept",
+		"`--dry-run`. It prints one JSON object and changes nothing.",
 	].join("\n");
 };
 
@@ -375,11 +538,21 @@ export const check = (
 	const entry: Entry = catalog[command];
 	const [least, most] = entry.args;
 	if (args.length < least || args.length > most) {
-		return `usage: pupa-ctl ${entry.usage}`;
+		const span =
+			least === most
+				? `${least}`
+				: most === any
+					? `${least} or more`
+					: `${least} to ${most}`;
+		return `\`${command}\` takes ${span} argument(s) and got ${args.length}.\nRun \`pupa-ctl help ${command}\`.\nusage: pupa-ctl ${entry.usage}`;
 	}
 	const allowed = new Set<string>([...entry.flags, ...sessionFlags]);
 	const stray = Object.keys(flags).filter((flag) => !allowed.has(flag));
-	return stray.length === 0
-		? null
-		: `\`${command}\` does not take --${stray.join(", --")}.\nusage: pupa-ctl ${entry.usage}`;
+	if (stray.length === 0) return null;
+	const listed = stray.map((flag) => `--${flag}`).join(", ");
+	const why =
+		stray.length === 1 && stray[0] === "dry-run"
+			? `\n${effectText(entry)}`
+			: "";
+	return `\`${command}\` does not take ${listed}.${why}\nRun \`pupa-ctl help ${command}\`.\nusage: pupa-ctl ${entry.usage}`;
 };

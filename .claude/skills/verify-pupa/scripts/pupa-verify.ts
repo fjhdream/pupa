@@ -2,18 +2,29 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import {
+	basename,
+	delimiter,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -24,6 +35,7 @@ import {
 	askForToken,
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
+import { blockedLaunchRoots } from "../../../../src/server/runners/confine.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
 import {
 	DeliveryList,
@@ -50,10 +62,7 @@ const serverEntry = {
 	scripted: "e2e/serve.ts",
 	live: "src/server/main.ts",
 } as const;
-const machineEntry = {
-	scripted: ["e2e/machine.ts", "--log"],
-	live: ["src/machine/main.ts"],
-};
+const machineEntry = ["src/machine/main.ts"];
 const viewport = { width: 1280, height: 820 };
 const admin = {
 	email: "operator@example.com",
@@ -79,6 +88,7 @@ type Instance = z.infer<typeof Instance>;
 class Refusal extends Error {}
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
+const note = (line: string) => process.stderr.write(`${line}\n`);
 const rel = (path: string) => relative(repoRoot, path) || ".";
 
 const git = (...args: string[]) =>
@@ -152,7 +162,22 @@ const readInstance = (runId: string): Instance => {
 		throw new Refusal(`${runId} is not a run id. \`launch\` prints one.`);
 	}
 	if (!isRunDir(runId)) throw new Refusal(`No run named ${runId}.`);
-	return Instance.parse(JSON.parse(readFileSync(instanceFile(runId), "utf8")));
+	const file = rel(instanceFile(runId));
+	let body: unknown;
+	try {
+		body = JSON.parse(readFileSync(instanceFile(runId), "utf8"));
+	} catch {
+		throw new Refusal(
+			`${file} is not JSON. Remove \`.verify/${runId}\` and run \`pupa-verify launch\` again.`,
+		);
+	}
+	const instance = Instance.safeParse(body);
+	if (!instance.success) {
+		throw new Refusal(
+			`${file} is not an instance record. Remove \`.verify/${runId}\` and run \`pupa-verify launch\` again.`,
+		);
+	}
+	return instance.data;
 };
 
 const writeInstance = (instance: Instance) =>
@@ -222,6 +247,21 @@ const pickInstance = (runId: string | undefined): Instance => {
 		);
 	}
 	return only;
+};
+
+const selectionFailure = (error: Refusal) => ({
+	ok: false,
+	checks: [{ name: "instance", ok: false, detail: error.message }],
+});
+
+const pickForJson = (runId: string | undefined, json: boolean): Instance => {
+	try {
+		return pickInstance(runId);
+	} catch (error) {
+		if (!(json && error instanceof Refusal)) throw error;
+		say(JSON.stringify(selectionFailure(error), null, 2));
+		throw error;
+	}
 };
 
 const get = (url: string, headers: Record<string, string> = {}) =>
@@ -296,7 +336,7 @@ const signInAgain = async (instance: Instance) => {
 		email: admin.email,
 		password: admin.password,
 	});
-	say(`signed in again as ${admin.email}`);
+	note(`signed in again as ${admin.email}`);
 };
 
 type Check = { name: string; ok: boolean; detail: string };
@@ -348,18 +388,29 @@ const examine = async (instance: Instance): Promise<Check[]> => {
 	];
 };
 
-const report = (checks: Check[]) => {
-	for (const check of checks) {
-		say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+class ReportedRefusal extends Refusal {}
+
+const report = (checks: Check[], json = false) => {
+	const ok = checks.every((check) => check.ok);
+	if (json) say(JSON.stringify({ ok, checks }, null, 2));
+	else {
+		for (const check of checks) {
+			say(`${check.ok ? "ok  " : "FAIL"} ${check.name}: ${check.detail}`);
+		}
 	}
-	return checks.every((check) => check.ok);
+	return ok;
 };
 
-const requireHealthy = async (instance: Instance) => {
+const jsonCheck = (name: string, detail: string) =>
+	JSON.stringify({ ok: false, checks: [{ name, ok: false, detail }] }, null, 2);
+
+const requireHealthy = async (instance: Instance, json = false) => {
 	const checks = await examine(instance);
 	if (!checks.every((check) => check.ok)) {
-		report(checks);
-		throw new Refusal("The instance failed the doctor. It was not driven.");
+		report(checks, json);
+		throw new ReportedRefusal(
+			"The instance failed the doctor. It was not driven.",
+		);
 	}
 	await signInAgain(instance);
 };
@@ -639,14 +690,63 @@ const timeline = async (instance: Instance, id: string) => {
 	say(`evidence  ${rel(writeTimeline(instance.runId, parsed.data, events))}`);
 };
 
-const rooms = async (instance: Instance) => {
-	await requireHealthy(instance);
-	const listed = await get(
-		`${instance.url}${paths.deliveries}`,
-		asAdmin(instance.runId),
-	);
-	for (const delivery of DeliveryList.parse(await listed.json()).deliveries) {
-		say(`/d/${delivery.id}  ${delivery.title}`);
+export const deliveryListOutcome = (status: number, body: unknown) => {
+	const parsed = DeliveryList.safeParse(body);
+	if (parsed.success) {
+		return {
+			ok: true as const,
+			deliveries: parsed.data.deliveries.map((delivery) => ({
+				id: delivery.id,
+				title: delivery.title,
+				route: `/d/${delivery.id}`,
+			})),
+		};
+	}
+	const detail =
+		status >= 200 && status < 300
+			? "The delivery list was not the expected JSON. Run `pupa-verify doctor`."
+			: `GET /api/deliveries answered ${status}. Run \`pupa-verify doctor\`.`;
+	return { ok: false as const, detail };
+};
+
+const rooms = async (instance: Instance, json: boolean) => {
+	try {
+		await requireHealthy(instance, json);
+		let listed: Response;
+		try {
+			listed = await get(
+				`${instance.url}${paths.deliveries}`,
+				asAdmin(instance.runId),
+			);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			if (json) say(jsonCheck("deliveries", detail));
+			throw new ReportedRefusal(`Could not read the delivery list. ${detail}`);
+		}
+		let body: unknown;
+		try {
+			body = await listed.json();
+		} catch {
+			body = undefined;
+		}
+		const outcome = deliveryListOutcome(listed.status, body);
+		if (!outcome.ok) {
+			if (json) say(jsonCheck("deliveries", outcome.detail));
+			throw new ReportedRefusal(outcome.detail);
+		}
+		if (json) {
+			say(JSON.stringify({ deliveries: outcome.deliveries }, null, 2));
+			return;
+		}
+		for (const delivery of outcome.deliveries) {
+			say(`${delivery.route}  ${delivery.title}`);
+		}
+	} catch (error) {
+		if (!json || error instanceof ReportedRefusal) throw error;
+		const detail = error instanceof Error ? error.message : String(error);
+		say(jsonCheck("rooms", detail));
+		if (error instanceof Refusal) throw error;
+		throw new Refusal(detail);
 	}
 };
 
@@ -664,6 +764,144 @@ const readMachineToken = async () => {
 		);
 	}
 	return parsed.data;
+};
+
+const scriptedProgramCandidates = (runId: string) => [
+	join(tmpdir(), "pupa-verify-bin", runId),
+	join(homedir(), ".pupa", "verify-bin", runId),
+];
+
+const realOf = (path: string) => {
+	const absolute = resolve(path);
+	let current = absolute;
+	for (;;) {
+		try {
+			const real = realpathSync.native(current);
+			const rest = relative(current, absolute);
+			return rest === "" ? real : join(real, rest);
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return absolute;
+			current = parent;
+		}
+	}
+};
+
+const within = (root: string, path: string) => {
+	const from = relative(root, path);
+	return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+};
+
+const shimInsideProbeBlock = (dir: string, project: string) => {
+	const place = realOf(dir);
+	return blockedLaunchRoots(project).some((root) => {
+		const blocked = realOf(root);
+		return within(blocked, place) || within(resolve(root), place);
+	});
+};
+
+const privateDirectory = (dir: string, exclusive: boolean) => {
+	try {
+		mkdirSync(dir, { mode: 0o700 });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EEXIST") throw error;
+		if (exclusive) return false;
+	}
+	const stat = lstatSync(dir, { throwIfNoEntry: false });
+	const owned =
+		typeof process.getuid !== "function" || stat?.uid === process.getuid();
+	if (
+		stat === undefined ||
+		stat.isSymbolicLink() ||
+		!stat.isDirectory() ||
+		!owned
+	) {
+		return false;
+	}
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		return false;
+	}
+	const checked = lstatSync(dir);
+	return (
+		!checked.isSymbolicLink() &&
+		checked.isDirectory() &&
+		(checked.mode & 0o777) === 0o700 &&
+		(typeof process.getuid !== "function" || checked.uid === process.getuid())
+	);
+};
+
+const claimPrivateDir = (dir: string) => {
+	const parent = dirname(dir);
+	const above = dirname(parent);
+	if (above !== tmpdir() && above !== homedir()) {
+		if (!privateDirectory(above, false)) return false;
+	}
+	return (
+		privateDirectory(parent, false) &&
+		(privateDirectory(dir, true) || privateDirectory(dir, false))
+	);
+};
+
+export const scriptedProgramDir = (runId: string, project: string) => {
+	const choices = scriptedProgramCandidates(runId).filter(
+		(dir) => !shimInsideProbeBlock(dir, project),
+	);
+	if (choices.length === 0) {
+		throw new Refusal(
+			`The scripted claude, codex, and agent commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+		);
+	}
+	for (const dir of choices) {
+		if (claimPrivateDir(dir)) return dir;
+	}
+	throw new Refusal(
+		`A directory for the scripted claude, codex, and agent commands already exists or is a symlink. Remove ${choices.join(" and ")} and run machine again.`,
+	);
+};
+
+const scriptedPrograms = (instance: Instance, project: string) => {
+	if (instance.mode !== "scripted") return "";
+	const bin = scriptedProgramDir(instance.runId, project);
+	rememberProgramDir(instance.runId, bin);
+	const script = join(repoRoot, "e2e/fake-programs.ts");
+	for (const name of ["claude", "codex", "agent"]) {
+		writeFileSync(
+			join(bin, name),
+			`#!/bin/sh\nexec "${process.execPath}" "${script}" ${name} "$@"\n`,
+			{ mode: 0o755 },
+		);
+	}
+	return `${bin}${delimiter}`;
+};
+
+const scriptedProgramsFile = (runId: string) =>
+	join(runDirOf(runId), "scripted-programs");
+
+const isRecordedShim = (runId: string, dir: string) =>
+	basename(dir) === runId &&
+	(basename(dirname(dir)) === "pupa-verify-bin" ||
+		basename(dirname(dir)) === "verify-bin");
+
+const rememberedPrograms = (runId: string) => {
+	const file = scriptedProgramsFile(runId);
+	if (!existsSync(file)) return [];
+	return [
+		...new Set(
+			readFileSync(file, "utf8")
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => isAbsolute(line) && isRecordedShim(runId, line)),
+		),
+	];
+};
+
+const rememberProgramDir = (runId: string, dir: string) => {
+	const next = new Set(rememberedPrograms(runId));
+	next.add(dir);
+	writeFileSync(scriptedProgramsFile(runId), `${[...next].join("\n")}\n`);
 };
 
 const machine = async (instance: Instance, given: string | undefined) => {
@@ -690,7 +928,7 @@ const machine = async (instance: Instance, given: string | undefined) => {
 		process.execPath,
 		[
 			`--title=${machineTitle(instance.runId, index)}`,
-			...machineEntry[instance.mode],
+			...machineEntry,
 			"--server",
 			instance.url,
 			"--dir",
@@ -700,7 +938,9 @@ const machine = async (instance: Instance, given: string | undefined) => {
 			cwd: repoRoot,
 			detached: true,
 			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
-			env: childEnv({}),
+			env: childEnv({
+				PATH: `${scriptedPrograms(instance, workDir)}${process.env.PATH ?? ""}`,
+			}),
 		},
 	);
 	child.stdin?.end(`${token}\n`);
@@ -744,8 +984,8 @@ const archiveStoredTimelines = async (instance: Instance) => {
 };
 
 const adminDatabaseUrl = () => {
-	const url = process.env.DATABASE_URL?.trim() ?? "";
-	if (!/^postgres(ql)?:\/\//i.test(url)) {
+	const url = dropConnection();
+	if (url === undefined) {
 		throw new Refusal(
 			"Set DATABASE_URL to a postgres:// URL. `docker compose up -d` starts one at postgres://pupa:pupa@127.0.0.1:5432/pupa.",
 		);
@@ -771,9 +1011,14 @@ const freshDatabase = async (runId: string) => {
 	return url.toString();
 };
 
+const dropConnection = () => {
+	const admin = process.env.DATABASE_URL?.trim() ?? "";
+	return /^postgres(ql)?:\/\//i.test(admin) ? admin : undefined;
+};
+
 const dropDatabase = async (runId: string) => {
-	const admin = process.env.DATABASE_URL?.trim();
-	if (admin === undefined || !/^postgres(ql)?:\/\//i.test(admin)) return;
+	const admin = dropConnection();
+	if (admin === undefined) return;
 	const client = new pg.Client({ connectionString: admin });
 	await client.connect();
 	try {
@@ -806,6 +1051,34 @@ const stopMachines = async (runId: string) => {
 	return found.length;
 };
 
+const stopPlan = (instance: Instance) => ({
+	command: "stop",
+	dryRun: true,
+	changed: false,
+	runId: instance.runId,
+	wouldStopServer: instance.stoppedAt === null && isOurs(instance),
+	wouldStopMachinePids: runningMachines(instance.runId),
+	wouldDropDatabase:
+		instance.databaseUrl !== undefined && dropConnection() !== undefined,
+	wouldDelete: [
+		rel(dataDirOf(instance.runId)),
+		rel(signInFile(instance.runId)),
+		...rememberedPrograms(instance.runId),
+		...(existsSync(scriptedProgramsFile(instance.runId))
+			? [rel(scriptedProgramsFile(instance.runId))]
+			: []),
+	],
+	wouldKeep: rel(artifactsOf(instance.runId)),
+});
+
+const stopSelectionPlan = (detail: string) => ({
+	command: "stop",
+	dryRun: true,
+	changed: false,
+	ok: false,
+	detail,
+});
+
 const stop = async (instance: Instance) => {
 	const machines = await stopMachines(instance.runId);
 	if (instance.stoppedAt === null && isOurs(instance)) {
@@ -828,6 +1101,10 @@ const stop = async (instance: Instance) => {
 	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });
+	for (const dir of rememberedPrograms(instance.runId)) {
+		rmSync(dir, { recursive: true, force: true });
+	}
+	rmSync(scriptedProgramsFile(instance.runId), { force: true });
 	writeInstance({
 		...instance,
 		stoppedAt: instance.stoppedAt ?? new Date().toISOString(),
@@ -841,13 +1118,18 @@ const stop = async (instance: Instance) => {
 const usage = `pupa-verify <command>
 
   launch [--live]                build, start an isolated instance on 127.0.0.1, create its administrator
-  doctor [--run id]              read-only: is this instance worth driving?
-  rooms [--run id]               list the route and title of each delivery the administrator is in
+  doctor [--run id] [--json]     read-only. Is this instance worth driving?
+  rooms [--run id] [--json]      list the route and title of each delivery the administrator is in
   snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
   drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
-  timeline <dlv_id> [--run id]   print and save a delivery's events so far
+  timeline <dlv_id> [--run id]   print and save a delivery's events so far. The saved file is JSON lines
   machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
-  stop [--run id]                stop the machines and the instance, save its stored timelines, delete its data and sign-in`;
+  stop [--run id] [--dry-run]    stop the machines and the instance, save its stored timelines, delete its data and sign-in
+
+stop --dry-run prints one JSON object and deletes nothing. When it cannot pick one instance, that object has ok false. Evidence under .verify/<run>/artifacts stays either way.
+doctor --json and rooms --json print one JSON object. Other commands print prose.
+launch creates a database and an administrator. It has no --dry-run, because skipping the build would not be the launch you run.
+Pass --help to print this text and do nothing else.`;
 
 const positionalCounts = {
 	launch: [0, 0],
@@ -863,25 +1145,66 @@ const positionalCounts = {
 const isCommand = (name: string): name is keyof typeof positionalCounts =>
 	Object.hasOwn(positionalCounts, name);
 
+const argumentHint = (command: keyof typeof positionalCounts) => {
+	switch (command) {
+		case "snapshot":
+			return "Pass the route, for example `/`.";
+		case "timeline":
+			return "Pass a delivery id, the dlv_… part of the room URL.";
+		case "drive":
+			return "Pass a spec path, such as `.verify/journeys/<name>.spec.ts`.";
+		default:
+			return "This command takes no path argument.";
+	}
+};
+
 const main = async () => {
-	const { values, positionals } = parseArgs({
-		allowPositionals: true,
-		options: {
-			live: { type: "boolean", default: false },
-			run: { type: "string" },
-			dir: { type: "string" },
-		},
-	});
+	let values: {
+		live: boolean;
+		run?: string;
+		dir?: string;
+		"dry-run": boolean;
+		json: boolean;
+		help: boolean;
+	};
+	let positionals: string[];
+	try {
+		({ values, positionals } = parseArgs({
+			allowPositionals: true,
+			options: {
+				live: { type: "boolean", default: false },
+				run: { type: "string" },
+				dir: { type: "string" },
+				"dry-run": { type: "boolean", default: false },
+				json: { type: "boolean", default: false },
+				help: { type: "boolean", default: false },
+			},
+		}));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Refusal(`${message}\n\n${usage}`);
+	}
 	const [command, ...rest] = positionals;
-	if (command === undefined || !isCommand(command)) {
+	if (values.help || command === undefined || !isCommand(command)) {
 		say(usage);
-		process.exitCode = command === undefined ? 0 : 1;
+		process.exitCode = values.help || command === undefined ? 0 : 1;
 		return;
+	}
+	if (values["dry-run"] && command !== "stop") {
+		throw new Refusal(
+			`\`${command}\` has no --dry-run.\n\`stop --dry-run\` prints one JSON object and deletes nothing.\n\`launch\` creates a database and an administrator. A plan that skips the build would not be that launch.\n\n${usage}`,
+		);
+	}
+	if (values.json && command !== "doctor" && command !== "rooms") {
+		throw new Refusal(
+			`\`${command}\` has no --json.\n\`doctor --json\` and \`rooms --json\` print one JSON object. This command prints prose.\nThe instance record is \`.verify/<run>/instance.json\`, and \`timeline\` writes JSON lines under the artifacts directory.\n\n${usage}`,
+		);
 	}
 	const [least, most] = positionalCounts[command];
 	if (rest.length < least || rest.length > most) {
+		const span = least === most ? `${least}` : `${least} or more`;
 		throw new Refusal(
-			`\`${command}\` got ${rest.length} argument(s). Name a run with --run <id>.\n\n${usage}`,
+			`\`${command}\` takes ${span} argument(s) and got ${rest.length}.\n${argumentHint(command)}\nPass --run <id> only when more than one instance is running.\n\n${usage}`,
 		);
 	}
 	const [first = ""] = rest;
@@ -889,12 +1212,15 @@ const main = async () => {
 		case "launch":
 			return launch(values.live);
 		case "doctor": {
-			const healthy = report(await examine(pickInstance(values.run)));
+			const healthy = report(
+				await examine(pickForJson(values.run, values.json)),
+				values.json,
+			);
 			process.exitCode = healthy ? 0 : 1;
 			return;
 		}
 		case "rooms":
-			return rooms(pickInstance(values.run));
+			return rooms(pickForJson(values.run, values.json), values.json);
 		case "snapshot":
 			return snapshot(pickInstance(values.run), first);
 		case "drive":
@@ -903,8 +1229,21 @@ const main = async () => {
 			return timeline(pickInstance(values.run), first);
 		case "machine":
 			return machine(pickInstance(values.run), values.dir);
-		case "stop":
-			return stop(pickInstance(values.run));
+		case "stop": {
+			let instance: Instance;
+			try {
+				instance = pickInstance(values.run);
+			} catch (error) {
+				if (!(values["dry-run"] && error instanceof Refusal)) throw error;
+				say(JSON.stringify(stopSelectionPlan(error.message), null, 2));
+				throw error;
+			}
+			if (values["dry-run"]) {
+				say(JSON.stringify(stopPlan(instance), null, 2));
+				return;
+			}
+			return stop(instance);
+		}
 		default: {
 			const _exhaustive: never = command;
 			return _exhaustive;
@@ -912,8 +1251,10 @@ const main = async () => {
 	}
 };
 
-main().catch((error: unknown) => {
-	if (!(error instanceof Refusal)) throw error;
-	process.stderr.write(`${error.message}\n`);
-	process.exitCode = 1;
-});
+if (import.meta.main) {
+	main().catch((error: unknown) => {
+		if (!(error instanceof Refusal)) throw error;
+		process.stderr.write(`${error.message}\n`);
+		process.exitCode = 1;
+	});
+}
