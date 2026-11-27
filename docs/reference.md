@@ -61,10 +61,10 @@
 | 命令                   | 作用                                                                                                                                              |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm check`           | 类型检查、Biome、单元测试。                                                                                                                       |
-| `pnpm check:contract` | 只跑契约的测试，包括用今天的代码读每个版本的样本。不用 PostgreSQL。 |
-| `pnpm check:web` | 只检查界面：类型检查和界面的单元测试。不用 PostgreSQL。 |
-| `pnpm check:server` | 只检查服务、机器程序、桌面应用和脚本。会启动一个临时的 PostgreSQL。 |
-| `pnpm e2e:skew` | 拿上一个版本（默认 `origin/main`）的界面和它的 `e2e/skew.spec.ts`，对着这份代码的服务跑一遍，相当于没刷新的旧页面连上升级后的服务。 |
+| `pnpm check:contract`  | 只跑契约的测试，包括用今天的代码读每个版本的样本。不用 PostgreSQL。                                                                               |
+| `pnpm check:web`       | 只检查界面：类型检查和界面的单元测试。不用 PostgreSQL。                                                                                           |
+| `pnpm check:server`    | 只检查服务、机器程序、桌面应用和脚本。会启动一个临时的 PostgreSQL。                                                                               |
+| `pnpm e2e:skew`        | 拿上一个版本（默认 `origin/main`）的界面和它的 `e2e/skew.spec.ts`，对着这份代码的服务跑一遍，相当于没刷新的旧页面连上升级后的服务。               |
 | `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                                                       |
 | `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
 | `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，工作目录里的钩子不会运行，允许的操作照常能做。消耗少量额度。 |
@@ -79,7 +79,7 @@
 
 `src/contract/version.ts` 里有两个版本号，页面一个，机器程序一个。约定变了就把对应的版本号加一，然后运行 `pnpm contract:record`，把新版本的样本录进 `src/contract/fixtures/`。录好的样本不再改。`pnpm check` 会用今天的代码去读每个版本的样本。
 
-页面和机器程序的每个请求都带着自己的版本号，请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按版本 1 算。服务在 `src/server/app.ts` 的 `oldestAccepted` 里记着还接受的最老版本。版本更老的请求得到 426 和错误码 `client_outdated`。页面这时显示「Pupa 已经更新」和「刷新页面」按钮。机器程序记一条 `machine.outdated` 并退出。
+页面和机器程序的每个请求都带着自己的版本号，请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按版本 1 算。服务在 `src/server/app.ts` 的 `oldestAccepted` 里记着还接受的最老版本。版本更老的请求得到 426 和错误码 `client_outdated`。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestAccepted.web` 之前要先给它们加上。页面这时显示「Pupa 已经更新」和「刷新页面」按钮。机器程序记一条 `machine.outdated` 并退出。
 
 1. 只做加法时，旧版本照常能用。加一条路由、在回复里加一个字段、加一种旧页面可以跳过的事件，都算加法。
 2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。页面收到不认识的错误码时，显示服务给的说明。

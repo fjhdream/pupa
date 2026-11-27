@@ -21,6 +21,7 @@ import {
 	machinePaths,
 } from "../contract/machine-api.ts";
 import { readyReport } from "../contract/programs.ts";
+import { contractHeader, contractVersion } from "../contract/version.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -160,8 +161,12 @@ export type Client = {
 };
 
 export const clientFor = (app: Hono, cookie?: string): Client => {
-	const withCookie = (headers: Headers): Headers =>
-		cookie === undefined ? headers : { cookie, ...headers };
+	// A test client is a page of this checkout, so it names today's version.
+	const withCookie = (headers: Headers): Headers => ({
+		[contractHeader]: String(contractVersion.web),
+		...(cookie === undefined ? {} : { cookie }),
+		...headers,
+	});
 	return {
 		cookie,
 		get: async (path, headers = {}) =>
