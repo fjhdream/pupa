@@ -10,36 +10,32 @@
 	"scripts": {
 		"dev": "pnpm run \"/^dev:.*/\"",
 		"dev:server": "node --watch src/server/main.ts",
-		"dev:web": "vite",
-		"build": "vite build",
-		"start": "vite build && node src/server/main.ts",
-		"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p tsconfig.web-test.json && tsc -p tsconfig.ctl.json",
+		"dev:web": "pnpm --filter @pupa/web dev",
+		"build": "pnpm --filter @pupa/web build",
+		"start": "pnpm build && node src/server/main.ts",
+		"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && pnpm --filter @pupa/web typecheck",
 		"lint": "biome check .",
 		"format": "biome check --write .",
-		"test": "node scripts/with-test-postgres.ts -- --test \"src/**/*.test.ts\" \"packages/*/src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+		"test": "node scripts/with-test-postgres.ts -- --test \"src/**/*.test.ts\" \"packages/*/src/**/*.test.ts\" \"web/src/**/*.test.ts\" web/vite.proxy.test.ts \"scripts/**/*.test.ts\"",
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"check:contract": "node --test \"packages/contract/src/**/*.test.ts\"",
-		"check:web": "tsc -p tsconfig.web.json && tsc -p tsconfig.web-test.json && node --test \"src/web/**/*.test.ts\"",
+		"check:web": "pnpm --filter @pupa/web check",
 		"check:server": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && node scripts/with-test-postgres.ts -- --test \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"scripts/**/*.test.ts\"",
 		"smoke": "node scripts/smoke.ts",
 		"contract:record": "node scripts/with-test-postgres.ts -- scripts/record-contract-fixtures.ts",
 		"isolation-check": "node scripts/isolation-check.ts",
 		"machine": "exec node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
-		"e2e": "vite build && playwright test",
-		"e2e:live": "vite build && PUPA_E2E=live playwright test",
+		"e2e": "pnpm build && playwright test",
+		"e2e:live": "pnpm build && PUPA_E2E=live playwright test",
 		"e2e:skew": "node scripts/skew-e2e.ts",
-		"app": "vite build && node scripts/launch-desktop.ts",
-		"app:pack": "vite build && node scripts/pack-desktop.ts"
+		"app": "pnpm build && node scripts/launch-desktop.ts",
+		"app:pack": "pnpm build && node scripts/pack-desktop.ts"
 	},
 	"dependencies": {
 		"@hono/node-server": "^2.1.11",
 		"hono": "^4.13.21",
 		"pg": "^8.23.1",
-		"react": "^19.3.1",
-		"react-dom": "^19.3.1",
-		"react-markdown": "^10.1.0",
-		"remark-gfm": "^4.0.1",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
@@ -47,12 +43,8 @@
 		"@playwright/test": "^1.65.1",
 		"@types/node": "^26.6.6",
 		"@types/pg": "^8.23.1",
-		"@types/react": "^19.3.0",
-		"@types/react-dom": "^19.3.0",
-		"@vitejs/plugin-react": "^6.3.0",
 		"electron": "45.4.1",
 		"embedded-postgres": "19.0.0-beta.20",
-		"typescript": "^7.0.2",
-		"vite": "^8.3.8"
+		"typescript": "^7.0.2"
 	}
 }

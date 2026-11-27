@@ -11,7 +11,9 @@ import {
 const mayImport = {
 	"packages/contract/src": [],
 	"src/runtime": ["packages/contract/src"],
-	"src/web": ["packages/contract/src"],
+	// The page reaches the contract as the @pupa/contract package, so no
+	// relative import may leave web/src.
+	"web/src": [],
 	"src/server": ["packages/contract/src", "src/runtime"],
 	"src/machine": ["packages/contract/src", "src/runtime"],
 	"src/desktop": [
@@ -44,7 +46,7 @@ const areaOf = (path: string): Area => {
 
 const crossings = () => {
 	const found: string[] = [];
-	const roots = ["src", "packages/contract/src"];
+	const roots = ["src", "packages/contract/src", "web/src"];
 	for (const file of roots.flatMap((root) =>
 		sourceFilesUnder(join(repo, root)),
 	)) {

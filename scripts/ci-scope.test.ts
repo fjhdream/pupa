@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { scopeOf } from "./ci-scope.ts";
 
 test("a change to one side checks only that side", () => {
-	assert.deepEqual(scopeOf(["src/web/RoomView.tsx", "vite.config.ts"]), {
+	assert.deepEqual(scopeOf(["web/src/RoomView.tsx", "web/vite.config.ts"]), {
 		web: true,
 		server: false,
 	});
@@ -20,7 +20,7 @@ test("a change to the contract, or to anything unknown, checks both sides", () =
 		"package.json",
 		".github/workflows/ci.yml",
 	]) {
-		assert.deepEqual(scopeOf(["src/web/App.tsx", file]), {
+		assert.deepEqual(scopeOf(["web/src/App.tsx", file]), {
 			web: true,
 			server: true,
 		});

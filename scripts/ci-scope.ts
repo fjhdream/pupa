@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 
 export type Scope = { web: boolean; server: boolean };
 
-const webOnly = [/^src\/web\//, /^vite\.(config|proxy)\.ts$/, /^tsconfig\.web/];
+const webOnly = [/^web\//];
 const serverOnly = [
 	/^src\/(server|machine|desktop)\//,
 	/^tsconfig\.(json|ctl\.json)$/,

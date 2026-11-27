@@ -56,10 +56,11 @@ const journeysDir = join(runsDir, "journeys");
 const builtClientDir = join(repoRoot, "dist/web");
 const sourcePaths = [
 	"src",
+	"web",
+	"packages",
 	"e2e",
 	"package.json",
 	"pnpm-lock.yaml",
-	"vite.config.ts",
 ];
 const serverEntry = {
 	scripted: "e2e/serve.ts",

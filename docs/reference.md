@@ -94,8 +94,8 @@
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时：`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。`link.ts` 的 `linkLocalMachine` 让桌面应用把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
-- `src/web/` 是 React 界面。房间状态全部来自事件流。
-- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。
+- `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

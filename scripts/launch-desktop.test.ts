@@ -7,7 +7,7 @@ test("pnpm app does not open the stock Electron binary", () => {
 	const { scripts } = JSON.parse(
 		readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 	) as { scripts: { app: string } };
-	assert.equal(scripts.app, "vite build && node scripts/launch-desktop.ts");
+	assert.equal(scripts.app, "pnpm build && node scripts/launch-desktop.ts");
 });
 
 test("the Mac Electron executable resolves to its app bundle and package", () => {

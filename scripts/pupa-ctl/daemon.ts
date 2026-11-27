@@ -401,7 +401,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 					"--strictPort",
 				],
 				{
-					cwd: repoRoot,
+					cwd: join(repoRoot, "web"),
 					stdio: ["ignore", "pipe", "pipe"],
 					env: childEnv({ PORT: String(apiPort) }),
 				},

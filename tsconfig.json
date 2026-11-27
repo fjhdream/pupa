@@ -24,7 +24,6 @@
 		"src/desktop",
 		"e2e",
 		"scripts",
-		"vite.config.ts",
 		"playwright.config.ts"
 	],
 	"exclude": ["scripts/pupa-ctl.ts", "scripts/pupa-ctl"]

@@ -7,6 +7,7 @@ import {
 	renameSync,
 	rmSync,
 	utimesSync,
+	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
@@ -14,7 +15,11 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { desktopIdentity } from "../src/desktop/identity.ts";
 import { brandMacApp, electronAppBundle, signMacApp } from "./brand-mac-app.ts";
-import { payloadFolders } from "./desktop-payload.ts";
+import {
+	payloadFolders,
+	payloadWorkspace,
+	withoutImporter,
+} from "./desktop-payload.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const outDir = join(root, "dist", "desktop");
@@ -36,15 +41,12 @@ const run = (
 ) => execFileSync(command, args, { cwd, stdio });
 
 const writePayload = (dir: string) => {
-	// The workspace file makes the payload its own workspace root, so pnpm does
-	// not climb into the checkout it was built in.
-	for (const file of [
-		"package.json",
-		"pnpm-lock.yaml",
-		"pnpm-workspace.yaml",
-	]) {
-		cpSync(join(root, file), join(dir, file));
-	}
+	cpSync(join(root, "package.json"), join(dir, "package.json"));
+	writeFileSync(join(dir, "pnpm-workspace.yaml"), payloadWorkspace);
+	writeFileSync(
+		join(dir, "pnpm-lock.yaml"),
+		withoutImporter(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"), "web"),
+	);
 	for (const folder of payloadFolders) {
 		cpSync(join(root, folder), join(dir, folder), {
 			recursive: true,

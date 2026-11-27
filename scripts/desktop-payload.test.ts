@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { payloadFolders } from "./desktop-payload.ts";
+import { payloadFolders, withoutImporter } from "./desktop-payload.ts";
 import { closureOf, repo, toRepoPath } from "./import-graph.ts";
 
 test("the packed app carries every file the desktop entry imports", () => {
@@ -17,4 +18,14 @@ test("the packed app carries every file the desktop entry imports", () => {
 		[],
 		"Add these files' folders to payloadFolders in scripts/desktop-payload.ts.",
 	);
+});
+
+test("the payload's lockfile keeps the server's packages and drops the page's", () => {
+	const lockfile = readFileSync(join(repo, "pnpm-lock.yaml"), "utf8");
+	const pruned = withoutImporter(lockfile, "web");
+	assert.match(lockfile, /^ {2}web:$/m);
+	assert.doesNotMatch(pruned, /^ {2}web:$/m);
+	assert.match(pruned, /^ {2}\.:$/m);
+	assert.match(pruned, /^ {2}packages\/contract:$/m);
+	assert.match(pruned, /^packages:$/m);
 });
