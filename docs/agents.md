@@ -68,10 +68,10 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
 - 在服务器上，shell 命令也读不到数据目录，所以读不到其他交付自动新建的工作目录。数据库不在数据目录里。
 - `DATABASE_URL` 和别的环境变量一样，shell 命令默认读不到。添加这个 Agent 时在 `--allow-env` 里写上名字，或在服务器上设 `PUPA_AGENT_ALLOW_ENV`，才会放行，`DATABASE_URL` 也不例外。写进 Agent 的名单要二次确认，因为它对这个交付里所有能 @ 它的人生效，包括以后加入的人。
-- shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/server/runners/confine.ts` 里的 `agentDomains`。
+- shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/runtime/runners/confine.ts` 里的 `agentDomains`。
 - 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
 - Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
-- shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/server/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
+- shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/runtime/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
 
 要让 Claude Code 多读一些路径、多连一些域名或多读几个环境变量，添加这个 Agent 时填写 `--allow-read`、`--allow-domain` 和 `--allow-env`。环境变量只填名字。这三项只对 Claude Code 生效，Codex 和 Cursor 配不了。服务器环境变量和机器程序参数仍然生效，和这个 Agent 自己填的加在一起：
 

@@ -1,18 +1,8 @@
-import type {
-	AddAgentRequest,
-	ContextBase,
-	CreateDeliveryRequest,
-	Delivery,
-	Email,
-	User,
-} from "../shared/api.ts";
 import {
-	agreementPatchesIn,
 	applyContext,
 	type ContextPatch,
-	readContextReply,
 	type SharedContext,
-} from "../shared/context.ts";
+} from "../../packages/contract/src/context.ts";
 import {
 	AgentConfig,
 	type AgentHost,
@@ -22,23 +12,36 @@ import {
 	handleFromName,
 	type Role,
 	type RunFailure,
-} from "../shared/events.ts";
+} from "../../packages/contract/src/events.ts";
 import {
 	type MachineId,
 	type MemberId,
 	type MessageId,
 	newId,
 	type UserId,
-} from "../shared/ids.ts";
-import { parseMentions } from "../shared/mentions.ts";
-import { loosensAccess, runPermissions } from "../shared/permissions.ts";
-import type { Admission } from "../shared/programs.ts";
+} from "../../packages/contract/src/ids.ts";
+import { parseMentions } from "../../packages/contract/src/mentions.ts";
+import {
+	loosensAccess,
+	runPermissions,
+} from "../../packages/contract/src/permissions.ts";
+import type { Admission } from "../../packages/contract/src/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
+	invitePermission,
 	type RoomState,
 	type Run,
-} from "../shared/room.ts";
+} from "../../packages/contract/src/room.ts";
+import type {
+	AddAgentRequest,
+	ContextBase,
+	CreateDeliveryRequest,
+	Delivery,
+	Email,
+	User,
+} from "../../packages/contract/src/web-api.ts";
+import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
 import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
 
 export type Rejection =
@@ -184,23 +187,26 @@ export const acceptInvite = (
 
 export type Caller = { member: HumanMember; isAdmin: boolean };
 
-const hasServerAgent = (state: RoomState) =>
-	state.members.some(
-		(member) => member.kind === "agent" && member.agent.host.kind === "server",
-	);
-
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
-	if (hasServerAgent(state)) {
-		return by.isAdmin
-			? { ok: true }
-			: reject({
-					kind: "admin_only",
-					action: "invite people to a delivery with an agent on the server",
-				});
+	const permission = invitePermission(state, {
+		id: by.member.userId,
+		isAdmin: by.isAdmin,
+	});
+	switch (permission.kind) {
+		case "allowed":
+			return { ok: true };
+		case "admin-only":
+			return reject({
+				kind: "admin_only",
+				action: "invite people to a delivery with an agent on the server",
+			});
+		case "owner-only":
+			return reject({ kind: "owner_only", action: "invite people" });
+		default: {
+			const _exhaustive: never = permission;
+			return _exhaustive;
+		}
 	}
-	return by.member.role === "owner"
-		? { ok: true }
-		: reject({ kind: "owner_only", action: "invite people" });
 };
 
 const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {

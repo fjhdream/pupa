@@ -1,5 +1,23 @@
 import type { Hono } from "hono";
 import { z } from "zod";
+import type {
+	HumanMember,
+	Member,
+	TimelineEvent,
+} from "../../../packages/contract/src/events.ts";
+import {
+	DeliveryId,
+	type MachineId,
+	type MemberId,
+	RunId,
+} from "../../../packages/contract/src/ids.ts";
+import {
+	type Admission,
+	admissionOf,
+	blocksMention,
+	type MachinePresence,
+} from "../../../packages/contract/src/programs.ts";
+import { humanOf } from "../../../packages/contract/src/room.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -11,28 +29,10 @@ import {
 	PatchContextRequest,
 	PostMessageRequest,
 	type PostMessageResponse,
-	paths,
 	type User,
-} from "../../shared/api.ts";
-import type {
-	HumanMember,
-	Member,
-	TimelineEvent,
-} from "../../shared/events.ts";
-import {
-	DeliveryId,
-	type MachineId,
-	type MemberId,
-	RunId,
-} from "../../shared/ids.ts";
-import {
-	type Admission,
-	admissionOf,
-	blocksMention,
-	type MachinePresence,
-	mentionBlock,
-} from "../../shared/programs.ts";
-import { humanOf } from "../../shared/room.ts";
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,
@@ -46,13 +46,14 @@ import {
 	createStreamSlots,
 	fail,
 	type Gate,
+	mount,
 	notFound,
 	refuse,
 	streamFrames,
 	withBody,
 } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
+import { mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RunScheduler } from "../runs.ts";
@@ -145,8 +146,9 @@ export const deliveryRoutes = (
 				: refuse(c, admitted.rejection);
 		});
 
-	app.get(
-		paths.deliveries,
+	mount(
+		app,
+		webApi.deliveries,
 		sessions.required(async (c, user) =>
 			c.json({
 				deliveries: (await store.deliveries())
@@ -159,8 +161,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		paths.deliveries,
+	mount(
+		app,
+		webApi.createDelivery,
 		withBody(
 			sessions.required,
 			CreateDeliveryRequest,
@@ -181,8 +184,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.get(
-		"/api/deliveries/:id/events",
+	mount(
+		app,
+		webApi.events,
 		seated((c, { user, room, session }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
 			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
@@ -232,8 +236,9 @@ export const deliveryRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/deliveries/:id/agents",
+	mount(
+		app,
+		webApi.addAgent,
 		withBody(
 			seated,
 			AddAgentRequest,
@@ -274,8 +279,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.get(
-		"/api/deliveries/:id/agent-readiness",
+	mount(
+		app,
+		webApi.agentReadiness,
 		seated(async (c, { room }) => {
 			const admissions = await admissionsOf(room.state().members);
 			const blocked = [...admissions].flatMap(([memberId, admission]) =>
@@ -287,8 +293,9 @@ export const deliveryRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/deliveries/:id/messages",
+	mount(
+		app,
+		webApi.postMessage,
 		withBody(
 			seated,
 			PostMessageRequest,
@@ -325,8 +332,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/context",
+	mount(
+		app,
+		webApi.patchContext,
 		withBody(
 			seated,
 			PatchContextRequest,
@@ -357,8 +365,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/invites",
+	mount(
+		app,
+		webApi.createInvite,
 		withBody(
 			seated,
 			CreateInviteRequest,
@@ -392,8 +401,9 @@ export const deliveryRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/deliveries/:id/runs/:runId/cancel",
+	mount(
+		app,
+		webApi.cancelRun,
 		seated((c, { room }) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);

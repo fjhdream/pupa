@@ -1,0 +1,489 @@
+import { z } from "zod";
+import { ContextPatch, contextLimits } from "./context.ts";
+import {
+	ClaudeModel,
+	CodexModel,
+	CursorModel,
+	Handle,
+	TimelineEvent,
+} from "./events.ts";
+import {
+	DeliveryId,
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+	UserId,
+} from "./ids.ts";
+import { MachineToken } from "./machine-api.ts";
+import {
+	ClaudePermissions,
+	CodexPermissions,
+	CursorPermissions,
+} from "./permissions.ts";
+import { pathOf, route } from "./route.ts";
+
+export const Email = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.max(254)
+	.pipe(z.email())
+	.brand<"Email">();
+export type Email = z.infer<typeof Email>;
+
+export const DisplayName = z.string().trim().min(1).max(60);
+export const NewPassword = z.string().min(8).max(200);
+
+export const InviteToken = z
+	.string()
+	.regex(/^inv_[A-Za-z0-9_-]{43}$/)
+	.brand<"InviteToken">();
+export type InviteToken = z.infer<typeof InviteToken>;
+
+export const User = z.object({
+	id: UserId,
+	email: Email,
+	displayName: DisplayName,
+	isAdmin: z.boolean(),
+});
+export type User = z.infer<typeof User>;
+
+export const Session = z.discriminatedUnion("state", [
+	z.object({ state: z.literal("setup"), needsCode: z.boolean() }),
+	z.object({ state: z.literal("anonymous") }),
+	z.object({ state: z.literal("signed-in"), user: User }),
+]);
+export type Session = z.infer<typeof Session>;
+
+export const SetupRequest = z.object({
+	email: Email,
+	displayName: DisplayName,
+	password: NewPassword,
+	code: z.string().trim().min(1).max(100).optional(),
+});
+export type SetupRequest = z.infer<typeof SetupRequest>;
+
+export const LoginRequest = z.object({
+	email: Email,
+	password: z.string().min(1).max(200),
+});
+export type LoginRequest = z.infer<typeof LoginRequest>;
+
+export const SignedIn = z.object({ user: User });
+
+export const UserList = z.object({ users: z.array(User) });
+
+export const PasswordReset = z.object({ temporaryPassword: NewPassword });
+export type PasswordReset = z.infer<typeof PasswordReset>;
+
+export const RevokedMachines = z.object({ revoked: z.number().int().min(0) });
+export type RevokedMachines = z.infer<typeof RevokedMachines>;
+
+export const ChangePasswordRequest = z.object({
+	current: z.string().min(1).max(200),
+	next: NewPassword,
+});
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequest>;
+
+export const Delivery = z.object({
+	id: DeliveryId,
+	title: z.string().min(1),
+	brief: z.string(),
+	workspaceDir: z.string().min(1).nullable(),
+	ownerId: MemberId,
+	createdAt: z.iso.datetime(),
+});
+export type Delivery = z.infer<typeof Delivery>;
+
+export const CreateDeliveryRequest = z.object({
+	title: z.string().trim().min(1).max(120),
+	brief: z.string().trim().max(4000).default(""),
+	workspaceDir: z.string().trim().min(1).nullable().default(null),
+});
+export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
+
+export const DeliveryList = z.object({ deliveries: z.array(Delivery) });
+
+export const AgentPlacement = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("server") }),
+	z.object({
+		kind: z.literal("machine"),
+		machineId: MachineId,
+		acceptsRoomCommands: z.literal(true),
+	}),
+]);
+export type AgentPlacement = z.infer<typeof AgentPlacement>;
+
+const machinePlacement = z.object({
+	kind: z.literal("machine"),
+	machineId: MachineId,
+	acceptsRoomCommands: z.literal(true),
+});
+
+const addAgentFields = {
+	handle: Handle,
+	displayName: DisplayName,
+	acceptsRisk: z.literal(true).optional(),
+};
+
+export const AddAgentRequest = z.union([
+	z.object({
+		...addAgentFields,
+		runner: z.literal("claude-code"),
+		model: ClaudeModel,
+		host: AgentPlacement,
+		permissions: ClaudePermissions.optional(),
+	}),
+	z.object({
+		...addAgentFields,
+		runner: z.literal("codex"),
+		model: CodexModel,
+		host: machinePlacement,
+		permissions: CodexPermissions.optional(),
+	}),
+	z.object({
+		...addAgentFields,
+		runner: z.literal("cursor"),
+		model: CursorModel,
+		host: machinePlacement,
+		permissions: CursorPermissions.optional(),
+	}),
+	z
+		.object({
+			...addAgentFields,
+			model: ClaudeModel,
+			host: AgentPlacement,
+			permissions: ClaudePermissions.optional(),
+		})
+		.strict()
+		.transform((value) => ({ runner: "claude-code" as const, ...value })),
+]);
+export type AddAgentRequest = z.infer<typeof AddAgentRequest>;
+export const AddAgentResponse = z.object({ memberId: MemberId });
+
+export const PostMessageRequest = z.object({
+	body: z.string().trim().min(1).max(20000),
+});
+export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
+export const PostMessageResponse = z.object({ messageId: MessageId });
+
+const contextBaseText = z.string().max(contextLimits.text);
+const contextBaseList = z
+	.array(z.string().max(contextLimits.text))
+	.max(contextLimits.items);
+
+export const ContextBase = z
+	.object({
+		goal: contextBaseText.optional(),
+		focus: contextBaseText.optional(),
+		summary: z.string().max(contextLimits.summary).optional(),
+		constraints: contextBaseList.optional(),
+		decisions: contextBaseList.optional(),
+		openQuestions: contextBaseList.optional(),
+	})
+	.strict();
+export type ContextBase = z.infer<typeof ContextBase>;
+
+export const PatchContextRequest = z.object({
+	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),
+	base: ContextBase,
+});
+export type PatchContextRequest = z.infer<typeof PatchContextRequest>;
+
+export const CreateInviteRequest = z.object({ email: Email });
+export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
+
+export const CreatedInvite = z.object({
+	token: InviteToken,
+	email: Email,
+	expiresAt: z.iso.datetime(),
+});
+export type CreatedInvite = z.infer<typeof CreatedInvite>;
+
+export const InviteView = z.discriminatedUnion("state", [
+	z.object({
+		state: z.literal("open"),
+		email: Email,
+		deliveryTitle: z.string(),
+		inviterName: z.string(),
+		hasAccount: z.boolean(),
+	}),
+	z.object({ state: z.literal("expired") }),
+	z.object({ state: z.literal("accepted") }),
+]);
+export type InviteView = z.infer<typeof InviteView>;
+
+export const SignupWithInviteRequest = z.object({
+	displayName: DisplayName,
+	password: NewPassword,
+});
+export type SignupWithInviteRequest = z.infer<typeof SignupWithInviteRequest>;
+
+export const AcceptedInvite = z.object({ deliveryId: DeliveryId });
+export const SignedUpWithInvite = z.object({
+	user: User,
+	deliveryId: DeliveryId,
+});
+
+export const ProgramStatus = z.discriminatedUnion("state", [
+	z.object({ state: z.literal("offline") }),
+	z.object({ state: z.literal("checking") }),
+	z.object({
+		state: z.literal("ready"),
+		installed: z.literal(true),
+		loggedIn: z.literal(true),
+	}),
+	z.object({
+		state: z.literal("not-ready"),
+		installed: z.boolean(),
+		loggedIn: z.boolean(),
+		hint: z.string().min(1).max(200),
+	}),
+]);
+export type ProgramStatus = z.infer<typeof ProgramStatus>;
+
+export const MachinePrograms = z.object({
+	"claude-code": ProgramStatus,
+	codex: ProgramStatus,
+	cursor: ProgramStatus,
+});
+export type MachinePrograms = z.infer<typeof MachinePrograms>;
+
+export const Machine = z.object({
+	id: MachineId,
+	name: z.string().min(1).max(60),
+	online: z.boolean(),
+	programs: MachinePrograms,
+	createdAt: z.iso.datetime(),
+});
+export type Machine = z.infer<typeof Machine>;
+
+export const MachineList = z.object({ machines: z.array(Machine) });
+
+export const CreateMachineRequest = z.object({
+	name: z.string().trim().min(1).max(60),
+});
+export type CreateMachineRequest = z.infer<typeof CreateMachineRequest>;
+
+export const CreatedMachine = z.object({
+	machine: Machine,
+	token: MachineToken,
+});
+export type CreatedMachine = z.infer<typeof CreatedMachine>;
+
+export const DesktopReconnect = z.object({ needed: z.boolean() });
+export type DesktopReconnect = z.infer<typeof DesktopReconnect>;
+
+export const AgentReadinessList = z.object({
+	blocked: z.array(
+		z.object({
+			memberId: MemberId,
+			state: z.enum(["revoked", "offline", "checking", "not-ready"]),
+			hint: z.string().min(1).max(400),
+		}),
+	),
+});
+export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
+
+const inDelivery = z.object({ id: DeliveryId });
+const byToken = z.object({ token: InviteToken });
+
+// Every route the browser calls. The server mounts each entry and the page
+// calls it through the same entry, so a path is written only here.
+export const webApi = {
+	session: route({
+		method: "GET",
+		pattern: "/api/session",
+		access: "public",
+		reply: Session,
+	}),
+	setup: route({
+		method: "POST",
+		pattern: "/api/setup",
+		access: "public",
+		body: SetupRequest,
+		reply: SignedIn,
+	}),
+	login: route({
+		method: "POST",
+		pattern: "/api/login",
+		access: "public",
+		body: LoginRequest,
+		reply: SignedIn,
+	}),
+	logout: route({ method: "POST", pattern: "/api/logout", access: "session" }),
+	changePassword: route({
+		method: "POST",
+		pattern: "/api/password",
+		access: "session",
+		body: ChangePasswordRequest,
+	}),
+	users: route({
+		method: "GET",
+		pattern: "/api/users",
+		access: "session",
+		reply: UserList,
+	}),
+	resetPassword: route({
+		method: "POST",
+		pattern: "/api/users/:id/password-reset",
+		access: "session",
+		params: z.object({ id: UserId }),
+		reply: PasswordReset,
+	}),
+	revokeMachinesOf: route({
+		method: "POST",
+		pattern: "/api/users/:id/machines/revoke",
+		access: "session",
+		params: z.object({ id: UserId }),
+		reply: RevokedMachines,
+	}),
+	deliveries: route({
+		method: "GET",
+		pattern: "/api/deliveries",
+		access: "session",
+		reply: DeliveryList,
+	}),
+	createDelivery: route({
+		method: "POST",
+		pattern: "/api/deliveries",
+		access: "session",
+		body: CreateDeliveryRequest,
+		reply: Delivery,
+	}),
+	events: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/events",
+		access: "session",
+		params: inDelivery,
+		reply: TimelineEvent,
+		stream: true,
+	}),
+	addAgent: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/agents",
+		access: "session",
+		params: inDelivery,
+		body: AddAgentRequest,
+		reply: AddAgentResponse,
+	}),
+	agentReadiness: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/agent-readiness",
+		access: "session",
+		params: inDelivery,
+		reply: AgentReadinessList,
+	}),
+	postMessage: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/messages",
+		access: "session",
+		params: inDelivery,
+		body: PostMessageRequest,
+		reply: PostMessageResponse,
+	}),
+	patchContext: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/context",
+		access: "session",
+		params: inDelivery,
+		body: PatchContextRequest,
+	}),
+	createInvite: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/invites",
+		access: "session",
+		params: inDelivery,
+		body: CreateInviteRequest,
+		reply: CreatedInvite,
+	}),
+	cancelRun: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/runs/:runId/cancel",
+		access: "session",
+		params: z.object({ id: DeliveryId, runId: RunId }),
+	}),
+	invite: route({
+		method: "GET",
+		pattern: "/api/invites/:token",
+		access: "public",
+		params: byToken,
+		reply: InviteView,
+	}),
+	signupWithInvite: route({
+		method: "POST",
+		pattern: "/api/invites/:token/signup",
+		access: "public",
+		params: byToken,
+		body: SignupWithInviteRequest,
+		reply: SignedUpWithInvite,
+	}),
+	acceptInvite: route({
+		method: "POST",
+		pattern: "/api/invites/:token/accept",
+		access: "session",
+		params: byToken,
+		reply: AcceptedInvite,
+	}),
+	machines: route({
+		method: "GET",
+		pattern: "/api/machines",
+		access: "session",
+		reply: MachineList,
+	}),
+	createMachine: route({
+		method: "POST",
+		pattern: "/api/machines",
+		access: "session",
+		body: CreateMachineRequest,
+		reply: CreatedMachine,
+	}),
+	revokeMachine: route({
+		method: "DELETE",
+		pattern: "/api/machines/:id",
+		access: "session",
+		params: z.object({ id: MachineId }),
+	}),
+	desktopReconnect: route({
+		method: "GET",
+		pattern: "/api/desktop/reconnect",
+		access: "session",
+		reply: DesktopReconnect,
+	}),
+	reconnectDesktop: route({
+		method: "POST",
+		pattern: "/api/desktop/reconnect",
+		access: "session",
+	}),
+} as const;
+
+// Paths built from webApi, for tests and scripts that send raw requests.
+export const paths = {
+	session: pathOf(webApi.session),
+	setup: pathOf(webApi.setup),
+	login: pathOf(webApi.login),
+	logout: pathOf(webApi.logout),
+	password: pathOf(webApi.changePassword),
+	users: pathOf(webApi.users),
+	passwordReset: (id: UserId) => pathOf(webApi.resetPassword, { id }),
+	revokeMachinesOf: (id: UserId) => pathOf(webApi.revokeMachinesOf, { id }),
+	deliveries: pathOf(webApi.deliveries),
+	events: (id: DeliveryId) => pathOf(webApi.events, { id }),
+	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
+	messages: (id: DeliveryId) => pathOf(webApi.postMessage, { id }),
+	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
+	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
+	cancelRun: (id: DeliveryId, runId: RunId) =>
+		pathOf(webApi.cancelRun, { id, runId }),
+	invite: (token: InviteToken) => pathOf(webApi.invite, { token }),
+	acceptInvite: (token: InviteToken) => pathOf(webApi.acceptInvite, { token }),
+	signupWithInvite: (token: InviteToken) =>
+		pathOf(webApi.signupWithInvite, { token }),
+	machines: pathOf(webApi.machines),
+	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
+	desktopReconnect: pathOf(webApi.desktopReconnect),
+	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
+} as const;
+
+export const invitePagePath = (token: InviteToken) => `/invite/${token}`;

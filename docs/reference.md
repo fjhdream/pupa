@@ -21,16 +21,17 @@
 
 ## 配置
 
-| 环境变量                   | 默认值      | 含义                                                                                          |
-| -------------------------- | ----------- | --------------------------------------------------------------------------------------------- |
-| `PORT`                     | `8787`      | 服务端口。                                                                                    |
-| `DATABASE_URL`             | 无          | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。                  |
-| `PUPA_DATA_DIR`            | `./data`    | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                                 |
-| `PUPA_HOST`                | `127.0.0.1` | 服务监听的地址。默认只有本机能访问。                                                          |
-| `PUPA_PUBLIC_URL`          | 无          | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。       |
-| `PUPA_AGENT_ALLOW_READ`    | 无          | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。           |
-| `PUPA_AGENT_ALLOW_DOMAINS` | 无          | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。           |
-| `PUPA_AGENT_ALLOW_ENV`     | 无          | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。 |
+| 环境变量                   | 默认值                  | 含义                                                                                                                             |
+| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | `8787`                  | 服务端口。                                                                                                                       |
+| `DATABASE_URL`             | 无                      | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。                                                     |
+| `PUPA_DATA_DIR`            | `./data`                | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                                                                    |
+| `PUPA_WEB_DIR`             | 代码目录里的 `dist/web` | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。 |
+| `PUPA_HOST`                | `127.0.0.1`             | 服务监听的地址。默认只有本机能访问。                                                                                             |
+| `PUPA_PUBLIC_URL`          | 无                      | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。                                          |
+| `PUPA_AGENT_ALLOW_READ`    | 无                      | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
+| `PUPA_AGENT_ALLOW_DOMAINS` | 无                      | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
+| `PUPA_AGENT_ALLOW_ENV`     | 无                      | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                    |
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
 
@@ -60,21 +61,49 @@
 | 命令                   | 作用                                                                                                                                              |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm check`           | 类型检查、Biome、单元测试。                                                                                                                       |
+| `pnpm check:contract`  | 只跑契约的测试，包括用今天的代码读每个版本的样本。不用 PostgreSQL。                                                                               |
+| `pnpm check:web`       | 只检查界面：类型检查和界面的单元测试。不用 PostgreSQL。                                                                                           |
+| `pnpm check:server`    | 只检查服务、机器程序、桌面应用和脚本。会启动一个临时的 PostgreSQL。                                                                               |
+| `pnpm e2e:skew`        | 拿上一个版本（默认 `origin/main`）的界面和它的 `e2e/skew.spec.ts`，对着这份代码的服务跑一遍，相当于没刷新的旧页面连上升级后的服务。               |
 | `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                                                       |
 | `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
 | `pnpm isolation-check` | 让真实的 Claude Code 试着越过沙箱和钩子，检查越界的读、写、联网和读环境变量都被拦住，工作目录里的钩子不会运行，允许的操作照常能做。消耗少量额度。 |
 | `pnpm e2e:live`        | 在浏览器里让真实的 Claude Code 跑一次验收流程。消耗少量额度。                                                                                     |
+| `pnpm contract:record` | 契约的 MINOR 或 MAJOR 升了以后，录下新版本的线上样本。已经存在的版本文件不会被改写。                                                              |
+
+`check:contract`、`check:web` 和 `check:server` 加起来就是 `pnpm check` 里的全部类型检查和单元测试，Biome 另由 `pnpm lint` 检查。CI 按改动的文件决定跑哪几项：只改界面时不跑 `check:server`，只改服务时不跑 `check:web`，改了契约就都跑。`pnpm e2e`、`pnpm e2e:skew` 和桌面用例每次都跑。分支保护只需要要求 `done` 这一项。
+
+## 契约版本
+
+页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
+
+`packages/contract/src/version.ts` 里有两个 SemVer 版本号：`contractVersion.web` 给页面，`contractVersion.machine` 给机器程序。两者分开升，机器程序的破坏性改动不会让所有页面都刷新，页面的破坏性改动也不会让成员去更新机器程序。
+
+| 改动                                                                     | 升哪一位 | 还要做什么                                          |
+| ------------------------------------------------------------------------ | -------- | --------------------------------------------------- |
+| 破坏性的改动，例如删掉字段、改名、收紧校验、加一种旧客户端不能跳过的事件 | MAJOR    | 按下面的规则 3 分步做，最后一步才抬 `oldestMajor`。 |
+| 只做加法，例如加一条路由、在回复里加一个字段、加一种旧页面可以跳过的事件 | MINOR    | 运行 `pnpm contract:record`。                       |
+| 线上发送的内容不变，例如改注释、改内部写法、修 `reduceRoom` 的 bug       | PATCH    | 不用录样本。                                        |
+
+`pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
+
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：页面显示「Pupa 已经更新」和「刷新页面」按钮，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求还不带版本号，抬高 `oldestMajor.web` 之前要先给它们加上。
+
+1. 只做加法时，旧版本照常能用。
+2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。页面收到不认识的错误码时，显示服务给的说明。
+3. 破坏性的改动分三步：先加新的形状，新旧都接受，升 MINOR；再改页面和机器程序；最后删掉旧的形状，升 MAJOR，并把 `oldestMajor` 抬到新的 MAJOR。
+4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删，不管 `oldestMajor` 是多少。
 
 ## 代码结构
 
-- `src/shared/` 是服务端和浏览器共用的契约。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。
+- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约，只依赖 zod。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
-- `src/server/runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
+- `src/runtime/` 是服务和机器程序共用的 Agent 运行时：`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
-- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。
-- `src/web/` 是 React 界面。房间状态全部来自事件流。
-- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。
+- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。`link.ts` 的 `linkLocalMachine` 让桌面应用把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
+- `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

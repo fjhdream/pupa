@@ -1,17 +1,21 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { CreateDeliveryRequest, Delivery, User } from "../shared/api.ts";
-import { openingFocus } from "../shared/context.ts";
-import type { DeliveryId } from "../shared/ids.ts";
-import { newId } from "../shared/ids.ts";
+import { openingFocus } from "../../packages/contract/src/context.ts";
+import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import type {
+	CreateDeliveryRequest,
+	Delivery,
+	User,
+} from "../../packages/contract/src/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
 import {
 	abandonUnfinishedRuns,
 	deliveryAsSeenBy,
 	foundDelivery,
 	type Rejection,
 } from "./decisions.ts";
-import type { Logger } from "./log.ts";
 import { openRoom, type Room } from "./room.ts";
 import type { DeliveryRecord, Store } from "./store.ts";
 

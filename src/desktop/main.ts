@@ -1,4 +1,4 @@
-import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
+import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { runDesktop } from "./app.ts";
 
 void runDesktop({

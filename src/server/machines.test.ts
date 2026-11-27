@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { MachineEvent } from "../shared/api.ts";
-import { type MachineId, newId } from "../shared/ids.ts";
+import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
+import type { MachineEvent } from "../../packages/contract/src/machine-api.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
-} from "../shared/permissions.ts";
-import { readyReport } from "../shared/programs.ts";
+} from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	createMachineHub,
 	MachineDisconnectedError,

@@ -1,7 +1,10 @@
-import type { Delivery } from "../shared/api.ts";
-import type { SharedContext } from "../shared/context.ts";
-import type { AgentMember, Message } from "../shared/events.ts";
-import type { RoomState } from "../shared/room.ts";
+import type { SharedContext } from "../../packages/contract/src/context.ts";
+import type {
+	AgentMember,
+	Message,
+} from "../../packages/contract/src/events.ts";
+import type { RoomState } from "../../packages/contract/src/room.ts";
+import type { Delivery } from "../../packages/contract/src/web-api.ts";
 
 const transcriptLength = 40;
 

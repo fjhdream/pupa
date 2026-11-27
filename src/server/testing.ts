@@ -8,36 +8,48 @@ import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
-	type AddAgentRequest,
-	AddAgentResponse,
 	ApiError,
 	type ApiErrorCode,
-	type CreateDeliveryRequest,
-	CreatedInvite,
-	CreatedMachine,
-	Delivery,
-	type InviteToken,
-	type MachineToken,
-	machineConnectionHeader,
-	PostMessageResponse,
-	paths,
-	SignedIn,
-	SignedUpWithInvite,
-	type User,
-} from "../shared/api.ts";
-import { type RunOutcome, TimelineEvent } from "../shared/events.ts";
+} from "../../packages/contract/src/errors.ts";
+import {
+	type RunOutcome,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
 	MachineConnectionId,
 	type MemberId,
 	type RunId,
-} from "../shared/ids.ts";
-import { readyReport } from "../shared/programs.ts";
-import { createApp, type Limits } from "./app.ts";
+} from "../../packages/contract/src/ids.ts";
+import {
+	type MachineToken,
+	machineConnectionHeader,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	type AddAgentRequest,
+	AddAgentResponse,
+	type CreateDeliveryRequest,
+	CreatedInvite,
+	CreatedMachine,
+	Delivery,
+	type InviteToken,
+	PostMessageResponse,
+	paths,
+	SignedIn,
+	SignedUpWithInvite,
+	type User,
+} from "../../packages/contract/src/web-api.ts";
+import { createLogger } from "../runtime/log.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
+import { createScriptedRunner } from "../runtime/runners/scripted.ts";
+import { type AppOptions, createApp, type Limits } from "./app.ts";
 import { createPasswords, type Passwords } from "./auth.ts";
-import { createLogger } from "./log.ts";
-import { createScriptedRunner } from "./runners/scripted.ts";
-import type { AgentRunner } from "./runs.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
@@ -64,6 +76,8 @@ export const startPupa = async ({
 	publicUrl,
 	limits,
 	passwords,
+	contract,
+	web,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
@@ -72,6 +86,8 @@ export const startPupa = async ({
 	publicUrl?: URL;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
+	contract?: AppOptions["contract"];
+	web?: AppOptions["web"];
 } = {}) => {
 	const logged: LogEntry[] = [];
 	const url = await databaseUrl;
@@ -83,6 +99,8 @@ export const startPupa = async ({
 		publicUrl,
 		limits,
 		passwords,
+		contract,
+		web,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged, databaseUrl: url };
@@ -152,8 +170,12 @@ export type Client = {
 };
 
 export const clientFor = (app: Hono, cookie?: string): Client => {
-	const withCookie = (headers: Headers): Headers =>
-		cookie === undefined ? headers : { cookie, ...headers };
+	// A test client is a page of this checkout, so it names today's version.
+	const withCookie = (headers: Headers): Headers => ({
+		[contractHeader]: String(contractVersion.web),
+		...(cookie === undefined ? {} : { cookie }),
+		...headers,
+	});
 	return {
 		cookie,
 		get: async (path, headers = {}) =>
@@ -270,7 +292,7 @@ export const reportReadyPrograms = async (
 	connectionId: MachineConnectionId,
 ) => {
 	await eventually(async () => {
-		const response = await app.request(paths.machinePrograms, {
+		const response = await app.request(machinePaths.programs, {
 			method: "POST",
 			headers: {
 				authorization: `Bearer ${token}`,
@@ -284,7 +306,7 @@ export const reportReadyPrograms = async (
 };
 
 export const openReadyMachine = async (app: Hono, token: MachineToken) => {
-	const response = await app.request(paths.machineJobs, {
+	const response = await app.request(machinePaths.jobs, {
 		headers: { authorization: `Bearer ${token}` },
 	});
 	assert.equal(response.status, 200);

@@ -9,17 +9,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import {
-	type MachineOptions,
-	MachineReplacedError,
-	MachineTokenRejectedError,
-	runMachine,
-} from "../machine/run-machine.ts";
-import { MachineToken, type User } from "../shared/api.ts";
-import { MachineId, newId, UserId } from "../shared/ids.ts";
+import { MachineId, newId, UserId } from "../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../packages/contract/src/machine-api.ts";
+import type { User } from "../../packages/contract/src/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
 import { hashToken, newToken } from "./auth.ts";
-import type { Logger } from "./log.ts";
-import type { Runners } from "./runs.ts";
 import type { SessionKey } from "./sessions.ts";
 import type { MachineRecord, Store } from "./store.ts";
 
@@ -61,12 +55,23 @@ type DesktopLink =
 	  }
 	| { status: "revoked"; userId: UserId; machineId: MachineId };
 
+// Connects this computer as a machine and resolves when the connection ends:
+// stopped by the signal, or ended by the server because the token was
+// revoked or another program took it over. The desktop host passes the
+// machine program's linkLocalMachine.
+export type LocalMachineLink = (link: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceDir: string;
+	log: Logger;
+	signal: AbortSignal;
+}) => Promise<"stopped" | "token-rejected" | "replaced">;
+
 export type LocalComputerConfig = {
 	bindingDir: string;
 	workspaceDir: string;
 	machineName: string;
-	runners: Runners;
-	probe?: MachineOptions["probe"];
+	connect: LocalMachineLink;
 };
 
 export type LocalComputer = {
@@ -85,8 +90,7 @@ export const createLocalComputer = ({
 	bindingDir,
 	workspaceDir,
 	machineName,
-	runners,
-	probe,
+	connect,
 }: LocalComputerConfig & {
 	store: MachineStore;
 	log: Logger;
@@ -263,56 +267,56 @@ export const createLocalComputer = ({
 	) => {
 		const url = serverUrl ?? (await urlReady);
 		if (url === "" || abort.signal.aborted || generation !== turn) return;
+		let end: Awaited<ReturnType<LocalMachineLink>>;
 		try {
 			mkdirSync(workspaceDir, { recursive: true });
-			await runMachine({
+			end = await connect({
 				serverUrl: url,
 				token: credential.token,
 				workspaceDir,
-				runners,
 				log,
 				signal: abort.signal,
-				...(probe === undefined ? {} : { probe }),
 			});
 		} catch (error) {
 			if (generation !== turn) return;
-			if (error instanceof MachineTokenRejectedError) {
-				try {
-					writeCredential({ ...credential, revoked: true });
-				} catch (writeError) {
-					log.error("desktop.machine_revoke_unrecorded", {
-						machineId: credential.machineId,
-						userId: credential.userId,
-						error: loggedError(writeError),
-					});
-					if (generation === turn && state.status === "live") {
-						state = { status: "stopped" };
-					}
-					return;
-				}
-				log.info("desktop.machine_revoked", {
+			log.error("desktop.machine_stopped", {
+				machineId: credential.machineId,
+				userId: credential.userId,
+				error: loggedError(error),
+			});
+			end = "stopped";
+		}
+		if (generation !== turn) return;
+		if (end === "token-rejected") {
+			try {
+				writeCredential({ ...credential, revoked: true });
+			} catch (writeError) {
+				log.error("desktop.machine_revoke_unrecorded", {
 					machineId: credential.machineId,
 					userId: credential.userId,
+					error: loggedError(writeError),
 				});
-				if (generation !== turn) return;
-				state = {
-					status: "revoked",
-					userId: credential.userId,
-					machineId: credential.machineId,
-				};
+				if (generation === turn && state.status === "live") {
+					state = { status: "stopped" };
+				}
 				return;
 			}
-			if (error instanceof MachineReplacedError) {
-				log.info("desktop.machine_replaced", {
-					machineId: credential.machineId,
-				});
-			} else {
-				log.error("desktop.machine_stopped", {
-					machineId: credential.machineId,
-					userId: credential.userId,
-					error: loggedError(error),
-				});
-			}
+			log.info("desktop.machine_revoked", {
+				machineId: credential.machineId,
+				userId: credential.userId,
+			});
+			if (generation !== turn) return;
+			state = {
+				status: "revoked",
+				userId: credential.userId,
+				machineId: credential.machineId,
+			};
+			return;
+		}
+		if (end === "replaced") {
+			log.info("desktop.machine_replaced", {
+				machineId: credential.machineId,
+			});
 		}
 		if (
 			generation === turn &&

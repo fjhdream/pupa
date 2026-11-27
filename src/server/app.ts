@@ -1,9 +1,20 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { machineApi } from "../../packages/contract/src/machine-api.ts";
+import {
+	type ContractClient,
+	type ContractWindows,
+	contractHeader,
+	contractQuery,
+	defaultWindows,
+	skewOf,
+	versionOf,
+} from "../../packages/contract/src/version.ts";
+import { createLogger, type Logger } from "../runtime/log.ts";
+import type { Runners } from "../runtime/runner.ts";
 import {
 	BusyError,
 	createPasswords,
@@ -11,13 +22,16 @@ import {
 	newSetupCode,
 	type Passwords,
 } from "./auth.ts";
-import { createGuard, reachableFromOtherComputers } from "./guard.ts";
+import {
+	createGuard,
+	isMachinePath,
+	reachableFromOtherComputers,
+} from "./guard.ts";
 import { fail, notFound } from "./http.ts";
 import {
 	createLocalComputer,
 	type LocalComputerConfig,
 } from "./local-computer.ts";
-import { createLogger, type Logger } from "./log.ts";
 import { createMachineHub } from "./machines.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
@@ -25,7 +39,7 @@ import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { machineRoutes } from "./routes/machines.ts";
 import { userRoutes } from "./routes/users.ts";
-import { createRunScheduler, type Runners } from "./runs.ts";
+import { createRunScheduler } from "./runs.ts";
 import { createSessions } from "./sessions.ts";
 import { openStore } from "./store.ts";
 
@@ -52,6 +66,9 @@ export type AppOptions = {
 	passwords?: Passwords;
 	onDatabaseLockLost?: () => void;
 	localComputer?: LocalComputerConfig;
+	contract?: Partial<ContractWindows>;
+	// The built page to serve. Without it the server answers only /api.
+	web?: { root: string };
 };
 
 export type PupaApp = {
@@ -60,7 +77,6 @@ export type PupaApp = {
 	close(): Promise<void>;
 };
 
-const webRoot = fileURLToPath(new URL("../../dist/web", import.meta.url));
 const maxBodyBytes = 256 * 1024;
 const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
 
@@ -191,6 +207,34 @@ const build = async (
 		await next();
 	});
 
+	const contract = { ...defaultWindows, ...options.contract };
+	app.use("/api/*", async (c, next) => {
+		const client: ContractClient = isMachinePath(c.req.path)
+			? "machine"
+			: "web";
+		const sent = c.req.header(contractHeader) ?? c.req.query(contractQuery);
+		if (
+			sent === undefined &&
+			client === "machine" &&
+			c.req.path === machineApi.jobs.pattern
+		) {
+			log.warn("machine.contract_missing", {
+				hint: "This machine program is older than contract versions. Update Pupa's code on that computer.",
+			});
+		}
+		if (skewOf(versionOf(sent), contract[client]) === "client-too-old") {
+			return fail(
+				c,
+				426,
+				"client_outdated",
+				client === "machine"
+					? "This machine program is too old for this server. Update Pupa's code on that computer, then start the machine again."
+					: "This page is too old for this server. Refresh the page.",
+			);
+		}
+		await next();
+	});
+
 	app.use(
 		"/api/*",
 		bodyLimit({
@@ -212,9 +256,15 @@ const build = async (
 	userRoutes(app, services);
 	app.all("/api/*", notFound);
 
-	if (existsSync(join(webRoot, "index.html"))) {
-		app.use("*", serveStatic({ root: webRoot }));
-		app.get("*", serveStatic({ root: webRoot, path: "index.html" }));
+	const web = options.web?.root;
+	if (web !== undefined && existsSync(join(web, "index.html"))) {
+		app.use("*", serveStatic({ root: web }));
+		app.get("*", serveStatic({ root: web, path: "index.html" }));
+	} else if (web !== undefined) {
+		log.info("server.web_missing", {
+			root: web,
+			hint: "There is no built page here, so the server answers only /api. Run pnpm build, or set PUPA_WEB_DIR to a built page.",
+		});
 	}
 
 	let closed: Promise<void> | undefined;

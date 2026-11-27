@@ -1,0 +1,578 @@
+import {
+	chmodSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import type { RunStep } from "../../../packages/contract/src/events.ts";
+import {
+	type ClaudePermissions,
+	claudePermissionsOf,
+} from "../../../packages/contract/src/permissions.ts";
+import type { AgentRunner, RunRequest } from "../runner.ts";
+import { RunnerFailedError } from "../runner-failure.ts";
+import { claudeVersionSupported } from "./claude-version.ts";
+import {
+	type CliRunnerOptions,
+	type CommandResult,
+	type CommandRun,
+	confineHookCommand,
+	finishCli,
+	isMissingCommand,
+	launchOutsideWorkspace,
+	runCommand,
+	selectHookExecutable,
+	withoutNodeStartup,
+} from "./command.ts";
+import {
+	agentEnvironment,
+	agentTools,
+	blockedLaunchRoots,
+	confineRuntimeDir,
+	type Isolation,
+	prepareScratchDir,
+	sandboxFor,
+	scratchDirFor,
+} from "./confine.ts";
+import { projectNotes } from "./project-notes.ts";
+
+const summaryKeys = [
+	"description",
+	"command",
+	"file_path",
+	"notebook_path",
+	"pattern",
+	"url",
+	"query",
+	"path",
+	"prompt",
+	"skill",
+] as const;
+const summaryLength = 160;
+const confineHookSource = fileURLToPath(
+	new URL("./confine-hook.ts", import.meta.url),
+);
+const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
+const permissionsSource = fileURLToPath(
+	new URL("../../../packages/contract/src/permissions.ts", import.meta.url),
+);
+
+let installedConfineHook: string | undefined;
+
+// The copy lives under the home directory, not the temporary directory, so a
+// workspace set to TMPDIR does not contain it.
+const confineHookScript = () => {
+	if (installedConfineHook !== undefined) return installedConfineHook;
+	const hookDir = confineRuntimeDir();
+	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
+	const script = join(hookDir, "confine-hook.ts");
+	cpSync(confineHookSource, script);
+	cpSync(permissionsSource, join(hookDir, "permissions.ts"));
+	writeFileSync(
+		join(hookDir, "confine.ts"),
+		readFileSync(confineSource, "utf8").replaceAll(
+			'from "../../../packages/contract/src/permissions.ts"',
+			'from "./permissions.ts"',
+		),
+	);
+	const zodPackage = dirname(
+		createRequire(import.meta.url).resolve("zod/package.json"),
+	);
+	cpSync(zodPackage, join(hookDir, "node_modules", "zod"), {
+		recursive: true,
+		dereference: true,
+	});
+	installedConfineHook = script;
+	return installedConfineHook;
+};
+
+const Typed = z.object({ type: z.string() });
+const AssistantMessage = z.object({
+	message: z.object({ content: z.array(z.unknown()) }),
+});
+const UserMessage = z.object({
+	message: z.object({ content: z.union([z.string(), z.array(z.unknown())]) }),
+});
+const ResultMessage = z.object({
+	subtype: z.string(),
+	is_error: z.boolean(),
+	result: z.string().optional(),
+	errors: z.array(z.string()).optional(),
+	startup_failure_reason: z.string().optional(),
+});
+const TextBlock = z.object({ text: z.string() });
+const ToolUseBlock = z.object({
+	id: z.string(),
+	name: z.string(),
+	input: z.record(z.string(), z.unknown()),
+});
+const ToolResultBlock = z.object({
+	tool_use_id: z.string(),
+	is_error: z.boolean().optional(),
+});
+
+export type SdkEvent =
+	| { kind: "steps"; steps: RunStep[] }
+	| { kind: "reply"; text: string };
+
+const typeOf = (value: unknown) => Typed.safeParse(value).data?.type;
+
+const clip = (text: string) => {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length <= summaryLength
+		? flat
+		: `${flat.slice(0, summaryLength - 1)}…`;
+};
+
+const summarize = (input: Record<string, unknown>) => {
+	for (const key of summaryKeys) {
+		const value = input[key];
+		if (typeof value === "string" && value.trim() !== "") return clip(value);
+	}
+	return "";
+};
+
+const assistantSteps = (block: unknown): RunStep[] => {
+	switch (typeOf(block)) {
+		case "text": {
+			const { text } = TextBlock.parse(block);
+			return text.trim() === "" ? [] : [{ kind: "note", text }];
+		}
+		case "tool_use": {
+			const { id, name, input } = ToolUseBlock.parse(block);
+			return [
+				{ kind: "tool", callId: id, tool: name, summary: summarize(input) },
+			];
+		}
+		default:
+			return [];
+	}
+};
+
+const userSteps = (block: unknown): RunStep[] => {
+	if (typeOf(block) !== "tool_result") return [];
+	const { tool_use_id, is_error } = ToolResultBlock.parse(block);
+	return [{ kind: "tool-result", callId: tool_use_id, ok: is_error !== true }];
+};
+
+export const mapSdkMessage = (message: unknown): SdkEvent => {
+	switch (typeOf(message)) {
+		case "assistant": {
+			const { content } = AssistantMessage.parse(message).message;
+			return { kind: "steps", steps: content.flatMap(assistantSteps) };
+		}
+		case "user": {
+			const { content } = UserMessage.parse(message).message;
+			return {
+				kind: "steps",
+				steps: typeof content === "string" ? [] : content.flatMap(userSteps),
+			};
+		}
+		case "result": {
+			const result = ResultMessage.parse(message);
+			if (result.subtype === "success" && !result.is_error) {
+				return { kind: "reply", text: result.result ?? "" };
+			}
+			const detail = result.errors?.join("; ") || result.result || "no detail";
+			if (result.startup_failure_reason === "sandbox_required_unavailable") {
+				throw new RunnerFailedError({
+					reason: "sandbox-unavailable",
+					detail: `The sandbox that confines the agent could not start, so the agent did not run: ${detail}`,
+				});
+			}
+			throw new Error(
+				`Claude Code ended with result ${result.subtype}${result.is_error ? " (is_error)" : ""}: ${detail}`,
+			);
+		}
+		default:
+			return { kind: "steps", steps: [] };
+	}
+};
+
+type ClaudeRunnerOptions = CliRunnerOptions & {
+	env?: NodeJS.ProcessEnv;
+};
+
+const childEnvironment = (
+	source: NodeJS.ProcessEnv,
+	scratchDir: string,
+): NodeJS.ProcessEnv => {
+	const child: NodeJS.ProcessEnv = {};
+	for (const [name, value] of Object.entries(
+		agentEnvironment(source, scratchDir),
+	)) {
+		if (typeof value === "string") child[name] = value;
+	}
+	return child;
+};
+
+const sessionSettings = (
+	sandbox: ReturnType<typeof sandboxFor>,
+	workspace: string,
+	privateDir: string | undefined,
+	env: NodeJS.ProcessEnv,
+) => {
+	const interpreter = selectHookExecutable({
+		execPath: process.execPath,
+		workspace,
+		env,
+		runtimeDir: confineRuntimeDir(),
+		electron: process.versions.electron !== undefined,
+	});
+	if (
+		interpreter.copyFrom !== undefined &&
+		!existsSync(interpreter.executable)
+	) {
+		mkdirSync(dirname(interpreter.executable), { recursive: true });
+		cpSync(interpreter.copyFrom, interpreter.executable);
+		chmodSync(interpreter.executable, 0o755);
+	}
+	return {
+		disableClaudeAiConnectors: true,
+		sandbox: {
+			...sandbox,
+			filesystem: {
+				...sandbox.filesystem,
+				denyRead: [
+					...sandbox.filesystem.denyRead,
+					...(privateDir === undefined ? [] : [privateDir]),
+					confineRuntimeDir(),
+				],
+				denyWrite: [confineRuntimeDir()],
+			},
+		},
+		hooks: {
+			PreToolUse: [
+				{
+					hooks: [
+						{
+							type: "command",
+							...confineHookCommand({
+								executable: interpreter.executable,
+								script: confineHookScript(),
+								workspace,
+								electron: interpreter.electron,
+								env,
+								blocked: blockedLaunchRoots(workspace),
+							}),
+							onFailure: "block",
+						},
+					],
+				},
+			],
+		},
+	};
+};
+
+const claudeArgs = (
+	model: string,
+	settings: string,
+	appendFile: string | undefined,
+	permissions: ClaudePermissions,
+): string[] => [
+	"--print",
+	"--output-format",
+	"stream-json",
+	"--verbose",
+	"--permission-mode",
+	permissions.permissionMode,
+	// Older than 2.1.295 either rejects this flag or lets a failed
+	// confinement hook through. The machine probe rejects those versions
+	// before a run is dispatched.
+	"--permission-prompts",
+	permissions.permissionPrompts,
+	"--no-session-persistence",
+	"--strict-mcp-config",
+	// An empty value has to sit in this one argument. A following empty
+	// argument is read as the next flag.
+	"--setting-sources=",
+	"--tools",
+	agentTools.join(","),
+	"--model",
+	model,
+	"--settings",
+	settings,
+	...(appendFile === undefined
+		? []
+		: ["--append-system-prompt-file", appendFile]),
+];
+
+const prepareLaunch = (
+	request: RunRequest,
+	isolation: Isolation,
+	env: NodeJS.ProcessEnv,
+) => {
+	const workspace = realpathSync.native(request.workspaceDir);
+	const scratchDir = scratchDirFor(workspace);
+	prepareScratchDir(scratchDir);
+	const append = [request.systemPrompt, projectNotes(workspace)]
+		.filter((part) => part !== undefined && part !== "")
+		.join("\n\n");
+	let privateDir: string | undefined;
+	let appendFile: string | undefined;
+	const cleanup = () => {
+		if (privateDir !== undefined) {
+			rmSync(privateDir, { recursive: true, force: true });
+		}
+	};
+	try {
+		// Windows launches a .cmd shim through cmd.exe, whose command line
+		// stops at 8,191 characters. The settings JSON lives in this file.
+		privateDir = mkdtempSync(join(tmpdir(), "pupa-claude-"));
+		if (append !== "") {
+			appendFile = join(privateDir, "append.txt");
+			writeFileSync(appendFile, append, { mode: 0o600 });
+		}
+		const home = realpathSync.native(homedir());
+		const permissions = claudePermissionsOf(request.permissions);
+		const sandbox = sandboxFor({
+			workspaceDir: workspace,
+			home,
+			isolation,
+			env: agentEnvironment(env, scratchDir),
+			agentAllowRead: permissions.allowRead,
+			agentAllowDomains: permissions.allowDomains,
+			agentAllowEnv: permissions.allowEnv,
+			protectedRead: [privateDir],
+		});
+		const settingsFile = join(privateDir, "settings.json");
+		writeFileSync(
+			settingsFile,
+			JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
+			{ mode: 0o600 },
+		);
+		return {
+			args: claudeArgs(request.model, settingsFile, appendFile, permissions),
+			cwd: workspace,
+			input: request.prompt,
+			env: childEnvironment(env, scratchDir),
+			cleanup,
+		};
+	} catch (error) {
+		cleanup();
+		throw error;
+	}
+};
+
+const streamCommand = async function* (
+	run: CommandRun,
+	launch: {
+		command: string;
+		args: readonly string[];
+		cwd: string;
+		input: string;
+		env: NodeJS.ProcessEnv;
+		signal: AbortSignal;
+		blocked?: readonly string[];
+	},
+	abort: AbortController,
+): AsyncGenerator<unknown, CommandResult> {
+	const lines: string[] = [];
+	let wake: (() => void) | undefined;
+	let settled = false;
+	let outcome: CommandResult | undefined;
+	let failure: unknown;
+	const notify = () => {
+		const current = wake;
+		wake = undefined;
+		current?.();
+	};
+	const runPromise = run({
+		...launch,
+		onLine: (line) => {
+			lines.push(line);
+			notify();
+		},
+	}).then(
+		(result) => {
+			outcome = result;
+		},
+		(error: unknown) => {
+			failure = error;
+		},
+	);
+	void runPromise.finally(() => {
+		settled = true;
+		notify();
+	});
+	try {
+		while (lines.length > 0 || !settled) {
+			if (lines.length === 0) {
+				await new Promise<void>((resolve) => {
+					if (lines.length > 0 || settled) {
+						resolve();
+						return;
+					}
+					wake = resolve;
+				});
+				continue;
+			}
+			const line = lines.shift();
+			if (line === undefined) continue;
+			let message: unknown;
+			try {
+				message = JSON.parse(line);
+			} catch {
+				continue;
+			}
+			yield message;
+		}
+		if (failure !== undefined) throw failure;
+		if (outcome === undefined) {
+			throw new Error("Claude Code exited without sending a result.");
+		}
+		return outcome;
+	} finally {
+		if (!settled) abort.abort();
+		await runPromise.catch(() => undefined);
+	}
+};
+
+export async function* openAgentSession({
+	request,
+	isolation,
+	abortController,
+	command = "claude",
+	run = runCommand,
+	env = process.env,
+	pathBase,
+}: {
+	request: RunRequest;
+	isolation: Isolation;
+	abortController: AbortController;
+	command?: string;
+	run?: CommandRun;
+	env?: NodeJS.ProcessEnv;
+	pathBase?: string;
+}): AsyncGenerator<unknown, CommandResult> {
+	let cleanup = () => {};
+	try {
+		const launch = prepareLaunch(request, isolation, env);
+		cleanup = launch.cleanup;
+		const resolved =
+			run === runCommand
+				? launchOutsideWorkspace(
+						command,
+						launch.cwd,
+						launch.env,
+						"Claude Code",
+						pathBase,
+					)
+				: undefined;
+		const executable = resolved?.command ?? command;
+		const blocked = resolved?.blocked ?? blockedLaunchRoots(launch.cwd);
+		const childEnv =
+			resolved === undefined ? launch.env : withoutNodeStartup(resolved.env);
+		if (run === runCommand) {
+			let versionText = "";
+			const version = await runCommand({
+				command: executable,
+				args: ["--version"],
+				cwd: launch.cwd,
+				input: "",
+				env: childEnv,
+				blocked,
+				signal: abortController.signal,
+				onLine: (line) => {
+					versionText += `${line}\n`;
+				},
+			});
+			if (!claudeVersionSupported(`${versionText}\n${version.stderr}`)) {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail:
+						"Claude Code 版本太旧。请升级到 2.1.295 或更高，然后再 @ 它一次。",
+				});
+			}
+		}
+		return yield* streamCommand(
+			run,
+			{
+				command: executable,
+				args: launch.args,
+				cwd: launch.cwd,
+				input: launch.input,
+				env: childEnv,
+				blocked,
+				signal: abortController.signal,
+			},
+			abortController,
+		);
+	} finally {
+		cleanup();
+	}
+}
+
+export const createClaudeCodeRunner =
+	(
+		isolation: Isolation,
+		{
+			command = "claude",
+			run = runCommand,
+			env = process.env,
+			pathBase,
+		}: ClaudeRunnerOptions = {},
+	): AgentRunner =>
+	async (request, emit) => {
+		const abortController = new AbortController();
+		const abort = () => abortController.abort(request.signal.reason);
+		request.signal.throwIfAborted();
+		request.signal.addEventListener("abort", abort, { once: true });
+		const session = openAgentSession({
+			request,
+			isolation,
+			abortController,
+			command,
+			run,
+			env,
+			pathBase,
+		});
+		try {
+			let reply: string | undefined;
+			for (;;) {
+				const next = await session.next();
+				if (next.done) {
+					if (request.signal.aborted) {
+						throw request.signal.reason ?? new Error("aborted");
+					}
+					return finishCli(
+						"Claude Code",
+						reply === undefined
+							? { error: "Claude Code exited without sending a result." }
+							: { reply },
+						next.value,
+					);
+				}
+				const event = mapSdkMessage(next.value);
+				if (event.kind === "reply") reply = event.text;
+				else for (const step of event.steps) emit(step);
+			}
+		} catch (error) {
+			if (isMissingCommand(error)) {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail: `这台电脑上找不到 Claude Code（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
+				});
+			}
+			throw error;
+		} finally {
+			// A throw while reading a yielded message leaves the generator
+			// suspended. Closing it removes the prompt file and stops a
+			// command that is still running.
+			try {
+				await session.return({ code: null, stderr: "" });
+			} finally {
+				request.signal.removeEventListener("abort", abort);
+			}
+		}
+	};

@@ -5,9 +5,9 @@ import {
 	type ServerType,
 	serve,
 } from "@hono/node-server";
+import { createLogger } from "../runtime/log.ts";
+import { isLoopbackHostname } from "../runtime/loopback.ts";
 import { type AppOptions, createApp } from "./app.ts";
-import { isLoopbackHostname } from "./guard.ts";
-import { createLogger } from "./log.ts";
 
 export type Fetch = (
 	request: Request,

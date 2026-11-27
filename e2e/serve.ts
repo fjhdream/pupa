@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createLogger } from "../src/server/log.ts";
+import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { e2e } from "./contract.ts";
@@ -28,6 +29,12 @@ const server = await startServer({
 	databaseUrl,
 	port,
 	runners: scriptedRunners,
+	// pnpm e2e:skew points this at an earlier release's built page.
+	web: {
+		root:
+			process.env.PUPA_E2E_WEB_DIR ??
+			fileURLToPath(new URL("../dist/web", import.meta.url)),
+	},
 	log: given.log ? createLogger() : createLogger(() => {}),
 	wrapFetch: (fetch) => (request, env) => {
 		const { pathname } = new URL(request.url);

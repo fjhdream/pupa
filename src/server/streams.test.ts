@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MachineList, paths } from "../shared/api.ts";
+import { machinePaths } from "../../packages/contract/src/machine-api.ts";
+import { MachineList, paths } from "../../packages/contract/src/web-api.ts";
 import {
 	clientFor,
 	collect,
@@ -121,7 +122,7 @@ test("a HEAD request on an event stream or the machine stream answers 405 and op
 		const events = await head(paths.events(delivery.id), {
 			cookie: ana.client.cookie ?? "",
 		});
-		const jobs = await head(paths.machineJobs, {
+		const jobs = await head(machinePaths.jobs, {
 			authorization: `Bearer ${token}`,
 		});
 		assert.deepEqual([events.status, jobs.status], [405, 405]);

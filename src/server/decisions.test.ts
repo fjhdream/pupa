@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Email, type User } from "../shared/api.ts";
-import { contextLimits } from "../shared/context.ts";
+import { contextLimits } from "../../packages/contract/src/context.ts";
 import {
 	type EventBody,
 	Handle,
 	type HumanMember,
 	type RunFailure,
-} from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
+} from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
-} from "../shared/permissions.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "../shared/room.ts";
+} from "../../packages/contract/src/permissions.ts";
+import {
+	emptyRoom,
+	type RoomState,
+	reduceRoom,
+} from "../../packages/contract/src/room.ts";
+import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import {
 	abandonUnfinishedRuns,
 	acceptInvite,

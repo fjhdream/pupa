@@ -4,16 +4,23 @@ import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { z } from "zod";
 import {
-	AgentReadinessList,
+	type MachineId,
+	newId,
+	type UserId,
+} from "../../packages/contract/src/ids.ts";
+import {
 	MachineEvent,
-	MachineList,
 	type MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import {
+	AgentReadinessList,
+	MachineList,
 	PasswordReset,
 	paths,
 	RevokedMachines,
 	UserList,
-} from "../shared/api.ts";
-import { type MachineId, newId, type UserId } from "../shared/ids.ts";
+} from "../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
 	type Client,
@@ -292,12 +299,12 @@ const asMachine = (token: MachineToken) => ({
 });
 
 const machineAuthenticates = async (app: App, token: MachineToken) => {
-	const steps = await app.request(paths.machineSteps(newId.run()), {
+	const steps = await app.request(machinePaths.steps(newId.run()), {
 		method: "POST",
 		headers: { "content-type": "application/json", ...asMachine(token) },
 		body: JSON.stringify({ batch: 0, steps: [{ kind: "note", text: "hi" }] }),
 	});
-	const result = await app.request(paths.machineResult(newId.run()), {
+	const result = await app.request(machinePaths.result(newId.run()), {
 		method: "POST",
 		headers: { "content-type": "application/json", ...asMachine(token) },
 		body: JSON.stringify({ kind: "replied", reply: "done" }),
@@ -305,7 +312,7 @@ const machineAuthenticates = async (app: App, token: MachineToken) => {
 	const statuses = [steps.status, result.status];
 	if (statuses.every((status) => status === 404)) return true;
 	assert.deepEqual(statuses, [401, 401]);
-	const jobs = await app.request(paths.machineJobs, {
+	const jobs = await app.request(machinePaths.jobs, {
 		headers: asMachine(token),
 	});
 	await expectError(jobs, 401, "unauthenticated");
@@ -313,7 +320,7 @@ const machineAuthenticates = async (app: App, token: MachineToken) => {
 };
 
 const connectMachine = async (app: App, token: MachineToken) => {
-	const response = await app.request(paths.machineJobs, {
+	const response = await app.request(machinePaths.jobs, {
 		headers: asMachine(token),
 	});
 	assert.equal(response.status, 200);
@@ -524,7 +531,7 @@ for (const [how, revoke] of revokers) {
 		const { pupa, ana, bo, delivery } = await setUp();
 		t.after(() => pupa.close());
 		const { machine, token } = await createMachine(bo.client, "Bo's laptop");
-		const stream = await pupa.app.request(paths.machineJobs, {
+		const stream = await pupa.app.request(machinePaths.jobs, {
 			headers: asMachine(token),
 		});
 		assert.equal(stream.status, 200);

@@ -1,17 +1,17 @@
 import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import type { z } from "zod";
+import { UserId } from "../../../packages/contract/src/ids.ts";
 import {
 	type PasswordReset,
-	paths,
 	type RevokedMachines,
 	type User,
 	type UserList,
-} from "../../shared/api.ts";
-import { UserId } from "../../shared/ids.ts";
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import type { Passwords } from "../auth.ts";
-import { type Gate, gateAgainAfter, notFound, refuse } from "../http.ts";
-import type { Logger } from "../log.ts";
+import { type Gate, gateAgainAfter, mount, notFound, refuse } from "../http.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
@@ -47,15 +47,17 @@ export const userRoutes = (
 					: refuse(c, { kind: "admin_only", action }),
 			);
 
-	app.get(
-		paths.users,
+	mount(
+		app,
+		webApi.users,
 		asAdmin("list the accounts")(async (c) =>
 			c.json({ users: await store.users() } satisfies z.infer<typeof UserList>),
 		),
 	);
 
-	app.post(
-		"/api/users/:id/password-reset",
+	mount(
+		app,
+		webApi.resetPassword,
 		gateAgainAfter<[User], Reset>(
 			asAdmin("reset a password"),
 			async (c) => {
@@ -82,8 +84,9 @@ export const userRoutes = (
 		),
 	);
 
-	app.post(
-		"/api/users/:id/machines/revoke",
+	mount(
+		app,
+		webApi.revokeMachinesOf,
 		asAdmin("revoke someone's machines")(async (c, admin) => {
 			const id = UserId.safeParse(c.req.param("id"));
 			const target = id.success ? await store.accountById(id.data) : undefined;

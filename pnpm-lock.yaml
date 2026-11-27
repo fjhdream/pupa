@@ -17,18 +17,6 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.3.1
-        version: 19.3.1(react@19.3.1)
-      react-markdown:
-        specifier: ^10.1.0
-        version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -45,6 +33,46 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      electron:
+        specifier: 45.4.1
+        version: 45.4.1
+      embedded-postgres:
+        specifier: 19.0.0-beta.20
+        version: 19.0.0-beta.20
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/contract:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  web:
+    dependencies:
+      '@pupa/contract':
+        specifier: workspace:*
+        version: link:../packages/contract
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      react-markdown:
+        specifier: ^10.1.0
+        version: 10.1.0(@types/react@19.3.0)(react@19.3.1)
+      remark-gfm:
+        specifier: ^4.0.1
+        version: 4.0.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
       '@types/react':
         specifier: ^19.3.0
         version: 19.3.0
@@ -54,12 +82,6 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^6.3.0
         version: 6.3.0(vite@8.3.8(@types/node@26.6.6))
-      electron:
-        specifier: 45.4.1
-        version: 45.4.1
-      embedded-postgres:
-        specifier: 19.0.0-beta.20
-        version: 19.0.0-beta.20
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

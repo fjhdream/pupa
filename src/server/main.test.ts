@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { createLogger } from "./log.ts";
-import { createScriptedRunner } from "./runners/scripted.ts";
+import { createLogger } from "../runtime/log.ts";
+import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { startServer } from "./start.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 

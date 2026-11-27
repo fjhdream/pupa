@@ -32,19 +32,22 @@ import { chromium, request } from "@playwright/test";
 import pg from "pg";
 import { z } from "zod";
 import {
+	type Member,
+	TimelineEvent,
+} from "../../../../packages/contract/src/events.ts";
+import { DeliveryId } from "../../../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../../../packages/contract/src/machine-api.ts";
+import {
+	DeliveryList,
+	paths,
+	Session,
+} from "../../../../packages/contract/src/web-api.ts";
+import {
 	askForToken,
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
-import { blockedLaunchRoots } from "../../../../src/server/runners/confine.ts";
+import { blockedLaunchRoots } from "../../../../src/runtime/runners/confine.ts";
 import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
-import {
-	DeliveryList,
-	MachineToken,
-	paths,
-	Session,
-} from "../../../../src/shared/api.ts";
-import { type Member, TimelineEvent } from "../../../../src/shared/events.ts";
-import { DeliveryId } from "../../../../src/shared/ids.ts";
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(skillDir, "../../..");
@@ -53,10 +56,11 @@ const journeysDir = join(runsDir, "journeys");
 const builtClientDir = join(repoRoot, "dist/web");
 const sourcePaths = [
 	"src",
+	"web",
+	"packages",
 	"e2e",
 	"package.json",
 	"pnpm-lock.yaml",
-	"vite.config.ts",
 ];
 const serverEntry = {
 	scripted: "e2e/serve.ts",

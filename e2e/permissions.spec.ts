@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { paths } from "../src/shared/api.ts";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { createDelivery } from "./room.ts";
 
 test("adding an agent configures that program's own flags", async ({

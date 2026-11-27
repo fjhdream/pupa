@@ -12,13 +12,13 @@ import {
 	expect,
 	type Page,
 } from "@playwright/test";
+import type { DeliveryId } from "../packages/contract/src/ids.ts";
 import {
 	CreatedInvite,
 	type Delivery,
 	invitePagePath,
 	paths,
-} from "../src/shared/api.ts";
-import type { DeliveryId } from "../src/shared/ids.ts";
+} from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import { fakePrograms } from "./fake-programs.ts";
 import { roomTitle } from "./room.ts";

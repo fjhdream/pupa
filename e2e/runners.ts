@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { createScriptedRunner } from "../src/server/runners/scripted.ts";
-import type { AgentRunner, Runners } from "../src/server/runs.ts";
+import type { AgentRunner, Runners } from "../src/runtime/runner.ts";
+import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
 import { e2e } from "./contract.ts";
 
 const scripted = createScriptedRunner({

@@ -1,0 +1,90 @@
+{
+	"requests": {
+		"programs": [
+			{
+				"connectionId": "mcn_s7y3i13wow4j2y1m",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			}
+		],
+		"steps": [
+			{
+				"batch": 0,
+				"steps": [
+					{
+						"kind": "note",
+						"text": "Reading the request."
+					},
+					{
+						"kind": "tool",
+						"callId": "scripted-1",
+						"tool": "Bash",
+						"summary": "List the workspace"
+					},
+					{
+						"kind": "tool-result",
+						"callId": "scripted-1",
+						"ok": true
+					}
+				]
+			}
+		],
+		"result": [
+			{
+				"kind": "replied",
+				"reply": "工作目录里有 README.md 和 src/。"
+			},
+			{
+				"kind": "failed",
+				"failure": {
+					"reason": "agent",
+					"detail": "claude exited with code 1"
+				}
+			}
+		]
+	},
+	"frames": [
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_kw8nzvgfjktuosje",
+				"prompt": "@claude 看一下工作目录",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspaceDir": "/Users/ana/work/beta",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				}
+			}
+		},
+		{
+			"kind": "cancel",
+			"runId": "run_kw8nzvgfjktuosje"
+		},
+		{
+			"kind": "replaced"
+		}
+	]
+}

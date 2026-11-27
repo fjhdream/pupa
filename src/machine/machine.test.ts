@@ -2,10 +2,35 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { createLogger, type Logger } from "../server/log.ts";
-import { RunnerFailedError } from "../server/runner-failure.ts";
-import { createScriptedRunner } from "../server/runners/scripted.ts";
-import type { AgentRunner, Runners, RunRequest } from "../server/runs.ts";
+import { ApiError } from "../../packages/contract/src/errors.ts";
+import type {
+	RunStep,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import {
+	defaultClaudePermissions,
+	defaultCodexPermissions,
+	runPermissions,
+} from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	AgentReadinessList,
+	MachineList,
+	paths,
+} from "../../packages/contract/src/web-api.ts";
+import { createLogger, type Logger } from "../runtime/log.ts";
+import type { AgentRunner, Runners, RunRequest } from "../runtime/runner.ts";
+import { RunnerFailedError } from "../runtime/runner-failure.ts";
+import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
 	addAgent,
 	type Client,
@@ -31,21 +56,7 @@ import {
 	tempDir,
 } from "../server/testing.ts";
 import {
-	AgentReadinessList,
-	ApiError,
-	MachineList,
-	MachineToken,
-	paths,
-} from "../shared/api.ts";
-import type { RunStep, TimelineEvent } from "../shared/events.ts";
-import { newId } from "../shared/ids.ts";
-import {
-	defaultClaudePermissions,
-	defaultCodexPermissions,
-	runPermissions,
-} from "../shared/permissions.ts";
-import { readyReport } from "../shared/programs.ts";
-import {
+	MachineOutdatedError,
 	MachineReplacedError,
 	MachineTokenRejectedError,
 	maxFrameChars,
@@ -179,6 +190,26 @@ test("a member creates, lists, and revokes their own machines", async (t) => {
 		404,
 		"not_found",
 	);
+});
+
+test("a machine the server no longer serves stops and says to update its code", async (t) => {
+	const sent: Array<string | null> = [];
+	const { connect } = await setUp(t, (request) => {
+		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
+		sent.push(request.headers.get(contractHeader));
+		return Response.json(
+			{ error: { code: "client_outdated", message: "Update Pupa." } },
+			{ status: 426 },
+		);
+	});
+	const lines: string[] = [];
+	const { running } = connect(createScriptedRunner(), {
+		log: createLogger((line) => lines.push(line)),
+	});
+
+	await assert.rejects(running, MachineOutdatedError);
+	assert.deepEqual(sent, [String(contractVersion.machine)]);
+	assert.ok(lines.some((line) => line.includes('"machine.outdated"')));
 });
 
 test("a mention of a machine agent runs on the machine and posts its reply", async (t) => {
@@ -805,7 +836,7 @@ for (const [what, notFound] of [
 			t,
 			(request) => {
 				const { pathname } = new URL(request.url);
-				if (pathname === paths.machineJobs) streams += 1;
+				if (pathname === machinePaths.jobs) streams += 1;
 				if (request.method !== "POST" || !resultPath.test(pathname)) {
 					return undefined;
 				}
@@ -838,7 +869,7 @@ test("a result Pupa answers with its own 404 is settled, and the machine stays c
 		t,
 		(request, app) => {
 			const { pathname } = new URL(request.url);
-			if (pathname === paths.machineJobs) streams += 1;
+			if (pathname === machinePaths.jobs) streams += 1;
 			if (request.method !== "POST" || !resultPath.test(pathname)) {
 				return undefined;
 			}
@@ -891,7 +922,7 @@ test("a machine follows no redirect from the server", {
 					status: 307,
 					headers: { location: `${decoy.url}${pathname}` },
 				});
-			if (pathname === paths.machineJobs) {
+			if (pathname === machinePaths.jobs) {
 				streams += 1;
 				return streams === 1 ? redirect() : undefined;
 			}
@@ -931,7 +962,7 @@ test("a machine drops a stream frame longer than its limit and reconnects", {
 	let streams = 0;
 	let oversizedClosed = false;
 	const { connect, online } = await setUp(t, (request) => {
-		if (new URL(request.url).pathname !== paths.machineJobs) return undefined;
+		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
 		streams += 1;
 		if (streams > 1) return undefined;
 		const body = new ReadableStream<Uint8Array>({
@@ -1027,7 +1058,7 @@ test("a machine whose reports for jobs over its limit pile up past 32 reconnects
 	const reports = { started: 0, cancelled: 0 };
 	const { connect, online } = await setUp(t, (request) => {
 		const { pathname } = new URL(request.url);
-		if (pathname === paths.machineJobs) {
+		if (pathname === machinePaths.jobs) {
 			streams += 1;
 			if (streams > 1) return undefined;
 			return new Response(

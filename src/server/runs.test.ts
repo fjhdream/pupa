@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RunStep } from "../shared/events.ts";
+import type { RunStep } from "../../packages/contract/src/events.ts";
 import {
 	addAgent,
 	createDelivery,

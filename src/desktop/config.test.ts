@@ -37,6 +37,14 @@ test("ignores PUPA_HOST and PUPA_PUBLIC_URL, whether they are valid or not", () 
 	}
 });
 
+test("serves the page built into the app and ignores PUPA_WEB_DIR", () => {
+	for (const PUPA_WEB_DIR of [undefined, "/srv/other-web", ""]) {
+		const config = loadDesktopConfig({ ...env, PUPA_WEB_DIR }, userData);
+		assert.match(config.webDir, /[/\\]dist[/\\]web$/);
+		assert.notEqual(config.webDir, "/srv/other-web");
+	}
+});
+
 test("lets the environment move the data directory, which the agent may not read", () => {
 	const config = loadDesktopConfig(
 		{ ...env, PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },

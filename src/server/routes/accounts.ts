@@ -1,21 +1,21 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
+import { newId } from "../../../packages/contract/src/ids.ts";
 import {
 	ChangePasswordRequest,
 	type DesktopReconnect,
 	LoginRequest,
-	paths,
 	type Session,
 	SetupRequest,
 	type SignedIn,
 	type User,
-} from "../../shared/api.ts";
-import { newId } from "../../shared/ids.ts";
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
-import { fail, notFound, parseBody, unauthenticated } from "../http.ts";
+import { fail, mount, notFound, parseBody, unauthenticated } from "../http.ts";
 import type { LocalComputer } from "../local-computer.ts";
-import type { Logger } from "../log.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
 
@@ -75,7 +75,7 @@ export const accountRoutes = (
 				);
 	};
 
-	app.get(paths.session, async (c) => {
+	mount(app, webApi.session, async (c) => {
 		if (!(await store.hasUsers())) {
 			return c.json({
 				state: "setup",
@@ -97,7 +97,7 @@ export const accountRoutes = (
 		);
 	});
 
-	app.post(paths.setup, async (c) => {
+	mount(app, webApi.setup, async (c) => {
 		if (await store.hasUsers()) return setupDone(c);
 		const body = await parseBody(c, SetupRequest);
 		if (!body.ok) return body.response;
@@ -117,7 +117,7 @@ export const accountRoutes = (
 		return c.json({ user } satisfies z.infer<typeof SignedIn>, 201);
 	});
 
-	app.post(paths.login, async (c) => {
+	mount(app, webApi.login, async (c) => {
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
@@ -146,16 +146,18 @@ export const accountRoutes = (
 		return c.json({ user: current.user } satisfies z.infer<typeof SignedIn>);
 	});
 
-	app.post(
-		paths.logout,
+	mount(
+		app,
+		webApi.logout,
 		sessions.required(async (c) => {
 			await sessions.end(c);
 			return c.body(null, 204);
 		}),
 	);
 
-	app.post(
-		paths.password,
+	mount(
+		app,
+		webApi.changePassword,
 		sessions.required(async (c, user, session) => {
 			const body = await parseBody(c, ChangePasswordRequest);
 			if (!body.ok) return body.response;
@@ -187,8 +189,9 @@ export const accountRoutes = (
 		}),
 	);
 
-	app.get(
-		paths.desktopReconnect,
+	mount(
+		app,
+		webApi.desktopReconnect,
 		sessions.required((c, user) =>
 			c.json({
 				needed: localComputer?.reconnectNeeded(user.id) ?? false,
@@ -196,8 +199,9 @@ export const accountRoutes = (
 		),
 	);
 
-	app.post(
-		paths.desktopReconnect,
+	mount(
+		app,
+		webApi.reconnectDesktop,
 		sessions.required((c, user) => {
 			if (
 				localComputer === undefined ||

@@ -1,20 +1,21 @@
-import type { MachineJob } from "../shared/api.ts";
-import type { SharedContext } from "../shared/context.ts";
+import type { SharedContext } from "../../packages/contract/src/context.ts";
 import type {
 	AgentMember,
-	AgentModel,
 	EventBody,
 	Message,
 	RunFailure,
 	RunStep,
 	TimelineEvent,
-} from "../shared/events.ts";
-import type { MemberId, RunId } from "../shared/ids.ts";
-import type { RunPermissions } from "../shared/permissions.ts";
-import { runPermissions } from "../shared/permissions.ts";
-import type { RoomState } from "../shared/room.ts";
+} from "../../packages/contract/src/events.ts";
+import type { MemberId, RunId } from "../../packages/contract/src/ids.ts";
+import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../packages/contract/src/permissions.ts";
+import type { RoomState } from "../../packages/contract/src/room.ts";
+import type { Logger } from "../runtime/log.ts";
+import type { Runners } from "../runtime/runner.ts";
+import { hidingWorkspace } from "../runtime/runner.ts";
+import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
-import type { Logger } from "./log.ts";
 import {
 	MachineDisconnectedError,
 	type MachineHub,
@@ -23,32 +24,12 @@ import {
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { EventBodies } from "./room.ts";
-import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
-import { workspaceScrubber } from "./runners/scrub.ts";
 import type { DeliveryRecord } from "./store.ts";
 
 export type RunTarget = {
 	readonly delivery: DeliveryRecord;
 	state(): RoomState;
 	append(bodies: EventBodies): Promise<TimelineEvent[]>;
-};
-
-export type RunRequest = {
-	prompt: string;
-	systemPrompt: string;
-	workspaceDir: string;
-	model: AgentModel;
-	signal: AbortSignal;
-	permissions?: RunPermissions;
-};
-export type AgentRunner = (
-	request: RunRequest,
-	emit: (step: RunStep) => void,
-) => Promise<{ reply: string }>;
-export type Runners = {
-	readonly "claude-code": AgentRunner;
-	readonly codex?: AgentRunner;
-	readonly cursor?: AgentRunner;
 };
 
 export type QueuedRun = Extract<EventBody, { kind: "run.queued" }>["run"];
@@ -71,39 +52,6 @@ const whenAborted = (signal: AbortSignal) =>
 		if (signal.aborted) resolve();
 		else signal.addEventListener("abort", () => resolve(), { once: true });
 	});
-
-const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {
-	switch (step.kind) {
-		case "note":
-			return { ...step, text: scrub(step.text) };
-		case "tool":
-			return { ...step, summary: scrub(step.summary) };
-		case "tool-result":
-			return step;
-		default: {
-			const _exhaustive: never = step;
-			return _exhaustive;
-		}
-	}
-};
-
-export const hidingWorkspace =
-	(runner: AgentRunner): AgentRunner =>
-	async (request, emit) => {
-		const scrub = workspaceScrubber(request.workspaceDir);
-		try {
-			const { reply } = await runner(request, (step) =>
-				emit(scrubStep(step, scrub)),
-			);
-			return { reply: scrub(reply) };
-		} catch (error) {
-			const failure = runnerFailureOf(error);
-			throw new RunnerFailedError({
-				...failure,
-				detail: scrub(failure.detail),
-			});
-		}
-	};
 
 const failureOf = (error: unknown): RunFailure => {
 	if (error instanceof MachineOfflineError) {

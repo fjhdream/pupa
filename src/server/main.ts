@@ -1,6 +1,9 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createLogger } from "../runtime/log.ts";
+import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { ConfigError, loadConfig } from "./config.ts";
-import { createLogger } from "./log.ts";
-import { createClaudeCodeRunner } from "./runners/claude-code.ts";
 import { startServer } from "./start.ts";
 import { DatabaseInUseError } from "./store.ts";
 
@@ -17,14 +20,26 @@ const refuseToStart = async (
 
 const readConfig = async () => {
 	try {
-		return loadConfig(process.env, { port: 8787, dataDir: "./data" });
+		return loadConfig(process.env, {
+			port: 8787,
+			dataDir: "./data",
+			webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+		});
 	} catch (error) {
 		if (!(error instanceof ConfigError)) throw error;
 		return refuseToStart("server.invalid_config", { hint: error.message });
 	}
 };
 
-const { isolation, ...config } = await readConfig();
+const { isolation, webDir, ...config } = await readConfig();
+
+// pnpm dev serves the page through Vite, so an unbuilt dist/web is normal
+// there and the server answers only /api. A folder PUPA_WEB_DIR names is
+// served even when empty, so the server logs that it is missing.
+const web =
+	existsSync(join(webDir, "index.html")) || process.env.PUPA_WEB_DIR
+		? { root: webDir }
+		: undefined;
 
 const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
@@ -33,6 +48,7 @@ const start = async () => {
 	try {
 		return await startServer({
 			...config,
+			...(web === undefined ? {} : { web }),
 			runners: { "claude-code": createClaudeCodeRunner(isolation) },
 			log,
 		});

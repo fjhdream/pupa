@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { z } from "zod";
-import { ApiError, paths, Session, SignedIn } from "../shared/api.ts";
+import { ApiError } from "../../packages/contract/src/errors.ts";
+import {
+	paths,
+	Session,
+	SignedIn,
+} from "../../packages/contract/src/web-api.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import {
 	clientFor,

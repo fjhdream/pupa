@@ -1,27 +1,31 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
+import { MachineId, newId, RunId } from "../../../packages/contract/src/ids.ts";
+import {
+	MachineProgramsReport,
+	MachineResultRequest,
+	MachineStepsRequest,
+	MachineToken,
+	machineApi,
+	machineConnectionHeader,
+} from "../../../packages/contract/src/machine-api.ts";
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
 	type Machine,
 	type MachineList,
-	MachineProgramsReport,
-	MachineResultRequest,
-	MachineStepsRequest,
-	MachineToken,
-	machineConnectionHeader,
-	paths,
-} from "../../shared/api.ts";
-import { MachineId, newId, RunId } from "../../shared/ids.ts";
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
 import {
+	mount,
 	notFound,
 	parseBody,
 	streamFrames,
 	unauthenticated,
 	withBody,
 } from "../http.ts";
-import type { Logger } from "../log.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
@@ -79,8 +83,9 @@ export const machineRoutes = (
 				: handler(c, machine, tokenHash);
 		};
 
-	app.get(
-		paths.machines,
+	mount(
+		app,
+		webApi.machines,
 		sessions.required(async (c, user) =>
 			c.json({
 				machines: (await store.machinesOf(user.id)).map(view),
@@ -88,8 +93,9 @@ export const machineRoutes = (
 		),
 	);
 
-	app.post(
-		paths.machines,
+	mount(
+		app,
+		webApi.createMachine,
 		withBody(
 			sessions.required,
 			CreateMachineRequest,
@@ -111,8 +117,9 @@ export const machineRoutes = (
 		),
 	);
 
-	app.delete(
-		"/api/machines/:id",
+	mount(
+		app,
+		webApi.revokeMachine,
 		sessions.required(async (c, user) => {
 			const id = MachineId.safeParse(c.req.param("id"));
 			if (
@@ -127,8 +134,9 @@ export const machineRoutes = (
 		}),
 	);
 
-	app.get(
-		paths.machineJobs,
+	mount(
+		app,
+		machineApi.jobs,
 		authenticated((c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
 			const connectionId = newId.machineConnection();
@@ -159,8 +167,9 @@ export const machineRoutes = (
 		}),
 	);
 
-	app.post(
-		paths.machinePrograms,
+	mount(
+		app,
+		machineApi.programs,
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineProgramsReport);
 			if (!body.ok) return body.response;
@@ -185,8 +194,9 @@ export const machineRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/machine/jobs/:runId/steps",
+	mount(
+		app,
+		machineApi.steps,
 		authenticated(async (c, machine) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);
@@ -198,8 +208,9 @@ export const machineRoutes = (
 		}),
 	);
 
-	app.post(
-		"/api/machine/jobs/:runId/result",
+	mount(
+		app,
+		machineApi.result,
 		authenticated(async (c, machine) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);

@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
+import { newId } from "../../../packages/contract/src/ids.ts";
 import {
 	type AcceptedInvite,
 	InviteToken,
@@ -7,8 +8,9 @@ import {
 	type SignedUpWithInvite,
 	SignupWithInviteRequest,
 	type User,
-} from "../../shared/api.ts";
-import { newId } from "../../shared/ids.ts";
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../runtime/log.ts";
 import { hashToken, type Passwords } from "../auth.ts";
 import {
 	acceptInvite,
@@ -18,14 +20,11 @@ import {
 	type Rejection,
 	usableInvite,
 } from "../decisions.ts";
-import { notFound, parseBody, refuse } from "../http.ts";
-import type { Logger } from "../log.ts";
+import { mount, notFound, parseBody, refuse } from "../http.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Invite, Store } from "../store.ts";
-
-const inviteRoute = "/api/invites/:token";
 
 type Match = {
 	invite: Invite;
@@ -75,7 +74,7 @@ export const inviteRoutes = (
 			: { kind: "email_taken" };
 	};
 
-	app.get(inviteRoute, async (c) => {
+	mount(app, webApi.invite, async (c) => {
 		const match = await found(c);
 		if (match === undefined) return notFound(c);
 		const { invite, inviter, room } = match;
@@ -94,7 +93,7 @@ export const inviteRoutes = (
 		);
 	});
 
-	app.post(`${inviteRoute}/signup`, async (c) => {
+	mount(app, webApi.signupWithInvite, async (c) => {
 		const match = await found(c);
 		if (match === undefined) return notFound(c);
 		const { invite, tokenHash, room } = match;
@@ -137,8 +136,9 @@ export const inviteRoutes = (
 		);
 	});
 
-	app.post(
-		`${inviteRoute}/accept`,
+	mount(
+		app,
+		webApi.acceptInvite,
 		sessions.required(async (c, user) => {
 			const token = InviteToken.safeParse(c.req.param("token"));
 			if (!token.success) return notFound(c);

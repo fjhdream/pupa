@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { e2e } from "./e2e/contract.ts";
+import {
+	contractQuery,
+	contractVersion,
+} from "./packages/contract/src/version.ts";
+import { paths } from "./packages/contract/src/web-api.ts";
 
 const live = process.env.PUPA_E2E === "live";
 const port =
@@ -25,7 +30,8 @@ const server: { command: string; env: Record<string, string> } = live
 	: { command: "node e2e/serve.ts", env: { PORT: port } };
 
 export default defineConfig({
-	testDir: "e2e",
+	// pnpm e2e:skew runs an earlier release's specs against this server.
+	testDir: process.env.PUPA_E2E_SPECS ?? "e2e",
 	timeout: live ? 300_000 : 30_000,
 	expect: { timeout: 10_000 },
 	workers: 1,
@@ -54,7 +60,8 @@ export default defineConfig({
 	],
 	webServer: {
 		...server,
-		url: `${baseURL}/api/session`,
+		// Versioned, so the probe still counts once old pages are refused.
+		url: `${baseURL}${paths.session}?${contractQuery}=${contractVersion.web}`,
 		reuseExistingServer: false,
 		gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
 		stdout: "ignore",

@@ -14,35 +14,82 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.scope.outputs.web }}
+      server: ${{ steps.scope.outputs.server }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # A pull request checks only the sides it changes. Every other event
+      # checks both.
+      - id: scope
+        run: node scripts/ci-scope.ts ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }} >> "$GITHUB_OUTPUT"
+
   ci:
     name: ${{ matrix.name }}
+    needs: scope
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: check
+          - name: contract
             os: ubuntu-latest
-            run: pnpm check
+            side: always
+            run: pnpm lint && pnpm check:contract
+          - name: web
+            os: ubuntu-latest
+            side: web
+            run: pnpm check:web
+          - name: server
+            os: ubuntu-latest
+            side: server
+            run: pnpm check:server
           - name: e2e
             os: ubuntu-latest
+            side: always
             run: pnpm e2e
+          # The previous release's page and its skew spec against this server.
+          - name: skew
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e:skew --base ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
           # Linux skips this spec; macOS bills 10x, so only it runs here.
           - name: desktop
             os: macos-latest
+            side: always
             run: pnpm build && pnpm exec playwright test e2e/desktop.spec.ts
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - id: needed
+        run: echo "run=${{ matrix.side == 'always' || needs.scope.outputs[matrix.side] == 'true' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.needed.outputs.run == 'true'
+        uses: actions/checkout@v7
+        with:
+          # 0 fetches all history, which the skew job needs for the base ref.
+          # It is quoted because a bare 0 is false in an expression.
+          fetch-depth: ${{ matrix.name == 'skew' && '0' || '1' }}
+      - if: steps.needed.outputs.run == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v6
+      - if: steps.needed.outputs.run == 'true'
+        uses: pnpm/action-setup@v6
         with:
           version: 10.30.2
           cache: true
-      - run: pnpm install --frozen-lockfile
-      - run: ${{ matrix.run }}
+      - if: steps.needed.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.needed.outputs.run == 'true'
+        run: ${{ matrix.run }}
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -50,3 +97,17 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The one check to require in branch protection: it passes when every
+  # needed job passed, and a side a pull request did not touch counts as
+  # passed.
+  done:
+    name: done
+    needs: [scope, ci]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          test "${{ needs.scope.result }}" = success
+          test "${{ needs.ci.result }}" = success

@@ -4,19 +4,19 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { Hono } from "hono";
 import pg from "pg";
+import { contextLimits } from "../../packages/contract/src/context.ts";
+import { ApiError } from "../../packages/contract/src/errors.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import {
 	AcceptedInvite,
 	type AddAgentRequest,
-	ApiError,
 	DeliveryList,
 	InviteToken,
 	InviteView,
 	paths,
-} from "../shared/api.ts";
-import { contextLimits } from "../shared/context.ts";
-import { newId } from "../shared/ids.ts";
-import { emptyRoom, reduceRoom } from "../shared/room.ts";
-import type { AgentRunner } from "./runs.ts";
+} from "../../packages/contract/src/web-api.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
 import {
 	addAgent,
 	type Client,

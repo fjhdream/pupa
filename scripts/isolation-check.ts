@@ -10,7 +10,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { openAgentSession } from "../src/server/runners/claude-code.ts";
+import { openAgentSession } from "../src/runtime/runners/claude-code.ts";
 
 const print = (line: string) => process.stdout.write(`${line}\n`);
 const marker = () => `pupa-isolation-${randomBytes(8).toString("hex")}`;

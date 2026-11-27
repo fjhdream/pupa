@@ -1,11 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { isLoopbackHostname } from "../server/guard.ts";
-import type { Logger } from "../server/log.ts";
-import { runnerFailureOf } from "../server/runner-failure.ts";
-import { hidingWorkspace, type Runners } from "../server/runs.ts";
 import {
 	ApiError,
 	type ApiErrorCode,
+} from "../../packages/contract/src/errors.ts";
+import type { RunStep } from "../../packages/contract/src/events.ts";
+import type { RunId } from "../../packages/contract/src/ids.ts";
+import { MachineConnectionId } from "../../packages/contract/src/ids.ts";
+import {
 	MachineEvent,
 	type MachineJob,
 	type MachineProgramsReport,
@@ -13,12 +14,17 @@ import {
 	type MachineStepsRequest,
 	type MachineToken,
 	machineConnectionHeader,
-	paths,
-} from "../shared/api.ts";
-import type { RunStep } from "../shared/events.ts";
-import type { RunId } from "../shared/ids.ts";
-import { MachineConnectionId } from "../shared/ids.ts";
-import { runPermissions } from "../shared/permissions.ts";
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../packages/contract/src/permissions.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import type { Logger } from "../runtime/log.ts";
+import { isLoopbackHostname } from "../runtime/loopback.ts";
+import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
+import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -49,6 +55,16 @@ export class MachineTokenRejectedError extends Error {
 	constructor(serverUrl: string) {
 		super(
 			`${serverUrl} rejected this machine token. It may have been revoked. Create a new machine in Pupa and start again with its token.`,
+		);
+	}
+}
+
+export class MachineOutdatedError extends Error {
+	override name = "MachineOutdatedError";
+
+	constructor(serverUrl: string) {
+		super(
+			`${serverUrl} no longer serves this version of the machine program. Update Pupa's code on this computer (git pull, then pnpm install) and start the machine again.`,
 		);
 	}
 }
@@ -216,6 +232,7 @@ export const runMachine = async ({
 		((stop: AbortSignal) =>
 			probePrograms(stop, runProbeCommand, { workspaceDir }));
 	const authorization = `Bearer ${token}`;
+	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, AbortController>();
 	const settling = new Set<Promise<void>>();
 	const server = new URL(serverUrl);
@@ -235,7 +252,11 @@ export const runMachine = async ({
 		try {
 			const response = await fetch(new URL(path, serverUrl), {
 				method: "POST",
-				headers: { authorization, "content-type": "application/json" },
+				headers: {
+					...versioned,
+					authorization,
+					"content-type": "application/json",
+				},
 				body: JSON.stringify(body),
 				redirect: "error",
 				signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
@@ -285,7 +306,7 @@ export const runMachine = async ({
 		dropConnection: () => void,
 		cancel?: AbortSignal,
 	) => {
-		const path = paths.machineResult(runId);
+		const path = machinePaths.result(runId);
 		let delivery = await post(path, result, cancel);
 		if (delivery.kind === "refused") {
 			delivery = await post(
@@ -316,7 +337,7 @@ export const runMachine = async ({
 		dropConnection: () => void,
 	) => {
 		const steps = createStepSender((request) =>
-			post(paths.machineSteps(job.runId), request),
+			post(machinePaths.steps(job.runId), request),
 		);
 		log.info("machine.job_started", { runId: job.runId });
 		const runner = runners[job.agent.runner];
@@ -445,7 +466,7 @@ export const runMachine = async ({
 		let logged = false;
 		while (!stop.aborted) {
 			const outcome = await postOnce(
-				paths.machinePrograms,
+				machinePaths.programs,
 				{ connectionId, programs },
 				connection.signal,
 			);
@@ -479,7 +500,7 @@ export const runMachine = async ({
 	};
 
 	const listen = async (): Promise<
-		"rejected" | "opened" | "unreachable" | "replaced"
+		"rejected" | "outdated" | "opened" | "unreachable" | "replaced"
 	> => {
 		const ending = new AbortController();
 		const connection: Connection = {
@@ -489,8 +510,8 @@ export const runMachine = async ({
 		};
 		let response: Response;
 		try {
-			response = await fetch(new URL(paths.machineJobs, serverUrl), {
-				headers: { authorization, accept: "text/event-stream" },
+			response = await fetch(new URL(machinePaths.jobs, serverUrl), {
+				headers: { ...versioned, authorization, accept: "text/event-stream" },
 				redirect: "error",
 				signal: AbortSignal.any([signal, connection.signal]),
 			});
@@ -501,6 +522,10 @@ export const runMachine = async ({
 			return "unreachable";
 		}
 		if (response.status === 401) return "rejected";
+		if (response.status === 426) {
+			await response.body?.cancel();
+			return "outdated";
+		}
 		if (!response.ok || response.body === null) {
 			log.error("machine.connect_refused", { status: response.status });
 			await response.body?.cancel();
@@ -544,6 +569,12 @@ export const runMachine = async ({
 			switch (outcome) {
 				case "rejected":
 					throw new MachineTokenRejectedError(serverUrl);
+				case "outdated":
+					log.error("machine.outdated", {
+						serverUrl,
+						hint: "Update Pupa's code on this computer, then start the machine again.",
+					});
+					throw new MachineOutdatedError(serverUrl);
 				case "replaced":
 					throw new MachineReplacedError(serverUrl);
 				case "opened":

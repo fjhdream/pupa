@@ -1,18 +1,24 @@
 import { spawn } from "node:child_process";
-import { claudeVersionSupported } from "../server/runners/claude-version.ts";
+import {
+	type RunnerKind,
+	runnerOrder,
+} from "../../packages/contract/src/events.ts";
+import type {
+	MachineProgramsReport,
+	ProgramProbe,
+} from "../../packages/contract/src/machine-api.ts";
+import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
 	lookupCommand,
 	spawnTarget,
 	stopChild,
 	withoutNodeStartup,
-} from "../server/runners/command.ts";
+} from "../runtime/runners/command.ts";
 import {
 	blockedLaunchRoots,
 	confineRuntimeDir,
-} from "../server/runners/confine.ts";
-import type { MachineProgramsReport, ProgramProbe } from "../shared/api.ts";
-import { type RunnerKind, runnerOrder } from "../shared/events.ts";
+} from "../runtime/runners/confine.ts";
 
 const versionTimeoutMs = 8_000;
 const authTimeoutMs = 12_000;

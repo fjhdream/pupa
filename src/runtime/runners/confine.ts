@@ -1,0 +1,566 @@
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readlinkSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
+import { z } from "zod";
+import {
+	AllowedDomain,
+	unsandboxedStartupVariables,
+	VariableName,
+	variableNamePattern,
+} from "../../../packages/contract/src/permissions.ts";
+
+export { AllowedDomain, unsandboxedStartupVariables, VariableName };
+
+export type SandboxSettings = {
+	enabled: boolean;
+	failIfUnavailable: boolean;
+	autoAllowBashIfSandboxed: boolean;
+	allowUnsandboxedCommands: boolean;
+	filesystem: {
+		denyRead: string[];
+		allowRead: string[];
+		allowWrite: string[];
+		denyWrite?: string[];
+	};
+	network: {
+		allowedDomains: string[];
+		strictAllowlist: boolean;
+	};
+	credentials: {
+		envVars: { name: string; mode: "deny" }[];
+	};
+};
+
+export const ReadablePath = z
+	.string()
+	.trim()
+	.transform((path) =>
+		path.startsWith("~/") ? join(homedir(), path.slice(2)) : path,
+	)
+	.refine(isAbsolute, "must be an absolute path or start with ~/");
+
+export type Isolation = {
+	denyRead: readonly string[];
+	allowRead: readonly string[];
+	allowDomains: readonly string[];
+	allowEnv: readonly string[];
+};
+
+export const agentDomains = [
+	"registry.npmjs.org",
+	"registry.yarnpkg.com",
+	"jsr.io",
+	"pypi.org",
+	"files.pythonhosted.org",
+	"crates.io",
+	"index.crates.io",
+	"static.crates.io",
+	"proxy.golang.org",
+	"sum.golang.org",
+	"rubygems.org",
+	"repo.maven.apache.org",
+	"github.com",
+	"api.github.com",
+	"codeload.github.com",
+	"*.githubusercontent.com",
+];
+
+const toolInstalls = [
+	".nvm",
+	".volta",
+	".bun",
+	".deno",
+	".cargo",
+	".rustup",
+	".local",
+	".pyenv",
+	".rbenv",
+	".asdf",
+	"Library/pnpm",
+];
+
+export const agentTools = [
+	"Bash",
+	"Read",
+	"Edit",
+	"Write",
+	"NotebookEdit",
+	"Glob",
+	"Grep",
+	"Task",
+	"WebSearch",
+	"Skill",
+];
+
+const maxLinks = 40;
+
+const realpathOf = (path: string) => {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return undefined;
+	}
+};
+
+const linkTargetOf = (path: string) => {
+	try {
+		return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const realOf = (path: string, links = 0): string | undefined => {
+	if (links > maxLinks) return undefined;
+	const real = realpathOf(path);
+	if (real !== undefined) return real;
+	const target = linkTargetOf(path);
+	if (target !== undefined) {
+		return realOf(resolve(dirname(path), target), links + 1);
+	}
+	const parent = dirname(path);
+	if (parent === path) return undefined;
+	const realParent = realOf(parent, links);
+	return realParent === undefined
+		? undefined
+		: join(realParent, basename(path));
+};
+
+const realOrSelf = (path: string) => realpathOf(path) ?? path;
+
+const namesAlong = (path: string): string[] => {
+	const names = [path];
+	for (let links = 0; links < maxLinks; links += 1) {
+		const from = names.at(-1) ?? path;
+		const target = linkTargetOf(from);
+		if (target === undefined) break;
+		names.push(resolve(dirname(from), target));
+	}
+	return names;
+};
+
+export const confineRuntimeDir = () =>
+	join(homedir(), ".pupa", "confine-runtime");
+
+const withinDir = (root: string, path: string) =>
+	path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+const runtimeRoots = () => {
+	const named = confineRuntimeDir();
+	const real = realOf(named);
+	return real !== undefined && real !== named ? [named, real] : [named];
+};
+
+const inConfineRuntime = (path: string) =>
+	runtimeRoots().some((root) => withinDir(root, path));
+
+export const scratchDirFor = (workspaceDir: string) =>
+	join(
+		realOrSelf(tmpdir()),
+		"pupa-agent",
+		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
+	);
+
+// The sandbox lets the agent write the scratch directory, so a later launch
+// must not treat programs placed there as trusted.
+export const blockedLaunchRoots = (workspaceDir: string) => [
+	workspaceDir,
+	scratchDirFor(workspaceDir),
+	confineRuntimeDir(),
+];
+
+const expandStoredPath = (path: string) =>
+	path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+
+const covers = (outer: string, inner: string) => withinDir(outer, inner);
+
+// Claude's allow list punches a hole through a broader deny. An agent path
+// must not name a denied directory, something inside it, or a parent of it.
+const reopensDeniedRead = (
+	path: string,
+	shield: { root: string; blockInside: boolean },
+) => {
+	const real = realOf(shield.root);
+	const roots =
+		real !== undefined && real !== shield.root
+			? [shield.root, real]
+			: [shield.root];
+	return roots.some((root) => {
+		if (covers(path, root)) return true;
+		return shield.blockInside && covers(root, path);
+	});
+};
+
+const agentReadPaths = (
+	paths: readonly string[],
+	home: string,
+	denyRead: readonly string[],
+	protectedRead: readonly string[],
+) => {
+	const shields = [
+		{ root: home, blockInside: false },
+		...denyRead.map((root) => ({ root, blockInside: true })),
+		{ root: confineRuntimeDir(), blockInside: true },
+		...protectedRead.map((root) => ({ root, blockInside: true })),
+	];
+	const kept: string[] = [];
+	for (const stored of paths) {
+		// realpath stops at a dangling link. Walk the link and the deepest
+		// existing ancestor so the target is what the shield sees.
+		const resolved = realOf(expandStoredPath(stored));
+		if (resolved === undefined) continue;
+		if (shields.some((shield) => reopensDeniedRead(resolved, shield))) continue;
+		if (!kept.includes(resolved)) kept.push(resolved);
+	}
+	return kept;
+};
+
+export const sandboxFor = ({
+	workspaceDir,
+	home,
+	isolation,
+	env,
+	agentAllowRead = [],
+	agentAllowDomains = [],
+	agentAllowEnv = [],
+	protectedRead = [],
+}: {
+	workspaceDir: string;
+	home: string;
+	isolation: Isolation;
+	env: Record<string, string | undefined>;
+	agentAllowRead?: readonly string[];
+	agentAllowDomains?: readonly string[];
+	agentAllowEnv?: readonly string[];
+	protectedRead?: readonly string[];
+}): SandboxSettings => ({
+	enabled: true,
+	failIfUnavailable: true,
+	autoAllowBashIfSandboxed: true,
+	allowUnsandboxedCommands: false,
+	filesystem: {
+		denyRead: [home, ...isolation.denyRead.map(realOrSelf)],
+		allowRead: [
+			workspaceDir,
+			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
+			...isolation.allowRead.map(realOrSelf),
+			...agentReadPaths(
+				agentAllowRead,
+				home,
+				isolation.denyRead,
+				protectedRead,
+			),
+		],
+		allowWrite: [scratchDirFor(workspaceDir)],
+	},
+	network: {
+		allowedDomains: [
+			...agentDomains,
+			...isolation.allowDomains,
+			...agentAllowDomains,
+		],
+		strictAllowlist: true,
+	},
+	credentials: {
+		envVars: hiddenFromCommands(env, [
+			...isolation.allowEnv,
+			...agentAllowEnv,
+		]).map((name) => ({
+			name,
+			mode: "deny",
+		})),
+	},
+});
+
+const proxyVariables = new Set([
+	"http_proxy",
+	"https_proxy",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"all_proxy",
+	"ALL_PROXY",
+]);
+
+const toolSettings = (scratchDir: string) => ({
+	GIT_CONFIG_GLOBAL: join(scratchDir, "gitconfig"),
+	npm_config_userconfig: join(scratchDir, "npmrc"),
+	npm_config_cache: join(scratchDir, "npm"),
+	npm_config_store_dir: join(scratchDir, "pnpm-store"),
+	YARN_CACHE_FOLDER: join(scratchDir, "yarn"),
+	PIP_CACHE_DIR: join(scratchDir, "pip"),
+	XDG_CACHE_HOME: join(scratchDir, "cache"),
+});
+
+const gitIdentity =
+	"[user]\n\tname = Pupa Agent\n\temail = agent@pupa.invalid\n";
+
+const createIfMissing = (path: string, content: string) => {
+	try {
+		writeFileSync(path, content, { flag: "wx" });
+	} catch (error) {
+		if (
+			!(error instanceof Error && "code" in error && error.code === "EEXIST")
+		) {
+			throw error;
+		}
+	}
+};
+
+export const prepareScratchDir = (scratchDir: string) => {
+	mkdirSync(scratchDir, { recursive: true });
+	const settings = toolSettings(scratchDir);
+	createIfMissing(settings.GIT_CONFIG_GLOBAL, gitIdentity);
+	createIfMissing(settings.npm_config_userconfig, "");
+};
+
+export const agentEnvironment = (
+	env: NodeJS.ProcessEnv,
+	scratchDir: string,
+): Record<string, string | undefined> => ({
+	...Object.fromEntries(
+		Object.entries(env).filter(
+			([name]) =>
+				variableNamePattern.test(name) &&
+				!proxyVariables.has(name) &&
+				!name.startsWith("PUPA_"),
+		),
+	),
+	...toolSettings(scratchDir),
+});
+
+const commandVariables = new Set([
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"TERM",
+	"COLORTERM",
+	"TMPDIR",
+	"TZ",
+	"LANG",
+	"LANGUAGE",
+	"PWD",
+	"OLDPWD",
+	"SHLVL",
+	"MANPATH",
+	"INFOPATH",
+	"NVM_DIR",
+	"NVM_BIN",
+	"NVM_INC",
+	"PNPM_HOME",
+	"VOLTA_HOME",
+	"BUN_INSTALL",
+	"DENO_INSTALL",
+	"CARGO_HOME",
+	"RUSTUP_HOME",
+	"GOPATH",
+	"GOROOT",
+	"GOBIN",
+	"JAVA_HOME",
+	"PYENV_ROOT",
+	"RBENV_ROOT",
+	"ASDF_DIR",
+	"ASDF_DATA_DIR",
+	"HOMEBREW_PREFIX",
+	"HOMEBREW_CELLAR",
+	"HOMEBREW_REPOSITORY",
+	...Object.keys(toolSettings("")),
+]);
+
+export const hiddenFromCommands = (
+	env: Record<string, string | undefined>,
+	allowEnv: readonly string[],
+): string[] =>
+	Object.keys(env).filter(
+		(name) =>
+			!commandVariables.has(name) &&
+			!name.startsWith("LC_") &&
+			!allowEnv.includes(name),
+	);
+
+const protectedDirs = new Set([".git", ".claude", ".vscode", ".idea"]);
+const protectedFiles = new Set([
+	".gitconfig",
+	".gitmodules",
+	".bashrc",
+	".bash_profile",
+	".zshrc",
+	".zprofile",
+	".profile",
+	".ripgreprc",
+	".mcp.json",
+]);
+
+const isProtected = (within: string) => {
+	const parts = within.toLowerCase().split(sep);
+	return (
+		parts.some((part) => protectedDirs.has(part)) ||
+		protectedFiles.has(parts.at(-1) ?? "")
+	);
+};
+
+const globChars = /[*?[\]{}]/;
+
+const literalRoot = (pattern: string) => {
+	const parts = pattern.split("/");
+	const firstGlob = parts.findIndex((part) => globChars.test(part));
+	if (firstGlob === -1) return pattern;
+	const root = parts.slice(0, firstGlob).join("/");
+	if (root !== "") return root;
+	return isAbsolute(pattern) ? "/" : ".";
+};
+
+const FilePath = z.object({ file_path: z.string() });
+const NotebookPath = z.object({ notebook_path: z.string() });
+const GrepInput = z.object({ path: z.string().optional() });
+const GlobInput = z.object({
+	pattern: z.string(),
+	path: z.string().optional(),
+});
+
+type Access =
+	| { kind: "none" }
+	| { kind: "unreadable" }
+	| { kind: "outside" }
+	| { kind: "files"; paths: string[]; write: boolean };
+
+const climbs = (path: string) => path.split(/[\\/]/).includes("..");
+
+const files = <T>(
+	schema: z.ZodType<T>,
+	input: unknown,
+	paths: (parsed: T) => string[],
+	write: boolean,
+): Access => {
+	const parsed = schema.safeParse(input);
+	return parsed.success
+		? { kind: "files", paths: paths(parsed.data), write }
+		: { kind: "unreadable" };
+};
+
+const accessOf = (tool: string, input: unknown): Access => {
+	switch (tool) {
+		case "Read":
+			return files(FilePath, input, ({ file_path }) => [file_path], false);
+		case "Write":
+		case "Edit":
+			return files(FilePath, input, ({ file_path }) => [file_path], true);
+		case "NotebookEdit":
+			return files(
+				NotebookPath,
+				input,
+				({ notebook_path }) => [notebook_path],
+				true,
+			);
+		case "Grep":
+			return files(GrepInput, input, ({ path }) => [path ?? "."], false);
+		case "Glob": {
+			const glob = GlobInput.safeParse(input);
+			if (glob.success && climbs(glob.data.pattern)) return { kind: "outside" };
+			return files(
+				GlobInput,
+				input,
+				({ pattern, path = "." }) => [
+					path,
+					isAbsolute(pattern)
+						? literalRoot(pattern)
+						: join(path, literalRoot(pattern)),
+				],
+				false,
+			);
+		}
+		default:
+			return { kind: "none" };
+	}
+};
+
+export type ToolVerdict =
+	| { allowed: true }
+	| { allowed: false; reason: string };
+
+const outside: ToolVerdict = {
+	allowed: false,
+	reason:
+		"Pupa keeps this agent's file tools inside its working directory. Use a path inside it, written without ~ or .. segments.",
+};
+
+const verdictFor = (
+	path: string,
+	write: boolean,
+	workspace: string,
+): ToolVerdict => {
+	if (path.startsWith("~") || climbs(path)) return outside;
+	const named = isAbsolute(path) ? path : join(workspace, path);
+	const real = realOf(named);
+	if (real === undefined) return outside;
+	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
+		return {
+			allowed: false,
+			reason:
+				"Pupa does not let the agent change the program that checks its file tools.",
+		};
+	}
+	const within = relative(workspace, real);
+	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+		return outside;
+	}
+	if (!write) return { allowed: true };
+	return [real, ...namesAlong(named)].some((name) =>
+		isProtected(relative(workspace, name)),
+	)
+		? {
+				allowed: false,
+				reason: `Pupa does not let the agent change ${within}, because programs run it outside the sandbox.`,
+			}
+		: { allowed: true };
+};
+
+export const fileToolVerdict = ({
+	tool,
+	input,
+	workspace,
+}: {
+	tool: string;
+	input: unknown;
+	workspace: string;
+}): ToolVerdict => {
+	const access = accessOf(tool, input);
+	switch (access.kind) {
+		case "none":
+			return { allowed: true };
+		case "unreadable":
+			return {
+				allowed: false,
+				reason: `Pupa could not find the path in this ${tool} call.`,
+			};
+		case "outside":
+			return outside;
+		case "files":
+			return (
+				access.paths
+					.map((path) => verdictFor(path, access.write, workspace))
+					.find((verdict) => !verdict.allowed) ?? { allowed: true }
+			);
+		default: {
+			const _exhaustive: never = access;
+			return _exhaustive;
+		}
+	}
+};
