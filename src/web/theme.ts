@@ -19,11 +19,22 @@ const storedChoice = (): ThemeChoice => {
 let choice: ThemeChoice = "system";
 const listeners = new Set<() => void>();
 
-const apply = () => {
-	document.documentElement.dataset.theme = resolveTheme(
-		choice,
-		matchMedia(darkQuery).matches,
+const themeColor = () => {
+	const existing = document.querySelector<HTMLMetaElement>(
+		'meta[name="theme-color"]',
 	);
+	if (existing !== null) return existing;
+	const meta = document.createElement("meta");
+	meta.name = "theme-color";
+	return document.head.appendChild(meta);
+};
+
+// The desktop app paints its window with the theme colour, so it has to
+// change in the same step as the theme.
+const apply = () => {
+	const root = document.documentElement;
+	root.dataset.theme = resolveTheme(choice, matchMedia(darkQuery).matches);
+	themeColor().content = getComputedStyle(root).getPropertyValue("--bg").trim();
 };
 
 const update = (next: ThemeChoice) => {

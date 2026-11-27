@@ -1,16 +1,7 @@
 import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import {
-	app,
-	BrowserWindow,
-	dialog,
-	Menu,
-	nativeTheme,
-	session,
-	shell,
-} from "electron";
-import { z } from "zod";
+import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { createLogger, type Logger } from "../server/log.ts";
 import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
 import { createCodexRunner } from "../server/runners/codex.ts";
@@ -24,12 +15,6 @@ import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
-
-const readPageBackground = `new Promise((resolve) =>
-	requestAnimationFrame(() =>
-		resolve(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()),
-	),
-)`;
 
 const fileLogger = (path: string): Logger =>
 	createLogger((line) => {
@@ -66,19 +51,6 @@ const describeStartFailure = (error: unknown) => {
 	return error instanceof Error ? error.message : String(error);
 };
 
-const matchBackground = async (win: BrowserWindow) => {
-	if (win.isDestroyed()) return;
-	const color = z
-		.string()
-		.min(1)
-		.safeParse(
-			await win.webContents
-				.executeJavaScript(readPageBackground)
-				.catch(() => null),
-		);
-	if (color.success && !win.isDestroyed()) win.setBackgroundColor(color.data);
-};
-
 const openWindow = (url: string, show: boolean, log: Logger) => {
 	const win = new BrowserWindow({
 		width: 1280,
@@ -112,7 +84,9 @@ const openWindow = (url: string, show: boolean, log: Logger) => {
 	win.webContents.on("will-navigate", (event) => {
 		if (follow(event.url) !== "stay") event.preventDefault();
 	});
-	win.webContents.on("did-finish-load", () => void matchBackground(win));
+	win.webContents.on("did-change-theme-color", (_event, color) => {
+		if (color !== null) win.setBackgroundColor(color);
+	});
 	if (show) win.once("ready-to-show", () => win.show());
 	void win.loadURL(url);
 	return win;
@@ -182,11 +156,6 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 			(_contents, _permission, callback) => callback(false),
 		);
 		session.defaultSession.setPermissionCheckHandler(() => false);
-		nativeTheme.on("updated", () => {
-			for (const win of BrowserWindow.getAllWindows()) {
-				void matchBackground(win);
-			}
-		});
 		app.on("activate", focusWindow);
 		focusWindow();
 	});

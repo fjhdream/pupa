@@ -15,7 +15,7 @@ import {
 import { z } from "zod";
 import { createTestDatabase } from "../src/server/test-postgres.ts";
 import { paths } from "../src/shared/api.ts";
-import { openMachinesDialog } from "./account.ts";
+import { accountMenu, openAccountMenu, openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import {
 	createDelivery,
@@ -342,16 +342,23 @@ test("at a narrow width the nav toggle and the drawer clear the window controls"
 	await setContentWidth(1280);
 });
 
-test("the window background follows the page in light and dark", async () => {
+test("the window background follows the page in light and dark, whether the system or the account menu picks it", async () => {
 	await window.goto(origin);
 	const windowBackground = () =>
 		desktop.evaluate(({ BrowserWindow }) =>
 			BrowserWindow.getAllWindows()[0]?.getBackgroundColor().toLowerCase(),
 		);
-	const setTheme = (theme: "light" | "dark" | "system") =>
+	const setSystemTheme = (theme: "light" | "dark" | "system") =>
 		desktop.evaluate(({ nativeTheme }, theme) => {
 			nativeTheme.themeSource = theme;
 		}, theme);
+	const pick = async (label: "跟随系统" | "夜间") => {
+		await openAccountMenu(window);
+		await accountMenu(window)
+			.getByRole("group", { name: "外观" })
+			.getByText(label, { exact: true })
+			.click();
+	};
 
 	const pageBackground = async () => {
 		const colour = z.string().parse(
@@ -367,19 +374,27 @@ test("the window background follows the page in light and dark", async () => {
 		const channels = (colour.match(/\d+/g) ?? []).slice(0, 3);
 		return `#${channels.map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`;
 	};
-	const pageIsDark = () =>
-		window.evaluate(`matchMedia("(prefers-color-scheme: dark)").matches`);
+	const pageTheme = () =>
+		window.evaluate("document.documentElement.dataset.theme");
 
-	await setTheme("dark");
-	await expect.poll(pageIsDark).toBe(true);
+	await setSystemTheme("dark");
+	await expect.poll(pageTheme).toBe("dark");
 	const dark = await pageBackground();
 	await expect.poll(windowBackground).toBe(dark);
-	await setTheme("light");
-	await expect.poll(pageIsDark).toBe(false);
+	await setSystemTheme("light");
+	await expect.poll(pageTheme).toBe("light");
 	const light = await pageBackground();
 	expect(light).not.toBe(dark);
 	await expect.poll(windowBackground).toBe(light);
-	await setTheme("system");
+
+	await pick("夜间");
+	await expect.poll(pageTheme).toBe("dark");
+	await expect.poll(windowBackground).toBe(dark);
+	await pick("跟随系统");
+	await expect.poll(pageTheme).toBe("light");
+	await expect.poll(windowBackground).toBe(light);
+	await window.keyboard.press("Escape");
+	await setSystemTheme("system");
 });
 
 test("a link to another site opens in the browser, not in the window", async () => {
