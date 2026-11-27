@@ -52,6 +52,7 @@ export const startServer = async ({
 	}
 	server.off("error", listening.reject);
 	const url = `http://${host}:${address.port}`;
+	pupa.bindLocalComputer(url);
 	log.info("server.listening", {
 		url: options.publicUrl?.href ?? url,
 		dataDir: options.dataDir,

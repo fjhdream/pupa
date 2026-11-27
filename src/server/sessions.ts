@@ -17,9 +17,17 @@ export type Sessions = ReturnType<typeof createSessions>;
 export const createSessions = ({
 	store,
 	secure,
+	onStart,
+	onEnd,
+	onEnded,
+	onKept,
 }: {
 	store: Store;
 	secure: boolean;
+	onStart?: (user: User, session: SessionKey) => void;
+	onEnd?: (session: SessionKey) => void;
+	onEnded?: (userId: UserId) => void;
+	onKept?: (userId: UserId, session: SessionKey) => void;
 }) => {
 	const cookieOptions: CookieOptions = {
 		httpOnly: true,
@@ -52,6 +60,7 @@ export const createSessions = ({
 	return {
 		userOf,
 		userBy,
+		sessionOf: keyOf,
 		start: async (c: Context, user: User) => {
 			const replaced = keyOf(c);
 			if (replaced !== undefined) {
@@ -70,6 +79,7 @@ export const createSessions = ({
 				...cookieOptions,
 				maxAge: maxAgeSeconds,
 			});
+			onStart?.(user, hashToken(token));
 		},
 		end: async (c: Context) => {
 			const key = keyOf(c);
@@ -78,9 +88,12 @@ export const createSessions = ({
 				closeStreams([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
+			if (key !== undefined) onEnd?.(key);
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			closeStreams(await store.deleteSessionsOf(userId, keep));
+			if (keep === null) onEnded?.(userId);
+			else onKept?.(userId, keep);
 		},
 		watch: (key: SessionKey, close: () => void) => {
 			const closers = streams.get(key) ?? new Set();

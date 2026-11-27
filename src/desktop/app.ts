@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import {
 	app,
@@ -11,7 +12,10 @@ import {
 } from "electron";
 import { z } from "zod";
 import { createLogger, type Logger } from "../server/log.ts";
+import { createClaudeCodeRunner } from "../server/runners/claude-code.ts";
+import { createCodexRunner } from "../server/runners/codex.ts";
 import type { Isolation } from "../server/runners/confine.ts";
+import { createCursorRunner } from "../server/runners/cursor.ts";
 import type { Runners } from "../server/runs.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
@@ -125,10 +129,26 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
 	const { isolation, ...config } = loadDesktopConfig(process.env, userData);
+	const bindingDir = join(userData, "desktop-machines");
+	const workspaceDir = join(app.getPath("documents"), "Pupa");
+	mkdirSync(bindingDir, { recursive: true });
+	chmodSync(bindingDir, 0o700);
+	mkdirSync(workspaceDir, { recursive: true });
+	const machineName = hostname().trim().slice(0, 60);
 	const server = await startServer({
 		...config,
 		runners: runners(isolation),
 		log,
+		localComputer: {
+			bindingDir,
+			workspaceDir,
+			machineName: machineName === "" ? "这台电脑" : machineName,
+			runners: {
+				"claude-code": createClaudeCodeRunner(isolation),
+				codex: createCodexRunner(),
+				cursor: createCursorRunner(),
+			},
+		},
 	}).catch((error: unknown) => {
 		log.error("desktop.start_failed", { dataDir: config.dataDir, error });
 		throw error;

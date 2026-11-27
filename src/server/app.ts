@@ -13,6 +13,10 @@ import {
 } from "./auth.ts";
 import { createGuard, reachableFromOtherComputers } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
+import {
+	createLocalComputer,
+	type LocalComputerConfig,
+} from "./local-computer.ts";
 import { createLogger, type Logger } from "./log.ts";
 import { createMachineHub } from "./machines.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
@@ -47,9 +51,14 @@ export type AppOptions = {
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
 	onDatabaseLockLost?: () => void;
+	localComputer?: LocalComputerConfig;
 };
 
-export type PupaApp = { app: Hono; close(): Promise<void> };
+export type PupaApp = {
+	app: Hono;
+	bindLocalComputer(url: string): void;
+	close(): Promise<void>;
+};
 
 const webRoot = fileURLToPath(new URL("../../dist/web", import.meta.url));
 const maxBodyBytes = 256 * 1024;
@@ -110,12 +119,20 @@ const build = async (
 			hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
 		});
 	}
+	const localComputer =
+		options.localComputer === undefined
+			? undefined
+			: createLocalComputer({ ...options.localComputer, store, log });
 	const services = {
 		store,
 		rooms,
 		sessions: createSessions({
 			store,
 			secure: options.publicUrl?.protocol === "https:",
+			onStart: (user, session) => localComputer?.signedIn(user, session),
+			onEnd: (session) => localComputer?.signedOut({ session }),
+			onEnded: (userId) => localComputer?.signedOut({ user: userId }),
+			onKept: (userId, session) => localComputer?.keepSession(userId, session),
 		}),
 		machines,
 		scheduler,
@@ -128,6 +145,7 @@ const build = async (
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
+		localComputer,
 	};
 
 	const app = new Hono();
@@ -202,6 +220,7 @@ const build = async (
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
 		closing.abort();
+		await localComputer?.stop();
 		await scheduler.shutdown();
 		await store.close();
 	};
@@ -212,6 +231,7 @@ const build = async (
 
 	return {
 		app,
+		bindLocalComputer: (url) => localComputer?.bind(url),
 		close: () => {
 			closed ??= shutDown();
 			return closed;

@@ -281,6 +281,9 @@ export const CreatedMachine = z.object({
 });
 export type CreatedMachine = z.infer<typeof CreatedMachine>;
 
+export const DesktopReconnect = z.object({ needed: z.boolean() });
+export type DesktopReconnect = z.infer<typeof DesktopReconnect>;
+
 export const machineConnectionHeader = "x-pupa-connection";
 
 export const MachineProgramsReport = z.object({
@@ -381,6 +384,7 @@ export const paths = {
 	signupWithInvite: (token: InviteToken) => `/api/invites/${token}/signup`,
 	machines: "/api/machines",
 	machine: (id: MachineId) => `/api/machines/${id}`,
+	desktopReconnect: "/api/desktop/reconnect",
 	machineJobs: "/api/machine/jobs",
 	machinePrograms: "/api/machine/programs",
 	agentReadiness: (id: DeliveryId) => `/api/deliveries/${id}/agent-readiness`,

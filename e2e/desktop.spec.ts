@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	_electron,
@@ -134,6 +134,59 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
 	await desktop?.close();
 	if (shared !== undefined) await removeDir(shared.dir);
+});
+
+test("opening the app connects this computer and checks its programs", async ({
+	browserName: _browserName,
+}, testInfo) => {
+	test.setTimeout(60_000);
+	await window.goto(origin);
+	const settled = () =>
+		window.evaluate(async () => {
+			const response = await fetch("/api/machines");
+			if (!response.ok) return "";
+			const body = (await response.json()) as {
+				machines?: Array<{
+					online?: boolean;
+					programs: Record<string, { state: string }>;
+				}>;
+			};
+			const machine = body.machines?.find((item) => item.online);
+			if (machine === undefined) return "";
+			const states = ["claude-code", "codex", "cursor"].map(
+				(runner) => machine.programs[runner]?.state ?? "",
+			);
+			return states.every((state) => state === "checking")
+				? "checking"
+				: states.every((state) => state !== "checking" && state !== "offline")
+					? states.join(",")
+					: "";
+		});
+	await expect.poll(settled, { timeout: 20_000 }).not.toBe("");
+
+	const dialog = await openMachinesDialog(window);
+	const name = hostname().trim().slice(0, 60) || "这台电脑";
+	const row = dialog.getByRole("listitem").filter({ hasText: name });
+	await expect(row.getByText("在线")).toBeVisible();
+	await expect(dialog.getByRole("textbox", { name: "令牌" })).toHaveCount(0);
+	const programs = row.getByRole("list", { name: "连接状态" });
+	await expect(
+		programs.getByText("Claude Code", { exact: true }),
+	).toBeVisible();
+	await expect(programs.getByText("Codex", { exact: true })).toBeVisible();
+	await expect(programs.getByText("Cursor", { exact: true })).toBeVisible();
+	if ((await programs.getByText("正在检查").count()) > 0) {
+		await dialog.screenshot({
+			path: testInfo.outputPath("desktop-checking.png"),
+		});
+	}
+	await expect.poll(settled, { timeout: 30_000 }).toMatch(/ready|not-ready/);
+	await expect(programs.getByText("正在检查")).toHaveCount(0);
+	await expect(row.getByText("连上后会检查")).toHaveCount(0);
+	await dialog.screenshot({
+		path: testInfo.outputPath("desktop-programs.png"),
+	});
+	expect(logOf()).not.toContain("pmt_");
 });
 
 test("copying a new machine token and its start command puts them on the clipboard", async () => {
