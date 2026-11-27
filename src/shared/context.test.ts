@@ -6,6 +6,7 @@ import {
 	type ContextPatch,
 	contextLimits,
 	emptyContext,
+	openingFocus,
 	patchesForList,
 	patchesForText,
 	readContextReply,
@@ -354,4 +355,110 @@ test("a list edit keeps the snapshot it started from and refuses a list that mov
 		saveTextEdit("focus", "先写公告", "先写标题", "别人刚写的").ok,
 		false,
 	);
+});
+
+test("the opening step summarizes the title, the brief, and the directory", () => {
+	const title = "给 pupa 增加日间夜间模式随 system 的切换";
+	const directory = "/Users/carota/Documents/GitHub/pupa";
+
+	assert.equal(openingFocus({ title, brief: "", workspaceDir: null }), title);
+	assert.equal(
+		openingFocus({ title, brief: `  ${title}  `, workspaceDir: null }),
+		title,
+	);
+	assert.equal(
+		openingFocus({
+			title,
+			brief: "默认随 system 切换，设置里可以改回手动。",
+			workspaceDir: null,
+		}),
+		`${title}。默认随 system 切换，设置里可以改回手动。`,
+	);
+	assert.equal(
+		openingFocus({
+			title: "暗色模式",
+			brief: "暗色模式，并且记住手动选择",
+			workspaceDir: null,
+		}),
+		"暗色模式，并且记住手动选择",
+	);
+	assert.equal(
+		openingFocus({
+			title: "App",
+			brief: "Apply database migrations",
+			workspaceDir: null,
+		}),
+		"App。Apply database migrations",
+	);
+	assert.equal(
+		openingFocus({
+			title: "  给官网加上暗色模式 \n",
+			brief: "跟随\n系统  ",
+			workspaceDir: directory,
+		}),
+		"在 pupa：给官网加上暗色模式。跟随 系统",
+	);
+	assert.equal(
+		openingFocus({ title, brief: "", workspaceDir: directory }),
+		`在 pupa：${title}`,
+	);
+	assert.equal(
+		openingFocus({ title, brief: "", workspaceDir: directory }).includes(
+			"/Users/carota",
+		),
+		false,
+	);
+});
+
+test("the opening step fits in the focus field", () => {
+	const title = "标题";
+	const brief = "说".repeat(600);
+	const clipped = openingFocus({ title, brief, workspaceDir: null });
+	assert.equal(clipped.length, contextLimits.text);
+	assert.equal(clipped.startsWith(`${title}。`), true);
+	assert.equal(clipped.endsWith("…"), true);
+	const applied = applyContext(emptyContext, [
+		{ op: "set", field: "focus", value: clipped },
+	]);
+	assert.equal(applied.ok, true);
+	if (!applied.ok) return;
+	assert.equal(applied.context.focus, clipped);
+	assert.deepEqual(applied.context.decisions, []);
+
+	const place = `/hidden/${"x".repeat(590)}`;
+	const located = openingFocus({
+		title,
+		brief: "说明",
+		workspaceDir: place,
+	});
+	assert.equal(located.length, contextLimits.text);
+	assert.equal(located.startsWith("…"), true);
+	assert.equal(located.endsWith("x"), true);
+	assert.equal(located.includes("hidden"), false);
+	assert.equal(located.includes("说明"), false);
+	const locatedApplied = applyContext(emptyContext, [
+		{ op: "set", field: "focus", value: located },
+	]);
+	assert.equal(locatedApplied.ok, true);
+
+	const emoji = "😀";
+	const marked = `${"说".repeat(498)}${emoji}${"说".repeat(10)}`;
+	const clippedMark = openingFocus({
+		title: marked,
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(clippedMark.isWellFormed(), true);
+	assert.equal(clippedMark.endsWith("…"), true);
+	assert.equal(clippedMark.includes(emoji), false);
+
+	const tail = `/${emoji}${"y".repeat(498)}`;
+	const clippedTail = openingFocus({
+		title: "标题",
+		brief: "说明",
+		workspaceDir: tail,
+	});
+	assert.equal(clippedTail.isWellFormed(), true);
+	assert.equal(clippedTail.includes(emoji), false);
+	assert.equal(clippedTail.endsWith("y"), true);
 });

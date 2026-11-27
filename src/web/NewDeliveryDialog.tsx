@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useState } from "react";
 import type { Delivery } from "../shared/api.ts";
+import { openingFocus } from "../shared/context.ts";
 import { api, type ClientError, errorText } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 
@@ -20,6 +21,12 @@ export const NewDeliveryDialog = ({
 	const [error, setError] = useState<ClientError | null>(null);
 	const workspaceRejected =
 		error?.kind === "api" && error.code === "workspace_not_a_directory";
+	const namedDirectory =
+		canChooseWorkspace && workspaceDir.trim() !== "" ? workspaceDir : null;
+	const step =
+		title.trim() === ""
+			? ""
+			: openingFocus({ title, brief, workspaceDir: namedDirectory });
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -28,8 +35,7 @@ export const NewDeliveryDialog = ({
 		const result = await api.createDelivery({
 			title,
 			brief,
-			workspaceDir:
-				canChooseWorkspace && workspaceDir.trim() !== "" ? workspaceDir : null,
+			workspaceDir: namedDirectory,
 		});
 		setPending(false);
 		if (result.ok) onCreated(result.value);
@@ -92,6 +98,12 @@ export const NewDeliveryDialog = ({
 				{error !== null && !workspaceRejected && (
 					<p className="form-error" role="alert">
 						{errorText(error)}
+					</p>
+				)}
+				{step !== "" && (
+					<p className="opening-focus" aria-live="polite">
+						<span className="context-kicker">眼前这一步</span>
+						<span className="opening-focus-text">{step}</span>
 					</p>
 				)}
 				<div className="dialog-actions">

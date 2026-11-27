@@ -22,7 +22,7 @@ People and agents in a delivery share one agreement. The room shows it as one co
 
 Preconditions:
 
-- A room is open. The filled-card steps start from an agreement whose focus is `周五中午前，发布付费功能的内测版`, with three constraints, two decisions, and one open question. Post that before opening the room. `base` is the current value of every field the patches touch, which is empty on a new room. The response is 204.
+- A room is open. The filled-card steps start from an agreement whose focus is `周五中午前，发布付费功能的内测版`, with three constraints, two decisions, and one open question. Post that before opening the room. `base` is the current value of every field the patches touch. On a new room the goal and the lists are empty, and `focus` is the opening step, which is the title when the brief and the workspace were left empty. The response is 204.
 
   ```js
   await request.post("/api/deliveries/<delivery id>/context", {
@@ -48,7 +48,7 @@ Preconditions:
       ],
       base: {
         goal: "",
-        focus: "",
+        focus: "<the delivery title>",
         constraints: [],
         decisions: [],
         openQuestions: [],
@@ -60,7 +60,8 @@ Preconditions:
 
 In every step `card` is `page.getByRole("region", { name: "共享约定" })`.
 
-- **Empty.** Open a new delivery. The row shows `共享约定`, `还没有写下眼前这一步`, and the button `写一下` with `aria-expanded="false"`. It is one line. Headings such as `我们要做` are absent, and there is no text field.
+- **Opening step.** Open a new delivery. The compact row shows a step summarized from the title, the brief, and the chosen directory's folder name. The button is `完整约定`. It does not show the server path or `还没有写下眼前这一步`.
+- **Empty.** Clear that step. The row shows `共享约定`, `还没有写下眼前这一步`, and the button `写一下` with `aria-expanded="false"`. It is one line. Headings such as `我们要做` are absent, and there is no text field.
 - **Written.** On the filled agreement, the row shows the focus and the button `完整约定` with `aria-expanded="false"`. It does not show `与此相关` or `另有`.
 - **Expand.** Click `写一下` on an empty agreement. The focus field is ready to edit, and headings `眼前这一步`, `我们要做`, `不能做`, `已经定了`, and `还没定` are visible. Esc closes the editor and leaves the panel open. Esc again, or `收起`, returns to the row. Click `完整约定` on the filled agreement. The same headings are visible and the focus is not in an editor. `收起` or Esc returns to the row.
 - **Edit.** On the filled agreement, click `完整约定`, then `修改眼前这一步`, fill `先写内测公告`, and click `保存`. The row shows that sentence. A second page of the room shows it on its own row. The same path edits `不能做`.

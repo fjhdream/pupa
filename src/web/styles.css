@@ -1583,6 +1583,24 @@ button.run-toggle:hover {
 	font-size: 13px;
 }
 
+.opening-focus {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-sunken);
+}
+
+.opening-focus-text {
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
 .dialog-actions {
 	display: flex;
 	justify-content: flex-end;

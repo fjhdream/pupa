@@ -13,3 +13,9 @@ export const openAccountMenu = async (page: Page) => {
 	}
 	return account;
 };
+
+export const openMachinesDialog = async (page: Page) => {
+	await openAccountMenu(page);
+	await accountRegion(page).getByRole("button", { name: "我的机器" }).click();
+	return page.getByRole("dialog", { name: "我的机器" });
+};
