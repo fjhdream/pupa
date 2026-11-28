@@ -413,9 +413,7 @@
 				"id": "msg_04ikwkm1xd9fvavk",
 				"authorId": "mem_jhe5azn9ou2oyo6u",
 				"body": "@claude 看一下工作目录",
-				"mentions": [
-					"mem_wqz04rdxuhzn381z"
-				]
+				"mentions": ["mem_wqz04rdxuhzn381z"]
 			}
 		},
 		{

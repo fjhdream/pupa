@@ -145,6 +145,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	);
 	await machine.stop();
 	expect(machine.output()).not.toContain("ELIFECYCLE");
+	await ben.page.waitForTimeout(16_000);
 	const again = await openMachines();
 	await expect(
 		again.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
