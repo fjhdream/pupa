@@ -242,15 +242,20 @@ export const runMachine = async ({
 	const settling = new Set<Promise<void>>();
 	let dropCurrent = () => {};
 	let localGrace: ReturnType<typeof setTimeout> | undefined;
+	let outageAt: number | undefined;
 	const armLocalGrace = () => {
-		clearTimeout(localGrace);
+		if (localGrace !== undefined) return;
+		outageAt = Date.now();
 		localGrace = setTimeout(() => {
 			for (const controller of jobs.values()) controller.abort();
+			dropCurrent();
 		}, graceMs);
 		localGrace.unref();
 	};
 	const clearLocalGrace = () => {
 		clearTimeout(localGrace);
+		localGrace = undefined;
+		outageAt = undefined;
 	};
 	const server = new URL(serverUrl);
 	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
@@ -320,32 +325,29 @@ export const runMachine = async ({
 	const settle = async (
 		runId: RunId,
 		result: MachineResultRequest,
-		dropConnection: () => void,
+		_dropConnection: () => void,
 		cancel?: AbortSignal,
 	) => {
 		const path = machinePaths.result(runId);
-		let delivery = await post(path, result, cancel);
-		if (delivery.kind === "refused") {
-			delivery = await post(
-				path,
-				failure(
+		const stop = cancel ? AbortSignal.any([signal, cancel]) : signal;
+		let pending = result;
+		while (!stop.aborted) {
+			let delivery = await postOnce(path, pending, stop);
+			if (delivery.kind === "refused") {
+				pending = failure(
 					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
-				),
-				cancel,
-			);
+				);
+				delivery = await postOnce(path, pending, stop);
+			}
+			if (
+				delivery.kind === "delivered" ||
+				delivery.kind === "not_waiting" ||
+				delivery.kind === "cancelled"
+			) {
+				return;
+			}
+			await sleep(minBackoffMs, undefined, { signal: stop }).catch(() => {});
 		}
-		if (
-			delivery.kind === "delivered" ||
-			delivery.kind === "not_waiting" ||
-			delivery.kind === "cancelled"
-		) {
-			return;
-		}
-		log.error("machine.result_undelivered", {
-			runId,
-			hint: "Reconnecting, so the server fails this run instead of waiting for it.",
-		});
-		dropConnection();
 	};
 
 	const runJob = async (
@@ -524,7 +526,10 @@ export const runMachine = async ({
 		}
 	};
 
-	const claimHeld = async (connectionId: MachineConnectionId) => {
+	const claimHeld = async (
+		connection: Connection,
+		connectionId: MachineConnectionId,
+	) => {
 		const runs = [...jobs.keys()].map((runId) => ({
 			runId,
 			phase: "alive" as const,
@@ -540,7 +545,11 @@ export const runMachine = async ({
 				},
 				body: JSON.stringify({ connectionId, runs }),
 				redirect: "error",
-				signal,
+				signal: AbortSignal.any([
+					AbortSignal.timeout(postTimeoutMs),
+					connection.signal,
+					signal,
+				]),
 			});
 			if (!response.ok) {
 				log.info("machine.held_unclaimed", { status: response.status });
@@ -579,6 +588,7 @@ export const runMachine = async ({
 			if (!signal.aborted) {
 				log.error("machine.connect_failed", { error, cause: causeOf(error) });
 			}
+			if (jobs.size > 0) armLocalGrace();
 			return "unreachable";
 		}
 		if (response.status === 401) return "rejected";
@@ -596,7 +606,7 @@ export const runMachine = async ({
 			response.headers.get(machineConnectionHeader),
 		);
 		if (marked.success) {
-			await claimHeld(marked.data);
+			await claimHeld(connection, marked.data);
 			void reportPrograms(connection, marked.data);
 		} else {
 			log.error("machine.connection_unmarked", {
@@ -663,10 +673,12 @@ export const runMachine = async ({
 				}
 			}
 			if (signal.aborted) break;
-			const waitMs = disconnected ? minBackoffMs : backoffMs;
+			const withinGrace =
+				outageAt !== undefined && Date.now() - outageAt < graceMs;
+			const waitMs = withinGrace ? minBackoffMs : backoffMs;
 			log.info("machine.reconnecting", { inMs: waitMs });
 			await sleep(waitMs, undefined, { signal }).catch(() => {});
-			if (!disconnected) backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+			if (!withinGrace) backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
 		}
 	} finally {
 		clearLocalGrace();

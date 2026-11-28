@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -383,50 +384,72 @@ test("taskkill and cmd.exe inside the workspace are not the ones launched", () =
 	}
 });
 
-test("a live child of this process is not killed when remembered children are stopped", () => {
-	const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
-		detached: true,
-		stdio: "ignore",
+const withTempHome = async (work: (home: string) => Promise<void> | void) => {
+	const home = mkdtempSync(join(tmpdir(), "pupa-home-"));
+	const previous = process.env.XDG_DATA_HOME;
+	process.env.XDG_DATA_HOME = home;
+	try {
+		await work(home);
+	} finally {
+		if (previous === undefined) delete process.env.XDG_DATA_HOME;
+		else process.env.XDG_DATA_HOME = previous;
+		rmSync(home, { recursive: true, force: true });
+	}
+};
+
+test("a live child of this process is not killed when remembered children are stopped", async () => {
+	await withTempHome((home) => {
+		const child = spawn(
+			process.execPath,
+			["-e", "setTimeout(() => {}, 5000)"],
+			{
+				detached: true,
+				stdio: "ignore",
+			},
+		);
+		assert.ok(child.pid);
+		rememberChild(child.pid, process.execPath);
+		stopRememberedChildren();
+		assert.equal(child.exitCode, null);
+		child.kill("SIGTERM");
+		assert.equal(statSync(join(home, "pupa")).mode & 0o777, 0o700);
 	});
-	assert.ok(child.pid);
-	rememberChild(child.pid, process.execPath);
-	stopRememberedChildren();
-	assert.equal(child.exitCode, null);
-	child.kill("SIGTERM");
 });
 
 test("an orphaned remembered child is stopped", async () => {
-	const marker = spawn(
-		process.execPath,
-		[
-			"-e",
-			`const { spawn } = require("node:child_process");
+	await withTempHome(async () => {
+		const marker = spawn(
+			process.execPath,
+			[
+				"-e",
+				`const { spawn } = require("node:child_process");
 			const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
 			child.unref();
 			process.stdout.write(String(child.pid));
 			setTimeout(() => process.exit(0), 50);`,
-		],
-		{ stdio: ["ignore", "pipe", "ignore"] },
-	);
-	let text = "";
-	marker.stdout?.on("data", (chunk: Buffer) => {
-		text += chunk.toString();
+			],
+			{ stdio: ["ignore", "pipe", "ignore"] },
+		);
+		let text = "";
+		marker.stdout?.on("data", (chunk: Buffer) => {
+			text += chunk.toString();
+		});
+		const code = await new Promise((resolve) => {
+			marker.once("close", resolve);
+		});
+		assert.equal(code, 0);
+		const pid = Number(text);
+		assert.ok(pid > 0);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		rememberChild(pid, process.execPath);
+		stopRememberedChildren();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		let alive = true;
+		try {
+			process.kill(pid, 0);
+		} catch {
+			alive = false;
+		}
+		assert.equal(alive, false);
 	});
-	const code = await new Promise((resolve) => {
-		marker.once("close", resolve);
-	});
-	assert.equal(code, 0);
-	const pid = Number(text);
-	assert.ok(pid > 0);
-	await new Promise((resolve) => setTimeout(resolve, 100));
-	rememberChild(pid, process.execPath);
-	stopRememberedChildren();
-	await new Promise((resolve) => setTimeout(resolve, 200));
-	let alive = true;
-	try {
-		process.kill(pid, 0);
-	} catch {
-		alive = false;
-	}
-	assert.equal(alive, false);
 });

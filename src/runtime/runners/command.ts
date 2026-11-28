@@ -444,7 +444,8 @@ const readChildren = (): ChildRecord[] => {
 
 const writeChildren = (children: ChildRecord[]) => {
 	const dir = userDataDir();
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	chmodSync(dir, 0o700);
 	const temp = join(dir, `.machine-children.${process.pid}.tmp`);
 	writeFileSync(temp, `${JSON.stringify(children)}\n`, { mode: 0o600 });
 	renameSync(temp, childrenPath());
@@ -474,7 +475,7 @@ const identityOf = (pid: number): ProcessIdentity | undefined => {
 	const listed = spawnSync(
 		"ps",
 		["-o", "ppid=,lstart=,command=", "-p", String(pid)],
-		{ encoding: "utf8" },
+		{ encoding: "utf8", env: { ...process.env, LC_ALL: "C" } },
 	);
 	if (listed.status !== 0) return undefined;
 	const line = listed.stdout.trim();
