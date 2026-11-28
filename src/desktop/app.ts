@@ -9,16 +9,20 @@ import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
+import { askServerUrl } from "./ask-server.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
-	type DataChoice,
 	dataToOpen,
+	type OpenChoice,
 	rememberChoice,
 	rememberedChoice,
 } from "./data-choice.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
+import { openDesktopData, storedChoice } from "./open-data.ts";
+import { parseServerUrl } from "./server-url.ts";
+import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 
 const fileLogger = (path: string): Logger =>
@@ -56,13 +60,22 @@ const describeStartFailure = (error: unknown) => {
 	return error instanceof Error ? error.message : String(error);
 };
 
+const denyPermissions = (target: Electron.Session) => {
+	target.setPermissionRequestHandler((_contents, _permission, callback) => {
+		callback(false);
+	});
+	target.setPermissionCheckHandler(() => false);
+};
+
 const openWindow = (
 	url: string,
 	show: boolean,
 	log: Logger,
 	// The data on show can change, and with it the server's origin.
 	currentOrigin: () => string,
+	partition: string,
 ) => {
+	denyPermissions(session.fromPartition(partition));
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 820,
@@ -73,6 +86,7 @@ const openWindow = (
 		titleBarOverlay: true,
 		trafficLightPosition: { x: 18, y: 21 },
 		webPreferences: {
+			partition,
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
@@ -109,7 +123,8 @@ type DesktopOptions = {
 	show: boolean;
 };
 
-type Running = { data: DataChoice; url: string; close(): Promise<void> };
+const choiceKey = (choice: OpenChoice) =>
+	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
 
 const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	const userData = app.getPath("userData");
@@ -121,16 +136,29 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		log.info("desktop.database_unavailable", { reason: database.reason });
 	}
 	const choiceFile = join(userData, "data-choice.json");
+	const remembered = rememberedChoice(choiceFile);
 	const agents = runners(local.isolation);
 	const workspaceDir = join(app.getPath("documents"), "Pupa");
 	const names = namesOfThisComputer();
 	const probed = probe === undefined ? {} : { probe };
+	let keptServerUrl = remembered?.serverUrl;
+	let switching = false;
+	let asking = false;
 
-	// How each kind of data opens. The existing database opens as a shared
-	// server on this computer that connects this computer for whoever signs in.
-	const starts: { [Data in DataChoice]: (() => Promise<Running>) | undefined } =
-		{
-			"this-computer": async () => {
+	const noteUnencrypted = (choice: OpenChoice) => {
+		if (choice.data !== "server") return;
+		const parsed = parseServerUrl(choice.serverUrl);
+		if (!parsed.ok || !parsed.unencrypted) return;
+		log.warn("desktop.unencrypted_server", {
+			serverUrl: parsed.origin,
+			hint: "The password, session cookie, and machine token cross the network unencrypted. Use the server's https:// address if it has one.",
+		});
+	};
+
+	const open = (choice: OpenChoice) => {
+		noteUnencrypted(choice);
+		return openDesktopData(choice, {
+			startLocal: async () => {
 				const pupa = await startLocal({
 					dataDir: local.dataDir,
 					webDir: local.webDir,
@@ -141,77 +169,75 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 					...names,
 					log,
 				});
-				return {
-					data: "this-computer",
-					url: pupa.entryUrl,
-					close: pupa.close,
-				};
+				return { url: pupa.entryUrl, close: pupa.close };
 			},
-			database: database.available
-				? async () => {
-						const { config } = database;
-						const server = await startServer({
-							dataDir: config.dataDir,
-							port: config.port,
-							web: { root: config.webDir },
-							runners: agents,
-							log,
-							mode: {
-								...config.mode,
-								computer: {
-									bindingDir: join(userData, "desktop-machines"),
-									workspaceDir,
-									machineName: names.machineName,
-									connect: linkLocalMachine({ runners: agents, ...probed }),
-								},
-							},
-						});
-						return { data: "database", url: server.url, close: server.close };
-					}
-				: undefined,
-		};
-
-	const open = async (data: DataChoice) => {
-		const start = starts[data];
-		if (start === undefined) throw new Error(`No ${data} to open.`);
-		return start().catch((error: unknown) => {
-			log.error("desktop.start_failed", { data, error });
+			startDatabase: async () => {
+				if (!database.available) throw new Error("No database to open.");
+				const { config } = database;
+				const server = await startServer({
+					dataDir: config.dataDir,
+					port: config.port,
+					web: { root: config.webDir },
+					runners: agents,
+					log,
+					mode: {
+						...config.mode,
+						computer: {
+							bindingDir: join(userData, "desktop-machines"),
+							workspaceDir,
+							machineName: names.machineName,
+							connect: linkLocalMachine({ runners: agents, ...probed }),
+						},
+					},
+				});
+				return { url: server.url, close: server.close };
+			},
+		}).catch((error: unknown) => {
+			log.error("desktop.start_failed", { data: choice.data, error });
 			throw error;
 		});
 	};
 
-	let running = await open(
-		dataToOpen(rememberedChoice(choiceFile), database.available),
-	);
-	let switching = false;
+	let running = await open(dataToOpen(remembered, database.available));
 
 	const currentOrigin = () => new URL(running.url).origin;
 
 	const showMenu = () =>
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
-				current: running.data,
+				current: running.choice.data,
 				databaseAvailable: database.available,
-				choose: (data) => void switchTo(data),
+				serverUrlSaved: keptServerUrl !== undefined,
+				choose: (data) => {
+					if (data === "server") {
+						void useServer(false);
+						return;
+					}
+					void switchTo(
+						data === "database"
+							? { data: "database" }
+							: { data: "this-computer" },
+					);
+				},
+				changeServer: () => void useServer(true),
 			}),
 		);
 
 	// The other data starts first, so a failure leaves the current one open.
-	const switchTo = async (data: DataChoice) => {
-		if (switching || data === running.data) {
+	const switchTo = async (choice: OpenChoice) => {
+		if (switching || choiceKey(choice) === choiceKey(running.choice)) {
 			showMenu();
 			return;
 		}
 		switching = true;
 		try {
-			const next = await open(data);
+			const next = await open(choice);
 			const previous = running;
 			running = next;
-			rememberChoice(choiceFile, data);
-			log.info("desktop.data_opened", { data });
-			for (const win of BrowserWindow.getAllWindows()) {
-				void win.loadURL(next.url);
-			}
+			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
+			rememberChoice(choiceFile, storedChoice(next.choice, keptServerUrl));
+			log.info("desktop.data_opened", { data: next.choice.data });
+			present();
 			await previous.close();
 		} catch (error) {
 			dialog.showErrorBox("没能打开这份数据", describeStartFailure(error));
@@ -221,15 +247,40 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		}
 	};
 
-	const focusWindow = () => {
-		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) {
-			return openWindow(running.url, show, log, currentOrigin);
+	const useServer = async (replace: boolean) => {
+		if (switching || asking) return;
+		let origin = replace ? undefined : keptServerUrl;
+		if (origin === undefined) {
+			asking = true;
+			origin = await askServerUrl(keptServerUrl).finally(() => {
+				asking = false;
+			});
 		}
-		if (existing.isMinimized()) existing.restore();
-		if (show) existing.show();
-		existing.focus();
-		return existing;
+		if (origin === undefined) {
+			showMenu();
+			return;
+		}
+		await switchTo({ data: "server", serverUrl: origin });
+	};
+
+	const present = () => {
+		const partition = sessionPartition(running.choice);
+		const jar = session.fromPartition(partition);
+		const existing = BrowserWindow.getAllWindows().find(
+			(win) =>
+				!win.isDestroyed() && !win.isModal() && win.webContents.session === jar,
+		);
+		if (existing !== undefined) {
+			if (existing.isMinimized()) existing.restore();
+			if (show) existing.show();
+			existing.focus();
+			return existing;
+		}
+		const opened = openWindow(running.url, show, log, currentOrigin, partition);
+		for (const win of BrowserWindow.getAllWindows()) {
+			if (win !== opened && !win.isModal() && !win.isDestroyed()) win.close();
+		}
+		return opened;
 	};
 
 	app.on("will-quit", (event) => {
@@ -247,16 +298,13 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
-	app.on("second-instance", () => void app.whenReady().then(focusWindow));
+	app.on("second-instance", () => void app.whenReady().then(present));
 
 	void app.whenReady().then(() => {
 		showMenu();
-		session.defaultSession.setPermissionRequestHandler(
-			(_contents, _permission, callback) => callback(false),
-		);
-		session.defaultSession.setPermissionCheckHandler(() => false);
-		app.on("activate", focusWindow);
-		focusWindow();
+		denyPermissions(session.defaultSession);
+		app.on("activate", present);
+		present();
 	});
 };
 

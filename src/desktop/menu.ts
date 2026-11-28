@@ -4,18 +4,25 @@ import type { DataChoice } from "./data-choice.ts";
 export type DataMenu = {
 	current: DataChoice;
 	databaseAvailable: boolean;
+	serverUrlSaved: boolean;
 	choose(data: DataChoice): void;
+	changeServer(): void;
 };
 
 export const dataMenuIds = {
 	"this-computer": "data-this-computer",
 	database: "data-database",
+	server: "data-server",
 } satisfies Record<DataChoice, string>;
+
+export const changeServerMenuId = "data-server-change";
 
 export const buildApplicationMenu = ({
 	current,
 	databaseAvailable,
+	serverUrlSaved,
 	choose,
+	changeServer,
 }: DataMenu) =>
 	Menu.buildFromTemplate([
 		{
@@ -47,6 +54,20 @@ export const buildApplicationMenu = ({
 					enabled: databaseAvailable,
 					checked: current === "database",
 					click: () => choose("database"),
+				},
+				{
+					id: dataMenuIds.server,
+					type: "radio",
+					label: "连接到服务",
+					checked: current === "server",
+					click: () => choose("server"),
+				},
+				{ type: "separator" },
+				{
+					id: changeServerMenuId,
+					label: "更改服务地址",
+					enabled: serverUrlSaved,
+					click: () => changeServer(),
 				},
 			],
 		},
