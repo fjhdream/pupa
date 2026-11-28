@@ -479,6 +479,62 @@ test("an unfinished exited run does not shorten a later job's grace", async () =
 	await first;
 });
 
+test("a fresh drop keeps mentions queued until the new deadline", async () => {
+	const hub = createMachineHub({ graceMs: 1_000 });
+	const machineId = newId.machine();
+	const firstId = newId.machineConnection();
+	const disconnectFirst = hub.connect(machineId, firstId, link());
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const finished = claudeJob();
+	const first = hub
+		.dispatch(host(machineId), finished, () => {}, new AbortController().signal)
+		.then(
+			() => undefined,
+			() => undefined,
+		);
+	await sleep(20);
+	disconnectFirst();
+	const secondId = newId.machineConnection();
+	const disconnectSecond = hub.connect(machineId, secondId, link());
+	hub.claim(machineId, secondId, [{ runId: finished.runId, phase: "exited" }]);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(700);
+	hub.beat(machineId);
+	const dropped = hub
+		.dispatch(
+			host(machineId),
+			claudeJob(),
+			() => {},
+			new AbortController().signal,
+		)
+		.then(
+			() => undefined,
+			() => undefined,
+		);
+	await sleep(30);
+	disconnectSecond();
+	await sleep(400);
+	let rejected = false;
+	const mentioned = hub
+		.dispatch(
+			host(machineId),
+			claudeJob(),
+			() => {},
+			new AbortController().signal,
+		)
+		.then(
+			() => undefined,
+			() => {
+				rejected = true;
+			},
+		);
+	await sleep(150);
+	assert.equal(rejected, false);
+	await sleep(1_200);
+	assert.equal(rejected, true);
+	await Promise.all([first, dropped, mentioned]);
+});
+
 test("a failed resume cancels the reattached child", async () => {
 	const hub = createMachineHub({ graceMs: 30_000 });
 	const machineId = newId.machine();

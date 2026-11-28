@@ -32,6 +32,9 @@ import { createCursorRunner } from "./cursor.ts";
 // runners resolve the workspace's real path. Real paths keep both in step.
 const tmp = realpathSync(tmpdir());
 const childrenDir = mkdtempSync(join(tmp, "pupa-cli-children-"));
+test.after(() => {
+	rmSync(childrenDir, { recursive: true, force: true });
+});
 
 const request = (model: RunRequest["model"]): RunRequest => ({
 	prompt: "Ship the fix.",

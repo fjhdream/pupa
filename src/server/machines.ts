@@ -264,6 +264,13 @@ export const createMachineHub = ({
 		const deadline = fresh
 			? (seenAt.get(machineId) ?? now()) + graceMs
 			: arm(machineId);
+		if (fresh) {
+			const previous = graceUntil.get(machineId);
+			graceUntil.set(
+				machineId,
+				previous === undefined ? deadline : Math.max(previous, deadline),
+			);
+		}
 		for (const job of moved) announce(job, deadline);
 		if (fresh) schedule(machineId);
 	};
