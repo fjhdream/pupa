@@ -77,9 +77,8 @@ const launchArgs = (profile: Profile) => [
 ];
 
 // Settings for a shared server on another computer, which the app must not
-// follow, and a DATABASE_URL only when a test gives one. Without
-// PUPA_DATA_DIR the app keeps its data in the profile.
-const launchEnv = (databaseUrl?: string) => {
+// follow. Without PUPA_DATA_DIR the app keeps its data in the profile.
+const launchEnv = () => {
 	const {
 		PUPA_DATA_DIR: _dataDir,
 		DATABASE_URL: _databaseUrl,
@@ -90,18 +89,14 @@ const launchEnv = (databaseUrl?: string) => {
 		PORT: ambientPort,
 		PUPA_HOST: "0.0.0.0",
 		PUPA_PUBLIC_URL: "https://pupa.example.com",
-		...(databaseUrl === undefined ? {} : { DATABASE_URL: databaseUrl }),
 	};
 };
 
-const launch = async (
-	profile: Profile,
-	databaseUrl?: string,
-): Promise<Launched> => {
+const launch = async (profile: Profile): Promise<Launched> => {
 	const app = await _electron.launch({
 		args: launchArgs(profile),
 		colorScheme: null,
-		env: launchEnv(databaseUrl),
+		env: launchEnv(),
 	});
 	return { app, child: app.process() };
 };
@@ -633,7 +628,7 @@ test("连接到服务 rejects a database address, warns on public http, and open
 	const server = await startServer({
 		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-address-")),
 		port: 0,
-		runners: { "claude-code": createScriptedRunner() },
+		runners: scriptedRunners,
 		log: createLogger(() => {}),
 		mode: {
 			kind: "shared",
@@ -754,6 +749,39 @@ test("two origins on the same host do not share pupa_session", async () => {
 		await new Promise<void>((resolve, reject) => {
 			probe.close((error) => (error ? reject(error) : resolve()));
 		});
+		await removeProfile(profile);
+	}
+});
+
+test("a remembered database choice asks once, and cancelling stays on this computer", async () => {
+	const profile = createProfile("pupa-desktop-e2e-legacy-");
+	writeFileSync(
+		join(profile.dir, "data-choice.json"),
+		`${JSON.stringify({ data: "database" })}\n`,
+	);
+	const started = await launch(profile);
+	try {
+		const dialog = await started.app.firstWindow();
+		await expect(dialog.getByLabel("服务地址")).toBeVisible();
+		const opened = started.app.waitForEvent("window");
+		await dialog.getByRole("button", { name: "取消" }).click();
+		const page = await opened;
+		await expect(readyButton(page)).toBeVisible();
+		expect(started.child.exitCode).toBe(null);
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "this-computer" });
+		await close(started);
+		const again = await launch(profile);
+		try {
+			const next = await again.app.firstWindow();
+			await expect(readyButton(next)).toBeVisible();
+			expect(again.app.windows()).toHaveLength(1);
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
 		await removeProfile(profile);
 	}
 });

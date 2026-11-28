@@ -132,6 +132,9 @@ const choiceKey = (choice: OpenChoice) =>
 	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
 
 const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
+	// The legacy address dialog can be the only window. Without this, closing
+	// it quits the app before this computer's own window exists.
+	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
@@ -235,6 +238,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				? { data: "this-computer" }
 				: { data: "server", serverUrl: origin },
 		);
+		rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
 	} else {
 		running = await open(dataToOpen(remembered));
 	}
@@ -332,7 +336,6 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 			},
 		);
 	});
-	app.on("window-all-closed", () => {});
 	// Quitting closes the server, which ends runs as cancelled and releases
 	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
