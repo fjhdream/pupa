@@ -325,7 +325,7 @@ export const runMachine = async ({
 	const settle = async (
 		runId: RunId,
 		result: MachineResultRequest,
-		_dropConnection: () => void,
+		dropConnection: () => void,
 		cancel?: AbortSignal,
 	) => {
 		const path = machinePaths.result(runId);
@@ -338,6 +338,13 @@ export const runMachine = async ({
 					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
 				);
 				delivery = await postOnce(path, pending, stop);
+				// The server will not take this result or the failure notice.
+				// Dropping the socket lets the grace period fail the run.
+				// A result that is merely undelivered keeps being posted.
+				if (delivery.kind === "refused") {
+					dropConnection();
+					return;
+				}
 			}
 			if (
 				delivery.kind === "delivered" ||
