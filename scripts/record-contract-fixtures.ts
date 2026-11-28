@@ -16,6 +16,8 @@ import { defaultClaudePermissions } from "../packages/contract/src/permissions.t
 import { readyReport } from "../packages/contract/src/programs.ts";
 import { contractVersion, version } from "../packages/contract/src/version.ts";
 import { paths, webApi } from "../packages/contract/src/web-api.ts";
+import { newToken } from "../src/server/auth.ts";
+import { entryUrl } from "../src/server/routes/session.ts";
 import {
 	clientFor,
 	collect,
@@ -57,6 +59,37 @@ const recorded = async (
 	const text = await answer.clone().text();
 	if (text !== "") keep(web.replies, name, JSON.parse(text));
 	return answer;
+};
+
+// A local server's session replies: before and after its person opens the
+// entry link.
+const recordLocalSessions = async () => {
+	const entryKey = newToken.entry();
+	const root = tempDir();
+	const local = await startPupa({
+		mode: {
+			kind: "local",
+			person: { displayName: "Ana Lima" },
+			entryKey,
+			computer: {
+				bindingDir: join(root, "machine"),
+				workspaceDir: join(root, "Pupa"),
+				machineName: "laptop",
+				connect: async () => "stopped",
+			},
+		},
+	});
+	try {
+		await recorded("session", clientFor(local.app).get(paths.session));
+		const entry = new URL(entryUrl("http://127.0.0.1", entryKey));
+		const entered = await local.app.request(`${entry.pathname}${entry.search}`);
+		await recorded(
+			"session",
+			clientFor(local.app, sessionCookieOf(entered)).get(paths.session),
+		);
+	} finally {
+		await local.close();
+	}
 };
 
 const dataDir = tempDir();
@@ -217,6 +250,7 @@ try {
 		ana.post(paths.revokeMachinesOf(boSession.user.id)),
 	);
 	await recorded("desktopReconnect", ana.get(paths.desktopReconnect));
+	await recordLocalSessions();
 	const change = { current: password, next: `${password} again` };
 	await recorded("changePassword", ana.post(paths.password, change), change);
 

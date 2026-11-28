@@ -51,7 +51,7 @@
 				"model": "gpt-6.2-sol",
 				"host": {
 					"kind": "machine",
-					"machineId": "mch_xulqfxg0otm620gl",
+					"machineId": "mch_25no4a3zec589v8m",
 					"acceptsRoomCommands": true
 				}
 			}
@@ -113,7 +113,7 @@
 			{
 				"state": "signed-in",
 				"user": {
-					"id": "usr_001xxcub3dkrivx2",
+					"id": "usr_jjvdm0sz3hulxlrh",
 					"email": "ana@example.com",
 					"displayName": "Ana Lima",
 					"isAdmin": true
@@ -123,12 +123,26 @@
 			{
 				"state": "anonymous",
 				"mode": "shared"
+			},
+			{
+				"state": "anonymous",
+				"mode": "local"
+			},
+			{
+				"state": "signed-in",
+				"user": {
+					"id": "usr_lwz2ladn4sognf0l",
+					"email": "local@pupa.localhost",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				},
+				"mode": "local"
 			}
 		],
 		"setup": [
 			{
 				"user": {
-					"id": "usr_001xxcub3dkrivx2",
+					"id": "usr_jjvdm0sz3hulxlrh",
 					"email": "ana@example.com",
 					"displayName": "Ana Lima",
 					"isAdmin": true
@@ -138,7 +152,7 @@
 		"login": [
 			{
 				"user": {
-					"id": "usr_001xxcub3dkrivx2",
+					"id": "usr_jjvdm0sz3hulxlrh",
 					"email": "ana@example.com",
 					"displayName": "Ana Lima",
 					"isAdmin": true
@@ -149,7 +163,7 @@
 			{
 				"users": [
 					{
-						"id": "usr_001xxcub3dkrivx2",
+						"id": "usr_jjvdm0sz3hulxlrh",
 						"email": "ana@example.com",
 						"displayName": "Ana Lima",
 						"isAdmin": true
@@ -159,37 +173,37 @@
 		],
 		"createDelivery": [
 			{
-				"id": "dlv_imbu9ek7314vjsqz",
+				"id": "dlv_wzg8ae3hzkp96isd",
 				"title": "Ship the beta",
 				"brief": "周五前发布内测版",
-				"workspaceDir": "/srv/pupa/data/workspaces/dlv_imbu9ek7314vjsqz",
-				"ownerId": "mem_9a1z5h7z4fng5abl",
-				"createdAt": "2026-11-28T01:50:59.419Z"
+				"workspaceDir": "/srv/pupa/data/workspaces/dlv_wzg8ae3hzkp96isd",
+				"ownerId": "mem_jhe5azn9ou2oyo6u",
+				"createdAt": "2026-11-28T02:17:30.305Z"
 			}
 		],
 		"deliveries": [
 			{
 				"deliveries": [
 					{
-						"id": "dlv_imbu9ek7314vjsqz",
+						"id": "dlv_wzg8ae3hzkp96isd",
 						"title": "Ship the beta",
 						"brief": "周五前发布内测版",
-						"workspaceDir": "/srv/pupa/data/workspaces/dlv_imbu9ek7314vjsqz",
-						"ownerId": "mem_9a1z5h7z4fng5abl",
-						"createdAt": "2026-11-28T01:50:59.419Z"
+						"workspaceDir": "/srv/pupa/data/workspaces/dlv_wzg8ae3hzkp96isd",
+						"ownerId": "mem_jhe5azn9ou2oyo6u",
+						"createdAt": "2026-11-28T02:17:30.305Z"
 					}
 				]
 			}
 		],
 		"addAgent": [
 			{
-				"memberId": "mem_sxjxrqmax01yncxy"
+				"memberId": "mem_wqz04rdxuhzn381z"
 			},
 			{
-				"memberId": "mem_w9r8o19w2powgskr"
+				"memberId": "mem_38gdzmv3zv8e67u8"
 			},
 			{
-				"memberId": "mem_xegxmn5mml0adefz"
+				"memberId": "mem_q2k3ybvib2iyryo1"
 			}
 		],
 		"agentReadiness": [
@@ -199,7 +213,7 @@
 			{
 				"blocked": [
 					{
-						"memberId": "mem_xegxmn5mml0adefz",
+						"memberId": "mem_q2k3ybvib2iyryo1",
 						"state": "offline",
 						"machineName": "laptop",
 						"runner": "codex",
@@ -210,14 +224,14 @@
 		],
 		"postMessage": [
 			{
-				"messageId": "msg_21iy1rv1m7g40t2g"
+				"messageId": "msg_04ikwkm1xd9fvavk"
 			}
 		],
 		"createInvite": [
 			{
-				"token": "inv_141VbeWY7tXVjiSuvFfCELw8omWJOi1IC6Mr-WJyRiU",
+				"token": "inv_S54ZelECvUCJ9toWUSwPmoeF_XXZUuBZj0uF_w2XCCw",
 				"email": "bo@example.com",
-				"expiresAt": "2026-12-05T01:50:59.443Z"
+				"expiresAt": "2026-12-05T02:17:30.356Z"
 			}
 		],
 		"invite": [
@@ -235,23 +249,23 @@
 		"signupWithInvite": [
 			{
 				"user": {
-					"id": "usr_wyv9efsia3hv0i3n",
+					"id": "usr_jm3nrytfydyqbnm7",
 					"email": "bo@example.com",
 					"displayName": "Bo",
 					"isAdmin": false
 				},
-				"deliveryId": "dlv_imbu9ek7314vjsqz"
+				"deliveryId": "dlv_wzg8ae3hzkp96isd"
 			}
 		],
 		"acceptInvite": [
 			{
-				"deliveryId": "dlv_ffuqpwyhpz7vvn9g"
+				"deliveryId": "dlv_vj9m5s8jr8xbc561"
 			}
 		],
 		"createMachine": [
 			{
 				"machine": {
-					"id": "mch_xulqfxg0otm620gl",
+					"id": "mch_25no4a3zec589v8m",
 					"name": "laptop",
 					"online": false,
 					"programs": {
@@ -265,16 +279,16 @@
 							"state": "offline"
 						}
 					},
-					"createdAt": "2026-11-28T01:50:59.499Z"
+					"createdAt": "2026-11-28T02:17:30.419Z"
 				},
-				"token": "pmt_BAdAUP92eq2GT2TeevzQoFCm0lHHlesLmWm4ouHagWQ"
+				"token": "pmt_ueccIY6zuIVZ5JLQif9DdHnpqJ884U-E2nehdiDs8Ks"
 			}
 		],
 		"machines": [
 			{
 				"machines": [
 					{
-						"id": "mch_xulqfxg0otm620gl",
+						"id": "mch_25no4a3zec589v8m",
 						"name": "laptop",
 						"online": false,
 						"programs": {
@@ -288,14 +302,14 @@
 								"state": "offline"
 							}
 						},
-						"createdAt": "2026-11-28T01:50:59.499Z"
+						"createdAt": "2026-11-28T02:17:30.419Z"
 					}
 				]
 			}
 		],
 		"resetPassword": [
 			{
-				"temporaryPassword": "2xttzChLCLfJo3Bc"
+				"temporaryPassword": "DHWmC3YHHfNUL2lM"
 			}
 		],
 		"revokeMachinesOf": [
@@ -311,25 +325,25 @@
 	},
 	"events": [
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 1,
-			"at": "2026-11-28T01:50:59.420Z",
+			"at": "2026-11-28T02:17:30.308Z",
 			"kind": "member.joined",
 			"member": {
-				"id": "mem_9a1z5h7z4fng5abl",
+				"id": "mem_jhe5azn9ou2oyo6u",
 				"handle": "ana-lima",
 				"displayName": "Ana Lima",
 				"kind": "human",
-				"userId": "usr_001xxcub3dkrivx2",
+				"userId": "usr_jjvdm0sz3hulxlrh",
 				"role": "owner"
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 2,
-			"at": "2026-11-28T01:50:59.420Z",
+			"at": "2026-11-28T02:17:30.308Z",
 			"kind": "context.patched",
-			"authorId": "mem_9a1z5h7z4fng5abl",
+			"authorId": "mem_jhe5azn9ou2oyo6u",
 			"patches": [
 				{
 					"op": "set",
@@ -339,12 +353,12 @@
 			]
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 3,
-			"at": "2026-11-28T01:50:59.426Z",
+			"at": "2026-11-28T02:17:30.323Z",
 			"kind": "member.joined",
 			"member": {
-				"id": "mem_sxjxrqmax01yncxy",
+				"id": "mem_wqz04rdxuhzn381z",
 				"handle": "claude",
 				"displayName": "Claude",
 				"kind": "agent",
@@ -365,12 +379,12 @@
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 4,
-			"at": "2026-11-28T01:50:59.427Z",
+			"at": "2026-11-28T02:17:30.328Z",
 			"kind": "member.joined",
 			"member": {
-				"id": "mem_w9r8o19w2powgskr",
+				"id": "mem_38gdzmv3zv8e67u8",
 				"handle": "helper",
 				"displayName": "Helper",
 				"kind": "agent",
@@ -391,52 +405,52 @@
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 5,
-			"at": "2026-11-28T01:50:59.430Z",
+			"at": "2026-11-28T02:17:30.336Z",
 			"kind": "message.posted",
 			"message": {
-				"id": "msg_21iy1rv1m7g40t2g",
-				"authorId": "mem_9a1z5h7z4fng5abl",
+				"id": "msg_04ikwkm1xd9fvavk",
+				"authorId": "mem_jhe5azn9ou2oyo6u",
 				"body": "@claude 看一下工作目录",
-				"mentions": ["mem_sxjxrqmax01yncxy"]
+				"mentions": ["mem_wqz04rdxuhzn381z"]
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 6,
-			"at": "2026-11-28T01:50:59.430Z",
+			"at": "2026-11-28T02:17:30.336Z",
 			"kind": "run.queued",
 			"run": {
-				"id": "run_tpzmx6doq32t04vw",
-				"agentId": "mem_sxjxrqmax01yncxy",
-				"triggerMessageId": "msg_21iy1rv1m7g40t2g"
+				"id": "run_go68qz1drihd2omu",
+				"agentId": "mem_wqz04rdxuhzn381z",
+				"triggerMessageId": "msg_04ikwkm1xd9fvavk"
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 7,
-			"at": "2026-11-28T01:50:59.431Z",
+			"at": "2026-11-28T02:17:30.338Z",
 			"kind": "run.started",
-			"runId": "run_tpzmx6doq32t04vw"
+			"runId": "run_go68qz1drihd2omu"
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 8,
-			"at": "2026-11-28T01:50:59.436Z",
+			"at": "2026-11-28T02:17:30.344Z",
 			"kind": "run.progress",
-			"runId": "run_tpzmx6doq32t04vw",
+			"runId": "run_go68qz1drihd2omu",
 			"step": {
 				"kind": "note",
 				"text": "Reading the request."
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 9,
-			"at": "2026-11-28T01:50:59.436Z",
+			"at": "2026-11-28T02:17:30.345Z",
 			"kind": "run.progress",
-			"runId": "run_tpzmx6doq32t04vw",
+			"runId": "run_go68qz1drihd2omu",
 			"step": {
 				"kind": "tool",
 				"callId": "scripted-1",
@@ -445,11 +459,11 @@
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 10,
-			"at": "2026-11-28T01:50:59.437Z",
+			"at": "2026-11-28T02:17:30.346Z",
 			"kind": "run.progress",
-			"runId": "run_tpzmx6doq32t04vw",
+			"runId": "run_go68qz1drihd2omu",
 			"step": {
 				"kind": "tool-result",
 				"callId": "scripted-1",
@@ -457,34 +471,34 @@
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 11,
-			"at": "2026-11-28T01:50:59.438Z",
+			"at": "2026-11-28T02:17:30.348Z",
 			"kind": "message.posted",
 			"message": {
-				"id": "msg_1zuw0hztq3b8ai6l",
-				"authorId": "mem_sxjxrqmax01yncxy",
+				"id": "msg_a39npim4lsyyqqjf",
+				"authorId": "mem_wqz04rdxuhzn381z",
 				"body": "Done. I listed the workspace and found nothing to change.",
 				"mentions": []
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 12,
-			"at": "2026-11-28T01:50:59.438Z",
+			"at": "2026-11-28T02:17:30.348Z",
 			"kind": "run.finished",
-			"runId": "run_tpzmx6doq32t04vw",
+			"runId": "run_go68qz1drihd2omu",
 			"outcome": {
 				"kind": "succeeded",
-				"replyMessageId": "msg_1zuw0hztq3b8ai6l"
+				"replyMessageId": "msg_a39npim4lsyyqqjf"
 			}
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 13,
-			"at": "2026-11-28T01:50:59.441Z",
+			"at": "2026-11-28T02:17:30.354Z",
 			"kind": "context.patched",
-			"authorId": "mem_9a1z5h7z4fng5abl",
+			"authorId": "mem_jhe5azn9ou2oyo6u",
 			"patches": [
 				{
 					"op": "set",
@@ -499,16 +513,16 @@
 			]
 		},
 		{
-			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"deliveryId": "dlv_wzg8ae3hzkp96isd",
 			"seq": 14,
-			"at": "2026-11-28T01:50:59.473Z",
+			"at": "2026-11-28T02:17:30.389Z",
 			"kind": "member.joined",
 			"member": {
-				"id": "mem_wh1ckiql7twdb6et",
+				"id": "mem_aezmrfquggmfjufr",
 				"handle": "bo",
 				"displayName": "Bo",
 				"kind": "human",
-				"userId": "usr_wyv9efsia3hv0i3n",
+				"userId": "usr_jm3nrytfydyqbnm7",
 				"role": "member"
 			}
 		}
