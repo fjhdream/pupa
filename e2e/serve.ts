@@ -37,7 +37,7 @@ const server = await startServer({
 	},
 	port,
 	runners: scriptedRunners,
-	limits: { disconnectGraceMs: 15_000 },
+	limits: { disconnectGraceMs: 4_000 },
 	// pnpm e2e:skew points this at an earlier release's built page.
 	web: {
 		root:

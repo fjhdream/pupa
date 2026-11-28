@@ -12,11 +12,16 @@ import {
 	newId,
 	type RunId,
 } from "../../packages/contract/src/ids.ts";
-import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
+import type {
+	MachineEvent,
+	MachineJob,
+} from "../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
+import { createMachineHub } from "./machines.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";
 import type { DeliveryRecord } from "./store.ts";
 
@@ -627,4 +632,131 @@ test("a machine job carries the agent's saved permissions", async (t) => {
 	if (seen?.agent.runner !== "claude-code") return;
 	assert.equal(seen.agent.permissions.permissionMode, "plan");
 	assert.equal(outcomeOf(target.events, run.id)?.kind, "succeeded");
+});
+
+test("a restart adopts two runs, and the second still resumes after the machine is already back", async (t) => {
+	const target = createTarget();
+	const machineId = newId.machine();
+	const agentId = newId.member();
+	const humanId = newId.member();
+	await target.append([
+		{
+			kind: "member.joined",
+			member: owner(humanId),
+		},
+		{
+			kind: "member.joined",
+			member: {
+				id: agentId,
+				kind: "agent",
+				handle: Handle.parse("claude"),
+				displayName: "Claude",
+				agent: {
+					runner: "claude-code",
+					model: "claude-haiku-5-5",
+					host: { kind: "machine", machineId, machineName: "laptop" },
+					permissions: defaultClaudePermissions,
+				},
+			},
+		},
+	]);
+	const pairs = [0, 1, 2].map((index) => ({
+		index,
+		messageId: newId.message(),
+		runId: newId.run(),
+	}));
+	await target.append(
+		pairs.map((pair) => ({
+			kind: "message.posted" as const,
+			message: {
+				id: pair.messageId,
+				authorId: humanId,
+				body: `@claude ${pair.index}`,
+				mentions: [agentId],
+			},
+		})),
+	);
+	await target.append(
+		pairs.flatMap((pair) => {
+			const queued = {
+				kind: "run.queued" as const,
+				run: {
+					id: pair.runId,
+					agentId,
+					triggerMessageId: pair.messageId,
+				},
+			};
+			const waiting = {
+				kind: "run.waiting" as const,
+				runId: pair.runId,
+				since: "2026-11-28T00:00:00.000Z",
+				deadline: "2026-11-28T00:02:00.000Z",
+			};
+			return pair.index === 2
+				? [queued, waiting]
+				: [
+						queued,
+						{ kind: "run.started" as const, runId: pair.runId },
+						waiting,
+					];
+		}),
+	);
+	const sent: MachineEvent[] = [];
+	const hub = createMachineHub();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, {
+		send: (event) => {
+			sent.push(event);
+		},
+		close: () => {},
+		abort: () => {},
+	});
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	const scheduler = createRunScheduler({
+		runners: {
+			"claude-code": () => Promise.reject(new Error("runs on the machine")),
+		},
+		machines: hub,
+		log,
+	});
+	t.after(() => scheduler.shutdown());
+	for (const pair of pairs) {
+		scheduler.adopt(target, {
+			id: pair.runId,
+			agentId,
+			triggerMessageId: pair.messageId,
+		});
+	}
+	const jobs = () => sent.filter((event) => event.kind === "job");
+	await until(() => jobs().length === 1);
+	const first = jobs()[0];
+	if (first?.kind !== "job") return;
+	hub.finish(machineId, first.job.runId, { kind: "replied", reply: "一" });
+	await until(() => jobs().length === 2);
+	const second = jobs()[1];
+	if (second?.kind !== "job") return;
+	hub.finish(machineId, second.job.runId, { kind: "replied", reply: "二" });
+	await until(() => jobs().length === 3);
+	const third = jobs()[2];
+	if (third?.kind !== "job") return;
+	hub.finish(machineId, third.job.runId, { kind: "replied", reply: "三" });
+	await until(
+		() =>
+			target.events.filter((event) => event.kind === "run.finished").length ===
+			3,
+	);
+	const resumed = target.events.filter((event) => event.kind === "run.resumed");
+	assert.equal(resumed.length, 3);
+	assert.equal(resumed[0]?.kind === "run.resumed" && resumed[0].reran, true);
+	assert.equal(resumed[1]?.kind === "run.resumed" && resumed[1].reran, true);
+	assert.equal(resumed[2]?.kind === "run.resumed" && resumed[2].reran, false);
+	assert.equal(
+		target.events.some(
+			(event) =>
+				event.kind === "run.resumed" &&
+				event.reran &&
+				event.runId === pairs[2]?.runId,
+		),
+		false,
+	);
 });

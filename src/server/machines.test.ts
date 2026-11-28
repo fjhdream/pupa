@@ -357,3 +357,75 @@ test("grace is counted from the last heartbeat", async () => {
 	controller.abort();
 	await pending.catch(() => undefined);
 });
+
+test("a stop during resume does not send the job", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	const controller = new AbortController();
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		controller.signal,
+		{
+			suspended: () => {},
+			resuming: async () => {
+				controller.abort();
+				await sleep(30);
+				return undefined;
+			},
+		},
+		true,
+		Date.now() - 1_000,
+	);
+	await assert.rejects(pending);
+	assert.equal(
+		machine.sent.some((event) => event.kind === "job"),
+		false,
+	);
+});
+
+test("a disconnect during resume sends the job on the connection that is still up", async () => {
+	const hub = createMachineHub({ graceMs: 5_000 });
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: async () => {
+				disconnect();
+				await sleep(20);
+				return { prompt: "fresh", systemPrompt: "again" };
+			},
+		},
+		true,
+		Date.now() - 1_000,
+	);
+	await sleep(40);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(30);
+	const sent = second.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	assert.equal(sent.job.prompt, "fresh");
+	hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+});

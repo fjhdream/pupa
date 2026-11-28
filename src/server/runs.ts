@@ -55,6 +55,13 @@ const stepsCut: RunStep = {
 	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
 };
 
+const suspendedSince = (room: RunTarget, runId: RunId) => {
+	const status = room.state().runs.get(runId)?.status;
+	return status?.kind === "waiting" || status?.kind === "recovering"
+		? Date.parse(status.since)
+		: undefined;
+};
+
 const whenAborted = (signal: AbortSignal) =>
 	new Promise<void>((resolve) => {
 		if (signal.aborted) resolve();
@@ -227,16 +234,22 @@ export const createRunScheduler = ({
 								});
 						},
 						resuming: async (interruptedMs, reran) => {
+							const status = room.state().runs.get(run.id)?.status;
+							const startedAt =
+								status === undefined || status.kind === "queued"
+									? null
+									: status.startedAt;
+							const didStart = reran && startedAt !== null;
 							await room.append([
 								{ kind: "run.recovering", runId: run.id },
 								{
 									kind: "run.resumed",
 									runId: run.id,
 									interruptedMs,
-									reran,
+									reran: didStart,
 								},
 							]);
-							if (!reran) return undefined;
+							if (!didStart) return undefined;
 							const again = participants(room, run);
 							if (again === undefined) return undefined;
 							const fresh = buildRunPrompt({
@@ -260,6 +273,7 @@ export const createRunScheduler = ({
 						signal,
 						recovery,
 						repeat,
+						suspendedSince(room, run.id),
 					);
 				}
 				default: {

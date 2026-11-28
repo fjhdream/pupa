@@ -462,11 +462,14 @@ export const createMachineHub = ({
 			signal: AbortSignal,
 			observer?: RunRecovery,
 			repeat = false,
+			suspendedSince?: number,
 		): Promise<{ reply: string }> =>
 			new Promise((resolve, reject) => {
 				void (async () => {
-					let announced = false;
-					let suspendedAt = now();
+					// A run already waiting or recovering must resume even when the
+					// machine is online, so the card does not stay on 等待连接.
+					let announced = suspendedSince !== undefined;
+					let suspendedAt = suspendedSince ?? now();
 					let outgoing = job;
 					try {
 						for (;;) {
@@ -508,6 +511,9 @@ export const createMachineHub = ({
 									};
 								}
 								announced = false;
+								// The socket may have died while we were writing the
+								// resume. Ask readyConnection again before sending.
+								continue;
 							}
 							const connection = ready.connection;
 							const tracked: InFlight = {
