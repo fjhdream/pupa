@@ -198,8 +198,9 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				return { url: server.url, close: server.close };
 			},
 		})
-			.then((opened) => {
+			.then(async (opened) => {
 				if (opened.choice.data !== "server") return opened;
+				await app.whenReady();
 				const origin = opened.choice.serverUrl;
 				const followed = followRemoteSignIn({
 					readCookie: async () => {
