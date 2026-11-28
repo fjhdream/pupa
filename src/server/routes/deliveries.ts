@@ -425,7 +425,8 @@ export const deliveryRoutes = (
 						other.id !== run.id &&
 						other.agentId === run.agentId &&
 						other.triggerMessageId === run.triggerMessageId &&
-						other.status.kind !== "finished",
+						(other.status.kind !== "finished" ||
+							other.status.outcome.kind === "succeeded"),
 				);
 				if (live) return [];
 				return [

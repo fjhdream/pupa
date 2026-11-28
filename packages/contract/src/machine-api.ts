@@ -142,6 +142,7 @@ export const machineApi = {
 		method: "POST",
 		pattern: "/api/machine/hurry",
 		access: "machine",
+		body: z.object({}),
 		reply: MachineHurry,
 	}),
 	steps: route({

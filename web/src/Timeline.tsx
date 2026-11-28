@@ -4,7 +4,13 @@ import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorText } from "./api.ts";
-import { ArrowDownIcon, BotIcon, PlusIcon, RefreshIcon } from "./icons.tsx";
+import {
+	ArrowDownIcon,
+	BotIcon,
+	PlusIcon,
+	RefreshIcon,
+	RepeatIcon,
+} from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
@@ -25,11 +31,13 @@ const RecoveryCard = ({
 	entry,
 	owns,
 	blockedHint,
+	canRetry,
 }: {
 	deliveryId: DeliveryId;
 	entry: Extract<FeedEntry, { kind: "recovery" }>;
 	owns: boolean;
 	blockedHint: string | null;
+	canRetry: boolean;
 }) => {
 	const [error, setError] = useState<string | null>(null);
 	const revoked = entry.cause === "revoked";
@@ -62,6 +70,7 @@ const RecoveryCard = ({
 						type="button"
 						className="button button-small"
 						aria-label="立即重试连接"
+						title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
 						disabled={!owns}
 						onClick={() => void reconnect()}
 					>
@@ -72,10 +81,11 @@ const RecoveryCard = ({
 					type="button"
 					className="button button-small"
 					aria-label="重新发起全部"
-					disabled={revoked || blockedHint !== null}
+					title={sentence}
+					disabled={revoked || blockedHint !== null || !canRetry}
 					onClick={() => void retryAll()}
 				>
-					<RefreshIcon />
+					<RepeatIcon />
 				</button>
 			</div>
 			<p>{sentence}</p>
@@ -266,6 +276,18 @@ export const Timeline = ({
 										entry={entry}
 										owns={owned.has(entry.machineId)}
 										blockedHint={hint ?? null}
+										canRetry={entry.runIds.some((runId) => {
+											const run = state.runs.get(runId);
+											if (run === undefined) return false;
+											return ![...state.runs.values()].some(
+												(other) =>
+													other.id !== run.id &&
+													other.agentId === run.agentId &&
+													other.triggerMessageId === run.triggerMessageId &&
+													(other.status.kind !== "finished" ||
+														other.status.outcome.kind === "succeeded"),
+											);
+										})}
 									/>
 								);
 							}

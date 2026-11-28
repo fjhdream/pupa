@@ -230,6 +230,15 @@ export const RefreshIcon = () => (
 	</Icon>
 );
 
+export const RepeatIcon = () => (
+	<Icon>
+		<path d="M3 6.2h7.2A2.6 2.6 0 0 1 12.8 8.8" />
+		<path d="M13 9.8H5.8A2.6 2.6 0 0 1 3.2 7.2" />
+		<path d="M10.6 4.4 13 6.2 10.6 8" />
+		<path d="M5.4 11.6 3 9.8l2.4-1.8" />
+	</Icon>
+);
+
 export const MailOffIcon = () => (
 	<Icon>
 		<rect x="2.4" y="3.75" width="11.2" height="8.5" rx="1.25" />

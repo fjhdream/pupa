@@ -1972,8 +1972,10 @@ test("retry queues a failed run once, and only its owner can ask the machine to 
 	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
 	const runId = queuedRunIds(failed)[0];
 	assert.ok(runId);
-	const first = await ana.client.post(paths.retryRun(delivery.id, runId));
-	const second = await ana.client.post(paths.retryRun(delivery.id, runId));
+	const [first, second] = await Promise.all([
+		ana.client.post(paths.retryRun(delivery.id, runId)),
+		ana.client.post(paths.retryRun(delivery.id, runId)),
+	]);
 	assert.equal(first.status, 202);
 	assert.equal(second.status, 202);
 	const queued = await readEvents(ana.client, delivery.id, (events) =>
@@ -2015,4 +2017,66 @@ test("retry queues a failed run once, and only its owner can ask the machine to 
 		body: "{}",
 	});
 	assert.deepEqual(await json(again), { hurry: false });
+});
+
+test("retry refuses a run that is still going, a revoked machine, and a double post", async (t) => {
+	let started = false;
+	const { ana, delivery, connect, online, machineAgent, machine } = await setUp(
+		t,
+		undefined,
+		{ disconnectGraceMs: 30_000 },
+	);
+	connect(async (request) => {
+		started = true;
+		await new Promise((resolve) => {
+			request.signal.addEventListener("abort", () => resolve(undefined), {
+				once: true,
+			});
+		});
+		throw new Error("boom");
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 还在跑");
+	const events = await reading;
+	const runId = queuedRunIds(events)[0];
+	assert.ok(runId);
+	await eventually(async () => started, "the child started");
+	const early = await ana.client.post(paths.retryRun(delivery.id, runId));
+	assert.equal(early.status, 404);
+
+	const revoked = await ana.client.delete(paths.machine(machine.id));
+	assert.equal(revoked.status, 204);
+	const after = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const failedId = queuedRunIds(after)[0] ?? runId;
+	const refused = await ana.client.post(paths.retryRun(delivery.id, failedId));
+	assert.equal(refused.status, 409);
+
+	const offline = await setUp(t, undefined, { disconnectGraceMs: 200 });
+	offline.connect(async () => {
+		throw new Error("boom");
+	});
+	await offline.online(true);
+	await offline.machineAgent();
+	await say(offline.ana.client, offline.delivery.id, "@claude 离线");
+	const failed = await readEvents(
+		offline.ana.client,
+		offline.delivery.id,
+		finishedRuns(1),
+	);
+	const id = queuedRunIds(failed)[0];
+	assert.ok(id);
+	offline.dropConnections();
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	const notReady = await offline.ana.client.post(
+		paths.retryRun(offline.delivery.id, id),
+	);
+	assert.equal(notReady.status, 409);
+	const [first, second] = await Promise.all([
+		offline.ana.client.post(paths.retryRun(offline.delivery.id, id)),
+		offline.ana.client.post(paths.retryRun(offline.delivery.id, id)),
+	]);
+	assert.equal(first.status, 409);
+	assert.equal(second.status, 409);
 });

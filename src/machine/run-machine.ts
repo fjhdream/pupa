@@ -691,9 +691,11 @@ export const runMachine = async ({
 		let left = totalMs;
 		while (left > 0 && !signal.aborted) {
 			const slice = Math.min(1_000, left);
+			const sleptAt = Date.now();
 			await sleep(slice, undefined, { signal }).catch(() => {});
-			left -= slice;
-			if (signal.aborted) return;
+			left -= Date.now() - sleptAt;
+			if (signal.aborted || left <= 0) return;
+			const askedAt = Date.now();
 			try {
 				const response = await fetch(new URL(machinePaths.hurry, serverUrl), {
 					method: "POST",
@@ -704,14 +706,16 @@ export const runMachine = async ({
 					},
 					body: "{}",
 					redirect: "error",
-					signal,
+					signal: AbortSignal.any([AbortSignal.timeout(2_000), signal]),
 				});
-				if (!response.ok) continue;
-				const body = (await response.json()) as { hurry?: boolean };
-				if (body.hurry === true) return;
+				if (response.ok) {
+					const body = (await response.json()) as { hurry?: boolean };
+					if (body.hurry === true) return;
+				}
 			} catch {
 				// The server is still unreachable. Keep the backoff.
 			}
+			left -= Date.now() - askedAt;
 		}
 	};
 

@@ -1,4 +1,8 @@
 import type { Page } from "@playwright/test";
+import {
+	contractHeader,
+	contractVersion,
+} from "../packages/contract/src/version.ts";
 import { openMachinesDialog } from "./account.ts";
 import { expect, test } from "./people.ts";
 import {
@@ -95,7 +99,7 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	test.setTimeout(90_000);
 	const delivery = await createDelivery(request, "无法恢复");
 	const ben = await people.join(delivery, "Ben Okafor");
-	const { machine } = await codexOnBensLaptop(ben.page, machines);
+	const { machine, token } = await codexOnBensLaptop(ben.page, machines);
 
 	await machine.stop();
 	await send(ben.page, "@ben-codex 这次等不到");
@@ -107,10 +111,62 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	const reconnect = card.getByRole("button", { name: "立即重试连接" });
 	await expect(reconnect).toBeEnabled();
 	await reconnect.click();
+	const hurry = await request.post("/api/machine/hurry", {
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
+		},
+		data: {},
+	});
+	expect(hurry.ok()).toBeTruthy();
+	expect(await hurry.json()).toEqual({ hurry: true });
 	await expect(
 		card.getByRole("button", { name: "重新发起全部" }),
 	).toBeDisabled();
 	await expect(
 		ben.page.getByRole("button", { name: "重新连接这台电脑" }),
 	).toHaveCount(0);
+});
+
+test("重新发起 queues one new run and a second click does not", async ({
+	request,
+	people,
+	machines,
+}) => {
+	test.setTimeout(90_000);
+	const delivery = await createDelivery(request, "重新发起");
+	const ben = await people.join(delivery, "Ben Okafor");
+	const { machine, command, token } = await codexOnBensLaptop(
+		ben.page,
+		machines,
+	);
+	await machine.stop();
+	await send(ben.page, "@ben-codex 再来一次");
+	await expectWaiting(ben.page);
+	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
+	await expect(card).toBeVisible({ timeout: 20_000 });
+	const returned = await machines.start(command, token);
+	const dialog = await openMachinesDialog(ben.page);
+	await expect(
+		dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
+	).toContainText("可用", { timeout: 20_000 });
+	await dialog.getByRole("button", { name: "完成" }).click();
+	await expandRunGroup(runGroup(ben.page));
+	const row = runCard(ben.page, "Ben 的 Codex");
+	const retry = row.getByRole("button", { name: "重新发起这条任务" });
+	await expect(row).not.toContainText("正在检查", { timeout: 20_000 });
+	await expect(row).not.toContainText("还没连上");
+	await expect(retry).toBeEnabled();
+	await retry.click();
+	await expect(runGroup(ben.page)).toContainText("2 个 Agent", {
+		timeout: 20_000,
+	});
+	await expect(retry).toBeHidden();
+	const all = card.getByRole("button", { name: "重新发起全部" });
+	await expect(all).toBeDisabled();
+	await all.click({ force: true });
+	await expect(runGroup(ben.page)).toContainText("2 个 Agent");
+	await expect(runGroup(ben.page)).not.toContainText("3 个 Agent");
+	await returned.stop();
 });

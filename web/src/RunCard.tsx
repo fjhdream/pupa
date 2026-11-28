@@ -15,6 +15,7 @@ import {
 	CrossIcon,
 	EyeIcon,
 	RefreshIcon,
+	RepeatIcon,
 	Spinner,
 	StopIcon,
 } from "./icons.tsx";
@@ -216,12 +217,14 @@ const RecoveryActions = ({
 	memberById,
 	owns,
 	blockedHint,
+	followedUp,
 }: {
 	deliveryId: DeliveryId;
 	run: Run;
 	memberById: ReadonlyMap<MemberId, Member>;
 	owns: boolean;
 	blockedHint: string | null;
+	followedUp: boolean;
 }) => {
 	const failure = recoverable(run);
 	const agent = memberById.get(run.agentId);
@@ -235,7 +238,7 @@ const RecoveryActions = ({
 			: "";
 	const revoked = failure?.reason === "machine-revoked";
 	const [error, setError] = useState<string | null>(null);
-	if (failure === null || machineId === null) return null;
+	if (failure === null || machineId === null || followedUp) return null;
 	const retry = async () => {
 		setError(null);
 		const result = await api.retryRun(deliveryId, run.id);
@@ -266,6 +269,7 @@ const RecoveryActions = ({
 					type="button"
 					className="button button-small"
 					aria-label="立即重试连接"
+					title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
 					disabled={!owns}
 					onClick={() => void reconnect()}
 				>
@@ -276,10 +280,15 @@ const RecoveryActions = ({
 				type="button"
 				className="button button-small"
 				aria-label="重新发起这条任务"
+				title={
+					revoked
+						? revokedSentence
+						: "重新发起这条任务。上次做过的修改可能会再做一遍。"
+				}
 				disabled={revoked || blockedHint !== null}
 				onClick={() => void retry()}
 			>
-				<RefreshIcon />
+				<RepeatIcon />
 			</button>
 			{notes.map((note) => (
 				<p key={note} className="run-recovery-note">
@@ -371,6 +380,7 @@ const RunRow = memo(
 		nestOutcome,
 		owns,
 		blockedHint,
+		followedUp,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
@@ -380,6 +390,7 @@ const RunRow = memo(
 		nestOutcome: boolean;
 		owns: boolean;
 		blockedHint: string | null;
+		followedUp: boolean;
 	}) => {
 		const { run, reply } = row;
 		const stepsId = useId();
@@ -454,6 +465,7 @@ const RunRow = memo(
 							memberById={memberById}
 							owns={owns}
 							blockedHint={blockedHint}
+							followedUp={followedUp}
 						/>
 					)}
 				</div>
@@ -600,6 +612,14 @@ export const RunGroup = memo(
 									nestOutcome={!outside}
 									owns={ownsOf(row.run, memberById, ownsMachine)}
 									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
+									followedUp={runs.some(
+										(other) =>
+											other.run.id !== row.run.id &&
+											other.run.agentId === row.run.agentId &&
+											other.run.triggerMessageId === row.run.triggerMessageId &&
+											(other.run.status.kind !== "finished" ||
+												other.run.status.outcome.kind === "succeeded"),
+									)}
 								/>
 							))}
 						</div>

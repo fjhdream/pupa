@@ -21,7 +21,7 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
-import { createMachineHub } from "./machines.ts";
+import { createMachineHub, MachineDisconnectedError } from "./machines.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";
 import type { DeliveryRecord } from "./store.ts";
 
@@ -759,4 +759,82 @@ test("a restart adopts two runs, and the second still resumes after the machine 
 		),
 		false,
 	);
+});
+
+test("a recovery card lists at most eight runs", async (t) => {
+	const target = createTarget();
+	const machineId = newId.machine();
+	const humanId = newId.member();
+	await target.append([{ kind: "member.joined", member: owner(humanId) }]);
+	const agents = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((index) => ({
+		id: newId.member(),
+		handle: Handle.parse(`a${index}`),
+	}));
+	await target.append(
+		agents.map((agent) => ({
+			kind: "member.joined" as const,
+			member: {
+				id: agent.id,
+				kind: "agent" as const,
+				handle: agent.handle,
+				displayName: agent.handle,
+				agent: {
+					runner: "claude-code" as const,
+					model: "claude-haiku-5-5" as const,
+					host: { kind: "machine" as const, machineId, machineName: "laptop" },
+					permissions: defaultClaudePermissions,
+				},
+			},
+		})),
+	);
+	const queued = [];
+	for (const agent of agents) {
+		const messageId = newId.message();
+		const runId = newId.run();
+		await target.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: messageId,
+					authorId: humanId,
+					body: `@${agent.handle} go`,
+					mentions: [agent.id],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: runId, agentId: agent.id, triggerMessageId: messageId },
+			},
+		]);
+		queued.push({ id: runId, agentId: agent.id, triggerMessageId: messageId });
+	}
+	const scheduler = createRunScheduler({
+		runners: {
+			"claude-code": () => Promise.reject(new Error("runs on the machine")),
+		},
+		machines: {
+			dispatch: () => Promise.reject(new MachineDisconnectedError("laptop")),
+		},
+		log,
+	});
+	t.after(() => scheduler.shutdown());
+	for (const run of queued) scheduler.enqueue(target, run);
+	await until(
+		() =>
+			target.events.filter((event) => event.kind === "recovery.failed").length >
+			0,
+	);
+	await delay(30);
+	const cards = target.events.filter(
+		(event) => event.kind === "recovery.failed",
+	);
+	assert.ok(cards.length >= 1);
+	for (const card of cards) {
+		assert.equal(card.kind, "recovery.failed");
+		if (card.kind === "recovery.failed") assert.ok(card.runIds.length <= 8);
+	}
+	const listed = cards.flatMap((card) =>
+		card.kind === "recovery.failed" ? card.runIds : [],
+	);
+	assert.equal(new Set(listed).size, 9);
 });
