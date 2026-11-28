@@ -5,8 +5,10 @@ export type DataMenu = {
 	current: DataChoice;
 	databaseAvailable: boolean;
 	serverUrlSaved: boolean;
+	reconnectNeeded: boolean;
 	choose(data: DataChoice): void;
 	changeServer(): void;
+	reconnect(): void;
 };
 
 export const dataMenuIds = {
@@ -17,12 +19,16 @@ export const dataMenuIds = {
 
 export const changeServerMenuId = "data-server-change";
 
+export const reconnectMenuId = "data-server-reconnect";
+
 export const buildApplicationMenu = ({
 	current,
 	databaseAvailable,
 	serverUrlSaved,
+	reconnectNeeded,
 	choose,
 	changeServer,
+	reconnect,
 }: DataMenu) =>
 	Menu.buildFromTemplate([
 		{
@@ -69,6 +75,15 @@ export const buildApplicationMenu = ({
 					enabled: serverUrlSaved,
 					click: () => changeServer(),
 				},
+				...(reconnectNeeded
+					? [
+							{
+								id: reconnectMenuId,
+								label: "重新连接这台电脑",
+								click: () => reconnect(),
+							},
+						]
+					: []),
 			],
 		},
 		{

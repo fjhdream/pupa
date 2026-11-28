@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	_electron,
 	type ElectronApplication,
@@ -808,6 +809,83 @@ const signInAsAdmin = async (page: Page) => {
 
 const earlierDelivery = (page: Page) =>
 	page.getByRole("navigation", { name: "交付" }).getByText(earlierTitle);
+
+test("signing out of a service takes this computer offline and drops pupa_session", async () => {
+	const databaseUrl = await createTestDatabase();
+	const server = await startServer({
+		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-signout-")),
+		port: 0,
+		runners: { "claude-code": createScriptedRunner() },
+		web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
+		log: createLogger(() => {}),
+		mode: {
+			kind: "shared",
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+		},
+	});
+	const created = await fetch(new URL(paths.setup, server.url), {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ ...admin, password: e2e.password }),
+	});
+	expect(created.status).toBe(201);
+	const adminCookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+	const profile = createProfile("pupa-desktop-e2e-signout-");
+	let started: Launched | undefined;
+	try {
+		started = await launch(profile);
+		const { app } = started;
+		const home = await app.firstWindow();
+		await expect(readyButton(home)).toBeVisible();
+		const dialogReady = app.waitForEvent("window");
+		await choose(started, dataMenu.server);
+		const dialog = await dialogReady;
+		await dialog.getByLabel("服务地址").fill(server.url);
+		await dialog.getByRole("button", { name: "连接" }).click();
+		const serviceOrigin = new URL(server.url).origin;
+		const page = await pageAt(app, serviceOrigin);
+		await signInAsAdmin(page);
+		const machines = await openMachinesDialog(page);
+		await expect(
+			machines
+				.getByRole("listitem")
+				.filter({ hasText: computerName })
+				.getByText("在线"),
+		).toBeVisible();
+		await machines.getByRole("button", { name: "完成" }).click();
+
+		await openAccountMenu(page);
+		await accountMenu(page).getByRole("button", { name: "退出登录" }).click();
+		await expect(signInForm(page)).toBeVisible();
+		const partition = sessionPartition({
+			data: "server",
+			serverUrl: serviceOrigin,
+		});
+		await expect
+			.poll(() => partitionCookie(app, partition, serviceOrigin))
+			.toBeUndefined();
+		await expect
+			.poll(async () => {
+				const response = await fetch(new URL(paths.machines, server.url), {
+					headers: { cookie: adminCookie },
+				});
+				const body = (await response.json()) as {
+					machines: { name: string; online: boolean }[];
+				};
+				return (
+					body.machines.find((machine) => machine.name === computerName)
+						?.online ?? false
+				);
+			})
+			.toBe(false);
+	} finally {
+		if (started !== undefined) await close(started);
+		await server.close();
+		await removeProfile(profile);
+	}
+});
 
 test.describe("the existing database", () => {
 	test.describe.configure({ mode: "serial" });

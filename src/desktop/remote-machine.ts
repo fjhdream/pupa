@@ -1,0 +1,481 @@
+import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { MachineId, UserId } from "../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../packages/contract/src/machine-api.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
+import {
+	CreatedMachine,
+	paths,
+	Session,
+} from "../../packages/contract/src/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
+import type { LocalMachineLink } from "../server/local-computer.ts";
+
+const CredentialFile = z.object({
+	userId: UserId,
+	machineId: MachineId,
+	token: MachineToken,
+	revoked: z.boolean(),
+});
+
+type Credential = z.infer<typeof CredentialFile>;
+
+const tokenText = /\bpmt_[A-Za-z0-9_-]{43}\b/g;
+
+const loggedError = (error: unknown) => {
+	if (!(error instanceof Error)) return { name: "Error", message: "unknown" };
+	return {
+		name: error.name,
+		message: error.message.replace(tokenText, "pmt_…"),
+	};
+};
+
+const sessionCookie = "pupa_session";
+
+export type RemoteMachineEnd =
+	| "stopped"
+	| "token-rejected"
+	| "replaced"
+	| "signed-out"
+	| "revoked";
+
+const readJson = async (response: Response): Promise<unknown> => {
+	const text = await response.text();
+	if (text === "") return null;
+	return JSON.parse(text) as unknown;
+};
+
+const signedInUser = async (
+	serverUrl: string,
+	cookie: string,
+	fetchImpl: typeof fetch,
+): Promise<UserId | undefined> => {
+	if (cookie === "") return undefined;
+	const response = await fetchImpl(new URL(paths.session, serverUrl), {
+		headers: { ...versionHeaders("web"), cookie },
+		redirect: "error",
+	});
+	if (!response.ok) return undefined;
+	const session = Session.safeParse(await readJson(response));
+	return session.success && session.data.state === "signed-in"
+		? session.data.user.id
+		: undefined;
+};
+
+const writeCredential = (file: string, credential: Credential) => {
+	const directory = dirname(file);
+	mkdirSync(directory, { recursive: true });
+	chmodSync(directory, 0o700);
+	const temporary = join(
+		directory,
+		`.${credential.userId}.${randomBytes(8).toString("hex")}.tmp`,
+	);
+	writeFileSync(temporary, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
+	try {
+		renameSync(temporary, file);
+	} catch (error) {
+		try {
+			unlinkSync(temporary);
+		} catch {}
+		throw error;
+	}
+	chmodSync(file, 0o600);
+};
+
+const readCredential = (
+	file: string,
+	userId: UserId,
+): Credential | "missing" | "unreadable" => {
+	let text: string;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		return code === "ENOENT" ? "missing" : "unreadable";
+	}
+	try {
+		const parsed = CredentialFile.safeParse(JSON.parse(text));
+		if (!parsed.success || parsed.data.userId !== userId) return "unreadable";
+		return parsed.data;
+	} catch {
+		return "unreadable";
+	}
+};
+
+const mint = async (
+	serverUrl: string,
+	cookie: string,
+	machineName: string,
+	file: string,
+	userId: UserId,
+	fetchImpl: typeof fetch,
+	log: Logger,
+): Promise<Credential | undefined> => {
+	const response = await fetchImpl(new URL(paths.machines, serverUrl), {
+		method: "POST",
+		headers: {
+			...versionHeaders("web"),
+			cookie,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ name: machineName }),
+		redirect: "error",
+	});
+	if (response.status !== 201) {
+		log.error("desktop.machine_failed", { status: response.status });
+		return undefined;
+	}
+	const created = CreatedMachine.safeParse(await readJson(response));
+	if (!created.success) {
+		log.error("desktop.machine_failed", { status: response.status });
+		return undefined;
+	}
+	const credential: Credential = {
+		userId,
+		machineId: created.data.machine.id,
+		token: created.data.token,
+		revoked: false,
+	};
+	try {
+		writeCredential(file, credential);
+	} catch (error) {
+		log.error("desktop.machine_failed", {
+			machineId: credential.machineId,
+			error: loggedError(error),
+		});
+		await fetchImpl(new URL(paths.machine(credential.machineId), serverUrl), {
+			method: "DELETE",
+			headers: {
+				...versionHeaders("web"),
+				cookie,
+				"content-type": "application/json",
+			},
+			redirect: "error",
+		}).catch(() => undefined);
+		return undefined;
+	}
+	log.info("desktop.machine_created", { machineId: credential.machineId });
+	return credential;
+};
+
+export const connectRemoteMachine = async ({
+	serverUrl,
+	cookie,
+	machineName,
+	workspaceDir,
+	bindingDir,
+	log,
+	signal,
+	connect,
+	fetch: fetchImpl = fetch,
+	confirmRevoked = false,
+}: {
+	serverUrl: string;
+	cookie: string;
+	machineName: string;
+	workspaceDir: string;
+	bindingDir: string;
+	log: Logger;
+	signal: AbortSignal;
+	connect: LocalMachineLink;
+	fetch?: typeof fetch;
+	// A rejected token stays revoked until the person confirms a new one.
+	confirmRevoked?: boolean;
+}): Promise<RemoteMachineEnd> => {
+	try {
+		const userId = await signedInUser(serverUrl, cookie, fetchImpl);
+		if (userId === undefined || signal.aborted) return "signed-out";
+		const file = join(bindingDir, `${userId}.json`);
+		mkdirSync(workspaceDir, { recursive: true });
+
+		const usable = async (): Promise<Credential | "revoked" | undefined> => {
+			const read = readCredential(file, userId);
+			if (read === "unreadable") {
+				log.error("desktop.credential_unreadable", { path: file });
+				return undefined;
+			}
+			if (read !== "missing" && read.revoked && !confirmRevoked) {
+				log.info("desktop.machine_revoked", { machineId: read.machineId });
+				return "revoked";
+			}
+			if (read !== "missing" && !read.revoked) return read;
+			return mint(serverUrl, cookie, machineName, file, userId, fetchImpl, log);
+		};
+
+		const run = async (
+			credential: Credential,
+		): Promise<Exclude<RemoteMachineEnd, "signed-out">> => {
+			let end: Exclude<RemoteMachineEnd, "signed-out">;
+			try {
+				end = await connect({
+					serverUrl,
+					token: credential.token,
+					workspaceDir,
+					log,
+					signal,
+				});
+			} catch (error) {
+				if (!signal.aborted) {
+					log.error("desktop.machine_stopped", {
+						machineId: credential.machineId,
+						error: loggedError(error),
+					});
+				}
+				return "stopped";
+			}
+			if (end === "token-rejected") {
+				try {
+					writeCredential(file, { ...credential, revoked: true });
+				} catch (error) {
+					log.error("desktop.machine_revoke_unrecorded", {
+						machineId: credential.machineId,
+						error: loggedError(error),
+					});
+				}
+				log.info("desktop.machine_revoked", {
+					machineId: credential.machineId,
+				});
+			}
+			return end;
+		};
+
+		const first = await usable();
+		if (first === "revoked") return "revoked";
+		if (first === undefined || signal.aborted) {
+			if (!signal.aborted) {
+				const read = readCredential(file, userId);
+				if (read !== "missing" && read !== "unreadable" && read.revoked) {
+					return "revoked";
+				}
+			}
+			return "stopped";
+		}
+		return run(first);
+	} catch (error) {
+		if (!signal.aborted) {
+			log.error("desktop.machine_stopped", { error: loggedError(error) });
+		}
+		return "stopped";
+	}
+};
+
+const firstBackoffMs = 1000;
+const maxBackoffMs = 60_000;
+
+export const followRemoteSignIn = ({
+	readCookie,
+	watch,
+	start,
+	log,
+	onChange,
+	now = Date.now,
+}: {
+	readCookie(): Promise<string | undefined>;
+	watch(refresh: () => void): () => void;
+	start(
+		cookie: string,
+		signal: AbortSignal,
+		confirmRevoked?: boolean,
+	): Promise<RemoteMachineEnd>;
+	log: Logger;
+	onChange?: () => void;
+	now?: () => number;
+}): {
+	reconnectNeeded(): boolean;
+	reconnect(): boolean;
+	stop(): Promise<void>;
+} => {
+	let stopped = false;
+	let current: { cookie: string; abort: AbortController } | undefined;
+	let latest: string | undefined;
+	let pending = false;
+	let pumping = false;
+	let tail = Promise.resolve();
+	// A cookie whose stream was taken over, or whose machine was revoked.
+	// A different cookie may connect. A revoked machine waits for reconnect().
+	let held: string | undefined;
+	let revoked = false;
+	let confirming = false;
+	let confirmNext = false;
+	let cooled: string | undefined;
+	let retryNotBefore = 0;
+	let backoffMs = firstBackoffMs;
+
+	const enqueue = (work: () => Promise<void>) => {
+		tail = tail.then(work, work);
+		return tail;
+	};
+
+	const pump = () => {
+		if (pumping) return;
+		pumping = true;
+		void enqueue(async () => {
+			try {
+				while (pending && !stopped) {
+					pending = false;
+					const cookie = latest;
+					if (cookie === undefined) {
+						const wasRevoked = revoked;
+						held = undefined;
+						revoked = false;
+						confirming = false;
+						confirmNext = false;
+						cooled = undefined;
+						backoffMs = firstBackoffMs;
+						retryNotBefore = 0;
+						current?.abort.abort();
+						if (wasRevoked) onChange?.();
+						continue;
+					}
+					if (cookie === held || cookie === current?.cookie) continue;
+					if (cooled === cookie && now() < retryNotBefore) continue;
+					current?.abort.abort();
+					const abort = new AbortController();
+					current = { cookie, abort };
+					const confirm = confirmNext;
+					confirmNext = false;
+					let end: RemoteMachineEnd = "stopped";
+					try {
+						end = await start(cookie, abort.signal, confirm);
+					} catch (error) {
+						if (!abort.signal.aborted) {
+							log.error("desktop.machine_stopped", {
+								error: loggedError(error),
+							});
+						}
+						end = "stopped";
+					} finally {
+						if (current?.abort === abort) current = undefined;
+						confirming = false;
+					}
+					if (stopped || abort.signal.aborted) continue;
+					if (end === "replaced") {
+						held = cookie;
+						continue;
+					}
+					if (end === "token-rejected" || end === "revoked") {
+						held = cookie;
+						if (!revoked) {
+							revoked = true;
+							onChange?.();
+						}
+						continue;
+					}
+					if (end === "stopped" || end === "signed-out") {
+						cooled = cookie;
+						retryNotBefore = now() + backoffMs;
+						backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+						continue;
+					}
+					cooled = undefined;
+					backoffMs = firstBackoffMs;
+					retryNotBefore = 0;
+				}
+			} finally {
+				pumping = false;
+				if (pending && !stopped) pump();
+			}
+		});
+	};
+
+	const apply = (cookie: string | undefined) => {
+		if (cookie !== undefined && cookie === held) return;
+		if (cookie === current?.cookie && !pending) return;
+		if (cookie !== undefined && cooled === cookie && now() < retryNotBefore) {
+			return;
+		}
+		if (cooled !== undefined && cooled !== cookie) {
+			cooled = undefined;
+			backoffMs = firstBackoffMs;
+			retryNotBefore = 0;
+		}
+		if (cookie === undefined) held = undefined;
+		latest = cookie;
+		pending = true;
+		if (current !== undefined && current.cookie !== cookie) {
+			current.abort.abort();
+		}
+		pump();
+	};
+
+	const refresh = () => {
+		void readCookie().then(
+			(cookie) => {
+				if (!stopped) apply(cookie);
+			},
+			(error) => {
+				if (stopped) return;
+				log.error("desktop.session_cookie_unreadable", {
+					error: loggedError(error),
+				});
+			},
+		);
+	};
+	const unwatch = watch(refresh);
+	refresh();
+	return {
+		reconnectNeeded: () => revoked && !stopped,
+		reconnect: () => {
+			if (!revoked || stopped || confirming || latest === undefined)
+				return false;
+			confirming = true;
+			revoked = false;
+			held = undefined;
+			confirmNext = true;
+			pending = true;
+			onChange?.();
+			pump();
+			return true;
+		},
+		stop: () => {
+			stopped = true;
+			unwatch();
+			current?.abort.abort();
+			return tail;
+		},
+	};
+};
+
+export const serverSessionCookie = (
+	value: string | undefined,
+): string | undefined =>
+	value === undefined || value === "" ? undefined : `${sessionCookie}=${value}`;
+
+export const serverSessionInPartition = async (
+	partition: string,
+	origin: string,
+): Promise<{
+	readCookie(): Promise<string | undefined>;
+	watch(refresh: () => void): () => void;
+}> => {
+	const { session } = await import("electron");
+	const cookies = session.fromPartition(partition).cookies;
+	const url = `${origin}/`;
+	return {
+		readCookie: async () => {
+			const found = await cookies.get({ url, name: sessionCookie });
+			return serverSessionCookie(found[0]?.value);
+		},
+		watch: (refresh) => {
+			const onChange = (_event: Electron.Event, cookie: Electron.Cookie) => {
+				if (cookie.name === sessionCookie) refresh();
+			};
+			cookies.on("changed", onChange);
+			const timer = setInterval(refresh, 1000);
+			return () => {
+				cookies.removeListener("changed", onChange);
+				clearInterval(timer);
+			};
+		},
+	};
+};
