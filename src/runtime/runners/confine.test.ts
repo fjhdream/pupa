@@ -267,15 +267,17 @@ test("commands see the variables that find tools and the ones the operator names
 			NVM_DIR: "/home/a/.nvm",
 			ANTHROPIC_API_KEY: "sk-ant-secret",
 			GITHUB_TOKEN: "ghp_secret",
+			NPM_TOKEN: "npm_secret",
 			DATABASE_URL: "postgres://user:pass@db/app",
 			NODE_OPTIONS: "--max-old-space-size=4096",
 		},
 		"/scratch/abc",
 	);
 
-	assert.deepEqual(hiddenFromCommands(env, ["DATABASE_URL"]), [
+	assert.deepEqual(hiddenFromCommands(env, ["NPM_TOKEN", "DATABASE_URL"]), [
 		"ANTHROPIC_API_KEY",
 		"GITHUB_TOKEN",
+		"DATABASE_URL",
 		"NODE_OPTIONS",
 	]);
 	assert.deepEqual(
@@ -286,13 +288,14 @@ test("commands see the variables that find tools and the ones the operator names
 				denyRead: [],
 				allowRead: [],
 				allowDomains: [],
-				allowEnv: ["DATABASE_URL"],
+				allowEnv: ["NPM_TOKEN", "DATABASE_URL"],
 			},
 			env,
 		}).credentials?.envVars,
 		[
 			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
 			{ name: "GITHUB_TOKEN", mode: "deny" },
+			{ name: "DATABASE_URL", mode: "deny" },
 			{ name: "NODE_OPTIONS", mode: "deny" },
 		],
 	);

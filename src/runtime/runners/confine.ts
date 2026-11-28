@@ -390,9 +390,10 @@ export const hiddenFromCommands = (
 ): string[] =>
 	Object.keys(env).filter(
 		(name) =>
-			!commandVariables.has(name) &&
-			!name.startsWith("LC_") &&
-			!allowEnv.includes(name),
+			name.toUpperCase() === "DATABASE_URL" ||
+			(!commandVariables.has(name) &&
+				!name.startsWith("LC_") &&
+				!allowEnv.includes(name)),
 	);
 
 const protectedDirs = new Set([".git", ".claude", ".vscode", ".idea"]);

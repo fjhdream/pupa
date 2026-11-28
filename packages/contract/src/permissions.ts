@@ -29,6 +29,10 @@ export const VariableName = z
 	.refine(
 		(name) => !unsandboxedStartupVariables.has(name.toLowerCase()),
 		"cannot be NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable, because those run code before the sandbox",
+	)
+	.refine(
+		(name) => name.toUpperCase() !== "DATABASE_URL",
+		"cannot be DATABASE_URL, because that is the server's database credential",
 	);
 
 export const AllowedDomain = z

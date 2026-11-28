@@ -67,7 +67,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
 - 在服务器上，shell 命令也读不到数据目录，所以读不到其他交付自动新建的工作目录。数据库不在数据目录里。
-- `DATABASE_URL` 和别的环境变量一样，shell 命令默认读不到。添加这个 Agent 时在 `--allow-env` 里写上名字，或在服务器上设 `PUPA_AGENT_ALLOW_ENV`，才会放行，`DATABASE_URL` 也不例外。写进 Agent 的名单要二次确认，因为它对这个交付里所有能 @ 它的人生效，包括以后加入的人。
+- `DATABASE_URL` 不能放行。它是服务自己的数据库地址。添加 Agent 时写上它、在 `--allow-env` 里写上它，或在 `PUPA_AGENT_ALLOW_ENV` 里写上它，都会被拒绝。已经点过风险确认的也不行。已经存进交付的旧名单在读取时会去掉这个名字，shell 命令也读不到它。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/runtime/runners/confine.ts` 里的 `agentDomains`。
 - 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
 - Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
