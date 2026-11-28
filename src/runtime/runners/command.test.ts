@@ -394,3 +394,39 @@ test("a live child of this process is not killed when remembered children are st
 	assert.equal(child.exitCode, null);
 	child.kill("SIGTERM");
 });
+
+test("an orphaned remembered child is stopped", async () => {
+	const marker = spawn(
+		process.execPath,
+		[
+			"-e",
+			`const { spawn } = require("node:child_process");
+			const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+			child.unref();
+			process.stdout.write(String(child.pid));
+			setTimeout(() => process.exit(0), 50);`,
+		],
+		{ stdio: ["ignore", "pipe", "ignore"] },
+	);
+	let text = "";
+	marker.stdout?.on("data", (chunk: Buffer) => {
+		text += chunk.toString();
+	});
+	const code = await new Promise((resolve) => {
+		marker.once("close", resolve);
+	});
+	assert.equal(code, 0);
+	const pid = Number(text);
+	assert.ok(pid > 0);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	rememberChild(pid, process.execPath);
+	stopRememberedChildren();
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	let alive = true;
+	try {
+		process.kill(pid, 0);
+	} catch {
+		alive = false;
+	}
+	assert.equal(alive, false);
+});

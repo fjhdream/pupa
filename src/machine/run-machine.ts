@@ -8,6 +8,7 @@ import type { RunId } from "../../packages/contract/src/ids.ts";
 import { MachineConnectionId } from "../../packages/contract/src/ids.ts";
 import {
 	MachineEvent,
+	MachineHeldClaim,
 	type MachineJob,
 	type MachineProgramsReport,
 	type MachineResultRequest,
@@ -48,6 +49,7 @@ export type MachineOptions = {
 	signal: AbortSignal;
 	retryDelaysMs?: readonly number[];
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
+	graceMs?: number;
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -227,6 +229,7 @@ export const runMachine = async ({
 	signal,
 	retryDelaysMs = defaultRetryDelaysMs,
 	probe,
+	graceMs = 120_000,
 }: MachineOptions): Promise<void> => {
 	const check =
 		probe ??
@@ -237,6 +240,18 @@ export const runMachine = async ({
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, AbortController>();
 	const settling = new Set<Promise<void>>();
+	let dropCurrent = () => {};
+	let localGrace: ReturnType<typeof setTimeout> | undefined;
+	const armLocalGrace = () => {
+		clearTimeout(localGrace);
+		localGrace = setTimeout(() => {
+			for (const controller of jobs.values()) controller.abort();
+		}, graceMs);
+		localGrace.unref();
+	};
+	const clearLocalGrace = () => {
+		clearTimeout(localGrace);
+	};
 	const server = new URL(serverUrl);
 	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
 		log.warn("machine.unencrypted_server", {
@@ -439,8 +454,8 @@ export const runMachine = async ({
 				const controller = new AbortController();
 				jobs.set(runId, controller);
 				track(
-					runJob(event.job, controller.signal, connection.drop).finally(() =>
-						jobs.delete(runId),
+					runJob(event.job, controller.signal, () => dropCurrent()).finally(
+						() => jobs.delete(runId),
 					),
 				);
 				return "listening";
@@ -509,14 +524,37 @@ export const runMachine = async ({
 		}
 	};
 
-	const postHeld = async (connectionId: MachineConnectionId) => {
+	const claimHeld = async (connectionId: MachineConnectionId) => {
 		const runs = [...jobs.keys()].map((runId) => ({
 			runId,
 			phase: "alive" as const,
 		}));
-		const outcome = await post(machinePaths.held, { connectionId, runs });
-		if (outcome.kind === "refused") {
-			log.info("machine.held_unclaimed", { status: outcome.status });
+		if (runs.length === 0) return;
+		try {
+			const response = await fetch(new URL(machinePaths.held, serverUrl), {
+				method: "POST",
+				headers: {
+					...versioned,
+					authorization,
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ connectionId, runs }),
+				redirect: "error",
+				signal,
+			});
+			if (!response.ok) {
+				log.info("machine.held_unclaimed", { status: response.status });
+				return;
+			}
+			const claimed = MachineHeldClaim.safeParse(await response.json());
+			if (!claimed.success) return;
+			clearLocalGrace();
+			const accepted = new Set(claimed.data.runIds);
+			for (const [runId, controller] of jobs) {
+				if (!accepted.has(runId)) controller.abort();
+			}
+		} catch (error) {
+			if (!signal.aborted) log.error("machine.held_unclaimed", { error });
 		}
 	};
 
@@ -529,6 +567,7 @@ export const runMachine = async ({
 			drop: () => ending.abort(),
 			busyReports: 0,
 		};
+		dropCurrent = () => connection.drop();
 		let response: Response;
 		try {
 			response = await fetch(new URL(machinePaths.jobs, serverUrl), {
@@ -557,7 +596,7 @@ export const runMachine = async ({
 			response.headers.get(machineConnectionHeader),
 		);
 		if (marked.success) {
-			await postHeld(marked.data);
+			await claimHeld(marked.data);
 			void reportPrograms(connection, marked.data);
 		} else {
 			log.error("machine.connection_unmarked", {
@@ -583,8 +622,11 @@ export const runMachine = async ({
 			connection.drop();
 			// A dropped socket leaves the child running so the next connection
 			// can claim it. Stopping this process, or being replaced, kills it.
+			// Otherwise the local grace is the backstop if the server never claims it.
 			if (signal.aborted || replaced) {
 				for (const controller of jobs.values()) controller.abort();
+			} else if (jobs.size > 0) {
+				armLocalGrace();
 			}
 		}
 		log.info("machine.disconnected", { serverUrl });
@@ -592,13 +634,17 @@ export const runMachine = async ({
 	};
 
 	let backoffMs = minBackoffMs;
+	let stopJobs = false;
 	try {
 		while (!signal.aborted) {
 			const outcome = await listen();
+			const disconnected = outcome === "opened";
 			switch (outcome) {
 				case "rejected":
+					stopJobs = true;
 					throw new MachineTokenRejectedError(serverUrl);
 				case "outdated":
+					stopJobs = true;
 					log.error("machine.outdated", {
 						serverUrl,
 						hint: "Update Pupa's code on this computer, then start the machine again.",
@@ -617,11 +663,16 @@ export const runMachine = async ({
 				}
 			}
 			if (signal.aborted) break;
-			log.info("machine.reconnecting", { inMs: backoffMs });
-			await sleep(backoffMs, undefined, { signal }).catch(() => {});
-			backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+			const waitMs = disconnected ? minBackoffMs : backoffMs;
+			log.info("machine.reconnecting", { inMs: waitMs });
+			await sleep(waitMs, undefined, { signal }).catch(() => {});
+			if (!disconnected) backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
 		}
 	} finally {
+		clearLocalGrace();
+		if (signal.aborted || stopJobs) {
+			for (const controller of jobs.values()) controller.abort();
+		}
 		await Promise.allSettled(settling);
 	}
 };

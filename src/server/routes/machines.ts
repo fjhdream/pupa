@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import type { z } from "zod";
 import { MachineId, newId, RunId } from "../../../packages/contract/src/ids.ts";
 import {
+	type MachineHeldClaim,
 	MachineHeldReport,
 	MachineProgramsReport,
 	MachineResultRequest,
@@ -225,13 +226,13 @@ export const machineRoutes = (
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineHeldReport);
 			if (!body.ok) return body.response;
-			return machines.claim(
+			const accepted = machines.claim(
 				machine.id,
 				body.value.connectionId,
 				body.value.runs,
-			)
-				? c.body(null, 204)
-				: notFound(c);
+			);
+			if (accepted === undefined) return notFound(c);
+			return c.json({ runIds: accepted } satisfies MachineHeldClaim);
 		}),
 	);
 

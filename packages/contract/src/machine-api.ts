@@ -102,6 +102,11 @@ export const MachineHeldReport = z.object({
 });
 export type MachineHeldReport = z.infer<typeof MachineHeldReport>;
 
+export const MachineHeldClaim = z.object({
+	runIds: z.array(RunId).max(8),
+});
+export type MachineHeldClaim = z.infer<typeof MachineHeldClaim>;
+
 export const MachineResultRequest = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("replied"), reply: z.string() }),
 	z.object({ kind: z.literal("failed"), failure: RunnerFailure }),
@@ -128,6 +133,7 @@ export const machineApi = {
 		pattern: "/api/machine/held",
 		access: "machine",
 		body: MachineHeldReport,
+		reply: MachineHeldClaim,
 	}),
 	steps: route({
 		method: "POST",

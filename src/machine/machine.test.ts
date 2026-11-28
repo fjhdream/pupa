@@ -52,6 +52,7 @@ import {
 	say,
 	sessionCookieOf,
 	setUpAdmin,
+	startedRuns,
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
@@ -76,10 +77,11 @@ const setUp = async (
 		request: Request,
 		app: Hono,
 	) => Response | Promise<Response> | undefined,
+	limits?: { disconnectGraceMs?: number },
 ) => {
 	const pupa = await startPupa({
 		runner: refuseOnServer,
-		limits: { disconnectGraceMs: 200 },
+		limits: { disconnectGraceMs: 200, ...limits },
 	});
 	const server = await listen(pupa.app, (request) =>
 		intercept?.(request, pupa.app),
@@ -101,11 +103,13 @@ const setUp = async (
 			log = quietLog,
 			runners,
 			probe = async () => readyReport(),
+			graceMs,
 		}: {
 			token?: MachineToken;
 			log?: Logger;
 			runners?: Runners;
 			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
+			graceMs?: number;
 		} = {},
 	) => {
 		const stopping = new AbortController();
@@ -118,6 +122,7 @@ const setUp = async (
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
 			probe,
+			graceMs,
 		});
 		const stop = async () => {
 			stopping.abort();
@@ -153,6 +158,7 @@ const setUp = async (
 		connect,
 		online,
 		machineAgent,
+		dropConnections: server.dropConnections,
 	};
 };
 
@@ -1374,4 +1380,93 @@ test("mentioning an agent whose program is no longer usable does not send the jo
 	assert.match(ApiError.parse(await json(sent)).error.message, /还没登录/);
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	assert.deepEqual(calls, []);
+});
+
+test("a dropped socket keeps the child, then delivers its steps and result once", async (t) => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	let runs = 0;
+	connect(async (_request, emit) => {
+		runs += 1;
+		emit({ kind: "note", text: "写到一半" });
+		await gate;
+		return { reply: "写完了" };
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, (events) =>
+		events.some(
+			(event) =>
+				event.kind === "run.progress" &&
+				event.step.kind === "note" &&
+				event.step.text === "写到一半",
+		),
+	);
+	await say(ana.client, delivery.id, "@claude 继续");
+	await reading;
+	dropConnections();
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(runs, 1);
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "run.progress" ? [event.step] : [],
+		),
+		[{ kind: "note", text: "写到一半" }],
+	);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("a child that exits while the socket is down still delivers its result once", async (t) => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	let runs = 0;
+	connect(async () => {
+		runs += 1;
+		await gate;
+		return { reply: "断开时写完了" };
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 收尾");
+	await reading;
+	dropConnections();
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(runs, 1);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("stopping the machine aborts a child that was left running", async (t) => {
+	let started = false;
+	let aborted = false;
+	const { connect, online, machineAgent, ana, delivery, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	const machine = connect(
+		async (request) => {
+			started = true;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5_000));
+			return { reply: "不该写完" };
+		},
+		{ graceMs: 5_000 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 停");
+	await eventually(async () => started, "the child started");
+	dropConnections();
+	await machine.stop();
+	assert.equal(aborted, true);
 });

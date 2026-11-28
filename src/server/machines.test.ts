@@ -272,9 +272,9 @@ test("a live claim keeps the run on the new connection without sending it again"
 	const second = link();
 	const secondId = newId.machineConnection();
 	hub.connect(machineId, secondId, second);
-	assert.equal(
+	assert.deepEqual(
 		hub.claim(machineId, secondId, [{ runId: job.runId, phase: "alive" }]),
-		true,
+		[job.runId],
 	);
 	hub.reportPrograms(machineId, secondId, readyReport());
 	await sleep(20);
@@ -287,6 +287,65 @@ test("a live claim keeps the run on the new connection without sending it again"
 		true,
 	);
 	assert.deepEqual(await pending, { reply: "还在" });
+});
+
+test("a result posted while the run is held still finishes it", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	const job = claudeJob();
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		() => {},
+		new AbortController().signal,
+	);
+	await sleep(20);
+	disconnect();
+	assert.equal(
+		hub.steps(machineId, job.runId, {
+			batch: 0,
+			steps: [{ kind: "note", text: "还在写" }],
+		}),
+		true,
+	);
+	assert.equal(
+		hub.finish(machineId, job.runId, { kind: "replied", reply: "赶在重连前" }),
+		true,
+	);
+	assert.deepEqual(await pending, { reply: "赶在重连前" });
+});
+
+test("a claim names only the runs the server still holds", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const job = claudeJob();
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		() => {},
+		new AbortController().signal,
+	);
+	await sleep(20);
+	disconnect();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, link());
+	assert.deepEqual(
+		hub.claim(machineId, secondId, [
+			{ runId: job.runId, phase: "alive" },
+			{ runId: newId.run(), phase: "alive" },
+		]),
+		[job.runId],
+	);
+	hub.finish(machineId, job.runId, { kind: "replied", reply: "留下了" });
+	assert.deepEqual(await pending, { reply: "留下了" });
 });
 
 test("a sent job fails as disconnected only after the grace period", async () => {

@@ -316,7 +316,7 @@ export const createMachineHub = ({
 	};
 
 	const jobOf = (machineId: MachineId, runId: RunId) => {
-		const job = inFlight.get(runId);
+		const job = inFlight.get(runId) ?? held.get(runId);
 		return job?.machineId === machineId ? job : undefined;
 	};
 
@@ -408,18 +408,20 @@ export const createMachineHub = ({
 			machineId: MachineId,
 			connectionId: MachineConnectionId,
 			runs: readonly { runId: RunId; phase: "alive" | "exited" }[],
-		): boolean => {
+		): RunId[] | undefined => {
 			const slot = slots.get(machineId);
-			if (slot === undefined || slot.id !== connectionId) return false;
+			if (slot === undefined || slot.id !== connectionId) return undefined;
 			const alive = new Set(
 				runs.filter((run) => run.phase === "alive").map((run) => run.runId),
 			);
+			const accepted: RunId[] = [];
 			for (const job of jobsOf(machineId)) {
 				if (!alive.has(job.job.runId)) continue;
 				held.delete(job.job.runId);
 				job.connection = slot.connection;
 				job.noted = false;
 				inFlight.set(job.job.runId, job);
+				accepted.push(job.job.runId);
 				const interruptedMs = Math.max(0, now() - job.suspendedAt);
 				void job.observer
 					?.resuming(interruptedMs, false)
@@ -436,7 +438,7 @@ export const createMachineHub = ({
 						});
 					});
 			}
-			return true;
+			return accepted;
 		},
 		reportPrograms: (
 			machineId: MachineId,

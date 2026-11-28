@@ -1,13 +1,16 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	accessSync,
+	chmodSync,
 	constants,
+	mkdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import {
 	delimiter,
 	dirname,
@@ -397,32 +400,108 @@ export const selectHookExecutable = ({
 	};
 };
 
-const childrenPath = () =>
-	join(tmpdir(), `pupa-children-${process.getuid?.() ?? "user"}.json`);
+type ChildRecord = {
+	pid: number;
+	command: string;
+	startedAt: string;
+	notedAt: number;
+};
 
-const readChildren = (): { pid: number; command: string }[] => {
+const childRecordLifetimeMs = 24 * 60 * 60 * 1000;
+
+const userDataDir = () => {
+	if (process.platform === "darwin") {
+		return join(homedir(), "Library", "Application Support", "Pupa");
+	}
+	if (process.platform === "win32") {
+		const base = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+		return join(base, "Pupa");
+	}
+	return join(
+		process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
+		"pupa",
+	);
+};
+
+const childrenPath = () => join(userDataDir(), "machine-children.json");
+
+const isRecord = (item: unknown): item is ChildRecord =>
+	item !== null &&
+	typeof item === "object" &&
+	typeof (item as { pid?: unknown }).pid === "number" &&
+	typeof (item as { command?: unknown }).command === "string" &&
+	typeof (item as { startedAt?: unknown }).startedAt === "string" &&
+	typeof (item as { notedAt?: unknown }).notedAt === "number";
+
+const readChildren = (): ChildRecord[] => {
 	try {
 		const parsed = JSON.parse(readFileSync(childrenPath(), "utf8")) as unknown;
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter(
-			(item): item is { pid: number; command: string } =>
-				item !== null &&
-				typeof item === "object" &&
-				typeof (item as { pid?: unknown }).pid === "number" &&
-				typeof (item as { command?: unknown }).command === "string",
-		);
+		return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
 	} catch {
 		return [];
 	}
 };
 
-const writeChildren = (children: { pid: number; command: string }[]) => {
-	writeFileSync(childrenPath(), `${JSON.stringify(children)}\n`);
+const writeChildren = (children: ChildRecord[]) => {
+	const dir = userDataDir();
+	mkdirSync(dir, { recursive: true });
+	const temp = join(dir, `.machine-children.${process.pid}.tmp`);
+	writeFileSync(temp, `${JSON.stringify(children)}\n`, { mode: 0o600 });
+	renameSync(temp, childrenPath());
+	chmodSync(childrenPath(), 0o600);
+};
+
+type ProcessIdentity = { ppid: number; startedAt: string; command: string };
+
+const identityOf = (pid: number): ProcessIdentity | undefined => {
+	if (process.platform === "linux") {
+		try {
+			const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+			const commandEnd = stat.lastIndexOf(")");
+			const fields = stat.slice(commandEnd + 2).split(" ");
+			const ppid = Number(fields[1]);
+			const startedAt = fields[19];
+			if (!Number.isFinite(ppid) || startedAt === undefined) return undefined;
+			const command = readFileSync(`/proc/${pid}/cmdline`)
+				.toString("utf8")
+				.replaceAll("\0", " ")
+				.trim();
+			return { ppid, startedAt, command };
+		} catch {
+			return undefined;
+		}
+	}
+	const listed = spawnSync(
+		"ps",
+		["-o", "ppid=,lstart=,command=", "-p", String(pid)],
+		{ encoding: "utf8" },
+	);
+	if (listed.status !== 0) return undefined;
+	const line = listed.stdout.trim();
+	const match = /^(\d+)\s+(.+?\d{4})\s+(.*)$/.exec(line);
+	if (match === null) return undefined;
+	const ppid = Number(match[1]);
+	const startedAt = match[2];
+	const command = match[3];
+	if (
+		!Number.isFinite(ppid) ||
+		startedAt === undefined ||
+		command === undefined
+	) {
+		return undefined;
+	}
+	return { ppid, startedAt: startedAt.trim(), command };
 };
 
 export const rememberChild = (pid: number, command: string) => {
+	const live = identityOf(pid);
 	const children = readChildren().filter((child) => child.pid !== pid);
-	children.push({ pid, command });
+	children.push({
+		pid,
+		command,
+		startedAt: live?.startedAt ?? "",
+		notedAt: Date.now(),
+	});
 	writeChildren(children);
 };
 
@@ -430,21 +509,26 @@ export const forgetChild = (pid: number) => {
 	writeChildren(readChildren().filter((child) => child.pid !== pid));
 };
 
-const orphaned = (pid: number) => {
-	try {
-		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		return Number(stat.split(" ")[3]) === 1;
-	} catch {
-		return false;
-	}
-};
+const sameChild = (record: ChildRecord, live: ProcessIdentity) =>
+	live.startedAt === record.startedAt &&
+	(live.command.includes(record.command) ||
+		record.command.includes(live.command));
 
-// A crashed machine leaves detached children. The next start stops only
-// those whose parent is already gone, so a second live machine is left alone.
+// A crashed machine leaves detached children. The next start stops only a
+// process that is still the one we spawned: same pid, start time, and command,
+// and already reparented. A recycled pid or a child of a live machine is kept.
 export const stopRememberedChildren = () => {
-	const left = [];
+	const left: ChildRecord[] = [];
+	const now = Date.now();
 	for (const child of readChildren()) {
-		if (!orphaned(child.pid)) {
+		const live = identityOf(child.pid);
+		const expired = now - child.notedAt > childRecordLifetimeMs;
+		if (live === undefined) continue;
+		if (!sameChild(child, live)) {
+			if (!expired) left.push(child);
+			continue;
+		}
+		if (live.ppid !== 1) {
 			left.push(child);
 			continue;
 		}

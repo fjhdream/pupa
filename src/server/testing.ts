@@ -522,20 +522,26 @@ export const listen = (
 		request: Request,
 	) => Response | Promise<Response> | undefined = () => undefined,
 ) =>
-	new Promise<{ url: string; close(): void }>((resolve) => {
-		const server = serve(
-			{
-				fetch: (request, env) => intercept(request) ?? app.fetch(request, env),
-				hostname: "127.0.0.1",
-				port: 0,
-			},
-			(info) =>
-				resolve({
-					url: `http://127.0.0.1:${info.port}`,
-					close: () => {
-						server.close();
-						if ("closeAllConnections" in server) server.closeAllConnections();
-					},
-				}),
-		);
-	});
+	new Promise<{ url: string; close(): void; dropConnections(): void }>(
+		(resolve) => {
+			const server = serve(
+				{
+					fetch: (request, env) =>
+						intercept(request) ?? app.fetch(request, env),
+					hostname: "127.0.0.1",
+					port: 0,
+				},
+				(info) =>
+					resolve({
+						url: `http://127.0.0.1:${info.port}`,
+						dropConnections: () => {
+							if ("closeAllConnections" in server) server.closeAllConnections();
+						},
+						close: () => {
+							server.close();
+							if ("closeAllConnections" in server) server.closeAllConnections();
+						},
+					}),
+			);
+		},
+	);
