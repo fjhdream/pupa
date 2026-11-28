@@ -134,6 +134,7 @@ export const Timeline = ({
 										deliveryId={delivery.id}
 										runs={entry.runs}
 										memberById={memberById}
+										roomRuns={state.runs}
 									/>
 								);
 							default: {

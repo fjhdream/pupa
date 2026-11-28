@@ -238,6 +238,13 @@ export const MailOffIcon = () => (
 	</Icon>
 );
 
+export const EyeIcon = () => (
+	<Icon>
+		<path d="M1.75 8s2.4-3.5 6.25-3.5S14.25 8 14.25 8s-2.4 3.5-6.25 3.5S1.75 8 1.75 8z" />
+		<circle cx="8" cy="8" r="1.6" />
+	</Icon>
+);
+
 export const BotIcon = () => (
 	<Icon>
 		<rect x="3" y="5.25" width="10" height="7.25" rx="2" />

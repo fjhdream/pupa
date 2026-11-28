@@ -1,5 +1,5 @@
 import type { Member, RunFailure } from "@pupa/contract/events.ts";
-import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, MemberId, RunId } from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -8,6 +8,7 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	CrossIcon,
+	EyeIcon,
 	Spinner,
 	StopIcon,
 } from "./icons.tsx";
@@ -29,6 +30,9 @@ import {
 	runState,
 	stepsToShow,
 	stopLabel,
+	type WatchLine,
+	watchCopy,
+	watchLines,
 } from "./run-group.ts";
 import {
 	elapsedMs,
@@ -202,18 +206,34 @@ const StopButton = ({
 	);
 };
 
+const WatchRow = ({ line }: { line: WatchLine }) => {
+	const copy = watchCopy(line);
+	return (
+		<p className="run-watch" data-reading={line.reading ? "true" : "false"}>
+			<span className="run-watch-icon" title={copy.title ?? undefined}>
+				<EyeIcon />
+			</span>
+			<span className={line.reading ? "run-watch-label" : "run-watch-done"}>
+				{copy.label}
+			</span>
+		</p>
+	);
+};
+
 const RunRow = memo(
 	({
 		deliveryId,
 		row,
 		agentName,
 		memberById,
+		runs,
 		nestOutcome,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
 		agentName: string;
 		memberById: ReadonlyMap<MemberId, Member>;
+		runs: ReadonlyMap<RunId, Run>;
 		nestOutcome: boolean;
 	}) => {
 		const { run, reply } = row;
@@ -253,6 +273,10 @@ const RunRow = memo(
 				)}
 			</>
 		);
+		const watches = watchLines(runs, run, (id) => {
+			const member = memberById.get(id);
+			return member?.handle ?? "unknown";
+		});
 		const canToggle = over && steps.length > 0;
 		const toggle = () => setStepsExpanded((open) => !open);
 
@@ -283,6 +307,9 @@ const RunRow = memo(
 					)}
 					{!over && <StopButton deliveryId={deliveryId} run={run} />}
 				</div>
+				{watches.map((line) => (
+					<WatchRow key={line.runId} line={line} />
+				))}
 				{nestOutcome &&
 					run.status.kind === "finished" &&
 					run.status.outcome.kind === "failed" && (
@@ -349,10 +376,12 @@ export const RunGroup = memo(
 		deliveryId,
 		runs,
 		memberById,
+		roomRuns,
 	}: {
 		deliveryId: DeliveryId;
 		runs: readonly GroupedRun[];
 		memberById: ReadonlyMap<MemberId, Member>;
+		roomRuns: ReadonlyMap<RunId, Run>;
 	}) => {
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
@@ -413,6 +442,7 @@ export const RunGroup = memo(
 									row={row}
 									agentName={agentName(row)}
 									memberById={memberById}
+									runs={roomRuns}
 									nestOutcome={!outside}
 								/>
 							))}

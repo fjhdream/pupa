@@ -1145,6 +1145,30 @@ a.button {
 	padding: 4px 8px 4px 4px;
 }
 
+.run-watch {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 0;
+	padding: 0 12px 8px 10px;
+	color: var(--text-muted);
+	font-size: 13px;
+	line-height: 1.45;
+}
+
+.run-watch-icon {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	color: var(--text-faint);
+}
+
+.run-watch[data-reading="false"] {
+	color: var(--text);
+}
+
 .run-toggle {
 	display: flex;
 	flex: 1;

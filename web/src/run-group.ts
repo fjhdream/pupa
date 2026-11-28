@@ -1,6 +1,12 @@
 import type { Message, RunFailure } from "@pupa/contract/events.ts";
 import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
-import type { Run, RunStatus, TimelineItem } from "@pupa/contract/room.ts";
+import {
+	emptyRoom,
+	type Run,
+	type RunStatus,
+	runsReadBy,
+	type TimelineItem,
+} from "@pupa/contract/room.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =
@@ -145,6 +151,36 @@ export const moreStepsLabel = (expanded: boolean, count: number) =>
 
 export const stopLabel = (stopping: boolean) =>
 	stopping ? "正在停止…" : "停止";
+
+export type WatchLine = {
+	runId: RunId;
+	handle: string;
+	reading: boolean;
+};
+
+export const watchLines = (
+	runs: ReadonlyMap<RunId, Run>,
+	asker: Run,
+	handleOf: (agentId: MemberId) => string,
+): WatchLine[] =>
+	runsReadBy({ ...emptyRoom, runs }, asker).map((run) => ({
+		runId: run.id,
+		handle: handleOf(run.agentId),
+		reading: run.status.kind !== "finished",
+	}));
+
+export const watchCopy = (
+	line: WatchLine,
+): { label: string; title: string | null } =>
+	line.reading
+		? {
+				label: `在看 @${line.handle}`,
+				title: `读取 @${line.handle} 进行中的步骤，不打断它`,
+			}
+		: {
+				label: `@${line.handle} 的这次运行已经结束，下面是结束前记下的步骤。`,
+				title: null,
+			};
 
 const replyOf = (
 	run: Run,
