@@ -1567,8 +1567,9 @@ test("a claim leaves out a child that was aborted and has not exited", async (t)
 				void request
 					.clone()
 					.json()
-					.then((body: { runs: { runId: string }[] }) => {
-						for (const run of body.runs) claimed.push(run.runId);
+					.then((body: unknown) => {
+						const parsed = body as { runs: { runId: string }[] };
+						for (const run of parsed.runs) claimed.push(run.runId);
 					});
 				return undefined;
 			},
