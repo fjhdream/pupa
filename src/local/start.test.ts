@@ -10,6 +10,7 @@ import {
 	Session,
 } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
+import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import {
 	addAgent,
@@ -21,6 +22,8 @@ import {
 	finishedRuns,
 	json,
 	openEvents,
+	outcomeOf,
+	queuedRunIds,
 	say,
 	sessionCookieOf,
 	tempDir,
@@ -125,4 +128,48 @@ test("one person chats with Claude Code and Codex on this computer, with no data
 		).deliveries.map((item) => item.id),
 		[delivery.id],
 	);
+});
+
+test("closing Pupa during a run on this computer ends the run as cancelled", async (t) => {
+	const dataDir = tempDir();
+	const started = Promise.withResolvers<void>();
+	const untilStopped: AgentRunner = ({ signal }) => {
+		started.resolve();
+		return new Promise((_, reject) =>
+			signal.addEventListener("abort", () => reject(signal.reason), {
+				once: true,
+			}),
+		);
+	};
+	const pupa = await startLocal({
+		...options(dataDir),
+		runners: { "claude-code": untilStopped },
+	});
+	t.after(() => pupa.close());
+	const person = await enter(pupa);
+	const delivery = await createDelivery(person);
+	await addAgent(
+		person,
+		delivery.id,
+		"claude",
+		{
+			kind: "machine",
+			machineId: await readyMachine(person),
+			acceptsRoomCommands: true,
+		},
+		{ runner: "claude-code" },
+	);
+	await say(person, delivery.id, "@claude 一直做下去");
+	await started.promise;
+	await pupa.close();
+
+	const reopened = await startLocal(options(dataDir));
+	t.after(() => reopened.close());
+	const events = await collect(
+		await openEvents(await enter(reopened), delivery.id),
+		finishedRuns(1),
+	);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "cancelled",
+	});
 });

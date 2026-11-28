@@ -363,8 +363,10 @@ const build = async (
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
 		closing.abort();
-		await served.localComputer?.stop();
+		// Runs end as cancelled before this computer disconnects, which would
+		// otherwise fail the ones running on it.
 		await scheduler.shutdown();
+		await served.localComputer?.stop();
 		await store.close();
 	};
 	lost.stop = () => {
