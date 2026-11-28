@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
+import { isLoopbackHostname } from "../runtime/loopback.ts";
 import {
 	AllowedDomain,
 	type Isolation,
@@ -26,19 +27,38 @@ const postgresUrl = z
 		"a postgres:// or postgresql:// URL",
 	);
 
-const Environment = z.object({
+const common = {
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
-	DATABASE_URL: postgresUrl,
 	PUPA_DATA_DIR: z.string().min(1).optional(),
 	PUPA_WEB_DIR: z.string().min(1).optional(),
+	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
+	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
+	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
+};
+
+const SharedEnvironment = z.object({
+	...common,
+	DATABASE_URL: postgresUrl,
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
 	PUPA_PUBLIC_URL: z
 		.url({ protocol: /^https?$/ })
 		.transform((url) => new URL(url))
 		.optional(),
-	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
-	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
-	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
+});
+
+// A local server keeps its own database and answers only this computer, so
+// it refuses the settings that would point it elsewhere. A blank value
+// counts as unset.
+const unset = z.string().trim().max(0).optional();
+const LocalEnvironment = z.object({
+	...common,
+	DATABASE_URL: unset,
+	PUPA_HOST: z
+		.string()
+		.trim()
+		.refine((host) => host === "" || isLoopbackHostname(host))
+		.optional(),
+	PUPA_PUBLIC_URL: unset,
 });
 
 const expected = {
@@ -54,48 +74,111 @@ const expected = {
 		"host names such as registry.example.com or *.example.com, separated by commas",
 	PUPA_AGENT_ALLOW_ENV:
 		"names of environment variables, separated by commas, and not NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable",
-} satisfies Record<keyof z.infer<typeof Environment>, string>;
+} satisfies Record<keyof z.infer<typeof SharedEnvironment>, string>;
+
+const expectedLocally = {
+	...expected,
+	DATABASE_URL:
+		"unset, because local mode keeps its own database on this computer",
+	PUPA_HOST:
+		"unset or a loopback address such as 127.0.0.1, because local mode serves only this computer",
+	PUPA_PUBLIC_URL: "unset, because local mode serves only this computer",
+} satisfies Record<keyof z.infer<typeof LocalEnvironment>, string>;
 
 export class ConfigError extends Error {
 	override name = "ConfigError";
 }
 
-export type Config = {
+type Defaults = { port: number; dataDir: string; webDir: string };
+
+type Common = {
 	port: number;
 	dataDir: string;
 	webDir: string;
-	databaseUrl: string;
-	host: string;
-	publicUrl: URL | undefined;
 	isolation: Isolation;
 };
 
-export const loadConfig = (
+export type SharedConfig = Common & {
+	mode: {
+		kind: "shared";
+		databaseUrl: string;
+		host: string;
+		publicUrl: URL | undefined;
+	};
+};
+
+export type LocalConfig = Common & { mode: { kind: "local" } };
+
+const parse = <Schema extends z.ZodType>(
+	schema: Schema,
+	rules: Readonly<Record<string, string>>,
 	env: NodeJS.ProcessEnv,
-	defaults: { port: number; dataDir: string; webDir: string },
-): Config => {
-	const parsed = Environment.safeParse(env);
-	if (!parsed.success) {
-		const rejected = Object.entries(expected).filter(([name]) =>
-			parsed.error.issues.some((issue) => issue.path[0] === name),
-		);
-		throw new ConfigError(
-			rejected.map(([name, rule]) => `${name} must be ${rule}.`).join(" "),
-		);
-	}
-	const dataDir = resolve(parsed.data.PUPA_DATA_DIR ?? defaults.dataDir);
+	advice = "",
+): z.output<Schema> => {
+	const parsed = schema.safeParse(env);
+	if (parsed.success) return parsed.data;
+	const rejected = Object.entries(rules).filter(([name]) =>
+		parsed.error.issues.some((issue) => issue.path[0] === name),
+	);
+	throw new ConfigError(
+		[...rejected.map(([name, rule]) => `${name} must be ${rule}.`), advice]
+			.filter((sentence) => sentence !== "")
+			.join(" "),
+	);
+};
+
+const commonOf = (
+	parsed: z.output<z.ZodObject<typeof common>>,
+	defaults: Defaults,
+): Common => {
+	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? defaults.dataDir);
 	return {
-		port: parsed.data.PORT ?? defaults.port,
+		port: parsed.PORT ?? defaults.port,
 		dataDir,
-		webDir: resolve(parsed.data.PUPA_WEB_DIR ?? defaults.webDir),
-		databaseUrl: parsed.data.DATABASE_URL,
-		host: parsed.data.PUPA_HOST,
-		publicUrl: parsed.data.PUPA_PUBLIC_URL,
+		webDir: resolve(parsed.PUPA_WEB_DIR ?? defaults.webDir),
 		isolation: {
 			denyRead: [dataDir],
-			allowRead: parsed.data.PUPA_AGENT_ALLOW_READ,
-			allowDomains: parsed.data.PUPA_AGENT_ALLOW_DOMAINS,
-			allowEnv: parsed.data.PUPA_AGENT_ALLOW_ENV,
+			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
 		},
 	};
 };
+
+export function loadConfig(
+	env: NodeJS.ProcessEnv,
+	defaults: Defaults,
+	mode: "shared",
+): SharedConfig;
+export function loadConfig(
+	env: NodeJS.ProcessEnv,
+	defaults: Defaults,
+	mode: "local",
+): LocalConfig;
+export function loadConfig(
+	env: NodeJS.ProcessEnv,
+	defaults: Defaults,
+	mode: "shared" | "local",
+): SharedConfig | LocalConfig {
+	if (mode === "local") {
+		const parsed = parse(LocalEnvironment, expectedLocally, env);
+		return { ...commonOf(parsed, defaults), mode: { kind: "local" } };
+	}
+	const parsed = parse(
+		SharedEnvironment,
+		expected,
+		env,
+		(env.DATABASE_URL ?? "").trim() === ""
+			? "Without one, pnpm local runs Pupa on this computer alone."
+			: "",
+	);
+	return {
+		...commonOf(parsed, defaults),
+		mode: {
+			kind: "shared",
+			databaseUrl: parsed.DATABASE_URL,
+			host: parsed.PUPA_HOST,
+			publicUrl: parsed.PUPA_PUBLIC_URL,
+		},
+	};
+}

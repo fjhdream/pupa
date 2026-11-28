@@ -16,11 +16,19 @@ const mayImport = {
 	"web/src": [],
 	"src/server": ["packages/contract/src", "src/runtime"],
 	"src/machine": ["packages/contract/src", "src/runtime"],
+	// The composition root that runs the whole of Pupa on one computer.
+	"src/local": [
+		"packages/contract/src",
+		"src/runtime",
+		"src/server",
+		"src/machine",
+	],
 	"src/desktop": [
 		"packages/contract/src",
 		"src/runtime",
 		"src/server",
 		"src/machine",
+		"src/local",
 	],
 } as const satisfies Record<string, readonly string[]>;
 

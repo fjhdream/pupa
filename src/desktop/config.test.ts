@@ -9,12 +9,12 @@ const env = { DATABASE_URL: databaseUrl };
 test("keeps its data under the profile, asks for a free port, and serves this computer only", () => {
 	const config = loadDesktopConfig(env, userData);
 
-	assert.equal(config.databaseUrl, databaseUrl);
+	assert.equal(config.mode.databaseUrl, databaseUrl);
 
 	assert.equal(config.dataDir, "/tmp/pupa-fake-profile/data");
 	assert.equal(config.port, 0);
-	assert.equal(config.host, "127.0.0.1");
-	assert.equal(config.publicUrl, undefined);
+	assert.equal(config.mode.host, "127.0.0.1");
+	assert.equal(config.mode.publicUrl, undefined);
 });
 
 test("ignores PORT, whether it names a port or not", () => {
@@ -32,8 +32,8 @@ test("ignores PUPA_HOST and PUPA_PUBLIC_URL, whether they are valid or not", () 
 			{ ...env, PUPA_HOST, PUPA_PUBLIC_URL },
 			userData,
 		);
-		assert.equal(config.host, "127.0.0.1");
-		assert.equal(config.publicUrl, undefined);
+		assert.equal(config.mode.host, "127.0.0.1");
+		assert.equal(config.mode.publicUrl, undefined);
 	}
 });
 

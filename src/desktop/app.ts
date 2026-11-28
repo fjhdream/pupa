@@ -105,10 +105,13 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const { isolation, webDir, dataDir, databaseUrl, port } = loadDesktopConfig(
-		process.env,
-		userData,
-	);
+	const {
+		isolation,
+		webDir,
+		dataDir,
+		port,
+		mode: { databaseUrl },
+	} = loadDesktopConfig(process.env, userData);
 	const workspaceDir = join(app.getPath("documents"), "Pupa");
 	mkdirSync(workspaceDir, { recursive: true });
 	const machineName = hostname().trim().slice(0, 60);

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Config, loadConfig } from "../server/config.ts";
+import { loadConfig, type SharedConfig } from "../server/config.ts";
 
 // The app always serves the page built into it, also inside Pupa.app.
 const bundledWeb = fileURLToPath(new URL("../../dist/web", import.meta.url));
@@ -8,7 +8,7 @@ const bundledWeb = fileURLToPath(new URL("../../dist/web", import.meta.url));
 export const loadDesktopConfig = (
 	env: NodeJS.ProcessEnv,
 	userData: string,
-): Config => {
+): SharedConfig => {
 	const {
 		PORT: _port,
 		PUPA_HOST: _host,
@@ -17,13 +17,11 @@ export const loadDesktopConfig = (
 		...own
 	} = env;
 	return {
-		...loadConfig(own, {
-			port: 0,
-			dataDir: join(userData, "data"),
-			webDir: bundledWeb,
-		}),
+		...loadConfig(
+			own,
+			{ port: 0, dataDir: join(userData, "data"), webDir: bundledWeb },
+			"shared",
+		),
 		port: 0,
-		host: "127.0.0.1",
-		publicUrl: undefined,
 	};
 };
