@@ -152,6 +152,44 @@ export const reduceRoom = (
 	}
 };
 
+const clockOf = (
+	run: Run,
+): { started: string | null; finished: string | null } => {
+	switch (run.status.kind) {
+		case "queued":
+			return { started: null, finished: null };
+		case "running":
+			return { started: run.status.startedAt, finished: null };
+		case "finished":
+			return {
+				started: run.status.startedAt,
+				finished: run.status.finishedAt,
+			};
+		default: {
+			const _exhaustive: never = run.status;
+			return _exhaustive;
+		}
+	}
+};
+
+// Steps already stored when `asker` started. The prompt is built from the room
+// at that moment, and a later reader uses the same clocks to recover the set.
+// A finish timestamp equal to the start counts as already over: one append
+// shares one clock, so an earlier append is an earlier or equal clock.
+export const runsReadBy = (state: RoomState, asker: Run): readonly Run[] => {
+	const at = clockOf(asker).started;
+	if (at === null) return [];
+	const visible: Run[] = [];
+	for (const run of state.runs.values()) {
+		if (run.id === asker.id || run.agentId === asker.agentId) continue;
+		const clock = clockOf(run);
+		if (clock.started === null || clock.started > at) continue;
+		if (clock.finished !== null && clock.finished <= at) continue;
+		visible.push(run);
+	}
+	return visible;
+};
+
 export const humanOf = (
 	state: RoomState,
 	userId: UserId,

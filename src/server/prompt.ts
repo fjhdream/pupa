@@ -2,11 +2,19 @@ import type { SharedContext } from "../../packages/contract/src/context.ts";
 import type {
 	AgentMember,
 	Message,
+	RunStep,
 } from "../../packages/contract/src/events.ts";
-import type { RoomState } from "../../packages/contract/src/room.ts";
+import type { MemberId, MessageId } from "../../packages/contract/src/ids.ts";
+import {
+	type RoomState,
+	type Run,
+	runsReadBy,
+} from "../../packages/contract/src/room.ts";
 import type { Delivery } from "../../packages/contract/src/web-api.ts";
 
 const transcriptLength = 40;
+export const digestStepLimit = 30;
+export const digestNoteLimit = 500;
 
 const oneLine = (value: string) =>
 	value
@@ -36,6 +44,73 @@ const agreementText = (context: SharedContext) => {
 		);
 	}
 	return lines.join("\n");
+};
+
+const clipNote = (text: string) => {
+	const flat = oneLine(text);
+	if (flat.length <= digestNoteLimit) return flat;
+	let end = digestNoteLimit - 1;
+	const code = flat.charCodeAt(end - 1);
+	if (end > 0 && code >= 0xd800 && code <= 0xdbff) end -= 1;
+	return `${flat.slice(0, end)}…`;
+};
+
+const stepLine = (step: RunStep) => {
+	switch (step.kind) {
+		case "note":
+			return `- note: ${clipNote(step.text)}`;
+		case "tool":
+			return `- tool ${oneLine(step.tool)}: ${oneLine(step.summary)}`;
+		case "tool-result":
+			return `- tool-result ${step.ok ? "ok" : "failed"}`;
+		default: {
+			const _exhaustive: never = step;
+			return _exhaustive;
+		}
+	}
+};
+
+const askerRun = (
+	state: RoomState,
+	agentId: MemberId,
+	triggerId: MessageId,
+): Run | undefined => {
+	for (const run of state.runs.values()) {
+		if (
+			run.agentId === agentId &&
+			run.triggerMessageId === triggerId &&
+			run.status.kind === "running"
+		) {
+			return run;
+		}
+	}
+	return undefined;
+};
+
+const digestText = (state: RoomState, asker: Run | undefined) => {
+	if (asker === undefined) return "";
+	const runs = runsReadBy(state, asker);
+	if (runs.length === 0) return "";
+	const members = new Map(state.members.map((member) => [member.id, member]));
+	const blocks = runs.map((run) => {
+		const member = members.get(run.agentId);
+		const handle = member?.handle ?? "unknown";
+		const name = member?.displayName ?? "Agent";
+		const shown = run.steps.slice(-digestStepLimit);
+		const heading =
+			shown.length === run.steps.length
+				? `@${handle} (${name}):`
+				: `@${handle} (${name}), showing the latest ${shown.length} of ${run.steps.length} steps:`;
+		const body =
+			shown.length === 0
+				? ["- (no steps stored yet)"]
+				: shown.map((step) => stepLine(step));
+		return [heading, ...body].join("\n");
+	});
+	return [
+		"Runs still in progress (steps already stored in this room; not a final reply; do not wait for them to finish):",
+		...blocks,
+	].join("\n");
 };
 
 export type RunPrompt = { systemPrompt: string; prompt: string };
@@ -70,6 +145,7 @@ export const buildRunPrompt = ({
 		'The room has one shared agreement. Its typed fields — goal, constraints, decisions, open questions, and the current focus — are the only source of truth. A display summary is not. To change the agreement, end your reply with one ```pupa-context fence containing JSON {"patches":[...]}. Each patch changes one field: {"op":"set","field":"goal"|"focus"|"summary","value":"..."}, {"op":"set-list"|"append"|"replace"|"remove","field":"constraints"|"decisions"|"openQuestions",...}, {"op":"advance-focus","focus":"..."}, or {"op":"complete-focus"}. advance-focus keeps the previous focus under decisions. complete-focus records the current focus there and clears it. Prose does not change the agreement until that patch is stored. Never replace the agreement with a narrative.',
 	].join("\n");
 
+	const digest = digestText(state, askerRun(state, agent.id, trigger.id));
 	const prompt = [
 		"Delivery brief:",
 		delivery.brief === "" ? "(none)" : delivery.brief,
@@ -84,6 +160,7 @@ export const buildRunPrompt = ({
 		"Recent messages, oldest first:",
 		...transcript.map(line),
 		"",
+		...(digest === "" ? [] : [digest, ""]),
 		"Request to act on:",
 		line(trigger),
 	].join("\n");
