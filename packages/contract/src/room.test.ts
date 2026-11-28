@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { type EventBody, Handle, type TimelineEvent } from "./events.ts";
 import { newId } from "./ids.ts";
 import { defaultClaudePermissions } from "./permissions.ts";
-import { emptyRoom, type RoomState, reduceRoom } from "./room.ts";
+import { emptyRoom, type RoomState, reduceRoom, runsReadBy } from "./room.ts";
 
 const deliveryId = newId.delivery();
 const owner = {
@@ -152,4 +152,115 @@ test("folding a prefix then the rest equals folding everything once", () => {
 	const prefix = fold(conversation.slice(0, 4));
 
 	assert.deepEqual(fold(conversation, prefix), fold(conversation));
+});
+
+test("a run reads other agents that were still going when it started", () => {
+	const other = {
+		...agent,
+		id: newId.member(),
+		handle: Handle.parse("alice"),
+		displayName: "Alice",
+	};
+	const otherRun = newId.run();
+	const asker = newId.run();
+	const state = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{ kind: "member.joined", member: agent },
+			{ kind: "member.joined", member: other },
+			{
+				kind: "message.posted",
+				message: {
+					id: triggerId,
+					authorId: owner.id,
+					body: "@claude go",
+					mentions: [agent.id],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: {
+					id: otherRun,
+					agentId: other.id,
+					triggerMessageId: triggerId,
+				},
+			},
+			{ kind: "run.started", runId: otherRun },
+			{
+				kind: "run.progress",
+				runId: otherRun,
+				step: { kind: "note", text: "still working" },
+			},
+			{
+				kind: "run.queued",
+				run: { id: asker, agentId: agent.id, triggerMessageId: triggerId },
+			},
+			{ kind: "run.started", runId: asker },
+		]),
+	);
+	const started = state.runs.get(asker);
+	assert.ok(started);
+	assert.deepEqual(
+		runsReadBy(state, started).map((run) => run.id),
+		[otherRun],
+	);
+
+	const finished = fold(
+		[
+			{
+				deliveryId,
+				seq: state.lastSeq + 1,
+				at: "2026-11-24T00:00:20.000Z",
+				kind: "run.finished",
+				runId: otherRun,
+				outcome: { kind: "cancelled" },
+			},
+		],
+		state,
+	);
+	const askerAfter = finished.runs.get(asker);
+	assert.ok(askerAfter);
+	assert.deepEqual(
+		runsReadBy(finished, askerAfter).map((run) => run.id),
+		[otherRun],
+	);
+
+	const doneBefore = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{ kind: "member.joined", member: other },
+			{ kind: "member.joined", member: agent },
+			{
+				kind: "message.posted",
+				message: {
+					id: triggerId,
+					authorId: owner.id,
+					body: "@claude go",
+					mentions: [agent.id],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: {
+					id: otherRun,
+					agentId: other.id,
+					triggerMessageId: triggerId,
+				},
+			},
+			{ kind: "run.started", runId: otherRun },
+			{
+				kind: "run.finished",
+				runId: otherRun,
+				outcome: { kind: "cancelled" },
+			},
+			{
+				kind: "run.queued",
+				run: { id: asker, agentId: agent.id, triggerMessageId: triggerId },
+			},
+			{ kind: "run.started", runId: asker },
+		]),
+	);
+	const late = doneBefore.runs.get(asker);
+	assert.ok(late);
+	assert.deepEqual(runsReadBy(doneBefore, late), []);
 });

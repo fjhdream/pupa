@@ -7,6 +7,7 @@ import {
 	type HumanMember,
 	type Message,
 } from "../../packages/contract/src/events.ts";
+import type { RunId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import {
@@ -15,7 +16,7 @@ import {
 	reduceRoom,
 } from "../../packages/contract/src/room.ts";
 import type { Delivery } from "../../packages/contract/src/web-api.ts";
-import { buildRunPrompt } from "./prompt.ts";
+import { buildRunPrompt, digestNoteLimit, digestStepLimit } from "./prompt.ts";
 
 const ana: HumanMember = {
 	id: newId.member(),
@@ -207,4 +208,261 @@ test("the system prompt separates the request from pasted material", () => {
 	});
 
 	assert.match(systemPrompt, /pasted or quoted/);
+});
+
+const alice: AgentMember = {
+	id: newId.member(),
+	kind: "agent",
+	handle: Handle.parse("alice"),
+	displayName: "Alice",
+	agent: claude.agent,
+};
+
+const at = (second: number) =>
+	new Date(Date.UTC(2026, 10, 28, 0, 0, second)).toISOString();
+
+const fold = (
+	members: Array<HumanMember | AgentMember>,
+	bodies: EventBody[],
+): RoomState =>
+	[
+		...members.map((member) => ({ kind: "member.joined" as const, member })),
+		...bodies,
+	].reduce(
+		(state, body) =>
+			reduceRoom(state, {
+				deliveryId: delivery.id,
+				seq: state.lastSeq + 1,
+				at: at(state.lastSeq + 1),
+				...body,
+			}),
+		emptyRoom,
+	);
+
+const queued = (
+	id: RunId,
+	agent: AgentMember,
+	trigger: Message,
+): EventBody => ({
+	kind: "run.queued",
+	run: { id, agentId: agent.id, triggerMessageId: trigger.id },
+});
+
+test("a running agent's stored note and tool summary are in the prompt", () => {
+	const trigger = message(ana, "@claude 问问 alice");
+	const aliceRun = newId.run();
+	const claudeRun = newId.run();
+	const state = fold(
+		[ana, claude, alice],
+		[
+			{ kind: "message.posted", message: trigger },
+			queued(aliceRun, alice, trigger),
+			{ kind: "run.started", runId: aliceRun },
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: { kind: "note", text: "found the flag" },
+			},
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: {
+					kind: "tool",
+					callId: "t1",
+					tool: "Read",
+					summary: "src/app.ts",
+				},
+			},
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: { kind: "tool-result", callId: "t1", ok: true },
+			},
+			queued(claudeRun, claude, trigger),
+			{ kind: "run.started", runId: claudeRun },
+			{
+				kind: "run.progress",
+				runId: claudeRun,
+				step: { kind: "note", text: "the asker's own note" },
+			},
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, /Runs still in progress/);
+	assert.match(prompt, /@alice \(Alice\):/);
+	assert.match(prompt, /- note: found the flag/);
+	assert.match(prompt, /- tool Read: src\/app\.ts/);
+	assert.match(prompt, /- tool-result ok/);
+	assert.doesNotMatch(prompt, /the asker's own note/);
+	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude 问问 alice"));
+});
+
+test("a finished run's reply is not copied again from its steps", () => {
+	const trigger = message(ana, "@claude 接着看");
+	const reply = message(alice, "The changelog is ready.");
+	const aliceRun = newId.run();
+	const claudeRun = newId.run();
+	const state = fold(
+		[ana, claude, alice],
+		[
+			{ kind: "message.posted", message: trigger },
+			{ kind: "message.posted", message: reply },
+			queued(aliceRun, alice, trigger),
+			{ kind: "run.started", runId: aliceRun },
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: { kind: "note", text: "The changelog is ready." },
+			},
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: {
+					kind: "tool",
+					callId: "t1",
+					tool: "Read",
+					summary: "only-in-alice-steps",
+				},
+			},
+			{
+				kind: "run.finished",
+				runId: aliceRun,
+				outcome: { kind: "succeeded", replyMessageId: reply.id },
+			},
+			queued(claudeRun, claude, trigger),
+			{ kind: "run.started", runId: claudeRun },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.equal(prompt.split("The changelog is ready.").length - 1, 1);
+	assert.doesNotMatch(prompt, /only-in-alice-steps/);
+	assert.doesNotMatch(prompt, /Runs still in progress/);
+});
+
+test("a run from another delivery is not in this prompt", () => {
+	const trigger = message(ana, "@claude 这里");
+	const here = newId.run();
+	const claudeRun = newId.run();
+	const thisRoom = fold(
+		[ana, claude, alice],
+		[
+			{ kind: "message.posted", message: trigger },
+			queued(here, alice, trigger),
+			{ kind: "run.started", runId: here },
+			{
+				kind: "run.progress",
+				runId: here,
+				step: { kind: "note", text: "only-in-this-room" },
+			},
+			queued(claudeRun, claude, trigger),
+			{ kind: "run.started", runId: claudeRun },
+		],
+	);
+	const otherTrigger = message(ana, "@claude 别处");
+	const otherRun = newId.run();
+	const otherAsker = newId.run();
+	const otherRoom = fold(
+		[ana, claude, alice],
+		[
+			{ kind: "message.posted", message: otherTrigger },
+			queued(otherRun, alice, otherTrigger),
+			{ kind: "run.started", runId: otherRun },
+			{
+				kind: "run.progress",
+				runId: otherRun,
+				step: { kind: "note", text: "only-in-other-delivery" },
+			},
+			queued(otherAsker, claude, otherTrigger),
+			{ kind: "run.started", runId: otherAsker },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state: thisRoom,
+		agent: claude,
+		trigger,
+	});
+	const { prompt: otherPrompt } = buildRunPrompt({
+		delivery: { ...delivery, id: newId.delivery(), title: "Other" },
+		state: otherRoom,
+		agent: claude,
+		trigger: otherTrigger,
+	});
+
+	assert.match(prompt, /only-in-this-room/);
+	assert.doesNotMatch(prompt, /only-in-other-delivery/);
+	assert.match(otherPrompt, /only-in-other-delivery/);
+	assert.doesNotMatch(otherPrompt, /only-in-this-room/);
+});
+
+test("the digest keeps the latest steps and clips a long note", () => {
+	const trigger = message(ana, "@claude 摘要");
+	const aliceRun = newId.run();
+	const claudeRun = newId.run();
+	const notes: EventBody[] = Array.from(
+		{ length: digestStepLimit },
+		(_, index) => ({
+			kind: "run.progress",
+			runId: aliceRun,
+			step: { kind: "note" as const, text: `kept-${index}` },
+		}),
+	);
+	const long = "a".repeat(digestNoteLimit + 100);
+	const state = fold(
+		[ana, claude, alice],
+		[
+			{ kind: "message.posted", message: trigger },
+			queued(aliceRun, alice, trigger),
+			{ kind: "run.started", runId: aliceRun },
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: { kind: "note", text: "dropped-first" },
+			},
+			...notes.slice(0, -1),
+			{
+				kind: "run.progress",
+				runId: aliceRun,
+				step: { kind: "note", text: long },
+			},
+			queued(claudeRun, claude, trigger),
+			{ kind: "run.started", runId: claudeRun },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(
+		prompt,
+		new RegExp(
+			`showing the latest ${digestStepLimit} of ${digestStepLimit + 1} steps`,
+		),
+	);
+	assert.doesNotMatch(prompt, /dropped-first/);
+	assert.match(prompt, /kept-0/);
+	assert.match(
+		prompt,
+		new RegExp(`- note: ${"a".repeat(digestNoteLimit - 1)}…`),
+	);
+	assert.doesNotMatch(prompt, new RegExp(`a{${digestNoteLimit}}`));
 });
