@@ -875,6 +875,9 @@ test.describe("a service address", () => {
 			dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-service-")),
 			port: 0,
 			runners: { "claude-code": createScriptedRunner() },
+			web: {
+				root: fileURLToPath(new URL("../dist/web", import.meta.url)),
+			},
 			log: createLogger(() => {}),
 			mode: {
 				kind: "shared",
