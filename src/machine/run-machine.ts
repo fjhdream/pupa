@@ -648,7 +648,6 @@ export const runMachine = async ({
 	try {
 		while (!signal.aborted) {
 			const outcome = await listen();
-			const disconnected = outcome === "opened";
 			switch (outcome) {
 				case "rejected":
 					stopJobs = true;
