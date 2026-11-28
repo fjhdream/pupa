@@ -3,7 +3,6 @@ import type { DataChoice } from "./data-choice.ts";
 
 export type DataMenu = {
 	current: DataChoice;
-	databaseAvailable: boolean;
 	serverUrlSaved: boolean;
 	reconnectNeeded: boolean;
 	choose(data: DataChoice): void;
@@ -13,7 +12,6 @@ export type DataMenu = {
 
 export const dataMenuIds = {
 	"this-computer": "data-this-computer",
-	database: "data-database",
 	server: "data-server",
 } satisfies Record<DataChoice, string>;
 
@@ -23,7 +21,6 @@ export const reconnectMenuId = "data-server-reconnect";
 
 export const buildApplicationMenu = ({
 	current,
-	databaseAvailable,
 	serverUrlSaved,
 	reconnectNeeded,
 	choose,
@@ -50,16 +47,6 @@ export const buildApplicationMenu = ({
 					label: "只用这台电脑",
 					checked: current === "this-computer",
 					click: () => choose("this-computer"),
-				},
-				{
-					id: dataMenuIds.database,
-					type: "radio",
-					label: databaseAvailable
-						? "已有的数据库"
-						: "已有的数据库（没有可用的 DATABASE_URL）",
-					enabled: databaseAvailable,
-					checked: current === "database",
-					click: () => choose("database"),
 				},
 				{
 					id: dataMenuIds.server,

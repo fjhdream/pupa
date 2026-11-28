@@ -7,11 +7,11 @@ import { linkLocalMachine } from "../machine/link.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
-import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { askServerUrl } from "./ask-server.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
+	asksForServerAddress,
 	dataToOpen,
 	type OpenChoice,
 	rememberChoice,
@@ -136,10 +136,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const { local, database } = loadDesktopConfig(process.env, userData);
-	if (!database.available) {
-		log.info("desktop.database_unavailable", { reason: database.reason });
-	}
+	const local = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
 	const remembered = rememberedChoice(choiceFile);
 	const agents = runners(local.isolation);
@@ -179,27 +176,6 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 					log,
 				});
 				return { url: pupa.entryUrl, close: pupa.close };
-			},
-			startDatabase: async () => {
-				if (!database.available) throw new Error("No database to open.");
-				const { config } = database;
-				const server = await startServer({
-					dataDir: config.dataDir,
-					port: config.port,
-					web: { root: config.webDir },
-					runners: agents,
-					log,
-					mode: {
-						...config.mode,
-						computer: {
-							bindingDir: join(userData, "desktop-machines"),
-							workspaceDir,
-							machineName: names.machineName,
-							connect: linkLocalMachine({ runners: agents, ...probed }),
-						},
-					},
-				});
-				return { url: server.url, close: server.close };
 			},
 		})
 			.then(async (opened) => {
@@ -249,7 +225,19 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 			});
 	};
 
-	let running = await open(dataToOpen(remembered, database.available));
+	let running: Awaited<ReturnType<typeof open>>;
+	if (asksForServerAddress(remembered)) {
+		await app.whenReady();
+		const origin = await askServerUrl(undefined);
+		if (origin !== undefined) keptServerUrl = origin;
+		running = await open(
+			origin === undefined
+				? { data: "this-computer" }
+				: { data: "server", serverUrl: origin },
+		);
+	} else {
+		running = await open(dataToOpen(remembered));
+	}
 
 	const currentOrigin = () => new URL(running.url).origin;
 
@@ -257,7 +245,6 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
 				current: running.choice.data,
-				databaseAvailable: database.available,
 				serverUrlSaved: keptServerUrl !== undefined,
 				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
 				reconnect: () => {
@@ -268,11 +255,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 						void useServer(false);
 						return;
 					}
-					void switchTo(
-						data === "database"
-							? { data: "database" }
-							: { data: "this-computer" },
-					);
+					void switchTo({ data: "this-computer" });
 				},
 				changeServer: () => void useServer(true),
 			}),

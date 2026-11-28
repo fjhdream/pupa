@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -108,7 +108,6 @@ const launch = async (
 
 const dataMenu = {
 	thisComputer: "data-this-computer",
-	database: "data-database",
 	server: "data-server",
 } as const;
 
@@ -235,13 +234,16 @@ test("the first window opens straight into Pupa as this computer's user, with no
 	expect(log).not.toContain("pmt_");
 });
 
-test("with no DATABASE_URL it opens this computer's own data from one SQLite file in the profile, and offers no existing database", async () => {
+test("with no saved service it opens this computer's own data from one SQLite file in the profile", async () => {
 	expect(existsSync(join(shared.dir, "data", "pupa.sqlite"))).toBe(true);
 	expect(await menuItem(desktop, dataMenu.thisComputer)).toEqual({
 		checked: true,
 		enabled: true,
 	});
-	expect((await menuItem(desktop, dataMenu.database)).enabled).toBe(false);
+	expect(await menuItem(desktop, dataMenu.server)).toEqual({
+		checked: false,
+		enabled: true,
+	});
 });
 
 test("this computer is connected by itself with its programs ready, and no other machine can be added", async ({
@@ -756,42 +758,9 @@ test("two origins on the same host do not share pupa_session", async () => {
 	}
 });
 
-// The data someone kept before local mode: an administrator and a delivery in
-// the PostgreSQL database their login shell names.
+// An administrator and a delivery on a Pupa service this desktop opens by address.
 const admin = { email: "desk@example.com", displayName: "Desk Admin" };
 const earlierTitle = "以前的交付";
-
-const seedExistingDatabase = async (databaseUrl: string) => {
-	const server = await startServer({
-		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-seed-")),
-		port: 0,
-		runners: { "claude-code": createScriptedRunner() },
-		log: createLogger(() => {}),
-		mode: {
-			kind: "shared",
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-		},
-	});
-	try {
-		const created = await fetch(new URL(paths.setup, server.url), {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...admin, password: e2e.password }),
-		});
-		expect(created.status).toBe(201);
-		const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
-		const delivery = await fetch(new URL(paths.deliveries, server.url), {
-			method: "POST",
-			headers: { "content-type": "application/json", cookie },
-			body: JSON.stringify({ title: earlierTitle }),
-		});
-		expect(delivery.status).toBe(201);
-	} finally {
-		await server.close();
-	}
-};
 
 const signInForm = (page: Page) =>
 	page.getByRole("region", { name: "登录 Pupa" });
@@ -887,34 +856,67 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	}
 });
 
-test.describe("the existing database", () => {
+test.describe("a service address", () => {
 	test.describe.configure({ mode: "serial" });
 
-	let databaseUrl: string;
 	let profile: Profile;
+	let serverUrl: string;
+	let closeServer: (() => Promise<void>) | undefined;
 	const launched: Launched[] = [];
 	const open = async () => {
-		const started = await launch(profile, databaseUrl);
+		const started = await launch(profile);
 		launched.push(started);
 		return { ...started, page: await started.app.firstWindow() };
 	};
 
 	test.beforeAll(async () => {
-		databaseUrl = await createTestDatabase();
-		await seedExistingDatabase(databaseUrl);
-		profile = createProfile("pupa-desktop-e2e-database-");
+		const databaseUrl = await createTestDatabase();
+		const server = await startServer({
+			dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-service-")),
+			port: 0,
+			runners: { "claude-code": createScriptedRunner() },
+			log: createLogger(() => {}),
+			mode: {
+				kind: "shared",
+				databaseUrl,
+				host: "127.0.0.1",
+				publicUrl: undefined,
+			},
+		});
+		serverUrl = server.url;
+		closeServer = server.close;
+		const created = await fetch(new URL(paths.setup, server.url), {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...admin, password: e2e.password }),
+		});
+		expect(created.status).toBe(201);
+		const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+		const delivery = await fetch(new URL(paths.deliveries, server.url), {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie },
+			body: JSON.stringify({ title: earlierTitle }),
+		});
+		expect(delivery.status).toBe(201);
+		profile = createProfile("pupa-desktop-e2e-service-");
+		writeFileSync(
+			join(profile.dir, "data-choice.json"),
+			`${JSON.stringify({ data: "server", serverUrl })}\n`,
+		);
 	});
 
 	test.afterAll(async () => {
 		for (const started of launched) await close(started);
+		await closeServer?.();
 		if (profile !== undefined) await removeProfile(profile);
 		await stopTestPostgres();
 	});
 
-	test("with a DATABASE_URL, the app opens that database the way it did before local mode", async () => {
+	test("a saved service address opens that service, not a database in this app", async () => {
 		const started = await open();
 		const { page } = started;
-		expect(await menuItem(started, dataMenu.database)).toEqual({
+		expect(new URL(page.url()).origin).toBe(new URL(serverUrl).origin);
+		expect(await menuItem(started, dataMenu.server)).toEqual({
 			checked: true,
 			enabled: true,
 		});
@@ -952,15 +954,15 @@ test.describe("the existing database", () => {
 		await quit(started);
 	});
 
-	test("switching between this computer's data and the existing database works, and the app remembers the pick", async () => {
+	test("switching between this computer and the service works, and the app remembers the pick", async () => {
 		const first = await open();
 		await expect(earlierDelivery(first.page)).toBeVisible();
-		const databaseOrigin = new URL(first.page.url()).origin;
+		const serviceOrigin = new URL(first.page.url()).origin;
 
 		await choose(first, dataMenu.thisComputer);
-		const localPage = await pageLeaving(first.app, databaseOrigin);
+		const localPage = await pageLeaving(first.app, serviceOrigin);
 		await expectSignedInHere(localPage);
-		expect(new URL(localPage.url()).origin).not.toBe(databaseOrigin);
+		expect(new URL(localPage.url()).origin).not.toBe(serviceOrigin);
 		await expect(earlierDelivery(localPage)).toHaveCount(0);
 		expect(await menuItem(first, dataMenu.thisComputer)).toEqual({
 			checked: true,
@@ -979,14 +981,14 @@ test.describe("the existing database", () => {
 		await expect(earlierDelivery(second.page)).toHaveCount(0);
 
 		const here = new URL(second.page.url()).origin;
-		await choose(second, dataMenu.database);
-		const databasePage = await pageLeaving(second.app, here);
-		await expect(earlierDelivery(databasePage)).toBeVisible();
-		expect((await menuItem(second, dataMenu.database)).checked).toBe(true);
+		await choose(second, dataMenu.server);
+		const servicePage = await pageLeaving(second.app, here);
+		await expect(earlierDelivery(servicePage)).toBeVisible();
+		expect((await menuItem(second, dataMenu.server)).checked).toBe(true);
 		await quit(second);
 
 		const third = await open();
-		expect((await menuItem(third, dataMenu.database)).checked).toBe(true);
+		expect((await menuItem(third, dataMenu.server)).checked).toBe(true);
 		await expect(earlierDelivery(third.page)).toBeVisible();
 		await quit(third);
 	});

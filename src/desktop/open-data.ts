@@ -13,7 +13,6 @@ export const openDesktopData = async (
 	choice: OpenChoice,
 	deps: {
 		startLocal(): Promise<Started>;
-		startDatabase(): Promise<Started>;
 	},
 ): Promise<DesktopSession> => {
 	switch (choice.data) {
@@ -28,10 +27,6 @@ export const openDesktopData = async (
 		}
 		case "this-computer": {
 			const started = await deps.startLocal();
-			return { choice, ...started };
-		}
-		case "database": {
-			const started = await deps.startDatabase();
 			return { choice, ...started };
 		}
 		default: {
