@@ -387,12 +387,16 @@ test("taskkill and cmd.exe inside the workspace are not the ones launched", () =
 const withTempHome = async (work: (home: string) => Promise<void> | void) => {
 	const home = mkdtempSync(join(tmpdir(), "pupa-home-"));
 	const previous = process.env.XDG_DATA_HOME;
+	const previousHome = process.env.HOME;
 	process.env.XDG_DATA_HOME = home;
+	process.env.HOME = home;
 	try {
 		await work(home);
 	} finally {
 		if (previous === undefined) delete process.env.XDG_DATA_HOME;
 		else process.env.XDG_DATA_HOME = previous;
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
 		rmSync(home, { recursive: true, force: true });
 	}
 };

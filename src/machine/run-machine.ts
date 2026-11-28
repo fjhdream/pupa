@@ -241,14 +241,19 @@ export const runMachine = async ({
 	const jobs = new Map<RunId, AbortController>();
 	const settling = new Set<Promise<void>>();
 	let dropCurrent = () => {};
+	let streamHealthy = false;
+	const exited = new Set<RunId>();
 	let localGrace: ReturnType<typeof setTimeout> | undefined;
 	let outageAt: number | undefined;
-	const armLocalGrace = () => {
-		if (localGrace !== undefined) return;
-		outageAt = Date.now();
+	const noteOutage = () => {
+		if (outageAt === undefined) outageAt = Date.now();
+		if (localGrace !== undefined || jobs.size === 0) return;
 		localGrace = setTimeout(() => {
+			localGrace = undefined;
+			outageAt = undefined;
 			for (const controller of jobs.values()) controller.abort();
 			dropCurrent();
+			log.info("machine.grace_elapsed");
 		}, graceMs);
 		localGrace.unref();
 	};
@@ -330,6 +335,8 @@ export const runMachine = async ({
 	) => {
 		const path = machinePaths.result(runId);
 		const stop = cancel ? AbortSignal.any([signal, cancel]) : signal;
+		const started = Date.now();
+		let dropped = false;
 		let pending = result;
 		while (!stop.aborted) {
 			let delivery = await postOnce(path, pending, stop);
@@ -338,9 +345,6 @@ export const runMachine = async ({
 					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
 				);
 				delivery = await postOnce(path, pending, stop);
-				// The server will not take this result or the failure notice.
-				// Dropping the socket lets the grace period fail the run.
-				// A result that is merely undelivered keeps being posted.
 				if (delivery.kind === "refused") {
 					dropConnection();
 					return;
@@ -352,6 +356,10 @@ export const runMachine = async ({
 				delivery.kind === "cancelled"
 			) {
 				return;
+			}
+			if (!dropped && streamHealthy && Date.now() - started >= graceMs) {
+				dropped = true;
+				dropConnection();
 			}
 			await sleep(minBackoffMs, undefined, { signal: stop }).catch(() => {});
 		}
@@ -420,6 +428,7 @@ export const runMachine = async ({
 			result: jobSignal.aborted ? "aborted" : result.kind,
 		});
 		if (jobSignal.aborted) return;
+		exited.add(job.runId);
 		await settle(job.runId, fit(result), dropConnection);
 	};
 
@@ -537,11 +546,20 @@ export const runMachine = async ({
 		connection: Connection,
 		connectionId: MachineConnectionId,
 	) => {
-		const runs = [...jobs.keys()].map((runId) => ({
-			runId,
-			phase: "alive" as const,
-		}));
-		if (runs.length === 0) return;
+		const runs = [...jobs.entries()].flatMap(([runId, controller]) => {
+			const finished = exited.has(runId);
+			if (controller.signal.aborted && !finished) return [];
+			return [
+				{
+					runId,
+					phase: finished ? ("exited" as const) : ("alive" as const),
+				},
+			];
+		});
+		if (runs.length === 0) {
+			clearLocalGrace();
+			return;
+		}
 		try {
 			const response = await fetch(new URL(machinePaths.held, serverUrl), {
 				method: "POST",
@@ -595,7 +613,6 @@ export const runMachine = async ({
 			if (!signal.aborted) {
 				log.error("machine.connect_failed", { error, cause: causeOf(error) });
 			}
-			if (jobs.size > 0) armLocalGrace();
 			return "unreachable";
 		}
 		if (response.status === 401) return "rejected";
@@ -608,6 +625,8 @@ export const runMachine = async ({
 			await response.body?.cancel();
 			return "unreachable";
 		}
+		streamHealthy = true;
+		clearLocalGrace();
 		log.info("machine.connected", { serverUrl, workspaceDir });
 		const marked = MachineConnectionId.safeParse(
 			response.headers.get(machineConnectionHeader),
@@ -636,14 +655,14 @@ export const runMachine = async ({
 				log.error("machine.stream_failed", { error });
 			}
 		} finally {
+			streamHealthy = false;
 			connection.drop();
-			// A dropped socket leaves the child running so the next connection
-			// can claim it. Stopping this process, or being replaced, kills it.
-			// Otherwise the local grace is the backstop if the server never claims it.
+			// Any drop, with or without a child, reconnects every second for the
+			// grace window. A child still running is stopped if that window ends.
 			if (signal.aborted || replaced) {
 				for (const controller of jobs.values()) controller.abort();
-			} else if (jobs.size > 0) {
-				armLocalGrace();
+			} else {
+				noteOutage();
 			}
 		}
 		log.info("machine.disconnected", { serverUrl });

@@ -410,17 +410,16 @@ type ChildRecord = {
 const childRecordLifetimeMs = 24 * 60 * 60 * 1000;
 
 const userDataDir = () => {
+	if (process.env.XDG_DATA_HOME) return join(process.env.XDG_DATA_HOME, "pupa");
+	const home = process.env.HOME || homedir();
 	if (process.platform === "darwin") {
-		return join(homedir(), "Library", "Application Support", "Pupa");
+		return join(home, "Library", "Application Support", "Pupa");
 	}
 	if (process.platform === "win32") {
-		const base = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+		const base = process.env.APPDATA ?? join(home, "AppData", "Roaming");
 		return join(base, "Pupa");
 	}
-	return join(
-		process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
-		"pupa",
-	);
+	return join(home, ".local", "share", "pupa");
 };
 
 const childrenPath = () => join(userDataDir(), "machine-children.json");
