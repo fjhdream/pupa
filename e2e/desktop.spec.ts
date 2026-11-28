@@ -10,12 +10,28 @@ import {
 	type ElectronApplication,
 	expect,
 	type Page,
+	request,
 	test,
 } from "@playwright/test";
 import { z } from "zod";
 import { paths } from "../packages/contract/src/web-api.ts";
+import { createLogger } from "../src/runtime/log.ts";
+import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
+import { startServer } from "../src/server/start.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+} from "../src/server/test-postgres.ts";
 import { accountMenu, openAccountMenu, openMachinesDialog } from "./account.ts";
-import { expandRunGroup, runCard, runGroup, send, timeline } from "./room.ts";
+import { e2e } from "./contract.ts";
+import {
+	createRoomWithAgent,
+	expandRunGroup,
+	runCard,
+	runGroup,
+	send,
+	timeline,
+} from "./room.ts";
 import {
 	addAgentHere,
 	chatWithBothAgents,
@@ -40,7 +56,6 @@ let window: Page;
 let origin: string;
 let shared: Profile;
 const ambientPort = "45123";
-const remoteDatabase = "postgres://pupa:pupa@db.example.invalid:5432/pupa";
 
 const logOf = () => readFileSync(join(shared.dir, "logs", "pupa.log"), "utf8");
 
@@ -59,26 +74,54 @@ const launchArgs = (profile: Profile) => [
 ];
 
 // Settings for a shared server on another computer, which the app must not
-// follow. Without PUPA_DATA_DIR the app keeps its data in the profile.
-const launchEnv = () => {
-	const { PUPA_DATA_DIR: _dataDir, ...inherited } = process.env;
+// follow, and a DATABASE_URL only when a test gives one. Without
+// PUPA_DATA_DIR the app keeps its data in the profile.
+const launchEnv = (databaseUrl?: string) => {
+	const {
+		PUPA_DATA_DIR: _dataDir,
+		DATABASE_URL: _databaseUrl,
+		...inherited
+	} = process.env;
 	return {
 		...inherited,
 		PORT: ambientPort,
 		PUPA_HOST: "0.0.0.0",
 		PUPA_PUBLIC_URL: "https://pupa.example.com",
-		DATABASE_URL: remoteDatabase,
+		...(databaseUrl === undefined ? {} : { DATABASE_URL: databaseUrl }),
 	};
 };
 
-const launch = async (profile: Profile): Promise<Launched> => {
+const launch = async (
+	profile: Profile,
+	databaseUrl?: string,
+): Promise<Launched> => {
 	const app = await _electron.launch({
 		args: launchArgs(profile),
 		colorScheme: null,
-		env: launchEnv(),
+		env: launchEnv(databaseUrl),
 	});
 	return { app, child: app.process() };
 };
+
+const dataMenu = {
+	thisComputer: "data-this-computer",
+	database: "data-database",
+} as const;
+
+const MenuItemState = z.object({ checked: z.boolean(), enabled: z.boolean() });
+
+const menuItem = async ({ app }: Launched, id: string) =>
+	MenuItemState.parse(
+		await app.evaluate(({ Menu }, id) => {
+			const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+			return item && { checked: item.checked, enabled: item.enabled };
+		}, id),
+	);
+
+const choose = ({ app }: Launched, id: string) =>
+	app.evaluate(({ Menu }, id) => {
+		Menu.getApplicationMenu()?.getMenuItemById(id)?.click();
+	}, id);
 
 const quit = async ({ app, child }: Launched) => {
 	const exited = once(child, "exit");
@@ -116,9 +159,13 @@ test("the first window opens straight into Pupa as this computer's user, with no
 	expect(log).not.toContain("pmt_");
 });
 
-test("it never uses the remote DATABASE_URL it was given and keeps its data in one SQLite file inside the profile", async () => {
+test("with no DATABASE_URL it opens this computer's own data from one SQLite file in the profile, and offers no existing database", async () => {
 	expect(existsSync(join(shared.dir, "data", "pupa.sqlite"))).toBe(true);
-	expect(logOf()).not.toContain("db.example.invalid");
+	expect(await menuItem(desktop, dataMenu.thisComputer)).toEqual({
+		checked: true,
+		enabled: true,
+	});
+	expect((await menuItem(desktop, dataMenu.database)).enabled).toBe(false);
 });
 
 test("this computer is connected by itself with its programs ready, and no other machine can be added", async ({
@@ -501,5 +548,163 @@ test("quitting during a run ends the run, and the next start opens the same room
 			"cancelled",
 		);
 		await quit(second);
+	});
+});
+
+// The data someone kept before local mode: an administrator and a delivery in
+// the PostgreSQL database their login shell names.
+const admin = { email: "desk@example.com", displayName: "Desk Admin" };
+const earlierTitle = "以前的交付";
+
+const seedExistingDatabase = async (databaseUrl: string) => {
+	const server = await startServer({
+		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-seed-")),
+		port: 0,
+		runners: { "claude-code": createScriptedRunner() },
+		log: createLogger(() => {}),
+		mode: {
+			kind: "shared",
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+		},
+	});
+	try {
+		const created = await fetch(new URL(paths.setup, server.url), {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...admin, password: e2e.password }),
+		});
+		expect(created.status).toBe(201);
+		const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+		const delivery = await fetch(new URL(paths.deliveries, server.url), {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie },
+			body: JSON.stringify({ title: earlierTitle }),
+		});
+		expect(delivery.status).toBe(201);
+	} finally {
+		await server.close();
+	}
+};
+
+const signInForm = (page: Page) =>
+	page.getByRole("region", { name: "登录 Pupa" });
+
+const signInAsAdmin = async (page: Page) => {
+	await expect(signInForm(page)).toBeVisible();
+	await expect(page.getByLabel("设置码")).toHaveCount(0);
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "登录" }).click();
+	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
+		admin.displayName,
+	);
+};
+
+const earlierDelivery = (page: Page) =>
+	page.getByRole("navigation", { name: "交付" }).getByText(earlierTitle);
+
+test.describe("the existing database", () => {
+	test.describe.configure({ mode: "serial" });
+
+	let databaseUrl: string;
+	let profile: Profile;
+	const launched: Launched[] = [];
+	const open = async () => {
+		const started = await launch(profile, databaseUrl);
+		launched.push(started);
+		return { ...started, page: await started.app.firstWindow() };
+	};
+
+	test.beforeAll(async () => {
+		databaseUrl = await createTestDatabase();
+		await seedExistingDatabase(databaseUrl);
+		profile = createProfile("pupa-desktop-e2e-database-");
+	});
+
+	test.afterAll(async () => {
+		for (const started of launched) await close(started);
+		if (profile !== undefined) await removeProfile(profile);
+		await stopTestPostgres();
+	});
+
+	test("with a DATABASE_URL, the app opens that database the way it did before local mode", async () => {
+		const started = await open();
+		const { page } = started;
+		expect(await menuItem(started, dataMenu.database)).toEqual({
+			checked: true,
+			enabled: true,
+		});
+		await signInAsAdmin(page);
+		await expect(earlierDelivery(page)).toBeVisible();
+
+		await openAccountMenu(page);
+		await expect(
+			accountMenu(page).getByRole("button", { name: "退出登录" }),
+		).toBeVisible();
+		await page.keyboard.press("Escape");
+		const machines = await openMachinesDialog(page);
+		await expect(
+			machines
+				.getByRole("listitem")
+				.filter({ hasText: computerName })
+				.getByText("在线"),
+		).toBeVisible();
+		await machines.getByRole("button", { name: "完成" }).click();
+
+		const pageOrigin = new URL(page.url()).origin;
+		const cookie = (await started.app.context().cookies(pageOrigin))
+			.map(({ name, value }) => `${name}=${value}`)
+			.join("; ");
+		const api = await request.newContext({
+			baseURL: pageOrigin,
+			extraHTTPHeaders: { cookie },
+		});
+		const room = await createRoomWithAgent(api, "桌面里的交付");
+		await api.dispose();
+		await page.goto(`${pageOrigin}/d/${room.id}`);
+		await send(page, "@claude 写个文件");
+		await expect(
+			timeline(page).locator('article[data-author="agent"]'),
+		).toContainText("hello.txt");
+		await quit(started);
+	});
+
+	test("switching between this computer's data and the existing database works, and the app remembers the pick", async () => {
+		const first = await open();
+		await expect(earlierDelivery(first.page)).toBeVisible();
+		const databaseOrigin = new URL(first.page.url()).origin;
+
+		await choose(first, dataMenu.thisComputer);
+		await expectSignedInHere(first.page);
+		expect(new URL(first.page.url()).origin).not.toBe(databaseOrigin);
+		await expect(earlierDelivery(first.page)).toHaveCount(0);
+		expect(await menuItem(first, dataMenu.thisComputer)).toEqual({
+			checked: true,
+			enabled: true,
+		});
+		await createDeliveryHere(first.page, "只在这台电脑上");
+		await quit(first);
+
+		const second = await open();
+		await expectSignedInHere(second.page);
+		await expect(
+			second.page
+				.getByRole("navigation", { name: "交付" })
+				.getByText("只在这台电脑上"),
+		).toBeVisible();
+		await expect(earlierDelivery(second.page)).toHaveCount(0);
+
+		await choose(second, dataMenu.database);
+		await signInAsAdmin(second.page);
+		await expect(earlierDelivery(second.page)).toBeVisible();
+		expect((await menuItem(second, dataMenu.database)).checked).toBe(true);
+		await quit(second);
+
+		const third = await open();
+		expect((await menuItem(third, dataMenu.database)).checked).toBe(true);
+		await expect(earlierDelivery(third.page)).toBeVisible();
+		await quit(third);
 	});
 });

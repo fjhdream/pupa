@@ -3,11 +3,19 @@ import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
 import { namesOfThisComputer, startLocal } from "../local/start.ts";
+import { linkLocalMachine } from "../machine/link.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
+import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
+import {
+	type DataChoice,
+	dataToOpen,
+	rememberChoice,
+	rememberedChoice,
+} from "./data-choice.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
@@ -43,12 +51,18 @@ const loadShellEnvironment = async (log: Logger) => {
 
 const describeStartFailure = (error: unknown) => {
 	if (error instanceof DatabaseInUseError) {
-		return `另一个 Pupa 正在使用数据文件 ${error.database}。先退出它，再打开这个应用。同一个数据目录同一时间只能有一个 Pupa 打开。`;
+		return `另一个 Pupa 正在使用 ${error.database}。先退出它，再打开这个应用。同一份数据同一时间只能有一个 Pupa 打开。`;
 	}
 	return error instanceof Error ? error.message : String(error);
 };
 
-const openWindow = (url: string, show: boolean, log: Logger) => {
+const openWindow = (
+	url: string,
+	show: boolean,
+	log: Logger,
+	// The data on show can change, and with it the server's origin.
+	currentOrigin: () => string,
+) => {
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 820,
@@ -64,9 +78,8 @@ const openWindow = (url: string, show: boolean, log: Logger) => {
 			nodeIntegration: false,
 		},
 	});
-	const { origin } = new URL(url);
 	const follow = (target: string) => {
-		const action = classifyLink(target, origin);
+		const action = classifyLink(target, currentOrigin());
 		if (action === "open-in-browser") {
 			shell.openExternal(target).catch((error: unknown) => {
 				log.error("desktop.open_link_failed", { error });
@@ -96,32 +109,123 @@ type DesktopOptions = {
 	show: boolean;
 };
 
+type Running = { data: DataChoice; url: string; close(): Promise<void> };
+
 const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const { isolation, webDir, dataDir, port } = loadDesktopConfig(
-		process.env,
-		userData,
+	const { local, database } = loadDesktopConfig(process.env, userData);
+	if (!database.available) {
+		log.info("desktop.database_unavailable", { reason: database.reason });
+	}
+	const choiceFile = join(userData, "data-choice.json");
+	const agents = runners(local.isolation);
+	const workspaceDir = join(app.getPath("documents"), "Pupa");
+	const names = namesOfThisComputer();
+	const probed = probe === undefined ? {} : { probe };
+
+	// How each kind of data opens. The existing database opens as a shared
+	// server on this computer that connects this computer for whoever signs in.
+	const starts: { [Data in DataChoice]: (() => Promise<Running>) | undefined } =
+		{
+			"this-computer": async () => {
+				const pupa = await startLocal({
+					dataDir: local.dataDir,
+					webDir: local.webDir,
+					port: local.port,
+					runners: agents,
+					...probed,
+					workspaceDir,
+					...names,
+					log,
+				});
+				return {
+					data: "this-computer",
+					url: pupa.entryUrl,
+					close: pupa.close,
+				};
+			},
+			database: database.available
+				? async () => {
+						const { config } = database;
+						const server = await startServer({
+							dataDir: config.dataDir,
+							port: config.port,
+							web: { root: config.webDir },
+							runners: agents,
+							log,
+							mode: {
+								...config.mode,
+								computer: {
+									bindingDir: join(userData, "desktop-machines"),
+									workspaceDir,
+									machineName: names.machineName,
+									connect: linkLocalMachine({ runners: agents, ...probed }),
+								},
+							},
+						});
+						return { data: "database", url: server.url, close: server.close };
+					}
+				: undefined,
+		};
+
+	const open = async (data: DataChoice) => {
+		const start = starts[data];
+		if (start === undefined) throw new Error(`No ${data} to open.`);
+		return start().catch((error: unknown) => {
+			log.error("desktop.start_failed", { data, error });
+			throw error;
+		});
+	};
+
+	let running = await open(
+		dataToOpen(rememberedChoice(choiceFile), database.available),
 	);
-	const pupa = await startLocal({
-		dataDir,
-		webDir,
-		port,
-		runners: runners(isolation),
-		...(probe === undefined ? {} : { probe }),
-		workspaceDir: join(app.getPath("documents"), "Pupa"),
-		...namesOfThisComputer(),
-		log,
-	}).catch((error: unknown) => {
-		log.error("desktop.start_failed", { dataDir, error });
-		throw error;
-	});
+	let switching = false;
+
+	const currentOrigin = () => new URL(running.url).origin;
+
+	const showMenu = () =>
+		Menu.setApplicationMenu(
+			buildApplicationMenu({
+				current: running.data,
+				databaseAvailable: database.available,
+				choose: (data) => void switchTo(data),
+			}),
+		);
+
+	// The other data starts first, so a failure leaves the current one open.
+	const switchTo = async (data: DataChoice) => {
+		if (switching || data === running.data) {
+			showMenu();
+			return;
+		}
+		switching = true;
+		try {
+			const next = await open(data);
+			const previous = running;
+			running = next;
+			rememberChoice(choiceFile, data);
+			log.info("desktop.data_opened", { data });
+			for (const win of BrowserWindow.getAllWindows()) {
+				void win.loadURL(next.url);
+			}
+			await previous.close();
+		} catch (error) {
+			dialog.showErrorBox("没能打开这份数据", describeStartFailure(error));
+		} finally {
+			switching = false;
+			showMenu();
+		}
+	};
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) return openWindow(pupa.entryUrl, show, log);
+		if (existing === undefined) {
+			return openWindow(running.url, show, log, currentOrigin);
+		}
 		if (existing.isMinimized()) existing.restore();
 		if (show) existing.show();
 		existing.focus();
@@ -130,7 +234,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 
 	app.on("will-quit", (event) => {
 		event.preventDefault();
-		void pupa.close().then(
+		void running.close().then(
 			() => app.exit(0),
 			(error: unknown) => {
 				log.error("desktop.stop_failed", { error });
@@ -140,13 +244,13 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	});
 	app.on("window-all-closed", () => {});
 	// Quitting closes the server, which ends runs as cancelled and releases
-	// the data file. A signal would otherwise end the app at once.
+	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
 	app.on("second-instance", () => void app.whenReady().then(focusWindow));
 
 	void app.whenReady().then(() => {
-		Menu.setApplicationMenu(buildApplicationMenu());
+		showMenu();
 		session.defaultSession.setPermissionRequestHandler(
 			(_contents, _permission, callback) => callback(false),
 		);
