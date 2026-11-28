@@ -73,7 +73,7 @@ const expected = {
 	PUPA_AGENT_ALLOW_DOMAINS:
 		"host names such as registry.example.com or *.example.com, separated by commas",
 	PUPA_AGENT_ALLOW_ENV:
-		"names of environment variables, separated by commas, and not NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable",
+		"names of environment variables, separated by commas, and not DATABASE_URL, NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable",
 } satisfies Record<keyof z.infer<typeof SharedEnvironment>, string>;
 
 const expectedLocally = {
