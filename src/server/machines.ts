@@ -76,6 +76,7 @@ export type RunRecovery = {
 	suspended(since: string, deadline: string): void;
 	resuming(
 		interruptedMs: number,
+		reran: boolean,
 	): Promise<{ prompt: string; systemPrompt: string } | undefined>;
 };
 
@@ -141,6 +142,7 @@ export const createMachineHub = ({
 	const inFlight = new Map<RunId, InFlight>();
 	const held = new Map<RunId, InFlight>();
 	const graceUntil = new Map<MachineId, number>();
+	const seenAt = new Map<MachineId, number>();
 	const timers = new Map<MachineId, ReturnType<typeof setTimeout>>();
 	const listeners = new Map<MachineId, Set<() => void>>();
 	const intentional = new Set<MachineId>();
@@ -193,7 +195,8 @@ export const createMachineHub = ({
 	const arm = (machineId: MachineId) => {
 		const existing = graceUntil.get(machineId);
 		if (existing !== undefined) return existing;
-		const deadline = now() + graceMs;
+		// The window opens at the last heartbeat. A drop does not start it over.
+		const deadline = (seenAt.get(machineId) ?? now()) + graceMs;
 		graceUntil.set(machineId, deadline);
 		const timer = setTimeout(
 			() => expire(machineId),
@@ -264,7 +267,7 @@ export const createMachineHub = ({
 			}
 			const interruptedMs = Math.max(0, now() - job.suspendedAt);
 			try {
-				const fresh = await job.observer?.resuming(interruptedMs);
+				const fresh = await job.observer?.resuming(interruptedMs, true);
 				if (fresh !== undefined) {
 					job.job = {
 						...job.job,
@@ -367,6 +370,7 @@ export const createMachineHub = ({
 			connection: MachineConnection,
 		) => {
 			intentional.delete(machineId);
+			seenAt.set(machineId, now());
 			const previous = slots.get(machineId);
 			const slot = { id: connectionId, ...openSlot(connection) };
 			slots.set(machineId, slot);
@@ -378,6 +382,9 @@ export const createMachineHub = ({
 			}
 			wake(machineId);
 			return () => disconnect(machineId, connection);
+		},
+		beat: (machineId: MachineId) => {
+			seenAt.set(machineId, now());
 		},
 		isOnline: (machineId: MachineId) => slots.has(machineId),
 		mentionable: (machineId: MachineId) =>
@@ -454,10 +461,13 @@ export const createMachineHub = ({
 			emit: (step: RunStep) => void,
 			signal: AbortSignal,
 			observer?: RunRecovery,
+			repeat = false,
 		): Promise<{ reply: string }> =>
 			new Promise((resolve, reject) => {
 				void (async () => {
 					let announced = false;
+					let suspendedAt = now();
+					let outgoing = job;
 					try {
 						for (;;) {
 							if (signal.aborted) throw signal.reason;
@@ -478,12 +488,27 @@ export const createMachineHub = ({
 								const deadline = graceUntil.get(machineId) ?? now();
 								if (!announced) {
 									announced = true;
-									observer?.suspended(iso(now()), iso(deadline));
+									suspendedAt = now();
+									observer?.suspended(iso(suspendedAt), iso(deadline));
 								}
 								await listen(machineId, signal);
 								continue;
 							}
 							if (ready.kind === "not-ready") throw ready.error;
+							if (announced) {
+								const fresh = await observer?.resuming(
+									Math.max(0, now() - suspendedAt),
+									repeat,
+								);
+								if (fresh !== undefined) {
+									outgoing = {
+										...outgoing,
+										prompt: fresh.prompt,
+										systemPrompt: fresh.systemPrompt,
+									};
+								}
+								announced = false;
+							}
 							const connection = ready.connection;
 							const tracked: InFlight = {
 								machineId,
@@ -492,7 +517,7 @@ export const createMachineHub = ({
 								nextBatch: 0,
 								emit,
 								settle: () => {},
-								job,
+								job: outgoing,
 								signal,
 								observer,
 								noted: false,
@@ -540,8 +565,8 @@ export const createMachineHub = ({
 									}
 								}
 							};
-							inFlight.set(job.runId, tracked);
-							connection.send({ kind: "job", job });
+							inFlight.set(outgoing.runId, tracked);
+							connection.send({ kind: "job", job: outgoing });
 							return;
 						}
 					} catch (error) {

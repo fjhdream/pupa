@@ -287,3 +287,73 @@ test("a program report from a replaced connection does not mark the new one read
 	assert.equal(hub.reportPrograms(machineId, secondId, readyReport()), true);
 	assert.equal(hub.status(machineId).programs["claude-code"].state, "ready");
 });
+
+test("a run that waited during grace is resumed before its first send", async () => {
+	const hub = createMachineHub({ graceMs: 120_000 });
+	const machineId = newId.machine();
+	hub.noteGrace(machineId, Date.now() + 120_000);
+	const calls: string[] = [];
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+		{
+			suspended: () => {
+				calls.push("suspended");
+			},
+			resuming: async (_interruptedMs, reran) => {
+				calls.push(reran ? "reran" : "continued");
+				return reran ? { prompt: "fresh", systemPrompt: "again" } : undefined;
+			},
+		},
+		true,
+	);
+	await sleep(20);
+	assert.deepEqual(calls, ["suspended"]);
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	await sleep(20);
+	assert.deepEqual(calls, ["suspended", "reran"]);
+	const sent = machine.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	assert.equal(sent.job.prompt, "fresh");
+	hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("grace is counted from the last heartbeat", async () => {
+	let clock = 10_000;
+	const hub = createMachineHub({ graceMs: 120_000, now: () => clock });
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	let deadline = "";
+	const controller = new AbortController();
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		controller.signal,
+		{
+			suspended: (_since, until) => {
+				deadline = until;
+			},
+			resuming: async () => undefined,
+		},
+	);
+	await sleep(20);
+	clock = 25_000;
+	hub.beat(machineId);
+	clock = 40_000;
+	disconnect();
+	await sleep(10);
+	assert.equal(deadline, new Date(25_000 + 120_000).toISOString());
+	controller.abort();
+	await pending.catch(() => undefined);
+});

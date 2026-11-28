@@ -183,6 +183,7 @@ export const machineRoutes = (
 		machineApi.jobs,
 		authenticated(async (c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
+			machines.beat(machine.id);
 			await store.touchMachine(machine.id, new Date().toISOString());
 			const connectionId = newId.machineConnection();
 			c.header(machineConnectionHeader, connectionId);
@@ -194,6 +195,7 @@ export const machineRoutes = (
 					alive: async () => {
 						const current = await store.machineByToken(tokenHash);
 						if (current === undefined) return false;
+						machines.beat(current.id);
 						await store.touchMachine(current.id, new Date().toISOString());
 						return true;
 					},

@@ -166,6 +166,7 @@ export const createRunScheduler = ({
 		trigger,
 		emit,
 		signal,
+		repeat,
 	}: {
 		room: RunTarget;
 		run: QueuedRun;
@@ -173,6 +174,7 @@ export const createRunScheduler = ({
 		trigger: Message;
 		emit: (step: RunStep) => void;
 		signal: AbortSignal;
+		repeat: boolean;
 	}): Promise<{ reply: string; seen: SharedContext }> => {
 		const state = room.state();
 		const seen: SharedContext = {
@@ -207,25 +209,34 @@ export const createRunScheduler = ({
 							if (room.state().runs.get(run.id)?.status.kind === "waiting") {
 								return;
 							}
-							void room.append([
-								{
-									kind: "run.waiting",
-									runId: run.id,
-									since,
-									deadline,
-								},
-							]);
+							void room
+								.append([
+									{
+										kind: "run.waiting",
+										runId: run.id,
+										since,
+										deadline,
+									},
+								])
+								.catch((error: unknown) => {
+									log.error("run.waiting_failed", {
+										deliveryId: room.delivery.id,
+										runId: run.id,
+										error,
+									});
+								});
 						},
-						resuming: async (interruptedMs) => {
+						resuming: async (interruptedMs, reran) => {
 							await room.append([
 								{ kind: "run.recovering", runId: run.id },
 								{
 									kind: "run.resumed",
 									runId: run.id,
 									interruptedMs,
-									reran: true,
+									reran,
 								},
 							]);
+							if (!reran) return undefined;
 							const again = participants(room, run);
 							if (again === undefined) return undefined;
 							const fresh = buildRunPrompt({
@@ -248,6 +259,7 @@ export const createRunScheduler = ({
 						emit,
 						signal,
 						recovery,
+						repeat,
 					);
 				}
 				default: {
@@ -263,6 +275,7 @@ export const createRunScheduler = ({
 		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
+		repeat: boolean,
 	): Promise<{ end: RunEnd; seen: SharedContext }> => {
 		const found = participants(room, run);
 		if (found === undefined) {
@@ -307,6 +320,7 @@ export const createRunScheduler = ({
 					...found,
 					emit,
 					signal,
+					repeat,
 				});
 				return { end: { kind: "replied" as const, reply }, seen };
 			} catch (error) {
@@ -353,7 +367,7 @@ export const createRunScheduler = ({
 			await room.append([{ kind: "run.started", runId: run.id }]);
 			log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
 		}
-		const { end, seen } = await invoke(room, run, signal);
+		const { end, seen } = await invoke(room, run, signal, alreadyStarted);
 		await room.append((state) => finishRun(state, run, end, seen));
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,

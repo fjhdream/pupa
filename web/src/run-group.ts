@@ -60,7 +60,11 @@ export const runState = (status: RunStatus): RunState => {
 
 export const groupIsActive = (runs: readonly Run[]): boolean =>
 	runs.some(
-		(run) => run.status.kind === "running" || run.status.kind === "queued",
+		(run) =>
+			run.status.kind === "running" ||
+			run.status.kind === "queued" ||
+			run.status.kind === "waiting" ||
+			run.status.kind === "recovering",
 	);
 
 /** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
