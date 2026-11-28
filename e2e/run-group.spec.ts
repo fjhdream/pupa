@@ -93,30 +93,34 @@ test("the asker's card names the run it read, and keeps that after reload", asyn
 	const claude = runCard(page, "Claude");
 	await expect(claude).toHaveAttribute("data-state", "running");
 
-	await send(page, "@reviewer 接着看");
-	const reviewer = runCard(page, "Reviewer");
-	const watching = reviewer.getByRole("button", { name: "在看 @claude" });
+	await send(page, `@reviewer ${e2e.holdTrigger} 接着看`);
+	const reviewerGroup = runGroup(page).last();
+	const reviewer = () => runCard(page, "Reviewer");
+	await expandRunGroup(reviewerGroup);
+	const watching = reviewer().getByRole("button", { name: "在看 @claude" });
 	await expect(watching).toBeVisible();
 	await watching.focus();
 	await expect(
-		reviewer.getByText("读取 @claude 进行中的步骤，不打断它"),
+		reviewer().getByText("读取 @claude 进行中的步骤，不打断它"),
 	).toBeVisible();
 
 	await page.reload();
+	await expandRunGroup(runGroup(page).last());
 	await expect(
-		runCard(page, "Reviewer").getByRole("button", { name: "在看 @claude" }),
+		reviewer().getByRole("button", { name: "在看 @claude" }),
 	).toBeVisible();
 
 	await clickStop(
 		runCard(page, "Claude").getByRole("button", { name: "停止" }),
 	);
 	const ended = "的这次运行已经结束，读到的是结束前记下的步骤。";
-	await expect(runCard(page, "Reviewer")).toContainText(ended);
+	await expandRunGroup(runGroup(page).last());
+	await expect(reviewer()).toContainText(ended);
 	await expect(
-		runCard(page, "Reviewer").getByRole("button", { name: "在看 @claude" }),
+		reviewer().getByRole("button", { name: "在看 @claude" }),
 	).toHaveCount(0);
 
 	await page.reload();
 	await expandRunGroup(runGroup(page).last());
-	await expect(runCard(page, "Reviewer")).toContainText(ended);
+	await expect(reviewer()).toContainText(ended);
 });
