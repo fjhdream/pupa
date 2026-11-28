@@ -39,9 +39,9 @@ pnpm local
 {"at":"…","level":"info","event":"local.open","url":"http://127.0.0.1:8787/enter?key=pek_…","hint":"…"}
 ```
 
-在这台电脑的浏览器里打开这个链接，就进入了 Pupa。链接每次启动都换。浏览器还登录着时，再打开链接不会多出一个登录。按 Ctrl-C 停止。服务先停，然后数据库停。
+在这台电脑的浏览器里打开这个链接，就进入了 Pupa。链接每次启动都换。浏览器还登录着时，再打开链接不会多出一个登录。按 Ctrl-C 停止。
 
-- 不用设置 `DATABASE_URL`，不用账号，也不用设置码。Pupa 在数据目录的 `postgres/` 里自己运行一个 PostgreSQL，它的密码在数据目录的 `postgres.password` 里。
+- 不用设置 `DATABASE_URL`，不用账号，也不用设置码。Pupa 把数据存在数据目录里的 `pupa.sqlite` 这一个文件里，不运行 PostgreSQL。
 - 你的名字用这台电脑的登录名。你是这份 Pupa 的管理员，所以新建交付时可以把这台电脑上的任何目录填作「工作目录」。
 - 服务只监听 `127.0.0.1`，只有这台电脑能打开它。它不连别的 Pupa 服务。别的电脑上的浏览器和机器程序都连不上它。
 - 服务启动后，这台电脑自己连成一台机器，名字用主机名。不用添加机器，也不用令牌。令牌在数据目录的 `machine/` 里，界面和日志都不显示。在「我的机器」里撤销这台电脑后，它不会自己再连接。对话框里出现「重新连接这台电脑」，点了才会重新连接。
@@ -49,7 +49,7 @@ pnpm local
 - 没有登录、退出登录、修改密码、「用户」、邀请和「添加机器」。要和别人一起用 Pupa，用 `pnpm start`。见[让其他电脑访问](#让其他电脑访问)。
 - 它拒绝 `DATABASE_URL`、`PUPA_PUBLIC_URL` 和不是本机地址的 `PUPA_HOST`。设了其中一个时，`pnpm local` 在日志里写一条 `local.invalid_config` 并退出。`PORT` 默认 `8787`。
 - `pnpm local` 的数据目录默认是 `./data/local`。用 `PUPA_DATA_DIR` 换。
-- 同一个数据目录同一时间只能有一个 Pupa 打开。第二个在日志里写一条 `local.data_in_use` 并退出。上一次没有正常退出时，它留下的 PostgreSQL 在下一次启动时被停掉。
+- 同一个数据目录同一时间只能有一个 Pupa 打开。第二个在日志里写一条 `local.data_in_use` 并退出。
 
 ## 第一次打开
 
@@ -190,12 +190,12 @@ pnpm app:pack
 - 应用把这台电脑连成一台机器，名字用主机名。撤销和重新连接见[本地模式](#本地模式)。这台机器上的 Agent 在交付的工作目录里工作，这个目录要在这台电脑上。
 - 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR` 和 `DATABASE_URL`。每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
 - 要和别人一起用 Pupa，用 `pnpm start`。见[让其他电脑访问](#让其他电脑访问)。
-- 数据在 `~/Library/Application Support/Pupa/data/`，数据库在其中的 `postgres/` 里。日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
+- 数据在 `~/Library/Application Support/Pupa/data/`，数据在其中的 `pupa.sqlite` 文件里。日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
 - 以前的版本把账号和交付存在 `DATABASE_URL` 指向的数据库里。应用不再读那份数据库，它们还在原处。用同一个 `DATABASE_URL` 运行 `pnpm start` 就能打开它们。
 - 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以 agent 能找到 PATH 上的 `claude`、`codex` 和 `agent`，也能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到。见[Agent 能碰到什么](docs/agents.md#agent-能碰到什么)。
 - 从终端启动时，应用直接用终端的环境。
 - `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
-- 关闭窗口不会退出应用。正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务、数据库和正在跑的运行。
+- 关闭窗口不会退出应用。正在跑的 agent 继续运行。点 Dock 图标重新打开窗口。退出应用会停止服务和正在跑的运行。
 - 另一个 Pupa 正在用同一个数据目录时，应用弹窗说明并退出。
 
 ## 让其他电脑访问
