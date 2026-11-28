@@ -2,11 +2,11 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
-import { LocalDataInUseError } from "../local/database.ts";
 import { namesOfThisComputer, startLocal } from "../local/start.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
+import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
@@ -42,8 +42,8 @@ const loadShellEnvironment = async (log: Logger) => {
 };
 
 const describeStartFailure = (error: unknown) => {
-	if (error instanceof LocalDataInUseError) {
-		return `另一个 Pupa 正在使用数据目录 ${error.dataDir}。先退出它，再打开这个应用。同一个数据目录同一时间只能有一个 Pupa 打开。`;
+	if (error instanceof DatabaseInUseError) {
+		return `另一个 Pupa 正在使用数据文件 ${error.database}。先退出它，再打开这个应用。同一个数据目录同一时间只能有一个 Pupa 打开。`;
 	}
 	return error instanceof Error ? error.message : String(error);
 };
@@ -139,8 +139,8 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		);
 	});
 	app.on("window-all-closed", () => {});
-	// Quitting closes the server, then the database it runs. A signal would
-	// otherwise end the app at once and leave that database running.
+	// Quitting closes the server, which ends runs as cancelled and releases
+	// the data file. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
 	app.on("second-instance", () => void app.whenReady().then(focusWindow));

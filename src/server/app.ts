@@ -44,7 +44,9 @@ import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
 import { createRunScheduler, type RunScheduler } from "./runs.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
-import { openStore, type Store } from "./store.ts";
+import type { Store } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { openSqliteStore } from "./store-sqlite.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -60,9 +62,8 @@ const defaultLimits: Limits = {
 
 export type AppOptions = {
 	dataDir: string;
-	databaseUrl: string;
 	runners: Runners;
-	mode?: ServerMode;
+	mode: ServerMode;
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
@@ -86,12 +87,6 @@ const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
 
 const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
 
-const sharedOnThisComputer: ServerMode = {
-	kind: "shared",
-	host: "127.0.0.1",
-	publicUrl: undefined,
-};
-
 type Services = {
 	store: Store;
 	rooms: Rooms;
@@ -108,6 +103,7 @@ type Services = {
 };
 
 type Served = {
+	store: Store;
 	listen: PupaApp["listen"];
 	setupCode: string | undefined;
 	localComputer: LocalComputer | undefined;
@@ -141,51 +137,79 @@ const localPerson = async (
 	return user;
 };
 
-// The one place a mode becomes behavior. Routes both modes share are
-// mounted by build; these are each mode's own.
+const closingOnFailure = async (
+	store: Store,
+	rest: () => Promise<Omit<Served, "store">>,
+): Promise<Served> => {
+	try {
+		return { store, ...(await rest()) };
+	} catch (error) {
+		await store.close();
+		throw error;
+	}
+};
+
+// The one place a mode becomes behavior: its database, where it listens,
+// and its own routes. Routes both modes share are mounted by build.
 const serve = async (
 	mode: ServerMode,
-	{ store, passwords, log }: Pick<Services, "store" | "passwords" | "log">,
+	{
+		dataDir,
+		passwords,
+		log,
+		onLockLost,
+	}: {
+		dataDir: string;
+		passwords: Passwords;
+		log: Logger;
+		onLockLost: () => void;
+	},
 ): Promise<Served> => {
 	switch (mode.kind) {
 		case "shared": {
-			const setupCode =
-				reachableFromOtherComputers(mode.host, mode.publicUrl) &&
-				!(await store.hasUsers())
-					? newSetupCode()
-					: undefined;
-			if (setupCode !== undefined) {
-				log.info("server.setup_code", {
-					code: setupCode,
-					hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
-				});
-			}
-			return {
-				listen: { host: mode.host, publicUrl: mode.publicUrl },
-				setupCode,
-				localComputer: undefined,
-				routes: (app, services) => {
-					accountRoutes(app, services);
-					inviteRoutes(app, services);
-					userRoutes(app, services);
-					addMachineRoutes(app, services);
-				},
-			};
+			const store = await openPostgresStore(mode.databaseUrl, { onLockLost });
+			return closingOnFailure(store, async () => {
+				const setupCode =
+					reachableFromOtherComputers(mode.host, mode.publicUrl) &&
+					!(await store.hasUsers())
+						? newSetupCode()
+						: undefined;
+				if (setupCode !== undefined) {
+					log.info("server.setup_code", {
+						code: setupCode,
+						hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
+					});
+				}
+				return {
+					listen: { host: mode.host, publicUrl: mode.publicUrl },
+					setupCode,
+					localComputer: undefined,
+					routes: (app, services) => {
+						accountRoutes(app, services);
+						inviteRoutes(app, services);
+						userRoutes(app, services);
+						addMachineRoutes(app, services);
+					},
+				};
+			});
 		}
 		case "local": {
-			const person = await localPerson(store, passwords, log, mode.person);
-			return {
-				listen: { host: "127.0.0.1", publicUrl: undefined },
-				setupCode: undefined,
-				localComputer: createLocalComputer({
-					...mode.computer,
-					store,
-					log,
-					owner: person,
-				}),
-				routes: (app, { sessions }) =>
-					entryRoutes(app, { sessions, person, entryKey: mode.entryKey }),
-			};
+			const store = await openSqliteStore(join(dataDir, "pupa.sqlite"));
+			return closingOnFailure(store, async () => {
+				const person = await localPerson(store, passwords, log, mode.person);
+				return {
+					listen: { host: "127.0.0.1", publicUrl: undefined },
+					setupCode: undefined,
+					localComputer: createLocalComputer({
+						...mode.computer,
+						store,
+						log,
+						owner: person,
+					}),
+					routes: (app, { sessions }) =>
+						entryRoutes(app, { sessions, person, entryKey: mode.entryKey }),
+				};
+			});
 		}
 		default: {
 			const _exhaustive: never = mode;
@@ -203,13 +227,17 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 			options.onDatabaseLockLost?.();
 		},
 	};
-	const store = await openStore(options.databaseUrl, {
+	const passwords = options.passwords ?? createPasswords(limits.hashing);
+	const served = await serve(options.mode, {
+		dataDir: options.dataDir,
+		passwords,
+		log,
 		onLockLost: () => lost.stop(),
 	});
 	try {
-		return await build(options, log, limits, store, lost);
+		return await build(options, log, limits, passwords, served, lost);
 	} catch (error) {
-		await store.close();
+		await served.store.close();
 		throw error;
 	}
 };
@@ -218,9 +246,11 @@ const build = async (
 	options: AppOptions,
 	log: Logger,
 	limits: Limits,
-	store: Awaited<ReturnType<typeof openStore>>,
+	passwords: Passwords,
+	served: Served,
 	lost: { stop: () => void },
 ): Promise<PupaApp> => {
+	const { store } = served;
 	const rooms: Rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
@@ -233,9 +263,6 @@ const build = async (
 		log,
 	});
 	const closing = new AbortController();
-	const mode = options.mode ?? sharedOnThisComputer;
-	const passwords = options.passwords ?? createPasswords(limits.hashing);
-	const served = await serve(mode, { store, passwords, log });
 	const guard = createGuard(served.listen.publicUrl);
 	const services: Services = {
 		store,
@@ -343,7 +370,7 @@ const build = async (
 		}),
 	);
 
-	sessionRoutes(app, { ...services, mode: mode.kind });
+	sessionRoutes(app, { ...services, mode: options.mode.kind });
 	deliveryRoutes(app, services);
 	machineRoutes(app, services);
 	served.routes(app, services);

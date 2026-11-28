@@ -68,16 +68,6 @@ const writePayload = (dir: string) => {
 		],
 		{ cwd: dir },
 	);
-	// The skipped install scripts include the Postgres build's library links.
-	// Make them now, before signing, so the app never writes into itself.
-	run("node", [
-		join(
-			dir,
-			"node_modules/@embedded-postgres",
-			`darwin-${process.arch}`,
-			"scripts/hydrate-symlinks.js",
-		),
-	]);
 };
 
 const dropAsarIntegrity = (plist: string) => {

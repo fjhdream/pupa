@@ -7,8 +7,7 @@ import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import { newToken } from "../server/auth.ts";
 import { entryUrl } from "../server/routes/session.ts";
-import { type RunningServer, startServer } from "../server/start.ts";
-import { openLocalDatabase } from "./database.ts";
+import { startServer } from "../server/start.ts";
 
 export type LocalPupa = {
 	url: string;
@@ -52,42 +51,31 @@ export const startLocal = async ({
 	personName: string;
 	log: Logger;
 }): Promise<LocalPupa> => {
-	const database = await openLocalDatabase({ dataDir, log });
 	const entryKey = newToken.entry();
-	let server: RunningServer;
-	try {
-		server = await startServer({
-			dataDir,
-			databaseUrl: database.url,
-			port,
-			runners,
-			log,
-			web: { root: webDir },
-			mode: {
-				kind: "local",
-				person: { displayName: personName },
-				entryKey,
-				computer: {
-					bindingDir: join(dataDir, "machine"),
-					workspaceDir,
-					machineName,
-					connect: linkLocalMachine({
-						runners,
-						...(probe === undefined ? {} : { probe }),
-					}),
-				},
+	const server = await startServer({
+		dataDir,
+		port,
+		runners,
+		log,
+		web: { root: webDir },
+		mode: {
+			kind: "local",
+			person: { displayName: personName },
+			entryKey,
+			computer: {
+				bindingDir: join(dataDir, "machine"),
+				workspaceDir,
+				machineName,
+				connect: linkLocalMachine({
+					runners,
+					...(probe === undefined ? {} : { probe }),
+				}),
 			},
-		});
-	} catch (error) {
-		await database.stop();
-		throw error;
-	}
+		},
+	});
 	return {
 		url: server.url,
 		entryUrl: entryUrl(server.url, entryKey),
-		close: async () => {
-			await server.close();
-			await database.stop();
-		},
+		close: server.close,
 	};
 };

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,6 @@ import {
 	expectSignedInHere,
 	networkAddress,
 	noNetworkAddress,
-	postgresFor,
 	readyButton,
 	sharedOnlyRequests,
 	statusFromPage,
@@ -114,17 +113,14 @@ const Printed = z.object({
 });
 
 let pupa: Started;
-let local: z.infer<typeof Printed> & { dataDirs: string[] };
+let local: z.infer<typeof Printed>;
 
 test.beforeAll(async () => {
 	pupa = start(harness, ownEnvironment());
 	const printed = Printed.parse(
 		JSON.parse(await pupa.line((line) => line.startsWith('{"url"'))),
 	);
-	local = {
-		...printed,
-		dataDirs: [printed.dataDir, realpathSync(printed.dataDir)],
-	};
+	local = printed;
 });
 
 test.afterAll(async () => {
@@ -194,10 +190,18 @@ test("there is no setup, sign-in, password, users, invites or new machine, even 
 	}
 });
 
-test("stopping it stops the database it started", async () => {
-	expect(postgresFor(local.dataDirs)).toHaveLength(1);
-	await stop(pupa);
-	expect(postgresFor(local.dataDirs)).toEqual([]);
+test("it keeps its data in one SQLite file in its data folder, and a second Pupa on that folder is refused", async () => {
+	expect(existsSync(join(local.dataDir, "pupa.sqlite"))).toBe(true);
+	const second = start(
+		localMain,
+		ownEnvironment({
+			PUPA_DATA_DIR: local.dataDir,
+			PORT: String(await freePort()),
+		}),
+	);
+	expect(await once(second.child, "close")).toEqual([1, null]);
+	expect(second.output()).toContain('"local.data_in_use"');
+	expect(second.output()).not.toContain('"local.open"');
 });
 
 test.describe("pnpm local's server program", () => {
@@ -221,10 +225,9 @@ test.describe("pnpm local's server program", () => {
 			expect(new URL(opened.url).origin).toBe(`http://127.0.0.1:${port}`);
 			await page.goto(opened.url);
 			await expectSignedInHere(page);
-			expect(postgresFor([dataDir, realpathSync(dataDir)])).toHaveLength(1);
+			expect(existsSync(join(dataDir, "pupa.sqlite"))).toBe(true);
 		} finally {
 			await stop(started);
-			expect(postgresFor([dataDir, realpathSync(dataDir)])).toEqual([]);
 			rmSync(dataDir, { recursive: true, force: true });
 		}
 	});

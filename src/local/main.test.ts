@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
-import { createLogger } from "../runtime/log.ts";
-import { openLocalDatabase } from "./database.ts";
+import { openSqliteStore } from "../server/store-sqlite.ts";
 
 const entry = fileURLToPath(new URL("./main.ts", import.meta.url));
 const tempDirs: string[] = [];
@@ -66,15 +65,6 @@ const launch = (environment: Record<string, string>) => {
 	return { child, lines, printed: () => printed };
 };
 
-const isAlive = (pid: number) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-};
-
 test("pnpm local's entry starts with no DATABASE_URL and logs a link that signs this computer's person in", async (t) => {
 	const dataDir = tempDir();
 	const running = launch({
@@ -111,15 +101,10 @@ test("pnpm local's entry starts with no DATABASE_URL and logs a link that signs 
 	assert.ok(session.state === "signed-in");
 	assert.equal(session.mode, "local");
 
-	const postmaster = Number(
-		readFileSync(join(dataDir, "postgres", "postmaster.pid"), "utf8").split(
-			"\n",
-		)[0],
-	);
 	running.child.kill("SIGTERM");
 	const [code] = await once(running.child, "exit");
 	assert.equal(code, 0);
-	assert.equal(isAlive(postmaster), false);
+	assert.equal(existsSync(join(dataDir, "pupa.sqlite")), true);
 	assert.equal(running.printed().includes("pmt_"), false);
 });
 
@@ -143,11 +128,8 @@ test("pnpm local's entry refuses a database URL with one line that names it", as
 
 test("pnpm local's entry refuses a data folder another Pupa is using", async (t) => {
 	const dataDir = tempDir();
-	const holder = await openLocalDatabase({
-		dataDir,
-		log: createLogger(() => {}),
-	});
-	t.after(() => holder.stop());
+	const holder = await openSqliteStore(join(dataDir, "pupa.sqlite"));
+	t.after(() => holder.close());
 
 	const line = await refusal({
 		PUPA_DATA_DIR: dataDir,

@@ -11,9 +11,6 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.21)
-      embedded-postgres:
-        specifier: 19.0.0-beta.20
-        version: 19.0.0-beta.20
       hono:
         specifier: ^4.13.21
         version: 4.13.21
@@ -39,6 +36,9 @@ importers:
       electron:
         specifier: 45.4.1
         version: 45.4.1
+      embedded-postgres:
+        specifier: 19.0.0-beta.20
+        version: 19.0.0-beta.20
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

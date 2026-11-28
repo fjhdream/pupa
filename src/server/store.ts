@@ -1,8 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import pg from "pg";
 import { z } from "zod";
 import {
 	EventEnvelope,
@@ -20,14 +18,6 @@ import {
 	type User,
 } from "../../packages/contract/src/web-api.ts";
 import { readStoredEvent } from "./stored-event.ts";
-
-// Rooms, the run scheduler, and machine connections live in this process.
-// The lock is held on a dedicated connection until the process exits, so a
-// second server cannot share the database and diverge from that memory.
-const advisoryLockKey1 = 1_482_186_561;
-const advisoryLockKey2 = 1;
-
-const migrationsDir = fileURLToPath(new URL("./migrations/", import.meta.url));
 
 export type Account = { user: User; passwordHash: string };
 
@@ -60,7 +50,10 @@ const UserRow = z
 		email: Email,
 		display_name: DisplayName,
 		password_hash: z.string(),
-		is_admin: z.boolean(),
+		// SQLite keeps a boolean as 0 or 1.
+		is_admin: z
+			.union([z.boolean(), z.literal(0), z.literal(1)])
+			.transform(Boolean),
 	})
 	.transform(
 		(row): Account => ({
@@ -162,7 +155,7 @@ export class DatabaseInUseError extends Error {
 	readonly database: string;
 
 	constructor(database: string) {
-		super(`Another process holds the PostgreSQL database ${database}.`);
+		super(`Another process holds the database ${database}.`);
 		this.database = database;
 	}
 }
@@ -171,18 +164,9 @@ export class DatabaseLockLostError extends Error {
 	override name = "DatabaseLockLostError";
 
 	constructor() {
-		super("The PostgreSQL advisory lock connection closed.");
+		super("This server no longer holds the database's lock.");
 	}
 }
-
-export const databaseName = (databaseUrl: string) => {
-	try {
-		const name = new URL(databaseUrl).pathname.replace(/^\//, "");
-		return name === "" ? "postgres" : decodeURIComponent(name);
-	} catch {
-		return "postgres";
-	}
-};
 
 type Session = {
 	tokenHash: string;
@@ -237,99 +221,75 @@ export type Store = {
 const userColumns =
 	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
 
-const migrations = () =>
-	readdirSync(migrationsDir)
+// One connection's worth of SQL, written with $1, $2… placeholders.
+export type Sql = {
+	query(
+		sql: string,
+		params?: readonly unknown[],
+	): Promise<{ rows: unknown[]; changes: number }>;
+	// Runs a script of several statements that take no parameters.
+	script(sql: string): Promise<void>;
+};
+
+// What the Postgres and SQLite stores each provide. The store's own logic,
+// its SQL included, is written once against it.
+export type Database = Sql & {
+	// Holds one connection for a transaction.
+	hold<T>(work: (sql: Sql) => Promise<T>): Promise<T>;
+	lockLost(): boolean;
+	close(): Promise<void>;
+};
+
+const migrationsOf = (dir: string) =>
+	readdirSync(dir)
 		.filter((name) => /^\d+_.*\.sql$/.test(name))
 		.sort()
 		.map((name) => ({
 			version: Number(name.split("_")[0]),
-			sql: readFileSync(join(migrationsDir, name), "utf8"),
+			sql: readFileSync(join(dir, name), "utf8"),
 		}));
 
-const migrate = async (client: pg.PoolClient | pg.Client) => {
-	await client.query(`
+const VersionRow = z.object({ version: z.number() });
+
+export const migrate = async (sql: Sql, dir: string) => {
+	await sql.script(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version integer PRIMARY KEY,
 			applied_at text NOT NULL
 		)
 	`);
 	const applied = new Set(
-		(
-			await client.query<{ version: number }>(
-				"SELECT version FROM schema_migrations",
-			)
-		).rows.map((row) => row.version),
+		(await sql.query("SELECT version FROM schema_migrations")).rows.map(
+			(row) => VersionRow.parse(row).version,
+		),
 	);
-	for (const migration of migrations()) {
+	for (const migration of migrationsOf(dir)) {
 		if (applied.has(migration.version)) continue;
-		await client.query("BEGIN");
+		await sql.script("BEGIN");
 		try {
-			await client.query(migration.sql);
-			await client.query(
+			await sql.script(migration.sql);
+			await sql.query(
 				"INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
 				[migration.version, new Date().toISOString()],
 			);
-			await client.query("COMMIT");
+			await sql.script("COMMIT");
 		} catch (error) {
-			await client.query("ROLLBACK");
+			await sql.script("ROLLBACK");
 			throw error;
 		}
 	}
 };
 
-type Transaction = { client: pg.PoolClient; depth: number };
+type Transaction = { sql: Sql; depth: number };
 
-export const openStore = async (
-	databaseUrl: string,
-	options?: { onLockLost?: () => void },
-): Promise<Store> => {
-	const pool = new pg.Pool({
-		connectionString: databaseUrl,
-		max: 10,
-		application_name: "pupa",
-	});
-	pool.on("error", () => undefined);
-	const lock = new pg.Client({
-		connectionString: databaseUrl,
-		application_name: "pupa-lock",
-	});
-	const release = async () => {
-		await lock.end().catch(() => undefined);
-		await pool.end().catch(() => undefined);
-	};
-	try {
-		await lock.connect();
-		const locked = await lock.query<{ locked: boolean }>(
-			"SELECT pg_try_advisory_lock($1, $2) AS locked",
-			[advisoryLockKey1, advisoryLockKey2],
-		);
-		if (locked.rows[0]?.locked !== true) {
-			throw new DatabaseInUseError(databaseName(databaseUrl));
-		}
-		await migrate(lock);
-	} catch (error) {
-		await release();
-		throw error;
-	}
-
+export const storeOver = (database: Database): Store => {
 	const tx = new AsyncLocalStorage<Transaction>();
 	const entered = new AsyncLocalStorage<true>();
 	let tail: Promise<void> = Promise.resolve();
 	let closed = false;
-	let lockLost = false;
-
-	const noteLockLost = () => {
-		if (closed || lockLost) return;
-		lockLost = true;
-		queueMicrotask(() => {
-			options?.onLockLost?.();
-		});
-	};
-	lock.on("error", noteLockLost);
-	lock.on("end", noteLockLost);
 
 	const exclusive = <T>(work: () => Promise<T>): Promise<T> => {
-		if (lockLost) return Promise.reject(new DatabaseLockLostError());
+		if (database.lockLost()) return Promise.reject(new DatabaseLockLostError());
 		if (entered.getStore() === true) return work();
 		const run = tail.then(() => entered.run(true, work));
 		tail = run.then(
@@ -340,11 +300,8 @@ export const openStore = async (
 	};
 
 	const query = (sql: string, params: unknown[] = []) => {
-		if (lockLost) return Promise.reject(new DatabaseLockLostError());
-		const current = tx.getStore();
-		return current === undefined
-			? pool.query(sql, params)
-			: current.client.query(sql, params);
+		if (database.lockLost()) return Promise.reject(new DatabaseLockLostError());
+		return (tx.getStore()?.sql ?? database).query(sql, params);
 	};
 
 	const one = async <T>(
@@ -363,7 +320,7 @@ export const openStore = async (
 	): Promise<T[]> => (await query(sql, params)).rows.map(parse);
 
 	const changed = async (sql: string, params: unknown[]) =>
-		((await query(sql, params)).rowCount ?? 0) > 0;
+		(await query(sql, params)).changes > 0;
 
 	const transaction = <T>(work: () => Promise<T>): Promise<T> =>
 		exclusive(async () => {
@@ -372,35 +329,31 @@ export const openStore = async (
 				const name = `pupa_${current.depth}`;
 				current.depth += 1;
 				try {
-					await current.client.query(`SAVEPOINT ${name}`);
+					await current.sql.script(`SAVEPOINT ${name}`);
 					try {
 						const result = await work();
-						await current.client.query(`RELEASE SAVEPOINT ${name}`);
+						await current.sql.script(`RELEASE SAVEPOINT ${name}`);
 						return result;
 					} catch (error) {
-						await current.client.query(`ROLLBACK TO SAVEPOINT ${name}`);
-						await current.client.query(`RELEASE SAVEPOINT ${name}`);
+						await current.sql.script(`ROLLBACK TO SAVEPOINT ${name}`);
+						await current.sql.script(`RELEASE SAVEPOINT ${name}`);
 						throw error;
 					}
 				} finally {
 					current.depth -= 1;
 				}
 			}
-			const client = await pool.connect();
-			const state: Transaction = { client, depth: 0 };
-			try {
-				await client.query("BEGIN");
+			return database.hold(async (sql) => {
+				await sql.script("BEGIN");
 				try {
-					const result = await tx.run(state, work);
-					await client.query("COMMIT");
+					const result = await tx.run({ sql, depth: 0 }, work);
+					await sql.script("COMMIT");
 					return result;
 				} catch (error) {
-					await client.query("ROLLBACK");
+					await sql.script("ROLLBACK");
 					throw error;
 				}
-			} finally {
-				client.release();
-			}
+			});
 		});
 
 	return {
@@ -408,7 +361,8 @@ export const openStore = async (
 		hasUsers: () =>
 			exclusive(async () => {
 				const count = CountRow.parse(
-					(await query("SELECT count(*)::int AS count FROM users")).rows[0],
+					(await query("SELECT CAST(count(*) AS integer) AS count FROM users"))
+						.rows[0],
 				).count;
 				return count > 0;
 			}),
@@ -631,7 +585,7 @@ export const openStore = async (
 		close: async () => {
 			if (closed) return;
 			closed = true;
-			await release();
+			await database.close();
 		},
 	};
 };

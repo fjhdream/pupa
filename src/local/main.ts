@@ -4,7 +4,7 @@ import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { createCodexRunner } from "../runtime/runners/codex.ts";
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { ConfigError, loadConfig } from "../server/config.ts";
-import { LocalDataInUseError } from "./database.ts";
+import { DatabaseInUseError } from "../server/store.ts";
 import { namesOfThisComputer, startLocal } from "./start.ts";
 
 const log = createLogger();
@@ -56,7 +56,7 @@ const start = async () => {
 			log,
 		});
 	} catch (error) {
-		if (error instanceof LocalDataInUseError) {
+		if (error instanceof DatabaseInUseError) {
 			return refuseToStart("local.data_in_use", {
 				dataDir,
 				hint: "Another Pupa is using this data folder. Quit it, or set PUPA_DATA_DIR to another folder.",

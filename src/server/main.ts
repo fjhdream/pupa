@@ -35,13 +35,7 @@ const readConfig = async () => {
 	}
 };
 
-const {
-	isolation,
-	webDir,
-	port,
-	dataDir,
-	mode: { databaseUrl, ...mode },
-} = await readConfig();
+const { isolation, webDir, port, dataDir, mode } = await readConfig();
 
 // pnpm dev serves the page through Vite, so an unbuilt dist/web is normal
 // there and the server answers only /api. A folder PUPA_WEB_DIR names is
@@ -59,7 +53,6 @@ const start = async () => {
 		return await startServer({
 			port,
 			dataDir,
-			databaseUrl,
 			mode,
 			...(web === undefined ? {} : { web }),
 			runners: { "claude-code": createClaudeCodeRunner(isolation) },

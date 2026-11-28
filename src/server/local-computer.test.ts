@@ -22,7 +22,6 @@ import {
 } from "./local-computer.ts";
 import { entryUrl } from "./routes/session.ts";
 import { startServer } from "./start.ts";
-import { createTestDatabase } from "./test-postgres.ts";
 import {
 	type Client,
 	clientAt,
@@ -44,15 +43,10 @@ const computer = (root: string): LocalComputerConfig => ({
 	}),
 });
 
-const startLocalServer = async (
-	root: string,
-	databaseUrl: string,
-	lines: string[],
-) => {
+const startLocalServer = async (root: string, lines: string[]) => {
 	const entryKey = newToken.entry();
 	const server = await startServer({
 		dataDir: join(root, "data"),
-		databaseUrl,
 		port: 0,
 		runners: { "claude-code": createScriptedRunner() },
 		log: createLogger((line) => {
@@ -123,8 +117,7 @@ const staysEmpty = async (api: Client) => {
 test("this computer connects when the local server starts, before anyone signs in, and again after a restart", async (t) => {
 	const root = tempDir();
 	const lines: string[] = [];
-	const databaseUrl = await createTestDatabase();
-	const server = await startLocalServer(root, databaseUrl, lines);
+	const server = await startLocalServer(root, lines);
 	t.after(() => server.close());
 
 	await eventually(
@@ -143,7 +136,7 @@ test("this computer connects when the local server starts, before anyone signs i
 	);
 
 	await server.close();
-	const restarted = await startLocalServer(root, databaseUrl, lines);
+	const restarted = await startLocalServer(root, lines);
 	t.after(() => restarted.close());
 	const again = await restarted.enter();
 	const reused = await readyMachine(again);
@@ -158,11 +151,7 @@ test("this computer connects when the local server starts, before anyone signs i
 test("revoking this computer offers the reconnect button, which adds a new machine", async (t) => {
 	const root = tempDir();
 	const lines: string[] = [];
-	const server = await startLocalServer(
-		root,
-		await createTestDatabase(),
-		lines,
-	);
+	const server = await startLocalServer(root, lines);
 	t.after(() => server.close());
 	const api = await server.enter();
 	const first = await readyMachine(api);
@@ -198,8 +187,7 @@ test("revoking this computer offers the reconnect button, which adds a new machi
 test("a revoked computer stays revoked across a restart until the person reconnects it", async (t) => {
 	const root = tempDir();
 	const lines: string[] = [];
-	const databaseUrl = await createTestDatabase();
-	const server = await startLocalServer(root, databaseUrl, lines);
+	const server = await startLocalServer(root, lines);
 	t.after(() => server.close());
 	const api = await server.enter();
 	const machine = await readyMachine(api);
@@ -207,7 +195,7 @@ test("a revoked computer stays revoked across a restart until the person reconne
 	await eventually(() => reconnectNeeded(api), "the machine is revoked");
 
 	await server.close();
-	const restarted = await startLocalServer(root, databaseUrl, lines);
+	const restarted = await startLocalServer(root, lines);
 	t.after(() => restarted.close());
 	const again = await restarted.enter();
 	assert.equal(await reconnectNeeded(again), true);
@@ -219,8 +207,7 @@ test("a revoked computer stays revoked across a restart until the person reconne
 test("an unreadable credential does not add another machine", async (t) => {
 	const root = tempDir();
 	const lines: string[] = [];
-	const databaseUrl = await createTestDatabase();
-	const server = await startLocalServer(root, databaseUrl, lines);
+	const server = await startLocalServer(root, lines);
 	t.after(() => server.close());
 	const api = await server.enter();
 	const machine = await readyMachine(api);
@@ -230,7 +217,7 @@ test("an unreadable credential does not add another machine", async (t) => {
 		mode: 0o600,
 	});
 
-	const restarted = await startLocalServer(root, databaseUrl, lines);
+	const restarted = await startLocalServer(root, lines);
 	t.after(() => restarted.close());
 	const again = await restarted.enter();
 	const until = Date.now() + 1_000;

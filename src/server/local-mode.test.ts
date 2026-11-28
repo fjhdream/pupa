@@ -11,7 +11,6 @@ import {
 import { type EntryKey, newToken } from "./auth.ts";
 import type { ServerMode } from "./mode.ts";
 import { entryUrl } from "./routes/session.ts";
-import { createTestDatabase } from "./test-postgres.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -73,9 +72,9 @@ const signedInUser = async (
 };
 
 test("a local server never asks for setup and signs its one person in only through the entry link", async (t) => {
-	const databaseUrl = await createTestDatabase();
+	const dataDir = tempDir();
 	const key = newToken.entry();
-	const pupa = await startPupa({ databaseUrl, mode: local(key) });
+	const pupa = await startPupa({ dataDir, mode: local(key) });
 	t.after(() => pupa.close());
 
 	assert.deepEqual(
@@ -106,7 +105,7 @@ test("a local server never asks for setup and signs its one person in only throu
 
 	await pupa.close();
 	const nextKey = newToken.entry();
-	const restarted = await startPupa({ databaseUrl, mode: local(nextKey) });
+	const restarted = await startPupa({ dataDir, mode: local(nextKey) });
 	t.after(() => restarted.close());
 	assert.equal((await enter(restarted, key)).headers.get("set-cookie"), null);
 	assert.equal((await signedInUser(restarted, cookie)).id, person.id);

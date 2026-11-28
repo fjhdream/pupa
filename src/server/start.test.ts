@@ -9,12 +9,8 @@ import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { startServer } from "./start.ts";
-import {
-	DatabaseInUseError,
-	DatabaseLockLostError,
-	databaseName,
-	openStore,
-} from "./store.ts";
+import { DatabaseInUseError, DatabaseLockLostError } from "./store.ts";
+import { databaseName, openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase, testAdminUrl } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
@@ -47,9 +43,8 @@ const start = async (
 ) =>
 	startServer({
 		dataDir,
-		databaseUrl: await databaseUrl,
 		port,
-		mode: { kind: "shared", host, publicUrl },
+		mode: { kind: "shared", databaseUrl: await databaseUrl, host, publicUrl },
 		runners: { "claude-code": createScriptedRunner() },
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
@@ -160,7 +155,7 @@ const terminateLock = async (databaseUrl: string) => {
 test("losing the advisory lock refuses later reads and stops the server", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	let lost = false;
-	const store = await openStore(databaseUrl, {
+	const store = await openPostgresStore(databaseUrl, {
 		onLockLost: () => {
 			lost = true;
 		},

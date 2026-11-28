@@ -1,6 +1,5 @@
 // What a person on this computer, and another computer on its network,
 // observe of a Pupa running in local mode: the desktop app or pnpm local.
-import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { hostname, networkInterfaces, userInfo } from "node:os";
@@ -182,16 +181,3 @@ export const chatWithBothAgents = async (page: Page) => {
 	await expect(codex).toBeVisible();
 	await expect(codex.getByText("Codex", { exact: true })).toBeVisible();
 };
-
-// The PostgreSQL servers running a cluster in one of these data folders.
-export const postgresFor = (dataDirs: readonly string[]) =>
-	execFileSync("ps", ["-A", "-ww", "-o", "pid=,command="], {
-		encoding: "utf8",
-	})
-		.split("\n")
-		.filter(
-			(line) =>
-				/\/postgres -D /.test(line) &&
-				dataDirs.some((dir) => line.includes(`-D ${dir}/postgres `)),
-		)
-		.map((line) => Number(line.trim().split(/\s+/)[0]));

@@ -76,7 +76,12 @@ const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
 const server = await startServer({
 	dataDir,
-	databaseUrl,
+	mode: {
+		kind: "shared",
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
+	},
 	port: 0,
 	runners: {
 		"claude-code": createClaudeCodeRunner({

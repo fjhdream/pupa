@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -26,14 +26,13 @@ import {
 	networkAddress,
 	noNetworkAddress,
 	personName,
-	postgresFor,
 	readyButton,
 	sharedOnlyRequests,
 	statusFromPage,
 	statusUnderHost,
 } from "./this-computer.ts";
 
-type Profile = { dir: string; dataDirs: string[] };
+type Profile = { dir: string };
 type Launched = { app: ElectronApplication; child: ChildProcess };
 
 let desktop: Launched;
@@ -48,11 +47,7 @@ const logOf = () => readFileSync(join(shared.dir, "logs", "pupa.log"), "utf8");
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
 const createProfile = (prefix: string): Profile => {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
-	return {
-		dir,
-		dataDirs: [join(dir, "data"), join(realpathSync(dir), "data")],
-	};
+	return { dir: mkdtempSync(join(tmpdir(), prefix)) };
 };
 
 const removeProfile = (profile: Profile) =>
@@ -121,11 +116,8 @@ test("the first window opens straight into Pupa as this computer's user, with no
 	expect(log).not.toContain("pmt_");
 });
 
-test("it never uses the remote DATABASE_URL it was given and runs its own database inside the profile", async () => {
-	expect(existsSync(join(shared.dir, "data", "postgres", "PG_VERSION"))).toBe(
-		true,
-	);
-	expect(postgresFor(shared.dataDirs)).toHaveLength(1);
+test("it never uses the remote DATABASE_URL it was given and keeps its data in one SQLite file inside the profile", async () => {
+	expect(existsSync(join(shared.dir, "data", "pupa.sqlite"))).toBe(true);
 	expect(logOf()).not.toContain("db.example.invalid");
 });
 
@@ -436,8 +428,7 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 	expect(new URL(window.url()).origin).toBe(origin);
 });
 
-// Each start gets a profile of its own, and every app started is quit, so
-// no database outlives the test.
+// Each start gets a profile of its own, and every app started is quit.
 const withProfile = async (
 	prefix: string,
 	body: (open: () => Promise<Launched & { page: Page }>) => Promise<void>,
@@ -455,7 +446,6 @@ const withProfile = async (
 		await body(open);
 	} finally {
 		for (const started of launched) await close(started);
-		expect(postgresFor(profile.dataDirs)).toEqual([]);
 		await removeProfile(profile);
 	}
 };
@@ -512,10 +502,4 @@ test("quitting during a run ends the run, and the next start opens the same room
 		);
 		await quit(second);
 	});
-});
-
-test("quitting the app stops the database it started", async () => {
-	expect(postgresFor(shared.dataDirs)).toHaveLength(1);
-	await quit(desktop);
-	expect(postgresFor(shared.dataDirs)).toEqual([]);
 });
