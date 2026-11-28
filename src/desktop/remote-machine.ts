@@ -1,0 +1,297 @@
+import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import { MachineId, UserId } from "../../packages/contract/src/ids.ts";
+import { MachineToken } from "../../packages/contract/src/machine-api.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
+import {
+	CreatedMachine,
+	paths,
+	Session,
+} from "../../packages/contract/src/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
+import type { LocalMachineLink } from "../server/local-computer.ts";
+
+const CredentialFile = z.object({
+	userId: UserId,
+	machineId: MachineId,
+	token: MachineToken,
+	revoked: z.boolean(),
+});
+
+type Credential = z.infer<typeof CredentialFile>;
+
+const tokenText = /\bpmt_[A-Za-z0-9_-]{43}\b/g;
+
+const loggedError = (error: unknown) => {
+	if (!(error instanceof Error)) return { name: "Error", message: "unknown" };
+	return {
+		name: error.name,
+		message: error.message.replace(tokenText, "pmt_…"),
+	};
+};
+
+const sessionCookie = "pupa_session";
+
+export type RemoteMachineEnd =
+	| "stopped"
+	| "token-rejected"
+	| "replaced"
+	| "signed-out";
+
+const readJson = async (response: Response): Promise<unknown> => {
+	const text = await response.text();
+	if (text === "") return null;
+	return JSON.parse(text) as unknown;
+};
+
+const signedInUser = async (
+	serverUrl: string,
+	cookie: string,
+	fetchImpl: typeof fetch,
+): Promise<UserId | undefined> => {
+	if (cookie === "") return undefined;
+	const response = await fetchImpl(new URL(paths.session, serverUrl), {
+		headers: { ...versionHeaders("web"), cookie },
+		redirect: "error",
+	});
+	if (!response.ok) return undefined;
+	const session = Session.safeParse(await readJson(response));
+	return session.success && session.data.state === "signed-in"
+		? session.data.user.id
+		: undefined;
+};
+
+const writeCredential = (file: string, credential: Credential) => {
+	const directory = dirname(file);
+	mkdirSync(directory, { recursive: true });
+	chmodSync(directory, 0o700);
+	const temporary = join(
+		directory,
+		`.${credential.userId}.${randomBytes(8).toString("hex")}.tmp`,
+	);
+	writeFileSync(temporary, `${JSON.stringify(credential)}\n`, { mode: 0o600 });
+	try {
+		renameSync(temporary, file);
+	} catch (error) {
+		try {
+			unlinkSync(temporary);
+		} catch {}
+		throw error;
+	}
+	chmodSync(file, 0o600);
+};
+
+const readCredential = (
+	file: string,
+	userId: UserId,
+): Credential | "missing" | "unreadable" => {
+	let text: string;
+	try {
+		text = readFileSync(file, "utf8");
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		return code === "ENOENT" ? "missing" : "unreadable";
+	}
+	try {
+		const parsed = CredentialFile.safeParse(JSON.parse(text));
+		if (!parsed.success || parsed.data.userId !== userId) return "unreadable";
+		return parsed.data;
+	} catch {
+		return "unreadable";
+	}
+};
+
+const mint = async (
+	serverUrl: string,
+	cookie: string,
+	machineName: string,
+	file: string,
+	userId: UserId,
+	fetchImpl: typeof fetch,
+	log: Logger,
+): Promise<Credential | undefined> => {
+	const response = await fetchImpl(new URL(paths.machines, serverUrl), {
+		method: "POST",
+		headers: {
+			...versionHeaders("web"),
+			cookie,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ name: machineName }),
+		redirect: "error",
+	});
+	if (response.status !== 201) {
+		log.error("desktop.machine_failed", { status: response.status });
+		return undefined;
+	}
+	const created = CreatedMachine.safeParse(await readJson(response));
+	if (!created.success) {
+		log.error("desktop.machine_failed", { status: response.status });
+		return undefined;
+	}
+	const credential: Credential = {
+		userId,
+		machineId: created.data.machine.id,
+		token: created.data.token,
+		revoked: false,
+	};
+	try {
+		writeCredential(file, credential);
+	} catch (error) {
+		log.error("desktop.machine_failed", {
+			machineId: credential.machineId,
+			error: loggedError(error),
+		});
+		await fetchImpl(new URL(paths.machine(credential.machineId), serverUrl), {
+			method: "DELETE",
+			headers: {
+				...versionHeaders("web"),
+				cookie,
+				"content-type": "application/json",
+			},
+			redirect: "error",
+		}).catch(() => undefined);
+		return undefined;
+	}
+	log.info("desktop.machine_created", { machineId: credential.machineId });
+	return credential;
+};
+
+export const connectRemoteMachine = async ({
+	serverUrl,
+	cookie,
+	machineName,
+	workspaceDir,
+	bindingDir,
+	log,
+	signal,
+	connect,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	cookie: string;
+	machineName: string;
+	workspaceDir: string;
+	bindingDir: string;
+	log: Logger;
+	signal: AbortSignal;
+	connect: LocalMachineLink;
+	fetch?: typeof fetch;
+}): Promise<RemoteMachineEnd> => {
+	const userId = await signedInUser(serverUrl, cookie, fetchImpl);
+	if (userId === undefined || signal.aborted) return "signed-out";
+	const file = join(bindingDir, `${userId}.json`);
+	mkdirSync(workspaceDir, { recursive: true });
+
+	const usable = async (): Promise<Credential | undefined> => {
+		const read = readCredential(file, userId);
+		if (read === "unreadable") {
+			log.error("desktop.credential_unreadable", { path: file });
+			return undefined;
+		}
+		if (read !== "missing" && !read.revoked) return read;
+		return mint(serverUrl, cookie, machineName, file, userId, fetchImpl, log);
+	};
+
+	const run = async (
+		credential: Credential,
+	): Promise<Exclude<RemoteMachineEnd, "signed-out">> => {
+		const end = await connect({
+			serverUrl,
+			token: credential.token,
+			workspaceDir,
+			log,
+			signal,
+		});
+		if (end === "token-rejected") {
+			try {
+				writeCredential(file, { ...credential, revoked: true });
+			} catch (error) {
+				log.error("desktop.machine_revoke_unrecorded", {
+					machineId: credential.machineId,
+					error: loggedError(error),
+				});
+			}
+			log.info("desktop.machine_revoked", { machineId: credential.machineId });
+		}
+		return end;
+	};
+
+	const first = await usable();
+	if (first === undefined || signal.aborted) return "stopped";
+	const end = await run(first);
+	if (end !== "token-rejected" || signal.aborted) return end;
+	const again = await mint(
+		serverUrl,
+		cookie,
+		machineName,
+		file,
+		userId,
+		fetchImpl,
+		log,
+	);
+	if (again === undefined || signal.aborted) return "token-rejected";
+	return run(again);
+};
+
+export const followRemoteSignIn = ({
+	readCookie,
+	watch,
+	start,
+}: {
+	readCookie(): Promise<string | undefined>;
+	watch(refresh: () => void): () => void;
+	start(cookie: string, signal: AbortSignal): Promise<RemoteMachineEnd>;
+}): { stop(): Promise<void> } => {
+	let stopped = false;
+	let current: { cookie: string; abort: AbortController } | undefined;
+	let tail = Promise.resolve();
+	const enqueue = (work: () => Promise<void>) => {
+		tail = tail.then(work, work);
+		return tail;
+	};
+	const apply = (cookie: string | undefined) => {
+		if (current !== undefined && current.cookie !== cookie) {
+			current.abort.abort();
+			current = undefined;
+		}
+		return enqueue(async () => {
+			if (stopped || cookie === undefined) return;
+			if (current?.cookie === cookie) return;
+			const abort = new AbortController();
+			current = { cookie, abort };
+			await start(cookie, abort.signal);
+			if (current?.abort === abort) current = undefined;
+		});
+	};
+	const refresh = () => {
+		void readCookie().then((cookie) => {
+			if (!stopped) void apply(cookie);
+		});
+	};
+	const unwatch = watch(refresh);
+	refresh();
+	return {
+		stop: () => {
+			stopped = true;
+			unwatch();
+			current?.abort.abort();
+			return enqueue(async () => {});
+		},
+	};
+};
+
+export const serverSessionCookie = (
+	value: string | undefined,
+): string | undefined =>
+	value === undefined || value === "" ? undefined : `${sessionCookie}=${value}`;

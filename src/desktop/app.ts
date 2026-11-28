@@ -21,6 +21,11 @@ import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData, storedChoice } from "./open-data.ts";
+import {
+	connectRemoteMachine,
+	followRemoteSignIn,
+	serverSessionCookie,
+} from "./remote-machine.ts";
 import { parseServerUrl } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
@@ -192,10 +197,63 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				});
 				return { url: server.url, close: server.close };
 			},
-		}).catch((error: unknown) => {
-			log.error("desktop.start_failed", { data: choice.data, error });
-			throw error;
-		});
+		})
+			.then((opened) => {
+				if (opened.choice.data !== "server") return opened;
+				const origin = opened.choice.serverUrl;
+				const followed = followRemoteSignIn({
+					readCookie: async () => {
+						const found = await session.defaultSession.cookies.get({
+							url: `${origin}/`,
+							name: "pupa_session",
+						});
+						return serverSessionCookie(found[0]?.value);
+					},
+					watch: (refresh) => {
+						const onChange = (
+							_event: Electron.Event,
+							cookie: Electron.Cookie,
+						) => {
+							if (cookie.name === "pupa_session") refresh();
+						};
+						session.defaultSession.cookies.on("changed", onChange);
+						const timer = setInterval(refresh, 1000);
+						return () => {
+							session.defaultSession.cookies.removeListener(
+								"changed",
+								onChange,
+							);
+							clearInterval(timer);
+						};
+					},
+					start: (cookie, signal) =>
+						connectRemoteMachine({
+							serverUrl: origin,
+							cookie,
+							machineName: names.machineName,
+							workspaceDir,
+							bindingDir: join(
+								userData,
+								"server-machines",
+								encodeURIComponent(origin),
+							),
+							log,
+							signal,
+							connect: linkLocalMachine({ runners: agents, ...probed }),
+						}),
+				});
+				return {
+					...opened,
+					close: async () => {
+						await followed.stop();
+						await opened.close();
+					},
+				};
+			})
+			.catch((error: unknown) => {
+				log.error("desktop.start_failed", { data: choice.data, error });
+				throw error;
+			});
 	};
 
 	let running = await open(dataToOpen(remembered, database.available));
