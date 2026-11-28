@@ -2,21 +2,22 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { parseServerUrl } from "./server-url.ts";
 
-export const DataChoice = z.enum(["this-computer", "database", "server"]);
+const StoredData = z.enum(["this-computer", "database", "server"]);
+
+export const DataChoice = z.enum(["this-computer", "server"]);
 export type DataChoice = z.infer<typeof DataChoice>;
 
 export type OpenChoice =
 	| { data: "this-computer" }
-	| { data: "database" }
 	| { data: "server"; serverUrl: string };
 
 export type RememberedChoice = {
-	data: DataChoice;
+	data: z.infer<typeof StoredData>;
 	serverUrl?: string;
 };
 
 const Remembered = z.object({
-	data: DataChoice,
+	data: StoredData,
 	serverUrl: z.string().optional(),
 });
 
@@ -57,18 +58,21 @@ export const rememberChoice = (file: string, choice: RememberedChoice) => {
 	writeFileSync(file, `${JSON.stringify(body)}\n`);
 };
 
+export const asksForServerAddress = (
+	remembered: RememberedChoice | undefined,
+	env: NodeJS.ProcessEnv = {},
+): boolean =>
+	remembered?.data === "database" ||
+	(remembered === undefined && (env.DATABASE_URL ?? "").trim() !== "");
+
 export const dataToOpen = (
 	remembered: RememberedChoice | undefined,
-	databaseAvailable: boolean,
 ): OpenChoice => {
-	if (remembered?.data === "server" && remembered.serverUrl !== undefined) {
+	if (
+		remembered?.serverUrl !== undefined &&
+		remembered.data !== "this-computer"
+	) {
 		return { data: "server", serverUrl: remembered.serverUrl };
 	}
-	if (remembered?.data === "this-computer") return { data: "this-computer" };
-	if (remembered?.data === "database" && databaseAvailable) {
-		return { data: "database" };
-	}
-	if (remembered === undefined && databaseAvailable)
-		return { data: "database" };
 	return { data: "this-computer" };
 };

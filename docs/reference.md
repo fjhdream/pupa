@@ -21,21 +21,21 @@
 
 ## 配置
 
-| 环境变量                   | 默认值                  | 含义                                                                                                                             |
-| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                     | `8787`                  | 服务端口。                                                                                                                       |
-| `DATABASE_URL`             | 无                      | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。`pnpm start` 必须设置。本地模式不接受它。                      |
-| `PUPA_DATA_DIR`            | `./data`                | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。`pnpm local` 的默认值是 `./data/local`。                            |
-| `PUPA_WEB_DIR`             | 代码目录里的 `dist/web` | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。 |
-| `PUPA_HOST`                | `127.0.0.1`             | 服务监听的地址。默认只有本机能访问。本地模式只接受本机地址，并总是监听 `127.0.0.1`。                                             |
-| `PUPA_PUBLIC_URL`          | 无                      | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。本地模式不接受它。                        |
-| `PUPA_AGENT_ALLOW_READ`    | 无                      | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
-| `PUPA_AGENT_ALLOW_DOMAINS` | 无                      | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
-| `PUPA_AGENT_ALLOW_ENV`     | 无                      | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                    |
+| 环境变量                   | 默认值                  | 含义                                                                                                                                            |
+| -------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | `8787`                  | 服务端口。                                                                                                                                      |
+| `DATABASE_URL`             | 无                      | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。`pnpm start` 必须设置。只放在运行服务的那台机器上。本地模式和桌面应用不读它。 |
+| `PUPA_DATA_DIR`            | `./data`                | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。`pnpm local` 的默认值是 `./data/local`。                                           |
+| `PUPA_WEB_DIR`             | 代码目录里的 `dist/web` | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。                |
+| `PUPA_HOST`                | `127.0.0.1`             | 服务监听的地址。默认只有本机能访问。本地模式只接受本机地址，并总是监听 `127.0.0.1`。                                                            |
+| `PUPA_PUBLIC_URL`          | 无                      | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。本地模式不接受它。                                       |
+| `PUPA_AGENT_ALLOW_READ`    | 无                      | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                             |
+| `PUPA_AGENT_ALLOW_DOMAINS` | 无                      | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                             |
+| `PUPA_AGENT_ALLOW_ENV`     | 无                      | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                   |
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
 
-`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL` 或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL` 和 `PUPA_WEB_DIR`。它只在「已有的数据库」里用 `DATABASE_URL`，见[桌面应用](../README.md#桌面应用)。
+`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL` 或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR` 和 `DATABASE_URL`。它在「连接到服务」里保存一个服务地址，见[桌面应用](../README.md#桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
 
 ## 限制
 
@@ -119,7 +119,7 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。`link.ts` 的 `linkLocalMachine` 让本地模式把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
 - `src/local/` 是本地模式，可以 import 契约、`src/runtime`、`src/server` 和 `src/machine`。`start.ts` 的 `startLocal` 启动本地模式的服务和这台电脑的机器。`main.ts` 是 `pnpm local` 的入口。本地模式的 SQLite 用 Node 自带的 `node:sqlite`，没有原生模块，所以 Electron 里不用重新编译。
 - `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。 提示语由界面自己写：机器上的程序为什么还不能用、Agent 为什么不能 @，都由 `web/src/labels.ts` 按服务给的事实（状态、机器名、程序、`problem`）拼成句子。服务和机器程序另外附带 `hint`，给 1.2.0 之前的页面和更早存进库的事件用，契约升到 2.0.0 时停发。
-- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动 Pupa，用一个窗口显示同一套界面。`data-choice.ts` 决定打开哪种数据并记住你的选择。「只用这台电脑」用 `startLocal`。「已有的数据库」用共享模式的 `startServer`，带上这台电脑，`local-computer.ts` 的 `followSignIns` 让它跟着窗口里登录的人连接。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动本地模式，或打开一个已有服务的地址，用一个窗口显示同一套界面。`data-choice.ts` 决定打开哪种并记住选择。「只用这台电脑」用 `startLocal`。「连接到服务」不打开数据库。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。
