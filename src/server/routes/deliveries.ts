@@ -9,6 +9,7 @@ import {
 	DeliveryId,
 	type MachineId,
 	type MemberId,
+	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
 import {
@@ -376,6 +377,70 @@ export const deliveryRoutes = (
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);
 			if (room.state().runs.has(runId.data)) scheduler.cancel(runId.data);
+			return c.body(null, 202);
+		}),
+	);
+
+	mount(
+		app,
+		webApi.retryRun,
+		seated(async (c, { room }) => {
+			const runId = RunId.safeParse(c.req.param("runId"));
+			if (!runId.success) return notFound(c);
+			const run = room.state().runs.get(runId.data);
+			if (
+				run?.status.kind !== "finished" ||
+				run.status.outcome.kind !== "failed"
+			) {
+				return notFound(c);
+			}
+			const agent = room
+				.state()
+				.members.find((member) => member.id === run.agentId);
+			if (agent?.kind !== "agent" || agent.agent.host.kind !== "machine") {
+				return notFound(c);
+			}
+			const machine = await store.machine(agent.agent.host.machineId);
+			if (
+				machine === undefined ||
+				run.status.outcome.failure.reason === "machine-revoked"
+			) {
+				return fail(
+					c,
+					409,
+					"program_not_ready",
+					`「${agent.agent.host.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`,
+				);
+			}
+			if (!machines.isOnline(agent.agent.host.machineId)) {
+				return fail(
+					c,
+					409,
+					"program_not_ready",
+					`「${agent.agent.host.machineName}」还没连上，连上后才能重新发起。`,
+				);
+			}
+			const already = [...room.state().runs.values()].some(
+				(other) =>
+					other.id !== run.id &&
+					other.agentId === run.agentId &&
+					other.triggerMessageId === run.triggerMessageId &&
+					other.status.kind !== "finished",
+			);
+			if (already) return c.body(null, 202);
+			const written = await room.append([
+				{
+					kind: "run.queued",
+					run: {
+						id: newId.run(),
+						agentId: run.agentId,
+						triggerMessageId: run.triggerMessageId,
+					},
+				},
+			]);
+			for (const event of written) {
+				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
+			}
 			return c.body(null, 202);
 		}),
 	);

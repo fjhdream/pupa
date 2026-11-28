@@ -1,14 +1,16 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { MemberId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownIcon, BotIcon, PlusIcon } from "./icons.tsx";
+import { api, errorText } from "./api.ts";
+import { ArrowDownIcon, BotIcon, PlusIcon, RefreshIcon } from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
 import {
+	type FeedEntry,
 	feedEntries,
 	memberHandleKey,
 	runClockKey,
@@ -16,6 +18,88 @@ import {
 } from "./run-group.ts";
 
 const bottomSlackPx = 32;
+
+const RecoveryCard = ({
+	deliveryId,
+	entry,
+}: {
+	deliveryId: DeliveryId;
+	entry: Extract<FeedEntry, { kind: "recovery" }>;
+}) => {
+	const [owns, setOwns] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		let stop = false;
+		void api.machines().then((result) => {
+			if (stop || !result.ok) return;
+			setOwns(
+				result.value.machines.some((machine) => machine.id === entry.machineId),
+			);
+		});
+		return () => {
+			stop = true;
+		};
+	}, [entry.machineId]);
+	const revoked = entry.cause === "revoked";
+	const sentence = revoked
+		? `「${entry.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`
+		: `「${entry.machineName}」断开后没有在两分钟内恢复。重新发起会把上次做过的修改再做一遍。`;
+	const retryAll = async () => {
+		setError(null);
+		for (const runId of entry.runIds) {
+			const result = await api.retryRun(deliveryId, runId);
+			if (!result.ok) {
+				setError(errorText(result.error));
+				return;
+			}
+		}
+	};
+	const reconnect = async () => {
+		setError(null);
+		const result = await api.reconnectMachine(entry.machineId);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	return (
+		<section className="recovery-card" aria-label="无法恢复">
+			<p>
+				「{entry.machineName}」有 {entry.runIds.length} 条任务没能恢复。
+			</p>
+			<div className="run-recovery">
+				{!revoked && (
+					<button
+						type="button"
+						className="button button-small"
+						aria-label="立即重试连接"
+						title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
+						disabled={!owns}
+						onClick={() => void reconnect()}
+					>
+						<RefreshIcon />
+					</button>
+				)}
+				<button
+					type="button"
+					className="button button-small"
+					aria-label="重新发起全部"
+					title={sentence}
+					disabled={revoked}
+					onClick={() => void retryAll()}
+				>
+					<RefreshIcon />
+				</button>
+			</div>
+			<details>
+				<summary>说明</summary>
+				<p>{sentence}</p>
+			</details>
+			{error !== null && (
+				<p className="form-error" role="alert">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+};
 
 const joinText = (member: Member) => {
 	switch (member.kind) {
@@ -153,6 +237,14 @@ export const Timeline = ({
 										runs={entry.runs}
 										memberById={memberById}
 										watchesByAsker={watchesByAsker}
+									/>
+								);
+							case "recovery":
+								return (
+									<RecoveryCard
+										key={entry.seq}
+										deliveryId={delivery.id}
+										entry={entry}
 									/>
 								);
 							default: {

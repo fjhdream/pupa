@@ -422,6 +422,18 @@ export const webApi = {
 		access: "session",
 		params: z.object({ id: DeliveryId, runId: RunId }),
 	}),
+	retryRun: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/runs/:runId/retry",
+		access: "session",
+		params: z.object({ id: DeliveryId, runId: RunId }),
+	}),
+	reconnectMachine: route({
+		method: "POST",
+		pattern: "/api/machines/:id/reconnect",
+		access: "session",
+		params: z.object({ id: MachineId }),
+	}),
 	invite: route({
 		method: "GET",
 		pattern: "/api/invites/:token",

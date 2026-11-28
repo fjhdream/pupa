@@ -1,0 +1,116 @@
+import type { Page } from "@playwright/test";
+import { openMachinesDialog } from "./account.ts";
+import { expect, test } from "./people.ts";
+import {
+	composer,
+	createDelivery,
+	expandRunGroup,
+	runCard,
+	runGroup,
+	send,
+	timeline,
+} from "./room.ts";
+
+type Machine = { stop(): Promise<void> };
+
+const codexOnBensLaptop = async (
+	page: Page,
+	machines: {
+		start(command: string, token: string): Promise<Machine>;
+	},
+) => {
+	const dialog = await openMachinesDialog(page);
+	await dialog.getByLabel("机器名称").fill("Ben 的笔记本");
+	await dialog.getByRole("button", { name: "添加机器" }).click();
+	const token = await dialog
+		.getByRole("textbox", { name: "令牌" })
+		.inputValue();
+	const command =
+		(await dialog
+			.getByRole("figure", { name: "启动命令" })
+			.locator("pre")
+			.textContent()) ?? "";
+	const machine = await machines.start(command, token);
+	const row = dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" });
+	await expect(row).toContainText("在线");
+	await dialog.getByRole("button", { name: "完成" }).click();
+
+	await page
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const addAgent = page.getByRole("dialog", { name: "添加 Agent" });
+	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
+	await addAgent.getByLabel("名称").fill("Ben 的 Codex");
+	await addAgent
+		.getByRole("checkbox", {
+			name: "我同意交付里的所有人让它在「Ben 的笔记本」上运行命令",
+		})
+		.check();
+	await addAgent.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(addAgent).toBeHidden();
+	return { machine, command, token };
+};
+
+const expectWaiting = async (page: Page) => {
+	const group = runGroup(page);
+	await expect(group).toBeVisible();
+	await expandRunGroup(group);
+	await expect(runCard(page, "Ben 的 Codex")).toHaveAttribute(
+		"data-state",
+		"waiting",
+	);
+};
+
+test("a machine that returns during the grace period resumes without a failure card", async ({
+	request,
+	people,
+	machines,
+}) => {
+	test.setTimeout(90_000);
+	const delivery = await createDelivery(request, "安静恢复");
+	const ben = await people.join(delivery, "Ben Okafor");
+	const { machine, command, token } = await codexOnBensLaptop(
+		ben.page,
+		machines,
+	);
+
+	await machine.stop();
+	await send(ben.page, "@ben-codex 等机器回来");
+	await expectWaiting(ben.page);
+	const returned = await machines.start(command, token);
+	await expect(runCard(ben.page, "Ben 的 Codex")).toHaveAttribute(
+		"data-state",
+		"succeeded",
+		{ timeout: 25_000 },
+	);
+	await expect(timeline(ben.page)).not.toContainText("没能恢复");
+	await expect(composer(ben.page)).toBeVisible();
+	await returned.stop();
+});
+
+test("a machine that stays away shows a failure card and retry actions", async ({
+	request,
+	people,
+	machines,
+}) => {
+	test.setTimeout(90_000);
+	const delivery = await createDelivery(request, "无法恢复");
+	const ben = await people.join(delivery, "Ben Okafor");
+	const { machine } = await codexOnBensLaptop(ben.page, machines);
+
+	await machine.stop();
+	await send(ben.page, "@ben-codex 这次等不到");
+	await expectWaiting(ben.page);
+	await expect(
+		timeline(ben.page).getByRole("region", { name: "无法恢复" }),
+	).toBeVisible({ timeout: 25_000 });
+	await expect(
+		runCard(ben.page, "Ben 的 Codex").getByRole("button", {
+			name: "立即重试连接",
+		}),
+	).toBeVisible();
+	await expect(
+		ben.page.getByRole("button", { name: "重新连接这台电脑" }),
+	).toHaveCount(0);
+});

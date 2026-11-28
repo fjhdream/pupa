@@ -7,7 +7,7 @@ import type {
 	RunStep,
 	TimelineEvent,
 } from "./events.ts";
-import type { MemberId, MessageId, RunId, UserId } from "./ids.ts";
+import type { MachineId, MemberId, MessageId, RunId, UserId } from "./ids.ts";
 
 export type RunStatus =
 	| { kind: "queued" }
@@ -45,7 +45,16 @@ export type Run = {
 export type TimelineItem =
 	| { kind: "joined"; seq: number; at: string; memberId: MemberId }
 	| { kind: "message"; seq: number; at: string; message: Message }
-	| { kind: "run"; seq: number; at: string; runId: RunId };
+	| { kind: "run"; seq: number; at: string; runId: RunId }
+	| {
+			kind: "recovery";
+			seq: number;
+			at: string;
+			machineId: MachineId;
+			machineName: string;
+			runIds: readonly RunId[];
+			cause: "timeout" | "revoked";
+	  };
 
 export type RoomState = {
 	lastSeq: number;
@@ -217,6 +226,22 @@ export const reduceRoom = (
 						outcome: event.outcome,
 					},
 				})),
+			};
+		case "recovery.failed":
+			return {
+				...next,
+				items: [
+					...state.items,
+					{
+						kind: "recovery",
+						seq,
+						at,
+						machineId: event.machineId,
+						machineName: event.machineName,
+						runIds: event.runIds,
+						cause: event.cause,
+					},
+				],
 			};
 		case "context.patched": {
 			const applied = applyContext(state.context, event.patches);

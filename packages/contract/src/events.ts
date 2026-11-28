@@ -294,6 +294,13 @@ export const EventBody = z.discriminatedUnion("kind", [
 		authorId: MemberId,
 		patches: z.array(ContextPatch).min(1).max(20),
 	}),
+	z.object({
+		kind: z.literal("recovery.failed"),
+		machineId: MachineId,
+		machineName: z.string().min(1).max(60),
+		runIds: z.array(RunId).min(1).max(8),
+		cause: z.enum(["timeout", "revoked"]),
+	}),
 ]);
 export type EventBody = z.infer<typeof EventBody>;
 

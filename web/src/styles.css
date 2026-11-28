@@ -1309,6 +1309,41 @@ button.run-toggle:hover {
 	font-size: 12px;
 }
 
+.run-recovery {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+}
+
+.run-recovery .button-small {
+	width: 28px;
+	padding: 0;
+}
+
+.recovery-card {
+	margin: 8px 0;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+	font-size: 13px;
+}
+
+.recovery-card p {
+	margin: 0;
+}
+
+.recovery-card .run-recovery {
+	margin-top: 8px;
+}
+
+.recovery-card details {
+	margin-top: 8px;
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
 .run-error {
 	margin: 0 12px 10px 38px;
 	padding: 8px 10px;

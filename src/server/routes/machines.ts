@@ -164,6 +164,28 @@ export const machineRoutes = (
 
 	mount(
 		app,
+		webApi.reconnectMachine,
+		sessions.required(async (c, user) => {
+			const id = MachineId.safeParse(c.req.param("id"));
+			if (!id.success) return notFound(c);
+			const machine = await store.machine(id.data);
+			if (machine === undefined || machine.ownerId !== user.id)
+				return notFound(c);
+			machines.requestReconnect(machine.id);
+			return c.body(null, 204);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.hurry,
+		authenticated(async (c, machine) =>
+			c.json({ hurry: machines.takeReconnect(machine.id) }),
+		),
+	);
+
+	mount(
+		app,
 		webApi.desktopReconnect,
 		sessions.required((c, user) =>
 			c.json({

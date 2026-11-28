@@ -1,5 +1,10 @@
 import type { Member, RunFailure } from "@pupa/contract/events.ts";
-import type { DeliveryId, MemberId, RunId } from "@pupa/contract/ids.ts";
+import type {
+	DeliveryId,
+	MachineId,
+	MemberId,
+	RunId,
+} from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -9,6 +14,7 @@ import {
 	ChevronIcon,
 	CrossIcon,
 	EyeIcon,
+	RefreshIcon,
 	Spinner,
 	StopIcon,
 } from "./icons.tsx";
@@ -173,6 +179,110 @@ const FailureConclusion = ({
 	</div>
 );
 
+const recoverable = (run: Run) => {
+	if (run.status.kind !== "finished" || run.status.outcome.kind !== "failed") {
+		return null;
+	}
+	const { failure } = run.status.outcome;
+	if (
+		failure.reason === "machine-disconnected" ||
+		failure.reason === "machine-offline" ||
+		failure.reason === "machine-revoked"
+	) {
+		return failure;
+	}
+	return null;
+};
+
+const useOwnsMachine = (machineId: MachineId | null) => {
+	const [owns, setOwns] = useState(false);
+	useEffect(() => {
+		if (machineId === null) return;
+		let stop = false;
+		void api.machines().then((result) => {
+			if (stop || !result.ok) return;
+			setOwns(
+				result.value.machines.some((machine) => machine.id === machineId),
+			);
+		});
+		return () => {
+			stop = true;
+		};
+	}, [machineId]);
+	return owns;
+};
+
+const RecoveryActions = ({
+	deliveryId,
+	run,
+	memberById,
+}: {
+	deliveryId: DeliveryId;
+	run: Run;
+	memberById: ReadonlyMap<MemberId, Member>;
+}) => {
+	const failure = recoverable(run);
+	const agent = memberById.get(run.agentId);
+	const machineId =
+		agent?.kind === "agent" && agent.agent.host.kind === "machine"
+			? agent.agent.host.machineId
+			: null;
+	const machineName =
+		agent?.kind === "agent" && agent.agent.host.kind === "machine"
+			? agent.agent.host.machineName
+			: "";
+	const owns = useOwnsMachine(machineId);
+	const revoked = failure?.reason === "machine-revoked";
+	const [error, setError] = useState<string | null>(null);
+	if (failure === null || machineId === null) return null;
+	const retry = async () => {
+		setError(null);
+		const result = await api.retryRun(deliveryId, run.id);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	const reconnect = async () => {
+		setError(null);
+		const result = await api.reconnectMachine(machineId);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	const revokedSentence = `「${machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
+	return (
+		<span className="run-recovery">
+			{error !== null && (
+				<span className="run-stop-error" role="alert">
+					{error}
+				</span>
+			)}
+			{!revoked && (
+				<button
+					type="button"
+					className="button button-small"
+					aria-label="立即重试连接"
+					title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
+					disabled={!owns}
+					onClick={() => void reconnect()}
+				>
+					<RefreshIcon />
+				</button>
+			)}
+			<button
+				type="button"
+				className="button button-small"
+				aria-label="重新发起这条任务"
+				title={
+					revoked
+						? revokedSentence
+						: "重新发起这条任务。上次做过的修改可能会再做一遍。"
+				}
+				disabled={revoked}
+				onClick={() => void retry()}
+			>
+				<RefreshIcon />
+			</button>
+		</span>
+	);
+};
+
 const StopButton = ({
 	deliveryId,
 	run,
@@ -326,6 +436,13 @@ const RunRow = memo(
 						<div className="run-toggle">{title}</div>
 					)}
 					{!over && <StopButton deliveryId={deliveryId} run={run} />}
+					{over && (
+						<RecoveryActions
+							deliveryId={deliveryId}
+							run={run}
+							memberById={memberById}
+						/>
+					)}
 				</div>
 				{watches.map((line) => (
 					<WatchRow key={line.runId} line={line} />
