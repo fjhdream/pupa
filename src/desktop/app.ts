@@ -22,10 +22,6 @@ import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData, storedChoice } from "./open-data.ts";
 import {
-	type ReconnectSlot,
-	watchDesktopReconnect,
-} from "./reconnect-bridge.ts";
-import {
 	connectRemoteMachine,
 	followRemoteSignIn,
 	serverSessionInPartition,
@@ -237,16 +233,9 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 						}),
 				});
 				remoteFollow = followed;
-				const slot: ReconnectSlot = {
-					origin,
-					needed: () => followed.reconnectNeeded(),
-					accept: () => followed.reconnect(),
-				};
-				watchDesktopReconnect(sessionPartition(opened.choice), slot);
 				return {
 					...opened,
 					close: async () => {
-						slot.origin = undefined;
 						if (remoteFollow === followed) remoteFollow = undefined;
 						refreshMenu();
 						await followed.stop();

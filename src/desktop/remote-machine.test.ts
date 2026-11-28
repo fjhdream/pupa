@@ -19,11 +19,7 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import {
-	connectRemoteMachine,
-	desktopReconnectResponse,
-	followRemoteSignIn,
-} from "./remote-machine.ts";
+import { connectRemoteMachine, followRemoteSignIn } from "./remote-machine.ts";
 
 test("after sign-in this computer connects with a machine token while DATABASE_URL is unset", async (t) => {
 	const previous = process.env.DATABASE_URL;
@@ -354,18 +350,68 @@ test("token rejected revokes the saved machine and posts no new machine until co
 	const replaced = read();
 	assert.equal(replaced.revoked, false);
 	assert.notEqual(replaced.token, rejected.token);
+});
 
-	const answer = desktopReconnectResponse("GET", true, () => false);
-	assert.equal(answer.status, 200);
-	assert.deepEqual(JSON.parse(answer.body), { needed: true });
-	let accepted = 0;
-	const posted = desktopReconnectResponse("POST", true, () => {
-		accepted += 1;
-		return true;
+test("a cookie read that fails is logged and does not reject the watcher", async () => {
+	const rejections: unknown[] = [];
+	const onRejection = (error: unknown) => {
+		rejections.push(error);
+	};
+	process.on("unhandledRejection", onRejection);
+	const lines: string[] = [];
+	let starts = 0;
+	const followed = followRemoteSignIn({
+		readCookie: async () => {
+			throw new Error("jar unavailable");
+		},
+		watch: (refresh) => {
+			refresh();
+			return () => {};
+		},
+		log: createLogger((line) => {
+			lines.push(line);
+		}),
+		start: async () => {
+			starts += 1;
+			return "stopped";
+		},
 	});
-	assert.equal(posted.status, 204);
-	assert.equal(accepted, 1);
-	const refused = desktopReconnectResponse("POST", false, () => false);
-	assert.equal(refused.status, 404);
-	assert.equal(JSON.parse(refused.body).error.code, "not_found");
+	await settled();
+	process.off("unhandledRejection", onRejection);
+	assert.equal(rejections.length, 0);
+	assert.equal(starts, 0);
+	assert.equal(
+		lines.some((line) => line.includes("desktop.session_cookie_unreadable")),
+		true,
+	);
+	await followed.stop();
+});
+
+test("a signed-out cookie waits before asking the service again", async () => {
+	let now = 0;
+	let calls = 0;
+	let refresh = () => {};
+	const followed = followRemoteSignIn({
+		readCookie: async () => "pupa_session=stale",
+		watch: (onPoll) => {
+			refresh = onPoll;
+			return () => {};
+		},
+		log: createLogger(() => {}),
+		now: () => now,
+		start: async () => {
+			calls += 1;
+			return "signed-out";
+		},
+	});
+	await settled();
+	assert.equal(calls, 1);
+	refresh();
+	await settled();
+	assert.equal(calls, 1);
+	now = 1000;
+	refresh();
+	await settled();
+	assert.equal(calls, 2);
+	await followed.stop();
 });

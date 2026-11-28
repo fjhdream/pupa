@@ -371,7 +371,7 @@ export const followRemoteSignIn = ({
 						}
 						continue;
 					}
-					if (end === "stopped") {
+					if (end === "stopped" || end === "signed-out") {
 						cooled = cookie;
 						retryNotBefore = now() + backoffMs;
 						backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
@@ -409,9 +409,17 @@ export const followRemoteSignIn = ({
 	};
 
 	const refresh = () => {
-		void readCookie().then((cookie) => {
-			if (!stopped) apply(cookie);
-		});
+		void readCookie().then(
+			(cookie) => {
+				if (!stopped) apply(cookie);
+			},
+			(error) => {
+				if (stopped) return;
+				log.error("desktop.session_cookie_unreadable", {
+					error: loggedError(error),
+				});
+			},
+		);
 	};
 	const unwatch = watch(refresh);
 	refresh();
@@ -436,29 +444,6 @@ export const followRemoteSignIn = ({
 			return tail;
 		},
 	};
-};
-
-export const desktopReconnectResponse = (
-	method: string,
-	needed: boolean,
-	accept: () => boolean,
-): { status: number; body: string } => {
-	if (method === "GET") {
-		return { status: 200, body: JSON.stringify({ needed }) };
-	}
-	if (method === "POST" && accept()) return { status: 204, body: "" };
-	if (method === "POST") {
-		return {
-			status: 404,
-			body: JSON.stringify({
-				error: {
-					code: "not_found",
-					message: "Nothing is at POST /api/desktop/reconnect.",
-				},
-			}),
-		};
-	}
-	return { status: 405, body: "" };
 };
 
 export const serverSessionCookie = (
