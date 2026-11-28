@@ -22,6 +22,7 @@ import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData, storedChoice } from "./open-data.ts";
 import { parseServerUrl } from "./server-url.ts";
+import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 
 const fileLogger = (path: string): Logger =>
@@ -59,13 +60,22 @@ const describeStartFailure = (error: unknown) => {
 	return error instanceof Error ? error.message : String(error);
 };
 
+const denyPermissions = (target: Electron.Session) => {
+	target.setPermissionRequestHandler((_contents, _permission, callback) => {
+		callback(false);
+	});
+	target.setPermissionCheckHandler(() => false);
+};
+
 const openWindow = (
 	url: string,
 	show: boolean,
 	log: Logger,
 	// The data on show can change, and with it the server's origin.
 	currentOrigin: () => string,
+	partition: string,
 ) => {
+	denyPermissions(session.fromPartition(partition));
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 820,
@@ -76,6 +86,7 @@ const openWindow = (
 		titleBarOverlay: true,
 		trafficLightPosition: { x: 18, y: 21 },
 		webPreferences: {
+			partition,
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
@@ -226,9 +237,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
 			rememberChoice(choiceFile, storedChoice(next.choice, keptServerUrl));
 			log.info("desktop.data_opened", { data: next.choice.data });
-			for (const win of BrowserWindow.getAllWindows()) {
-				if (!win.isModal()) void win.loadURL(next.url);
-			}
+			present();
 			await previous.close();
 		} catch (error) {
 			dialog.showErrorBox("没能打开这份数据", describeStartFailure(error));
@@ -254,15 +263,24 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		await switchTo({ data: "server", serverUrl: origin });
 	};
 
-	const focusWindow = () => {
-		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) {
-			return openWindow(running.url, show, log, currentOrigin);
+	const present = () => {
+		const partition = sessionPartition(running.choice);
+		const jar = session.fromPartition(partition);
+		const existing = BrowserWindow.getAllWindows().find(
+			(win) =>
+				!win.isDestroyed() && !win.isModal() && win.webContents.session === jar,
+		);
+		if (existing !== undefined) {
+			if (existing.isMinimized()) existing.restore();
+			if (show) existing.show();
+			existing.focus();
+			return existing;
 		}
-		if (existing.isMinimized()) existing.restore();
-		if (show) existing.show();
-		existing.focus();
-		return existing;
+		const opened = openWindow(running.url, show, log, currentOrigin, partition);
+		for (const win of BrowserWindow.getAllWindows()) {
+			if (win !== opened && !win.isModal() && !win.isDestroyed()) win.close();
+		}
+		return opened;
 	};
 
 	app.on("will-quit", (event) => {
@@ -280,16 +298,13 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
-	app.on("second-instance", () => void app.whenReady().then(focusWindow));
+	app.on("second-instance", () => void app.whenReady().then(present));
 
 	void app.whenReady().then(() => {
 		showMenu();
-		session.defaultSession.setPermissionRequestHandler(
-			(_contents, _permission, callback) => callback(false),
-		);
-		session.defaultSession.setPermissionCheckHandler(() => false);
-		app.on("activate", focusWindow);
-		focusWindow();
+		denyPermissions(session.defaultSession);
+		app.on("activate", present);
+		present();
 	});
 };
 
