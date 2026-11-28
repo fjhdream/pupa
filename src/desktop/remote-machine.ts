@@ -188,95 +188,198 @@ export const connectRemoteMachine = async ({
 	connect: LocalMachineLink;
 	fetch?: typeof fetch;
 }): Promise<RemoteMachineEnd> => {
-	const userId = await signedInUser(serverUrl, cookie, fetchImpl);
-	if (userId === undefined || signal.aborted) return "signed-out";
-	const file = join(bindingDir, `${userId}.json`);
-	mkdirSync(workspaceDir, { recursive: true });
+	try {
+		const userId = await signedInUser(serverUrl, cookie, fetchImpl);
+		if (userId === undefined || signal.aborted) return "signed-out";
+		const file = join(bindingDir, `${userId}.json`);
+		mkdirSync(workspaceDir, { recursive: true });
 
-	const usable = async (): Promise<Credential | undefined> => {
-		const read = readCredential(file, userId);
-		if (read === "unreadable") {
-			log.error("desktop.credential_unreadable", { path: file });
-			return undefined;
-		}
-		if (read !== "missing" && !read.revoked) return read;
-		return mint(serverUrl, cookie, machineName, file, userId, fetchImpl, log);
-	};
+		const usable = async (): Promise<Credential | undefined> => {
+			const read = readCredential(file, userId);
+			if (read === "unreadable") {
+				log.error("desktop.credential_unreadable", { path: file });
+				return undefined;
+			}
+			if (read !== "missing" && !read.revoked) return read;
+			return mint(serverUrl, cookie, machineName, file, userId, fetchImpl, log);
+		};
 
-	const run = async (
-		credential: Credential,
-	): Promise<Exclude<RemoteMachineEnd, "signed-out">> => {
-		const end = await connect({
-			serverUrl,
-			token: credential.token,
-			workspaceDir,
-			log,
-			signal,
-		});
-		if (end === "token-rejected") {
+		const run = async (
+			credential: Credential,
+		): Promise<Exclude<RemoteMachineEnd, "signed-out">> => {
+			let end: Exclude<RemoteMachineEnd, "signed-out">;
 			try {
-				writeCredential(file, { ...credential, revoked: true });
+				end = await connect({
+					serverUrl,
+					token: credential.token,
+					workspaceDir,
+					log,
+					signal,
+				});
 			} catch (error) {
-				log.error("desktop.machine_revoke_unrecorded", {
+				if (!signal.aborted) {
+					log.error("desktop.machine_stopped", {
+						machineId: credential.machineId,
+						error: loggedError(error),
+					});
+				}
+				return "stopped";
+			}
+			if (end === "token-rejected") {
+				try {
+					writeCredential(file, { ...credential, revoked: true });
+				} catch (error) {
+					log.error("desktop.machine_revoke_unrecorded", {
+						machineId: credential.machineId,
+						error: loggedError(error),
+					});
+				}
+				log.info("desktop.machine_revoked", {
 					machineId: credential.machineId,
-					error: loggedError(error),
 				});
 			}
-			log.info("desktop.machine_revoked", { machineId: credential.machineId });
-		}
-		return end;
-	};
+			return end;
+		};
 
-	const first = await usable();
-	if (first === undefined || signal.aborted) return "stopped";
-	const end = await run(first);
-	if (end !== "token-rejected" || signal.aborted) return end;
-	const again = await mint(
-		serverUrl,
-		cookie,
-		machineName,
-		file,
-		userId,
-		fetchImpl,
-		log,
-	);
-	if (again === undefined || signal.aborted) return "token-rejected";
-	return run(again);
+		const first = await usable();
+		if (first === undefined || signal.aborted) return "stopped";
+		const end = await run(first);
+		// One replacement token after a rejection. Whether a later rejection
+		// should mint again is a separate decision and stays here.
+		if (end !== "token-rejected" || signal.aborted) return end;
+		const again = await mint(
+			serverUrl,
+			cookie,
+			machineName,
+			file,
+			userId,
+			fetchImpl,
+			log,
+		);
+		if (again === undefined || signal.aborted) return "token-rejected";
+		return run(again);
+	} catch (error) {
+		if (!signal.aborted) {
+			log.error("desktop.machine_stopped", { error: loggedError(error) });
+		}
+		return "stopped";
+	}
 };
+
+const firstBackoffMs = 1000;
+const maxBackoffMs = 60_000;
 
 export const followRemoteSignIn = ({
 	readCookie,
 	watch,
 	start,
+	log,
+	now = Date.now,
 }: {
 	readCookie(): Promise<string | undefined>;
 	watch(refresh: () => void): () => void;
 	start(cookie: string, signal: AbortSignal): Promise<RemoteMachineEnd>;
+	log: Logger;
+	now?: () => number;
 }): { stop(): Promise<void> } => {
 	let stopped = false;
 	let current: { cookie: string; abort: AbortController } | undefined;
+	let latest: string | undefined;
+	let pending = false;
+	let pumping = false;
 	let tail = Promise.resolve();
+	// A cookie whose stream was taken over, or whose token was rejected again.
+	// A different cookie may connect. A rejected token is still minted once
+	// inside connectRemoteMachine.
+	let held: string | undefined;
+	let cooled: string | undefined;
+	let retryNotBefore = 0;
+	let backoffMs = firstBackoffMs;
+
 	const enqueue = (work: () => Promise<void>) => {
 		tail = tail.then(work, work);
 		return tail;
 	};
-	const apply = (cookie: string | undefined) => {
-		if (current !== undefined && current.cookie !== cookie) {
-			current.abort.abort();
-			current = undefined;
-		}
-		return enqueue(async () => {
-			if (stopped || cookie === undefined) return;
-			if (current?.cookie === cookie) return;
-			const abort = new AbortController();
-			current = { cookie, abort };
-			await start(cookie, abort.signal);
-			if (current?.abort === abort) current = undefined;
+
+	const pump = () => {
+		if (pumping) return;
+		pumping = true;
+		void enqueue(async () => {
+			try {
+				while (pending && !stopped) {
+					pending = false;
+					const cookie = latest;
+					if (cookie === undefined) {
+						held = undefined;
+						cooled = undefined;
+						backoffMs = firstBackoffMs;
+						retryNotBefore = 0;
+						current?.abort.abort();
+						continue;
+					}
+					if (cookie === held || cookie === current?.cookie) continue;
+					if (cooled === cookie && now() < retryNotBefore) continue;
+					current?.abort.abort();
+					const abort = new AbortController();
+					current = { cookie, abort };
+					let end: RemoteMachineEnd = "stopped";
+					try {
+						end = await start(cookie, abort.signal);
+					} catch (error) {
+						if (!abort.signal.aborted) {
+							log.error("desktop.machine_stopped", {
+								error: loggedError(error),
+							});
+						}
+						end = "stopped";
+					} finally {
+						if (current?.abort === abort) current = undefined;
+					}
+					if (stopped || abort.signal.aborted) continue;
+					if (end === "replaced" || end === "token-rejected") {
+						held = cookie;
+						continue;
+					}
+					if (end === "stopped") {
+						cooled = cookie;
+						retryNotBefore = now() + backoffMs;
+						backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+						continue;
+					}
+					cooled = undefined;
+					backoffMs = firstBackoffMs;
+					retryNotBefore = 0;
+				}
+			} finally {
+				pumping = false;
+				if (pending && !stopped) pump();
+			}
 		});
 	};
+
+	const apply = (cookie: string | undefined) => {
+		if (cookie !== undefined && cookie === held) return;
+		if (cookie === current?.cookie && !pending) return;
+		if (cookie !== undefined && cooled === cookie && now() < retryNotBefore) {
+			return;
+		}
+		if (cooled !== undefined && cooled !== cookie) {
+			cooled = undefined;
+			backoffMs = firstBackoffMs;
+			retryNotBefore = 0;
+		}
+		if (cookie === undefined) held = undefined;
+		latest = cookie;
+		pending = true;
+		if (current !== undefined && current.cookie !== cookie) {
+			current.abort.abort();
+		}
+		pump();
+	};
+
 	const refresh = () => {
 		void readCookie().then((cookie) => {
-			if (!stopped) void apply(cookie);
+			if (!stopped) apply(cookie);
 		});
 	};
 	const unwatch = watch(refresh);
@@ -286,7 +389,7 @@ export const followRemoteSignIn = ({
 			stopped = true;
 			unwatch();
 			current?.abort.abort();
-			return enqueue(async () => {});
+			return tail;
 		},
 	};
 };

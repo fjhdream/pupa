@@ -19,7 +19,7 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { connectRemoteMachine } from "./remote-machine.ts";
+import { connectRemoteMachine, followRemoteSignIn } from "./remote-machine.ts";
 
 test("after sign-in this computer connects with a machine token while DATABASE_URL is unset", async (t) => {
 	const previous = process.env.DATABASE_URL;
@@ -137,4 +137,108 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 	});
 	assert.equal(signedOut, "signed-out");
 	assert.equal((await machines()).length, 1);
+});
+
+const settled = async () => {
+	for (let i = 0; i < 30; i += 1) {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	}
+};
+
+test("a session read that fails resolves stopped instead of rejecting", async () => {
+	const lines: string[] = [];
+	const end = await connectRemoteMachine({
+		serverUrl: "http://127.0.0.1:9",
+		cookie: "pupa_session=pss_present",
+		machineName: "Desk",
+		workspaceDir: tempDir(),
+		bindingDir: tempDir(),
+		log: createLogger((line) => {
+			lines.push(line);
+		}),
+		signal: new AbortController().signal,
+		connect: async () => {
+			throw new Error("should not connect");
+		},
+		fetch: async () => {
+			throw new Error("offline");
+		},
+	});
+	assert.equal(end, "stopped");
+	assert.equal(
+		lines.some((line) => line.includes("desktop.machine_stopped")),
+		true,
+	);
+});
+
+test("polls keep only the latest cookie, and a replaced token is not taken back", async () => {
+	let cookie: string | undefined = "pupa_session=one";
+	let calls = 0;
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let refresh = () => {};
+	const followed = followRemoteSignIn({
+		readCookie: async () => cookie,
+		watch: (onPoll) => {
+			refresh = onPoll;
+			return () => {};
+		},
+		log: createLogger(() => {}),
+		now: () => 0,
+		start: async () => {
+			calls += 1;
+			if (calls === 1) {
+				await gate;
+				return "replaced";
+			}
+			return "stopped";
+		},
+	});
+	await settled();
+	assert.equal(calls, 1);
+	for (let i = 0; i < 100; i += 1) refresh();
+	await settled();
+	assert.equal(calls, 1);
+	release();
+	await settled();
+	refresh();
+	await settled();
+	assert.equal(calls, 1);
+
+	cookie = "pupa_session=two";
+	refresh();
+	await settled();
+	assert.equal(calls, 2);
+	await followed.stop();
+});
+
+test("a stopped connection waits before using the same cookie again", async () => {
+	let now = 0;
+	let calls = 0;
+	let refresh = () => {};
+	const followed = followRemoteSignIn({
+		readCookie: async () => "pupa_session=one",
+		watch: (onPoll) => {
+			refresh = onPoll;
+			return () => {};
+		},
+		log: createLogger(() => {}),
+		now: () => now,
+		start: async () => {
+			calls += 1;
+			throw new Error("offline");
+		},
+	});
+	await settled();
+	assert.equal(calls, 1);
+	refresh();
+	await settled();
+	assert.equal(calls, 1);
+	now = 1000;
+	refresh();
+	await settled();
+	assert.equal(calls, 2);
+	await followed.stop();
 });

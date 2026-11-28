@@ -203,6 +203,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
 				const followed = followRemoteSignIn({
+					log,
 					readCookie: async () => {
 						const found = await session.defaultSession.cookies.get({
 							url: `${origin}/`,
