@@ -106,6 +106,7 @@ const launch = async (
 const dataMenu = {
 	thisComputer: "data-this-computer",
 	database: "data-database",
+	server: "data-server",
 } as const;
 
 const MenuItemState = z.object({ checked: z.boolean(), enabled: z.boolean() });
@@ -549,6 +550,61 @@ test("quitting during a run ends the run, and the next start opens the same room
 		);
 		await quit(second);
 	});
+});
+
+test("连接到服务 rejects a database address, warns on public http, and opens the chosen service", async () => {
+	const databaseUrl = await createTestDatabase();
+	const server = await startServer({
+		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-address-")),
+		port: 0,
+		runners: { "claude-code": createScriptedRunner() },
+		log: createLogger(() => {}),
+		mode: {
+			kind: "shared",
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+		},
+	});
+	const profile = createProfile("pupa-desktop-e2e-address-");
+	let started: Launched | undefined;
+	try {
+		started = await launch(profile);
+		const page = await started.app.firstWindow();
+		const home = new URL(page.url()).origin;
+		const dialogReady = started.app.waitForEvent("window");
+		await choose(started, dataMenu.server);
+		const dialog = await dialogReady;
+		const address = dialog.getByLabel("服务地址");
+
+		await address.fill("postgres://pupa:pupa@db/pupa");
+		await dialog.getByRole("button", { name: "连接" }).click();
+		await expect(dialog.locator("#error")).not.toBeEmpty();
+		expect(new URL(page.url()).origin).toBe(home);
+
+		await address.fill("http://203.0.113.10:8787/x");
+		await expect(dialog.locator("#warn")).toBeVisible();
+		await expect(dialog.locator("#warn")).toContainText("明文 HTTP");
+
+		await address.fill("https://pupa.example.com/room");
+		await expect(dialog.locator("#warn")).toBeHidden();
+
+		await address.fill(server.url);
+		await dialog.getByRole("button", { name: "连接" }).click();
+		const serviceOrigin = new URL(server.url).origin;
+		await expect.poll(() => new URL(page.url()).origin).toBe(serviceOrigin);
+		expect(await menuItem(started, dataMenu.server)).toEqual({
+			checked: true,
+			enabled: true,
+		});
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "server", serverUrl: serviceOrigin });
+	} finally {
+		if (started !== undefined) await close(started);
+		await server.close();
+		await removeProfile(profile);
+	}
 });
 
 // The data someone kept before local mode: an administrator and a delivery in
