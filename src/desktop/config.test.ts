@@ -106,14 +106,27 @@ test("widens what the agent may read and reach as the environment says", () => {
 });
 
 test("a first launch opens the existing database when there is one, and this computer otherwise", () => {
-	assert.equal(dataToOpen(undefined, true), "database");
-	assert.equal(dataToOpen(undefined, false), "this-computer");
+	assert.deepEqual(dataToOpen(undefined, true), { data: "database" });
+	assert.deepEqual(dataToOpen(undefined, false), { data: "this-computer" });
 });
 
 test("a remembered pick wins, except the database when there is none to open", () => {
-	assert.equal(dataToOpen("this-computer", true), "this-computer");
-	assert.equal(dataToOpen("database", true), "database");
-	assert.equal(dataToOpen("database", false), "this-computer");
+	assert.deepEqual(dataToOpen({ data: "this-computer" }, true), {
+		data: "this-computer",
+	});
+	assert.deepEqual(dataToOpen({ data: "database" }, true), {
+		data: "database",
+	});
+	assert.deepEqual(dataToOpen({ data: "database" }, false), {
+		data: "this-computer",
+	});
+});
+
+test("a remembered service address opens that service even when a database is available", () => {
+	assert.deepEqual(
+		dataToOpen({ data: "server", serverUrl: "https://pupa.example.com" }, true),
+		{ data: "server", serverUrl: "https://pupa.example.com" },
+	);
 });
 
 test("a pick is remembered in its file, and a missing or damaged file remembers nothing", () => {
@@ -122,10 +135,40 @@ test("a pick is remembered in its file, and a missing or damaged file remembers 
 	const file = join(dir, "data-choice.json");
 
 	assert.equal(rememberedChoice(file), undefined);
-	rememberChoice(file, "this-computer");
-	assert.equal(rememberedChoice(file), "this-computer");
-	rememberChoice(file, "database");
-	assert.equal(rememberedChoice(file), "database");
+	rememberChoice(file, { data: "this-computer" });
+	assert.deepEqual(rememberedChoice(file), { data: "this-computer" });
+	rememberChoice(file, { data: "database" });
+	assert.deepEqual(rememberedChoice(file), { data: "database" });
+	rememberChoice(file, {
+		data: "server",
+		serverUrl: "https://pupa.example.com/room",
+	});
+	assert.deepEqual(rememberedChoice(file), {
+		data: "server",
+		serverUrl: "https://pupa.example.com",
+	});
+	rememberChoice(file, {
+		data: "this-computer",
+		serverUrl: "https://pupa.example.com",
+	});
+	assert.deepEqual(rememberedChoice(file), {
+		data: "this-computer",
+		serverUrl: "https://pupa.example.com",
+	});
 	writeFileSync(file, "{ not json");
 	assert.equal(rememberedChoice(file), undefined);
+});
+
+test("an unusable service address in the file opens this computer, not the database", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-data-choice-"));
+	tempDirs.push(dir);
+	const file = join(dir, "data-choice.json");
+	writeFileSync(
+		file,
+		`${JSON.stringify({ data: "server", serverUrl: "postgres://pupa:pupa@db/pupa" })}\n`,
+	);
+
+	const remembered = rememberedChoice(file);
+	assert.deepEqual(remembered, { data: "this-computer" });
+	assert.deepEqual(dataToOpen(remembered, true), { data: "this-computer" });
 });
