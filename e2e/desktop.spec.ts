@@ -92,11 +92,17 @@ const launchEnv = () => {
 	};
 };
 
-const launch = async (profile: Profile): Promise<Launched> => {
+const launch = async (
+	profile: Profile,
+	databaseUrl?: string,
+): Promise<Launched> => {
 	const app = await _electron.launch({
 		args: launchArgs(profile),
 		colorScheme: null,
-		env: launchEnv(),
+		env: {
+			...launchEnv(),
+			...(databaseUrl === undefined ? {} : { DATABASE_URL: databaseUrl }),
+		},
 	});
 	return { app, child: app.process() };
 };
@@ -749,6 +755,41 @@ test("two origins on the same host do not share pupa_session", async () => {
 		await new Promise<void>((resolve, reject) => {
 			probe.close((error) => (error ? reject(error) : resolve()));
 		});
+		await removeProfile(profile);
+	}
+});
+
+test("a leftover DATABASE_URL and no saved choice asks once, and cancelling stays on this computer", async () => {
+	const profile = createProfile("pupa-desktop-e2e-legacy-url-");
+	const started = await launch(
+		profile,
+		"postgres://pupa:pupa@127.0.0.1:5432/pupa",
+	);
+	try {
+		const dialog = await started.app.firstWindow();
+		await expect(dialog.getByLabel("服务地址")).toBeVisible();
+		const opened = started.app.waitForEvent("window");
+		await dialog.getByRole("button", { name: "取消" }).click();
+		const page = await opened;
+		await expect(readyButton(page)).toBeVisible();
+		expect(started.child.exitCode).toBe(null);
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "this-computer" });
+		await close(started);
+		const again = await launch(
+			profile,
+			"postgres://pupa:pupa@127.0.0.1:5432/pupa",
+		);
+		try {
+			const next = await again.app.firstWindow();
+			await expect(readyButton(next)).toBeVisible();
+			expect(again.app.windows()).toHaveLength(1);
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
 		await removeProfile(profile);
 	}
 });

@@ -60,8 +60,10 @@ export const rememberChoice = (file: string, choice: RememberedChoice) => {
 
 export const asksForServerAddress = (
 	remembered: RememberedChoice | undefined,
+	env: NodeJS.ProcessEnv = {},
 ): boolean =>
-	remembered?.data === "database" && remembered.serverUrl === undefined;
+	(remembered?.data === "database" && remembered.serverUrl === undefined) ||
+	(remembered === undefined && (env.DATABASE_URL ?? "").trim() !== "");
 
 export const dataToOpen = (
 	remembered: RememberedChoice | undefined,

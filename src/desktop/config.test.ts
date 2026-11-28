@@ -97,6 +97,21 @@ test("widens what the agent may read and reach as the environment says", () => {
 
 test("a first launch opens this computer", () => {
 	assert.deepEqual(dataToOpen(undefined), { data: "this-computer" });
+	assert.equal(asksForServerAddress(undefined), false);
+	assert.equal(asksForServerAddress(undefined, { DATABASE_URL: " " }), false);
+});
+
+test("a leftover DATABASE_URL with no remembered choice asks for a service address", () => {
+	const env = { DATABASE_URL: databaseUrl };
+	assert.equal(asksForServerAddress(undefined, env), true);
+	assert.equal(asksForServerAddress({ data: "this-computer" }, env), false);
+	assert.equal(
+		asksForServerAddress(
+			{ data: "server", serverUrl: "https://pupa.example.com" },
+			env,
+		),
+		false,
+	);
 });
 
 test("a remembered service address opens that service", () => {

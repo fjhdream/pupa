@@ -229,7 +229,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	};
 
 	let running: Awaited<ReturnType<typeof open>>;
-	if (asksForServerAddress(remembered)) {
+	if (asksForServerAddress(remembered, process.env)) {
 		await app.whenReady();
 		const origin = await askServerUrl(undefined);
 		if (origin !== undefined) keptServerUrl = origin;
