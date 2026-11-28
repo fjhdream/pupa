@@ -888,7 +888,7 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	const server = await startServer({
 		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-signout-")),
 		port: 0,
-		runners: { "claude-code": createScriptedRunner() },
+		runners: scriptedRunners,
 		web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
 		log: createLogger(() => {}),
 		mode: {
