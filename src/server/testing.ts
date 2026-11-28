@@ -50,6 +50,7 @@ import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { type AppOptions, createApp, type Limits } from "./app.ts";
 import { createPasswords, type Passwords } from "./auth.ts";
+import type { ServerMode } from "./mode.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
@@ -72,8 +73,7 @@ export const startPupa = async ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
 	databaseUrl = createTestDatabase(),
-	host,
-	publicUrl,
+	mode,
 	limits,
 	passwords,
 	contract,
@@ -82,8 +82,7 @@ export const startPupa = async ({
 	runner?: AgentRunner;
 	dataDir?: string;
 	databaseUrl?: string | Promise<string>;
-	host?: string;
-	publicUrl?: URL;
+	mode?: ServerMode;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
 	contract?: AppOptions["contract"];
@@ -95,8 +94,7 @@ export const startPupa = async ({
 		dataDir,
 		databaseUrl: url,
 		runners: { "claude-code": runner },
-		host,
-		publicUrl,
+		mode,
 		limits,
 		passwords,
 		contract,
@@ -169,7 +167,10 @@ export type Client = {
 	delete(path: string): Promise<Response>;
 };
 
-export const clientFor = (app: Hono, cookie?: string): Client => {
+const clientWith = (
+	send: (path: string, init: RequestInit) => Response | Promise<Response>,
+	cookie: string | undefined,
+): Client => {
 	// A test client is a page of this checkout, so it names today's version.
 	const withCookie = (headers: Headers): Headers => ({
 		[contractHeader]: String(contractVersion.web),
@@ -179,20 +180,27 @@ export const clientFor = (app: Hono, cookie?: string): Client => {
 	return {
 		cookie,
 		get: async (path, headers = {}) =>
-			app.request(path, { headers: withCookie(headers) }),
+			send(path, { headers: withCookie(headers) }),
 		post: async (path, body = {}, headers = {}) =>
-			app.request(path, {
+			send(path, {
 				method: "POST",
 				headers: withCookie({ "content-type": "application/json", ...headers }),
 				body: JSON.stringify(body),
 			}),
 		delete: async (path) =>
-			app.request(path, {
+			send(path, {
 				method: "DELETE",
 				headers: withCookie({ "content-type": "application/json" }),
 			}),
 	};
 };
+
+export const clientFor = (app: Hono, cookie?: string): Client =>
+	clientWith((path, init) => app.request(path, init), cookie);
+
+// The same client over HTTP, for a server that listens.
+export const clientAt = (url: string, cookie?: string): Client =>
+	clientWith((path, init) => fetch(new URL(path, url), init), cookie);
 
 export const sessionCookieOf = (response: Response) => {
 	const pair = response.headers.get("set-cookie")?.split(";")[0] ?? "";

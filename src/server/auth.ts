@@ -79,10 +79,19 @@ export type SessionToken = z.infer<typeof SessionToken>;
 const secret = (prefix: string) =>
 	`${prefix}_${randomBytes(32).toString("base64url")}`;
 
+// Signs the one person of a local server in. A new key is made at each
+// start, and the server hands it only to the program that started it.
+export const EntryKey = z
+	.string()
+	.regex(/^pek_[A-Za-z0-9_-]{43}$/)
+	.brand<"EntryKey">();
+export type EntryKey = z.infer<typeof EntryKey>;
+
 export const newToken = {
 	session: () => SessionToken.parse(secret("pss")),
 	invite: () => InviteToken.parse(secret("inv")),
 	machine: () => MachineToken.parse(secret("pmt")),
+	entry: () => EntryKey.parse(secret("pek")),
 };
 
 export const hashToken = (token: SessionToken | InviteToken | MachineToken) =>
@@ -222,10 +231,12 @@ export const newSetupCode = () =>
 		.join("")
 		.replace(/(.{4})(?=.)/g, "$1-");
 
-const setupDigest = (code: string) =>
-	createHash("sha256")
-		.update(code.toUpperCase().replace(/[\s-]/g, ""))
-		.digest();
+const digest = (text: string) => createHash("sha256").update(text).digest();
+
+const typedCode = (code: string) => code.toUpperCase().replace(/[\s-]/g, "");
 
 export const isSetupCode = (given: string, code: string) =>
-	timingSafeEqual(setupDigest(given), setupDigest(code));
+	timingSafeEqual(digest(typedCode(given)), digest(typedCode(code)));
+
+export const isEntryKey = (given: string, key: EntryKey) =>
+	timingSafeEqual(digest(given), digest(key));

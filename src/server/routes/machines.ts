@@ -12,6 +12,7 @@ import {
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
+	type DesktopReconnect,
 	type Machine,
 	type MachineList,
 	webApi,
@@ -26,31 +27,16 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
+import type { LocalComputer } from "../local-computer.ts";
 import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
-export const machineRoutes = (
-	app: Hono,
-	{
-		store,
-		sessions,
-		machines,
-		heartbeatMs,
-		log,
-		closing,
-	}: {
-		store: Store;
-		sessions: Sessions;
-		machines: MachineHub;
-		heartbeatMs: number;
-		log: Logger;
-		closing: AbortSignal;
-	},
-) => {
-	const view = (machine: MachineRecord): Machine => {
+const viewIn =
+	(machines: MachineHub) =>
+	(machine: MachineRecord): Machine => {
 		const status = machines.status(machine.id);
 		return {
 			id: machine.id,
@@ -60,6 +46,70 @@ export const machineRoutes = (
 			createdAt: machine.createdAt,
 		};
 	};
+
+// Adding a machine hands out a token for another computer, so only a shared
+// server offers it.
+export const addMachineRoutes = (
+	app: Hono,
+	{
+		store,
+		sessions,
+		machines,
+		log,
+	}: {
+		store: Store;
+		sessions: Sessions;
+		machines: MachineHub;
+		log: Logger;
+	},
+) => {
+	const view = viewIn(machines);
+	mount(
+		app,
+		webApi.createMachine,
+		withBody(
+			sessions.required,
+			CreateMachineRequest,
+			async (c, { name }, user) => {
+				const token = newToken.machine();
+				const machine: MachineRecord = {
+					id: newId.machine(),
+					ownerId: user.id,
+					name,
+					createdAt: new Date().toISOString(),
+				};
+				await store.insertMachine(machine, hashToken(token));
+				log.info("machine.created", { machineId: machine.id, userId: user.id });
+				return c.json(
+					{ machine: view(machine), token } satisfies CreatedMachine,
+					201,
+				);
+			},
+		),
+	);
+};
+
+export const machineRoutes = (
+	app: Hono,
+	{
+		store,
+		sessions,
+		machines,
+		localComputer,
+		heartbeatMs,
+		log,
+		closing,
+	}: {
+		store: Store;
+		sessions: Sessions;
+		machines: MachineHub;
+		localComputer: LocalComputer | undefined;
+		heartbeatMs: number;
+		log: Logger;
+		closing: AbortSignal;
+	},
+) => {
+	const view = viewIn(machines);
 
 	const authenticated =
 		(
@@ -95,30 +145,6 @@ export const machineRoutes = (
 
 	mount(
 		app,
-		webApi.createMachine,
-		withBody(
-			sessions.required,
-			CreateMachineRequest,
-			async (c, { name }, user) => {
-				const token = newToken.machine();
-				const machine: MachineRecord = {
-					id: newId.machine(),
-					ownerId: user.id,
-					name,
-					createdAt: new Date().toISOString(),
-				};
-				await store.insertMachine(machine, hashToken(token));
-				log.info("machine.created", { machineId: machine.id, userId: user.id });
-				return c.json(
-					{ machine: view(machine), token } satisfies CreatedMachine,
-					201,
-				);
-			},
-		),
-	);
-
-	mount(
-		app,
 		webApi.revokeMachine,
 		sessions.required(async (c, user) => {
 			const id = MachineId.safeParse(c.req.param("id"));
@@ -132,6 +158,24 @@ export const machineRoutes = (
 			log.info("machine.revoked", { machineId: id.data, userId: user.id });
 			return c.body(null, 204);
 		}),
+	);
+
+	mount(
+		app,
+		webApi.desktopReconnect,
+		sessions.required((c) =>
+			c.json({
+				needed: localComputer?.reconnectNeeded() ?? false,
+			} satisfies DesktopReconnect),
+		),
+	);
+
+	mount(
+		app,
+		webApi.reconnectDesktop,
+		sessions.required((c) =>
+			localComputer?.reconnect() ? c.body(null, 204) : notFound(c),
+		),
 	);
 
 	mount(

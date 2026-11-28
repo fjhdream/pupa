@@ -34,7 +34,7 @@ const start = async (
 	{
 		databaseUrl = createTestDatabase(),
 		port = 0,
-		host,
+		host = "127.0.0.1",
 		publicUrl,
 		logged = [],
 	}: {
@@ -49,8 +49,7 @@ const start = async (
 		dataDir,
 		databaseUrl: await databaseUrl,
 		port,
-		host,
-		publicUrl,
+		mode: { kind: "shared", host, publicUrl },
 		runners: { "claude-code": createScriptedRunner() },
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});

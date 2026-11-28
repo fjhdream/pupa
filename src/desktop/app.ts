@@ -1,5 +1,5 @@
-import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
-import { hostname } from "node:os";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { linkLocalMachine } from "../machine/link.ts";
@@ -9,6 +9,8 @@ import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { createCodexRunner } from "../runtime/runners/codex.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
+import { newToken } from "../server/auth.ts";
+import { entryUrl } from "../server/routes/session.ts";
 import { startServer } from "../server/start.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
@@ -103,41 +105,48 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const { isolation, webDir, ...config } = loadDesktopConfig(
+	const { isolation, webDir, dataDir, databaseUrl, port } = loadDesktopConfig(
 		process.env,
 		userData,
 	);
-	const bindingDir = join(userData, "desktop-machines");
 	const workspaceDir = join(app.getPath("documents"), "Pupa");
-	mkdirSync(bindingDir, { recursive: true });
-	chmodSync(bindingDir, 0o700);
 	mkdirSync(workspaceDir, { recursive: true });
 	const machineName = hostname().trim().slice(0, 60);
+	const personName = userInfo().username.trim().slice(0, 60);
+	const entryKey = newToken.entry();
 	const server = await startServer({
-		...config,
+		dataDir,
+		databaseUrl,
+		port,
 		web: { root: webDir },
 		runners: runners(isolation),
 		log,
-		localComputer: {
-			bindingDir,
-			workspaceDir,
-			machineName: machineName === "" ? "这台电脑" : machineName,
-			connect: linkLocalMachine({
-				runners: {
-					"claude-code": createClaudeCodeRunner(isolation),
-					codex: createCodexRunner(),
-					cursor: createCursorRunner(),
-				},
-			}),
+		mode: {
+			kind: "local",
+			person: { displayName: personName === "" ? "我" : personName },
+			entryKey,
+			computer: {
+				bindingDir: join(userData, "desktop-machines"),
+				workspaceDir,
+				machineName: machineName === "" ? "这台电脑" : machineName,
+				connect: linkLocalMachine({
+					runners: {
+						"claude-code": createClaudeCodeRunner(isolation),
+						codex: createCodexRunner(),
+						cursor: createCursorRunner(),
+					},
+				}),
+			},
 		},
 	}).catch((error: unknown) => {
-		log.error("desktop.start_failed", { dataDir: config.dataDir, error });
+		log.error("desktop.start_failed", { dataDir, error });
 		throw error;
 	});
+	const entry = entryUrl(server.url, entryKey);
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) return openWindow(server.url, show, log);
+		if (existing === undefined) return openWindow(entry, show, log);
 		if (existing.isMinimized()) existing.restore();
 		if (show) existing.show();
 		existing.focus();
