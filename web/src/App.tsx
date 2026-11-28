@@ -7,7 +7,12 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import { AuthPage, SetupScreen, SignInScreen } from "./AuthScreens.tsx";
+import {
+	AuthPage,
+	OpenLinkScreen,
+	SetupScreen,
+	SignInScreen,
+} from "./AuthScreens.tsx";
 import {
 	api,
 	type ClientError,
@@ -18,6 +23,7 @@ import {
 	onSessionChanged,
 } from "./api.ts";
 import { InvitePage } from "./InvitePage.tsx";
+import { OffersContext, offersByMode } from "./mode.ts";
 import { currentAccount, switchAccount } from "./room-feed.ts";
 import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -165,20 +171,26 @@ export const App = () => {
 				/>
 			);
 		case "anonymous":
-			return <SignInScreen onSignedIn={signIn} />;
+			return offersByMode[session.mode].accounts ? (
+				<SignInScreen onSignedIn={signIn} />
+			) : (
+				<OpenLinkScreen />
+			);
 		case "signed-in":
 			return (
-				<Workspace
-					key={session.user.id}
-					me={session.user}
-					route={route}
-					go={go}
-					onSignOut={async () => {
-						const failure = await signOut();
-						if (failure === null) go("/", "replace");
-						return failure;
-					}}
-				/>
+				<OffersContext value={offersByMode[session.mode]}>
+					<Workspace
+						key={session.user.id}
+						me={session.user}
+						route={route}
+						go={go}
+						onSignOut={async () => {
+							const failure = await signOut();
+							if (failure === null) go("/", "replace");
+							return failure;
+						}}
+					/>
+				</OffersContext>
 			);
 		default: {
 			const _exhaustive: never = session;

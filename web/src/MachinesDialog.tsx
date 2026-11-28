@@ -31,6 +31,7 @@ import {
 	runnerLabels,
 } from "./labels.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
+import { useOffers } from "./mode.ts";
 
 const pollMs = 2000;
 
@@ -392,6 +393,7 @@ const ReconnectComputer = ({
 };
 
 export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
+	const offers = useOffers();
 	const { machines, refresh } = useMachines();
 	const [created, setCreated] = useState<CreatedMachine | null>(null);
 	return (
@@ -408,16 +410,17 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 					}}
 				/>
 				<ReconnectComputer onReconnected={() => void refresh()} />
-				{created === null ? (
-					<AddMachineForm
-						onCreated={(next) => {
-							setCreated(next);
-							void refresh();
-						}}
-					/>
-				) : (
-					<NewMachine created={created} onDone={() => setCreated(null)} />
-				)}
+				{offers.otherComputers &&
+					(created === null ? (
+						<AddMachineForm
+							onCreated={(next) => {
+								setCreated(next);
+								void refresh();
+							}}
+						/>
+					) : (
+						<NewMachine created={created} onDone={() => setCreated(null)} />
+					))}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
 						完成

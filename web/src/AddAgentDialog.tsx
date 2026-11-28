@@ -13,7 +13,7 @@ import {
 import type { DeliveryId, MachineId } from "@pupa/contract/ids.ts";
 import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import { admissionOf } from "@pupa/contract/programs.ts";
-import type { AgentPlacement, Machine } from "@pupa/contract/web-api.ts";
+import type { Machine } from "@pupa/contract/web-api.ts";
 import {
 	type FormEvent,
 	type ReactNode,
@@ -25,6 +25,12 @@ import {
 	AddAgentPermissions,
 	type PermissionGate,
 } from "./AddAgentPermissions.tsx";
+import {
+	chooseHost,
+	type HostKey,
+	hostKey,
+	placementOf,
+} from "./agent-host.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
 import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
@@ -37,6 +43,7 @@ import {
 } from "./labels.ts";
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
+import { useOffers } from "./mode.ts";
 
 const runnerIcon = {
 	"claude-code": <TerminalIcon />,
@@ -50,66 +57,8 @@ const runnerDetail = {
 	cursor: "只能放在你的机器上",
 } satisfies Record<RunnerKind, string>;
 
-type HostKey = "server" | MachineId;
-
-type Host = { kind: "server" } | { kind: "machine"; machine: Machine };
-
-const hostKey = (host: Host): HostKey => {
-	switch (host.kind) {
-		case "server":
-			return "server";
-		case "machine":
-			return host.machine.id;
-		default: {
-			const _exhaustive: never = host;
-			return _exhaustive;
-		}
-	}
-};
-
 const readyMachines = (state: MachinesState): readonly Machine[] =>
 	state.kind === "ready" ? state.machines : [];
-
-const chooseHost = ({
-	picked,
-	canUseServer,
-	machines,
-}: {
-	picked: HostKey | null;
-	canUseServer: boolean;
-	machines: readonly Machine[];
-}): Host | null => {
-	if (picked === "server" && canUseServer) return { kind: "server" };
-	const pickedMachine = machines.find((machine) => machine.id === picked);
-	if (pickedMachine !== undefined) {
-		return { kind: "machine", machine: pickedMachine };
-	}
-	if (canUseServer) return { kind: "server" };
-	const fallback = machines.find((machine) => machine.online) ?? machines[0];
-	return fallback === undefined ? null : { kind: "machine", machine: fallback };
-};
-
-const placementOf = (
-	host: Host,
-	consentedTo: MachineId | null,
-): AgentPlacement | null => {
-	switch (host.kind) {
-		case "server":
-			return { kind: "server" };
-		case "machine":
-			return consentedTo === host.machine.id
-				? {
-						kind: "machine",
-						machineId: host.machine.id,
-						acceptsRoomCommands: true,
-					}
-				: null;
-		default: {
-			const _exhaustive: never = host;
-			return _exhaustive;
-		}
-	}
-};
 
 const addErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
@@ -129,7 +78,7 @@ const Choice = ({
 	onChoose: () => void;
 	icon: ReactNode;
 	title: string;
-	detail: ReactNode;
+	detail?: ReactNode;
 }) => {
 	const id = useId();
 	return (
@@ -139,7 +88,7 @@ const Choice = ({
 				name={name}
 				checked={checked}
 				aria-labelledby={`${id}-title`}
-				aria-describedby={`${id}-detail`}
+				aria-describedby={detail === undefined ? undefined : `${id}-detail`}
 				onChange={onChoose}
 			/>
 			<span className="choice-icon" aria-hidden="true">
@@ -149,9 +98,11 @@ const Choice = ({
 				<span id={`${id}-title`} className="choice-title">
 					{title}
 				</span>
-				<span id={`${id}-detail`} className="choice-detail">
-					{detail}
-				</span>
+				{detail !== undefined && (
+					<span id={`${id}-detail`} className="choice-detail">
+						{detail}
+					</span>
+				)}
 			</span>
 		</label>
 	);
@@ -192,6 +143,7 @@ const NoPlacement = ({
 	machines: MachinesState;
 	onOpenMachines: () => void;
 }) => {
+	const offers = useOffers();
 	switch (machines.kind) {
 		case "loading":
 			return <p className="field-hint">正在载入你的机器…</p>;
@@ -207,8 +159,9 @@ const NoPlacement = ({
 					<p className="hint-inline">
 						<LaptopIcon />
 						<span>
-							你还没有可以运行 Agent 的机器。只有管理员能把 Agent
-							放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
+							{offers.otherComputers
+								? "你还没有可以运行 Agent 的机器。只有管理员能把 Agent 放在服务器上，其他人要先在「我的机器」里添加自己的电脑。"
+								: "这台电脑还没有连上，连上后才能添加 Agent。"}
 						</span>
 					</p>
 					<button
@@ -240,6 +193,7 @@ export const AddAgentDialog = ({
 	onClose: () => void;
 }) => {
 	const id = useId();
+	const offers = useOffers();
 	const { machines } = useMachines();
 	const [runner, setRunner] = useState<RunnerKind>("claude-code");
 	const [name, setName] = useState(defaultNames["claude-code"]);
@@ -270,7 +224,8 @@ export const AddAgentDialog = ({
 		machines: myMachines,
 	});
 	const chosenKey = host === null ? null : hostKey(host);
-	const placement = host === null ? null : placementOf(host, consentedTo);
+	const placement =
+		host === null ? null : placementOf(host, offers, consentedTo);
 	const admission =
 		host?.kind === "machine"
 			? admissionOf(
@@ -426,7 +381,7 @@ export const AddAgentDialog = ({
 							}}
 							icon={runnerIcon[option]}
 							title={runnerLabels[option]}
-							detail={runnerDetail[option]}
+							detail={offers.serverAgents ? runnerDetail[option] : undefined}
 						/>
 					))}
 				</fieldset>
@@ -507,7 +462,7 @@ export const AddAgentDialog = ({
 						{programHint}
 					</p>
 				)}
-				{host?.kind === "machine" && (
+				{offers.otherPeople && host?.kind === "machine" && (
 					<MachineConsent
 						machine={host.machine}
 						quota={quotaLabels[runner]}

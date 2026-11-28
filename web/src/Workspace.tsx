@@ -5,6 +5,7 @@ import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { MachinesDialog } from "./MachinesDialog.tsx";
+import { useOffers } from "./mode.ts";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { PasswordDialog } from "./PasswordDialog.tsx";
 import { RoomView } from "./RoomView.tsx";
@@ -113,6 +114,7 @@ export const Workspace = ({
 	go: Navigate;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
+	const offers = useOffers();
 	const { list, reload } = useDeliveries();
 	const [creating, setCreating] = useState(false);
 	const [accountDialog, setAccountDialog] = useState<AccountDialog | null>(
@@ -182,7 +184,11 @@ export const Workspace = ({
 			case "welcome":
 				return (
 					<Notice title="还没有交付" onOpenNav={openNav} mark>
-						<p>和 Agent 一起推进一件事。可以新建，也可以等别人邀请。</p>
+						<p>
+							{offers.otherPeople
+								? "和 Agent 一起推进一件事。可以新建，也可以等别人邀请。"
+								: "和 Agent 一起推进一件事。"}
+						</p>
 						{newButton}
 					</Notice>
 				);
@@ -197,7 +203,9 @@ export const Workspace = ({
 				return (
 					<Notice title="找不到这个交付" onOpenNav={openNav}>
 						<p>
-							链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。
+							{offers.otherPeople
+								? "链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。"
+								: "链接里的交付不存在。"}
 						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
 							回到首页

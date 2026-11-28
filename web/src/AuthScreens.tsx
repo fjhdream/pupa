@@ -29,7 +29,7 @@ export const AuthPage = ({
 }: {
 	title: string;
 	lead?: ReactNode;
-	children: ReactNode;
+	children?: ReactNode;
 	foot?: ReactNode;
 }) => {
 	const titleId = useId();
@@ -381,4 +381,21 @@ export const SignInScreen = ({
 			}}
 		/>
 	</AuthPage>
+);
+
+export const OpenLinkScreen = () => (
+	<AuthPage
+		title="用启动链接打开 Pupa"
+		lead={
+			<>
+				<p>这个 Pupa 只给这台电脑用，不用登录。请打开它启动时给出的链接。</p>
+				<p>
+					桌面应用会自己打开它。用{" "}
+					<code className="setup-code-line">pnpm local</code>{" "}
+					启动的，链接在日志里{" "}
+					<code className="setup-code-line">local.open</code> 那一行。
+				</p>
+			</>
+		}
+	/>
 );
