@@ -67,6 +67,7 @@ export type CliRunnerOptions = {
 	run?: CommandRun;
 	env?: NodeJS.ProcessEnv;
 	pathBase?: string;
+	childrenDir?: string;
 };
 
 // Relative PATH entries are resolved from pathBase, the directory the machine

@@ -209,6 +209,7 @@ export const createCodexRunner =
 		run = runCommand,
 		env,
 		pathBase,
+		childrenDir,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		const transcript = createCodexTranscript();
@@ -232,6 +233,7 @@ export const createCodexRunner =
 				signal: request.signal,
 				env: launch?.env,
 				blocked: launch?.blocked,
+				childrenDir,
 				onLine: (line) => {
 					for (const step of transcript.push(line)) emit(step);
 				},

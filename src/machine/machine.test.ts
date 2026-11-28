@@ -1036,6 +1036,70 @@ test("a result that never lands fails on the original grace and is not run again
 	});
 });
 
+test("held claims that keep failing drop the socket and the local grace stops the child", {
+	timeout: 15_000,
+}, async (t) => {
+	let calls = 0;
+	let held = 0;
+	let streams = 0;
+	let aborted = false;
+	const lines: string[] = [];
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === machinePaths.jobs) streams += 1;
+				if (pathname === machinePaths.held) {
+					held += 1;
+					return new Response(null, { status: 503 });
+				}
+				return undefined;
+			},
+			{ disconnectGraceMs: 2_200 },
+		);
+	connect(
+		async (request) => {
+			calls += 1;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "不该写完" };
+		},
+		{
+			graceMs: 1_600,
+			log: createLogger((line) => lines.push(line)),
+		},
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 认领失败");
+	await eventually(async () => calls === 1, "the child started");
+	const open = streams;
+	dropConnections();
+	await eventually(async () => held >= 3, "the claim was retried");
+	await eventually(
+		async () => streams > open,
+		"the socket dropped and reconnected",
+	);
+	await eventually(
+		async () => lines.some((line) => line.includes("machine.grace_elapsed")),
+		"the local grace dropped the connection",
+	);
+	await eventually(async () => aborted, "the local grace stopped the child");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(calls, 1);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+});
+
 test("a one-off held failure is retried before the exited run can be sent again", async (t) => {
 	let calls = 0;
 	let held = 0;

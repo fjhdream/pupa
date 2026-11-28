@@ -374,6 +374,7 @@ const streamCommand = async function* (
 		env: NodeJS.ProcessEnv;
 		signal: AbortSignal;
 		blocked?: readonly string[];
+		childrenDir?: string;
 	},
 	abort: AbortController,
 ): AsyncGenerator<unknown, CommandResult> {
@@ -446,6 +447,7 @@ export async function* openAgentSession({
 	run = runCommand,
 	env = process.env,
 	pathBase,
+	childrenDir,
 }: {
 	request: RunRequest;
 	isolation: Isolation;
@@ -454,6 +456,7 @@ export async function* openAgentSession({
 	run?: CommandRun;
 	env?: NodeJS.ProcessEnv;
 	pathBase?: string;
+	childrenDir?: string;
 }): AsyncGenerator<unknown, CommandResult> {
 	let cleanup = () => {};
 	try {
@@ -483,6 +486,7 @@ export async function* openAgentSession({
 				env: childEnv,
 				blocked,
 				signal: abortController.signal,
+				childrenDir,
 				onLine: (line) => {
 					versionText += `${line}\n`;
 				},
@@ -505,6 +509,7 @@ export async function* openAgentSession({
 				env: childEnv,
 				blocked,
 				signal: abortController.signal,
+				childrenDir,
 			},
 			abortController,
 		);
@@ -521,6 +526,7 @@ export const createClaudeCodeRunner =
 			run = runCommand,
 			env = process.env,
 			pathBase,
+			childrenDir,
 		}: ClaudeRunnerOptions = {},
 	): AgentRunner =>
 	async (request, emit) => {
@@ -536,6 +542,7 @@ export const createClaudeCodeRunner =
 			run,
 			env,
 			pathBase,
+			childrenDir,
 		});
 		try {
 			let reply: string | undefined;

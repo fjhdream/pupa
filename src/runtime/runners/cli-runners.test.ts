@@ -31,6 +31,7 @@ import { createCursorRunner } from "./cursor.ts";
 // macOS hands out tmpdir() through the /var -> /private/var link, while the
 // runners resolve the workspace's real path. Real paths keep both in step.
 const tmp = realpathSync(tmpdir());
+const childrenDir = mkdtempSync(join(tmp, "pupa-cli-children-"));
 
 const request = (model: RunRequest["model"]): RunRequest => ({
 	prompt: "Ship the fix.",
@@ -179,6 +180,7 @@ test("codex runs the installed command when PATH starts with a relative entry", 
 	try {
 		const reply = await createCodexRunner({
 			env: { PATH: `.${delimiter}${bin}` },
+			childrenDir,
 		})({ ...request("gpt-6.2-sol"), workspaceDir: workspace }, () => {});
 		assert.equal(reply.reply, "from the installed codex");
 		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
@@ -208,6 +210,7 @@ test("codex resolves a relative PATH entry from the machine startup directory", 
 		const reply = await createCodexRunner({
 			env: { PATH: `.${delimiter}${join("..", "tools", "bin")}` },
 			pathBase,
+			childrenDir,
 		})({ ...request("gpt-6.2-sol"), workspaceDir: delivery }, () => {});
 		assert.equal(reply.reply, "from the machine path");
 		assert.equal(existsSync(join(delivery, "hijacked.txt")), false);
@@ -224,7 +227,7 @@ test("codex refuses a command that exists only inside the delivery directory", a
 	);
 	try {
 		await assert.rejects(
-			createCodexRunner({ env: { PATH: "." } })(
+			createCodexRunner({ env: { PATH: "." }, childrenDir })(
 				{ ...request("gpt-6.2-sol"), workspaceDir: workspace },
 				() => {},
 			),
@@ -254,6 +257,7 @@ test("cursor runs the installed command when PATH starts with a relative entry",
 	try {
 		const reply = await createCursorRunner({
 			env: { PATH: `.${delimiter}${bin}` },
+			childrenDir,
 		})({ ...request("grok-4.7"), workspaceDir: workspace }, () => {});
 		assert.equal(reply.reply, "from the installed agent");
 		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
@@ -265,7 +269,7 @@ test("cursor runs the installed command when PATH starts with a relative entry",
 
 test("a missing codex command fails the run and names Codex", async () => {
 	await assert.rejects(
-		createCodexRunner({ command: "pupa-missing-codex" })(
+		createCodexRunner({ command: "pupa-missing-codex", childrenDir })(
 			request("gpt-6.2-sol"),
 			() => {},
 		),
@@ -663,10 +667,10 @@ test("a missing claude command fails the run and names Claude Code", async () =>
 	const root = workspace();
 	try {
 		await assert.rejects(
-			createClaudeCodeRunner(isolation, { command: "pupa-missing-claude" })(
-				{ ...request("claude-haiku-5-5"), workspaceDir: root },
-				() => {},
-			),
+			createClaudeCodeRunner(isolation, {
+				command: "pupa-missing-claude",
+				childrenDir,
+			})({ ...request("claude-haiku-5-5"), workspaceDir: root }, () => {}),
 			(error: unknown) => {
 				assert.ok(error instanceof RunnerFailedError);
 				assert.equal(error.failure.reason, "agent");
@@ -710,6 +714,7 @@ test("the claude command on PATH is what runs, and replacing it changes the run"
 	const base = process.env.PATH ?? "";
 	const runAt = (dir: string) =>
 		createClaudeCodeRunner(isolation, {
+			childrenDir,
 			env: { ...process.env, PATH: `${dir}${delimiter}${base}` },
 		})(
 			{
@@ -760,7 +765,7 @@ test("a claude executable inside the workspace is not launched", async () => {
 		PATH: `${insideBin}${delimiter}${outside}${delimiter}${base}`,
 	};
 	try {
-		const reply = await createClaudeCodeRunner(isolation, { env })(
+		const reply = await createClaudeCodeRunner(isolation, { env, childrenDir })(
 			{
 				...request("claude-haiku-5-5"),
 				workspaceDir: root,
@@ -774,6 +779,7 @@ test("a claude executable inside the workspace is not launched", async () => {
 		writeFileSync(join(outside, "claude"), "");
 		await assert.rejects(
 			createClaudeCodeRunner(isolation, {
+				childrenDir,
 				env: { ...process.env, PATH: insideBin },
 			})(
 				{
@@ -819,6 +825,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 	chmodSync(join(outside, "claude"), 0o755);
 	try {
 		const reply = await createClaudeCodeRunner(isolation, {
+			childrenDir,
 			env: {
 				...process.env,
 				PATH: `${scratchBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
@@ -874,6 +881,7 @@ printf '%s\\n' ${shellQuote(result)}
 	chmodSync(join(outside, "claude"), 0o755);
 	try {
 		const reply = await createClaudeCodeRunner(isolation, {
+			childrenDir,
 			env: {
 				...process.env,
 				PATH: `${insideBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
@@ -926,6 +934,7 @@ printf '%s\\n' ${shellQuote(result)}
 	chmodSync(join(outside, "claude"), 0o755);
 	try {
 		const reply = await createClaudeCodeRunner(isolation, {
+			childrenDir,
 			env: {
 				...process.env,
 				PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
@@ -965,6 +974,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 	chmodSync(join(outside, "claude"), 0o755);
 	try {
 		const reply = await createClaudeCodeRunner(isolation, {
+			childrenDir,
 			env: {
 				...process.env,
 				NODE_OPTIONS: "--require ./instrumentation.cjs",
@@ -1006,6 +1016,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 	try {
 		await assert.rejects(
 			createClaudeCodeRunner(isolation, {
+				childrenDir,
 				env: {
 					...process.env,
 					PATH: `${outside}${delimiter}${process.env.PATH ?? ""}`,
@@ -1033,7 +1044,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 
 test("a missing cursor command fails the run and names Cursor", async () => {
 	await assert.rejects(
-		createCursorRunner({ command: "pupa-missing-cursor" })(
+		createCursorRunner({ command: "pupa-missing-cursor", childrenDir })(
 			request("composer-2.5"),
 			() => {},
 		),

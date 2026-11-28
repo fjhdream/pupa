@@ -633,7 +633,6 @@ export const runMachine = async ({
 			return "unreachable";
 		}
 		streamHealthy = true;
-		clearLocalGrace();
 		log.info("machine.connected", { serverUrl, workspaceDir });
 		const marked = MachineConnectionId.safeParse(
 			response.headers.get(machineConnectionHeader),
@@ -650,6 +649,9 @@ export const runMachine = async ({
 				claimed = await claimHeld(connection, marked.data);
 			}
 			if (claimed) void reportPrograms(connection, marked.data);
+			else if (!signal.aborted && !connection.signal.aborted) {
+				connection.drop();
+			}
 		} else {
 			log.error("machine.connection_unmarked", {
 				hint: "The server did not name this connection, so its program check cannot be reported.",

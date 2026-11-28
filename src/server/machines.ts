@@ -98,6 +98,10 @@ type InFlight = {
 	observer?: RunRecovery;
 	noted: boolean;
 	suspendedAt: number;
+	// When this held run fails if its result has not landed. Zero while it is
+	// on a live connection. A finished child keeps the deadline from the drop
+	// that suspended it, so a later job can have its own.
+	deadlineMs: number;
 	// The child already exited. Keep the run until its result lands or the
 	// original grace deadline fails it. Do not send the job again.
 	resultOnly: boolean;
@@ -186,11 +190,41 @@ export const createMachineHub = ({
 	const jobsOf = (machineId: MachineId) =>
 		[...held.values()].filter((job) => job.machineId === machineId);
 
+	const schedule = (machineId: MachineId) => {
+		const existing = timers.get(machineId);
+		if (existing !== undefined) clearTimeout(existing);
+		const times = jobsOf(machineId)
+			.map((job) => job.deadlineMs)
+			.filter((time) => time > now());
+		const mention = graceUntil.get(machineId);
+		if (mention !== undefined && mention > now()) times.push(mention);
+		if (times.length === 0) {
+			timers.delete(machineId);
+			return;
+		}
+		const timer = setTimeout(
+			() => expire(machineId),
+			Math.max(0, Math.min(...times) - now()),
+		);
+		timer.unref();
+		timers.set(machineId, timer);
+	};
+
 	const expire = (machineId: MachineId) => {
-		clearGrace(machineId);
 		for (const job of jobsOf(machineId)) {
+			if (job.deadlineMs > now()) continue;
 			held.delete(job.job.runId);
 			job.settle({ kind: "disconnected" });
+		}
+		const mention = graceUntil.get(machineId);
+		if (mention !== undefined && mention <= now()) graceUntil.delete(machineId);
+		if (
+			graceUntil.get(machineId) === undefined &&
+			jobsOf(machineId).length === 0
+		) {
+			clearGrace(machineId);
+		} else {
+			schedule(machineId);
 		}
 		wake(machineId);
 	};
@@ -201,16 +235,12 @@ export const createMachineHub = ({
 		// The window opens at the last heartbeat. A drop does not start it over.
 		const deadline = (seenAt.get(machineId) ?? now()) + graceMs;
 		graceUntil.set(machineId, deadline);
-		const timer = setTimeout(
-			() => expire(machineId),
-			Math.max(0, deadline - now()),
-		);
-		timer.unref();
-		timers.set(machineId, timer);
+		schedule(machineId);
 		return deadline;
 	};
 
 	const announce = (job: InFlight, deadline: number) => {
+		job.deadlineMs = deadline;
 		if (job.noted) return;
 		job.noted = true;
 		job.suspendedAt = now();
@@ -226,8 +256,16 @@ export const createMachineHub = ({
 			moved.push(job);
 		}
 		if (moved.length === 0) return;
-		const deadline = arm(moved[0]?.machineId ?? ("" as MachineId));
+		const machineId = moved[0]?.machineId ?? ("" as MachineId);
+		const older = jobsOf(machineId).filter((job) => !moved.includes(job));
+		// A finished child keeps its own deadline. A job that drops later gets
+		// a full window from the latest heartbeat instead of that leftover.
+		const fresh = older.length > 0 && older.every((job) => job.resultOnly);
+		const deadline = fresh
+			? (seenAt.get(machineId) ?? now()) + graceMs
+			: arm(machineId);
 		for (const job of moved) announce(job, deadline);
+		if (fresh) schedule(machineId);
 	};
 
 	const releaseRevoked = (
@@ -428,9 +466,6 @@ export const createMachineHub = ({
 				const interruptedMs = Math.max(0, now() - job.suspendedAt);
 				if (phase === "exited") {
 					job.resultOnly = true;
-					// The machine is back, so the card leaves 等待连接. This is
-					// not a rerun: the child already finished.
-					void job.observer?.resuming(interruptedMs, false).catch(() => {});
 					continue;
 				}
 				held.delete(job.job.runId);
@@ -579,6 +614,7 @@ export const createMachineHub = ({
 								observer,
 								noted: false,
 								suspendedAt: now(),
+								deadlineMs: 0,
 								resultOnly: false,
 							};
 							const abort = () => {
@@ -597,7 +633,9 @@ export const createMachineHub = ({
 							tracked.settle = (settlement) => {
 								inFlight.delete(job.runId);
 								held.delete(job.runId);
-								if (jobsOf(machineId).length === 0) clearGrace(machineId);
+								if (slots.has(machineId) && jobsOf(machineId).length === 0) {
+									clearGrace(machineId);
+								}
 								signal.removeEventListener("abort", abort);
 								switch (settlement.kind) {
 									case "replied":

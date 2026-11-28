@@ -190,6 +190,7 @@ export const createCursorRunner =
 		run = runCommand,
 		env,
 		pathBase,
+		childrenDir,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
 		const transcript = createCursorTranscript();
@@ -213,6 +214,7 @@ export const createCursorRunner =
 				signal: request.signal,
 				env: launch?.env,
 				blocked: launch?.blocked,
+				childrenDir,
 				onLine: (line) => {
 					for (const step of transcript.push(line)) emit(step);
 				},

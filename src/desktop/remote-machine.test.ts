@@ -57,6 +57,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 				runners: { "claude-code": createScriptedRunner() },
 				probe: async () => readyReport(),
 				retryDelaysMs: [5, 5],
+				childrenDir: workspaceDir,
 			});
 			return "stopped";
 		} catch (error) {
