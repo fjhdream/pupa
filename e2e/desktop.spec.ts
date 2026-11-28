@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import {
 } from "@playwright/test";
 import { z } from "zod";
 import { paths } from "../packages/contract/src/web-api.ts";
+import { sessionPartition } from "../src/desktop/session-partition.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
 import { startServer } from "../src/server/start.ts";
@@ -123,6 +125,78 @@ const choose = ({ app }: Launched, id: string) =>
 	app.evaluate(({ Menu }, id) => {
 		Menu.getApplicationMenu()?.getMenuItemById(id)?.click();
 	}, id);
+
+const httpOrigin = (page: Page) => {
+	try {
+		const origin = new URL(page.url()).origin;
+		return origin.startsWith("http") ? origin : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const pageAt = async (app: ElectronApplication, origin: string) => {
+	let found: Page | undefined;
+	await expect
+		.poll(() => {
+			found = app
+				.windows()
+				.find((page) => !page.isClosed() && httpOrigin(page) === origin);
+			return found !== undefined;
+		})
+		.toBe(true);
+	if (found === undefined) throw new Error(`no window at ${origin}`);
+	return found;
+};
+
+const pageLeaving = async (app: ElectronApplication, previous: string) => {
+	let found: Page | undefined;
+	await expect
+		.poll(() => {
+			found = app.windows().find((page) => {
+				if (page.isClosed()) return false;
+				const origin = httpOrigin(page);
+				return origin !== undefined && origin !== previous;
+			});
+			return found !== undefined;
+		})
+		.toBe(true);
+	if (found === undefined) throw new Error(`no window left ${previous}`);
+	return found;
+};
+
+const partitionCookie = (
+	app: ElectronApplication,
+	partition: string,
+	origin: string,
+) =>
+	app.evaluate(
+		async ({ session }, { partition, origin }) => {
+			const found = await session.fromPartition(partition).cookies.get({
+				url: `${origin}/`,
+				name: "pupa_session",
+			});
+			return found[0]?.value;
+		},
+		{ partition, origin },
+	);
+
+const windowCookie = (app: ElectronApplication, origin: string) =>
+	app.evaluate(async ({ BrowserWindow }, origin) => {
+		const win = BrowserWindow.getAllWindows().find((candidate) => {
+			if (candidate.isDestroyed() || candidate.isModal()) return false;
+			try {
+				return new URL(candidate.webContents.getURL()).origin === origin;
+			} catch {
+				return false;
+			}
+		});
+		const found = await win?.webContents.session.cookies.get({
+			url: `${origin}/`,
+			name: "pupa_session",
+		});
+		return found?.[0]?.value;
+	}, origin);
 
 const quit = async ({ app, child }: Launched) => {
 	const exited = once(child, "exit");
@@ -443,9 +517,8 @@ const closeWindow = async () => {
 };
 
 test("closing the window keeps the app serving, and activating it opens the window again", async () => {
-	const cookie = (await desktop.app.context().cookies(origin))
-		.map(({ name, value }) => `${name}=${value}`)
-		.join("; ");
+	const value = await windowCookie(desktop.app, origin);
+	const cookie = value === undefined ? "" : `pupa_session=${value}`;
 	await closeWindow();
 	const deliveries = await fetch(new URL(paths.deliveries, origin), {
 		headers: { cookie },
@@ -592,7 +665,7 @@ test("连接到服务 rejects a database address, warns on public http, and open
 		await address.fill(server.url);
 		await dialog.getByRole("button", { name: "连接" }).click();
 		const serviceOrigin = new URL(server.url).origin;
-		await expect.poll(() => new URL(page.url()).origin).toBe(serviceOrigin);
+		await pageAt(started.app, serviceOrigin);
 		expect(await menuItem(started, dataMenu.server)).toEqual({
 			checked: true,
 			enabled: true,
@@ -603,6 +676,81 @@ test("连接到服务 rejects a database address, warns on public http, and open
 	} finally {
 		if (started !== undefined) await close(started);
 		await server.close();
+		await removeProfile(profile);
+	}
+});
+
+test("two origins on the same host do not share pupa_session", async () => {
+	const seen: string[] = [];
+	const probe = createServer((req, res) => {
+		seen.push(req.headers.cookie ?? "");
+		res.writeHead(200, {
+			"content-type": "text/html; charset=utf-8",
+			"set-cookie":
+				"pupa_session=from-the-service; Path=/; HttpOnly; SameSite=Lax",
+		});
+		res.end("<!doctype html><title>other</title>");
+	});
+	await new Promise<void>((resolve) => {
+		probe.listen(0, "127.0.0.1", () => resolve());
+	});
+	const address = probe.address();
+	if (address === null || typeof address === "string") {
+		throw new Error("the probe server has no port");
+	}
+	const serviceOrigin = `http://127.0.0.1:${address.port}`;
+	const profile = createProfile("pupa-desktop-e2e-partition-");
+	let started: Launched | undefined;
+	try {
+		started = await launch(profile);
+		const { app } = started;
+		const page = await app.firstWindow();
+		await expect(readyButton(page)).toBeVisible();
+		const home = new URL(page.url()).origin;
+		let localValue = "";
+		await expect
+			.poll(async () => {
+				localValue = (await windowCookie(app, home)) ?? "";
+				return localValue;
+			})
+			.not.toBe("");
+		const dialogReady = app.waitForEvent("window");
+		await choose(started, dataMenu.server);
+		const dialog = await dialogReady;
+		await dialog.getByLabel("服务地址").fill(serviceOrigin);
+		await dialog.getByRole("button", { name: "连接" }).click();
+		await pageAt(app, serviceOrigin);
+		await expect.poll(() => seen.length).toBeGreaterThan(0);
+		expect(seen.join("\n")).not.toContain(localValue);
+		const servicePartition = sessionPartition({
+			data: "server",
+			serverUrl: serviceOrigin,
+		});
+		await expect
+			.poll(() => partitionCookie(app, servicePartition, serviceOrigin))
+			.toBe("from-the-service");
+		expect(
+			await partitionCookie(
+				app,
+				sessionPartition({ data: "this-computer" }),
+				home,
+			),
+		).toBe(localValue);
+		expect(await partitionCookie(app, servicePartition, home)).not.toBe(
+			localValue,
+		);
+
+		await choose(started, dataMenu.thisComputer);
+		const localPage = await pageLeaving(app, serviceOrigin);
+		await expectSignedInHere(localPage);
+		expect(await windowCookie(app, new URL(localPage.url()).origin)).not.toBe(
+			"from-the-service",
+		);
+	} finally {
+		if (started !== undefined) await close(started);
+		await new Promise<void>((resolve, reject) => {
+			probe.close((error) => (error ? reject(error) : resolve()));
+		});
 		await removeProfile(profile);
 	}
 });
@@ -710,9 +858,8 @@ test.describe("the existing database", () => {
 		await machines.getByRole("button", { name: "完成" }).click();
 
 		const pageOrigin = new URL(page.url()).origin;
-		const cookie = (await started.app.context().cookies(pageOrigin))
-			.map(({ name, value }) => `${name}=${value}`)
-			.join("; ");
+		const value = await windowCookie(started.app, pageOrigin);
+		const cookie = value === undefined ? "" : `pupa_session=${value}`;
 		const api = await request.newContext({
 			baseURL: pageOrigin,
 			extraHTTPHeaders: { cookie },
@@ -733,14 +880,15 @@ test.describe("the existing database", () => {
 		const databaseOrigin = new URL(first.page.url()).origin;
 
 		await choose(first, dataMenu.thisComputer);
-		await expectSignedInHere(first.page);
-		expect(new URL(first.page.url()).origin).not.toBe(databaseOrigin);
-		await expect(earlierDelivery(first.page)).toHaveCount(0);
+		const localPage = await pageLeaving(first.app, databaseOrigin);
+		await expectSignedInHere(localPage);
+		expect(new URL(localPage.url()).origin).not.toBe(databaseOrigin);
+		await expect(earlierDelivery(localPage)).toHaveCount(0);
 		expect(await menuItem(first, dataMenu.thisComputer)).toEqual({
 			checked: true,
 			enabled: true,
 		});
-		await createDeliveryHere(first.page, "只在这台电脑上");
+		await createDeliveryHere(localPage, "只在这台电脑上");
 		await quit(first);
 
 		const second = await open();
@@ -752,9 +900,10 @@ test.describe("the existing database", () => {
 		).toBeVisible();
 		await expect(earlierDelivery(second.page)).toHaveCount(0);
 
+		const here = new URL(second.page.url()).origin;
 		await choose(second, dataMenu.database);
-		await signInAsAdmin(second.page);
-		await expect(earlierDelivery(second.page)).toBeVisible();
+		const databasePage = await pageLeaving(second.app, here);
+		await expect(earlierDelivery(databasePage)).toBeVisible();
 		expect((await menuItem(second, dataMenu.database)).checked).toBe(true);
 		await quit(second);
 
