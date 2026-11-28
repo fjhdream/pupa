@@ -45,7 +45,8 @@ export type RemoteMachineEnd =
 	| "stopped"
 	| "token-rejected"
 	| "replaced"
-	| "signed-out";
+	| "signed-out"
+	| "revoked";
 
 const readJson = async (response: Response): Promise<unknown> => {
 	const text = await response.text();
@@ -177,6 +178,7 @@ export const connectRemoteMachine = async ({
 	signal,
 	connect,
 	fetch: fetchImpl = fetch,
+	confirmRevoked = false,
 }: {
 	serverUrl: string;
 	cookie: string;
@@ -187,6 +189,8 @@ export const connectRemoteMachine = async ({
 	signal: AbortSignal;
 	connect: LocalMachineLink;
 	fetch?: typeof fetch;
+	// A rejected token stays revoked until the person confirms a new one.
+	confirmRevoked?: boolean;
 }): Promise<RemoteMachineEnd> => {
 	try {
 		const userId = await signedInUser(serverUrl, cookie, fetchImpl);
@@ -194,11 +198,15 @@ export const connectRemoteMachine = async ({
 		const file = join(bindingDir, `${userId}.json`);
 		mkdirSync(workspaceDir, { recursive: true });
 
-		const usable = async (): Promise<Credential | undefined> => {
+		const usable = async (): Promise<Credential | "revoked" | undefined> => {
 			const read = readCredential(file, userId);
 			if (read === "unreadable") {
 				log.error("desktop.credential_unreadable", { path: file });
 				return undefined;
+			}
+			if (read !== "missing" && read.revoked && !confirmRevoked) {
+				log.info("desktop.machine_revoked", { machineId: read.machineId });
+				return "revoked";
 			}
 			if (read !== "missing" && !read.revoked) return read;
 			return mint(serverUrl, cookie, machineName, file, userId, fetchImpl, log);
@@ -242,22 +250,17 @@ export const connectRemoteMachine = async ({
 		};
 
 		const first = await usable();
-		if (first === undefined || signal.aborted) return "stopped";
-		const end = await run(first);
-		// One replacement token after a rejection. Whether a later rejection
-		// should mint again is a separate decision and stays here.
-		if (end !== "token-rejected" || signal.aborted) return end;
-		const again = await mint(
-			serverUrl,
-			cookie,
-			machineName,
-			file,
-			userId,
-			fetchImpl,
-			log,
-		);
-		if (again === undefined || signal.aborted) return "token-rejected";
-		return run(again);
+		if (first === "revoked") return "revoked";
+		if (first === undefined || signal.aborted) {
+			if (!signal.aborted) {
+				const read = readCredential(file, userId);
+				if (read !== "missing" && read !== "unreadable" && read.revoked) {
+					return "revoked";
+				}
+			}
+			return "stopped";
+		}
+		return run(first);
 	} catch (error) {
 		if (!signal.aborted) {
 			log.error("desktop.machine_stopped", { error: loggedError(error) });
@@ -274,24 +277,36 @@ export const followRemoteSignIn = ({
 	watch,
 	start,
 	log,
+	onChange,
 	now = Date.now,
 }: {
 	readCookie(): Promise<string | undefined>;
 	watch(refresh: () => void): () => void;
-	start(cookie: string, signal: AbortSignal): Promise<RemoteMachineEnd>;
+	start(
+		cookie: string,
+		signal: AbortSignal,
+		confirmRevoked?: boolean,
+	): Promise<RemoteMachineEnd>;
 	log: Logger;
+	onChange?: () => void;
 	now?: () => number;
-}): { stop(): Promise<void> } => {
+}): {
+	reconnectNeeded(): boolean;
+	reconnect(): boolean;
+	stop(): Promise<void>;
+} => {
 	let stopped = false;
 	let current: { cookie: string; abort: AbortController } | undefined;
 	let latest: string | undefined;
 	let pending = false;
 	let pumping = false;
 	let tail = Promise.resolve();
-	// A cookie whose stream was taken over, or whose token was rejected again.
-	// A different cookie may connect. A rejected token is still minted once
-	// inside connectRemoteMachine.
+	// A cookie whose stream was taken over, or whose machine was revoked.
+	// A different cookie may connect. A revoked machine waits for reconnect().
 	let held: string | undefined;
+	let revoked = false;
+	let confirming = false;
+	let confirmNext = false;
 	let cooled: string | undefined;
 	let retryNotBefore = 0;
 	let backoffMs = firstBackoffMs;
@@ -310,11 +325,16 @@ export const followRemoteSignIn = ({
 					pending = false;
 					const cookie = latest;
 					if (cookie === undefined) {
+						const wasRevoked = revoked;
 						held = undefined;
+						revoked = false;
+						confirming = false;
+						confirmNext = false;
 						cooled = undefined;
 						backoffMs = firstBackoffMs;
 						retryNotBefore = 0;
 						current?.abort.abort();
+						if (wasRevoked) onChange?.();
 						continue;
 					}
 					if (cookie === held || cookie === current?.cookie) continue;
@@ -322,9 +342,11 @@ export const followRemoteSignIn = ({
 					current?.abort.abort();
 					const abort = new AbortController();
 					current = { cookie, abort };
+					const confirm = confirmNext;
+					confirmNext = false;
 					let end: RemoteMachineEnd = "stopped";
 					try {
-						end = await start(cookie, abort.signal);
+						end = await start(cookie, abort.signal, confirm);
 					} catch (error) {
 						if (!abort.signal.aborted) {
 							log.error("desktop.machine_stopped", {
@@ -334,10 +356,19 @@ export const followRemoteSignIn = ({
 						end = "stopped";
 					} finally {
 						if (current?.abort === abort) current = undefined;
+						confirming = false;
 					}
 					if (stopped || abort.signal.aborted) continue;
-					if (end === "replaced" || end === "token-rejected") {
+					if (end === "replaced") {
 						held = cookie;
+						continue;
+					}
+					if (end === "token-rejected" || end === "revoked") {
+						held = cookie;
+						if (!revoked) {
+							revoked = true;
+							onChange?.();
+						}
 						continue;
 					}
 					if (end === "stopped") {
@@ -385,6 +416,19 @@ export const followRemoteSignIn = ({
 	const unwatch = watch(refresh);
 	refresh();
 	return {
+		reconnectNeeded: () => revoked && !stopped,
+		reconnect: () => {
+			if (!revoked || stopped || confirming || latest === undefined)
+				return false;
+			confirming = true;
+			revoked = false;
+			held = undefined;
+			confirmNext = true;
+			pending = true;
+			onChange?.();
+			pump();
+			return true;
+		},
 		stop: () => {
 			stopped = true;
 			unwatch();
@@ -394,7 +438,59 @@ export const followRemoteSignIn = ({
 	};
 };
 
+export const desktopReconnectResponse = (
+	method: string,
+	needed: boolean,
+	accept: () => boolean,
+): { status: number; body: string } => {
+	if (method === "GET") {
+		return { status: 200, body: JSON.stringify({ needed }) };
+	}
+	if (method === "POST" && accept()) return { status: 204, body: "" };
+	if (method === "POST") {
+		return {
+			status: 404,
+			body: JSON.stringify({
+				error: {
+					code: "not_found",
+					message: "Nothing is at POST /api/desktop/reconnect.",
+				},
+			}),
+		};
+	}
+	return { status: 405, body: "" };
+};
+
 export const serverSessionCookie = (
 	value: string | undefined,
 ): string | undefined =>
 	value === undefined || value === "" ? undefined : `${sessionCookie}=${value}`;
+
+export const serverSessionInPartition = async (
+	partition: string,
+	origin: string,
+): Promise<{
+	readCookie(): Promise<string | undefined>;
+	watch(refresh: () => void): () => void;
+}> => {
+	const { session } = await import("electron");
+	const cookies = session.fromPartition(partition).cookies;
+	const url = `${origin}/`;
+	return {
+		readCookie: async () => {
+			const found = await cookies.get({ url, name: sessionCookie });
+			return serverSessionCookie(found[0]?.value);
+		},
+		watch: (refresh) => {
+			const onChange = (_event: Electron.Event, cookie: Electron.Cookie) => {
+				if (cookie.name === sessionCookie) refresh();
+			};
+			cookies.on("changed", onChange);
+			const timer = setInterval(refresh, 1000);
+			return () => {
+				cookies.removeListener("changed", onChange);
+				clearInterval(timer);
+			};
+		},
+	};
+};

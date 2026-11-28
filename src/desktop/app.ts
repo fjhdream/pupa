@@ -22,9 +22,13 @@ import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData, storedChoice } from "./open-data.ts";
 import {
+	type ReconnectSlot,
+	watchDesktopReconnect,
+} from "./reconnect-bridge.ts";
+import {
 	connectRemoteMachine,
 	followRemoteSignIn,
-	serverSessionCookie,
+	serverSessionInPartition,
 } from "./remote-machine.ts";
 import { parseServerUrl } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
@@ -149,6 +153,10 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	let keptServerUrl = remembered?.serverUrl;
 	let switching = false;
 	let asking = false;
+	let remoteFollow:
+		| { reconnectNeeded(): boolean; reconnect(): boolean }
+		| undefined;
+	let refreshMenu = () => {};
 
 	const noteUnencrypted = (choice: OpenChoice) => {
 		if (choice.data !== "server") return;
@@ -202,33 +210,16 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				if (opened.choice.data !== "server") return opened;
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
+				const attached = await serverSessionInPartition(
+					sessionPartition(opened.choice),
+					origin,
+				);
 				const followed = followRemoteSignIn({
 					log,
-					readCookie: async () => {
-						const found = await session.defaultSession.cookies.get({
-							url: `${origin}/`,
-							name: "pupa_session",
-						});
-						return serverSessionCookie(found[0]?.value);
-					},
-					watch: (refresh) => {
-						const onChange = (
-							_event: Electron.Event,
-							cookie: Electron.Cookie,
-						) => {
-							if (cookie.name === "pupa_session") refresh();
-						};
-						session.defaultSession.cookies.on("changed", onChange);
-						const timer = setInterval(refresh, 1000);
-						return () => {
-							session.defaultSession.cookies.removeListener(
-								"changed",
-								onChange,
-							);
-							clearInterval(timer);
-						};
-					},
-					start: (cookie, signal) =>
+					readCookie: attached.readCookie,
+					watch: attached.watch,
+					onChange: () => refreshMenu(),
+					start: (cookie, signal, confirmRevoked) =>
 						connectRemoteMachine({
 							serverUrl: origin,
 							cookie,
@@ -241,12 +232,23 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 							),
 							log,
 							signal,
+							confirmRevoked,
 							connect: linkLocalMachine({ runners: agents, ...probed }),
 						}),
 				});
+				remoteFollow = followed;
+				const slot: ReconnectSlot = {
+					origin,
+					needed: () => followed.reconnectNeeded(),
+					accept: () => followed.reconnect(),
+				};
+				watchDesktopReconnect(sessionPartition(opened.choice), slot);
 				return {
 					...opened,
 					close: async () => {
+						slot.origin = undefined;
+						if (remoteFollow === followed) remoteFollow = undefined;
+						refreshMenu();
 						await followed.stop();
 						await opened.close();
 					},
@@ -268,6 +270,10 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				current: running.choice.data,
 				databaseAvailable: database.available,
 				serverUrlSaved: keptServerUrl !== undefined,
+				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
+				reconnect: () => {
+					remoteFollow?.reconnect();
+				},
 				choose: (data) => {
 					if (data === "server") {
 						void useServer(false);
@@ -282,6 +288,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				changeServer: () => void useServer(true),
 			}),
 		);
+	refreshMenu = () => showMenu();
 
 	// The other data starts first, so a failure leaves the current one open.
 	const switchTo = async (choice: OpenChoice) => {

@@ -19,7 +19,11 @@ import {
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
-import { connectRemoteMachine, followRemoteSignIn } from "./remote-machine.ts";
+import {
+	connectRemoteMachine,
+	desktopReconnectResponse,
+	followRemoteSignIn,
+} from "./remote-machine.ts";
 
 test("after sign-in this computer connects with a machine token while DATABASE_URL is unset", async (t) => {
 	const previous = process.env.DATABASE_URL;
@@ -207,7 +211,45 @@ test("polls keep only the latest cookie, and a replaced token is not taken back"
 	await settled();
 	assert.equal(calls, 1);
 
+	assert.equal(followed.reconnectNeeded(), false);
+	assert.equal(followed.reconnect(), false);
 	cookie = "pupa_session=two";
+	refresh();
+	await settled();
+	assert.equal(calls, 2);
+	await followed.stop();
+});
+
+test("a rejected token stays revoked until reconnect is confirmed", async () => {
+	let calls = 0;
+	const confirmed: boolean[] = [];
+	let refresh = () => {};
+	const followed = followRemoteSignIn({
+		readCookie: async () => "pupa_session=one",
+		watch: (onPoll) => {
+			refresh = onPoll;
+			return () => {};
+		},
+		log: createLogger(() => {}),
+		now: () => 0,
+		start: async (_cookie, _signal, confirmRevoked) => {
+			calls += 1;
+			confirmed.push(confirmRevoked === true);
+			return calls === 1 ? "token-rejected" : "stopped";
+		},
+	});
+	await settled();
+	assert.equal(calls, 1);
+	assert.deepEqual(confirmed, [false]);
+	assert.equal(followed.reconnectNeeded(), true);
+	refresh();
+	await settled();
+	assert.equal(calls, 1);
+	assert.equal(followed.reconnect(), true);
+	await settled();
+	assert.deepEqual(confirmed, [false, true]);
+	assert.equal(followed.reconnectNeeded(), false);
+	assert.equal(followed.reconnect(), false);
 	refresh();
 	await settled();
 	assert.equal(calls, 2);
@@ -241,4 +283,89 @@ test("a stopped connection waits before using the same cookie again", async () =
 	await settled();
 	assert.equal(calls, 2);
 	await followed.stop();
+});
+
+test("token rejected revokes the saved machine and posts no new machine until confirm", async (t) => {
+	const previous = process.env.DATABASE_URL;
+	delete process.env.DATABASE_URL;
+	t.after(() => {
+		if (previous === undefined) delete process.env.DATABASE_URL;
+		else process.env.DATABASE_URL = previous;
+	});
+	const pupa = await startPupa({
+		runner: async () => {
+			throw new Error("This agent must not run on the server.");
+		},
+	});
+	const server = await listen(pupa.app);
+	const ana = await setUpAdmin(pupa.app);
+	const bindingDir = tempDir();
+	const workspaceDir = tempDir();
+	t.after(async () => {
+		server.close();
+		await pupa.close();
+	});
+	let posts = 0;
+	const fetchImpl: typeof fetch = async (input, init) => {
+		const url = input instanceof Request ? input.url : String(input);
+		if (new URL(url).pathname === paths.machines && init?.method === "POST") {
+			posts += 1;
+		}
+		return fetch(input, init);
+	};
+	let reject = true;
+	const connect: Parameters<typeof connectRemoteMachine>[0]["connect"] =
+		async () => (reject ? "token-rejected" : "stopped");
+	const run = (confirmRevoked: boolean) =>
+		connectRemoteMachine({
+			serverUrl: server.url,
+			cookie: ana.client.cookie ?? "",
+			machineName: "Desk",
+			workspaceDir,
+			bindingDir,
+			log: createLogger(() => {}),
+			signal: new AbortController().signal,
+			connect,
+			fetch: fetchImpl,
+			confirmRevoked,
+		});
+
+	assert.equal(await run(false), "token-rejected");
+	assert.equal(posts, 1);
+	const [fileName] = readdirSync(bindingDir);
+	assert.ok(fileName !== undefined);
+	const file = join(bindingDir, fileName);
+	const read = () =>
+		JSON.parse(readFileSync(file, "utf8")) as {
+			revoked: boolean;
+			token: string;
+		};
+	const rejected = read();
+	assert.equal(rejected.revoked, true);
+	assert.match(rejected.token, /^pmt_/);
+
+	assert.equal(await run(false), "revoked");
+	assert.equal(posts, 1);
+	assert.equal(read().token, rejected.token);
+
+	reject = false;
+	assert.equal(await run(true), "stopped");
+	assert.equal(posts, 2);
+	const replaced = read();
+	assert.equal(replaced.revoked, false);
+	assert.notEqual(replaced.token, rejected.token);
+
+	const answer = desktopReconnectResponse("GET", true, () => false);
+	assert.equal(answer.status, 200);
+	assert.deepEqual(JSON.parse(answer.body), { needed: true });
+	let accepted = 0;
+	const posted = desktopReconnectResponse("POST", true, () => {
+		accepted += 1;
+		return true;
+	});
+	assert.equal(posted.status, 204);
+	assert.equal(accepted, 1);
+	const refused = desktopReconnectResponse("POST", false, () => false);
+	assert.equal(refused.status, 404);
+	assert.equal(JSON.parse(refused.body).error.code, "not_found");
 });
