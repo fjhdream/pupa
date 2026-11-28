@@ -195,9 +195,9 @@ export const createMachineHub = ({
 		if (existing !== undefined) clearTimeout(existing);
 		const times = jobsOf(machineId)
 			.map((job) => job.deadlineMs)
-			.filter((time) => time > now());
+			.filter((time) => time > 0);
 		const mention = graceUntil.get(machineId);
-		if (mention !== undefined && mention > now()) times.push(mention);
+		if (mention !== undefined) times.push(mention);
 		if (times.length === 0) {
 			timers.delete(machineId);
 			return;
