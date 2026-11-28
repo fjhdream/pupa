@@ -6,6 +6,7 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import { type EntryKey, isEntryKey } from "../auth.ts";
 import { mount } from "../http.ts";
+import type { SignIns } from "../local-computer.ts";
 import type { ServerMode } from "../mode.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
@@ -17,11 +18,13 @@ export const sessionRoutes = (
 		sessions,
 		setupCode,
 		mode,
+		signIns,
 	}: {
 		store: Store;
 		sessions: Sessions;
 		setupCode: string | undefined;
 		mode: ServerMode["kind"];
+		signIns: SignIns | undefined;
 	},
 ) => {
 	mount(app, webApi.session, async (c) => {
@@ -31,7 +34,15 @@ export const sessionRoutes = (
 				needsCode: setupCode !== undefined,
 			} satisfies Session);
 		}
-		const user = await sessions.userOf(c);
+		const session = sessions.sessionOf(c);
+		const user =
+			session === undefined ? undefined : await sessions.userBy(session);
+		// An app that opens with a session it kept from before signs in again.
+		if (session !== undefined && user !== undefined) {
+			signIns?.signedIn(user, session);
+		} else if (session !== undefined) {
+			signIns?.signedOut({ session });
+		}
 		return c.json(
 			(user === undefined
 				? { state: "anonymous", mode }

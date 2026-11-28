@@ -7,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
+	CreatedInvite,
+	Delivery,
 	DesktopReconnect,
 	MachineList,
 	paths,
@@ -22,11 +24,13 @@ import {
 } from "./local-computer.ts";
 import { entryUrl } from "./routes/session.ts";
 import { startServer } from "./start.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 import {
 	type Client,
 	clientAt,
 	eventually,
 	json,
+	password,
 	sessionCookieOf,
 	tempDir,
 } from "./testing.ts";
@@ -278,9 +282,12 @@ test("stopping while a reconnect is adding the machine does not connect it", asy
 	});
 	link.bind(`http://127.0.0.1:${port}`);
 	try {
-		await eventually(() => link.reconnectNeeded(), "the credential is revoked");
-		assert.equal(link.reconnect(), true);
-		assert.equal(link.reconnect(), false);
+		await eventually(
+			() => link.reconnectNeeded(owner),
+			"the credential is revoked",
+		);
+		assert.equal(link.reconnect(owner), true);
+		assert.equal(link.reconnect(owner), false);
 		await eventually(() => inserts === 1, "reconnect adds a machine");
 		const stopping = link.stop();
 		gates.shift()?.();
@@ -298,4 +305,151 @@ test("stopping while a reconnect is adding the machine does not connect it", asy
 		http.closeAllConnections?.();
 		await new Promise((resolve) => http.close(() => resolve(undefined)));
 	}
+});
+
+// The desktop app on an existing database: a shared server on this computer
+// that connects this computer for whoever signs in.
+const startSharedServer = async (
+	root: string,
+	{
+		databaseUrl,
+		withComputer = true,
+	}: { databaseUrl: string; withComputer?: boolean },
+) =>
+	startServer({
+		dataDir: join(root, "data"),
+		port: 0,
+		runners: { "claude-code": createScriptedRunner() },
+		log: createLogger(() => {}),
+		mode: {
+			kind: "shared",
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			...(withComputer ? { computer: computer(root) } : {}),
+		},
+	});
+
+const signedIn = async (url: string, response: Promise<Response>) => {
+	const answered = await response;
+	assert.ok(answered.ok, `${answered.status}`);
+	return clientAt(url, sessionCookieOf(answered));
+};
+
+const createAdmin = (url: string) =>
+	signedIn(
+		url,
+		clientAt(url).post(paths.setup, {
+			email: "ana@example.com",
+			displayName: "Ana Lima",
+			password,
+		}),
+	);
+
+const signIn = (url: string, email = "ana@example.com") =>
+	signedIn(url, clientAt(url).post(paths.login, { email, password }));
+
+const offline = (api: Client, id: string) =>
+	eventually(
+		async () =>
+			(await machinesOf(api)).find((machine) => machine.id === id)?.online ===
+			false,
+		"this computer goes offline",
+	);
+
+test("on an existing database, this computer connects for whoever signs in and disconnects when they sign out", async (t) => {
+	const root = tempDir();
+	const server = await startSharedServer(root, {
+		databaseUrl: await createTestDatabase(),
+	});
+	t.after(() => server.close());
+
+	// Listing machines signs no one in, so an older session can watch.
+	const watcher = await createAdmin(server.url);
+	const ana = await signIn(server.url);
+	const first = await readyMachine(ana);
+	assert.equal((await ana.post(paths.logout)).status, 204);
+	await offline(watcher, first.id);
+	const back = await signIn(server.url);
+	assert.equal((await readyMachine(back)).id, first.id);
+	assert.equal((await machinesOf(back)).length, 1);
+});
+
+test("on an existing database, a second person signing in takes this computer over as their own machine", async (t) => {
+	const root = tempDir();
+	const server = await startSharedServer(root, {
+		databaseUrl: await createTestDatabase(),
+	});
+	t.after(() => server.close());
+
+	const ana = await createAdmin(server.url);
+	const anas = await readyMachine(ana);
+	const delivery = Delivery.parse(
+		await json(await ana.post(paths.deliveries, { title: "Ship the beta" })),
+	);
+	const { token } = CreatedInvite.parse(
+		await json(
+			await ana.post(paths.invites(delivery.id), { email: "bo@example.com" }),
+		),
+	);
+	const bo = await signedIn(
+		server.url,
+		clientAt(server.url).post(paths.signupWithInvite(token), {
+			displayName: "Bo Chen",
+			password,
+		}),
+	);
+	const bos = await readyMachine(bo);
+	assert.notEqual(bos.id, anas.id);
+	await offline(ana, anas.id);
+
+	const reset = await ana.post(paths.passwordReset((await personOf(bo)).id));
+	assert.equal(reset.status, 200);
+	await eventually(
+		async () => (await machinesOf(ana)).every((machine) => !machine.online),
+		"a reset of Bo's password ends Bo's connection here",
+	);
+});
+
+test("on an existing database, an older session signing out leaves this computer with the newer one", async (t) => {
+	const root = tempDir();
+	const server = await startSharedServer(root, {
+		databaseUrl: await createTestDatabase(),
+	});
+	t.after(() => server.close());
+
+	const older = await createAdmin(server.url);
+	const newer = await signIn(server.url);
+	const machine = await readyMachine(newer);
+	assert.equal((await older.post(paths.logout)).status, 204);
+	await sleep(500);
+	assert.equal((await readyMachine(newer)).id, machine.id);
+});
+
+test("on an existing database, an app reopened with a kept session connects this computer again", async (t) => {
+	const root = tempDir();
+	const databaseUrl = await createTestDatabase();
+	const first = await startSharedServer(root, { databaseUrl });
+	const ana = await createAdmin(first.url);
+	const machine = await readyMachine(ana);
+	const { cookie } = ana;
+	await first.close();
+
+	const second = await startSharedServer(root, { databaseUrl });
+	t.after(() => second.close());
+	const reopened = clientAt(second.url, cookie);
+	assert.equal((await personOf(reopened)).email, "ana@example.com");
+	assert.equal((await readyMachine(reopened)).id, machine.id);
+});
+
+test("a shared server that is not the desktop app connects no machine on sign-in", async (t) => {
+	const root = tempDir();
+	const server = await startSharedServer(root, {
+		databaseUrl: await createTestDatabase(),
+		withComputer: false,
+	});
+	t.after(() => server.close());
+	const ana = await createAdmin(server.url);
+	await staysEmpty(ana);
+	assert.equal(await reconnectNeeded(ana), false);
 });

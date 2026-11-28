@@ -14,6 +14,7 @@ import { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import type { User } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import { hashToken, newToken } from "./auth.ts";
+import type { SessionKey } from "./sessions.ts";
 import type { MachineRecord, Store } from "./store.ts";
 
 const CredentialFile = z.object({
@@ -61,11 +62,13 @@ export type LocalComputerConfig = {
 	connect: LocalMachineLink;
 };
 
+// This computer as a machine of one person, or of whoever signs in here.
 export type LocalComputer = {
 	bind(url: string): void;
-	reconnectNeeded(): boolean;
-	// Replaces a revoked machine with a new one. False when none is revoked.
-	reconnect(): boolean;
+	reconnectNeeded(user: User): boolean;
+	// Replaces the person's revoked machine with a new one. False when this
+	// computer is not theirs or nothing is revoked.
+	reconnect(user: User): boolean;
 	stop(): Promise<void>;
 };
 
@@ -246,9 +249,12 @@ export const createLocalComputer = ({
 			serverUrl = url;
 			track(attach());
 		},
-		reconnectNeeded: () => state.status === "revoked",
-		reconnect: () => {
-			if (state.status !== "revoked" || stopped) return false;
+		reconnectNeeded: (user) =>
+			user.id === owner.id && state.status === "revoked",
+		reconnect: (user) => {
+			if (user.id !== owner.id || state.status !== "revoked" || stopped) {
+				return false;
+			}
 			state = { status: "minting" };
 			track(
 				mint().then((credential) => {
@@ -262,6 +268,73 @@ export const createLocalComputer = ({
 			stopped = true;
 			if (state.status === "live") state.abort.abort();
 			while (running.size > 0) await Promise.all(running);
+		},
+	};
+};
+
+// Sign-ins and sign-outs on a server, as the sessions see them.
+export type SignIns = {
+	signedIn(user: User, session: SessionKey): void;
+	signedOut(match: { session: SessionKey } | { user: UserId }): void;
+	keptSession(userId: UserId, session: SessionKey): void;
+};
+
+// This computer as a machine of whoever signs in on this server, as the
+// desktop app does with an existing database. Signing in moves this computer
+// to that person; signing out, or a reset that ends all their sessions,
+// disconnects it. Each change waits for the one before it.
+export const followSignIns = (
+	open: (owner: User) => LocalComputer,
+): LocalComputer & SignIns => {
+	let current:
+		| { owner: User; session: SessionKey; computer: LocalComputer }
+		| undefined;
+	let serverUrl: string | undefined;
+	let stopped = false;
+	let tail = Promise.resolve();
+	const inTurn = (work: () => Promise<void> | void) => {
+		tail = tail.then(work, work);
+	};
+	const leave = async () => {
+		const left = current;
+		current = undefined;
+		await left?.computer.stop();
+	};
+
+	return {
+		signedIn: (user, session) =>
+			inTurn(async () => {
+				if (stopped) return;
+				if (current?.owner.id === user.id) {
+					current.session = session;
+					return;
+				}
+				await leave();
+				current = { owner: user, session, computer: open(user) };
+				if (serverUrl !== undefined) current.computer.bind(serverUrl);
+			}),
+		signedOut: (match) =>
+			inTurn(async () => {
+				const ends =
+					"session" in match
+						? current?.session === match.session
+						: current?.owner.id === match.user;
+				if (ends) await leave();
+			}),
+		keptSession: (userId, session) =>
+			inTurn(() => {
+				if (current?.owner.id === userId) current.session = session;
+			}),
+		bind: (url) => {
+			serverUrl ??= url;
+			current?.computer.bind(url);
+		},
+		reconnectNeeded: (user) => current?.computer.reconnectNeeded(user) ?? false,
+		reconnect: (user) => current?.computer.reconnect(user) ?? false,
+		stop: async () => {
+			stopped = true;
+			inTurn(leave);
+			await tail;
 		},
 	};
 };

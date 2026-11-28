@@ -32,7 +32,12 @@ import {
 	reachableFromOtherComputers,
 } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
-import { createLocalComputer, type LocalComputer } from "./local-computer.ts";
+import {
+	createLocalComputer,
+	followSignIns,
+	type LocalComputer,
+	type SignIns,
+} from "./local-computer.ts";
 import { createMachineHub, type MachineHub } from "./machines.ts";
 import type { ServerMode } from "./mode.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
@@ -107,6 +112,7 @@ type Served = {
 	listen: PupaApp["listen"];
 	setupCode: string | undefined;
 	localComputer: LocalComputer | undefined;
+	signIns: SignIns | undefined;
 	routes(app: Hono, services: Services): void;
 };
 
@@ -180,10 +186,18 @@ const serve = async (
 						hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
 					});
 				}
+				const { computer } = mode;
+				const following =
+					computer === undefined
+						? undefined
+						: followSignIns((owner) =>
+								createLocalComputer({ ...computer, store, log, owner }),
+							);
 				return {
 					listen: { host: mode.host, publicUrl: mode.publicUrl },
 					setupCode,
-					localComputer: undefined,
+					localComputer: following,
+					signIns: following,
 					routes: (app, services) => {
 						accountRoutes(app, services);
 						inviteRoutes(app, services);
@@ -200,6 +214,7 @@ const serve = async (
 				return {
 					listen: { host: "127.0.0.1", publicUrl: undefined },
 					setupCode: undefined,
+					signIns: undefined,
 					localComputer: createLocalComputer({
 						...mode.computer,
 						store,
@@ -270,6 +285,7 @@ const build = async (
 		sessions: createSessions({
 			store,
 			secure: served.listen.publicUrl?.protocol === "https:",
+			signIns: served.signIns,
 		}),
 		machines,
 		scheduler,
@@ -370,7 +386,11 @@ const build = async (
 		}),
 	);
 
-	sessionRoutes(app, { ...services, mode: options.mode.kind });
+	sessionRoutes(app, {
+		...services,
+		mode: options.mode.kind,
+		signIns: served.signIns,
+	});
 	deliveryRoutes(app, services);
 	machineRoutes(app, services);
 	served.routes(app, services);

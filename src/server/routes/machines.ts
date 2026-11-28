@@ -163,9 +163,9 @@ export const machineRoutes = (
 	mount(
 		app,
 		webApi.desktopReconnect,
-		sessions.required((c) =>
+		sessions.required((c, user) =>
 			c.json({
-				needed: localComputer?.reconnectNeeded() ?? false,
+				needed: localComputer?.reconnectNeeded(user) ?? false,
 			} satisfies DesktopReconnect),
 		),
 	);
@@ -173,8 +173,8 @@ export const machineRoutes = (
 	mount(
 		app,
 		webApi.reconnectDesktop,
-		sessions.required((c) =>
-			localComputer?.reconnect() ? c.body(null, 204) : notFound(c),
+		sessions.required((c, user) =>
+			localComputer?.reconnect(user) ? c.body(null, 204) : notFound(c),
 		),
 	);
 
