@@ -1,18 +1,12 @@
 import { appendFileSync, mkdirSync } from "node:fs";
-import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
-import { linkLocalMachine } from "../machine/link.ts";
+import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
+import { LocalDataInUseError } from "../local/database.ts";
+import { namesOfThisComputer, startLocal } from "../local/start.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
-import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
-import { createCodexRunner } from "../runtime/runners/codex.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
-import { createCursorRunner } from "../runtime/runners/cursor.ts";
-import { newToken } from "../server/auth.ts";
-import { entryUrl } from "../server/routes/session.ts";
-import { startServer } from "../server/start.ts";
-import { DatabaseInUseError } from "../server/store.ts";
 import { loadDesktopConfig } from "./config.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
@@ -48,8 +42,8 @@ const loadShellEnvironment = async (log: Logger) => {
 };
 
 const describeStartFailure = (error: unknown) => {
-	if (error instanceof DatabaseInUseError) {
-		return `另一个 Pupa 正在使用数据库 ${error.database}。先退出它。房间、运行调度和机器连接都在这个进程的内存里，所以同一份数据库同一时间只能有一个进程打开。`;
+	if (error instanceof LocalDataInUseError) {
+		return `另一个 Pupa 正在使用数据目录 ${error.dataDir}。先退出它，再打开这个应用。同一个数据目录同一时间只能有一个 Pupa 打开。`;
 	}
 	return error instanceof Error ? error.message : String(error);
 };
@@ -96,60 +90,38 @@ const openWindow = (url: string, show: boolean, log: Logger) => {
 };
 
 type DesktopOptions = {
+	// Run agents on this computer, for the server and for its machine.
 	runners: (isolation: Isolation) => Runners;
+	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
 };
 
-const startDesktop = async ({ runners, show }: DesktopOptions) => {
+const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
 	await loadShellEnvironment(log);
-	const {
-		isolation,
+	const { isolation, webDir, dataDir, port } = loadDesktopConfig(
+		process.env,
+		userData,
+	);
+	const pupa = await startLocal({
+		dataDir,
 		webDir,
-		dataDir,
 		port,
-		mode: { databaseUrl },
-	} = loadDesktopConfig(process.env, userData);
-	const workspaceDir = join(app.getPath("documents"), "Pupa");
-	mkdirSync(workspaceDir, { recursive: true });
-	const machineName = hostname().trim().slice(0, 60);
-	const personName = userInfo().username.trim().slice(0, 60);
-	const entryKey = newToken.entry();
-	const server = await startServer({
-		dataDir,
-		databaseUrl,
-		port,
-		web: { root: webDir },
 		runners: runners(isolation),
+		...(probe === undefined ? {} : { probe }),
+		workspaceDir: join(app.getPath("documents"), "Pupa"),
+		...namesOfThisComputer(),
 		log,
-		mode: {
-			kind: "local",
-			person: { displayName: personName === "" ? "我" : personName },
-			entryKey,
-			computer: {
-				bindingDir: join(userData, "desktop-machines"),
-				workspaceDir,
-				machineName: machineName === "" ? "这台电脑" : machineName,
-				connect: linkLocalMachine({
-					runners: {
-						"claude-code": createClaudeCodeRunner(isolation),
-						codex: createCodexRunner(),
-						cursor: createCursorRunner(),
-					},
-				}),
-			},
-		},
 	}).catch((error: unknown) => {
 		log.error("desktop.start_failed", { dataDir, error });
 		throw error;
 	});
-	const entry = entryUrl(server.url, entryKey);
 
 	const focusWindow = () => {
 		const [existing] = BrowserWindow.getAllWindows();
-		if (existing === undefined) return openWindow(entry, show, log);
+		if (existing === undefined) return openWindow(pupa.entryUrl, show, log);
 		if (existing.isMinimized()) existing.restore();
 		if (show) existing.show();
 		existing.focus();
@@ -158,7 +130,7 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 
 	app.on("will-quit", (event) => {
 		event.preventDefault();
-		void server.close().then(
+		void pupa.close().then(
 			() => app.exit(0),
 			(error: unknown) => {
 				log.error("desktop.stop_failed", { error });
@@ -167,6 +139,10 @@ const startDesktop = async ({ runners, show }: DesktopOptions) => {
 		);
 	});
 	app.on("window-all-closed", () => {});
+	// Quitting closes the server, then the database it runs. A signal would
+	// otherwise end the app at once and leave that database running.
+	process.once("SIGINT", () => app.quit());
+	process.once("SIGTERM", () => app.quit());
 	app.on("second-instance", () => void app.whenReady().then(focusWindow));
 
 	void app.whenReady().then(() => {
