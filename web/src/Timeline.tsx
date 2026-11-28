@@ -19,6 +19,7 @@ import type { BlockedAgents } from "./readiness.ts";
 import {
 	type FeedEntry,
 	feedEntries,
+	followedUp,
 	memberHandleKey,
 	runClockKey,
 	watchLinesByAsker,
@@ -278,14 +279,9 @@ export const Timeline = ({
 										blockedHint={hint ?? null}
 										canRetry={entry.runIds.some((runId) => {
 											const run = state.runs.get(runId);
-											if (run === undefined) return false;
-											return ![...state.runs.values()].some(
-												(other) =>
-													other.id !== run.id &&
-													other.agentId === run.agentId &&
-													other.triggerMessageId === run.triggerMessageId &&
-													(other.status.kind !== "finished" ||
-														other.status.outcome.kind === "succeeded"),
+											return (
+												run !== undefined &&
+												!followedUp([...state.runs.values()], run)
 											);
 										})}
 									/>

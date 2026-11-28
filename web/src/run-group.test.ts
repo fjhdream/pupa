@@ -17,6 +17,7 @@ import {
 import {
 	conclusionPlacement,
 	feedEntries,
+	followedUp,
 	groupAppearance,
 	groupExpanded,
 	groupIsActive,
@@ -637,4 +638,30 @@ test("a newly queued run changes the clock key and a new member changes the hand
 		memberHandleKey([owner, claude]),
 		memberHandleKey([owner, claude, extra]),
 	);
+});
+
+test("a succeeded follow-up means the failed run was already followed up", () => {
+	const agentId = newId.member();
+	const triggerMessageId = newId.message();
+	const failed = bare(
+		finished({
+			kind: "failed",
+			failure: { reason: "agent", detail: "第一次没写成。" },
+		}),
+	);
+	failed.agentId = agentId;
+	failed.triggerMessageId = triggerMessageId;
+	const again = succeeded();
+	again.agentId = agentId;
+	again.triggerMessageId = triggerMessageId;
+	assert.equal(followedUp([failed, again], failed), true);
+	assert.equal(followedUp([failed], failed), false);
+	const otherAsk = bare(
+		finished({
+			kind: "failed",
+			failure: { reason: "agent", detail: "另一次。" },
+		}),
+	);
+	otherAsk.agentId = agentId;
+	assert.equal(followedUp([failed, again], otherAsk), false);
 });

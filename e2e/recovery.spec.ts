@@ -129,7 +129,7 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	).toHaveCount(0);
 });
 
-test("重新发起 queues one new run and a second click does not", async ({
+test("重新发起全部 queues the run that has no follow-up, and a second click does not", async ({
 	request,
 	people,
 	machines,
@@ -142,31 +142,33 @@ test("重新发起 queues one new run and a second click does not", async ({
 		machines,
 	);
 	await machine.stop();
-	await send(ben.page, "@ben-codex 再来一次");
-	await expectWaiting(ben.page);
-	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
-	await expect(card).toBeVisible({ timeout: 20_000 });
+	await send(ben.page, "@ben-codex 甲");
+	await send(ben.page, "@ben-codex 乙");
+	const cards = timeline(ben.page).getByRole("region", { name: "无法恢复" });
+	await expect(cards.first()).toBeVisible({ timeout: 20_000 });
 	const returned = await machines.start(command, token);
 	const dialog = await openMachinesDialog(ben.page);
 	await expect(
 		dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" }),
 	).toContainText("可用", { timeout: 20_000 });
 	await dialog.getByRole("button", { name: "完成" }).click();
-	await expandRunGroup(runGroup(ben.page));
-	const row = runCard(ben.page, "Ben 的 Codex");
-	const retry = row.getByRole("button", { name: "重新发起这条任务" });
-	await expect(row).not.toContainText("正在检查", { timeout: 20_000 });
-	await expect(row).not.toContainText("还没连上");
-	await expect(retry).toBeEnabled();
-	await retry.click();
-	await expect(runGroup(ben.page)).toContainText("2 个 Agent", {
+	const groups = runGroup(ben.page);
+	await expect(groups).toHaveCount(2);
+	await expandRunGroup(groups.nth(0));
+	const one = groups.nth(0).getByRole("button", { name: "重新发起这条任务" });
+	await expect(one).toBeEnabled({ timeout: 20_000 });
+	await one.click();
+	await expect(groups.nth(0)).toContainText("2 个 Agent", { timeout: 20_000 });
+	const all = ben.page.locator('button[aria-label="重新发起全部"]:enabled');
+	await expect(all).toHaveCount(1);
+	await all.evaluate((button) => {
+		button.click();
+		button.click();
+	});
+	await expect(groups.filter({ hasText: "2 个 Agent" })).toHaveCount(2, {
 		timeout: 20_000,
 	});
-	await expect(retry).toBeHidden();
-	const all = card.getByRole("button", { name: "重新发起全部" });
-	await expect(all).toBeDisabled();
-	await all.click({ force: true });
-	await expect(runGroup(ben.page)).toContainText("2 个 Agent");
-	await expect(runGroup(ben.page)).not.toContainText("3 个 Agent");
+	await expect(all).toHaveCount(0);
+	await expect(groups.filter({ hasText: "3 个 Agent" })).toHaveCount(0);
 	await returned.stop();
 });

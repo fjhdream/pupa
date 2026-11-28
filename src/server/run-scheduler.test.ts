@@ -828,11 +828,14 @@ test("a recovery card lists at most eight runs", async (t) => {
 	const cards = target.events.filter(
 		(event) => event.kind === "recovery.failed",
 	);
-	assert.ok(cards.length >= 1);
-	for (const card of cards) {
-		assert.equal(card.kind, "recovery.failed");
-		if (card.kind === "recovery.failed") assert.ok(card.runIds.length <= 8);
-	}
+	assert.equal(cards.length, 2);
+	const sizes = cards.flatMap((card) =>
+		card.kind === "recovery.failed" ? [card.runIds.length] : [],
+	);
+	assert.deepEqual(
+		sizes.sort((left, right) => left - right),
+		[1, 8],
+	);
 	const listed = cards.flatMap((card) =>
 		card.kind === "recovery.failed" ? card.runIds : [],
 	);

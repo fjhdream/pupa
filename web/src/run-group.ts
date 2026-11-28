@@ -81,6 +81,17 @@ export const groupIsActive = (runs: readonly Run[]): boolean =>
 			run.status.kind === "recovering",
 	);
 
+/** Another run of the same ask is still going, or already succeeded, so this one must not be queued again. */
+export const followedUp = (runs: readonly Run[], run: Run): boolean =>
+	runs.some(
+		(other) =>
+			other.id !== run.id &&
+			other.agentId === run.agentId &&
+			other.triggerMessageId === run.triggerMessageId &&
+			(other.status.kind !== "finished" ||
+				other.status.outcome.kind === "succeeded"),
+	);
+
 /** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
 export const groupExpanded = (active: boolean, override: boolean | null) =>
 	override ?? active;

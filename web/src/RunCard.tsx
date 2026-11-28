@@ -24,6 +24,7 @@ import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import {
 	conclusionPlacement,
+	followedUp,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
@@ -612,13 +613,9 @@ export const RunGroup = memo(
 									nestOutcome={!outside}
 									owns={ownsOf(row.run, memberById, ownsMachine)}
 									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
-									followedUp={runs.some(
-										(other) =>
-											other.run.id !== row.run.id &&
-											other.run.agentId === row.run.agentId &&
-											other.run.triggerMessageId === row.run.triggerMessageId &&
-											(other.run.status.kind !== "finished" ||
-												other.run.status.outcome.kind === "succeeded"),
+									followedUp={followedUp(
+										runs.map((other) => other.run),
+										row.run,
 									)}
 								/>
 							))}
