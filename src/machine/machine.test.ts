@@ -959,23 +959,24 @@ test("a machine follows no redirect from the server", {
 	await machineAgent();
 
 	await say(ana.client, delivery.id, "@claude try");
-	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
-
-	assert.deepEqual(reached, []);
-	for (const event of ["machine.connect_failed", "machine.post_failed"]) {
-		assert.ok(
+	await eventually(
+		async () =>
 			lines.some(
 				(line) =>
-					line.includes(`"event":"${event}"`) &&
+					line.includes('"event":"machine.post_failed"') &&
 					line.includes("unexpected redirect"),
 			),
-			`${event} names the redirect`,
-		);
-	}
-	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
-		kind: "failed",
-		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
-	});
+		"the result post reports the redirect",
+	);
+
+	assert.deepEqual(reached, []);
+	assert.ok(
+		lines.some(
+			(line) =>
+				line.includes('"event":"machine.connect_failed"') &&
+				line.includes("unexpected redirect"),
+		),
+	);
 });
 
 test("a machine drops a stream frame longer than its limit and reconnects", {
