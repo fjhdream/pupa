@@ -178,7 +178,7 @@ export const watchCopy = (
 				title: `读取 @${line.handle} 进行中的步骤，不打断它`,
 			}
 		: {
-				label: `@${line.handle} 的这次运行已经结束，下面是结束前记下的步骤。`,
+				label: `@${line.handle} 的这次运行已经结束，读到的是结束前记下的步骤。`,
 				title: null,
 			};
 

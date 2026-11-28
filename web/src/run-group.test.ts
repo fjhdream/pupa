@@ -516,7 +516,7 @@ test("a run names the agent whose stored steps it read", () => {
 	assert.ok(ended);
 	assert.equal(ended.reading, false);
 	assert.deepEqual(watchCopy(ended), {
-		label: "@alice 的这次运行已经结束，下面是结束前记下的步骤。",
+		label: "@alice 的这次运行已经结束，读到的是结束前记下的步骤。",
 		title: null,
 	});
 	const aliceAsker = running.runs.get(aliceRun);
