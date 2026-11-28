@@ -88,8 +88,9 @@ const setUp = async (
 	);
 	const stops: Array<() => Promise<void>> = [];
 	t.after(async () => {
-		for (const stop of stops) await stop();
+		const stopping = Promise.all(stops.map((stop) => stop()));
 		server.close();
+		await stopping;
 		await pupa.close();
 	});
 	const ana = await setUpAdmin(pupa.app);
@@ -973,6 +974,58 @@ test("a machine follows no redirect from the server", {
 			`${event} names the redirect`,
 		);
 	}
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+});
+
+test("a result that never lands fails on the original grace and is not run again", {
+	timeout: 50_000,
+}, async (t) => {
+	let calls = 0;
+	let blockResult = true;
+	const started = Date.now();
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		(request) => {
+			const { pathname } = new URL(request.url);
+			if (
+				blockResult &&
+				request.method === "POST" &&
+				resultPath.test(pathname)
+			) {
+				return new Response(null, { status: 503 });
+			}
+			return undefined;
+		},
+		{ disconnectGraceMs: 8_000 },
+	);
+	connect(
+		async () => {
+			calls += 1;
+			return { reply: "做完了" };
+		},
+		{ graceMs: 400 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 交不回");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	blockResult = false;
+	const elapsed = Date.now() - started;
+	assert.ok(
+		elapsed > 5_000 && elapsed < 20_000,
+		`the run failed after ${elapsed}ms`,
+	);
+	assert.equal(calls, 1);
+	assert.equal(
+		events.some(
+			(event) => event.kind === "run.resumed" && event.reran === true,
+		),
+		false,
+	);
+	assert.equal(JSON.stringify(events).includes("可能会再做一遍"), false);
 	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
 		kind: "failed",
 		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },

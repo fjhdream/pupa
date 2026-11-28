@@ -289,6 +289,55 @@ test("a live claim keeps the run on the new connection without sending it again"
 	assert.deepEqual(await pending, { reply: "还在" });
 });
 
+test("an exited claim does not rerun, and the original grace still fails it", async () => {
+	const hub = createMachineHub({ graceMs: 300 });
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const job = claudeJob();
+	const resumed: boolean[] = [];
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		() => {},
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: async (_interruptedMs, reran) => {
+				resumed.push(reran);
+				return undefined;
+			},
+		},
+	);
+	const settled = pending.then(
+		() => "resolved" as const,
+		(error: unknown) => error,
+	);
+	await sleep(20);
+	disconnect();
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	assert.deepEqual(
+		hub.claim(machineId, secondId, [{ runId: job.runId, phase: "exited" }]),
+		[job.runId],
+	);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(30);
+	assert.equal(
+		second.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	const error = await Promise.race([
+		settled,
+		sleep(500).then(() => "hung" as const),
+	]);
+	assert.ok(error instanceof MachineDisconnectedError);
+	assert.deepEqual(resumed, []);
+});
+
 test("a result posted while the run is held still finishes it", async () => {
 	const hub = createMachineHub();
 	const machineId = newId.machine();

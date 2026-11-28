@@ -16,13 +16,16 @@ import { test } from "node:test";
 import {
 	commandNames,
 	confineHookCommand,
+	forgetChild,
 	lookupCommand,
 	pathOutside,
 	rememberChild,
+	runCommand,
 	selectHookExecutable,
 	spawnTarget,
 	stopRememberedChildren,
 	trustedCommand,
+	useChildrenDir,
 	windowsStopArgs,
 	withoutNodeStartup,
 } from "./command.ts";
@@ -386,17 +389,11 @@ test("taskkill and cmd.exe inside the workspace are not the ones launched", () =
 
 const withTempHome = async (work: (home: string) => Promise<void> | void) => {
 	const home = mkdtempSync(join(tmpdir(), "pupa-home-"));
-	const previous = process.env.XDG_DATA_HOME;
-	const previousHome = process.env.HOME;
-	process.env.XDG_DATA_HOME = home;
-	process.env.HOME = home;
+	useChildrenDir(join(home, "pupa"));
 	try {
 		await work(home);
 	} finally {
-		if (previous === undefined) delete process.env.XDG_DATA_HOME;
-		else process.env.XDG_DATA_HOME = previous;
-		if (previousHome === undefined) delete process.env.HOME;
-		else process.env.HOME = previousHome;
+		useChildrenDir(undefined);
 		rmSync(home, { recursive: true, force: true });
 	}
 };
@@ -456,4 +453,39 @@ test("an orphaned remembered child is stopped", async () => {
 		}
 		assert.equal(alive, false);
 	});
+});
+
+test("an unwritable child list does not throw, and the command still finishes", async () => {
+	const home = mkdtempSync(join(tmpdir(), "pupa-blocked-"));
+	const blocked = join(home, "blocked");
+	writeFileSync(blocked, "not a directory");
+	useChildrenDir(join(blocked, "pupa"));
+	try {
+		assert.doesNotThrow(() => rememberChild(process.pid, process.execPath));
+		assert.doesNotThrow(() => forgetChild(process.pid));
+		const finished = await runCommand({
+			command: process.execPath,
+			args: ["-e", "process.stdout.write('ok\\n')"],
+			cwd: home,
+			input: "",
+			signal: new AbortController().signal,
+			onLine: () => {},
+		});
+		assert.equal(finished.code, 0);
+		const controller = new AbortController();
+		const pending = runCommand({
+			command: process.execPath,
+			args: ["-e", "setInterval(() => {}, 1000)"],
+			cwd: home,
+			input: "",
+			signal: controller.signal,
+			onLine: () => {},
+		});
+		controller.abort();
+		const stopped = await pending;
+		assert.notEqual(stopped.code, 0);
+	} finally {
+		useChildrenDir(undefined);
+		rmSync(home, { recursive: true, force: true });
+	}
 });

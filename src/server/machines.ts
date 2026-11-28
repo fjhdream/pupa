@@ -98,6 +98,9 @@ type InFlight = {
 	observer?: RunRecovery;
 	noted: boolean;
 	suspendedAt: number;
+	// The child already exited. Keep the run until its result lands or the
+	// original grace deadline fails it. Do not send the job again.
+	resultOnly: boolean;
 };
 
 type Slot = {
@@ -189,6 +192,11 @@ export const createMachineHub = ({
 			held.delete(job.job.runId);
 			job.settle({ kind: "disconnected" });
 		}
+		for (const [runId, job] of inFlight) {
+			if (job.machineId !== machineId || !job.resultOnly) continue;
+			inFlight.delete(runId);
+			job.settle({ kind: "disconnected" });
+		}
 		wake(machineId);
 	};
 
@@ -251,6 +259,7 @@ export const createMachineHub = ({
 		const programs = programsFromReport(slot.programs);
 		for (const job of jobsOf(machineId)) {
 			if (slots.get(machineId) !== slot) return;
+			if (job.resultOnly) continue;
 			const admission = admissionOf(
 				job.machineName,
 				job.job.agent.runner,
@@ -411,17 +420,24 @@ export const createMachineHub = ({
 		): RunId[] | undefined => {
 			const slot = slots.get(machineId);
 			if (slot === undefined || slot.id !== connectionId) return undefined;
-			const alive = new Set(
-				runs.filter((run) => run.phase === "alive").map((run) => run.runId),
-			);
+			const phaseOf = new Map(runs.map((run) => [run.runId, run.phase]));
 			const accepted: RunId[] = [];
 			for (const job of jobsOf(machineId)) {
-				if (!alive.has(job.job.runId)) continue;
-				held.delete(job.job.runId);
+				const phase = phaseOf.get(job.job.runId);
+				if (phase === undefined) continue;
 				job.connection = slot.connection;
+				accepted.push(job.job.runId);
+				// The process already finished. Leave the run held so the
+				// original deadline still fails it if the result never lands,
+				// and do not resume or send it again.
+				if (phase === "exited") {
+					job.resultOnly = true;
+					continue;
+				}
+				held.delete(job.job.runId);
+				job.resultOnly = false;
 				job.noted = false;
 				inFlight.set(job.job.runId, job);
-				accepted.push(job.job.runId);
 				const interruptedMs = Math.max(0, now() - job.suspendedAt);
 				void job.observer
 					?.resuming(interruptedMs, false)
@@ -564,6 +580,7 @@ export const createMachineHub = ({
 								observer,
 								noted: false,
 								suspendedAt: now(),
+								resultOnly: false,
 							};
 							const abort = () => {
 								const live = inFlight.get(job.runId);

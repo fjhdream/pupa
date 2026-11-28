@@ -473,7 +473,10 @@ export const runMachine = async ({
 				jobs.set(runId, controller);
 				track(
 					runJob(event.job, controller.signal, () => dropCurrent()).finally(
-						() => jobs.delete(runId),
+						() => {
+							jobs.delete(runId);
+							exited.delete(runId);
+						},
 					),
 				);
 				return "listening";

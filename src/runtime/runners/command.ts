@@ -409,17 +409,26 @@ type ChildRecord = {
 
 const childRecordLifetimeMs = 24 * 60 * 60 * 1000;
 
+let childrenDirectory: string | undefined;
+
+/** Tests point the pid manifest at a throwaway directory. */
+export const useChildrenDir = (dir: string | undefined) => {
+	childrenDirectory = dir;
+};
+
 const userDataDir = () => {
-	if (process.env.XDG_DATA_HOME) return join(process.env.XDG_DATA_HOME, "pupa");
-	const home = process.env.HOME || homedir();
+	if (childrenDirectory !== undefined) return childrenDirectory;
 	if (process.platform === "darwin") {
-		return join(home, "Library", "Application Support", "Pupa");
+		return join(homedir(), "Library", "Application Support", "Pupa");
 	}
 	if (process.platform === "win32") {
-		const base = process.env.APPDATA ?? join(home, "AppData", "Roaming");
+		const base = process.env.APPDATA ?? join(homedir(), "AppData", "Roaming");
 		return join(base, "Pupa");
 	}
-	return join(home, ".local", "share", "pupa");
+	return join(
+		process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"),
+		"pupa",
+	);
 };
 
 const childrenPath = () => join(userDataDir(), "machine-children.json");
@@ -494,19 +503,27 @@ const identityOf = (pid: number): ProcessIdentity | undefined => {
 };
 
 export const rememberChild = (pid: number, command: string) => {
-	const live = identityOf(pid);
-	const children = readChildren().filter((child) => child.pid !== pid);
-	children.push({
-		pid,
-		command,
-		startedAt: live?.startedAt ?? "",
-		notedAt: Date.now(),
-	});
-	writeChildren(children);
+	try {
+		const live = identityOf(pid);
+		const children = readChildren().filter((child) => child.pid !== pid);
+		children.push({
+			pid,
+			command,
+			startedAt: live?.startedAt ?? "",
+			notedAt: Date.now(),
+		});
+		writeChildren(children);
+	} catch {
+		// The manifest is optional. The caller already watches the child.
+	}
 };
 
 export const forgetChild = (pid: number) => {
-	writeChildren(readChildren().filter((child) => child.pid !== pid));
+	try {
+		writeChildren(readChildren().filter((child) => child.pid !== pid));
+	} catch {
+		// Closing a child must not fail because the manifest cannot be updated.
+	}
 };
 
 const sameChild = (record: ChildRecord, live: ProcessIdentity) =>
@@ -542,7 +559,11 @@ export const stopRememberedChildren = () => {
 			}
 		}
 	}
-	writeChildren(left);
+	try {
+		writeChildren(left);
+	} catch {
+		// Stopping the orphans already happened. A later start can try again.
+	}
 };
 
 export const windowsStopArgs = (pid: number) =>
@@ -714,7 +735,6 @@ export const runCommand: CommandRun = ({
 			detached: process.platform !== "win32",
 			windowsVerbatimArguments: target.verbatim,
 		});
-		if (child.pid !== undefined) rememberChild(child.pid, command);
 		let stderr = "";
 		let buffer = "";
 		let settled = false;
@@ -726,6 +746,7 @@ export const runCommand: CommandRun = ({
 		};
 		const stop = () => stopChild(child, { cwd, env: childEnv, blocked });
 		signal.addEventListener("abort", stop, { once: true });
+		if (child.pid !== undefined) rememberChild(child.pid, command);
 		child.once("error", (error) => finish(() => reject(error)));
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
