@@ -92,8 +92,8 @@ export const accountRoutes = (
 		}
 		return c.json(
 			(user === undefined
-				? { state: "anonymous" }
-				: { state: "signed-in", user }) satisfies Session,
+				? { state: "anonymous", mode: "shared" }
+				: { state: "signed-in", user, mode: "shared" }) satisfies Session,
 		);
 	});
 

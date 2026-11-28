@@ -52,10 +52,19 @@ export const User = z.object({
 });
 export type User = z.infer<typeof User>;
 
+// Since web contract 1.3.0. A shared server serves people who sign in with
+// accounts, and machines on any computer. A local server serves one person
+// on the computer it runs on, and that computer is its only machine.
+export const ServerMode = z.enum(["shared", "local"]);
+export type ServerMode = z.infer<typeof ServerMode>;
+
+// Servers older than 1.3.0 send no mode, and all of them are shared.
+const servedMode = ServerMode.default("shared");
+
 export const Session = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("setup"), needsCode: z.boolean() }),
-	z.object({ state: z.literal("anonymous") }),
-	z.object({ state: z.literal("signed-in"), user: User }),
+	z.object({ state: z.literal("anonymous"), mode: servedMode }),
+	z.object({ state: z.literal("signed-in"), user: User, mode: servedMode }),
 ]);
 export type Session = z.infer<typeof Session>;
 

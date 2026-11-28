@@ -1,0 +1,516 @@
+{
+	"requests": {
+		"setup": [
+			{
+				"email": "ana@example.com",
+				"displayName": "Ana Lima",
+				"password": "correct horse battery"
+			}
+		],
+		"login": [
+			{
+				"email": "ana@example.com",
+				"password": "correct horse battery"
+			}
+		],
+		"createDelivery": [
+			{
+				"title": "Ship the beta",
+				"brief": "周五前发布内测版"
+			}
+		],
+		"addAgent": [
+			{
+				"handle": "claude",
+				"displayName": "Claude",
+				"model": "claude-haiku-5-5",
+				"host": {
+					"kind": "server"
+				}
+			},
+			{
+				"handle": "helper",
+				"displayName": "Helper",
+				"runner": "claude-code",
+				"model": "claude-sonnet-5-5",
+				"host": {
+					"kind": "server"
+				},
+				"permissions": {
+					"permissionMode": "auto",
+					"permissionPrompts": "none",
+					"allowRead": [],
+					"allowDomains": [],
+					"allowEnv": []
+				}
+			},
+			{
+				"handle": "laptop-codex",
+				"displayName": "Laptop Codex",
+				"runner": "codex",
+				"model": "gpt-6.2-sol",
+				"host": {
+					"kind": "machine",
+					"machineId": "mch_xulqfxg0otm620gl",
+					"acceptsRoomCommands": true
+				}
+			}
+		],
+		"postMessage": [
+			{
+				"body": "@claude 看一下工作目录"
+			}
+		],
+		"patchContext": [
+			{
+				"patches": [
+					{
+						"op": "set",
+						"field": "goal",
+						"value": "周五中午前发布内测版"
+					},
+					{
+						"op": "append",
+						"field": "constraints",
+						"value": "不能动正式环境"
+					}
+				],
+				"base": {
+					"goal": "",
+					"constraints": []
+				}
+			}
+		],
+		"createInvite": [
+			{
+				"email": "bo@example.com"
+			}
+		],
+		"signupWithInvite": [
+			{
+				"displayName": "Bo",
+				"password": "correct horse battery"
+			}
+		],
+		"createMachine": [
+			{
+				"name": "laptop"
+			}
+		],
+		"changePassword": [
+			{
+				"current": "correct horse battery",
+				"next": "correct horse battery again"
+			}
+		]
+	},
+	"replies": {
+		"session": [
+			{
+				"state": "setup",
+				"needsCode": false
+			},
+			{
+				"state": "signed-in",
+				"user": {
+					"id": "usr_001xxcub3dkrivx2",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				},
+				"mode": "shared"
+			},
+			{
+				"state": "anonymous",
+				"mode": "shared"
+			}
+		],
+		"setup": [
+			{
+				"user": {
+					"id": "usr_001xxcub3dkrivx2",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				}
+			}
+		],
+		"login": [
+			{
+				"user": {
+					"id": "usr_001xxcub3dkrivx2",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				}
+			}
+		],
+		"users": [
+			{
+				"users": [
+					{
+						"id": "usr_001xxcub3dkrivx2",
+						"email": "ana@example.com",
+						"displayName": "Ana Lima",
+						"isAdmin": true
+					}
+				]
+			}
+		],
+		"createDelivery": [
+			{
+				"id": "dlv_imbu9ek7314vjsqz",
+				"title": "Ship the beta",
+				"brief": "周五前发布内测版",
+				"workspaceDir": "/srv/pupa/data/workspaces/dlv_imbu9ek7314vjsqz",
+				"ownerId": "mem_9a1z5h7z4fng5abl",
+				"createdAt": "2026-11-28T01:50:59.419Z"
+			}
+		],
+		"deliveries": [
+			{
+				"deliveries": [
+					{
+						"id": "dlv_imbu9ek7314vjsqz",
+						"title": "Ship the beta",
+						"brief": "周五前发布内测版",
+						"workspaceDir": "/srv/pupa/data/workspaces/dlv_imbu9ek7314vjsqz",
+						"ownerId": "mem_9a1z5h7z4fng5abl",
+						"createdAt": "2026-11-28T01:50:59.419Z"
+					}
+				]
+			}
+		],
+		"addAgent": [
+			{
+				"memberId": "mem_sxjxrqmax01yncxy"
+			},
+			{
+				"memberId": "mem_w9r8o19w2powgskr"
+			},
+			{
+				"memberId": "mem_xegxmn5mml0adefz"
+			}
+		],
+		"agentReadiness": [
+			{
+				"blocked": []
+			},
+			{
+				"blocked": [
+					{
+						"memberId": "mem_xegxmn5mml0adefz",
+						"state": "offline",
+						"machineName": "laptop",
+						"runner": "codex",
+						"hint": "「laptop」还没连上。请先在那台电脑上启动机器程序，连上后再试。"
+					}
+				]
+			}
+		],
+		"postMessage": [
+			{
+				"messageId": "msg_21iy1rv1m7g40t2g"
+			}
+		],
+		"createInvite": [
+			{
+				"token": "inv_141VbeWY7tXVjiSuvFfCELw8omWJOi1IC6Mr-WJyRiU",
+				"email": "bo@example.com",
+				"expiresAt": "2026-12-05T01:50:59.443Z"
+			}
+		],
+		"invite": [
+			{
+				"state": "open",
+				"email": "bo@example.com",
+				"deliveryTitle": "Ship the beta",
+				"inviterName": "Ana Lima",
+				"hasAccount": false
+			},
+			{
+				"state": "accepted"
+			}
+		],
+		"signupWithInvite": [
+			{
+				"user": {
+					"id": "usr_wyv9efsia3hv0i3n",
+					"email": "bo@example.com",
+					"displayName": "Bo",
+					"isAdmin": false
+				},
+				"deliveryId": "dlv_imbu9ek7314vjsqz"
+			}
+		],
+		"acceptInvite": [
+			{
+				"deliveryId": "dlv_ffuqpwyhpz7vvn9g"
+			}
+		],
+		"createMachine": [
+			{
+				"machine": {
+					"id": "mch_xulqfxg0otm620gl",
+					"name": "laptop",
+					"online": false,
+					"programs": {
+						"claude-code": {
+							"state": "offline"
+						},
+						"codex": {
+							"state": "offline"
+						},
+						"cursor": {
+							"state": "offline"
+						}
+					},
+					"createdAt": "2026-11-28T01:50:59.499Z"
+				},
+				"token": "pmt_BAdAUP92eq2GT2TeevzQoFCm0lHHlesLmWm4ouHagWQ"
+			}
+		],
+		"machines": [
+			{
+				"machines": [
+					{
+						"id": "mch_xulqfxg0otm620gl",
+						"name": "laptop",
+						"online": false,
+						"programs": {
+							"claude-code": {
+								"state": "offline"
+							},
+							"codex": {
+								"state": "offline"
+							},
+							"cursor": {
+								"state": "offline"
+							}
+						},
+						"createdAt": "2026-11-28T01:50:59.499Z"
+					}
+				]
+			}
+		],
+		"resetPassword": [
+			{
+				"temporaryPassword": "2xttzChLCLfJo3Bc"
+			}
+		],
+		"revokeMachinesOf": [
+			{
+				"revoked": 0
+			}
+		],
+		"desktopReconnect": [
+			{
+				"needed": false
+			}
+		]
+	},
+	"events": [
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 1,
+			"at": "2026-11-28T01:50:59.420Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_9a1z5h7z4fng5abl",
+				"handle": "ana-lima",
+				"displayName": "Ana Lima",
+				"kind": "human",
+				"userId": "usr_001xxcub3dkrivx2",
+				"role": "owner"
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 2,
+			"at": "2026-11-28T01:50:59.420Z",
+			"kind": "context.patched",
+			"authorId": "mem_9a1z5h7z4fng5abl",
+			"patches": [
+				{
+					"op": "set",
+					"field": "focus",
+					"value": "Ship the beta。周五前发布内测版"
+				}
+			]
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 3,
+			"at": "2026-11-28T01:50:59.426Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_sxjxrqmax01yncxy",
+				"handle": "claude",
+				"displayName": "Claude",
+				"kind": "agent",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"host": {
+						"kind": "server"
+					},
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				}
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 4,
+			"at": "2026-11-28T01:50:59.427Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_w9r8o19w2powgskr",
+				"handle": "helper",
+				"displayName": "Helper",
+				"kind": "agent",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-sonnet-5-5",
+					"host": {
+						"kind": "server"
+					},
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				}
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 5,
+			"at": "2026-11-28T01:50:59.430Z",
+			"kind": "message.posted",
+			"message": {
+				"id": "msg_21iy1rv1m7g40t2g",
+				"authorId": "mem_9a1z5h7z4fng5abl",
+				"body": "@claude 看一下工作目录",
+				"mentions": ["mem_sxjxrqmax01yncxy"]
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 6,
+			"at": "2026-11-28T01:50:59.430Z",
+			"kind": "run.queued",
+			"run": {
+				"id": "run_tpzmx6doq32t04vw",
+				"agentId": "mem_sxjxrqmax01yncxy",
+				"triggerMessageId": "msg_21iy1rv1m7g40t2g"
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 7,
+			"at": "2026-11-28T01:50:59.431Z",
+			"kind": "run.started",
+			"runId": "run_tpzmx6doq32t04vw"
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 8,
+			"at": "2026-11-28T01:50:59.436Z",
+			"kind": "run.progress",
+			"runId": "run_tpzmx6doq32t04vw",
+			"step": {
+				"kind": "note",
+				"text": "Reading the request."
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 9,
+			"at": "2026-11-28T01:50:59.436Z",
+			"kind": "run.progress",
+			"runId": "run_tpzmx6doq32t04vw",
+			"step": {
+				"kind": "tool",
+				"callId": "scripted-1",
+				"tool": "Bash",
+				"summary": "List the workspace"
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 10,
+			"at": "2026-11-28T01:50:59.437Z",
+			"kind": "run.progress",
+			"runId": "run_tpzmx6doq32t04vw",
+			"step": {
+				"kind": "tool-result",
+				"callId": "scripted-1",
+				"ok": true
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 11,
+			"at": "2026-11-28T01:50:59.438Z",
+			"kind": "message.posted",
+			"message": {
+				"id": "msg_1zuw0hztq3b8ai6l",
+				"authorId": "mem_sxjxrqmax01yncxy",
+				"body": "Done. I listed the workspace and found nothing to change.",
+				"mentions": []
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 12,
+			"at": "2026-11-28T01:50:59.438Z",
+			"kind": "run.finished",
+			"runId": "run_tpzmx6doq32t04vw",
+			"outcome": {
+				"kind": "succeeded",
+				"replyMessageId": "msg_1zuw0hztq3b8ai6l"
+			}
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 13,
+			"at": "2026-11-28T01:50:59.441Z",
+			"kind": "context.patched",
+			"authorId": "mem_9a1z5h7z4fng5abl",
+			"patches": [
+				{
+					"op": "set",
+					"field": "goal",
+					"value": "周五中午前发布内测版"
+				},
+				{
+					"op": "append",
+					"field": "constraints",
+					"value": "不能动正式环境"
+				}
+			]
+		},
+		{
+			"deliveryId": "dlv_imbu9ek7314vjsqz",
+			"seq": 14,
+			"at": "2026-11-28T01:50:59.473Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_wh1ckiql7twdb6et",
+				"handle": "bo",
+				"displayName": "Bo",
+				"kind": "human",
+				"userId": "usr_wyv9efsia3hv0i3n",
+				"role": "member"
+			}
+		}
+	]
+}

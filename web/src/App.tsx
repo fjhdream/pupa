@@ -86,7 +86,7 @@ const useSession = () => {
 	}, [reload]);
 	const signIn = useCallback(
 		(user: User) => {
-			setSession({ state: "signed-in", user });
+			setSession({ state: "signed-in", user, mode: "shared" });
 			otherTabs.current?.postMessage("changed");
 		},
 		[setSession],
@@ -94,7 +94,7 @@ const useSession = () => {
 	const signOut = useCallback(async (): Promise<ClientError | null> => {
 		const result = await api.logout();
 		if (!result.ok) return result.error;
-		setSession({ state: "anonymous" });
+		setSession({ state: "anonymous", mode: "shared" });
 		otherTabs.current?.postMessage("changed");
 		return null;
 	}, [setSession]);
