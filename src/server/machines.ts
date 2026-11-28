@@ -192,11 +192,6 @@ export const createMachineHub = ({
 			held.delete(job.job.runId);
 			job.settle({ kind: "disconnected" });
 		}
-		for (const [runId, job] of inFlight) {
-			if (job.machineId !== machineId || !job.resultOnly) continue;
-			inFlight.delete(runId);
-			job.settle({ kind: "disconnected" });
-		}
 		wake(machineId);
 	};
 
@@ -430,18 +425,22 @@ export const createMachineHub = ({
 				// The process already finished. Leave the run held so the
 				// original deadline still fails it if the result never lands,
 				// and do not resume or send it again.
+				const interruptedMs = Math.max(0, now() - job.suspendedAt);
 				if (phase === "exited") {
 					job.resultOnly = true;
+					// The machine is back, so the card leaves 等待连接. This is
+					// not a rerun: the child already finished.
+					void job.observer?.resuming(interruptedMs, false).catch(() => {});
 					continue;
 				}
 				held.delete(job.job.runId);
 				job.resultOnly = false;
 				job.noted = false;
 				inFlight.set(job.job.runId, job);
-				const interruptedMs = Math.max(0, now() - job.suspendedAt);
 				void job.observer
 					?.resuming(interruptedMs, false)
 					.catch((error: unknown) => {
+						job.connection.send({ kind: "cancel", runId: job.job.runId });
 						job.settle({
 							kind: "failed",
 							failure: {
@@ -598,6 +597,7 @@ export const createMachineHub = ({
 							tracked.settle = (settlement) => {
 								inFlight.delete(job.runId);
 								held.delete(job.runId);
+								if (jobsOf(machineId).length === 0) clearGrace(machineId);
 								signal.removeEventListener("abort", abort);
 								switch (settlement.kind) {
 									case "replied":

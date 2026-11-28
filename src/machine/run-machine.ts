@@ -50,6 +50,7 @@ export type MachineOptions = {
 	retryDelaysMs?: readonly number[];
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	graceMs?: number;
+	childrenDir?: string;
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -230,12 +231,13 @@ export const runMachine = async ({
 	retryDelaysMs = defaultRetryDelaysMs,
 	probe,
 	graceMs = 120_000,
+	childrenDir,
 }: MachineOptions): Promise<void> => {
 	const check =
 		probe ??
 		((stop: AbortSignal) =>
 			probePrograms(stop, runProbeCommand, { workspaceDir }));
-	stopRememberedChildren();
+	stopRememberedChildren(childrenDir);
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, AbortController>();
@@ -561,7 +563,7 @@ export const runMachine = async ({
 		});
 		if (runs.length === 0) {
 			clearLocalGrace();
-			return;
+			return true;
 		}
 		try {
 			const response = await fetch(new URL(machinePaths.held, serverUrl), {
@@ -581,17 +583,19 @@ export const runMachine = async ({
 			});
 			if (!response.ok) {
 				log.info("machine.held_unclaimed", { status: response.status });
-				return;
+				return false;
 			}
 			const claimed = MachineHeldClaim.safeParse(await response.json());
-			if (!claimed.success) return;
+			if (!claimed.success) return false;
 			clearLocalGrace();
 			const accepted = new Set(claimed.data.runIds);
 			for (const [runId, controller] of jobs) {
 				if (!accepted.has(runId)) controller.abort();
 			}
+			return true;
 		} catch (error) {
 			if (!signal.aborted) log.error("machine.held_unclaimed", { error });
+			return false;
 		}
 	};
 
@@ -635,8 +639,17 @@ export const runMachine = async ({
 			response.headers.get(machineConnectionHeader),
 		);
 		if (marked.success) {
-			await claimHeld(connection, marked.data);
-			void reportPrograms(connection, marked.data);
+			let claimed = false;
+			for (let attempt = 0; attempt < 3 && !claimed; attempt += 1) {
+				if (signal.aborted || connection.signal.aborted) break;
+				if (attempt > 0) {
+					await sleep(200, undefined, {
+						signal: AbortSignal.any([signal, connection.signal]),
+					}).catch(() => {});
+				}
+				claimed = await claimHeld(connection, marked.data);
+			}
+			if (claimed) void reportPrograms(connection, marked.data);
 		} else {
 			log.error("machine.connection_unmarked", {
 				hint: "The server did not name this connection, so its program check cannot be reported.",

@@ -8,6 +8,7 @@ import {
 	defaultCodexPermissions,
 } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
+import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import {
 	createMachineHub,
 	MachineDisconnectedError,
@@ -335,7 +336,104 @@ test("an exited claim does not rerun, and the original grace still fails it", as
 		sleep(500).then(() => "hung" as const),
 	]);
 	assert.ok(error instanceof MachineDisconnectedError);
-	assert.deepEqual(resumed, []);
+	assert.deepEqual(resumed, [false]);
+});
+
+test("a delivered exited run does not pin the next drop's grace", async () => {
+	const hub = createMachineHub({ graceMs: 1_000 });
+	const machineId = newId.machine();
+	const firstId = newId.machineConnection();
+	const disconnectFirst = hub.connect(machineId, firstId, link());
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const finished = claudeJob();
+	const firstRun = hub.dispatch(
+		host(machineId),
+		finished,
+		() => {},
+		new AbortController().signal,
+		{ suspended: () => {}, resuming: async () => undefined },
+	);
+	await sleep(20);
+	disconnectFirst();
+	const secondId = newId.machineConnection();
+	const disconnectSecond = hub.connect(machineId, secondId, link());
+	hub.claim(machineId, secondId, [{ runId: finished.runId, phase: "exited" }]);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(700);
+	assert.equal(
+		hub.finish(machineId, finished.runId, {
+			kind: "replied",
+			reply: "交上了",
+		}),
+		true,
+	);
+	assert.deepEqual(await firstRun, { reply: "交上了" });
+	hub.beat(machineId);
+	const next = claudeJob();
+	let failed = false;
+	const secondRun = hub
+		.dispatch(host(machineId), next, () => {}, new AbortController().signal)
+		.then(
+			() => undefined,
+			(error: unknown) => {
+				failed = error instanceof MachineDisconnectedError;
+			},
+		);
+	await sleep(30);
+	disconnectSecond();
+	await sleep(400);
+	assert.equal(failed, false);
+	const outcome = await Promise.race([
+		secondRun.then(() => "done" as const),
+		sleep(1_500).then(() => "hung" as const),
+	]);
+	assert.equal(outcome, "done");
+	assert.equal(failed, true);
+});
+
+test("a failed resume cancels the reattached child", async () => {
+	const hub = createMachineHub({ graceMs: 30_000 });
+	const machineId = newId.machine();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, link());
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const job = claudeJob();
+	const pending = hub
+		.dispatch(host(machineId), job, () => {}, new AbortController().signal, {
+			suspended: () => {},
+			resuming: async () => {
+				throw new Error("resume failed");
+			},
+		})
+		.then(
+			() => "resolved" as const,
+			(error: unknown) => error,
+		);
+	await sleep(20);
+	disconnect();
+	const child = new AbortController();
+	let aborted = false;
+	child.signal.addEventListener("abort", () => {
+		aborted = true;
+	});
+	const second = link();
+	const send = second.send;
+	second.send = (event) => {
+		send(event);
+		if (event.kind === "cancel" && event.runId === job.runId) child.abort();
+	};
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	hub.claim(machineId, secondId, [{ runId: job.runId, phase: "alive" }]);
+	await sleep(30);
+	assert.equal(aborted, true);
+	assert.ok(
+		second.sent.some(
+			(event) => event.kind === "cancel" && event.runId === job.runId,
+		),
+	);
+	const error = await pending;
+	assert.ok(error instanceof RunnerFailedError);
 });
 
 test("a result posted while the run is held still finishes it", async () => {

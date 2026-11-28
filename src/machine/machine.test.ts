@@ -124,6 +124,7 @@ const setUp = async (
 			retryDelaysMs: [5, 5],
 			probe,
 			graceMs,
+			childrenDir: workspaceDir,
 		});
 		const stop = async () => {
 			stopping.abort();
@@ -660,15 +661,18 @@ test("a finished result is posted until the server accepts it, and the work is n
 test("a machine warns when it talks to a server over plain http beyond this computer", async () => {
 	const lines: string[] = [];
 	const stopped = AbortSignal.abort();
-	const start = (serverUrl: string) =>
-		runMachine({
+	const start = (serverUrl: string) => {
+		const workspaceDir = tempDir();
+		return runMachine({
 			serverUrl,
 			token: MachineToken.parse(`pmt_${"d".repeat(43)}`),
-			workspaceDir: tempDir(),
+			workspaceDir,
 			runners: { "claude-code": createScriptedRunner() },
 			log: createLogger((line) => lines.push(line)),
 			signal: stopped,
+			childrenDir: workspaceDir,
 		});
+	};
 
 	await start("http://127.0.0.1:8787");
 	await start("https://pupa.example.com");
@@ -1030,6 +1034,56 @@ test("a result that never lands fails on the original grace and is not run again
 		kind: "failed",
 		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
 	});
+});
+
+test("a one-off held failure is retried before the exited run can be sent again", async (t) => {
+	let calls = 0;
+	let held = 0;
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let allowResult = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === machinePaths.held) {
+					held += 1;
+					if (held === 1) return new Response(null, { status: 503 });
+				}
+				if (
+					!allowResult &&
+					request.method === "POST" &&
+					resultPath.test(pathname)
+				) {
+					return new Response(null, { status: 503 });
+				}
+				return undefined;
+			},
+			{ disconnectGraceMs: 30_000 },
+		);
+	connect(
+		async () => {
+			calls += 1;
+			await gate;
+			return { reply: "一次" };
+		},
+		{ graceMs: 30_000 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 认领");
+	await eventually(async () => calls === 1, "the child started");
+	dropConnections();
+	release();
+	await eventually(async () => held >= 2, "the claim was retried");
+	allowResult = true;
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(calls, 1);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	await online(true);
 });
 
 test("a machine drops a stream frame longer than its limit and reconnects", {
