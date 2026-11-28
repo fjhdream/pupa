@@ -61,8 +61,6 @@ const recorded = async (
 	return answer;
 };
 
-// A local server's session replies: before and after its person opens the
-// entry link.
 const recordLocalSessions = async () => {
 	const entryKey = newToken.entry();
 	const root = tempDir();

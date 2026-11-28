@@ -77,7 +77,6 @@ export type PupaApp = {
 	// Where startServer listens. publicUrl is the address people open when
 	// it differs.
 	listen: { host: string; publicUrl: URL | undefined };
-	// startServer calls it once the server listens at url.
 	listening(url: string): void;
 	close(): Promise<void>;
 };

@@ -26,14 +26,11 @@ const nameOr = (read: () => string, fallback: string) => {
 	}
 };
 
-// The person and the machine as this computer names them.
 export const namesOfThisComputer = () => ({
 	personName: nameOr(() => userInfo().username, "我"),
 	machineName: nameOr(hostname, "这台电脑"),
 });
 
-// Runs the whole of Pupa on this computer: its own database, a server that
-// answers only this computer, and this computer as its machine.
 export const startLocal = async ({
 	dataDir,
 	webDir,

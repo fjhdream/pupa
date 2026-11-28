@@ -42,7 +42,6 @@ export const sessionRoutes = (
 
 const entryPath = "/enter";
 
-// The link that signs the local person in on this server.
 export const entryUrl = (serverUrl: string, key: EntryKey) => {
 	const url = new URL(entryPath, serverUrl);
 	url.searchParams.set("key", key);

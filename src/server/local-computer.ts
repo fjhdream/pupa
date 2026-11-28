@@ -62,7 +62,6 @@ export type LocalComputerConfig = {
 };
 
 export type LocalComputer = {
-	// Connects this computer to the server at url, once.
 	bind(url: string): void;
 	reconnectNeeded(): boolean;
 	// Replaces a revoked machine with a new one. False when none is revoked.

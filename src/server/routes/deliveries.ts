@@ -67,8 +67,6 @@ type Seat = {
 	session: SessionKey;
 };
 
-// Lets a request through when its person is a member of the delivery the
-// path names.
 export const seatedIn =
 	({ rooms, sessions }: { rooms: Rooms; sessions: Sessions }): Gate<[Seat]> =>
 	(handler) =>
