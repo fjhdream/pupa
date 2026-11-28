@@ -184,6 +184,11 @@ const clockPart = (run: Run) => {
 	}
 };
 
+export const memberHandleKey = (
+	members: readonly { id: string; handle: string }[],
+): string =>
+	members.map((member) => `${member.id}\t${member.handle}`).join("\n");
+
 // Steps are not part of this key. A progress event keeps the previous index.
 export const runClockKey = (runs: ReadonlyMap<RunId, Run>): string => {
 	let key = "";

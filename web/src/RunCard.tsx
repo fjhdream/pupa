@@ -207,14 +207,33 @@ const StopButton = ({
 
 const WatchRow = ({ line }: { line: WatchLine }) => {
 	const copy = watchCopy(line);
+	const detailId = useId();
 	return (
 		<p className="run-watch" data-reading={line.reading ? "true" : "false"}>
-			<span className="run-watch-icon" title={copy.title ?? undefined}>
-				<EyeIcon />
-			</span>
-			<span className={line.reading ? "run-watch-label" : "run-watch-done"}>
-				{copy.label}
-			</span>
+			{line.reading && copy.title !== null ? (
+				<>
+					<button
+						type="button"
+						className="run-watch-control"
+						aria-describedby={detailId}
+					>
+						<span className="run-watch-icon">
+							<EyeIcon />
+						</span>
+						<span className="run-watch-label">{copy.label}</span>
+					</button>
+					<span id={detailId} className="run-watch-detail">
+						{copy.title}
+					</span>
+				</>
+			) : (
+				<>
+					<span className="run-watch-icon">
+						<EyeIcon />
+					</span>
+					<span className="run-watch-done">{copy.label}</span>
+				</>
+			)}
 		</p>
 	);
 };

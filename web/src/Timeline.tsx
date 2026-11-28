@@ -8,7 +8,12 @@ import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
-import { feedEntries, runClockKey, watchLinesByAsker } from "./run-group.ts";
+import {
+	feedEntries,
+	memberHandleKey,
+	runClockKey,
+	watchLinesByAsker,
+} from "./run-group.ts";
 
 const bottomSlackPx = 32;
 
@@ -83,9 +88,7 @@ export const Timeline = ({
 	}, [followSignal]);
 
 	const clockKey = runClockKey(state.runs);
-	const handleKey = state.members
-		.map((member) => `${member.id}\t${member.handle}`)
-		.join("\n");
+	const handleKey = memberHandleKey(state.members);
 	// clockKey omits step text, so a progress event reuses this index.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: clockKey and handleKey stand in for state.runs and memberById
 	const watchesByAsker = useMemo(

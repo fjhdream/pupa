@@ -21,6 +21,7 @@ import {
 	groupExpanded,
 	groupIsActive,
 	groupSummary,
+	memberHandleKey,
 	moreStepsLabel,
 	runClockKey,
 	runConclusion,
@@ -543,4 +544,48 @@ test("a run names the agent whose stored steps it read", () => {
 		watchLines(running.runs, asker, handleOf),
 	);
 	assert.notEqual(runClockKey(running.runs), runClockKey(done.runs));
+});
+
+test("a newly queued run changes the clock key and a new member changes the handle key", () => {
+	const triggerId = newId.message();
+	const first = newId.run();
+	const state = fold([
+		{ kind: "member.joined", member: owner },
+		{ kind: "member.joined", member: claude },
+		{
+			kind: "message.posted",
+			message: {
+				id: triggerId,
+				authorId: owner.id,
+				body: "@claude",
+				mentions: [claude.id],
+			},
+		},
+		{
+			kind: "run.queued",
+			run: { id: first, agentId: claude.id, triggerMessageId: triggerId },
+		},
+	]);
+	const queued = reduceRoom(state, {
+		deliveryId,
+		seq: state.lastSeq + 1,
+		at: at(90),
+		kind: "run.queued",
+		run: {
+			id: newId.run(),
+			agentId: claude.id,
+			triggerMessageId: triggerId,
+		},
+	});
+	assert.notEqual(runClockKey(state.runs), runClockKey(queued.runs));
+
+	const extra = {
+		...claude,
+		id: newId.member(),
+		handle: Handle.parse("reviewer"),
+	};
+	assert.notEqual(
+		memberHandleKey([owner, claude]),
+		memberHandleKey([owner, claude, extra]),
+	);
 });

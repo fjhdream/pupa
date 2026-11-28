@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { e2e } from "./contract.ts";
 import {
 	addAgent,
 	clickStop,
@@ -74,4 +75,48 @@ test("one message groups every agent it mentions, and a finished group collapses
 	await steps.click();
 	await expect(claude.locator(".step")).toHaveCount(0);
 	await expect(replies.first()).toBeVisible();
+});
+
+test("the asker's card names the run it read, and keeps that after reload", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "读进行中的运行");
+	await addAgent(request, delivery.id, {
+		handle: "reviewer",
+		displayName: "Reviewer",
+	});
+	await page.goto(`/d/${delivery.id}`);
+	await expect(timeline(page).getByText("Reviewer 加入了交付")).toBeVisible();
+
+	await send(page, `@claude ${e2e.holdTrigger} 先看工作目录`);
+	const claude = runCard(page, "Claude");
+	await expect(claude).toHaveAttribute("data-state", "running");
+
+	await send(page, "@reviewer 接着看");
+	const reviewer = runCard(page, "Reviewer");
+	const watching = reviewer.getByRole("button", { name: "在看 @claude" });
+	await expect(watching).toBeVisible();
+	await watching.focus();
+	await expect(
+		reviewer.getByText("读取 @claude 进行中的步骤，不打断它"),
+	).toBeVisible();
+
+	await page.reload();
+	await expect(
+		runCard(page, "Reviewer").getByRole("button", { name: "在看 @claude" }),
+	).toBeVisible();
+
+	await clickStop(
+		runCard(page, "Claude").getByRole("button", { name: "停止" }),
+	);
+	const ended = "的这次运行已经结束，读到的是结束前记下的步骤。";
+	await expect(runCard(page, "Reviewer")).toContainText(ended);
+	await expect(
+		runCard(page, "Reviewer").getByRole("button", { name: "在看 @claude" }),
+	).toHaveCount(0);
+
+	await page.reload();
+	await expandRunGroup(runGroup(page).last());
+	await expect(runCard(page, "Reviewer")).toContainText(ended);
 });
