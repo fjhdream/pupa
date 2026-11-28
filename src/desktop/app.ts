@@ -231,7 +231,9 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	let running: Awaited<ReturnType<typeof open>>;
 	if (asksForServerAddress(remembered, process.env)) {
 		await app.whenReady();
-		const origin = await askServerUrl(undefined);
+		const origin = await askServerUrl(
+			remembered?.data === "database" ? remembered.serverUrl : undefined,
+		);
 		if (origin !== undefined) keptServerUrl = origin;
 		running = await open(
 			origin === undefined

@@ -127,6 +127,15 @@ test("a remembered database choice asks for a service address and does not name 
 	assert.deepEqual(dataToOpen(remembered), { data: "this-computer" });
 });
 
+test("a database choice with a cached service address still asks before that address opens", () => {
+	const remembered = {
+		data: "database" as const,
+		serverUrl: "https://pupa.example.com",
+	};
+	assert.equal(asksForServerAddress(remembered), true);
+	assert.equal(asksForServerAddress(remembered, { DATABASE_URL: "" }), true);
+});
+
 test("a pick is remembered in its file, and a missing or damaged file remembers nothing", () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-data-choice-"));
 	tempDirs.push(dir);

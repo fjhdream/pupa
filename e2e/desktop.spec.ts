@@ -794,6 +794,41 @@ test("a leftover DATABASE_URL and no saved choice asks once, and cancelling stay
 	}
 });
 
+test("a database choice that also saved a service address asks with that address filled in", async () => {
+	const profile = createProfile("pupa-desktop-e2e-legacy-cached-");
+	const cached = "https://pupa.example.com";
+	writeFileSync(
+		join(profile.dir, "data-choice.json"),
+		`${JSON.stringify({ data: "database", serverUrl: cached })}\n`,
+	);
+	const started = await launch(profile);
+	try {
+		const dialog = await started.app.firstWindow();
+		await expect(dialog.getByLabel("服务地址")).toHaveValue(cached);
+		const opened = started.app.waitForEvent("window");
+		await dialog.getByRole("button", { name: "取消" }).click();
+		const page = await opened;
+		await expect(readyButton(page)).toBeVisible();
+		expect(new URL(page.url()).origin).not.toBe(cached);
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "this-computer", serverUrl: cached });
+		await close(started);
+		const again = await launch(profile);
+		try {
+			const next = await again.app.firstWindow();
+			await expect(readyButton(next)).toBeVisible();
+			expect(again.app.windows()).toHaveLength(1);
+			expect(new URL(next.url()).origin).not.toBe(cached);
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
+		await removeProfile(profile);
+	}
+});
+
 test("a remembered database choice asks once, and cancelling stays on this computer", async () => {
 	const profile = createProfile("pupa-desktop-e2e-legacy-");
 	writeFileSync(
