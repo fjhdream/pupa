@@ -5,7 +5,9 @@ import {
 	readFileSync,
 	realpathSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import {
 	delimiter,
 	dirname,
@@ -395,6 +397,70 @@ export const selectHookExecutable = ({
 	};
 };
 
+const childrenPath = () =>
+	join(tmpdir(), `pupa-children-${process.getuid?.() ?? "user"}.json`);
+
+const readChildren = (): { pid: number; command: string }[] => {
+	try {
+		const parsed = JSON.parse(readFileSync(childrenPath(), "utf8")) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter(
+			(item): item is { pid: number; command: string } =>
+				item !== null &&
+				typeof item === "object" &&
+				typeof (item as { pid?: unknown }).pid === "number" &&
+				typeof (item as { command?: unknown }).command === "string",
+		);
+	} catch {
+		return [];
+	}
+};
+
+const writeChildren = (children: { pid: number; command: string }[]) => {
+	writeFileSync(childrenPath(), `${JSON.stringify(children)}\n`);
+};
+
+export const rememberChild = (pid: number, command: string) => {
+	const children = readChildren().filter((child) => child.pid !== pid);
+	children.push({ pid, command });
+	writeChildren(children);
+};
+
+export const forgetChild = (pid: number) => {
+	writeChildren(readChildren().filter((child) => child.pid !== pid));
+};
+
+const orphaned = (pid: number) => {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		return Number(stat.split(" ")[3]) === 1;
+	} catch {
+		return false;
+	}
+};
+
+// A crashed machine leaves detached children. The next start stops only
+// those whose parent is already gone, so a second live machine is left alone.
+export const stopRememberedChildren = () => {
+	const left = [];
+	for (const child of readChildren()) {
+		if (!orphaned(child.pid)) {
+			left.push(child);
+			continue;
+		}
+		try {
+			process.kill(-child.pid, "SIGTERM");
+		} catch {
+			try {
+				process.kill(child.pid, "SIGTERM");
+			} catch {
+				// already gone
+			}
+		}
+	}
+	writeChildren(left);
+};
+
 export const windowsStopArgs = (pid: number) =>
 	["/pid", String(pid), "/t", "/f"] as const;
 
@@ -564,6 +630,7 @@ export const runCommand: CommandRun = ({
 			detached: process.platform !== "win32",
 			windowsVerbatimArguments: target.verbatim,
 		});
+		if (child.pid !== undefined) rememberChild(child.pid, command);
 		let stderr = "";
 		let buffer = "";
 		let settled = false;
@@ -594,6 +661,7 @@ export const runCommand: CommandRun = ({
 			stderr = (stderr + chunk).slice(-stderrLimit);
 		});
 		child.once("close", (code) => {
+			if (child.pid !== undefined) forgetChild(child.pid);
 			if (buffer.trim() !== "") onLine(buffer);
 			finish(() => resolve({ code, stderr }));
 		});

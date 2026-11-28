@@ -25,6 +25,7 @@ import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
 import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
 import { runnerFailureOf } from "../runtime/runner-failure.ts";
+import { stopRememberedChildren } from "../runtime/runners/command.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -231,6 +232,7 @@ export const runMachine = async ({
 		probe ??
 		((stop: AbortSignal) =>
 			probePrograms(stop, runProbeCommand, { workspaceDir }));
+	stopRememberedChildren();
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, AbortController>();
@@ -336,9 +338,17 @@ export const runMachine = async ({
 		jobSignal: AbortSignal,
 		dropConnection: () => void,
 	) => {
-		const steps = createStepSender((request) =>
-			post(machinePaths.steps(job.runId), request),
-		);
+		const steps = createStepSender(async (request) => {
+			while (!jobSignal.aborted) {
+				const outcome = await post(
+					machinePaths.steps(job.runId),
+					request,
+					jobSignal,
+				);
+				if (outcome.kind !== "undelivered") return;
+				await sleep(200, undefined, { signal: jobSignal }).catch(() => {});
+			}
+		});
 		log.info("machine.job_started", { runId: job.runId });
 		const runner = runners[job.agent.runner];
 		if (runner === undefined) {
@@ -499,6 +509,17 @@ export const runMachine = async ({
 		}
 	};
 
+	const postHeld = async (connectionId: MachineConnectionId) => {
+		const runs = [...jobs.keys()].map((runId) => ({
+			runId,
+			phase: "alive" as const,
+		}));
+		const outcome = await post(machinePaths.held, { connectionId, runs });
+		if (outcome.kind === "refused") {
+			log.info("machine.held_unclaimed", { status: outcome.status });
+		}
+	};
+
 	const listen = async (): Promise<
 		"rejected" | "outdated" | "opened" | "unreachable" | "replaced"
 	> => {
@@ -535,18 +556,22 @@ export const runMachine = async ({
 		const marked = MachineConnectionId.safeParse(
 			response.headers.get(machineConnectionHeader),
 		);
-		if (marked.success) void reportPrograms(connection, marked.data);
-		else {
+		if (marked.success) {
+			await postHeld(marked.data);
+			void reportPrograms(connection, marked.data);
+		} else {
 			log.error("machine.connection_unmarked", {
 				hint: "The server did not name this connection, so its program check cannot be reported.",
 			});
 		}
+		let replaced = false;
 		try {
 			for await (const data of frameData(response.body)) {
 				if (connection.signal.aborted) break;
 				const event = parseEvent(data);
 				if (event === undefined) log.error("machine.event_invalid", { data });
 				else if (handle(event, connection) === "replaced") {
+					replaced = true;
 					return "replaced";
 				}
 			}
@@ -556,7 +581,11 @@ export const runMachine = async ({
 			}
 		} finally {
 			connection.drop();
-			for (const controller of jobs.values()) controller.abort();
+			// A dropped socket leaves the child running so the next connection
+			// can claim it. Stopping this process, or being replaced, kills it.
+			if (signal.aborted || replaced) {
+				for (const controller of jobs.values()) controller.abort();
+			}
 		}
 		log.info("machine.disconnected", { serverUrl });
 		return "opened";

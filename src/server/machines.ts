@@ -404,6 +404,40 @@ export const createMachineHub = ({
 				!online && withinGrace(machineId),
 			);
 		},
+		claim: (
+			machineId: MachineId,
+			connectionId: MachineConnectionId,
+			runs: readonly { runId: RunId; phase: "alive" | "exited" }[],
+		): boolean => {
+			const slot = slots.get(machineId);
+			if (slot === undefined || slot.id !== connectionId) return false;
+			const alive = new Set(
+				runs.filter((run) => run.phase === "alive").map((run) => run.runId),
+			);
+			for (const job of jobsOf(machineId)) {
+				if (!alive.has(job.job.runId)) continue;
+				held.delete(job.job.runId);
+				job.connection = slot.connection;
+				job.noted = false;
+				inFlight.set(job.job.runId, job);
+				const interruptedMs = Math.max(0, now() - job.suspendedAt);
+				void job.observer
+					?.resuming(interruptedMs, false)
+					.catch((error: unknown) => {
+						job.settle({
+							kind: "failed",
+							failure: {
+								reason: "agent",
+								detail:
+									error instanceof Error
+										? error.message
+										: "The run could not be resumed.",
+							},
+						});
+					});
+			}
+			return true;
+		},
 		reportPrograms: (
 			machineId: MachineId,
 			connectionId: MachineConnectionId,

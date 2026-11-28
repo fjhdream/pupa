@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -16,8 +17,10 @@ import {
 	confineHookCommand,
 	lookupCommand,
 	pathOutside,
+	rememberChild,
 	selectHookExecutable,
 	spawnTarget,
+	stopRememberedChildren,
 	trustedCommand,
 	windowsStopArgs,
 	withoutNodeStartup,
@@ -378,4 +381,16 @@ test("taskkill and cmd.exe inside the workspace are not the ones launched", () =
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(system, { recursive: true, force: true });
 	}
+});
+
+test("a live child of this process is not killed when remembered children are stopped", () => {
+	const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+		detached: true,
+		stdio: "ignore",
+	});
+	assert.ok(child.pid);
+	rememberChild(child.pid, process.execPath);
+	stopRememberedChildren();
+	assert.equal(child.exitCode, null);
+	child.kill("SIGTERM");
 });

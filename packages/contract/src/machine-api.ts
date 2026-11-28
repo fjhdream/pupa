@@ -89,6 +89,19 @@ export const MachineStepsRequest = z.object({
 });
 export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
 
+export const MachineHeldReport = z.object({
+	connectionId: MachineConnectionId,
+	runs: z
+		.array(
+			z.object({
+				runId: RunId,
+				phase: z.enum(["alive", "exited"]),
+			}),
+		)
+		.max(8),
+});
+export type MachineHeldReport = z.infer<typeof MachineHeldReport>;
+
 export const MachineResultRequest = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("replied"), reply: z.string() }),
 	z.object({ kind: z.literal("failed"), failure: RunnerFailure }),
@@ -110,6 +123,12 @@ export const machineApi = {
 		access: "machine",
 		body: MachineProgramsReport,
 	}),
+	held: route({
+		method: "POST",
+		pattern: "/api/machine/held",
+		access: "machine",
+		body: MachineHeldReport,
+	}),
 	steps: route({
 		method: "POST",
 		pattern: "/api/machine/jobs/:runId/steps",
@@ -130,6 +149,7 @@ export const machineApi = {
 export const machinePaths = {
 	jobs: pathOf(machineApi.jobs),
 	programs: pathOf(machineApi.programs),
+	held: pathOf(machineApi.held),
 	steps: (runId: RunId) => pathOf(machineApi.steps, { runId }),
 	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
 } as const;

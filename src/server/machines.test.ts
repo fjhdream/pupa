@@ -253,6 +253,42 @@ test("replacing a connection after a job was sent reruns it on the new connectio
 	assert.deepEqual(await pending, { reply: "续上了" });
 });
 
+test("a live claim keeps the run on the new connection without sending it again", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const job = claudeJob();
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		() => {},
+		new AbortController().signal,
+	);
+	await sleep(20);
+	disconnect();
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	assert.equal(
+		hub.claim(machineId, secondId, [{ runId: job.runId, phase: "alive" }]),
+		true,
+	);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(20);
+	assert.equal(
+		second.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	assert.equal(
+		hub.finish(machineId, job.runId, { kind: "replied", reply: "还在" }),
+		true,
+	);
+	assert.deepEqual(await pending, { reply: "还在" });
+});
+
 test("a sent job fails as disconnected only after the grace period", async () => {
 	const hub = createMachineHub({ graceMs: 40 });
 	const machineId = newId.machine();
