@@ -169,6 +169,40 @@ export const watchLines = (
 		reading: run.status.kind !== "finished",
 	}));
 
+const clockPart = (run: Run) => {
+	switch (run.status.kind) {
+		case "queued":
+			return `${run.id}\t${run.agentId}`;
+		case "running":
+			return `${run.id}\t${run.agentId}\t${run.status.startedAt}`;
+		case "finished":
+			return `${run.id}\t${run.agentId}\t${run.status.startedAt ?? ""}\t${run.status.finishedAt}`;
+		default: {
+			const _exhaustive: never = run.status;
+			return _exhaustive;
+		}
+	}
+};
+
+// Steps are not part of this key. A progress event keeps the previous index.
+export const runClockKey = (runs: ReadonlyMap<RunId, Run>): string => {
+	let key = "";
+	for (const run of runs.values()) key += `${clockPart(run)}\n`;
+	return key;
+};
+
+export const watchLinesByAsker = (
+	runs: ReadonlyMap<RunId, Run>,
+	handleOf: (agentId: MemberId) => string,
+): ReadonlyMap<RunId, readonly WatchLine[]> => {
+	const byAsker = new Map<RunId, readonly WatchLine[]>();
+	for (const asker of runs.values()) {
+		const lines = watchLines(runs, asker, handleOf);
+		if (lines.length > 0) byAsker.set(asker.id, lines);
+	}
+	return byAsker;
+};
+
 export const watchCopy = (
 	line: WatchLine,
 ): { label: string; title: string | null } =>

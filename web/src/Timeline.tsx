@@ -2,13 +2,13 @@ import type { Member } from "@pupa/contract/events.ts";
 import type { MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownIcon, BotIcon, PlusIcon } from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
-import { feedEntries } from "./run-group.ts";
+import { feedEntries, runClockKey, watchLinesByAsker } from "./run-group.ts";
 
 const bottomSlackPx = 32;
 
@@ -82,6 +82,21 @@ export const Timeline = ({
 		scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
 	}, [followSignal]);
 
+	const clockKey = runClockKey(state.runs);
+	const handleKey = state.members
+		.map((member) => `${member.id}\t${member.handle}`)
+		.join("\n");
+	// clockKey omits step text, so a progress event reuses this index.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: clockKey and handleKey stand in for state.runs and memberById
+	const watchesByAsker = useMemo(
+		() =>
+			watchLinesByAsker(
+				state.runs,
+				(id) => memberById.get(id)?.handle ?? "unknown",
+			),
+		[clockKey, handleKey],
+	);
+
 	const onScroll = () => {
 		const element = scroller.current;
 		if (element === null) return;
@@ -134,7 +149,7 @@ export const Timeline = ({
 										deliveryId={delivery.id}
 										runs={entry.runs}
 										memberById={memberById}
-										roomRuns={state.runs}
+										watchesByAsker={watchesByAsker}
 									/>
 								);
 							default: {

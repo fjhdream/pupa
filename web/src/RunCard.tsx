@@ -32,7 +32,6 @@ import {
 	stopLabel,
 	type WatchLine,
 	watchCopy,
-	watchLines,
 } from "./run-group.ts";
 import {
 	elapsedMs,
@@ -226,14 +225,14 @@ const RunRow = memo(
 		row,
 		agentName,
 		memberById,
-		runs,
+		watches,
 		nestOutcome,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
 		agentName: string;
 		memberById: ReadonlyMap<MemberId, Member>;
-		runs: ReadonlyMap<RunId, Run>;
+		watches: readonly WatchLine[];
 		nestOutcome: boolean;
 	}) => {
 		const { run, reply } = row;
@@ -273,10 +272,6 @@ const RunRow = memo(
 				)}
 			</>
 		);
-		const watches = watchLines(runs, run, (id) => {
-			const member = memberById.get(id);
-			return member?.handle ?? "unknown";
-		});
 		const canToggle = over && steps.length > 0;
 		const toggle = () => setStepsExpanded((open) => !open);
 
@@ -376,12 +371,12 @@ export const RunGroup = memo(
 		deliveryId,
 		runs,
 		memberById,
-		roomRuns,
+		watchesByAsker,
 	}: {
 		deliveryId: DeliveryId;
 		runs: readonly GroupedRun[];
 		memberById: ReadonlyMap<MemberId, Member>;
-		roomRuns: ReadonlyMap<RunId, Run>;
+		watchesByAsker: ReadonlyMap<RunId, readonly WatchLine[]>;
 	}) => {
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
@@ -442,7 +437,7 @@ export const RunGroup = memo(
 									row={row}
 									agentName={agentName(row)}
 									memberById={memberById}
-									runs={roomRuns}
+									watches={watchesByAsker.get(row.run.id) ?? []}
 									nestOutcome={!outside}
 								/>
 							))}

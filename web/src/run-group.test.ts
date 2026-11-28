@@ -22,11 +22,13 @@ import {
 	groupIsActive,
 	groupSummary,
 	moreStepsLabel,
+	runClockKey,
 	runConclusion,
 	stepsToShow,
 	stopLabel,
 	watchCopy,
 	watchLines,
+	watchLinesByAsker,
 } from "./run-group.ts";
 
 const owner = {
@@ -525,4 +527,20 @@ test("a run names the agent whose stored steps it read", () => {
 		watchLines(running.runs, aliceAsker, () => "claude"),
 		[],
 	);
+
+	const stepped = reduceRoom(running, {
+		deliveryId,
+		seq: running.lastSeq + 1,
+		at: at(40),
+		kind: "run.progress",
+		runId: aliceRun,
+		step: { kind: "note", text: "still writing" },
+	});
+	assert.equal(runClockKey(running.runs), runClockKey(stepped.runs));
+	const handleOf = () => "alice";
+	assert.deepEqual(
+		watchLinesByAsker(running.runs, handleOf).get(claudeRun),
+		watchLines(running.runs, asker, handleOf),
+	);
+	assert.notEqual(runClockKey(running.runs), runClockKey(done.runs));
 });
