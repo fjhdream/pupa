@@ -1978,14 +1978,8 @@ test("retry queues a failed run once, and only its owner can ask the machine to 
 	]);
 	assert.equal(first.status, 202);
 	assert.equal(second.status, 202);
-	const queued = await readEvents(ana.client, delivery.id, (events) =>
-		events.some(
-			(event) =>
-				event.kind === "run.finished" &&
-				event.outcome.kind === "failed" &&
-				queuedRunIds(events).length >= 2,
-		),
-	);
+	const marker = await say(ana.client, delivery.id, "标记");
+	const queued = await readEvents(ana.client, delivery.id, hasMessage(marker));
 	assert.equal(queuedRunIds(queued).length, 2);
 
 	const stranger = await inviteToJoin(pupa.app, ana.client, delivery.id, {
@@ -2104,11 +2098,8 @@ test("retry of a run whose follow-up succeeded does not queue another", async (t
 	assert.equal(queuedRunIds(done).length, 2);
 	const again = await ana.client.post(paths.retryRun(delivery.id, runId));
 	assert.equal(again.status, 202);
-	const after = await readEvents(
-		ana.client,
-		delivery.id,
-		(events) => queuedRunIds(events).length >= 2,
-	);
+	const marker = await say(ana.client, delivery.id, "标记");
+	const after = await readEvents(ana.client, delivery.id, hasMessage(marker));
 	assert.equal(queuedRunIds(after).length, 2);
 });
 
@@ -2156,7 +2147,7 @@ test("reconnectMachine wakes a machine that is waiting out a long backoff", {
 });
 
 test("a hanging hurry request is aborted at two seconds and does not stretch the backoff", {
-	timeout: 30_000,
+	timeout: 20_000,
 }, async (t) => {
 	const lines: string[] = [];
 	const hurryMs: number[] = [];
@@ -2192,20 +2183,20 @@ test("a hanging hurry request is aborted at two seconds and does not stretch the
 	await online(true);
 	dropConnections();
 	await waitUntil(
-		() => lines.some((line) => line.includes('"inMs":8000')),
-		"the backoff reached 8s",
-		20_000,
+		() => lines.some((line) => line.includes('"inMs":2000')),
+		"the backoff reached 2s",
+		10_000,
 	);
 	const logged = lines.length;
 	const started = Date.now();
 	await waitUntil(
 		() =>
 			lines.slice(logged).some((line) => line.includes("machine.reconnecting")),
-		"the 8s backoff ended",
-		12_000,
+		"the 2s backoff ended",
+		8_000,
 	);
 	const elapsed = Date.now() - started;
-	assert.ok(elapsed < 11_000, `backoff took ${elapsed}ms`);
+	assert.ok(elapsed < 4_500, `backoff took ${elapsed}ms`);
 	assert.ok(hurryMs.length > 0);
 	assert.ok(Math.max(...hurryMs) < 3_000);
 });
