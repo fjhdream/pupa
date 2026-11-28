@@ -79,11 +79,9 @@ test("a machine that returns during the grace period resumes without a failure c
 	await send(ben.page, "@ben-codex 等机器回来");
 	await expectWaiting(ben.page);
 	const returned = await machines.start(command, token);
-	await expect(runCard(ben.page, "Ben 的 Codex")).toHaveAttribute(
-		"data-state",
-		"succeeded",
-		{ timeout: 25_000 },
-	);
+	await expect(runGroup(ben.page)).toHaveAttribute("data-state", "succeeded", {
+		timeout: 25_000,
+	});
 	await expect(timeline(ben.page)).not.toContainText("没能恢复");
 	await expect(composer(ben.page)).toBeVisible();
 	await returned.stop();
@@ -102,14 +100,16 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await machine.stop();
 	await send(ben.page, "@ben-codex 这次等不到");
 	await expectWaiting(ben.page);
+	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
+	await expect(card).toBeVisible({ timeout: 15_000 });
+	await expect(card).toContainText("断开后没有在两分钟内恢复");
+	await expect(card).toContainText("还没连上");
+	const reconnect = card.getByRole("button", { name: "立即重试连接" });
+	await expect(reconnect).toBeEnabled();
+	await reconnect.click();
 	await expect(
-		timeline(ben.page).getByRole("region", { name: "无法恢复" }),
-	).toBeVisible({ timeout: 25_000 });
-	await expect(
-		runCard(ben.page, "Ben 的 Codex").getByRole("button", {
-			name: "立即重试连接",
-		}),
-	).toBeVisible();
+		card.getByRole("button", { name: "重新发起全部" }),
+	).toBeDisabled();
 	await expect(
 		ben.page.getByRole("button", { name: "重新连接这台电脑" }),
 	).toHaveCount(0);

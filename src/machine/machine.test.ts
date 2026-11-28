@@ -1945,3 +1945,74 @@ test("cancelling a run while the socket is down stops the child on the next clai
 	assert.equal(cancelled.status, 202);
 	await eventually(async () => aborted, "the child stopped after cancel");
 });
+
+test("retry queues a failed run once, and only its owner can ask the machine to hurry", async (t) => {
+	let calls = 0;
+	const { pupa, ana, delivery, connect, online, machineAgent, token, machine } =
+		await setUp(t);
+	connect(async (request) => {
+		calls += 1;
+		if (calls > 1) {
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+		}
+		throw new Error("boom");
+	});
+	await online(true);
+	await machineAgent();
+	const missing = await ana.client.post(
+		paths.retryRun(delivery.id, newId.run()),
+	);
+	assert.equal(missing.status, 404);
+
+	await say(ana.client, delivery.id, "@claude 失败");
+	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const runId = queuedRunIds(failed)[0];
+	assert.ok(runId);
+	const first = await ana.client.post(paths.retryRun(delivery.id, runId));
+	const second = await ana.client.post(paths.retryRun(delivery.id, runId));
+	assert.equal(first.status, 202);
+	assert.equal(second.status, 202);
+	const queued = await readEvents(ana.client, delivery.id, (events) =>
+		events.some(
+			(event) =>
+				event.kind === "run.finished" &&
+				event.outcome.kind === "failed" &&
+				queuedRunIds(events).length >= 2,
+		),
+	);
+	assert.equal(queuedRunIds(queued).length, 2);
+
+	const stranger = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const denied = await stranger.client.post(paths.reconnectMachine(machine.id));
+	assert.equal(denied.status, 404);
+	const asked = await ana.client.post(paths.reconnectMachine(machine.id));
+	assert.equal(asked.status, 204);
+	const hurry = await pupa.app.request(machinePaths.hurry, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
+		},
+		body: "{}",
+	});
+	assert.equal(hurry.status, 200);
+	assert.deepEqual(await json(hurry), { hurry: true });
+	const again = await pupa.app.request(machinePaths.hurry, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
+		},
+		body: "{}",
+	});
+	assert.deepEqual(await json(again), { hurry: false });
+});

@@ -147,6 +147,7 @@ export const RoomView = ({
 					memberById={memberById}
 					followSignal={followSignal}
 					onAddAgent={() => setDialog("add-agent")}
+					blocked={blocked}
 				/>
 				<Composer
 					deliveryId={delivery.id}

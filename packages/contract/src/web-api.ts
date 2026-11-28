@@ -506,6 +506,9 @@ export const paths = {
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		pathOf(webApi.cancelRun, { id, runId }),
+	retryRun: (id: DeliveryId, runId: RunId) =>
+		pathOf(webApi.retryRun, { id, runId }),
+	reconnectMachine: (id: MachineId) => pathOf(webApi.reconnectMachine, { id }),
 	invite: (token: InviteToken) => pathOf(webApi.invite, { token }),
 	acceptInvite: (token: InviteToken) => pathOf(webApi.acceptInvite, { token }),
 	signupWithInvite: (token: InviteToken) =>

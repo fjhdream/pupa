@@ -139,7 +139,7 @@ export const machineApi = {
 		reply: MachineHeldClaim,
 	}),
 	hurry: route({
-		method: "GET",
+		method: "POST",
 		pattern: "/api/machine/hurry",
 		access: "machine",
 		reply: MachineHurry,

@@ -696,7 +696,13 @@ export const runMachine = async ({
 			if (signal.aborted) return;
 			try {
 				const response = await fetch(new URL(machinePaths.hurry, serverUrl), {
-					headers: { ...versioned, authorization },
+					method: "POST",
+					headers: {
+						...versioned,
+						authorization,
+						"content-type": "application/json",
+					},
+					body: "{}",
 					redirect: "error",
 					signal,
 				});

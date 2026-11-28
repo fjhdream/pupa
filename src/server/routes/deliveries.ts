@@ -401,9 +401,13 @@ export const deliveryRoutes = (
 				return notFound(c);
 			}
 			const machine = await store.machine(agent.agent.host.machineId);
+			const admission = (await admissionsOf(room.state().members)).get(
+				run.agentId,
+			);
 			if (
 				machine === undefined ||
-				run.status.outcome.failure.reason === "machine-revoked"
+				run.status.outcome.failure.reason === "machine-revoked" ||
+				admission?.kind === "revoked"
 			) {
 				return fail(
 					c,
@@ -412,32 +416,29 @@ export const deliveryRoutes = (
 					`「${agent.agent.host.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`,
 				);
 			}
-			if (!machines.isOnline(agent.agent.host.machineId)) {
-				return fail(
-					c,
-					409,
-					"program_not_ready",
-					`「${agent.agent.host.machineName}」还没连上，连上后才能重新发起。`,
-				);
+			if (admission !== undefined && blocksMention(admission)) {
+				return fail(c, 409, "program_not_ready", admission.hint);
 			}
-			const already = [...room.state().runs.values()].some(
-				(other) =>
-					other.id !== run.id &&
-					other.agentId === run.agentId &&
-					other.triggerMessageId === run.triggerMessageId &&
-					other.status.kind !== "finished",
-			);
-			if (already) return c.body(null, 202);
-			const written = await room.append([
-				{
-					kind: "run.queued",
-					run: {
-						id: newId.run(),
-						agentId: run.agentId,
-						triggerMessageId: run.triggerMessageId,
+			const written = await room.append((state) => {
+				const live = [...state.runs.values()].some(
+					(other) =>
+						other.id !== run.id &&
+						other.agentId === run.agentId &&
+						other.triggerMessageId === run.triggerMessageId &&
+						other.status.kind !== "finished",
+				);
+				if (live) return [];
+				return [
+					{
+						kind: "run.queued" as const,
+						run: {
+							id: newId.run(),
+							agentId: run.agentId,
+							triggerMessageId: run.triggerMessageId,
+						},
 					},
-				},
-			]);
+				];
+			});
 			for (const event of written) {
 				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 			}

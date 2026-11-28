@@ -25,6 +25,7 @@ import {
 	moreStepsLabel,
 	runClockKey,
 	runConclusion,
+	runState,
 	stepsToShow,
 	stopLabel,
 	watchCopy,
@@ -398,6 +399,35 @@ test("a live or mixed group stays expanded and a finished group collapses", () =
 	assert.equal(groupExpanded(false, null), false);
 	assert.equal(groupExpanded(false, true), true);
 	assert.equal(groupExpanded(true, false), false);
+});
+
+test("已恢复 stays until the next step", () => {
+	const runId = newId.run();
+	const agentId = newId.member();
+	const messageId = newId.message();
+	const room = fold([
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId, triggerMessageId: messageId },
+		},
+		{ kind: "run.started", runId },
+		{ kind: "run.resumed", runId, interruptedMs: 4_000, reran: false },
+	]);
+	const resumed = room.runs.get(runId);
+	assert.ok(resumed);
+	assert.equal(runState(resumed.status), "resumed");
+	assert.match(resumed.steps.at(-1)?.text ?? "", /已恢复/);
+	const stepped = reduceRoom(room, {
+		deliveryId,
+		seq: 4,
+		at: at(5),
+		kind: "run.progress",
+		runId,
+		step: { kind: "note", text: "继续" },
+	});
+	const next = stepped.runs.get(runId);
+	assert.ok(next);
+	assert.equal(runState(next.status), "running");
 });
 
 test("summarizes a mixed group by who is still going and who failed", () => {

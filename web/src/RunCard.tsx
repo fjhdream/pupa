@@ -179,6 +179,22 @@ const FailureConclusion = ({
 	</div>
 );
 
+const machineIdOf = (run: Run, memberById: ReadonlyMap<MemberId, Member>) => {
+	const agent = memberById.get(run.agentId);
+	return agent?.kind === "agent" && agent.agent.host.kind === "machine"
+		? agent.agent.host.machineId
+		: null;
+};
+
+const ownsOf = (
+	run: Run,
+	memberById: ReadonlyMap<MemberId, Member>,
+	ownsMachine: (machineId: MachineId) => boolean,
+) => {
+	const machineId = machineIdOf(run, memberById);
+	return machineId !== null && ownsMachine(machineId);
+};
+
 const recoverable = (run: Run) => {
 	if (run.status.kind !== "finished" || run.status.outcome.kind !== "failed") {
 		return null;
@@ -194,32 +210,18 @@ const recoverable = (run: Run) => {
 	return null;
 };
 
-const useOwnsMachine = (machineId: MachineId | null) => {
-	const [owns, setOwns] = useState(false);
-	useEffect(() => {
-		if (machineId === null) return;
-		let stop = false;
-		void api.machines().then((result) => {
-			if (stop || !result.ok) return;
-			setOwns(
-				result.value.machines.some((machine) => machine.id === machineId),
-			);
-		});
-		return () => {
-			stop = true;
-		};
-	}, [machineId]);
-	return owns;
-};
-
 const RecoveryActions = ({
 	deliveryId,
 	run,
 	memberById,
+	owns,
+	blockedHint,
 }: {
 	deliveryId: DeliveryId;
 	run: Run;
 	memberById: ReadonlyMap<MemberId, Member>;
+	owns: boolean;
+	blockedHint: string | null;
 }) => {
 	const failure = recoverable(run);
 	const agent = memberById.get(run.agentId);
@@ -231,7 +233,6 @@ const RecoveryActions = ({
 		agent?.kind === "agent" && agent.agent.host.kind === "machine"
 			? agent.agent.host.machineName
 			: "";
-	const owns = useOwnsMachine(machineId);
 	const revoked = failure?.reason === "machine-revoked";
 	const [error, setError] = useState<string | null>(null);
 	if (failure === null || machineId === null) return null;
@@ -246,6 +247,13 @@ const RecoveryActions = ({
 		if (!result.ok) setError(errorText(result.error));
 	};
 	const revokedSentence = `「${machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
+	const notes = [
+		revoked ? revokedSentence : null,
+		!revoked && !owns ? "只有这台电脑的主人能重试连接。" : null,
+		revoked
+			? null
+			: (blockedHint ?? "重新发起这条任务。上次做过的修改可能会再做一遍。"),
+	].filter((note) => note !== null);
 	return (
 		<span className="run-recovery">
 			{error !== null && (
@@ -258,7 +266,6 @@ const RecoveryActions = ({
 					type="button"
 					className="button button-small"
 					aria-label="立即重试连接"
-					title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
 					disabled={!owns}
 					onClick={() => void reconnect()}
 				>
@@ -269,16 +276,16 @@ const RecoveryActions = ({
 				type="button"
 				className="button button-small"
 				aria-label="重新发起这条任务"
-				title={
-					revoked
-						? revokedSentence
-						: "重新发起这条任务。上次做过的修改可能会再做一遍。"
-				}
-				disabled={revoked}
+				disabled={revoked || blockedHint !== null}
 				onClick={() => void retry()}
 			>
 				<RefreshIcon />
 			</button>
+			{notes.map((note) => (
+				<p key={note} className="run-recovery-note">
+					{note}
+				</p>
+			))}
 		</span>
 	);
 };
@@ -362,6 +369,8 @@ const RunRow = memo(
 		memberById,
 		watches,
 		nestOutcome,
+		owns,
+		blockedHint,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
@@ -369,6 +378,8 @@ const RunRow = memo(
 		memberById: ReadonlyMap<MemberId, Member>;
 		watches: readonly WatchLine[];
 		nestOutcome: boolean;
+		owns: boolean;
+		blockedHint: string | null;
 	}) => {
 		const { run, reply } = row;
 		const stepsId = useId();
@@ -436,11 +447,13 @@ const RunRow = memo(
 						<div className="run-toggle">{title}</div>
 					)}
 					{!over && <StopButton deliveryId={deliveryId} run={run} />}
-					{over && (
+					{over && recoverable(run) !== null && (
 						<RecoveryActions
 							deliveryId={deliveryId}
 							run={run}
 							memberById={memberById}
+							owns={owns}
+							blockedHint={blockedHint}
 						/>
 					)}
 				</div>
@@ -514,11 +527,15 @@ export const RunGroup = memo(
 		runs,
 		memberById,
 		watchesByAsker,
+		ownsMachine,
+		blocked,
 	}: {
 		deliveryId: DeliveryId;
 		runs: readonly GroupedRun[];
 		memberById: ReadonlyMap<MemberId, Member>;
 		watchesByAsker: ReadonlyMap<RunId, readonly WatchLine[]>;
+		ownsMachine: (machineId: MachineId) => boolean;
+		blocked: ReadonlyMap<MemberId, { hint: string }>;
 	}) => {
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
@@ -581,6 +598,8 @@ export const RunGroup = memo(
 									memberById={memberById}
 									watches={watchesByAsker.get(row.run.id) ?? []}
 									nestOutcome={!outside}
+									owns={ownsOf(row.run, memberById, ownsMachine)}
+									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
 								/>
 							))}
 						</div>
