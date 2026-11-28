@@ -40,6 +40,12 @@ const summarize = (event: TimelineEvent): string => {
 			return `${event.run.id} for @${handles.get(event.run.agentId)}`;
 		case "run.started":
 			return event.runId;
+		case "run.waiting":
+			return `${event.runId} waiting until ${event.deadline}`;
+		case "run.recovering":
+			return `${event.runId} recovering`;
+		case "run.resumed":
+			return `${event.runId} resumed after ${event.interruptedMs}ms`;
 		case "run.progress":
 			switch (event.step.kind) {
 				case "note":

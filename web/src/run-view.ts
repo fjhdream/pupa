@@ -61,6 +61,11 @@ export const elapsedMs = (run: Run, now: number): number => {
 			return 0;
 		case "running":
 			return now - Date.parse(status.startedAt);
+		case "waiting":
+		case "recovering": {
+			const started = Date.parse(status.startedAt ?? status.since);
+			return Math.max(0, Date.parse(status.since) - started);
+		}
 		case "finished":
 			return (
 				Date.parse(status.finishedAt) -

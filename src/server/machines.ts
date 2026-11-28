@@ -27,6 +27,8 @@ import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 
+export const disconnectGraceMs = 120_000;
+
 export class MachineOfflineError extends Error {
 	readonly machineName: string;
 	constructor(machineName: string) {
@@ -45,6 +47,15 @@ export class MachineDisconnectedError extends Error {
 	}
 }
 
+export class MachineRevokedError extends Error {
+	readonly machineName: string;
+	constructor(machineName: string) {
+		super(`The machine ${machineName} was revoked before the run finished.`);
+		this.name = "MachineRevokedError";
+		this.machineName = machineName;
+	}
+}
+
 export class MachineNotReadyError extends Error {
 	readonly blocked: BlockedAdmission;
 	constructor(blocked: BlockedAdmission) {
@@ -54,7 +65,19 @@ export class MachineNotReadyError extends Error {
 	}
 }
 
-type Settlement = MachineResultRequest | { kind: "disconnected" };
+type Settlement =
+	| MachineResultRequest
+	| { kind: "disconnected" }
+	| { kind: "offline" }
+	| { kind: "revoked" }
+	| { kind: "not-ready"; error: MachineNotReadyError };
+
+export type RunRecovery = {
+	suspended(since: string, deadline: string): void;
+	resuming(
+		interruptedMs: number,
+	): Promise<{ prompt: string; systemPrompt: string } | undefined>;
+};
 
 export type MachineConnection = {
 	send(event: MachineEvent): void;
@@ -64,10 +87,16 @@ export type MachineConnection = {
 
 type InFlight = {
 	machineId: MachineId;
+	machineName: string;
 	connection: MachineConnection;
 	nextBatch: number;
 	emit: (step: RunStep) => void;
 	settle: (settlement: Settlement) => void;
+	job: MachineJob;
+	signal: AbortSignal;
+	observer?: RunRecovery;
+	noted: boolean;
+	suspendedAt: number;
 };
 
 type Slot = {
@@ -99,16 +128,174 @@ const openSlot = (connection: MachineConnection): Omit<Slot, "id"> => {
 	return { connection, programs: null, done, finish };
 };
 
-export const createMachineHub = () => {
+const iso = (ms: number) => new Date(ms).toISOString();
+
+export const createMachineHub = ({
+	graceMs = disconnectGraceMs,
+	now = () => Date.now(),
+}: {
+	graceMs?: number;
+	now?: () => number;
+} = {}) => {
 	const slots = new Map<MachineId, Slot>();
 	const inFlight = new Map<RunId, InFlight>();
+	const held = new Map<RunId, InFlight>();
+	const graceUntil = new Map<MachineId, number>();
+	const timers = new Map<MachineId, ReturnType<typeof setTimeout>>();
+	const listeners = new Map<MachineId, Set<() => void>>();
+	const intentional = new Set<MachineId>();
 
-	const release = (connection: MachineConnection) => {
-		for (const job of inFlight.values()) {
+	const wake = (machineId: MachineId) => {
+		const waiting = listeners.get(machineId);
+		if (waiting === undefined) return;
+		for (const resolve of [...waiting]) resolve();
+	};
+
+	const listen = (machineId: MachineId, signal: AbortSignal) =>
+		new Promise<void>((resolve) => {
+			const waiting = listeners.get(machineId) ?? new Set();
+			listeners.set(machineId, waiting);
+			const done = () => {
+				signal.removeEventListener("abort", done);
+				waiting.delete(done);
+				if (waiting.size === 0) listeners.delete(machineId);
+				resolve();
+			};
+			waiting.add(done);
+			if (signal.aborted) done();
+			else signal.addEventListener("abort", done, { once: true });
+		});
+
+	const clearGrace = (machineId: MachineId) => {
+		const timer = timers.get(machineId);
+		if (timer !== undefined) clearTimeout(timer);
+		timers.delete(machineId);
+		graceUntil.delete(machineId);
+	};
+
+	const withinGrace = (machineId: MachineId) => {
+		const deadline = graceUntil.get(machineId);
+		return deadline !== undefined && now() < deadline;
+	};
+
+	const jobsOf = (machineId: MachineId) =>
+		[...held.values()].filter((job) => job.machineId === machineId);
+
+	const expire = (machineId: MachineId) => {
+		clearGrace(machineId);
+		for (const job of jobsOf(machineId)) {
+			held.delete(job.job.runId);
+			job.settle({ kind: "disconnected" });
+		}
+		wake(machineId);
+	};
+
+	const arm = (machineId: MachineId) => {
+		const existing = graceUntil.get(machineId);
+		if (existing !== undefined) return existing;
+		const deadline = now() + graceMs;
+		graceUntil.set(machineId, deadline);
+		const timer = setTimeout(
+			() => expire(machineId),
+			Math.max(0, deadline - now()),
+		);
+		timer.unref();
+		timers.set(machineId, timer);
+		return deadline;
+	};
+
+	const announce = (job: InFlight, deadline: number) => {
+		if (job.noted) return;
+		job.noted = true;
+		job.suspendedAt = now();
+		job.observer?.suspended(iso(job.suspendedAt), iso(deadline));
+	};
+
+	const suspendConnection = (connection: MachineConnection) => {
+		const moved: InFlight[] = [];
+		for (const [runId, job] of inFlight) {
+			if (job.connection !== connection) continue;
+			inFlight.delete(runId);
+			held.set(runId, job);
+			moved.push(job);
+		}
+		if (moved.length === 0) return;
+		const deadline = arm(moved[0]?.machineId ?? ("" as MachineId));
+		for (const job of moved) announce(job, deadline);
+	};
+
+	const releaseRevoked = (
+		machineId: MachineId,
+		connection: MachineConnection,
+	) => {
+		clearGrace(machineId);
+		for (const [runId, job] of inFlight) {
 			if (job.connection === connection) {
-				job.settle({ kind: "disconnected" });
+				inFlight.delete(runId);
+				job.settle({ kind: "revoked" });
 			}
 		}
+		for (const job of jobsOf(machineId)) {
+			held.delete(job.job.runId);
+			job.settle({ kind: "revoked" });
+		}
+		wake(machineId);
+	};
+
+	const redispatch = async (machineId: MachineId) => {
+		const slot = slots.get(machineId);
+		if (slot?.programs == null) return;
+		const programs = programsFromReport(slot.programs);
+		for (const job of jobsOf(machineId)) {
+			if (slots.get(machineId) !== slot) return;
+			const admission = admissionOf(
+				job.machineName,
+				job.job.agent.runner,
+				"online",
+				programs[job.job.agent.runner],
+			);
+			held.delete(job.job.runId);
+			if (admission.kind !== "ready") {
+				job.settle({
+					kind: "not-ready",
+					error: new MachineNotReadyError(admission),
+				});
+				continue;
+			}
+			const interruptedMs = Math.max(0, now() - job.suspendedAt);
+			try {
+				const fresh = await job.observer?.resuming(interruptedMs);
+				if (fresh !== undefined) {
+					job.job = {
+						...job.job,
+						prompt: fresh.prompt,
+						systemPrompt: fresh.systemPrompt,
+					};
+				}
+			} catch (error) {
+				job.settle({
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail:
+							error instanceof Error
+								? error.message
+								: "The run could not be resumed.",
+					},
+				});
+				continue;
+			}
+			if (job.signal.aborted || slots.get(machineId) !== slot) {
+				held.set(job.job.runId, job);
+				continue;
+			}
+			job.connection = slot.connection;
+			job.nextBatch = 0;
+			job.noted = false;
+			inFlight.set(job.job.runId, job);
+			slot.connection.send({ kind: "job", job: job.job });
+		}
+		if (jobsOf(machineId).length === 0) clearGrace(machineId);
 	};
 
 	const disconnect = (machineId: MachineId, connection: MachineConnection) => {
@@ -116,7 +303,13 @@ export const createMachineHub = () => {
 		if (slot?.connection !== connection) return;
 		slots.delete(machineId);
 		slot.finish();
-		release(connection);
+		if (intentional.delete(machineId)) {
+			wake(machineId);
+			return;
+		}
+		suspendConnection(connection);
+		arm(machineId);
+		wake(machineId);
 	};
 
 	const jobOf = (machineId: MachineId, runId: RunId) => {
@@ -173,18 +366,22 @@ export const createMachineHub = () => {
 			connectionId: MachineConnectionId,
 			connection: MachineConnection,
 		) => {
+			intentional.delete(machineId);
 			const previous = slots.get(machineId);
 			const slot = { id: connectionId, ...openSlot(connection) };
 			slots.set(machineId, slot);
 			if (previous !== undefined) {
-				release(previous.connection);
+				suspendConnection(previous.connection);
 				previous.finish();
 				previous.connection.send({ kind: "replaced" });
 				previous.connection.close();
 			}
+			wake(machineId);
 			return () => disconnect(machineId, connection);
 		},
 		isOnline: (machineId: MachineId) => slots.has(machineId),
+		mentionable: (machineId: MachineId) =>
+			!slots.has(machineId) && withinGrace(machineId),
 		status: statusOf,
 		admission: (
 			machineId: MachineId,
@@ -197,6 +394,7 @@ export const createMachineHub = () => {
 				runner,
 				online ? "online" : "offline",
 				programs[runner],
+				!online && withinGrace(machineId),
 			);
 		},
 		reportPrograms: (
@@ -208,22 +406,58 @@ export const createMachineHub = () => {
 			if (slot === undefined || slot.id !== connectionId) return false;
 			slot.programs = programs;
 			slot.finish();
+			void redispatch(machineId);
 			return true;
 		},
+		// Revocation. The token will not connect again, so the runs fail now.
 		drop: (machineId: MachineId) => {
 			const slot = slots.get(machineId);
-			if (slot === undefined) return;
-			disconnect(machineId, slot.connection);
+			intentional.delete(machineId);
+			if (slot === undefined) {
+				releaseRevoked(machineId, {
+					send: () => {},
+					close: () => {},
+					abort: () => {},
+				});
+				return;
+			}
+			slots.delete(machineId);
+			slot.finish();
+			releaseRevoked(machineId, slot.connection);
 			slot.connection.abort();
+		},
+		// A person stopped this machine on purpose. The next stream end cancels
+		// runs instead of starting a grace period.
+		markStopped: (machineId: MachineId) => {
+			intentional.add(machineId);
+		},
+		beginShutdown: () => {
+			for (const machineId of slots.keys()) intentional.add(machineId);
+			for (const timer of timers.values()) clearTimeout(timer);
+			timers.clear();
+			graceUntil.clear();
+		},
+		noteGrace: (machineId: MachineId, deadlineMs: number) => {
+			if (slots.has(machineId) || now() >= deadlineMs) return;
+			clearGrace(machineId);
+			graceUntil.set(machineId, deadlineMs);
+			const timer = setTimeout(
+				() => expire(machineId),
+				Math.max(0, deadlineMs - now()),
+			);
+			timer.unref();
+			timers.set(machineId, timer);
 		},
 		dispatch: (
 			{ machineId, machineName }: MachineHost,
 			job: MachineJob,
 			emit: (step: RunStep) => void,
 			signal: AbortSignal,
+			observer?: RunRecovery,
 		): Promise<{ reply: string }> =>
 			new Promise((resolve, reject) => {
 				void (async () => {
+					let announced = false;
 					try {
 						for (;;) {
 							if (signal.aborted) throw signal.reason;
@@ -238,42 +472,75 @@ export const createMachineHub = () => {
 								continue;
 							}
 							if (ready.kind === "offline") {
-								throw new MachineOfflineError(machineName);
+								if (!withinGrace(machineId)) {
+									throw new MachineOfflineError(machineName);
+								}
+								const deadline = graceUntil.get(machineId) ?? now();
+								if (!announced) {
+									announced = true;
+									observer?.suspended(iso(now()), iso(deadline));
+								}
+								await listen(machineId, signal);
+								continue;
 							}
 							if (ready.kind === "not-ready") throw ready.error;
 							const connection = ready.connection;
-							const onAbort = () => {
-								if (inFlight.delete(job.runId)) {
-									connection.send({ kind: "cancel", runId: job.runId });
-								}
-								reject(signal.reason);
-							};
-							signal.addEventListener("abort", onAbort, { once: true });
-							inFlight.set(job.runId, {
+							const tracked: InFlight = {
 								machineId,
+								machineName,
 								connection,
 								nextBatch: 0,
 								emit,
-								settle: (settlement) => {
-									inFlight.delete(job.runId);
-									signal.removeEventListener("abort", onAbort);
-									switch (settlement.kind) {
-										case "replied":
-											resolve({ reply: settlement.reply });
-											return;
-										case "failed":
-											reject(new RunnerFailedError(settlement.failure));
-											return;
-										case "disconnected":
-											reject(new MachineDisconnectedError(machineName));
-											return;
-										default: {
-											const _exhaustive: never = settlement;
-											return _exhaustive;
-										}
+								settle: () => {},
+								job,
+								signal,
+								observer,
+								noted: false,
+								suspendedAt: now(),
+							};
+							const abort = () => {
+								const live = inFlight.get(job.runId);
+								inFlight.delete(job.runId);
+								held.delete(job.runId);
+								if (live !== undefined) {
+									live.connection.send({
+										kind: "cancel",
+										runId: job.runId,
+									});
+								}
+								reject(signal.reason);
+							};
+							signal.addEventListener("abort", abort, { once: true });
+							tracked.settle = (settlement) => {
+								inFlight.delete(job.runId);
+								held.delete(job.runId);
+								signal.removeEventListener("abort", abort);
+								switch (settlement.kind) {
+									case "replied":
+										resolve({ reply: settlement.reply });
+										return;
+									case "failed":
+										reject(new RunnerFailedError(settlement.failure));
+										return;
+									case "disconnected":
+										reject(new MachineDisconnectedError(machineName));
+										return;
+									case "offline":
+										reject(new MachineOfflineError(machineName));
+										return;
+									case "revoked":
+										reject(new MachineRevokedError(machineName));
+										return;
+									case "not-ready":
+										reject(settlement.error);
+										return;
+									default: {
+										const _exhaustive: never = settlement;
+										return _exhaustive;
 									}
-								},
-							});
+								}
+							};
+							inFlight.set(job.runId, tracked);
 							connection.send({ kind: "job", job });
 							return;
 						}

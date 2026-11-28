@@ -211,6 +211,8 @@ export type Store = {
 	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
 	closeInvitesFromNonAdmins(deliveryId: DeliveryId, at: string): Promise<void>;
 	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
+	touchMachine(id: MachineId, at: string): Promise<void>;
+	machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
 	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
 	machine(id: MachineId): Promise<MachineRecord | undefined>;
 	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
@@ -550,6 +552,23 @@ export const storeOver = (database: Database): Store => {
 						machine.createdAt,
 					],
 				);
+			}),
+		touchMachine: (id, at) =>
+			exclusive(async () => {
+				await query(
+					"UPDATE machines SET last_seen_at = $1 WHERE id = $2 AND revoked_at IS NULL",
+					[at, id],
+				);
+			}),
+		machineLastSeen: () =>
+			exclusive(async () => {
+				const rows = await many(
+					"SELECT id, last_seen_at FROM machines WHERE revoked_at IS NULL AND last_seen_at IS NOT NULL",
+					[],
+					(row) =>
+						z.object({ id: MachineId, last_seen_at: z.string() }).parse(row),
+				);
+				return new Map(rows.map((row) => [row.id, row.last_seen_at]));
 			}),
 		machinesOf: (ownerId) =>
 			exclusive(() =>

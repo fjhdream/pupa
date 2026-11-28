@@ -152,6 +152,8 @@ export const failureSentence = (failure: RunFailure) => {
 			return `「${failure.machineName}」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`;
 		case "machine-disconnected":
 			return `「${failure.machineName}」在运行结束前断开了连接。再 @ 一次即可重试。`;
+		case "machine-revoked":
+			return `「${failure.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
 		case "machine-not-ready":
 			return failure.state === undefined
 				? failure.hint

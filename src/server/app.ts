@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { newId } from "../../packages/contract/src/ids.ts";
+import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
 	type ContractClient,
@@ -57,12 +57,14 @@ export type Limits = {
 	hashing: { concurrency: number; queue: number };
 	signInDelayMs: { first: number; max: number };
 	heartbeatMs: number;
+	disconnectGraceMs: number;
 };
 
 const defaultLimits: Limits = {
 	hashing: { concurrency: 4, queue: 64 },
 	signInDelayMs: { first: 1000, max: 8000 },
 	heartbeatMs: 25_000,
+	disconnectGraceMs: 120_000,
 };
 
 export type AppOptions = {
@@ -164,11 +166,13 @@ const serve = async (
 		passwords,
 		log,
 		onLockLost,
+		onMachineStop,
 	}: {
 		dataDir: string;
 		passwords: Passwords;
 		log: Logger;
 		onLockLost: () => void;
+		onMachineStop: (machineId: MachineId) => void;
 	},
 ): Promise<Served> => {
 	switch (mode.kind) {
@@ -191,7 +195,13 @@ const serve = async (
 					computer === undefined
 						? undefined
 						: followSignIns((owner) =>
-								createLocalComputer({ ...computer, store, log, owner }),
+								createLocalComputer({
+									...computer,
+									store,
+									log,
+									owner,
+									onStop: onMachineStop,
+								}),
 							);
 				return {
 					listen: { host: mode.host, publicUrl: mode.publicUrl },
@@ -220,6 +230,7 @@ const serve = async (
 						store,
 						log,
 						owner: person,
+						onStop: onMachineStop,
 					}),
 					routes: (app, { sessions }) =>
 						entryRoutes(app, { sessions, person, entryKey: mode.entryKey }),
@@ -243,14 +254,18 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 		},
 	};
 	const passwords = options.passwords ?? createPasswords(limits.hashing);
+	const bridge: { cancel: (machineId: MachineId) => void } = {
+		cancel: () => {},
+	};
 	const served = await serve(options.mode, {
 		dataDir: options.dataDir,
 		passwords,
 		log,
 		onLockLost: () => lost.stop(),
+		onMachineStop: (machineId) => bridge.cancel(machineId),
 	});
 	try {
-		return await build(options, log, limits, passwords, served, lost);
+		return await build(options, log, limits, passwords, served, lost, bridge);
 	} catch (error) {
 		await served.store.close();
 		throw error;
@@ -264,19 +279,31 @@ const build = async (
 	passwords: Passwords,
 	served: Served,
 	lost: { stop: () => void },
+	bridge: { cancel: (machineId: MachineId) => void },
 ): Promise<PupaApp> => {
 	const { store } = served;
-	const rooms: Rooms = await openRooms({
+	const rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
 		log,
+		graceMs: limits.disconnectGraceMs,
 	});
-	const machines = createMachineHub();
+	const machines = createMachineHub({ graceMs: limits.disconnectGraceMs });
+	for (const grace of rooms.graces) {
+		machines.noteGrace(grace.machineId, Date.parse(grace.deadline));
+	}
 	const scheduler = createRunScheduler({
 		runners: options.runners,
 		machines,
 		log,
 	});
+	for (const recovery of rooms.recoveries) {
+		scheduler.adopt(recovery.room, recovery.run);
+	}
+	bridge.cancel = (machineId) => {
+		machines.markStopped(machineId);
+		scheduler.cancelMachine(machineId);
+	};
 	const closing = new AbortController();
 	const guard = createGuard(served.listen.publicUrl);
 	const services: Services = {
@@ -409,6 +436,7 @@ const build = async (
 
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
+		machines.beginShutdown();
 		closing.abort();
 		// Runs end as cancelled before this computer disconnects, which would
 		// otherwise fail the ones running on it.

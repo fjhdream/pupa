@@ -311,6 +311,8 @@ for (const { name, open } of stores) {
 			assert.deepEqual(await store.machinesOf(ana.user.id), [first, second]);
 			assert.deepEqual(await store.machine(first.id), first);
 			assert.deepEqual(await store.machineByToken("token-2"), second);
+			await store.touchMachine(first.id, at(2));
+			assert.equal((await store.machineLastSeen()).get(first.id), at(2));
 			assert.equal(
 				await store.revokeMachine(first.id, bo.user.id, at(2)),
 				false,

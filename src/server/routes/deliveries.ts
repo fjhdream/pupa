@@ -130,6 +130,7 @@ export const deliveryRoutes = (
 					runner,
 					await known,
 					machines.status(machineId).programs[runner],
+					machines.mentionable(machineId),
 				),
 			);
 		}

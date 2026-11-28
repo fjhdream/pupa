@@ -295,7 +295,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 				failure: { reason: "server-restarted" },
 			});
 		}
-		assert.match(lines.join("\n"), /runs\.abandoned/);
+		assert.match(lines.join("\n"), /runs\.recovered/);
 	} finally {
 		await secondStore.close();
 	}

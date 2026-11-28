@@ -12,6 +12,9 @@ import { failedToolCount, pairSteps } from "./run-view.ts";
 export type RunState =
 	| "queued"
 	| "running"
+	| "waiting"
+	| "recovering"
+	| "resumed"
 	| "succeeded"
 	| "failed"
 	| "cancelled";
@@ -38,11 +41,27 @@ const groupWindowMs = 5 * 60_000;
 
 export const latestStepCount = 3;
 
-export const runState = (status: RunStatus): RunState =>
-	status.kind === "finished" ? status.outcome.kind : status.kind;
+export const runState = (status: RunStatus): RunState => {
+	switch (status.kind) {
+		case "finished":
+			return status.outcome.kind;
+		case "running":
+			return status.resumedAt === undefined ? "running" : "resumed";
+		case "queued":
+		case "waiting":
+		case "recovering":
+			return status.kind;
+		default: {
+			const _exhaustive: never = status;
+			return _exhaustive;
+		}
+	}
+};
 
 export const groupIsActive = (runs: readonly Run[]): boolean =>
-	runs.some((run) => run.status.kind !== "finished");
+	runs.some(
+		(run) => run.status.kind === "running" || run.status.kind === "queued",
+	);
 
 /** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
 export const groupExpanded = (active: boolean, override: boolean | null) =>
@@ -73,11 +92,26 @@ export const groupAppearance = (
 	runs: readonly Run[],
 ): { state: RunState; icon: RunState } => {
 	const states = runs.map((run) => runState(run.status));
-	if (states.some((state) => state === "running" || state === "queued")) {
-		return {
-			state: "running",
-			icon: states.some((state) => state === "running") ? "running" : "queued",
-		};
+	if (
+		states.some(
+			(state) =>
+				state === "running" ||
+				state === "resumed" ||
+				state === "recovering" ||
+				state === "waiting" ||
+				state === "queued",
+		)
+	) {
+		const icon = states.some(
+			(state) => state === "running" || state === "resumed",
+		)
+			? "running"
+			: states.some((state) => state === "recovering")
+				? "recovering"
+				: states.some((state) => state === "waiting")
+					? "waiting"
+					: "queued";
+		return { state: icon, icon };
 	}
 	if (states.some((state) => state === "failed")) {
 		return { state: "failed", icon: "failed" };
@@ -104,8 +138,11 @@ export const groupSummary = (runs: readonly Run[]): string => {
 		const state = runState(run.status);
 		switch (state) {
 			case "running":
+			case "resumed":
+			case "recovering":
 				live += 1;
 				break;
+			case "waiting":
 			case "queued":
 				queued += 1;
 				break;
@@ -140,7 +177,7 @@ export const stepsToShow = <T>(
 	state: RunState,
 	expanded: boolean,
 ): readonly T[] => {
-	if (state === "running") {
+	if (state === "running" || state === "recovering" || state === "resumed") {
 		return expanded ? steps : steps.slice(-latestStepCount);
 	}
 	return expanded ? steps : [];
@@ -175,6 +212,9 @@ const clockPart = (run: Run) => {
 			return `${run.id}\t${run.agentId}`;
 		case "running":
 			return `${run.id}\t${run.agentId}\t${run.status.startedAt}`;
+		case "waiting":
+		case "recovering":
+			return `${run.id}\t${run.agentId}\t${run.status.since}`;
 		case "finished":
 			return `${run.id}\t${run.agentId}\t${run.status.startedAt ?? ""}\t${run.status.finishedAt}`;
 		default: {

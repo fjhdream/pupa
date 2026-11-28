@@ -77,7 +77,10 @@ const setUp = async (
 		app: Hono,
 	) => Response | Promise<Response> | undefined,
 ) => {
-	const pupa = await startPupa({ runner: refuseOnServer });
+	const pupa = await startPupa({
+		runner: refuseOnServer,
+		limits: { disconnectGraceMs: 200 },
+	});
 	const server = await listen(pupa.app, (request) =>
 		intercept?.(request, pupa.app),
 	);
@@ -302,6 +305,14 @@ test("an agent on a stopped or revoked machine shows why and cannot be mentioned
 
 	await running.stop();
 	await online(false);
+	const duringGrace = await ana.client.post(paths.messages(delivery.id), {
+		body: "@claude hold on",
+	});
+	assert.equal(duringGrace.status, 201);
+	await eventually(
+		async () => (await readiness()).some((item) => item.state === "offline"),
+		"the grace period ends",
+	);
 	const [offline] = await readiness();
 	assert.equal(offline?.memberId, agentId);
 	assert.equal(offline?.state, "offline");
@@ -324,9 +335,13 @@ test("an agent on a stopped or revoked machine shows why and cannot be mentioned
 		events.flatMap((event) =>
 			event.kind === "message.posted" ? [event.message.body] : [],
 		),
-		["nobody to ask"],
+		["@claude hold on", "nobody to ask"],
 	);
-	assert.deepEqual(queuedRunIds(events), []);
+	assert.equal(
+		queuedRunIds(events).length,
+		1,
+		"only the mention from inside the grace period queued a run",
+	);
 });
 
 test("a run still queued when its machine stops fails with the machine's name", async (t) => {

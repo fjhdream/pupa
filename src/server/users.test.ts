@@ -468,7 +468,7 @@ test("revoking a person's machines drops their connected machine, fails its run 
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
 		kind: "failed",
-		failure: { reason: "machine-disconnected", machineName: "Bo's laptop" },
+		failure: { reason: "machine-revoked", machineName: "Bo's laptop" },
 	});
 	assert.equal(await anasProgram.closesWithin(100), false);
 	assert.equal(await online(ana.client), true);

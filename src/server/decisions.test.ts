@@ -27,6 +27,7 @@ import {
 	inviteState,
 	join,
 	patchContext,
+	planRecovery,
 	postMessage,
 } from "./decisions.ts";
 import type { Invite } from "./store.ts";
@@ -637,6 +638,101 @@ test("abandoning fails every unfinished run once", () => {
 		},
 	]);
 	assert.deepEqual(abandonUnfinishedRuns(apply(finishedFirst, abandoned)), []);
+});
+
+test("a restart keeps a machine run inside the grace from its last heartbeat", () => {
+	const machineId = newId.machine();
+	const agentId = newId.member();
+	const humanId = newId.member();
+	const runId = newId.run();
+	const messageId = newId.message();
+	const at = "2026-11-28T00:00:00.000Z";
+	let state = emptyRoom;
+	let seq = 0;
+	const step = (body: EventBody) => {
+		seq += 1;
+		state = reduceRoom(state, { deliveryId, seq, at, ...body });
+	};
+	step({
+		kind: "member.joined",
+		member: {
+			id: humanId,
+			handle: "ana" as Handle,
+			displayName: "Ana",
+			kind: "human",
+			userId: newId.user(),
+			role: "owner",
+		},
+	});
+	step({
+		kind: "member.joined",
+		member: {
+			id: agentId,
+			handle: "claude" as Handle,
+			displayName: "Claude",
+			kind: "agent",
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				host: { kind: "machine", machineId, machineName: "laptop" },
+				permissions: defaultClaudePermissions,
+			},
+		},
+	});
+	step({
+		kind: "message.posted",
+		message: {
+			id: messageId,
+			authorId: humanId,
+			body: "@claude go",
+			mentions: [agentId],
+		},
+	});
+	step({
+		kind: "run.queued",
+		run: { id: runId, agentId, triggerMessageId: messageId },
+	});
+	step({ kind: "run.started", runId });
+
+	const seen = new Map([[machineId, "2026-11-28T00:00:10.000Z"]]);
+	const kept = planRecovery(
+		state,
+		(id) => seen.get(id),
+		Date.parse("2026-11-28T00:01:00.000Z"),
+		120_000,
+	);
+	assert.equal(kept.adopt.length, 1);
+	assert.equal(kept.events[0]?.kind, "run.waiting");
+	if (kept.events[0]?.kind !== "run.waiting") return;
+	assert.equal(kept.events[0].deadline, "2026-11-28T00:02:10.000Z");
+
+	const waiting = apply(state, kept.events);
+	const again = planRecovery(
+		waiting,
+		() => "2026-11-28T00:01:50.000Z",
+		Date.parse("2026-11-28T00:02:00.000Z"),
+		120_000,
+	);
+	assert.equal(again.events.length, 0);
+	assert.equal(again.adopt.length, 1);
+	assert.equal(again.grace[0]?.deadline, "2026-11-28T00:02:10.000Z");
+
+	const late = planRecovery(
+		state,
+		(id) => seen.get(id),
+		Date.parse("2026-11-28T00:03:00.000Z"),
+		120_000,
+	);
+	assert.equal(late.adopt.length, 0);
+	assert.equal(late.events[0]?.kind, "run.finished");
+
+	const unknown = planRecovery(state, () => undefined, Date.now(), 120_000);
+	assert.equal(unknown.adopt.length, 0);
+	assert.equal(unknown.events[0]?.kind, "run.finished");
+	if (unknown.events[0]?.kind !== "run.finished") return;
+	assert.equal(unknown.events[0].outcome.kind, "failed");
+	if (unknown.events[0].outcome.kind !== "failed") return;
+	assert.equal(unknown.events[0].outcome.failure.reason, "server-restarted");
 });
 
 const withFocus = (focus: string) =>
