@@ -416,7 +416,9 @@ test("已恢复 stays until the next step", () => {
 	const resumed = room.runs.get(runId);
 	assert.ok(resumed);
 	assert.equal(runState(resumed.status), "resumed");
-	assert.match(resumed.steps.at(-1)?.text ?? "", /已恢复/);
+	const note = resumed.steps.at(-1);
+	assert.equal(note?.kind, "note");
+	if (note?.kind === "note") assert.match(note.text, /已恢复/);
 	const stepped = reduceRoom(room, {
 		deliveryId,
 		seq: 4,
