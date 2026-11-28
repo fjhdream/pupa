@@ -26,7 +26,7 @@ Pupa 把账号、会话、交付、事件、邀请和机器记在 PostgreSQL 里
 
 ## 本地模式
 
-本地模式在一台电脑上运行整个 Pupa。数据库、服务和 Agent 都在这台电脑上。它只服务这台电脑上的一个人。桌面应用总是以本地模式运行，见[桌面应用](#桌面应用)。不用桌面应用时，在 Pupa 的代码目录里运行：
+本地模式在一台电脑上运行整个 Pupa。数据、服务和 Agent 都在这台电脑上。它只服务这台电脑上的一个人。桌面应用的「只用这台电脑」就是本地模式，见[桌面应用](#桌面应用)。不用桌面应用时，在 Pupa 的代码目录里运行：
 
 ```sh
 pnpm install
@@ -135,7 +135,7 @@ pnpm local
 
 ## 在自己的电脑上运行 Agent
 
-下面的步骤把一台电脑连到一个共享的 Pupa 服务，也就是用 `pnpm start` 启动的服务。[本地模式](#本地模式)会自己把这台电脑连成机器，不用这些步骤。
+下面的步骤把一台电脑连到一个共享的 Pupa 服务，也就是用 `pnpm start` 启动的服务。[本地模式](#本地模式)和[桌面应用](#桌面应用)会自己把这台电脑连成机器，不用这些步骤。
 
 那台电脑需要 Node 24 或更高版本、pnpm 和 Pupa 的代码。要跑哪种程序，就在那台电脑上先装好并登录：Claude Code（命令 `claude`，2.1.295 或更高）、Codex CLI（命令 `codex`），或 Cursor CLI（命令 `agent`）。三个都从 PATH 解析，可以都装。机器程序会按 Agent 的程序分别调用 PATH 上的同名命令。换掉其中一个命令，下一次运行就会换成新的程序。
 
@@ -170,7 +170,12 @@ Pupa 升级以后，可能不再接受旧的机器程序。这时机器程序在
 
 ## 桌面应用
 
-Pupa 也是一个 macOS 应用。它以[本地模式](#本地模式)运行。窗口里是同一套网页界面。数据库和服务都在应用自己的进程里运行，只有这台电脑能访问。
+Pupa 也是一个 macOS 应用。窗口里是同一套网页界面。服务在应用自己的进程里运行，只有这台电脑能访问。应用能打开两种数据，在菜单栏的「数据」里选：
+
+- 「只用这台电脑」：[本地模式](#本地模式)。数据在一个 SQLite 文件里，不用 `DATABASE_URL`，不用账号，也不用登录和设置码。
+- 「已有的数据库」：`DATABASE_URL` 指向的 PostgreSQL，和以前的应用一样。账号、交付和机器都是那份数据库里的。
+
+第一次打开时，登录 shell 设了 `DATABASE_URL` 就打开已有的数据库，没设就只用这台电脑。在「数据」里换了以后，应用当场切过去，以后每次打开都用你选的那种。没有可用的 `DATABASE_URL` 时，「已有的数据库」是灰的，应用只用这台电脑。
 
 ```sh
 pnpm app
@@ -186,12 +191,13 @@ pnpm app:pack
 
 产物是 `dist/desktop/Pupa.app`。再次打包会替换它。它只做了临时签名（ad-hoc），供这台 Mac 使用。它没有公证，不适合分发。
 
-- 打开应用就进入 Pupa。不用 `DATABASE_URL`，不用账号，也不用登录和设置码。每个窗口打开的都是本地模式的链接，链接不写进日志。
-- 应用把这台电脑连成一台机器，名字用主机名。撤销和重新连接见[本地模式](#本地模式)。这台机器上的 Agent 在交付的工作目录里工作，这个目录要在这台电脑上。
-- 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR` 和 `DATABASE_URL`。每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
+- 只用这台电脑时，打开应用就进入 Pupa。每个窗口打开的都是本地模式的链接，链接不写进日志。
+- 用已有的数据库时，第一次打开显示「创建管理员账号」，和浏览器里一样，见[第一次打开](#第一次打开)。应用只服务这台电脑，所以不用填设置码。之后显示「登录 Pupa」。从一种数据切到另一种后，要在已有的数据库里重新登录。
+- 应用把这台电脑连成一台机器，名字用主机名。只用这台电脑时，打开应用就连上。用已有的数据库时，谁在窗口里登录，这台电脑就连成谁的机器，退出登录就断开。令牌写在本机，界面和日志都不显示。撤销和重新连接见[本地模式](#本地模式)。这台机器上的 Agent 在交付的工作目录里工作，这个目录要在这台电脑上。
+- 应用只监听 `127.0.0.1`。它不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL` 和 `PUPA_WEB_DIR`。每次启动自己选一个空闲端口。地址写在日志的 `server.listening` 一行里。
 - 要和别人一起用 Pupa，用 `pnpm start`。见[让其他电脑访问](#让其他电脑访问)。
-- 数据在 `~/Library/Application Support/Pupa/data/`，数据在其中的 `pupa.sqlite` 文件里。日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。
-- 以前的版本把账号和交付存在 `DATABASE_URL` 指向的数据库里。应用不再读那份数据库，它们还在原处。用同一个 `DATABASE_URL` 运行 `pnpm start` 就能打开它们。
+- 数据目录是 `~/Library/Application Support/Pupa/data/`。只用这台电脑时，数据在其中的 `pupa.sqlite` 文件里。日志在 `~/Library/Application Support/Pupa/logs/pupa.log`。你选的那种数据记在 `~/Library/Application Support/Pupa/data-choice.json` 里。
+- 已有的数据库要读 `DATABASE_URL`。从 Finder 打开时，把这个变量写在登录 shell 的配置文件里。应用和 `pnpm start` 用同一个 `DATABASE_URL` 时，账号和交付是同一份，但同一时间只能有一个进程连着这份数据库。
 - 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量。所以 agent 能找到 PATH 上的 `claude`、`codex` 和 `agent`，也能找到你在 shell 里配置的 `node`、`pnpm` 等命令。shell 导出的其他变量，例如 API 密钥，agent 的 shell 命令读不到。见[Agent 能碰到什么](docs/agents.md#agent-能碰到什么)。
 - 从终端启动时，应用直接用终端的环境。
 - `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效。`PUPA_DATA_DIR` 要写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
