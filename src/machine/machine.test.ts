@@ -634,25 +634,26 @@ test("a machine retries a step or result post that fails", async (t) => {
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 });
 
-test("a machine that cannot deliver a result reconnects, so the run fails instead of hanging", async (t) => {
-	const broken = failing(/\/result$/, Number.POSITIVE_INFINITY);
+test("a finished result is posted until the server accepts it, and the work is not run again", async (t) => {
+	const flaky = failing(/\/result$/, 6);
+	let runs = 0;
 	const { ana, delivery, connect, online, machineAgent } = await setUp(
 		t,
-		broken.intercept,
+		flaky.intercept,
 	);
-	connect(createScriptedRunner({ reply: "Lost on the way." }));
+	connect(async () => {
+		runs += 1;
+		return { reply: "终于交上了。" };
+	});
 	await online(true);
 	await machineAgent();
 
 	await say(ana.client, delivery.id, "@claude try");
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
-	assert.deepEqual([...broken.failed.values()], [3]);
-	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
-		kind: "failed",
-		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
-	});
-	await online(true);
+	assert.equal(runs, 1);
+	assert.deepEqual([...flaky.failed.values()], [6]);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 });
 
 test("a machine warns when it talks to a server over plain http beyond this computer", async () => {
