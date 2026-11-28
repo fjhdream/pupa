@@ -21,10 +21,15 @@ import {
 	groupExpanded,
 	groupIsActive,
 	groupSummary,
+	memberHandleKey,
 	moreStepsLabel,
+	runClockKey,
 	runConclusion,
 	stepsToShow,
 	stopLabel,
+	watchCopy,
+	watchLines,
+	watchLinesByAsker,
 } from "./run-group.ts";
 
 const owner = {
@@ -444,4 +449,143 @@ test("a running row keeps the latest steps and a finished row hides them until e
 test("the stop control reads 正在停止… once stopping has started", () => {
 	assert.equal(stopLabel(false), "停止");
 	assert.equal(stopLabel(true), "正在停止…");
+});
+
+test("a run names the agent whose stored steps it read", () => {
+	const alice = {
+		...claude,
+		id: newId.member(),
+		handle: Handle.parse("alice"),
+		displayName: "Alice",
+	};
+	const triggerId = newId.message();
+	const aliceRun = newId.run();
+	const claudeRun = newId.run();
+	const running = fold([
+		{ kind: "member.joined", member: owner },
+		{ kind: "member.joined", member: claude },
+		{ kind: "member.joined", member: alice },
+		{
+			kind: "message.posted",
+			message: {
+				id: triggerId,
+				authorId: owner.id,
+				body: "@claude 看看",
+				mentions: [claude.id],
+			},
+		},
+		{
+			kind: "run.queued",
+			run: { id: aliceRun, agentId: alice.id, triggerMessageId: triggerId },
+		},
+		{ kind: "run.started", runId: aliceRun },
+		{
+			kind: "run.queued",
+			run: { id: claudeRun, agentId: claude.id, triggerMessageId: triggerId },
+		},
+		{ kind: "run.started", runId: claudeRun },
+	]);
+	const asker = running.runs.get(claudeRun);
+	assert.ok(asker);
+	const lines = watchLines(
+		running.runs,
+		asker,
+		(id) =>
+			[owner, claude, alice].find((member) => member.id === id)?.handle ??
+			"unknown",
+	);
+	assert.deepEqual(lines, [
+		{ runId: aliceRun, handle: "alice", reading: true },
+	]);
+	const reading = lines[0];
+	assert.ok(reading);
+	assert.deepEqual(watchCopy(reading), {
+		label: "在看 @alice",
+		title: "读取 @alice 进行中的步骤，不打断它",
+	});
+
+	const done = reduceRoom(running, {
+		deliveryId,
+		seq: running.lastSeq + 1,
+		at: at(80),
+		kind: "run.finished",
+		runId: aliceRun,
+		outcome: { kind: "cancelled" },
+	});
+	const askerAfter = done.runs.get(claudeRun);
+	assert.ok(askerAfter);
+	const after = watchLines(done.runs, askerAfter, () => "alice");
+	const ended = after[0];
+	assert.ok(ended);
+	assert.equal(ended.reading, false);
+	assert.deepEqual(watchCopy(ended), {
+		label: "@alice 的这次运行已经结束，读到的是结束前记下的步骤。",
+		title: null,
+	});
+	const aliceAsker = running.runs.get(aliceRun);
+	assert.ok(aliceAsker);
+	assert.deepEqual(
+		watchLines(running.runs, aliceAsker, () => "claude"),
+		[],
+	);
+
+	const stepped = reduceRoom(running, {
+		deliveryId,
+		seq: running.lastSeq + 1,
+		at: at(40),
+		kind: "run.progress",
+		runId: aliceRun,
+		step: { kind: "note", text: "still writing" },
+	});
+	assert.equal(runClockKey(running.runs), runClockKey(stepped.runs));
+	const handleOf = () => "alice";
+	assert.deepEqual(
+		watchLinesByAsker(running.runs, handleOf).get(claudeRun),
+		watchLines(running.runs, asker, handleOf),
+	);
+	assert.notEqual(runClockKey(running.runs), runClockKey(done.runs));
+});
+
+test("a newly queued run changes the clock key and a new member changes the handle key", () => {
+	const triggerId = newId.message();
+	const first = newId.run();
+	const state = fold([
+		{ kind: "member.joined", member: owner },
+		{ kind: "member.joined", member: claude },
+		{
+			kind: "message.posted",
+			message: {
+				id: triggerId,
+				authorId: owner.id,
+				body: "@claude",
+				mentions: [claude.id],
+			},
+		},
+		{
+			kind: "run.queued",
+			run: { id: first, agentId: claude.id, triggerMessageId: triggerId },
+		},
+	]);
+	const queued = reduceRoom(state, {
+		deliveryId,
+		seq: state.lastSeq + 1,
+		at: at(90),
+		kind: "run.queued",
+		run: {
+			id: newId.run(),
+			agentId: claude.id,
+			triggerMessageId: triggerId,
+		},
+	});
+	assert.notEqual(runClockKey(state.runs), runClockKey(queued.runs));
+
+	const extra = {
+		...claude,
+		id: newId.member(),
+		handle: Handle.parse("reviewer"),
+	};
+	assert.notEqual(
+		memberHandleKey([owner, claude]),
+		memberHandleKey([owner, claude, extra]),
+	);
 });

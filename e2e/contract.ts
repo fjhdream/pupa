@@ -8,6 +8,7 @@ export const e2e = {
 	deniedTrigger: "#拒绝一步",
 	deniedReply: "我没能清理构建目录：删除命令被拒绝了。",
 	dropStreamsPath: "/__e2e/drop-streams",
+	holdTrigger: "#按住",
 	contextReadTrigger: "#读约定",
 	contextWriteTrigger: "#更新约定",
 	contextWriteFocus: "给内部 20 人发使用说明",

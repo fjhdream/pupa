@@ -69,7 +69,14 @@ const writing: AgentRunner = async () => ({
 	].join("\n"),
 });
 
+const hold = createScriptedRunner({
+	steps: [{ kind: "note", text: "我还在看。" }],
+	reply: "看完了。",
+	stepDelayMs: 15_000,
+});
+
 const runnerFor = (request: string): AgentRunner => {
+	if (request.includes(e2e.holdTrigger)) return hold;
 	if (request.includes(e2e.failTrigger)) return failing;
 	if (request.includes(e2e.deniedTrigger)) return denied;
 	if (request.includes(e2e.contextReadTrigger)) return reading;

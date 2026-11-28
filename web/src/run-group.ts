@@ -1,6 +1,12 @@
 import type { Message, RunFailure } from "@pupa/contract/events.ts";
 import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
-import type { Run, RunStatus, TimelineItem } from "@pupa/contract/room.ts";
+import {
+	emptyRoom,
+	type Run,
+	type RunStatus,
+	runsReadBy,
+	type TimelineItem,
+} from "@pupa/contract/room.ts";
 import { failedToolCount, pairSteps } from "./run-view.ts";
 
 export type RunState =
@@ -145,6 +151,75 @@ export const moreStepsLabel = (expanded: boolean, count: number) =>
 
 export const stopLabel = (stopping: boolean) =>
 	stopping ? "正在停止…" : "停止";
+
+export type WatchLine = {
+	runId: RunId;
+	handle: string;
+	reading: boolean;
+};
+
+export const watchLines = (
+	runs: ReadonlyMap<RunId, Run>,
+	asker: Run,
+	handleOf: (agentId: MemberId) => string,
+): WatchLine[] =>
+	runsReadBy({ ...emptyRoom, runs }, asker).map((run) => ({
+		runId: run.id,
+		handle: handleOf(run.agentId),
+		reading: run.status.kind !== "finished",
+	}));
+
+const clockPart = (run: Run) => {
+	switch (run.status.kind) {
+		case "queued":
+			return `${run.id}\t${run.agentId}`;
+		case "running":
+			return `${run.id}\t${run.agentId}\t${run.status.startedAt}`;
+		case "finished":
+			return `${run.id}\t${run.agentId}\t${run.status.startedAt ?? ""}\t${run.status.finishedAt}`;
+		default: {
+			const _exhaustive: never = run.status;
+			return _exhaustive;
+		}
+	}
+};
+
+export const memberHandleKey = (
+	members: readonly { id: string; handle: string }[],
+): string =>
+	members.map((member) => `${member.id}\t${member.handle}`).join("\n");
+
+// Steps are not part of this key. A progress event keeps the previous index.
+export const runClockKey = (runs: ReadonlyMap<RunId, Run>): string => {
+	let key = "";
+	for (const run of runs.values()) key += `${clockPart(run)}\n`;
+	return key;
+};
+
+export const watchLinesByAsker = (
+	runs: ReadonlyMap<RunId, Run>,
+	handleOf: (agentId: MemberId) => string,
+): ReadonlyMap<RunId, readonly WatchLine[]> => {
+	const byAsker = new Map<RunId, readonly WatchLine[]>();
+	for (const asker of runs.values()) {
+		const lines = watchLines(runs, asker, handleOf);
+		if (lines.length > 0) byAsker.set(asker.id, lines);
+	}
+	return byAsker;
+};
+
+export const watchCopy = (
+	line: WatchLine,
+): { label: string; title: string | null } =>
+	line.reading
+		? {
+				label: `在看 @${line.handle}`,
+				title: `读取 @${line.handle} 进行中的步骤，不打断它`,
+			}
+		: {
+				label: `@${line.handle} 的这次运行已经结束，读到的是结束前记下的步骤。`,
+				title: null,
+			};
 
 const replyOf = (
 	run: Run,
