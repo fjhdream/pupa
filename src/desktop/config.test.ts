@@ -1,70 +1,131 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
 import { loadDesktopConfig } from "./config.ts";
+import { dataToOpen, rememberChoice, rememberedChoice } from "./data-choice.ts";
 
 const userData = "/tmp/pupa-fake-profile";
 const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
-const env = { DATABASE_URL: databaseUrl };
 
-test("keeps its data under the profile, asks for a free port, and serves this computer only", () => {
-	const config = loadDesktopConfig(env, userData);
-
-	assert.equal(config.databaseUrl, databaseUrl);
-
-	assert.equal(config.dataDir, "/tmp/pupa-fake-profile/data");
-	assert.equal(config.port, 0);
-	assert.equal(config.host, "127.0.0.1");
-	assert.equal(config.publicUrl, undefined);
+const tempDirs: string[] = [];
+after(() => {
+	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-test("ignores PORT, whether it names a port or not", () => {
-	for (const PORT of ["4100", "0", "", "http", "70000"]) {
-		assert.equal(loadDesktopConfig({ ...env, PORT }, userData).port, 0);
+test("this computer's data is local mode under the profile, on a free port", () => {
+	const { local } = loadDesktopConfig({}, userData);
+
+	assert.deepEqual(local.mode, { kind: "local" });
+	assert.equal(local.dataDir, "/tmp/pupa-fake-profile/data");
+	assert.equal(local.port, 0);
+});
+
+test("with no DATABASE_URL there is no existing database to open", () => {
+	for (const env of [{}, { DATABASE_URL: "" }, { DATABASE_URL: "  " }]) {
+		assert.equal(loadDesktopConfig(env, userData).database.available, false);
 	}
 });
 
-test("ignores PUPA_HOST and PUPA_PUBLIC_URL, whether they are valid or not", () => {
-	for (const [PUPA_HOST, PUPA_PUBLIC_URL] of [
-		["0.0.0.0", "https://pupa.example.com"],
-		["", "not a url"],
+test("a DATABASE_URL opens that database for this computer only, on a free port", () => {
+	const { database } = loadDesktopConfig(
+		{
+			DATABASE_URL: databaseUrl,
+			PORT: "4100",
+			PUPA_HOST: "0.0.0.0",
+			PUPA_PUBLIC_URL: "https://pupa.example.com",
+		},
+		userData,
+	);
+
+	assert.ok(database.available);
+	assert.deepEqual(database.config.mode, {
+		kind: "shared",
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
+	});
+	assert.equal(database.config.port, 0);
+	assert.equal(database.config.dataDir, "/tmp/pupa-fake-profile/data");
+});
+
+test("a DATABASE_URL that is not a PostgreSQL address leaves this computer's data to open, and says why", () => {
+	const { local, database } = loadDesktopConfig(
+		{ DATABASE_URL: "mysql://nowhere" },
+		userData,
+	);
+
+	assert.deepEqual(local.mode, { kind: "local" });
+	assert.equal(database.available, false);
+	if (!database.available) assert.match(database.reason, /^DATABASE_URL must/);
+});
+
+test("ignores PORT, PUPA_HOST and PUPA_PUBLIC_URL for this computer's data, whether they are valid or not", () => {
+	for (const [PORT, PUPA_HOST, PUPA_PUBLIC_URL] of [
+		["4100", "0.0.0.0", "https://pupa.example.com"],
+		["http", "", "not a url"],
 	]) {
-		const config = loadDesktopConfig(
-			{ ...env, PUPA_HOST, PUPA_PUBLIC_URL },
+		const { local } = loadDesktopConfig(
+			{ PORT, PUPA_HOST, PUPA_PUBLIC_URL },
 			userData,
 		);
-		assert.equal(config.host, "127.0.0.1");
-		assert.equal(config.publicUrl, undefined);
+		assert.deepEqual(local.mode, { kind: "local" });
+		assert.equal(local.port, 0);
 	}
 });
 
 test("serves the page built into the app and ignores PUPA_WEB_DIR", () => {
 	for (const PUPA_WEB_DIR of [undefined, "/srv/other-web", ""]) {
-		const config = loadDesktopConfig({ ...env, PUPA_WEB_DIR }, userData);
-		assert.match(config.webDir, /[/\\]dist[/\\]web$/);
-		assert.notEqual(config.webDir, "/srv/other-web");
+		const { local } = loadDesktopConfig({ PUPA_WEB_DIR }, userData);
+		assert.match(local.webDir, /[/\\]dist[/\\]web$/);
 	}
 });
 
 test("lets the environment move the data directory, which the agent may not read", () => {
-	const config = loadDesktopConfig(
-		{ ...env, PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },
+	const { local } = loadDesktopConfig(
+		{ PUPA_DATA_DIR: "/tmp/pupa-elsewhere" },
 		userData,
 	);
 
-	assert.equal(config.dataDir, "/tmp/pupa-elsewhere");
-	assert.deepEqual(config.isolation.denyRead, ["/tmp/pupa-elsewhere"]);
+	assert.equal(local.dataDir, "/tmp/pupa-elsewhere");
+	assert.deepEqual(local.isolation.denyRead, ["/tmp/pupa-elsewhere"]);
 });
 
 test("widens what the agent may read and reach as the environment says", () => {
-	const config = loadDesktopConfig(
+	const { local } = loadDesktopConfig(
 		{
-			...env,
 			PUPA_AGENT_ALLOW_READ: "/opt/shared",
 			PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com",
 		},
 		userData,
 	);
 
-	assert.deepEqual(config.isolation.allowRead, ["/opt/shared"]);
-	assert.deepEqual(config.isolation.allowDomains, ["registry.example.com"]);
+	assert.deepEqual(local.isolation.allowRead, ["/opt/shared"]);
+	assert.deepEqual(local.isolation.allowDomains, ["registry.example.com"]);
+});
+
+test("a first launch opens the existing database when there is one, and this computer otherwise", () => {
+	assert.equal(dataToOpen(undefined, true), "database");
+	assert.equal(dataToOpen(undefined, false), "this-computer");
+});
+
+test("a remembered pick wins, except the database when there is none to open", () => {
+	assert.equal(dataToOpen("this-computer", true), "this-computer");
+	assert.equal(dataToOpen("database", true), "database");
+	assert.equal(dataToOpen("database", false), "this-computer");
+});
+
+test("a pick is remembered in its file, and a missing or damaged file remembers nothing", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-data-choice-"));
+	tempDirs.push(dir);
+	const file = join(dir, "data-choice.json");
+
+	assert.equal(rememberedChoice(file), undefined);
+	rememberChoice(file, "this-computer");
+	assert.equal(rememberedChoice(file), "this-computer");
+	rememberChoice(file, "database");
+	assert.equal(rememberedChoice(file), "database");
+	writeFileSync(file, "{ not json");
+	assert.equal(rememberedChoice(file), undefined);
 });

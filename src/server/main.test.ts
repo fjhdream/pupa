@@ -60,6 +60,7 @@ test("a missing DATABASE_URL ends the start with one line that names the variabl
 	);
 	assert.equal(line.event, "server.invalid_config");
 	assert.match(line.hint, /DATABASE_URL/);
+	assert.match(line.hint, /pnpm local/);
 });
 
 test("an invalid PORT ends the start with one line that names the variable", async () => {
@@ -80,7 +81,12 @@ test("an invalid PORT ends the start with one line that names the variable", asy
 test("a taken port ends the start with one line that names the port", async (t) => {
 	const holder = await startServer({
 		dataDir: tempDir(),
-		databaseUrl: await createTestDatabase(),
+		mode: {
+			kind: "shared",
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
+		},
 		port: 0,
 		runners: { "claude-code": createScriptedRunner() },
 		log: createLogger(() => {}),

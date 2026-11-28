@@ -17,7 +17,7 @@ import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { finishRun } from "./decisions.ts";
 import { openRooms } from "./rooms.ts";
-import { openStore } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const dirs: string[] = [];
@@ -42,7 +42,7 @@ const person = (name: string, isAdmin: boolean): User => ({
 
 const open = async () => {
 	const dataDir = tempDir();
-	const store = await openStore(await createTestDatabase());
+	const store = await openPostgresStore(await createTestDatabase());
 	const rooms = await openRooms({ dataDir, store, log: silent });
 	return { dataDir, store, rooms };
 };
@@ -258,7 +258,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	const databaseUrl = await createTestDatabase();
 	const lines: string[] = [];
 	const log = createLogger((line) => lines.push(line));
-	const firstStore = await openStore(databaseUrl);
+	const firstStore = await openPostgresStore(databaseUrl);
 	const first = await openRooms({ dataDir, store: firstStore, log });
 	const created = await first.create(person("ana", true), {
 		title: "Ship",
@@ -284,7 +284,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	await firstStore.close();
 
 	lines.length = 0;
-	const secondStore = await openStore(databaseUrl);
+	const secondStore = await openPostgresStore(databaseUrl);
 	try {
 		const second = await openRooms({ dataDir, store: secondStore, log });
 		const restored = second.get(created.delivery.id)?.state().runs.get(runId);
@@ -301,7 +301,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	}
 
 	lines.length = 0;
-	const thirdStore = await openStore(databaseUrl);
+	const thirdStore = await openPostgresStore(databaseUrl);
 	t.after(() => thirdStore.close());
 	await openRooms({ dataDir, store: thirdStore, log });
 	assert.equal(

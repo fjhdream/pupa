@@ -25,13 +25,13 @@ export const startServer = async ({
 	wrapFetch?: (fetch: Fetch) => Fetch;
 }): Promise<RunningServer> => {
 	const log = options.log ?? createLogger();
-	const host = options.host ?? "127.0.0.1";
 	let closeHttp: (() => void) | undefined;
 	const pupa = await createApp({
 		...options,
 		log,
 		onDatabaseLockLost: () => closeHttp?.(),
 	});
+	const { host, publicUrl } = pupa.listen;
 	const listening = Promise.withResolvers<AddressInfo>();
 	let server: ServerType;
 	let address: AddressInfo;
@@ -52,12 +52,12 @@ export const startServer = async ({
 	}
 	server.off("error", listening.reject);
 	const url = `http://${host}:${address.port}`;
-	pupa.bindLocalComputer(url);
+	pupa.listening(url);
 	log.info("server.listening", {
-		url: options.publicUrl?.href ?? url,
+		url: publicUrl?.href ?? url,
 		dataDir: options.dataDir,
 	});
-	if (options.publicUrl === undefined && !isLoopbackHostname(host)) {
+	if (publicUrl === undefined && !isLoopbackHostname(host)) {
 		log.info("server.public_url_missing", {
 			hint: "Without PUPA_PUBLIC_URL the server answers only requests addressed to localhost. Set it to the address people open.",
 		});

@@ -2,6 +2,7 @@
 // sit in one of them; scripts/desktop-payload.test.ts checks that.
 export const payloadFolders = [
 	"src/desktop",
+	"src/local",
 	"src/server",
 	"packages/contract",
 	"src/machine",

@@ -23,8 +23,6 @@ import {
 	type AddAgentResponse,
 	type AgentReadinessList,
 	CreateDeliveryRequest,
-	type CreatedInvite,
-	CreateInviteRequest,
 	type DeliveryList,
 	PatchContextRequest,
 	PostMessageRequest,
@@ -32,13 +30,10 @@ import {
 	type User,
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
-import type { Logger } from "../../runtime/log.ts";
-import { hashToken, newToken } from "../auth.ts";
 import {
 	addAgent,
 	admit,
 	deliveryAsSeenBy,
-	inviteTo,
 	patchContext,
 	postMessage,
 } from "../decisions.ts";
@@ -61,7 +56,6 @@ import type { SessionKey, Sessions } from "../sessions.ts";
 import type { Store } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
-const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const maxStreamsPerSession = 16;
 const maxStreamsPerAccount = 64;
 const maxStreams = 2000;
@@ -73,6 +67,19 @@ type Seat = {
 	session: SessionKey;
 };
 
+export const seatedIn =
+	({ rooms, sessions }: { rooms: Rooms; sessions: Sessions }): Gate<[Seat]> =>
+	(handler) =>
+		sessions.required((c, user, session) => {
+			const id = DeliveryId.safeParse(c.req.param("id"));
+			const room = id.success ? rooms.get(id.data) : undefined;
+			if (room === undefined) return notFound(c);
+			const admitted = admit(room.state(), user);
+			return admitted.ok
+				? handler(c, { user, room, member: admitted.member, session })
+				: refuse(c, admitted.rejection);
+		});
+
 export const deliveryRoutes = (
 	app: Hono,
 	{
@@ -82,7 +89,6 @@ export const deliveryRoutes = (
 		machines,
 		scheduler,
 		heartbeatMs,
-		log,
 		closing,
 	}: {
 		store: Store;
@@ -91,7 +97,6 @@ export const deliveryRoutes = (
 		machines: MachineHub;
 		scheduler: RunScheduler;
 		heartbeatMs: number;
-		log: Logger;
 		closing: AbortSignal;
 	},
 ) => {
@@ -99,11 +104,6 @@ export const deliveryRoutes = (
 		total: maxStreams,
 		each: { session: maxStreamsPerSession, account: maxStreamsPerAccount },
 	});
-
-	const roomOf = (id: string | undefined) => {
-		const parsed = DeliveryId.safeParse(id);
-		return parsed.success ? rooms.get(parsed.data) : undefined;
-	};
 
 	const presenceOf = async (machineId: MachineId): Promise<MachinePresence> => {
 		if (machines.isOnline(machineId)) return "online";
@@ -136,15 +136,7 @@ export const deliveryRoutes = (
 		return admissions;
 	};
 
-	const seated: Gate<[Seat]> = (handler) =>
-		sessions.required((c, user, session) => {
-			const room = roomOf(c.req.param("id"));
-			if (room === undefined) return notFound(c);
-			const admitted = admit(room.state(), user);
-			return admitted.ok
-				? handler(c, { user, room, member: admitted.member, session })
-				: refuse(c, admitted.rejection);
-		});
+	const seated = seatedIn({ rooms, sessions });
 
 	mount(
 		app,
@@ -372,42 +364,6 @@ export const deliveryRoutes = (
 							);
 				}
 				return c.body(null, 204);
-			},
-		),
-	);
-
-	mount(
-		app,
-		webApi.createInvite,
-		withBody(
-			seated,
-			CreateInviteRequest,
-			async (c, { email }, { user, room, member }) => {
-				const account = await store.accountByEmail(email);
-				const decision = inviteTo(
-					room.state(),
-					{ member, isAdmin: user.isAdmin },
-					{ email, userId: account?.user.id },
-				);
-				if (!decision.ok) return refuse(c, decision.rejection);
-				const token = newToken.invite();
-				const now = new Date();
-				const expiresAt = new Date(
-					now.getTime() + inviteLifetimeMs,
-				).toISOString();
-				await store.insertInvite({
-					tokenHash: hashToken(token),
-					deliveryId: room.delivery.id,
-					email,
-					createdBy: user.id,
-					createdAt: now.toISOString(),
-					expiresAt,
-				});
-				log.info("invite.created", {
-					deliveryId: room.delivery.id,
-					userId: user.id,
-				});
-				return c.json({ token, email, expiresAt } satisfies CreatedInvite, 201);
 			},
 		),
 	);

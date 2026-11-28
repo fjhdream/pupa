@@ -48,7 +48,8 @@ import {
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
 import { blockedLaunchRoots } from "../../../../src/runtime/runners/confine.ts";
-import { DatabaseInUseError, openStore } from "../../../../src/server/store.ts";
+import { DatabaseInUseError } from "../../../../src/server/store.ts";
+import { openPostgresStore } from "../../../../src/server/store-postgres.ts";
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(skillDir, "../../..");
@@ -978,7 +979,7 @@ const machine = async (instance: Instance, given: string | undefined) => {
 
 const archiveStoredTimelines = async (instance: Instance) => {
 	if (instance.databaseUrl === undefined) return 0;
-	const store = await openStore(instance.databaseUrl);
+	const store = await openPostgresStore(instance.databaseUrl);
 	try {
 		const deliveries = await store.deliveries();
 		for (const delivery of deliveries) {

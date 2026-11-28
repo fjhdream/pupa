@@ -22,7 +22,7 @@ const userWith = (email: string): User => ({
 
 test("asks a stranger to create the account the invite names", () => {
 	const open = invite();
-	assert.deepEqual(inviteStep(open, { state: "anonymous" }), {
+	assert.deepEqual(inviteStep(open, { state: "anonymous", mode: "shared" }), {
 		kind: "sign-up",
 		invite: open,
 	});
@@ -30,7 +30,7 @@ test("asks a stranger to create the account the invite names", () => {
 
 test("asks someone whose account exists to sign in", () => {
 	const open = invite({ hasAccount: true });
-	assert.deepEqual(inviteStep(open, { state: "anonymous" }), {
+	assert.deepEqual(inviteStep(open, { state: "anonymous", mode: "shared" }), {
 		kind: "sign-in",
 		invite: open,
 	});
@@ -39,31 +39,43 @@ test("asks someone whose account exists to sign in", () => {
 test("offers to join when the invitee is signed in", () => {
 	const ben = userWith("Ben@Example.com");
 	const open = invite({ hasAccount: true });
-	assert.deepEqual(inviteStep(open, { state: "signed-in", user: ben }), {
-		kind: "join",
-		invite: open,
-		user: ben,
-	});
+	assert.deepEqual(
+		inviteStep(open, { state: "signed-in", user: ben, mode: "shared" }),
+		{
+			kind: "join",
+			invite: open,
+			user: ben,
+		},
+	);
 });
 
 test("names the mismatch when another account is signed in", () => {
 	const ana = userWith("ana@example.com");
 	const open = invite();
-	assert.deepEqual(inviteStep(open, { state: "signed-in", user: ana }), {
-		kind: "wrong-account",
-		invite: open,
-		user: ana,
-	});
+	assert.deepEqual(
+		inviteStep(open, { state: "signed-in", user: ana, mode: "shared" }),
+		{
+			kind: "wrong-account",
+			invite: open,
+			user: ana,
+		},
+	);
 });
 
 test("says an expired or used invite is closed whoever opens it", () => {
 	const ben = userWith("ben@example.com");
-	assert.deepEqual(inviteStep({ state: "expired" }, { state: "anonymous" }), {
-		kind: "closed",
-		reason: "expired",
-	});
 	assert.deepEqual(
-		inviteStep({ state: "accepted" }, { state: "signed-in", user: ben }),
+		inviteStep({ state: "expired" }, { state: "anonymous", mode: "shared" }),
+		{
+			kind: "closed",
+			reason: "expired",
+		},
+	);
+	assert.deepEqual(
+		inviteStep(
+			{ state: "accepted" },
+			{ state: "signed-in", user: ben, mode: "shared" },
+		),
 		{ kind: "closed", reason: "accepted" },
 	);
 });

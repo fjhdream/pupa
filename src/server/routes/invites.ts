@@ -3,6 +3,8 @@ import type { z } from "zod";
 import { newId } from "../../../packages/contract/src/ids.ts";
 import {
 	type AcceptedInvite,
+	type CreatedInvite,
+	CreateInviteRequest,
 	InviteToken,
 	type InviteView,
 	type SignedUpWithInvite,
@@ -11,20 +13,24 @@ import {
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
-import { hashToken, type Passwords } from "../auth.ts";
+import { hashToken, newToken, type Passwords } from "../auth.ts";
 import {
 	acceptInvite,
 	type Inviter,
 	inviteState,
+	inviteTo,
 	join,
 	type Rejection,
 	usableInvite,
 } from "../decisions.ts";
-import { mount, notFound, parseBody, refuse } from "../http.ts";
+import { mount, notFound, parseBody, refuse, withBody } from "../http.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { Sessions } from "../sessions.ts";
 import type { Invite, Store } from "../store.ts";
+import { seatedIn } from "./deliveries.ts";
+
+const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 type Match = {
 	invite: Invite;
@@ -73,6 +79,42 @@ export const inviteRoutes = (
 			? undefined
 			: { kind: "email_taken" };
 	};
+
+	mount(
+		app,
+		webApi.createInvite,
+		withBody(
+			seatedIn({ rooms, sessions }),
+			CreateInviteRequest,
+			async (c, { email }, { user, room, member }) => {
+				const account = await store.accountByEmail(email);
+				const decision = inviteTo(
+					room.state(),
+					{ member, isAdmin: user.isAdmin },
+					{ email, userId: account?.user.id },
+				);
+				if (!decision.ok) return refuse(c, decision.rejection);
+				const token = newToken.invite();
+				const now = new Date();
+				const expiresAt = new Date(
+					now.getTime() + inviteLifetimeMs,
+				).toISOString();
+				await store.insertInvite({
+					tokenHash: hashToken(token),
+					deliveryId: room.delivery.id,
+					email,
+					createdBy: user.id,
+					createdAt: now.toISOString(),
+					expiresAt,
+				});
+				log.info("invite.created", {
+					deliveryId: room.delivery.id,
+					userId: user.id,
+				});
+				return c.json({ token, email, expiresAt } satisfies CreatedInvite, 201);
+			},
+		),
+	);
 
 	mount(app, webApi.invite, async (c) => {
 		const match = await found(c);

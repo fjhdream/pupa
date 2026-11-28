@@ -3,6 +3,7 @@ import type { Delivery } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useId, useState } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
+import { useOffers } from "./mode.ts";
 
 export const NewDeliveryDialog = ({
 	canChooseWorkspace,
@@ -14,6 +15,7 @@ export const NewDeliveryDialog = ({
 	onCreated: (delivery: Delivery) => void;
 }) => {
 	const id = useId();
+	const offers = useOffers();
 	const [title, setTitle] = useState("");
 	const [brief, setBrief] = useState("");
 	const [workspaceDir, setWorkspaceDir] = useState("");
@@ -91,7 +93,9 @@ export const NewDeliveryDialog = ({
 						>
 							{workspaceRejected
 								? errorText(error)
-								: "填写服务器上已存在目录的绝对路径。留空则新建一个空目录。Agent 在这个目录里工作。放在一台机器上时，这个目录也要在那台电脑上。"}
+								: offers.otherComputers
+									? "填写服务器上已存在目录的绝对路径。留空则新建一个空目录。Agent 在这个目录里工作。放在一台机器上时，这个目录也要在那台电脑上。"
+									: "填写这台电脑上已存在目录的绝对路径。留空则新建一个空目录。Agent 在这个目录里工作。"}
 						</span>
 					</label>
 				)}

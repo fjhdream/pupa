@@ -1,6 +1,22 @@
 import { Menu } from "electron";
+import type { DataChoice } from "./data-choice.ts";
 
-export const buildApplicationMenu = () =>
+export type DataMenu = {
+	current: DataChoice;
+	databaseAvailable: boolean;
+	choose(data: DataChoice): void;
+};
+
+export const dataMenuIds = {
+	"this-computer": "data-this-computer",
+	database: "data-database",
+} satisfies Record<DataChoice, string>;
+
+export const buildApplicationMenu = ({
+	current,
+	databaseAvailable,
+	choose,
+}: DataMenu) =>
 	Menu.buildFromTemplate([
 		{
 			label: "Pupa",
@@ -10,6 +26,28 @@ export const buildApplicationMenu = () =>
 				{ role: "hide", label: "隐藏 Pupa" },
 				{ type: "separator" },
 				{ role: "quit", label: "退出 Pupa" },
+			],
+		},
+		{
+			label: "数据",
+			submenu: [
+				{
+					id: dataMenuIds["this-computer"],
+					type: "radio",
+					label: "只用这台电脑",
+					checked: current === "this-computer",
+					click: () => choose("this-computer"),
+				},
+				{
+					id: dataMenuIds.database,
+					type: "radio",
+					label: databaseAvailable
+						? "已有的数据库"
+						: "已有的数据库（没有可用的 DATABASE_URL）",
+					enabled: databaseAvailable,
+					checked: current === "database",
+					click: () => choose("database"),
+				},
 			],
 		},
 		{

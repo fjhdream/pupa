@@ -16,4 +16,5 @@ export const e2e = {
 	anaState: "e2e/.auth/ana.json",
 	machineReply: "我在 Ben 的电脑上写好了 from-codex.md。",
 	machineFile: { name: "from-codex.md", text: "Codex 在 Ben 的电脑上写的。\n" },
+	localCodexReply: "我是这台电脑上的 Codex，看过工作目录了，没有要改的。",
 };

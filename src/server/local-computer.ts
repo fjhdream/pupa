@@ -24,11 +24,11 @@ const CredentialFile = z.object({
 	revoked: z.boolean(),
 });
 
-type DesktopMachineCredential = z.infer<typeof CredentialFile>;
+type Credential = z.infer<typeof CredentialFile>;
 
 type ReadCredential =
 	| { kind: "missing" }
-	| { kind: "present"; credential: DesktopMachineCredential }
+	| { kind: "present"; credential: Credential }
 	| { kind: "unreadable" };
 
 type MachineStore = Pick<Store, "insertMachine" | "revokeMachine">;
@@ -43,21 +43,9 @@ const loggedError = (error: unknown) => {
 	};
 };
 
-type DesktopLink =
-	| { status: "stopped" }
-	| { status: "starting"; userId: UserId; generation: number }
-	| {
-			status: "live";
-			userId: UserId;
-			machineId: MachineId;
-			generation: number;
-			abort: AbortController;
-	  }
-	| { status: "revoked"; userId: UserId; machineId: MachineId };
-
 // Connects this computer as a machine and resolves when the connection ends:
 // stopped by the signal, or ended by the server because the token was
-// revoked or another program took it over. The desktop host passes the
+// revoked or another program took it over. The local host passes the
 // machine program's linkLocalMachine.
 export type LocalMachineLink = (link: {
 	serverUrl: string;
@@ -74,19 +62,28 @@ export type LocalComputerConfig = {
 	connect: LocalMachineLink;
 };
 
+// This computer as a machine of one person, or of whoever signs in here.
 export type LocalComputer = {
-	signedIn(user: User, session: SessionKey): void;
-	signedOut(match?: { session: SessionKey } | { user: UserId }): void;
-	keepSession(userId: UserId, session: SessionKey): void;
-	reconnect(user: User): void;
-	reconnectNeeded(userId: UserId): boolean;
 	bind(url: string): void;
+	reconnectNeeded(user: User): boolean;
+	// Replaces the person's revoked machine with a new one. False when this
+	// computer is not theirs or nothing is revoked.
+	reconnect(user: User): boolean;
 	stop(): Promise<void>;
 };
 
+type State =
+	| { status: "idle" }
+	| { status: "minting" }
+	| { status: "live"; abort: AbortController }
+	| { status: "revoked" };
+
+// This computer as the local server's only machine. It belongs to the
+// server's lifetime: it connects when the server listens and stops with it.
 export const createLocalComputer = ({
 	store,
 	log,
+	owner,
 	bindingDir,
 	workspaceDir,
 	machineName,
@@ -94,298 +91,250 @@ export const createLocalComputer = ({
 }: LocalComputerConfig & {
 	store: MachineStore;
 	log: Logger;
+	owner: User;
 }): LocalComputer => {
-	let state: DesktopLink = { status: "stopped" };
-	let activated: SessionKey | undefined;
-	let generation = 0;
-	let epoch = 0;
+	let state: State = { status: "idle" };
 	let serverUrl: string | undefined;
-	let resolveUrl: (url: string) => void = () => {};
-	const urlReady = new Promise<string>((resolve) => {
-		resolveUrl = resolve;
-	});
-	let tail = Promise.resolve();
-	let settling = Promise.resolve();
+	let stopped = false;
+	const running = new Set<Promise<void>>();
+	const track = (work: Promise<void>) => {
+		running.add(work);
+		void work.then(() => running.delete(work));
+	};
 
-	const credentialPath = (userId: UserId) => join(bindingDir, `${userId}.json`);
+	const credentialPath = join(bindingDir, `${owner.id}.json`);
 
-	const readCredential = (userId: UserId): ReadCredential => {
+	const readCredential = (): ReadCredential => {
 		let text: string;
 		try {
-			text = readFileSync(credentialPath(userId), "utf8");
+			text = readFileSync(credentialPath, "utf8");
 		} catch (error) {
 			const code =
 				error instanceof Error && "code" in error ? error.code : undefined;
 			if (code === "ENOENT") return { kind: "missing" };
-			log.error("desktop.credential_unreadable", { userId });
+			log.error("local.credential_unreadable", { path: credentialPath });
 			return { kind: "unreadable" };
 		}
 		try {
 			const parsed = CredentialFile.safeParse(JSON.parse(text));
-			if (parsed.success && parsed.data.userId === userId) {
+			if (parsed.success && parsed.data.userId === owner.id) {
 				return { kind: "present", credential: parsed.data };
 			}
 		} catch {}
-		log.error("desktop.credential_unreadable", { userId });
+		log.error("local.credential_unreadable", { path: credentialPath });
 		return { kind: "unreadable" };
 	};
 
-	const writeCredential = (credential: DesktopMachineCredential) => {
+	const writeCredential = (credential: Credential) => {
 		mkdirSync(bindingDir, { recursive: true });
 		chmodSync(bindingDir, 0o700);
-		const path = credentialPath(credential.userId);
 		const temporary = join(
 			bindingDir,
-			`.${credential.userId}.${randomBytes(8).toString("hex")}.tmp`,
+			`.${owner.id}.${randomBytes(8).toString("hex")}.tmp`,
 		);
 		try {
 			writeFileSync(temporary, `${JSON.stringify(credential)}\n`, {
 				mode: 0o600,
 			});
-			renameSync(temporary, path);
+			renameSync(temporary, credentialPath);
 		} catch (error) {
 			try {
 				unlinkSync(temporary);
 			} catch {}
 			throw error;
 		}
-		chmodSync(path, 0o600);
+		chmodSync(credentialPath, 0o600);
 	};
 
-	const mint = async (user: User): Promise<DesktopMachineCredential> => {
+	const mint = async (): Promise<Credential | undefined> => {
 		const token = newToken.machine();
 		const machine: MachineRecord = {
 			id: newId.machine(),
-			ownerId: user.id,
+			ownerId: owner.id,
 			name: machineName,
 			createdAt: new Date().toISOString(),
 		};
-		await store.insertMachine(machine, hashToken(token));
-		const credential: DesktopMachineCredential = {
-			userId: user.id,
+		const credential: Credential = {
+			userId: owner.id,
 			machineId: machine.id,
 			token,
 			revoked: false,
 		};
 		try {
+			await store.insertMachine(machine, hashToken(token));
+		} catch (error) {
+			log.error("local.machine_failed", { error: loggedError(error) });
+			return undefined;
+		}
+		try {
 			writeCredential(credential);
 		} catch (error) {
+			log.error("local.machine_failed", {
+				machineId: machine.id,
+				error: loggedError(error),
+			});
 			await store
-				.revokeMachine(machine.id, user.id, new Date().toISOString())
+				.revokeMachine(machine.id, owner.id, new Date().toISOString())
 				.catch((revokeError: unknown) => {
-					log.error("desktop.machine_unrecorded", {
+					log.error("local.machine_unrecorded", {
 						machineId: machine.id,
-						userId: user.id,
 						error: loggedError(revokeError),
 					});
 				});
-			throw error;
+			return undefined;
 		}
-		log.info("desktop.machine_created", {
-			machineId: machine.id,
-			userId: user.id,
-		});
+		log.info("local.machine_created", { machineId: machine.id });
 		return credential;
 	};
 
-	const current = () =>
-		state.status === "live" || state.status === "revoked" ? state : undefined;
-
-	const attach = async (user: User, session: SessionKey) => {
-		const active = current();
-		if (active?.userId === user.id) {
-			activated = session;
-			return;
-		}
-		if (state.status === "live") state.abort.abort();
-
-		generation += 1;
-		const turn = generation;
-		state = { status: "starting", userId: user.id, generation: turn };
-		activated = session;
-		const read = readCredential(user.id);
-		if (read.kind === "unreadable") {
-			if (generation === turn) state = { status: "stopped" };
-			return;
-		}
-		let credential = read.kind === "present" ? read.credential : undefined;
-		if (credential === undefined) {
-			credential = await mint(user);
-			if (generation !== turn) return;
-		}
-		if (credential.revoked) {
-			state = {
-				status: "revoked",
-				userId: user.id,
-				machineId: credential.machineId,
-			};
-			return;
-		}
-		if (generation !== turn) return;
-		startLoop(credential);
-	};
-
-	const startLoop = (credential: DesktopMachineCredential) => {
-		generation += 1;
-		const turn = generation;
-		const abort = new AbortController();
-		state = {
-			status: "live",
-			userId: credential.userId,
-			machineId: credential.machineId,
-			generation: turn,
-			abort,
-		};
-		const done = run(credential, abort, turn);
-		settling = Promise.all([settling, done]).then(
-			() => undefined,
-			() => undefined,
-		);
-	};
-
-	const enqueue = (user: User, work: () => Promise<void> | void) => {
-		const queuedAt = epoch;
-		const run = tail.then(() => {
-			if (epoch !== queuedAt) return;
-			return work();
-		});
-		tail = run.then(
-			() => undefined,
-			(error: unknown) => {
-				log.error("desktop.machine_failed", {
-					userId: user.id,
-					error: loggedError(error),
-				});
-			},
-		);
-	};
-
-	const run = async (
-		credential: DesktopMachineCredential,
-		abort: AbortController,
-		turn: number,
-	) => {
-		const url = serverUrl ?? (await urlReady);
-		if (url === "" || abort.signal.aborted || generation !== turn) return;
+	const run = async (credential: Credential, abort: AbortController) => {
+		const { machineId } = credential;
 		let end: Awaited<ReturnType<LocalMachineLink>>;
 		try {
 			mkdirSync(workspaceDir, { recursive: true });
 			end = await connect({
-				serverUrl: url,
+				serverUrl: serverUrl ?? "",
 				token: credential.token,
 				workspaceDir,
 				log,
 				signal: abort.signal,
 			});
 		} catch (error) {
-			if (generation !== turn) return;
-			log.error("desktop.machine_stopped", {
-				machineId: credential.machineId,
-				userId: credential.userId,
+			log.error("local.machine_stopped", {
+				machineId,
 				error: loggedError(error),
 			});
 			end = "stopped";
 		}
-		if (generation !== turn) return;
 		if (end === "token-rejected") {
 			try {
 				writeCredential({ ...credential, revoked: true });
-			} catch (writeError) {
-				log.error("desktop.machine_revoke_unrecorded", {
-					machineId: credential.machineId,
-					userId: credential.userId,
-					error: loggedError(writeError),
+			} catch (error) {
+				log.error("local.machine_revoke_unrecorded", {
+					machineId,
+					error: loggedError(error),
 				});
-				if (generation === turn && state.status === "live") {
-					state = { status: "stopped" };
-				}
-				return;
 			}
-			log.info("desktop.machine_revoked", {
-				machineId: credential.machineId,
-				userId: credential.userId,
-			});
-			if (generation !== turn) return;
-			state = {
-				status: "revoked",
-				userId: credential.userId,
-				machineId: credential.machineId,
-			};
+			log.info("local.machine_revoked", { machineId });
+			state = { status: "revoked" };
 			return;
 		}
-		if (end === "replaced") {
-			log.info("desktop.machine_replaced", {
-				machineId: credential.machineId,
-			});
-		}
-		if (
-			generation === turn &&
-			state.status === "live" &&
-			state.generation === turn
-		) {
-			state = { status: "stopped" };
-		}
+		if (end === "replaced") log.info("local.machine_replaced", { machineId });
+		state = { status: "idle" };
 	};
 
-	const leave = () => {
-		activated = undefined;
-		epoch += 1;
-		generation += 1;
-		if (state.status === "live") state.abort.abort();
-		state = { status: "stopped" };
+	const start = (credential: Credential) => {
+		if (stopped) return;
+		const abort = new AbortController();
+		state = { status: "live", abort };
+		track(run(credential, abort));
+	};
+
+	const attach = async () => {
+		const read = readCredential();
+		if (read.kind === "unreadable") return;
+		if (read.kind === "present" && read.credential.revoked) {
+			state = { status: "revoked" };
+			return;
+		}
+		state = { status: "minting" };
+		const credential = read.kind === "present" ? read.credential : await mint();
+		if (credential === undefined) state = { status: "idle" };
+		else start(credential);
 	};
 
 	return {
-		signedIn: (user, session) => enqueue(user, () => attach(user, session)),
-		reconnectNeeded: (userId) => {
-			if (state.status === "revoked" && state.userId === userId) return true;
-			const read = readCredential(userId);
-			return read.kind === "present" && read.credential.revoked;
-		},
-		reconnect: (user) => {
-			enqueue(user, async () => {
-				const read = readCredential(user.id);
-				const remembered =
-					state.status === "revoked" && state.userId === user.id;
-				const fileRevoked = read.kind === "present" && read.credential.revoked;
-				if (!fileRevoked && !remembered) return;
-				if (state.status === "live") state.abort.abort();
-				generation += 1;
-				const turn = generation;
-				state = { status: "starting", userId: user.id, generation: turn };
-				const credential = await mint(user);
-				if (generation !== turn) return;
-				startLoop(credential);
-			});
-		},
-		signedOut: (match) => {
-			if (match === undefined) {
-				leave();
-				return;
-			}
-			if ("session" in match) {
-				if (activated === match.session) leave();
-				return;
-			}
-			if (state.status !== "stopped" && state.userId === match.user) leave();
-		},
-		keepSession: (userId, session) => {
-			if (state.status === "stopped" || state.userId !== userId) return;
-			activated = session;
-		},
 		bind: (url) => {
-			if (serverUrl !== undefined) return;
+			if (serverUrl !== undefined || stopped) return;
 			serverUrl = url;
-			resolveUrl(url);
+			track(attach());
+		},
+		reconnectNeeded: (user) =>
+			user.id === owner.id && state.status === "revoked",
+		reconnect: (user) => {
+			if (user.id !== owner.id || state.status !== "revoked" || stopped) {
+				return false;
+			}
+			state = { status: "minting" };
+			track(
+				mint().then((credential) => {
+					if (credential === undefined) state = { status: "revoked" };
+					else start(credential);
+				}),
+			);
+			return true;
 		},
 		stop: async () => {
-			leave();
-			if (serverUrl === undefined) {
-				serverUrl = "";
-				resolveUrl("");
-			}
+			stopped = true;
+			if (state.status === "live") state.abort.abort();
+			while (running.size > 0) await Promise.all(running);
+		},
+	};
+};
+
+// Sign-ins and sign-outs on a server, as the sessions see them.
+export type SignIns = {
+	signedIn(user: User, session: SessionKey): void;
+	signedOut(match: { session: SessionKey } | { user: UserId }): void;
+	keptSession(userId: UserId, session: SessionKey): void;
+};
+
+// This computer as a machine of whoever signs in on this server, as the
+// desktop app does with an existing database. Signing in moves this computer
+// to that person; signing out, or a reset that ends all their sessions,
+// disconnects it. Each change waits for the one before it.
+export const followSignIns = (
+	open: (owner: User) => LocalComputer,
+): LocalComputer & SignIns => {
+	let current:
+		| { owner: User; session: SessionKey; computer: LocalComputer }
+		| undefined;
+	let serverUrl: string | undefined;
+	let stopped = false;
+	let tail = Promise.resolve();
+	const inTurn = (work: () => Promise<void> | void) => {
+		tail = tail.then(work, work);
+	};
+	const leave = async () => {
+		const left = current;
+		current = undefined;
+		await left?.computer.stop();
+	};
+
+	return {
+		signedIn: (user, session) =>
+			inTurn(async () => {
+				if (stopped) return;
+				if (current?.owner.id === user.id) {
+					current.session = session;
+					return;
+				}
+				await leave();
+				current = { owner: user, session, computer: open(user) };
+				if (serverUrl !== undefined) current.computer.bind(serverUrl);
+			}),
+		signedOut: (match) =>
+			inTurn(async () => {
+				const ends =
+					"session" in match
+						? current?.session === match.session
+						: current?.owner.id === match.user;
+				if (ends) await leave();
+			}),
+		keptSession: (userId, session) =>
+			inTurn(() => {
+				if (current?.owner.id === userId) current.session = session;
+			}),
+		bind: (url) => {
+			serverUrl ??= url;
+			current?.computer.bind(url);
+		},
+		reconnectNeeded: (user) => current?.computer.reconnectNeeded(user) ?? false,
+		reconnect: (user) => current?.computer.reconnect(user) ?? false,
+		stop: async () => {
+			stopped = true;
+			inTurn(leave);
 			await tail;
-			await settling;
 		},
 	};
 };

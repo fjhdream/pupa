@@ -7,10 +7,13 @@ test("a change to one side checks only that side", () => {
 		web: true,
 		server: false,
 	});
-	assert.deepEqual(scopeOf(["src/server/app.ts", "src/machine/main.ts"]), {
-		web: false,
-		server: true,
-	});
+	assert.deepEqual(
+		scopeOf(["src/server/app.ts", "src/machine/main.ts", "src/local/main.ts"]),
+		{
+			web: false,
+			server: true,
+		},
+	);
 });
 
 test("a change to the contract, or to anything unknown, checks both sides", () => {

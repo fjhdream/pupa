@@ -1,4 +1,9 @@
+import { readyReport } from "../packages/contract/src/programs.ts";
 import { runDesktop } from "../src/desktop/app.ts";
-import { scriptedRunners } from "./runners.ts";
+import { localRunners } from "./runners.ts";
 
-void runDesktop({ runners: () => scriptedRunners, show: false });
+void runDesktop({
+	runners: () => localRunners,
+	probe: async () => readyReport(),
+	show: false,
+});

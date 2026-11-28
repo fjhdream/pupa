@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { newId } from "../../packages/contract/src/ids.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
 	type ContractClient,
@@ -13,6 +15,7 @@ import {
 	skewOf,
 	versionOf,
 } from "../../packages/contract/src/version.ts";
+import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import {
@@ -21,6 +24,7 @@ import {
 	createThrottle,
 	newSetupCode,
 	type Passwords,
+	type Throttle,
 } from "./auth.ts";
 import {
 	createGuard,
@@ -30,18 +34,24 @@ import {
 import { fail, notFound } from "./http.ts";
 import {
 	createLocalComputer,
-	type LocalComputerConfig,
+	followSignIns,
+	type LocalComputer,
+	type SignIns,
 } from "./local-computer.ts";
-import { createMachineHub } from "./machines.ts";
+import { createMachineHub, type MachineHub } from "./machines.ts";
+import type { ServerMode } from "./mode.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
-import { machineRoutes } from "./routes/machines.ts";
+import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
+import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
-import { createRunScheduler } from "./runs.ts";
-import { createSessions } from "./sessions.ts";
-import { openStore } from "./store.ts";
+import { createRunScheduler, type RunScheduler } from "./runs.ts";
+import { createSessions, type Sessions } from "./sessions.ts";
+import type { Store } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { openSqliteStore } from "./store-sqlite.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -57,15 +67,12 @@ const defaultLimits: Limits = {
 
 export type AppOptions = {
 	dataDir: string;
-	databaseUrl: string;
 	runners: Runners;
-	host?: string;
-	publicUrl?: URL;
+	mode: ServerMode;
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
 	onDatabaseLockLost?: () => void;
-	localComputer?: LocalComputerConfig;
 	contract?: Partial<ContractWindows>;
 	// The built page to serve. Without it the server answers only /api.
 	web?: { root: string };
@@ -73,14 +80,158 @@ export type AppOptions = {
 
 export type PupaApp = {
 	app: Hono;
-	bindLocalComputer(url: string): void;
+	// Where startServer listens. publicUrl is the address people open when
+	// it differs.
+	listen: { host: string; publicUrl: URL | undefined };
+	listening(url: string): void;
 	close(): Promise<void>;
 };
 
 const maxBodyBytes = 256 * 1024;
-const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
+const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
 
 const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
+
+type Services = {
+	store: Store;
+	rooms: Rooms;
+	sessions: Sessions;
+	machines: MachineHub;
+	scheduler: RunScheduler;
+	passwords: Passwords;
+	throttle: Throttle;
+	setupCode: string | undefined;
+	heartbeatMs: number;
+	log: Logger;
+	closing: AbortSignal;
+	localComputer: LocalComputer | undefined;
+};
+
+type Served = {
+	store: Store;
+	listen: PupaApp["listen"];
+	setupCode: string | undefined;
+	localComputer: LocalComputer | undefined;
+	signIns: SignIns | undefined;
+	routes(app: Hono, services: Services): void;
+};
+
+const localEmail = Email.parse("local@pupa.localhost");
+
+// The person a local server serves: its administrator, so they may choose
+// any folder on their computer as a delivery's work folder. No password
+// signs them in; the entry link does.
+const localPerson = async (
+	store: Store,
+	passwords: Passwords,
+	log: Logger,
+	{ displayName }: { displayName: string },
+): Promise<User> => {
+	const admin = (await store.users()).find((user) => user.isAdmin);
+	if (admin !== undefined) return admin;
+	const user: User = {
+		id: newId.user(),
+		email: localEmail,
+		displayName,
+		isAdmin: true,
+	};
+	const passwordHash = await passwords.hash(
+		randomBytes(32).toString("base64url"),
+	);
+	await store.insertUser({ user, passwordHash }, new Date().toISOString());
+	log.info("user.created", { userId: user.id, isAdmin: true });
+	return user;
+};
+
+const closingOnFailure = async (
+	store: Store,
+	rest: () => Promise<Omit<Served, "store">>,
+): Promise<Served> => {
+	try {
+		return { store, ...(await rest()) };
+	} catch (error) {
+		await store.close();
+		throw error;
+	}
+};
+
+// The one place a mode becomes behavior: its database, where it listens,
+// and its own routes. Routes both modes share are mounted by build.
+const serve = async (
+	mode: ServerMode,
+	{
+		dataDir,
+		passwords,
+		log,
+		onLockLost,
+	}: {
+		dataDir: string;
+		passwords: Passwords;
+		log: Logger;
+		onLockLost: () => void;
+	},
+): Promise<Served> => {
+	switch (mode.kind) {
+		case "shared": {
+			const store = await openPostgresStore(mode.databaseUrl, { onLockLost });
+			return closingOnFailure(store, async () => {
+				const setupCode =
+					reachableFromOtherComputers(mode.host, mode.publicUrl) &&
+					!(await store.hasUsers())
+						? newSetupCode()
+						: undefined;
+				if (setupCode !== undefined) {
+					log.info("server.setup_code", {
+						code: setupCode,
+						hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
+					});
+				}
+				const { computer } = mode;
+				const following =
+					computer === undefined
+						? undefined
+						: followSignIns((owner) =>
+								createLocalComputer({ ...computer, store, log, owner }),
+							);
+				return {
+					listen: { host: mode.host, publicUrl: mode.publicUrl },
+					setupCode,
+					localComputer: following,
+					signIns: following,
+					routes: (app, services) => {
+						accountRoutes(app, services);
+						inviteRoutes(app, services);
+						userRoutes(app, services);
+						addMachineRoutes(app, services);
+					},
+				};
+			});
+		}
+		case "local": {
+			const store = await openSqliteStore(join(dataDir, "pupa.sqlite"));
+			return closingOnFailure(store, async () => {
+				const person = await localPerson(store, passwords, log, mode.person);
+				return {
+					listen: { host: "127.0.0.1", publicUrl: undefined },
+					setupCode: undefined,
+					signIns: undefined,
+					localComputer: createLocalComputer({
+						...mode.computer,
+						store,
+						log,
+						owner: person,
+					}),
+					routes: (app, { sessions }) =>
+						entryRoutes(app, { sessions, person, entryKey: mode.entryKey }),
+				};
+			});
+		}
+		default: {
+			const _exhaustive: never = mode;
+			return _exhaustive;
+		}
+	}
+};
 
 export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const log = options.log ?? createLogger();
@@ -91,13 +242,17 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 			options.onDatabaseLockLost?.();
 		},
 	};
-	const store = await openStore(options.databaseUrl, {
+	const passwords = options.passwords ?? createPasswords(limits.hashing);
+	const served = await serve(options.mode, {
+		dataDir: options.dataDir,
+		passwords,
+		log,
 		onLockLost: () => lost.stop(),
 	});
 	try {
-		return await build(options, log, limits, store, lost);
+		return await build(options, log, limits, passwords, served, lost);
 	} catch (error) {
-		await store.close();
+		await served.store.close();
 		throw error;
 	}
 };
@@ -106,9 +261,11 @@ const build = async (
 	options: AppOptions,
 	log: Logger,
 	limits: Limits,
-	store: Awaited<ReturnType<typeof openStore>>,
+	passwords: Passwords,
+	served: Served,
 	lost: { stop: () => void },
 ): Promise<PupaApp> => {
+	const { store } = served;
 	const rooms: Rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
@@ -121,47 +278,27 @@ const build = async (
 		log,
 	});
 	const closing = new AbortController();
-	const guard = createGuard(options.publicUrl);
-	const setupCode =
-		reachableFromOtherComputers(
-			options.host ?? "127.0.0.1",
-			options.publicUrl,
-		) && !(await store.hasUsers())
-			? newSetupCode()
-			: undefined;
-	if (setupCode !== undefined) {
-		log.info("server.setup_code", {
-			code: setupCode,
-			hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
-		});
-	}
-	const localComputer =
-		options.localComputer === undefined
-			? undefined
-			: createLocalComputer({ ...options.localComputer, store, log });
-	const services = {
+	const guard = createGuard(served.listen.publicUrl);
+	const services: Services = {
 		store,
 		rooms,
 		sessions: createSessions({
 			store,
-			secure: options.publicUrl?.protocol === "https:",
-			onStart: (user, session) => localComputer?.signedIn(user, session),
-			onEnd: (session) => localComputer?.signedOut({ session }),
-			onEnded: (userId) => localComputer?.signedOut({ user: userId }),
-			onKept: (userId, session) => localComputer?.keepSession(userId, session),
+			secure: served.listen.publicUrl?.protocol === "https:",
+			signIns: served.signIns,
 		}),
 		machines,
 		scheduler,
-		passwords: options.passwords ?? createPasswords(limits.hashing),
+		passwords,
 		throttle: createThrottle({
 			firstDelayMs: limits.signInDelayMs.first,
 			maxDelayMs: limits.signInDelayMs.max,
 		}),
-		setupCode,
+		setupCode: served.setupCode,
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
-		localComputer,
+		localComputer: served.localComputer,
 	};
 
 	const app = new Hono();
@@ -249,11 +386,14 @@ const build = async (
 		}),
 	);
 
-	accountRoutes(app, services);
+	sessionRoutes(app, {
+		...services,
+		mode: options.mode.kind,
+		signIns: served.signIns,
+	});
 	deliveryRoutes(app, services);
-	inviteRoutes(app, services);
 	machineRoutes(app, services);
-	userRoutes(app, services);
+	served.routes(app, services);
 	app.all("/api/*", notFound);
 
 	const web = options.web?.root;
@@ -270,8 +410,10 @@ const build = async (
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
 		closing.abort();
-		await localComputer?.stop();
+		// Runs end as cancelled before this computer disconnects, which would
+		// otherwise fail the ones running on it.
 		await scheduler.shutdown();
+		await served.localComputer?.stop();
 		await store.close();
 	};
 	lost.stop = () => {
@@ -281,7 +423,8 @@ const build = async (
 
 	return {
 		app,
-		bindLocalComputer: (url) => localComputer?.bind(url),
+		listen: served.listen,
+		listening: (url) => served.localComputer?.bind(url),
 		close: () => {
 			closed ??= shutDown();
 			return closed;

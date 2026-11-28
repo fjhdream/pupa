@@ -22,6 +22,7 @@
 		"src/server",
 		"src/machine",
 		"src/desktop",
+		"src/local",
 		"e2e",
 		"scripts",
 		"playwright.config.ts"

@@ -20,18 +20,22 @@ const refuseToStart = async (
 
 const readConfig = async () => {
 	try {
-		return loadConfig(process.env, {
-			port: 8787,
-			dataDir: "./data",
-			webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
-		});
+		return loadConfig(
+			process.env,
+			{
+				port: 8787,
+				dataDir: "./data",
+				webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+			},
+			"shared",
+		);
 	} catch (error) {
 		if (!(error instanceof ConfigError)) throw error;
 		return refuseToStart("server.invalid_config", { hint: error.message });
 	}
 };
 
-const { isolation, webDir, ...config } = await readConfig();
+const { isolation, webDir, port, dataDir, mode } = await readConfig();
 
 // pnpm dev serves the page through Vite, so an unbuilt dist/web is normal
 // there and the server answers only /api. A folder PUPA_WEB_DIR names is
@@ -47,7 +51,9 @@ const isPortInUse = (error: unknown) =>
 const start = async () => {
 	try {
 		return await startServer({
-			...config,
+			port,
+			dataDir,
+			mode,
 			...(web === undefined ? {} : { web }),
 			runners: { "claude-code": createClaudeCodeRunner(isolation) },
 			log,
@@ -61,7 +67,7 @@ const start = async () => {
 		}
 		if (isPortInUse(error)) {
 			return refuseToStart("server.port_in_use", {
-				port: config.port,
+				port,
 				hint: "Another program is listening on this port. Stop it, or set PORT to a different port.",
 			});
 		}

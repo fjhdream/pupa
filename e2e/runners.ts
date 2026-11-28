@@ -81,3 +81,15 @@ export const scriptedRunners: Runners = {
 	"claude-code": (request, emit) =>
 		runnerFor(requestSection(request.prompt))(request, emit),
 };
+
+// What this computer runs in local mode. Codex answers in its own words, so
+// a room shows which agent replied.
+export const localRunners: Runners = {
+	...scriptedRunners,
+	codex: createScriptedRunner({
+		steps: [{ kind: "note", text: "我看一下工作目录。" }],
+		reply: e2e.localCodexReply,
+		stepDelayMs: e2e.stepDelayMs,
+	}),
+	cursor: scriptedRunners["claude-code"],
+};

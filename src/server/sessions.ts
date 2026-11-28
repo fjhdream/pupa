@@ -5,6 +5,7 @@ import type { UserId } from "../../packages/contract/src/ids.ts";
 import type { User } from "../../packages/contract/src/web-api.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
 import { unauthenticated } from "./http.ts";
+import type { SignIns } from "./local-computer.ts";
 import type { Store } from "./store.ts";
 
 export const sessionCookie = "pupa_session";
@@ -17,17 +18,11 @@ export type Sessions = ReturnType<typeof createSessions>;
 export const createSessions = ({
 	store,
 	secure,
-	onStart,
-	onEnd,
-	onEnded,
-	onKept,
+	signIns,
 }: {
 	store: Store;
 	secure: boolean;
-	onStart?: (user: User, session: SessionKey) => void;
-	onEnd?: (session: SessionKey) => void;
-	onEnded?: (userId: UserId) => void;
-	onKept?: (userId: UserId, session: SessionKey) => void;
+	signIns: SignIns | undefined;
 }) => {
 	const cookieOptions: CookieOptions = {
 		httpOnly: true,
@@ -79,7 +74,7 @@ export const createSessions = ({
 				...cookieOptions,
 				maxAge: maxAgeSeconds,
 			});
-			onStart?.(user, hashToken(token));
+			signIns?.signedIn(user, hashToken(token));
 		},
 		end: async (c: Context) => {
 			const key = keyOf(c);
@@ -88,12 +83,12 @@ export const createSessions = ({
 				closeStreams([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
-			if (key !== undefined) onEnd?.(key);
+			if (key !== undefined) signIns?.signedOut({ session: key });
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			closeStreams(await store.deleteSessionsOf(userId, keep));
-			if (keep === null) onEnded?.(userId);
-			else onKept?.(userId, keep);
+			if (keep === null) signIns?.signedOut({ user: userId });
+			else signIns?.keptSession(userId, keep);
 		},
 		watch: (key: SessionKey, close: () => void) => {
 			const closers = streams.get(key) ?? new Set();

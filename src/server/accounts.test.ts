@@ -70,9 +70,11 @@ test("setup creates the administrator once and signs them in", async (t) => {
 	assert.deepEqual(await sessionOf(await admin.get(paths.session)), {
 		state: "signed-in",
 		user,
+		mode: "shared",
 	});
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "anonymous",
+		mode: "shared",
 	});
 	for (const client of [anonymous, admin]) {
 		await expectError(
@@ -89,7 +91,11 @@ test("setup creates the administrator once and signs them in", async (t) => {
 
 test("the session cookie is Secure when the public URL is https", async (t) => {
 	const pupa = await startPupa({
-		publicUrl: new URL("https://pupa.example.com"),
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: new URL("https://pupa.example.com"),
+		},
 	});
 	t.after(() => pupa.close());
 	const [code] = setupCodesIn(pupa.logged);
@@ -179,6 +185,7 @@ test("signing in from a browser that is already signed in ends the session it ha
 	assert.deepEqual(await sessionOf(await browser.get(paths.session)), {
 		state: "signed-in",
 		user: bo.user,
+		mode: "shared",
 	});
 });
 
@@ -232,10 +239,16 @@ test("a wrong password and an unknown email look the same", async (t) => {
 	);
 });
 
+const reachable = {
+	kind: "shared",
+	host: "0.0.0.0",
+	publicUrl: undefined,
+} as const;
+
 test("a server that other computers can reach asks for the setup code from its log", async (t) => {
 	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
-	const first = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
+	const first = await startPupa({ mode: reachable, dataDir, databaseUrl });
 	const anonymous = clientFor(first.app);
 	const admin = {
 		email: "ana@example.com",
@@ -248,7 +261,7 @@ test("a server that other computers can reach asks for the setup code from its l
 		needsCode: true,
 	});
 	await first.close();
-	const second = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
+	const second = await startPupa({ mode: reachable, dataDir, databaseUrl });
 	t.after(() => second.close());
 	const [old] = setupCodesIn(first.logged);
 	const codes = setupCodesIn(second.logged);
@@ -271,14 +284,18 @@ test("a server that other computers can reach asks for the setup code from its l
 		201,
 	);
 	await second.close();
-	const third = await startPupa({ host: "0.0.0.0", dataDir, databaseUrl });
+	const third = await startPupa({ mode: reachable, dataDir, databaseUrl });
 	t.after(() => third.close());
 	assert.deepEqual(setupCodesIn(third.logged), []);
 });
 
 test("a public URL alone makes setup ask for the code", async (t) => {
 	const pupa = await startPupa({
-		publicUrl: new URL("http://192.168.1.20:8787"),
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: new URL("http://192.168.1.20:8787"),
+		},
 	});
 	t.after(() => pupa.close());
 

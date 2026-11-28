@@ -24,20 +24,23 @@
 | 环境变量                   | 默认值                  | 含义                                                                                                                             |
 | -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `PORT`                     | `8787`                  | 服务端口。                                                                                                                       |
-| `DATABASE_URL`             | 无                      | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。必须设置。                                                     |
-| `PUPA_DATA_DIR`            | `./data`                | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。                                                                    |
+| `DATABASE_URL`             | 无                      | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。`pnpm start` 必须设置。本地模式不接受它。                      |
+| `PUPA_DATA_DIR`            | `./data`                | 数据目录。自动创建的工作目录在 `workspaces/` 下，不进数据库。`pnpm local` 的默认值是 `./data/local`。                            |
 | `PUPA_WEB_DIR`             | 代码目录里的 `dist/web` | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。 |
-| `PUPA_HOST`                | `127.0.0.1`             | 服务监听的地址。默认只有本机能访问。                                                                                             |
-| `PUPA_PUBLIC_URL`          | 无                      | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。                                          |
+| `PUPA_HOST`                | `127.0.0.1`             | 服务监听的地址。默认只有本机能访问。本地模式只接受本机地址，并总是监听 `127.0.0.1`。                                             |
+| `PUPA_PUBLIC_URL`          | 无                      | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。本地模式不接受它。                        |
 | `PUPA_AGENT_ALLOW_READ`    | 无                      | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
 | `PUPA_AGENT_ALLOW_DOMAINS` | 无                      | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                              |
 | `PUPA_AGENT_ALLOW_ENV`     | 无                      | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                    |
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
 
+`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL` 或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL` 和 `PUPA_WEB_DIR`。它只在「已有的数据库」里用 `DATABASE_URL`，见[桌面应用](../README.md#桌面应用)。
+
 ## 限制
 
 - 不能把人或 Agent 移出交付，不能删除账号或交付，也不能转让所有者。管理员只有第一个账号一个，不能再添加。
+- 本地模式只服务一个人。它不能邀请别人，也不能连别的电脑上的机器。
 - Pupa 不发邮件，也没有自助找回密码。邀请链接和临时密码都要你自己交给对方。忘了密码的人要找管理员重置。管理员自己忘了密码时，没有办法重置。
 - 有人一直在猜某个邮箱的密码时，这个邮箱的主人登录也要排队。同一个邮箱最多有 16 次核对在排队，每次最多等 8 秒。排到最后一个时，最坏要等两分钟左右，再加上核对密码本身的时间。
 - 队满时新的请求直接被拒绝，要稍后再试。攻击不停时，主人多半会被拒绝。Pupa 不按来源地址限流。
@@ -54,7 +57,7 @@
 - 打开一个交付时，服务一次读出它的全部历史。历史很长的交付打开得慢，也占服务的内存。服务器上的 Agent 的单个步骤没有大小上限。机器上的 Agent 每次交回的一批步骤不能超过 256 kB。超过的整批被丢弃。
 - 服务只提供 HTTP。HTTPS 要靠服务前面的反向代理。
 - 这一版不会把已有的 SQLite 数据搬进 PostgreSQL。第一次用一份数据库时，它是空的。服务会自己建表。
-- 房间、运行调度和机器连接都在进程内存里。服务启动后对这份数据库加一把 PostgreSQL advisory lock，直到进程退出。第二个进程会报 `server.database_in_use` 并退出。桌面应用会弹窗说明。这一版没有多进程之间的消息同步。
+- 房间、运行调度和机器连接都在进程内存里。服务启动后对这份数据库加一把 PostgreSQL advisory lock，直到进程退出。第二个进程会报 `server.database_in_use` 并退出。本地模式用 SQLite 的独占锁做同样的事。从打开到退出，文件一直被锁着。第二个 Pupa 打开同一个数据目录时报 `local.data_in_use` 并退出，桌面应用会弹窗说明。这一版没有多进程之间的消息同步。
 
 ## 检查
 
@@ -63,7 +66,7 @@
 | `pnpm check`           | 类型检查、Biome、单元测试。                                                                                                                       |
 | `pnpm check:contract`  | 只跑契约的测试，包括用今天的代码读每个版本的样本。不用 PostgreSQL。                                                                               |
 | `pnpm check:web`       | 只检查界面：类型检查和界面的单元测试。不用 PostgreSQL。                                                                                           |
-| `pnpm check:server`    | 只检查服务、机器程序、桌面应用和脚本。会启动一个临时的 PostgreSQL。                                                                               |
+| `pnpm check:server`    | 只检查服务、机器程序、桌面应用、本地模式和脚本。会启动临时的 PostgreSQL。                                                                         |
 | `pnpm e2e:skew`        | 拿上一个版本（默认 `origin/main`）的界面和它的 `e2e/skew.spec.ts`，对着这份代码的服务跑一遍，相当于没刷新的旧页面连上升级后的服务。               |
 | `pnpm e2e`             | 在无头 Chrome 和桌面应用的窗口里用脚本化的 agent 驱动界面。                                                                                       |
 | `pnpm smoke`           | 通过 HTTP 让真实的 Claude Code 跑两次任务，一次在服务器上，一次由机器程序运行。消耗少量额度。                                                     |
@@ -109,13 +112,14 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 ## 代码结构
 
 - `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约，只依赖 zod。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
-- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。
+- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在数据库里。共享模式用 PostgreSQL，本地模式用一个 SQLite 文件。`store.ts` 的 `Store` 是两者共用的边界，SQL 只写一份。`store-postgres.ts` 和 `store-sqlite.ts` 各打开一种库。`migrations/postgres/` 和 `migrations/sqlite/` 是两份对应的表结构，`store-schema.test.ts` 检查它们一致，`store.test.ts` 对两种库跑同一组测试。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时：`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
-- `src/server/start.ts` 的 `startServer` 是服务、桌面应用和测试共用的启动入口。
-- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。`link.ts` 的 `linkLocalMachine` 让桌面应用把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
+- `src/server/start.ts` 的 `startServer` 是服务、本地模式和测试共用的启动入口。`mode.ts` 的 `ServerMode` 分开共享服务和本地服务。`app.ts` 的 `createApp` 只在一个函数里把它变成服务的行为：监听的地址、设置码、本地的那个人、这台电脑的机器，以及只属于一种模式的路由。
+- `src/machine/` 是在成员电脑上运行 Agent 的机器程序。`link.ts` 的 `linkLocalMachine` 让本地模式把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
+- `src/local/` 是本地模式，可以 import 契约、`src/runtime`、`src/server` 和 `src/machine`。`start.ts` 的 `startLocal` 启动本地模式的服务和这台电脑的机器。`main.ts` 是 `pnpm local` 的入口。本地模式的 SQLite 用 Node 自带的 `node:sqlite`，没有原生模块，所以 Electron 里不用重新编译。
 - `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。 提示语由界面自己写：机器上的程序为什么还不能用、Agent 为什么不能 @，都由 `web/src/labels.ts` 按服务给的事实（状态、机器名、程序、`problem`）拼成句子。服务和机器程序另外附带 `hint`，给 1.2.0 之前的页面和更早存进库的事件用，契约升到 2.0.0 时停发。
-- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动同一个服务，用一个窗口显示同一套界面。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
+- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动 Pupa，用一个窗口显示同一套界面。`data-choice.ts` 决定打开哪种数据并记住你的选择。「只用这台电脑」用 `startLocal`。「已有的数据库」用共享模式的 `startServer`，带上这台电脑，`local-computer.ts` 的 `followSignIns` 让它跟着窗口里登录的人连接。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

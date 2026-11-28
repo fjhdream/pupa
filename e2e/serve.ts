@@ -29,7 +29,12 @@ const databaseUrl = process.env.DATABASE_URL ?? (await createTestDatabase());
 
 const server = await startServer({
 	dataDir,
-	databaseUrl,
+	mode: {
+		kind: "shared",
+		databaseUrl,
+		host: "127.0.0.1",
+		publicUrl: undefined,
+	},
 	port,
 	runners: scriptedRunners,
 	// pnpm e2e:skew points this at an earlier release's built page.

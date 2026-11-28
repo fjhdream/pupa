@@ -8,6 +8,7 @@ import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
+import { useOffers } from "./mode.ts";
 import { useBlockedAgents } from "./readiness.ts";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
@@ -51,6 +52,7 @@ export const RoomView = ({
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
 }) => {
+	const offers = useOffers();
 	const { state, connection, stale } = useRoomFeed(delivery.id);
 	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
@@ -101,7 +103,7 @@ export const RoomView = ({
 							railId={rail.railId}
 							onToggle={rail.toggle}
 						/>
-						{permission.kind === "allowed" && (
+						{offers.otherPeople && permission.kind === "allowed" && (
 							<button
 								type="button"
 								className="button room-action"
@@ -166,7 +168,7 @@ export const RoomView = ({
 			{dialog === "add-agent" && (
 				<AddAgentDialog
 					deliveryId={delivery.id}
-					canUseServer={me.isAdmin}
+					canUseServer={offers.serverAgents && me.isAdmin}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

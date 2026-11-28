@@ -6,7 +6,7 @@ export type Scope = { web: boolean; server: boolean };
 
 const webOnly = [/^web\//];
 const serverOnly = [
-	/^src\/(server|machine|desktop)\//,
+	/^src\/(server|machine|desktop|local)\//,
 	/^tsconfig\.(json|ctl\.json)$/,
 	/^docs\//,
 	/^README\.md$/,

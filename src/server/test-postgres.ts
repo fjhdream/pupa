@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
-import { openStore } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
 
 const freePort = () =>
 	new Promise<number>((resolve, reject) => {
@@ -118,7 +118,7 @@ const copiedTables = [
 
 export const cloneDatabase = async (sourceUrl: string): Promise<string> => {
 	const target = await createTestDatabase();
-	const prepared = await openStore(target);
+	const prepared = await openPostgresStore(target);
 	await prepared.close();
 	const source = new pg.Client({ connectionString: sourceUrl });
 	const destination = new pg.Client({ connectionString: target });
