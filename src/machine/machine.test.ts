@@ -2183,20 +2183,20 @@ test("a hanging hurry request is aborted at two seconds and does not stretch the
 	await online(true);
 	dropConnections();
 	await waitUntil(
-		() => lines.some((line) => line.includes('"inMs":2000')),
-		"the backoff reached 2s",
-		10_000,
+		() => lines.some((line) => line.includes('"inMs":4000')),
+		"the backoff reached 4s",
+		12_000,
 	);
 	const logged = lines.length;
 	const started = Date.now();
 	await waitUntil(
 		() =>
 			lines.slice(logged).some((line) => line.includes("machine.reconnecting")),
-		"the 2s backoff ended",
-		8_000,
+		"the 4s backoff ended",
+		12_000,
 	);
 	const elapsed = Date.now() - started;
-	assert.ok(elapsed < 4_500, `backoff took ${elapsed}ms`);
+	assert.ok(elapsed < 7_000, `backoff took ${elapsed}ms`);
 	assert.ok(hurryMs.length > 0);
 	assert.ok(Math.max(...hurryMs) < 3_000);
 });
