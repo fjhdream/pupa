@@ -19,7 +19,6 @@ import { z } from "zod";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
 import { createLogger } from "../src/runtime/log.ts";
-import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
 import { startServer } from "../src/server/start.ts";
 import {
 	createTestDatabase,
@@ -35,6 +34,7 @@ import {
 	send,
 	timeline,
 } from "./room.ts";
+import { scriptedRunners } from "./runners.ts";
 import {
 	addAgentHere,
 	chatWithBothAgents,
@@ -874,7 +874,7 @@ test.describe("a service address", () => {
 		const server = await startServer({
 			dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-service-")),
 			port: 0,
-			runners: { "claude-code": createScriptedRunner() },
+			runners: scriptedRunners,
 			web: {
 				root: fileURLToPath(new URL("../dist/web", import.meta.url)),
 			},
