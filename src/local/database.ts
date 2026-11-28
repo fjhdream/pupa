@@ -35,14 +35,25 @@ export type LocalDatabase = { url: string; stop(): Promise<void> };
 const Binaries = z.object({ postgres: z.string(), initdb: z.string() });
 type Binaries = z.infer<typeof Binaries>;
 
+const Hydrate = z.object({ hydrateSymlinks: z.function() });
+
 // The PostgreSQL build that embedded-postgres installs for this platform.
 // Importing embedded-postgres itself would take over SIGINT and SIGTERM.
+// The build ships its library symlinks as a list that its install script
+// recreates, and pnpm skips install scripts, so recreate them here first.
 const binaries = async (): Promise<Binaries> => {
 	const platform = process.platform === "win32" ? "windows" : process.platform;
 	const embedded = createRequire(import.meta.url).resolve("embedded-postgres");
 	const build = createRequire(embedded).resolve(
 		`@embedded-postgres/${platform}-${process.arch}`,
 	);
+	const hydrate = Hydrate.parse({
+		...(await import(
+			pathToFileURL(join(build, "..", "..", "scripts", "hydrate-symlinks.js"))
+				.href
+		)),
+	});
+	await hydrate.hydrateSymlinks();
 	return Binaries.parse({ ...(await import(pathToFileURL(build).href)) });
 };
 
