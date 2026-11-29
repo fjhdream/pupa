@@ -52,6 +52,7 @@ import {
 	say,
 	sessionCookieOf,
 	setUpAdmin,
+	startedRuns,
 	startPupa,
 	tempDir,
 } from "../server/testing.ts";
@@ -76,18 +77,20 @@ const setUp = async (
 		request: Request,
 		app: Hono,
 	) => Response | Promise<Response> | undefined,
+	limits?: { disconnectGraceMs?: number },
 ) => {
 	const pupa = await startPupa({
 		runner: refuseOnServer,
-		limits: { disconnectGraceMs: 200 },
+		limits: { disconnectGraceMs: 200, ...limits },
 	});
 	const server = await listen(pupa.app, (request) =>
 		intercept?.(request, pupa.app),
 	);
 	const stops: Array<() => Promise<void>> = [];
 	t.after(async () => {
-		for (const stop of stops) await stop();
+		const stopping = Promise.all(stops.map((stop) => stop()));
 		server.close();
+		await stopping;
 		await pupa.close();
 	});
 	const ana = await setUpAdmin(pupa.app);
@@ -101,11 +104,13 @@ const setUp = async (
 			log = quietLog,
 			runners,
 			probe = async () => readyReport(),
+			graceMs,
 		}: {
 			token?: MachineToken;
 			log?: Logger;
 			runners?: Runners;
 			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
+			graceMs?: number;
 		} = {},
 	) => {
 		const stopping = new AbortController();
@@ -118,6 +123,8 @@ const setUp = async (
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
 			probe,
+			graceMs,
+			childrenDir: workspaceDir,
 		});
 		const stop = async () => {
 			stopping.abort();
@@ -153,6 +160,7 @@ const setUp = async (
 		connect,
 		online,
 		machineAgent,
+		dropConnections: server.dropConnections,
 	};
 };
 
@@ -628,39 +636,43 @@ test("a machine retries a step or result post that fails", async (t) => {
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 });
 
-test("a machine that cannot deliver a result reconnects, so the run fails instead of hanging", async (t) => {
-	const broken = failing(/\/result$/, Number.POSITIVE_INFINITY);
+test("a finished result is posted until the server accepts it, and the work is not run again", async (t) => {
+	const flaky = failing(/\/result$/, 6);
+	let runs = 0;
 	const { ana, delivery, connect, online, machineAgent } = await setUp(
 		t,
-		broken.intercept,
+		flaky.intercept,
 	);
-	connect(createScriptedRunner({ reply: "Lost on the way." }));
+	connect(async () => {
+		runs += 1;
+		return { reply: "终于交上了。" };
+	});
 	await online(true);
 	await machineAgent();
 
 	await say(ana.client, delivery.id, "@claude try");
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
-	assert.deepEqual([...broken.failed.values()], [3]);
-	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
-		kind: "failed",
-		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
-	});
-	await online(true);
+	assert.equal(runs, 1);
+	assert.deepEqual([...flaky.failed.values()], [6]);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
 });
 
 test("a machine warns when it talks to a server over plain http beyond this computer", async () => {
 	const lines: string[] = [];
 	const stopped = AbortSignal.abort();
-	const start = (serverUrl: string) =>
-		runMachine({
+	const start = (serverUrl: string) => {
+		const workspaceDir = tempDir();
+		return runMachine({
 			serverUrl,
 			token: MachineToken.parse(`pmt_${"d".repeat(43)}`),
-			workspaceDir: tempDir(),
+			workspaceDir,
 			runners: { "claude-code": createScriptedRunner() },
 			log: createLogger((line) => lines.push(line)),
 			signal: stopped,
+			childrenDir: workspaceDir,
 		});
+	};
 
 	await start("http://127.0.0.1:8787");
 	await start("https://pupa.example.com");
@@ -947,6 +959,7 @@ test("a machine follows no redirect from the server", {
 	const lines: string[] = [];
 	connect(createScriptedRunner({ reply: "Sent nowhere else." }), {
 		log: createLogger((line) => lines.push(line)),
+		graceMs: 500,
 	});
 	await online(true);
 	await machineAgent();
@@ -969,6 +982,172 @@ test("a machine follows no redirect from the server", {
 		kind: "failed",
 		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
 	});
+});
+
+test("a result that never lands fails on the original grace and is not run again", {
+	timeout: 50_000,
+}, async (t) => {
+	let calls = 0;
+	let blockResult = true;
+	const started = Date.now();
+	const { ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		(request) => {
+			const { pathname } = new URL(request.url);
+			if (
+				blockResult &&
+				request.method === "POST" &&
+				resultPath.test(pathname)
+			) {
+				return new Response(null, { status: 503 });
+			}
+			return undefined;
+		},
+		{ disconnectGraceMs: 8_000 },
+	);
+	connect(
+		async () => {
+			calls += 1;
+			return { reply: "做完了" };
+		},
+		{ graceMs: 400 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 交不回");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	blockResult = false;
+	const elapsed = Date.now() - started;
+	assert.ok(
+		elapsed > 5_000 && elapsed < 20_000,
+		`the run failed after ${elapsed}ms`,
+	);
+	assert.equal(calls, 1);
+	assert.equal(
+		events.some(
+			(event) => event.kind === "run.resumed" && event.reran === true,
+		),
+		false,
+	);
+	assert.equal(JSON.stringify(events).includes("可能会再做一遍"), false);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+});
+
+test("held claims that keep failing drop the socket and the local grace stops the child", {
+	timeout: 15_000,
+}, async (t) => {
+	let calls = 0;
+	let held = 0;
+	let streams = 0;
+	let aborted = false;
+	const lines: string[] = [];
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === machinePaths.jobs) streams += 1;
+				if (pathname === machinePaths.held) {
+					held += 1;
+					return new Response(null, { status: 503 });
+				}
+				return undefined;
+			},
+			{ disconnectGraceMs: 2_200 },
+		);
+	connect(
+		async (request) => {
+			calls += 1;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "不该写完" };
+		},
+		{
+			graceMs: 1_600,
+			log: createLogger((line) => lines.push(line)),
+		},
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 认领失败");
+	await eventually(async () => calls === 1, "the child started");
+	const open = streams;
+	dropConnections();
+	await eventually(async () => held >= 3, "the claim was retried");
+	await eventually(
+		async () => streams > open,
+		"the socket dropped and reconnected",
+	);
+	await eventually(
+		async () => lines.some((line) => line.includes("machine.grace_elapsed")),
+		"the local grace dropped the connection",
+	);
+	await eventually(async () => aborted, "the local grace stopped the child");
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(calls, 1);
+	assert.deepEqual(outcomeOf(events, queuedRunIds(events)[0]), {
+		kind: "failed",
+		failure: { reason: "machine-disconnected", machineName: "Ana's laptop" },
+	});
+});
+
+test("a one-off held failure is retried before the exited run can be sent again", async (t) => {
+	let calls = 0;
+	let held = 0;
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let allowResult = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname === machinePaths.held) {
+					held += 1;
+					if (held === 1) return new Response(null, { status: 503 });
+				}
+				if (
+					!allowResult &&
+					request.method === "POST" &&
+					resultPath.test(pathname)
+				) {
+					return new Response(null, { status: 503 });
+				}
+				return undefined;
+			},
+			{ disconnectGraceMs: 30_000 },
+		);
+	connect(
+		async () => {
+			calls += 1;
+			await gate;
+			return { reply: "一次" };
+		},
+		{ graceMs: 30_000 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 认领");
+	await eventually(async () => calls === 1, "the child started");
+	dropConnections();
+	release();
+	await eventually(async () => held >= 2, "the claim was retried");
+	allowResult = true;
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(calls, 1);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	await online(true);
 });
 
 test("a machine drops a stream frame longer than its limit and reconnects", {
@@ -1374,4 +1553,395 @@ test("mentioning an agent whose program is no longer usable does not send the jo
 	assert.match(ApiError.parse(await json(sent)).error.message, /还没登录/);
 	await new Promise((resolve) => setTimeout(resolve, 50));
 	assert.deepEqual(calls, []);
+});
+
+test("a dropped socket keeps the child, then delivers its steps and result once", async (t) => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	let runs = 0;
+	connect(async (_request, emit) => {
+		runs += 1;
+		emit({ kind: "note", text: "写到一半" });
+		await gate;
+		return { reply: "写完了" };
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, (events) =>
+		events.some(
+			(event) =>
+				event.kind === "run.progress" &&
+				event.step.kind === "note" &&
+				event.step.text === "写到一半",
+		),
+	);
+	await say(ana.client, delivery.id, "@claude 继续");
+	await reading;
+	dropConnections();
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(runs, 1);
+	assert.deepEqual(
+		events.flatMap((event) =>
+			event.kind === "run.progress" ? [event.step] : [],
+		),
+		[{ kind: "note", text: "写到一半" }],
+	);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("a child that exits while the socket is down still delivers its result once", async (t) => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	let runs = 0;
+	connect(async () => {
+		runs += 1;
+		await gate;
+		return { reply: "断开时写完了" };
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 收尾");
+	await reading;
+	dropConnections();
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(runs, 1);
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+test("stopping the machine aborts a child that was left running", async (t) => {
+	let started = false;
+	let aborted = false;
+	const { connect, online, machineAgent, ana, delivery, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 5_000 });
+	const machine = connect(
+		async (request) => {
+			started = true;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5_000));
+			return { reply: "不该写完" };
+		},
+		{ graceMs: 5_000 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 停");
+	await eventually(async () => started, "the child started");
+	dropConnections();
+	await machine.stop();
+	assert.equal(aborted, true);
+});
+
+test("while the socket is down the machine retries every second", async (t) => {
+	const lines: string[] = [];
+	let started = false;
+	let jobs = 0;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				if (!new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+					return undefined;
+				}
+				jobs += 1;
+				return jobs === 1 ? undefined : new Response(null, { status: 503 });
+			},
+			{ disconnectGraceMs: 30_000 },
+		);
+	connect(
+		async (request) => {
+			started = true;
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "停了" };
+		},
+		{
+			graceMs: 5_000,
+			log: createLogger((line) => lines.push(line)),
+		},
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 等");
+	await eventually(async () => started, "the child started");
+	dropConnections();
+	await eventually(
+		async () =>
+			lines.filter((line) => line.includes("machine.reconnecting")).length >= 3,
+		"the machine retried",
+	);
+	const waits = lines
+		.filter((line) => line.includes("machine.reconnecting"))
+		.map((line) => /"inMs":(\d+)/.exec(line)?.[1]);
+	assert.deepEqual(waits.slice(0, 3), ["1000", "1000", "1000"]);
+});
+
+test("the local grace stops a child the server did not claim back", async (t) => {
+	let aborted = false;
+	const lines: string[] = [];
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 30_000 });
+	let started = false;
+	connect(
+		async (request) => {
+			started = true;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "不该写完" };
+		},
+		{ graceMs: 400, log: createLogger((line) => lines.push(line)) },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 宽限");
+	await eventually(async () => started, "the child started");
+	dropConnections();
+	await eventually(
+		async () => lines.some((line) => line.includes("machine.grace_elapsed")),
+		"the grace timer dropped the connection",
+	);
+	await eventually(async () => aborted, "the local grace stopped the child");
+});
+
+test("a claim leaves out a child that was aborted and has not exited", async (t) => {
+	const claimed: string[] = [];
+	let started = false;
+	let aborted = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				if (new URL(request.url).pathname !== machinePaths.held) {
+					return undefined;
+				}
+				void request
+					.clone()
+					.json()
+					.then((body: unknown) => {
+						const parsed = body as { runs: { runId: string }[] };
+						for (const run of parsed.runs) claimed.push(run.runId);
+					});
+				return undefined;
+			},
+			{ disconnectGraceMs: 30_000 },
+		);
+	connect(
+		async (request) => {
+			started = true;
+			request.signal.addEventListener("abort", () => {
+				aborted = true;
+			});
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "不该写完" };
+		},
+		{ graceMs: 400 },
+	);
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 中止");
+	await eventually(async () => started, "the child started");
+	const runId = queuedRunIds(await reading)[0];
+	assert.ok(runId);
+	dropConnections();
+	await eventually(async () => aborted, "the grace aborted the child");
+	await online(true);
+	assert.equal(claimed.includes(runId), false);
+});
+
+test("a result delivered during a drop does not kill the next job", {
+	timeout: 20_000,
+}, async (t) => {
+	let streams = 0;
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let calls = 0;
+	let secondStarted = false;
+	let secondAborted = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(
+			t,
+			(request) => {
+				if (new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+					streams += 1;
+				}
+				return undefined;
+			},
+			{ disconnectGraceMs: 30_000 },
+		);
+	connect(
+		async (request) => {
+			calls += 1;
+			if (calls === 1) {
+				await gate;
+				return { reply: "第一份" };
+			}
+			secondStarted = true;
+			request.signal.addEventListener("abort", () => {
+				secondAborted = true;
+			});
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+			return { reply: "不该停" };
+		},
+		{ graceMs: 2_500 },
+	);
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 第一");
+	await eventually(async () => calls === 1, "the first child started");
+	dropConnections();
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+	await online(true);
+	await say(ana.client, delivery.id, "@claude 第二");
+	await eventually(async () => secondStarted, "the next child started");
+	const open = streams;
+	await new Promise((resolve) => setTimeout(resolve, 2_000));
+	assert.equal(secondAborted, false);
+	assert.equal(streams, open);
+});
+
+test("a drop with no job, and a second outage, both reconnect every second", {
+	timeout: 20_000,
+}, async (t) => {
+	const lines: string[] = [];
+	let opened = 0;
+	let block = false;
+	const { connect, online, dropConnections } = await setUp(
+		t,
+		(request) => {
+			if (!new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+				return undefined;
+			}
+			opened += 1;
+			if (opened === 1 || !block) return undefined;
+			return new Response(null, { status: 503 });
+		},
+		{ disconnectGraceMs: 30_000 },
+	);
+	connect(createScriptedRunner(), {
+		graceMs: 1_500,
+		log: createLogger((line) => lines.push(line)),
+	});
+	await online(true);
+	block = true;
+	dropConnections();
+	const waits = () =>
+		lines
+			.filter((line) => line.includes("machine.reconnecting"))
+			.map((line) => /"inMs":(\d+)/.exec(line)?.[1]);
+	await eventually(
+		async () => waits().includes("1000") && waits().includes("2000"),
+		"the first outage waits one second, then backs off",
+	);
+	block = false;
+	await online(true);
+	const logged = lines.length;
+	block = true;
+	dropConnections();
+	await eventually(async () => {
+		const again = lines
+			.slice(logged)
+			.filter((line) => line.includes("machine.reconnecting"))
+			.map((line) => /"inMs":(\d+)/.exec(line)?.[1]);
+		return again[0] === "1000" && again[1] === "1000";
+	}, "the next outage waits one second again");
+});
+
+test("revoking the machine while it is disconnected stops the child", async (t) => {
+	let started = false;
+	let aborted = false;
+	const {
+		ana,
+		delivery,
+		connect,
+		online,
+		machineAgent,
+		dropConnections,
+		machine,
+	} = await setUp(t, undefined, { disconnectGraceMs: 30_000 });
+	const running = connect(async (request) => {
+		started = true;
+		request.signal.addEventListener("abort", () => {
+			aborted = true;
+		});
+		await new Promise((resolve) => {
+			request.signal.addEventListener("abort", () => resolve(undefined), {
+				once: true,
+			});
+		});
+		return { reply: "不该写完" };
+	});
+	void running.running.catch(() => {});
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 撤销");
+	await eventually(async () => started, "the child started");
+	dropConnections();
+	const revoked = await ana.client.delete(paths.machine(machine.id));
+	assert.equal(revoked.status, 204);
+	await eventually(async () => aborted, "the child stopped after revocation");
+});
+
+test("cancelling a run while the socket is down stops the child on the next claim", async (t) => {
+	let started = false;
+	let aborted = false;
+	const { ana, delivery, connect, online, machineAgent, dropConnections } =
+		await setUp(t, undefined, { disconnectGraceMs: 30_000 });
+	connect(async (request) => {
+		started = true;
+		request.signal.addEventListener("abort", () => {
+			aborted = true;
+		});
+		await new Promise((resolve) => {
+			request.signal.addEventListener("abort", () => resolve(undefined), {
+				once: true,
+			});
+		});
+		return { reply: "不该写完" };
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 取消");
+	await eventually(async () => started, "the child started");
+	const events = await reading;
+	const runId = queuedRunIds(events)[0];
+	assert.ok(runId);
+	dropConnections();
+	const cancelled = await ana.client.post(paths.cancelRun(delivery.id, runId));
+	assert.equal(cancelled.status, 202);
+	await eventually(async () => aborted, "the child stopped after cancel");
 });

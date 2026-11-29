@@ -98,6 +98,13 @@ type InFlight = {
 	observer?: RunRecovery;
 	noted: boolean;
 	suspendedAt: number;
+	// When this held run fails if its result has not landed. Zero while it is
+	// on a live connection. A finished child keeps the deadline from the drop
+	// that suspended it, so a later job can have its own.
+	deadlineMs: number;
+	// The child already exited. Keep the run until its result lands or the
+	// original grace deadline fails it. Do not send the job again.
+	resultOnly: boolean;
 };
 
 type Slot = {
@@ -183,11 +190,41 @@ export const createMachineHub = ({
 	const jobsOf = (machineId: MachineId) =>
 		[...held.values()].filter((job) => job.machineId === machineId);
 
+	const schedule = (machineId: MachineId) => {
+		const existing = timers.get(machineId);
+		if (existing !== undefined) clearTimeout(existing);
+		const times = jobsOf(machineId)
+			.map((job) => job.deadlineMs)
+			.filter((time) => time > 0);
+		const mention = graceUntil.get(machineId);
+		if (mention !== undefined) times.push(mention);
+		if (times.length === 0) {
+			timers.delete(machineId);
+			return;
+		}
+		const timer = setTimeout(
+			() => expire(machineId),
+			Math.max(0, Math.min(...times) - now()),
+		);
+		timer.unref();
+		timers.set(machineId, timer);
+	};
+
 	const expire = (machineId: MachineId) => {
-		clearGrace(machineId);
 		for (const job of jobsOf(machineId)) {
+			if (job.deadlineMs > now()) continue;
 			held.delete(job.job.runId);
 			job.settle({ kind: "disconnected" });
+		}
+		const mention = graceUntil.get(machineId);
+		if (mention !== undefined && mention <= now()) graceUntil.delete(machineId);
+		if (
+			graceUntil.get(machineId) === undefined &&
+			jobsOf(machineId).length === 0
+		) {
+			clearGrace(machineId);
+		} else {
+			schedule(machineId);
 		}
 		wake(machineId);
 	};
@@ -198,16 +235,12 @@ export const createMachineHub = ({
 		// The window opens at the last heartbeat. A drop does not start it over.
 		const deadline = (seenAt.get(machineId) ?? now()) + graceMs;
 		graceUntil.set(machineId, deadline);
-		const timer = setTimeout(
-			() => expire(machineId),
-			Math.max(0, deadline - now()),
-		);
-		timer.unref();
-		timers.set(machineId, timer);
+		schedule(machineId);
 		return deadline;
 	};
 
 	const announce = (job: InFlight, deadline: number) => {
+		job.deadlineMs = deadline;
 		if (job.noted) return;
 		job.noted = true;
 		job.suspendedAt = now();
@@ -223,8 +256,23 @@ export const createMachineHub = ({
 			moved.push(job);
 		}
 		if (moved.length === 0) return;
-		const deadline = arm(moved[0]?.machineId ?? ("" as MachineId));
+		const machineId = moved[0]?.machineId ?? ("" as MachineId);
+		const older = jobsOf(machineId).filter((job) => !moved.includes(job));
+		// A finished child keeps its own deadline. A job that drops later gets
+		// a full window from the latest heartbeat instead of that leftover.
+		const fresh = older.length > 0 && older.every((job) => job.resultOnly);
+		const deadline = fresh
+			? (seenAt.get(machineId) ?? now()) + graceMs
+			: arm(machineId);
+		if (fresh) {
+			const previous = graceUntil.get(machineId);
+			graceUntil.set(
+				machineId,
+				previous === undefined ? deadline : Math.max(previous, deadline),
+			);
+		}
 		for (const job of moved) announce(job, deadline);
+		if (fresh) schedule(machineId);
 	};
 
 	const releaseRevoked = (
@@ -251,6 +299,7 @@ export const createMachineHub = ({
 		const programs = programsFromReport(slot.programs);
 		for (const job of jobsOf(machineId)) {
 			if (slots.get(machineId) !== slot) return;
+			if (job.resultOnly) continue;
 			const admission = admissionOf(
 				job.machineName,
 				job.job.agent.runner,
@@ -316,7 +365,7 @@ export const createMachineHub = ({
 	};
 
 	const jobOf = (machineId: MachineId, runId: RunId) => {
-		const job = inFlight.get(runId);
+		const job = inFlight.get(runId) ?? held.get(runId);
 		return job?.machineId === machineId ? job : undefined;
 	};
 
@@ -403,6 +452,50 @@ export const createMachineHub = ({
 				programs[runner],
 				!online && withinGrace(machineId),
 			);
+		},
+		claim: (
+			machineId: MachineId,
+			connectionId: MachineConnectionId,
+			runs: readonly { runId: RunId; phase: "alive" | "exited" }[],
+		): RunId[] | undefined => {
+			const slot = slots.get(machineId);
+			if (slot === undefined || slot.id !== connectionId) return undefined;
+			const phaseOf = new Map(runs.map((run) => [run.runId, run.phase]));
+			const accepted: RunId[] = [];
+			for (const job of jobsOf(machineId)) {
+				const phase = phaseOf.get(job.job.runId);
+				if (phase === undefined) continue;
+				job.connection = slot.connection;
+				accepted.push(job.job.runId);
+				// The process already finished. Leave the run held so the
+				// original deadline still fails it if the result never lands,
+				// and do not resume or send it again.
+				const interruptedMs = Math.max(0, now() - job.suspendedAt);
+				if (phase === "exited") {
+					job.resultOnly = true;
+					continue;
+				}
+				held.delete(job.job.runId);
+				job.resultOnly = false;
+				job.noted = false;
+				inFlight.set(job.job.runId, job);
+				void job.observer
+					?.resuming(interruptedMs, false)
+					.catch((error: unknown) => {
+						job.connection.send({ kind: "cancel", runId: job.job.runId });
+						job.settle({
+							kind: "failed",
+							failure: {
+								reason: "agent",
+								detail:
+									error instanceof Error
+										? error.message
+										: "The run could not be resumed.",
+							},
+						});
+					});
+			}
+			return accepted;
 		},
 		reportPrograms: (
 			machineId: MachineId,
@@ -528,6 +621,8 @@ export const createMachineHub = ({
 								observer,
 								noted: false,
 								suspendedAt: now(),
+								deadlineMs: 0,
+								resultOnly: false,
 							};
 							const abort = () => {
 								const live = inFlight.get(job.runId);
@@ -545,6 +640,9 @@ export const createMachineHub = ({
 							tracked.settle = (settlement) => {
 								inFlight.delete(job.runId);
 								held.delete(job.runId);
+								if (slots.has(machineId) && jobsOf(machineId).length === 0) {
+									clearGrace(machineId);
+								}
 								signal.removeEventListener("abort", abort);
 								switch (settlement.kind) {
 									case "replied":

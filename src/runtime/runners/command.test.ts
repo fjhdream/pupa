@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -14,10 +16,14 @@ import { test } from "node:test";
 import {
 	commandNames,
 	confineHookCommand,
+	forgetChild,
 	lookupCommand,
 	pathOutside,
+	rememberChild,
+	runCommand,
 	selectHookExecutable,
 	spawnTarget,
+	stopRememberedChildren,
 	trustedCommand,
 	windowsStopArgs,
 	withoutNodeStartup,
@@ -377,5 +383,110 @@ test("taskkill and cmd.exe inside the workspace are not the ones launched", () =
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(system, { recursive: true, force: true });
+	}
+});
+
+const withTempHome = async (work: (dir: string) => Promise<void> | void) => {
+	const home = mkdtempSync(join(tmpdir(), "pupa-home-"));
+	const dir = join(home, "pupa");
+	try {
+		await work(dir);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+};
+
+test("a live child of this process is not killed when remembered children are stopped", async () => {
+	await withTempHome((dir) => {
+		const child = spawn(
+			process.execPath,
+			["-e", "setTimeout(() => {}, 5000)"],
+			{
+				detached: true,
+				stdio: "ignore",
+			},
+		);
+		assert.ok(child.pid);
+		rememberChild(child.pid, process.execPath, dir);
+		stopRememberedChildren(dir);
+		assert.equal(child.exitCode, null);
+		child.kill("SIGTERM");
+		assert.equal(statSync(dir).mode & 0o777, 0o700);
+	});
+});
+
+test("an orphaned remembered child is stopped", async () => {
+	await withTempHome(async (dir) => {
+		const marker = spawn(
+			process.execPath,
+			[
+				"-e",
+				`const { spawn } = require("node:child_process");
+			const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+			child.unref();
+			process.stdout.write(String(child.pid));
+			setTimeout(() => process.exit(0), 50);`,
+			],
+			{ stdio: ["ignore", "pipe", "ignore"] },
+		);
+		let text = "";
+		marker.stdout?.on("data", (chunk: Buffer) => {
+			text += chunk.toString();
+		});
+		const code = await new Promise((resolve) => {
+			marker.once("close", resolve);
+		});
+		assert.equal(code, 0);
+		const pid = Number(text);
+		assert.ok(pid > 0);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		rememberChild(pid, process.execPath, dir);
+		stopRememberedChildren(dir);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		let alive = true;
+		try {
+			process.kill(pid, 0);
+		} catch {
+			alive = false;
+		}
+		assert.equal(alive, false);
+	});
+});
+
+test("an unwritable child list does not throw, and the command still finishes", async () => {
+	const home = mkdtempSync(join(tmpdir(), "pupa-blocked-"));
+	const blocked = join(home, "blocked");
+	writeFileSync(blocked, "not a directory");
+	const dir = join(blocked, "pupa");
+	try {
+		assert.doesNotThrow(() =>
+			rememberChild(process.pid, process.execPath, dir),
+		);
+		assert.doesNotThrow(() => forgetChild(process.pid, dir));
+		const finished = await runCommand({
+			command: process.execPath,
+			args: ["-e", "process.stdout.write('ok\\n')"],
+			cwd: home,
+			input: "",
+			signal: new AbortController().signal,
+			onLine: () => {},
+			childrenDir: dir,
+		});
+		assert.equal(finished.code, 0);
+		const controller = new AbortController();
+		const pending = runCommand({
+			command: process.execPath,
+			args: ["-e", "setInterval(() => {}, 1000)"],
+			cwd: home,
+			input: "",
+			signal: controller.signal,
+			onLine: () => {},
+			childrenDir: dir,
+		});
+		controller.abort();
+		const stopped = await pending;
+		assert.notEqual(stopped.code, 0);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
 	}
 });
