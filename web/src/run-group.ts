@@ -1,5 +1,10 @@
 import type { Message, RunFailure } from "@pupa/contract/events.ts";
-import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
+import type {
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+} from "@pupa/contract/ids.ts";
 import {
 	emptyRoom,
 	type Run,
@@ -35,7 +40,16 @@ export type FeedEntry =
 			message: Message;
 			continued: boolean;
 	  }
-	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] };
+	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] }
+	| {
+			kind: "recovery";
+			seq: number;
+			at: string;
+			machineId: MachineId;
+			machineName: string;
+			runIds: readonly RunId[];
+			cause: "timeout" | "revoked";
+	  };
 
 const groupWindowMs = 5 * 60_000;
 
@@ -65,6 +79,17 @@ export const groupIsActive = (runs: readonly Run[]): boolean =>
 			run.status.kind === "queued" ||
 			run.status.kind === "waiting" ||
 			run.status.kind === "recovering",
+	);
+
+/** Another run of the same ask is still going, or already succeeded, so this one must not be queued again. */
+export const followedUp = (runs: readonly Run[], run: Run): boolean =>
+	runs.some(
+		(other) =>
+			other.id !== run.id &&
+			other.agentId === run.agentId &&
+			other.triggerMessageId === run.triggerMessageId &&
+			(other.status.kind !== "finished" ||
+				other.status.outcome.kind === "succeeded"),
 	);
 
 /** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
@@ -339,6 +364,18 @@ export const feedEntries = (
 				if (run !== undefined) emitGroup(run.triggerMessageId, item.seq);
 				break;
 			}
+			case "recovery":
+				entries.push({
+					kind: "recovery",
+					seq: item.seq,
+					at: item.at,
+					machineId: item.machineId,
+					machineName: item.machineName,
+					runIds: item.runIds,
+					cause: item.cause,
+				});
+				previous = null;
+				break;
 			case "message": {
 				if (replyIds.has(item.message.id)) break;
 				const continued =

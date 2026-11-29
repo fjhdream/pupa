@@ -1,0 +1,123 @@
+{
+	"requests": {
+		"programs": [
+			{
+				"connectionId": "mcn_yha8hwzn5m6e9yy8",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			},
+			{
+				"connectionId": "mcn_w4qnjwxcej8e19v6",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": false,
+						"loggedIn": false,
+						"problem": "missing",
+						"hint": "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。"
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			}
+		],
+		"steps": [
+			{
+				"batch": 0,
+				"steps": [
+					{
+						"kind": "note",
+						"text": "Reading the request."
+					},
+					{
+						"kind": "tool",
+						"callId": "scripted-1",
+						"tool": "Bash",
+						"summary": "List the workspace"
+					},
+					{
+						"kind": "tool-result",
+						"callId": "scripted-1",
+						"ok": true
+					}
+				]
+			}
+		],
+		"result": [
+			{
+				"kind": "replied",
+				"reply": "工作目录里有 README.md 和 src/。"
+			},
+			{
+				"kind": "failed",
+				"failure": {
+					"reason": "agent",
+					"detail": "claude exited with code 1"
+				}
+			}
+		],
+		"hurry": [{}],
+		"held": [
+			{
+				"connectionId": "mcn_yha8hwzn5m6e9yy8",
+				"runs": [
+					{
+						"runId": "run_uo9a7i1370tkp1z9",
+						"phase": "alive"
+					}
+				]
+			}
+		]
+	},
+	"frames": [
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_uo9a7i1370tkp1z9",
+				"prompt": "@claude 看一下工作目录",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspaceDir": "/Users/ana/work/beta",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				}
+			}
+		},
+		{
+			"kind": "cancel",
+			"runId": "run_uo9a7i1370tkp1z9"
+		},
+		{
+			"kind": "replaced"
+		}
+	]
+}

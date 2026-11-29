@@ -9,6 +9,7 @@ import {
 	DeliveryId,
 	type MachineId,
 	type MemberId,
+	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
 import {
@@ -376,6 +377,72 @@ export const deliveryRoutes = (
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);
 			if (room.state().runs.has(runId.data)) scheduler.cancel(runId.data);
+			return c.body(null, 202);
+		}),
+	);
+
+	mount(
+		app,
+		webApi.retryRun,
+		seated(async (c, { room }) => {
+			const runId = RunId.safeParse(c.req.param("runId"));
+			if (!runId.success) return notFound(c);
+			const run = room.state().runs.get(runId.data);
+			if (
+				run?.status.kind !== "finished" ||
+				run.status.outcome.kind !== "failed"
+			) {
+				return notFound(c);
+			}
+			const agent = room
+				.state()
+				.members.find((member) => member.id === run.agentId);
+			if (agent?.kind !== "agent" || agent.agent.host.kind !== "machine") {
+				return notFound(c);
+			}
+			const machine = await store.machine(agent.agent.host.machineId);
+			const admission = (await admissionsOf(room.state().members)).get(
+				run.agentId,
+			);
+			if (
+				machine === undefined ||
+				run.status.outcome.failure.reason === "machine-revoked" ||
+				admission?.kind === "revoked"
+			) {
+				return fail(
+					c,
+					409,
+					"program_not_ready",
+					`「${agent.agent.host.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`,
+				);
+			}
+			if (admission !== undefined && blocksMention(admission)) {
+				return fail(c, 409, "program_not_ready", admission.hint);
+			}
+			const written = await room.append((state) => {
+				const live = [...state.runs.values()].some(
+					(other) =>
+						other.id !== run.id &&
+						other.agentId === run.agentId &&
+						other.triggerMessageId === run.triggerMessageId &&
+						(other.status.kind !== "finished" ||
+							other.status.outcome.kind === "succeeded"),
+				);
+				if (live) return [];
+				return [
+					{
+						kind: "run.queued" as const,
+						run: {
+							id: newId.run(),
+							agentId: run.agentId,
+							triggerMessageId: run.triggerMessageId,
+						},
+					},
+				];
+			});
+			for (const event of written) {
+				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
+			}
 			return c.body(null, 202);
 		}),
 	);

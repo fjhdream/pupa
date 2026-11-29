@@ -629,6 +629,8 @@ const summarize = (event: TimelineEvent) => {
 			return `${event.runId} ${JSON.stringify(event.step)}`;
 		case "run.finished":
 			return `${event.runId} ${JSON.stringify(event.outcome)}`;
+		case "recovery.failed":
+			return `${event.machineName} ${event.cause} ${event.runIds.length}`;
 		case "context.patched":
 			return `${event.patches.length} field patch(es) by ${event.authorId}`;
 		default: {

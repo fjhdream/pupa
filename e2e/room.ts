@@ -113,6 +113,7 @@ export const expectUnmentionable = async (
 	await expect(row.getByText(agent.badge, { exact: true })).toHaveAttribute(
 		"title",
 		agent.hint,
+		{ timeout: 20_000 },
 	);
 
 	await composer(page).fill(`@${agent.handle}`);

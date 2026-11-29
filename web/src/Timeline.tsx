@@ -1,21 +1,105 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { MemberId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownIcon, BotIcon, PlusIcon } from "./icons.tsx";
+import { api, errorText } from "./api.ts";
+import {
+	ArrowDownIcon,
+	BotIcon,
+	PlusIcon,
+	RefreshIcon,
+	RepeatIcon,
+} from "./icons.tsx";
 import { modelLabels, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
+import type { BlockedAgents } from "./readiness.ts";
 import {
+	type FeedEntry,
 	feedEntries,
+	followedUp,
 	memberHandleKey,
 	runClockKey,
 	watchLinesByAsker,
 } from "./run-group.ts";
 
 const bottomSlackPx = 32;
+
+const RecoveryCard = ({
+	deliveryId,
+	entry,
+	owns,
+	blockedHint,
+	canRetry,
+}: {
+	deliveryId: DeliveryId;
+	entry: Extract<FeedEntry, { kind: "recovery" }>;
+	owns: boolean;
+	blockedHint: string | null;
+	canRetry: boolean;
+}) => {
+	const [error, setError] = useState<string | null>(null);
+	const revoked = entry.cause === "revoked";
+	const sentence = revoked
+		? `「${entry.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`
+		: `「${entry.machineName}」断开后没有在两分钟内恢复。重新发起会把上次做过的修改再做一遍。`;
+	const retryAll = async () => {
+		setError(null);
+		for (const runId of entry.runIds) {
+			const result = await api.retryRun(deliveryId, runId);
+			if (!result.ok) {
+				setError(errorText(result.error));
+				return;
+			}
+		}
+	};
+	const reconnect = async () => {
+		setError(null);
+		const result = await api.reconnectMachine(entry.machineId);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	return (
+		<section className="recovery-card" aria-label="无法恢复">
+			<p>
+				「{entry.machineName}」有 {entry.runIds.length} 条任务没能恢复。
+			</p>
+			<div className="run-recovery">
+				{!revoked && (
+					<button
+						type="button"
+						className="button button-small"
+						aria-label="立即重试连接"
+						title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
+						disabled={!owns}
+						onClick={() => void reconnect()}
+					>
+						<RefreshIcon />
+					</button>
+				)}
+				<button
+					type="button"
+					className="button button-small"
+					aria-label="重新发起全部"
+					title={sentence}
+					disabled={revoked || blockedHint !== null || !canRetry}
+					onClick={() => void retryAll()}
+				>
+					<RepeatIcon />
+				</button>
+			</div>
+			<p>{sentence}</p>
+			{!revoked && !owns && <p>只有这台电脑的主人能重试连接。</p>}
+			{!revoked && blockedHint !== null && <p>{blockedHint}</p>}
+			{error !== null && (
+				<p className="form-error" role="alert">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+};
 
 const joinText = (member: Member) => {
 	switch (member.kind) {
@@ -43,13 +127,30 @@ export const Timeline = ({
 	memberById,
 	followSignal,
 	onAddAgent,
+	blocked,
 }: {
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
 	followSignal: number;
 	onAddAgent: () => void;
+	blocked: BlockedAgents;
 }) => {
+	const [owned, setOwned] = useState<ReadonlySet<MachineId>>(new Set());
+	const recoveries = state.items.filter(
+		(item) => item.kind === "recovery",
+	).length;
+	useEffect(() => {
+		let stop = false;
+		const generation = recoveries;
+		void api.machines().then((result) => {
+			if (stop || !result.ok || generation !== recoveries) return;
+			setOwned(new Set(result.value.machines.map((machine) => machine.id)));
+		});
+		return () => {
+			stop = true;
+		};
+	}, [recoveries]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	const seenItems = useRef(0);
@@ -153,8 +254,39 @@ export const Timeline = ({
 										runs={entry.runs}
 										memberById={memberById}
 										watchesByAsker={watchesByAsker}
+										ownsMachine={(machineId) => owned.has(machineId)}
+										blocked={blocked}
 									/>
 								);
+							case "recovery": {
+								const hint = state.members.flatMap((member) => {
+									if (
+										member.kind !== "agent" ||
+										member.agent.host.kind !== "machine" ||
+										member.agent.host.machineId !== entry.machineId
+									) {
+										return [];
+									}
+									const block = blocked.get(member.id);
+									return block === undefined ? [] : [block.hint];
+								})[0];
+								return (
+									<RecoveryCard
+										key={entry.seq}
+										deliveryId={delivery.id}
+										entry={entry}
+										owns={owned.has(entry.machineId)}
+										blockedHint={hint ?? null}
+										canRetry={entry.runIds.some((runId) => {
+											const run = state.runs.get(runId);
+											return (
+												run !== undefined &&
+												!followedUp([...state.runs.values()], run)
+											);
+										})}
+									/>
+								);
+							}
 							default: {
 								const _exhaustive: never = entry;
 								return _exhaustive;

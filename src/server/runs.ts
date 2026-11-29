@@ -365,6 +365,73 @@ export const createRunScheduler = ({
 		}
 	};
 
+	const recoveryCards = new Map<
+		string,
+		{
+			room: RunTarget;
+			machineId: MachineId;
+			machineName: string;
+			runIds: RunId[];
+			cause: "timeout" | "revoked";
+		}
+	>();
+
+	const noteRecovery = (
+		room: RunTarget,
+		run: QueuedRun,
+		failure: RunFailure,
+	) => {
+		const cause =
+			failure.reason === "machine-revoked"
+				? "revoked"
+				: failure.reason === "machine-disconnected" ||
+						failure.reason === "machine-offline"
+					? "timeout"
+					: undefined;
+		if (cause === undefined) return;
+		const agent = room
+			.state()
+			.members.find((member) => member.id === run.agentId);
+		if (agent?.kind !== "agent" || agent.agent.host.kind !== "machine") return;
+		const { machineId, machineName } = agent.agent.host;
+		const key = `${room.delivery.id}:${machineId}:${cause}`;
+		const existing = recoveryCards.get(key);
+		if (existing === undefined) {
+			recoveryCards.set(key, {
+				room,
+				machineId,
+				machineName,
+				runIds: [run.id],
+				cause,
+			});
+			queueMicrotask(() => {
+				const card = recoveryCards.get(key);
+				recoveryCards.delete(key);
+				if (card === undefined) return;
+				const events = [];
+				for (let index = 0; index < card.runIds.length; index += 8) {
+					events.push({
+						kind: "recovery.failed" as const,
+						machineId: card.machineId,
+						machineName: card.machineName,
+						runIds: card.runIds.slice(index, index + 8),
+						cause: card.cause,
+					});
+				}
+				const writing = card.room.append(events).then(
+					() => undefined,
+					(error: unknown) => {
+						log.error("recovery.card_failed", { error });
+					},
+				);
+				inflight.add(writing);
+				void writing.finally(() => inflight.delete(writing));
+			});
+			return;
+		}
+		if (!existing.runIds.includes(run.id)) existing.runIds.push(run.id);
+	};
+
 	const execute = async (
 		room: RunTarget,
 		run: QueuedRun,
@@ -383,6 +450,7 @@ export const createRunScheduler = ({
 		}
 		const { end, seen } = await invoke(room, run, signal, alreadyStarted);
 		await room.append((state) => finishRun(state, run, end, seen));
+		if (end.kind === "failed") noteRecovery(room, run, end.failure);
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,
 			runId: run.id,

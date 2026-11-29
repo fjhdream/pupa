@@ -1945,3 +1945,258 @@ test("cancelling a run while the socket is down stops the child on the next clai
 	assert.equal(cancelled.status, 202);
 	await eventually(async () => aborted, "the child stopped after cancel");
 });
+
+test("retry queues a failed run once, and only its owner can ask the machine to hurry", async (t) => {
+	let calls = 0;
+	const { pupa, ana, delivery, connect, online, machineAgent, token, machine } =
+		await setUp(t);
+	connect(async (request) => {
+		calls += 1;
+		if (calls > 1) {
+			await new Promise((resolve) => {
+				request.signal.addEventListener("abort", () => resolve(undefined), {
+					once: true,
+				});
+			});
+		}
+		throw new Error("boom");
+	});
+	await online(true);
+	await machineAgent();
+	const missing = await ana.client.post(
+		paths.retryRun(delivery.id, newId.run()),
+	);
+	assert.equal(missing.status, 404);
+
+	await say(ana.client, delivery.id, "@claude 失败");
+	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const runId = queuedRunIds(failed)[0];
+	assert.ok(runId);
+	const [first, second] = await Promise.all([
+		ana.client.post(paths.retryRun(delivery.id, runId)),
+		ana.client.post(paths.retryRun(delivery.id, runId)),
+	]);
+	assert.equal(first.status, 202);
+	assert.equal(second.status, 202);
+	const marker = await say(ana.client, delivery.id, "标记");
+	const queued = await readEvents(ana.client, delivery.id, hasMessage(marker));
+	assert.equal(queuedRunIds(queued).length, 2);
+
+	const stranger = await inviteToJoin(pupa.app, ana.client, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const denied = await stranger.client.post(paths.reconnectMachine(machine.id));
+	assert.equal(denied.status, 404);
+	const asked = await ana.client.post(paths.reconnectMachine(machine.id));
+	assert.equal(asked.status, 204);
+	const hurry = await pupa.app.request(machinePaths.hurry, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
+		},
+		body: "{}",
+	});
+	assert.equal(hurry.status, 200);
+	assert.deepEqual(await json(hurry), { hurry: true });
+	const again = await pupa.app.request(machinePaths.hurry, {
+		method: "POST",
+		headers: {
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
+		},
+		body: "{}",
+	});
+	assert.deepEqual(await json(again), { hurry: false });
+});
+
+test("retry refuses a run that is still going, a revoked machine, and a double post", async (t) => {
+	let started = false;
+	const { ana, delivery, connect, online, machineAgent, machine } = await setUp(
+		t,
+		undefined,
+		{ disconnectGraceMs: 30_000 },
+	);
+	connect(async (request) => {
+		started = true;
+		await new Promise((resolve) => {
+			request.signal.addEventListener("abort", () => resolve(undefined), {
+				once: true,
+			});
+		});
+		throw new Error("boom");
+	});
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+	await say(ana.client, delivery.id, "@claude 还在跑");
+	const events = await reading;
+	const runId = queuedRunIds(events)[0];
+	assert.ok(runId);
+	await eventually(async () => started, "the child started");
+	const early = await ana.client.post(paths.retryRun(delivery.id, runId));
+	assert.equal(early.status, 404);
+
+	const revoked = await ana.client.delete(paths.machine(machine.id));
+	assert.equal(revoked.status, 204);
+	const after = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const failedId = queuedRunIds(after)[0] ?? runId;
+	const refused = await ana.client.post(paths.retryRun(delivery.id, failedId));
+	assert.equal(refused.status, 409);
+
+	const offline = await setUp(t, undefined, { disconnectGraceMs: 200 });
+	offline.connect(async () => {
+		throw new Error("boom");
+	});
+	await offline.online(true);
+	await offline.machineAgent();
+	await say(offline.ana.client, offline.delivery.id, "@claude 离线");
+	const failed = await readEvents(
+		offline.ana.client,
+		offline.delivery.id,
+		finishedRuns(1),
+	);
+	const id = queuedRunIds(failed)[0];
+	assert.ok(id);
+	offline.dropConnections();
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	const notReady = await offline.ana.client.post(
+		paths.retryRun(offline.delivery.id, id),
+	);
+	assert.equal(notReady.status, 409);
+	const [first, second] = await Promise.all([
+		offline.ana.client.post(paths.retryRun(offline.delivery.id, id)),
+		offline.ana.client.post(paths.retryRun(offline.delivery.id, id)),
+	]);
+	assert.equal(first.status, 409);
+	assert.equal(second.status, 409);
+});
+
+test("retry of a run whose follow-up succeeded does not queue another", async (t) => {
+	let calls = 0;
+	const { ana, delivery, connect, online, machineAgent } = await setUp(t);
+	connect(async () => {
+		calls += 1;
+		if (calls === 1) throw new Error("boom");
+		return { reply: "好了" };
+	});
+	await online(true);
+	await machineAgent();
+	await say(ana.client, delivery.id, "@claude 失败");
+	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const runId = queuedRunIds(failed)[0];
+	assert.ok(runId);
+	const retry = await ana.client.post(paths.retryRun(delivery.id, runId));
+	assert.equal(retry.status, 202);
+	const done = await readEvents(ana.client, delivery.id, (events) => {
+		const ids = queuedRunIds(events);
+		return ids.length >= 2 && outcomeOf(events, ids[1])?.kind === "succeeded";
+	});
+	assert.equal(queuedRunIds(done).length, 2);
+	const again = await ana.client.post(paths.retryRun(delivery.id, runId));
+	assert.equal(again.status, 202);
+	const marker = await say(ana.client, delivery.id, "标记");
+	const after = await readEvents(ana.client, delivery.id, hasMessage(marker));
+	assert.equal(queuedRunIds(after).length, 2);
+});
+
+const waitUntil = async (check: () => boolean, what: string, ms: number) => {
+	const deadline = Date.now() + ms;
+	while (!check()) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+};
+
+test("reconnectMachine wakes a machine that is waiting out a long backoff", {
+	timeout: 30_000,
+}, async (t) => {
+	const lines: string[] = [];
+	let opened = 0;
+	let block = true;
+	const { ana, machine, connect, online, dropConnections } = await setUp(
+		t,
+		(request) => {
+			if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
+			opened += 1;
+			if (opened === 1 || !block) return undefined;
+			return new Response(null, { status: 503 });
+		},
+	);
+	connect(createScriptedRunner(), {
+		graceMs: 1,
+		log: createLogger((line) => lines.push(line)),
+	});
+	await online(true);
+	dropConnections();
+	await waitUntil(
+		() => lines.some((line) => line.includes('"inMs":8000')),
+		"the backoff reached 8s",
+		20_000,
+	);
+	const seen = opened;
+	const started = Date.now();
+	block = false;
+	const asked = await ana.client.post(paths.reconnectMachine(machine.id));
+	assert.equal(asked.status, 204);
+	await waitUntil(() => opened > seen, "the machine reconnected", 8_000);
+	assert.ok(Date.now() - started < 5_000);
+});
+
+test("a hanging hurry request is aborted at two seconds and does not stretch the backoff", {
+	timeout: 20_000,
+}, async (t) => {
+	const lines: string[] = [];
+	const hurryMs: number[] = [];
+	let opened = 0;
+	const { connect, online, dropConnections } = await setUp(t, (request) => {
+		const { pathname } = new URL(request.url);
+		if (pathname === machinePaths.hurry) {
+			const started = Date.now();
+			return new Promise((resolve) => {
+				const timer = setTimeout(() => {
+					hurryMs.push(Date.now() - started);
+					resolve(Response.json({ hurry: false }));
+				}, 5_000);
+				request.signal.addEventListener(
+					"abort",
+					() => {
+						clearTimeout(timer);
+						hurryMs.push(Date.now() - started);
+						resolve(Response.json({ hurry: false }));
+					},
+					{ once: true },
+				);
+			});
+		}
+		if (pathname !== machinePaths.jobs) return undefined;
+		opened += 1;
+		return opened === 1 ? undefined : new Response(null, { status: 503 });
+	});
+	connect(createScriptedRunner(), {
+		graceMs: 1,
+		log: createLogger((line) => lines.push(line)),
+	});
+	await online(true);
+	dropConnections();
+	await waitUntil(
+		() => lines.some((line) => line.includes('"inMs":4000')),
+		"the backoff reached 4s",
+		12_000,
+	);
+	const logged = lines.length;
+	const started = Date.now();
+	await waitUntil(
+		() =>
+			lines.slice(logged).some((line) => line.includes("machine.reconnecting")),
+		"the 4s backoff ended",
+		12_000,
+	);
+	const elapsed = Date.now() - started;
+	assert.ok(elapsed < 7_000, `backoff took ${elapsed}ms`);
+	assert.ok(hurryMs.length > 0);
+	assert.ok(Math.max(...hurryMs) < 3_000);
+});

@@ -1,5 +1,10 @@
 import type { Member, RunFailure } from "@pupa/contract/events.ts";
-import type { DeliveryId, MemberId, RunId } from "@pupa/contract/ids.ts";
+import type {
+	DeliveryId,
+	MachineId,
+	MemberId,
+	RunId,
+} from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -9,6 +14,8 @@ import {
 	ChevronIcon,
 	CrossIcon,
 	EyeIcon,
+	RefreshIcon,
+	RepeatIcon,
 	Spinner,
 	StopIcon,
 } from "./icons.tsx";
@@ -17,6 +24,7 @@ import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import {
 	conclusionPlacement,
+	followedUp,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
@@ -173,6 +181,125 @@ const FailureConclusion = ({
 	</div>
 );
 
+const machineIdOf = (run: Run, memberById: ReadonlyMap<MemberId, Member>) => {
+	const agent = memberById.get(run.agentId);
+	return agent?.kind === "agent" && agent.agent.host.kind === "machine"
+		? agent.agent.host.machineId
+		: null;
+};
+
+const ownsOf = (
+	run: Run,
+	memberById: ReadonlyMap<MemberId, Member>,
+	ownsMachine: (machineId: MachineId) => boolean,
+) => {
+	const machineId = machineIdOf(run, memberById);
+	return machineId !== null && ownsMachine(machineId);
+};
+
+const recoverable = (run: Run) => {
+	if (run.status.kind !== "finished" || run.status.outcome.kind !== "failed") {
+		return null;
+	}
+	const { failure } = run.status.outcome;
+	if (
+		failure.reason === "machine-disconnected" ||
+		failure.reason === "machine-offline" ||
+		failure.reason === "machine-revoked"
+	) {
+		return failure;
+	}
+	return null;
+};
+
+const RecoveryActions = ({
+	deliveryId,
+	run,
+	memberById,
+	owns,
+	blockedHint,
+	followedUp,
+}: {
+	deliveryId: DeliveryId;
+	run: Run;
+	memberById: ReadonlyMap<MemberId, Member>;
+	owns: boolean;
+	blockedHint: string | null;
+	followedUp: boolean;
+}) => {
+	const failure = recoverable(run);
+	const agent = memberById.get(run.agentId);
+	const machineId =
+		agent?.kind === "agent" && agent.agent.host.kind === "machine"
+			? agent.agent.host.machineId
+			: null;
+	const machineName =
+		agent?.kind === "agent" && agent.agent.host.kind === "machine"
+			? agent.agent.host.machineName
+			: "";
+	const revoked = failure?.reason === "machine-revoked";
+	const [error, setError] = useState<string | null>(null);
+	if (failure === null || machineId === null || followedUp) return null;
+	const retry = async () => {
+		setError(null);
+		const result = await api.retryRun(deliveryId, run.id);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	const reconnect = async () => {
+		setError(null);
+		const result = await api.reconnectMachine(machineId);
+		if (!result.ok) setError(errorText(result.error));
+	};
+	const revokedSentence = `「${machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
+	const notes = [
+		revoked ? revokedSentence : null,
+		!revoked && !owns ? "只有这台电脑的主人能重试连接。" : null,
+		revoked
+			? null
+			: (blockedHint ?? "重新发起这条任务。上次做过的修改可能会再做一遍。"),
+	].filter((note) => note !== null);
+	return (
+		<span className="run-recovery">
+			{error !== null && (
+				<span className="run-stop-error" role="alert">
+					{error}
+				</span>
+			)}
+			{!revoked && (
+				<button
+					type="button"
+					className="button button-small"
+					aria-label="立即重试连接"
+					title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
+					disabled={!owns}
+					onClick={() => void reconnect()}
+				>
+					<RefreshIcon />
+				</button>
+			)}
+			<button
+				type="button"
+				className="button button-small"
+				aria-label="重新发起这条任务"
+				title={
+					revoked
+						? revokedSentence
+						: "重新发起这条任务。上次做过的修改可能会再做一遍。"
+				}
+				disabled={revoked || blockedHint !== null}
+				onClick={() => void retry()}
+			>
+				<RepeatIcon />
+			</button>
+			{notes.map((note) => (
+				<p key={note} className="run-recovery-note">
+					{note}
+				</p>
+			))}
+		</span>
+	);
+};
+
 const StopButton = ({
 	deliveryId,
 	run,
@@ -252,6 +379,9 @@ const RunRow = memo(
 		memberById,
 		watches,
 		nestOutcome,
+		owns,
+		blockedHint,
+		followedUp,
 	}: {
 		deliveryId: DeliveryId;
 		row: GroupedRun;
@@ -259,6 +389,9 @@ const RunRow = memo(
 		memberById: ReadonlyMap<MemberId, Member>;
 		watches: readonly WatchLine[];
 		nestOutcome: boolean;
+		owns: boolean;
+		blockedHint: string | null;
+		followedUp: boolean;
 	}) => {
 		const { run, reply } = row;
 		const stepsId = useId();
@@ -326,6 +459,16 @@ const RunRow = memo(
 						<div className="run-toggle">{title}</div>
 					)}
 					{!over && <StopButton deliveryId={deliveryId} run={run} />}
+					{over && recoverable(run) !== null && (
+						<RecoveryActions
+							deliveryId={deliveryId}
+							run={run}
+							memberById={memberById}
+							owns={owns}
+							blockedHint={blockedHint}
+							followedUp={followedUp}
+						/>
+					)}
 				</div>
 				{watches.map((line) => (
 					<WatchRow key={line.runId} line={line} />
@@ -397,11 +540,15 @@ export const RunGroup = memo(
 		runs,
 		memberById,
 		watchesByAsker,
+		ownsMachine,
+		blocked,
 	}: {
 		deliveryId: DeliveryId;
 		runs: readonly GroupedRun[];
 		memberById: ReadonlyMap<MemberId, Member>;
 		watchesByAsker: ReadonlyMap<RunId, readonly WatchLine[]>;
+		ownsMachine: (machineId: MachineId) => boolean;
+		blocked: ReadonlyMap<MemberId, { hint: string }>;
 	}) => {
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
@@ -464,6 +611,12 @@ export const RunGroup = memo(
 									memberById={memberById}
 									watches={watchesByAsker.get(row.run.id) ?? []}
 									nestOutcome={!outside}
+									owns={ownsOf(row.run, memberById, ownsMachine)}
+									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
+									followedUp={followedUp(
+										runs.map((other) => other.run),
+										row.run,
+									)}
 								/>
 							))}
 						</div>

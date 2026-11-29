@@ -17,6 +17,7 @@ import {
 import {
 	conclusionPlacement,
 	feedEntries,
+	followedUp,
 	groupAppearance,
 	groupExpanded,
 	groupIsActive,
@@ -25,6 +26,7 @@ import {
 	moreStepsLabel,
 	runClockKey,
 	runConclusion,
+	runState,
 	stepsToShow,
 	stopLabel,
 	watchCopy,
@@ -400,6 +402,37 @@ test("a live or mixed group stays expanded and a finished group collapses", () =
 	assert.equal(groupExpanded(true, false), false);
 });
 
+test("已恢复 stays until the next step", () => {
+	const runId = newId.run();
+	const agentId = newId.member();
+	const messageId = newId.message();
+	const room = fold([
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId, triggerMessageId: messageId },
+		},
+		{ kind: "run.started", runId },
+		{ kind: "run.resumed", runId, interruptedMs: 4_000, reran: false },
+	]);
+	const resumed = room.runs.get(runId);
+	assert.ok(resumed);
+	assert.equal(runState(resumed.status), "resumed");
+	const note = resumed.steps.at(-1);
+	assert.equal(note?.kind, "note");
+	if (note?.kind === "note") assert.match(note.text, /已恢复/);
+	const stepped = reduceRoom(room, {
+		deliveryId,
+		seq: 4,
+		at: at(5),
+		kind: "run.progress",
+		runId,
+		step: { kind: "note", text: "继续" },
+	});
+	const next = stepped.runs.get(runId);
+	assert.ok(next);
+	assert.equal(runState(next.status), "running");
+});
+
 test("summarizes a mixed group by who is still going and who failed", () => {
 	const summary = groupSummary([
 		bare({ kind: "running", startedAt: at(1) }),
@@ -605,4 +638,30 @@ test("a newly queued run changes the clock key and a new member changes the hand
 		memberHandleKey([owner, claude]),
 		memberHandleKey([owner, claude, extra]),
 	);
+});
+
+test("a succeeded follow-up means the failed run was already followed up", () => {
+	const agentId = newId.member();
+	const triggerMessageId = newId.message();
+	const failed = bare(
+		finished({
+			kind: "failed",
+			failure: { reason: "agent", detail: "第一次没写成。" },
+		}),
+	);
+	failed.agentId = agentId;
+	failed.triggerMessageId = triggerMessageId;
+	const again = succeeded();
+	again.agentId = agentId;
+	again.triggerMessageId = triggerMessageId;
+	assert.equal(followedUp([failed, again], failed), true);
+	assert.equal(followedUp([failed], failed), false);
+	const otherAsk = bare(
+		finished({
+			kind: "failed",
+			failure: { reason: "agent", detail: "另一次。" },
+		}),
+	);
+	otherAsk.agentId = agentId;
+	assert.equal(followedUp([failed, again], otherAsk), false);
 });

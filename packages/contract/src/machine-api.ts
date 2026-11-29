@@ -89,6 +89,9 @@ export const MachineStepsRequest = z.object({
 });
 export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
 
+export const MachineHurry = z.object({ hurry: z.boolean() });
+export type MachineHurry = z.infer<typeof MachineHurry>;
+
 export const MachineHeldReport = z.object({
 	connectionId: MachineConnectionId,
 	runs: z
@@ -135,6 +138,13 @@ export const machineApi = {
 		body: MachineHeldReport,
 		reply: MachineHeldClaim,
 	}),
+	hurry: route({
+		method: "POST",
+		pattern: "/api/machine/hurry",
+		access: "machine",
+		body: z.object({}),
+		reply: MachineHurry,
+	}),
 	steps: route({
 		method: "POST",
 		pattern: "/api/machine/jobs/:runId/steps",
@@ -156,6 +166,7 @@ export const machinePaths = {
 	jobs: pathOf(machineApi.jobs),
 	programs: pathOf(machineApi.programs),
 	held: pathOf(machineApi.held),
+	hurry: pathOf(machineApi.hurry),
 	steps: (runId: RunId) => pathOf(machineApi.steps, { runId }),
 	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
 } as const;

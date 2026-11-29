@@ -422,6 +422,18 @@ export const webApi = {
 		access: "session",
 		params: z.object({ id: DeliveryId, runId: RunId }),
 	}),
+	retryRun: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/runs/:runId/retry",
+		access: "session",
+		params: z.object({ id: DeliveryId, runId: RunId }),
+	}),
+	reconnectMachine: route({
+		method: "POST",
+		pattern: "/api/machines/:id/reconnect",
+		access: "session",
+		params: z.object({ id: MachineId }),
+	}),
 	invite: route({
 		method: "GET",
 		pattern: "/api/invites/:token",
@@ -494,6 +506,9 @@ export const paths = {
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		pathOf(webApi.cancelRun, { id, runId }),
+	retryRun: (id: DeliveryId, runId: RunId) =>
+		pathOf(webApi.retryRun, { id, runId }),
+	reconnectMachine: (id: MachineId) => pathOf(webApi.reconnectMachine, { id }),
 	invite: (token: InviteToken) => pathOf(webApi.invite, { token }),
 	acceptInvite: (token: InviteToken) => pathOf(webApi.acceptInvite, { token }),
 	signupWithInvite: (token: InviteToken) =>

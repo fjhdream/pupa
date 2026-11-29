@@ -153,6 +153,7 @@ export const createMachineHub = ({
 	const timers = new Map<MachineId, ReturnType<typeof setTimeout>>();
 	const listeners = new Map<MachineId, Set<() => void>>();
 	const intentional = new Set<MachineId>();
+	const hurry = new Set<MachineId>();
 
 	const wake = (machineId: MachineId) => {
 		const waiting = listeners.get(machineId);
@@ -436,6 +437,10 @@ export const createMachineHub = ({
 			seenAt.set(machineId, now());
 		},
 		isOnline: (machineId: MachineId) => slots.has(machineId),
+		requestReconnect: (machineId: MachineId) => {
+			hurry.add(machineId);
+		},
+		takeReconnect: (machineId: MachineId) => hurry.delete(machineId),
 		mentionable: (machineId: MachineId) =>
 			!slots.has(machineId) && withinGrace(machineId),
 		status: statusOf,

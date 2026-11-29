@@ -164,6 +164,10 @@ export const api = {
 		call(webApi.patchContext, { params: { id }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		call(webApi.cancelRun, { params: { id, runId } }),
+	retryRun: (id: DeliveryId, runId: RunId) =>
+		call(webApi.retryRun, { params: { id, runId } }),
+	reconnectMachine: (id: MachineId) =>
+		call(webApi.reconnectMachine, { params: { id } }),
 	createInvite: (id: DeliveryId, body: BodyOf<typeof webApi.createInvite>) =>
 		call(webApi.createInvite, { params: { id }, body }),
 	invite: (token: InviteToken) => call(webApi.invite, { params: { token } }),

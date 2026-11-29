@@ -73,6 +73,8 @@ test("every route that needs a session answers 401 without a valid one", async (
 		patchContext: { id },
 		createInvite: { id },
 		cancelRun: { id, runId: newId.run() },
+		retryRun: { id, runId: newId.run() },
+		reconnectMachine: { id: machine.id },
 		invite: { token },
 		signupWithInvite: { token },
 		acceptInvite: { token },

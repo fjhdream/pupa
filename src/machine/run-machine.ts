@@ -687,6 +687,38 @@ export const runMachine = async ({
 		return "opened";
 	};
 
+	const waitToReconnect = async (totalMs: number) => {
+		let left = totalMs;
+		while (left > 0 && !signal.aborted) {
+			const slice = Math.min(1_000, left);
+			const sleptAt = Date.now();
+			await sleep(slice, undefined, { signal }).catch(() => {});
+			left -= Date.now() - sleptAt;
+			if (signal.aborted || left <= 0) return;
+			const askedAt = Date.now();
+			try {
+				const response = await fetch(new URL(machinePaths.hurry, serverUrl), {
+					method: "POST",
+					headers: {
+						...versioned,
+						authorization,
+						"content-type": "application/json",
+					},
+					body: "{}",
+					redirect: "error",
+					signal: AbortSignal.any([AbortSignal.timeout(2_000), signal]),
+				});
+				if (response.ok) {
+					const body = (await response.json()) as { hurry?: boolean };
+					if (body.hurry === true) return;
+				}
+			} catch {
+				// The server is still unreachable. Keep the backoff.
+			}
+			left -= Date.now() - askedAt;
+		}
+	};
+
 	let backoffMs = minBackoffMs;
 	let stopJobs = false;
 	try {
@@ -720,7 +752,7 @@ export const runMachine = async ({
 				outageAt !== undefined && Date.now() - outageAt < graceMs;
 			const waitMs = withinGrace ? minBackoffMs : backoffMs;
 			log.info("machine.reconnecting", { inMs: waitMs });
-			await sleep(waitMs, undefined, { signal }).catch(() => {});
+			await waitToReconnect(waitMs);
 			if (!withinGrace) backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
 		}
 	} finally {
