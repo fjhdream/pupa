@@ -12,7 +12,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { Handle } from "../../packages/contract/src/events.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { finishRun } from "./decisions.ts";
@@ -295,7 +297,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 				failure: { reason: "server-restarted" },
 			});
 		}
-		assert.match(lines.join("\n"), /runs\.abandoned/);
+		assert.match(lines.join("\n"), /runs\.recovered/);
 	} finally {
 		await secondStore.close();
 	}
@@ -306,6 +308,150 @@ test("reopening the database fails runs the previous process left unfinished, on
 	await openRooms({ dataDir, store: thirdStore, log });
 	assert.equal(
 		lines.some((line) => line.includes("runs.abandoned")),
+		false,
+	);
+});
+
+test("a second restart keeps a machine run until the deadline from its last heartbeat", async (t) => {
+	const dataDir = tempDir();
+	const databaseUrl = await createTestDatabase();
+	const ana = person("ana", true);
+	const seen = "2026-11-28T00:00:10.000Z";
+	const seenMs = Date.parse(seen);
+	const graceMs = 120_000;
+	const deadline = new Date(seenMs + graceMs).toISOString();
+	const machineId = newId.machine();
+	const agentId = newId.member();
+	const humanId = newId.member();
+	const runId = newId.run();
+	const messageId = newId.message();
+
+	const firstStore = await openPostgresStore(databaseUrl);
+	await firstStore.insertUser(
+		{ user: ana, passwordHash: "hash" },
+		"2026-11-28T00:00:00.000Z",
+	);
+	await firstStore.insertMachine(
+		{
+			id: machineId,
+			ownerId: ana.id,
+			name: "laptop",
+			createdAt: "2026-11-28T00:00:00.000Z",
+		},
+		"token",
+	);
+	await firstStore.touchMachine(machineId, seen);
+	const first = await openRooms({ dataDir, store: firstStore, log: silent });
+	const created = await first.create(ana, {
+		title: "Ship",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const room = first.get(created.delivery.id);
+	assert.ok(room);
+	await room.append([
+		{
+			kind: "member.joined",
+			member: {
+				id: humanId,
+				handle: Handle.parse("ana"),
+				displayName: "Ana",
+				kind: "human",
+				userId: ana.id,
+				role: "owner",
+			},
+		},
+		{
+			kind: "member.joined",
+			member: {
+				id: agentId,
+				handle: Handle.parse("claude"),
+				displayName: "Claude",
+				kind: "agent",
+				agent: {
+					runner: "claude-code",
+					model: "claude-haiku-5-5",
+					host: { kind: "machine", machineId, machineName: "laptop" },
+					permissions: defaultClaudePermissions,
+				},
+			},
+		},
+		{
+			kind: "message.posted",
+			message: {
+				id: messageId,
+				authorId: humanId,
+				body: "@claude go",
+				mentions: [agentId],
+			},
+		},
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId, triggerMessageId: messageId },
+		},
+		{ kind: "run.started", runId },
+	]);
+	await firstStore.close();
+
+	const secondStore = await openPostgresStore(databaseUrl);
+	const second = await openRooms({
+		dataDir,
+		store: secondStore,
+		log: silent,
+		graceMs,
+		now: () => seenMs + 30_000,
+	});
+	const waiting = second.get(created.delivery.id)?.state().runs.get(runId);
+	assert.equal(waiting?.status.kind, "waiting");
+	if (waiting?.status.kind === "waiting") {
+		assert.equal(waiting.status.deadline, deadline);
+	}
+	assert.equal(
+		second.recoveries.some((recovery) => recovery.run.id === runId),
+		true,
+	);
+	await secondStore.close();
+
+	const thirdStore = await openPostgresStore(databaseUrl);
+	const third = await openRooms({
+		dataDir,
+		store: thirdStore,
+		log: silent,
+		graceMs,
+		now: () => seenMs + 90_000,
+	});
+	const still = third.get(created.delivery.id)?.state().runs.get(runId);
+	assert.equal(still?.status.kind, "waiting");
+	if (still?.status.kind === "waiting") {
+		assert.equal(still.status.deadline, deadline);
+	}
+	assert.equal(
+		third.recoveries.some((recovery) => recovery.run.id === runId),
+		true,
+	);
+	await thirdStore.close();
+
+	const fourthStore = await openPostgresStore(databaseUrl);
+	t.after(() => fourthStore.close());
+	const fourth = await openRooms({
+		dataDir,
+		store: fourthStore,
+		log: silent,
+		graceMs,
+		now: () => seenMs + graceMs + 1_000,
+	});
+	const late = fourth.get(created.delivery.id)?.state().runs.get(runId);
+	assert.equal(late?.status.kind, "finished");
+	if (late?.status.kind === "finished") {
+		assert.equal(late.status.outcome.kind, "failed");
+		if (late.status.outcome.kind === "failed") {
+			assert.equal(late.status.outcome.failure.reason, "machine-disconnected");
+		}
+	}
+	assert.equal(
+		fourth.recoveries.some((recovery) => recovery.run.id === runId),
 		false,
 	);
 });

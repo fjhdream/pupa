@@ -44,6 +44,9 @@ import {
 const headline = {
 	queued: "排队中",
 	running: "正在工作",
+	waiting: "等待连接",
+	recovering: "正在恢复",
+	resumed: "已恢复",
 	succeeded: "完成",
 	failed: "运行失败",
 	cancelled: "已停止",
@@ -115,8 +118,11 @@ const Step = ({ step }: { step: StepView }) => {
 const StatusIcon = ({ state }: { state: RunState }) => {
 	switch (state) {
 		case "queued":
+		case "waiting":
 			return <span className="pulse" aria-hidden="true" />;
 		case "running":
+		case "recovering":
+		case "resumed":
 			return <Spinner />;
 		case "succeeded":
 			return <CheckIcon />;
@@ -258,7 +264,7 @@ const RunRow = memo(
 		const stepsId = useId();
 		const state = runState(run.status);
 		const over = run.status.kind === "finished";
-		const now = useNow(state === "running");
+		const now = useNow(state === "running" || state === "resumed");
 		const [stepsExpanded, setStepsExpanded] = useState(false);
 		const steps = pairSteps(run.steps, over);
 		const visibleSteps = stepsToShow(steps, state, stepsExpanded);

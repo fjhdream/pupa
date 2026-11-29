@@ -235,6 +235,10 @@ export const RunFailure = z.discriminatedUnion("reason", [
 		machineName: z.string(),
 	}),
 	z.object({
+		reason: z.literal("machine-revoked"),
+		machineName: z.string(),
+	}),
+	z.object({
 		reason: z.literal("machine-not-ready"),
 		machineName: z.string(),
 		runner: z.enum(runnerOrder),
@@ -266,6 +270,19 @@ export const EventBody = z.discriminatedUnion("kind", [
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),
+	z.object({
+		kind: z.literal("run.waiting"),
+		runId: RunId,
+		since: z.iso.datetime(),
+		deadline: z.iso.datetime(),
+	}),
+	z.object({ kind: z.literal("run.recovering"), runId: RunId }),
+	z.object({
+		kind: z.literal("run.resumed"),
+		runId: RunId,
+		interruptedMs: z.number().int().nonnegative(),
+		reran: z.boolean(),
+	}),
 	z.object({ kind: z.literal("run.progress"), runId: RunId, step: RunStep }),
 	z.object({
 		kind: z.literal("run.finished"),

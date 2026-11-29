@@ -11,13 +11,27 @@ import type { MemberId, MessageId, RunId, UserId } from "./ids.ts";
 
 export type RunStatus =
 	| { kind: "queued" }
-	| { kind: "running"; startedAt: string }
+	| { kind: "running"; startedAt: string; resumedAt?: string }
+	| {
+			kind: "waiting";
+			startedAt: string | null;
+			since: string;
+			deadline: string;
+	  }
+	| { kind: "recovering"; startedAt: string | null; since: string }
 	| {
 			kind: "finished";
 			startedAt: string | null;
 			finishedAt: string;
 			outcome: RunOutcome;
 	  };
+
+export const resumeNote = (interruptedMs: number, reran: boolean): string => {
+	const seconds = Math.max(1, Math.round(interruptedMs / 1000));
+	return reran
+		? `连接中断 ${seconds} 秒，已从头重新运行。上次做过的修改可能会再做一遍。`
+		: `连接中断 ${seconds} 秒，已恢复。`;
+};
 
 export type Run = {
 	id: RunId;
@@ -64,6 +78,8 @@ const startedAtOf = (status: RunStatus): string | null => {
 		case "queued":
 			return null;
 		case "running":
+		case "waiting":
+		case "recovering":
 		case "finished":
 			return status.startedAt;
 		default: {
@@ -117,12 +133,76 @@ export const reduceRoom = (
 					status: { kind: "running", startedAt: at },
 				})),
 			};
+		case "run.waiting":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) =>
+					run.status.kind === "finished"
+						? run
+						: {
+								...run,
+								status: {
+									kind: "waiting",
+									startedAt: startedAtOf(run.status),
+									since: event.since,
+									deadline: event.deadline,
+								},
+							},
+				),
+			};
+		case "run.recovering":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) =>
+					run.status.kind === "finished"
+						? run
+						: {
+								...run,
+								status: {
+									kind: "recovering",
+									startedAt: startedAtOf(run.status),
+									since:
+										run.status.kind === "waiting" ||
+										run.status.kind === "recovering"
+											? run.status.since
+											: at,
+								},
+							},
+				),
+			};
+		case "run.resumed":
+			return {
+				...next,
+				runs: withRun(state.runs, event.runId, (run) =>
+					run.status.kind === "finished"
+						? run
+						: {
+								...run,
+								steps: [
+									...run.steps,
+									{
+										kind: "note",
+										text: resumeNote(event.interruptedMs, event.reran),
+									},
+								],
+								status: {
+									kind: "running",
+									startedAt: startedAtOf(run.status) ?? at,
+									resumedAt: at,
+								},
+							},
+				),
+			};
 		case "run.progress":
 			return {
 				...next,
 				runs: withRun(state.runs, event.runId, (run) => ({
 					...run,
 					steps: [...run.steps, event.step],
+					status:
+						run.status.kind === "running"
+							? { kind: "running", startedAt: run.status.startedAt }
+							: run.status,
 				})),
 			};
 		case "run.finished":
@@ -159,6 +239,9 @@ const clockOf = (
 		case "queued":
 			return { started: null, finished: null };
 		case "running":
+			return { started: run.status.startedAt, finished: null };
+		case "waiting":
+		case "recovering":
 			return { started: run.status.startedAt, finished: null };
 		case "finished":
 			return {

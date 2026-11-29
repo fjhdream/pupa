@@ -7,7 +7,11 @@ import type {
 	RunStep,
 	TimelineEvent,
 } from "../../packages/contract/src/events.ts";
-import type { MemberId, RunId } from "../../packages/contract/src/ids.ts";
+import type {
+	MachineId,
+	MemberId,
+	RunId,
+} from "../../packages/contract/src/ids.ts";
 import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import type { RoomState } from "../../packages/contract/src/room.ts";
@@ -21,6 +25,8 @@ import {
 	type MachineHub,
 	MachineNotReadyError,
 	MachineOfflineError,
+	MachineRevokedError,
+	type RunRecovery,
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { EventBodies } from "./room.ts";
@@ -36,7 +42,9 @@ export type QueuedRun = Extract<EventBody, { kind: "run.queued" }>["run"];
 
 export type RunScheduler = {
 	enqueue(room: RunTarget, run: QueuedRun): void;
+	adopt(room: RunTarget, run: QueuedRun): void;
 	cancel(runId: RunId): void;
+	cancelMachine(machineId: MachineId): void;
 	shutdown(): Promise<void>;
 };
 
@@ -45,6 +53,13 @@ const maxStepsPerRun = 2000;
 const stepsCut: RunStep = {
 	kind: "note",
 	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
+};
+
+const suspendedSince = (room: RunTarget, runId: RunId) => {
+	const status = room.state().runs.get(runId)?.status;
+	return status?.kind === "waiting" || status?.kind === "recovering"
+		? Date.parse(status.since)
+		: undefined;
 };
 
 const whenAborted = (signal: AbortSignal) =>
@@ -59,6 +74,9 @@ const failureOf = (error: unknown): RunFailure => {
 	}
 	if (error instanceof MachineDisconnectedError) {
 		return { reason: "machine-disconnected", machineName: error.machineName };
+	}
+	if (error instanceof MachineRevokedError) {
+		return { reason: "machine-revoked", machineName: error.machineName };
 	}
 	if (error instanceof MachineNotReadyError) {
 		const { kind, machineName, runner, problem, hint } = error.blocked;
@@ -99,6 +117,7 @@ export const createRunScheduler = ({
 	log: Logger;
 }): RunScheduler => {
 	const controllers = new Map<RunId, AbortController>();
+	const hosted = new Map<RunId, MachineId>();
 	const queues = new Map<MemberId, Promise<unknown>>();
 	const inflight = new Set<Promise<void>>();
 
@@ -154,6 +173,7 @@ export const createRunScheduler = ({
 		trigger,
 		emit,
 		signal,
+		repeat,
 	}: {
 		room: RunTarget;
 		run: QueuedRun;
@@ -161,6 +181,7 @@ export const createRunScheduler = ({
 		trigger: Message;
 		emit: (step: RunStep) => void;
 		signal: AbortSignal;
+		repeat: boolean;
 	}): Promise<{ reply: string; seen: SharedContext }> => {
 		const state = room.state();
 		const seen: SharedContext = {
@@ -189,7 +210,57 @@ export const createRunScheduler = ({
 						},
 						emit,
 					);
-				case "machine":
+				case "machine": {
+					const recovery: RunRecovery = {
+						suspended: (since, deadline) => {
+							if (room.state().runs.get(run.id)?.status.kind === "waiting") {
+								return;
+							}
+							void room
+								.append([
+									{
+										kind: "run.waiting",
+										runId: run.id,
+										since,
+										deadline,
+									},
+								])
+								.catch((error: unknown) => {
+									log.error("run.waiting_failed", {
+										deliveryId: room.delivery.id,
+										runId: run.id,
+										error,
+									});
+								});
+						},
+						resuming: async (interruptedMs, reran) => {
+							const status = room.state().runs.get(run.id)?.status;
+							const startedAt =
+								status === undefined || status.kind === "queued"
+									? null
+									: status.startedAt;
+							const didStart = reran && startedAt !== null;
+							await room.append([
+								{ kind: "run.recovering", runId: run.id },
+								{
+									kind: "run.resumed",
+									runId: run.id,
+									interruptedMs,
+									reran: didStart,
+								},
+							]);
+							if (!didStart) return undefined;
+							const again = participants(room, run);
+							if (again === undefined) return undefined;
+							const fresh = buildRunPrompt({
+								delivery: room.delivery,
+								state: room.state(),
+								agent: again.agent,
+								trigger: again.trigger,
+							});
+							return fresh;
+						},
+					};
 					return machines.dispatch(
 						config.host,
 						{
@@ -200,7 +271,11 @@ export const createRunScheduler = ({
 						},
 						emit,
 						signal,
+						recovery,
+						repeat,
+						suspendedSince(room, run.id),
 					);
+				}
 				default: {
 					const _exhaustive: never = config.host;
 					return _exhaustive;
@@ -214,6 +289,7 @@ export const createRunScheduler = ({
 		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
+		repeat: boolean,
 	): Promise<{ end: RunEnd; seen: SharedContext }> => {
 		const found = participants(room, run);
 		if (found === undefined) {
@@ -258,6 +334,7 @@ export const createRunScheduler = ({
 					...found,
 					emit,
 					signal,
+					repeat,
 				});
 				return { end: { kind: "replied" as const, reply }, seen };
 			} catch (error) {
@@ -293,15 +370,18 @@ export const createRunScheduler = ({
 		run: QueuedRun,
 		signal: AbortSignal,
 		previous: Promise<unknown>,
+		alreadyStarted: boolean,
 	) => {
 		await Promise.race([previous, whenAborted(signal)]);
 		if (signal.aborted) {
 			await room.append((state) => finishRun(state, run, { kind: "aborted" }));
 			return;
 		}
-		await room.append([{ kind: "run.started", runId: run.id }]);
-		log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
-		const { end, seen } = await invoke(room, run, signal);
+		if (!alreadyStarted) {
+			await room.append([{ kind: "run.started", runId: run.id }]);
+			log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
+		}
+		const { end, seen } = await invoke(room, run, signal, alreadyStarted);
 		await room.append((state) => finishRun(state, run, end, seen));
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,
@@ -310,27 +390,47 @@ export const createRunScheduler = ({
 		});
 	};
 
+	const launch = (room: RunTarget, run: QueuedRun, alreadyStarted: boolean) => {
+		const agent = room
+			.state()
+			.members.find((member) => member.id === run.agentId);
+		if (agent?.kind === "agent" && agent.agent.host.kind === "machine") {
+			hosted.set(run.id, agent.agent.host.machineId);
+		}
+		const controller = new AbortController();
+		controllers.set(run.id, controller);
+		const previous = queues.get(run.agentId) ?? Promise.resolve();
+		const done = execute(room, run, controller.signal, previous, alreadyStarted)
+			.catch((error: unknown) =>
+				log.error("run.lifecycle_failed", {
+					deliveryId: room.delivery.id,
+					runId: run.id,
+					error,
+				}),
+			)
+			.finally(() => {
+				controllers.delete(run.id);
+				hosted.delete(run.id);
+				inflight.delete(done);
+			});
+		inflight.add(done);
+		queues.set(run.agentId, Promise.all([previous, done]));
+	};
+
 	return {
-		enqueue: (room, run) => {
-			const controller = new AbortController();
-			controllers.set(run.id, controller);
-			const previous = queues.get(run.agentId) ?? Promise.resolve();
-			const done = execute(room, run, controller.signal, previous)
-				.catch((error: unknown) =>
-					log.error("run.lifecycle_failed", {
-						deliveryId: room.delivery.id,
-						runId: run.id,
-						error,
-					}),
-				)
-				.finally(() => {
-					controllers.delete(run.id);
-					inflight.delete(done);
-				});
-			inflight.add(done);
-			queues.set(run.agentId, Promise.all([previous, done]));
-		},
+		enqueue: (room, run) => launch(room, run, false),
+		adopt: (room, run) =>
+			launch(
+				room,
+				run,
+				room.state().runs.get(run.id)?.status.kind !== "queued",
+			),
 		cancel: (runId) => controllers.get(runId)?.abort(),
+		cancelMachine: (machineId) => {
+			for (const [runId, host] of hosted) {
+				if (host === machineId) controllers.get(runId)?.abort();
+			}
+		},
 		shutdown: async () => {
 			for (const controller of controllers.values()) controller.abort();
 			await Promise.allSettled(inflight);

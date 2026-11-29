@@ -129,7 +129,7 @@ test("an unready program is not sent a job", async () => {
 });
 
 test("a job waiting on the check is not sent to a connection that already left", async () => {
-	const hub = createMachineHub();
+	const hub = createMachineHub({ graceMs: 30 });
 	const machineId = newId.machine();
 	const first = link();
 	const disconnect = hub.connect(machineId, newId.machineConnection(), first);
@@ -140,7 +140,7 @@ test("a job waiting on the check is not sent to a connection that already left",
 		new AbortController().signal,
 	);
 	disconnect();
-	await assert.rejects(pending, MachineOfflineError);
+	await Promise.all([assert.rejects(pending, MachineOfflineError), sleep(50)]);
 	assert.deepEqual(first.sent, []);
 });
 
@@ -218,7 +218,7 @@ test("a job is not handed to a connection that was replaced before the send resu
 	assert.deepEqual(await pending, { reply: "好" });
 });
 
-test("replacing a connection after a job was sent does not leave that run pending", async () => {
+test("replacing a connection after a job was sent reruns it on the new connection", async () => {
 	const hub = createMachineHub();
 	const machineId = newId.machine();
 	const first = link();
@@ -231,12 +231,47 @@ test("replacing a connection after a job was sent does not leave that run pendin
 		() => {},
 		new AbortController().signal,
 	);
-	hub.connect(machineId, newId.machineConnection(), link());
-	await assert.rejects(pending, MachineDisconnectedError);
-	assert.equal(
-		first.sent.some((event) => event.kind === "job"),
-		true,
+	await sleep(20);
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	const settled = await Promise.race([
+		pending.then(
+			() => true,
+			() => true,
+		),
+		sleep(30).then(() => false),
+	]);
+	assert.equal(settled, false);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(20);
+	const resent = second.sent.filter((event) => event.kind === "job");
+	assert.equal(resent.length, 1);
+	const job = resent[0];
+	if (job?.kind !== "job") return;
+	hub.finish(machineId, job.job.runId, { kind: "replied", reply: "续上了" });
+	assert.deepEqual(await pending, { reply: "续上了" });
+});
+
+test("a sent job fails as disconnected only after the grace period", async () => {
+	const hub = createMachineHub({ graceMs: 40 });
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
 	);
+	await sleep(10);
+	disconnect();
+	await Promise.all([
+		assert.rejects(pending, MachineDisconnectedError),
+		sleep(80),
+	]);
 });
 
 test("a program report from a replaced connection does not mark the new one ready", () => {
@@ -251,4 +286,146 @@ test("a program report from a replaced connection does not mark the new one read
 	assert.equal(hub.status(machineId).programs["claude-code"].state, "checking");
 	assert.equal(hub.reportPrograms(machineId, secondId, readyReport()), true);
 	assert.equal(hub.status(machineId).programs["claude-code"].state, "ready");
+});
+
+test("a run that waited during grace is resumed before its first send", async () => {
+	const hub = createMachineHub({ graceMs: 120_000 });
+	const machineId = newId.machine();
+	hub.noteGrace(machineId, Date.now() + 120_000);
+	const calls: string[] = [];
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+		{
+			suspended: () => {
+				calls.push("suspended");
+			},
+			resuming: async (_interruptedMs, reran) => {
+				calls.push(reran ? "reran" : "continued");
+				return reran ? { prompt: "fresh", systemPrompt: "again" } : undefined;
+			},
+		},
+		true,
+	);
+	await sleep(20);
+	assert.deepEqual(calls, ["suspended"]);
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	await sleep(20);
+	assert.deepEqual(calls, ["suspended", "reran"]);
+	const sent = machine.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	assert.equal(sent.job.prompt, "fresh");
+	hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("grace is counted from the last heartbeat", async () => {
+	let clock = 10_000;
+	const hub = createMachineHub({ graceMs: 120_000, now: () => clock });
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	let deadline = "";
+	const controller = new AbortController();
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		controller.signal,
+		{
+			suspended: (_since, until) => {
+				deadline = until;
+			},
+			resuming: async () => undefined,
+		},
+	);
+	await sleep(20);
+	clock = 25_000;
+	hub.beat(machineId);
+	clock = 40_000;
+	disconnect();
+	await sleep(10);
+	assert.equal(deadline, new Date(25_000 + 120_000).toISOString());
+	controller.abort();
+	await pending.catch(() => undefined);
+});
+
+test("a stop during resume does not send the job", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	const controller = new AbortController();
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		controller.signal,
+		{
+			suspended: () => {},
+			resuming: async () => {
+				controller.abort();
+				await sleep(30);
+				return undefined;
+			},
+		},
+		true,
+		Date.now() - 1_000,
+	);
+	await assert.rejects(pending);
+	assert.equal(
+		machine.sent.some((event) => event.kind === "job"),
+		false,
+	);
+});
+
+test("a disconnect during resume sends the job on the connection that is still up", async () => {
+	const hub = createMachineHub({ graceMs: 5_000 });
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const pending = hub.dispatch(
+		host(machineId),
+		claudeJob(),
+		() => {},
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: async () => {
+				disconnect();
+				await sleep(20);
+				return { prompt: "fresh", systemPrompt: "again" };
+			},
+		},
+		true,
+		Date.now() - 1_000,
+	);
+	await sleep(40);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(30);
+	const sent = second.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	assert.equal(sent.job.prompt, "fresh");
+	hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
 });

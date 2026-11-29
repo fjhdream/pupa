@@ -374,6 +374,23 @@ test("a live or mixed group stays expanded and a finished group collapses", () =
 
 	assert.equal(groupIsActive(mixed), true);
 	assert.equal(groupIsActive([queued, running]), true);
+	assert.equal(
+		groupIsActive([
+			bare({
+				kind: "waiting",
+				startedAt: at(1),
+				since: at(1),
+				deadline: at(2),
+			}),
+		]),
+		true,
+	);
+	assert.equal(
+		groupIsActive([
+			bare({ kind: "recovering", startedAt: at(1), since: at(2) }),
+		]),
+		true,
+	);
 	assert.equal(groupIsActive(done), false);
 	assert.equal(groupIsActive([failed, cancelled, succeeded()]), false);
 

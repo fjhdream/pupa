@@ -60,6 +60,7 @@ export type LocalComputerConfig = {
 	workspaceDir: string;
 	machineName: string;
 	connect: LocalMachineLink;
+	onStop?: (machineId: MachineId) => void;
 };
 
 // This computer as a machine of one person, or of whoever signs in here.
@@ -75,7 +76,7 @@ export type LocalComputer = {
 type State =
 	| { status: "idle" }
 	| { status: "minting" }
-	| { status: "live"; abort: AbortController }
+	| { status: "live"; abort: AbortController; machineId: MachineId }
 	| { status: "revoked" };
 
 // This computer as the local server's only machine. It belongs to the
@@ -88,6 +89,7 @@ export const createLocalComputer = ({
 	workspaceDir,
 	machineName,
 	connect,
+	onStop,
 }: LocalComputerConfig & {
 	store: MachineStore;
 	log: Logger;
@@ -226,7 +228,7 @@ export const createLocalComputer = ({
 	const start = (credential: Credential) => {
 		if (stopped) return;
 		const abort = new AbortController();
-		state = { status: "live", abort };
+		state = { status: "live", abort, machineId: credential.machineId };
 		track(run(credential, abort));
 	};
 
@@ -266,7 +268,10 @@ export const createLocalComputer = ({
 		},
 		stop: async () => {
 			stopped = true;
-			if (state.status === "live") state.abort.abort();
+			if (state.status === "live") {
+				onStop?.(state.machineId);
+				state.abort.abort();
+			}
 			while (running.size > 0) await Promise.all(running);
 		},
 	};

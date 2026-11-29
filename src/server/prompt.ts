@@ -79,7 +79,9 @@ const askerRun = (
 		if (
 			run.agentId === agentId &&
 			run.triggerMessageId === triggerId &&
-			run.status.kind === "running"
+			(run.status.kind === "running" ||
+				run.status.kind === "waiting" ||
+				run.status.kind === "recovering")
 		) {
 			return run;
 		}

@@ -181,8 +181,10 @@ export const machineRoutes = (
 	mount(
 		app,
 		machineApi.jobs,
-		authenticated((c, machine, tokenHash) => {
+		authenticated(async (c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
+			machines.beat(machine.id);
+			await store.touchMachine(machine.id, new Date().toISOString());
 			const connectionId = newId.machineConnection();
 			c.header(machineConnectionHeader, connectionId);
 			return streamFrames(
@@ -190,8 +192,13 @@ export const machineRoutes = (
 				{
 					closing,
 					heartbeatMs,
-					alive: async () =>
-						(await store.machineByToken(tokenHash)) !== undefined,
+					alive: async () => {
+						const current = await store.machineByToken(tokenHash);
+						if (current === undefined) return false;
+						machines.beat(current.id);
+						await store.touchMachine(current.id, new Date().toISOString());
+						return true;
+					},
 				},
 				({ push, end, abort }) => {
 					const disconnect = machines.connect(machine.id, connectionId, {

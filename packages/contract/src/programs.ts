@@ -64,6 +64,9 @@ export type Blocked = {
 	runner: RunnerKind;
 	problem?: ProbeProblem;
 	hint: string;
+	// Set while a disconnected machine is still inside its grace period.
+	// The agent can be mentioned. The run waits instead of failing.
+	mentionable?: boolean;
 };
 
 export type Admission = { kind: "ready" } | Blocked;
@@ -73,6 +76,7 @@ export const admissionOf = (
 	runner: RunnerKind,
 	presence: MachinePresence,
 	status: ProgramStatus,
+	mentionable = false,
 ): Admission => {
 	const program = programTitle[runner];
 	const about = { machineName, runner };
@@ -88,6 +92,7 @@ export const admissionOf = (
 			kind: "offline",
 			...about,
 			hint: `「${machineName}」还没连上。请先在那台电脑上启动机器程序，连上后再试。`,
+			...(presence === "offline" && mentionable ? { mentionable: true } : {}),
 		};
 	}
 	switch (status.state) {
@@ -117,4 +122,5 @@ export type BlockedAdmission = Blocked;
 
 export const blocksMention = (
 	admission: Admission,
-): admission is BlockedAdmission => admission.kind !== "ready";
+): admission is BlockedAdmission =>
+	admission.kind !== "ready" && admission.mentionable !== true;

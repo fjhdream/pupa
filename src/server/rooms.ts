@@ -11,11 +11,14 @@ import type {
 } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import {
-	abandonUnfinishedRuns,
 	deliveryAsSeenBy,
 	foundDelivery,
+	planRecovery,
+	type RecoveredRun,
+	type RecoveryPlan,
 	type Rejection,
 } from "./decisions.ts";
+import { disconnectGraceMs } from "./machines.ts";
 import { openRoom, type Room } from "./room.ts";
 import type { DeliveryRecord, Store } from "./store.ts";
 
@@ -27,29 +30,47 @@ export type CreatedDelivery =
 export type Rooms = {
 	get(id: DeliveryId): Room | undefined;
 	create(user: User, request: CreateDeliveryRequest): Promise<CreatedDelivery>;
+	recoveries: { room: Room; run: RecoveredRun }[];
+	graces: RecoveryPlan["grace"];
 };
 
 export const openRooms = async ({
 	dataDir,
 	store,
 	log,
+	graceMs = disconnectGraceMs,
+	now = () => Date.now(),
 }: {
 	dataDir: string;
 	store: Store;
 	log: Logger;
+	graceMs?: number;
+	now?: () => number;
 }): Promise<Rooms> => {
 	const rooms = new Map<DeliveryId, Room>();
 	for (const delivery of await store.deliveries()) {
 		rooms.set(delivery.id, await openRoom(store, delivery));
 	}
+	const seenAt = new Map(await store.machineLastSeen());
+	const recoveries: Rooms["recoveries"] = [];
+	const graces: Rooms["graces"] = [];
 	for (const room of rooms.values()) {
-		const abandoned = abandonUnfinishedRuns(room.state());
-		if (abandoned.length === 0) continue;
-		await room.append(abandoned);
-		log.info("runs.abandoned", {
-			deliveryId: room.delivery.id,
-			count: abandoned.length,
-		});
+		const plan = planRecovery(
+			room.state(),
+			(machineId) => seenAt.get(machineId),
+			now(),
+			graceMs,
+		);
+		if (plan.events.length > 0) {
+			await room.append(plan.events);
+			log.info("runs.recovered", {
+				deliveryId: room.delivery.id,
+				kept: plan.adopt.length,
+				finished: plan.events.length - plan.adopt.length,
+			});
+		}
+		for (const run of plan.adopt) recoveries.push({ room, run });
+		graces.push(...plan.grace);
 	}
 
 	const workspaceFor = (id: DeliveryId, requested: string | null) => {
@@ -72,6 +93,8 @@ export const openRooms = async ({
 	};
 
 	return {
+		recoveries,
+		graces,
 		get: (id) => rooms.get(id),
 		create: async (user, request) => {
 			const decision = foundDelivery(user, request);
