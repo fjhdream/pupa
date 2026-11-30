@@ -4,14 +4,11 @@
 // (src/machine/run-machine.ts) with a fake agent, and posts messages on an
 // open-loop schedule.
 import { mkdtempSync } from "node:fs";
-import { Agent, request } from "node:http";
-import { createRequire } from "node:module";
-import type * as Net from "node:net";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RunStep } from "../../packages/contract/src/events.ts";
 import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
@@ -20,9 +17,10 @@ import {
 } from "../../packages/contract/src/version.ts";
 import { runMachine } from "../../src/machine/run-machine.ts";
 import { createLogger } from "../../src/runtime/log.ts";
-import type { AgentRunner } from "../../src/runtime/runner.ts";
+import { createFakeAgent } from "./agent.ts";
 import { createFeed, type Feed, type Stamp } from "./feed.ts";
 import { type Buckets, createHistogram } from "./histogram.ts";
+import { routeSockets } from "./sockets.ts";
 
 export type Seat = {
 	deliveryId: string;
@@ -121,7 +119,6 @@ export type WorkerStats = {
 };
 
 const now = () => performance.timeOrigin + performance.now();
-const net = createRequire(import.meta.url)("node:net") as typeof Net;
 
 let host = "127.0.0.1";
 let port = 8787;
@@ -135,37 +132,17 @@ const pickAddress = () => {
 	return address;
 };
 
-// runMachine uses fetch, which cannot choose a source address. Its
-// sockets come through net.connect, so this spreads them over the loopback
-// addresses (one address has about 16k ephemeral ports) and keeps them so
-// a drop can cut them. Feeds and posts pass their own createConnection.
-const connect = net.connect;
-const machineSockets = new Set<Net.Socket>();
-const spread = ((...args: Parameters<typeof net.connect>) => {
-	const [options] = args;
-	if (
-		addresses.length > 0 &&
-		typeof options === "object" &&
-		options !== null &&
-		(options as Net.TcpNetConnectOpts).localAddress === undefined
-	) {
-		(options as Net.TcpNetConnectOpts).localAddress = pickAddress();
-	}
-	const socket = connect(...args);
-	machineSockets.add(socket);
-	socket.once("close", () => machineSockets.delete(socket));
-	return socket;
-}) as typeof net.connect;
-net.connect = spread;
-net.createConnection = spread;
-const directConnection = ((...args: Parameters<typeof net.connect>) =>
-	connect(...args)) as typeof net.connect;
+const routes = routeSockets(pickAddress);
+const { machineSockets } = routes;
+// Each feed holds its socket for as long as it is open.
+const feedAgent = routes.directAgent();
 
 const measures = {
 	latency: {
 		message: createHistogram(),
 		step: createHistogram(),
 		reply: createHistogram(),
+		burst: createHistogram(),
 	} satisfies Record<Stamp, ReturnType<typeof createHistogram>>,
 	heartbeatGap: createHistogram(),
 	postResponse: createHistogram(),
@@ -236,7 +213,7 @@ const openFeeds = async (
 				...(localAddress === undefined ? {} : { localAddress }),
 			},
 			{
-				connect: directConnection,
+				agent: feedAgent,
 				browserRetryMs,
 				now,
 				latency: measures.latency,
@@ -251,33 +228,22 @@ const openFeeds = async (
 	return statuses;
 };
 
-// The fake agent. The message that mentions it says how many steps to
-// stream and how often: "steps=200 every=5".
-const fakeRunner =
-	(defaults: { steps: number; every: number }): AgentRunner =>
-	async (job, emit) => {
+let runnerDefaults = { steps: 20, every: 50 };
+const fakeAgent = createFakeAgent({
+	now,
+	defaults: () => runnerDefaults,
+	started: () => {
 		machines.jobs += 1;
 		machines.active += 1;
-		try {
-			const asked = job.prompt.slice(
-				job.prompt.lastIndexOf("Request to act on:"),
-			);
-			const steps = Number(/steps=(\d+)/.exec(asked)?.[1] ?? defaults.steps);
-			const every = Number(/every=(\d+)/.exec(asked)?.[1] ?? defaults.every);
-			for (let step = 0; step < steps; step += 1) {
-				await sleep(every, undefined, { signal: job.signal });
-				const note: RunStep = { kind: "note", text: `st=${now()};` };
-				emit(note);
-				machines.stepsEmitted += 1;
-			}
-			machines.results += 1;
-			return { reply: `rt=${now()}; done` };
-		} finally {
-			machines.active -= 1;
-		}
-	};
-
-let runnerDefaults = { steps: 20, every: 50 };
+	},
+	stepped: () => {
+		machines.stepsEmitted += 1;
+	},
+	finished: (replied) => {
+		machines.active -= 1;
+		if (replied) machines.results += 1;
+	},
+});
 
 const startMachines = async (tokens: readonly string[], perSecond: number) => {
 	const childrenDir = mkdtempSync(join(tmpdir(), "pupa-load-children-"));
@@ -306,7 +272,7 @@ const startMachines = async (tokens: readonly string[], perSecond: number) => {
 			serverUrl: `http://127.0.0.1:${port}`,
 			token,
 			workspaceDir,
-			runners: { "claude-code": fakeRunner(runnerDefaults) },
+			runners: { "claude-code": fakeAgent },
 			log,
 			signal: controller.signal,
 			probe: async () => readyReport(),
@@ -322,9 +288,7 @@ const startMachines = async (tokens: readonly string[], perSecond: number) => {
 	return machines.ready;
 };
 
-const keepAlive = new Agent({ keepAlive: true, maxSockets: 64 });
-keepAlive.createConnection = (options) =>
-	directConnection(options as Net.NetConnectOpts);
+const keepAlive = routes.directAgent({ keepAlive: true, maxSockets: 64 });
 
 const postMessage = (seat: Seat, body: string) =>
 	new Promise<{ status: number } | { network: true }>((resolve) => {
@@ -385,6 +349,12 @@ const say = async (seat: Seat, body: string, scheduled: number) => {
 };
 
 const postFor = async (job: Extract<WorkerRequest, { kind: "post" }>) => {
+	// A share of the rate with nowhere to post would silently go unsent.
+	if (job.perSecond > 0 && job.seats.length === 0) {
+		throw new Error(
+			`Asked to post ${job.perSecond} messages per second with no seats.`,
+		);
+	}
 	runnerDefaults = { steps: job.steps, every: job.stepEveryMs };
 	const endAt = performance.now() + job.seconds * 1000;
 	const pending = new Set<Promise<unknown>>();
@@ -452,6 +422,7 @@ const stats = (withTokens: boolean): WorkerStats => {
 			message: measures.latency.message.buckets(),
 			step: measures.latency.step.buckets(),
 			reply: measures.latency.reply.buckets(),
+			burst: measures.latency.burst.buckets(),
 		},
 		heartbeatGap: measures.heartbeatGap.buckets(),
 		posts: {

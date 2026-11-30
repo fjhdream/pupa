@@ -15,6 +15,7 @@ import {
 	paths,
 } from "../../packages/contract/src/web-api.ts";
 import type { Worker } from "./cluster.ts";
+import { split } from "./share.ts";
 import type { Seat } from "./worker.ts";
 
 const password = "load-test-password";
@@ -221,13 +222,14 @@ export const seedRooms = async (
 		return { deliveryId, cookies, machines };
 	});
 	// Machines connect from the worker that will also hold the room.
+	const held = split(built, workers.length);
 	await Promise.all(
 		workers.map((worker, index) =>
 			worker.ask({
 				kind: "machines-start",
-				tokens: built
-					.filter((_, room) => room % workers.length === index)
-					.flatMap((room) => room.machines.map((machine) => machine.token)),
+				tokens: (held[index] ?? []).flatMap((room) =>
+					room.machines.map((machine) => machine.token),
+				),
 				perSecond: machinesPerSecond / workers.length,
 			}),
 		),
