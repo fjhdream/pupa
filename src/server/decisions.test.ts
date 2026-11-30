@@ -1242,3 +1242,55 @@ test("a this-run thinking change stays on the run", () => {
 	assert.equal(still.agent.thinking?.effort, "medium");
 	assert.equal(still.agent.thinking?.ultracode, false);
 });
+
+test("nine mentioned agents still queue, and one override stays off the agent", () => {
+	let state = room;
+	const ids = [];
+	for (let index = 1; index <= 9; index += 1) {
+		const joined = joinAgent(state, `bot${index}`);
+		state = joined.state;
+		ids.push(joined.id);
+	}
+	const decision = postMessage(
+		state,
+		ana,
+		ids.map((_, index) => `@bot${index + 1}`).join(" "),
+		[],
+		[
+			{
+				agentId: ids[0],
+				thinking: {
+					runner: "claude-code",
+					effort: "xhigh",
+					ultracode: false,
+				},
+			},
+		],
+	);
+	assert.ok(decision.ok);
+	const queued = decision.events.filter((event) => event.kind === "run.queued");
+	assert.equal(queued.length, 9);
+	const first = queued[0];
+	assert.equal(first?.kind, "run.queued");
+	if (
+		first?.kind !== "run.queued" ||
+		first.run.thinking?.runner !== "claude-code"
+	) {
+		return;
+	}
+	assert.equal(first.run.thinking.effort, "xhigh");
+	for (const event of queued.slice(1)) {
+		assert.equal(event.kind, "run.queued");
+		if (
+			event.kind !== "run.queued" ||
+			event.run.thinking?.runner !== "claude-code"
+		) {
+			return;
+		}
+		assert.equal(event.run.thinking.effort, "medium");
+	}
+	const after = apply(state, decision.events);
+	const saved = after.members.find((member) => member.id === ids[0]);
+	assert.ok(saved?.kind === "agent" && saved.agent.runner === "claude-code");
+	assert.equal(saved.agent.thinking?.effort, "medium");
+});

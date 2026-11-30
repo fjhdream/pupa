@@ -8,7 +8,11 @@ import {
 	type MessageImage,
 } from "@pupa/contract/images.ts";
 import { parseMentions } from "@pupa/contract/mentions.ts";
-import { initialThinking, type Thinking } from "@pupa/contract/thinking.ts";
+import {
+	concreteThinking,
+	initialThinking,
+	type Thinking,
+} from "@pupa/contract/thinking.ts";
 import {
 	type ClipboardEvent,
 	type DragEvent,
@@ -144,6 +148,28 @@ export const Composer = ({
 		overrides.get(member.id) ??
 		member.agent.thinking ??
 		initialThinking(member.agent.runner, member.agent.model);
+	const changedThinking = mentioned.flatMap((member) => {
+		const override = overrides.get(member.id);
+		if (override === undefined) return [];
+		const saved = concreteThinking(
+			member.agent.runner,
+			member.agent.model,
+			member.agent.thinking,
+		);
+		const next = concreteThinking(
+			member.agent.runner,
+			member.agent.model,
+			override,
+		);
+		if (
+			saved === undefined ||
+			next === undefined ||
+			JSON.stringify(saved) === JSON.stringify(next)
+		) {
+			return [];
+		}
+		return [{ agentId: member.id, thinking: next }];
+	});
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
@@ -317,14 +343,7 @@ export const Composer = ({
 			result = await api.postMessage(deliveryId, {
 				body,
 				...(images.length > 0 ? { images } : {}),
-				...(mentioned.length > 0
-					? {
-							thinking: mentioned.map((member) => ({
-								agentId: member.id,
-								thinking: thinkingFor(member),
-							})),
-						}
-					: {}),
+				...(changedThinking.length > 0 ? { thinking: changedThinking } : {}),
 			});
 		} finally {
 			sendingRef.current = false;

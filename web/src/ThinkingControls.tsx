@@ -202,9 +202,17 @@ export const ThinkingControls = ({
 						<Choices
 							legend="service_tier"
 							name={`${name}-tier`}
-							options={[{ value: "fast", label: "fast" }]}
-							selected={thinking.serviceTier}
-							onChange={() => onChange({ ...thinking, serviceTier: "fast" })}
+							options={[
+								{ value: "off", label: "关" },
+								{ value: "fast", label: "fast" },
+							]}
+							selected={thinking.serviceTier === "fast" ? "fast" : "off"}
+							onChange={(value) =>
+								onChange({
+									...thinking,
+									serviceTier: value === "fast" ? "fast" : null,
+								})
+							}
 						/>
 					</Row>
 				)}

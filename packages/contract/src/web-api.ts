@@ -189,8 +189,9 @@ export const PostMessageRequest = z
 	.object({
 		body: z.string().trim().max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
-		// One entry per agent this message assigns. The value is this run's
-		// native settings. It does not change the agent.
+		// Present only when this assignment changes that agent's saved value.
+		// Absent entries keep the agent's saved thinking, or the verified
+		// official default, on the queued run. It does not change the agent.
 		thinking: z
 			.array(
 				z.object({
@@ -198,7 +199,6 @@ export const PostMessageRequest = z
 					thinking: Thinking,
 				}),
 			)
-			.max(8)
 			.optional(),
 	})
 	.refine(

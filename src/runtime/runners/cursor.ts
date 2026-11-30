@@ -170,12 +170,12 @@ export const createCursorTranscript = () => {
 	};
 };
 
-// Cursor's parameter page only documents `--model`. The changelog says a
-// Fast or high-effort slug keeps its parameters in print mode, and the
-// Agent SDK sets `reasoning_effort` and `fast` beside the id. No official
-// page spells the print-mode slug, and Grok 4.6's catalog id uses a
-// `cursor-` prefix that Grok 4.7 does not. Passing the base id leaves the
-// program on its own default instead of inventing a slug.
+// CLI 2026.11.22-e9042b2 `--help` says parameterized models accept a quoted
+// bracket override. Its only example is
+// claude-opus-4-8[context=1m,effort=high,fast=false]. `agent --list-models`
+// exits asking for authentication and prints no ids. The parameter page,
+// changelog, and model pages do not name a Grok 4.7, 4.6, 4.5, or
+// Composer 2.5 id that includes effort or Fast. The base id stays.
 export const cursorModelArgument = (model: RunRequest["model"]): string =>
 	model;
 
