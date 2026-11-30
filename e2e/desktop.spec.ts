@@ -314,6 +314,46 @@ test("the person chats in a room with Claude Code and Codex on this computer, an
 	await window.screenshot({ path: testInfo.outputPath("local-room.png") });
 });
 
+test("adding an agent shows the thinking rows and the saved label in the member list", async () => {
+	await window.goto(origin);
+	await createDeliveryHere(window, "思考");
+	await window
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const dialog = window.getByRole("dialog", { name: "添加 Agent" });
+	await dialog.getByRole("radio", { name: "Claude Code", exact: true }).check();
+	const here = dialog.getByRole("radio", { name: computerName, exact: true });
+	await expect(here).toBeChecked();
+	await expect(here).toHaveAccessibleDescription(/在线.*可以正常使用/);
+	await expect(dialog.getByRole("radio", { name: "服务器" })).toHaveCount(0);
+	await expect(dialog.getByText(/我同意交付里的所有人/)).toHaveCount(0);
+	const effort = dialog.getByRole("button", { name: /思考强度/ });
+	await expect(effort).toHaveAccessibleName("思考强度 medium");
+	await expect(
+		dialog.getByRole("button", { name: /超级编码/ }),
+	).toHaveAccessibleName("超级编码 off");
+	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
+	await effort.click();
+	await dialog.getByRole("radio", { name: "high", exact: true }).check();
+	await expect(effort).toHaveAccessibleName("思考强度 high");
+	await dialog.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(timeline(window).getByText("Claude 加入了交付")).toContainText(
+		`在「${computerName}」上运行`,
+	);
+	await window.getByRole("button", { name: /^成员（/ }).click();
+	const label = window
+		.getByRole("dialog", { name: "成员" })
+		.getByRole("listitem")
+		.filter({ hasText: "@claude" })
+		.locator(".thinking-label");
+	await expect(label).toHaveText("high");
+	await expect(
+		label.locator('path[d="M3.2 11a4.8 4.8 0 1 1 9.6 0"]'),
+	).toHaveCount(1);
+});
+
 test("the account menu shows the person's name, their machine and the theme, and no sign-out, password or users", async () => {
 	await window.goto(origin);
 	const account = await openAccountMenu(window);
