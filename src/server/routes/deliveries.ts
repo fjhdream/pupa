@@ -28,6 +28,7 @@ import {
 	type MachinePresence,
 } from "../../../packages/contract/src/programs.ts";
 import { humanOf } from "../../../packages/contract/src/room.ts";
+import { offersThinking } from "../../../packages/contract/src/thinking.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -574,7 +575,10 @@ export const deliveryRoutes = (
 							id: newId.run(),
 							agentId: run.agentId,
 							triggerMessageId: run.triggerMessageId,
-							...(run.thinking === undefined ? {} : { thinking: run.thinking }),
+							...(!offersThinking(agent.agent.runner) ||
+							run.thinking === undefined
+								? {}
+								: { thinking: run.thinking }),
 						},
 					},
 				];

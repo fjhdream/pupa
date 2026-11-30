@@ -41,28 +41,29 @@ export type Thinking = z.infer<typeof Thinking>;
 
 const claudeEffort = ["low", "medium", "high", "xhigh", "max"] as const;
 const codexEffort = ["low", "medium", "high", "xhigh", "max"] as const;
-const grokEffort = ["xhigh", "high", "medium", "low"] as const;
-const grok45Effort = ["high", "medium", "low"] as const;
 
 // Verified official defaults for the models Pupa can add, read 2026-11-30.
-// A model absent from this map has no verified default.
+// A model absent from this map has no verified default. Cursor is absent:
+// this version does not show or save its effort or Fast.
 const officialEffortByModel: Partial<Record<AgentModel, Effort>> = {
 	"claude-opus-5-5": "medium",
 	"claude-sonnet-5-5": "medium",
 	"claude-haiku-5-5": "medium",
 	"claude-fable-5-2": "medium",
 	"gpt-6.1-sol": "medium",
-	"grok-4.7": "high",
-	"grok-4.6": "high",
-	"grok-4.5": "high",
 };
 
 export const officialEffort = (model: AgentModel): Effort | null =>
 	officialEffortByModel[model] ?? null;
 
+// This version has no Cursor thinking section. Claude and Codex still do.
+export const offersThinking = (
+	runner: RunnerKind,
+): runner is Exclude<RunnerKind, "cursor"> => runner !== "cursor";
+
 export const effortOptions = (
 	runner: RunnerKind,
-	model: AgentModel,
+	_model: AgentModel,
 ): readonly Effort[] => {
 	switch (runner) {
 		case "claude-code":
@@ -70,9 +71,7 @@ export const effortOptions = (
 		case "codex":
 			return codexEffort;
 		case "cursor":
-			if (model === "composer-2.5") return [];
-			if (model === "grok-4.5") return grok45Effort;
-			return grokEffort;
+			return [];
 		default: {
 			const _exhaustive: never = runner;
 			return _exhaustive;
@@ -150,19 +149,15 @@ export const thinkingNotice = (
 
 // Switch models inside one program. An explicit tier the new model lacks
 // clears back to unset, so the row shows that model's official default, or
-// stays blank when none is verified. Composer 2.5 has no effort row, so
-// dropping the previous tier does not add a sentence.
+// stays blank when none is verified. Cursor has no thinking row this version.
 export const retargetThinking = (
 	current: Thinking,
 	previousModel: AgentModel,
 	nextModel: AgentModel,
 ): { thinking: Thinking; notice: string | null } => {
 	const options = effortOptions(current.runner, nextModel);
-	if (current.runner === "cursor" && options.length === 0) {
-		return {
-			thinking: { ...current, reasoningEffort: null },
-			notice: null,
-		};
+	if (current.runner === "cursor") {
+		return { thinking: current, notice: null };
 	}
 	const shown = shownEffort(previousModel, current);
 	if (shown !== null && !options.includes(shown)) {
@@ -171,13 +166,6 @@ export const retargetThinking = (
 			thinking: withEffort(current, null),
 			notice: thinkingNotice(shown, fallback),
 		};
-	}
-	if (
-		current.runner === "cursor" &&
-		current.reasoningEffort === null &&
-		options.length > 0
-	) {
-		return { thinking: current, notice: null };
 	}
 	return { thinking: current, notice: null };
 };
@@ -204,6 +192,7 @@ export const concreteThinking = (
 	model: AgentModel,
 	sent: Thinking | undefined,
 ): Thinking | undefined => {
+	if (runner === "cursor") return undefined;
 	const draft = sent ?? initialThinking(runner, model);
 	if (draft.runner !== runner) return undefined;
 	const resolved = resolvedThinking(model, draft);
@@ -215,6 +204,7 @@ export const thinkingLabel = (
 	thinking: Thinking | undefined,
 ): string | null => {
 	const value = thinking ?? initialThinking(runnerFor(model), model);
+	if (value.runner === "cursor") return null;
 	const parts: string[] = [];
 	const effort = shownEffort(model, value);
 	if (effort !== null && effortOptions(value.runner, model).includes(effort)) {
@@ -226,10 +216,6 @@ export const thinkingLabel = (
 			break;
 		case "codex":
 			if (value.serviceTier !== null) parts.push(value.serviceTier);
-			break;
-		case "cursor":
-			if (value.fast === true) parts.push("fast");
-			else if (value.fast === false) parts.push("标准速度");
 			break;
 		default: {
 			const _exhaustive: never = value;

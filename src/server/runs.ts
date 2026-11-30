@@ -173,7 +173,6 @@ export const createRunScheduler = ({
 						sandbox: permissions.sandbox,
 						force: permissions.force,
 					},
-					...(thinking?.runner === "cursor" ? { thinking } : {}),
 				};
 			}
 			default: {

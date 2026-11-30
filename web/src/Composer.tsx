@@ -11,6 +11,7 @@ import { parseMentions } from "@pupa/contract/mentions.ts";
 import {
 	concreteThinking,
 	initialThinking,
+	offersThinking,
 	type Thinking,
 } from "@pupa/contract/thinking.ts";
 import {
@@ -144,11 +145,15 @@ export const Composer = ({
 		const member = members.find((candidate) => candidate.id === id);
 		return member !== undefined && isAgent(member) ? [member] : [];
 	});
+	const adjustable = mentioned.filter((member) =>
+		offersThinking(member.agent.runner),
+	);
 	const thinkingFor = (member: AgentMember): Thinking =>
 		overrides.get(member.id) ??
 		member.agent.thinking ??
 		initialThinking(member.agent.runner, member.agent.model);
 	const changedThinking = mentioned.flatMap((member) => {
+		if (!offersThinking(member.agent.runner)) return [];
 		const override = overrides.get(member.id);
 		if (override === undefined) return [];
 		const saved = concreteThinking(
@@ -505,9 +510,9 @@ export const Composer = ({
 						)}
 					</div>
 				)}
-				{mentioned.length > 0 && (
+				{adjustable.length > 0 && (
 					<div className="mention-once">
-						{mentioned.map((member) => (
+						{adjustable.map((member) => (
 							<OnceControl
 								key={member.id}
 								member={member}

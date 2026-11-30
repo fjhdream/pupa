@@ -55,29 +55,27 @@ test("codex omits an unset effort and an unset service tier", () => {
 	assert.equal(args.includes("model_reasoning_effort=medium"), false);
 });
 
-test("cursor keeps the base model id", () => {
-	const request = {
+test("cursor passes only the base model id", () => {
+	const bare = cursorArgs(base("grok-4.7"));
+	assert.equal(cursorModelArgument("grok-4.7"), "grok-4.7");
+	assert.equal(bare[bare.indexOf("--model") + 1], "grok-4.7");
+	const stale = cursorArgs({
 		...base("grok-4.7"),
 		thinking: {
-			runner: "cursor" as const,
-			reasoningEffort: "xhigh" as const,
+			runner: "cursor",
+			reasoningEffort: "xhigh",
 			fast: true,
 		},
-	};
-	assert.equal(cursorModelArgument(request.model), "grok-4.7");
-	const args = cursorArgs(request);
-	assert.equal(args[args.indexOf("--model") + 1], "grok-4.7");
-	assert.equal(args.includes("--effort"), false);
-	assert.equal(args.includes("--fast"), false);
-	assert.equal(args.includes("reasoning_effort"), false);
+	});
+	assert.equal(stale[stale.indexOf("--model") + 1], "grok-4.7");
+	assert.equal(stale.includes("--effort"), false);
+	assert.equal(stale.includes("--fast"), false);
+	assert.equal(stale.includes("reasoning_effort"), false);
 	assert.equal(
-		args.some((arg) => arg !== "grok-4.7" && arg.includes("grok-4.7")),
+		stale.some((arg) => arg !== "grok-4.7" && arg.includes("grok-4.7")),
 		false,
 	);
-	const composer = cursorArgs({
-		...base("composer-2.5"),
-		thinking: { runner: "cursor", reasoningEffort: null, fast: true },
-	});
+	const composer = cursorArgs(base("composer-2.5"));
 	assert.equal(composer[composer.indexOf("--model") + 1], "composer-2.5");
 });
 

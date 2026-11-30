@@ -36,6 +36,7 @@ import {
 } from "../../packages/contract/src/room.ts";
 import {
 	concreteThinking,
+	offersThinking,
 	type Thinking,
 } from "../../packages/contract/src/thinking.ts";
 import type {
@@ -292,6 +293,47 @@ export const addAgent = (
 	if (state.members.some((member) => member.handle === request.handle)) {
 		return reject({ kind: "handle_taken", handle: request.handle });
 	}
+	if (request.runner === "cursor") {
+		const resolved = runPermissions({
+			runner: "cursor",
+			permissions: request.permissions,
+		});
+		const id = newId.member();
+		const agent = AgentConfig.safeParse({
+			runner: resolved.runner,
+			model: request.model,
+			host: placed.host,
+			permissions: {
+				sandbox: resolved.sandbox,
+				force: resolved.force,
+			},
+		});
+		if (!agent.success) {
+			return reject({
+				kind: "admin_only",
+				action: "place Codex or Cursor on the server",
+			});
+		}
+		if (loosensAccess(resolved) && request.acceptsRisk !== true) {
+			return reject({ kind: "risk_unconfirmed" });
+		}
+		return {
+			ok: true,
+			id,
+			events: [
+				{
+					kind: "member.joined",
+					member: {
+						id,
+						kind: "agent",
+						handle: request.handle,
+						displayName: request.displayName,
+						agent: agent.data,
+					},
+				},
+			],
+		};
+	}
 	const thinking = concreteThinking(
 		request.runner,
 		request.model,
@@ -342,28 +384,6 @@ export const addAgent = (
 						permissions: {
 							askForApproval: resolved.askForApproval,
 							sandbox: resolved.sandbox,
-						},
-						thinking,
-					},
-				};
-			}
-			case "cursor": {
-				if (thinking.runner !== "cursor") {
-					return reject({ kind: "thinking_mismatch" });
-				}
-				const resolved = runPermissions({
-					runner: "cursor",
-					permissions: request.permissions,
-				});
-				return {
-					loosened: loosensAccess(resolved),
-					agent: {
-						runner: resolved.runner,
-						model: request.model,
-						host: placed.host,
-						permissions: {
-							sandbox: resolved.sandbox,
-							force: resolved.force,
 						},
 						thinking,
 					},
@@ -455,6 +475,22 @@ export const postMessage = (
 		body.length === 0
 			? []
 			: agentIds.map((agentId) => {
+					const member = state.members.find(
+						(candidate) => candidate.id === agentId,
+					);
+					if (
+						member?.kind === "agent" &&
+						!offersThinking(member.agent.runner)
+					) {
+						return {
+							kind: "run.queued" as const,
+							run: {
+								id: newId.run(),
+								agentId,
+								triggerMessageId: id,
+							},
+						};
+					}
 					const snapshot = runThinking(state, agentId, thinking);
 					return snapshot === undefined
 						? undefined

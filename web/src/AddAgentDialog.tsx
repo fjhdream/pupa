@@ -313,7 +313,6 @@ export const AddAgentDialog = ({
 					model: chosen.data,
 					host: placement,
 					permissions: permissions.permissions,
-					...(thinking.runner === "cursor" ? { thinking } : {}),
 					...acceptsRisk,
 				}
 			: null;

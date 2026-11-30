@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentModel } from "./events.ts";
 import {
+	concreteThinking,
 	effortOptions,
 	initialThinking,
+	offersThinking,
 	officialEffort,
 	resolvedThinking,
 	retargetThinking,
@@ -22,14 +24,14 @@ test("verified official defaults are the only preselected efforts", () => {
 		"gpt-6.1-sol",
 	] as const satisfies readonly AgentModel[];
 	for (const model of medium) assert.equal(officialEffort(model), "medium");
-	for (const model of ["grok-4.7", "grok-4.6", "grok-4.5"] as const) {
-		assert.equal(officialEffort(model), "high");
-	}
 	for (const model of [
 		"gpt-6.2-sol",
 		"gpt-6.1-terra",
 		"gpt-6-sol",
 		"gpt-6-luna",
+		"grok-4.7",
+		"grok-4.6",
+		"grok-4.5",
 		"composer-2.5",
 	] as const) {
 		assert.equal(officialEffort(model), null);
@@ -49,20 +51,17 @@ test("an unset effort shows the official default and stays blank without one", (
 		"medium",
 	);
 
-	const grok = initialThinking("cursor", "grok-4.7");
-	assert.equal(thinkingLabel("grok-4.7", grok), "high");
-	assert.equal(
-		thinkingLabel("grok-4.7", {
-			runner: "cursor",
-			reasoningEffort: null,
-			fast: true,
-		}),
-		"high · fast",
-	);
-	assert.equal(
-		thinkingLabel("composer-2.5", initialThinking("cursor", "composer-2.5")),
-		null,
-	);
+	for (const model of ["grok-4.7", "grok-4.5", "composer-2.5"] as const) {
+		assert.equal(thinkingLabel(model, initialThinking("cursor", model)), null);
+		assert.equal(
+			thinkingLabel(model, {
+				runner: "cursor",
+				reasoningEffort: "xhigh",
+				fast: true,
+			}),
+			null,
+		);
+	}
 });
 
 test("each program keeps its own option names", () => {
@@ -80,33 +79,27 @@ test("each program keeps its own option names", () => {
 		"xhigh",
 		"max",
 	]);
-	assert.deepEqual(effortOptions("cursor", "grok-4.7"), [
-		"xhigh",
-		"high",
-		"medium",
-		"low",
-	]);
-	assert.deepEqual(effortOptions("cursor", "grok-4.5"), [
-		"high",
-		"medium",
-		"low",
-	]);
+	assert.deepEqual(effortOptions("cursor", "grok-4.7"), []);
+	assert.deepEqual(effortOptions("cursor", "grok-4.5"), []);
 	assert.deepEqual(effortOptions("cursor", "composer-2.5"), []);
+	assert.equal(offersThinking("claude-code"), true);
+	assert.equal(offersThinking("codex"), true);
+	assert.equal(offersThinking("cursor"), false);
 });
 
-test("a missing tier returns to the new model's official default", () => {
+test("cursor model switches do not invent a thinking notice", () => {
 	const current = {
 		runner: "cursor" as const,
 		reasoningEffort: "xhigh" as const,
 		fast: true,
 	};
 	const next = retargetThinking(current, "grok-4.7", "grok-4.5");
-	assert.equal(next.thinking.runner, "cursor");
-	if (next.thinking.runner !== "cursor") return;
-	assert.equal(next.thinking.reasoningEffort, null);
-	assert.equal(next.thinking.fast, true);
-	assert.equal(next.notice, "这个模型没有 xhigh，已回到 high。");
-	assert.equal(shownEffort("grok-4.5", next.thinking), "high");
+	assert.equal(next.notice, null);
+	assert.equal(thinkingLabel("grok-4.5", next.thinking), null);
+	assert.equal(
+		retargetThinking(current, "grok-4.7", "composer-2.5").notice,
+		null,
+	);
 });
 
 test("an unset effort follows the new model's official default", () => {
@@ -118,19 +111,6 @@ test("an unset effort follows the new model's official default", () => {
 	assert.equal(next.thinking.modelReasoningEffort, null);
 	assert.equal(shownEffort("gpt-6.2-sol", next.thinking), null);
 	assert.equal(thinkingNotice("xhigh", null), "这个模型没有 xhigh。");
-});
-
-test("composer drops effort without a sentence", () => {
-	const next = retargetThinking(
-		{ runner: "cursor", reasoningEffort: "xhigh", fast: null },
-		"grok-4.7",
-		"composer-2.5",
-	);
-	assert.equal(next.notice, null);
-	assert.equal(next.thinking.runner, "cursor");
-	if (next.thinking.runner !== "cursor") return;
-	assert.equal(next.thinking.reasoningEffort, null);
-	assert.equal(thinkingLabel("composer-2.5", next.thinking), null);
 });
 
 test("saving resolves the shown effort and rejects a tier the model lacks", () => {
@@ -146,12 +126,16 @@ test("saving resolves the shown effort and rejects a tier the model lacks", () =
 	assert.equal(blank.runner === "codex" && blank.modelReasoningEffort, null);
 	assert.equal(thinkingFits("gpt-6.2-sol", blank), true);
 	assert.equal(
-		thinkingFits("grok-4.5", {
+		concreteThinking("cursor", "grok-4.7", {
 			runner: "cursor",
 			reasoningEffort: "xhigh",
 			fast: true,
 		}),
-		false,
+		undefined,
+	);
+	assert.equal(
+		concreteThinking("cursor", "composer-2.5", undefined),
+		undefined,
 	);
 });
 

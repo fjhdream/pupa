@@ -99,9 +99,6 @@ export const ThinkingMark = ({
 const effortValue = (model: AgentModel, thinking: Thinking): string =>
 	shownEffort(model, thinking) ?? "";
 
-const fastValue = (fast: boolean | null) =>
-	fast === true ? "fast" : fast === false ? "标准速度" : "";
-
 export const ThinkingControls = ({
 	model,
 	thinking,
@@ -120,6 +117,7 @@ export const ThinkingControls = ({
 	heading?: string;
 }) => {
 	const name = useId();
+	if (thinking.runner === "cursor") return null;
 	const toggle = (row: string) => onOpen(open === row ? null : row);
 	const efforts = effortOptions(thinking.runner, model).map((value) => ({
 		value,
@@ -133,10 +131,6 @@ export const ThinkingControls = ({
 				return;
 			case "codex":
 				onChange({ ...thinking, modelReasoningEffort: effort });
-				return;
-			case "cursor":
-				if (effort === "max") return;
-				onChange({ ...thinking, reasoningEffort: effort });
 				return;
 			default: {
 				const _exhaustive: never = thinking;
@@ -154,9 +148,7 @@ export const ThinkingControls = ({
 						name={
 							thinking.runner === "claude-code"
 								? "--effort"
-								: thinking.runner === "codex"
-									? "model_reasoning_effort"
-									: "reasoning_effort"
+								: "model_reasoning_effort"
 						}
 						value={effortValue(model, thinking)}
 						open={open === "effort"}
@@ -212,29 +204,6 @@ export const ThinkingControls = ({
 									...thinking,
 									serviceTier: value === "fast" ? "fast" : null,
 								})
-							}
-						/>
-					</Row>
-				)}
-				{thinking.runner === "cursor" && (
-					<Row
-						name="fast"
-						value={fastValue(thinking.fast)}
-						open={open === "fast"}
-						onToggle={() => toggle("fast")}
-					>
-						<Choices
-							legend="fast"
-							name={`${name}-fast`}
-							options={[
-								{ value: "off", label: "标准速度" },
-								{ value: "on", label: "fast" },
-							]}
-							selected={
-								thinking.fast === null ? null : thinking.fast ? "on" : "off"
-							}
-							onChange={(value) =>
-								onChange({ ...thinking, fast: value === "on" })
 							}
 						/>
 					</Row>

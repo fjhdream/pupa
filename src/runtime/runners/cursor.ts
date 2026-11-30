@@ -170,9 +170,10 @@ export const createCursorTranscript = () => {
 	};
 };
 
-// This version does not pass Cursor effort or Fast. The page still shows
-// and saves them. A later version passes them with an official model id.
-// Do not invent a hyphen or bracket id, and do not add a separate flag.
+// This version does not show or save Cursor effort or Fast, and it does
+// not pass them. The run passes only the base model id. A later version
+// can pass them with an official model id. Do not invent a hyphen or
+// bracket id, and do not add a separate flag.
 export const cursorModelArgument = (model: RunRequest["model"]): string =>
 	model;
 

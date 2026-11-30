@@ -11,6 +11,7 @@ import { type MemberId, newId } from "../../packages/contract/src/ids.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
+	defaultCursorPermissions,
 } from "../../packages/contract/src/permissions.ts";
 import {
 	emptyRoom,
@@ -1243,7 +1244,7 @@ test("a this-run thinking change stays on the run", () => {
 	assert.equal(still.agent.thinking?.ultracode, false);
 });
 
-test("cursor thinking is saved on the agent and on the queued run", () => {
+test("cursor add and mention do not store thinking", () => {
 	const machine = {
 		id: newId.machine(),
 		ownerId: anaUser.id,
@@ -1277,24 +1278,24 @@ test("cursor thinking is saved on the agent and on the queued run", () => {
 	if (joined?.kind !== "member.joined" || joined.member.kind !== "agent") {
 		return;
 	}
-	assert.equal(joined.member.agent.runner, "cursor");
-	if (joined.member.agent.runner !== "cursor") return;
-	assert.deepEqual(joined.member.agent.thinking, {
+	assert.deepEqual(joined.member.agent, {
 		runner: "cursor",
-		reasoningEffort: "xhigh",
-		fast: true,
+		model: "grok-4.7",
+		host: {
+			kind: "machine",
+			machineId: machine.id,
+			machineName: "laptop",
+		},
+		permissions: defaultCursorPermissions,
 	});
+	assert.equal(joined.member.agent.thinking, undefined);
 	const state = apply(room, added.events);
 	const kept = postMessage(state, ana, "@cursor look");
 	assert.ok(kept.ok);
 	const queued = kept.events.find((event) => event.kind === "run.queued");
 	assert.equal(queued?.kind, "run.queued");
 	if (queued?.kind !== "run.queued") return;
-	assert.deepEqual(queued.run.thinking, {
-		runner: "cursor",
-		reasoningEffort: "xhigh",
-		fast: true,
-	});
+	assert.equal(queued.run.thinking, undefined);
 	const changed = postMessage(
 		state,
 		ana,
@@ -1311,19 +1312,7 @@ test("cursor thinking is saved on the agent and on the queued run", () => {
 	const override = changed.events.find((event) => event.kind === "run.queued");
 	assert.equal(override?.kind, "run.queued");
 	if (override?.kind !== "run.queued") return;
-	assert.deepEqual(override.run.thinking, {
-		runner: "cursor",
-		reasoningEffort: "low",
-		fast: false,
-	});
-	const after = apply(state, changed.events);
-	const still = after.members.find((member) => member.id === joined.member.id);
-	assert.ok(still?.kind === "agent" && still.agent.runner === "cursor");
-	assert.deepEqual(still.agent.thinking, {
-		runner: "cursor",
-		reasoningEffort: "xhigh",
-		fast: true,
-	});
+	assert.equal(override.run.thinking, undefined);
 });
 
 test("nine mentioned agents still queue, and one override stays off the agent", () => {
