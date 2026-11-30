@@ -106,8 +106,13 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 	);
 	assert.match(
 		systemPrompt,
+		/Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory/,
+	);
+	assert.match(
+		systemPrompt,
 		/They can read paths outside the home directory and the data directory, and paths opened with --allow-read/,
 	);
+	assert.doesNotMatch(systemPrompt, /cannot write outside/);
 	assert.match(
 		systemPrompt,
 		/ask the human to create a new delivery whose workspace is that repository/,

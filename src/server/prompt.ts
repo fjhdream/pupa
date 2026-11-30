@@ -121,7 +121,7 @@ const workspaceGuidance = (agent: AgentMember): string[] => [
 	"Your working directory is this delivery's workspace.",
 	...(agent.agent.runner === "claude-code"
 		? [
-				"File tools stay inside that directory for every permission mode, including bypassPermissions. Shell commands still cannot write outside it. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
+				"File tools stay inside that directory for every permission mode, including bypassPermissions. Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
 			]
 		: []),
 	"If the repository is not in that directory, say so and ask the human to create a new delivery whose workspace is that repository. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.",

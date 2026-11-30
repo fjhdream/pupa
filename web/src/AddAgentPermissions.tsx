@@ -645,7 +645,9 @@ export const AddAgentPermissions = ({
 												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
 												<code>bypassPermissions</code>{" "}
 												后，本来要询问的操作不再询问。文件工具仍然只能用工作目录里的路径，这项不受这个选项影响。shell
-												命令写不出工作目录，但读得到主目录和数据目录以外的路径，也读得到这里填的{" "}
+												命令还能写 Pupa 给这个工作目录的临时目录，以及 Claude
+												Code 自己的临时目录。shell
+												命令读得到主目录和数据目录以外的路径，也读得到这里填的{" "}
 												<code>--allow-read</code>
 												{
 													"。已有交付的工作目录不能改。要在别的仓库里改代码，新建一个交付，把工作目录填成那个仓库。"
