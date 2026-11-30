@@ -1,6 +1,13 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
-import { type MouseEvent, useId, useRef, useState } from "react";
+import {
+	type MouseEvent,
+	type ReactNode,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
@@ -9,8 +16,11 @@ import {
 	ChevronIcon,
 	KeyIcon,
 	LaptopIcon,
+	MonitorIcon,
+	MoonIcon,
 	PlusIcon,
 	SignOutIcon,
+	SunIcon,
 	UsersIcon,
 } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
@@ -42,15 +52,57 @@ const themeLabels: Record<ThemeChoice, string> = {
 	dark: "夜间",
 };
 
+const themeIcons: Record<ThemeChoice, ReactNode> = {
+	system: <MonitorIcon />,
+	light: <SunIcon />,
+	dark: <MoonIcon />,
+};
+
 const ThemePicker = () => {
 	const current = useThemeChoice();
 	const name = useId();
+	const track = useRef<HTMLDivElement>(null);
+	const thumb = useRef<HTMLSpanElement>(null);
+
+	// The chosen option sets the thumb's place and width, so the thumb can
+	// slide between options of different widths. The menu starts hidden, so
+	// the observer places it once the options have a size, without sliding.
+	useLayoutEffect(() => {
+		const options = track.current;
+		const marker = thumb.current;
+		if (options === null || marker === null) return;
+		const place = () => {
+			const chosen = options.querySelector<HTMLElement>(
+				`[data-theme-choice="${current}"]`,
+			);
+			// A hidden menu has no size; keep the last place until it shows.
+			if (chosen === null || chosen.offsetWidth === 0) return;
+			const first = marker.offsetWidth === 0;
+			if (first) marker.style.transition = "none";
+			marker.style.translate = `${chosen.offsetLeft}px 0`;
+			marker.style.width = `${chosen.offsetWidth}px`;
+			if (first) {
+				marker.getBoundingClientRect();
+				marker.style.transition = "";
+			}
+		};
+		place();
+		const observer = new ResizeObserver(place);
+		for (const option of options.children) observer.observe(option);
+		return () => observer.disconnect();
+	}, [current]);
+
 	return (
 		<fieldset className="theme-picker">
 			<legend className="theme-picker-label">外观</legend>
-			<div className="segmented">
+			<div className="segmented" ref={track}>
+				<span className="segmented-thumb" ref={thumb} aria-hidden="true" />
 				{themeChoices.map((choice) => (
-					<label key={choice} className="segmented-option">
+					<label
+						key={choice}
+						className="segmented-option"
+						data-theme-choice={choice}
+					>
 						<input
 							type="radio"
 							name={name}
@@ -58,6 +110,7 @@ const ThemePicker = () => {
 							checked={choice === current}
 							onChange={() => chooseTheme(choice)}
 						/>
+						{themeIcons[choice]}
 						{themeLabels[choice]}
 					</label>
 				))}

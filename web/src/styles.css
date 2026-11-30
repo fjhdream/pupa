@@ -41,6 +41,9 @@
 	--danger-soft: #fdf0f0;
 	--warning: #8a5a00;
 	--warning-soft: #fff6df;
+	--theme-system: var(--accent);
+	--theme-light: #c76a06;
+	--theme-dark: #6a4bd6;
 
 	--shadow-sm: 0 1px 2px rgb(0 0 0 / 5%);
 	--shadow-pop: 0 10px 28px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 8%);
@@ -77,6 +80,8 @@
 	--accent-fill-hover: #5274ea;
 	--accent-soft: rgb(110 140 255 / 14%);
 	--accent-ring: rgb(110 140 255 / 30%);
+	--theme-light: #f0a742;
+	--theme-dark: #a58cff;
 
 	--agent: #ec9874;
 	--agent-fill: #c96442;
@@ -513,12 +518,14 @@ a.button {
 
 .theme-picker-label {
 	float: left;
+	white-space: nowrap;
 	padding: 0;
 	color: var(--text-muted);
 	font-size: 13px;
 }
 
 .segmented {
+	position: relative;
 	display: flex;
 	gap: 2px;
 	padding: 2px;
@@ -526,14 +533,39 @@ a.button {
 	background: var(--surface-sunken);
 }
 
+.segmented-thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	width: 0;
+	border-radius: 4px;
+	background: var(--surface-raised);
+	box-shadow: var(--shadow-sm);
+	transition:
+		translate var(--duration) cubic-bezier(0.3, 1.2, 0.5, 1),
+		width var(--duration) cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+
 .segmented-option {
 	position: relative;
-	padding: 3px 8px;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 3px 5px 3px 4px;
 	border-radius: 4px;
 	color: var(--text-muted);
 	font-size: 12px;
 	white-space: nowrap;
 	cursor: pointer;
+	transition: color var(--duration-fast);
+}
+
+.segmented-option .icon {
+	width: 12px;
+	height: 12px;
+	flex: none;
+	transition: color var(--duration-fast);
 }
 
 .segmented-option input {
@@ -547,14 +579,40 @@ a.button {
 }
 
 .segmented-option:has(:checked) {
-	background: var(--surface-raised);
-	box-shadow: var(--shadow-sm);
 	color: var(--text);
+}
+
+.segmented-option:has(:checked) .icon {
+	animation: segmented-pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.segmented-option[data-theme-choice="system"]:has(:checked) .icon {
+	color: var(--theme-system);
+}
+
+.segmented-option[data-theme-choice="light"]:has(:checked) .icon {
+	color: var(--theme-light);
+}
+
+.segmented-option[data-theme-choice="dark"]:has(:checked) .icon {
+	color: var(--theme-dark);
 }
 
 .segmented-option:has(:focus-visible) {
 	outline: 2px solid var(--accent-ring);
 	outline-offset: 1px;
+}
+
+@keyframes segmented-pop {
+	from {
+		scale: 0.6;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.segmented-option:has(:checked) .icon {
+		animation: none;
+	}
 }
 
 .account-error {

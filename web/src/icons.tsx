@@ -93,6 +93,26 @@ export const LaptopIcon = () => (
 	</Icon>
 );
 
+export const MonitorIcon = () => (
+	<Icon>
+		<rect x="2" y="2.75" width="12" height="8.5" rx="1.5" />
+		<path d="M6 13.5h4M8 11.25v2.25" />
+	</Icon>
+);
+
+export const SunIcon = () => (
+	<Icon>
+		<circle cx="8" cy="8" r="2.75" />
+		<path d="M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
+	</Icon>
+);
+
+export const MoonIcon = () => (
+	<Icon>
+		<path d="M13.25 9.6A5.5 5.5 0 1 1 6.4 2.75a4.5 4.5 0 0 0 6.85 6.85Z" />
+	</Icon>
+);
+
 export const TerminalIcon = () => (
 	<Icon>
 		<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
