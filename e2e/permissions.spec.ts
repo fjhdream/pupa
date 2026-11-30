@@ -55,6 +55,8 @@ test("adding an agent configures that program's own flags", async ({
 
 	await permissions.getByRole("radio", { name: /bypassPermissions/ }).check();
 	await expect(dialog).toContainText("这是高风险选项");
+	await expect(dialog).toContainText("不受这个选项影响");
+	await expect(dialog).not.toContainText("安全检查会被跳过");
 	await expect(dialog).toContainText(
 		"会影响到这个交付里所有能 @ 这个 Agent 的人，包括以后加入的人",
 	);
