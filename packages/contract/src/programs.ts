@@ -124,3 +124,7 @@ export const blocksMention = (
 	admission: Admission,
 ): admission is BlockedAdmission =>
 	admission.kind !== "ready" && admission.mentionable !== true;
+
+export const blocksImageMention = (
+	admission: Admission,
+): admission is BlockedAdmission => admission.kind !== "ready";

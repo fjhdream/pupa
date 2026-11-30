@@ -14,9 +14,7 @@ export const firstMentionBlock = (
 	return null;
 };
 
-// The page can only refuse what it already knows. Grace and an old machine
-// contract are still refused by the server.
-export const imageMentionBlock = (
+export const previewImageMentionBlock = (
 	body: string,
 	members: readonly Member[],
 	blocked: ReadonlyMap<string, { hint: string }>,

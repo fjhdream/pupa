@@ -1,13 +1,14 @@
 import type { Member } from "../../packages/contract/src/events.ts";
 import type { MachineId } from "../../packages/contract/src/ids.ts";
 import {
-	imageContract,
 	imageSentences,
+	imagesSince,
 	seesImages,
 } from "../../packages/contract/src/images.ts";
 import { parseMentions } from "../../packages/contract/src/mentions.ts";
 import {
 	type Admission,
+	blocksImageMention,
 	blocksMention,
 } from "../../packages/contract/src/programs.ts";
 import {
@@ -16,7 +17,7 @@ import {
 	version,
 } from "../../packages/contract/src/version.ts";
 
-const imagesAt = version(imageContract);
+const imagesAt = version(imagesSince);
 
 export const mentionBlock = (
 	members: readonly Member[],
@@ -32,8 +33,6 @@ export const mentionBlock = (
 	return null;
 };
 
-// An image post refuses every mentioned agent that cannot take the images,
-// including one that text could still mention during the grace period.
 export const imageMentionBlock = (
 	members: readonly Member[],
 	body: string,
@@ -44,7 +43,7 @@ export const imageMentionBlock = (
 		const member = members.find((candidate) => candidate.id === id);
 		if (member?.kind !== "agent") continue;
 		const admission = admissions.get(id);
-		if (admission !== undefined && admission.kind !== "ready") {
+		if (admission !== undefined && blocksImageMention(admission)) {
 			return admission.hint;
 		}
 		if (!seesImages(member.agent.model)) {

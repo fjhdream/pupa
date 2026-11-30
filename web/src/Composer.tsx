@@ -27,7 +27,10 @@ import {
 	RetryIcon,
 	SendIcon,
 } from "./icons.tsx";
-import { firstMentionBlock, imageMentionBlock } from "./mention-block.ts";
+import {
+	firstMentionBlock,
+	previewImageMentionBlock,
+} from "./mention-block.ts";
 import {
 	type Dismissal,
 	insertMention,
@@ -112,7 +115,7 @@ export const Composer = ({
 	const uploading = draft.some((item) => item.status === "uploading");
 	const block =
 		ready.length > 0
-			? imageMentionBlock(text, members, blocked)
+			? previewImageMentionBlock(text, members, blocked)
 			: firstMentionBlock(text, members, blocked);
 	const canSend =
 		(text.trim() !== "" || ready.length > 0) &&

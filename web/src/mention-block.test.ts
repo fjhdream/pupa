@@ -7,7 +7,10 @@ import {
 	defaultClaudePermissions,
 	defaultCursorPermissions,
 } from "@pupa/contract/permissions.ts";
-import { firstMentionBlock, imageMentionBlock } from "./mention-block.ts";
+import {
+	firstMentionBlock,
+	previewImageMentionBlock,
+} from "./mention-block.ts";
 
 const human = (handle: string): Member => ({
 	id: newId.member(),
@@ -70,7 +73,7 @@ test("a draft with images refuses a blocked agent and a model that cannot see th
 	};
 	const members = [claude, composer];
 	assert.equal(
-		imageMentionBlock(
+		previewImageMentionBlock(
 			"@claude 看图",
 			members,
 			new Map([[claude.id, { hint: "正在检查。" }]]),
@@ -78,9 +81,12 @@ test("a draft with images refuses a blocked agent and a model that cannot see th
 		"正在检查。",
 	);
 	assert.equal(
-		imageMentionBlock("@composer 看图", members, new Map()),
+		previewImageMentionBlock("@composer 看图", members, new Map()),
 		imageSentences.model("Composer"),
 	);
-	assert.equal(imageMentionBlock("@claude 看图", members, new Map()), null);
+	assert.equal(
+		previewImageMentionBlock("@claude 看图", members, new Map()),
+		null,
+	);
 	assert.equal(firstMentionBlock("@composer 只写字", members, new Map()), null);
 });

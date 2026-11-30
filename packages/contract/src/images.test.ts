@@ -73,4 +73,6 @@ test("an image name drops line breaks and path separators", () => {
 	assert.equal(cleanImageName("   "), "图片");
 	assert.equal(imageNameFromHeader(undefined), "图片");
 	assert.equal(imageNameFromHeader(encodeURIComponent("顶栏.png")), "顶栏.png");
+	assert.equal(imageNameFromHeader("100%"), "100%");
+	assert.equal(imageNameFromHeader("%"), "%");
 });

@@ -7,8 +7,7 @@ export const imageLimits = {
 	maxBytes: 10 * 1024 * 1024,
 } as const;
 
-// The first machine and page contract that carries image metadata.
-export const imageContract = "1.6.0";
+export const imagesSince = "1.6.0";
 
 export const imageNameHeader = "x-pupa-image-name";
 
@@ -30,9 +29,23 @@ export const MessageImage = z
 	.strict();
 export type MessageImage = z.infer<typeof MessageImage>;
 
-// composer-2.5 has no vision (Cursor staff, 2026-07-02). Every other catalog model accepts images.
-export const seesImages = (model: AgentModel): boolean =>
-	model !== "composer-2.5";
+const vision = {
+	"claude-opus-5-5": true,
+	"claude-sonnet-5-5": true,
+	"claude-haiku-5-5": true,
+	"claude-fable-5-2": true,
+	"gpt-6.2-sol": true,
+	"gpt-6.1-sol": true,
+	"gpt-6.1-terra": true,
+	"gpt-6-sol": true,
+	"gpt-6-luna": true,
+	"grok-4.7": true,
+	"grok-4.6": true,
+	"grok-4.5": true,
+	"composer-2.5": false,
+} as const satisfies Record<AgentModel, boolean>;
+
+export const seesImages = (model: AgentModel): boolean => vision[model];
 
 export const imagesOf = (message: {
 	images?: readonly MessageImage[] | undefined;
@@ -46,19 +59,17 @@ export const cleanImageName = (raw: string | undefined): string => {
 	return limited === "" ? "图片" : limited;
 };
 
-// The page percent-encodes the name so a non-Latin filename survives a header.
-export const imageNameFromHeader = (header: string | undefined): string => {
-	if (header === undefined) return cleanImageName(undefined);
-	let text = header;
-	if (text.includes("%")) {
-		try {
-			text = decodeURIComponent(text);
-		} catch {
-			// The header was not percent-encoded.
-		}
+const percentDecoded = (header: string): string => {
+	try {
+		return decodeURIComponent(header);
+	} catch (error) {
+		if (error instanceof URIError) return header;
+		throw error;
 	}
-	return cleanImageName(text);
 };
+
+export const imageNameFromHeader = (header: string | undefined): string =>
+	cleanImageName(header === undefined ? undefined : percentDecoded(header));
 
 export const imageSentences = {
 	type: (name: string) =>
