@@ -41,14 +41,14 @@ test("verified official defaults are the only preselected efforts", () => {
 test("an unset effort shows the official default and stays blank without one", () => {
 	const claude = initialThinking("claude-code", "claude-opus-5-5");
 	assert.equal(shownEffort("claude-opus-5-5", claude), "medium");
-	assert.equal(thinkingLabel("claude-opus-5-5", claude), "medium");
+	assert.equal(thinkingLabel("claude-opus-5-5", claude), "中");
 
 	const sol = initialThinking("codex", "gpt-6.2-sol");
 	assert.equal(shownEffort("gpt-6.2-sol", sol), null);
 	assert.equal(thinkingLabel("gpt-6.2-sol", sol), null);
 	assert.equal(
 		thinkingLabel("gpt-6.1-sol", initialThinking("codex", "gpt-6.1-sol")),
-		"medium",
+		"中",
 	);
 	assert.equal(
 		thinkingLabel("gpt-6.2-sol", {
@@ -56,7 +56,7 @@ test("an unset effort shows the official default and stays blank without one", (
 			modelReasoningEffort: null,
 			serviceTier: "ultrafast",
 		}),
-		"ultrafast",
+		"极速",
 	);
 	assert.equal(
 		thinkingLabel("gpt-6.1-sol", {
@@ -64,7 +64,7 @@ test("an unset effort shows the official default and stays blank without one", (
 			modelReasoningEffort: null,
 			serviceTier: "fast",
 		}),
-		"medium · fast",
+		"中 · 快速",
 	);
 
 	for (const model of ["grok-4.7", "grok-4.5", "composer-2.5"] as const) {
@@ -126,7 +126,11 @@ test("an unset effort follows the new model's official default", () => {
 	if (next.thinking.runner !== "codex") return;
 	assert.equal(next.thinking.modelReasoningEffort, null);
 	assert.equal(shownEffort("gpt-6.2-sol", next.thinking), null);
-	assert.equal(thinkingNotice("xhigh", null), "这个模型没有 xhigh。");
+	assert.equal(thinkingNotice("xhigh", null), "这个模型没有极高。");
+	assert.equal(
+		thinkingNotice("xhigh", "medium"),
+		"这个模型没有极高，已回到中。",
+	);
 });
 
 test("saving resolves the shown effort and rejects a tier the model lacks", () => {
@@ -164,6 +168,6 @@ test("ultracode is a separate flag and stays off until chosen", () => {
 			effort: "xhigh",
 			ultracode: true,
 		}),
-		"xhigh · ultracode",
+		"极高 · 超级编码",
 	);
 });

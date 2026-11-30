@@ -2296,7 +2296,7 @@ textarea.input {
 .thinking-label {
 	display: inline-flex;
 	align-items: center;
-	gap: 3px;
+	gap: 0;
 	color: var(--text-muted);
 	font-size: 12px;
 	white-space: nowrap;
@@ -3400,8 +3400,21 @@ fieldset.field > legend {
 	transition: transform var(--duration-fast) ease;
 }
 
-.perm-row[aria-expanded="true"] .icon {
+.perm-row[aria-expanded="true"] > .icon {
 	transform: rotate(180deg);
+}
+
+.thinking-name,
+.thinking-value,
+.thinking-choice {
+	font-family: var(--font-sans);
+}
+
+.thinking-choice,
+.thinking-part {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 }
 
 .perm-options {

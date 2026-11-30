@@ -144,13 +144,41 @@ export const shownEffort = (
 	thinking: Thinking,
 ): Effort | null => effortOf(thinking) ?? officialEffort(model);
 
+export const effortText: Record<Effort, string> = {
+	low: "低",
+	medium: "中",
+	high: "高",
+	xhigh: "极高",
+	max: "最大",
+};
+
+export const serviceTierText: Record<ServiceTier, string> = {
+	fast: "快速",
+	ultrafast: "极速",
+};
+
+export const thinkingRows = {
+	effort: "思考强度",
+	speed: "速度",
+	ultracode: "超级编码",
+} as const;
+
+export const offText = "关";
+
+export type ThinkingMarkKind = "effort" | "speed" | "ultracode";
+
+export type ThinkingMarkPart = {
+	kind: ThinkingMarkKind;
+	text: string;
+};
+
 export const thinkingNotice = (
-	missing: string,
+	missing: Effort,
 	fallback: Effort | null,
 ): string =>
 	fallback === null
-		? `这个模型没有 ${missing}。`
-		: `这个模型没有 ${missing}，已回到 ${fallback}。`;
+		? `这个模型没有${effortText[missing]}。`
+		: `这个模型没有${effortText[missing]}，已回到${effortText[fallback]}。`;
 
 // Switch models inside one program. An explicit tier the new model lacks
 // clears back to unset, so the row shows that model's official default, or
@@ -204,30 +232,45 @@ export const concreteThinking = (
 	return thinkingFits(model, resolved) ? resolved : undefined;
 };
 
-export const thinkingLabel = (
+export const thinkingMarks = (
 	model: AgentModel,
 	thinking: Thinking | undefined,
-): string | null => {
+): ThinkingMarkPart[] => {
 	const value = thinking ?? initialThinking(runnerFor(model), model);
-	if (value.runner === "cursor") return null;
-	const parts: string[] = [];
+	if (value.runner === "cursor") return [];
+	const parts: ThinkingMarkPart[] = [];
 	const effort = shownEffort(model, value);
 	if (effort !== null && effortOptions(value.runner, model).includes(effort)) {
-		parts.push(effort);
+		parts.push({ kind: "effort", text: effortText[effort] });
 	}
 	switch (value.runner) {
 		case "claude-code":
-			if (value.ultracode) parts.push("ultracode");
+			if (value.ultracode) {
+				parts.push({ kind: "ultracode", text: thinkingRows.ultracode });
+			}
 			break;
 		case "codex":
-			if (value.serviceTier !== null) parts.push(value.serviceTier);
+			if (value.serviceTier !== null) {
+				parts.push({
+					kind: "speed",
+					text: serviceTierText[value.serviceTier],
+				});
+			}
 			break;
 		default: {
 			const _exhaustive: never = value;
 			return _exhaustive;
 		}
 	}
-	return parts.length === 0 ? null : parts.join(" · ");
+	return parts;
+};
+
+export const thinkingLabel = (
+	model: AgentModel,
+	thinking: Thinking | undefined,
+): string | null => {
+	const parts = thinkingMarks(model, thinking);
+	return parts.length === 0 ? null : parts.map((part) => part.text).join(" · ");
 };
 
 const runnerFor = (model: AgentModel): RunnerKind => {

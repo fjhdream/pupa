@@ -2,21 +2,32 @@ import type { AgentModel } from "@pupa/contract/events.ts";
 import {
 	type Effort,
 	effortOptions,
+	effortText,
+	offText,
 	ServiceTier,
 	serviceTierOptions,
+	serviceTierText,
 	shownEffort,
 	type Thinking,
-	thinkingLabel,
+	type ThinkingMarkKind,
+	thinkingMarks,
+	thinkingRows,
 } from "@pupa/contract/thinking.ts";
 import { type ReactNode, useId } from "react";
-import { ArrowDownIcon, GaugeIcon } from "./icons.tsx";
+import { ArrowDownIcon, BoltIcon, BracketsIcon, GaugeIcon } from "./icons.tsx";
 
-const Value = ({ text }: { text: string }) =>
+const MarkIcon = ({ kind }: { kind: ThinkingMarkKind }) => {
+	if (kind === "effort") return <GaugeIcon />;
+	if (kind === "speed") return <BoltIcon />;
+	return <BracketsIcon />;
+};
+
+const Value = ({ kind, text }: { kind?: ThinkingMarkKind; text: string }) =>
 	text === "" ? (
-		<span className="perm-row-value" />
+		<span className="perm-row-value thinking-value" />
 	) : (
-		<span className="perm-row-value">
-			<GaugeIcon />
+		<span className="perm-row-value thinking-value">
+			{kind !== undefined ? <MarkIcon kind={kind} /> : null}
 			<span>{text}</span>
 		</span>
 	);
@@ -29,7 +40,7 @@ const Row = ({
 	children,
 }: {
 	name: string;
-	value: string;
+	value: { kind?: ThinkingMarkKind; text: string };
 	open: boolean;
 	onToggle: () => void;
 	children: ReactNode;
@@ -41,10 +52,8 @@ const Row = ({
 			aria-expanded={open}
 			onClick={onToggle}
 		>
-			<span className="perm-row-name">
-				<code>{name}</code>
-			</span>
-			<Value text={value} />
+			<span className="perm-row-name thinking-name">{name}</span>
+			<Value kind={value.kind} text={value.text} />
 			<ArrowDownIcon />
 		</button>
 		{open ? <div className="perm-row-panel">{children}</div> : null}
@@ -60,7 +69,11 @@ const Choices = ({
 }: {
 	legend: string;
 	name: string;
-	options: readonly { value: string; label: string }[];
+	options: readonly {
+		value: string;
+		label: string;
+		icon?: ThinkingMarkKind;
+	}[];
 	selected: string | null;
 	onChange: (value: string) => void;
 }) => (
@@ -75,7 +88,10 @@ const Choices = ({
 					checked={selected === option.value}
 					onChange={() => onChange(option.value)}
 				/>
-				<span>{option.label}</span>
+				<span className="thinking-choice">
+					{option.icon !== undefined ? <MarkIcon kind={option.icon} /> : null}
+					{option.label}
+				</span>
 			</label>
 		))}
 	</fieldset>
@@ -88,18 +104,25 @@ export const ThinkingMark = ({
 	model: AgentModel;
 	thinking: Thinking | undefined;
 }) => {
-	const label = thinkingLabel(model, thinking);
-	if (label === null) return null;
+	const parts = thinkingMarks(model, thinking);
+	if (parts.length === 0) return null;
 	return (
 		<span className="thinking-label">
-			<GaugeIcon />
-			<span>{label}</span>
+			{parts.map((part, index) => (
+				<span key={part.kind} className="thinking-part">
+					{index > 0 ? <span aria-hidden="true">{" · "}</span> : null}
+					<MarkIcon kind={part.kind} />
+					<span>{part.text}</span>
+				</span>
+			))}
 		</span>
 	);
 };
 
-const effortValue = (model: AgentModel, thinking: Thinking): string =>
-	shownEffort(model, thinking) ?? "";
+const shownEffortText = (model: AgentModel, thinking: Thinking): string => {
+	const effort = shownEffort(model, thinking);
+	return effort === null ? "" : effortText[effort];
+};
 
 export const ThinkingControls = ({
 	model,
@@ -123,7 +146,8 @@ export const ThinkingControls = ({
 	const toggle = (row: string) => onOpen(open === row ? null : row);
 	const efforts = effortOptions(thinking.runner, model).map((value) => ({
 		value,
-		label: value,
+		label: effortText[value],
+		icon: "effort" as const,
 	}));
 	const setEffort = (value: string) => {
 		const effort = value as Effort;
@@ -147,17 +171,17 @@ export const ThinkingControls = ({
 			<div className="perm-rows">
 				{efforts.length > 0 && (
 					<Row
-						name={
-							thinking.runner === "claude-code"
-								? "--effort"
-								: "model_reasoning_effort"
-						}
-						value={effortValue(model, thinking)}
+						name={thinkingRows.effort}
+						value={{
+							kind:
+								shownEffortText(model, thinking) === "" ? undefined : "effort",
+							text: shownEffortText(model, thinking),
+						}}
 						open={open === "effort"}
 						onToggle={() => toggle("effort")}
 					>
 						<Choices
-							legend="思考强度"
+							legend={thinkingRows.effort}
 							name={`${name}-effort`}
 							options={efforts}
 							selected={shownEffort(model, thinking)}
@@ -167,17 +191,25 @@ export const ThinkingControls = ({
 				)}
 				{thinking.runner === "claude-code" && (
 					<Row
-						name="ultracode"
-						value={thinking.ultracode ? "ultracode" : "关"}
+						name={thinkingRows.ultracode}
+						value={
+							thinking.ultracode
+								? { kind: "ultracode", text: thinkingRows.ultracode }
+								: { text: offText }
+						}
 						open={open === "ultracode"}
 						onToggle={() => toggle("ultracode")}
 					>
 						<Choices
-							legend="ultracode"
+							legend={thinkingRows.ultracode}
 							name={`${name}-ultracode`}
 							options={[
-								{ value: "off", label: "关" },
-								{ value: "on", label: "ultracode" },
+								{ value: "off", label: offText },
+								{
+									value: "on",
+									label: thinkingRows.ultracode,
+									icon: "ultracode",
+								},
 							]}
 							selected={thinking.ultracode ? "on" : "off"}
 							onChange={(value) =>
@@ -188,19 +220,27 @@ export const ThinkingControls = ({
 				)}
 				{thinking.runner === "codex" && (
 					<Row
-						name="service_tier"
-						value={thinking.serviceTier ?? ""}
+						name={thinkingRows.speed}
+						value={
+							thinking.serviceTier === null
+								? { text: "" }
+								: {
+										kind: "speed",
+										text: serviceTierText[thinking.serviceTier],
+									}
+						}
 						open={open === "service"}
 						onToggle={() => toggle("service")}
 					>
 						<Choices
-							legend="service_tier"
+							legend={thinkingRows.speed}
 							name={`${name}-tier`}
 							options={[
-								{ value: "off", label: "关" },
+								{ value: "off", label: offText },
 								...serviceTierOptions.map((value) => ({
 									value,
-									label: value,
+									label: serviceTierText[value],
+									icon: "speed" as const,
 								})),
 							]}
 							selected={thinking.serviceTier ?? "off"}
