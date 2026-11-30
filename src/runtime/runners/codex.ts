@@ -199,6 +199,7 @@ export const codexArgs = (request: RunRequest): string[] => {
 		request.workspaceDir,
 		"--model",
 		request.model,
+		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
 		"-",
 	];
 };

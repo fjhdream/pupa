@@ -2,11 +2,18 @@ import type {
 	AgentModel,
 	RunStep,
 } from "../../packages/contract/src/events.ts";
+import type { ImageMediaType } from "../../packages/contract/src/images.ts";
 import type { RunPermissions } from "../../packages/contract/src/permissions.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
 
 // What runs one agent turn, on the server or on a member's machine.
+export type RunImage = {
+	path: string;
+	mediaType: ImageMediaType;
+	name: string;
+};
+
 export type RunRequest = {
 	prompt: string;
 	systemPrompt: string;
@@ -14,6 +21,7 @@ export type RunRequest = {
 	model: AgentModel;
 	signal: AbortSignal;
 	permissions?: RunPermissions;
+	images?: readonly RunImage[];
 };
 export type AgentRunner = (
 	request: RunRequest,

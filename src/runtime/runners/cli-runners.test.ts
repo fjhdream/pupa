@@ -1305,3 +1305,72 @@ test("a stored permission replaces only that program's flag", async () => {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("images are passed as original bytes, and a text-only run keeps its arguments", async () => {
+	const root = workspace();
+	const png = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+		"base64",
+	);
+	const path = join(root, "shot.png");
+	writeFileSync(path, png);
+	const images = [{ path, mediaType: "image/png" as const, name: "shot.png" }];
+	const claude = scripted([finished]);
+	const plain = scripted([finished]);
+	const codex = scripted([
+		JSON.stringify({
+			type: "item.completed",
+			item: { id: "msg-1", type: "agent_message", text: "ok" },
+		}),
+	]);
+	const cursor = scripted([finished]);
+	try {
+		await createClaudeCodeRunner(isolation, { run: claude.run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+				images,
+			},
+			() => {},
+		);
+		assert.ok(claude.seen.args.includes("--input-format"));
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--input-format") + 1],
+			"stream-json",
+		);
+		const line = JSON.parse(claude.seen.input.trim()) as {
+			message: {
+				content: { type: string; text?: string; source?: { data: string } }[];
+			};
+		};
+		assert.equal(line.message.content[0]?.text, "Ship the fix.");
+		assert.equal(
+			Buffer.from(line.message.content[1]?.source?.data ?? "", "base64").equals(
+				png,
+			),
+			true,
+		);
+		await createClaudeCodeRunner(isolation, { run: plain.run })(
+			{ ...request("claude-haiku-5-5"), workspaceDir: root, systemPrompt: "" },
+			() => {},
+		);
+		assert.equal(plain.seen.args.includes("--input-format"), false);
+		assert.equal(plain.seen.input, "Ship the fix.");
+
+		await createCodexRunner({ run: codex.run })(
+			{ ...request("gpt-6.2-sol"), images },
+			() => {},
+		);
+		assert.deepEqual(codex.seen.args.slice(-3), ["--image", path, "-"]);
+
+		await createCursorRunner({ run: cursor.run })(
+			{ ...request("grok-4.7"), images },
+			() => {},
+		);
+		assert.deepEqual(cursor.seen.args.slice(-2), ["--image", path]);
+		assert.equal(cursor.seen.input.includes(path), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

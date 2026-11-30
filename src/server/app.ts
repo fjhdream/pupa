@@ -303,6 +303,7 @@ const build = async (
 		runners: options.runners,
 		machines,
 		log,
+		dataDir: options.dataDir,
 	});
 	for (const recovery of rooms.recoveries) {
 		scheduler.adopt(recovery.room, recovery.run);

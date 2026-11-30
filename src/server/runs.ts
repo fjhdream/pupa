@@ -12,14 +12,23 @@ import type {
 	MemberId,
 	RunId,
 } from "../../packages/contract/src/ids.ts";
+import { imagesOf } from "../../packages/contract/src/images.ts";
 import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import type { RoomState } from "../../packages/contract/src/room.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import { hidingWorkspace } from "../runtime/runner.ts";
-import { runnerFailureOf } from "../runtime/runner-failure.ts";
+import {
+	RunnerFailedError,
+	runnerFailureOf,
+} from "../runtime/runner-failure.ts";
+import {
+	removeStagedImages,
+	stageImageFiles,
+} from "../runtime/staged-images.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
+import { readImage } from "./images.ts";
 import {
 	MachineDisconnectedError,
 	type MachineHub,
@@ -111,10 +120,12 @@ export const createRunScheduler = ({
 	runners,
 	machines,
 	log,
+	dataDir,
 }: {
 	runners: Runners;
 	machines: Pick<MachineHub, "dispatch">;
 	log: Logger;
+	dataDir?: string;
 }): RunScheduler => {
 	const controllers = new Map<RunId, AbortController>();
 	const hosted = new Map<RunId, MachineId>();
@@ -197,19 +208,47 @@ export const createRunScheduler = ({
 			trigger,
 		});
 		const config = agent.agent;
+		const attached = imagesOf(trigger);
 		const reply = (() => {
 			switch (config.host.kind) {
 				case "server":
-					return hidingWorkspace(runners["claude-code"])(
-						{
-							...prompt,
-							workspaceDir: room.delivery.workspaceDir,
-							model: config.model,
-							signal,
-							permissions: runPermissions(config),
-						},
-						emit,
-					);
+					return (async () => {
+						const files = [];
+						for (const image of attached) {
+							const stored =
+								dataDir === undefined
+									? undefined
+									: readImage(dataDir, room.delivery.id, image.id);
+							if (stored === undefined) {
+								throw new RunnerFailedError({
+									reason: "agent",
+									detail: "这条消息里的图片读不出来，所以没有运行。",
+								});
+							}
+							files.push({
+								id: image.id,
+								name: image.name,
+								mediaType: stored.image.mediaType,
+								bytes: stored.bytes,
+							});
+						}
+						const staged = stageImageFiles(files);
+						try {
+							return await hidingWorkspace(runners["claude-code"])(
+								{
+									...prompt,
+									workspaceDir: room.delivery.workspaceDir,
+									model: config.model,
+									signal,
+									permissions: runPermissions(config),
+									...(staged === undefined ? {} : { images: staged.images }),
+								},
+								emit,
+							);
+						} finally {
+							removeStagedImages(staged?.dir);
+						}
+					})();
 				case "machine": {
 					const recovery: RunRecovery = {
 						suspended: (since, deadline) => {
@@ -268,6 +307,7 @@ export const createRunScheduler = ({
 							...prompt,
 							workspaceDir: room.delivery.workspaceDir,
 							agent: taskOf(config),
+							...(attached.length > 0 ? { images: [...attached] } : {}),
 						},
 						emit,
 						signal,
