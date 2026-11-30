@@ -7,7 +7,7 @@ import {
 	type HumanMember,
 	type RunFailure,
 } from "../../packages/contract/src/events.ts";
-import { newId } from "../../packages/contract/src/ids.ts";
+import { type MemberId, newId } from "../../packages/contract/src/ids.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
@@ -1245,12 +1245,14 @@ test("a this-run thinking change stays on the run", () => {
 
 test("nine mentioned agents still queue, and one override stays off the agent", () => {
 	let state = room;
-	const ids = [];
+	const ids: MemberId[] = [];
 	for (let index = 1; index <= 9; index += 1) {
 		const joined = joinAgent(state, `bot${index}`);
 		state = joined.state;
 		ids.push(joined.id);
 	}
+	const firstId = ids[0];
+	assert.ok(firstId);
 	const decision = postMessage(
 		state,
 		ana,
@@ -1258,7 +1260,7 @@ test("nine mentioned agents still queue, and one override stays off the agent", 
 		[],
 		[
 			{
-				agentId: ids[0],
+				agentId: firstId,
 				thinking: {
 					runner: "claude-code",
 					effort: "xhigh",
@@ -1290,7 +1292,7 @@ test("nine mentioned agents still queue, and one override stays off the agent", 
 		assert.equal(event.run.thinking.effort, "medium");
 	}
 	const after = apply(state, decision.events);
-	const saved = after.members.find((member) => member.id === ids[0]);
+	const saved = after.members.find((member) => member.id === firstId);
 	assert.ok(saved?.kind === "agent" && saved.agent.runner === "claude-code");
 	assert.equal(saved.agent.thinking?.effort, "medium");
 });
