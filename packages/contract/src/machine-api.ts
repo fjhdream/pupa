@@ -7,7 +7,8 @@ import {
 	RunnerFailure,
 	RunStep,
 } from "./events.ts";
-import { MachineConnectionId, RunId } from "./ids.ts";
+import { ImageId, MachineConnectionId, RunId } from "./ids.ts";
+import { imageLimits, MessageImage } from "./images.ts";
 import {
 	ClaudePermissions,
 	CodexPermissions,
@@ -73,6 +74,7 @@ export const MachineJob = z.object({
 			permissions: CursorPermissions.default(cursorPermissionsDefault),
 		}),
 	]),
+	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
 });
 export type MachineJob = z.infer<typeof MachineJob>;
 
@@ -159,6 +161,12 @@ export const machineApi = {
 		params: z.object({ runId: RunId }),
 		body: MachineResultRequest,
 	}),
+	jobImage: route({
+		method: "GET",
+		pattern: "/api/machine/jobs/:runId/images/:imageId",
+		access: "machine",
+		params: z.object({ runId: RunId, imageId: ImageId }),
+	}),
 } as const;
 
 // Paths built from machineApi, for tests that send raw requests.
@@ -169,4 +177,6 @@ export const machinePaths = {
 	hurry: pathOf(machineApi.hurry),
 	steps: (runId: RunId) => pathOf(machineApi.steps, { runId }),
 	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
+	jobImage: (runId: RunId, imageId: ImageId) =>
+		pathOf(machineApi.jobImage, { runId, imageId }),
 } as const;

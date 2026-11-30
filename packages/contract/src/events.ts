@@ -8,6 +8,7 @@ import {
 	RunId,
 	UserId,
 } from "./ids.ts";
+import { imageLimits, MessageImage } from "./images.ts";
 import {
 	ClaudePermissions,
 	CodexPermissions,
@@ -186,12 +187,17 @@ export type AgentMember = z.infer<typeof AgentMember>;
 export const Member = z.discriminatedUnion("kind", [HumanMember, AgentMember]);
 export type Member = z.infer<typeof Member>;
 
-export const Message = z.object({
-	id: MessageId,
-	authorId: MemberId,
-	body: z.string().min(1),
-	mentions: z.array(MemberId),
-});
+export const Message = z
+	.object({
+		id: MessageId,
+		authorId: MemberId,
+		body: z.string(),
+		mentions: z.array(MemberId),
+		images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
+	})
+	.refine(
+		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
+	);
 export type Message = z.infer<typeof Message>;
 
 export const RunStep = z.discriminatedUnion("kind", [

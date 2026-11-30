@@ -11,10 +11,15 @@ import { fileURLToPath } from "node:url";
 import type { TimelineEvent } from "../packages/contract/src/events.ts";
 import { fixtureName } from "../packages/contract/src/fixtures/read.ts";
 import { newId } from "../packages/contract/src/ids.ts";
+import { imageNameHeader } from "../packages/contract/src/images.ts";
 import { machineApi } from "../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../packages/contract/src/permissions.ts";
 import { readyReport } from "../packages/contract/src/programs.ts";
-import { contractVersion, version } from "../packages/contract/src/version.ts";
+import {
+	contractHeader,
+	contractVersion,
+	version,
+} from "../packages/contract/src/version.ts";
 import { paths, webApi } from "../packages/contract/src/web-api.ts";
 import { newToken } from "../src/server/auth.ts";
 import { entryUrl } from "../src/server/routes/session.ts";
@@ -91,7 +96,12 @@ const recordLocalSessions = async () => {
 };
 
 const dataDir = tempDir();
-const pupa = await startPupa({ dataDir });
+const pupa = await startPupa({
+	dataDir,
+	// The sample needs the agent to read as offline. The live grace is two
+	// minutes, which is longer than this script waits.
+	limits: { disconnectGraceMs: 200 },
+});
 // The samples go into the repository, so they name a neutral data directory
 // in place of this machine's temporary one.
 const neutral = (text: string) =>
@@ -152,6 +162,35 @@ try {
 		"postMessage",
 		ana.post(paths.messages(delivery.id), message),
 		message,
+	);
+	const png = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+		"base64",
+	);
+	const uploaded = webApi.uploadImage.reply.parse(
+		await json(
+			await recorded(
+				"uploadImage",
+				Promise.resolve(
+					app.request(paths.uploadImage(delivery.id), {
+						method: "POST",
+						headers: {
+							cookie: ana.cookie ?? "",
+							[contractHeader]: contractVersion.web,
+							"content-type": "image/png",
+							[imageNameHeader]: encodeURIComponent("点.png"),
+						},
+						body: png,
+					}),
+				),
+			),
+		),
+	);
+	const withImage = { body: "看这张图", images: [uploaded.image.id] };
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), withImage),
+		withImage,
 	);
 	await collect(await openEvents(ana, delivery.id), finishedRuns(1));
 
@@ -252,7 +291,7 @@ try {
 	const change = { current: password, next: `${password} again` };
 	await recorded("changePassword", ana.post(paths.password, change), change);
 
-	web.events = await collect(
+	const lived = await collect(
 		await openEvents(ana, delivery.id),
 		(events) =>
 			events.some((event) => event.kind === "context.patched") &&
@@ -261,6 +300,41 @@ try {
 					event.kind === "member.joined" && event.member.displayName === "Bo",
 			),
 	);
+
+	const deliveryId = lived[0]?.deliveryId ?? delivery.id;
+	const recoveredRun = newId.run();
+	web.events = [
+		...lived,
+		...[
+			{
+				kind: "run.waiting" as const,
+				runId: recoveredRun,
+				since: "2026-11-28T02:18:00.000Z",
+				deadline: "2026-11-28T02:20:00.000Z",
+			},
+			{ kind: "run.recovering" as const, runId: recoveredRun },
+			{
+				kind: "run.resumed" as const,
+				runId: recoveredRun,
+				interruptedMs: 38000,
+				reran: true,
+			},
+			{
+				kind: "recovery.failed" as const,
+				machineId: createdMachine.machine.id,
+				machineName: "laptop",
+				runIds: [recoveredRun],
+				cause: "timeout" as const,
+			},
+		].map((body, index) =>
+			webApi.events.reply.parse({
+				deliveryId,
+				seq: lived.length + index + 1,
+				at: "2026-11-28T02:18:00.000Z",
+				...body,
+			}),
+		),
+	];
 
 	const steps = web.events.flatMap((event) =>
 		event.kind === "run.progress" ? [event.step] : [],
@@ -284,6 +358,13 @@ try {
 				},
 			],
 			steps: [{ batch: 0, steps }],
+			held: [
+				{
+					connectionId: newId.machineConnection(),
+					runs: [{ runId, phase: "alive" }],
+				},
+			],
+			hurry: [{}],
 			result: [
 				{ kind: "replied", reply: "工作目录里有 README.md 和 src/。" },
 				{
@@ -305,6 +386,7 @@ try {
 						model: "claude-haiku-5-5",
 						permissions: defaultClaudePermissions,
 					},
+					images: [uploaded.image],
 				},
 			},
 			{ kind: "cancel", runId },

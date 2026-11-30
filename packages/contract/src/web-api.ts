@@ -12,12 +12,14 @@ import {
 } from "./events.ts";
 import {
 	DeliveryId,
+	ImageId,
 	MachineId,
 	MemberId,
 	MessageId,
 	RunId,
 	UserId,
 } from "./ids.ts";
+import { imageLimits, MessageImage } from "./images.ts";
 import { MachineToken } from "./machine-api.ts";
 import {
 	ClaudePermissions,
@@ -174,11 +176,18 @@ export const AddAgentRequest = z.union([
 export type AddAgentRequest = z.infer<typeof AddAgentRequest>;
 export const AddAgentResponse = z.object({ memberId: MemberId });
 
-export const PostMessageRequest = z.object({
-	body: z.string().trim().min(1).max(20000),
-});
+export const PostMessageRequest = z
+	.object({
+		body: z.string().trim().max(20000),
+		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
+	})
+	.refine(
+		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
+	);
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 export const PostMessageResponse = z.object({ messageId: MessageId });
+export const UploadedImage = z.object({ image: MessageImage });
+export type UploadedImage = z.infer<typeof UploadedImage>;
 
 const contextBaseText = z.string().max(contextLimits.text);
 const contextBaseList = z
@@ -401,6 +410,25 @@ export const webApi = {
 		body: PostMessageRequest,
 		reply: PostMessageResponse,
 	}),
+	uploadImage: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/images",
+		access: "session",
+		params: inDelivery,
+		reply: UploadedImage,
+	}),
+	image: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/images/:imageId",
+		access: "session",
+		params: z.object({ id: DeliveryId, imageId: ImageId }),
+	}),
+	deleteImage: route({
+		method: "DELETE",
+		pattern: "/api/deliveries/:id/images/:imageId",
+		access: "session",
+		params: z.object({ id: DeliveryId, imageId: ImageId }),
+	}),
 	patchContext: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/context",
@@ -502,6 +530,11 @@ export const paths = {
 	events: (id: DeliveryId) => pathOf(webApi.events, { id }),
 	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
 	messages: (id: DeliveryId) => pathOf(webApi.postMessage, { id }),
+	uploadImage: (id: DeliveryId) => pathOf(webApi.uploadImage, { id }),
+	image: (id: DeliveryId, imageId: ImageId) =>
+		pathOf(webApi.image, { id, imageId }),
+	deleteImage: (id: DeliveryId, imageId: ImageId) =>
+		pathOf(webApi.deleteImage, { id, imageId }),
 	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
