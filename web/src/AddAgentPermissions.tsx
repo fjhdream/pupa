@@ -644,7 +644,7 @@ export const AddAgentPermissions = ({
 											<>
 												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
 												<code>bypassPermissions</code>{" "}
-												后，询问和安全检查会被跳过。
+												后，本来要询问的操作不再询问。沙箱和文件工具的工作目录限制不受这个选项影响，工作目录以外的代码仍然读不到、也改不了。要改别的仓库，请把这个交付的工作目录指到那个仓库。
 											</>
 										) : null}
 										{widenFilled ? (
