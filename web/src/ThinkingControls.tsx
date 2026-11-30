@@ -12,6 +12,7 @@ import {
 	type ThinkingMarkKind,
 	thinkingMarks,
 	thinkingRows,
+	ultracodeText,
 } from "@pupa/contract/thinking.ts";
 import { type ReactNode, useId } from "react";
 import { ArrowDownIcon, BoltIcon, BracketsIcon, GaugeIcon } from "./icons.tsx";
@@ -194,8 +195,8 @@ export const ThinkingControls = ({
 						name={thinkingRows.ultracode}
 						value={
 							thinking.ultracode
-								? { kind: "ultracode", text: thinkingRows.ultracode }
-								: { text: offText }
+								? { kind: "ultracode", text: ultracodeText.on }
+								: { text: ultracodeText.off }
 						}
 						open={open === "ultracode"}
 						onToggle={() => toggle("ultracode")}
@@ -204,10 +205,10 @@ export const ThinkingControls = ({
 							legend={thinkingRows.ultracode}
 							name={`${name}-ultracode`}
 							options={[
-								{ value: "off", label: offText },
+								{ value: "off", label: ultracodeText.off },
 								{
 									value: "on",
-									label: thinkingRows.ultracode,
+									label: ultracodeText.on,
 									icon: "ultracode",
 								},
 							]}

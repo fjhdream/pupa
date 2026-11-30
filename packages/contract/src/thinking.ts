@@ -165,6 +165,11 @@ export const thinkingRows = {
 
 export const offText = "关";
 
+export const ultracodeText = {
+	off: "off",
+	on: "ultracode",
+} as const;
+
 export type ThinkingMarkKind = "effort" | "speed" | "ultracode";
 
 export type ThinkingMarkPart = {
@@ -246,7 +251,7 @@ export const thinkingMarks = (
 	switch (value.runner) {
 		case "claude-code":
 			if (value.ultracode) {
-				parts.push({ kind: "ultracode", text: thinkingRows.ultracode });
+				parts.push({ kind: "ultracode", text: ultracodeText.on });
 			}
 			break;
 		case "codex":

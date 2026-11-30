@@ -168,6 +168,6 @@ test("ultracode is a separate flag and stays off until chosen", () => {
 			effort: "xhigh",
 			ultracode: true,
 		}),
-		"xhigh · 超级编码",
+		"xhigh · ultracode",
 	);
 });
