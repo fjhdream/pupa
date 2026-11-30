@@ -1758,7 +1758,7 @@ button.run-toggle:hover {
 	position: absolute;
 	inset: 0;
 	border: 0;
-	background: var(--backdrop);
+	background: color-mix(in srgb, #1a1a18 72%, transparent);
 	cursor: pointer;
 }
 
@@ -1780,7 +1780,7 @@ button.run-toggle:hover {
 
 .lightbox-cap {
 	margin: 8px 4px 0;
-	color: var(--on-accent);
+	color: #f3f1ea;
 	font-size: 13px;
 	text-align: center;
 }

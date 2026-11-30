@@ -494,6 +494,8 @@ export const Composer = ({
 							ref={picker}
 							className="sr-only"
 							type="file"
+							tabIndex={-1}
+							aria-hidden="true"
 							accept="image/jpeg,image/png,image/gif,image/webp"
 							multiple
 							onChange={(event) => {
