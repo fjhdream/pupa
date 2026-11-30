@@ -130,7 +130,7 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 ## 代码结构
 
 - `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约，只依赖 zod。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
-- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在数据库里。共享模式用 PostgreSQL，本地模式用一个 SQLite 文件。`store.ts` 的 `Store` 是两者共用的边界，SQL 只写一份。`store-postgres.ts` 和 `store-sqlite.ts` 各打开一种库。`migrations/postgres/` 和 `migrations/sqlite/` 是两份对应的表结构，`store-schema.test.ts` 检查它们一致，`store.test.ts` 对两种库跑同一组测试。
+- `src/server/` 是服务端。每个交付有一条只追加的时间线，存在数据库里。共享模式用 PostgreSQL，本地模式用一个 SQLite 文件。`store.ts` 的 `Store` 是两者共用的边界，SQL 只写一份。写入按交付排队，别的交付和查会话这样的单条语句不用等，本地模式的 SQLite 只有一个连接，仍然一次一条。`store-postgres.ts` 和 `store-sqlite.ts` 各打开一种库。`migrations/postgres/` 和 `migrations/sqlite/` 是两份对应的表结构，`store-schema.test.ts` 检查它们一致，`store.test.ts` 对两种库跑同一组测试。
 - `src/server/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`runs.ts` 管理 agent 运行的生命周期。
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时：`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI（命令 `claude`）。`runners/codex.ts` 和 `runners/cursor.ts` 对接机器上的 Codex CLI 和 Cursor CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、本地模式和测试共用的启动入口。`mode.ts` 的 `ServerMode` 分开共享服务和本地服务。`app.ts` 的 `createApp` 只在一个函数里把它变成服务的行为：监听的地址、设置码、本地的那个人、这台电脑的机器，以及只属于一种模式的路由。

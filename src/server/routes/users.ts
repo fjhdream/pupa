@@ -74,7 +74,7 @@ export const userRoutes = (
 				};
 			},
 			async (c, { userId, temporaryPassword, passwordHash }, admin) => {
-				await store.transaction(async () => {
+				await store.transaction("accounts", async () => {
 					await store.setPasswordHash(userId, passwordHash);
 					await sessions.endAllOf(userId);
 				});
@@ -93,7 +93,7 @@ export const userRoutes = (
 			if (target === undefined) return notFound(c);
 			const ownerId = target.user.id;
 			const at = new Date().toISOString();
-			const revoked = await store.transaction(async () => {
+			const revoked = await store.transaction("accounts", async () => {
 				const revoked: MachineRecord[] = [];
 				for (const machine of await store.machinesOf(ownerId)) {
 					if (await store.revokeMachine(machine.id, ownerId, at)) {

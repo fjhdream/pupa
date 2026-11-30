@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import { type DeliveryId, newId } from "../../packages/contract/src/ids.ts";
@@ -31,10 +32,12 @@ const sqliteFile = () => {
 // Each store the server can run on. The same behaviors hold for both.
 const stores: ReadonlyArray<{
 	name: string;
+	connections: "pool" | "one";
 	open(): Promise<{ store: Store; reopen(): Promise<Store> }>;
 }> = [
 	{
 		name: "PostgreSQL",
+		connections: "pool",
 		open: async () => {
 			const url = await createTestDatabase();
 			return {
@@ -45,6 +48,7 @@ const stores: ReadonlyArray<{
 	},
 	{
 		name: "SQLite",
+		connections: "one",
 		open: async () => {
 			const file = sqliteFile();
 			return {
@@ -88,7 +92,7 @@ const started = (deliveryId: DeliveryId, seq: number): TimelineEvent => ({
 	runId: newId.run(),
 });
 
-for (const { name, open } of stores) {
+for (const { name, connections, open } of stores) {
 	describe(`the ${name} store`, () => {
 		test("keeps people, finds them by email and id, and lists them in the order they joined", async (t) => {
 			const { store } = await open();
@@ -280,17 +284,17 @@ for (const { name, open } of stores) {
 			const bo = person("bo");
 			const cy = person("cy");
 			await assert.rejects(
-				store.transaction(async () => {
+				store.transaction("accounts", async () => {
 					await store.insertUser(ana, at(1));
 					throw new Error("stop");
 				}),
 			);
 			assert.equal(await store.hasUsers(), false);
 
-			await store.transaction(async () => {
+			await store.transaction("accounts", async () => {
 				await store.insertUser(bo, at(1));
 				await assert.rejects(
-					store.transaction(async () => {
+					store.transaction("accounts", async () => {
 						await store.insertUser(cy, at(2));
 						throw new Error("inner");
 					}),
@@ -299,21 +303,106 @@ for (const { name, open } of stores) {
 			assert.deepEqual(await store.users(), [bo.user]);
 		});
 
-		test("work outside a transaction waits until the transaction ends", async (t) => {
+		test("work outside a transaction never sees what the transaction has not committed", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
 			const ana = person("ana");
+			const inserted = Promise.withResolvers<void>();
 			const release = Promise.withResolvers<void>();
-			const inside = store.transaction(async () => {
+			const inside = store.transaction("accounts", async () => {
 				await store.insertUser(ana, at(1));
+				inserted.resolve();
 				await release.promise;
 				throw new Error("roll back");
 			});
+			await inserted.promise;
 			const outside = store.hasUsers();
 			release.resolve();
 			await assert.rejects(inside);
 			assert.equal(await outside, false);
 		});
+
+		test("transactions on one lane run one at a time, in the order asked", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const lane = newId.delivery();
+			const release = Promise.withResolvers<void>();
+			const seen: string[][] = [];
+			const asked = ["ana", "bo", "cy"].map((name, index) =>
+				store.transaction(lane, async () => {
+					seen.push((await store.users()).map((user) => user.displayName));
+					if (index === 0) await release.promise;
+					await store.insertUser(person(name), at(index + 1));
+				}),
+			);
+			await delay(20);
+			release.resolve();
+			await Promise.all(asked);
+			assert.deepEqual(seen, [[], ["ana"], ["ana", "bo"]]);
+		});
+
+		test("transactions on two lanes started together both commit", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana");
+			const bo = person("bo");
+			await Promise.all([
+				store.transaction(newId.delivery(), () => store.insertUser(ana, at(1))),
+				store.transaction(newId.delivery(), () => store.insertUser(bo, at(2))),
+			]);
+			assert.deepEqual(await store.users(), [ana.user, bo.user]);
+		});
+
+		test("a transaction refuses to open one on another lane, and still commits", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana");
+			const bo = person("bo");
+			await store.transaction(newId.delivery(), async () => {
+				await store.insertUser(ana, at(1));
+				await assert.rejects(
+					store.transaction("accounts", () => store.insertUser(bo, at(2))),
+				);
+			});
+			assert.deepEqual(await store.users(), [ana.user]);
+		});
+
+		if (connections === "pool") {
+			test("while a transaction is held open, another lane's transaction and single statements finish", async (t) => {
+				const { store } = await open();
+				t.after(() => store.close());
+				const ana = person("ana");
+				const bo = person("bo");
+				await store.insertUser(ana, at(1));
+				await store.insertSession({
+					tokenHash: "kept",
+					userId: ana.user.id,
+					createdAt: at(1),
+					expiresAt: at(30),
+				});
+				const opened = Promise.withResolvers<void>();
+				const release = Promise.withResolvers<void>();
+				const held = store.transaction(newId.delivery(), async () => {
+					opened.resolve();
+					await release.promise;
+				});
+				await opened.promise;
+				const others = Promise.all([
+					store.transaction("accounts", () => store.insertUser(bo, at(2))),
+					store.hasUsers(),
+					store.userBySession("kept", at(10)),
+				]);
+				const outcome = await Promise.race([
+					others.then(() => "finished"),
+					delay(2_000, "held up", { ref: false }),
+				]);
+				release.resolve();
+				await held;
+				assert.equal(outcome, "finished");
+				assert.deepEqual(await others, [undefined, true, ana.user]);
+				assert.deepEqual(await store.users(), [ana.user, bo.user]);
+			});
+		}
 
 		test("an invite is accepted once, and a non-admin's open invites close", async (t) => {
 			const { store } = await open();
@@ -475,14 +564,14 @@ test("two overlapping PostgreSQL transactions that claim one client ID store one
 		commit = resolve;
 	});
 
-	const firstAnswer = first.transaction(async () => {
+	const firstAnswer = first.transaction(room.id, async () => {
 		const holder = await post(first, 1);
 		claimed();
 		await committing;
 		return holder;
 	});
 	await firstClaimed;
-	const secondAnswer = second.transaction(() => post(second, 2));
+	const secondAnswer = second.transaction(room.id, () => post(second, 2));
 	await eventually(async () => {
 		const waiting = await watcher.query<{ count: number }>(
 			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",

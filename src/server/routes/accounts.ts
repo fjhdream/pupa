@@ -79,7 +79,7 @@ export const accountRoutes = (
 		if (refusal !== undefined) return refusal;
 		const passwordHash = await passwords.hash(password);
 		const user: User = { id: newId.user(), email, displayName, isAdmin: true };
-		const created = await store.transaction(async () => {
+		const created = await store.transaction("accounts", async () => {
 			if (await store.hasUsers()) return false;
 			await store.insertUser({ user, passwordHash }, new Date().toISOString());
 			return true;
@@ -141,7 +141,7 @@ export const accountRoutes = (
 			);
 			if (!valid) return wrongCurrentPassword(c);
 			const nextHash = await passwords.hash(body.value.next);
-			const outcome = await store.transaction(async () => {
+			const outcome = await store.transaction("accounts", async () => {
 				if ((await sessions.userBy(session)) === undefined) return "signed_out";
 				if (
 					!(await store.replacePasswordHash(

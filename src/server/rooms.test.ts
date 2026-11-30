@@ -225,7 +225,7 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 	const hold = new Promise<void>((resolve) => {
 		release = resolve;
 	});
-	const blocking = store.transaction(async () => {
+	const blocking = room.transaction(async () => {
 		holding = true;
 		await hold;
 		await room.append([
@@ -253,6 +253,51 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 	await Promise.all([blocking, finishing]);
 
 	assert.deepEqual(room.state().context.constraints, ["B"]);
+});
+
+test("a transaction held open in one room does not hold up an append in another room", async (t) => {
+	const { store, rooms } = await open();
+	t.after(() => store.close());
+	const ana = person("ana", false);
+	const first = await rooms.create(ana, {
+		title: "First",
+		brief: "",
+		workspaceDir: null,
+	});
+	const second = await rooms.create(ana, {
+		title: "Second",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(first.ok && second.ok, true);
+	if (!first.ok || !second.ok) return;
+	const held = rooms.get(first.delivery.id);
+	const other = rooms.get(second.delivery.id);
+	assert.ok(held && other);
+	const owner = other.state().members[0];
+	assert.ok(owner);
+	const opened = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const holding = held.transaction(async () => {
+		opened.resolve();
+		await release.promise;
+	});
+	await opened.promise;
+	const appended = other.append([
+		{
+			kind: "context.patched",
+			authorId: owner.id,
+			patches: [{ op: "set-list", field: "constraints", value: ["A"] }],
+		},
+	]);
+	const outcome = await Promise.race([
+		appended.then(() => "appended"),
+		delay(2_000, "held up", { ref: false }),
+	]);
+	release.resolve();
+	await holding;
+	assert.equal(outcome, "appended");
+	assert.deepEqual(other.state().context.constraints, ["A"]);
 });
 
 test("reopening the database fails runs the previous process left unfinished, once", async (t) => {

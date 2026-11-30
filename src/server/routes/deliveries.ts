@@ -270,7 +270,7 @@ export const deliveryRoutes = (
 			seated,
 			AddAgentRequest,
 			async (c, body, { user, room, member }) => {
-				const placed = await store.transaction(async () => {
+				const placed = await room.transaction(async () => {
 					const machine =
 						body.host.kind === "machine"
 							? await store.machine(body.host.machineId)
@@ -383,7 +383,7 @@ export const deliveryRoutes = (
 		seated(async (c, { room }) => {
 			const imageId = ImageId.safeParse(c.req.param("imageId"));
 			if (!imageId.success) return notFound(c);
-			const outcome = await store.transaction(async () => {
+			const outcome = await room.transaction(async () => {
 				if (referencedImageIds(room.state()).has(imageId.data)) {
 					return "bound" as const;
 				}
@@ -438,7 +438,7 @@ export const deliveryRoutes = (
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const outcome = await store
+				const outcome = await room
 					.transaction(async () => {
 						const id = newId.message();
 						// Claimed before the room is read, so a copy of this post still
@@ -508,7 +508,7 @@ export const deliveryRoutes = (
 			seated,
 			PatchContextRequest,
 			async (c, { patches, base }, { room, member }) => {
-				const written = await store.transaction(async () => {
+				const written = await room.transaction(async () => {
 					const decision = patchContext(room.state(), member, patches, base);
 					if (!decision.ok) return decision;
 					if (decision.events.length > 0) await room.append(decision.events);

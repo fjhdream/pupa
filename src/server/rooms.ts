@@ -114,7 +114,7 @@ export const openRooms = async ({
 				ownerId: decision.id,
 				createdAt: new Date().toISOString(),
 			};
-			const room = await store.transaction(async () => {
+			const room = await store.transaction(id, async () => {
 				await store.insertDelivery(delivery);
 				const room = await openRoom(store, delivery);
 				await room.append([
