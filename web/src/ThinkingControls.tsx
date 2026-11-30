@@ -2,6 +2,8 @@ import type { AgentModel } from "@pupa/contract/events.ts";
 import {
 	type Effort,
 	effortOptions,
+	ServiceTier,
+	serviceTierOptions,
 	shownEffort,
 	type Thinking,
 	thinkingLabel,
@@ -196,15 +198,19 @@ export const ThinkingControls = ({
 							name={`${name}-tier`}
 							options={[
 								{ value: "off", label: "关" },
-								{ value: "fast", label: "fast" },
+								...serviceTierOptions.map((value) => ({
+									value,
+									label: value,
+								})),
 							]}
-							selected={thinking.serviceTier === "fast" ? "fast" : "off"}
-							onChange={(value) =>
+							selected={thinking.serviceTier ?? "off"}
+							onChange={(value) => {
+								const tier = ServiceTier.safeParse(value);
 								onChange({
 									...thinking,
-									serviceTier: value === "fast" ? "fast" : null,
-								})
-							}
+									serviceTier: tier.success ? tier.data : null,
+								});
+							}}
 						/>
 					</Row>
 				)}

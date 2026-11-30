@@ -18,10 +18,15 @@ export const ClaudeThinking = z.object({
 });
 export type ClaudeThinking = z.infer<typeof ClaudeThinking>;
 
+export const ServiceTier = z.enum(["fast", "ultrafast"]);
+export type ServiceTier = z.infer<typeof ServiceTier>;
+
+export const serviceTierOptions = ServiceTier.options;
+
 export const CodexThinking = z.object({
 	runner: z.literal("codex"),
 	modelReasoningEffort: Effort.nullable(),
-	serviceTier: z.literal("fast").nullable(),
+	serviceTier: ServiceTier.nullable(),
 });
 export type CodexThinking = z.infer<typeof CodexThinking>;
 

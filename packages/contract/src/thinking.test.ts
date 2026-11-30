@@ -50,6 +50,22 @@ test("an unset effort shows the official default and stays blank without one", (
 		thinkingLabel("gpt-6.1-sol", initialThinking("codex", "gpt-6.1-sol")),
 		"medium",
 	);
+	assert.equal(
+		thinkingLabel("gpt-6.2-sol", {
+			runner: "codex",
+			modelReasoningEffort: null,
+			serviceTier: "ultrafast",
+		}),
+		"ultrafast",
+	);
+	assert.equal(
+		thinkingLabel("gpt-6.1-sol", {
+			runner: "codex",
+			modelReasoningEffort: null,
+			serviceTier: "fast",
+		}),
+		"medium · fast",
+	);
 
 	for (const model of ["grok-4.7", "grok-4.5", "composer-2.5"] as const) {
 		assert.equal(thinkingLabel(model, initialThinking("cursor", model)), null);

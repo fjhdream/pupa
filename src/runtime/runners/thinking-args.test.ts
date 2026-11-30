@@ -42,6 +42,32 @@ test("codex receives effort and fast as separate config overrides", () => {
 	assert.equal(args.includes("none"), false);
 });
 
+test("codex passes ultrafast as service_tier and omits it when unset", () => {
+	const ultrafast = codexArgs({
+		...base("gpt-6.2-sol"),
+		thinking: {
+			runner: "codex",
+			modelReasoningEffort: null,
+			serviceTier: "ultrafast",
+		},
+	});
+	assert.ok(ultrafast.includes("service_tier=ultrafast"));
+	assert.equal(ultrafast.includes("service_tier=fast"), false);
+	const exec = ultrafast.indexOf("exec");
+	assert.ok(exec > ultrafast.indexOf("-c"));
+	const cleared = codexArgs({
+		...base("gpt-6.1-sol"),
+		thinking: {
+			runner: "codex",
+			modelReasoningEffort: "medium",
+			serviceTier: null,
+		},
+	});
+	assert.ok(cleared.includes("model_reasoning_effort=medium"));
+	assert.equal(cleared.includes("service_tier=fast"), false);
+	assert.equal(cleared.includes("service_tier=ultrafast"), false);
+});
+
 test("codex omits an unset effort and an unset service tier", () => {
 	const args = codexArgs({
 		...base("gpt-6.2-sol"),

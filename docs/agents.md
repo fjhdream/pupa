@@ -105,7 +105,7 @@ Claude Code 默认用 `claude --print --output-format stream-json --verbose --pe
 
 Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。Claude Code 的 `bypassPermissions` 关掉的是 Pupa 写给 Claude 的沙箱和文件工具的工作目录限制，不改变 Codex。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
-它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传，`fast` 用 `-c service_tier=fast` 传。GPT-6.1 Sol 没改过时传官方默认 `medium`。没有核对到官方默认的模型不传这项。
+它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来，思考强度和 `service_tier` 也不会从用户配置补上。需要批准才能跑的命令不会停下来问人，而是被拒绝。选定的 `model_reasoning_effort` 用 `-c model_reasoning_effort=<值>` 传。`service_tier` 可以是 `fast` 或 `ultrafast`，选定后用 `-c service_tier=<值>` 传。没选就不传。每个 Codex 模型都提供这两项。GPT-6.1 Sol 的思考强度没改过时传官方默认 `medium`。没有核对到官方默认的模型不传思考强度。`service_tier` 没有核对到官方默认，所以不预选。
 
 它没有 Claude Code 那套按路径拦截文件工具的钩子，也没有同一份域名白名单。沙箱挡住工作目录以外的写入。读工作目录以外的文件，以及联网，比 Claude Code 宽。这次运行不把会话写进 Codex 的历史。
 
