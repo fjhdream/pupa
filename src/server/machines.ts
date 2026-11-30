@@ -133,7 +133,9 @@ const whenDoneOrAbort = (done: Promise<void>, signal: AbortSignal) =>
 		else signal.addEventListener("abort", finish, { once: true });
 	});
 
-const openSlot = (connection: MachineConnection): Omit<Slot, "id"> => {
+const openSlot = (
+	connection: MachineConnection,
+): Omit<Slot, "id" | "contract"> => {
 	let finish = () => {};
 	const done = new Promise<void>((resolve) => {
 		finish = resolve;
