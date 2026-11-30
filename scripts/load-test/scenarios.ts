@@ -9,6 +9,7 @@ import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import { runMachine } from "../../src/machine/run-machine.ts";
 import { createLogger } from "../../src/runtime/log.ts";
+import { burstWord } from "./agent.ts";
 import {
 	allStats,
 	type Database,
@@ -42,6 +43,7 @@ import {
 	seedFeedAccounts,
 	seedRooms,
 } from "./seed.ts";
+import { shareRate, split } from "./share.ts";
 import type { WorkerStats } from "./worker.ts";
 
 export type Common = {
@@ -220,11 +222,6 @@ const describeCounts = (record: Record<string, number>) =>
 	Object.entries(record)
 		.map(([key, value]) => `${key}: ${value}`)
 		.join(", ") || "none";
-
-const split = <T>(items: readonly T[], parts: number) =>
-	range(parts).map((part) =>
-		items.filter((_, index) => index % parts === part),
-	);
 
 const machineStaleness = async (databaseUrl: string) => {
 	const client = new pg.Client({ connectionString: databaseUrl });
@@ -467,13 +464,12 @@ const openRooms = async (
 		lobby: stage.lobby,
 		machinesPerSecond: common.openPerSecond,
 	});
+	const seats = seatsByWorker(stage, { plans });
 	await Promise.all(
 		stage.workers.map((worker, index) =>
 			worker.ask({
 				kind: "feeds-open",
-				feeds: plans
-					.filter((_, room) => room % stage.workers.length === index)
-					.flatMap((plan) => plan.seats),
+				feeds: seats[index] ?? [],
 				perSecond: common.openPerSecond / stage.workers.length,
 			}),
 		),
@@ -481,10 +477,11 @@ const openRooms = async (
 	return { plans };
 };
 
-const seatsOf = (stage: Stage, rooms: Rooms, index: number) =>
-	rooms.plans
-		.filter((_, room) => room % stage.workers.length === index)
-		.flatMap((plan) => plan.seats);
+// The posting seats of the rooms each generator holds.
+const seatsByWorker = (stage: Stage, rooms: Rooms) =>
+	split(rooms.plans, stage.workers.length).map((plans) =>
+		plans.flatMap((plan) => plan.seats),
+	);
 
 // Waits until no fake agent is running and the feeds have received
 // nothing new for a second.
@@ -501,6 +498,8 @@ const drain = async (stage: Stage, limitMs = 120_000) => {
 	}, limitMs);
 };
 
+// Posts at the given total rate. With fewer rooms than generators, the
+// generators that hold no room post nothing and the others post it all.
 const post = (
 	stage: Stage,
 	rooms: Rooms,
@@ -511,20 +510,28 @@ const post = (
 		steps: number;
 		stepEveryMs: number;
 	},
-) =>
-	Promise.all(
-		stage.workers.map((worker, index) =>
-			worker.ask({
+) => {
+	const seats = seatsByWorker(stage, rooms);
+	const rates = shareRate(
+		seats.map((held) => held.length),
+		options.perSecond,
+	);
+	return Promise.all(
+		stage.workers.map((worker, index) => {
+			const held = seats[index] ?? [];
+			if (held.length === 0) return Promise.resolve(null);
+			return worker.ask({
 				kind: "post",
-				seats: seatsOf(stage, rooms, index),
-				perSecond: options.perSecond / stage.workers.length,
+				seats: held,
+				perSecond: rates[index] ?? 0,
 				seconds: options.seconds,
 				mentionShare: options.mentionShare,
 				steps: options.steps,
 				stepEveryMs: options.stepEveryMs,
-			}),
-		),
+			});
+		}),
 	);
+};
 
 // 2. Delivery latency in rooms of people and agents.
 export const latency = async (
@@ -642,18 +649,17 @@ export const latency = async (
 				await owner.ask({
 					kind: "say",
 					seat,
-					body: `@agent0 steps=${options.burstSteps} every=${options.burstEveryMs} burst`,
+					body: `@agent0 steps=${options.burstSteps} every=${options.burstEveryMs} ${burstWord}`,
 				});
 				await talking;
 				await drain(stage);
 			});
-			const burstWorker = window.workers[0];
-			if (burstWorker === undefined) continue;
-			const step = mergeBuckets([burstWorker.latency.step]).summary();
+			// Only the burst's own steps, at every feed of its room.
+			const step = merged(window.workers, (one) => one.latency.burst);
 			burstRows.push([
 				background,
 				`${options.burstSteps} steps, ${options.burstEveryMs} ms apart`,
-				step.count,
+				`${step.count} of ${options.burstSteps * (rooms.plans[0]?.seats.length ?? 0)}`,
 				percentiles(step),
 				`${window.server.cpuPercent.toFixed(0)} / ${(window.server.loopBusy * 100).toFixed(0)}`,
 				window.server.eventLoopP99Ms,
@@ -665,7 +671,7 @@ export const latency = async (
 				[
 					"Background msg/s",
 					"Burst",
-					"Step receipts (room 0's worker)",
+					"Burst step receipts",
 					"Step p50/p95/p99/max (ms)",
 					"Server CPU % / loop busy %",
 					"Loop delay p99 (ms)",

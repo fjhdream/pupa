@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createServer, type ServerResponse } from "node:http";
+import { Agent, createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { connect } from "node:net";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createFeed } from "./feed.ts";
+import { createFeed, stampOf } from "./feed.ts";
 import { createHistogram } from "./histogram.ts";
 
-const timing = () => ({
-	connect,
+const timing = (agent = new Agent()) => ({
+	agent,
 	browserRetryMs: 50,
 	now: () => performance.timeOrigin + performance.now(),
 	latency: {
 		message: createHistogram(),
 		step: createHistogram(),
 		reply: createHistogram(),
+		burst: createHistogram(),
 	},
 	heartbeatGap: createHistogram(),
 });
@@ -107,6 +107,21 @@ test("a refused feed opens again with its cursor in after", async () => {
 		server.closeAllConnections();
 		server.close();
 	}
+});
+
+test("a burst step is measured apart from other steps", () => {
+	const event = (text: string) =>
+		`data: {"kind":"run.progress","step":{"kind":"note","text":"${text}"}}`;
+	assert.deepEqual(stampOf(event("bt=1000.5;")), {
+		stamp: "burst",
+		at: 1000.5,
+	});
+	assert.deepEqual(stampOf(event("st=1000.5;")), { stamp: "step", at: 1000.5 });
+	assert.equal(
+		stampOf('data: {"body":"lt=7; n=w1-1 @agent0 steps=500 every=5 burst"}')
+			?.stamp,
+		"message",
+	);
 });
 
 test("the histogram reports percentiles within 1%", () => {

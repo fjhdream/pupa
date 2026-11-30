@@ -3,15 +3,16 @@
 // browser's reconnection time and sends Last-Event-ID. A refused stream
 // (an HTTP error) closes, and the page opens a new one after 0.5 s, 1 s,
 // 2 s … 8 s with ?after=<last seq>.
-import { type ClientRequest, request } from "node:http";
-import type { NetConnectOpts, connect as netConnect } from "node:net";
+import { type Agent, type ClientRequest, request } from "node:http";
 import {
 	contractQuery,
 	contractVersion,
 } from "../../packages/contract/src/version.ts";
 import type { Histogram } from "./histogram.ts";
 
-export type Stamp = "message" | "step" | "reply";
+// burst: a step of the run a scenario marked as its burst, kept apart
+// from every other agent's steps.
+export type Stamp = "message" | "step" | "reply" | "burst";
 
 export type FeedCounters = {
 	opened: number;
@@ -33,7 +34,9 @@ export type FeedTarget = {
 };
 
 export type FeedTiming = {
-	connect: typeof netConnect;
+	// Opens the feed's socket. A request with agent: false would ignore a
+	// createConnection of its own.
+	agent: Agent;
 	browserRetryMs: number;
 	now: () => number;
 	latency: Record<Stamp, Histogram>;
@@ -42,11 +45,14 @@ export type FeedTiming = {
 
 const pageRetryMs = (failures: number) => Math.min(500 * 2 ** failures, 8000);
 
-const stampOf = (data: string): { stamp: Stamp; at: number } | undefined => {
+export const stampOf = (
+	data: string,
+): { stamp: Stamp; at: number } | undefined => {
 	for (const [marker, stamp] of [
 		["lt=", "message"],
 		["st=", "step"],
 		["rt=", "reply"],
+		["bt=", "burst"],
 	] as const) {
 		const at = data.indexOf(marker);
 		if (at === -1) continue;
@@ -155,8 +161,7 @@ export const createFeed = (target: FeedTarget, timing: FeedTiming): Feed => {
 			port: target.port,
 			path,
 			headers,
-			agent: false,
-			createConnection: (options) => timing.connect(options as NetConnectOpts),
+			agent: timing.agent,
 			...(target.localAddress === undefined
 				? {}
 				: { localAddress: target.localAddress }),
