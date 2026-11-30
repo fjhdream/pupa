@@ -126,6 +126,45 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
 });
 
+test("a bypassPermissions prompt says the sandbox is off and file tools may leave the workspace", () => {
+	const bypass: AgentMember = {
+		...claude,
+		agent: {
+			...claude.agent,
+			permissions: {
+				...defaultClaudePermissions,
+				permissionMode: "bypassPermissions",
+			},
+		},
+	};
+	const trigger = message(ana, "@claude 改一下仓库外面的文件");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: bypass,
+		trigger,
+	});
+
+	assert.match(systemPrompt, /Pupa's sandbox is off/);
+	assert.match(
+		systemPrompt,
+		/File tools may read and edit paths outside this directory/,
+	);
+	assert.match(
+		systemPrompt,
+		/They still cannot change the program that checks file tools/,
+	);
+	assert.doesNotMatch(
+		systemPrompt,
+		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
+	);
+	assert.doesNotMatch(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery/,
+	);
+});
+
 test("a Codex prompt asks for a new delivery and does not claim Claude's file-tool limit", () => {
 	const codex: AgentMember = {
 		id: newId.member(),

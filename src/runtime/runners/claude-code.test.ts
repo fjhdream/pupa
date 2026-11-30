@@ -196,11 +196,15 @@ const confineHook = fileURLToPath(
 	new URL("./confine-hook.ts", import.meta.url),
 );
 
-const runHook = (workspace: string, input: unknown) =>
-	spawnSync(process.execPath, [confineHook, workspace], {
-		input: JSON.stringify(input),
-		encoding: "utf8",
-	});
+const runHook = (workspace: string, input: unknown, allowOutside = false) =>
+	spawnSync(
+		process.execPath,
+		[confineHook, workspace, ...(allowOutside ? ["allow-outside"] : [])],
+		{
+			input: JSON.stringify(input),
+			encoding: "utf8",
+		},
+	);
 
 test("the confine hook denies a file tool outside the working directory and allows one inside", () => {
 	const workspace = mkdtempSync(join(tmp, "pupa-hook-"));
@@ -243,6 +247,20 @@ test("the confine hook denies a file tool outside the working directory and allo
 
 		const broken = runHook(workspace, { tool_name: "Read" });
 		assert.equal(broken.status, 2);
+
+		const outside = join(tmp, "outside.txt");
+		writeFileSync(outside, "out");
+		const bypassed = runHook(
+			workspace,
+			{
+				hook_event_name: "PreToolUse",
+				tool_name: "Read",
+				tool_input: { file_path: outside },
+			},
+			true,
+		);
+		assert.equal(bypassed.status, 0);
+		assert.equal(bypassed.stdout, "");
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
 	}

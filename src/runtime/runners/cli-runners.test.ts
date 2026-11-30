@@ -1182,7 +1182,7 @@ test("stored default permissions launch each program with today's arguments", as
 	}
 });
 
-test("bypassPermissions is the launch flag and the sandbox stays on", async () => {
+test("bypassPermissions turns the sandbox off and lets file tools leave the workspace", async () => {
 	const root = workspace();
 	let settingsText = "";
 	const claude = scripted([finished]);
@@ -1218,10 +1218,11 @@ test("bypassPermissions is the launch flag and the sandbox stays on", async () =
 		);
 		const settings = JSON.parse(settingsText);
 		assert.equal(settings.permissionMode, undefined);
-		assert.equal(settings.sandbox.enabled, true);
-		assert.equal(settings.sandbox.failIfUnavailable, true);
-		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
-		assert.ok(settings.hooks.PreToolUse);
+		assert.ok(claude.seen.args.includes("--setting-sources="));
+		assert.equal(settings.sandbox.enabled, false);
+		assert.equal(settings.sandbox.failIfUnavailable, false);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, true);
+		assert.match(JSON.stringify(settings.hooks), /allow-outside/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

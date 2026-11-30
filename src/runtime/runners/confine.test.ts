@@ -187,6 +187,43 @@ test("a file tool call whose path cannot be read is refused, and other tools are
 	assert.equal(allowed("Bash", { command: "cat ~/.ssh/id_rsa" }), true);
 });
 
+test("bypass lets a file tool leave the working directory and still protects the hook and protected files", () => {
+	const root = realpathSync(tempDir());
+	const workspace = join(root, "work");
+	const outside = join(root, "outside.txt");
+	mkdirSync(workspace);
+	writeFileSync(outside, "x");
+	const read = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: outside },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(read.allowed, true);
+	const runtime = confineRuntimeDir();
+	mkdirSync(runtime, { recursive: true });
+	const hook = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: join(runtime, "confine-hook.ts") },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(hook.allowed, false);
+	const git = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: join(workspace, ".git", "config") },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(git.allowed, false);
+	const limited = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: outside },
+		workspace,
+	});
+	assert.equal(limited.allowed, false);
+});
+
 test("file tools cannot change the confinement hook even when its directory is inside the working directory", () => {
 	const runtime = confineRuntimeDir();
 	mkdirSync(runtime, { recursive: true });
