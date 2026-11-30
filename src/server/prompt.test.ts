@@ -90,6 +90,85 @@ test("the system prompt names the agent, the room, and how replies are posted", 
 	assert.match(systemPrompt, /language of the message that mentioned you/);
 });
 
+test("a Claude prompt keeps file tools in the workspace and says where shell commands can read", () => {
+	const trigger = message(ana, "@claude 改一下源码");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(
+		systemPrompt,
+		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
+	);
+	assert.match(
+		systemPrompt,
+		/Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory/,
+	);
+	assert.match(
+		systemPrompt,
+		/They can read paths outside the home directory and the data directory, and paths opened with --allow-read/,
+	);
+	assert.doesNotMatch(systemPrompt, /cannot write outside/);
+	assert.match(
+		systemPrompt,
+		/Only an administrator can set the workspace when creating a delivery/,
+	);
+	assert.match(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
+	);
+	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
+	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
+	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
+});
+
+test("a Codex prompt asks for a new delivery and does not claim Claude's file-tool limit", () => {
+	const codex: AgentMember = {
+		id: newId.member(),
+		kind: "agent",
+		handle: Handle.parse("codex"),
+		displayName: "Codex",
+		agent: {
+			runner: "codex",
+			model: "gpt-6.2-sol",
+			host: {
+				kind: "machine",
+				machineId: newId.machine(),
+				machineName: "laptop",
+			},
+			permissions: {
+				askForApproval: "never",
+				sandbox: "danger-full-access",
+			},
+		},
+	};
+	const trigger = message(ana, "@codex 改一下源码");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: codex,
+		trigger,
+	});
+
+	assert.match(
+		systemPrompt,
+		/Only an administrator can set the workspace when creating a delivery/,
+	);
+	assert.match(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
+	);
+	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
+	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
+	assert.doesNotMatch(systemPrompt, /bypassPermissions/);
+	assert.doesNotMatch(systemPrompt, /File tools stay inside/);
+});
+
 test("the prompt holds the brief, the roster, the last 40 messages, and the trigger", () => {
 	const history = Array.from({ length: 45 }, (_, index) =>
 		message(index % 2 === 0 ? ana : claude, `note ${index}`),

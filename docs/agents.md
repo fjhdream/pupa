@@ -97,11 +97,13 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
+`bypassPermissions` 只让本来要询问的操作不再询问。这次运行写入的沙箱仍然开启。文件工具的路径钩子仍然只允许工作目录，这项不受 `bypassPermissions` 影响。shell 命令还能写这个工作目录的临时目录，以及 Claude Code 自己的临时目录。它也读得到主目录和数据目录以外的路径，以及 `--allow-read` 放行的路径。已有交付的工作目录不能改。只有管理员新建交付时能填写工作目录。要让 Agent 在另一个仓库里改代码，请管理员新建一个交付，把工作目录填成那个仓库。不填工作目录时，新交付得到的是一个空目录。
+
 这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 
 ### Codex
 
-Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
+Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。这和 Claude Code 的 `bypassPermissions` 不同，后者不关 Pupa 写给它的沙箱。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
 它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。
 
@@ -109,7 +111,7 @@ Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`�
 
 ### Cursor
 
-Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。任务从标准输入读入，不放进命令行参数。
+Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。`--sandbox disabled` 关掉 Cursor 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 

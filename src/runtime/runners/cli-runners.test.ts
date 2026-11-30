@@ -1182,6 +1182,51 @@ test("stored default permissions launch each program with today's arguments", as
 	}
 });
 
+test("bypassPermissions is the launch flag and the sandbox stays on", async () => {
+	const root = workspace();
+	let settingsText = "";
+	const claude = scripted([finished]);
+	const readSettings: CommandRun = async (options) => {
+		const settingsPath =
+			options.args[options.args.indexOf("--settings") + 1] ?? "";
+		settingsText = readFileSync(settingsPath, "utf8");
+		return claude.run(options);
+	};
+	try {
+		await createClaudeCodeRunner(isolation, { run: readSettings })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+				permissions: runPermissions({
+					runner: "claude-code",
+					permissions: {
+						...defaultClaudePermissions,
+						permissionMode: "bypassPermissions",
+					},
+				}),
+			},
+			() => {},
+		);
+		assert.equal(
+			claude.seen.args[claude.seen.args.indexOf("--permission-mode") + 1],
+			"bypassPermissions",
+		);
+		assert.equal(
+			claude.seen.args.includes("--dangerously-skip-permissions"),
+			false,
+		);
+		const settings = JSON.parse(settingsText);
+		assert.equal(settings.permissionMode, undefined);
+		assert.equal(settings.sandbox.enabled, true);
+		assert.equal(settings.sandbox.failIfUnavailable, true);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+		assert.ok(settings.hooks.PreToolUse);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("a stored permission replaces only that program's flag", async () => {
 	const root = workspace();
 	let settingsText = "";
