@@ -765,16 +765,16 @@ test("a run that waited during grace is resumed before its first send", async ()
 				return reran ? { prompt: "fresh", systemPrompt: "again" } : undefined;
 			},
 		},
-		true,
+		{ kind: "started", since: Date.now(), deadline: Date.now() + 120_000 },
 	);
 	await sleep(20);
-	assert.deepEqual(calls, ["suspended"]);
+	assert.deepEqual(calls, []);
 	const machine = link();
 	const connectionId = newId.machineConnection();
 	hub.connect(machineId, connectionId, machine);
 	hub.reportPrograms(machineId, connectionId, readyReport());
 	await sleep(20);
-	assert.deepEqual(calls, ["suspended", "reran"]);
+	assert.deepEqual(calls, ["reran"]);
 	const sent = machine.sent.find((event) => event.kind === "job");
 	assert.equal(sent?.kind, "job");
 	if (sent?.kind !== "job") return;
@@ -837,8 +837,7 @@ test("a stop during resume does not send the job", async () => {
 				return undefined;
 			},
 		},
-		true,
-		Date.now() - 1_000,
+		{ kind: "queued", since: Date.now() - 1_000 },
 	);
 	await assert.rejects(pending);
 	assert.equal(
@@ -867,8 +866,7 @@ test("a disconnect during resume sends the job on the connection that is still u
 				return { prompt: "fresh", systemPrompt: "again" };
 			},
 		},
-		true,
-		Date.now() - 1_000,
+		{ kind: "queued", since: Date.now() - 1_000 },
 	);
 	await sleep(40);
 	assert.equal(
