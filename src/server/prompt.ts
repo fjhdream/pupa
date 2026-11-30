@@ -121,10 +121,10 @@ const workspaceGuidance = (agent: AgentMember): string[] => [
 	"Your working directory is this delivery's workspace.",
 	...(agent.agent.runner === "claude-code"
 		? [
-				"File tools and the sandbox stay inside that directory for every permission mode, including bypassPermissions.",
+				"File tools stay inside that directory for every permission mode, including bypassPermissions. Shell commands still cannot write outside it. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
 			]
 		: []),
-	"If the repository is not in that directory, say so and ask the human to change this delivery's workspace to that repository. Do not ask them to paste a path for you to open.",
+	"If the repository is not in that directory, say so and ask the human to create a new delivery whose workspace is that repository. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.",
 ];
 
 export const buildRunPrompt = ({

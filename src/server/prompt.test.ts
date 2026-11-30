@@ -90,7 +90,7 @@ test("the system prompt names the agent, the room, and how replies are posted", 
 	assert.match(systemPrompt, /language of the message that mentioned you/);
 });
 
-test("a Claude prompt says the sandbox stays inside the workspace for every permission mode", () => {
+test("a Claude prompt keeps file tools in the workspace and says where shell commands can read", () => {
 	const trigger = message(ana, "@claude 改一下源码");
 
 	const { systemPrompt } = buildRunPrompt({
@@ -102,16 +102,22 @@ test("a Claude prompt says the sandbox stays inside the workspace for every perm
 
 	assert.match(
 		systemPrompt,
-		/File tools and the sandbox stay inside that directory for every permission mode, including bypassPermissions/,
+		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
 	);
 	assert.match(
 		systemPrompt,
-		/ask the human to change this delivery's workspace to that repository/,
+		/They can read paths outside the home directory and the data directory, and paths opened with --allow-read/,
 	);
+	assert.match(
+		systemPrompt,
+		/ask the human to create a new delivery whose workspace is that repository/,
+	);
+	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
+	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
 });
 
-test("a Codex prompt asks to change the workspace and does not claim Claude's sandbox limit", () => {
+test("a Codex prompt asks for a new delivery and does not claim Claude's file-tool limit", () => {
 	const codex: AgentMember = {
 		id: newId.member(),
 		kind: "agent",
@@ -142,11 +148,12 @@ test("a Codex prompt asks to change the workspace and does not claim Claude's sa
 
 	assert.match(
 		systemPrompt,
-		/ask the human to change this delivery's workspace to that repository/,
+		/ask the human to create a new delivery whose workspace is that repository/,
 	);
+	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
 	assert.doesNotMatch(systemPrompt, /bypassPermissions/);
-	assert.doesNotMatch(systemPrompt, /File tools and the sandbox stay inside/);
+	assert.doesNotMatch(systemPrompt, /File tools stay inside/);
 });
 
 test("the prompt holds the brief, the roster, the last 40 messages, and the trigger", () => {
