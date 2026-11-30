@@ -58,6 +58,7 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(dialog).toContainText("每次运行都关掉 Pupa 的沙箱");
 	await expect(dialog).toContainText("工作目录以外的路径");
 	await expect(dialog).toContainText("没有沙箱的 shell");
+	await expect(dialog).toContainText("其他 Agent 的限制就不能保证");
 	await expect(dialog).toContainText("整个 Pupa 数据库");
 	await expect(dialog).toContainText("每一个交付");
 	await expect(dialog).not.toContainText("这一次运行");

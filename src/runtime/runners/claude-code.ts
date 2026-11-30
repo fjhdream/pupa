@@ -67,8 +67,10 @@ const permissionsSource = fileURLToPath(
 );
 
 // The copy lives under the home directory, not the temporary directory, so a
-// workspace set to TMPDIR does not contain it. Every launch rewrites it, so a
-// bypass shell that edited the previous copy cannot change the next run.
+// workspace set to TMPDIR does not contain it. The next Claude launch recopies
+// these files from Pupa's install. That does not protect a concurrent run that
+// already copied the runtime, a poisoned install source, or the interpreter
+// and claude on PATH.
 const confineHookScript = () => {
 	const hookDir = confineRuntimeDir();
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });

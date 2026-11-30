@@ -403,9 +403,10 @@ export const selectHookExecutable = ({
 	};
 };
 
-// A file that already exists is not evidence it is still the copy. A bypass
-// shell can replace it, and the next launch, in this process or the next, has
-// to put the original bytes back.
+// A file that already exists is not evidence it is still the copy. The next
+// Claude launch recopies this fallback interpreter from Pupa's install. That
+// does not protect a concurrent run that already copied it, a poisoned install
+// source, or the interpreter and claude on PATH. Most launches use those.
 export const refreshHookInterpreter = (
 	copyFrom: string,
 	executable: string,

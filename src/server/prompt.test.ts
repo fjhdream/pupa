@@ -162,6 +162,10 @@ test("a bypassPermissions prompt says the sandbox is off and file tools may leav
 	assert.match(systemPrompt, /The unsandboxed shell is not held to that/);
 	assert.match(
 		systemPrompt,
+		/other agents' limits on that computer or server cannot be guaranteed/,
+	);
+	assert.match(
+		systemPrompt,
 		/that shell can reach the Pupa database and every delivery on that server/,
 	);
 	assert.doesNotMatch(systemPrompt, /This run uses bypassPermissions/);

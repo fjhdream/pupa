@@ -127,7 +127,7 @@ const workspaceGuidance = (agent: AgentMember): string[] => {
 		agent.agent.permissions.permissionMode === "bypassPermissions"
 	) {
 		lines.push(
-			"Every run of this agent uses bypassPermissions. Pupa's sandbox is off. File tools may read and edit paths outside this directory. File tools still cannot change the program that checks file tools, or .git, .claude, .vscode, .idea, and the shell and git config files inside this directory. The unsandboxed shell is not held to that: it can read and write anything the OS user can, commands receive the remaining environment variables, and the network is not restricted.",
+			"Every run of this agent uses bypassPermissions. Pupa's sandbox is off. File tools may read and edit paths outside this directory. File tools still cannot change the program that checks file tools, or .git, .claude, .vscode, .idea, and the shell and git config files inside this directory. The unsandboxed shell is not held to that: it can read and write anything the OS user can, commands receive the remaining environment variables, and the network is not restricted. The unsandboxed shell can also change Pupa itself and the programs Pupa runs, so while this agent exists, other agents' limits on that computer or server cannot be guaranteed, including other Claude permission modes, Codex, and Cursor.",
 		);
 		if (agent.agent.host.kind === "server") {
 			lines.push(

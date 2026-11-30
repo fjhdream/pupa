@@ -651,7 +651,11 @@ export const AddAgentPermissions = ({
 												<code>.git</code>、<code>.claude</code>、
 												<code>.vscode</code>、<code>.idea</code> 以及 shell 和
 												git 的配置文件。没有沙箱的 shell
-												不受这些限制，它能读、能写这个操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。
+												不受这些限制，它能读、能写这个操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。没有沙箱的
+												shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个
+												Agent 还在，这台电脑或这台服务器上其他 Agent
+												的限制就不能保证，包括其他 Claude 权限模式、Codex 和
+												Cursor。
 												{onServer ? (
 													<>
 														放在服务器上时，这能碰到整个 Pupa
