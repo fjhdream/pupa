@@ -157,7 +157,10 @@ try {
 	}
 	await recorded("agentReadiness", ana.get(paths.agentReadiness(delivery.id)));
 
-	const message = { body: "@claude 看一下工作目录" };
+	const message = {
+		body: "@claude 看一下工作目录",
+		clientMessageId: newId.clientMessage(),
+	};
 	await recorded(
 		"postMessage",
 		ana.post(paths.messages(delivery.id), message),
@@ -186,7 +189,11 @@ try {
 			),
 		),
 	);
-	const withImage = { body: "看这张图", images: [uploaded.image.id] };
+	const withImage = {
+		body: "看这张图",
+		images: [uploaded.image.id],
+		clientMessageId: newId.clientMessage(),
+	};
 	await recorded(
 		"postMessage",
 		ana.post(paths.messages(delivery.id), withImage),

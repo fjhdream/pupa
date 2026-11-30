@@ -11,6 +11,7 @@ import {
 	TimelineEvent,
 } from "./events.ts";
 import {
+	ClientMessageId,
 	DeliveryId,
 	ImageId,
 	MachineId,
@@ -180,6 +181,10 @@ export const PostMessageRequest = z
 	.object({
 		body: z.string().trim().max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		// Since web contract 1.7.0. The page picks it once per message and sends
+		// it again with each retry. The server stores one message per author and
+		// ID in a room, and answers a repeat with the first post's message.
+		clientMessageId: ClientMessageId.optional(),
 	})
 	.refine(
 		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
