@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle, type Member } from "@pupa/contract/events.ts";
 import { newId } from "@pupa/contract/ids.ts";
-import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
-import { firstMentionBlock } from "./mention-block.ts";
+import { imageSentences } from "@pupa/contract/images.ts";
+import {
+	defaultClaudePermissions,
+	defaultCursorPermissions,
+} from "@pupa/contract/permissions.ts";
+import { firstMentionBlock, imageMentionBlock } from "./mention-block.ts";
 
 const human = (handle: string): Member => ({
 	id: newId.member(),
@@ -44,4 +48,39 @@ test("the room's blocked agents stop a draft that mentions one of them", () => {
 		"正在检查。",
 	);
 	assert.equal(firstMentionBlock("@ana", members, new Map()), null);
+});
+
+test("a draft with images refuses a blocked agent and a model that cannot see them", () => {
+	const claude = agent("claude");
+	const composer: Member = {
+		id: newId.member(),
+		kind: "agent",
+		handle: Handle.parse("composer"),
+		displayName: "Composer",
+		agent: {
+			runner: "cursor",
+			model: "composer-2.5",
+			host: {
+				kind: "machine",
+				machineId: newId.machine(),
+				machineName: "笔记本",
+			},
+			permissions: defaultCursorPermissions,
+		},
+	};
+	const members = [claude, composer];
+	assert.equal(
+		imageMentionBlock(
+			"@claude 看图",
+			members,
+			new Map([[claude.id, { hint: "正在检查。" }]]),
+		),
+		"正在检查。",
+	);
+	assert.equal(
+		imageMentionBlock("@composer 看图", members, new Map()),
+		imageSentences.model("Composer"),
+	);
+	assert.equal(imageMentionBlock("@claude 看图", members, new Map()), null);
+	assert.equal(firstMentionBlock("@composer 只写字", members, new Map()), null);
 });

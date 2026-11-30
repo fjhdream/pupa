@@ -1,6 +1,15 @@
 import type { Member } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import {
+	cleanImageName,
+	ImageMediaType,
+	imageLimits,
+	imageSentences,
+	type MessageImage,
+} from "@pupa/contract/images.ts";
+import {
+	type ClipboardEvent,
+	type DragEvent,
 	type FormEvent,
 	type KeyboardEvent,
 	useEffect,
@@ -11,8 +20,14 @@ import {
 } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
-import { SendIcon } from "./icons.tsx";
-import { firstMentionBlock } from "./mention-block.ts";
+import {
+	AlertIcon,
+	CrossIcon,
+	ImageIcon,
+	RetryIcon,
+	SendIcon,
+} from "./icons.tsx";
+import { firstMentionBlock, imageMentionBlock } from "./mention-block.ts";
 import {
 	type Dismissal,
 	insertMention,
@@ -36,6 +51,19 @@ const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 		: `用 @${agent.handle} 交办`;
 };
 
+type DraftImage = {
+	key: string;
+	name: string;
+	url: string;
+} & (
+	| { status: "uploading"; file: File; abort: AbortController }
+	| { status: "ready"; image: MessageImage }
+	| { status: "failed"; file: File }
+);
+
+const filesOf = (data: DataTransfer | null) =>
+	[...(data?.files ?? [])].filter((file) => file.size >= 0);
+
 export const Composer = ({
 	deliveryId,
 	selfId,
@@ -51,7 +79,10 @@ export const Composer = ({
 }) => {
 	const menuId = useId();
 	const field = useRef<HTMLTextAreaElement>(null);
+	const picker = useRef<HTMLInputElement>(null);
 	const pendingCaret = useRef<number | null>(null);
+	const drafts = useRef<DraftImage[]>([]);
+	const dragDepth = useRef(0);
 	const [text, setText] = useState("");
 	const [caret, setCaret] = useState(0);
 	const [focused, setFocused] = useState(false);
@@ -59,6 +90,14 @@ export const Composer = ({
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
+	const [draft, setDraft] = useState<DraftImage[]>([]);
+	const [attachmentError, setAttachmentError] = useState<string | null>(null);
+	const [dragging, setDragging] = useState(false);
+
+	const replace = (next: DraftImage[]) => {
+		drafts.current = next;
+		setDraft(next);
+	};
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
@@ -69,7 +108,17 @@ export const Composer = ({
 	const closed = suggestions.filter((member) => blocked.has(member.id));
 	const activeIndex = Math.min(highlight, open.length - 1);
 	const active = open[activeIndex];
-	const block = firstMentionBlock(text, members, blocked);
+	const ready = draft.filter((item) => item.status === "ready");
+	const uploading = draft.some((item) => item.status === "uploading");
+	const block =
+		ready.length > 0
+			? imageMentionBlock(text, members, blocked)
+			: firstMentionBlock(text, members, blocked);
+	const canSend =
+		(text.trim() !== "" || ready.length > 0) &&
+		!uploading &&
+		!sending &&
+		block === null;
 
 	useEffect(() => {
 		field.current?.focus();
@@ -86,6 +135,113 @@ export const Composer = ({
 		}
 	});
 
+	const upload = async (item: Extract<DraftImage, { status: "uploading" }>) => {
+		const result = await api.uploadImage(
+			deliveryId,
+			item.file,
+			item.abort.signal,
+		);
+		if (!drafts.current.some((existing) => existing.key === item.key)) {
+			URL.revokeObjectURL(item.url);
+			if (result.ok) void api.deleteImage(deliveryId, result.value.image.id);
+			return;
+		}
+		if (!result.ok) {
+			const sentence =
+				(result.error.kind === "api" || result.error.kind === "unrecognized") &&
+				result.error.message !== ""
+					? result.error.message
+					: imageSentences.failed(item.name);
+			setAttachmentError(sentence);
+			replace(
+				drafts.current.map((existing) =>
+					existing.key === item.key
+						? {
+								key: item.key,
+								name: item.name,
+								url: item.url,
+								status: "failed",
+								file: item.file,
+							}
+						: existing,
+				),
+			);
+			return;
+		}
+		replace(
+			drafts.current.map((existing) =>
+				existing.key === item.key
+					? {
+							key: item.key,
+							name: result.value.image.name,
+							url: item.url,
+							status: "ready",
+							image: result.value.image,
+						}
+					: existing,
+			),
+		);
+	};
+
+	const addFiles = (files: readonly File[]) => {
+		let taken = drafts.current.length;
+		let problem: string | undefined;
+		const starting: Extract<DraftImage, { status: "uploading" }>[] = [];
+		for (const file of files) {
+			const name = cleanImageName(file.name);
+			if (taken >= imageLimits.maxCount) {
+				problem ??= imageSentences.count;
+				continue;
+			}
+			if (!ImageMediaType.safeParse(file.type).success) {
+				problem ??= imageSentences.type(name);
+				continue;
+			}
+			if (file.size > imageLimits.maxBytes) {
+				problem ??= imageSentences.size(name);
+				continue;
+			}
+			taken += 1;
+			starting.push({
+				key: crypto.randomUUID(),
+				name,
+				url: URL.createObjectURL(file),
+				status: "uploading",
+				file,
+				abort: new AbortController(),
+			});
+		}
+		setAttachmentError(problem ?? null);
+		if (starting.length === 0) return;
+		replace([...drafts.current, ...starting]);
+		for (const item of starting) void upload(item);
+	};
+
+	const removeDraft = (item: DraftImage) => {
+		replace(drafts.current.filter((existing) => existing.key !== item.key));
+		URL.revokeObjectURL(item.url);
+		if (item.status === "uploading") item.abort.abort();
+		if (item.status === "ready")
+			void api.deleteImage(deliveryId, item.image.id);
+	};
+
+	const retry = (item: Extract<DraftImage, { status: "failed" }>) => {
+		const next: Extract<DraftImage, { status: "uploading" }> = {
+			key: item.key,
+			name: item.name,
+			url: item.url,
+			status: "uploading",
+			file: item.file,
+			abort: new AbortController(),
+		};
+		replace(
+			drafts.current.map((existing) =>
+				existing.key === item.key ? next : existing,
+			),
+		);
+		void upload(next);
+	};
+
 	const choose = (member: Member) => {
 		if (query === null) return;
 		const next = insertMention(text, query, member.handle);
@@ -97,18 +253,25 @@ export const Composer = ({
 
 	const send = async () => {
 		const body = text.trim();
-		if (body === "" || sending || block !== null) return;
+		if (!canSend) return;
 		setSending(true);
 		setError(null);
-		const result = await api.postMessage(deliveryId, { body });
+		const images = ready.map((item) => item.image.id);
+		const result = await api.postMessage(deliveryId, {
+			body,
+			...(images.length > 0 ? { images } : {}),
+		});
 		setSending(false);
 		if (!result.ok) {
 			setError(result.error);
 			return;
 		}
+		for (const item of drafts.current) URL.revokeObjectURL(item.url);
+		replace([]);
 		setText("");
 		setCaret(0);
 		setDismissed(null);
+		setAttachmentError(null);
 		onSent();
 	};
 
@@ -147,17 +310,57 @@ export const Composer = ({
 		void send();
 	};
 
-	const blockedOrFailed = error !== null || block !== null;
+	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+		const files = filesOf(event.clipboardData);
+		const images = files.filter((file) => file.type.startsWith("image/"));
+		if (images.length === 0) return;
+		addFiles(images);
+		if (event.clipboardData.getData("text/plain") === "")
+			event.preventDefault();
+	};
+
+	const draggingFiles = (event: DragEvent) =>
+		event.dataTransfer.types.includes("Files");
+
+	const blockedOrFailed =
+		error !== null || block !== null || attachmentError !== null;
 	const status =
 		error !== null
 			? `没有发出去：${errorText(error)}`
 			: block !== null
 				? block
-				: null;
+				: attachmentError;
 
 	return (
 		<div className="composer-frame">
-			<form className="column composer" onSubmit={submit}>
+			<form
+				className="column composer"
+				onSubmit={submit}
+				onDragEnter={(event) => {
+					if (!draggingFiles(event)) return;
+					event.preventDefault();
+					dragDepth.current += 1;
+					setDragging(true);
+				}}
+				onDragOver={(event) => {
+					if (!draggingFiles(event)) return;
+					event.preventDefault();
+				}}
+				onDragLeave={() => {
+					dragDepth.current -= 1;
+					if (dragDepth.current <= 0) {
+						dragDepth.current = 0;
+						setDragging(false);
+					}
+				}}
+				onDrop={(event) => {
+					if (!draggingFiles(event)) return;
+					event.preventDefault();
+					dragDepth.current = 0;
+					setDragging(false);
+					addFiles(filesOf(event.dataTransfer));
+				}}
+			>
 				{(open.length > 0 || closed.length > 0) && (
 					<div className="mention-menu">
 						{open.length > 0 && (
@@ -204,48 +407,125 @@ export const Composer = ({
 						)}
 					</div>
 				)}
-				<div className="composer-box">
-					<textarea
-						ref={field}
-						className="composer-input"
-						rows={1}
-						value={text}
-						placeholder={placeholderFor(members, blocked)}
-						aria-label="消息"
-						aria-autocomplete="list"
-						aria-controls={open.length === 0 ? undefined : menuId}
-						aria-activedescendant={
-							active === undefined ? undefined : `${menuId}-${active.id}`
-						}
-						aria-describedby={`${menuId}-status`}
-						readOnly={sending}
-						onChange={(event) => {
-							const { value, selectionStart } = event.target;
-							setText(value);
-							setCaret(selectionStart);
-							setHighlight(0);
-							if (
-								!stillDismissed(
-									mentionQueryAt(value, selectionStart),
-									dismissed,
-								)
-							) {
-								setDismissed(null);
+				<div className="composer-box" data-drop={dragging ? "true" : undefined}>
+					{draft.length > 0 && (
+						<div className="attach-tray">
+							{draft.map((item) => (
+								<div className="thumb-wrap" key={item.key}>
+									<figure className="thumb" data-status={item.status}>
+										<img src={item.url} alt={item.name} />
+										{item.status === "failed" && (
+											<button
+												type="button"
+												className="thumb-action thumb-retry"
+												aria-label="再试一次"
+												title="再试一次"
+												onClick={() => retry(item)}
+											>
+												<RetryIcon />
+											</button>
+										)}
+										<button
+											type="button"
+											className="thumb-action thumb-remove"
+											aria-label="去掉这张图片"
+											title="去掉这张图片"
+											onClick={() => removeDraft(item)}
+										>
+											<CrossIcon />
+										</button>
+									</figure>
+									{item.status === "uploading" && (
+										<span className="thumb-status">
+											<span className="st" data-tone="busy">
+												<ImageIcon />
+												<span>上传中</span>
+											</span>
+										</span>
+									)}
+									{item.status === "failed" && (
+										<span className="thumb-status">
+											<span className="st" data-tone="bad">
+												<AlertIcon />
+												<span>失败</span>
+											</span>
+										</span>
+									)}
+								</div>
+							))}
+						</div>
+					)}
+					<div className="composer-row">
+						<textarea
+							ref={field}
+							className="composer-input"
+							rows={1}
+							value={text}
+							placeholder={placeholderFor(members, blocked)}
+							aria-label="消息"
+							aria-autocomplete="list"
+							aria-controls={open.length === 0 ? undefined : menuId}
+							aria-activedescendant={
+								active === undefined ? undefined : `${menuId}-${active.id}`
 							}
-						}}
-						onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-						onFocus={() => setFocused(true)}
-						onBlur={() => setFocused(false)}
-						onKeyDown={onKeyDown}
-					/>
-					<button
-						type="submit"
-						className="send"
-						aria-label="发送"
-						disabled={text.trim() === "" || sending || block !== null}
+							aria-describedby={`${menuId}-status`}
+							readOnly={sending}
+							onChange={(event) => {
+								const { value, selectionStart } = event.target;
+								setText(value);
+								setCaret(selectionStart);
+								setHighlight(0);
+								if (
+									!stillDismissed(
+										mentionQueryAt(value, selectionStart),
+										dismissed,
+									)
+								) {
+									setDismissed(null);
+								}
+							}}
+							onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+							onFocus={() => setFocused(true)}
+							onBlur={() => setFocused(false)}
+							onKeyDown={onKeyDown}
+							onPaste={onPaste}
+						/>
+						<input
+							ref={picker}
+							className="sr-only"
+							type="file"
+							accept="image/jpeg,image/png,image/gif,image/webp"
+							multiple
+							onChange={(event) => {
+								addFiles([...(event.target.files ?? [])]);
+								event.target.value = "";
+							}}
+						/>
+						<button
+							type="button"
+							className="icon-button attach"
+							aria-label="添加图片，也可以粘贴或拖入"
+							title="添加图片，也可以粘贴或拖入"
+							onClick={() => picker.current?.click()}
+						>
+							<ImageIcon />
+						</button>
+						<button
+							type="submit"
+							className="send"
+							aria-label="发送"
+							disabled={!canSend}
+						>
+							<SendIcon />
+						</button>
+					</div>
+					<div
+						className={dragging ? "drop-veil is-on" : "drop-veil"}
+						aria-hidden="true"
 					>
-						<SendIcon />
-					</button>
+						<ImageIcon />
+						<span>放到这条消息里</span>
+					</div>
 				</div>
 				<p
 					id={`${menuId}-status`}

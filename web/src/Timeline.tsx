@@ -244,6 +244,7 @@ export const Timeline = ({
 										item={entry}
 										memberById={memberById}
 										continued={entry.continued}
+										deliveryId={delivery.id}
 									/>
 								);
 							case "group":
