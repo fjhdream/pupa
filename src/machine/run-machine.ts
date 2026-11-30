@@ -6,6 +6,7 @@ import {
 import type { RunStep } from "../../packages/contract/src/events.ts";
 import type { RunId } from "../../packages/contract/src/ids.ts";
 import { MachineConnectionId } from "../../packages/contract/src/ids.ts";
+import type { MessageImage } from "../../packages/contract/src/images.ts";
 import {
 	MachineEvent,
 	MachineHeldClaim,
@@ -27,6 +28,10 @@ import { isLoopbackHostname } from "../runtime/loopback.ts";
 import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
 import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { stopRememberedChildren } from "../runtime/runners/command.ts";
+import {
+	removeStagedImages,
+	stageImageFiles,
+} from "../runtime/staged-images.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -367,6 +372,29 @@ export const runMachine = async ({
 		}
 	};
 
+	const downloadImage = async (
+		runId: RunId,
+		image: MessageImage,
+		cancel: AbortSignal,
+	): Promise<Uint8Array | undefined> => {
+		const timeout = AbortSignal.timeout(postTimeoutMs);
+		try {
+			const response = await fetch(
+				new URL(machinePaths.jobImage(runId, image.id), serverUrl),
+				{
+					headers: { ...versioned, authorization },
+					redirect: "error",
+					signal: AbortSignal.any([timeout, cancel, signal]),
+				},
+			);
+			if (!response.ok) return undefined;
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			return bytes.byteLength === image.bytes ? bytes : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+
 	const runJob = async (
 		job: MachineJob,
 		jobSignal: AbortSignal,
@@ -405,33 +433,63 @@ export const runMachine = async ({
 			);
 			return;
 		}
-		const result = await hidingWorkspace(runner)(
-			{
-				prompt: job.prompt,
-				systemPrompt: job.systemPrompt,
-				workspaceDir: job.workspaceDir,
-				model: job.agent.model,
-				permissions: runPermissions(job.agent),
-				signal: jobSignal,
-			},
-			(step) => {
-				if (!jobSignal.aborted) steps.push(step);
-			},
-		).then(
-			({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
-			(error: unknown): MachineResultRequest => ({
-				kind: "failed",
-				failure: runnerFailureOf(error),
-			}),
-		);
-		await steps.drained();
-		log.info("machine.job_finished", {
-			runId: job.runId,
-			result: jobSignal.aborted ? "aborted" : result.kind,
-		});
-		if (jobSignal.aborted) return;
-		exited.add(job.runId);
-		await settle(job.runId, fit(result), dropConnection);
+		const images = job.images ?? [];
+		let stagedDir: string | undefined;
+		try {
+			let staged: ReturnType<typeof stageImageFiles>;
+			if (images.length > 0) {
+				const files = [];
+				for (const image of images) {
+					const bytes = await downloadImage(job.runId, image, jobSignal);
+					if (bytes === undefined) {
+						await settle(
+							job.runId,
+							failure("图片没有下载到这台电脑，所以 Agent 没有运行。"),
+							dropConnection,
+						);
+						return;
+					}
+					files.push({
+						id: image.id,
+						name: image.name,
+						mediaType: image.mediaType,
+						bytes,
+					});
+				}
+				staged = stageImageFiles(files);
+				stagedDir = staged?.dir;
+			}
+			const result = await hidingWorkspace(runner)(
+				{
+					prompt: job.prompt,
+					systemPrompt: job.systemPrompt,
+					workspaceDir: job.workspaceDir,
+					model: job.agent.model,
+					permissions: runPermissions(job.agent),
+					signal: jobSignal,
+					...(staged === undefined ? {} : { images: staged.images }),
+				},
+				(step) => {
+					if (!jobSignal.aborted) steps.push(step);
+				},
+			).then(
+				({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
+				(error: unknown): MachineResultRequest => ({
+					kind: "failed",
+					failure: runnerFailureOf(error),
+				}),
+			);
+			await steps.drained();
+			log.info("machine.job_finished", {
+				runId: job.runId,
+				result: jobSignal.aborted ? "aborted" : result.kind,
+			});
+			if (jobSignal.aborted) return;
+			exited.add(job.runId);
+			await settle(job.runId, fit(result), dropConnection);
+		} finally {
+			removeStagedImages(stagedDir);
+		}
 	};
 
 	const track = (work: Promise<void>) => {

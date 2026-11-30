@@ -19,7 +19,7 @@ import {
 	type ClaudePermissions,
 	claudePermissionsOf,
 } from "../../../packages/contract/src/permissions.ts";
-import type { AgentRunner, RunRequest } from "../runner.ts";
+import type { AgentRunner, RunImage, RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { claudeVersionSupported } from "./claude-version.ts";
 import {
@@ -274,16 +274,37 @@ const sessionSettings = (
 	};
 };
 
+const claudeUserLine = (prompt: string, images: readonly RunImage[]) =>
+	`${JSON.stringify({
+		type: "user",
+		message: {
+			role: "user",
+			content: [
+				{ type: "text", text: prompt },
+				...images.map((image) => ({
+					type: "image",
+					source: {
+						type: "base64",
+						media_type: image.mediaType,
+						data: readFileSync(image.path).toString("base64"),
+					},
+				})),
+			],
+		},
+	})}\n`;
+
 const claudeArgs = (
 	model: string,
 	settings: string,
 	appendFile: string | undefined,
 	permissions: ClaudePermissions,
+	withImages: boolean,
 ): string[] => [
 	"--print",
 	"--output-format",
 	"stream-json",
 	"--verbose",
+	...(withImages ? ["--input-format", "stream-json"] : []),
 	"--permission-mode",
 	permissions.permissionMode,
 	// Older than 2.1.295 either rejects this flag or lets a failed
@@ -351,10 +372,20 @@ const prepareLaunch = (
 			JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
 			{ mode: 0o600 },
 		);
+		const images = request.images ?? [];
 		return {
-			args: claudeArgs(request.model, settingsFile, appendFile, permissions),
+			args: claudeArgs(
+				request.model,
+				settingsFile,
+				appendFile,
+				permissions,
+				images.length > 0,
+			),
 			cwd: workspace,
-			input: request.prompt,
+			input:
+				images.length === 0
+					? request.prompt
+					: claudeUserLine(request.prompt, images),
 			env: childEnvironment(env, scratchDir),
 			cleanup,
 		};

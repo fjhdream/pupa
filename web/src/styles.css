@@ -1570,7 +1570,9 @@ button.run-toggle:hover {
 }
 
 .composer-box {
+	position: relative;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-end;
 	gap: 8px;
 	padding: 7px 7px 7px 14px;
@@ -1578,6 +1580,238 @@ button.run-toggle:hover {
 	border-radius: 16px;
 	background: var(--surface);
 	box-shadow: var(--shadow-sm);
+}
+
+.composer-box[data-drop="true"] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.composer-row {
+	display: flex;
+	flex: 1 1 100%;
+	align-items: flex-end;
+	gap: 4px;
+	min-width: 0;
+}
+
+.attach {
+	width: 32px;
+	height: 32px;
+	border-radius: var(--radius);
+}
+
+.attach-tray {
+	display: flex;
+	flex: 1 1 100%;
+	gap: 8px;
+	padding: 2px 0 6px;
+	overflow-x: auto;
+}
+
+.thumb-wrap {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	width: 64px;
+}
+
+.thumb {
+	position: relative;
+	width: 64px;
+	height: 64px;
+	margin: 0;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface-sunken);
+}
+
+.thumb img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.thumb[data-status="failed"] {
+	border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+}
+
+.thumb-action {
+	position: absolute;
+	top: 3px;
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--text) 72%, transparent);
+	color: var(--surface);
+	cursor: pointer;
+}
+
+.thumb-action .icon {
+	width: 12px;
+	height: 12px;
+}
+
+.thumb-remove {
+	right: 3px;
+}
+
+.thumb-retry {
+	left: 3px;
+}
+
+.thumb-status {
+	display: flex;
+	justify-content: center;
+}
+
+.st {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.st .icon {
+	width: 14px;
+	height: 14px;
+}
+
+.st[data-tone="busy"] {
+	color: var(--accent);
+}
+
+.st[data-tone="bad"] {
+	color: var(--danger);
+}
+
+.drop-veil {
+	position: absolute;
+	inset: -1px;
+	z-index: 2;
+	display: none;
+	place-items: center;
+	gap: 6px;
+	min-height: 52px;
+	padding: 10px 12px;
+	border: 1.5px dashed var(--accent);
+	border-radius: inherit;
+	background: color-mix(in srgb, var(--accent-soft) 88%, var(--surface));
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 600;
+	text-align: center;
+	pointer-events: none;
+}
+
+.drop-veil.is-on {
+	display: grid;
+}
+
+.msg-thumbs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.msg-thumb {
+	width: 112px;
+	height: 112px;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface-sunken);
+	cursor: zoom-in;
+}
+
+.msg-thumb img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: 80;
+	display: grid;
+	place-items: center;
+	padding: 24px;
+}
+
+.lightbox-backdrop {
+	position: absolute;
+	inset: 0;
+	border: 0;
+	background: color-mix(in srgb, #1a1a18 72%, transparent);
+	cursor: pointer;
+}
+
+.lightbox-frame {
+	position: relative;
+	z-index: 1;
+	max-width: min(920px, 100%);
+	max-height: 100%;
+}
+
+.lightbox-frame img {
+	display: block;
+	max-width: min(920px, 92vw);
+	max-height: 82vh;
+	border-radius: 12px;
+	background: var(--surface-sunken);
+	box-shadow: var(--shadow-pop);
+}
+
+.lightbox-cap {
+	margin: 8px 4px 0;
+	color: #f3f1ea;
+	font-size: 13px;
+	text-align: center;
+}
+
+.lightbox .icon-button {
+	position: absolute;
+	color: var(--text);
+	background: var(--surface);
+}
+
+.lightbox-close {
+	top: -8px;
+	right: -8px;
+}
+
+.lightbox-prev,
+.lightbox-next {
+	top: 50%;
+	transform: translateY(-50%);
+}
+
+.lightbox-prev {
+	left: -8px;
+}
+
+.lightbox-next {
+	right: -8px;
+}
+
+.point-back {
+	transform: rotate(180deg);
 }
 
 .composer-box:focus-within {
@@ -2624,6 +2858,13 @@ textarea.input {
 
 	.room[data-members="open"] {
 		--column: 880px;
+	}
+}
+
+@media (max-width: 480px) {
+	.msg-thumb {
+		width: 96px;
+		height: 96px;
 	}
 }
 

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
+import { imageSentences } from "../../packages/contract/src/images.ts";
 import type { MachineEvent } from "../../packages/contract/src/machine-api.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
+import { version } from "../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import {
 	createMachineHub,
@@ -51,6 +53,18 @@ const link = () => {
 		abort: () => {},
 	};
 };
+
+const imageJob = () => ({
+	...claudeJob(),
+	images: [
+		{
+			id: newId.image(),
+			name: "shot.png",
+			mediaType: "image/png" as const,
+			bytes: 8,
+		},
+	],
+});
 
 const host = (machineId: MachineId) => ({
 	kind: "machine" as const,
@@ -127,6 +141,64 @@ test("an unready program is not sent a job", async () => {
 			/没有安装 Codex/.test(error.blocked.hint),
 	);
 	assert.equal(machine.sent.filter((event) => event.kind === "job").length, 1);
+});
+
+test("an image run is not sent to a machine program older than 1.6.0", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine, version("1.5.0"));
+	hub.reportPrograms(machineId, connectionId, readyReport());
+	await assert.rejects(
+		hub.dispatch(
+			host(machineId),
+			imageJob(),
+			() => {},
+			new AbortController().signal,
+		),
+		(error: unknown) =>
+			error instanceof RunnerFailedError &&
+			error.failure.detail === imageSentences.machine("笔记本"),
+	);
+	assert.equal(
+		machine.sent.some((event) => event.kind === "job"),
+		false,
+	);
+});
+
+test("reconnecting below 1.6.0 fails an image run instead of resending it", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const first = link();
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, first, version("1.6.0"));
+	hub.reportPrograms(machineId, firstId, readyReport());
+	const pending = hub.dispatch(
+		host(machineId),
+		imageJob(),
+		() => {},
+		new AbortController().signal,
+	);
+	await sleep(20);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		true,
+	);
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second, version("1.5.0"));
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await assert.rejects(
+		pending,
+		(error: unknown) =>
+			error instanceof RunnerFailedError &&
+			error.failure.detail === imageSentences.machine("笔记本"),
+	);
+	assert.equal(
+		second.sent.some((event) => event.kind === "job"),
+		false,
+	);
 });
 
 test("a job waiting on the check is not sent to a connection that already left", async () => {

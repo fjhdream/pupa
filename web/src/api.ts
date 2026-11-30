@@ -1,10 +1,12 @@
 import { ApiError, type ApiErrorCode } from "@pupa/contract/errors.ts";
 import type {
 	DeliveryId,
+	ImageId,
 	MachineId,
 	RunId,
 	UserId,
 } from "@pupa/contract/ids.ts";
+import { imageNameHeader } from "@pupa/contract/images.ts";
 import {
 	type AnyRoute,
 	type BodyOf,
@@ -142,6 +144,48 @@ const call = <R extends AnyRoute>(
 				},
 	);
 
+const uploadImage = async (
+	id: DeliveryId,
+	file: File,
+	signal?: AbortSignal,
+): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
+	let response: Response;
+	try {
+		response = await fetch(fillPattern(webApi.uploadImage.pattern, { id }), {
+			method: "POST",
+			headers: {
+				...versioned,
+				"content-type": file.type,
+				[imageNameHeader]: encodeURIComponent(file.name),
+			},
+			body: file,
+			signal,
+		});
+	} catch {
+		return { ok: false, error: { kind: "network" } };
+	}
+	const payload = await readBody(response).catch(() => undefined);
+	if (response.ok) {
+		const parsed = webApi.uploadImage.reply.safeParse(payload);
+		return parsed.success
+			? { ok: true, value: parsed.data }
+			: { ok: false, error: { kind: "unexpected", status: response.status } };
+	}
+	const failure = ApiError.safeParse(payload);
+	if (!failure.success) {
+		const other = UnknownApiError.safeParse(payload);
+		return {
+			ok: false,
+			error: other.success
+				? { kind: "unrecognized", message: other.data.error.message }
+				: { kind: "unexpected", status: response.status },
+		};
+	}
+	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+	if (failure.data.error.code === "client_outdated") announceOutdated();
+	return { ok: false, error: { kind: "api", ...failure.data.error } };
+};
+
 export const api = {
 	session: () => call(webApi.session),
 	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
@@ -160,6 +204,10 @@ export const api = {
 		call(webApi.addAgent, { params: { id }, body }),
 	postMessage: (id: DeliveryId, body: BodyOf<typeof webApi.postMessage>) =>
 		call(webApi.postMessage, { params: { id }, body }),
+	uploadImage: (id: DeliveryId, file: File, signal?: AbortSignal) =>
+		uploadImage(id, file, signal),
+	deleteImage: (id: DeliveryId, imageId: ImageId) =>
+		call(webApi.deleteImage, { params: { id, imageId } }),
 	patchContext: (id: DeliveryId, body: BodyOf<typeof webApi.patchContext>) =>
 		call(webApi.patchContext, { params: { id }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>

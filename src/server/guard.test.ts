@@ -103,6 +103,14 @@ test("requires a JSON content type on API writes", () => {
 		codeOf({ method: "POST", contentType: "application/json; charset=utf-8" }),
 		null,
 	);
+	assert.equal(
+		codeOf({
+			method: "POST",
+			path: "/api/deliveries/dlv_abc/images",
+			contentType: "image/png",
+		}),
+		null,
+	);
 });
 
 test("refuses HEAD on the API, which would open a stream nobody reads", () => {

@@ -269,4 +269,19 @@ export const DotIcon = () => (
 	</Icon>
 );
 
+export const RetryIcon = () => (
+	<Icon>
+		<path d="M3.5 7.25A4.6 4.6 0 0 1 12.2 6.1L13.5 4.75V8.5H9.75" />
+		<path d="M12.5 8.75A4.6 4.6 0 0 1 3.8 9.9L2.5 11.25V7.5H6.25" />
+	</Icon>
+);
+
+export const ImageIcon = () => (
+	<Icon>
+		<rect x="2.5" y="3.5" width="11" height="9" rx="1.4" />
+		<path d="m3.5 11 3-3 2 2 1.5-1.5 2.5 2.5" />
+		<circle cx="6" cy="6.4" r="0.9" fill="currentColor" stroke="none" />
+	</Icon>
+);
+
 export const Spinner = () => <span className="spinner" aria-hidden="true" />;

@@ -72,7 +72,15 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			};
 		}
 		const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
-		if (isApi && request.method !== "GET" && mediaType !== "application/json") {
+		const rawImage =
+			request.method === "POST" &&
+			/^\/api\/deliveries\/[^/]+\/images$/.test(request.path);
+		if (
+			isApi &&
+			request.method !== "GET" &&
+			!rawImage &&
+			mediaType !== "application/json"
+		) {
 			return {
 				status: 400,
 				code: "invalid_request",

@@ -8,6 +8,10 @@ import type {
 	MachineId,
 	RunId,
 } from "../../packages/contract/src/ids.ts";
+import {
+	imageSentences,
+	imagesSince,
+} from "../../packages/contract/src/images.ts";
 import type {
 	MachineEvent,
 	MachineJob,
@@ -23,6 +27,12 @@ import {
 	offlinePrograms,
 	programsFromReport,
 } from "../../packages/contract/src/programs.ts";
+import {
+	compareVersions,
+	unversioned,
+	type Version,
+	version,
+} from "../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
@@ -113,7 +123,14 @@ type Slot = {
 	programs: MachineProgramsReport["programs"] | null;
 	done: Promise<void>;
 	finish: () => void;
+	contract: Version;
 };
+
+const imagesAt = version(imagesSince);
+
+const imageRunBlocked = (slot: Slot | undefined, job: MachineJob) =>
+	(job.images?.length ?? 0) > 0 &&
+	(slot === undefined || compareVersions(slot.contract, imagesAt) < 0);
 
 export type MachineHub = ReturnType<typeof createMachineHub>;
 
@@ -128,7 +145,9 @@ const whenDoneOrAbort = (done: Promise<void>, signal: AbortSignal) =>
 		else signal.addEventListener("abort", finish, { once: true });
 	});
 
-const openSlot = (connection: MachineConnection): Omit<Slot, "id"> => {
+const openSlot = (
+	connection: MachineConnection,
+): Omit<Slot, "id" | "contract"> => {
 	let finish = () => {};
 	const done = new Promise<void>((resolve) => {
 		finish = resolve;
@@ -315,6 +334,16 @@ export const createMachineHub = ({
 				});
 				continue;
 			}
+			if (imageRunBlocked(slot, job.job)) {
+				job.settle({
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail: imageSentences.machine(job.machineName),
+					},
+				});
+				continue;
+			}
 			const interruptedMs = Math.max(0, now() - job.suspendedAt);
 			try {
 				const fresh = await job.observer?.resuming(interruptedMs, true);
@@ -418,11 +447,12 @@ export const createMachineHub = ({
 			machineId: MachineId,
 			connectionId: MachineConnectionId,
 			connection: MachineConnection,
+			contract: Version = unversioned,
 		) => {
 			intentional.delete(machineId);
 			seenAt.set(machineId, now());
 			const previous = slots.get(machineId);
-			const slot = { id: connectionId, ...openSlot(connection) };
+			const slot = { id: connectionId, ...openSlot(connection), contract };
 			slots.set(machineId, slot);
 			if (previous !== undefined) {
 				suspendConnection(previous.connection);
@@ -437,6 +467,7 @@ export const createMachineHub = ({
 			seenAt.set(machineId, now());
 		},
 		isOnline: (machineId: MachineId) => slots.has(machineId),
+		contractOf: (machineId: MachineId) => slots.get(machineId)?.contract,
 		requestReconnect: (machineId: MachineId) => {
 			hurry.add(machineId);
 		},
@@ -596,6 +627,12 @@ export const createMachineHub = ({
 								continue;
 							}
 							if (ready.kind === "not-ready") throw ready.error;
+							if (imageRunBlocked(slots.get(machineId), outgoing)) {
+								throw new RunnerFailedError({
+									reason: "agent",
+									detail: imageSentences.machine(machineName),
+								});
+							}
 							if (announced) {
 								const fresh = await observer?.resuming(
 									Math.max(0, now() - suspendedAt),

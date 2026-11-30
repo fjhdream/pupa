@@ -1,9 +1,11 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { MemberId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import { imagesOf } from "@pupa/contract/images.ts";
 import { memo } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { clockTime, fullTimestamp } from "./format.ts";
 import { MessageBody } from "./MessageBody.tsx";
+import { MessageImages } from "./MessageImages.tsx";
 import type { MessageItem } from "./run-group.ts";
 
 export const Time = ({ at }: { at: string }) => (
@@ -17,12 +19,15 @@ export const MessageRow = memo(
 		item,
 		memberById,
 		continued,
+		deliveryId,
 	}: {
 		item: Pick<MessageItem, "at" | "message">;
 		memberById: ReadonlyMap<MemberId, Member>;
 		continued: boolean;
+		deliveryId?: DeliveryId;
 	}) => {
 		const author = memberById.get(item.message.authorId);
+		const images = imagesOf(item.message);
 		const mentioned = item.message.mentions.flatMap((id) => {
 			const member = memberById.get(id);
 			return member === undefined ? [] : [member];
@@ -50,11 +55,16 @@ export const MessageRow = memo(
 							<Time at={item.at} />
 						</header>
 					)}
-					<MessageBody
-						body={item.message.body}
-						mentioned={mentioned}
-						typed={author?.kind !== "agent"}
-					/>
+					{item.message.body !== "" && (
+						<MessageBody
+							body={item.message.body}
+							mentioned={mentioned}
+							typed={author?.kind !== "agent"}
+						/>
+					)}
+					{deliveryId !== undefined && images.length > 0 && (
+						<MessageImages deliveryId={deliveryId} images={images} />
+					)}
 				</div>
 			</article>
 		);

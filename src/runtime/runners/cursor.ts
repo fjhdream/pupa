@@ -181,6 +181,7 @@ export const cursorArgs = (request: RunRequest): string[] => {
 		...(permissions.force ? ["--force"] : []),
 		"--model",
 		request.model,
+		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
 	];
 };
 
