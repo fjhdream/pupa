@@ -521,6 +521,7 @@ export const listen = (
 	intercept: (
 		request: Request,
 	) => Response | Promise<Response> | undefined = () => undefined,
+	port = 0,
 ) =>
 	new Promise<{ url: string; close(): void; dropConnections(): void }>(
 		(resolve) => {
@@ -529,7 +530,7 @@ export const listen = (
 					fetch: (request, env) =>
 						intercept(request) ?? app.fetch(request, env),
 					hostname: "127.0.0.1",
-					port: 0,
+					port,
 				},
 				(info) =>
 					resolve({

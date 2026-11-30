@@ -31,6 +31,7 @@ import { createLogger, type Logger } from "../runtime/log.ts";
 import type { AgentRunner, Runners, RunRequest } from "../runtime/runner.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
+import { cloneDatabase } from "../server/test-postgres.ts";
 import {
 	addAgent,
 	type Client,
@@ -133,10 +134,10 @@ const setUp = async (
 		stops.push(stop);
 		return { running, stop };
 	};
-	const online = (expected: boolean) =>
+	const online = (expected: boolean, client = ana.client) =>
 		eventually(
 			async () => {
-				const machine = (await machinesOf(ana.client)).find(
+				const machine = (await machinesOf(client)).find(
 					(candidate) => candidate.id === created.machine.id,
 				);
 				if (machine === undefined || machine.online !== expected) return false;
@@ -160,6 +161,7 @@ const setUp = async (
 		connect,
 		online,
 		machineAgent,
+		server,
 		dropConnections: server.dropConnections,
 	};
 };
@@ -1617,6 +1619,139 @@ test("a child that exits while the socket is down still delivers its result once
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 	assert.equal(runs, 1);
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
+});
+
+const halfway: RunStep = { kind: "note", text: "写到一半" };
+const nearlyDone: RunStep = { kind: "note", text: "快写完了" };
+
+// Sends a step, waits for the gate, then sends another and replies.
+const gatedRunner = () => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const seen = { runs: 0, returned: false };
+	const runner: AgentRunner = async (request, emit) => {
+		seen.runs += 1;
+		emit(halfway);
+		const stopped = new Promise<void>((resolve) => {
+			request.signal.addEventListener("abort", () => resolve(), {
+				once: true,
+			});
+		});
+		await Promise.race([gate, stopped]);
+		if (request.signal.aborted) return { reply: "停了" };
+		emit(nearlyDone);
+		seen.returned = true;
+		return { reply: "写完了" };
+	};
+	return { runner, release, seen };
+};
+
+// The server dies at this instant. Its database keeps what it held then, and
+// no request reaches it again.
+const crash = async (
+	pupa: { databaseUrl: string },
+	server: { close(): void },
+) => {
+	const databaseUrl = await cloneDatabase(pupa.databaseUrl);
+	server.close();
+	return databaseUrl;
+};
+
+// A new server opens what the crash left, at the address the machine knows.
+const restart = async (
+	t: { after(fn: () => Promise<void>): void },
+	databaseUrl: string,
+	url: string,
+	cookie: string | undefined,
+) => {
+	const pupa = await startPupa({
+		runner: refuseOnServer,
+		databaseUrl,
+		limits: { disconnectGraceMs: 30_000 },
+	});
+	const server = await listen(pupa.app, undefined, Number(new URL(url).port));
+	t.after(async () => {
+		server.close();
+		await pupa.close();
+	});
+	return clientFor(pupa.app, cookie);
+};
+
+const assertRanOnce = (events: TimelineEvent[], runs: number) => {
+	const replies = events.flatMap((event) =>
+		event.kind === "message.posted" && event.message.body === "写完了"
+			? [event.message.id]
+			: [],
+	);
+	assert.deepEqual(
+		{
+			runs,
+			steps: events.flatMap((event) =>
+				event.kind === "run.progress" ? [event.step] : [],
+			),
+			outcome: outcomeOf(events, queuedRunIds(events)[0]),
+			replies: replies.length,
+			reran: events.some(
+				(event) => event.kind === "run.resumed" && event.reran,
+			),
+		},
+		{
+			runs: 1,
+			steps: [halfway, nearlyDone],
+			outcome: { kind: "succeeded", replyMessageId: replies[0] },
+			replies: 1,
+			reran: false,
+		},
+	);
+};
+
+const sentHalfway = (events: TimelineEvent[]) =>
+	events.some(
+		(event) =>
+			event.kind === "run.progress" &&
+			event.step.kind === "note" &&
+			event.step.text === halfway.text,
+	);
+
+test("a server restart keeps a running child, then delivers its steps and result once", async (t) => {
+	const { runner, release, seen } = gatedRunner();
+	const { pupa, server, ana, delivery, connect, online, machineAgent } =
+		await setUp(t, undefined, { disconnectGraceMs: 30_000 });
+	connect(runner);
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, sentHalfway);
+	await say(ana.client, delivery.id, "@claude 继续");
+	await reading;
+	const databaseUrl = await crash(pupa, server);
+	const client = await restart(t, databaseUrl, server.url, ana.client.cookie);
+	await online(true, client);
+	release();
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+	assertRanOnce(events, seen.runs);
+});
+
+test("a child that finishes while the server restarts delivers its steps and result once", async (t) => {
+	const { runner, release, seen } = gatedRunner();
+	const { pupa, server, ana, delivery, connect, online, machineAgent } =
+		await setUp(t, undefined, { disconnectGraceMs: 30_000 });
+	connect(runner);
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, sentHalfway);
+	await say(ana.client, delivery.id, "@claude 收尾");
+	await reading;
+	const databaseUrl = await crash(pupa, server);
+	release();
+	await eventually(
+		async () => seen.returned,
+		"the child returned while the server was down",
+	);
+	const client = await restart(t, databaseUrl, server.url, ana.client.cookie);
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+	assertRanOnce(events, seen.runs);
 });
 
 test("stopping the machine aborts a child that was left running", async (t) => {
