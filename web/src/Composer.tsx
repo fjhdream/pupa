@@ -20,6 +20,7 @@ import {
 } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
+import { draftCanSend, unsentDrafts } from "./composer-draft.ts";
 import {
 	AlertIcon,
 	CrossIcon,
@@ -92,6 +93,7 @@ export const Composer = ({
 	const [dismissed, setDismissed] = useState<Dismissal | null>(null);
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
+	const sendingRef = useRef(false);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -113,15 +115,19 @@ export const Composer = ({
 	const active = open[activeIndex];
 	const ready = draft.filter((item) => item.status === "ready");
 	const uploading = draft.some((item) => item.status === "uploading");
+	const failed = draft.some((item) => item.status === "failed");
 	const block =
 		ready.length > 0
 			? previewImageMentionBlock(text, members, blocked)
 			: firstMentionBlock(text, members, blocked);
-	const canSend =
-		(text.trim() !== "" || ready.length > 0) &&
-		!uploading &&
-		!sending &&
-		block === null;
+	const canSend = draftCanSend({
+		text,
+		ready: ready.length,
+		uploading,
+		failed,
+		sending,
+		blocked: block !== null,
+	});
 
 	useEffect(() => {
 		field.current?.focus();
@@ -187,6 +193,7 @@ export const Composer = ({
 	};
 
 	const addFiles = (files: readonly File[]) => {
+		if (sendingRef.current) return;
 		let taken = drafts.current.length;
 		let problem: string | undefined;
 		const starting: Extract<DraftImage, { status: "uploading" }>[] = [];
@@ -221,6 +228,7 @@ export const Composer = ({
 	};
 
 	const removeDraft = (item: DraftImage) => {
+		if (sendingRef.current) return;
 		replace(drafts.current.filter((existing) => existing.key !== item.key));
 		URL.revokeObjectURL(item.url);
 		if (item.status === "uploading") item.abort.abort();
@@ -229,6 +237,7 @@ export const Composer = ({
 	};
 
 	const retry = (item: Extract<DraftImage, { status: "failed" }>) => {
+		if (sendingRef.current) return;
 		const next: Extract<DraftImage, { status: "uploading" }> = {
 			key: item.key,
 			name: item.name,
@@ -256,25 +265,36 @@ export const Composer = ({
 
 	const send = async () => {
 		const body = text.trim();
-		if (!canSend) return;
+		if (!canSend || sendingRef.current) return;
+		const sent = ready;
+		sendingRef.current = true;
 		setSending(true);
 		setError(null);
-		const images = ready.map((item) => item.image.id);
-		const result = await api.postMessage(deliveryId, {
-			body,
-			...(images.length > 0 ? { images } : {}),
-		});
-		setSending(false);
+		const images = sent.map((item) => item.image.id);
+		let result: Awaited<ReturnType<typeof api.postMessage>>;
+		try {
+			result = await api.postMessage(deliveryId, {
+				body,
+				...(images.length > 0 ? { images } : {}),
+			});
+		} finally {
+			sendingRef.current = false;
+			setSending(false);
+		}
 		if (!result.ok) {
 			setError(result.error);
 			return;
 		}
-		for (const item of drafts.current) URL.revokeObjectURL(item.url);
-		replace([]);
+		const sentKeys = new Set(sent.map((item) => item.key));
+		for (const item of drafts.current) {
+			if (sentKeys.has(item.key)) URL.revokeObjectURL(item.url);
+		}
+		const kept = unsentDrafts(drafts.current, sentKeys);
+		replace(kept);
 		setText("");
 		setCaret(0);
 		setDismissed(null);
-		setAttachmentError(null);
+		if (kept.length === 0) setAttachmentError(null);
 		onSent();
 	};
 
@@ -423,6 +443,7 @@ export const Composer = ({
 												className="thumb-action thumb-retry"
 												aria-label="再试一次"
 												title="再试一次"
+												disabled={sending}
 												onClick={() => retry(item)}
 											>
 												<RetryIcon />
@@ -433,6 +454,7 @@ export const Composer = ({
 											className="thumb-action thumb-remove"
 											aria-label="去掉这张图片"
 											title="去掉这张图片"
+											disabled={sending}
 											onClick={() => removeDraft(item)}
 										>
 											<CrossIcon />
@@ -499,6 +521,7 @@ export const Composer = ({
 							type="file"
 							tabIndex={-1}
 							aria-hidden="true"
+							disabled={sending}
 							accept="image/jpeg,image/png,image/gif,image/webp"
 							multiple
 							onChange={(event) => {
@@ -511,6 +534,7 @@ export const Composer = ({
 							className="icon-button attach"
 							aria-label="添加图片，也可以粘贴或拖入"
 							title="添加图片，也可以粘贴或拖入"
+							disabled={sending}
 							onClick={() => picker.current?.click()}
 						>
 							<ImageIcon />
