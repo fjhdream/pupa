@@ -8,6 +8,10 @@ import type {
 	MachineId,
 	RunId,
 } from "../../packages/contract/src/ids.ts";
+import {
+	imageSentences,
+	imagesSince,
+} from "../../packages/contract/src/images.ts";
 import type {
 	MachineEvent,
 	MachineJob,
@@ -24,8 +28,10 @@ import {
 	programsFromReport,
 } from "../../packages/contract/src/programs.ts";
 import {
+	compareVersions,
 	unversioned,
 	type Version,
+	version,
 } from "../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
@@ -119,6 +125,12 @@ type Slot = {
 	finish: () => void;
 	contract: Version;
 };
+
+const imagesAt = version(imagesSince);
+
+const imageRunBlocked = (slot: Slot | undefined, job: MachineJob) =>
+	(job.images?.length ?? 0) > 0 &&
+	(slot === undefined || compareVersions(slot.contract, imagesAt) < 0);
 
 export type MachineHub = ReturnType<typeof createMachineHub>;
 
@@ -319,6 +331,16 @@ export const createMachineHub = ({
 				job.settle({
 					kind: "not-ready",
 					error: new MachineNotReadyError(admission),
+				});
+				continue;
+			}
+			if (imageRunBlocked(slot, job.job)) {
+				job.settle({
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail: imageSentences.machine(job.machineName),
+					},
 				});
 				continue;
 			}
@@ -605,6 +627,12 @@ export const createMachineHub = ({
 								continue;
 							}
 							if (ready.kind === "not-ready") throw ready.error;
+							if (imageRunBlocked(slots.get(machineId), outgoing)) {
+								throw new RunnerFailedError({
+									reason: "agent",
+									detail: imageSentences.machine(machineName),
+								});
+							}
 							if (announced) {
 								const fresh = await observer?.resuming(
 									Math.max(0, now() - suspendedAt),

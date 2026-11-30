@@ -1362,13 +1362,14 @@ test("images are passed as original bytes, and a text-only run keeps its argumen
 			{ ...request("gpt-6.2-sol"), images },
 			() => {},
 		);
-		assert.deepEqual(codex.seen.args.slice(-3), ["--image", path, "-"]);
+		assert.deepEqual(codex.seen.args.slice(-4), ["--image", path, "--", "-"]);
 
 		await createCursorRunner({ run: cursor.run })(
 			{ ...request("grok-4.7"), images },
 			() => {},
 		);
 		assert.deepEqual(cursor.seen.args.slice(-2), ["--image", path]);
+		assert.equal(cursor.seen.args.includes("-"), false);
 		assert.equal(cursor.seen.input.includes(path), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
