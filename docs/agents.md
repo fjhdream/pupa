@@ -111,7 +111,7 @@ Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`�
 
 ### Cursor
 
-Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。思考强度和 Fast 存在这个 Agent 上，界面用 `reasoning_effort` 和 `fast` 两行。CLI 2026.11.22 的 `--help` 写了带方括号的模型编号，例子只有 `claude-opus-4-8[context=1m,effort=high,fast=false]`，没有 Grok 4.7、4.6、4.5 或 Composer 2.5。`agent --list-models` 不登录就列不出编号。所以运行仍传基础编号，例如 `grok-4.7`。`--sandbox disabled` 关掉 Cursor 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
+Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。思考强度和 Fast 存在这个 Agent 上，界面用 `reasoning_effort` 和 `fast` 两行显示并保存。这一版不把它们传给 CLI，运行只传基础编号，例如 `grok-4.7`。以后有官方的 Grok 和 Composer 模型编号写法后再传。不用非官方的连字符或括号拼法。`--sandbox disabled` 关掉 Cursor 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 

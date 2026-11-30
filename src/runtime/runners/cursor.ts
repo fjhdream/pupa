@@ -170,12 +170,9 @@ export const createCursorTranscript = () => {
 	};
 };
 
-// CLI 2026.11.22-e9042b2 `--help` says parameterized models accept a quoted
-// bracket override. Its only example is
-// claude-opus-4-8[context=1m,effort=high,fast=false]. `agent --list-models`
-// exits asking for authentication and prints no ids. The parameter page,
-// changelog, and model pages do not name a Grok 4.7, 4.6, 4.5, or
-// Composer 2.5 id that includes effort or Fast. The base id stays.
+// This version does not pass Cursor effort or Fast. The page still shows
+// and saves them. A later version passes them with an official model id.
+// Do not invent a hyphen or bracket id, and do not add a separate flag.
 export const cursorModelArgument = (model: RunRequest["model"]): string =>
 	model;
 

@@ -67,6 +67,9 @@ test("cursor keeps the base model id", () => {
 	assert.equal(cursorModelArgument(request.model), "grok-4.7");
 	const args = cursorArgs(request);
 	assert.equal(args[args.indexOf("--model") + 1], "grok-4.7");
+	assert.equal(args.includes("--effort"), false);
+	assert.equal(args.includes("--fast"), false);
+	assert.equal(args.includes("reasoning_effort"), false);
 	assert.equal(
 		args.some((arg) => arg !== "grok-4.7" && arg.includes("grok-4.7")),
 		false,
