@@ -87,6 +87,18 @@ type Seat = {
 	session: SessionKey;
 };
 
+// Thrown inside a post's transaction, so its client ID claim rolls back and
+// the ID stays free for the post sent again.
+class PostRefused extends Error {
+	override name = "PostRefused";
+	readonly reason: "bound" | "missing" | "patch";
+
+	constructor(reason: PostRefused["reason"]) {
+		super(`The post was refused: ${reason}.`);
+		this.reason = reason;
+	}
+}
+
 export const seatedIn =
 	({ rooms, sessions }: { rooms: Rooms; sessions: Sessions }): Gate<[Seat]> =>
 	(handler) =>
@@ -411,10 +423,9 @@ export const deliveryRoutes = (
 								authorId: member.id,
 								clientMessageId,
 							};
-				const earlier = async () =>
-					key === undefined ? undefined : store.messageByClientId(key);
 				// A repeat is answered even if the post would be refused now.
-				const repeated = await earlier();
+				const repeated =
+					key === undefined ? undefined : await store.messageByClientId(key);
 				if (repeated !== undefined) return posted(repeated);
 				const { members } = room.state();
 				const admissions = await admissionsOf(members);
@@ -427,47 +438,54 @@ export const deliveryRoutes = (
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const decision = await store.transaction(async () => {
-					// The first post may still have been queued at the lookup above.
-					const repeated = await earlier();
-					if (repeated !== undefined) {
-						return { ok: true as const, id: repeated, events: [] };
-					}
-					const bound = referencedImageIds(room.state());
-					const images: MessageImage[] = [];
-					for (const imageId of requested) {
-						if (
-							bound.has(imageId) ||
-							images.some((image) => image.id === imageId)
-						) {
-							return { ok: false as const, reason: "bound" as const };
+				const outcome = await store
+					.transaction(async () => {
+						const id = newId.message();
+						// Claimed before the room is read, so a copy of this post still
+						// in flight is waited for and answered as a repeat.
+						const holder =
+							key === undefined
+								? id
+								: await store.claimClientMessageId(key, id);
+						if (holder !== id) return { id: holder, events: [] };
+						const bound = referencedImageIds(room.state());
+						const images: MessageImage[] = [];
+						for (const imageId of requested) {
+							if (
+								bound.has(imageId) ||
+								images.some((image) => image.id === imageId)
+							) {
+								throw new PostRefused("bound");
+							}
+							const stored = readImage(dataDir, room.delivery.id, imageId);
+							if (stored === undefined) throw new PostRefused("missing");
+							images.push(stored.image);
 						}
-						const stored = readImage(dataDir, room.delivery.id, imageId);
-						if (stored === undefined) {
-							return { ok: false as const, reason: "missing" as const };
-						}
-						images.push(stored.image);
-					}
-					const decision = postMessage(room.state(), member, body, images);
-					if (!decision.ok) return decision;
-					// Before append, which a rollback cannot undo in memory.
-					if (key !== undefined) {
-						await store.insertClientMessageId(key, decision.id);
-					}
-					await room.append(decision.events);
-					return decision;
-				});
-				if (decision.ok === false && "reason" in decision) {
-					return decision.reason === "bound"
-						? fail(
-								c,
-								409,
-								"invalid_request",
-								"That image is already part of a message.",
-							)
-						: notFound(c);
+						const decision = postMessage(
+							room.state(),
+							member,
+							body,
+							images,
+							id,
+						);
+						if (!decision.ok) throw new PostRefused("patch");
+						await room.append(decision.events);
+						return decision;
+					})
+					.catch((error: unknown) => {
+						if (error instanceof PostRefused) return error.reason;
+						throw error;
+					});
+				if (outcome === "bound") {
+					return fail(
+						c,
+						409,
+						"invalid_request",
+						"That image is already part of a message.",
+					);
 				}
-				if (!decision.ok) {
+				if (outcome === "missing") return notFound(c);
+				if (outcome === "patch") {
 					return fail(
 						c,
 						400,
@@ -475,10 +493,10 @@ export const deliveryRoutes = (
 						"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
 					);
 				}
-				for (const event of decision.events) {
+				for (const event of outcome.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}
-				return posted(decision.id);
+				return posted(outcome.id);
 			},
 		),
 	);

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
-import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import type { DeliveryId, ImageId } from "../../packages/contract/src/ids.ts";
+import { imageNameHeader } from "../../packages/contract/src/images.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
 import {
 	PostMessageResponse,
 	paths,
+	UploadedImage,
 } from "../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
@@ -30,10 +33,12 @@ const post = async (
 	deliveryId: DeliveryId,
 	body: string,
 	clientMessageId?: string,
+	images?: ImageId[],
 ) => {
 	const response = await client.post(paths.messages(deliveryId), {
 		body,
 		clientMessageId,
+		images,
 	});
 	assert.equal(response.status, 201);
 	return PostMessageResponse.parse(await json(response)).messageId;
@@ -83,16 +88,31 @@ test("a message sent again with its client ID is stored once and runs its agent 
 	);
 });
 
-test("two posts with one client ID at the same time store one message", async (t) => {
+test("two posts of one message with an image, sent at the same time, store it once", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
+	const uploaded = await pupa.app.request(paths.uploadImage(delivery.id), {
+		method: "POST",
+		headers: {
+			...versionHeaders("web"),
+			cookie: ana.client.cookie ?? "",
+			"content-type": "image/png",
+			[imageNameHeader]: "dot.png",
+		},
+		body: Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+			"base64",
+		),
+	});
+	assert.equal(uploaded.status, 201);
+	const { image } = UploadedImage.parse(await json(uploaded));
 
 	const body = "sent twice at once";
 	const answers = await Promise.all([
-		post(ana.client, delivery.id, body, oneId),
-		post(ana.client, delivery.id, body, oneId),
+		post(ana.client, delivery.id, body, oneId, [image.id]),
+		post(ana.client, delivery.id, body, oneId, [image.id]),
 	]);
 	const events = await timeline(ana.client, delivery.id);
 
@@ -121,6 +141,30 @@ test("a repeat gets the first answer after its agent can no longer be mentioned"
 	assert.equal(revoked.status, 204);
 
 	assert.equal(await post(ana.client, delivery.id, body, oneId), first);
+});
+
+test("a refused post leaves its client ID free, so sending it again is refused again", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+
+	const request = {
+		body: "see the screenshot",
+		images: ["img_0123456789abcdef"],
+		clientMessageId: oneId,
+	};
+	const statuses = [];
+	for (const _ of [1, 2]) {
+		const response = await ana.client.post(
+			paths.messages(delivery.id),
+			request,
+		);
+		await response.body?.cancel();
+		statuses.push(response.status);
+	}
+
+	assert.deepEqual(statuses, [404, 404]);
 });
 
 test("a client ID is one person's in one room, and a post without one is stored each time", async (t) => {

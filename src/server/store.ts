@@ -215,10 +215,13 @@ export type Store = {
 	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
 	eventsAfter(deliveryId: DeliveryId, seq: number): Promise<TimelineEvent[]>;
 	messageByClientId(key: ClientMessageKey): Promise<MessageId | undefined>;
-	insertClientMessageId(
+	// Gives the key to messageId unless a message already holds it, and
+	// returns the message that holds it. A claim racing another transaction's
+	// claim of the same key waits for that transaction to end.
+	claimClientMessageId(
 		key: ClientMessageKey,
 		messageId: MessageId,
-	): Promise<void>;
+	): Promise<MessageId>;
 	insertInvite(invite: InviteInsert): Promise<void>;
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
@@ -337,6 +340,17 @@ export const storeOver = (database: Database): Store => {
 
 	const changed = async (sql: string, params: unknown[]) =>
 		(await query(sql, params)).changes > 0;
+
+	const messageHolding = ({
+		deliveryId,
+		authorId,
+		clientMessageId,
+	}: ClientMessageKey) =>
+		one(
+			"SELECT message_id FROM client_message_ids WHERE delivery_id = $1 AND author_id = $2 AND client_message_id = $3",
+			[deliveryId, authorId, clientMessageId],
+			(row) => z.object({ message_id: MessageId }).parse(row).message_id,
+		);
 
 	const transaction = <T>(work: () => Promise<T>): Promise<T> =>
 		exclusive(async () => {
@@ -510,23 +524,19 @@ export const storeOver = (database: Database): Store => {
 					(row) => EventRow.parse(row),
 				),
 			),
-		messageByClientId: ({ deliveryId, authorId, clientMessageId }) =>
-			exclusive(() =>
-				one(
-					"SELECT message_id FROM client_message_ids WHERE delivery_id = $1 AND author_id = $2 AND client_message_id = $3",
-					[deliveryId, authorId, clientMessageId],
-					(row) => z.object({ message_id: MessageId }).parse(row).message_id,
-				),
-			),
-		insertClientMessageId: (
-			{ deliveryId, authorId, clientMessageId },
-			messageId,
-		) =>
+		messageByClientId: (key) => exclusive(() => messageHolding(key)),
+		claimClientMessageId: (key, messageId) =>
 			exclusive(async () => {
-				await query(
-					"INSERT INTO client_message_ids (delivery_id, author_id, client_message_id, message_id) VALUES ($1, $2, $3, $4)",
-					[deliveryId, authorId, clientMessageId, messageId],
+				const claimed = await changed(
+					"INSERT INTO client_message_ids (delivery_id, author_id, client_message_id, message_id) VALUES ($1, $2, $3, $4) ON CONFLICT (delivery_id, author_id, client_message_id) DO NOTHING",
+					[key.deliveryId, key.authorId, key.clientMessageId, messageId],
 				);
+				if (claimed) return messageId;
+				const holder = await messageHolding(key);
+				if (holder === undefined) {
+					throw new Error("A client message ID is taken but holds no message.");
+				}
+				return holder;
 			}),
 		insertInvite: (invite) =>
 			exclusive(async () => {

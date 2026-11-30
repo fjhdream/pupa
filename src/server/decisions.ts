@@ -397,12 +397,12 @@ export const postMessage = (
 	by: HumanMember,
 	body: string,
 	images: readonly MessageImage[] = [],
+	id: MessageId = newId.message(),
 ): { ok: true; id: MessageId; events: EventBody[] } | { ok: false } => {
 	const requested = agreementPatchesIn(body);
 	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
 		return { ok: false };
 	}
-	const id = newId.message();
 	const mentions = parseMentions(body, state.members);
 	const agentIds = new Set(
 		state.members
