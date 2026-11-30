@@ -7,11 +7,20 @@ import type {
 } from "../../../packages/contract/src/events.ts";
 import {
 	DeliveryId,
+	ImageId,
 	type MachineId,
 	type MemberId,
 	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
+import {
+	ImageMediaType,
+	imageLimits,
+	imageNameFromHeader,
+	imageNameHeader,
+	imageSentences,
+	MessageImage,
+} from "../../../packages/contract/src/images.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -28,6 +37,7 @@ import {
 	PatchContextRequest,
 	PostMessageRequest,
 	type PostMessageResponse,
+	type UploadedImage,
 	type User,
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
@@ -48,8 +58,16 @@ import {
 	streamFrames,
 	withBody,
 } from "../http.ts";
+import {
+	imageResponseHeaders,
+	magicMatches,
+	readImage,
+	referencedImageIds,
+	removeImage,
+	writeImage,
+} from "../images.ts";
 import type { MachineHub } from "../machines.ts";
-import { mentionBlock } from "../mention-block.ts";
+import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { RunScheduler } from "../runs.ts";
@@ -91,6 +109,7 @@ export const deliveryRoutes = (
 		scheduler,
 		heartbeatMs,
 		closing,
+		dataDir,
 	}: {
 		store: Store;
 		rooms: Rooms;
@@ -99,6 +118,7 @@ export const deliveryRoutes = (
 		scheduler: RunScheduler;
 		heartbeatMs: number;
 		closing: AbortSignal;
+		dataDir: string;
 	},
 ) => {
 	const streamSlots = createStreamSlots({
@@ -300,22 +320,125 @@ export const deliveryRoutes = (
 
 	mount(
 		app,
+		webApi.uploadImage,
+		seated(async (c, { room }) => {
+			const name = imageNameFromHeader(c.req.header(imageNameHeader));
+			const declared = ImageMediaType.safeParse(
+				c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
+			);
+			if (!declared.success) {
+				return fail(c, 400, "invalid_request", imageSentences.type(name));
+			}
+			const bytes = new Uint8Array(await c.req.arrayBuffer());
+			if (bytes.byteLength > imageLimits.maxBytes) {
+				return fail(c, 413, "invalid_request", imageSentences.size(name));
+			}
+			if (!magicMatches(declared.data, bytes)) {
+				return fail(c, 400, "invalid_request", imageSentences.type(name));
+			}
+			const image = MessageImage.parse({
+				id: newId.image(),
+				name,
+				mediaType: declared.data,
+				bytes: bytes.byteLength,
+			});
+			writeImage(dataDir, room.delivery.id, image, bytes);
+			return c.json({ image } satisfies UploadedImage, 201);
+		}),
+	);
+
+	mount(
+		app,
+		webApi.image,
+		seated(async (c, { room }) => {
+			const imageId = ImageId.safeParse(c.req.param("imageId"));
+			if (!imageId.success) return notFound(c);
+			if (!referencedImageIds(room.state()).has(imageId.data))
+				return notFound(c);
+			const stored = readImage(dataDir, room.delivery.id, imageId.data);
+			if (stored === undefined) return notFound(c);
+			return new Response(Uint8Array.from(stored.bytes), {
+				status: 200,
+				headers: imageResponseHeaders(stored.image),
+			});
+		}),
+	);
+
+	mount(
+		app,
+		webApi.deleteImage,
+		seated(async (c, { room }) => {
+			const imageId = ImageId.safeParse(c.req.param("imageId"));
+			if (!imageId.success) return notFound(c);
+			const outcome = await store.transaction(async () => {
+				if (referencedImageIds(room.state()).has(imageId.data)) {
+					return "bound" as const;
+				}
+				removeImage(dataDir, room.delivery.id, imageId.data);
+				return "gone" as const;
+			});
+			return outcome === "bound"
+				? fail(
+						c,
+						409,
+						"invalid_request",
+						"That image is already part of a message.",
+					)
+				: c.body(null, 204);
+		}),
+	);
+
+	mount(
+		app,
 		webApi.postMessage,
 		withBody(
 			seated,
 			PostMessageRequest,
-			async (c, { body }, { room, member }) => {
+			async (c, request, { room, member }) => {
+				const { body } = request;
+				const requested = request.images ?? [];
 				const { members } = room.state();
-				const block = mentionBlock(members, body, await admissionsOf(members));
+				const admissions = await admissionsOf(members);
+				const block =
+					requested.length > 0
+						? imageMentionBlock(members, body, admissions, (machineId) =>
+								machines.contractOf(machineId),
+							)
+						: mentionBlock(members, body, admissions);
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
 				const decision = await store.transaction(async () => {
-					const decision = postMessage(room.state(), member, body);
+					const bound = referencedImageIds(room.state());
+					const images: MessageImage[] = [];
+					for (const imageId of requested) {
+						if (
+							bound.has(imageId) ||
+							images.some((image) => image.id === imageId)
+						) {
+							return { ok: false as const, reason: "bound" as const };
+						}
+						const stored = readImage(dataDir, room.delivery.id, imageId);
+						if (stored === undefined) {
+							return { ok: false as const, reason: "missing" as const };
+						}
+						images.push(stored.image);
+					}
+					const decision = postMessage(room.state(), member, body, images);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
 					return decision;
 				});
+				if (decision.ok === false && "reason" in decision) {
+					return decision.reason === "bound"
+						? fail(
+								c,
+								409,
+								"invalid_request",
+								"That image is already part of a message.",
+							)
+						: notFound(c);
+				}
 				if (!decision.ok) {
 					return fail(
 						c,

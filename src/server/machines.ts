@@ -23,6 +23,7 @@ import {
 	offlinePrograms,
 	programsFromReport,
 } from "../../packages/contract/src/programs.ts";
+import type { Version } from "../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
@@ -113,6 +114,8 @@ type Slot = {
 	programs: MachineProgramsReport["programs"] | null;
 	done: Promise<void>;
 	finish: () => void;
+	// Absent until the jobs connection records x-pupa-contract.
+	contract?: Version;
 };
 
 export type MachineHub = ReturnType<typeof createMachineHub>;
@@ -418,11 +421,12 @@ export const createMachineHub = ({
 			machineId: MachineId,
 			connectionId: MachineConnectionId,
 			connection: MachineConnection,
+			contract?: Version,
 		) => {
 			intentional.delete(machineId);
 			seenAt.set(machineId, now());
 			const previous = slots.get(machineId);
-			const slot = { id: connectionId, ...openSlot(connection) };
+			const slot = { id: connectionId, contract, ...openSlot(connection) };
 			slots.set(machineId, slot);
 			if (previous !== undefined) {
 				suspendConnection(previous.connection);
@@ -437,6 +441,7 @@ export const createMachineHub = ({
 			seenAt.set(machineId, now());
 		},
 		isOnline: (machineId: MachineId) => slots.has(machineId),
+		contractOf: (machineId: MachineId) => slots.get(machineId)?.contract,
 		requestReconnect: (machineId: MachineId) => {
 			hurry.add(machineId);
 		},

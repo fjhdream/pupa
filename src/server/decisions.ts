@@ -20,6 +20,7 @@ import {
 	newId,
 	type UserId,
 } from "../../packages/contract/src/ids.ts";
+import type { MessageImage } from "../../packages/contract/src/images.ts";
 import { parseMentions } from "../../packages/contract/src/mentions.ts";
 import {
 	loosensAccess,
@@ -395,6 +396,7 @@ export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
 	body: string,
+	images: readonly MessageImage[] = [],
 ): { ok: true; id: MessageId; events: EventBody[] } | { ok: false } => {
 	const requested = agreementPatchesIn(body);
 	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
@@ -413,17 +415,25 @@ export const postMessage = (
 		events: [
 			{
 				kind: "message.posted",
-				message: { id, authorId: by.id, body, mentions },
+				message: {
+					id,
+					authorId: by.id,
+					body,
+					mentions,
+					...(images.length > 0 ? { images: [...images] } : {}),
+				},
 			},
 			...contextEvent(state, by.id, agreementPatchesIn(body)),
-			...mentions
-				.filter((memberId) => agentIds.has(memberId))
-				.map(
-					(agentId): EventBody => ({
-						kind: "run.queued",
-						run: { id: newId.run(), agentId, triggerMessageId: id },
-					}),
-				),
+			...(body.length === 0
+				? []
+				: mentions
+						.filter((memberId) => agentIds.has(memberId))
+						.map(
+							(agentId): EventBody => ({
+								kind: "run.queued",
+								run: { id: newId.run(), agentId, triggerMessageId: id },
+							}),
+						)),
 		],
 	};
 };

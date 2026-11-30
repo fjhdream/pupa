@@ -5,6 +5,13 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
+import {
+	ImageMediaType,
+	imageLimits,
+	imageNameFromHeader,
+	imageNameHeader,
+	imageSentences,
+} from "../../packages/contract/src/images.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
 	type ContractClient,
@@ -352,9 +359,18 @@ const build = async (
 		);
 	});
 
+	const imageBytes =
+		/^\/api\/(?:deliveries\/[^/]+\/images|machine\/jobs\/[^/]+\/images)\/[^/]+$/;
 	app.use("/api/*", async (c, next) => {
 		await next();
-		c.header("Cache-Control", "no-store");
+		c.header(
+			"Cache-Control",
+			c.req.method === "GET" &&
+				c.res.status === 200 &&
+				imageBytes.test(c.req.path)
+				? "private"
+				: "no-store",
+		);
 	});
 
 	app.use("*", async (c, next) => {
@@ -399,27 +415,42 @@ const build = async (
 		await next();
 	});
 
-	app.use(
-		"/api/*",
-		bodyLimit({
-			maxSize: maxBodyBytes,
-			onError: (c) =>
-				fail(
-					c,
-					413,
-					"invalid_request",
-					"The request body is larger than 256 kB.",
-				),
-		}),
-	);
+	const imageUpload = /^\/api\/deliveries\/[^/]+\/images$/;
+	const imageBodyAllowance = 8 * 1024;
+	app.use("/api/*", async (c, next) => {
+		if (c.req.method !== "POST" || !imageUpload.test(c.req.path)) {
+			return bodyLimit({
+				maxSize: maxBodyBytes,
+				onError: (c) =>
+					fail(
+						c,
+						413,
+						"invalid_request",
+						"The request body is larger than 256 kB.",
+					),
+			})(c, next);
+		}
+		const name = imageNameFromHeader(c.req.header(imageNameHeader));
+		return bodyLimit({
+			maxSize: imageLimits.maxBytes + imageBodyAllowance,
+			onError: () => {
+				const declared = ImageMediaType.safeParse(
+					c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
+				);
+				return declared.success
+					? fail(c, 413, "invalid_request", imageSentences.size(name))
+					: fail(c, 400, "invalid_request", imageSentences.type(name));
+			},
+		})(c, next);
+	});
 
 	sessionRoutes(app, {
 		...services,
 		mode: options.mode.kind,
 		signIns: served.signIns,
 	});
-	deliveryRoutes(app, services);
-	machineRoutes(app, services);
+	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
+	machineRoutes(app, { ...services, dataDir: options.dataDir });
 	served.routes(app, services);
 	app.all("/api/*", notFound);
 
