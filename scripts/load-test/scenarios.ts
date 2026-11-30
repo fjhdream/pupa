@@ -5,8 +5,13 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import {
+	type ClientMessageId,
+	newId,
+} from "../../packages/contract/src/ids.ts";
 import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
 import { runMachine } from "../../src/machine/run-machine.ts";
 import { createLogger } from "../../src/runtime/log.ts";
 import { burstWord } from "./agent.ts";
@@ -1051,7 +1056,11 @@ export const retry = async (common: Common, report: Report) => {
 		await waitUntil(() => events.includes("machine.programs_reported"), 30_000);
 		await stage.api.addAgent(person, room, "agent0", machine.id);
 
-		const send = async (body: string, timeoutMs?: number) => {
+		const send = async (
+			body: string,
+			clientMessageId: ClientMessageId,
+			timeoutMs?: number,
+		) => {
 			try {
 				const response = await fetch(
 					`${proxy.url}/api/deliveries/${room}/messages`,
@@ -1060,9 +1069,9 @@ export const retry = async (common: Common, report: Report) => {
 						headers: {
 							cookie: person,
 							"content-type": "application/json",
-							"x-pupa-contract": "1.6.0",
+							...versionHeaders("web"),
 						},
-						body: JSON.stringify({ body }),
+						body: JSON.stringify({ body, clientMessageId }),
 						...(timeoutMs === undefined
 							? {}
 							: { signal: AbortSignal.timeout(timeoutMs) }),
@@ -1076,7 +1085,8 @@ export const retry = async (common: Common, report: Report) => {
 		};
 
 		// The page: fetch has no timeout, so a lost answer is a network error
-		// and the composer keeps the text; the person sends it again.
+		// and the composer keeps the text; the person sends it again, with the
+		// same client ID.
 		for (const [label, fault, timeoutMs] of [
 			[
 				"page: answer lost after the server stored the message",
@@ -1090,9 +1100,10 @@ export const retry = async (common: Common, report: Report) => {
 			],
 		] as const) {
 			const body = `retry check ${label.length}-${Date.now()}`;
+			const clientMessageId = newId.clientMessage();
 			proxy.add({ method: "POST", path: /\/messages$/, times: 1, ...fault });
-			const first = await send(body, timeoutMs);
-			const second = await send(body);
+			const first = await send(body, clientMessageId, timeoutMs);
+			const second = await send(body, clientMessageId);
 			await sleep(500);
 			rows.push([
 				label,
@@ -1104,19 +1115,23 @@ export const retry = async (common: Common, report: Report) => {
 		// The same with a mention: each stored copy starts its own run.
 		{
 			const body = `@agent0 steps=3 retry mention ${Date.now()}`;
+			const clientMessageId = newId.clientMessage();
 			proxy.add({
 				method: "POST",
 				path: /\/messages$/,
 				times: 1,
 				action: "lose",
 			});
-			const first = await send(body);
-			const second = await send(body);
+			const first = await send(body, clientMessageId);
+			const second = await send(body, clientMessageId);
 			await waitUntil(
 				async () =>
-					(await countIn(stage.db.url, '%"kind":"run.finished"%')) >= 2,
+					(await countIn(stage.db.url, '%"kind":"run.finished"%')) >= 1,
 				30_000,
 			);
+			// A second run, if one was queued, ends before the machine cases
+			// count theirs.
+			await sleep(2000);
 			rows.push([
 				"page: lost answer for a message that mentions an agent",
 				`${first}, then ${second}`,
@@ -1142,7 +1157,7 @@ export const retry = async (common: Common, report: Report) => {
 				(event) => event === "machine.post_failed",
 			).length;
 			proxy.add({ method: "POST", path, times: 1, ...fault });
-			await send(`@agent0 steps=3 ${label}`);
+			await send(`@agent0 steps=3 ${label}`, newId.clientMessage());
 			await waitUntil(
 				async () =>
 					(await countIn(stage.db.url, '%"kind":"run.finished"%')) > runsBefore,
