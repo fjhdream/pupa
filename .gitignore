@@ -8,4 +8,5 @@ playwright-report/
 e2e/screenshots/
 .verify/
 .skew/
+.load-test/
 .claude/worktrees/
