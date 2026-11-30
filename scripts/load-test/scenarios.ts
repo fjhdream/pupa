@@ -717,17 +717,19 @@ const storedTokens = async (databaseUrl: string) => {
 	}
 };
 
-// What became of every run the rooms queued.
-const runOutcomes = async (databaseUrl: string) => {
+// What became of every run the rooms queued, and how many steps each one
+// shows in its room against the steps its agent was asked for.
+const runOutcomes = async (databaseUrl: string, asked: number) => {
 	const client = new pg.Client({ connectionString: databaseUrl });
 	await client.connect();
 	try {
 		const rows = (
 			await client.query<{ payload: string }>(
-				'SELECT payload FROM events WHERE payload LIKE \'{"kind":"run.%\'',
+				'SELECT payload FROM events WHERE payload LIKE \'{"kind":"run.%\' ORDER BY delivery_id, seq',
 			)
 		).rows;
 		const last = new Map<string, string>();
+		const steps = new Map<string, number>();
 		for (const row of rows) {
 			const event = JSON.parse(row.payload) as {
 				kind: string;
@@ -736,7 +738,11 @@ const runOutcomes = async (databaseUrl: string) => {
 				outcome?: { kind: string; failure?: { reason: string } };
 			};
 			const runId = event.run?.id ?? event.runId;
-			if (runId === undefined || event.kind === "run.progress") continue;
+			if (runId === undefined) continue;
+			if (event.kind === "run.progress") {
+				steps.set(runId, (steps.get(runId) ?? 0) + 1);
+				continue;
+			}
 			const outcome = event.outcome;
 			last.set(
 				runId,
@@ -751,7 +757,14 @@ const runOutcomes = async (databaseUrl: string) => {
 		for (const outcome of last.values()) {
 			outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
 		}
-		return outcomes;
+		const shown = { asked: 0, fewer: 0, more: 0 };
+		for (const runId of last.keys()) {
+			const count = steps.get(runId) ?? 0;
+			if (count === asked) shown.asked += 1;
+			else if (count < asked) shown.fewer += 1;
+			else shown.more += 1;
+		}
+		return { outcomes, shown };
 	} finally {
 		await client.end();
 	}
@@ -858,7 +871,7 @@ export const recovery = async (
 				: [];
 		const stats = await allStats(stage.workers, true);
 		const stored = await storedTokens(stage.db.url);
-		const outcomes = await runOutcomes(stage.db.url);
+		const { outcomes, shown } = await runOutcomes(stage.db.url, options.steps);
 		const perClient = stats.flatMap((one) => one.feeds.perClient);
 		const tokens = stats.flatMap((one) =>
 			Object.entries(one.posts.tokens ?? {}),
@@ -929,6 +942,10 @@ export const recovery = async (
 						`${sum(stats, (one) => one.machines.jobs)} / ${sum(stats, (one) => one.machines.results)}`,
 					],
 					["Runs by last stored state", describeCounts(outcomes)],
+					[
+						`Runs whose room shows exactly / fewer than / more than ${options.steps} steps`,
+						`${shown.asked} / ${shown.fewer} / ${shown.more}`,
+					],
 					[
 						"Machine program events",
 						describeCounts(counts(stats.map((one) => one.machines.events))),
