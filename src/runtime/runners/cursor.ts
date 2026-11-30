@@ -170,6 +170,15 @@ export const createCursorTranscript = () => {
 	};
 };
 
+// Cursor's parameter page only documents `--model`. The changelog says a
+// Fast or high-effort slug keeps its parameters in print mode, and the
+// Agent SDK sets `reasoning_effort` and `fast` beside the id. No official
+// page spells the print-mode slug, and Grok 4.6's catalog id uses a
+// `cursor-` prefix that Grok 4.7 does not. Passing the base id leaves the
+// program on its own default instead of inventing a slug.
+export const cursorModelArgument = (model: RunRequest["model"]): string =>
+	model;
+
 export const cursorArgs = (request: RunRequest): string[] => {
 	const permissions = cursorPermissionsOf(request.permissions);
 	return [
@@ -180,7 +189,7 @@ export const cursorArgs = (request: RunRequest): string[] => {
 		permissions.sandbox,
 		...(permissions.force ? ["--force"] : []),
 		"--model",
-		request.model,
+		cursorModelArgument(request.model),
 		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
 	];
 };

@@ -13,6 +13,11 @@ import {
 import type { DeliveryId, MachineId } from "@pupa/contract/ids.ts";
 import { defaultClaudePermissions } from "@pupa/contract/permissions.ts";
 import { admissionOf } from "@pupa/contract/programs.ts";
+import {
+	initialThinking,
+	retargetThinking,
+	type Thinking,
+} from "@pupa/contract/thinking.ts";
 import type { Machine } from "@pupa/contract/web-api.ts";
 import {
 	type FormEvent,
@@ -44,6 +49,7 @@ import {
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
 import { useOffers } from "./mode.ts";
+import { ThinkingControls } from "./ThinkingControls.tsx";
 
 const runnerIcon = {
 	"claude-code": <TerminalIcon />,
@@ -200,6 +206,11 @@ export const AddAgentDialog = ({
 	const [nameEdited, setNameEdited] = useState(false);
 	const [typedHandle, setTypedHandle] = useState<string | null>(null);
 	const [model, setModel] = useState<AgentModel>(defaultModel["claude-code"]);
+	const [thinking, setThinking] = useState<Thinking>(() =>
+		initialThinking("claude-code", defaultModel["claude-code"]),
+	);
+	const [thinkingOpen, setThinkingOpen] = useState<string | null>(null);
+	const [thinkingNotice, setThinkingNotice] = useState<string | null>(null);
 	const [picked, setPicked] = useState<HostKey | null>(null);
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
@@ -271,6 +282,7 @@ export const AddAgentDialog = ({
 						model: chosen.data,
 						host: placement,
 						permissions: permissions.permissions,
+						...(thinking.runner === "claude-code" ? { thinking } : {}),
 						...acceptsRisk,
 					}
 				: null;
@@ -286,6 +298,7 @@ export const AddAgentDialog = ({
 						model: chosen.data,
 						host: placement,
 						permissions: permissions.permissions,
+						...(thinking.runner === "codex" ? { thinking } : {}),
 						...acceptsRisk,
 					}
 				: null;
@@ -300,6 +313,7 @@ export const AddAgentDialog = ({
 					model: chosen.data,
 					host: placement,
 					permissions: permissions.permissions,
+					...(thinking.runner === "cursor" ? { thinking } : {}),
 					...acceptsRisk,
 				}
 			: null;
@@ -372,8 +386,12 @@ export const AddAgentDialog = ({
 							name={`${id}-runner`}
 							checked={runner === option}
 							onChoose={() => {
+								const nextModel = defaultModel[option];
 								setRunner(option);
-								setModel(defaultModel[option]);
+								setModel(nextModel);
+								setThinking(initialThinking(option, nextModel));
+								setThinkingOpen(null);
+								setThinkingNotice(null);
 								if (!nameEdited) setName(defaultNames[option]);
 								if (option !== "claude-code" && picked === "server") {
 									setPicked(null);
@@ -394,7 +412,11 @@ export const AddAgentDialog = ({
 							const chosen = modelsFor(runner).find(
 								(option) => option === event.target.value,
 							);
-							if (chosen !== undefined) setModel(chosen);
+							if (chosen === undefined) return;
+							const next = retargetThinking(thinking, model, chosen);
+							setModel(chosen);
+							setThinking(next.thinking);
+							setThinkingNotice(next.notice);
 						}}
 					>
 						{modelsFor(runner).map((option) => (
@@ -406,6 +428,17 @@ export const AddAgentDialog = ({
 						))}
 					</select>
 				</label>
+				<ThinkingControls
+					model={model}
+					thinking={thinking}
+					notice={thinkingNotice}
+					open={thinkingOpen}
+					onOpen={setThinkingOpen}
+					onChange={(next) => {
+						setThinking(next);
+						setThinkingNotice(null);
+					}}
+				/>
 				<fieldset className="field choices">
 					<legend className="field-label">运行位置</legend>
 					{serverAllowed && (

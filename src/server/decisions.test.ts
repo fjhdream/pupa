@@ -200,6 +200,11 @@ test("adding an agent emits its member.joined with its host", () => {
 						machineName: "laptop",
 					},
 					permissions: defaultClaudePermissions,
+					thinking: {
+						runner: "claude-code",
+						effort: "medium",
+						ultracode: false,
+					},
 				},
 			},
 		},
@@ -247,6 +252,11 @@ test("a codex agent is placed on the caller's machine", () => {
 						machineName: "laptop",
 					},
 					permissions: defaultCodexPermissions,
+					thinking: {
+						runner: "codex",
+						modelReasoningEffort: null,
+						serviceTier: null,
+					},
 				},
 			},
 		},
@@ -816,7 +826,10 @@ test("a next step that cannot be kept is refused before the message is stored", 
 		},
 	]);
 
-	assert.deepEqual(postMessage(seeded, ana, "下一步：发布"), { ok: false });
+	assert.deepEqual(postMessage(seeded, ana, "下一步：发布"), {
+		ok: false,
+		reason: "context",
+	});
 	assert.equal(seeded.context.focus, "先写公告");
 	assert.equal(seeded.context.decisions.length, contextLimits.items);
 });
@@ -1190,4 +1203,42 @@ test("a card edit that does not apply is refused, and a real one is one field pa
 	);
 	assert.deepEqual(withList.context.constraints, ["A", "B", "C"]);
 	assert.equal(withList.context.focus, "先写公告");
+});
+
+test("a this-run thinking change stays on the run", () => {
+	const joined = joinAgent(room, "claude");
+	const saved = joined.state.members.find((member) => member.id === joined.id);
+	assert.ok(saved?.kind === "agent" && saved.agent.runner === "claude-code");
+	assert.equal(saved.agent.thinking?.effort, "medium");
+	assert.equal(saved.agent.thinking?.ultracode, false);
+
+	const decision = postMessage(
+		joined.state,
+		ana,
+		"@claude look",
+		[],
+		[
+			{
+				agentId: joined.id,
+				thinking: { runner: "claude-code", effort: "xhigh", ultracode: true },
+			},
+		],
+	);
+	assert.ok(decision.ok);
+	const queued = decision.events.find((event) => event.kind === "run.queued");
+	assert.equal(queued?.kind, "run.queued");
+	if (
+		queued?.kind !== "run.queued" ||
+		queued.run.thinking?.runner !== "claude-code"
+	) {
+		return;
+	}
+	assert.equal(queued.run.thinking.effort, "xhigh");
+	assert.equal(queued.run.thinking.ultracode, true);
+
+	const after = apply(joined.state, decision.events);
+	const still = after.members.find((member) => member.id === joined.id);
+	assert.ok(still?.kind === "agent" && still.agent.runner === "claude-code");
+	assert.equal(still.agent.thinking?.effort, "medium");
+	assert.equal(still.agent.thinking?.ultracode, false);
 });

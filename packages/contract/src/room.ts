@@ -8,6 +8,7 @@ import type {
 	TimelineEvent,
 } from "./events.ts";
 import type { MachineId, MemberId, MessageId, RunId, UserId } from "./ids.ts";
+import type { Thinking } from "./thinking.ts";
 
 export type RunStatus =
 	| { kind: "queued" }
@@ -40,6 +41,7 @@ export type Run = {
 	queuedAt: string;
 	steps: readonly RunStep[];
 	status: RunStatus;
+	thinking?: Thinking;
 };
 
 export type TimelineItem =

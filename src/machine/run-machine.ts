@@ -466,6 +466,9 @@ export const runMachine = async ({
 					workspaceDir: job.workspaceDir,
 					model: job.agent.model,
 					permissions: runPermissions(job.agent),
+					...(job.agent.thinking?.runner === job.agent.runner
+						? { thinking: job.agent.thinking }
+						: {}),
 					signal: jobSignal,
 					...(staged === undefined ? {} : { images: staged.images }),
 				},

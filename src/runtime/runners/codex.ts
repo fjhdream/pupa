@@ -182,9 +182,21 @@ export const createCodexTranscript = () => {
 
 export const codexArgs = (request: RunRequest): string[] => {
 	const permissions = codexPermissionsOf(request.permissions);
+	const thinking =
+		request.thinking?.runner === "codex" ? request.thinking : undefined;
+	const config = [
+		...(thinking?.modelReasoningEffort === null ||
+		thinking?.modelReasoningEffort === undefined
+			? []
+			: ["-c", `model_reasoning_effort=${thinking.modelReasoningEffort}`]),
+		...(thinking?.serviceTier === null || thinking?.serviceTier === undefined
+			? []
+			: ["-c", `service_tier=${thinking.serviceTier}`]),
+	];
 	return [
 		"--ask-for-approval",
 		permissions.askForApproval,
+		...config,
 		"exec",
 		"--json",
 		"--color",

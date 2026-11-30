@@ -27,6 +27,12 @@ import {
 	CursorPermissions,
 } from "./permissions.ts";
 import { pathOf, route } from "./route.ts";
+import {
+	ClaudeThinking,
+	CodexThinking,
+	CursorThinking,
+	Thinking,
+} from "./thinking.ts";
 
 export const Email = z
 	.string()
@@ -148,6 +154,7 @@ export const AddAgentRequest = z.union([
 		model: ClaudeModel,
 		host: AgentPlacement,
 		permissions: ClaudePermissions.optional(),
+		thinking: ClaudeThinking.optional(),
 	}),
 	z.object({
 		...addAgentFields,
@@ -155,6 +162,7 @@ export const AddAgentRequest = z.union([
 		model: CodexModel,
 		host: machinePlacement,
 		permissions: CodexPermissions.optional(),
+		thinking: CodexThinking.optional(),
 	}),
 	z.object({
 		...addAgentFields,
@@ -162,6 +170,7 @@ export const AddAgentRequest = z.union([
 		model: CursorModel,
 		host: machinePlacement,
 		permissions: CursorPermissions.optional(),
+		thinking: CursorThinking.optional(),
 	}),
 	z
 		.object({
@@ -180,6 +189,17 @@ export const PostMessageRequest = z
 	.object({
 		body: z.string().trim().max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		// One entry per agent this message assigns. The value is this run's
+		// native settings. It does not change the agent.
+		thinking: z
+			.array(
+				z.object({
+					agentId: MemberId,
+					thinking: Thinking,
+				}),
+			)
+			.max(8)
+			.optional(),
 	})
 	.refine(
 		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,

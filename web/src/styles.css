@@ -2293,6 +2293,27 @@ textarea.input {
 	font-weight: 400;
 }
 
+.thinking-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: var(--text-faint);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.thinking-label .icon {
+	width: 14px;
+	height: 14px;
+}
+
+.mention-once {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
 .member-row-detail {
 	display: flex;
 	flex-wrap: wrap;

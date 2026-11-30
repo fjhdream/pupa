@@ -17,6 +17,12 @@ import {
 	codexPermissionsDefault,
 	cursorPermissionsDefault,
 } from "./permissions.ts";
+import {
+	ClaudeThinking,
+	CodexThinking,
+	CursorThinking,
+	Thinking,
+} from "./thinking.ts";
 
 export const Handle = z
 	.string()
@@ -89,18 +95,21 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		model: ClaudeModel,
 		host: AgentHost,
 		permissions: ClaudePermissions.default(claudePermissionsDefault),
+		thinking: ClaudeThinking.optional(),
 	}),
 	z.object({
 		runner: z.literal("codex"),
 		model: CodexModel,
 		host: machineHost,
 		permissions: CodexPermissions.default(codexPermissionsDefault),
+		thinking: CodexThinking.optional(),
 	}),
 	z.object({
 		runner: z.literal("cursor"),
 		model: CursorModel,
 		host: machineHost,
 		permissions: CursorPermissions.default(cursorPermissionsDefault),
+		thinking: CursorThinking.optional(),
 	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;
@@ -273,6 +282,9 @@ export const EventBody = z.discriminatedUnion("kind", [
 			id: RunId,
 			agentId: MemberId,
 			triggerMessageId: MessageId,
+			// Concrete native values at send time. Absent on runs queued
+			// before this field existed.
+			thinking: Thinking.optional(),
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),

@@ -1,0 +1,617 @@
+{
+	"requests": {
+		"setup": [
+			{
+				"email": "ana@example.com",
+				"displayName": "Ana Lima",
+				"password": "correct horse battery"
+			}
+		],
+		"login": [
+			{
+				"email": "ana@example.com",
+				"password": "correct horse battery"
+			}
+		],
+		"createDelivery": [
+			{
+				"title": "Ship the beta",
+				"brief": "周五前发布内测版"
+			}
+		],
+		"addAgent": [
+			{
+				"handle": "claude",
+				"displayName": "Claude",
+				"model": "claude-haiku-5-5",
+				"host": {
+					"kind": "server"
+				}
+			},
+			{
+				"handle": "helper",
+				"displayName": "Helper",
+				"runner": "claude-code",
+				"model": "claude-sonnet-5-5",
+				"host": {
+					"kind": "server"
+				},
+				"permissions": {
+					"permissionMode": "auto",
+					"permissionPrompts": "none",
+					"allowRead": [],
+					"allowDomains": [],
+					"allowEnv": []
+				}
+			},
+			{
+				"handle": "laptop-codex",
+				"displayName": "Laptop Codex",
+				"runner": "codex",
+				"model": "gpt-6.2-sol",
+				"host": {
+					"kind": "machine",
+					"machineId": "mch_594n8iw266e7svy9",
+					"acceptsRoomCommands": true
+				}
+			}
+		],
+		"postMessage": [
+			{
+				"body": "@claude 看一下工作目录"
+			},
+			{
+				"body": "看这张图",
+				"images": ["img_yqflsxqxhw1wegq9"]
+			}
+		],
+		"patchContext": [
+			{
+				"patches": [
+					{
+						"op": "set",
+						"field": "goal",
+						"value": "周五中午前发布内测版"
+					},
+					{
+						"op": "append",
+						"field": "constraints",
+						"value": "不能动正式环境"
+					}
+				],
+				"base": {
+					"goal": "",
+					"constraints": []
+				}
+			}
+		],
+		"createInvite": [
+			{
+				"email": "bo@example.com"
+			}
+		],
+		"signupWithInvite": [
+			{
+				"displayName": "Bo",
+				"password": "correct horse battery"
+			}
+		],
+		"createMachine": [
+			{
+				"name": "laptop"
+			}
+		],
+		"changePassword": [
+			{
+				"current": "correct horse battery",
+				"next": "correct horse battery again"
+			}
+		]
+	},
+	"replies": {
+		"session": [
+			{
+				"state": "setup",
+				"needsCode": false
+			},
+			{
+				"state": "signed-in",
+				"user": {
+					"id": "usr_ejk9g2jvw50strio",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				},
+				"mode": "shared"
+			},
+			{
+				"state": "anonymous",
+				"mode": "shared"
+			},
+			{
+				"state": "anonymous",
+				"mode": "local"
+			},
+			{
+				"state": "signed-in",
+				"user": {
+					"id": "usr_dbb0y50dq06zf2ak",
+					"email": "local@pupa.localhost",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				},
+				"mode": "local"
+			}
+		],
+		"setup": [
+			{
+				"user": {
+					"id": "usr_ejk9g2jvw50strio",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				}
+			}
+		],
+		"login": [
+			{
+				"user": {
+					"id": "usr_ejk9g2jvw50strio",
+					"email": "ana@example.com",
+					"displayName": "Ana Lima",
+					"isAdmin": true
+				}
+			}
+		],
+		"users": [
+			{
+				"users": [
+					{
+						"id": "usr_ejk9g2jvw50strio",
+						"email": "ana@example.com",
+						"displayName": "Ana Lima",
+						"isAdmin": true
+					}
+				]
+			}
+		],
+		"createDelivery": [
+			{
+				"id": "dlv_o71713bsblpd774z",
+				"title": "Ship the beta",
+				"brief": "周五前发布内测版",
+				"workspaceDir": "/srv/pupa/data/workspaces/dlv_o71713bsblpd774z",
+				"ownerId": "mem_qyjw804293stjjk8",
+				"createdAt": "2026-11-30T09:20:19.376Z"
+			}
+		],
+		"deliveries": [
+			{
+				"deliveries": [
+					{
+						"id": "dlv_o71713bsblpd774z",
+						"title": "Ship the beta",
+						"brief": "周五前发布内测版",
+						"workspaceDir": "/srv/pupa/data/workspaces/dlv_o71713bsblpd774z",
+						"ownerId": "mem_qyjw804293stjjk8",
+						"createdAt": "2026-11-30T09:20:19.376Z"
+					}
+				]
+			}
+		],
+		"addAgent": [
+			{
+				"memberId": "mem_gi1arpowk9e1h3wk"
+			},
+			{
+				"memberId": "mem_792zo94d00r9o9fp"
+			},
+			{
+				"memberId": "mem_ge1xll99wh8w9wl2"
+			}
+		],
+		"agentReadiness": [
+			{
+				"blocked": []
+			},
+			{
+				"blocked": [
+					{
+						"memberId": "mem_ge1xll99wh8w9wl2",
+						"state": "offline",
+						"machineName": "laptop",
+						"runner": "codex",
+						"hint": "「laptop」还没连上。请先在那台电脑上启动机器程序，连上后再试。"
+					}
+				]
+			}
+		],
+		"postMessage": [
+			{
+				"messageId": "msg_v9w3rvh19zkw6fn4"
+			},
+			{
+				"messageId": "msg_x26d3v0v7b90355m"
+			}
+		],
+		"uploadImage": [
+			{
+				"image": {
+					"id": "img_yqflsxqxhw1wegq9",
+					"name": "点.png",
+					"mediaType": "image/png",
+					"bytes": 70
+				}
+			}
+		],
+		"createInvite": [
+			{
+				"token": "inv_ws7_P1EKSYOqD7_ymOju4pbQYtFk6dJ_eeBs0-L_i3U",
+				"email": "bo@example.com",
+				"expiresAt": "2026-12-07T09:20:19.442Z"
+			}
+		],
+		"invite": [
+			{
+				"state": "open",
+				"email": "bo@example.com",
+				"deliveryTitle": "Ship the beta",
+				"inviterName": "Ana Lima",
+				"hasAccount": false
+			},
+			{
+				"state": "accepted"
+			}
+		],
+		"signupWithInvite": [
+			{
+				"user": {
+					"id": "usr_1d008mu7fz3r23vc",
+					"email": "bo@example.com",
+					"displayName": "Bo",
+					"isAdmin": false
+				},
+				"deliveryId": "dlv_o71713bsblpd774z"
+			}
+		],
+		"acceptInvite": [
+			{
+				"deliveryId": "dlv_7jdcvhpyk2dq4ymj"
+			}
+		],
+		"createMachine": [
+			{
+				"machine": {
+					"id": "mch_594n8iw266e7svy9",
+					"name": "laptop",
+					"online": false,
+					"programs": {
+						"claude-code": {
+							"state": "offline"
+						},
+						"codex": {
+							"state": "offline"
+						},
+						"cursor": {
+							"state": "offline"
+						}
+					},
+					"createdAt": "2026-11-30T09:20:19.507Z"
+				},
+				"token": "pmt_RvbZIZuRXhfr58bVG36iERYfk5i9-cBBc0PLZVrDJoo"
+			}
+		],
+		"machines": [
+			{
+				"machines": [
+					{
+						"id": "mch_594n8iw266e7svy9",
+						"name": "laptop",
+						"online": false,
+						"programs": {
+							"claude-code": {
+								"state": "offline"
+							},
+							"codex": {
+								"state": "offline"
+							},
+							"cursor": {
+								"state": "offline"
+							}
+						},
+						"createdAt": "2026-11-30T09:20:19.507Z"
+					}
+				]
+			}
+		],
+		"resetPassword": [
+			{
+				"temporaryPassword": "vKvIv3TG8JQUkGgX"
+			}
+		],
+		"revokeMachinesOf": [
+			{
+				"revoked": 0
+			}
+		],
+		"desktopReconnect": [
+			{
+				"needed": false
+			}
+		]
+	},
+	"events": [
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 1,
+			"at": "2026-11-30T09:20:19.379Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_qyjw804293stjjk8",
+				"handle": "ana-lima",
+				"displayName": "Ana Lima",
+				"kind": "human",
+				"userId": "usr_ejk9g2jvw50strio",
+				"role": "owner"
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 2,
+			"at": "2026-11-30T09:20:19.379Z",
+			"kind": "context.patched",
+			"authorId": "mem_qyjw804293stjjk8",
+			"patches": [
+				{
+					"op": "set",
+					"field": "focus",
+					"value": "Ship the beta。周五前发布内测版"
+				}
+			]
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 3,
+			"at": "2026-11-30T09:20:19.392Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_gi1arpowk9e1h3wk",
+				"handle": "claude",
+				"displayName": "Claude",
+				"kind": "agent",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"host": {
+						"kind": "server"
+					},
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					},
+					"thinking": {
+						"runner": "claude-code",
+						"effort": "medium",
+						"ultracode": false
+					}
+				}
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 4,
+			"at": "2026-11-30T09:20:19.397Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_792zo94d00r9o9fp",
+				"handle": "helper",
+				"displayName": "Helper",
+				"kind": "agent",
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-sonnet-5-5",
+					"host": {
+						"kind": "server"
+					},
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					},
+					"thinking": {
+						"runner": "claude-code",
+						"effort": "medium",
+						"ultracode": false
+					}
+				}
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 5,
+			"at": "2026-11-30T09:20:19.405Z",
+			"kind": "message.posted",
+			"message": {
+				"id": "msg_v9w3rvh19zkw6fn4",
+				"authorId": "mem_qyjw804293stjjk8",
+				"body": "@claude 看一下工作目录",
+				"mentions": ["mem_gi1arpowk9e1h3wk"]
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 6,
+			"at": "2026-11-30T09:20:19.405Z",
+			"kind": "run.queued",
+			"run": {
+				"id": "run_8r2bnv4j840usl9s",
+				"agentId": "mem_gi1arpowk9e1h3wk",
+				"triggerMessageId": "msg_v9w3rvh19zkw6fn4",
+				"thinking": {
+					"runner": "claude-code",
+					"effort": "medium",
+					"ultracode": false
+				}
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 7,
+			"at": "2026-11-30T09:20:19.407Z",
+			"kind": "run.started",
+			"runId": "run_8r2bnv4j840usl9s"
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 8,
+			"at": "2026-11-30T09:20:19.416Z",
+			"kind": "run.progress",
+			"runId": "run_8r2bnv4j840usl9s",
+			"step": {
+				"kind": "note",
+				"text": "Reading the request."
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 9,
+			"at": "2026-11-30T09:20:19.416Z",
+			"kind": "run.progress",
+			"runId": "run_8r2bnv4j840usl9s",
+			"step": {
+				"kind": "tool",
+				"callId": "scripted-1",
+				"tool": "Bash",
+				"summary": "List the workspace"
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 10,
+			"at": "2026-11-30T09:20:19.417Z",
+			"kind": "run.progress",
+			"runId": "run_8r2bnv4j840usl9s",
+			"step": {
+				"kind": "tool-result",
+				"callId": "scripted-1",
+				"ok": true
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 11,
+			"at": "2026-11-30T09:20:19.418Z",
+			"kind": "message.posted",
+			"message": {
+				"id": "msg_x26d3v0v7b90355m",
+				"authorId": "mem_qyjw804293stjjk8",
+				"body": "看这张图",
+				"mentions": [],
+				"images": [
+					{
+						"id": "img_yqflsxqxhw1wegq9",
+						"name": "点.png",
+						"mediaType": "image/png",
+						"bytes": 70
+					}
+				]
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 12,
+			"at": "2026-11-30T09:20:19.420Z",
+			"kind": "message.posted",
+			"message": {
+				"id": "msg_iro86tgi1l5n846p",
+				"authorId": "mem_gi1arpowk9e1h3wk",
+				"body": "Done. I listed the workspace and found nothing to change.",
+				"mentions": []
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 13,
+			"at": "2026-11-30T09:20:19.420Z",
+			"kind": "run.finished",
+			"runId": "run_8r2bnv4j840usl9s",
+			"outcome": {
+				"kind": "succeeded",
+				"replyMessageId": "msg_iro86tgi1l5n846p"
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 14,
+			"at": "2026-11-30T09:20:19.439Z",
+			"kind": "context.patched",
+			"authorId": "mem_qyjw804293stjjk8",
+			"patches": [
+				{
+					"op": "set",
+					"field": "goal",
+					"value": "周五中午前发布内测版"
+				},
+				{
+					"op": "append",
+					"field": "constraints",
+					"value": "不能动正式环境"
+				}
+			]
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 15,
+			"at": "2026-11-30T09:20:19.487Z",
+			"kind": "member.joined",
+			"member": {
+				"id": "mem_1ivtc879tfbqg1z6",
+				"handle": "bo",
+				"displayName": "Bo",
+				"kind": "human",
+				"userId": "usr_1d008mu7fz3r23vc",
+				"role": "member"
+			}
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 16,
+			"at": "2026-11-28T02:18:00.000Z",
+			"kind": "run.waiting",
+			"runId": "run_22li3k3zhm3h34k9",
+			"since": "2026-11-28T02:18:00.000Z",
+			"deadline": "2026-11-28T02:20:00.000Z"
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 17,
+			"at": "2026-11-28T02:18:00.000Z",
+			"kind": "run.recovering",
+			"runId": "run_22li3k3zhm3h34k9"
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 18,
+			"at": "2026-11-28T02:18:00.000Z",
+			"kind": "run.resumed",
+			"runId": "run_22li3k3zhm3h34k9",
+			"interruptedMs": 38000,
+			"reran": true
+		},
+		{
+			"deliveryId": "dlv_o71713bsblpd774z",
+			"seq": 19,
+			"at": "2026-11-28T02:18:00.000Z",
+			"kind": "recovery.failed",
+			"machineId": "mch_594n8iw266e7svy9",
+			"machineName": "laptop",
+			"runIds": ["run_22li3k3zhm3h34k9"],
+			"cause": "timeout"
+		}
+	]
+}

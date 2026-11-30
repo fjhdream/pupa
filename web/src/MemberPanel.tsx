@@ -10,6 +10,7 @@ import { Avatar } from "./Avatar.tsx";
 import { LaptopIcon, ServerIcon } from "./icons.tsx";
 import { agentBlockLabels, hostLabel, modelLabels } from "./labels.ts";
 import type { AgentBlock, BlockedAgents } from "./readiness.ts";
+import { ThinkingMark } from "./ThinkingControls.tsx";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";
@@ -89,6 +90,10 @@ const AgentRow = ({
 					{hostLabel(agent.agent.host)}
 				</span>
 				<span>{modelLabels[agent.agent.model]}</span>
+				<ThinkingMark
+					model={agent.agent.model}
+					thinking={agent.agent.thinking}
+				/>
 			</span>
 		</span>
 		{block !== undefined && (

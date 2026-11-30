@@ -1,4 +1,4 @@
-import type { Member } from "@pupa/contract/events.ts";
+import type { AgentMember, Member } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import {
 	cleanImageName,
@@ -7,6 +7,8 @@ import {
 	imageSentences,
 	type MessageImage,
 } from "@pupa/contract/images.ts";
+import { parseMentions } from "@pupa/contract/mentions.ts";
+import { initialThinking, type Thinking } from "@pupa/contract/thinking.ts";
 import {
 	type ClipboardEvent,
 	type DragEvent,
@@ -40,11 +42,38 @@ import {
 	suggestMembers,
 } from "./mention-query.ts";
 import type { BlockedAgents } from "./readiness.ts";
+import { ThinkingControls, ThinkingMark } from "./ThinkingControls.tsx";
 
 const safariCompositionKeyCode = 229;
 
 const isComposing = (event: KeyboardEvent) =>
 	event.nativeEvent.isComposing || event.keyCode === safariCompositionKeyCode;
+
+const isAgent = (member: Member): member is AgentMember =>
+	member.kind === "agent";
+
+const OnceControl = ({
+	member,
+	thinking,
+	onChange,
+}: {
+	member: AgentMember;
+	thinking: Thinking;
+	onChange: (thinking: Thinking) => void;
+}) => {
+	const [open, setOpen] = useState<string | null>(null);
+	return (
+		<ThinkingControls
+			model={member.agent.model}
+			thinking={thinking}
+			notice={null}
+			open={open}
+			onOpen={setOpen}
+			onChange={onChange}
+			heading={`这一次 · ${member.displayName}`}
+		/>
+	);
+};
 
 const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 	const agent = members.find(
@@ -98,11 +127,23 @@ export const Composer = ({
 	const [draft, setDraft] = useState<DraftImage[]>([]);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
 	const [dragging, setDragging] = useState(false);
+	const [overrides, setOverrides] = useState<ReadonlyMap<MemberId, Thinking>>(
+		() => new Map(),
+	);
 
 	const replace = (next: DraftImage[]) => {
 		drafts.current = next;
 		setDraft(next);
 	};
+
+	const mentioned = parseMentions(text, members).flatMap((id) => {
+		const member = members.find((candidate) => candidate.id === id);
+		return member !== undefined && isAgent(member) ? [member] : [];
+	});
+	const thinkingFor = (member: AgentMember): Thinking =>
+		overrides.get(member.id) ??
+		member.agent.thinking ??
+		initialThinking(member.agent.runner, member.agent.model);
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
@@ -276,6 +317,14 @@ export const Composer = ({
 			result = await api.postMessage(deliveryId, {
 				body,
 				...(images.length > 0 ? { images } : {}),
+				...(mentioned.length > 0
+					? {
+							thinking: mentioned.map((member) => ({
+								agentId: member.id,
+								thinking: thinkingFor(member),
+							})),
+						}
+					: {}),
 			});
 		} finally {
 			sendingRef.current = false;
@@ -285,6 +334,7 @@ export const Composer = ({
 			setError(result.error);
 			return;
 		}
+		setOverrides(new Map());
 		const sentKeys = new Set(sent.map((item) => item.key));
 		for (const item of drafts.current) {
 			if (sentKeys.has(item.key)) URL.revokeObjectURL(item.url);
@@ -410,7 +460,13 @@ export const Composer = ({
 											@{member.handle}
 										</span>
 										{member.kind === "agent" && (
-											<span className="badge">Agent</span>
+											<>
+												<span className="badge">Agent</span>
+												<ThinkingMark
+													model={member.agent.model}
+													thinking={member.agent.thinking}
+												/>
+											</>
 										)}
 									</div>
 								))}
@@ -428,6 +484,24 @@ export const Composer = ({
 								))}
 							</ul>
 						)}
+					</div>
+				)}
+				{mentioned.length > 0 && (
+					<div className="mention-once">
+						{mentioned.map((member) => (
+							<OnceControl
+								key={member.id}
+								member={member}
+								thinking={thinkingFor(member)}
+								onChange={(next) =>
+									setOverrides((current) => {
+										const copy = new Map(current);
+										copy.set(member.id, next);
+										return copy;
+									})
+								}
+							/>
+						))}
 					</div>
 				)}
 				<div className="composer-box" data-drop={dragging ? "true" : undefined}>

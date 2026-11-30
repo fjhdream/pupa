@@ -424,28 +424,43 @@ export const deliveryRoutes = (
 						}
 						images.push(stored.image);
 					}
-					const decision = postMessage(room.state(), member, body, images);
+					const decision = postMessage(
+						room.state(),
+						member,
+						body,
+						images,
+						request.thinking ?? [],
+					);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
 					return decision;
 				});
-				if (decision.ok === false && "reason" in decision) {
-					return decision.reason === "bound"
-						? fail(
+				if (!decision.ok) {
+					switch (decision.reason) {
+						case "bound":
+							return fail(
 								c,
 								409,
 								"invalid_request",
 								"That image is already part of a message.",
-							)
-						: notFound(c);
-				}
-				if (!decision.ok) {
-					return fail(
-						c,
-						400,
-						"invalid_request",
-						"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
-					);
+							);
+						case "missing":
+							return notFound(c);
+						case "thinking":
+							return fail(
+								c,
+								400,
+								"invalid_request",
+								"The thinking settings do not match this program and model.",
+							);
+						case "context":
+							return fail(
+								c,
+								400,
+								"invalid_request",
+								"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
+							);
+					}
 				}
 				for (const event of decision.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
@@ -559,6 +574,7 @@ export const deliveryRoutes = (
 							id: newId.run(),
 							agentId: run.agentId,
 							triggerMessageId: run.triggerMessageId,
+							...(run.thinking === undefined ? {} : { thinking: run.thinking }),
 						},
 					},
 				];
