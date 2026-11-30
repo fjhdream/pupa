@@ -1295,12 +1295,18 @@ test("cursor thinking is saved on the agent and on the queued run", () => {
 		reasoningEffort: "xhigh",
 		fast: true,
 	});
-	const changed = postMessage(state, ana, "@cursor again", [], [
-		{
-			agentId: joined.member.id,
-			thinking: { runner: "cursor", reasoningEffort: "low", fast: false },
-		},
-	]);
+	const changed = postMessage(
+		state,
+		ana,
+		"@cursor again",
+		[],
+		[
+			{
+				agentId: joined.member.id,
+				thinking: { runner: "cursor", reasoningEffort: "low", fast: false },
+			},
+		],
+	);
 	assert.ok(changed.ok);
 	const override = changed.events.find((event) => event.kind === "run.queued");
 	assert.equal(override?.kind, "run.queued");
