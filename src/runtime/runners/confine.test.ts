@@ -222,6 +222,21 @@ test("bypass lets a file tool leave the working directory and still protects the
 		workspace,
 	});
 	assert.equal(limited.allowed, false);
+	symlinkSync(outside, join(workspace, ".bashrc"));
+	const throughLink = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: ".bashrc" },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(throughLink.allowed, false);
+	const plainOutside = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: outside },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(plainOutside.allowed, true);
 });
 
 test("file tools cannot change the confinement hook even when its directory is inside the working directory", () => {

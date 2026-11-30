@@ -531,19 +531,31 @@ const verdictFor = (
 				"Pupa does not let the agent change the program that checks its file tools.",
 		};
 	}
-	const within = relative(workspace, real);
-	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
-		return allowOutside ? { allowed: true } : outside;
-	}
-	if (!write) return { allowed: true };
-	return [real, ...namesAlong(named)].some((name) =>
-		isProtected(relative(workspace, name)),
-	)
-		? {
+	const left = (name: string) => {
+		const within = relative(workspace, name);
+		return (
+			within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)
+		);
+	};
+	if (left(real) && !allowOutside) return outside;
+	if (write) {
+		const blocked = [named, real, ...namesAlong(named)]
+			.map((name) => relative(workspace, name))
+			.find(
+				(within) =>
+					within !== ".." &&
+					!within.startsWith(`..${sep}`) &&
+					!isAbsolute(within) &&
+					isProtected(within),
+			);
+		if (blocked !== undefined) {
+			return {
 				allowed: false,
-				reason: `Pupa does not let the agent change ${within}, because programs run it outside the sandbox.`,
-			}
-		: { allowed: true };
+				reason: `Pupa does not let the agent change ${blocked}, because programs run it outside the sandbox.`,
+			};
+		}
+	}
+	return { allowed: true };
 };
 
 export const fileToolVerdict = ({
