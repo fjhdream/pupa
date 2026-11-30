@@ -97,7 +97,7 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
-`bypassPermissions` 关掉这一次运行的沙箱，文件工具也可以使用工作目录以外的路径。文件工具仍然不能改检查它的程序。工作目录里的 `.git`、`.claude`、`.vscode`、`.idea`，以及 shell 和 git 的配置文件，仍然不能改。其他权限模式仍是上面写的限制。Codex 和 Cursor 不看这个选项。`--permission-mode` 仍是 `bypassPermissions`，`--setting-sources=` 仍是空的。添加时仍要勾选风险确认。
+`bypassPermissions` 存在这个 Agent 上，它之后的每次运行都关掉沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的 `.git`、`.claude`、`.vscode`、`.idea` 以及 shell 和 git 的配置文件。没有沙箱的 shell 不受这些限制：它能读、能写运行它的操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。放在服务器上时，这能碰到整个 Pupa 数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能 @ 它。其他权限模式仍是上面写的限制。Codex 和 Cursor 不看这个选项。`--permission-mode` 仍是 `bypassPermissions`，`--setting-sources=` 仍是空的。添加时仍要勾选风险确认。Claude 的子进程不继承 `DATABASE_URL`。
 
 这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 

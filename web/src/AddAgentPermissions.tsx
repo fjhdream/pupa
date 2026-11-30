@@ -358,9 +358,11 @@ const initialCursor = (): CursorDraft => ({
 
 export const AddAgentPermissions = ({
 	runner,
+	onServer,
 	onChange,
 }: {
 	runner: RunnerKind;
+	onServer: boolean;
 	onChange: (gate: PermissionGate) => void;
 }) => {
 	const name = useId();
@@ -643,13 +645,20 @@ export const AddAgentPermissions = ({
 										{claude.permissionMode === "bypassPermissions" ? (
 											<>
 												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
-												<code>bypassPermissions</code>{" "}
-												后，本来要询问的操作不再询问。这一次运行关掉 Pupa
-												的沙箱，文件工具可以使用工作目录以外的路径。文件工具仍然不能改检查它的程序。工作目录里的{" "}
+												<code>bypassPermissions</code> 后，这个 Agent
+												的每次运行都关掉 Pupa
+												的沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的{" "}
 												<code>.git</code>、<code>.claude</code>、
-												<code>.vscode</code>、<code>.idea</code>
-												，以及 shell 和 git
-												的配置文件，仍然不能改。Codex、Cursor，以及其他权限模式不受这个选项影响。
+												<code>.vscode</code>、<code>.idea</code> 以及 shell 和
+												git 的配置文件。没有沙箱的 shell
+												不受这些限制，它能读、能写这个操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。
+												{onServer ? (
+													<>
+														放在服务器上时，这能碰到整个 Pupa
+														数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能
+														@ 它。
+													</>
+												) : null}
 											</>
 										) : null}
 										{widenFilled ? (

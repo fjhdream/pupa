@@ -222,6 +222,18 @@ test("bypass lets a file tool leave the working directory and still protects the
 		workspace,
 	});
 	assert.equal(limited.allowed, false);
+	const loop = join(workspace, "loop");
+	symlinkSync("loop", loop);
+	const unresolved = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: loop },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(unresolved.allowed, false);
+	if (!unresolved.allowed) {
+		assert.doesNotMatch(unresolved.reason, /working directory/);
+	}
 	symlinkSync(outside, join(workspace, ".bashrc"));
 	const throughLink = fileToolVerdict({
 		tool: "Write",
@@ -326,12 +338,18 @@ test("commands see the variables that find tools and the ones the operator names
 		"/scratch/abc",
 	);
 
+	assert.equal("DATABASE_URL" in env, false);
 	assert.deepEqual(hiddenFromCommands(env, ["NPM_TOKEN", "DATABASE_URL"]), [
 		"ANTHROPIC_API_KEY",
 		"GITHUB_TOKEN",
-		"DATABASE_URL",
 		"NODE_OPTIONS",
 	]);
+	assert.ok(
+		hiddenFromCommands(
+			{ DATABASE_URL: "postgres://user:pass@db/app" },
+			[],
+		).includes("DATABASE_URL"),
+	);
 	assert.deepEqual(
 		sandboxFor({
 			workspaceDir: "/work",
@@ -347,7 +365,6 @@ test("commands see the variables that find tools and the ones the operator names
 		[
 			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
 			{ name: "GITHUB_TOKEN", mode: "deny" },
-			{ name: "DATABASE_URL", mode: "deny" },
 			{ name: "NODE_OPTIONS", mode: "deny" },
 		],
 	);

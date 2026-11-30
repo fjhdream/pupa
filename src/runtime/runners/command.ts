@@ -3,6 +3,7 @@ import {
 	accessSync,
 	chmodSync,
 	constants,
+	cpSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -400,6 +401,18 @@ export const selectHookExecutable = ({
 		electron,
 		copyFrom: execPath,
 	};
+};
+
+// A file that already exists is not evidence it is still the copy. A bypass
+// shell can replace it, and the next launch, in this process or the next, has
+// to put the original bytes back.
+export const refreshHookInterpreter = (
+	copyFrom: string,
+	executable: string,
+) => {
+	mkdirSync(dirname(executable), { recursive: true });
+	cpSync(copyFrom, executable);
+	chmodSync(executable, 0o755);
 };
 
 type ChildRecord = {

@@ -149,6 +149,7 @@ test("a bypassPermissions prompt says the sandbox is off and file tools may leav
 		trigger,
 	});
 
+	assert.match(systemPrompt, /Every run of this agent uses bypassPermissions/);
 	assert.match(systemPrompt, /Pupa's sandbox is off/);
 	assert.match(
 		systemPrompt,
@@ -156,8 +157,14 @@ test("a bypassPermissions prompt says the sandbox is off and file tools may leav
 	);
 	assert.match(
 		systemPrompt,
-		/They still cannot change the program that checks file tools/,
+		/File tools still cannot change the program that checks file tools/,
 	);
+	assert.match(systemPrompt, /The unsandboxed shell is not held to that/);
+	assert.match(
+		systemPrompt,
+		/that shell can reach the Pupa database and every delivery on that server/,
+	);
+	assert.doesNotMatch(systemPrompt, /This run uses bypassPermissions/);
 	assert.doesNotMatch(
 		systemPrompt,
 		/File tools stay inside that directory for every permission mode, including bypassPermissions/,

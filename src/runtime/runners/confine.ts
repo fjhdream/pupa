@@ -340,7 +340,8 @@ export const agentEnvironment = (
 			([name]) =>
 				variableNamePattern.test(name) &&
 				!proxyVariables.has(name) &&
-				!name.startsWith("PUPA_"),
+				!name.startsWith("PUPA_") &&
+				name.toUpperCase() !== "DATABASE_URL",
 		),
 	),
 	...toolSettings(scratchDir),
@@ -523,7 +524,15 @@ const verdictFor = (
 	const expanded = allowOutside ? homePath(path) : path;
 	const named = isAbsolute(expanded) ? expanded : join(workspace, expanded);
 	const real = realOf(named);
-	if (real === undefined) return outside;
+	if (real === undefined) {
+		return allowOutside
+			? {
+					allowed: false,
+					reason:
+						"Pupa could not resolve this path, so the file tool was refused.",
+				}
+			: outside;
+	}
 	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
 		return {
 			allowed: false,

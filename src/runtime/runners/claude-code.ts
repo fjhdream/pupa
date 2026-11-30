@@ -1,7 +1,5 @@
 import {
-	chmodSync,
 	cpSync,
-	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -30,6 +28,7 @@ import {
 	finishCli,
 	isMissingCommand,
 	launchOutsideWorkspace,
+	refreshHookInterpreter,
 	runCommand,
 	selectHookExecutable,
 	withoutNodeStartup,
@@ -67,12 +66,10 @@ const permissionsSource = fileURLToPath(
 	new URL("../../../packages/contract/src/permissions.ts", import.meta.url),
 );
 
-let installedConfineHook: string | undefined;
-
 // The copy lives under the home directory, not the temporary directory, so a
-// workspace set to TMPDIR does not contain it.
+// workspace set to TMPDIR does not contain it. Every launch rewrites it, so a
+// bypass shell that edited the previous copy cannot change the next run.
 const confineHookScript = () => {
-	if (installedConfineHook !== undefined) return installedConfineHook;
 	const hookDir = confineRuntimeDir();
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
 	const script = join(hookDir, "confine-hook.ts");
@@ -92,8 +89,7 @@ const confineHookScript = () => {
 		recursive: true,
 		dereference: true,
 	});
-	installedConfineHook = script;
-	return installedConfineHook;
+	return script;
 };
 
 const Typed = z.object({ type: z.string() });
@@ -230,13 +226,8 @@ const sessionSettings = (
 		runtimeDir: confineRuntimeDir(),
 		electron: process.versions.electron !== undefined,
 	});
-	if (
-		interpreter.copyFrom !== undefined &&
-		!existsSync(interpreter.executable)
-	) {
-		mkdirSync(dirname(interpreter.executable), { recursive: true });
-		cpSync(interpreter.copyFrom, interpreter.executable);
-		chmodSync(interpreter.executable, 0o755);
+	if (interpreter.copyFrom !== undefined) {
+		refreshHookInterpreter(interpreter.copyFrom, interpreter.executable);
 	}
 	return {
 		disableClaudeAiConnectors: true,
