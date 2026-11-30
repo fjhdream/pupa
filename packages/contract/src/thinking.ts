@@ -145,16 +145,16 @@ export const shownEffort = (
 ): Effort | null => effortOf(thinking) ?? officialEffort(model);
 
 export const effortText: Record<Effort, string> = {
-	low: "低",
-	medium: "中",
-	high: "高",
-	xhigh: "极高",
-	max: "最大",
+	low: "low",
+	medium: "medium",
+	high: "high",
+	xhigh: "xhigh",
+	max: "max",
 };
 
 export const serviceTierText: Record<ServiceTier, string> = {
-	fast: "快速",
-	ultrafast: "极速",
+	fast: "fast",
+	ultrafast: "ultrafast",
 };
 
 export const thinkingRows = {
