@@ -187,6 +187,70 @@ test("a file tool call whose path cannot be read is refused, and other tools are
 	assert.equal(allowed("Bash", { command: "cat ~/.ssh/id_rsa" }), true);
 });
 
+test("bypass lets a file tool leave the working directory and still protects the hook and protected files", () => {
+	const root = realpathSync(tempDir());
+	const workspace = join(root, "work");
+	const outside = join(root, "outside.txt");
+	mkdirSync(workspace);
+	writeFileSync(outside, "x");
+	const read = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: outside },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(read.allowed, true);
+	const runtime = confineRuntimeDir();
+	mkdirSync(runtime, { recursive: true });
+	const hook = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: join(runtime, "confine-hook.ts") },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(hook.allowed, false);
+	const git = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: join(workspace, ".git", "config") },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(git.allowed, false);
+	const limited = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: outside },
+		workspace,
+	});
+	assert.equal(limited.allowed, false);
+	const loop = join(workspace, "loop");
+	symlinkSync("loop", loop);
+	const unresolved = fileToolVerdict({
+		tool: "Read",
+		input: { file_path: loop },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(unresolved.allowed, false);
+	if (!unresolved.allowed) {
+		assert.doesNotMatch(unresolved.reason, /working directory/);
+	}
+	symlinkSync(outside, join(workspace, ".bashrc"));
+	const throughLink = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: ".bashrc" },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(throughLink.allowed, false);
+	const plainOutside = fileToolVerdict({
+		tool: "Write",
+		input: { file_path: outside },
+		workspace,
+		allowOutside: true,
+	});
+	assert.equal(plainOutside.allowed, true);
+});
+
 test("file tools cannot change the confinement hook even when its directory is inside the working directory", () => {
 	const runtime = confineRuntimeDir();
 	mkdirSync(runtime, { recursive: true });
@@ -274,12 +338,18 @@ test("commands see the variables that find tools and the ones the operator names
 		"/scratch/abc",
 	);
 
+	assert.equal("DATABASE_URL" in env, false);
 	assert.deepEqual(hiddenFromCommands(env, ["NPM_TOKEN", "DATABASE_URL"]), [
 		"ANTHROPIC_API_KEY",
 		"GITHUB_TOKEN",
-		"DATABASE_URL",
 		"NODE_OPTIONS",
 	]);
+	assert.ok(
+		hiddenFromCommands(
+			{ DATABASE_URL: "postgres://user:pass@db/app" },
+			[],
+		).includes("DATABASE_URL"),
+	);
 	assert.deepEqual(
 		sandboxFor({
 			workspaceDir: "/work",
@@ -295,7 +365,6 @@ test("commands see the variables that find tools and the ones the operator names
 		[
 			{ name: "ANTHROPIC_API_KEY", mode: "deny" },
 			{ name: "GITHUB_TOKEN", mode: "deny" },
-			{ name: "DATABASE_URL", mode: "deny" },
 			{ name: "NODE_OPTIONS", mode: "deny" },
 		],
 	);

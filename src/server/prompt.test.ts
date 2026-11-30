@@ -102,7 +102,7 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 
 	assert.match(
 		systemPrompt,
-		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
+		/File tools stay inside that directory for this permission mode/,
 	);
 	assert.match(
 		systemPrompt,
@@ -124,6 +124,59 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
 	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
+	assert.doesNotMatch(systemPrompt, /Pupa's sandbox is off/);
+});
+
+test("a bypassPermissions prompt says the sandbox is off and file tools may leave the workspace", () => {
+	const bypass: AgentMember = {
+		...claude,
+		agent: {
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			permissions: {
+				...defaultClaudePermissions,
+				permissionMode: "bypassPermissions",
+			},
+		},
+	};
+	const trigger = message(ana, "@claude 改一下仓库外面的文件");
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state: roomWith([trigger]),
+		agent: bypass,
+		trigger,
+	});
+
+	assert.match(systemPrompt, /Every run of this agent uses bypassPermissions/);
+	assert.match(systemPrompt, /Pupa's sandbox is off/);
+	assert.match(
+		systemPrompt,
+		/File tools may read and edit paths outside this directory/,
+	);
+	assert.match(
+		systemPrompt,
+		/File tools still cannot change the program that checks file tools/,
+	);
+	assert.match(systemPrompt, /The unsandboxed shell is not held to that/);
+	assert.match(
+		systemPrompt,
+		/other agents' limits on that computer or server cannot be guaranteed/,
+	);
+	assert.match(
+		systemPrompt,
+		/that shell can reach the Pupa database and every delivery on that server/,
+	);
+	assert.doesNotMatch(systemPrompt, /This run uses bypassPermissions/);
+	assert.doesNotMatch(
+		systemPrompt,
+		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
+	);
+	assert.doesNotMatch(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery/,
+	);
 });
 
 test("a Codex prompt asks for a new delivery and does not claim Claude's file-tool limit", () => {

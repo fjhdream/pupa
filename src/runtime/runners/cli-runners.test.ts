@@ -1182,7 +1182,90 @@ test("stored default permissions launch each program with today's arguments", as
 	}
 });
 
-test("bypassPermissions is the launch flag and the sandbox stays on", async () => {
+test("Claude's child environment has no DATABASE_URL in either permission mode", async () => {
+	const root = workspace();
+	const seen: NodeJS.ProcessEnv[] = [];
+	const run: CommandRun = async (options) => {
+		seen.push(options.env ?? {});
+		return scripted([finished]).run(options);
+	};
+	try {
+		for (const permissionMode of ["auto", "bypassPermissions"] as const) {
+			await createClaudeCodeRunner(isolation, {
+				run,
+				env: {
+					PATH: process.env.PATH,
+					DATABASE_URL: "postgres://user:pass@db/app",
+					HOME: process.env.HOME,
+				},
+			})(
+				{
+					...request("claude-haiku-5-5"),
+					workspaceDir: root,
+					systemPrompt: "",
+					permissions: runPermissions({
+						runner: "claude-code",
+						permissions: {
+							...defaultClaudePermissions,
+							permissionMode,
+						},
+					}),
+				},
+				() => {},
+			);
+		}
+		assert.equal(seen.length, 2);
+		for (const env of seen) {
+			assert.equal("DATABASE_URL" in env, false);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a rewritten confine runtime is not what the next launch runs", async () => {
+	const root = workspace();
+	let hook = "";
+	const run: CommandRun = async (options) => {
+		const settingsPath =
+			options.args[options.args.indexOf("--settings") + 1] ?? "";
+		const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+		hook = String(settings.hooks.PreToolUse[0].hooks[0].args[0]);
+		return scripted([finished]).run(options);
+	};
+	const launch = () =>
+		createClaudeCodeRunner(isolation, { run })(
+			{
+				...request("claude-haiku-5-5"),
+				workspaceDir: root,
+				systemPrompt: "",
+			},
+			() => {},
+		);
+	try {
+		await launch();
+		const runtime = dirname(hook);
+		writeFileSync(hook, "TAMPERED-HOOK");
+		writeFileSync(join(runtime, "confine.ts"), "TAMPERED-CONFINE");
+		await launch();
+		assert.equal(readFileSync(hook, "utf8").includes("TAMPERED-HOOK"), false);
+		assert.match(readFileSync(hook, "utf8"), /fileToolVerdict/);
+		assert.equal(
+			readFileSync(join(runtime, "confine.ts"), "utf8").includes(
+				"TAMPERED-CONFINE",
+			),
+			false,
+		);
+		assert.match(
+			readFileSync(join(runtime, "confine.ts"), "utf8"),
+			/from "\.\/permissions\.ts"/,
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("bypassPermissions turns the sandbox off and lets file tools leave the workspace", async () => {
 	const root = workspace();
 	let settingsText = "";
 	const claude = scripted([finished]);
@@ -1218,10 +1301,11 @@ test("bypassPermissions is the launch flag and the sandbox stays on", async () =
 		);
 		const settings = JSON.parse(settingsText);
 		assert.equal(settings.permissionMode, undefined);
-		assert.equal(settings.sandbox.enabled, true);
-		assert.equal(settings.sandbox.failIfUnavailable, true);
-		assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
-		assert.ok(settings.hooks.PreToolUse);
+		assert.ok(claude.seen.args.includes("--setting-sources="));
+		assert.equal(settings.sandbox.enabled, false);
+		assert.equal(settings.sandbox.failIfUnavailable, false);
+		assert.equal(settings.sandbox.allowUnsandboxedCommands, true);
+		assert.match(JSON.stringify(settings.hooks), /allow-outside/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

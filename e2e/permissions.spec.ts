@@ -55,12 +55,16 @@ test("adding an agent configures that program's own flags", async ({
 
 	await permissions.getByRole("radio", { name: /bypassPermissions/ }).check();
 	await expect(dialog).toContainText("这是高风险选项");
-	await expect(dialog).toContainText("不受这个选项影响");
-	await expect(dialog).toContainText("请管理员新建一个交付");
-	await expect(dialog).toContainText("临时目录");
+	await expect(dialog).toContainText("每次运行都关掉 Pupa 的沙箱");
+	await expect(dialog).toContainText("工作目录以外的路径");
+	await expect(dialog).toContainText("没有沙箱的 shell");
+	await expect(dialog).toContainText("其他 Agent 的限制就不能保证");
+	await expect(dialog).toContainText("整个 Pupa 数据库");
+	await expect(dialog).toContainText("每一个交付");
+	await expect(dialog).not.toContainText("这一次运行");
+	await expect(dialog).not.toContainText("请管理员新建一个交付");
+	await expect(dialog).not.toContainText("文件工具仍然只能用工作目录");
 	await expect(dialog).not.toContainText("安全检查会被跳过");
-	await expect(dialog).not.toContainText("仍然读不到");
-	await expect(dialog).not.toContainText("写不出工作目录");
 	await expect(dialog).toContainText(
 		"会影响到这个交付里所有能 @ 这个 Agent 的人，包括以后加入的人",
 	);

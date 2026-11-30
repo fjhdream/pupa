@@ -117,15 +117,33 @@ const digestText = (state: RoomState, asker: Run | undefined) => {
 
 export type RunPrompt = { systemPrompt: string; prompt: string };
 
-const workspaceGuidance = (agent: AgentMember): string[] => [
-	"Your working directory is this delivery's workspace.",
-	...(agent.agent.runner === "claude-code"
-		? [
-				"File tools stay inside that directory for every permission mode, including bypassPermissions. Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
-			]
-		: []),
-	"If the repository is not in that directory, say so. Only an administrator can set the workspace when creating a delivery. Ask the human to have an administrator create a new delivery whose workspace is that repository. A delivery created without that field gets an empty directory. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.",
-];
+const elsewhere =
+	"If the repository is not in that directory, say so. Only an administrator can set the workspace when creating a delivery. Ask the human to have an administrator create a new delivery whose workspace is that repository. A delivery created without that field gets an empty directory. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.";
+
+const workspaceGuidance = (agent: AgentMember): string[] => {
+	const lines = ["Your working directory is this delivery's workspace."];
+	if (
+		agent.agent.runner === "claude-code" &&
+		agent.agent.permissions.permissionMode === "bypassPermissions"
+	) {
+		lines.push(
+			"Every run of this agent uses bypassPermissions. Pupa's sandbox is off. File tools may read and edit paths outside this directory. File tools still cannot change the program that checks file tools, or .git, .claude, .vscode, .idea, and the shell and git config files inside this directory. The unsandboxed shell is not held to that: it can read and write anything the OS user can, commands receive the remaining environment variables, and the network is not restricted. The unsandboxed shell can also change Pupa itself and the programs Pupa runs, so while this agent exists, other agents' limits on that computer or server cannot be guaranteed, including other Claude permission modes, Codex, and Cursor.",
+		);
+		if (agent.agent.host.kind === "server") {
+			lines.push(
+				"On the server, that shell can reach the Pupa database and every delivery on that server. Every member of this delivery, including people who join later, can mention this agent.",
+			);
+		}
+		return lines;
+	}
+	if (agent.agent.runner === "claude-code") {
+		lines.push(
+			"File tools stay inside that directory for this permission mode. Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
+		);
+	}
+	lines.push(elsewhere);
+	return lines;
+};
 
 export const buildRunPrompt = ({
 	delivery,

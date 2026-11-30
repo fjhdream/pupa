@@ -472,7 +472,11 @@ export const AddAgentDialog = ({
 						}
 					/>
 				)}
-				<AddAgentPermissions runner={runner} onChange={onPermissions} />
+				<AddAgentPermissions
+					runner={runner}
+					onServer={host?.kind === "server"}
+					onChange={onPermissions}
+				/>
 				{error !== null && !handleTaken && (
 					<p className="form-error" role="alert">
 						{addErrorText(error)}

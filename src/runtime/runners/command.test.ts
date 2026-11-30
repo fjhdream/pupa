@@ -4,6 +4,7 @@ import {
 	chmodSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	realpathSync,
 	rmSync,
 	statSync,
@@ -19,6 +20,7 @@ import {
 	forgetChild,
 	lookupCommand,
 	pathOutside,
+	refreshHookInterpreter,
 	rememberChild,
 	runCommand,
 	selectHookExecutable,
@@ -285,6 +287,21 @@ test("the hook does not run a node placed in the agent scratch directory", () =>
 		rmSync(outside, { recursive: true, force: true });
 		rmSync(runtime, { recursive: true, force: true });
 		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
+	}
+});
+
+test("a rewritten hook interpreter is replaced on the next copy, even when the file already exists", () => {
+	const runtime = mkdtempSync(join(tmpdir(), "pupa-hook-runtime-"));
+	const source = join(runtime, "source-node");
+	const executable = join(runtime, "node");
+	writeFileSync(source, "real-node");
+	try {
+		refreshHookInterpreter(source, executable);
+		writeFileSync(executable, "tampered-node");
+		refreshHookInterpreter(source, executable);
+		assert.equal(readFileSync(executable, "utf8"), "real-node");
+	} finally {
+		rmSync(runtime, { recursive: true, force: true });
 	}
 });
 

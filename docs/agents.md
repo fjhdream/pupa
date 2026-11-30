@@ -60,7 +60,7 @@
 
 Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上还多挡一个数据目录。
 
-下面这一节说的是 Claude Code。Codex 和 Cursor 的差别写在这一节最后。
+下面这一节说的是 Claude Code 在 `bypassPermissions` 以外的权限模式。Codex 和 Cursor 的差别写在这一节最后。`bypassPermissions` 的差别写在 Claude Code 一节。
 
 - 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径不能以 `~` 开头。路径和 Glob 的匹配模式里都不能有 `..` 这一段。
 - 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
@@ -97,13 +97,13 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
-`bypassPermissions` 只让本来要询问的操作不再询问。这次运行写入的沙箱仍然开启。文件工具的路径钩子仍然只允许工作目录，这项不受 `bypassPermissions` 影响。shell 命令还能写这个工作目录的临时目录，以及 Claude Code 自己的临时目录。它也读得到主目录和数据目录以外的路径，以及 `--allow-read` 放行的路径。已有交付的工作目录不能改。只有管理员新建交付时能填写工作目录。要让 Agent 在另一个仓库里改代码，请管理员新建一个交付，把工作目录填成那个仓库。不填工作目录时，新交付得到的是一个空目录。
+`bypassPermissions` 存在这个 Agent 上，它之后的每次运行都关掉沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的 `.git`、`.claude`、`.vscode`、`.idea` 以及 shell 和 git 的配置文件。没有沙箱的 shell 不受这些限制：它能读、能写运行它的操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。没有沙箱的 shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个 Agent 还在，这台电脑或这台服务器上其他 Agent 的限制就不能保证，包括其他 Claude 权限模式、Codex 和 Cursor。放在服务器上时，这能碰到整个 Pupa 数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能 @ 它。`--permission-mode` 仍是 `bypassPermissions`，`--setting-sources=` 仍是空的。添加时仍要勾选风险确认。Claude 的子进程不继承 `DATABASE_URL`。
 
 这次运行不加载用户、项目和本地设置，所以工作目录 `.claude/` 里的钩子、权限规则、技能和子代理都不生效。沙箱、关掉 claude.ai 连接器，以及文件工具的路径检查，都由这次运行自己带上的设置决定。路径检查是一个命令钩子，在每次文件工具调用前运行。钩子放在主目录的 `.pupa/confine-runtime`，不放在临时目录里。文件工具不能改这个目录。钩子命令就是启动 Pupa 的那个程序，参数是这份脚本。Windows 上它是 `node.exe`。打包后的桌面应用只在启动钩子时带上 `ELECTRON_RUN_AS_NODE`，Claude 自己跑的命令不会继承这个变量。会话不写入磁盘。
 
 ### Codex
 
-Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。这和 Claude Code 的 `bypassPermissions` 不同，后者不关 Pupa 写给它的沙箱。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
+Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`，在 Agent 的工作目录里运行。添加时改过的 `--sandbox` 会换成当时选的值。`danger-full-access` 会去掉 Codex 自己的沙箱边界。Claude Code 的 `bypassPermissions` 关掉的是 Pupa 写给 Claude 的沙箱和文件工具的工作目录限制，不改变 Codex。批准策略是顶层参数，写在 `exec` 前面。任务从标准输入读入。
 
 它不读取用户的 `config.toml` 和 execpolicy 规则。所以用户配置里放宽的可写目录不会带进来。需要批准才能跑的命令不会停下来问人，而是被拒绝。
 

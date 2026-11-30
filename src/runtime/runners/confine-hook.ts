@@ -40,6 +40,7 @@ const verdict = fileToolVerdict({
 	tool: parsed.tool_name,
 	input: parsed.tool_input,
 	workspace,
+	allowOutside: process.argv[3] === "allow-outside",
 });
 if (verdict.allowed) process.exit(0);
 

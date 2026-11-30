@@ -1,7 +1,5 @@
 import {
-	chmodSync,
 	cpSync,
-	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -30,6 +28,7 @@ import {
 	finishCli,
 	isMissingCommand,
 	launchOutsideWorkspace,
+	refreshHookInterpreter,
 	runCommand,
 	selectHookExecutable,
 	withoutNodeStartup,
@@ -67,12 +66,12 @@ const permissionsSource = fileURLToPath(
 	new URL("../../../packages/contract/src/permissions.ts", import.meta.url),
 );
 
-let installedConfineHook: string | undefined;
-
 // The copy lives under the home directory, not the temporary directory, so a
-// workspace set to TMPDIR does not contain it.
+// workspace set to TMPDIR does not contain it. The next Claude launch recopies
+// these files from Pupa's install. That does not protect a concurrent run that
+// already copied the runtime, a poisoned install source, or the interpreter
+// and claude on PATH.
 const confineHookScript = () => {
-	if (installedConfineHook !== undefined) return installedConfineHook;
 	const hookDir = confineRuntimeDir();
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
 	const script = join(hookDir, "confine-hook.ts");
@@ -92,8 +91,7 @@ const confineHookScript = () => {
 		recursive: true,
 		dereference: true,
 	});
-	installedConfineHook = script;
-	return installedConfineHook;
+	return script;
 };
 
 const Typed = z.object({ type: z.string() });
@@ -221,6 +219,7 @@ const sessionSettings = (
 	workspace: string,
 	privateDir: string | undefined,
 	env: NodeJS.ProcessEnv,
+	allowOutside: boolean,
 ) => {
 	const interpreter = selectHookExecutable({
 		execPath: process.execPath,
@@ -229,13 +228,8 @@ const sessionSettings = (
 		runtimeDir: confineRuntimeDir(),
 		electron: process.versions.electron !== undefined,
 	});
-	if (
-		interpreter.copyFrom !== undefined &&
-		!existsSync(interpreter.executable)
-	) {
-		mkdirSync(dirname(interpreter.executable), { recursive: true });
-		cpSync(interpreter.copyFrom, interpreter.executable);
-		chmodSync(interpreter.executable, 0o755);
+	if (interpreter.copyFrom !== undefined) {
+		refreshHookInterpreter(interpreter.copyFrom, interpreter.executable);
 	}
 	return {
 		disableClaudeAiConnectors: true,
@@ -264,6 +258,7 @@ const sessionSettings = (
 								electron: interpreter.electron,
 								env,
 								blocked: blockedLaunchRoots(workspace),
+								allowOutside,
 							}),
 							onFailure: "block",
 						},
@@ -356,6 +351,7 @@ const prepareLaunch = (
 		}
 		const home = realpathSync.native(homedir());
 		const permissions = claudePermissionsOf(request.permissions);
+		const bypass = permissions.permissionMode === "bypassPermissions";
 		const sandbox = sandboxFor({
 			workspaceDir: workspace,
 			home,
@@ -365,11 +361,14 @@ const prepareLaunch = (
 			agentAllowDomains: permissions.allowDomains,
 			agentAllowEnv: permissions.allowEnv,
 			protectedRead: [privateDir],
+			enabled: !bypass,
 		});
 		const settingsFile = join(privateDir, "settings.json");
 		writeFileSync(
 			settingsFile,
-			JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
+			JSON.stringify(
+				sessionSettings(sandbox, workspace, privateDir, env, bypass),
+			),
 			{ mode: 0o600 },
 		);
 		const images = request.images ?? [];
