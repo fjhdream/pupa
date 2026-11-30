@@ -25,6 +25,7 @@
 		"smoke": "node scripts/smoke.ts",
 		"contract:record": "node scripts/with-test-postgres.ts -- scripts/record-contract-fixtures.ts",
 		"isolation-check": "node scripts/isolation-check.ts",
+		"load-test": "node scripts/load-test.ts",
 		"machine": "exec node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
 		"e2e": "pnpm build && playwright test",
