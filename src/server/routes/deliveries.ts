@@ -10,6 +10,7 @@ import {
 	ImageId,
 	type MachineId,
 	type MemberId,
+	type MessageId,
 	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
@@ -395,8 +396,26 @@ export const deliveryRoutes = (
 			seated,
 			PostMessageRequest,
 			async (c, request, { room, member }) => {
-				const { body } = request;
+				const { body, clientMessageId } = request;
 				const requested = request.images ?? [];
+				const posted = (messageId: MessageId) =>
+					c.json(
+						{ messageId } satisfies z.infer<typeof PostMessageResponse>,
+						201,
+					);
+				const key =
+					clientMessageId === undefined
+						? undefined
+						: {
+								deliveryId: room.delivery.id,
+								authorId: member.id,
+								clientMessageId,
+							};
+				const earlier = async () =>
+					key === undefined ? undefined : store.messageByClientId(key);
+				// A repeat is answered even if the post would be refused now.
+				const repeated = await earlier();
+				if (repeated !== undefined) return posted(repeated);
 				const { members } = room.state();
 				const admissions = await admissionsOf(members);
 				const block =
@@ -409,6 +428,11 @@ export const deliveryRoutes = (
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
 				const decision = await store.transaction(async () => {
+					// The first post may still have been queued at the lookup above.
+					const repeated = await earlier();
+					if (repeated !== undefined) {
+						return { ok: true as const, id: repeated, events: [] };
+					}
 					const bound = referencedImageIds(room.state());
 					const images: MessageImage[] = [];
 					for (const imageId of requested) {
@@ -426,6 +450,10 @@ export const deliveryRoutes = (
 					}
 					const decision = postMessage(room.state(), member, body, images);
 					if (!decision.ok) return decision;
+					// Before append, which a rollback cannot undo in memory.
+					if (key !== undefined) {
+						await store.insertClientMessageId(key, decision.id);
+					}
 					await room.append(decision.events);
 					return decision;
 				});
@@ -450,12 +478,7 @@ export const deliveryRoutes = (
 				for (const event of decision.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}
-				return c.json(
-					{ messageId: decision.id } satisfies z.infer<
-						typeof PostMessageResponse
-					>,
-					201,
-				);
+				return posted(decision.id);
 			},
 		),
 	);

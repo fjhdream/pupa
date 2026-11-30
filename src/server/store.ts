@@ -7,8 +7,11 @@ import {
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import {
+	type ClientMessageId,
 	DeliveryId,
 	MachineId,
+	type MemberId,
+	MessageId,
 	UserId,
 } from "../../packages/contract/src/ids.ts";
 import {
@@ -175,6 +178,12 @@ type Session = {
 	expiresAt: string;
 };
 
+export type ClientMessageKey = {
+	deliveryId: DeliveryId;
+	authorId: MemberId;
+	clientMessageId: ClientMessageId;
+};
+
 type InviteInsert = {
 	tokenHash: string;
 	deliveryId: DeliveryId;
@@ -205,6 +214,11 @@ export type Store = {
 	deliveries(): Promise<DeliveryRecord[]>;
 	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
 	eventsAfter(deliveryId: DeliveryId, seq: number): Promise<TimelineEvent[]>;
+	messageByClientId(key: ClientMessageKey): Promise<MessageId | undefined>;
+	insertClientMessageId(
+		key: ClientMessageKey,
+		messageId: MessageId,
+	): Promise<void>;
 	insertInvite(invite: InviteInsert): Promise<void>;
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
@@ -496,6 +510,24 @@ export const storeOver = (database: Database): Store => {
 					(row) => EventRow.parse(row),
 				),
 			),
+		messageByClientId: ({ deliveryId, authorId, clientMessageId }) =>
+			exclusive(() =>
+				one(
+					"SELECT message_id FROM client_message_ids WHERE delivery_id = $1 AND author_id = $2 AND client_message_id = $3",
+					[deliveryId, authorId, clientMessageId],
+					(row) => z.object({ message_id: MessageId }).parse(row).message_id,
+				),
+			),
+		insertClientMessageId: (
+			{ deliveryId, authorId, clientMessageId },
+			messageId,
+		) =>
+			exclusive(async () => {
+				await query(
+					"INSERT INTO client_message_ids (delivery_id, author_id, client_message_id, message_id) VALUES ($1, $2, $3, $4)",
+					[deliveryId, authorId, clientMessageId, messageId],
+				);
+			}),
 		insertInvite: (invite) =>
 			exclusive(async () => {
 				await query(

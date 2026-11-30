@@ -214,6 +214,51 @@ for (const { name, open } of stores) {
 			assert.deepEqual(await store.eventsAfter(room.id, 0), events);
 		});
 
+		test("finds a message by its room, author and client ID, and only by all three", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("room", at(1));
+			const other = delivery("other", at(1));
+			await store.insertDelivery(room);
+			await store.insertDelivery(other);
+			const key = {
+				deliveryId: room.id,
+				authorId: newId.member(),
+				clientMessageId: newId.clientMessage(),
+			};
+			const messageId = newId.message();
+			await store.insertClientMessageId(key, messageId);
+
+			assert.equal(await store.messageByClientId(key), messageId);
+			for (const near of [
+				{ ...key, authorId: newId.member() },
+				{ ...key, deliveryId: other.id },
+				{ ...key, clientMessageId: newId.clientMessage() },
+			]) {
+				assert.equal(await store.messageByClientId(near), undefined);
+			}
+		});
+
+		test("keeps one message per client ID, across a reopen", async (t) => {
+			const { store, reopen } = await open();
+			t.after(() => store.close());
+			const room = delivery("room", at(1));
+			await store.insertDelivery(room);
+			const key = {
+				deliveryId: room.id,
+				authorId: newId.member(),
+				clientMessageId: newId.clientMessage(),
+			};
+			const messageId = newId.message();
+			await store.insertClientMessageId(key, messageId);
+			await assert.rejects(store.insertClientMessageId(key, newId.message()));
+			await store.close();
+
+			const again = await reopen();
+			t.after(() => again.close());
+			assert.equal(await again.messageByClientId(key), messageId);
+		});
+
 		test("a transaction that fails leaves nothing behind, and a failed inner one keeps the outer", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
