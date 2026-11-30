@@ -115,7 +115,11 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 	assert.doesNotMatch(systemPrompt, /cannot write outside/);
 	assert.match(
 		systemPrompt,
-		/ask the human to create a new delivery whose workspace is that repository/,
+		/Only an administrator can set the workspace when creating a delivery/,
+	);
+	assert.match(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
 	);
 	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
@@ -153,7 +157,11 @@ test("a Codex prompt asks for a new delivery and does not claim Claude's file-to
 
 	assert.match(
 		systemPrompt,
-		/ask the human to create a new delivery whose workspace is that repository/,
+		/Only an administrator can set the workspace when creating a delivery/,
+	);
+	assert.match(
+		systemPrompt,
+		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
 	);
 	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);

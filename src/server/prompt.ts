@@ -124,7 +124,7 @@ const workspaceGuidance = (agent: AgentMember): string[] => [
 				"File tools stay inside that directory for every permission mode, including bypassPermissions. Shell commands can also write the temporary directory Pupa gives this workspace, and Claude Code's own temporary directory. They can read paths outside the home directory and the data directory, and paths opened with --allow-read.",
 			]
 		: []),
-	"If the repository is not in that directory, say so and ask the human to create a new delivery whose workspace is that repository. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.",
+	"If the repository is not in that directory, say so. Only an administrator can set the workspace when creating a delivery. Ask the human to have an administrator create a new delivery whose workspace is that repository. A delivery created without that field gets an empty directory. This delivery's workspace cannot be changed. Do not ask them to paste a path for you to open.",
 ];
 
 export const buildRunPrompt = ({
