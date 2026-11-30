@@ -221,6 +221,7 @@ const sessionSettings = (
 	workspace: string,
 	privateDir: string | undefined,
 	env: NodeJS.ProcessEnv,
+	allowOutside: boolean,
 ) => {
 	const interpreter = selectHookExecutable({
 		execPath: process.execPath,
@@ -264,6 +265,7 @@ const sessionSettings = (
 								electron: interpreter.electron,
 								env,
 								blocked: blockedLaunchRoots(workspace),
+								allowOutside,
 							}),
 							onFailure: "block",
 						},
@@ -356,6 +358,7 @@ const prepareLaunch = (
 		}
 		const home = realpathSync.native(homedir());
 		const permissions = claudePermissionsOf(request.permissions);
+		const bypass = permissions.permissionMode === "bypassPermissions";
 		const sandbox = sandboxFor({
 			workspaceDir: workspace,
 			home,
@@ -365,11 +368,14 @@ const prepareLaunch = (
 			agentAllowDomains: permissions.allowDomains,
 			agentAllowEnv: permissions.allowEnv,
 			protectedRead: [privateDir],
+			enabled: !bypass,
 		});
 		const settingsFile = join(privateDir, "settings.json");
 		writeFileSync(
 			settingsFile,
-			JSON.stringify(sessionSettings(sandbox, workspace, privateDir, env)),
+			JSON.stringify(
+				sessionSettings(sandbox, workspace, privateDir, env, bypass),
+			),
 			{ mode: 0o600 },
 		);
 		const images = request.images ?? [];

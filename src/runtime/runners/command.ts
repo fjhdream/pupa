@@ -651,6 +651,7 @@ export const confineHookCommand = ({
 	platform = process.platform,
 	env = process.env,
 	blocked = [workspace],
+	allowOutside = false,
 }: {
 	executable: string;
 	script: string;
@@ -659,10 +660,15 @@ export const confineHookCommand = ({
 	platform?: NodeJS.Platform;
 	env?: NodeJS.ProcessEnv;
 	blocked?: readonly string[];
+	allowOutside?: boolean;
 }): { command: string; args: string[] } => {
-	if (!electron) return { command: executable, args: [script, workspace] };
+	const outside = allowOutside ? ["allow-outside"] : [];
+	if (!electron) {
+		return { command: executable, args: [script, workspace, ...outside] };
+	}
 	if (platform === "win32") {
-		const line = `set ELECTRON_RUN_AS_NODE=1&& ${quoteCmd(executable)} ${quoteCmd(script)} ${quoteCmd(workspace)}`;
+		const extra = allowOutside ? ` ${quoteCmd("allow-outside")}` : "";
+		const line = `set ELECTRON_RUN_AS_NODE=1&& ${quoteCmd(executable)} ${quoteCmd(script)} ${quoteCmd(workspace)}${extra}`;
 		return {
 			command: commandProcessor(workspace, env, blocked),
 			args: ["/d", "/s", "/c", `"${line}"`],
@@ -672,9 +678,10 @@ export const confineHookCommand = ({
 		command: "/bin/sh",
 		args: [
 			"-c",
-			`export ELECTRON_RUN_AS_NODE=1; exec ${quoteSh(executable)} ${quoteSh(script)} "$1"`,
+			`export ELECTRON_RUN_AS_NODE=1; exec ${quoteSh(executable)} ${quoteSh(script)} "$1"${allowOutside ? ' "$2"' : ""}`,
 			"pupa-hook",
 			workspace,
+			...outside,
 		],
 	};
 };

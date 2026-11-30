@@ -102,7 +102,7 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 
 	assert.match(
 		systemPrompt,
-		/File tools stay inside that directory for every permission mode, including bypassPermissions/,
+		/File tools stay inside that directory for this permission mode/,
 	);
 	assert.match(
 		systemPrompt,
@@ -124,13 +124,16 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
 	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
 	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
+	assert.doesNotMatch(systemPrompt, /Pupa's sandbox is off/);
 });
 
 test("a bypassPermissions prompt says the sandbox is off and file tools may leave the workspace", () => {
 	const bypass: AgentMember = {
 		...claude,
 		agent: {
-			...claude.agent,
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
 			permissions: {
 				...defaultClaudePermissions,
 				permissionMode: "bypassPermissions",

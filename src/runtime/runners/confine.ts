@@ -240,6 +240,7 @@ export const sandboxFor = ({
 	agentAllowDomains = [],
 	agentAllowEnv = [],
 	protectedRead = [],
+	enabled = true,
 }: {
 	workspaceDir: string;
 	home: string;
@@ -249,11 +250,12 @@ export const sandboxFor = ({
 	agentAllowDomains?: readonly string[];
 	agentAllowEnv?: readonly string[];
 	protectedRead?: readonly string[];
+	enabled?: boolean;
 }): SandboxSettings => ({
-	enabled: true,
-	failIfUnavailable: true,
+	enabled,
+	failIfUnavailable: enabled,
 	autoAllowBashIfSandboxed: true,
-	allowUnsandboxedCommands: false,
+	allowUnsandboxedCommands: !enabled,
 	filesystem: {
 		denyRead: [home, ...isolation.denyRead.map(realOrSelf)],
 		allowRead: [
@@ -456,7 +458,11 @@ const files = <T>(
 		: { kind: "unreadable" };
 };
 
-const accessOf = (tool: string, input: unknown): Access => {
+const accessOf = (
+	tool: string,
+	input: unknown,
+	allowOutside: boolean,
+): Access => {
 	switch (tool) {
 		case "Read":
 			return files(FilePath, input, ({ file_path }) => [file_path], false);
@@ -474,7 +480,9 @@ const accessOf = (tool: string, input: unknown): Access => {
 			return files(GrepInput, input, ({ path }) => [path ?? "."], false);
 		case "Glob": {
 			const glob = GlobInput.safeParse(input);
-			if (glob.success && climbs(glob.data.pattern)) return { kind: "outside" };
+			if (!allowOutside && glob.success && climbs(glob.data.pattern)) {
+				return { kind: "outside" };
+			}
 			return files(
 				GlobInput,
 				input,
@@ -502,13 +510,18 @@ const outside: ToolVerdict = {
 		"Pupa keeps this agent's file tools inside its working directory. Use a path inside it, written without ~ or .. segments.",
 };
 
+const homePath = (path: string) =>
+	path === "~" ? homedir() : expandStoredPath(path);
+
 const verdictFor = (
 	path: string,
 	write: boolean,
 	workspace: string,
+	allowOutside: boolean,
 ): ToolVerdict => {
-	if (path.startsWith("~") || climbs(path)) return outside;
-	const named = isAbsolute(path) ? path : join(workspace, path);
+	if (!allowOutside && (path.startsWith("~") || climbs(path))) return outside;
+	const expanded = allowOutside ? homePath(path) : path;
+	const named = isAbsolute(expanded) ? expanded : join(workspace, expanded);
 	const real = realOf(named);
 	if (real === undefined) return outside;
 	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
@@ -520,7 +533,7 @@ const verdictFor = (
 	}
 	const within = relative(workspace, real);
 	if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
-		return outside;
+		return allowOutside ? { allowed: true } : outside;
 	}
 	if (!write) return { allowed: true };
 	return [real, ...namesAlong(named)].some((name) =>
@@ -537,12 +550,14 @@ export const fileToolVerdict = ({
 	tool,
 	input,
 	workspace,
+	allowOutside = false,
 }: {
 	tool: string;
 	input: unknown;
 	workspace: string;
+	allowOutside?: boolean;
 }): ToolVerdict => {
-	const access = accessOf(tool, input);
+	const access = accessOf(tool, input, allowOutside);
 	switch (access.kind) {
 		case "none":
 			return { allowed: true };
@@ -556,7 +571,9 @@ export const fileToolVerdict = ({
 		case "files":
 			return (
 				access.paths
-					.map((path) => verdictFor(path, access.write, workspace))
+					.map((path) =>
+						verdictFor(path, access.write, workspace, allowOutside),
+					)
 					.find((verdict) => !verdict.allowed) ?? { allowed: true }
 			);
 		default: {

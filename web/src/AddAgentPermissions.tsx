@@ -644,14 +644,12 @@ export const AddAgentPermissions = ({
 											<>
 												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
 												<code>bypassPermissions</code>{" "}
-												后，本来要询问的操作不再询问。文件工具仍然只能用工作目录里的路径，这项不受这个选项影响。shell
-												命令还能写 Pupa 给这个工作目录的临时目录，以及 Claude
-												Code 自己的临时目录。shell
-												命令读得到主目录和数据目录以外的路径，也读得到这里填的{" "}
-												<code>--allow-read</code>
-												{
-													"。已有交付的工作目录不能改。只有管理员新建交付时能填写工作目录。要在别的仓库里改代码，请管理员新建一个交付，把工作目录填成那个仓库。"
-												}
+												后，本来要询问的操作不再询问。这一次运行关掉 Pupa
+												的沙箱，文件工具可以使用工作目录以外的路径。文件工具仍然不能改检查它的程序。工作目录里的{" "}
+												<code>.git</code>、<code>.claude</code>、
+												<code>.vscode</code>、<code>.idea</code>
+												，以及 shell 和 git
+												的配置文件，仍然不能改。Codex、Cursor，以及其他权限模式不受这个选项影响。
 											</>
 										) : null}
 										{widenFilled ? (
