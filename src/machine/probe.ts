@@ -187,6 +187,13 @@ const cursorInside = (): ProgramProbe => ({
 	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
 });
 
+const loginHint = (runner: RunnerKind, invoked?: string) => {
+	if (runner === "cursor" && invoked !== undefined && invoked !== "agent") {
+		return `Cursor 还没登录。请在这台电脑上运行 ${invoked} login，然后再重新连接。`;
+	}
+	return hints[runner].login;
+};
+
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
@@ -206,7 +213,9 @@ const notReady = (
 	hint:
 		kind === "timeout"
 			? timeoutHint(runner, installed, invoked)
-			: hints[runner][kind],
+			: kind === "login"
+				? loginHint(runner, invoked)
+				: hints[runner][kind],
 });
 
 const textOf = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) =>
@@ -494,7 +503,14 @@ const probeOne = async (
 	if (signalOf === "yes") {
 		return { installed: true, loggedIn: true, hint: null };
 	}
-	if (signalOf === "no") return notReady(runner, true, "login");
+	if (signalOf === "no") {
+		return notReady(
+			runner,
+			true,
+			"login",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	return notReady(runner, true, "unknown");
 };
 

@@ -524,7 +524,10 @@ test("a logged-out cursor-agent tells the user to run cursor-agent login", async
 	shell(join(localBin, "cursor-agent"), "exit 0");
 	const run: ProbeCommand = async ({ command, args }) => {
 		if (command.includes(join(".grok", "bin"))) return { kind: "timeout" };
-		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "--version") {
+		if (
+			command.endsWith(join("bin", "cursor-agent")) &&
+			args[0] === "--version"
+		) {
 			return exited(0, "2026.12.01\n");
 		}
 		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {

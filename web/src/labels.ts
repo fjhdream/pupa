@@ -274,6 +274,12 @@ export const programProblemText = (
 	if (status.problem === "timeout" && !status.hint.includes("重新连接")) {
 		return status.hint;
 	}
+	if (
+		status.problem === "logged-out" &&
+		status.hint.includes("cursor-agent login")
+	) {
+		return status.hint;
+	}
 	return status.problem === "timeout" && status.installed !== undefined
 		? timeoutText(runner, status.installed)
 		: status.problem === undefined
@@ -303,6 +309,12 @@ export const blockedText = (blocked: BlockedFacts): string => {
 		case "checking":
 			return `正在检查${machine}上的 ${program}，请稍等几秒再试。`;
 		case "not-ready":
+			if (
+				blocked.problem === "logged-out" &&
+				blocked.hint.includes("cursor-agent login")
+			) {
+				return blocked.hint;
+			}
 			return blocked.problem === undefined
 				? blocked.hint
 				: `${machine}上的 ${program} 还不能用。${problemText(runner, blocked.problem)}`;
