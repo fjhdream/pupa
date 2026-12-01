@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ClaudeModel, CodexModel, CursorModel, Message } from "./events.ts";
+import {
+	AntigravityModel,
+	ClaudeModel,
+	CodexModel,
+	CursorModel,
+	Message,
+} from "./events.ts";
 import { newId } from "./ids.ts";
 import {
 	cleanImageName,
@@ -19,7 +25,7 @@ const image = () =>
 		bytes: 32,
 	});
 
-test("composer-2.5 is the only catalog model that cannot see images", () => {
+test("composer and Antigravity's Gemini models cannot see images", () => {
 	const models = [
 		...ClaudeModel.options,
 		...CodexModel.options,
@@ -29,7 +35,9 @@ test("composer-2.5 is the only catalog model that cannot see images", () => {
 	for (const model of models) {
 		assert.equal(seesImages(model), model !== "composer-2.5", model);
 	}
-	assert.equal(models.includes("composer-2.5"), true);
+	for (const model of AntigravityModel.options) {
+		assert.equal(seesImages(model), !model.startsWith("gemini-"), model);
+	}
 });
 
 test("an old message without images still parses", () => {

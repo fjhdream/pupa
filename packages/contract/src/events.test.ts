@@ -2,14 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AgentConfig, EventBody, handleFromName } from "./events.ts";
 import { newId } from "./ids.ts";
-import { MachineJob } from "./machine-api.ts";
 import {
+	antigravityNotInstalled,
+	MachineJob,
+	MachineProgramsReport,
+} from "./machine-api.ts";
+import {
+	AntigravityPermissions,
+	defaultAntigravityPermissions,
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
+	loosensAccess,
 	runPermissions,
 } from "./permissions.ts";
-import { AddAgentRequest } from "./web-api.ts";
+import { AddAgentRequest, MachinePrograms } from "./web-api.ts";
 
 test("derives a handle from a display name", () => {
 	assert.equal(handleFromName("Claude"), "claude");
@@ -235,4 +242,93 @@ test("approval prompts that the group cannot answer are not a permission value",
 		}).success,
 		false,
 	);
+});
+
+test("antigravity stays on a machine, and default and plan are not modes", () => {
+	const machine = {
+		kind: "machine" as const,
+		machineId: newId.machine(),
+		machineName: "laptop",
+	};
+	const placed = AgentConfig.safeParse({
+		runner: "antigravity",
+		model: "gemini-4-hydrogen",
+		host: machine,
+	});
+	assert.equal(placed.success, true);
+	if (!placed.success) return;
+	assert.deepEqual(placed.data.permissions, defaultAntigravityPermissions);
+	assert.equal(
+		AgentConfig.safeParse({
+			runner: "antigravity",
+			model: "gemini-4-hydrogen",
+			host: { kind: "server" },
+		}).success,
+		false,
+	);
+	assert.equal(
+		AgentConfig.safeParse({
+			runner: "claude-code",
+			model: "claude-opus-5-5",
+			host: { kind: "server" },
+			permissions: defaultClaudePermissions,
+		}).success,
+		true,
+	);
+	assert.equal(
+		AddAgentRequest.safeParse({
+			handle: "agy",
+			displayName: "Antigravity",
+			runner: "antigravity",
+			model: "claude-sonnet-5-5",
+			host: { kind: "server" },
+		}).success,
+		false,
+	);
+	for (const mode of ["default", "plan"]) {
+		assert.equal(
+			AntigravityPermissions.safeParse({ mode }).success,
+			false,
+			mode,
+		);
+	}
+	const loose = runPermissions({
+		runner: "antigravity",
+		permissions: { mode: "accept-edits", dangerouslySkipPermissions: true },
+	});
+	assert.equal(loosensAccess(loose), true);
+	assert.equal(
+		loosensAccess(
+			runPermissions({
+				runner: "antigravity",
+				permissions: { mode: "auto", dangerouslySkipPermissions: false },
+			}),
+		),
+		false,
+	);
+});
+
+test("an old programs report without antigravity still parses", () => {
+	const usable = { installed: true, loggedIn: true, hint: null };
+	const report = MachineProgramsReport.parse({
+		connectionId: newId.machineConnection(),
+		programs: {
+			"claude-code": usable,
+			codex: usable,
+			cursor: usable,
+		},
+	});
+	assert.deepEqual(report.programs.antigravity, antigravityNotInstalled());
+	assert.equal(report.programs["claude-code"].loggedIn, true);
+
+	const page = MachinePrograms.parse({
+		"claude-code": { state: "offline" },
+		codex: { state: "offline" },
+		cursor: { state: "offline" },
+	});
+	assert.equal(page.antigravity.state, "not-ready");
+	if (page.antigravity.state !== "not-ready") return;
+	assert.equal(page.antigravity.installed, false);
+	assert.equal(page.antigravity.problem, "missing");
+	assert.equal(page.antigravity.hint, antigravityNotInstalled().hint);
 });

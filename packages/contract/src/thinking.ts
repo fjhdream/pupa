@@ -37,15 +37,35 @@ export const CursorThinking = z.object({
 });
 export type CursorThinking = z.infer<typeof CursorThinking>;
 
+// Null effort means the person has not picked a level. The runner omits
+// `--effort`. Orchestrator has no levels, and a stored effort is rejected.
+export const AntigravityThinking = z.object({
+	runner: z.literal("antigravity"),
+	effort: Effort.nullable(),
+});
+export type AntigravityThinking = z.infer<typeof AntigravityThinking>;
+
 export const Thinking = z.discriminatedUnion("runner", [
 	ClaudeThinking,
 	CodexThinking,
 	CursorThinking,
+	AntigravityThinking,
 ]);
 export type Thinking = z.infer<typeof Thinking>;
 
 const claudeEffort = ["low", "medium", "high", "xhigh", "max"] as const;
 const codexEffort = ["low", "medium", "high", "xhigh", "max"] as const;
+
+// Used only when the runner is antigravity. Claude Code keeps claudeEffort,
+// including xhigh, for the same Claude model ids.
+const antigravityEffortByModel: Record<string, readonly Effort[]> = {
+	"gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+	"gemini-4-neon": ["low", "medium", "high", "xhigh"],
+	"gemini-4-carbon": ["low", "medium", "high"],
+	"claude-sonnet-5-5": ["low", "medium", "high", "max"],
+	"claude-opus-5-5": ["low", "medium", "high", "max"],
+	"gemini-pro-orchestrator": [],
+};
 
 // Verified official defaults for the models Pupa can add, read 2026-11-30.
 // A model absent from this map has no verified default. Cursor is absent:
@@ -61,14 +81,15 @@ const officialEffortByModel: Partial<Record<AgentModel, Effort>> = {
 export const officialEffort = (model: AgentModel): Effort | null =>
 	officialEffortByModel[model] ?? null;
 
-// This version has no Cursor thinking section. Claude and Codex still do.
+// This version has no Cursor thinking section. Claude, Codex, and
+// Antigravity still do. Antigravity hides the row when a model has no levels.
 export const offersThinking = (
 	runner: RunnerKind,
 ): runner is Exclude<RunnerKind, "cursor"> => runner !== "cursor";
 
 export const effortOptions = (
 	runner: RunnerKind,
-	_model: AgentModel,
+	model: AgentModel,
 ): readonly Effort[] => {
 	switch (runner) {
 		case "claude-code":
@@ -77,6 +98,8 @@ export const effortOptions = (
 			return codexEffort;
 		case "cursor":
 			return [];
+		case "antigravity":
+			return antigravityEffortByModel[model] ?? [];
 		default: {
 			const _exhaustive: never = runner;
 			return _exhaustive;
@@ -95,6 +118,8 @@ export const initialThinking = (
 			return { runner, modelReasoningEffort: null, serviceTier: null };
 		case "cursor":
 			return { runner, reasoningEffort: null, fast: null };
+		case "antigravity":
+			return { runner, effort: null };
 		default: {
 			const _exhaustive: never = runner;
 			return _exhaustive;
@@ -110,6 +135,8 @@ const effortOf = (thinking: Thinking): Effort | null => {
 			return thinking.modelReasoningEffort;
 		case "cursor":
 			return thinking.reasoningEffort;
+		case "antigravity":
+			return thinking.effort;
 		default: {
 			const _exhaustive: never = thinking;
 			return _exhaustive;
@@ -130,6 +157,8 @@ const withEffort = (thinking: Thinking, effort: Effort | null): Thinking => {
 				reasoningEffort: parsed.success ? parsed.data : null,
 			};
 		}
+		case "antigravity":
+			return { ...thinking, effort };
 		default: {
 			const _exhaustive: never = thinking;
 			return _exhaustive;
@@ -142,7 +171,12 @@ const withEffort = (thinking: Thinking, effort: Effort | null): Thinking => {
 export const shownEffort = (
 	model: AgentModel,
 	thinking: Thinking,
-): Effort | null => effortOf(thinking) ?? officialEffort(model);
+): Effort | null => {
+	const effort = effortOf(thinking);
+	// Claude's official medium must not fill an Antigravity Claude model.
+	if (thinking.runner === "antigravity") return effort;
+	return effort ?? officialEffort(model);
+};
 
 export const effortText: Record<Effort, string> = {
 	low: "low",
@@ -199,7 +233,8 @@ export const retargetThinking = (
 	}
 	const shown = shownEffort(previousModel, current);
 	if (shown !== null && !options.includes(shown)) {
-		const fallback = officialEffort(nextModel);
+		const fallback =
+			current.runner === "antigravity" ? null : officialEffort(nextModel);
 		return {
 			thinking: withEffort(current, null),
 			notice: thinkingNotice(shown, fallback),
@@ -215,7 +250,9 @@ export const resolvedThinking = (
 
 const allowedEffort = (model: AgentModel, thinking: Thinking): boolean => {
 	const effort = effortOf(thinking);
-	if (effort === null) return officialEffort(model) === null;
+	if (effort === null) {
+		return thinking.runner === "antigravity" || officialEffort(model) === null;
+	}
 	return effortOptions(thinking.runner, model).includes(effort);
 };
 
@@ -233,6 +270,10 @@ export const concreteThinking = (
 	if (runner === "cursor") return undefined;
 	const draft = sent ?? initialThinking(runner, model);
 	if (draft.runner !== runner) return undefined;
+	// Antigravity keeps an unset effort. Do not fill Claude's official medium.
+	if (runner === "antigravity") {
+		return thinkingFits(model, draft) ? draft : undefined;
+	}
 	const resolved = resolvedThinking(model, draft);
 	return thinkingFits(model, resolved) ? resolved : undefined;
 };
@@ -240,8 +281,12 @@ export const concreteThinking = (
 export const thinkingMarks = (
 	model: AgentModel,
 	thinking: Thinking | undefined,
+	runner: RunnerKind,
 ): ThinkingMarkPart[] => {
-	const value = thinking ?? initialThinking(runnerFor(model), model);
+	const value =
+		thinking !== undefined && thinking.runner === runner
+			? thinking
+			: initialThinking(runner, model);
 	if (value.runner === "cursor") return [];
 	const parts: ThinkingMarkPart[] = [];
 	const effort = shownEffort(model, value);
@@ -262,6 +307,8 @@ export const thinkingMarks = (
 				});
 			}
 			break;
+		case "antigravity":
+			break;
 		default: {
 			const _exhaustive: never = value;
 			return _exhaustive;
@@ -273,32 +320,8 @@ export const thinkingMarks = (
 export const thinkingLabel = (
 	model: AgentModel,
 	thinking: Thinking | undefined,
+	runner: RunnerKind = thinking?.runner ?? "claude-code",
 ): string | null => {
-	const parts = thinkingMarks(model, thinking);
+	const parts = thinkingMarks(model, thinking, runner);
 	return parts.length === 0 ? null : parts.map((part) => part.text).join(" · ");
-};
-
-const runnerFor = (model: AgentModel): RunnerKind => {
-	switch (model) {
-		case "claude-opus-5-5":
-		case "claude-sonnet-5-5":
-		case "claude-haiku-5-5":
-		case "claude-fable-5-2":
-			return "claude-code";
-		case "gpt-6.2-sol":
-		case "gpt-6.1-sol":
-		case "gpt-6.1-terra":
-		case "gpt-6-sol":
-		case "gpt-6-luna":
-			return "codex";
-		case "grok-4.7":
-		case "grok-4.6":
-		case "grok-4.5":
-		case "composer-2.5":
-			return "cursor";
-		default: {
-			const _exhaustive: never = model;
-			return _exhaustive;
-		}
-	}
 };

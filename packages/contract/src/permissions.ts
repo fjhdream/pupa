@@ -109,6 +109,16 @@ export const CursorPermissions = z.object({
 });
 export type CursorPermissions = z.infer<typeof CursorPermissions>;
 
+// `default` and `plan` are not modes this program can store.
+export const AntigravityMode = z.enum(["auto", "accept-edits"]);
+export type AntigravityMode = z.infer<typeof AntigravityMode>;
+
+export const AntigravityPermissions = z.object({
+	mode: AntigravityMode.default("auto"),
+	dangerouslySkipPermissions: z.boolean().default(false),
+});
+export type AntigravityPermissions = z.infer<typeof AntigravityPermissions>;
+
 export const claudePermissionsDefault = (): ClaudePermissions => ({
 	permissionMode: "auto",
 	permissionPrompts: "none",
@@ -127,14 +137,21 @@ export const cursorPermissionsDefault = (): CursorPermissions => ({
 	force: false,
 });
 
+export const antigravityPermissionsDefault = (): AntigravityPermissions => ({
+	mode: "auto",
+	dangerouslySkipPermissions: false,
+});
+
 export const defaultClaudePermissions = claudePermissionsDefault();
 export const defaultCodexPermissions = codexPermissionsDefault();
 export const defaultCursorPermissions = cursorPermissionsDefault();
+export const defaultAntigravityPermissions = antigravityPermissionsDefault();
 
 export type RunPermissions =
 	| ({ runner: "claude-code" } & ClaudePermissions)
 	| ({ runner: "codex" } & CodexPermissions)
-	| ({ runner: "cursor" } & CursorPermissions);
+	| ({ runner: "cursor" } & CursorPermissions)
+	| ({ runner: "antigravity" } & AntigravityPermissions);
 
 type StoredClaude = {
 	runner: "claude-code";
@@ -148,6 +165,10 @@ type StoredCursor = {
 	runner: "cursor";
 	permissions?: CursorPermissions;
 };
+type StoredAntigravity = {
+	runner: "antigravity";
+	permissions?: AntigravityPermissions;
+};
 
 export function runPermissions(
 	stored: StoredClaude,
@@ -159,10 +180,13 @@ export function runPermissions(
 	stored: StoredCursor,
 ): Extract<RunPermissions, { runner: "cursor" }>;
 export function runPermissions(
-	stored: StoredClaude | StoredCodex | StoredCursor,
+	stored: StoredAntigravity,
+): Extract<RunPermissions, { runner: "antigravity" }>;
+export function runPermissions(
+	stored: StoredClaude | StoredCodex | StoredCursor | StoredAntigravity,
 ): RunPermissions;
 export function runPermissions(
-	stored: StoredClaude | StoredCodex | StoredCursor,
+	stored: StoredClaude | StoredCodex | StoredCursor | StoredAntigravity,
 ): RunPermissions {
 	switch (stored.runner) {
 		case "claude-code":
@@ -179,6 +203,11 @@ export function runPermissions(
 			return {
 				runner: "cursor",
 				...(stored.permissions ?? defaultCursorPermissions),
+			};
+		case "antigravity":
+			return {
+				runner: "antigravity",
+				...(stored.permissions ?? defaultAntigravityPermissions),
 			};
 		default: {
 			const _exhaustive: never = stored;
@@ -217,6 +246,16 @@ export const cursorPermissionsOf = (
 		? { sandbox: permissions.sandbox, force: permissions.force }
 		: defaultCursorPermissions;
 
+export const antigravityPermissionsOf = (
+	permissions: RunPermissions | undefined,
+): AntigravityPermissions =>
+	permissions?.runner === "antigravity"
+		? {
+				mode: permissions.mode,
+				dangerouslySkipPermissions: permissions.dangerouslySkipPermissions,
+			}
+		: defaultAntigravityPermissions;
+
 export const loosensAccess = (permissions: RunPermissions): boolean => {
 	switch (permissions.runner) {
 		case "claude-code":
@@ -230,6 +269,8 @@ export const loosensAccess = (permissions: RunPermissions): boolean => {
 			return permissions.sandbox === "danger-full-access";
 		case "cursor":
 			return permissions.sandbox === "disabled" || permissions.force;
+		case "antigravity":
+			return permissions.dangerouslySkipPermissions;
 		default: {
 			const _exhaustive: never = permissions;
 			return _exhaustive;

@@ -10,6 +10,8 @@ import {
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
 import {
+	AntigravityPermissions,
+	antigravityPermissionsDefault,
 	ClaudePermissions,
 	CodexPermissions,
 	CursorPermissions,
@@ -18,6 +20,7 @@ import {
 	cursorPermissionsDefault,
 } from "./permissions.ts";
 import {
+	AntigravityThinking,
 	ClaudeThinking,
 	CodexThinking,
 	CursorThinking,
@@ -73,6 +76,18 @@ export const CursorModel = z.enum([
 ]);
 export type CursorModel = z.infer<typeof CursorModel>;
 
+// Base ids from the Antigravity enterprise CLI list. Effort is its own flag,
+// so a stored id is never a combined slug such as gemini-4-neon-xhigh.
+export const AntigravityModel = z.enum([
+	"gemini-4-hydrogen",
+	"gemini-4-carbon",
+	"gemini-4-neon",
+	"gemini-pro-orchestrator",
+	"claude-sonnet-5-5",
+	"claude-opus-5-5",
+]);
+export type AntigravityModel = z.infer<typeof AntigravityModel>;
+
 export const AgentHost = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("server") }),
 	z.object({
@@ -111,6 +126,13 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		permissions: CursorPermissions.default(cursorPermissionsDefault),
 		thinking: CursorThinking.optional(),
 	}),
+	z.object({
+		runner: z.literal("antigravity"),
+		model: AntigravityModel,
+		host: machineHost,
+		permissions: AntigravityPermissions.default(antigravityPermissionsDefault),
+		thinking: AntigravityThinking.optional(),
+	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;
 export type RunnerKind = AgentConfig["runner"];
@@ -144,12 +166,14 @@ export const runnerOrder = [
 	"claude-code",
 	"codex",
 	"cursor",
+	"antigravity",
 ] as const satisfies readonly RunnerKind[];
 
 export const defaultModel = {
 	"claude-code": "claude-opus-5-5",
 	codex: "gpt-6.2-sol",
 	cursor: "grok-4.7",
+	antigravity: "gemini-4-hydrogen",
 } as const satisfies {
 	[K in RunnerKind]: Extract<AgentConfig, { runner: K }>["model"];
 };
@@ -162,6 +186,8 @@ export const modelsFor = (runner: RunnerKind): readonly AgentModel[] => {
 			return CodexModel.options;
 		case "cursor":
 			return CursorModel.options;
+		case "antigravity":
+			return AntigravityModel.options;
 		default: {
 			const _exhaustive: never = runner;
 			return _exhaustive;
