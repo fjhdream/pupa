@@ -33,6 +33,7 @@ export type Runners = {
 	readonly "claude-code": AgentRunner;
 	readonly codex?: AgentRunner;
 	readonly cursor?: AgentRunner;
+	readonly antigravity?: AgentRunner;
 };
 
 const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {

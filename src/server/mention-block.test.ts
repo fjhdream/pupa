@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle, type Member } from "../../packages/contract/src/events.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
-import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { imageSentences } from "../../packages/contract/src/images.ts";
+import {
+	defaultAntigravityPermissions,
+	defaultClaudePermissions,
+} from "../../packages/contract/src/permissions.ts";
 import type { Admission } from "../../packages/contract/src/programs.ts";
-import { mentionBlock } from "./mention-block.ts";
+import { version } from "../../packages/contract/src/version.ts";
+import { imageMentionBlock, mentionBlock } from "./mention-block.ts";
 
 const human = (handle: string): Member => ({
 	id: newId.member(),
@@ -60,4 +65,29 @@ test("a mention is blocked whenever the agent it names is not ready", () => {
 	}
 	assert.equal(mentionBlock(members, "@ana @ready 看一下", admissions), null);
 	assert.equal(mentionBlock(members, "agent-0 看一下", admissions), null);
+});
+
+test("an Antigravity agent refuses an image before the model vision check", () => {
+	const agy: Member = {
+		id: newId.member(),
+		kind: "agent",
+		handle: Handle.parse("agy"),
+		displayName: "Antigravity",
+		agent: {
+			runner: "antigravity",
+			model: "claude-sonnet-5-5",
+			host: {
+				kind: "machine",
+				machineId: newId.machine(),
+				machineName: "笔记本",
+			},
+			permissions: defaultAntigravityPermissions,
+			thinking: { runner: "antigravity", effort: null },
+		},
+	};
+	assert.equal(
+		imageMentionBlock([agy], "@agy 看图", new Map(), () => version("1.11.0")),
+		imageSentences.antigravity,
+	);
+	assert.equal(mentionBlock([agy], "@agy 只写字", new Map()), null);
 });
