@@ -246,6 +246,33 @@ test("codex refuses a command that exists only inside the delivery directory", a
 	}
 });
 
+test("cursor runs cursor-agent when Grok's agent is earlier on PATH", async () => {
+	const workspace = mkdtempSync(join(tmp, "pupa-cursor-grok-work-"));
+	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-root-"));
+	const grokBin = join(root, ".grok", "bin");
+	const localBin = join(root, ".local", "bin");
+	mkdirSync(grokBin, { recursive: true });
+	mkdirSync(localBin, { recursive: true });
+	executable(
+		join(grokBin, "agent"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from grok"}\'\n',
+	);
+	executable(
+		join(localBin, "cursor-agent"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from cursor-agent"}\'\n',
+	);
+	try {
+		const reply = await createCursorRunner({
+			env: { PATH: `${grokBin}${delimiter}${localBin}` },
+			childrenDir,
+		})({ ...request("grok-4.7"), workspaceDir: workspace }, () => {});
+		assert.equal(reply.reply, "from cursor-agent");
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("cursor runs the installed command when PATH starts with a relative entry", async () => {
 	const workspace = mkdtempSync(join(tmp, "pupa-cursor-work-"));
 	const bin = mkdtempSync(join(tmp, "pupa-cursor-bin-"));

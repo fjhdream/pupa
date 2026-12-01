@@ -12,6 +12,7 @@ import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
 	lookupCommand,
+	lookupCursorCommand,
 	spawnTarget,
 	stopChild,
 	withoutNodeStartup,
@@ -82,8 +83,6 @@ const hints = {
 		login: "Claude Code 还没登录。请在这台电脑上登录后再重新连接。",
 		unknown:
 			"没能确认 Claude Code 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout:
-			"检查 Claude Code 超时了。请确认命令 claude 能直接运行，然后重新连接。",
 		broken:
 			"Claude Code 没有正常响应。请确认命令 claude 能直接运行，然后重新连接。",
 	},
@@ -91,7 +90,6 @@ const hints = {
 		missing: "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。",
 		login: "Codex 还没登录。请在这台电脑上运行 codex login，然后再重新连接。",
 		unknown: "没能确认 Codex 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout: "检查 Codex 超时了。请确认命令 codex 能直接运行，然后重新连接。",
 		broken: "Codex 没有正常响应。请确认命令 codex 能直接运行，然后重新连接。",
 	},
 	cursor: {
@@ -99,7 +97,6 @@ const hints = {
 			"没有安装 Cursor。请先安装 Cursor CLI（命令 agent），然后重新连接这台机器。",
 		login: "Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
 		unknown: "没能确认 Cursor 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout: "检查 Cursor 超时了。请确认命令 agent 能直接运行，然后重新连接。",
 		broken: "Cursor 没有正常响应。请确认命令 agent 能直接运行，然后重新连接。",
 	},
 	antigravity: {
@@ -109,8 +106,6 @@ const hints = {
 			"Antigravity CLI 还没登录。请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
 		unknown:
 			"没能确认 Antigravity CLI 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout:
-			"检查 Antigravity CLI 超时了。请确认命令 agy 能直接运行，然后重新连接。",
 		broken:
 			"Antigravity CLI 没有正常响应。请确认命令 agy 能直接运行，然后重新连接。",
 	},
@@ -120,10 +115,47 @@ const hints = {
 		missing: string;
 		login: string;
 		unknown: string;
-		timeout: string;
 		broken: string;
 	}
 >;
+
+const programTitle = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	cursor: "Cursor",
+	antigravity: "Antigravity CLI",
+} as const satisfies Record<RunnerKind, string>;
+
+// The login check, not `--version`. A timeout after version succeeded means
+// this command did not exit. Reconnecting the computer does not finish it.
+const statusCommand = {
+	"claude-code": "claude auth status",
+	codex: "codex login status",
+	cursor: "agent status",
+	antigravity: "agy models",
+} as const satisfies Record<RunnerKind, string>;
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
+
+const timeoutHint = (
+	runner: RunnerKind,
+	installed: boolean,
+	invoked?: string,
+) => {
+	const program = programTitle[runner];
+	const name =
+		runner === "cursor" && invoked !== undefined
+			? invoked
+			: specs[runner].command;
+	if (installed) {
+		const check =
+			runner === "cursor" && invoked !== undefined
+				? `${invoked} status`
+				: statusCommand[runner];
+		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
+	}
+	return `检查 ${program} 超时了。请确认命令 ${name} 能直接运行。`;
+};
 
 // The hints above are the wording for servers and pages before contract
 // 1.2.0. Newer pages word the problem themselves.
@@ -148,6 +180,20 @@ const insideWorkspace = (): ProgramProbe => ({
 	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
 });
 
+const cursorInside = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "inside-workspace",
+	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
+});
+
+const loginHint = (runner: RunnerKind, invoked?: string) => {
+	if (runner === "cursor" && invoked !== undefined && invoked !== "agent") {
+		return `Cursor 还没登录。请在这台电脑上运行 ${invoked} login，然后再重新连接。`;
+	}
+	return hints[runner].login;
+};
+
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
@@ -159,11 +205,17 @@ const notReady = (
 	runner: RunnerKind,
 	installed: boolean,
 	kind: "login" | "unknown" | "timeout" | "broken",
+	invoked?: string,
 ): ProgramProbe => ({
 	installed,
 	loggedIn: false,
 	problem: problemOf[kind],
-	hint: hints[runner][kind],
+	hint:
+		kind === "timeout"
+			? timeoutHint(runner, installed, invoked)
+			: kind === "login"
+				? loginHint(runner, invoked)
+				: hints[runner][kind],
 });
 
 const textOf = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) =>
@@ -389,6 +441,16 @@ const probeOne = async (
 				: envWithSafePath(env, workspaceDir, blocked),
 		);
 	}
+	if (runner === "cursor" && workspaceDir !== undefined) {
+		const looked = lookupCursorCommand(cwd, env, blocked);
+		if (looked.kind !== "found") {
+			return looked.kind === "blocked"
+				? cursorInside()
+				: missingProbe("cursor");
+		}
+		command = looked.path;
+		spawnEnv = envWithSafePath(env, workspaceDir, blocked);
+	}
 	const version = await runChecked(
 		run,
 		command,
@@ -400,7 +462,14 @@ const probeOne = async (
 		blocked,
 	);
 	if (version.kind === "missing") return missingProbe(runner);
-	if (version.kind === "timeout") return notReady(runner, false, "timeout");
+	if (version.kind === "timeout") {
+		return notReady(
+			runner,
+			false,
+			"timeout",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	if (!looksInstalled(version)) {
 		return /not found|enoent|no such file/i.test(textOf(version)) ||
 			version.code === 127
@@ -421,13 +490,27 @@ const probeOne = async (
 		blocked,
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
-	if (auth.kind === "timeout") return notReady(runner, true, "timeout");
+	if (auth.kind === "timeout") {
+		return notReady(
+			runner,
+			true,
+			"timeout",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	const signalOf =
 		runner === "antigravity" ? antigravitySignal(auth) : loginSignal(auth);
 	if (signalOf === "yes") {
 		return { installed: true, loggedIn: true, hint: null };
 	}
-	if (signalOf === "no") return notReady(runner, true, "login");
+	if (signalOf === "no") {
+		return notReady(
+			runner,
+			true,
+			"login",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	return notReady(runner, true, "unknown");
 };
 

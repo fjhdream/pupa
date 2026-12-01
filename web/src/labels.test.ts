@@ -71,6 +71,52 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 		problemText("cursor", "logged-out"),
 		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
 	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "logged-out",
+			installed: true,
+			hint: "Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
+		}),
+		"Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
+	);
+	assert.equal(
+		blockedText({
+			state: "not-ready",
+			machineName: "笔记本",
+			runner: "cursor",
+			problem: "logged-out",
+			hint: "「笔记本」上的 Cursor 还不能用。Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
+		}),
+		"「笔记本」上的 Cursor 还不能用。Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
+	);
+	assert.equal(
+		problemText("cursor", "timeout"),
+		"检查 Cursor 超时了。请确认命令 agent 能直接运行。",
+	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: true,
+			hint: "检查 Cursor 超时了。请确认命令 agent 能直接运行，然后重新连接。",
+		}),
+		"检查 Cursor 超时了。agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: false,
+			hint: "old wording",
+		}).includes("重新连接"),
+		false,
+	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: true,
+			hint: "检查 Cursor 超时了。cursor-agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+		}),
+		"检查 Cursor 超时了。cursor-agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
 });
 
 test("a run that failed on a machine is worded from its facts when it has them", () => {

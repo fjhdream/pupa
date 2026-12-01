@@ -16,14 +16,14 @@
 
 机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex、Cursor 和 Antigravity CLI。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex`、`agent` 或 `agy`，下一次检查和下一次运行都会换成新的程序。
 
-| 程序            | 有没有安装         | 登没登录             |
-| --------------- | ------------------ | -------------------- |
-| Claude Code     | `claude --version` | `claude auth status` |
-| Codex           | `codex --version`  | `codex login status` |
-| Cursor          | `agent --version`  | `agent status`       |
-| Antigravity CLI | `agy --version`    | `agy models`         |
+| 程序            | 有没有安装                                                                                     | 登没登录              |
+| --------------- | ---------------------------------------------------------------------------------------------- | --------------------- |
+| Claude Code     | `claude --version`                                                                             | `claude auth status`  |
+| Codex           | `codex --version`                                                                              | `codex login status`  |
+| Cursor          | `cursor-agent --version`，没有 `cursor-agent` 时用 PATH 上不在 `.grok/` 里的 `agent --version` | 同一个命令的 `status` |
+| Antigravity CLI | `agy --version`                                                                                | `agy models`          |
 
-四个命令和运行时用的是同一个：`claude`、`codex`、`agent`、`agy`。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
+检查和运行用的是同一个文件。Claude Code、Codex、Antigravity CLI 的命令是 `claude`、`codex`、`agy`。Cursor 优先用 `cursor-agent`；没有它时用 PATH 上不在 `.grok/` 里的 `agent`。PATH 上只剩 Grok 的 `agent` 时，Cursor 算没安装。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
 
 PATH 上的相对路径从启动机器程序的目录算起，检查和运行用的是同一份。工作目录里的 `claude`、`codex`、`agent` 和 `agy` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES` 和带版本号的 `DYLD_VERSIONED_LIBRARY_PATH` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。Windows 上 `.cmd` 要执行的程序如果落在工作目录或临时目录里，这份 `.cmd` 也不会被启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
@@ -31,7 +31,7 @@ PATH 上的相对路径从启动机器程序的目录算起，检查和运行用
 
 - 正在检查。还没出结果。这台机器先不接任务。
 - 可以正常使用。命令在，而且 CLI 报告已经登录。Claude Code 还要是 2.1.295 或更高。再低的版本要么不认识运行时用的 `--permission-prompts`，会在任务开始前退出，要么在路径检查的钩子起不来时仍放行文件工具。
-- 还不能用。没安装、没登录、版本太旧，或这次没能确认登录。旁边写着已安装或未安装、已登录或未登录，以及要安装、登录、升级，还是重新连接。版本太旧时，说明里写着要升级到 2.1.295 或更高。
+- 还不能用。没安装、没登录、版本太旧，或这次没能确认登录。旁边写着已安装或未安装、已登录或未登录。检查超时不要求重新连接这台电脑。版本检查超时要确认命令能直接运行。登录检查超时会写出没有在时限内结束的命令，例如 `agent status`。版本太旧时，说明里写着要升级到 2.1.295 或更高。
 
 四个程序分开算。通过的可以添加，也可以被 @。没通过的不能添加。@ 它的消息发不出去，输入框说明原因。
 

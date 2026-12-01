@@ -205,6 +205,25 @@ const install = {
 	antigravity: "请先安装 Antigravity CLI（命令 agy）",
 } as const satisfies Record<RunnerKind, string>;
 
+const statusCommand = {
+	"claude-code": "claude auth status",
+	codex: "codex login status",
+	cursor: "agent status",
+	antigravity: "agy models",
+} as const satisfies Record<RunnerKind, string>;
+
+// A version timeout has not shown that the command runs. An auth timeout has:
+// the login command itself did not exit. Reconnecting the computer does not
+// finish that command.
+const timeoutText = (runner: RunnerKind, installed: boolean) => {
+	const program = runnerLabels[runner];
+	if (installed) {
+		const check = statusCommand[runner];
+		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
+	}
+	return `检查 ${program} 超时了。请确认命令 ${command[runner]} 能直接运行。`;
+};
+
 const logIn = {
 	"claude-code": "请在这台电脑上登录后再重新连接。",
 	codex: "请在这台电脑上运行 codex login，然后再重新连接。",
@@ -227,7 +246,7 @@ export const problemText = (
 		case "login-unknown":
 			return `没能确认 ${program} 是否已登录。请先登录，然后重新连接这台机器。`;
 		case "timeout":
-			return `检查 ${program} 超时了。${runs}`;
+			return timeoutText(runner, false);
 		case "broken":
 			return `${program} 没有正常响应。${runs}`;
 		case "outdated":
@@ -244,11 +263,29 @@ export const problemText = (
 // A program on a machine, as the machines dialog lists it.
 export const programProblemText = (
 	runner: RunnerKind,
-	status: { problem?: ProbeProblem | undefined; hint: string },
-) =>
-	status.problem === undefined
-		? status.hint
-		: problemText(runner, status.problem);
+	status: {
+		problem?: ProbeProblem | undefined;
+		hint: string;
+		installed?: boolean;
+	},
+) => {
+	// The machine names the binary it actually ran. An older hint still says
+	// to reconnect, and this page replaces that wording.
+	if (status.problem === "timeout" && !status.hint.includes("重新连接")) {
+		return status.hint;
+	}
+	if (
+		status.problem === "logged-out" &&
+		status.hint.includes("cursor-agent login")
+	) {
+		return status.hint;
+	}
+	return status.problem === "timeout" && status.installed !== undefined
+		? timeoutText(runner, status.installed)
+		: status.problem === undefined
+			? status.hint
+			: problemText(runner, status.problem);
+};
 
 export type BlockedFacts = {
 	state: BlockedState;
@@ -272,6 +309,12 @@ export const blockedText = (blocked: BlockedFacts): string => {
 		case "checking":
 			return `正在检查${machine}上的 ${program}，请稍等几秒再试。`;
 		case "not-ready":
+			if (
+				blocked.problem === "logged-out" &&
+				blocked.hint.includes("cursor-agent login")
+			) {
+				return blocked.hint;
+			}
 			return blocked.problem === undefined
 				? blocked.hint
 				: `${machine}上的 ${program} 还不能用。${problemText(runner, blocked.problem)}`;
