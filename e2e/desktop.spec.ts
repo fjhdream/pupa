@@ -432,7 +432,7 @@ test("the window background follows the page in light and dark, whether the syst
 		await openAccountMenu(window);
 		await accountMenu(window)
 			.getByRole("group", { name: "外观" })
-			.getByText(label, { exact: true })
+			.getByTitle(label, { exact: true })
 			.click();
 	};
 
@@ -592,7 +592,7 @@ test("a theme picked in the app is still picked after quitting and starting it a
 			};
 		};
 		const first = await start();
-		await first.picker.getByText("夜间", { exact: true }).click();
+		await first.picker.getByTitle("夜间", { exact: true }).click();
 		await expect.poll(first.theme).toBe("dark");
 		await quit(first.started);
 

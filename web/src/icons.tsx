@@ -113,6 +113,17 @@ export const MoonIcon = () => (
 	</Icon>
 );
 
+export const PaletteIcon = () => (
+	<Icon>
+		<path d="M8 1.75a6.25 6.25 0 0 0 0 12.5c.85 0 1.4-.55 1.4-1.3 0-.4-.15-.7-.4-1-.25-.3-.4-.6-.4-1 0-.75.6-1.3 1.35-1.3h1.5a2.8 2.8 0 0 0 2.8-2.8c0-2.85-2.8-5.1-6.25-5.1Z" />
+		<g fill="currentColor" stroke="none">
+			<circle cx="4.9" cy="7.6" r=".95" />
+			<circle cx="6.6" cy="4.6" r=".95" />
+			<circle cx="10" cy="4.7" r=".95" />
+		</g>
+	</Icon>
+);
+
 export const TerminalIcon = () => (
 	<Icon>
 		<rect x="2.5" y="3" width="11" height="10" rx="1.5" />

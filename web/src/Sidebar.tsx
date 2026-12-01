@@ -18,6 +18,7 @@ import {
 	LaptopIcon,
 	MonitorIcon,
 	MoonIcon,
+	PaletteIcon,
 	PlusIcon,
 	SignOutIcon,
 	SunIcon,
@@ -94,7 +95,10 @@ const ThemePicker = () => {
 
 	return (
 		<fieldset className="theme-picker">
-			<legend className="theme-picker-label">外观</legend>
+			<legend className="theme-picker-label">
+				<PaletteIcon />
+				外观
+			</legend>
 			<div className="segmented" ref={track}>
 				<span className="segmented-thumb" ref={thumb} aria-hidden="true" />
 				{themeChoices.map((choice) => (
@@ -102,6 +106,7 @@ const ThemePicker = () => {
 						key={choice}
 						className="segmented-option"
 						data-theme-choice={choice}
+						title={themeLabels[choice]}
 					>
 						<input
 							type="radio"
@@ -111,7 +116,7 @@ const ThemePicker = () => {
 							onChange={() => chooseTheme(choice)}
 						/>
 						{themeIcons[choice]}
-						{themeLabels[choice]}
+						<span className="sr-only">{themeLabels[choice]}</span>
 					</label>
 				))}
 			</div>

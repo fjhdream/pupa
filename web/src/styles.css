@@ -512,12 +512,15 @@ a.button {
 	justify-content: space-between;
 	gap: 8px;
 	margin: 0;
-	padding: 4px 8px;
+	padding: 3px 4px 3px 8px;
 	border: 0;
 }
 
 .theme-picker-label {
 	float: left;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
 	white-space: nowrap;
 	padding: 0;
 	color: var(--text-muted);
@@ -551,8 +554,8 @@ a.button {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
-	gap: 3px;
-	padding: 3px 5px 3px 4px;
+	justify-content: center;
+	padding: 4px 7px;
 	border-radius: 4px;
 	color: var(--text-muted);
 	font-size: 12px;
@@ -562,8 +565,8 @@ a.button {
 }
 
 .segmented-option .icon {
-	width: 12px;
-	height: 12px;
+	width: 14px;
+	height: 14px;
 	flex: none;
 	transition: color var(--duration-fast);
 }
