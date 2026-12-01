@@ -268,12 +268,18 @@ export const programProblemText = (
 		hint: string;
 		installed?: boolean;
 	},
-) =>
-	status.problem === "timeout" && status.installed !== undefined
+) => {
+	// The machine names the binary it actually ran. An older hint still says
+	// to reconnect, and this page replaces that wording.
+	if (status.problem === "timeout" && !status.hint.includes("重新连接")) {
+		return status.hint;
+	}
+	return status.problem === "timeout" && status.installed !== undefined
 		? timeoutText(runner, status.installed)
 		: status.problem === undefined
 			? status.hint
 			: problemText(runner, status.problem);
+};
 
 export type BlockedFacts = {
 	state: BlockedState;

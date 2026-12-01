@@ -527,7 +527,10 @@ test("a cursor-agent status timeout names cursor-agent, not Grok's agent", async
 		const line = [command, ...args].join(" ");
 		calls.push(line);
 		if (line.includes(`${join(".grok", "bin")}`)) return { kind: "timeout" };
-		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "--version") {
+		if (
+			command.endsWith(join("bin", "cursor-agent")) &&
+			args[0] === "--version"
+		) {
 			return exited(0, "2026.12.01\n");
 		}
 		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {

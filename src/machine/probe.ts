@@ -135,13 +135,26 @@ const statusCommand = {
 	antigravity: "agy models",
 } as const satisfies Record<RunnerKind, string>;
 
-const timeoutHint = (runner: RunnerKind, installed: boolean) => {
+const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
+
+const timeoutHint = (
+	runner: RunnerKind,
+	installed: boolean,
+	invoked?: string,
+) => {
 	const program = programTitle[runner];
+	const name =
+		runner === "cursor" && invoked !== undefined
+			? invoked
+			: specs[runner].command;
 	if (installed) {
-		const check = statusCommand[runner];
+		const check =
+			runner === "cursor" && invoked !== undefined
+				? `${invoked} status`
+				: statusCommand[runner];
 		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
 	}
-	return `检查 ${program} 超时了。请确认命令 ${specs[runner].command} 能直接运行。`;
+	return `检查 ${program} 超时了。请确认命令 ${name} 能直接运行。`;
 };
 
 // The hints above are the wording for servers and pages before contract
@@ -185,12 +198,15 @@ const notReady = (
 	runner: RunnerKind,
 	installed: boolean,
 	kind: "login" | "unknown" | "timeout" | "broken",
+	invoked?: string,
 ): ProgramProbe => ({
 	installed,
 	loggedIn: false,
 	problem: problemOf[kind],
 	hint:
-		kind === "timeout" ? timeoutHint(runner, installed) : hints[runner][kind],
+		kind === "timeout"
+			? timeoutHint(runner, installed, invoked)
+			: hints[runner][kind],
 });
 
 const textOf = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) =>
@@ -437,7 +453,14 @@ const probeOne = async (
 		blocked,
 	);
 	if (version.kind === "missing") return missingProbe(runner);
-	if (version.kind === "timeout") return notReady(runner, false, "timeout");
+	if (version.kind === "timeout") {
+		return notReady(
+			runner,
+			false,
+			"timeout",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	if (!looksInstalled(version)) {
 		return /not found|enoent|no such file/i.test(textOf(version)) ||
 			version.code === 127
@@ -458,7 +481,14 @@ const probeOne = async (
 		blocked,
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
-	if (auth.kind === "timeout") return notReady(runner, true, "timeout");
+	if (auth.kind === "timeout") {
+		return notReady(
+			runner,
+			true,
+			"timeout",
+			runner === "cursor" ? baseName(command) : undefined,
+		);
+	}
 	const signalOf =
 		runner === "antigravity" ? antigravitySignal(auth) : loginSignal(auth);
 	if (signalOf === "yes") {
