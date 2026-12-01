@@ -134,10 +134,10 @@ test("Cursor is ready when agent status says it is logged in", async () => {
 
 	const programs = await probePrograms(new AbortController().signal, run);
 
-	assert.deepEqual(calls.filter((call) => call.startsWith("agent ")), [
-		"agent --version",
-		"agent status",
-	]);
+	assert.deepEqual(
+		calls.filter((call) => call.startsWith("agent ")),
+		["agent --version", "agent status"],
+	);
 	assert.deepEqual(programs.cursor, {
 		installed: true,
 		loggedIn: true,

@@ -82,8 +82,6 @@ const hints = {
 		login: "Claude Code 还没登录。请在这台电脑上登录后再重新连接。",
 		unknown:
 			"没能确认 Claude Code 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout:
-			"检查 Claude Code 超时了。请确认命令 claude 能直接运行，然后重新连接。",
 		broken:
 			"Claude Code 没有正常响应。请确认命令 claude 能直接运行，然后重新连接。",
 	},
@@ -91,7 +89,6 @@ const hints = {
 		missing: "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。",
 		login: "Codex 还没登录。请在这台电脑上运行 codex login，然后再重新连接。",
 		unknown: "没能确认 Codex 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout: "检查 Codex 超时了。请确认命令 codex 能直接运行，然后重新连接。",
 		broken: "Codex 没有正常响应。请确认命令 codex 能直接运行，然后重新连接。",
 	},
 	cursor: {
@@ -99,7 +96,6 @@ const hints = {
 			"没有安装 Cursor。请先安装 Cursor CLI（命令 agent），然后重新连接这台机器。",
 		login: "Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
 		unknown: "没能确认 Cursor 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout: "检查 Cursor 超时了。请确认命令 agent 能直接运行，然后重新连接。",
 		broken: "Cursor 没有正常响应。请确认命令 agent 能直接运行，然后重新连接。",
 	},
 	antigravity: {
@@ -109,8 +105,6 @@ const hints = {
 			"Antigravity CLI 还没登录。请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
 		unknown:
 			"没能确认 Antigravity CLI 是否已登录。请先登录，然后重新连接这台机器。",
-		timeout:
-			"检查 Antigravity CLI 超时了。请确认命令 agy 能直接运行，然后重新连接。",
 		broken:
 			"Antigravity CLI 没有正常响应。请确认命令 agy 能直接运行，然后重新连接。",
 	},
@@ -120,10 +114,34 @@ const hints = {
 		missing: string;
 		login: string;
 		unknown: string;
-		timeout: string;
 		broken: string;
 	}
 >;
+
+const programTitle = {
+	"claude-code": "Claude Code",
+	codex: "Codex",
+	cursor: "Cursor",
+	antigravity: "Antigravity CLI",
+} as const satisfies Record<RunnerKind, string>;
+
+// The login check, not `--version`. A timeout after version succeeded means
+// this command did not exit. Reconnecting the computer does not finish it.
+const statusCommand = {
+	"claude-code": "claude auth status",
+	codex: "codex login status",
+	cursor: "agent status",
+	antigravity: "agy models",
+} as const satisfies Record<RunnerKind, string>;
+
+const timeoutHint = (runner: RunnerKind, installed: boolean) => {
+	const program = programTitle[runner];
+	if (installed) {
+		const check = statusCommand[runner];
+		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
+	}
+	return `检查 ${program} 超时了。请确认命令 ${specs[runner].command} 能直接运行。`;
+};
 
 // The hints above are the wording for servers and pages before contract
 // 1.2.0. Newer pages word the problem themselves.
@@ -163,7 +181,8 @@ const notReady = (
 	installed,
 	loggedIn: false,
 	problem: problemOf[kind],
-	hint: hints[runner][kind],
+	hint:
+		kind === "timeout" ? timeoutHint(runner, installed) : hints[runner][kind],
 });
 
 const textOf = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) =>
