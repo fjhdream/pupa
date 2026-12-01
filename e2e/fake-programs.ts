@@ -92,7 +92,7 @@ export const fakePrograms = {
 			argv: ["--output-format", "stream-json"],
 			stdout: [
 				JSON.stringify({
-					type: "result",
+					event: "result",
 					result: { status: "SUCCESS", response: e2e.machineReply },
 				}),
 			],

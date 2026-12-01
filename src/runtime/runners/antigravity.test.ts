@@ -50,27 +50,44 @@ const scripted = (
 
 const success = (response: string) =>
 	JSON.stringify({
-		type: "result",
+		event: "result",
 		result: { status: "SUCCESS", response },
 	});
 
 test("antigravity feeds the task on stdin and omits effort, print, and resume", async () => {
 	const agy = scripted([
-		JSON.stringify({ type: "init", session_id: "s" }),
+		JSON.stringify({ event: "init", init: { cwd: "/work/app" } }),
 		JSON.stringify({
-			type: "step_update",
-			step_type: "agent_response",
-			text_delta: "partial",
+			event: "step_update",
+			step_update: {
+				step_index: 2,
+				state: "ACTIVE",
+				step_type: "agent_response",
+				text_delta: "partial",
+			},
 		}),
 		JSON.stringify({
-			type: "step_update",
-			step_type: "tool",
-			tool_name: "shell",
-			tool_info: {
-				name: "shell",
-				parameters: { command: "ls" },
-				output: "README.md",
-				error: null,
+			event: "step_update",
+			step_update: {
+				step_index: 4,
+				state: "ACTIVE",
+				step_type: "tool",
+				tool_name: "run_command",
+			},
+		}),
+		JSON.stringify({
+			event: "step_update",
+			step_update: {
+				step_index: 4,
+				state: "DONE",
+				step_type: "tool",
+				tool_name: "run_command",
+				tool_info: {
+					name: "run_command",
+					parameters: { CommandLine: "ls" },
+					output: "README.md",
+					error: null,
+				},
 			},
 		}),
 		success("Done."),
@@ -84,11 +101,11 @@ test("antigravity feeds the task on stdin and omits effort, print, and resume", 
 	assert.deepEqual(steps, [
 		{
 			kind: "tool",
-			callId: "antigravity-1",
-			tool: "shell",
-			summary: '{"command":"ls"}',
+			callId: "antigravity-4",
+			tool: "run_command",
+			summary: '{"CommandLine":"ls"}',
 		},
-		{ kind: "tool-result", callId: "antigravity-1", ok: true },
+		{ kind: "tool-result", callId: "antigravity-4", ok: true },
 	]);
 	assert.deepEqual(agy.seen.args, [
 		"--output-format",
@@ -168,18 +185,21 @@ test("accept-edits omits the sandbox, and the skip flag is passed only when set"
 test("a tool error is not ok, an error result uses the error, and an empty success says so", async () => {
 	const tools = scripted([
 		JSON.stringify({
-			type: "step_update",
-			step_type: "tool",
-			tool_info: {
-				name: "write",
-				parameters: { path: "a.ts" },
-				error: "denied",
+			event: "step_update",
+			step_update: {
+				step_index: 1,
+				state: "DONE",
+				step_type: "tool",
+				tool_info: {
+					name: "write",
+					parameters: { path: "a.ts" },
+					error: { type: "denied", message: "denied" },
+				},
 			},
 		}),
 		JSON.stringify({
-			type: "result",
-			result: { status: "ERROR" },
-			error: "the run failed",
+			event: "result",
+			result: { status: "ERROR", error: "the run failed" },
 		}),
 	]);
 	const steps: unknown[] = [];
@@ -205,7 +225,7 @@ test("a tool error is not ok, an error result uses the error, and an empty succe
 
 	const empty = scripted([
 		JSON.stringify({
-			type: "result",
+			event: "result",
 			result: { status: "SUCCESS", response: "  " },
 		}),
 	]);

@@ -22,19 +22,26 @@ const ToolInfo = z.object({
 	error: z.unknown().optional(),
 });
 
+const StepUpdate = z.object({
+	step_index: z.number().optional(),
+	state: z.string().optional(),
+	step_type: z.string().optional(),
+	tool_name: z.string().optional(),
+	tool_info: ToolInfo.optional(),
+});
+
 const ResultBody = z.object({
 	status: z.string().optional(),
 	response: z.string().optional(),
 	error: z.unknown().optional(),
 });
 
+// Headless stream-json names the line with `event` and nests the payload.
+// https://antigravity.google/docs/cli/headless/
 const AntigravityLine = z.object({
-	type: z.string(),
-	step_type: z.string().optional(),
-	tool_name: z.string().optional(),
-	tool_info: ToolInfo.optional(),
+	event: z.string(),
+	step_update: StepUpdate.optional(),
 	result: ResultBody.optional(),
-	error: z.unknown().optional(),
 });
 
 const emptyReply = "Antigravity CLI 结束了，但没有写出回复。";
@@ -74,6 +81,7 @@ export const createAntigravityTranscript = () => {
 	let reply = "";
 	let failure: string | undefined;
 	let sequence = 0;
+	const opened = new Set<string>();
 	const push = (line: string): RunStep[] => {
 		let parsed: unknown;
 		try {
@@ -83,13 +91,17 @@ export const createAntigravityTranscript = () => {
 		}
 		const event = AntigravityLine.safeParse(parsed);
 		if (!event.success) return [];
-		if (event.data.type === "init") return [];
-		if (event.data.type === "step_update") {
-			if (event.data.step_type !== "tool") return [];
+		if (event.data.event === "init") return [];
+		if (event.data.event === "step_update") {
+			const step = event.data.step_update;
+			if (step?.step_type !== "tool") return [];
+			if (step.state === "ACTIVE") return [];
 			sequence += 1;
-			const callId = `antigravity-${sequence}`;
-			const info = event.data.tool_info;
-			const tool = info?.name || event.data.tool_name || "tool";
+			const callId = `antigravity-${step.step_index ?? sequence}`;
+			if (opened.has(callId)) return [];
+			opened.add(callId);
+			const info = step.tool_info;
+			const tool = info?.name || step.tool_name || "tool";
 			return [
 				{
 					kind: "tool",
@@ -104,7 +116,7 @@ export const createAntigravityTranscript = () => {
 				},
 			];
 		}
-		if (event.data.type !== "result") return [];
+		if (event.data.event !== "result") return [];
 		const status = event.data.result?.status;
 		if (status === "SUCCESS") {
 			const response = event.data.result?.response;
@@ -118,10 +130,7 @@ export const createAntigravityTranscript = () => {
 			return [];
 		}
 		reply = "";
-		failure =
-			errorText(event.data.result?.error) ??
-			errorText(event.data.error) ??
-			failedRun;
+		failure = errorText(event.data.result?.error) ?? failedRun;
 		return [];
 	};
 	return {
