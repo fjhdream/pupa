@@ -75,9 +75,20 @@ export const openSqliteStore = async (file: string): Promise<Store> => {
 		throw error;
 	}
 
+	let tail: Promise<void> = Promise.resolve();
+	const serial = <T>(work: () => Promise<T>): Promise<T> => {
+		const run = tail.then(work);
+		tail = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	};
+
 	const database: Database = {
-		...sql,
-		hold: (work) => work(sql),
+		query: (text, params) => serial(() => sql.query(text, params)),
+		script: (text) => serial(() => sql.script(text)),
+		hold: (work) => serial(() => work(sql)),
 		lockLost: () => false,
 		close: async () => {
 			if (db.isOpen) db.close();
