@@ -1,0 +1,153 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync } from "node:fs";
+
+          const tag = (
+            process.env.INPUT_TAG ||
+            process.env.RELEASE_TAG ||
+            process.env.REF_NAME ||
+            ""
+          ).trim();
+          const match = /^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?)$/.exec(tag);
+          if (match === null) {
+            process.stderr.write(`Invalid release tag: ${tag}\n`);
+            process.exit(1);
+          }
+          const prerelease = match[5];
+          if (prerelease !== undefined) {
+            for (const part of prerelease.split(".")) {
+              if (/^\d+$/.test(part) && part.length > 1 && part.startsWith("0")) {
+                process.stderr.write(`Invalid numeric prerelease identifier in tag: ${tag}\n`);
+                process.exit(1);
+              }
+            }
+          }
+          const version = match[1];
+          const requiredAssets = [
+            "pupa-release.json",
+            `Pupa-${version}-darwin-arm64.zip`,
+            `Pupa-${version}-darwin-x64.zip`,
+          ];
+
+          let build = true;
+          if (process.env.EVENT_NAME !== "workflow_dispatch") {
+            try {
+              const raw = execFileSync(
+                "gh",
+                ["release", "view", tag, "--json", "assets,isDraft"],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+              );
+              const release = JSON.parse(raw);
+              const present = new Set(
+                Array.isArray(release.assets)
+                  ? release.assets
+                      .filter((asset) => typeof asset?.size === "number" && asset.size > 0)
+                      .map((asset) => asset.name)
+                  : [],
+              );
+              if (
+                release.isDraft === false &&
+                requiredAssets.every((name) => present.has(name))
+              ) {
+                build = false;
+              }
+            } catch {
+              build = true;
+            }
+          }
+
+          const output = process.env.GITHUB_OUTPUT;
+          if (!output) throw new Error("GITHUB_OUTPUT is not set");
+          appendFileSync(
+            output,
+            `tag=${tag}\nversion=${version}\nbuild=${build}\n`,
+          );
+          EOF
+
+  release:
+    name: macos
+    needs: gate
+    if: needs.gate.outputs.build == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.tag }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.2
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build release archives and manifest
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          PUPA_CODESIGN_IDENTITY: ${{ secrets.PUPA_CODESIGN_IDENTITY }}
+        run: node scripts/pack-desktop.ts --release --version "$TAG"
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            case "$VERSION" in
+              *-*) gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --prerelease ;;
+              *) gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes ;;
+            esac
+          fi
+          gh release upload "$TAG" --clobber \
+            "dist/release/pupa-release.json" \
+            "dist/release/Pupa-${VERSION}-darwin-arm64.zip" \
+            "dist/release/Pupa-${VERSION}-darwin-x64.zip"
