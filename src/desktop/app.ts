@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
@@ -233,7 +233,11 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	};
 
 	let running: Awaited<ReturnType<typeof open>>;
-	const startup = startupChoice(remembered, process.env);
+	const startup = startupChoice(
+		remembered,
+		process.env,
+		existsSync(join(local.dataDir, "pupa.sqlite")),
+	);
 	if (startup.kind === "ask-address") {
 		await app.whenReady();
 		const origin = await askServerUrl(startup.current);

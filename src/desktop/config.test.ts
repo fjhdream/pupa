@@ -107,6 +107,18 @@ test("a first launch with no saved choice asks for offline or online", () => {
 	assert.deepEqual(startupChoice(undefined, { DATABASE_URL: " " }), {
 		kind: "ask-mode",
 	});
+	assert.deepEqual(startupChoice(undefined, {}, false), { kind: "ask-mode" });
+});
+
+test("an existing local database and no saved choice opens this computer", () => {
+	assert.deepEqual(startupChoice(undefined, {}, true), {
+		kind: "open",
+		choice: { data: "this-computer" },
+	});
+	assert.deepEqual(
+		startupChoice(undefined, { DATABASE_URL: databaseUrl }, true),
+		{ kind: "ask-address", current: undefined },
+	);
 });
 
 test("a saved choice opens that choice and does not ask for a mode", () => {

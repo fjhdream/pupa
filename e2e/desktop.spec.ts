@@ -1,6 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -115,11 +121,9 @@ const dataMenu = {
 
 const pickOffline = async (app: ElectronApplication) => {
 	const picker = await app.firstWindow();
-	await expect(
-		picker.getByRole("button", { name: "只用这台电脑" }),
-	).toBeVisible();
+	await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
 	const opened = app.waitForEvent("window");
-	await picker.getByRole("button", { name: "只用这台电脑" }).click();
+	await picker.getByRole("button", { name: "本地" }).click();
 	const page = await opened;
 	await expect.poll(() => page.url()).toMatch(/^https?:\/\//);
 	return page;
@@ -146,7 +150,7 @@ const openedServerUrl = (app: ElectronApplication) =>
 			(candidate) =>
 				!candidate.isDestroyed() &&
 				!candidate.isModal() &&
-				candidate.getTitle() !== "选择模式",
+				!candidate.webContents.getURL().startsWith("data:"),
 		);
 		return win?.webContents.getURL() ?? "";
 	});
@@ -1069,11 +1073,9 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker).toHaveTitle("选择模式");
-		await expect(
-			picker.getByRole("button", { name: "只用这台电脑" }),
-		).toBeVisible();
+		await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
 		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		await expect(picker.getByText("选择模式")).toHaveCount(0);
 		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
 		const opened = started.app.waitForEvent("window");
 		await picker.getByRole("button", { name: "联网" }).click();
@@ -1092,10 +1094,7 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 			await expect
 				.poll(() => openedServerUrl(again.app))
 				.toBe("https://pupa-ai.com/");
-			await expect(next).not.toHaveTitle("选择模式");
-			await expect(
-				next.getByRole("button", { name: "只用这台电脑" }),
-			).toHaveCount(0);
+			await expect(next.getByRole("button", { name: "本地" })).toHaveCount(0);
 			expect(again.app.windows()).toHaveLength(1);
 		} finally {
 			await close(again);
@@ -1111,7 +1110,7 @@ test("closing 选择模式 without a choice stays on this computer and asks agai
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker).toHaveTitle("选择模式");
+		await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
 		const opened = started.app.waitForEvent("window");
 		await picker.close();
 		const page = await opened;
@@ -1123,8 +1122,32 @@ test("closing 选择模式 without a choice stays on this computer and asks agai
 		const again = await launch(profile);
 		try {
 			const next = await again.app.firstWindow();
-			await expect(next).toHaveTitle("选择模式");
+			await expect(next.getByRole("button", { name: "本地" })).toBeVisible();
 			await expect(next.getByRole("button", { name: "联网" })).toBeVisible();
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
+		await removeProfile(profile);
+	}
+});
+
+test("an existing local database and no saved choice opens this computer", async () => {
+	const profile = createProfile("pupa-desktop-e2e-upgrade-");
+	const started = await launch(profile);
+	try {
+		const page = await pickOffline(started.app);
+		await expect(readyButton(page)).toBeVisible();
+		expect(existsSync(join(profile.dir, "data", "pupa.sqlite"))).toBe(true);
+		await close(started);
+		unlinkSync(join(profile.dir, "data-choice.json"));
+		const again = await launch(profile);
+		try {
+			const next = await again.app.firstWindow();
+			await expect(readyButton(next)).toBeVisible();
+			await expect(next.getByRole("button", { name: "本地" })).toHaveCount(0);
+			expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
 		} finally {
 			await close(again);
 		}
