@@ -76,6 +76,24 @@
 
 `check:contract`、`check:web` 和 `check:server` 加起来就是 `pnpm check` 里的全部类型检查和单元测试，Biome 另由 `pnpm lint` 检查。CI 按改动的文件决定跑哪几项：只改界面时不跑 `check:server`，只改服务时不跑 `check:web`，改了契约就都跑。`pnpm e2e`、`pnpm e2e:skew` 和桌面用例每次都跑。分支保护只需要要求 `done` 这一项。
 
+## 压测
+
+`pnpm load-test <场景>` 把共享模式的服务作为单独的进程启动，用另外几个进程当客户端去压它。服务跑的是 `node src/server/main.ts`，就是 `pnpm start` 构建完界面之后运行的那个。不带 `--database-url` 时，它自己起一个嵌入式 PostgreSQL，`fsync` 和 `synchronous_commit` 都保持默认的开着，结束时停掉。报告和服务日志写在 `.load-test/<场景>-<时间>/`。`pnpm load-test --help` 列出全部参数。
+
+| 场景                                         | 测什么                                                                                                                                                           |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connections --kind feed\|machine --steps …` | 空闲的房间实时连接或机器连接，逐级加到给定的数量。每一级记服务的内存、每个连接占的堆、CPU、事件循环延迟和心跳间隔。                                              |
+| `latency --rooms … --rates …`                | 每个房间几个人加几个 Agent，默认 3 个人和 3 个 Agent。按给定的总速率发消息，记每个订阅者从发出到收到的延迟。最后让一个 Agent 往一个房间里连续发一串小步骤。      |
+| `recovery --mode restart\|drop`              | 房间在说话时，`restart` 用 SIGKILL 杀掉服务再启动，`drop` 每隔几秒切断一部分客户端连接。之后数每个客户端丢了和重复收到的事件，以及每条发出的消息在库里存了几份。 |
+| `startup --events …`                         | 把历史直接写进 PostgreSQL，看服务启动要多久、占多少内存。                                                                                                        |
+| `retry`                                      | 第一次已经存进库、但回复丢了的消息、步骤和结果，再发一次后库里有几份。                                                                                           |
+
+- 页面的连接按 Chrome 的 EventSource 和 `web/src/room-feed.ts` 的做法重连：断开 3 秒后带着 `Last-Event-ID` 重连，被拒绝时按 0.5 秒到 8 秒退避，带着 `?after=` 重开。
+- 机器用的是真实的机器程序 `src/machine/run-machine.ts`，换了一个假的运行器。它按触发消息里写的 `steps=` 和 `every=` 交回步骤，再回复。
+- 一个本机地址只有大约 16000 个临时端口。要开更多连接时加 `--addresses 127.0.0.1,127.0.0.2`，第二个地址要先加在 `lo0` 上。
+- `--db-delay-ms` 在服务和 PostgreSQL 之间每个方向加一段延迟，模拟云上不在同一台机器上的数据库。
+- `--server-root` 让服务从另一份代码目录启动，用来试一个改动。
+
 ## 产品版本
 
 Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 里，按 SemVer 升。桌面应用把它当作应用的版本号。`@pupa/web` 和 `@pupa/contract` 不发布，所以没有自己的版本号。页面、服务和机器程序之间能不能一起用，看的是下面的契约版本，不看产品版本。
@@ -122,4 +140,5 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 - `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动本地模式，或打开一个已有服务的地址，用一个窗口显示同一套界面。`data-choice.ts` 决定打开哪种并记住选择。「只用这台电脑」用 `startLocal`。「连接到服务」不打开数据库。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
+- `scripts/load-test.ts` 和 `scripts/load-test/` 是压测，见[压测](#压测)。
 - `.claude/skills/verify-pupa/` 是给 agent 用的验证技能。它启动一个隔离的实例，在无头 Chrome 里像用户一样操作，并把截图和时间线留作证据。

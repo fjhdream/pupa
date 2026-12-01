@@ -10,6 +10,7 @@ import {
 	ImageId,
 	type MachineId,
 	type MemberId,
+	type MessageId,
 	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
@@ -86,6 +87,18 @@ type Seat = {
 	member: HumanMember;
 	session: SessionKey;
 };
+
+// Thrown inside a post's transaction, so its client ID claim rolls back and
+// the ID stays free for the post sent again.
+class PostRefused extends Error {
+	override name = "PostRefused";
+	readonly reason: "bound" | "missing" | "patch" | "thinking";
+
+	constructor(reason: PostRefused["reason"]) {
+		super(`The post was refused: ${reason}.`);
+		this.reason = reason;
+	}
+}
 
 export const seatedIn =
 	({ rooms, sessions }: { rooms: Rooms; sessions: Sessions }): Gate<[Seat]> =>
@@ -396,8 +409,25 @@ export const deliveryRoutes = (
 			seated,
 			PostMessageRequest,
 			async (c, request, { room, member }) => {
-				const { body } = request;
+				const { body, clientMessageId } = request;
 				const requested = request.images ?? [];
+				const posted = (messageId: MessageId) =>
+					c.json(
+						{ messageId } satisfies z.infer<typeof PostMessageResponse>,
+						201,
+					);
+				const key =
+					clientMessageId === undefined
+						? undefined
+						: {
+								deliveryId: room.delivery.id,
+								authorId: member.id,
+								clientMessageId,
+							};
+				// A repeat is answered even if the post would be refused now.
+				const repeated =
+					key === undefined ? undefined : await store.messageByClientId(key);
+				if (repeated !== undefined) return posted(repeated);
 				const { members } = room.state();
 				const admissions = await admissionsOf(members);
 				const block =
@@ -409,69 +439,78 @@ export const deliveryRoutes = (
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const decision = await store.transaction(async () => {
-					const bound = referencedImageIds(room.state());
-					const images: MessageImage[] = [];
-					for (const imageId of requested) {
-						if (
-							bound.has(imageId) ||
-							images.some((image) => image.id === imageId)
-						) {
-							return { ok: false as const, reason: "bound" as const };
+				const outcome = await store
+					.transaction(async () => {
+						const id = newId.message();
+						// Claimed before the room is read, so a copy of this post still
+						// in flight is waited for and answered as a repeat.
+						const holder =
+							key === undefined
+								? id
+								: await store.claimClientMessageId(key, id);
+						if (holder !== id) return { id: holder, events: [] };
+						const bound = referencedImageIds(room.state());
+						const images: MessageImage[] = [];
+						for (const imageId of requested) {
+							if (
+								bound.has(imageId) ||
+								images.some((image) => image.id === imageId)
+							) {
+								throw new PostRefused("bound");
+							}
+							const stored = readImage(dataDir, room.delivery.id, imageId);
+							if (stored === undefined) throw new PostRefused("missing");
+							images.push(stored.image);
 						}
-						const stored = readImage(dataDir, room.delivery.id, imageId);
-						if (stored === undefined) {
-							return { ok: false as const, reason: "missing" as const };
+						const decision = postMessage(
+							room.state(),
+							member,
+							body,
+							images,
+							request.thinking ?? [],
+							id,
+						);
+						if (!decision.ok) {
+							throw new PostRefused(
+								decision.reason === "thinking" ? "thinking" : "patch",
+							);
 						}
-						images.push(stored.image);
-					}
-					const decision = postMessage(
-						room.state(),
-						member,
-						body,
-						images,
-						request.thinking ?? [],
+						await room.append(decision.events);
+						return decision;
+					})
+					.catch((error: unknown) => {
+						if (error instanceof PostRefused) return error.reason;
+						throw error;
+					});
+				if (outcome === "bound") {
+					return fail(
+						c,
+						409,
+						"invalid_request",
+						"That image is already part of a message.",
 					);
-					if (!decision.ok) return decision;
-					await room.append(decision.events);
-					return decision;
-				});
-				if (!decision.ok) {
-					switch (decision.reason) {
-						case "bound":
-							return fail(
-								c,
-								409,
-								"invalid_request",
-								"That image is already part of a message.",
-							);
-						case "missing":
-							return notFound(c);
-						case "thinking":
-							return fail(
-								c,
-								400,
-								"invalid_request",
-								"The thinking settings do not match this program and model.",
-							);
-						case "context":
-							return fail(
-								c,
-								400,
-								"invalid_request",
-								"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
-							);
-					}
 				}
-				for (const event of decision.events) {
+				if (outcome === "missing") return notFound(c);
+				if (outcome === "thinking") {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"The thinking settings do not match this program and model.",
+					);
+				}
+				if (outcome === "patch") {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
+					);
+				}
+				for (const event of outcome.events) {
 					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
 				}
-				return c.json(
-					{ messageId: decision.id } satisfies z.infer<
-						typeof PostMessageResponse
-					>,
-					201,
-				);
+				return posted(outcome.id);
 			},
 		),
 	);

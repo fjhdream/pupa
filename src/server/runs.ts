@@ -30,6 +30,7 @@ import {
 import { finishRun, type RunEnd } from "./decisions.ts";
 import { readImage } from "./images.ts";
 import {
+	type Adopted,
 	MachineDisconnectedError,
 	type MachineHub,
 	MachineNotReadyError,
@@ -64,11 +65,15 @@ const stepsCut: RunStep = {
 	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
 };
 
-const suspendedSince = (room: RunTarget, runId: RunId) => {
+// After a restart every adopted run is waiting. One that had started may
+// still be on its machine.
+const adoptedOf = (room: RunTarget, runId: RunId): Adopted | undefined => {
 	const status = room.state().runs.get(runId)?.status;
-	return status?.kind === "waiting" || status?.kind === "recovering"
-		? Date.parse(status.since)
-		: undefined;
+	if (status?.kind !== "waiting") return undefined;
+	const since = Date.parse(status.since);
+	return status.startedAt === null
+		? { kind: "queued", since }
+		: { kind: "started", since, deadline: Date.parse(status.deadline) };
 };
 
 const whenAborted = (signal: AbortSignal) =>
@@ -189,7 +194,6 @@ export const createRunScheduler = ({
 		trigger,
 		emit,
 		signal,
-		repeat,
 	}: {
 		room: RunTarget;
 		run: QueuedRun;
@@ -197,7 +201,6 @@ export const createRunScheduler = ({
 		trigger: Message;
 		emit: (step: RunStep) => void;
 		signal: AbortSignal;
-		repeat: boolean;
 	}): Promise<{ reply: string; seen: SharedContext }> => {
 		const state = room.state();
 		const seen: SharedContext = {
@@ -320,8 +323,7 @@ export const createRunScheduler = ({
 						emit,
 						signal,
 						recovery,
-						repeat,
-						suspendedSince(room, run.id),
+						adoptedOf(room, run.id),
 					);
 				}
 				default: {
@@ -337,7 +339,6 @@ export const createRunScheduler = ({
 		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
-		repeat: boolean,
 	): Promise<{ end: RunEnd; seen: SharedContext }> => {
 		const found = participants(room, run);
 		if (found === undefined) {
@@ -382,7 +383,6 @@ export const createRunScheduler = ({
 					...found,
 					emit,
 					signal,
-					repeat,
 				});
 				return { end: { kind: "replied" as const, reply }, seen };
 			} catch (error) {
@@ -496,7 +496,7 @@ export const createRunScheduler = ({
 			await room.append([{ kind: "run.started", runId: run.id }]);
 			log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
 		}
-		const { end, seen } = await invoke(room, run, signal, alreadyStarted);
+		const { end, seen } = await invoke(room, run, signal);
 		await room.append((state) => finishRun(state, run, end, seen));
 		if (end.kind === "failed") noteRecovery(room, run, end.failure);
 		log.info("run.finished", {

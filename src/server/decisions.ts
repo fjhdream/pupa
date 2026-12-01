@@ -457,6 +457,7 @@ export const postMessage = (
 	body: string,
 	images: readonly MessageImage[] = [],
 	thinking: readonly { agentId: MemberId; thinking: Thinking }[] = [],
+	id: MessageId = newId.message(),
 ):
 	| { ok: true; id: MessageId; events: EventBody[] }
 	| { ok: false; reason: "context" | "thinking" } => {
@@ -464,7 +465,6 @@ export const postMessage = (
 	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
 		return { ok: false, reason: "context" };
 	}
-	const id = newId.message();
 	const mentions = parseMentions(body, state.members);
 	const agentIds = mentions.filter((memberId) =>
 		state.members.some(

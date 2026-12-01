@@ -96,6 +96,17 @@ export type MachineConnection = {
 	abort(): void;
 };
 
+const noConnection: MachineConnection = {
+	send: () => {},
+	close: () => {},
+	abort: () => {},
+};
+
+// How a run stood when a restarted server adopted it.
+export type Adopted =
+	| { kind: "queued"; since: number } // never sent to a machine
+	| { kind: "started"; since: number; deadline: number }; // the last process may have sent it
+
 type InFlight = {
 	machineId: MachineId;
 	machineName: string;
@@ -550,11 +561,7 @@ export const createMachineHub = ({
 			const slot = slots.get(machineId);
 			intentional.delete(machineId);
 			if (slot === undefined) {
-				releaseRevoked(machineId, {
-					send: () => {},
-					close: () => {},
-					abort: () => {},
-				});
+				releaseRevoked(machineId, noConnection);
 				return;
 			}
 			slots.delete(machineId);
@@ -590,15 +597,102 @@ export const createMachineHub = ({
 			emit: (step: RunStep) => void,
 			signal: AbortSignal,
 			observer?: RunRecovery,
-			repeat = false,
-			suspendedSince?: number,
+			adopted?: Adopted,
 		): Promise<{ reply: string }> =>
 			new Promise((resolve, reject) => {
+				const track = (
+					connection: MachineConnection,
+					outgoing: MachineJob,
+				): InFlight => {
+					const tracked: InFlight = {
+						machineId,
+						machineName,
+						connection,
+						nextBatch: 0,
+						emit,
+						settle: () => {},
+						job: outgoing,
+						signal,
+						observer,
+						noted: false,
+						suspendedAt: now(),
+						deadlineMs: 0,
+						resultOnly: false,
+					};
+					const abort = () => {
+						const live = inFlight.get(job.runId);
+						inFlight.delete(job.runId);
+						held.delete(job.runId);
+						if (live !== undefined) {
+							live.connection.send({
+								kind: "cancel",
+								runId: job.runId,
+							});
+						}
+						reject(signal.reason);
+					};
+					signal.addEventListener("abort", abort, { once: true });
+					tracked.settle = (settlement) => {
+						inFlight.delete(job.runId);
+						held.delete(job.runId);
+						if (slots.has(machineId) && jobsOf(machineId).length === 0) {
+							clearGrace(machineId);
+						}
+						signal.removeEventListener("abort", abort);
+						switch (settlement.kind) {
+							case "replied":
+								resolve({ reply: settlement.reply });
+								return;
+							case "failed":
+								reject(new RunnerFailedError(settlement.failure));
+								return;
+							case "disconnected":
+								reject(new MachineDisconnectedError(machineName));
+								return;
+							case "offline":
+								reject(new MachineOfflineError(machineName));
+								return;
+							case "revoked":
+								reject(new MachineRevokedError(machineName));
+								return;
+							case "not-ready":
+								reject(settlement.error);
+								return;
+							default: {
+								const _exhaustive: never = settlement;
+								return _exhaustive;
+							}
+						}
+					};
+					return tracked;
+				};
+				if (adopted?.kind === "started") {
+					// The machine may still run this job or hold its result. Hold
+					// it as a dropped socket does, with no await first: the server
+					// adopts runs before it listens, so the run is held before the
+					// machine can claim it or post its steps and result.
+					if (signal.aborted) {
+						reject(signal.reason);
+						return;
+					}
+					const tracked = track(noConnection, job);
+					tracked.noted = true;
+					tracked.suspendedAt = adopted.since;
+					tracked.deadlineMs = adopted.deadline;
+					held.set(job.runId, tracked);
+					schedule(machineId);
+					// The machine claims before it reports programs, so a held
+					// run it has not claimed by then is not on it.
+					if (slots.get(machineId)?.programs != null) {
+						void redispatch(machineId);
+					}
+					return;
+				}
 				void (async () => {
-					// A run already waiting or recovering must resume even when the
-					// machine is online, so the card does not stay on 等待连接.
-					let announced = suspendedSince !== undefined;
-					let suspendedAt = suspendedSince ?? now();
+					// An adopted run must resume even when the machine is online,
+					// so the card does not stay on 等待连接.
+					let announced = adopted !== undefined;
+					let suspendedAt = adopted?.since ?? now();
 					let outgoing = job;
 					try {
 						for (;;) {
@@ -636,7 +730,7 @@ export const createMachineHub = ({
 							if (announced) {
 								const fresh = await observer?.resuming(
 									Math.max(0, now() - suspendedAt),
-									repeat,
+									false,
 								);
 								if (fresh !== undefined) {
 									outgoing = {
@@ -650,69 +744,8 @@ export const createMachineHub = ({
 								// resume. Ask readyConnection again before sending.
 								continue;
 							}
-							const connection = ready.connection;
-							const tracked: InFlight = {
-								machineId,
-								machineName,
-								connection,
-								nextBatch: 0,
-								emit,
-								settle: () => {},
-								job: outgoing,
-								signal,
-								observer,
-								noted: false,
-								suspendedAt: now(),
-								deadlineMs: 0,
-								resultOnly: false,
-							};
-							const abort = () => {
-								const live = inFlight.get(job.runId);
-								inFlight.delete(job.runId);
-								held.delete(job.runId);
-								if (live !== undefined) {
-									live.connection.send({
-										kind: "cancel",
-										runId: job.runId,
-									});
-								}
-								reject(signal.reason);
-							};
-							signal.addEventListener("abort", abort, { once: true });
-							tracked.settle = (settlement) => {
-								inFlight.delete(job.runId);
-								held.delete(job.runId);
-								if (slots.has(machineId) && jobsOf(machineId).length === 0) {
-									clearGrace(machineId);
-								}
-								signal.removeEventListener("abort", abort);
-								switch (settlement.kind) {
-									case "replied":
-										resolve({ reply: settlement.reply });
-										return;
-									case "failed":
-										reject(new RunnerFailedError(settlement.failure));
-										return;
-									case "disconnected":
-										reject(new MachineDisconnectedError(machineName));
-										return;
-									case "offline":
-										reject(new MachineOfflineError(machineName));
-										return;
-									case "revoked":
-										reject(new MachineRevokedError(machineName));
-										return;
-									case "not-ready":
-										reject(settlement.error);
-										return;
-									default: {
-										const _exhaustive: never = settlement;
-										return _exhaustive;
-									}
-								}
-							};
-							inFlight.set(outgoing.runId, tracked);
-							connection.send({ kind: "job", job: outgoing });
+							inFlight.set(outgoing.runId, track(ready.connection, outgoing));
+							ready.connection.send({ kind: "job", job: outgoing });
 							return;
 						}
 					} catch (error) {

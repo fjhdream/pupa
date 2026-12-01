@@ -3,13 +3,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import pg from "pg";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import { type DeliveryId, newId } from "../../packages/contract/src/ids.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
-import { DatabaseInUseError, type Store } from "./store.ts";
+import {
+	DatabaseInUseError,
+	type Sql,
+	type Store,
+	storeOver,
+} from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
+import { eventually } from "./testing.ts";
 
 const tempDirs: string[] = [];
 after(() => {
@@ -214,6 +221,58 @@ for (const { name, open } of stores) {
 			assert.deepEqual(await store.eventsAfter(room.id, 0), events);
 		});
 
+		test("finds a message by its room, author and client ID, and only by all three", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("room", at(1));
+			const other = delivery("other", at(1));
+			await store.insertDelivery(room);
+			await store.insertDelivery(other);
+			const key = {
+				deliveryId: room.id,
+				authorId: newId.member(),
+				clientMessageId: newId.clientMessage(),
+			};
+			const messageId = newId.message();
+			assert.equal(await store.claimClientMessageId(key, messageId), messageId);
+
+			assert.equal(await store.messageByClientId(key), messageId);
+			for (const near of [
+				{ ...key, authorId: newId.member() },
+				{ ...key, deliveryId: other.id },
+				{ ...key, clientMessageId: newId.clientMessage() },
+			]) {
+				assert.equal(await store.messageByClientId(near), undefined);
+			}
+		});
+
+		test("a client ID stays with the message that claimed it first, across a reopen", async (t) => {
+			const { store, reopen } = await open();
+			t.after(() => store.close());
+			const room = delivery("room", at(1));
+			await store.insertDelivery(room);
+			const key = {
+				deliveryId: room.id,
+				authorId: newId.member(),
+				clientMessageId: newId.clientMessage(),
+			};
+			const first = newId.message();
+			assert.equal(await store.claimClientMessageId(key, first), first);
+			assert.equal(
+				await store.claimClientMessageId(key, newId.message()),
+				first,
+			);
+			await store.close();
+
+			const again = await reopen();
+			t.after(() => again.close());
+			assert.equal(
+				await again.claimClientMessageId(key, newId.message()),
+				first,
+			);
+			assert.equal(await again.messageByClientId(key), first);
+		});
+
 		test("a transaction that fails leaves nothing behind, and a failed inner one keeps the outer", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
@@ -343,3 +402,107 @@ for (const { name, open } of stores) {
 		});
 	});
 }
+
+// A second store on one PostgreSQL database, whose transactions overlap the
+// first one's. It skips the advisory lock that keeps a second server out.
+// SQLite's exclusive lock lets no second connection in at all.
+const secondStoreOn = (url: string): Store => {
+	const pool = new pg.Pool({ connectionString: url, max: 2 });
+	const sqlOf = (client: pg.Pool | pg.PoolClient): Sql => ({
+		query: async (sql, params = []) => {
+			const result = await client.query(sql, [...params]);
+			return { rows: result.rows, changes: result.rowCount ?? 0 };
+		},
+		script: async (sql) => {
+			await client.query(sql);
+		},
+	});
+	return storeOver({
+		...sqlOf(pool),
+		hold: async (work) => {
+			const client = await pool.connect();
+			try {
+				return await work(sqlOf(client));
+			} finally {
+				client.release();
+			}
+		},
+		lockLost: () => false,
+		close: () => pool.end(),
+	});
+};
+
+test("two overlapping PostgreSQL transactions that claim one client ID store one message and both get it", async (t) => {
+	const url = await createTestDatabase();
+	const first = await openPostgresStore(url);
+	t.after(() => first.close());
+	const second = secondStoreOn(url);
+	t.after(() => second.close());
+	const watcher = new pg.Client({ connectionString: url });
+	await watcher.connect();
+	t.after(() => watcher.end());
+	const room = delivery("room", at(1));
+	await first.insertDelivery(room);
+	const key = {
+		deliveryId: room.id,
+		authorId: newId.member(),
+		clientMessageId: newId.clientMessage(),
+	};
+	// As the route does: claim the key, and write the message only if the
+	// key is this post's.
+	const post = async (store: Store, seq: number) => {
+		const id = newId.message();
+		const holder = await store.claimClientMessageId(key, id);
+		if (holder === id) {
+			await store.insertEvents([
+				{
+					deliveryId: room.id,
+					seq,
+					at: at(seq),
+					kind: "message.posted",
+					message: { id, authorId: key.authorId, body: "sent", mentions: [] },
+				},
+			]);
+		}
+		return holder;
+	};
+	let claimed = () => {};
+	const firstClaimed = new Promise<void>((resolve) => {
+		claimed = resolve;
+	});
+	let commit = () => {};
+	const committing = new Promise<void>((resolve) => {
+		commit = resolve;
+	});
+
+	const firstAnswer = first.transaction(async () => {
+		const holder = await post(first, 1);
+		claimed();
+		await committing;
+		return holder;
+	});
+	await firstClaimed;
+	const secondAnswer = second.transaction(() => post(second, 2));
+	await eventually(async () => {
+		const waiting = await watcher.query<{ count: number }>(
+			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+		);
+		return waiting.rows[0]?.count === 1;
+	}, "the second claim waits on the first transaction");
+	commit();
+	const answers = await Promise.all([firstAnswer, secondAnswer]);
+
+	const mappings = await watcher.query<{ count: number }>(
+		"SELECT count(*)::int AS count FROM client_message_ids",
+	);
+	assert.deepEqual(
+		{
+			answers,
+			messages: (await first.eventsAfter(room.id, 0)).map((event) =>
+				event.kind === "message.posted" ? event.message.id : event.kind,
+			),
+			mappings: mappings.rows[0]?.count,
+		},
+		{ answers: [answers[0], answers[0]], messages: [answers[0]], mappings: 1 },
+	);
+});

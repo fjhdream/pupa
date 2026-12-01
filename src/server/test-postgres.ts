@@ -111,7 +111,8 @@ const copiedTables = [
 	},
 	{
 		name: "machines",
-		columns: "id, owner_id, name, token_hash, created_at, revoked_at, row_id",
+		columns:
+			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id",
 		identity: true,
 	},
 ] as const;
