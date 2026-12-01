@@ -16,6 +16,7 @@ import {
 	MachineDisconnectedError,
 	MachineNotReadyError,
 	MachineOfflineError,
+	MachineRevokedError,
 	type RunSink,
 } from "./machines.ts";
 
@@ -902,4 +903,198 @@ test("a disconnect during resume sends the job on the connection that is still u
 	assert.equal(sent.job.prompt, "fresh");
 	await hub.finish(machineId, sent.job.runId, { kind: "replied", reply: "好" });
 	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("a result posted while redispatch is writing the resume settles the run without rerunning it", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const job = claudeJob();
+	const gate = Promise.withResolvers<
+		{ prompt: string; systemPrompt: string } | undefined
+	>();
+	const now = Date.now();
+	hub.noteGrace(machineId, now + 120_000);
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		sink(),
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: () => gate.promise,
+		},
+		{ kind: "started", since: now, deadline: now + 120_000 },
+	);
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+
+	assert.equal(
+		await hub.finish(machineId, job.runId, {
+			kind: "replied",
+			reply: "先交上了",
+		}),
+		true,
+	);
+	assert.deepEqual(await pending, { reply: "先交上了" });
+
+	gate.resolve({ prompt: "fresh", systemPrompt: "again" });
+	await sleep(20);
+	assert.equal(
+		machine.sent.some((event) => event.kind === "job"),
+		false,
+	);
+});
+
+test("stopping a held run while redispatch is writing the resume leaves no ghost in held", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const job = claudeJob();
+	const controller = new AbortController();
+	const gate = Promise.withResolvers<undefined>();
+	let resumeCalls = 0;
+	const now = Date.now();
+	hub.noteGrace(machineId, now + 120_000);
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		sink(),
+		controller.signal,
+		{
+			suspended: () => {},
+			resuming: () => {
+				resumeCalls += 1;
+				return gate.promise;
+			},
+		},
+		{ kind: "started", since: now, deadline: now + 120_000 },
+	);
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, link());
+	hub.reportPrograms(machineId, firstId, readyReport());
+	assert.equal(resumeCalls, 1);
+
+	controller.abort();
+	await assert.rejects(pending);
+	gate.resolve(undefined);
+	await sleep(20);
+
+	assert.equal(
+		await hub.steps(machineId, job.runId, { batch: 0, steps: [] }),
+		false,
+	);
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, link());
+	hub.reportPrograms(machineId, secondId, readyReport());
+	await sleep(20);
+	assert.equal(resumeCalls, 1);
+});
+
+test("revoking a machine while redispatch is writing the resume fails the run as revoked", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const job = claudeJob();
+	const gate = Promise.withResolvers<undefined>();
+	const now = Date.now();
+	hub.noteGrace(machineId, now + 120_000);
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		sink(),
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: () => gate.promise,
+		},
+		{ kind: "started", since: now, deadline: now + 120_000 },
+	);
+	const connectionId = newId.machineConnection();
+	hub.connect(machineId, connectionId, link());
+	hub.reportPrograms(machineId, connectionId, readyReport());
+
+	hub.drop(machineId);
+	await assert.rejects(pending, MachineRevokedError);
+	gate.resolve(undefined);
+	await sleep(20);
+	assert.equal(
+		await hub.steps(machineId, job.runId, { batch: 0, steps: [] }),
+		false,
+	);
+});
+
+test("replacing a connection while redispatch is writing the resume sends the held run on the new connection", async () => {
+	const hub = createMachineHub();
+	const machineId = newId.machine();
+	const job = claudeJob();
+	let calls = 0;
+	const firstGate = Promise.withResolvers<
+		{ prompt: string; systemPrompt: string } | undefined
+	>();
+	const now = Date.now();
+	hub.noteGrace(machineId, now + 120_000);
+	const pending = hub.dispatch(
+		host(machineId),
+		job,
+		sink(),
+		new AbortController().signal,
+		{
+			suspended: () => {},
+			resuming: async () => {
+				calls += 1;
+				return calls === 1
+					? firstGate.promise
+					: { prompt: "fresh", systemPrompt: "again" };
+			},
+		},
+		{ kind: "started", since: now, deadline: now + 120_000 },
+	);
+	const first = link();
+	const firstId = newId.machineConnection();
+	hub.connect(machineId, firstId, first);
+	hub.reportPrograms(machineId, firstId, readyReport());
+
+	const second = link();
+	const secondId = newId.machineConnection();
+	hub.connect(machineId, secondId, second);
+	hub.reportPrograms(machineId, secondId, readyReport());
+
+	firstGate.resolve({ prompt: "stale", systemPrompt: "stale" });
+	await sleep(30);
+	assert.equal(
+		first.sent.some((event) => event.kind === "job"),
+		false,
+	);
+	const sent = second.sent.find((event) => event.kind === "job");
+	assert.equal(sent?.kind, "job");
+	if (sent?.kind !== "job") return;
+	assert.equal(sent.job.prompt, "fresh");
+	await hub.finish(machineId, job.runId, { kind: "replied", reply: "好" });
+	assert.deepEqual(await pending, { reply: "好" });
+});
+
+test("marking a machine stopped refuses new dispatches before the stream closes", async () => {
+	const hub = createMachineHub({ graceMs: 40 });
+	const machineId = newId.machine();
+	const machine = link();
+	const connectionId = newId.machineConnection();
+	const disconnect = hub.connect(machineId, connectionId, machine);
+	hub.reportPrograms(machineId, connectionId, readyReport());
+
+	hub.markStopped(machineId);
+	assert.equal(hub.isOnline(machineId), false);
+	await assert.rejects(
+		hub.dispatch(
+			host(machineId),
+			claudeJob(),
+			sink(),
+			new AbortController().signal,
+		),
+		MachineOfflineError,
+	);
+	disconnect();
+	assert.equal(
+		machine.sent.some((event) => event.kind === "job"),
+		false,
+	);
 });

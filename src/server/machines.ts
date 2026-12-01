@@ -132,6 +132,7 @@ type InFlight = {
 	// The child already exited. Keep the run until its result lands or the
 	// original grace deadline fails it. Do not send the job again.
 	resultOnly: boolean;
+	resuming: boolean;
 };
 
 type Slot = {
@@ -332,18 +333,17 @@ export const createMachineHub = ({
 
 	const redispatch = async (machineId: MachineId) => {
 		const slot = slots.get(machineId);
-		if (slot?.programs == null) return;
+		if (slot?.programs == null || intentional.has(machineId)) return;
 		const programs = programsFromReport(slot.programs);
 		for (const job of jobsOf(machineId)) {
-			if (slots.get(machineId) !== slot) return;
-			if (job.resultOnly) continue;
+			if (slots.get(machineId) !== slot || intentional.has(machineId)) return;
+			if (job.resultOnly || job.resuming) continue;
 			const admission = admissionOf(
 				job.machineName,
 				job.job.agent.runner,
 				"online",
 				programs[job.job.agent.runner],
 			);
-			held.delete(job.job.runId);
 			if (admission.kind !== "ready") {
 				job.settle({
 					kind: "not-ready",
@@ -362,38 +362,63 @@ export const createMachineHub = ({
 				continue;
 			}
 			const interruptedMs = Math.max(0, now() - job.suspendedAt);
+			job.resuming = true;
+			let fresh: { prompt: string; systemPrompt: string } | undefined;
 			try {
-				const fresh = await job.observer?.resuming(interruptedMs, true);
-				if (fresh !== undefined) {
-					job.job = {
-						...job.job,
-						prompt: fresh.prompt,
-						systemPrompt: fresh.systemPrompt,
-					};
-				}
+				fresh = await job.observer?.resuming(interruptedMs, true);
 			} catch (error) {
-				job.settle({
-					kind: "failed",
-					failure: {
-						reason: "agent",
-						detail:
-							error instanceof Error
-								? error.message
-								: "The run could not be resumed.",
-					},
-				});
+				job.resuming = false;
+				if (held.get(job.job.runId) === job && !job.signal.aborted) {
+					job.settle({
+						kind: "failed",
+						failure: {
+							reason: "agent",
+							detail:
+								error instanceof Error
+									? error.message
+									: "The run could not be resumed.",
+						},
+					});
+				}
 				continue;
 			}
-			if (job.signal.aborted || slots.get(machineId) !== slot) {
-				held.set(job.job.runId, job);
+			job.resuming = false;
+			if (
+				held.get(job.job.runId) !== job ||
+				job.resultOnly ||
+				job.signal.aborted
+			) {
 				continue;
 			}
+			if (slots.get(machineId) !== slot || intentional.has(machineId)) {
+				if (
+					slots.get(machineId)?.programs != null &&
+					!intentional.has(machineId)
+				) {
+					void redispatch(machineId);
+				}
+				return;
+			}
+			if (fresh !== undefined) {
+				job.job = {
+					...job.job,
+					prompt: fresh.prompt,
+					systemPrompt: fresh.systemPrompt,
+				};
+			}
+			held.delete(job.job.runId);
 			job.connection = slot.connection;
 			job.noted = false;
 			inFlight.set(job.job.runId, job);
 			slot.connection.send({ kind: "job", job: job.job });
 		}
-		if (jobsOf(machineId).length === 0) clearGrace(machineId);
+		if (
+			slots.get(machineId) === slot &&
+			!intentional.has(machineId) &&
+			jobsOf(machineId).length === 0
+		) {
+			clearGrace(machineId);
+		}
 	};
 
 	const disconnect = (machineId: MachineId, connection: MachineConnection) => {
@@ -402,6 +427,17 @@ export const createMachineHub = ({
 		slots.delete(machineId);
 		slot.finish();
 		if (intentional.delete(machineId)) {
+			clearGrace(machineId);
+			for (const [runId, job] of inFlight) {
+				if (job.connection === connection) {
+					inFlight.delete(runId);
+					job.settle({ kind: "disconnected" });
+				}
+			}
+			for (const job of jobsOf(machineId)) {
+				held.delete(job.job.runId);
+				job.settle({ kind: "disconnected" });
+			}
 			wake(machineId);
 			return;
 		}
@@ -417,7 +453,7 @@ export const createMachineHub = ({
 
 	const statusOf = (machineId: MachineId) => {
 		const slot = slots.get(machineId);
-		if (slot === undefined) {
+		if (slot === undefined || intentional.has(machineId)) {
 			return { online: false, programs: offlinePrograms() };
 		}
 		if (slot.programs === null) {
@@ -437,7 +473,9 @@ export const createMachineHub = ({
 		| { kind: "not-ready"; error: MachineNotReadyError }
 		| { kind: "send"; connection: MachineConnection } => {
 		const slot = slots.get(machineId);
-		if (slot === undefined) return { kind: "offline" };
+		if (slot === undefined || intentional.has(machineId)) {
+			return { kind: "offline" };
+		}
 		const programs = slot.programs;
 		if (programs === null) return { kind: "wait", done: slot.done };
 		const admission = admissionOf(
@@ -482,7 +520,8 @@ export const createMachineHub = ({
 		beat: (machineId: MachineId) => {
 			seenAt.set(machineId, now());
 		},
-		isOnline: (machineId: MachineId) => slots.has(machineId),
+		isOnline: (machineId: MachineId) =>
+			slots.has(machineId) && !intentional.has(machineId),
 		contractOf: (machineId: MachineId) => slots.get(machineId)?.contract,
 		requestReconnect: (machineId: MachineId) => {
 			hurry.add(machineId);
@@ -577,7 +616,17 @@ export const createMachineHub = ({
 		// A person stopped this machine on purpose. The next stream end cancels
 		// runs instead of starting a grace period.
 		markStopped: (machineId: MachineId) => {
-			intentional.add(machineId);
+			const slot = slots.get(machineId);
+			clearGrace(machineId);
+			for (const job of jobsOf(machineId)) {
+				held.delete(job.job.runId);
+				job.settle({ kind: "disconnected" });
+			}
+			if (slot !== undefined) {
+				intentional.add(machineId);
+				slot.finish();
+			}
+			wake(machineId);
 		},
 		beginShutdown: () => {
 			for (const machineId of slots.keys()) intentional.add(machineId);
@@ -622,6 +671,7 @@ export const createMachineHub = ({
 						suspendedAt: now(),
 						deadlineMs: 0,
 						resultOnly: false,
+						resuming: false,
 					};
 					const abort = () => {
 						const live = inFlight.get(job.runId);
