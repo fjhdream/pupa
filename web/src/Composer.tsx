@@ -33,7 +33,7 @@ import {
 } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
-import { draftCanSend, unsentDrafts } from "./composer-draft.ts";
+import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
 import {
 	AlertIcon,
 	CrossIcon,
@@ -140,6 +140,7 @@ export const Composer = ({
 		clientMessageId: ClientMessageId;
 		body: string;
 		images: readonly ImageId[];
+		thinking: string;
 	} | null>(null);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
@@ -357,13 +358,12 @@ export const Composer = ({
 		setError(null);
 		const images = sent.map((item) => item.image.id);
 		const last = unsent.current;
+		const thinking = JSON.stringify(changedThinking);
 		const clientMessageId =
-			last !== null &&
-			last.body === body &&
-			last.images.join() === images.join()
+			last !== null && sameRetry(last, { body, images, thinking })
 				? last.clientMessageId
 				: newId.clientMessage();
-		unsent.current = { clientMessageId, body, images };
+		unsent.current = { clientMessageId, body, images, thinking };
 		let result: Awaited<ReturnType<typeof api.postMessage>>;
 		try {
 			result = await api.postMessage(deliveryId, {
