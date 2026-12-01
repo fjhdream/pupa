@@ -283,7 +283,9 @@ export const lookupCommand = (
 	if (command.includes("/") || command.includes("\\")) {
 		const candidate = isAbsolute(command) ? command : resolve(cwd, command);
 		const found = consider(candidate);
-		if (found?.kind === "found" && skip(found.path)) return { kind: "missing" };
+		if (found?.kind === "found" && (skip(candidate) || skip(found.path))) {
+			return { kind: "missing" };
+		}
 		return found ?? { kind: "missing" };
 	}
 	let sawBlocked = false;
@@ -295,7 +297,7 @@ export const lookupCommand = (
 				: resolve(cwd, dir, name);
 			const found = consider(candidate);
 			if (found?.kind === "found") {
-				if (skip(found.path)) continue;
+				if (skip(candidate) || skip(found.path)) continue;
 				return found;
 			}
 			if (found?.kind === "blocked") sawBlocked = true;
@@ -305,7 +307,8 @@ export const lookupCommand = (
 };
 
 // Cursor's installer provides `cursor-agent` and `agent`. Prefer
-// `cursor-agent`. An `agent` whose path is under `.grok/` is Grok, not Cursor.
+// `cursor-agent`. An `agent` PATH entry under `.grok/` is Grok, not Cursor,
+// including when that entry is a symlink to a file outside `.grok/`.
 export const lookupCursorCommand = (
 	cwd: string,
 	env: NodeJS.ProcessEnv,
