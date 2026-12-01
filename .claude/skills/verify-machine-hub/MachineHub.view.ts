@@ -57,13 +57,13 @@ export const state = (v: Vars) => {
 	}
 	if (v.proc === "idle") return `No run (${conn})`;
 	if (v.inFlight) return `Run inFlight on conn ${v.jobConn} (${conn})`;
+	if (v.proc === "redispatch_resuming") {
+		return `Run held, writing rerun (${conn})`;
+	}
 	if (v.inHeld) {
 		return v.resultOnly
 			? `Run held for result (${conn})`
 			: `Run held for recovery (${conn})`;
-	}
-	if (v.proc === "redispatch_resuming") {
-		return `Resuming held run off-map (${conn})`;
 	}
 	return `Run waiting in dispatch (${conn})`;
 };
