@@ -210,6 +210,41 @@ test("a sign-in that checked the old password before a reset gets no session", a
 	assert.equal(await sessionCount(pupa.databaseUrl, bo.user.id), 0);
 });
 
+test("a sign-in whose last check overlaps a reset's transaction gets no session", async (t) => {
+	const { pupa, ana, bo } = await setUp();
+	t.after(() => pupa.close());
+	const locker = new pg.Client({ connectionString: pupa.databaseUrl });
+	await locker.connect();
+	t.after(() => locker.end());
+	// Bo's sessions are locked, so the reset's transaction stays open after it
+	// writes the new password and before it deletes Bo's sessions.
+	await locker.query("BEGIN");
+	await locker.query("SELECT 1 FROM sessions WHERE user_id = $1 FOR UPDATE", [
+		bo.user.id,
+	]);
+	const resetting = ana.client.post(paths.passwordReset(bo.user.id));
+	await eventually(async () => {
+		const waiting = await locker.query<{ count: number }>(
+			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+		);
+		return waiting.rows[0]?.count === 1;
+	}, "the reset waits on Bo's sessions");
+
+	const signingIn = clientFor(pupa.app).post(paths.login, {
+		email: "bo@example.com",
+		password,
+	});
+	await Promise.race([signingIn, sleep(1000)]);
+	await locker.query("COMMIT");
+	const [reset, response] = await Promise.all([resetting, signingIn]);
+
+	assert.equal(reset.status, 200);
+	assert.equal(response.headers.get("set-cookie"), null);
+	await expectError(response, 401, "invalid_credentials");
+	await pupa.close();
+	assert.equal(await sessionCount(pupa.databaseUrl, bo.user.id), 0);
+});
+
 test("a password change that checked the old password before a reset leaves the reset's password in place", async (t) => {
 	const hashing = pausablePasswords();
 	const { pupa, ana, bo } = await setUp({ passwords: hashing.passwords });

@@ -150,7 +150,7 @@ export const inviteRoutes = (
 			displayName: body.value.displayName,
 			isAdmin: false,
 		};
-		const blocker = await store.transaction(async () => {
+		const blocker = await room.transaction(async () => {
 			const late = await signupBlocker((await read(tokenHash)) ?? match);
 			if (late !== undefined) return late;
 			const now = new Date().toISOString();
@@ -182,10 +182,10 @@ export const inviteRoutes = (
 		app,
 		webApi.acceptInvite,
 		sessions.required(async (c, user) => {
-			const token = InviteToken.safeParse(c.req.param("token"));
-			if (!token.success) return notFound(c);
-			const tokenHash = hashToken(token.data);
-			const outcome = await store.transaction(async () => {
+			const invited = await found(c);
+			if (invited === undefined) return notFound(c);
+			const { tokenHash } = invited;
+			const outcome = await invited.room.transaction(async () => {
 				const match = await read(tokenHash);
 				if (match === undefined) return { joined: false as const };
 				const decision = acceptInvite(

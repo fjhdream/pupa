@@ -129,8 +129,14 @@ test("a session that ends elsewhere sends the next action back to sign-in", asyn
 	await signIn(page, e2e.ana.email, e2e.password);
 	await expect(page.getByRole("region", { name: "当前账号" })).toBeVisible();
 	const delivery = await createDelivery(page.request, "会话在别处结束");
+	const feedOpened = page.waitForResponse(
+		(response) =>
+			new URL(response.url()).pathname === paths.events(delivery.id) &&
+			response.status() === 200,
+	);
 	await page.goto(`/d/${delivery.id}`);
 	await expect(roomTitle(page, delivery.title)).toBeVisible();
+	await feedOpened;
 
 	expect((await page.request.post(paths.logout, { data: {} })).status()).toBe(
 		204,

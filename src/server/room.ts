@@ -19,6 +19,7 @@ export type EventBodies =
 export type Room = {
 	readonly delivery: DeliveryRecord;
 	state(): RoomState;
+	transaction<T>(work: () => Promise<T>): Promise<T>;
 	append(bodies: EventBodies): Promise<TimelineEvent[]>;
 	attach(
 		after: number,
@@ -37,10 +38,11 @@ export const openRoom = async (
 	return {
 		delivery,
 		state: () => state,
+		transaction: (work) => store.transaction(delivery.id, work),
 		append: (bodies) => {
 			let watchers: Array<(event: TimelineEvent) => void> = [];
 			return store
-				.transaction(async () => {
+				.transaction(delivery.id, async () => {
 					const resolved =
 						typeof bodies === "function" ? bodies(state) : bodies;
 					const at = new Date().toISOString();
@@ -68,7 +70,7 @@ export const openRoom = async (
 				});
 		},
 		attach: (after, listener) =>
-			store.transaction(async () => {
+			store.transaction(delivery.id, async () => {
 				listeners.add(listener);
 				return {
 					replay: history.filter((event) => event.seq > after),
