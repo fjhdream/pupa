@@ -7,6 +7,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -464,6 +465,38 @@ test("Cursor is missing when the only agent is Grok's", async () => {
 printf '%s\\n' 'Logged in as grok'
 exit 0`,
 	);
+	try {
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspaceDir: workspace,
+				env: { PATH: grokBin },
+			},
+		);
+		assert.equal(programs.cursor.installed, false);
+		assert.equal(programs.cursor.problem, "missing");
+		assert.equal(readLog(grokLog), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("a Grok agent linked outside .grok is still not Cursor", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-link-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, ".grok", "bin");
+	const realBin = join(root, "grok-real");
+	const grokLog = join(root, "grok.log");
+	mkdirSync(workspace);
+	shell(
+		join(realBin, "agent"),
+		`printf '%s\\n' "$*" >> '${grokLog}'
+printf '%s\\n' 'Logged in as grok'
+exit 0`,
+	);
+	mkdirSync(grokBin, { recursive: true });
+	symlinkSync(join(realBin, "agent"), join(grokBin, "agent"));
 	try {
 		const programs = await probePrograms(
 			new AbortController().signal,
