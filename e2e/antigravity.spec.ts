@@ -20,7 +20,9 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 	const delivery = await createDelivery(request, "Antigravity 还不能用");
 	await page.goto(`/d/${delivery.id}`);
 	const dialog = await openMachinesDialog(page);
-	await dialog.getByLabel("机器名称").fill("这台笔记本");
+	// Machines stay on the user. thinking.spec.ts also adds「这台笔记本」.
+	const machineName = "Antigravity 未登录";
+	await dialog.getByLabel("机器名称").fill(machineName);
 	await dialog.getByRole("button", { name: "添加机器" }).click();
 	const token = await dialog
 		.getByRole("textbox", { name: "令牌" })
@@ -32,7 +34,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 			.textContent()) ?? "";
 	expect(process.env.PUPA_E2E_AGY_READY).toBeUndefined();
 	await machines.start(command, token);
-	const row = dialog.getByRole("listitem").filter({ hasText: "这台笔记本" });
+	const row = dialog.getByRole("listitem").filter({ hasText: machineName });
 	const program = (name: string) =>
 		row
 			.getByRole("list", { name: "连接状态" })
