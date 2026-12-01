@@ -12,7 +12,7 @@ This skill checks all reachable interleavings of those steps with **TLA+ / TLC 1
 
 ## Coverage and sync commit
 
-- **Sync commit:** `92e69ee8348ae155324bfe11576dac9eafb4ef66`
+- **Sync commit:** `4510f28e98e2d7d22a4a1bb8c2f061f52e9e700b`
 - **Covered files and functions:**
   - `src/server/machines.ts`: `createMachineHub` (`connect`, `disconnect`, `suspendConnection`, `arm`, `schedule`, `expire`, `claim`, `reportPrograms`, `redispatch`, `drop`, `releaseRevoked`, `markStopped`, `noteGrace`, `dispatch`, `steps`, `finish`, `readyConnection`)
   - `src/server/runs.ts`: `adoptedOf`, `recovery.suspended`, `recovery.resuming`, `createRunScheduler` (`adopt`, `cancel`, `cancelMachine`)
@@ -20,7 +20,7 @@ This skill checks all reachable interleavings of those steps with **TLA+ / TLC 1
   - `src/server/routes/machines.ts`: `/api/machine/jobs`, `/api/machine/held`, `/api/machine/programs`, `/api/machine/jobs/:runId/steps`, `/api/machine/jobs/:runId/result`, `DELETE /api/machines/:id`
   - `src/server/routes/deliveries.ts`: `presenceOf` (blocks new mentions once a machine is revoked and offline)
 
-Run `git diff 92e69ee8348ae155324bfe11576dac9eafb4ef66 -- src/server/machines.ts src/server/runs.ts src/server/app.ts src/server/routes/machines.ts src/server/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `MachineHub.tla` describes the code at the new commit.
+Run `git diff 4510f28e98e2d7d22a4a1bb8c2f061f52e9e700b -- src/server/machines.ts src/server/runs.ts src/server/app.ts src/server/routes/machines.ts src/server/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `MachineHub.tla` describes the code at the new commit.
 
 ## Run the check
 
@@ -36,14 +36,14 @@ Also read every TLA+ result with the pstack `/statechart` skill on `.claude/skil
 
 ## Properties checked
 
-| Invariant                  | Promise (plain words)                                                                                                           | Harm when broken                                                                                              | Status at `92e69ee` |
+| Invariant                  | Promise (plain words)                                                                                                           | Harm when broken                                                                                              | Status at `4510f28` |
 | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------ | :------------------ |
 | `ExclusiveTracking`        | A run is never in both `inFlight` and `held` at the same time.                                                                  | Duplicate tracking makes `cancel`, `claim`, and `redispatch` act twice on one run.                            | **PASS**            |
 | `NoDuplicateOrClaimedSend` | A run is sent to a machine at most once unless `redispatch` recorded a rerun, and never resent on a connection that claimed it. | Sending the same job twice runs two agents concurrently in one workspace and spends credits twice.            | **PASS**            |
-| `InFlightOnLiveSocket`     | Every run in `inFlight` sits on the machine's currently open connection.                                                        | A run left in `inFlight` after its stream closes never enters grace or fails, deadlocking that agent's queue. | **FAIL (real bug)** |
-| `NoDroppedResult`          | While an already-sent run has neither settled nor been cancelled, `hub.finish()` never rejects its result POST with `404`.      | Replying `404` discards a completed agent reply and reruns the prompt from scratch.                           | **FAIL (real bug)** |
-| `NoGhostAfterSettle`       | Once a run's `dispatch()` Promise has settled or been cancelled, no entry for it remains in `inFlight` or `held`.               | A cancelled run put back into `held` triggers extra `resuming` writes on reconnect and skews grace timers.    | **FAIL (real bug)** |
-| `NoStrandedHeldRun`        | Every unsettled run sitting in `held` has an armed expiry timer and is never left idle in `held` while the machine is ready.    | The run card stays stuck forever and blocks every later `@mention` of that agent until server restart.        | **FAIL (real bug)** |
+| `InFlightOnLiveSocket`     | Every run in `inFlight` sits on the machine's currently open connection.                                                        | A run left in `inFlight` after its stream closes never enters grace or fails, deadlocking that agent's queue. | **PASS**            |
+| `NoDroppedResult`          | While an already-sent run has neither settled nor been cancelled, `hub.finish()` never rejects its result POST with `404`.      | Replying `404` discards a completed agent reply and reruns the prompt from scratch.                           | **PASS**            |
+| `NoGhostAfterSettle`       | Once a run's `dispatch()` Promise has settled or been cancelled, no entry for it remains in `inFlight` or `held`.               | A cancelled run put back into `held` triggers extra `resuming` writes on reconnect and skews grace timers.    | **PASS**            |
+| `NoStrandedHeldRun`        | Every unsettled run sitting in `held` has an armed expiry timer and is never left idle in `held` while the machine is ready.    | The run card stays stuck forever and blocks every later `@mention` of that agent until server restart.        | **PASS**            |
 
 ## Tell a real bug from a modeling error
 
@@ -55,17 +55,17 @@ Also read every TLA+ result with the pstack `/statechart` skill on `.claude/skil
 
 Each TLA+ action maps to one indivisible synchronous JavaScript turn (between `await` points) in `src/server/machines.ts`:
 
-- `DispatchFresh` / `DispatchStep` / `DispatchResumeOk` / `DispatchResumeFail` -> `dispatch()` `for (;;)` loop (`lines 695-758`)
-- `AdoptStarted` -> `noteGrace()` + `dispatch(..., { kind: "started" })` (`lines 588-598, 673-694`)
-- `Connect` / `Disconnect` -> `connect()` and its returned `disconnect` callback (`lines 399-411, 462-481`)
-- `ClaimAlive` / `ClaimResumeOk` / `ClaimResumeFail` / `ClaimExited` -> `claim()` (`lines 508-551`)
-- `ReportReady` / `ReportNotReady` -> `reportPrograms()` plus the synchronous prefix of `redispatch()` up to `await job.observer?.resuming(...)` (`lines 552-562, 333-366`)
-- `RedispatchResumeOk` / `RedispatchResumeFail` -> continuation of `redispatch()` after `await job.observer?.resuming(...)` (`lines 366-396`)
-- `FinishRun` -> `finish()` (`lines 770-780`)
+- `DispatchFresh` / `DispatchStep` / `DispatchResumeOk` / `DispatchResumeFail` -> `dispatch()` `for (;;)` loop (`lines 742-805`)
+- `AdoptStarted` -> `noteGrace()` + `dispatch(..., { kind: "started" })` (`lines 636-646, 720-741`)
+- `Connect` / `Disconnect` -> `connect()` and its returned `disconnect` callback (`lines 424-447, 500-519`)
+- `ClaimAlive` / `ClaimResumeOk` / `ClaimResumeFail` / `ClaimExited` -> `claim()` (`lines 547-590`)
+- `ReportReady` / `ReportNotReady` -> `reportPrograms()` plus the synchronous prefix of `redispatch()` up to `await job.observer?.resuming(...)` (`lines 591-602, 334-368`)
+- `RedispatchResumeOk` / `RedispatchResumeFail` -> continuation of `redispatch()` after `await job.observer?.resuming(...)` (`lines 368-422`)
+- `FinishRun` -> `finish()` (`lines 817-827`)
 - `ExpireGrace` -> `expire()` timer callback (`lines 250-267`)
-- `CancelRun` -> `AbortController.abort()` listener in `track()` and `dispatch()` (`lines 626-638, 703`)
-- `StopLocalMachine` -> `bridge.cancel` (`machines.markStopped` + `scheduler.cancelMachine` in `src/server/app.ts:311-314`)
-- `RevokeMachine` -> `drop()` and `releaseRevoked()` (`lines 315-331, 565-576`)
+- `CancelRun` -> `AbortController.abort()` listener in `track()` and `dispatch()` (`lines 668-680, 750`)
+- `StopLocalMachine` -> `bridge.cancel` (`machines.markStopped` + `scheduler.cancelMachine` in `src/server/app.ts:311-314`, `src/server/machines.ts:618-630`)
+- `RevokeMachine` -> `drop()` and `releaseRevoked()` (`lines 315-331, 604-615`)
 
 ## Updating the verification when code changes
 
@@ -77,6 +77,6 @@ Each TLA+ action maps to one indivisible synchronous JavaScript turn (between `a
 
 ## Scope, bounds, and exclusions
 
-- **Bounds:** `1` machine, `1` agent run, and `MaxConn = 3` sequential connections (`5,607` distinct reachable states in TLC).
+- **Bounds:** `1` machine, `1` agent run, and `MaxConn = 3` sequential connections (`3,229` distinct reachable states in TLC).
 - **Assumptions:** Node's single-threaded event loop executes each synchronous block up to `await` atomically; revoked machine tokens cannot pass `authenticated` in `src/server/routes/machines.ts` or `presenceOf` in `src/server/routes/deliveries.ts`.
 - **Not covered:** Multi-run per-agent FIFO chaining in `src/server/runs.ts` (`queues`), client-side HTTP backoff and SSE framing in `src/machine/run-machine.ts`, and SQLite/PostgreSQL transaction locking in `src/server/store-*.ts`.

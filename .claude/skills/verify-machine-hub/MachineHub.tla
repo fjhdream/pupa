@@ -68,34 +68,35 @@ WakeProc(p) ==
   IF p \in {"wait_check", "wait_grace"} THEN "dispatch_loop" ELSE p
 
 \* Synchronous body of dispatch()'s for(;;) loop up to the next await, send, or reject
-\* (src/server/machines.ts lines 702-757).
+\* (src/server/machines.ts lines 465-496, 748-804).
 DispatchTurn(ann) ==
   IF aborted THEN
     /\ proc' = "done"
     /\ settled' = TRUE
     /\ outcome' = "cancelled"
     /\ UNCHANGED <<inFlight, inHeld, jobConn, announced, everSent, sentCount, claimedResent>>
-  ELSE IF slotConn /= 0 /\ slotProg = "checking" THEN
+  ELSE IF slotConn = 0 \/ intentional THEN
+    IF ~graceActive THEN
+      /\ proc' = "done"
+      /\ settled' = TRUE
+      /\ outcome' = "failed_offline"
+      /\ announced' = ann
+      /\ UNCHANGED <<inFlight, inHeld, jobConn, everSent, sentCount, claimedResent>>
+    ELSE
+      /\ proc' = "wait_grace"
+      /\ announced' = TRUE
+      /\ UNCHANGED <<inFlight, inHeld, jobConn, settled, outcome, everSent, sentCount, claimedResent>>
+  ELSE IF slotProg = "checking" THEN
     /\ proc' = "wait_check"
     /\ announced' = ann
     /\ UNCHANGED <<inFlight, inHeld, jobConn, settled, outcome, everSent, sentCount, claimedResent>>
-  ELSE IF slotConn = 0 /\ ~graceActive THEN
-    /\ proc' = "done"
-    /\ settled' = TRUE
-    /\ outcome' = "failed_offline"
-    /\ announced' = ann
-    /\ UNCHANGED <<inFlight, inHeld, jobConn, everSent, sentCount, claimedResent>>
-  ELSE IF slotConn = 0 /\ graceActive THEN
-    /\ proc' = "wait_grace"
-    /\ announced' = TRUE
-    /\ UNCHANGED <<inFlight, inHeld, jobConn, settled, outcome, everSent, sentCount, claimedResent>>
-  ELSE IF slotConn /= 0 /\ slotProg = "not_ready" THEN
+  ELSE IF slotProg = "not_ready" THEN
     /\ proc' = "done"
     /\ settled' = TRUE
     /\ outcome' = "failed_not_ready"
     /\ announced' = ann
     /\ UNCHANGED <<inFlight, inHeld, jobConn, everSent, sentCount, claimedResent>>
-  ELSE IF slotConn /= 0 /\ slotProg = "ready" /\ ann = TRUE THEN
+  ELSE IF ann = TRUE THEN
     /\ proc' = "dispatch_resuming"
     /\ announced' = TRUE
     /\ UNCHANGED <<inFlight, inHeld, jobConn, settled, outcome, everSent, sentCount, claimedResent>>
@@ -110,7 +111,7 @@ DispatchTurn(ann) ==
     /\ claimedResent' = (claimedResent \/ (claimedConn /= 0 /\ claimedConn = slotConn))
     /\ UNCHANGED <<settled, outcome>>
 
-\* hub.dispatch() for a fresh or queued run (src/server/machines.ts lines 695-758).
+\* hub.dispatch() for a fresh or queued run (src/server/machines.ts lines 742-805).
 \* Admitted only while the machine is not revoked (src/server/routes/deliveries.ts lines 144-147).
 DispatchFresh ==
   /\ proc = "idle"
@@ -123,7 +124,7 @@ DispatchFresh ==
      >>
 
 \* hub.noteGrace() + hub.dispatch(..., { kind: "started" }) on server restart
-\* (src/server/app.ts lines 299-310, src/server/machines.ts lines 588-598, 673-694).
+\* (src/server/app.ts lines 299-310, src/server/machines.ts lines 636-646, 720-741).
 AdoptStarted ==
   /\ proc = "idle"
   /\ nextConn = 0
@@ -155,7 +156,7 @@ DispatchStep ==
        resultOnly, aborted, reranCount, resultDropped
      >>
 
-\* await observer.resuming(..., false) resolves in dispatch() (lines 735-754).
+\* await observer.resuming(..., false) resolves in dispatch() (lines 781-800).
 DispatchResumeOk ==
   /\ proc = "dispatch_resuming"
   /\ DispatchTurn(FALSE)
@@ -165,7 +166,7 @@ DispatchResumeOk ==
        resultOnly, aborted, reranCount, resultDropped
      >>
 
-\* await observer.resuming(..., false) rejects in dispatch() (lines 735, 755-757).
+\* await observer.resuming(..., false) rejects in dispatch() (lines 781, 801-803).
 DispatchResumeFail ==
   /\ proc = "dispatch_resuming"
   /\ proc' = "done"
@@ -178,7 +179,7 @@ DispatchResumeFail ==
        sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* hub.connect() (src/server/machines.ts lines 462-481).
+\* hub.connect() (src/server/machines.ts lines 500-519).
 Connect ==
   /\ ~revoked
   /\ nextConn < MaxConn
@@ -201,16 +202,25 @@ Connect ==
        claimedResent, resultDropped
      >>
 
-\* disconnect() callback returned by hub.connect() (src/server/machines.ts lines 399-411).
+\* disconnect() callback returned by hub.connect() (src/server/machines.ts lines 424-447).
 Disconnect ==
   /\ slotConn /= 0
   /\ slotConn' = 0
   /\ slotProg' = "none"
   /\ claimedConn' = 0
-  /\ proc' = WakeProc(proc)
   /\ IF intentional THEN
-       /\ intentional' = FALSE
-       /\ UNCHANGED <<inFlight, inHeld, deadlineArmed, graceActive, timerArmed>>
+       LET hadJob == ((inFlight /\ jobConn = slotConn) \/ inHeld)
+       IN /\ intentional' = FALSE
+          /\ graceActive' = FALSE
+          /\ timerArmed' = FALSE
+          /\ inFlight' = IF inFlight /\ jobConn = slotConn THEN FALSE ELSE inFlight
+          /\ inHeld' = FALSE
+          /\ settled' = IF hadJob THEN TRUE ELSE settled
+          /\ outcome' = IF hadJob /\ ~settled THEN "failed_disconnected" ELSE outcome
+          /\ proc' =
+               IF hadJob /\ proc = "tracked" THEN "done"
+               ELSE WakeProc(proc)
+          /\ UNCHANGED deadlineArmed
      ELSE
        LET moved == (inFlight /\ jobConn = slotConn)
        IN /\ intentional' = FALSE
@@ -219,13 +229,15 @@ Disconnect ==
           /\ deadlineArmed' = IF moved THEN TRUE ELSE deadlineArmed
           /\ graceActive' = TRUE
           /\ timerArmed' = TRUE
+          /\ proc' = WakeProc(proc)
+          /\ UNCHANGED <<settled, outcome>>
   /\ UNCHANGED <<
        nextConn, revoked, jobConn, redispatchConn, claimResuming, resultOnly,
-       announced, aborted, settled, outcome, everSent, sentCount, reranCount,
-       claimedResent, resultDropped
+       announced, aborted, everSent, sentCount, reranCount, claimedResent,
+       resultDropped
      >>
 
-\* hub.claim(..., [{ runId, phase: "alive" }]) (src/server/machines.ts lines 508-551).
+\* hub.claim(..., [{ runId, phase: "alive" }]) (src/server/machines.ts lines 547-590).
 ClaimAlive ==
   /\ slotConn /= 0
   /\ slotProg = "checking"
@@ -254,7 +266,7 @@ ClaimResumeOk ==
        everSent, sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* .catch() on observer.resuming(..., false) inside claim() (lines 536-548).
+\* .catch() on observer.resuming(..., false) inside claim() (lines 575-587).
 ClaimResumeFail ==
   /\ claimResuming
   /\ claimResuming' = FALSE
@@ -277,7 +289,7 @@ ClaimResumeFail ==
        sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* hub.claim(..., [{ runId, phase: "exited" }]) (src/server/machines.ts lines 520-529).
+\* hub.claim(..., [{ runId, phase: "exited" }]) (src/server/machines.ts lines 565-568).
 ClaimExited ==
   /\ slotConn /= 0
   /\ slotProg = "checking"
@@ -293,17 +305,25 @@ ClaimExited ==
        reranCount, claimedResent, resultDropped
      >>
 
-\* hub.reportPrograms(..., ready) + synchronous prefix of redispatch() up to line 366
-\* (src/server/machines.ts lines 552-562, 333-366, 396).
+\* hub.reportPrograms(..., ready) + synchronous prefix of redispatch() up to line 368
+\* (src/server/machines.ts lines 591-602, 334-368, 415-421).
 ReportReady ==
   /\ slotConn /= 0
   /\ slotProg = "checking"
   /\ slotProg' = "ready"
-  /\ IF inHeld /\ ~resultOnly THEN
-       /\ inHeld' = FALSE
-       /\ proc' = "redispatch_resuming"
-       /\ redispatchConn' = slotConn
-       /\ UNCHANGED <<graceActive, timerArmed>>
+  /\ IF intentional THEN
+       /\ proc' = WakeProc(proc)
+       /\ UNCHANGED <<inHeld, redispatchConn, graceActive, timerArmed>>
+     ELSE IF inHeld /\ ~resultOnly THEN
+       IF proc = "redispatch_resuming" THEN
+         \* job.resuming is already true; job stays in held and redispatch(c2) skips it for now
+         UNCHANGED <<proc, inHeld, redispatchConn, graceActive, timerArmed>>
+       ELSE
+         \* job stays in held while awaiting observer.resuming
+         /\ inHeld' = TRUE
+         /\ proc' = "redispatch_resuming"
+         /\ redispatchConn' = slotConn
+         /\ UNCHANGED <<graceActive, timerArmed>>
      ELSE
        /\ proc' = WakeProc(proc)
        /\ IF ~inHeld THEN
@@ -318,12 +338,12 @@ ReportReady ==
        outcome, everSent, sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* hub.reportPrograms(..., unready) + synchronous body of redispatch() (lines 347-353, 396).
+\* hub.reportPrograms(..., unready) + synchronous body of redispatch() (lines 347-353, 415-421).
 ReportNotReady ==
   /\ slotConn /= 0
   /\ slotProg = "checking"
   /\ slotProg' = "not_ready"
-  /\ IF inHeld /\ ~resultOnly THEN
+  /\ IF ~intentional /\ inHeld /\ ~resultOnly /\ proc /= "redispatch_resuming" THEN
        /\ inHeld' = FALSE
        /\ inFlight' = FALSE
        /\ proc' = "done"
@@ -333,7 +353,7 @@ ReportNotReady ==
        /\ timerArmed' = FALSE
      ELSE
        /\ proc' = WakeProc(proc)
-       /\ IF ~inHeld THEN
+       /\ IF ~intentional /\ ~inHeld THEN
             /\ graceActive' = FALSE
             /\ timerArmed' = FALSE
           ELSE
@@ -346,46 +366,90 @@ ReportNotReady ==
      >>
 
 \* await job.observer?.resuming(interruptedMs, true) resolves in redispatch()
-\* (src/server/machines.ts lines 366-396).
+\* (src/server/machines.ts lines 368, 385-421).
 RedispatchResumeOk ==
   /\ proc = "redispatch_resuming"
-  /\ redispatchConn' = 0
-  /\ IF aborted \/ slotConn /= redispatchConn THEN
-       /\ inHeld' = TRUE
+  /\ IF ~inHeld \/ resultOnly \/ aborted THEN
+       /\ redispatchConn' = 0
        /\ proc' = IF settled THEN "done" ELSE "tracked"
+       /\ IF slotConn = redispatchConn /\ ~intentional /\ ~inHeld THEN
+            /\ graceActive' = FALSE
+            /\ timerArmed' = FALSE
+          ELSE
+            UNCHANGED <<graceActive, timerArmed>>
        /\ UNCHANGED <<
-            inFlight, jobConn, graceActive, timerArmed, everSent, sentCount,
+            inFlight, inHeld, jobConn, settled, outcome, everSent, sentCount,
             reranCount, claimedResent
           >>
+     ELSE IF slotConn /= redispatchConn \/ intentional THEN
+       \* Connection changed or stopped while resuming; re-enter redispatch if a new slot is ready
+       IF slotConn /= 0 /\ slotProg = "ready" /\ ~intentional THEN
+         /\ proc' = "redispatch_resuming"
+         /\ redispatchConn' = slotConn
+         /\ UNCHANGED <<
+              inFlight, inHeld, jobConn, graceActive, timerArmed, settled,
+              outcome, everSent, sentCount, reranCount, claimedResent
+            >>
+       ELSE IF slotConn /= 0 /\ slotProg = "not_ready" /\ ~intentional THEN
+         /\ inHeld' = FALSE
+         /\ inFlight' = FALSE
+         /\ proc' = "done"
+         /\ redispatchConn' = 0
+         /\ settled' = TRUE
+         /\ outcome' = "failed_not_ready"
+         /\ graceActive' = FALSE
+         /\ timerArmed' = FALSE
+         /\ UNCHANGED <<jobConn, everSent, sentCount, reranCount, claimedResent>>
+       ELSE
+         /\ proc' = "tracked"
+         /\ redispatchConn' = 0
+         /\ UNCHANGED <<
+              inFlight, inHeld, jobConn, graceActive, timerArmed, settled,
+              outcome, everSent, sentCount, reranCount, claimedResent
+            >>
      ELSE
        /\ inFlight' = TRUE
        /\ inHeld' = FALSE
        /\ jobConn' = slotConn
        /\ proc' = "tracked"
+       /\ redispatchConn' = 0
        /\ graceActive' = FALSE
        /\ timerArmed' = FALSE
        /\ everSent' = TRUE
        /\ sentCount' = sentCount + 1
        /\ reranCount' = reranCount + 1
        /\ claimedResent' = (claimedResent \/ (claimedConn /= 0 /\ claimedConn = slotConn))
+       /\ UNCHANGED <<settled, outcome>>
   /\ UNCHANGED <<
        nextConn, slotConn, slotProg, intentional, revoked, claimedConn,
-       claimResuming, deadlineArmed, resultOnly, announced, aborted, settled,
-       outcome, resultDropped
+       claimResuming, deadlineArmed, resultOnly, announced, aborted,
+       resultDropped
      >>
 
 \* await job.observer?.resuming(interruptedMs, true) rejects in redispatch()
-\* (src/server/machines.ts lines 374-385, 396).
+\* (src/server/machines.ts lines 369-384, 415-421).
 RedispatchResumeFail ==
   /\ proc = "redispatch_resuming"
   /\ redispatchConn' = 0
-  /\ proc' = "done"
-  /\ inFlight' = FALSE
-  /\ inHeld' = FALSE
-  /\ settled' = TRUE
-  /\ outcome' = IF settled THEN outcome ELSE "failed_agent"
-  /\ graceActive' = FALSE
-  /\ timerArmed' = FALSE
+  /\ IF inHeld /\ ~aborted THEN
+       /\ inFlight' = FALSE
+       /\ inHeld' = FALSE
+       /\ settled' = TRUE
+       /\ outcome' = "failed_agent"
+       /\ proc' = "done"
+       /\ IF slotConn /= 0 THEN
+            /\ graceActive' = FALSE
+            /\ timerArmed' = FALSE
+          ELSE
+            UNCHANGED <<graceActive, timerArmed>>
+     ELSE
+       /\ proc' = IF settled THEN "done" ELSE "tracked"
+       /\ IF slotConn = redispatchConn /\ ~intentional /\ ~inHeld THEN
+            /\ graceActive' = FALSE
+            /\ timerArmed' = FALSE
+          ELSE
+            UNCHANGED <<graceActive, timerArmed>>
+       /\ UNCHANGED <<inFlight, inHeld, settled, outcome>>
   /\ UNCHANGED <<
        nextConn, slotConn, slotProg, intentional, revoked, jobConn, claimedConn,
        claimResuming, deadlineArmed, resultOnly, announced, aborted, everSent,
@@ -393,7 +457,7 @@ RedispatchResumeFail ==
      >>
 
 \* hub.finish() when a machine posts the finished result of a job
-\* (src/server/machines.ts lines 770-780).
+\* (src/server/machines.ts lines 817-827).
 FinishRun ==
   /\ ~revoked
   /\ everSent
@@ -404,7 +468,7 @@ FinishRun ==
        /\ inHeld' = FALSE
        /\ settled' = TRUE
        /\ outcome' = "replied"
-       /\ proc' = "done"
+       /\ proc' = IF proc = "redispatch_resuming" THEN "redispatch_resuming" ELSE "done"
        /\ IF slotConn /= 0 THEN
             /\ graceActive' = FALSE
             /\ timerArmed' = FALSE
@@ -431,7 +495,7 @@ ExpireGrace ==
        /\ inFlight' = FALSE
        /\ settled' = TRUE
        /\ outcome' = "failed_disconnected"
-       /\ proc' = "done"
+       /\ proc' = IF proc = "redispatch_resuming" THEN "redispatch_resuming" ELSE "done"
      ELSE
        /\ proc' = WakeProc(proc)
        /\ UNCHANGED <<inFlight, inHeld, settled, outcome>>
@@ -441,7 +505,7 @@ ExpireGrace ==
        aborted, everSent, sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* scheduler.cancel(runId) -> signal.abort() (src/server/machines.ts lines 626-638).
+\* scheduler.cancel(runId) -> signal.abort() (src/server/machines.ts lines 668-680).
 CancelRun ==
   /\ proc /= "idle"
   /\ ~aborted
@@ -465,11 +529,13 @@ CancelRun ==
 
 \* bridge.cancel(machineId) on local machine stop / sign-out:
 \* machines.markStopped(machineId) + scheduler.cancelMachine(machineId)
-\* (src/server/app.ts lines 311-314, src/server/machines.ts lines 579-581).
+\* (src/server/app.ts lines 311-314, src/server/machines.ts lines 618-630).
 StopLocalMachine ==
   /\ slotConn /= 0
   /\ ~intentional
   /\ intentional' = TRUE
+  /\ graceActive' = FALSE
+  /\ timerArmed' = FALSE
   /\ IF proc /= "idle" /\ ~aborted /\ ~settled THEN
        /\ aborted' = TRUE
        /\ IF proc \in {"tracked", "redispatch_resuming"} THEN
@@ -484,12 +550,12 @@ StopLocalMachine ==
      ELSE
        UNCHANGED <<proc, inFlight, inHeld, aborted, settled, outcome>>
   /\ UNCHANGED <<
-       nextConn, slotConn, slotProg, graceActive, timerArmed, revoked, jobConn,
-       claimedConn, redispatchConn, claimResuming, deadlineArmed, resultOnly,
-       announced, everSent, sentCount, reranCount, claimedResent, resultDropped
+       nextConn, slotConn, slotProg, revoked, jobConn, claimedConn,
+       redispatchConn, claimResuming, deadlineArmed, resultOnly, announced,
+       everSent, sentCount, reranCount, claimedResent, resultDropped
      >>
 
-\* DELETE /api/machines/:id -> machines.drop(machineId) (src/server/machines.ts lines 565-576).
+\* DELETE /api/machines/:id -> machines.drop(machineId) (src/server/machines.ts lines 604-615).
 RevokeMachine ==
   /\ ~revoked
   /\ revoked' = TRUE
@@ -504,7 +570,7 @@ RevokeMachine ==
        /\ inHeld' = FALSE
        /\ settled' = TRUE
        /\ outcome' = "failed_revoked"
-       /\ proc' = "done"
+       /\ proc' = IF proc = "redispatch_resuming" THEN "redispatch_resuming" ELSE "done"
      ELSE
        /\ proc' = WakeProc(proc)
        /\ UNCHANGED <<inFlight, inHeld, settled, outcome>>
@@ -515,7 +581,7 @@ RevokeMachine ==
      >>
 
 Done ==
-  /\ (proc = "idle" \/ settled = TRUE)
+  /\ (proc = "idle" \/ (settled = TRUE /\ proc = "done"))
   /\ UNCHANGED vars
 
 Next ==
@@ -566,6 +632,6 @@ NoGhostAfterSettle ==
 NoStrandedHeldRun ==
   (inHeld /\ ~settled /\ proc = "tracked")
     => /\ timerArmed
-       /\ ~(~resultOnly /\ slotConn /= 0 /\ slotProg = "ready")
+       /\ ~(~resultOnly /\ slotConn /= 0 /\ ~intentional /\ slotProg = "ready")
 
 ====

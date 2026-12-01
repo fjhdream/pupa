@@ -24,7 +24,7 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "MachineHub.tla");
 
-export const syncCommit = "92e69ee8348ae155324bfe11576dac9eafb4ef66";
+export const syncCommit = "4510f28e98e2d7d22a4a1bb8c2f061f52e9e700b";
 export const coveredPaths = [
 	"src/server/machines.ts",
 	"src/server/runs.ts",
