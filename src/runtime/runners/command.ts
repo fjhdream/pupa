@@ -255,12 +255,16 @@ export const envWithSafePath = (
 
 // Skip a PATH entry whose file sits inside a directory the agent can write.
 // Node resolves a relative PATH entry against the working directory.
+export const grokAgentPath = (path: string) =>
+	path.split(/[\\/]/).includes(".grok");
+
 export const lookupCommand = (
 	command: string,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],
 	platform = process.platform,
+	skip: (realPath: string) => boolean = () => false,
 ): CommandLookup => {
 	const roots = blockedRoots(blocked);
 	const blockedAt = (path: string) => roots.some((root) => within(root, path));
@@ -278,7 +282,9 @@ export const lookupCommand = (
 	};
 	if (command.includes("/") || command.includes("\\")) {
 		const candidate = isAbsolute(command) ? command : resolve(cwd, command);
-		return consider(candidate) ?? { kind: "missing" };
+		const found = consider(candidate);
+		if (found?.kind === "found" && skip(found.path)) return { kind: "missing" };
+		return found ?? { kind: "missing" };
 	}
 	let sawBlocked = false;
 	for (const dir of pathValue(env).split(delimiter)) {
@@ -288,11 +294,39 @@ export const lookupCommand = (
 				? join(dir, name)
 				: resolve(cwd, dir, name);
 			const found = consider(candidate);
-			if (found?.kind === "found") return found;
+			if (found?.kind === "found") {
+				if (skip(found.path)) continue;
+				return found;
+			}
 			if (found?.kind === "blocked") sawBlocked = true;
 		}
 	}
 	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
+};
+
+// Cursor's installer provides `cursor-agent` and `agent`. Prefer
+// `cursor-agent`. An `agent` whose path is under `.grok/` is Grok, not Cursor.
+export const lookupCursorCommand = (
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+	platform = process.platform,
+): CommandLookup => {
+	const named = lookupCommand("cursor-agent", cwd, env, blocked, platform);
+	if (named.kind === "found") return named;
+	const agent = lookupCommand(
+		"agent",
+		cwd,
+		env,
+		blocked,
+		platform,
+		grokAgentPath,
+	);
+	if (agent.kind === "found") return agent;
+	if (named.kind === "blocked" || agent.kind === "blocked") {
+		return { kind: "blocked" };
+	}
+	return { kind: "missing" };
 };
 
 // npm's .cmd runs a path relative to the shim, not the shim itself.

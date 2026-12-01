@@ -12,6 +12,7 @@ import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
 	lookupCommand,
+	lookupCursorCommand,
 	spawnTarget,
 	stopChild,
 	withoutNodeStartup,
@@ -164,6 +165,13 @@ const insideWorkspace = (): ProgramProbe => ({
 	loggedIn: false,
 	problem: "inside-workspace",
 	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
+});
+
+const cursorInside = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "inside-workspace",
+	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
 });
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
@@ -407,6 +415,16 @@ const probeOne = async (
 				? env
 				: envWithSafePath(env, workspaceDir, blocked),
 		);
+	}
+	if (runner === "cursor" && workspaceDir !== undefined) {
+		const looked = lookupCursorCommand(cwd, env, blocked);
+		if (looked.kind !== "found") {
+			return looked.kind === "blocked"
+				? cursorInside()
+				: missingProbe("cursor");
+		}
+		command = looked.path;
+		spawnEnv = envWithSafePath(env, workspaceDir, blocked);
 	}
 	const version = await runChecked(
 		run,

@@ -10,9 +10,11 @@ import {
 	finishCli,
 	isMissingCommand,
 	launchOutsideWorkspace,
+	lookupCursorCommand,
 	runCommand,
 	taskText,
 } from "./command.ts";
+import { blockedLaunchRoots } from "./confine.ts";
 
 const TextBlock = z.object({ type: z.literal("text"), text: z.string() });
 
@@ -204,12 +206,35 @@ export const createCursorRunner =
 		const transcript = createCursorTranscript();
 		let outcome: CommandResult;
 		try {
+			const childEnv = env ?? process.env;
+			const base = pathBase ?? request.workspaceDir;
+			const resolved =
+				run === runCommand &&
+				(command === "agent" || command === "cursor-agent")
+					? lookupCursorCommand(
+							base,
+							childEnv,
+							blockedLaunchRoots(request.workspaceDir),
+						)
+					: undefined;
+			if (resolved?.kind === "blocked") {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail:
+						"PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里，Pupa 不会运行它。请把 Cursor 装到这些目录以外，然后再 @ 它一次。",
+				});
+			}
+			if (resolved?.kind === "missing") {
+				const missing = new Error(`spawn ${command} ENOENT`);
+				(missing as NodeJS.ErrnoException).code = "ENOENT";
+				throw missing;
+			}
 			const launch =
 				run === runCommand
 					? launchOutsideWorkspace(
-							command,
+							resolved?.kind === "found" ? resolved.path : command,
 							request.workspaceDir,
-							env ?? process.env,
+							childEnv,
 							"Cursor",
 							pathBase,
 						)
