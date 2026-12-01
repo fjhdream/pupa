@@ -117,7 +117,7 @@ const ProgramStatusList = ({ machine }: { machine: Machine }) =>
 			<InfoIcon />
 			<span aria-hidden="true">连上后会检查程序</span>
 			<span className="sr-only">
-				连上后会检查 Claude Code、Codex 和 Cursor。
+				连上后会检查 Claude Code、Codex、Cursor 和 Antigravity CLI。
 			</span>
 		</p>
 	);
