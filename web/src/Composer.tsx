@@ -1,5 +1,11 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import {
+	type ClientMessageId,
+	type DeliveryId,
+	type ImageId,
+	type MemberId,
+	newId,
+} from "@pupa/contract/ids.ts";
 import {
 	cleanImageName,
 	ImageMediaType,
@@ -94,6 +100,13 @@ export const Composer = ({
 	const [highlight, setHighlight] = useState(0);
 	const [sending, setSending] = useState(false);
 	const sendingRef = useRef(false);
+	// The last send that did not succeed. Sending the same message again
+	// reuses its ID, so the server stores it once if the first one landed.
+	const unsent = useRef<{
+		clientMessageId: ClientMessageId;
+		body: string;
+		images: readonly ImageId[];
+	} | null>(null);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -271,11 +284,20 @@ export const Composer = ({
 		setSending(true);
 		setError(null);
 		const images = sent.map((item) => item.image.id);
+		const last = unsent.current;
+		const clientMessageId =
+			last !== null &&
+			last.body === body &&
+			last.images.join() === images.join()
+				? last.clientMessageId
+				: newId.clientMessage();
+		unsent.current = { clientMessageId, body, images };
 		let result: Awaited<ReturnType<typeof api.postMessage>>;
 		try {
 			result = await api.postMessage(deliveryId, {
 				body,
 				...(images.length > 0 ? { images } : {}),
+				clientMessageId,
 			});
 		} finally {
 			sendingRef.current = false;
@@ -285,6 +307,7 @@ export const Composer = ({
 			setError(result.error);
 			return;
 		}
+		unsent.current = null;
 		const sentKeys = new Set(sent.map((item) => item.key));
 		for (const item of drafts.current) {
 			if (sentKeys.has(item.key)) URL.revokeObjectURL(item.url);
