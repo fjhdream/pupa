@@ -120,6 +120,73 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 	assert.equal(programs.cursor.loggedIn, true);
 });
 
+test("Cursor is ready when agent status says it is logged in", async () => {
+	const { run, calls } = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": exited(0, "2026.12.01-2cce722\n"),
+		"agent status": exited(
+			0,
+			"✓ Login successful!\nLogged in as person@example.com\n",
+		),
+		"agy --version": { kind: "missing" },
+	});
+
+	const programs = await probePrograms(new AbortController().signal, run);
+
+	assert.deepEqual(calls.filter((call) => call.startsWith("agent ")), [
+		"agent --version",
+		"agent status",
+	]);
+	assert.deepEqual(programs.cursor, {
+		installed: true,
+		loggedIn: true,
+		hint: null,
+	});
+});
+
+test("a Cursor status timeout stays not ready and does not ask to reconnect the computer", async () => {
+	const loggedOut = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": exited(0, "2026.12.01-2cce722\n"),
+		"agent status": { kind: "timeout" },
+		"agy --version": { kind: "missing" },
+	});
+	const programs = await probePrograms(
+		new AbortController().signal,
+		loggedOut.run,
+	);
+	assert.equal(programs.cursor.installed, true);
+	assert.equal(programs.cursor.loggedIn, false);
+	assert.equal(programs.cursor.problem, "timeout");
+	assert.equal(
+		programs.cursor.hint,
+		"检查 Cursor 超时了。agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
+	assert.equal((programs.cursor.hint ?? "").includes("重新连接"), false);
+	assert.equal((programs.cursor.hint ?? "").includes("agent login"), false);
+
+	const versionHung = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "timeout" },
+		"agy --version": { kind: "missing" },
+	});
+	const missed = await probePrograms(
+		new AbortController().signal,
+		versionHung.run,
+	);
+	assert.equal(missed.cursor.installed, false);
+	assert.equal(missed.cursor.problem, "timeout");
+	assert.equal(
+		missed.cursor.hint,
+		"检查 Cursor 超时了。请确认命令 agent 能直接运行。",
+	);
+	assert.equal((missed.cursor.hint ?? "").includes("重新连接"), false);
+	assert.equal(versionHung.calls.includes("agent status"), false);
+});
+
 test("a version timeout and an auth timeout both stay not ready", async () => {
 	const { run } = scripted({
 		"claude --version": { kind: "timeout" },

@@ -71,6 +71,26 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 		problemText("cursor", "logged-out"),
 		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
 	);
+	assert.equal(
+		problemText("cursor", "timeout"),
+		"检查 Cursor 超时了。请确认命令 agent 能直接运行。",
+	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: true,
+			hint: "检查 Cursor 超时了。请确认命令 agent 能直接运行，然后重新连接。",
+		}),
+		"检查 Cursor 超时了。agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: false,
+			hint: "old wording",
+		}).includes("重新连接"),
+		false,
+	);
 });
 
 test("a run that failed on a machine is worded from its facts when it has them", () => {
