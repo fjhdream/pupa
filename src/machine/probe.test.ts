@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -401,6 +403,113 @@ test("Please sign in stays unknown for Codex and logs Antigravity out", async ()
 	const programs = await probePrograms(new AbortController().signal, run);
 	assert.equal(programs.codex.problem, "login-unknown");
 	assert.equal(programs.antigravity.problem, "logged-out");
+});
+
+const shell = (path: string, body: string) => {
+	mkdirSync(join(path, ".."), { recursive: true });
+	writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	chmodSync(path, 0o755);
+};
+
+const readLog = (path: string) =>
+	existsSync(path) ? readFileSync(path, "utf8") : "";
+
+test("Cursor uses cursor-agent when Grok's agent is earlier on PATH", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-path-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, ".grok", "bin");
+	const localBin = join(root, ".local", "bin");
+	const grokLog = join(root, "grok.log");
+	const cursorLog = join(root, "cursor.log");
+	mkdirSync(workspace);
+	shell(
+		join(grokBin, "agent"),
+		`printf '%s\\n' "$*" >> '${grokLog}'
+printf '%s\\n' 'Not logged in'
+exit 0`,
+	);
+	const cursorBody = `printf '%s\\n' "$*" >> '${cursorLog}'
+if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01'; exit 0; fi
+printf '%s\\n' 'Logged in as cursor'
+exit 0`;
+	shell(join(localBin, "agent"), cursorBody);
+	shell(join(localBin, "cursor-agent"), cursorBody);
+	try {
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspaceDir: workspace,
+				env: { PATH: `${grokBin}${delimiter}${localBin}` },
+			},
+		);
+		assert.equal(programs.cursor.loggedIn, true);
+		assert.equal(programs.cursor.hint, null);
+		assert.match(readLog(cursorLog), /status/);
+		assert.equal(readLog(grokLog), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Cursor is missing when the only agent is Grok's", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, ".grok", "bin");
+	const grokLog = join(root, "grok.log");
+	mkdirSync(workspace);
+	shell(
+		join(grokBin, "agent"),
+		`printf '%s\\n' "$*" >> '${grokLog}'
+printf '%s\\n' 'Logged in as grok'
+exit 0`,
+	);
+	try {
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspaceDir: workspace,
+				env: { PATH: grokBin },
+			},
+		);
+		assert.equal(programs.cursor.installed, false);
+		assert.equal(programs.cursor.problem, "missing");
+		assert.equal(readLog(grokLog), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Cursor stays ready when only Cursor's agent is on PATH", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-only-"));
+	const workspace = join(root, "work");
+	const localBin = join(root, ".local", "bin");
+	const cursorLog = join(root, "cursor.log");
+	mkdirSync(workspace);
+	shell(
+		join(localBin, "agent"),
+		`printf '%s\\n' "$*" >> '${cursorLog}'
+if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01'; exit 0; fi
+printf '%s\\n' 'Logged in as cursor'
+exit 0`,
+	);
+	try {
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspaceDir: workspace,
+				env: { PATH: localBin },
+			},
+		);
+		assert.equal(programs.cursor.loggedIn, true);
+		assert.equal(programs.cursor.hint, null);
+		assert.match(readLog(cursorLog), /status/);
+		assert.equal(readLog(cursorLog).includes(".grok"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("an aborted probe does not report a guess", async () => {
