@@ -1,6 +1,9 @@
 import type { RunnerKind } from "@pupa/contract/events.ts";
 import {
 	AllowedDomain,
+	type AntigravityMode,
+	AntigravityMode as AntigravityModeSchema,
+	type AntigravityPermissions,
 	type ClaudePermissionMode,
 	ClaudePermissionMode as ClaudePermissionModeSchema,
 	type ClaudePermissions,
@@ -10,6 +13,7 @@ import {
 	type CursorPermissions,
 	type CursorSandboxMode,
 	CursorSandboxMode as CursorSandboxModeSchema,
+	defaultAntigravityPermissions,
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
@@ -41,6 +45,12 @@ export type PermissionGate =
 			blocked: boolean;
 			acceptsRisk: boolean;
 			permissions: CursorPermissions | null;
+	  }
+	| {
+			runner: "antigravity";
+			blocked: boolean;
+			acceptsRisk: boolean;
+			permissions: AntigravityPermissions | null;
 	  };
 
 type Tone = "ok" | "danger" | "new";
@@ -75,6 +85,18 @@ type CursorDraft = {
 	open: { sandbox: boolean; force: boolean };
 	acceptsRisk: boolean;
 };
+
+type AntigravityDraft = {
+	mode: AntigravityMode;
+	dangerouslySkipPermissions: boolean;
+	open: { mode: boolean; skip: boolean };
+	acceptsRisk: boolean;
+};
+
+const antigravityModes: readonly Choice[] = [
+	{ value: "auto", label: "auto", badge: "今天", tone: "ok" },
+	{ value: "accept-edits", label: "accept-edits" },
+];
 
 const claudeModes: readonly Choice[] = [
 	{ value: "auto", label: "auto", badge: "今天", tone: "ok" },
@@ -356,6 +378,13 @@ const initialCursor = (): CursorDraft => ({
 	acceptsRisk: false,
 });
 
+const initialAntigravity = (): AntigravityDraft => ({
+	mode: defaultAntigravityPermissions.mode,
+	dangerouslySkipPermissions: false,
+	open: { mode: false, skip: false },
+	acceptsRisk: false,
+});
+
 export const AddAgentPermissions = ({
 	runner,
 	onServer,
@@ -369,6 +398,7 @@ export const AddAgentPermissions = ({
 	const [claude, setClaude] = useState(initialClaude);
 	const [codex, setCodex] = useState(initialCodex);
 	const [cursor, setCursor] = useState(initialCursor);
+	const [antigravity, setAntigravity] = useState(initialAntigravity);
 	const readError = pathError(claude.allowRead);
 	const domainProblem = domainError(claude.allowDomain);
 	const envProblem = envError(claude.allowEnv);
@@ -450,12 +480,34 @@ export const AddAgentPermissions = ({
 					permissions,
 				};
 			}
+			case "antigravity": {
+				const loosened = antigravity.dangerouslySkipPermissions;
+				const permissions: AntigravityPermissions = {
+					mode: antigravity.mode,
+					dangerouslySkipPermissions: antigravity.dangerouslySkipPermissions,
+				};
+				return {
+					runner,
+					blocked: loosened && !antigravity.acceptsRisk,
+					acceptsRisk: loosened,
+					permissions,
+				};
+			}
 			default: {
 				const _exhaustive: never = runner;
 				return _exhaustive;
 			}
 		}
-	}, [claude, codex, cursor, domainProblem, envProblem, readError, runner]);
+	}, [
+		antigravity,
+		claude,
+		codex,
+		cursor,
+		domainProblem,
+		envProblem,
+		readError,
+		runner,
+	]);
 
 	useEffect(() => {
 		onChange(gate);
@@ -466,6 +518,7 @@ export const AddAgentPermissions = ({
 	const approvalBadge = badgeOf(codexApprovals, codex.askForApproval);
 	const codexSandboxBadge = badgeOf(codexSandboxes, codex.sandbox);
 	const cursorSandboxBadge = badgeOf(cursorSandboxes, cursor.sandbox);
+	const antigravityModeBadge = badgeOf(antigravityModes, antigravity.mode);
 	const widenFilled =
 		splitPermissionList(claude.allowRead).length > 0 ||
 		splitPermissionList(claude.allowDomain).length > 0 ||
@@ -924,6 +977,123 @@ export const AddAgentPermissions = ({
 					</>
 				);
 			}
+			case "antigravity":
+				return (
+					<>
+						<div className="perm-rows">
+							<FlagRow
+								name="--mode"
+								open={antigravity.open.mode}
+								onToggle={() =>
+									setAntigravity((current) => ({
+										...current,
+										open: { ...current.open, mode: !current.open.mode },
+									}))
+								}
+								value={
+									<RowValue
+										badge={antigravityModeBadge?.badge}
+										tone={antigravityModeBadge?.tone}
+										text={antigravity.mode}
+									/>
+								}
+							>
+								<Options
+									legend="--mode"
+									name={`${name}-agy-mode`}
+									options={antigravityModes}
+									value={antigravity.mode}
+									onChange={(value) => {
+										const parsed = AntigravityModeSchema.safeParse(value);
+										if (!parsed.success) return;
+										setAntigravity((current) => ({
+											...current,
+											mode: parsed.data,
+										}));
+									}}
+								/>
+							</FlagRow>
+							<FlagRow
+								name="--dangerously-skip-permissions"
+								open={antigravity.open.skip}
+								onToggle={() =>
+									setAntigravity((current) => ({
+										...current,
+										open: { ...current.open, skip: !current.open.skip },
+									}))
+								}
+								value={
+									<RowValue
+										badge={
+											antigravity.dangerouslySkipPermissions
+												? "高风险"
+												: undefined
+										}
+										tone={
+											antigravity.dangerouslySkipPermissions
+												? "danger"
+												: undefined
+										}
+										text={
+											antigravity.dangerouslySkipPermissions ? "传入" : "不传"
+										}
+									/>
+								}
+							>
+								<fieldset className="perm-options">
+									<legend className="sr-only">
+										--dangerously-skip-permissions
+									</legend>
+									<label
+										className="perm-option"
+										data-tone={
+											antigravity.dangerouslySkipPermissions
+												? "danger"
+												: undefined
+										}
+									>
+										<input
+											type="checkbox"
+											checked={antigravity.dangerouslySkipPermissions}
+											onChange={(event) => {
+												const dangerouslySkipPermissions = event.target.checked;
+												setAntigravity((current) => ({
+													...current,
+													dangerouslySkipPermissions,
+													acceptsRisk: dangerouslySkipPermissions
+														? current.acceptsRisk
+														: false,
+												}));
+											}}
+										/>
+										<span>
+											{antigravity.dangerouslySkipPermissions
+												? "传入 --dangerously-skip-permissions"
+												: "不传 --dangerously-skip-permissions"}
+										</span>
+										{antigravity.dangerouslySkipPermissions ? (
+											<Tag label="高风险" tone="danger" />
+										) : null}
+									</label>
+								</fieldset>
+							</FlagRow>
+						</div>
+						{antigravity.dangerouslySkipPermissions ? (
+							<Risk
+								checked={antigravity.acceptsRisk}
+								onChange={(acceptsRisk) =>
+									setAntigravity((current) => ({ ...current, acceptsRisk }))
+								}
+								action={
+									<>
+										传入 <code>--dangerously-skip-permissions</code>{" "}
+										会自动批准每一次工具调用，包括写文件和执行命令。
+									</>
+								}
+							/>
+						) : null}
+					</>
+				);
 			default: {
 				const _exhaustive: never = runner;
 				return _exhaustive;

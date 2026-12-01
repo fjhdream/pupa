@@ -101,6 +101,44 @@ test("each program keeps its own option names", () => {
 	assert.equal(offersThinking("claude-code"), true);
 	assert.equal(offersThinking("codex"), true);
 	assert.equal(offersThinking("cursor"), false);
+	assert.equal(offersThinking("antigravity"), true);
+	assert.deepEqual(effortOptions("antigravity", "gemini-4-hydrogen"), [
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+	]);
+	assert.deepEqual(effortOptions("antigravity", "gemini-4-neon"), [
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+	]);
+	assert.deepEqual(effortOptions("antigravity", "gemini-4-carbon"), [
+		"low",
+		"medium",
+		"high",
+	]);
+	assert.deepEqual(effortOptions("antigravity", "claude-sonnet-5-5"), [
+		"low",
+		"medium",
+		"high",
+		"max",
+	]);
+	assert.deepEqual(effortOptions("antigravity", "claude-opus-5-5"), [
+		"low",
+		"medium",
+		"high",
+		"max",
+	]);
+	assert.deepEqual(effortOptions("antigravity", "gemini-pro-orchestrator"), []);
+	assert.deepEqual(effortOptions("claude-code", "claude-sonnet-5-5"), [
+		"low",
+		"medium",
+		"high",
+		"xhigh",
+		"max",
+	]);
 });
 
 test("cursor model switches do not invent a thinking notice", () => {
@@ -157,6 +195,96 @@ test("saving resolves the shown effort and rejects a tier the model lacks", () =
 		concreteThinking("cursor", "composer-2.5", undefined),
 		undefined,
 	);
+});
+
+test("antigravity keeps an unset effort and does not borrow Claude's medium", () => {
+	const hydrogen = initialThinking("antigravity", "gemini-4-hydrogen");
+	assert.equal(shownEffort("gemini-4-hydrogen", hydrogen), null);
+	assert.deepEqual(
+		concreteThinking("antigravity", "gemini-4-hydrogen", hydrogen),
+		hydrogen,
+	);
+	assert.equal(thinkingFits("gemini-4-hydrogen", hydrogen), true);
+	assert.equal(
+		thinkingFits("gemini-4-hydrogen", {
+			runner: "antigravity",
+			effort: "xhigh",
+		}),
+		true,
+	);
+	assert.equal(
+		thinkingFits("gemini-4-carbon", { runner: "antigravity", effort: "xhigh" }),
+		false,
+	);
+	assert.equal(
+		concreteThinking("antigravity", "gemini-4-carbon", {
+			runner: "antigravity",
+			effort: "xhigh",
+		}),
+		undefined,
+	);
+	assert.equal(
+		thinkingFits("gemini-pro-orchestrator", {
+			runner: "antigravity",
+			effort: null,
+		}),
+		true,
+	);
+	assert.equal(
+		thinkingFits("gemini-pro-orchestrator", {
+			runner: "antigravity",
+			effort: "low",
+		}),
+		false,
+	);
+
+	const claudeOnAntigravity = initialThinking(
+		"antigravity",
+		"claude-sonnet-5-5",
+	);
+	assert.equal(officialEffort("claude-sonnet-5-5"), "medium");
+	assert.equal(shownEffort("claude-sonnet-5-5", claudeOnAntigravity), null);
+	assert.equal(thinkingLabel("claude-sonnet-5-5", claudeOnAntigravity), null);
+	assert.deepEqual(
+		concreteThinking("antigravity", "claude-sonnet-5-5", claudeOnAntigravity),
+		{ runner: "antigravity", effort: null },
+	);
+	assert.equal(
+		thinkingLabel("claude-sonnet-5-5", {
+			runner: "claude-code",
+			effort: null,
+			ultracode: false,
+		}),
+		"medium",
+	);
+	assert.equal(
+		thinkingLabel("claude-opus-5-5", {
+			runner: "antigravity",
+			effort: "high",
+		}),
+		"high",
+	);
+
+	const retargeted = retargetThinking(
+		{ runner: "antigravity", effort: "xhigh" },
+		"gemini-4-hydrogen",
+		"gemini-4-carbon",
+	);
+	assert.equal(retargeted.notice, "这个模型没有xhigh。");
+	assert.deepEqual(retargeted.thinking, {
+		runner: "antigravity",
+		effort: null,
+	});
+	const orchestrator = retargetThinking(
+		{ runner: "antigravity", effort: "high" },
+		"gemini-4-hydrogen",
+		"gemini-pro-orchestrator",
+	);
+	assert.equal(orchestrator.notice, "这个模型没有high。");
+	assert.deepEqual(orchestrator.thinking, {
+		runner: "antigravity",
+		effort: null,
+	});
 });
 
 test("ultracode is a separate flag and stays off until chosen", () => {

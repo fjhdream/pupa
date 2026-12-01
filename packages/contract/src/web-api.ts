@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ContextPatch, contextLimits } from "./context.ts";
 import {
+	AntigravityModel,
 	BlockedState,
 	ClaudeModel,
 	CodexModel,
@@ -21,14 +22,16 @@ import {
 	UserId,
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
-import { MachineToken } from "./machine-api.ts";
+import { antigravityNotInstalled, MachineToken } from "./machine-api.ts";
 import {
+	AntigravityPermissions,
 	ClaudePermissions,
 	CodexPermissions,
 	CursorPermissions,
 } from "./permissions.ts";
 import { pathOf, route } from "./route.ts";
 import {
+	AntigravityThinking,
 	ClaudeThinking,
 	CodexThinking,
 	CursorThinking,
@@ -173,6 +176,14 @@ export const AddAgentRequest = z.union([
 		permissions: CursorPermissions.optional(),
 		thinking: CursorThinking.optional(),
 	}),
+	z.object({
+		...addAgentFields,
+		runner: z.literal("antigravity"),
+		model: AntigravityModel,
+		host: machinePlacement,
+		permissions: AntigravityPermissions.optional(),
+		thinking: AntigravityThinking.optional(),
+	}),
 	z
 		.object({
 			...addAgentFields,
@@ -291,10 +302,23 @@ export const ProgramStatus = z.discriminatedUnion("state", [
 ]);
 export type ProgramStatus = z.infer<typeof ProgramStatus>;
 
+const antigravityMissingStatus = () => {
+	const probe = antigravityNotInstalled();
+	return {
+		state: "not-ready" as const,
+		installed: false as const,
+		loggedIn: false as const,
+		problem: probe.problem,
+		hint: probe.hint ?? "没有安装 Antigravity CLI。",
+	};
+};
+
 export const MachinePrograms = z.object({
 	"claude-code": ProgramStatus,
 	codex: ProgramStatus,
 	cursor: ProgramStatus,
+	// Absent on machine lists old pages sent and old servers replied with.
+	antigravity: ProgramStatus.default(antigravityMissingStatus),
 });
 export type MachinePrograms = z.infer<typeof MachinePrograms>;
 

@@ -23,24 +23,43 @@ export const modelLabels = {
 	"grok-4.6": "Grok 4.6",
 	"grok-4.5": "Grok 4.5",
 	"composer-2.5": "Composer 2.5",
+	"gemini-4-hydrogen": "Gemini 4 Hydrogen",
+	"gemini-4-carbon": "Gemini 4 Carbon",
+	"gemini-4-neon": "Gemini 4 Neon",
+	"gemini-pro-orchestrator": "Orchestrator",
 } satisfies Record<AgentModel, string>;
+
+// Claude Code keeps "Sonnet 5.5" and "Opus 5.5". The same ids on Antigravity
+// name the vendor, because the picker is a different program.
+export const modelLabel = (runner: RunnerKind, model: AgentModel): string => {
+	if (runner === "antigravity" && model === "claude-sonnet-5-5") {
+		return "Claude Sonnet 5.5";
+	}
+	if (runner === "antigravity" && model === "claude-opus-5-5") {
+		return "Claude Opus 5.5";
+	}
+	return modelLabels[model];
+};
 
 export const runnerLabels = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
 	cursor: "Cursor",
+	antigravity: "Antigravity CLI",
 } satisfies Record<RunnerKind, string>;
 
 export const quotaLabels = {
 	"claude-code": "Claude",
 	codex: "Codex",
 	cursor: "Cursor",
+	antigravity: "Antigravity",
 } satisfies Record<RunnerKind, string>;
 
 export const defaultNames = {
 	"claude-code": "Claude",
 	codex: "Codex",
 	cursor: "Cursor",
+	antigravity: "Antigravity",
 } satisfies Record<RunnerKind, string>;
 
 const hostText = (host: AgentHost) => {
@@ -176,18 +195,22 @@ const command = {
 	"claude-code": "claude",
 	codex: "codex",
 	cursor: "agent",
+	antigravity: "agy",
 } as const satisfies Record<RunnerKind, string>;
 
 const install = {
 	"claude-code": "请先安装",
 	codex: "请先安装 Codex CLI",
 	cursor: "请先安装 Cursor CLI（命令 agent）",
+	antigravity: "请先安装 Antigravity CLI（命令 agy）",
 } as const satisfies Record<RunnerKind, string>;
 
 const logIn = {
 	"claude-code": "请在这台电脑上登录后再重新连接。",
 	codex: "请在这台电脑上运行 codex login，然后再重新连接。",
 	cursor: "请在这台电脑上运行 agent login，然后再重新连接。",
+	antigravity:
+		"请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
 } as const satisfies Record<RunnerKind, string>;
 
 export const problemText = (

@@ -301,6 +301,8 @@ export const machineRoutes = (
 					reported["claude-code"].installed && reported["claude-code"].loggedIn,
 				codex: reported.codex.installed && reported.codex.loggedIn,
 				cursor: reported.cursor.installed && reported.cursor.loggedIn,
+				antigravity:
+					reported.antigravity.installed && reported.antigravity.loggedIn,
 			});
 			return c.body(null, 204);
 		}),

@@ -420,7 +420,9 @@ export const runMachine = async ({
 					? "Codex"
 					: job.agent.runner === "cursor"
 						? "Cursor"
-						: "Claude Code";
+						: job.agent.runner === "antigravity"
+							? "Antigravity CLI"
+							: "Claude Code";
 			log.error("machine.runner_missing", {
 				runId: job.runId,
 				runner: job.agent.runner,
@@ -586,6 +588,7 @@ export const runMachine = async ({
 					claudeCode: programs["claude-code"].loggedIn,
 					codex: programs.codex.loggedIn,
 					cursor: programs.cursor.loggedIn,
+					antigravity: programs.antigravity.loggedIn,
 				});
 				return;
 			}

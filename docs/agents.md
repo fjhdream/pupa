@@ -9,20 +9,23 @@
 添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
 
 - Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器 PATH 上的 `claude` 和服务器上的登录，在交付的工作目录里工作。只有管理员能选「服务器」，而且他得是这个交付里的人。
-- Codex 和 Cursor 只能选你的一台机器，不能放在服务器上。它们用那台电脑 PATH 上已经登录的 `codex` 和 `agent`。
+- Codex、Cursor 和 Antigravity CLI 只能选你的一台机器，不能放在服务器上。它们用那台电脑 PATH 上已经登录的 `codex`、`agent` 和 `agy`。
 - 选你的一台机器时，Agent 在这个交付的工作目录里工作，这个目录要在那台电脑上。每个人只能选自己添加的机器。这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](#连接门禁)。还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
 
 ## 连接门禁
 
-机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex 和 Cursor。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex` 或 `agent`，下一次检查和下一次运行都会换成新的程序。
+机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex、Cursor 和 Antigravity CLI。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex`、`agent` 或 `agy`，下一次检查和下一次运行都会换成新的程序。
 
-| 程序        | 有没有安装         | 登没登录             |
-| ----------- | ------------------ | -------------------- |
-| Claude Code | `claude --version` | `claude auth status` |
-| Codex       | `codex --version`  | `codex login status` |
-| Cursor      | `agent --version`  | `agent status`       |
+| 程序            | 有没有安装         | 登没登录             |
+| --------------- | ------------------ | -------------------- |
+| Claude Code     | `claude --version` | `claude auth status` |
+| Codex           | `codex --version`  | `codex login status` |
+| Cursor          | `agent --version`  | `agent status`       |
+| Antigravity CLI | `agy --version`    | `agy models`         |
 
-三个命令和运行时用的是同一个：`claude`、`codex`、`agent`。PATH 上的相对路径从启动机器程序的目录算起，检查和运行用的是同一份。工作目录里的 `claude`、`codex` 和 `agent` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES` 和带版本号的 `DYLD_VERSIONED_LIBRARY_PATH` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。Windows 上 `.cmd` 要执行的程序如果落在工作目录或临时目录里，这份 `.cmd` 也不会被启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
+四个命令和运行时用的是同一个：`claude`、`codex`、`agent`、`agy`。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
+
+PATH 上的相对路径从启动机器程序的目录算起，检查和运行用的是同一份。工作目录里的 `claude`、`codex`、`agent` 和 `agy` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES` 和带版本号的 `DYLD_VERSIONED_LIBRARY_PATH` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。Windows 上 `.cmd` 要执行的程序如果落在工作目录或临时目录里，这份 `.cmd` 也不会被启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
 「我的机器」里，在线的机器按程序列出三种状态：
 
@@ -30,7 +33,7 @@
 - 可以正常使用。命令在，而且 CLI 报告已经登录。Claude Code 还要是 2.1.295 或更高。再低的版本要么不认识运行时用的 `--permission-prompts`，会在任务开始前退出，要么在路径检查的钩子起不来时仍放行文件工具。
 - 还不能用。没安装、没登录、版本太旧，或这次没能确认登录。旁边写着已安装或未安装、已登录或未登录，以及要安装、登录、升级，还是重新连接。版本太旧时，说明里写着要升级到 2.1.295 或更高。
 
-三个程序分开算。通过的可以添加，也可以被 @。没通过的不能添加。@ 它的消息发不出去，输入框说明原因。
+四个程序分开算。通过的可以添加，也可以被 @。没通过的不能添加。@ 它的消息发不出去，输入框说明原因。
 
 服务器上的 Claude Code 不在这次检查里。它仍用服务器 PATH 上的 `claude` 和服务器上的登录。服务器和桌面应用在派任务前也会看版本，低于 2.1.295 就直接失败，不会在钩子起不来时放行文件工具。
 
@@ -40,12 +43,12 @@
 
 ## Agent 怎么运行
 
-- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。三个都用那台电脑 PATH 上已经登录的命令。Codex 和 Cursor 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
+- Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。Antigravity CLI 是一次新的 `agy` 进程，任务从标准输入读入。四个都用那台电脑 PATH 上已经登录的命令。Codex、Cursor 和 Antigravity CLI 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
 - Agent 的当前目录是这个交付的工作目录。服务器上和机器上的 Agent 都在这个目录里。机器上的这个目录要在那台电脑上。
 - Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。每台机器可以跑多个交付，每次运行用的是那一次交付的工作目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
-- 添加 Agent 时可以改这个程序自己的运行权限，改动记在这个 Agent 上，之后每次启动都用这一份。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Cursor 默认是 `--sandbox enabled`，不传 `--force`。Codex 和 Cursor 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
+- 添加 Agent 时可以改这个程序自己的运行权限，改动记在这个 Agent 上，之后每次启动都用这一份。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Cursor 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Cursor 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
 - 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及工作目录里的文件。别的 agent 这时还在跑的话，提示里还有它已经写入房间的最近 30 步。单条说明超过 500 字会截断。这不是最终回复，也不用等它跑完。还没交回房间的步骤不在里面。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
 - 提问方的运行卡片在标题下写「在看 @对方」。聚焦这行时能读到「读取 @对方 进行中的步骤，不打断它」。对方结束后，这行改成「@对方 的这次运行已经结束，读到的是结束前记下的步骤。」刷新之后还在。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
@@ -61,7 +64,7 @@
 
 Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令在 Claude Code 的沙箱里运行。它的文件工具由 Pupa 的一个钩子在每次调用前检查路径。服务器上还多挡一个数据目录。
 
-下面这一节说的是 Claude Code 在 `bypassPermissions` 以外的权限模式。Codex 和 Cursor 的差别写在这一节最后。`bypassPermissions` 的差别写在 Claude Code 一节。
+下面这一节说的是 Claude Code 在 `bypassPermissions` 以外的权限模式。Codex、Cursor 和 Antigravity CLI 的差别写在这一节最后。`bypassPermissions` 的差别写在 Claude Code 一节。
 
 - 文件工具（Read、Edit、Write、NotebookEdit、Glob、Grep）只能用工作目录里的路径。钩子先解析链接，再看真实路径在不在工作目录里。路径不能以 `~` 开头。路径和 Glob 的匹配模式里都不能有 `..` 这一段。
 - 文件工具不能改 `.git/`、`.claude/`、`.vscode/`、`.idea/` 里的文件，也不能改 `.gitconfig`、`.gitmodules`、`.mcp.json`、`.ripgreprc`、`.bashrc`、`.bash_profile`、`.zshrc`、`.zprofile` 和 `.profile`。名字是这些、实际指向别的文件的链接也不能改。别的程序会在沙箱外运行这些文件。
@@ -75,7 +78,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - Claude Code 的进程继承服务进程或机器程序的环境变量。它不继承 `http_proxy`、`https_proxy`、`all_proxy` 及其大写形式，也不继承 `PUPA_` 开头的变量。
 - shell 命令只读得到其中用来找工具的那些变量，例如 `PATH`、`HOME`、`LANG`、`NVM_DIR`。完整列表是 `src/runtime/runners/confine.ts` 里的 `commandVariables`。其他变量在沙箱里被去掉。所以你 shell 里导出的 API 密钥和令牌，命令读不到，`env` 也列不出来。
 
-要让 Claude Code 多读一些路径、多连一些域名或多读几个环境变量，添加这个 Agent 时填写 `--allow-read`、`--allow-domain` 和 `--allow-env`。环境变量只填名字。这三项只对 Claude Code 生效，Codex 和 Cursor 配不了。服务器环境变量和机器程序参数仍然生效，和这个 Agent 自己填的加在一起：
+要让 Claude Code 多读一些路径、多连一些域名或多读几个环境变量，添加这个 Agent 时填写 `--allow-read`、`--allow-domain` 和 `--allow-env`。环境变量只填名字。这三项只对 Claude Code 生效，Codex、Cursor 和 Antigravity CLI 配不了。服务器环境变量和机器程序参数仍然生效，和这个 Agent 自己填的加在一起：
 
 | 服务器和桌面应用           | 机器程序                | 含义                                                                                                                         |
 | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
@@ -117,3 +120,15 @@ Cursor 默认用 `agent --print --output-format stream-json --sandbox enabled`�
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 
 如果这台电脑上的 Cursor 配置把批准模式设成不受限制，CLI 会把它当成 `--force`。那一次限制就和 Claude Code 不一样。Cursor 的沙箱也不按 Claude Code 的域名表限制联网。
+
+### Antigravity CLI
+
+Antigravity CLI 每次运行都是一个新进程，在 Agent 的工作目录里执行。不传 `--continue`、`-c`、`--conversation`、`--resume` 或 `-r`。任务写进标准输入，同时带 `--input-format text` 和 `--output-format stream-json`，并带 `--disable-slash-commands`。不传 `-p` 或 `--print`。`--print` 把提示当成这个参数的值，空值不会去读标准输入。
+
+`--mode` 只能是 `auto` 或 `accept-edits`。默认 `auto`，这时带上 `--sandbox`。`accept-edits` 不带 `--sandbox`。`default` 和 `plan` 不能保存。勾选 `--dangerously-skip-permissions` 才传这个参数。它会自动批准每一次工具调用，包括写文件和执行命令。添加时要再确认一次。没有单独的关掉沙箱开关，也没有 `--allow-read` 这一类名单。
+
+模型只存基础编号，例如 `gemini-4-hydrogen`。不把思考强度拼进编号。`--model` 传的就是这个基础编号。`--effort` 只在选了强度、而且模型不是 `gemini-pro-orchestrator` 时才传。没选就不传。Gemini 4 Hydrogen 和 Gemini 4 Neon 可选 `low`、`medium`、`high`、`xhigh`。Gemini 4 Carbon 可选 `low`、`medium`、`high`。Claude Sonnet 5.5 和 Claude Opus 5.5 可选 `low`、`medium`、`high`、`max`。Orchestrator 没有思考强度这一行，也不会收到 `--effort`。Claude Code 的官方默认 `medium` 不会填进 Antigravity 的 Claude 模型。界面上这两个模型写成「Claude Sonnet 5.5」和「Claude Opus 5.5」，Claude Code 里仍是「Sonnet 5.5」和「Opus 5.5」。
+
+非交互模式目前不能接收图片。消息里有图片时不会发出去，也不会启动 `agy`。请去掉图片，或改用一个能接收图片的 Agent。
+
+`--mode auto` 在企业账号上，或沙箱起不来时，CLI 可能警告并改按 `default` 运行。这一版不启动模型会话，所以检查发现不了这件事。Pupa 也不探测 Enterprise 才有的模型编号。

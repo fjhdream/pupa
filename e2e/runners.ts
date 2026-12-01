@@ -99,4 +99,5 @@ export const localRunners: Runners = {
 		stepDelayMs: e2e.stepDelayMs,
 	}),
 	cursor: scriptedRunners["claude-code"],
+	antigravity: scriptedRunners["claude-code"],
 };

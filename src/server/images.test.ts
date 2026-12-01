@@ -287,6 +287,23 @@ test("images are refused for an old machine, a model without vision, and a machi
 		imageSentences.model("Composer"),
 	);
 	await absent("@composer 看图");
+	await addAgent(
+		ana.client,
+		delivery.id,
+		"agy",
+		{
+			kind: "machine",
+			machineId: vision.machine.id,
+			acceptsRoomCommands: true,
+		},
+		{
+			runner: "antigravity",
+			model: "claude-sonnet-5-5",
+			displayName: "Antigravity",
+		},
+	);
+	assert.equal(await refused("@agy 看图"), imageSentences.antigravity);
+	await absent("@agy 看图");
 	await say(ana.client, delivery.id, "@composer 只写字");
 
 	await closeVision();

@@ -181,6 +181,18 @@ export const createRunScheduler = ({
 					},
 				};
 			}
+			case "antigravity": {
+				const permissions = runPermissions(config);
+				return {
+					runner: config.runner,
+					model: config.model,
+					permissions: {
+						mode: permissions.mode,
+						dangerouslySkipPermissions: permissions.dangerouslySkipPermissions,
+					},
+					...(thinking?.runner === "antigravity" ? { thinking } : {}),
+				};
+			}
 			default: {
 				const _exhaustive: never = config;
 				return _exhaustive;

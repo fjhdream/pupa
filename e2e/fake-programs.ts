@@ -5,6 +5,7 @@ import { e2e } from "./contract.ts";
 type Answer = {
 	argv: readonly string[];
 	stdout: readonly string[];
+	stderr?: readonly string[];
 	code?: number;
 	writes?: { name: string; text: string };
 };
@@ -74,6 +75,29 @@ export const fakePrograms = {
 					code: 1,
 				},
 	],
+	agy: [
+		{ argv: ["--version"], stdout: ["1.5.20"] },
+		process.env.PUPA_E2E_AGY_READY === "1"
+			? {
+					argv: ["models"],
+					stdout: ["gemini-4-hydrogen\tGemini 4 Hydrogen"],
+				}
+			: {
+					argv: ["models"],
+					stdout: [],
+					stderr: ["Please sign in to view available models"],
+					code: 1,
+				},
+		{
+			argv: ["--output-format", "stream-json"],
+			stdout: [
+				JSON.stringify({
+					event: "result",
+					result: { status: "SUCCESS", response: e2e.machineReply },
+				}),
+			],
+		},
+	],
 } satisfies Record<string, readonly Answer[]>;
 
 const containsRun = (argv: readonly string[], run: readonly string[]) =>
@@ -84,6 +108,12 @@ if (import.meta.main) {
 	const answers: readonly Answer[] =
 		Object.entries(fakePrograms).find(([program]) => program === name)?.[1] ??
 		[];
+	if (name === "agy" && argv.includes("--output-format")) {
+		writeFileSync(
+			join(process.cwd(), "agy-invoked.txt"),
+			`${argv.join(" ")}\n`,
+		);
+	}
 	const answer = answers.find((candidate) => containsRun(argv, candidate.argv));
 	if (answer === undefined) {
 		process.stderr.write(
@@ -98,6 +128,9 @@ if (import.meta.main) {
 			);
 		}
 		process.stdout.write(answer.stdout.map((line) => `${line}\n`).join(""));
+		if (answer.stderr !== undefined) {
+			process.stderr.write(answer.stderr.map((line) => `${line}\n`).join(""));
+		}
 		process.exitCode = answer.code ?? 0;
 	}
 }

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
 	blockedText,
 	failureSentence,
+	modelLabel,
 	problemText,
 	programProblemText,
 } from "./labels.ts";
@@ -45,6 +46,30 @@ test("without the facts, from an older server or a stored event, the page shows 
 	assert.equal(
 		programProblemText("cursor", { problem: "missing", hint: "old wording" }),
 		problemText("cursor", "missing"),
+	);
+});
+
+test("Antigravity names its Claude models with the vendor, and Claude Code does not", () => {
+	assert.equal(modelLabel("claude-code", "claude-sonnet-5-5"), "Sonnet 5.5");
+	assert.equal(modelLabel("claude-code", "claude-opus-5-5"), "Opus 5.5");
+	assert.equal(
+		modelLabel("antigravity", "claude-sonnet-5-5"),
+		"Claude Sonnet 5.5",
+	);
+	assert.equal(modelLabel("antigravity", "claude-opus-5-5"), "Claude Opus 5.5");
+	assert.equal(
+		modelLabel("antigravity", "gemini-4-hydrogen"),
+		"Gemini 4 Hydrogen",
+	);
+	assert.equal(
+		modelLabel("antigravity", "gemini-pro-orchestrator"),
+		"Orchestrator",
+	);
+	assert.match(problemText("antigravity", "logged-out"), /还没登录/);
+	assert.match(problemText("antigravity", "logged-out"), /Pupa 不收集/);
+	assert.equal(
+		problemText("cursor", "logged-out"),
+		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
 	);
 });
 

@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import { createLogger } from "../runtime/log.ts";
+import { createAntigravityRunner } from "../runtime/runners/antigravity.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
 import { createCodexRunner } from "../runtime/runners/codex.ts";
 import {
@@ -204,6 +205,7 @@ try {
 			),
 			codex: createCodexRunner({ pathBase: settings.data.dir }),
 			cursor: createCursorRunner({ pathBase: settings.data.dir }),
+			antigravity: createAntigravityRunner({ pathBase: settings.data.dir }),
 		},
 		log,
 		signal: stopping.signal,

@@ -46,6 +46,9 @@ export const imageMentionBlock = (
 		if (admission !== undefined && blocksImageMention(admission)) {
 			return admission.hint;
 		}
+		if (member.agent.runner === "antigravity") {
+			return imageSentences.antigravity;
+		}
 		if (!seesImages(member.agent.model)) {
 			return imageSentences.model(member.displayName);
 		}

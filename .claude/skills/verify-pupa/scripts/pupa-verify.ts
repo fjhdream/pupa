@@ -871,14 +871,14 @@ export const scriptedProgramDir = (runId: string, project: string) => {
 	);
 	if (choices.length === 0) {
 		throw new Refusal(
-			`The scripted claude, codex, and agent commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+			`The scripted claude, codex, agent, and agy commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
 		);
 	}
 	for (const dir of choices) {
 		if (claimPrivateDir(dir)) return dir;
 	}
 	throw new Refusal(
-		`A directory for the scripted claude, codex, and agent commands already exists or is a symlink. Remove ${choices.join(" and ")} and run machine again.`,
+		`A directory for the scripted claude, codex, agent, and agy commands already exists or is a symlink. Remove ${choices.join(" and ")} and run machine again.`,
 	);
 };
 
@@ -887,7 +887,7 @@ const scriptedPrograms = (instance: Instance, project: string) => {
 	const bin = scriptedProgramDir(instance.runId, project);
 	rememberProgramDir(instance.runId, bin);
 	const script = join(repoRoot, "e2e/fake-programs.ts");
-	for (const name of ["claude", "codex", "agent"]) {
+	for (const name of ["claude", "codex", "agent", "agy"]) {
 		writeFileSync(
 			join(bin, name),
 			`#!/bin/sh\nexec "${process.execPath}" "${script}" ${name} "$@"\n`,

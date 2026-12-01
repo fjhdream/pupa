@@ -6,6 +6,7 @@ const programTitle = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
 	cursor: "Cursor",
+	antigravity: "Antigravity CLI",
 } as const satisfies Record<RunnerKind, string>;
 
 const offline = (): ProgramStatus => ({ state: "offline" });
@@ -15,12 +16,14 @@ export const offlinePrograms = (): MachinePrograms => ({
 	"claude-code": offline(),
 	codex: offline(),
 	cursor: offline(),
+	antigravity: offline(),
 });
 
 export const checkingPrograms = (): MachinePrograms => ({
 	"claude-code": checking(),
 	codex: checking(),
 	cursor: checking(),
+	antigravity: checking(),
 });
 
 export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
@@ -40,6 +43,7 @@ export const programsFromReport = (
 	"claude-code": statusFromProbe(programs["claude-code"]),
 	codex: statusFromProbe(programs.codex),
 	cursor: statusFromProbe(programs.cursor),
+	antigravity: statusFromProbe(programs.antigravity),
 });
 
 const usableProbe = {
@@ -52,6 +56,7 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 	"claude-code": { ...usableProbe },
 	codex: { ...usableProbe },
 	cursor: { ...usableProbe },
+	antigravity: { ...usableProbe },
 });
 
 export type MachinePresence = "online" | "offline" | "revoked";

@@ -54,6 +54,7 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 		"codex --version": { kind: "missing" },
 		"agent --version": exited(0, "agent 1.0.0"),
 		"agent status": exited(1, "Not logged in. Run agent login"),
+		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(new AbortController().signal, run);
@@ -85,6 +86,7 @@ test("login text is not enough when the status JSON says logged out", async () =
 		"codex login status": exited(0, "Logged in using ChatGPT"),
 		"agent --version": exited(0, "1.0.0"),
 		"agent status": exited(0, ""),
+		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(new AbortController().signal, run);
@@ -104,6 +106,7 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 		"codex login status": exited(0, "Logged in using ChatGPT"),
 		"agent --version": exited(0, "1.0.0"),
 		"agent status": exited(0, JSON.stringify({ loggedIn: true })),
+		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(new AbortController().signal, run);
@@ -123,6 +126,7 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": { kind: "timeout" },
 		"agent --version": exited(1, "not found"),
+		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(new AbortController().signal, run);
@@ -163,7 +167,9 @@ test("the probe runs the claude outside the workspace, not one placed inside it"
 		) {
 			return exited(0, JSON.stringify({ loggedIn: true }));
 		}
-		if (command === "codex" || command === "agent") return { kind: "missing" };
+		if (command === "codex" || command === "agent" || command === "agy") {
+			return { kind: "missing" };
+		}
 		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
 	};
 	try {
@@ -210,7 +216,9 @@ test("the probe skips a claude placed in the agent scratch directory", async () 
 		) {
 			return exited(0, JSON.stringify({ loggedIn: true }));
 		}
-		if (command === "codex" || command === "agent") return { kind: "missing" };
+		if (command === "codex" || command === "agent" || command === "agy") {
+			return { kind: "missing" };
+		}
 		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
 	};
 	try {
@@ -228,6 +236,104 @@ test("the probe skips a claude placed in the agent scratch directory", async () 
 		rmSync(outside, { recursive: true, force: true });
 		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
 	}
+});
+
+test("antigravity is ready only when version succeeds and models prints a row", async () => {
+	const ready = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "missing" },
+		"agy --version": exited(0, "1.5.20"),
+		"agy models": exited(0, "gemini-4-hydrogen\tGemini 4 Hydrogen\n"),
+	});
+	const programs = await probePrograms(new AbortController().signal, ready.run);
+	assert.deepEqual(programs.antigravity, {
+		installed: true,
+		loggedIn: true,
+		hint: null,
+	});
+	assert.deepEqual(
+		ready.calls.filter((call) => call.startsWith("agy ")),
+		["agy --version", "agy models"],
+	);
+
+	const signedOut = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "missing" },
+		"agy --version": exited(0, "1.5.20"),
+		"agy models": exited(
+			1,
+			"",
+			"Please sign in to view available models\nsecret-token-value",
+		),
+	});
+	const loggedOut = await probePrograms(
+		new AbortController().signal,
+		signedOut.run,
+	);
+	assert.equal(loggedOut.antigravity.installed, true);
+	assert.equal(loggedOut.antigravity.loggedIn, false);
+	assert.equal(loggedOut.antigravity.problem, "logged-out");
+	assert.match(loggedOut.antigravity.hint ?? "", /还没登录/);
+	assert.match(loggedOut.antigravity.hint ?? "", /agy/);
+	assert.equal(
+		(loggedOut.antigravity.hint ?? "").includes("secret-token-value"),
+		false,
+	);
+
+	const unsetKey = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "missing" },
+		"agy --version": exited(0, "1.5.20"),
+		"agy models": exited(1, "", "GEMINI_API_KEY is not set"),
+	});
+	const key = await probePrograms(new AbortController().signal, unsetKey.run);
+	assert.equal(key.antigravity.problem, "logged-out");
+	assert.equal((key.antigravity.hint ?? "").includes("GEMINI_API_KEY"), false);
+
+	const empty = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "missing" },
+		"agy --version": exited(0, "1.5.20"),
+		"agy models": exited(0, "no models here\n"),
+	});
+	const unknown = await probePrograms(new AbortController().signal, empty.run);
+	assert.equal(unknown.antigravity.installed, true);
+	assert.equal(unknown.antigravity.loggedIn, false);
+	assert.equal(unknown.antigravity.problem, "login-unknown");
+
+	const missing = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"agent --version": { kind: "missing" },
+		"agy --version": { kind: "missing" },
+	});
+	const absent = await probePrograms(new AbortController().signal, missing.run);
+	assert.equal(absent.antigravity.installed, false);
+	assert.equal(absent.antigravity.problem, "missing");
+	assert.equal(absent.codex.problem, "missing");
+	assert.equal(absent.cursor.problem, "missing");
+});
+
+test("Please sign in stays unknown for Codex and logs Antigravity out", async () => {
+	const { run } = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": exited(0, "codex 0.1.0"),
+		"codex login status": exited(
+			1,
+			"",
+			"Please sign in to view available models",
+		),
+		"agent --version": { kind: "missing" },
+		"agy --version": exited(0, "1.5.20"),
+		"agy models": exited(1, "", "Please sign in to view available models"),
+	});
+	const programs = await probePrograms(new AbortController().signal, run);
+	assert.equal(programs.codex.problem, "login-unknown");
+	assert.equal(programs.antigravity.problem, "logged-out");
 });
 
 test("an aborted probe does not report a guess", async () => {

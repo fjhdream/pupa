@@ -510,6 +510,7 @@ export const Composer = ({
 											<>
 												<span className="badge">Agent</span>
 												<ThinkingMark
+													runner={member.agent.runner}
 													model={member.agent.model}
 													thinking={member.agent.thinking}
 												/>

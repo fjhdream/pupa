@@ -311,7 +311,7 @@ export const addAgent = (
 		if (!agent.success) {
 			return reject({
 				kind: "admin_only",
-				action: "place Codex or Cursor on the server",
+				action: "place Codex, Cursor, or Antigravity CLI on the server",
 			});
 		}
 		if (loosensAccess(resolved) && request.acceptsRisk !== true) {
@@ -389,6 +389,28 @@ export const addAgent = (
 					},
 				};
 			}
+			case "antigravity": {
+				if (thinking.runner !== "antigravity") {
+					return reject({ kind: "thinking_mismatch" });
+				}
+				const resolved = runPermissions({
+					runner: "antigravity",
+					permissions: request.permissions,
+				});
+				return {
+					loosened: loosensAccess(resolved),
+					agent: {
+						runner: resolved.runner,
+						model: request.model,
+						host: placed.host,
+						permissions: {
+							mode: resolved.mode,
+							dangerouslySkipPermissions: resolved.dangerouslySkipPermissions,
+						},
+						thinking,
+					},
+				};
+			}
 			default: {
 				const _exhaustive: never = request;
 				return _exhaustive;
@@ -404,7 +426,7 @@ export const addAgent = (
 	if (!agent.success) {
 		return reject({
 			kind: "admin_only",
-			action: "place Codex or Cursor on the server",
+			action: "place Codex, Cursor, or Antigravity CLI on the server",
 		});
 	}
 	return {

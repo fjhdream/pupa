@@ -43,6 +43,10 @@ const vision = {
 	"grok-4.6": true,
 	"grok-4.5": true,
 	"composer-2.5": false,
+	"gemini-4-hydrogen": false,
+	"gemini-4-carbon": false,
+	"gemini-4-neon": false,
+	"gemini-pro-orchestrator": false,
 } as const satisfies Record<AgentModel, boolean>;
 
 export const seesImages = (model: AgentModel): boolean => vision[model];
@@ -79,6 +83,8 @@ export const imageSentences = {
 	count: "一次最多添加 10 张图片，多出来的没有加入。",
 	model: (displayName: string) =>
 		`「${displayName}」用的模型不支持图片，这条没有发出去。请去掉图片，或改用一个支持图片的 Agent。`,
+	antigravity:
+		"Antigravity CLI 的非交互模式目前不能接收图片，这条没有发出去。请去掉图片，或改用一个能接收图片的 Agent。",
 	machine: (machineName: string) =>
 		`「${machineName}」上的机器程序还不能把图片交给 Agent。请先更新那台电脑上的 Pupa，再发送。`,
 };

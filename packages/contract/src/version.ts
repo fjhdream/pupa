@@ -5,7 +5,7 @@
 // - PATCH: a change that sends nothing new over the wire.
 // The page and the machine program move separately, so a breaking change for
 // one does not make the other update.
-export const contractVersion = { web: "1.10.0", machine: "1.8.0" } as const;
+export const contractVersion = { web: "1.11.0", machine: "1.9.0" } as const;
 
 // The oldest major a client may still have and be served. The compat tests
 // keep reading samples from every major at or above it.

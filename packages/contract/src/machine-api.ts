@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+	AntigravityModel,
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
@@ -10,6 +11,8 @@ import {
 import { ImageId, MachineConnectionId, RunId } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
 import {
+	AntigravityPermissions,
+	antigravityPermissionsDefault,
 	ClaudePermissions,
 	CodexPermissions,
 	CursorPermissions,
@@ -18,7 +21,19 @@ import {
 	cursorPermissionsDefault,
 } from "./permissions.ts";
 import { pathOf, route } from "./route.ts";
-import { ClaudeThinking, CodexThinking, CursorThinking } from "./thinking.ts";
+import {
+	AntigravityThinking,
+	ClaudeThinking,
+	CodexThinking,
+	CursorThinking,
+} from "./thinking.ts";
+
+export const antigravityNotInstalled = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "missing",
+	hint: "没有安装 Antigravity CLI。请先安装 Antigravity CLI（命令 agy），然后重新连接这台机器。",
+});
 
 export const MachineToken = z
 	.string()
@@ -49,6 +64,8 @@ export const MachineProgramsReport = z.object({
 		"claude-code": ProgramProbe,
 		codex: ProgramProbe,
 		cursor: ProgramProbe,
+		// Absent on reports from machine programs older than this contract.
+		antigravity: ProgramProbe.default(antigravityNotInstalled),
 	}),
 });
 export type MachineProgramsReport = z.infer<typeof MachineProgramsReport>;
@@ -76,6 +93,14 @@ export const MachineJob = z.object({
 			model: CursorModel,
 			permissions: CursorPermissions.default(cursorPermissionsDefault),
 			thinking: CursorThinking.optional(),
+		}),
+		z.object({
+			runner: z.literal("antigravity"),
+			model: AntigravityModel,
+			permissions: AntigravityPermissions.default(
+				antigravityPermissionsDefault,
+			),
+			thinking: AntigravityThinking.optional(),
 		}),
 	]),
 	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
