@@ -91,6 +91,14 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 		}).includes("重新连接"),
 		false,
 	);
+	assert.equal(
+		programProblemText("cursor", {
+			problem: "timeout",
+			installed: true,
+			hint: "检查 Cursor 超时了。cursor-agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+		}),
+		"检查 Cursor 超时了。cursor-agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
 });
 
 test("a run that failed on a machine is worded from its facts when it has them", () => {

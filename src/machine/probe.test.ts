@@ -514,6 +514,46 @@ exit 0`,
 	}
 });
 
+test("a cursor-agent status timeout names cursor-agent, not Grok's agent", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-timeout-name-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, ".grok", "bin");
+	const localBin = join(root, ".local", "bin");
+	mkdirSync(workspace);
+	shell(join(grokBin, "agent"), "exit 0");
+	shell(join(localBin, "cursor-agent"), "exit 0");
+	const calls: string[] = [];
+	const run: ProbeCommand = async ({ command, args }) => {
+		const line = [command, ...args].join(" ");
+		calls.push(line);
+		if (line.includes(`${join(".grok", "bin")}`)) return { kind: "timeout" };
+		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "--version") {
+			return exited(0, "2026.12.01\n");
+		}
+		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {
+			return { kind: "timeout" };
+		}
+		return { kind: "missing" };
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${grokBin}${delimiter}${localBin}` },
+		});
+		assert.equal(programs.cursor.installed, true);
+		assert.equal(programs.cursor.problem, "timeout");
+		assert.equal(programs.cursor.loggedIn, false);
+		assert.match(programs.cursor.hint ?? "", /cursor-agent status/);
+		assert.equal((programs.cursor.hint ?? "").includes("命令 agent"), false);
+		assert.equal(
+			calls.some((call) => call.includes(join(".grok", "bin"))),
+			false,
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("Cursor stays ready when only Cursor's agent is on PATH", async () => {
 	const root = mkdtempSync(join(tmp, "pupa-cursor-only-"));
 	const workspace = join(root, "work");
