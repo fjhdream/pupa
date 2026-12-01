@@ -1106,6 +1106,58 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 	}
 });
 
+test("closing 选择模式 without a choice stays on this computer and asks again", async () => {
+	const profile = createProfile("pupa-desktop-e2e-dismiss-");
+	const started = await launch(profile);
+	try {
+		const picker = await started.app.firstWindow();
+		await expect(picker).toHaveTitle("选择模式");
+		const opened = started.app.waitForEvent("window");
+		await picker.close();
+		const page = await opened;
+		await expect(readyButton(page)).toBeVisible();
+		expect(new URL(page.url()).hostname).toBe("127.0.0.1");
+		expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
+		expect(started.child.exitCode).toBe(null);
+		await close(started);
+		const again = await launch(profile);
+		try {
+			const next = await again.app.firstWindow();
+			await expect(next).toHaveTitle("选择模式");
+			await expect(next.getByRole("button", { name: "联网" })).toBeVisible();
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
+		await removeProfile(profile);
+	}
+});
+
+test("连接到服务 with no saved address opens https://pupa-ai.com without the address dialog", async () => {
+	const profile = createProfile("pupa-desktop-e2e-connect-");
+	const started = await launch(profile);
+	try {
+		await pickOffline(started.app);
+		const opened = started.app.waitForEvent("window");
+		await choose(started, dataMenu.server);
+		const page = await opened;
+		await expect
+			.poll(() => openedServerUrl(started.app))
+			.toBe("https://pupa-ai.com/");
+		await expect(page.getByLabel("服务地址")).toHaveCount(0);
+		const titles = await started.app.evaluate(({ BrowserWindow }) =>
+			BrowserWindow.getAllWindows()
+				.filter((win) => !win.isDestroyed())
+				.map((win) => win.getTitle()),
+		);
+		expect(titles).not.toContain("连接到服务");
+	} finally {
+		await close(started);
+		await removeProfile(profile);
+	}
+});
+
 test("更改服务地址 is available before a service is saved and starts from https://pupa-ai.com", async () => {
 	const profile = createProfile("pupa-desktop-e2e-change-");
 	const started = await launch(profile);
