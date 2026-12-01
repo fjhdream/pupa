@@ -103,11 +103,15 @@ export const accountRoutes = (
 			return account !== undefined && matches;
 		});
 		const verified = valid ? account : undefined;
-		const current = verified && (await store.accountById(verified.user.id));
-		if (
-			verified === undefined ||
-			current?.passwordHash !== verified.passwordHash
-		) {
+		const user =
+			verified &&
+			(await store.transaction("accounts", async () => {
+				const current = await store.accountById(verified.user.id);
+				if (current?.passwordHash !== verified.passwordHash) return undefined;
+				await sessions.start(c, current.user);
+				return current.user;
+			}));
+		if (user === undefined) {
 			return fail(
 				c,
 				401,
@@ -115,8 +119,7 @@ export const accountRoutes = (
 				"The email or the password is wrong.",
 			);
 		}
-		await sessions.start(c, current.user);
-		return c.json({ user: current.user } satisfies z.infer<typeof SignedIn>);
+		return c.json({ user } satisfies z.infer<typeof SignedIn>);
 	});
 
 	mount(
