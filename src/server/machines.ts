@@ -90,6 +90,13 @@ export type RunRecovery = {
 	): Promise<{ prompt: string; systemPrompt: string } | undefined>;
 };
 
+// Where a machine run's work is stored. record stores one step batch unless
+// the log already holds it. Both settle once the store has committed.
+export type RunSink = {
+	record(batch: number, steps: readonly RunStep[]): Promise<unknown>;
+	ended: Promise<unknown>;
+};
+
 export type MachineConnection = {
 	send(event: MachineEvent): void;
 	close(): void;
@@ -111,8 +118,7 @@ type InFlight = {
 	machineId: MachineId;
 	machineName: string;
 	connection: MachineConnection;
-	nextBatch: number;
-	emit: (step: RunStep) => void;
+	sink: RunSink;
 	settle: (settlement: Settlement) => void;
 	job: MachineJob;
 	signal: AbortSignal;
@@ -383,7 +389,6 @@ export const createMachineHub = ({
 				continue;
 			}
 			job.connection = slot.connection;
-			job.nextBatch = 0;
 			job.noted = false;
 			inFlight.set(job.job.runId, job);
 			slot.connection.send({ kind: "job", job: job.job });
@@ -594,7 +599,7 @@ export const createMachineHub = ({
 		dispatch: (
 			{ machineId, machineName }: MachineHost,
 			job: MachineJob,
-			emit: (step: RunStep) => void,
+			sink: RunSink,
 			signal: AbortSignal,
 			observer?: RunRecovery,
 			adopted?: Adopted,
@@ -608,8 +613,7 @@ export const createMachineHub = ({
 						machineId,
 						machineName,
 						connection,
-						nextBatch: 0,
-						emit,
+						sink,
 						settle: () => {},
 						job: outgoing,
 						signal,
@@ -753,26 +757,25 @@ export const createMachineHub = ({
 					}
 				})();
 			}),
-		steps: (
+		steps: async (
 			machineId: MachineId,
 			runId: RunId,
 			{ batch, steps }: MachineStepsRequest,
-		): boolean => {
+		): Promise<boolean> => {
 			const job = jobOf(machineId, runId);
 			if (job === undefined) return false;
-			if (batch < job.nextBatch) return true;
-			job.nextBatch = batch + 1;
-			for (const step of steps) job.emit(step);
+			await job.sink.record(batch, steps);
 			return true;
 		},
-		finish: (
+		finish: async (
 			machineId: MachineId,
 			runId: RunId,
 			result: MachineResultRequest,
-		): boolean => {
+		): Promise<boolean> => {
 			const job = jobOf(machineId, runId);
 			if (job === undefined) return false;
 			job.settle(result);
+			await job.sink.ended;
 			return true;
 		},
 	};

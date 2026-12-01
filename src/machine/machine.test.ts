@@ -1858,6 +1858,43 @@ for (const [post, { name, rest, stored }] of Object.entries(posts)) {
 	}
 }
 
+test("two copies of a step batch in flight at once are stored once", async (t) => {
+	const { runner, release, seen } = gatedRunner();
+	let armed = false;
+	const { pupa, ana, delivery, connect, online, machineAgent } = await setUp(
+		t,
+		async (request, app, env) => {
+			if (
+				!armed ||
+				request.method !== "POST" ||
+				!new URL(request.url).pathname.endsWith("/steps")
+			) {
+				return app.fetch(request, env);
+			}
+			armed = false;
+			const held = await holdEvents(pupa.databaseUrl);
+			const copy = request.clone();
+			const first = app.fetch(request, env);
+			const second = app.fetch(copy, env);
+			await eventually(held.blocking, "the first copy waits to commit");
+			await held.release();
+			const [answer] = await Promise.all([first, second]);
+			return answer;
+		},
+		{ disconnectGraceMs: 30_000 },
+	);
+	connect(runner);
+	await online(true);
+	await machineAgent();
+	const reading = readEvents(ana.client, delivery.id, sentHalfway);
+	await say(ana.client, delivery.id, "@claude 写完");
+	await reading;
+	armed = true;
+	release();
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assertRanOnce(events, seen.runs);
+});
+
 test("stopping the machine aborts a child that was left running", async (t) => {
 	let started = false;
 	let aborted = false;
