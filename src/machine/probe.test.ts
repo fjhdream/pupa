@@ -514,6 +514,41 @@ exit 0`,
 	}
 });
 
+test("a logged-out cursor-agent tells the user to run cursor-agent login", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-login-name-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, ".grok", "bin");
+	const localBin = join(root, ".local", "bin");
+	mkdirSync(workspace);
+	shell(join(grokBin, "agent"), "exit 0");
+	shell(join(localBin, "cursor-agent"), "exit 0");
+	const run: ProbeCommand = async ({ command, args }) => {
+		if (command.includes(join(".grok", "bin"))) return { kind: "timeout" };
+		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "--version") {
+			return exited(0, "2026.12.01\n");
+		}
+		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {
+			return exited(1, "Not logged in\n");
+		}
+		return { kind: "missing" };
+	};
+	try {
+		const programs = await probePrograms(new AbortController().signal, run, {
+			workspaceDir: workspace,
+			env: { PATH: `${grokBin}${delimiter}${localBin}` },
+		});
+		assert.equal(programs.cursor.installed, true);
+		assert.equal(programs.cursor.loggedIn, false);
+		assert.equal(programs.cursor.problem, "logged-out");
+		assert.equal(
+			programs.cursor.hint,
+			"Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("a cursor-agent status timeout names cursor-agent, not Grok's agent", async () => {
 	const root = mkdtempSync(join(tmp, "pupa-cursor-timeout-name-"));
 	const workspace = join(root, "work");
