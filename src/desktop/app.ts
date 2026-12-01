@@ -1,4 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
@@ -145,7 +151,13 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	await loadShellEnvironment(log);
 	const local = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
+	const askAgainFile = join(userData, "ask-again");
 	const remembered = rememberedChoice(choiceFile);
+	const clearAskAgain = () => {
+		try {
+			unlinkSync(askAgainFile);
+		} catch {}
+	};
 	const agents = runners(local.isolation);
 	const workspaceDir = join(app.getPath("documents"), "Pupa");
 	const names = namesOfThisComputer();
@@ -237,6 +249,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		remembered,
 		process.env,
 		existsSync(join(local.dataDir, "pupa.sqlite")),
+		existsSync(askAgainFile),
 	);
 	if (startup.kind === "ask-address") {
 		await app.whenReady();
@@ -247,6 +260,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				? { data: "this-computer" }
 				: { data: "server", serverUrl: origin },
 		);
+		clearAskAgain();
 		rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
 	} else if (startup.kind === "ask-mode") {
 		await app.whenReady();
@@ -257,12 +271,15 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				data: "server",
 				serverUrl: defaultCloudOrigin,
 			});
+			clearAskAgain();
 			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
 		} else if (mode === "offline") {
 			running = await open({ data: "this-computer" });
+			clearAskAgain();
 			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
 		} else {
 			running = await open({ data: "this-computer" });
+			writeFileSync(askAgainFile, "");
 		}
 	} else {
 		running = await open(startup.choice);

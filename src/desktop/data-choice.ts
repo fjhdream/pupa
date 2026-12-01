@@ -86,6 +86,7 @@ export const startupChoice = (
 	remembered: RememberedChoice | undefined,
 	env: NodeJS.ProcessEnv = {},
 	localDatabaseExists = false,
+	askAgain = false,
 ): Startup => {
 	if (asksForServerAddress(remembered, env)) {
 		return {
@@ -94,10 +95,9 @@ export const startupChoice = (
 				remembered?.data === "database" ? remembered.serverUrl : undefined,
 		};
 	}
-	if (remembered === undefined) {
-		return localDatabaseExists
-			? { kind: "open", choice: { data: "this-computer" } }
-			: { kind: "ask-mode" };
+	if (remembered !== undefined) {
+		return { kind: "open", choice: dataToOpen(remembered) };
 	}
-	return { kind: "open", choice: dataToOpen(remembered) };
+	if (askAgain || !localDatabaseExists) return { kind: "ask-mode" };
+	return { kind: "open", choice: { data: "this-computer" } };
 };

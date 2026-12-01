@@ -121,6 +121,12 @@ test("an existing local database and no saved choice opens this computer", () =>
 	);
 });
 
+test("a dismissed choice asks again even after this computer created a database", () => {
+	assert.deepEqual(startupChoice(undefined, {}, true, true), {
+		kind: "ask-mode",
+	});
+});
+
 test("a saved choice opens that choice and does not ask for a mode", () => {
 	assert.deepEqual(startupChoice({ data: "this-computer" }, {}), {
 		kind: "open",
