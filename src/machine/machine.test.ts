@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import type { Http2Bindings, HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { ApiError } from "../../packages/contract/src/errors.ts";
 import type {
@@ -31,7 +32,11 @@ import { createLogger, type Logger } from "../runtime/log.ts";
 import type { AgentRunner, Runners, RunRequest } from "../runtime/runner.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
-import { cloneDatabase } from "../server/test-postgres.ts";
+import {
+	cloneDatabase,
+	holdEvents,
+	storedEventsWith,
+} from "../server/test-postgres.ts";
 import {
 	addAgent,
 	type Client,
@@ -77,6 +82,7 @@ const setUp = async (
 	intercept?: (
 		request: Request,
 		app: Hono,
+		env: HttpBindings | Http2Bindings,
 	) => Response | Promise<Response> | undefined,
 	limits?: { disconnectGraceMs?: number },
 ) => {
@@ -84,8 +90,8 @@ const setUp = async (
 		runner: refuseOnServer,
 		limits: { disconnectGraceMs: 200, ...limits },
 	});
-	const server = await listen(pupa.app, (request) =>
-		intercept?.(request, pupa.app),
+	const server = await listen(pupa.app, (request, env) =>
+		intercept?.(request, pupa.app, env),
 	);
 	const stops: Array<() => Promise<void>> = [];
 	t.after(async () => {
@@ -1624,8 +1630,8 @@ test("a child that exits while the socket is down still delivers its result once
 const halfway: RunStep = { kind: "note", text: "写到一半" };
 const nearlyDone: RunStep = { kind: "note", text: "快写完了" };
 
-// Sends a step, waits for the gate, then sends another and replies.
-const gatedRunner = () => {
+// Sends a step, waits for the gate, then sends the rest and replies.
+const gatedRunner = (rest: readonly RunStep[] = [nearlyDone]) => {
 	let release = () => {};
 	const gate = new Promise<void>((resolve) => {
 		release = resolve;
@@ -1641,7 +1647,7 @@ const gatedRunner = () => {
 		});
 		await Promise.race([gate, stopped]);
 		if (request.signal.aborted) return { reply: "停了" };
-		emit(nearlyDone);
+		for (const step of rest) emit(step);
 		seen.returned = true;
 		return { reply: "写完了" };
 	};
@@ -1679,7 +1685,11 @@ const restart = async (
 	return clientFor(pupa.app, cookie);
 };
 
-const assertRanOnce = (events: TimelineEvent[], runs: number) => {
+const assertRanOnce = (
+	events: TimelineEvent[],
+	runs: number,
+	steps: readonly RunStep[] = [halfway, nearlyDone],
+) => {
 	const replies = events.flatMap((event) =>
 		event.kind === "message.posted" && event.message.body === "写完了"
 			? [event.message.id]
@@ -1699,7 +1709,7 @@ const assertRanOnce = (events: TimelineEvent[], runs: number) => {
 		},
 		{
 			runs: 1,
-			steps: [halfway, nearlyDone],
+			steps,
 			outcome: { kind: "succeeded", replyMessageId: replies[0] },
 			replies: 1,
 			reran: false,
@@ -1753,6 +1763,100 @@ test("a child that finishes while the server restarts delivers its steps and res
 	const events = await readEvents(client, delivery.id, finishedRuns(1));
 	assertRanOnce(events, seen.runs);
 });
+
+// Where the server dies while it handles one post from the machine.
+const deaths = [
+	"before it commits the post",
+	"after it commits the post, before it answers",
+	"after it answers",
+] as const;
+
+const posts = {
+	steps: {
+		name: "a step batch",
+		rest: [nearlyDone],
+		stored: nearlyDone.text,
+	},
+	result: { name: "a result", rest: [], stored: '"kind":"run.finished"' },
+} as const;
+
+for (const [post, { name, rest, stored }] of Object.entries(posts)) {
+	for (const death of deaths) {
+		test(`${name} is stored once when the server dies ${death}`, async (t) => {
+			const { runner, release, seen } = gatedRunner(rest);
+			// Once dead, the server answers nothing, and its database keeps what
+			// it had committed by then.
+			let dead = false;
+			let died: Promise<string> | undefined;
+			const silence = new Promise<Response>(() => {});
+			const die = async () => {
+				dead = true;
+				const databaseUrl = await cloneDatabase(pupa.databaseUrl);
+				server.close();
+				return databaseUrl;
+			};
+			let armed = false;
+			const { pupa, server, ana, delivery, connect, online, machineAgent } =
+				await setUp(
+					t,
+					async (request, app, env) => {
+						if (dead) return silence;
+						const target =
+							armed &&
+							request.method === "POST" &&
+							new URL(request.url).pathname.endsWith(`/${post}`);
+						if (target) armed = false;
+						if (target && death === deaths[0]) {
+							const held = await holdEvents(pupa.databaseUrl);
+							const answer = app.fetch(request, env);
+							died = (async () => {
+								await eventually(held.blocking, "the post waits to commit");
+								const databaseUrl = await die();
+								await held.release();
+								return databaseUrl;
+							})();
+							const response = await answer;
+							return dead ? silence : response;
+						}
+						const response = await app.fetch(request, env);
+						if (target && death === deaths[1]) {
+							await eventually(
+								async () =>
+									(await storedEventsWith(pupa.databaseUrl, stored)) > 0,
+								"the post is committed",
+							);
+							died = die();
+							return silence;
+						}
+						if (target && death === deaths[2]) {
+							env.outgoing.once("finish", () => {
+								died = die();
+							});
+						}
+						return dead ? silence : response;
+					},
+					{ disconnectGraceMs: 30_000 },
+				);
+			connect(runner);
+			await online(true);
+			await machineAgent();
+			const reading = readEvents(ana.client, delivery.id, sentHalfway);
+			await say(ana.client, delivery.id, "@claude 写完");
+			await reading;
+			armed = true;
+			release();
+			await eventually(async () => died !== undefined, "the server dies");
+			const client = await restart(
+				t,
+				await (died ?? Promise.reject(new Error("the server never died"))),
+				server.url,
+				ana.client.cookie,
+			);
+			const events = await readEvents(client, delivery.id, finishedRuns(1));
+			assertRanOnce(events, seen.runs, [halfway, ...rest]);
+		});
+	}
+}
 
 test("stopping the machine aborts a child that was left running", async (t) => {
 	let started = false;
