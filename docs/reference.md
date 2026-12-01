@@ -35,7 +35,7 @@
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
 
-`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL` 或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR` 和 `DATABASE_URL`。它在「连接到服务」里保存一个服务地址，见[桌面应用](../README.md#桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
+`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL` 或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL` 和 `PUPA_SERVER`。没有保存过选择、环境里也没有 `DATABASE_URL` 时，第一次打开显示「选择模式」。「只用这台电脑」留在本机，并记住。「联网」打开 `https://pupa-ai.com`，并记住。关掉窗口而没有选择时，这一次用这台电脑，下次还会再问。「连接到服务」在没有保存过地址时直接打开 `https://pupa-ai.com`，不再询问。「更改服务地址」随时可点，输入框先填已保存的地址，没有保存过时填 `https://pupa-ai.com`。见[桌面应用](../README.md#桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
 
 ## 限制
 

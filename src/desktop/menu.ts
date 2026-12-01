@@ -3,7 +3,6 @@ import type { DataChoice } from "./data-choice.ts";
 
 export type DataMenu = {
 	current: DataChoice;
-	serverUrlSaved: boolean;
 	reconnectNeeded: boolean;
 	choose(data: DataChoice): void;
 	changeServer(): void;
@@ -21,7 +20,6 @@ export const reconnectMenuId = "data-server-reconnect";
 
 export const buildApplicationMenu = ({
 	current,
-	serverUrlSaved,
 	reconnectNeeded,
 	choose,
 	changeServer,
@@ -59,7 +57,6 @@ export const buildApplicationMenu = ({
 				{
 					id: changeServerMenuId,
 					label: "更改服务地址",
-					enabled: serverUrlSaved,
 					click: () => changeServer(),
 				},
 				...(reconnectNeeded

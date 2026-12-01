@@ -8,14 +8,14 @@ import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
 import { DatabaseInUseError } from "../server/store.ts";
+import { askMode } from "./ask-mode.ts";
 import { askServerUrl } from "./ask-server.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
-	asksForServerAddress,
-	dataToOpen,
 	type OpenChoice,
 	rememberChoice,
 	rememberedChoice,
+	startupChoice,
 } from "./data-choice.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
@@ -26,7 +26,11 @@ import {
 	followRemoteSignIn,
 	serverSessionInPartition,
 } from "./remote-machine.ts";
-import { parseServerUrl } from "./server-url.ts";
+import {
+	cloudOrigin,
+	defaultCloudOrigin,
+	parseServerUrl,
+} from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 
@@ -132,8 +136,8 @@ const choiceKey = (choice: OpenChoice) =>
 	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
 
 const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
-	// The legacy address dialog can be the only window. Without this, closing
-	// it quits the app before this computer's own window exists.
+	// A startup dialog can be the only window. Without this, closing it quits
+	// the app before this computer's own window exists.
 	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
@@ -229,11 +233,10 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	};
 
 	let running: Awaited<ReturnType<typeof open>>;
-	if (asksForServerAddress(remembered, process.env)) {
+	const startup = startupChoice(remembered, process.env);
+	if (startup.kind === "ask-address") {
 		await app.whenReady();
-		const origin = await askServerUrl(
-			remembered?.data === "database" ? remembered.serverUrl : undefined,
-		);
+		const origin = await askServerUrl(startup.current);
 		if (origin !== undefined) keptServerUrl = origin;
 		running = await open(
 			origin === undefined
@@ -241,8 +244,24 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 				: { data: "server", serverUrl: origin },
 		);
 		rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+	} else if (startup.kind === "ask-mode") {
+		await app.whenReady();
+		const mode = await askMode();
+		if (mode === "online") {
+			keptServerUrl = defaultCloudOrigin;
+			running = await open({
+				data: "server",
+				serverUrl: defaultCloudOrigin,
+			});
+			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+		} else if (mode === "offline") {
+			running = await open({ data: "this-computer" });
+			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+		} else {
+			running = await open({ data: "this-computer" });
+		}
 	} else {
-		running = await open(dataToOpen(remembered));
+		running = await open(startup.choice);
 	}
 
 	const currentOrigin = () => new URL(running.url).origin;
@@ -251,7 +270,6 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
 				current: running.choice.data,
-				serverUrlSaved: keptServerUrl !== undefined,
 				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
 				reconnect: () => {
 					remoteFollow?.reconnect();
@@ -294,13 +312,19 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 
 	const useServer = async (replace: boolean) => {
 		if (switching || asking) return;
-		let origin = replace ? undefined : keptServerUrl;
-		if (origin === undefined) {
-			asking = true;
-			origin = await askServerUrl(keptServerUrl).finally(() => {
-				asking = false;
+		if (!replace) {
+			await switchTo({
+				data: "server",
+				serverUrl: cloudOrigin(keptServerUrl),
 			});
+			return;
 		}
+		asking = true;
+		const origin = await askServerUrl(cloudOrigin(keptServerUrl)).finally(
+			() => {
+				asking = false;
+			},
+		);
 		if (origin === undefined) {
 			showMenu();
 			return;

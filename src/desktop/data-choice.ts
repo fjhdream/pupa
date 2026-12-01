@@ -76,3 +76,23 @@ export const dataToOpen = (
 	}
 	return { data: "this-computer" };
 };
+
+export type Startup =
+	| { kind: "ask-mode" }
+	| { kind: "ask-address"; current: string | undefined }
+	| { kind: "open"; choice: OpenChoice };
+
+export const startupChoice = (
+	remembered: RememberedChoice | undefined,
+	env: NodeJS.ProcessEnv = {},
+): Startup => {
+	if (asksForServerAddress(remembered, env)) {
+		return {
+			kind: "ask-address",
+			current:
+				remembered?.data === "database" ? remembered.serverUrl : undefined,
+		};
+	}
+	if (remembered === undefined) return { kind: "ask-mode" };
+	return { kind: "open", choice: dataToOpen(remembered) };
+};

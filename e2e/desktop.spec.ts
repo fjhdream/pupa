@@ -110,7 +110,20 @@ const launch = async (
 const dataMenu = {
 	thisComputer: "data-this-computer",
 	server: "data-server",
+	changeServer: "data-server-change",
 } as const;
+
+const pickOffline = async (app: ElectronApplication) => {
+	const picker = await app.firstWindow();
+	await expect(
+		picker.getByRole("button", { name: "只用这台电脑" }),
+	).toBeVisible();
+	const opened = app.waitForEvent("window");
+	await picker.getByRole("button", { name: "只用这台电脑" }).click();
+	const page = await opened;
+	await expect.poll(() => page.url()).toMatch(/^https?:\/\//);
+	return page;
+};
 
 const MenuItemState = z.object({ checked: z.boolean(), enabled: z.boolean() });
 
@@ -214,7 +227,7 @@ const close = async ({ app, child }: Launched) => {
 test.beforeAll(async () => {
 	shared = createProfile("pupa-desktop-e2e-");
 	desktop = await launch(shared);
-	window = await desktop.app.firstWindow();
+	window = await pickOffline(desktop.app);
 	origin = new URL(window.url()).origin;
 });
 
@@ -638,9 +651,12 @@ const withProfile = async (
 	const profile = createProfile(prefix);
 	const launched: Launched[] = [];
 	const open = async () => {
+		const fresh = !existsSync(join(profile.dir, "data-choice.json"));
 		const started = await launch(profile);
 		launched.push(started);
-		const page = await started.app.firstWindow();
+		const page = fresh
+			? await pickOffline(started.app)
+			: await started.app.firstWindow();
 		await expect(readyButton(page)).toBeVisible();
 		return { ...started, page };
 	};
@@ -706,7 +722,7 @@ test("quitting during a run ends the run, and the next start opens the same room
 	});
 });
 
-test("连接到服务 rejects a database address, warns on public http, and opens the chosen service", async () => {
+test("更改服务地址 rejects a database address, warns on public http, and opens the chosen service", async () => {
 	const databaseUrl = await createTestDatabase();
 	const server = await startServer({
 		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-address-")),
@@ -724,10 +740,10 @@ test("连接到服务 rejects a database address, warns on public http, and open
 	let started: Launched | undefined;
 	try {
 		started = await launch(profile);
-		const page = await started.app.firstWindow();
+		const page = await pickOffline(started.app);
 		const home = new URL(page.url()).origin;
 		const dialogReady = started.app.waitForEvent("window");
-		await choose(started, dataMenu.server);
+		await choose(started, dataMenu.changeServer);
 		const dialog = await dialogReady;
 		const address = dialog.getByLabel("服务地址");
 
@@ -785,7 +801,7 @@ test("two origins on the same host do not share pupa_session", async () => {
 	try {
 		started = await launch(profile);
 		const { app } = started;
-		const page = await app.firstWindow();
+		const page = await pickOffline(app);
 		await expect(readyButton(page)).toBeVisible();
 		const home = new URL(page.url()).origin;
 		let localValue = "";
@@ -796,7 +812,7 @@ test("two origins on the same host do not share pupa_session", async () => {
 			})
 			.not.toBe("");
 		const dialogReady = app.waitForEvent("window");
-		await choose(started, dataMenu.server);
+		await choose(started, dataMenu.changeServer);
 		const dialog = await dialogReady;
 		await dialog.getByLabel("服务地址").fill(serviceOrigin);
 		await dialog.getByRole("button", { name: "连接" }).click();
@@ -987,10 +1003,10 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	try {
 		started = await launch(profile);
 		const { app } = started;
-		const home = await app.firstWindow();
+		const home = await pickOffline(app);
 		await expect(readyButton(home)).toBeVisible();
 		const dialogReady = app.waitForEvent("window");
-		await choose(started, dataMenu.server);
+		await choose(started, dataMenu.changeServer);
 		const dialog = await dialogReady;
 		await dialog.getByLabel("服务地址").fill(server.url);
 		await dialog.getByRole("button", { name: "连接" }).click();
@@ -1033,6 +1049,66 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	} finally {
 		if (started !== undefined) await close(started);
 		await server.close();
+		await removeProfile(profile);
+	}
+});
+
+test("联网 opens https://pupa-ai.com and the next launch does not ask", async () => {
+	const profile = createProfile("pupa-desktop-e2e-online-");
+	const started = await launch(profile);
+	try {
+		const picker = await started.app.firstWindow();
+		await expect(picker).toHaveTitle("选择模式");
+		await expect(
+			picker.getByRole("button", { name: "只用这台电脑" }),
+		).toBeVisible();
+		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
+		const opened = started.app.waitForEvent("window");
+		await picker.getByRole("button", { name: "联网" }).click();
+		const page = await opened;
+		await expect.poll(() => page.url()).toBe("https://pupa-ai.com/");
+		await expect(page.getByLabel("服务地址")).toHaveCount(0);
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "server", serverUrl: "https://pupa-ai.com" });
+		await close(started);
+		const again = await launch(profile);
+		try {
+			const next = await again.app.firstWindow();
+			await expect.poll(() => next.url()).toBe("https://pupa-ai.com/");
+			await expect(next).not.toHaveTitle("选择模式");
+			await expect(
+				next.getByRole("button", { name: "只用这台电脑" }),
+			).toHaveCount(0);
+			expect(again.app.windows()).toHaveLength(1);
+		} finally {
+			await close(again);
+		}
+	} finally {
+		if (started.child.exitCode === null) await close(started);
+		await removeProfile(profile);
+	}
+});
+
+test("更改服务地址 is available before a service is saved and starts from https://pupa-ai.com", async () => {
+	const profile = createProfile("pupa-desktop-e2e-change-");
+	const started = await launch(profile);
+	try {
+		const page = await pickOffline(started.app);
+		await expect(readyButton(page)).toBeVisible();
+		expect(await menuItem(started, dataMenu.changeServer)).toEqual({
+			checked: false,
+			enabled: true,
+		});
+		const dialogReady = started.app.waitForEvent("window");
+		await choose(started, dataMenu.changeServer);
+		const dialog = await dialogReady;
+		await expect(dialog.getByLabel("服务地址")).toHaveValue(
+			"https://pupa-ai.com",
+		);
+	} finally {
+		await close(started);
 		await removeProfile(profile);
 	}
 });

@@ -3,6 +3,11 @@ import { isLoopbackHostname } from "../runtime/loopback.ts";
 export const unencryptedWarning =
 	"这个地址是明文 HTTP。密码、登录 cookie 和机器令牌会以明文在网络上传输。";
 
+export const defaultCloudOrigin = "https://pupa-ai.com";
+
+export const cloudOrigin = (saved: string | undefined): string =>
+	saved ?? defaultCloudOrigin;
+
 export type ServerAddress =
 	| { ok: true; origin: string; unencrypted: boolean }
 	| { ok: false; message: string };

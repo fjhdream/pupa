@@ -96,7 +96,7 @@ test("widens what the agent may read and reach as the environment says", () => {
 	assert.deepEqual(local.isolation.allowDomains, ["registry.example.com"]);
 });
 
-test("a first launch opens this computer", () => {
+test("opening with nothing remembered uses this computer", () => {
 	assert.deepEqual(dataToOpen(undefined), { data: "this-computer" });
 	assert.equal(asksForServerAddress(undefined), false);
 	assert.equal(asksForServerAddress(undefined, { DATABASE_URL: " " }), false);
