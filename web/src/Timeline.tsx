@@ -11,7 +11,7 @@ import {
 	RefreshIcon,
 	RepeatIcon,
 } from "./icons.tsx";
-import { modelLabels, runsWhere } from "./labels.ts";
+import { modelLabel, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
@@ -106,7 +106,7 @@ const joinText = (member: Member) => {
 		case "human":
 			return `${member.displayName} ${member.role === "owner" ? "创建了交付" : "加入了交付"}`;
 		case "agent":
-			return `${member.displayName} 加入了交付 · ${modelLabels[member.agent.model]} · ${runsWhere(member.agent.host)}`;
+			return `${member.displayName} 加入了交付 · ${modelLabel(member.agent.runner, member.agent.model)} · ${runsWhere(member.agent.host)}`;
 		default: {
 			const _exhaustive: never = member;
 			return _exhaustive;

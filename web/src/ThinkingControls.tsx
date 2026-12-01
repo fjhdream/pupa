@@ -1,4 +1,4 @@
-import type { AgentModel } from "@pupa/contract/events.ts";
+import type { AgentModel, RunnerKind } from "@pupa/contract/events.ts";
 import {
 	type Effort,
 	effortOptions,
@@ -99,13 +99,15 @@ const Choices = ({
 );
 
 export const ThinkingMark = ({
+	runner,
 	model,
 	thinking,
 }: {
+	runner: RunnerKind;
 	model: AgentModel;
 	thinking: Thinking | undefined;
 }) => {
-	const parts = thinkingMarks(model, thinking);
+	const parts = thinkingMarks(model, thinking, runner);
 	if (parts.length === 0) return null;
 	return (
 		<span className="thinking-label">
@@ -145,6 +147,13 @@ export const ThinkingControls = ({
 	const name = useId();
 	if (thinking.runner === "cursor") return null;
 	const toggle = (row: string) => onOpen(open === row ? null : row);
+	if (
+		thinking.runner === "antigravity" &&
+		effortOptions(thinking.runner, model).length === 0 &&
+		notice === null
+	) {
+		return null;
+	}
 	const efforts = effortOptions(thinking.runner, model).map((value) => ({
 		value,
 		label: effortText[value],
@@ -158,6 +167,9 @@ export const ThinkingControls = ({
 				return;
 			case "codex":
 				onChange({ ...thinking, modelReasoningEffort: effort });
+				return;
+			case "antigravity":
+				onChange({ ...thinking, effort });
 				return;
 			default: {
 				const _exhaustive: never = thinking;

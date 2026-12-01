@@ -23,6 +23,9 @@ export const previewImageMentionBlock = (
 		const known = blocked.get(id);
 		if (known !== undefined) return known.hint;
 		const member = members.find((candidate) => candidate.id === id);
+		if (member?.kind === "agent" && member.agent.runner === "antigravity") {
+			return imageSentences.antigravity;
+		}
 		if (member?.kind === "agent" && !seesImages(member.agent.model)) {
 			return imageSentences.model(member.displayName);
 		}

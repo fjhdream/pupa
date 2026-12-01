@@ -1,5 +1,6 @@
 import {
 	type AgentModel,
+	AntigravityModel,
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
@@ -42,7 +43,7 @@ import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
 import {
 	blockedText,
 	defaultNames,
-	modelLabels,
+	modelLabel,
 	quotaLabels,
 	runnerLabels,
 } from "./labels.ts";
@@ -55,12 +56,14 @@ const runnerIcon = {
 	"claude-code": <TerminalIcon />,
 	codex: <TerminalIcon />,
 	cursor: <TerminalIcon />,
+	antigravity: <TerminalIcon />,
 } satisfies Record<RunnerKind, ReactNode>;
 
 const runnerDetail = {
 	"claude-code": "服务器或你的机器都可以",
 	codex: "只能放在你的机器上",
 	cursor: "只能放在你的机器上",
+	antigravity: "只能放在你的机器上",
 } satisfies Record<RunnerKind, string>;
 
 const readyMachines = (state: MachinesState): readonly Machine[] =>
@@ -303,8 +306,24 @@ export const AddAgentDialog = ({
 					}
 				: null;
 		}
-		if (runner !== "cursor" || permissions.runner !== "cursor") return null;
-		const chosen = CursorModel.safeParse(model);
+		if (runner === "cursor" && permissions.runner === "cursor") {
+			const chosen = CursorModel.safeParse(model);
+			return chosen.success
+				? {
+						handle,
+						displayName,
+						runner,
+						model: chosen.data,
+						host: placement,
+						permissions: permissions.permissions,
+						...acceptsRisk,
+					}
+				: null;
+		}
+		if (runner !== "antigravity" || permissions.runner !== "antigravity") {
+			return null;
+		}
+		const chosen = AntigravityModel.safeParse(model);
 		return chosen.success
 			? {
 					handle,
@@ -313,6 +332,7 @@ export const AddAgentDialog = ({
 					model: chosen.data,
 					host: placement,
 					permissions: permissions.permissions,
+					...(thinking.runner === "antigravity" ? { thinking } : {}),
 					...acceptsRisk,
 				}
 			: null;
@@ -421,8 +441,8 @@ export const AddAgentDialog = ({
 						{modelsFor(runner).map((option) => (
 							<option key={option} value={option}>
 								{option === defaultModel[runner]
-									? `${modelLabels[option]}（默认）`
-									: modelLabels[option]}
+									? `${modelLabel(runner, option)}（默认）`
+									: modelLabel(runner, option)}
 							</option>
 						))}
 					</select>
@@ -452,7 +472,8 @@ export const AddAgentDialog = ({
 					)}
 					{canUseServer && !serverAllowed && (
 						<p className="field-hint">
-							Codex 和 Cursor 只能放在你自己的机器上，不能放在服务器上。
+							Codex、Cursor 和 Antigravity CLI
+							只能放在你自己的机器上，不能放在服务器上。
 						</p>
 					)}
 					{myMachines.map((machine) => (

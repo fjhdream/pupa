@@ -8,7 +8,7 @@ import type { MemberId } from "@pupa/contract/ids.ts";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { LaptopIcon, ServerIcon } from "./icons.tsx";
-import { agentBlockLabels, hostLabel, modelLabels } from "./labels.ts";
+import { agentBlockLabels, hostLabel, modelLabel } from "./labels.ts";
 import type { AgentBlock, BlockedAgents } from "./readiness.ts";
 import { ThinkingMark } from "./ThinkingControls.tsx";
 
@@ -89,8 +89,9 @@ const AgentRow = ({
 					<span className="sr-only">运行位置：</span>
 					{hostLabel(agent.agent.host)}
 				</span>
-				<span>{modelLabels[agent.agent.model]}</span>
+				<span>{modelLabel(agent.agent.runner, agent.agent.model)}</span>
 				<ThinkingMark
+					runner={agent.agent.runner}
 					model={agent.agent.model}
 					thinking={agent.agent.thinking}
 				/>
