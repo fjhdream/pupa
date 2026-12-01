@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { serve } from "@hono/node-server";
+import {
+	type Http2Bindings,
+	type HttpBindings,
+	serve,
+} from "@hono/node-server";
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -520,6 +524,7 @@ export const listen = (
 	app: Hono,
 	intercept: (
 		request: Request,
+		env: HttpBindings | Http2Bindings,
 	) => Response | Promise<Response> | undefined = () => undefined,
 	port = 0,
 ) =>
@@ -528,7 +533,7 @@ export const listen = (
 			const server = serve(
 				{
 					fetch: (request, env) =>
-						intercept(request) ?? app.fetch(request, env),
+						intercept(request, env) ?? app.fetch(request, env),
 					hostname: "127.0.0.1",
 					port,
 				},

@@ -161,3 +161,42 @@ export const cloneDatabase = async (sourceUrl: string): Promise<string> => {
 	}
 	return target;
 };
+
+// Locks the events table in SHARE mode, so the server's next insert into it
+// waits until release while reads, a clone included, go on.
+export const holdEvents = async (databaseUrl: string) => {
+	const holder = new pg.Client({ connectionString: databaseUrl });
+	const watcher = new pg.Client({ connectionString: databaseUrl });
+	await holder.connect();
+	await watcher.connect();
+	await holder.query("BEGIN");
+	await holder.query("LOCK TABLE events IN SHARE MODE");
+	return {
+		blocking: async () =>
+			(
+				await watcher.query(
+					"SELECT 1 FROM pg_locks JOIN pg_class ON pg_class.oid = pg_locks.relation WHERE pg_class.relname = 'events' AND NOT pg_locks.granted",
+				)
+			).rows.length > 0,
+		release: async () => {
+			await holder.query("ROLLBACK");
+			await holder.end();
+			await watcher.end();
+		},
+	};
+};
+
+// How many stored events hold this text in their payload.
+export const storedEventsWith = async (databaseUrl: string, text: string) => {
+	const client = new pg.Client({ connectionString: databaseUrl });
+	await client.connect();
+	try {
+		return (
+			await client.query("SELECT 1 FROM events WHERE payload LIKE $1", [
+				`%${text}%`,
+			])
+		).rows.length;
+	} finally {
+		await client.end();
+	}
+};

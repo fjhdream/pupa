@@ -37,6 +37,7 @@ import {
 	MachineOfflineError,
 	MachineRevokedError,
 	type RunRecovery,
+	type RunSink,
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { EventBodies } from "./room.ts";
@@ -193,6 +194,7 @@ export const createRunScheduler = ({
 		agent,
 		trigger,
 		emit,
+		sink,
 		signal,
 	}: {
 		room: RunTarget;
@@ -200,6 +202,7 @@ export const createRunScheduler = ({
 		agent: AgentMember;
 		trigger: Message;
 		emit: (step: RunStep) => void;
+		sink: RunSink;
 		signal: AbortSignal;
 	}): Promise<{ reply: string; seen: SharedContext }> => {
 		const state = room.state();
@@ -320,7 +323,7 @@ export const createRunScheduler = ({
 							agent: taskOf(config, run.thinking),
 							...(attached.length > 0 ? { images: [...attached] } : {}),
 						},
-						emit,
+						sink,
 						signal,
 						recovery,
 						adoptedOf(room, run.id),
@@ -339,6 +342,7 @@ export const createRunScheduler = ({
 		room: RunTarget,
 		run: QueuedRun,
 		signal: AbortSignal,
+		ended: Promise<unknown>,
 	): Promise<{ end: RunEnd; seen: SharedContext }> => {
 		const found = participants(room, run);
 		if (found === undefined) {
@@ -375,6 +379,32 @@ export const createRunScheduler = ({
 					}),
 			);
 		};
+		// The check runs in the append's transaction, so a copy of a batch that
+		// races the first waits for it and then finds it stored.
+		const record = (batch: number, steps: readonly RunStep[]) => {
+			if (!open || signal.aborted) return Promise.resolve();
+			const appending = room.append((state) => {
+				if (batch < (state.runs.get(run.id)?.nextBatch ?? 0)) return [];
+				const bodies: EventBody[] = [];
+				for (const step of steps) {
+					if (recorded > maxStepsPerRun) break;
+					recorded += 1;
+					bodies.push({
+						kind: "run.progress",
+						runId: run.id,
+						step: recorded > maxStepsPerRun ? stepsCut : step,
+						batch,
+					});
+				}
+				return bodies;
+			});
+			writes.push(
+				appending.catch((error: unknown) => {
+					writeError ??= error;
+				}),
+			);
+			return appending;
+		};
 		const settled = (async () => {
 			try {
 				const { reply, seen } = await start({
@@ -382,6 +412,7 @@ export const createRunScheduler = ({
 					run,
 					...found,
 					emit,
+					sink: { record, ended },
 					signal,
 				});
 				return { end: { kind: "replied" as const, reply }, seen };
@@ -496,8 +527,12 @@ export const createRunScheduler = ({
 			await room.append([{ kind: "run.started", runId: run.id }]);
 			log.info("run.started", { deliveryId: room.delivery.id, runId: run.id });
 		}
-		const { end, seen } = await invoke(room, run, signal);
-		await room.append((state) => finishRun(state, run, end, seen));
+		const ended = Promise.withResolvers<unknown>();
+		ended.promise.catch(() => {});
+		const { end, seen } = await invoke(room, run, signal, ended.promise);
+		const finishing = room.append((state) => finishRun(state, run, end, seen));
+		ended.resolve(finishing);
+		await finishing;
 		if (end.kind === "failed") noteRecovery(room, run, end.failure);
 		log.info("run.finished", {
 			deliveryId: room.delivery.id,

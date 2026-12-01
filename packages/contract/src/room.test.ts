@@ -88,6 +88,7 @@ test("folds members, messages, and runs into one ordered stream", () => {
 		triggerMessageId: triggerId,
 		queuedAt: conversation[3]?.at,
 		steps: [{ kind: "note", text: "looking" }],
+		nextBatch: 0,
 		status: {
 			kind: "finished",
 			startedAt: conversation[4]?.at,

@@ -314,7 +314,7 @@ export const machineRoutes = (
 			if (!runId.success) return notFound(c);
 			const body = await parseBody(c, MachineStepsRequest);
 			if (!body.ok) return body.response;
-			return machines.steps(machine.id, runId.data, body.value)
+			return (await machines.steps(machine.id, runId.data, body.value))
 				? c.body(null, 204)
 				: notFound(c);
 		}),
@@ -328,7 +328,7 @@ export const machineRoutes = (
 			if (!runId.success) return notFound(c);
 			const body = await parseBody(c, MachineResultRequest);
 			if (!body.ok) return body.response;
-			return machines.finish(machine.id, runId.data, body.value)
+			return (await machines.finish(machine.id, runId.data, body.value))
 				? c.body(null, 204)
 				: notFound(c);
 		}),

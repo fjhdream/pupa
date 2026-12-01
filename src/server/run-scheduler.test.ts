@@ -731,15 +731,24 @@ test("a restart adopts two runs, and the second still resumes after the machine 
 	await until(() => jobs().length === 1);
 	const first = jobs()[0];
 	if (first?.kind !== "job") return;
-	hub.finish(machineId, first.job.runId, { kind: "replied", reply: "一" });
+	await hub.finish(machineId, first.job.runId, {
+		kind: "replied",
+		reply: "一",
+	});
 	await until(() => jobs().length === 2);
 	const second = jobs()[1];
 	if (second?.kind !== "job") return;
-	hub.finish(machineId, second.job.runId, { kind: "replied", reply: "二" });
+	await hub.finish(machineId, second.job.runId, {
+		kind: "replied",
+		reply: "二",
+	});
 	await until(() => jobs().length === 3);
 	const third = jobs()[2];
 	if (third?.kind !== "job") return;
-	hub.finish(machineId, third.job.runId, { kind: "replied", reply: "三" });
+	await hub.finish(machineId, third.job.runId, {
+		kind: "replied",
+		reply: "三",
+	});
 	await until(
 		() =>
 			target.events.filter((event) => event.kind === "run.finished").length ===
