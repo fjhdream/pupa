@@ -244,7 +244,21 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 			});
 	};
 
-	let running: Awaited<ReturnType<typeof open>>;
+	let running!: Awaited<ReturnType<typeof open>>;
+	let sessionReady = false;
+	app.on("will-quit", (event) => {
+		if (!sessionReady) {
+			process.exit(0);
+		}
+		event.preventDefault();
+		void running.close().then(
+			() => app.exit(0),
+			(error: unknown) => {
+				log.error("desktop.stop_failed", { error });
+				app.exit(1);
+			},
+		);
+	});
 	const startup = startupChoice(
 		remembered,
 		process.env,
@@ -284,6 +298,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	} else {
 		running = await open(startup.choice);
 	}
+	sessionReady = true;
 
 	const currentOrigin = () => new URL(running.url).origin;
 
@@ -373,16 +388,6 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 		return opened;
 	};
 
-	app.on("will-quit", (event) => {
-		event.preventDefault();
-		void running.close().then(
-			() => app.exit(0),
-			(error: unknown) => {
-				log.error("desktop.stop_failed", { error });
-				app.exit(1);
-			},
-		);
-	});
 	// Quitting closes the server, which ends runs as cancelled and releases
 	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());

@@ -1124,8 +1124,13 @@ test("closing 选择模式 without a choice stays on this computer and asks agai
 			const next = await again.app.firstWindow();
 			await expect(next.getByRole("button", { name: "本地" })).toBeVisible();
 			await expect(next.getByRole("button", { name: "联网" })).toBeVisible();
+			await again
+				.evaluate(({ app }) => {
+					app.quit();
+				})
+				.catch(() => {});
 		} finally {
-			await close(again);
+			if (again.child.exitCode === null) again.child.kill("SIGKILL");
 		}
 	} finally {
 		if (started.child.exitCode === null) await close(started);
