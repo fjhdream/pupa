@@ -255,11 +255,11 @@ test("cursor runs cursor-agent when Grok's agent is earlier on PATH", async () =
 	mkdirSync(localBin, { recursive: true });
 	executable(
 		join(grokBin, "agent"),
-		"#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"from grok\"}'\n",
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from grok"}\'\n',
 	);
 	executable(
 		join(localBin, "cursor-agent"),
-		"#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"from cursor-agent\"}'\n",
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from cursor-agent"}\'\n',
 	);
 	try {
 		const reply = await createCursorRunner({
