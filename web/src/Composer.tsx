@@ -1,4 +1,4 @@
-import type { Member } from "@pupa/contract/events.ts";
+import type { AgentMember, Member } from "@pupa/contract/events.ts";
 import {
 	type ClientMessageId,
 	type DeliveryId,
@@ -13,6 +13,13 @@ import {
 	imageSentences,
 	type MessageImage,
 } from "@pupa/contract/images.ts";
+import { parseMentions } from "@pupa/contract/mentions.ts";
+import {
+	concreteThinking,
+	initialThinking,
+	offersThinking,
+	type Thinking,
+} from "@pupa/contract/thinking.ts";
 import {
 	type ClipboardEvent,
 	type DragEvent,
@@ -26,7 +33,7 @@ import {
 } from "react";
 import { Avatar } from "./Avatar.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
-import { draftCanSend, unsentDrafts } from "./composer-draft.ts";
+import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
 import {
 	AlertIcon,
 	CrossIcon,
@@ -46,11 +53,38 @@ import {
 	suggestMembers,
 } from "./mention-query.ts";
 import type { BlockedAgents } from "./readiness.ts";
+import { ThinkingControls, ThinkingMark } from "./ThinkingControls.tsx";
 
 const safariCompositionKeyCode = 229;
 
 const isComposing = (event: KeyboardEvent) =>
 	event.nativeEvent.isComposing || event.keyCode === safariCompositionKeyCode;
+
+const isAgent = (member: Member): member is AgentMember =>
+	member.kind === "agent";
+
+const OnceControl = ({
+	member,
+	thinking,
+	onChange,
+}: {
+	member: AgentMember;
+	thinking: Thinking;
+	onChange: (thinking: Thinking) => void;
+}) => {
+	const [open, setOpen] = useState<string | null>(null);
+	return (
+		<ThinkingControls
+			model={member.agent.model}
+			thinking={thinking}
+			notice={null}
+			open={open}
+			onOpen={setOpen}
+			onChange={onChange}
+			heading={`这一次 · ${member.displayName}`}
+		/>
+	);
+};
 
 const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 	const agent = members.find(
@@ -106,16 +140,55 @@ export const Composer = ({
 		clientMessageId: ClientMessageId;
 		body: string;
 		images: readonly ImageId[];
+		thinking: string;
 	} | null>(null);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
 	const [dragging, setDragging] = useState(false);
+	const [overrides, setOverrides] = useState<ReadonlyMap<MemberId, Thinking>>(
+		() => new Map(),
+	);
 
 	const replace = (next: DraftImage[]) => {
 		drafts.current = next;
 		setDraft(next);
 	};
+
+	const mentioned = parseMentions(text, members).flatMap((id) => {
+		const member = members.find((candidate) => candidate.id === id);
+		return member !== undefined && isAgent(member) ? [member] : [];
+	});
+	const adjustable = mentioned.filter((member) =>
+		offersThinking(member.agent.runner),
+	);
+	const thinkingFor = (member: AgentMember): Thinking =>
+		overrides.get(member.id) ??
+		member.agent.thinking ??
+		initialThinking(member.agent.runner, member.agent.model);
+	const changedThinking = mentioned.flatMap((member) => {
+		if (!offersThinking(member.agent.runner)) return [];
+		const override = overrides.get(member.id);
+		if (override === undefined) return [];
+		const saved = concreteThinking(
+			member.agent.runner,
+			member.agent.model,
+			member.agent.thinking,
+		);
+		const next = concreteThinking(
+			member.agent.runner,
+			member.agent.model,
+			override,
+		);
+		if (
+			saved === undefined ||
+			next === undefined ||
+			JSON.stringify(saved) === JSON.stringify(next)
+		) {
+			return [];
+		}
+		return [{ agentId: member.id, thinking: next }];
+	});
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
@@ -285,18 +358,18 @@ export const Composer = ({
 		setError(null);
 		const images = sent.map((item) => item.image.id);
 		const last = unsent.current;
+		const thinking = JSON.stringify(changedThinking);
 		const clientMessageId =
-			last !== null &&
-			last.body === body &&
-			last.images.join() === images.join()
+			last !== null && sameRetry(last, { body, images, thinking })
 				? last.clientMessageId
 				: newId.clientMessage();
-		unsent.current = { clientMessageId, body, images };
+		unsent.current = { clientMessageId, body, images, thinking };
 		let result: Awaited<ReturnType<typeof api.postMessage>>;
 		try {
 			result = await api.postMessage(deliveryId, {
 				body,
 				...(images.length > 0 ? { images } : {}),
+				...(changedThinking.length > 0 ? { thinking: changedThinking } : {}),
 				clientMessageId,
 			});
 		} finally {
@@ -307,6 +380,7 @@ export const Composer = ({
 			setError(result.error);
 			return;
 		}
+		setOverrides(new Map());
 		unsent.current = null;
 		const sentKeys = new Set(sent.map((item) => item.key));
 		for (const item of drafts.current) {
@@ -433,7 +507,13 @@ export const Composer = ({
 											@{member.handle}
 										</span>
 										{member.kind === "agent" && (
-											<span className="badge">Agent</span>
+											<>
+												<span className="badge">Agent</span>
+												<ThinkingMark
+													model={member.agent.model}
+													thinking={member.agent.thinking}
+												/>
+											</>
 										)}
 									</div>
 								))}
@@ -451,6 +531,24 @@ export const Composer = ({
 								))}
 							</ul>
 						)}
+					</div>
+				)}
+				{adjustable.length > 0 && (
+					<div className="mention-once">
+						{adjustable.map((member) => (
+							<OnceControl
+								key={member.id}
+								member={member}
+								thinking={thinkingFor(member)}
+								onChange={(next) =>
+									setOverrides((current) => {
+										const copy = new Map(current);
+										copy.set(member.id, next);
+										return copy;
+									})
+								}
+							/>
+						))}
 					</div>
 				)}
 				<div className="composer-box" data-drop={dragging ? "true" : undefined}>

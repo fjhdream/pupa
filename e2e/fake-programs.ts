@@ -66,7 +66,13 @@ export const fakePrograms = {
 	],
 	agent: [
 		{ argv: ["--version"], stdout: ["2026.01.20-e2e"] },
-		{ argv: ["status"], stdout: ["Not logged in. Run agent login"], code: 1 },
+		process.env.PUPA_E2E_CURSOR_LOGGED_IN === "1"
+			? { argv: ["status"], stdout: [JSON.stringify({ loggedIn: true })] }
+			: {
+					argv: ["status"],
+					stdout: ["Not logged in. Run agent login"],
+					code: 1,
+				},
 	],
 } satisfies Record<string, readonly Answer[]>;
 

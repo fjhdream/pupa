@@ -19,6 +19,7 @@ import {
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
+import { offersThinking } from "../../packages/contract/src/thinking.ts";
 import {
 	contractHeader,
 	contractVersion,
@@ -466,6 +467,10 @@ export const runMachine = async ({
 					workspaceDir: job.workspaceDir,
 					model: job.agent.model,
 					permissions: runPermissions(job.agent),
+					...(offersThinking(job.agent.runner) &&
+					job.agent.thinking?.runner === job.agent.runner
+						? { thinking: job.agent.thinking }
+						: {}),
 					signal: jobSignal,
 					...(staged === undefined ? {} : { images: staged.images }),
 				},

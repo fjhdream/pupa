@@ -28,6 +28,12 @@ import {
 	CursorPermissions,
 } from "./permissions.ts";
 import { pathOf, route } from "./route.ts";
+import {
+	ClaudeThinking,
+	CodexThinking,
+	CursorThinking,
+	Thinking,
+} from "./thinking.ts";
 
 export const Email = z
 	.string()
@@ -149,6 +155,7 @@ export const AddAgentRequest = z.union([
 		model: ClaudeModel,
 		host: AgentPlacement,
 		permissions: ClaudePermissions.optional(),
+		thinking: ClaudeThinking.optional(),
 	}),
 	z.object({
 		...addAgentFields,
@@ -156,6 +163,7 @@ export const AddAgentRequest = z.union([
 		model: CodexModel,
 		host: machinePlacement,
 		permissions: CodexPermissions.optional(),
+		thinking: CodexThinking.optional(),
 	}),
 	z.object({
 		...addAgentFields,
@@ -163,6 +171,7 @@ export const AddAgentRequest = z.union([
 		model: CursorModel,
 		host: machinePlacement,
 		permissions: CursorPermissions.optional(),
+		thinking: CursorThinking.optional(),
 	}),
 	z
 		.object({
@@ -181,6 +190,17 @@ export const PostMessageRequest = z
 	.object({
 		body: z.string().trim().max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		// Present only when this assignment changes that agent's saved value.
+		// Absent entries keep the agent's saved thinking, or the verified
+		// official default, on the queued run. It does not change the agent.
+		thinking: z
+			.array(
+				z.object({
+					agentId: MemberId,
+					thinking: Thinking,
+				}),
+			)
+			.optional(),
 		// Since web contract 1.7.0. The page picks it once per message and sends
 		// it again with each retry. The server stores one message per author and
 		// ID in a room, and answers a repeat with the first post's message.

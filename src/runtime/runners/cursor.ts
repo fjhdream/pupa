@@ -170,6 +170,13 @@ export const createCursorTranscript = () => {
 	};
 };
 
+// This version does not show or save Cursor effort or Fast, and it does
+// not pass them. The run passes only the base model id. A later version
+// can pass them with an official model id. Do not invent a hyphen or
+// bracket id, and do not add a separate flag.
+export const cursorModelArgument = (model: RunRequest["model"]): string =>
+	model;
+
 export const cursorArgs = (request: RunRequest): string[] => {
 	const permissions = cursorPermissionsOf(request.permissions);
 	return [
@@ -180,7 +187,7 @@ export const cursorArgs = (request: RunRequest): string[] => {
 		permissions.sandbox,
 		...(permissions.force ? ["--force"] : []),
 		"--model",
-		request.model,
+		cursorModelArgument(request.model),
 		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
 	];
 };

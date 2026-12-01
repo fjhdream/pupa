@@ -124,6 +124,13 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"invalid_request",
 				"Confirm that everyone who can mention this agent, including people who join later, may use the loosened limits.",
 			);
+		case "thinking_mismatch":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"The thinking settings do not match this program and model.",
+			);
 		case "already_member":
 			return fail(
 				c,

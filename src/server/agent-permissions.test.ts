@@ -50,6 +50,11 @@ test("adding an agent stores today's flags when permissions are omitted", async 
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
 		permissions: defaultClaudePermissions,
+		thinking: {
+			runner: "claude-code",
+			effort: "medium",
+			ultracode: false,
+		},
 	});
 });
 

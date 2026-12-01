@@ -139,6 +139,11 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 				allowDomains: [],
 				allowEnv: [],
 			},
+			thinking: {
+				runner: "claude-code",
+				effort: "medium",
+				ultracode: false,
+			},
 		},
 	});
 	assert.ok(request?.kind === "message.posted");
@@ -153,6 +158,11 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 		id: queued.run.id,
 		agentId,
 		triggerMessageId: messageId,
+		thinking: {
+			runner: "claude-code",
+			effort: "medium",
+			ultracode: false,
+		},
 	});
 	assert.ok(runStarted?.kind === "run.started");
 	assert.equal(runStarted.runId, queued.run.id);

@@ -34,6 +34,11 @@ import {
 	type RoomState,
 	type Run,
 } from "../../packages/contract/src/room.ts";
+import {
+	concreteThinking,
+	offersThinking,
+	type Thinking,
+} from "../../packages/contract/src/thinking.ts";
 import type {
 	AddAgentRequest,
 	ContextBase,
@@ -53,6 +58,7 @@ export type Rejection =
 	| { kind: "program_not_ready"; hint: string }
 	| { kind: "handle_taken"; handle: Handle }
 	| { kind: "risk_unconfirmed" }
+	| { kind: "thinking_mismatch" }
 	| { kind: "already_member"; email: Email }
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "wrong_account" }
@@ -287,9 +293,59 @@ export const addAgent = (
 	if (state.members.some((member) => member.handle === request.handle)) {
 		return reject({ kind: "handle_taken", handle: request.handle });
 	}
+	if (request.runner === "cursor") {
+		const resolved = runPermissions({
+			runner: "cursor",
+			permissions: request.permissions,
+		});
+		const id = newId.member();
+		const agent = AgentConfig.safeParse({
+			runner: resolved.runner,
+			model: request.model,
+			host: placed.host,
+			permissions: {
+				sandbox: resolved.sandbox,
+				force: resolved.force,
+			},
+		});
+		if (!agent.success) {
+			return reject({
+				kind: "admin_only",
+				action: "place Codex or Cursor on the server",
+			});
+		}
+		if (loosensAccess(resolved) && request.acceptsRisk !== true) {
+			return reject({ kind: "risk_unconfirmed" });
+		}
+		return {
+			ok: true,
+			id,
+			events: [
+				{
+					kind: "member.joined",
+					member: {
+						id,
+						kind: "agent",
+						handle: request.handle,
+						displayName: request.displayName,
+						agent: agent.data,
+					},
+				},
+			],
+		};
+	}
+	const thinking = concreteThinking(
+		request.runner,
+		request.model,
+		"thinking" in request ? request.thinking : undefined,
+	);
+	if (thinking === undefined) return reject({ kind: "thinking_mismatch" });
 	const built = (() => {
 		switch (request.runner) {
 			case "claude-code": {
+				if (thinking.runner !== "claude-code") {
+					return reject({ kind: "thinking_mismatch" });
+				}
 				const resolved = runPermissions({
 					runner: "claude-code",
 					permissions: request.permissions,
@@ -307,10 +363,14 @@ export const addAgent = (
 							allowDomains: resolved.allowDomains,
 							allowEnv: resolved.allowEnv,
 						},
+						thinking,
 					},
 				};
 			}
 			case "codex": {
+				if (thinking.runner !== "codex") {
+					return reject({ kind: "thinking_mismatch" });
+				}
 				const resolved = runPermissions({
 					runner: "codex",
 					permissions: request.permissions,
@@ -325,24 +385,7 @@ export const addAgent = (
 							askForApproval: resolved.askForApproval,
 							sandbox: resolved.sandbox,
 						},
-					},
-				};
-			}
-			case "cursor": {
-				const resolved = runPermissions({
-					runner: "cursor",
-					permissions: request.permissions,
-				});
-				return {
-					loosened: loosensAccess(resolved),
-					agent: {
-						runner: resolved.runner,
-						model: request.model,
-						host: placed.host,
-						permissions: {
-							sandbox: resolved.sandbox,
-							force: resolved.force,
-						},
+						thinking,
 					},
 				};
 			}
@@ -352,6 +395,7 @@ export const addAgent = (
 			}
 		}
 	})();
+	if ("ok" in built) return built;
 	if (built.loosened && request.acceptsRisk !== true) {
 		return reject({ kind: "risk_unconfirmed" });
 	}
@@ -392,23 +436,77 @@ const contextEvent = (
 	return [{ kind: "context.patched", authorId, patches: [...patches] }];
 };
 
+const runThinking = (
+	state: RoomState,
+	agentId: MemberId,
+	sent: readonly { agentId: MemberId; thinking: Thinking }[],
+): Thinking | undefined => {
+	const member = state.members.find((candidate) => candidate.id === agentId);
+	if (member?.kind !== "agent") return undefined;
+	const chosen = sent.findLast((item) => item.agentId === agentId)?.thinking;
+	return concreteThinking(
+		member.agent.runner,
+		member.agent.model,
+		chosen ?? member.agent.thinking,
+	);
+};
+
 export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
 	body: string,
 	images: readonly MessageImage[] = [],
+	thinking: readonly { agentId: MemberId; thinking: Thinking }[] = [],
 	id: MessageId = newId.message(),
-): { ok: true; id: MessageId; events: EventBody[] } | { ok: false } => {
+):
+	| { ok: true; id: MessageId; events: EventBody[] }
+	| { ok: false; reason: "context" | "thinking" } => {
 	const requested = agreementPatchesIn(body);
 	if (requested.length > 0 && !applyContext(state.context, requested).ok) {
-		return { ok: false };
+		return { ok: false, reason: "context" };
 	}
 	const mentions = parseMentions(body, state.members);
-	const agentIds = new Set(
-		state.members
-			.filter((member) => member.kind === "agent")
-			.map((member) => member.id),
+	const agentIds = mentions.filter((memberId) =>
+		state.members.some(
+			(member) => member.id === memberId && member.kind === "agent",
+		),
 	);
+	const queued =
+		body.length === 0
+			? []
+			: agentIds.map((agentId) => {
+					const member = state.members.find(
+						(candidate) => candidate.id === agentId,
+					);
+					if (
+						member?.kind === "agent" &&
+						!offersThinking(member.agent.runner)
+					) {
+						return {
+							kind: "run.queued" as const,
+							run: {
+								id: newId.run(),
+								agentId,
+								triggerMessageId: id,
+							},
+						};
+					}
+					const snapshot = runThinking(state, agentId, thinking);
+					return snapshot === undefined
+						? undefined
+						: {
+								kind: "run.queued" as const,
+								run: {
+									id: newId.run(),
+									agentId,
+									triggerMessageId: id,
+									thinking: snapshot,
+								},
+							};
+				});
+	if (queued.some((event) => event === undefined)) {
+		return { ok: false, reason: "thinking" };
+	}
 	return {
 		ok: true,
 		id,
@@ -424,16 +522,7 @@ export const postMessage = (
 				},
 			},
 			...contextEvent(state, by.id, agreementPatchesIn(body)),
-			...(body.length === 0
-				? []
-				: mentions
-						.filter((memberId) => agentIds.has(memberId))
-						.map(
-							(agentId): EventBody => ({
-								kind: "run.queued",
-								run: { id: newId.run(), agentId, triggerMessageId: id },
-							}),
-						)),
+			...queued.flatMap((event) => (event === undefined ? [] : [event])),
 		],
 	};
 };
@@ -582,6 +671,7 @@ export type RecoveredRun = {
 	id: Run["id"];
 	agentId: Run["agentId"];
 	triggerMessageId: Run["triggerMessageId"];
+	thinking?: Run["thinking"];
 };
 
 export type RecoveryPlan = {
@@ -652,6 +742,7 @@ export const planRecovery = (
 			id: run.id,
 			agentId: run.agentId,
 			triggerMessageId: run.triggerMessageId,
+			...(run.thinking === undefined ? {} : { thinking: run.thinking }),
 		});
 		if (!noted.has(host.machineId)) {
 			noted.add(host.machineId);

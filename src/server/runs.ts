@@ -137,7 +137,10 @@ export const createRunScheduler = ({
 	const queues = new Map<MemberId, Promise<unknown>>();
 	const inflight = new Set<Promise<void>>();
 
-	const taskOf = (config: AgentMember["agent"]): MachineJob["agent"] => {
+	const taskOf = (
+		config: AgentMember["agent"],
+		thinking: QueuedRun["thinking"],
+	): MachineJob["agent"] => {
 		switch (config.runner) {
 			case "claude-code": {
 				const permissions = runPermissions(config);
@@ -151,6 +154,7 @@ export const createRunScheduler = ({
 						allowDomains: permissions.allowDomains,
 						allowEnv: permissions.allowEnv,
 					},
+					...(thinking?.runner === "claude-code" ? { thinking } : {}),
 				};
 			}
 			case "codex": {
@@ -162,6 +166,7 @@ export const createRunScheduler = ({
 						askForApproval: permissions.askForApproval,
 						sandbox: permissions.sandbox,
 					},
+					...(thinking?.runner === "codex" ? { thinking } : {}),
 				};
 			}
 			case "cursor": {
@@ -244,6 +249,9 @@ export const createRunScheduler = ({
 									model: config.model,
 									signal,
 									permissions: runPermissions(config),
+									...(run.thinking?.runner === config.runner
+										? { thinking: run.thinking }
+										: {}),
 									...(staged === undefined ? {} : { images: staged.images }),
 								},
 								emit,
@@ -309,7 +317,7 @@ export const createRunScheduler = ({
 							runId: run.id,
 							...prompt,
 							workspaceDir: room.delivery.workspaceDir,
-							agent: taskOf(config),
+							agent: taskOf(config, run.thinking),
 							...(attached.length > 0 ? { images: [...attached] } : {}),
 						},
 						emit,

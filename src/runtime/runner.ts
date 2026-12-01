@@ -4,6 +4,7 @@ import type {
 } from "../../packages/contract/src/events.ts";
 import type { ImageMediaType } from "../../packages/contract/src/images.ts";
 import type { RunPermissions } from "../../packages/contract/src/permissions.ts";
+import type { Thinking } from "../../packages/contract/src/thinking.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
 
@@ -21,6 +22,7 @@ export type RunRequest = {
 	model: AgentModel;
 	signal: AbortSignal;
 	permissions?: RunPermissions;
+	thinking?: Thinking;
 	images?: readonly RunImage[];
 };
 export type AgentRunner = (

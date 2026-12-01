@@ -18,6 +18,7 @@ import {
 	cursorPermissionsDefault,
 } from "./permissions.ts";
 import { pathOf, route } from "./route.ts";
+import { ClaudeThinking, CodexThinking, CursorThinking } from "./thinking.ts";
 
 export const MachineToken = z
 	.string()
@@ -62,16 +63,19 @@ export const MachineJob = z.object({
 			runner: z.literal("claude-code"),
 			model: ClaudeModel,
 			permissions: ClaudePermissions.default(claudePermissionsDefault),
+			thinking: ClaudeThinking.optional(),
 		}),
 		z.object({
 			runner: z.literal("codex"),
 			model: CodexModel,
 			permissions: CodexPermissions.default(codexPermissionsDefault),
+			thinking: CodexThinking.optional(),
 		}),
 		z.object({
 			runner: z.literal("cursor"),
 			model: CursorModel,
 			permissions: CursorPermissions.default(cursorPermissionsDefault),
+			thinking: CursorThinking.optional(),
 		}),
 	]),
 	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),

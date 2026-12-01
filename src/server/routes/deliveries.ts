@@ -29,6 +29,7 @@ import {
 	type MachinePresence,
 } from "../../../packages/contract/src/programs.ts";
 import { humanOf } from "../../../packages/contract/src/room.ts";
+import { offersThinking } from "../../../packages/contract/src/thinking.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -91,7 +92,7 @@ type Seat = {
 // the ID stays free for the post sent again.
 class PostRefused extends Error {
 	override name = "PostRefused";
-	readonly reason: "bound" | "missing" | "patch";
+	readonly reason: "bound" | "missing" | "patch" | "thinking";
 
 	constructor(reason: PostRefused["reason"]) {
 		super(`The post was refused: ${reason}.`);
@@ -466,9 +467,14 @@ export const deliveryRoutes = (
 							member,
 							body,
 							images,
+							request.thinking ?? [],
 							id,
 						);
-						if (!decision.ok) throw new PostRefused("patch");
+						if (!decision.ok) {
+							throw new PostRefused(
+								decision.reason === "thinking" ? "thinking" : "patch",
+							);
+						}
 						await room.append(decision.events);
 						return decision;
 					})
@@ -485,6 +491,14 @@ export const deliveryRoutes = (
 					);
 				}
 				if (outcome === "missing") return notFound(c);
+				if (outcome === "thinking") {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"The thinking settings do not match this program and model.",
+					);
+				}
 				if (outcome === "patch") {
 					return fail(
 						c,
@@ -600,6 +614,10 @@ export const deliveryRoutes = (
 							id: newId.run(),
 							agentId: run.agentId,
 							triggerMessageId: run.triggerMessageId,
+							...(!offersThinking(agent.agent.runner) ||
+							run.thinking === undefined
+								? {}
+								: { thinking: run.thinking }),
 						},
 					},
 				];

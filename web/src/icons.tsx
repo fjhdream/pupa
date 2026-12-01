@@ -79,6 +79,25 @@ export const ArrowDownIcon = () => (
 	</Icon>
 );
 
+export const GaugeIcon = () => (
+	<Icon>
+		<path d="M3.2 11a4.8 4.8 0 1 1 9.6 0" />
+		<path d="M8 11 10.6 7.2" />
+	</Icon>
+);
+
+export const BoltIcon = () => (
+	<Icon>
+		<path d="M9.2 2.5 4.5 9h3.2L6.8 13.5 11.5 7H8.3z" />
+	</Icon>
+);
+
+export const BracketsIcon = () => (
+	<Icon>
+		<path d="M6 4.5 3.5 8 6 11.5M10 4.5 12.5 8 10 11.5" />
+	</Icon>
+);
+
 export const UserPlusIcon = () => (
 	<Icon>
 		<circle cx="6.5" cy="5.5" r="2.5" />

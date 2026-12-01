@@ -220,6 +220,7 @@ const sessionSettings = (
 	privateDir: string | undefined,
 	env: NodeJS.ProcessEnv,
 	allowOutside: boolean,
+	ultracode: boolean,
 ) => {
 	const interpreter = selectHookExecutable({
 		execPath: process.execPath,
@@ -233,6 +234,7 @@ const sessionSettings = (
 	}
 	return {
 		disableClaudeAiConnectors: true,
+		...(ultracode ? { ultracode: true } : {}),
 		sandbox: {
 			...sandbox,
 			filesystem: {
@@ -294,6 +296,7 @@ const claudeArgs = (
 	appendFile: string | undefined,
 	permissions: ClaudePermissions,
 	withImages: boolean,
+	effort: string | undefined,
 ): string[] => [
 	"--print",
 	"--output-format",
@@ -316,6 +319,7 @@ const claudeArgs = (
 	agentTools.join(","),
 	"--model",
 	model,
+	...(effort === undefined ? [] : ["--effort", effort]),
 	"--settings",
 	settings,
 	...(appendFile === undefined
@@ -351,6 +355,8 @@ const prepareLaunch = (
 		}
 		const home = realpathSync.native(homedir());
 		const permissions = claudePermissionsOf(request.permissions);
+		const thinking =
+			request.thinking?.runner === "claude-code" ? request.thinking : undefined;
 		const bypass = permissions.permissionMode === "bypassPermissions";
 		const sandbox = sandboxFor({
 			workspaceDir: workspace,
@@ -367,7 +373,14 @@ const prepareLaunch = (
 		writeFileSync(
 			settingsFile,
 			JSON.stringify(
-				sessionSettings(sandbox, workspace, privateDir, env, bypass),
+				sessionSettings(
+					sandbox,
+					workspace,
+					privateDir,
+					env,
+					bypass,
+					thinking?.ultracode === true,
+				),
 			),
 			{ mode: 0o600 },
 		);
@@ -379,6 +392,7 @@ const prepareLaunch = (
 				appendFile,
 				permissions,
 				images.length > 0,
+				thinking?.effort ?? undefined,
 			),
 			cwd: workspace,
 			input:
