@@ -140,6 +140,17 @@ const choose = ({ app }: Launched, id: string) =>
 		Menu.getApplicationMenu()?.getMenuItemById(id)?.click();
 	}, id);
 
+const openedServerUrl = (app: ElectronApplication) =>
+	app.evaluate(({ BrowserWindow }) => {
+		const win = BrowserWindow.getAllWindows().find(
+			(candidate) =>
+				!candidate.isDestroyed() &&
+				!candidate.isModal() &&
+				candidate.getTitle() !== "选择模式",
+		);
+		return win?.webContents.getURL() ?? "";
+	});
+
 const httpOrigin = (page: Page) => {
 	try {
 		const origin = new URL(page.url()).origin;
@@ -1067,7 +1078,9 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 		const opened = started.app.waitForEvent("window");
 		await picker.getByRole("button", { name: "联网" }).click();
 		const page = await opened;
-		await expect.poll(() => page.url()).toBe("https://pupa-ai.com/");
+		await expect
+			.poll(() => openedServerUrl(started.app))
+			.toBe("https://pupa-ai.com/");
 		await expect(page.getByLabel("服务地址")).toHaveCount(0);
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
@@ -1076,7 +1089,9 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 		const again = await launch(profile);
 		try {
 			const next = await again.app.firstWindow();
-			await expect.poll(() => next.url()).toBe("https://pupa-ai.com/");
+			await expect
+				.poll(() => openedServerUrl(again.app))
+				.toBe("https://pupa-ai.com/");
 			await expect(next).not.toHaveTitle("选择模式");
 			await expect(
 				next.getByRole("button", { name: "只用这台电脑" }),
