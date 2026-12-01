@@ -29,6 +29,7 @@ import {
 import { parseServerUrl } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
+import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
 
 const fileLogger = (path: string): Logger =>
 	createLogger((line) => {
@@ -121,17 +122,31 @@ const openWindow = (
 	return win;
 };
 
-type DesktopOptions = {
+export type DesktopOptions = {
 	// Run agents on this computer, for the server and for its machine.
 	runners: (isolation: Isolation) => Runners;
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
+	update?: DesktopUpdateOptions | false;
 };
 
 const choiceKey = (choice: OpenChoice) =>
 	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
 
-const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
+const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
+	const parent =
+		BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	return parent !== undefined && !parent.isDestroyed()
+		? dialog.showMessageBox(parent, options)
+		: dialog.showMessageBox(options);
+};
+
+const startDesktop = async ({
+	runners,
+	probe,
+	show,
+	update,
+}: DesktopOptions) => {
 	// The legacy address dialog can be the only window. Without this, closing
 	// it quits the app before this computer's own window exists.
 	app.on("window-all-closed", () => {});
@@ -149,10 +164,98 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 	let keptServerUrl = remembered?.serverUrl;
 	let switching = false;
 	let asking = false;
+	let quitting = false;
+	let manualCheckDialog: Promise<void> | undefined;
 	let remoteFollow:
 		| { reconnectNeeded(): boolean; reconnect(): boolean }
 		| undefined;
 	let refreshMenu = () => {};
+
+	const updater =
+		update === false
+			? undefined
+			: createDesktopUpdater({
+					currentVersion: update?.currentVersion ?? app.getVersion(),
+					arch: update?.arch,
+					platform: update?.platform,
+					isPackaged: update?.isPackaged ?? app.isPackaged,
+					execPath: update?.execPath,
+					bundlePath: update?.bundlePath,
+					updateUrl: update?.updateUrl,
+					env: update?.env ?? process.env,
+					ghCommand: update?.ghCommand,
+					ghTimeoutMs: update?.ghTimeoutMs,
+					fetch: update?.fetch,
+					initialDelayMs: update?.initialDelayMs,
+					intervalMs: update?.intervalMs,
+					parentPid: update?.parentPid,
+					log,
+					onChange: () => refreshMenu(),
+				});
+
+	const autoCheckEnabled =
+		updater !== undefined &&
+		(update !== false && update?.enabled !== undefined
+			? update.enabled
+			: (update !== false && update?.bundlePath !== undefined) ||
+				(update !== false && update?.isPackaged !== undefined
+					? update.isPackaged
+					: app.isPackaged));
+
+	const installUpdateAndRestart = () => {
+		if (updater?.markRelaunchOnQuit()) {
+			app.quit();
+		}
+	};
+
+	const checkForUpdatesManually = () => {
+		if (updater === undefined || quitting) return Promise.resolve();
+		if (manualCheckDialog !== undefined) return manualCheckDialog;
+		manualCheckDialog = (async () => {
+			const outcome = await updater.check();
+			if (quitting) return;
+			switch (outcome.kind) {
+				case "up-to-date": {
+					await showWindowMessageBox({
+						type: "info",
+						message: "已经是最新版本",
+						detail: `当前运行的 Pupa v${outcome.currentVersion} 已是最新版本。`,
+						buttons: ["好"],
+					});
+					return;
+				}
+				case "ready": {
+					const { response } = await showWindowMessageBox({
+						type: "info",
+						message: `Pupa v${outcome.version} 已准备好安装`,
+						detail:
+							"重启后将替换为新版本。如果现在不重启，退出 Pupa 时也会完成更新。",
+						buttons: ["立即重启", "稍后"],
+						defaultId: 0,
+						cancelId: 1,
+					});
+					if (response === 0 && !quitting) installUpdateAndRestart();
+					return;
+				}
+				case "error": {
+					await showWindowMessageBox({
+						type: "warning",
+						message: "检查更新失败",
+						detail: outcome.message,
+						buttons: ["好"],
+					});
+					return;
+				}
+				default: {
+					const unreachable: never = outcome;
+					return unreachable;
+				}
+			}
+		})().finally(() => {
+			manualCheckDialog = undefined;
+		});
+		return manualCheckDialog;
+	};
 
 	const noteUnencrypted = (choice: OpenChoice) => {
 		if (choice.data !== "server") return;
@@ -264,6 +367,15 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 					void switchTo({ data: "this-computer" });
 				},
 				changeServer: () => void useServer(true),
+				...(updater === undefined
+					? {}
+					: {
+							update: {
+								state: updater.state(),
+								checkForUpdates: () => void checkForUpdatesManually(),
+								installUpdate: installUpdateAndRestart,
+							},
+						}),
 			}),
 		);
 	refreshMenu = () => showMenu();
@@ -330,10 +442,17 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 
 	app.on("will-quit", (event) => {
 		event.preventDefault();
+		if (quitting) return;
+		quitting = true;
+		updater?.stop();
 		void running.close().then(
-			() => app.exit(0),
+			() => {
+				updater?.applyStagedOnExit();
+				app.exit(0);
+			},
 			(error: unknown) => {
 				log.error("desktop.stop_failed", { error });
+				updater?.applyStagedOnExit();
 				app.exit(1);
 			},
 		);
@@ -346,6 +465,7 @@ const startDesktop = async ({ runners, probe, show }: DesktopOptions) => {
 
 	void app.whenReady().then(() => {
 		showMenu();
+		if (autoCheckEnabled) updater?.startSchedule();
 		denyPermissions(session.defaultSession);
 		app.on("activate", present);
 		present();
