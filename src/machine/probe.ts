@@ -69,6 +69,11 @@ const specs = {
 		versionArgs: ["--version"],
 		authArgs: ["status"],
 	},
+	antigravity: {
+		command: "agy",
+		versionArgs: ["--version"],
+		authArgs: ["models"],
+	},
 } as const satisfies Record<RunnerKind, Spec>;
 
 const hints = {
@@ -96,6 +101,18 @@ const hints = {
 		unknown: "没能确认 Cursor 是否已登录。请先登录，然后重新连接这台机器。",
 		timeout: "检查 Cursor 超时了。请确认命令 agent 能直接运行，然后重新连接。",
 		broken: "Cursor 没有正常响应。请确认命令 agent 能直接运行，然后重新连接。",
+	},
+	antigravity: {
+		missing:
+			"没有安装 Antigravity CLI。请先安装 Antigravity CLI（命令 agy），然后重新连接这台机器。",
+		login:
+			"Antigravity CLI 还没登录。请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
+		unknown:
+			"没能确认 Antigravity CLI 是否已登录。请先登录，然后重新连接这台机器。",
+		timeout:
+			"检查 Antigravity CLI 超时了。请确认命令 agy 能直接运行，然后重新连接。",
+		broken:
+			"Antigravity CLI 没有正常响应。请确认命令 agy 能直接运行，然后重新连接。",
 	},
 } as const satisfies Record<
 	RunnerKind,
@@ -202,6 +219,22 @@ const loginSignal = (
 		return "no";
 	}
 	if (outcome.code === 0 && /logged in/i.test(text)) return "yes";
+	return "unknown";
+};
+
+// `agy models` prints `slug<TAB>label` when it can list models. Exit 0 alone
+// is not logged in. The sign-in sentence is specific to this CLI.
+const antigravityModelRow = /^[^\t\r\n]+\t\S[^\r\n]*$/m;
+
+const antigravitySignal = (
+	outcome: Extract<ProbeOutcome, { kind: "exited" }>,
+): "yes" | "no" | "unknown" => {
+	if (outcome.code === 0) {
+		return antigravityModelRow.test(outcome.stdout) ? "yes" : "unknown";
+	}
+	const text = `${outcome.stderr}\n${outcome.stdout}`;
+	if (text.includes("Please sign in to view available models")) return "no";
+	if (/GEMINI_API_KEY/.test(text) && /not set/i.test(text)) return "no";
 	return "unknown";
 };
 
@@ -389,7 +422,8 @@ const probeOne = async (
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") return notReady(runner, true, "timeout");
-	const signalOf = loginSignal(auth);
+	const signalOf =
+		runner === "antigravity" ? antigravitySignal(auth) : loginSignal(auth);
 	if (signalOf === "yes") {
 		return { installed: true, loggedIn: true, hint: null };
 	}
@@ -406,6 +440,7 @@ export const probePrograms = async (
 		"claude-code": missingProbe("claude-code"),
 		codex: missingProbe("codex"),
 		cursor: missingProbe("cursor"),
+		antigravity: missingProbe("antigravity"),
 	};
 	const env = options?.env ?? process.env;
 	await Promise.all(
