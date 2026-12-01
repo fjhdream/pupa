@@ -259,7 +259,7 @@ test("this computer is connected by itself with its programs ready, and no other
 			.getByRole("list", { name: "连接状态" })
 			.getByRole("listitem")
 			.filter({ hasText: name });
-	for (const name of ["Claude Code", "Codex", "Cursor"]) {
+	for (const name of ["Claude Code", "Codex", "Cursor", "Antigravity CLI"]) {
 		await expect(program(name)).toContainText("可用");
 		await expect(program(name)).not.toContainText("还不能用");
 	}
@@ -352,6 +352,43 @@ test("adding an agent shows the thinking rows and the saved label in the member 
 	await expect(
 		label.locator('path[d="M3.2 11a4.8 4.8 0 1 1 9.6 0"]'),
 	).toHaveCount(1);
+});
+
+test("adding Antigravity CLI saves --mode auto on this computer", async () => {
+	await window.goto(origin);
+	await createDeliveryHere(window, "Antigravity");
+	await window
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const dialog = window.getByRole("dialog", { name: "添加 Agent" });
+	await dialog
+		.getByRole("radio", { name: "Antigravity CLI", exact: true })
+		.check();
+	const here = dialog.getByRole("radio", { name: computerName, exact: true });
+	await expect(here).toBeChecked();
+	await expect(here).toHaveAccessibleDescription(/在线.*可以正常使用/);
+	await expect(dialog.getByRole("radio", { name: "服务器" })).toHaveCount(0);
+	await expect(dialog.getByText(/我同意交付里的所有人/)).toHaveCount(0);
+	await expect(dialog.getByLabel("名称")).toHaveValue("Antigravity");
+	const permissions = dialog.getByRole("group", { name: "运行权限" });
+	await expect(
+		permissions.getByRole("button", { name: /--mode/ }),
+	).toContainText("auto");
+	await dialog.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(
+		timeline(window).getByText("Antigravity 加入了交付"),
+	).toContainText(`Gemini 4 Hydrogen · 在「${computerName}」上运行`);
+	await window.getByRole("button", { name: /^成员（/ }).click();
+	const member = window
+		.getByRole("dialog", { name: "成员" })
+		.getByRole("list", { name: "Agent" })
+		.getByRole("listitem")
+		.filter({ hasText: "@antigravity" });
+	await expect(member).toContainText("Antigravity");
+	await expect(member).toContainText("Gemini 4 Hydrogen");
+	await expect(member).toContainText(computerName);
 });
 
 test("the account menu shows the person's name, their machine and the theme, and no sign-out, password or users", async () => {
