@@ -45,6 +45,7 @@ const run = (status: RunStatus): Run => ({
 	triggerMessageId: newId.message(),
 	queuedAt: "2026-11-24T10:00:00.000Z",
 	steps: [],
+	nextBatch: 0,
 	status,
 });
 

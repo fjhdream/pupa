@@ -40,6 +40,9 @@ export type Run = {
 	triggerMessageId: MessageId;
 	queuedAt: string;
 	steps: readonly RunStep[];
+	// One past the highest machine step batch stored from the job the server
+	// sent last. A machine numbers each copy of a job's batches from 0.
+	nextBatch: number;
 	status: RunStatus;
 	thinking?: Thinking;
 };
@@ -133,6 +136,7 @@ export const reduceRoom = (
 					...event.run,
 					queuedAt: at,
 					steps: [],
+					nextBatch: 0,
 					status: { kind: "queued" },
 				}),
 			};
@@ -196,6 +200,7 @@ export const reduceRoom = (
 										text: resumeNote(event.interruptedMs, event.reran),
 									},
 								],
+								nextBatch: event.reran ? 0 : run.nextBatch,
 								status: {
 									kind: "running",
 									startedAt: startedAtOf(run.status) ?? at,
@@ -210,6 +215,10 @@ export const reduceRoom = (
 				runs: withRun(state.runs, event.runId, (run) => ({
 					...run,
 					steps: [...run.steps, event.step],
+					nextBatch:
+						event.batch === undefined
+							? run.nextBatch
+							: Math.max(run.nextBatch, event.batch + 1),
 					status:
 						run.status.kind === "running"
 							? { kind: "running", startedAt: run.status.startedAt }

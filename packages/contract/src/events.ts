@@ -301,7 +301,14 @@ export const EventBody = z.discriminatedUnion("kind", [
 		interruptedMs: z.number().int().nonnegative(),
 		reran: z.boolean(),
 	}),
-	z.object({ kind: z.literal("run.progress"), runId: RunId, step: RunStep }),
+	z.object({
+		kind: z.literal("run.progress"),
+		runId: RunId,
+		step: RunStep,
+		// Since web contract 1.10.0. The machine step batch the step came in.
+		// Steps from the server's own runner carry none.
+		batch: z.int().nonnegative().optional(),
+	}),
 	z.object({
 		kind: z.literal("run.finished"),
 		runId: RunId,

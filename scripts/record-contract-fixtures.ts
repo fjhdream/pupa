@@ -327,6 +327,12 @@ try {
 				reran: true,
 			},
 			{
+				kind: "run.progress" as const,
+				runId: recoveredRun,
+				step: { kind: "note" as const, text: "从头再看一遍工作目录" },
+				batch: 0,
+			},
+			{
 				kind: "recovery.failed" as const,
 				machineId: createdMachine.machine.id,
 				machineName: "laptop",

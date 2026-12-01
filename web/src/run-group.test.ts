@@ -112,6 +112,7 @@ const bare = (status: RunStatus, steps: readonly RunStep[] = []): Run => ({
 	triggerMessageId: newId.message(),
 	queuedAt: at(0),
 	steps,
+	nextBatch: 0,
 	status,
 });
 
