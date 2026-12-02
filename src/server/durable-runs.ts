@@ -552,18 +552,22 @@ export const createDurableRunCoordinator = ({
 									const mState = await store.machineState(machineId);
 									const mName = machineName ?? mState?.name ?? "这台机器";
 									if (mState === undefined) {
-										await settleRunOutcome(durable, {
-											kind: "failed",
-											failure: {
-												reason: "machine-revoked",
-												machineName: mName,
+										await settleRunOutcome(
+											durable,
+											{
+												kind: "failed",
+												failure: {
+													reason: "machine-revoked",
+													machineName: mName,
+												},
 											},
-										});
+											durable.leaseEpoch,
+										);
 									} else if (!isStateOnline(mState, nowMs)) {
 										const deadlineMs = graceDeadlineMsOf(mState);
 										if (deadlineMs > nowMs) {
 											const deadlineIso = new Date(deadlineMs).toISOString();
-											await store.renewDurableRunLease({
+											const moved = await store.renewDurableRunLease({
 												runId: durable.id,
 												epoch: durable.leaseEpoch,
 												leaseExpiresAt: null,
@@ -572,30 +576,34 @@ export const createDurableRunCoordinator = ({
 												graceDeadline: deadlineIso,
 												updatedAt: nowIso,
 											});
-											await rooms.withRoom(durable.deliveryId, (room) =>
-												room.append((state) =>
-													state.runs.get(durable.id)?.status.kind ===
-														"waiting" ||
-													state.runs.get(durable.id)?.status.kind === "finished"
-														? []
-														: [
-																{
-																	kind: "run.waiting",
-																	runId: durable.id,
-																	since: nowIso,
-																	deadline: deadlineIso,
-																},
-															],
-												),
-											);
+											if (moved !== undefined) {
+												await rooms.withRoom(durable.deliveryId, (room) =>
+													room.append((state) =>
+														state.runs.get(durable.id)?.status.kind === "queued"
+															? [
+																	{
+																		kind: "run.waiting",
+																		runId: durable.id,
+																		since: nowIso,
+																		deadline: deadlineIso,
+																	},
+																]
+															: [],
+													),
+												);
+											}
 										} else {
-											await settleRunOutcome(durable, {
-												kind: "failed",
-												failure: {
-													reason: "machine-offline",
-													machineName: mName,
+											await settleRunOutcome(
+												durable,
+												{
+													kind: "failed",
+													failure: {
+														reason: "machine-offline",
+														machineName: mName,
+													},
 												},
-											});
+												durable.leaseEpoch,
+											);
 										}
 									}
 								}
@@ -710,6 +718,27 @@ export const createDurableRunCoordinator = ({
 		let renewTimer: ReturnType<typeof setInterval> | undefined;
 		let stagedDir: string | undefined;
 		try {
+			renewTimer = setInterval(
+				() => {
+					const nextMs = now();
+					void store
+						.renewDurableRunLease({
+							runId: claimed.id,
+							epoch: claimed.leaseEpoch,
+							leaseExpiresAt: new Date(nextMs + serverLeaseTtlMs).toISOString(),
+							updatedAt: new Date(nextMs).toISOString(),
+						})
+						.then((renewed) => {
+							if (renewed === undefined || renewed.cancelRequested) {
+								controller.abort();
+							}
+						})
+						.catch(() => undefined);
+				},
+				Math.max(200, Math.floor(serverLeaseTtlMs / 3)),
+			);
+			renewTimer.unref();
+
 			const latestCheck = await store.durableRun(claimed.id);
 			if (latestCheck === undefined || latestCheck.status === "finished")
 				return;
@@ -722,9 +751,11 @@ export const createDurableRunCoordinator = ({
 				return;
 			}
 
-			const startedAt = new Date(now()).toISOString();
+			let startedAt = new Date(now()).toISOString();
 			const prepared = await rooms.withRoom(claimed.deliveryId, (room) =>
 				room.transaction(async () => {
+					if (controller.signal.aborted) return undefined;
+					startedAt = new Date(now()).toISOString();
 					const state = room.state();
 					if (state.runs.get(claimed.id)?.status.kind === "finished") {
 						await store.settleDurableRun({
@@ -748,11 +779,19 @@ export const createDurableRunCoordinator = ({
 						updatedAt: startedAt,
 					});
 					if (!okStart) return undefined;
+					await store
+						.renewDurableRunLease({
+							runId: claimed.id,
+							epoch: claimed.leaseEpoch,
+							leaseExpiresAt: new Date(now() + serverLeaseTtlMs).toISOString(),
+							updatedAt: startedAt,
+						})
+						.catch(() => undefined);
 					await room.append([{ kind: "run.started", runId: claimed.id }]);
 					return { delivery: room.delivery, state, found, seen };
 				}),
 			);
-			if (prepared === undefined) return;
+			if (prepared === undefined || controller.signal.aborted) return;
 			log.info("run.started", {
 				deliveryId: claimed.deliveryId,
 				runId: claimed.id,
@@ -773,27 +812,6 @@ export const createDurableRunCoordinator = ({
 				);
 				return;
 			}
-
-			renewTimer = setInterval(
-				() => {
-					const nextMs = now();
-					void store
-						.renewDurableRunLease({
-							runId: claimed.id,
-							epoch: claimed.leaseEpoch,
-							leaseExpiresAt: new Date(nextMs + serverLeaseTtlMs).toISOString(),
-							updatedAt: new Date(nextMs).toISOString(),
-						})
-						.then((renewed) => {
-							if (renewed === undefined || renewed.cancelRequested) {
-								controller.abort();
-							}
-						})
-						.catch(() => undefined);
-				},
-				Math.max(200, Math.floor(serverLeaseTtlMs / 3)),
-			);
-			renewTimer.unref();
 
 			const { agent, trigger } = prepared.found;
 			const prompt = buildRunPrompt({
@@ -1087,19 +1105,23 @@ export const createDurableRunCoordinator = ({
 				programs[run.runner],
 			);
 			if (admission.kind !== "ready") {
-				await settleRunOutcome(run, {
-					kind: "failed",
-					failure: {
-						reason: "machine-not-ready",
-						machineName: admission.machineName,
-						runner: admission.runner,
-						state: admission.kind,
-						...(admission.problem === undefined
-							? {}
-							: { problem: admission.problem }),
-						hint: admission.hint,
+				await settleRunOutcome(
+					run,
+					{
+						kind: "failed",
+						failure: {
+							reason: "machine-not-ready",
+							machineName: admission.machineName,
+							runner: admission.runner,
+							state: admission.kind,
+							...(admission.problem === undefined
+								? {}
+								: { problem: admission.problem }),
+							hint: admission.hint,
+						},
 					},
-				});
+					run.leaseEpoch,
+				);
 				continue;
 			}
 			if (compareVersions(contract, imagesAt) < 0) {
@@ -1112,13 +1134,17 @@ export const createDurableRunCoordinator = ({
 					return found !== undefined && imagesOf(found.trigger).length > 0;
 				});
 				if (hasImages) {
-					await settleRunOutcome(run, {
-						kind: "failed",
-						failure: {
-							reason: "agent",
-							detail: imageSentences.machine(machineName),
+					await settleRunOutcome(
+						run,
+						{
+							kind: "failed",
+							failure: {
+								reason: "agent",
+								detail: imageSentences.machine(machineName),
+							},
 						},
-					});
+						run.leaseEpoch,
+					);
 				}
 			}
 		}
@@ -1386,17 +1412,21 @@ export const createDurableRunCoordinator = ({
 					const mState = await store.machineState(run.machineId);
 					const mName = run.machineName ?? mState?.name ?? "这台机器";
 					if (mState === undefined) {
-						await settleRunOutcome(run, {
-							kind: "failed",
-							failure: { reason: "machine-revoked", machineName: mName },
-						});
+						await settleRunOutcome(
+							run,
+							{
+								kind: "failed",
+								failure: { reason: "machine-revoked", machineName: mName },
+							},
+							run.leaseEpoch,
+						);
 						continue;
 					}
 					if (!isStateOnline(mState, nowMs)) {
 						const deadlineMs = graceDeadlineMsOf(mState);
 						if (deadlineMs > nowMs) {
 							const deadlineIso = new Date(deadlineMs).toISOString();
-							await store.renewDurableRunLease({
+							const moved = await store.renewDurableRunLease({
 								runId: run.id,
 								epoch: run.leaseEpoch,
 								leaseExpiresAt: null,
@@ -1405,21 +1435,22 @@ export const createDurableRunCoordinator = ({
 								graceDeadline: deadlineIso,
 								updatedAt: nowIso,
 							});
-							await rooms.withRoom(run.deliveryId, (room) =>
-								room.append((state) =>
-									state.runs.get(run.id)?.status.kind === "waiting" ||
-									state.runs.get(run.id)?.status.kind === "finished"
-										? []
-										: [
-												{
-													kind: "run.waiting",
-													runId: run.id,
-													since: nowIso,
-													deadline: deadlineIso,
-												},
-											],
-								),
-							);
+							if (moved !== undefined) {
+								await rooms.withRoom(run.deliveryId, (room) =>
+									room.append((state) =>
+										state.runs.get(run.id)?.status.kind === "queued"
+											? [
+													{
+														kind: "run.waiting",
+														runId: run.id,
+														since: nowIso,
+														deadline: deadlineIso,
+													},
+												]
+											: [],
+									),
+								);
+							}
 						} else {
 							await settleRunOutcome(
 								run,

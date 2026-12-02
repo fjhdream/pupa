@@ -303,6 +303,12 @@ const uploadImage = async (
 		});
 		await transferResponse.body?.cancel();
 	} catch {
+		if (!signal?.aborted && /^https?:\/\//i.test(created.data.upload.url)) {
+			void call(webApi.deleteImage, {
+				params: { id, imageId: created.data.image.id },
+			});
+			return legacyUploadImage(id, file, signal);
+		}
 		return { ok: false, error: { kind: "network" } };
 	}
 	if (!transferResponse.ok) {

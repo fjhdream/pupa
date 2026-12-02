@@ -173,6 +173,9 @@ export type FakeS3Server = {
 	accessKeyId: string;
 	secretAccessKey: string;
 	lifecycleXml(): string | undefined;
+	corsXml(): string | undefined;
+	seedLifecycleXml(xml: string): void;
+	seedCorsXml(xml: string): void;
 	objectKeys(): string[];
 	failNextCopy(): void;
 	runLifecycleExpiration(): number;
@@ -192,14 +195,73 @@ export const startFakeS3Server = async ({
 } = {}): Promise<FakeS3Server> => {
 	const objects = new Map<string, { bytes: Buffer; contentType: string }>();
 	let lifecycle: string | undefined;
-	let expirePrefix: string | undefined;
+	let cors: string | undefined;
+	let expirePrefixes: string[] = [];
 	let dropNextCopy = false;
+
+	const updateExpirePrefixes = (xml: string) => {
+		expirePrefixes = [...xml.matchAll(/<Prefix>([^<]+)<\/Prefix>/g)].map(
+			(m) => m[1] ?? "",
+		);
+	};
 
 	const server = createServer(async (req, res) => {
 		const url = new URL(
 			req.url ?? "/",
 			`http://${req.headers.host ?? "127.0.0.1"}`,
 		);
+		const prefix = `/${bucket}`;
+
+		if (req.method === "OPTIONS") {
+			const origin = req.headers.origin;
+			const reqMethod = req.headers["access-control-request-method"];
+			if (
+				typeof origin !== "string" ||
+				typeof reqMethod !== "string" ||
+				cors === undefined
+			) {
+				res.writeHead(403);
+				res.end();
+				return;
+			}
+			const rules = cors.match(/<CORSRule\b[^>]*>[\s\S]*?<\/CORSRule>/g) ?? [];
+			const matched = rules.find((rule) => {
+				const origins = [
+					...rule.matchAll(/<AllowedOrigin>([^<]+)<\/AllowedOrigin>/g),
+				].map((m) => m[1]);
+				const methods = [
+					...rule.matchAll(/<AllowedMethod>([^<]+)<\/AllowedMethod>/g),
+				].map((m) => m[1]);
+				return (
+					(origins.includes("*") || origins.includes(origin)) &&
+					methods.includes(reqMethod.toUpperCase())
+				);
+			});
+			if (matched === undefined) {
+				res.writeHead(403);
+				res.end();
+				return;
+			}
+			const allowOrigin = matched.includes("<AllowedOrigin>*</AllowedOrigin>")
+				? "*"
+				: origin;
+			const methods = [
+				...matched.matchAll(/<AllowedMethod>([^<]+)<\/AllowedMethod>/g),
+			]
+				.map((m) => m[1])
+				.join(", ");
+			res.writeHead(200, {
+				"access-control-allow-origin": allowOrigin,
+				"access-control-allow-methods": methods,
+				"access-control-allow-headers":
+					typeof req.headers["access-control-request-headers"] === "string"
+						? req.headers["access-control-request-headers"]
+						: "*",
+			});
+			res.end();
+			return;
+		}
+
 		const body = await readBody(req);
 		const isPresigned = url.searchParams.has("X-Amz-Signature");
 		const authenticated = isPresigned
@@ -212,25 +274,57 @@ export const startFakeS3Server = async ({
 			return;
 		}
 
-		const prefix = `/${bucket}`;
-		if (
-			url.pathname === prefix &&
-			url.searchParams.has("lifecycle") &&
-			req.method === "PUT"
-		) {
-			const xml = body.toString("utf8");
-			const expectedMd5 = createHash("md5").update(body).digest("base64");
-			if (req.headers["content-md5"] !== expectedMd5) {
-				res.writeHead(400);
-				res.end("<Error><Code>BadDigest</Code></Error>");
+		if (url.pathname === prefix && url.searchParams.has("lifecycle")) {
+			if (req.method === "GET") {
+				if (lifecycle === undefined) {
+					res.writeHead(404, { "content-type": "application/xml" });
+					res.end("<Error><Code>NoSuchLifecycleConfiguration</Code></Error>");
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/xml" });
+				res.end(lifecycle);
 				return;
 			}
-			lifecycle = xml;
-			const match = /<Prefix>([^<]+)<\/Prefix>/.exec(xml);
-			expirePrefix = match?.[1];
-			res.writeHead(200);
-			res.end();
-			return;
+			if (req.method === "PUT") {
+				const xml = body.toString("utf8");
+				const expectedMd5 = createHash("md5").update(body).digest("base64");
+				if (req.headers["content-md5"] !== expectedMd5) {
+					res.writeHead(400);
+					res.end("<Error><Code>BadDigest</Code></Error>");
+					return;
+				}
+				lifecycle = xml;
+				updateExpirePrefixes(xml);
+				res.writeHead(200);
+				res.end();
+				return;
+			}
+		}
+
+		if (url.pathname === prefix && url.searchParams.has("cors")) {
+			if (req.method === "GET") {
+				if (cors === undefined) {
+					res.writeHead(404, { "content-type": "application/xml" });
+					res.end("<Error><Code>NoSuchCORSConfiguration</Code></Error>");
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/xml" });
+				res.end(cors);
+				return;
+			}
+			if (req.method === "PUT") {
+				const xml = body.toString("utf8");
+				const expectedMd5 = createHash("md5").update(body).digest("base64");
+				if (req.headers["content-md5"] !== expectedMd5) {
+					res.writeHead(400);
+					res.end("<Error><Code>BadDigest</Code></Error>");
+					return;
+				}
+				cors = xml;
+				res.writeHead(200);
+				res.end();
+				return;
+			}
 		}
 
 		if (!url.pathname.startsWith(`${prefix}/`)) {
@@ -358,15 +452,23 @@ export const startFakeS3Server = async ({
 		accessKeyId,
 		secretAccessKey,
 		lifecycleXml: () => lifecycle,
+		corsXml: () => cors,
+		seedLifecycleXml: (xml: string) => {
+			lifecycle = xml;
+			updateExpirePrefixes(xml);
+		},
+		seedCorsXml: (xml: string) => {
+			cors = xml;
+		},
 		objectKeys: () => [...objects.keys()].sort(),
 		failNextCopy: () => {
 			dropNextCopy = true;
 		},
 		runLifecycleExpiration: () => {
-			if (expirePrefix === undefined) return 0;
+			if (expirePrefixes.length === 0) return 0;
 			let deleted = 0;
 			for (const key of [...objects.keys()]) {
-				if (key.startsWith(expirePrefix)) {
+				if (expirePrefixes.some((p) => p.length > 0 && key.startsWith(p))) {
 					objects.delete(key);
 					deleted += 1;
 				}

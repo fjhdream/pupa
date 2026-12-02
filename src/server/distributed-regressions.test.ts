@@ -2770,3 +2770,237 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 	assert.equal(run?.status, "leased");
 	assert.equal(run?.leaseEpoch, 1);
 });
+
+test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS policies while enabling cross-origin direct uploads", async (t) => {
+	const s3 = await startFakeS3Server();
+	s3.seedLifecycleXml(
+		[
+			'<?xml version="1.0" encoding="UTF-8"?>',
+			'<LifecycleConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
+			"<Rule>",
+			"<ID>keep-audit-logs</ID>",
+			"<Filter><Prefix>logs/</Prefix></Filter>",
+			"<Status>Enabled</Status>",
+			"<Expiration><Days>365</Days></Expiration>",
+			"</Rule>",
+			"</LifecycleConfiguration>",
+		].join(""),
+	);
+	s3.seedCorsXml(
+		[
+			'<?xml version="1.0" encoding="UTF-8"?>',
+			"<CORSConfiguration>",
+			"<CORSRule>",
+			"<ID>keep-cdn-origin</ID>",
+			"<AllowedOrigin>https://cdn.example.com</AllowedOrigin>",
+			"<AllowedMethod>GET</AllowedMethod>",
+			"</CORSRule>",
+			"</CORSConfiguration>",
+		].join(""),
+	);
+
+	const databaseUrl = await createTestDatabase();
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: tempDir(),
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: new URL("https://pupa.example.com"),
+			role: "all",
+			s3: {
+				endpoint: s3.endpoint,
+				publicEndpoint: s3.endpoint,
+				bucket: s3.bucket,
+				region: s3.region,
+				accessKeyId: s3.accessKeyId,
+				secretAccessKey: s3.secretAccessKey,
+			},
+		},
+	});
+	t.after(async () => {
+		await gateway.close();
+		await s3.close();
+	});
+
+	const mergedLifecycle = s3.lifecycleXml() ?? "";
+	assert.equal(mergedLifecycle.includes("<ID>keep-audit-logs</ID>"), true);
+	assert.equal(mergedLifecycle.includes("<Prefix>logs/</Prefix>"), true);
+	assert.equal(
+		mergedLifecycle.includes("<ID>pupa-expire-uncommitted-staging</ID>"),
+		true,
+	);
+	assert.equal(mergedLifecycle.includes("<Prefix>staging/</Prefix>"), true);
+
+	const mergedCors = s3.corsXml() ?? "";
+	assert.equal(mergedCors.includes("<ID>keep-cdn-origin</ID>"), true);
+	assert.equal(
+		mergedCors.includes("<ID>pupa-direct-object-transfer</ID>"),
+		true,
+	);
+	assert.equal(
+		mergedCors.includes(
+			"<AllowedOrigin>https://pupa.example.com</AllowedOrigin>",
+		),
+		true,
+	);
+
+	const tmpStore = await openPostgresStore(databaseUrl);
+	const codes = await tmpStore.activeSetupCodes();
+	await tmpStore.close();
+	const setupRes = await gateway.app.request(paths.setup, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			code: codes[0],
+			email: "ana@example.com",
+			displayName: "Ana",
+			password: "correct-horse-battery",
+		}),
+	});
+	assert.equal(setupRes.status, 201);
+	const cookie = setupRes.headers.get("set-cookie")?.split(";")[0];
+	assert.ok(cookie);
+
+	const createDelRes = await gateway.app.request(paths.deliveries, {
+		method: "POST",
+		headers: {
+			cookie,
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({
+			title: "CORS upload",
+			brief: "",
+			workspaceDir: null,
+		}),
+	});
+	assert.equal(createDelRes.status, 201);
+	const createdDelivery = (await createDelRes.json()) as { id: string };
+
+	const claimRes = await gateway.app.request(
+		`/api/deliveries/${createdDelivery.id}/images/uploads`,
+		{
+			method: "POST",
+			headers: {
+				cookie,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				name: "preflight.png",
+				mediaType: "image/png",
+				bytes: tinyPng.byteLength,
+			}),
+		},
+	);
+	assert.equal(claimRes.status, 201);
+	const claim = CreatedImageUpload.parse(await claimRes.json());
+
+	const preflight = await fetch(claim.upload.url, {
+		method: "OPTIONS",
+		headers: {
+			origin: "https://pupa.example.com",
+			"access-control-request-method": "PUT",
+			"access-control-request-headers": "content-type",
+		},
+	});
+	assert.equal(preflight.status, 200);
+	assert.equal(
+		preflight.headers.get("access-control-allow-origin"),
+		"https://pupa.example.com",
+	);
+	assert.equal(
+		preflight.headers.get("access-control-allow-methods")?.includes("PUT"),
+		true,
+	);
+});
+
+test("25. server worker renews its run lease during room-lease contention in job preparation and outbox offline settlement fences against reconnected pulls", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const controlNode = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const server = await listen(controlNode.app);
+	const directStore = await openPostgresStore(databaseUrl);
+
+	const ana = await setUpAdmin(controlNode.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Prep contention" });
+	const agentId = await addAgent(client, delivery.id, "claude", {
+		kind: "server",
+	});
+
+	const writerRooms = await openRooms({
+		dataDir: sharedDir,
+		store: directStore,
+		log: silent,
+		reconcileStartup: false,
+	});
+	const runId = newId.run();
+	await writerRooms.withRoom(delivery.id, async (room) => {
+		const owner = room.state().members.find((m) => m.kind === "human");
+		assert.ok(owner);
+		const msgId = newId.message();
+		await room.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId: owner.id,
+					body: "@claude survive contention",
+					mentions: [agentId],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: runId, agentId, triggerMessageId: msgId },
+			},
+		]);
+	});
+	await writerRooms.close();
+
+	const lockNow = Date.now();
+	const blockingLease = await directStore.acquireRoomLease(
+		delivery.id,
+		"contending-holder",
+		new Date(lockNow).toISOString(),
+		new Date(lockNow + 2_200).toISOString(),
+	);
+	assert.ok(blockingLease);
+
+	const workerNode = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		runner: async () => ({ reply: "survived-prep-contention" }),
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+	});
+
+	t.after(async () => {
+		await Promise.all([controlNode.close(), workerNode.close()]);
+		server.close();
+		await directStore.close();
+	});
+
+	await sleep(1_900);
+	await directStore.releaseRoomLease(
+		delivery.id,
+		"contending-holder",
+		blockingLease.epoch,
+	);
+
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+});

@@ -218,7 +218,12 @@ const serve = async (
 									stagingTtlMs: limits.stagingTtlMs,
 									publicBaseUrl: mode.publicUrl?.href,
 								})
-							: await createS3ObjectStore(mode.s3);
+							: await createS3ObjectStore({
+									...mode.s3,
+									...(mode.publicUrl === undefined
+										? {}
+										: { allowedOrigins: [mode.publicUrl.origin] }),
+								});
 					const setupCode =
 						reachableFromOtherComputers(mode.host, mode.publicUrl) &&
 						!(await store.hasUsers())

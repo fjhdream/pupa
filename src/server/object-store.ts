@@ -405,8 +405,23 @@ export type S3ObjectStoreOptions = {
 	secretAccessKey: string;
 	stagingExpirationDays?: number;
 	configureLifecycle?: boolean;
+	configureCors?: boolean;
+	allowedOrigins?: readonly string[];
 	now?: () => Date;
 };
+
+const escapeXml = (value: string): string =>
+	value
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;")
+		.replaceAll("'", "&apos;");
+
+const xmlRuleId = (ruleXml: string): string | undefined =>
+	/<ID>([\s\S]*?)<\/ID>/.exec(ruleXml)?.[1]?.trim();
+
+const compactXml = (xml: string): string => xml.replace(/\s+/g, "");
 
 const uriEncode = (input: string, encodeSlash = true): string => {
 	const encoded = encodeURIComponent(input).replace(
@@ -633,41 +648,177 @@ export const createS3ObjectStore = async ({
 	secretAccessKey,
 	stagingExpirationDays = 1,
 	configureLifecycle = true,
+	configureCors = configureLifecycle,
+	allowedOrigins,
 	now = () => new Date(),
 }: S3ObjectStoreOptions): Promise<ObjectStore> => {
 	if (configureLifecycle) {
-		const xml = [
-			'<?xml version="1.0" encoding="UTF-8"?>',
-			"<LifecycleConfiguration>",
+		const ruleId = "pupa-expire-uncommitted-staging";
+		const pupaRule = [
 			"<Rule>",
-			"<ID>pupa-expire-uncommitted-staging</ID>",
+			`<ID>${ruleId}</ID>`,
 			"<Filter><Prefix>staging/</Prefix></Filter>",
 			"<Status>Enabled</Status>",
 			`<Expiration><Days>${stagingExpirationDays}</Days></Expiration>`,
 			"</Rule>",
-			"</LifecycleConfiguration>",
 		].join("");
-		const md5 = createHash("md5").update(xml, "utf8").digest("base64");
-		const response = await signedS3Fetch({
-			method: "PUT",
+		const existingRes = await signedS3Fetch({
+			method: "GET",
 			endpoint,
 			bucket,
 			query: [["lifecycle", ""]],
-			headers: {
-				"content-type": "application/xml",
-				"content-md5": md5,
-			},
-			body: xml,
 			region,
 			accessKeyId,
 			secretAccessKey,
 			date: now(),
 		});
-		await response.body?.cancel();
-		if (!response.ok) {
+		let rootAttrs = "";
+		let keptRules: string[] = [];
+		let needsPut = true;
+		if (existingRes.status === 404) {
+			await existingRes.body?.cancel();
+		} else if (existingRes.ok) {
+			const existingXml = await existingRes.text();
+			rootAttrs =
+				/<LifecycleConfiguration([^>]*)>/.exec(existingXml)?.[1] ?? "";
+			const rules = existingXml.match(/<Rule\b[^>]*>[\s\S]*?<\/Rule>/g) ?? [];
+			if (
+				rules.some(
+					(rule) =>
+						xmlRuleId(rule) === ruleId &&
+						compactXml(rule) === compactXml(pupaRule),
+				)
+			) {
+				needsPut = false;
+			}
+			keptRules = rules.filter((rule) => xmlRuleId(rule) !== ruleId);
+		} else {
+			await existingRes.body?.cancel();
 			throw new Error(
-				`Failed to configure S3 lifecycle rule on bucket ${bucket} (HTTP ${response.status}).`,
+				`Failed to read S3 lifecycle rules on bucket ${bucket} (HTTP ${existingRes.status}).`,
 			);
+		}
+		if (needsPut) {
+			const xml = [
+				'<?xml version="1.0" encoding="UTF-8"?>',
+				`<LifecycleConfiguration${rootAttrs}>`,
+				...keptRules,
+				pupaRule,
+				"</LifecycleConfiguration>",
+			].join("");
+			const md5 = createHash("md5").update(xml, "utf8").digest("base64");
+			const response = await signedS3Fetch({
+				method: "PUT",
+				endpoint,
+				bucket,
+				query: [["lifecycle", ""]],
+				headers: {
+					"content-type": "application/xml",
+					"content-md5": md5,
+				},
+				body: xml,
+				region,
+				accessKeyId,
+				secretAccessKey,
+				date: now(),
+			});
+			await response.body?.cancel();
+			if (!response.ok) {
+				throw new Error(
+					`Failed to configure S3 lifecycle rule on bucket ${bucket} (HTTP ${response.status}).`,
+				);
+			}
+		}
+	}
+
+	if (configureCors) {
+		const corsRuleId = "pupa-direct-object-transfer";
+		const origins =
+			allowedOrigins !== undefined && allowedOrigins.length > 0
+				? allowedOrigins
+				: ["*"];
+		const pupaCorsRule = [
+			"<CORSRule>",
+			`<ID>${corsRuleId}</ID>`,
+			...origins.map(
+				(origin) => `<AllowedOrigin>${escapeXml(origin)}</AllowedOrigin>`,
+			),
+			"<AllowedMethod>PUT</AllowedMethod>",
+			"<AllowedMethod>GET</AllowedMethod>",
+			"<AllowedMethod>HEAD</AllowedMethod>",
+			"<AllowedHeader>*</AllowedHeader>",
+			"<ExposeHeader>ETag</ExposeHeader>",
+			"<ExposeHeader>Content-Length</ExposeHeader>",
+			"<ExposeHeader>Content-Range</ExposeHeader>",
+			"<MaxAgeSeconds>3600</MaxAgeSeconds>",
+			"</CORSRule>",
+		].join("");
+		const existingCorsRes = await signedS3Fetch({
+			method: "GET",
+			endpoint,
+			bucket,
+			query: [["cors", ""]],
+			region,
+			accessKeyId,
+			secretAccessKey,
+			date: now(),
+		});
+		let rootAttrs = "";
+		let keptRules: string[] = [];
+		let needsPut = true;
+		if (existingCorsRes.status === 404) {
+			await existingCorsRes.body?.cancel();
+		} else if (existingCorsRes.ok) {
+			const existingXml = await existingCorsRes.text();
+			rootAttrs = /<CORSConfiguration([^>]*)>/.exec(existingXml)?.[1] ?? "";
+			const rules =
+				existingXml.match(/<CORSRule\b[^>]*>[\s\S]*?<\/CORSRule>/g) ?? [];
+			if (
+				rules.some(
+					(rule) =>
+						xmlRuleId(rule) === corsRuleId &&
+						compactXml(rule) === compactXml(pupaCorsRule),
+				)
+			) {
+				needsPut = false;
+			}
+			keptRules = rules.filter((rule) => xmlRuleId(rule) !== corsRuleId);
+		} else {
+			await existingCorsRes.body?.cancel();
+			throw new Error(
+				`Failed to read S3 CORS rules on bucket ${bucket} (HTTP ${existingCorsRes.status}).`,
+			);
+		}
+		if (needsPut) {
+			const xml = [
+				'<?xml version="1.0" encoding="UTF-8"?>',
+				`<CORSConfiguration${rootAttrs}>`,
+				...keptRules,
+				pupaCorsRule,
+				"</CORSConfiguration>",
+			].join("");
+			const md5 = createHash("md5").update(xml, "utf8").digest("base64");
+			const response = await signedS3Fetch({
+				method: "PUT",
+				endpoint,
+				bucket,
+				query: [["cors", ""]],
+				headers: {
+					"content-type": "application/xml",
+					"content-md5": md5,
+				},
+				body: xml,
+				region,
+				accessKeyId,
+				secretAccessKey,
+				date: now(),
+			});
+			await response.body?.cancel();
+			if (!response.ok) {
+				throw new Error(
+					`Failed to configure S3 CORS rule on bucket ${bucket} (HTTP ${response.status}).`,
+				);
+			}
 		}
 	}
 
