@@ -2658,3 +2658,115 @@ test("22. concurrent setup requests across gateways create only one administrato
 	assert.equal(users.length, 1);
 	assert.equal(users[0]?.isAdmin, true);
 });
+
+test("23. an offline sweep does not fail a queued run a reconnecting pull already leased", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const store = await openPostgresStore(databaseUrl);
+	const stream = await createPostgresEventStream({
+		databaseUrl,
+		store,
+		log: silent,
+		nodeId: "offline-sweep",
+	});
+	const objects = createDirectoryObjectStore({ dataDir: sharedDir });
+	const rooms = await openRooms({
+		dataDir: sharedDir,
+		store,
+		eventStream: stream,
+		log: silent,
+		holderId: "offline-sweep",
+		reconcileStartup: false,
+	});
+	const owner = {
+		user: {
+			id: newId.user(),
+			email: Email.parse("offline@example.com"),
+			displayName: "Offline",
+			isAdmin: true,
+		} satisfies User,
+		passwordHash: "hash",
+	};
+	await store.insertUser(owner, new Date(0).toISOString());
+	const delivery = {
+		id: newId.delivery(),
+		title: "Offline race",
+		brief: "",
+		workspaceDir: "/work/offline",
+		ownerId: newId.member(),
+		createdAt: new Date(0).toISOString(),
+	};
+	await store.insertDelivery(delivery);
+	const machineId = newId.machine();
+	await store.insertMachine(
+		{
+			id: machineId,
+			ownerId: owner.user.id,
+			name: "Box",
+			createdAt: new Date(0).toISOString(),
+		},
+		"token-hash",
+	);
+	const runId = newId.run();
+	await store.insertDurableRun({
+		id: runId,
+		deliveryId: delivery.id,
+		agentId: newId.member(),
+		triggerMessageId: newId.message(),
+		hostKind: "machine",
+		machineId,
+		machineName: "Box",
+		runner: "claude-code",
+		queuedSeq: 1,
+		createdAt: new Date(0).toISOString(),
+	});
+	const racing = new Proxy(store, {
+		get(target, prop, receiver) {
+			if (prop === "unfinishedDurableRuns") {
+				return async () => {
+					const rows = await target.unfinishedDurableRuns();
+					for (const run of rows) {
+						if (
+							run.id === runId &&
+							run.hostKind === "machine" &&
+							run.status === "queued"
+						) {
+							await target.claimMachineRuns({
+								machineId,
+								connectionId: "mcn_reconnected",
+								readyRunners: ["claude-code"],
+								limit: 1,
+								nowIso: new Date().toISOString(),
+								leaseExpiresAtIso: new Date(Date.now() + 60_000).toISOString(),
+							});
+						}
+					}
+					return rows;
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+	const coordinator = createDurableRunCoordinator({
+		store: racing,
+		rooms,
+		eventStream: stream,
+		objectStore: objects,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 1_000,
+	});
+	t.after(async () => {
+		await coordinator.shutdown();
+		await rooms.close();
+		await stream.close();
+		await objects.close();
+		await store.close();
+	});
+	await coordinator.ready();
+	await coordinator.reconcileOnce();
+	const run = await store.durableRun(runId);
+	assert.equal(run?.status, "leased");
+	assert.equal(run?.leaseEpoch, 1);
+});

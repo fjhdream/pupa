@@ -1421,10 +1421,14 @@ export const createDurableRunCoordinator = ({
 								),
 							);
 						} else {
-							await settleRunOutcome(run, {
-								kind: "failed",
-								failure: { reason: "machine-offline", machineName: mName },
-							});
+							await settleRunOutcome(
+								run,
+								{
+									kind: "failed",
+									failure: { reason: "machine-offline", machineName: mName },
+								},
+								run.leaseEpoch,
+							);
 						}
 					}
 					continue;
