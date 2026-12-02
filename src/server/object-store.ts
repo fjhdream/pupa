@@ -452,11 +452,13 @@ const buildS3Url = (
 	return new URL(`${base}${path}`);
 };
 
+const compareAscii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 const canonicalQuery = (params: ReadonlyArray<readonly [string, string]>) =>
 	[...params]
 		.map(([k, v]) => [uriEncode(k), uriEncode(v)] as const)
 		.sort((a, b) =>
-			a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]),
+			a[0] === b[0] ? compareAscii(a[1], b[1]) : compareAscii(a[0], b[0]),
 		)
 		.map(([k, v]) => `${k}=${v}`)
 		.join("&");
@@ -775,16 +777,24 @@ export const createS3ObjectStore = async ({
 			};
 		},
 		readObject: async (objectKey) => {
-			const response = await signedS3Fetch({
-				method: "GET",
-				endpoint,
-				bucket,
-				objectKey,
-				region,
-				accessKeyId,
-				secretAccessKey,
-				date: now(),
-			});
+			const fetchObject = (key: string) =>
+				signedS3Fetch({
+					method: "GET",
+					endpoint,
+					bucket,
+					objectKey: key,
+					region,
+					accessKeyId,
+					secretAccessKey,
+					date: now(),
+				});
+			let response = await fetchObject(objectKey);
+			if (response.status === 404 && objectKey.startsWith("staging/")) {
+				await response.body?.cancel();
+				response = await fetchObject(
+					objectKey.replace(/^staging\//, "committed/"),
+				);
+			}
 			if (!response.ok) {
 				await response.body?.cancel();
 				return undefined;

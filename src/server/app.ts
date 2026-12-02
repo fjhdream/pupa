@@ -362,6 +362,7 @@ const build = async (
 		log,
 		role,
 		graceMs: limits.disconnectGraceMs,
+		heartbeatMs: limits.heartbeatMs,
 	});
 	coordinatorRef = coordinator;
 	await coordinator.ready();

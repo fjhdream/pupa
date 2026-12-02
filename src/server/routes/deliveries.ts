@@ -244,6 +244,30 @@ export const deliveryRoutes = (
 	app.put(`${objectTransferPrefix}/:token`, async (c) => {
 		const ticket = objectStore.verifyTransferToken?.(c.req.param("token"));
 		if (ticket === undefined || ticket.action !== "put") return notFound(c);
+		const parts = ticket.objectKey.split("/");
+		const parsedDeliveryId =
+			parts[0] === "staging" && parts.length === 3
+				? DeliveryId.safeParse(parts[1])
+				: undefined;
+		const parsedImageId =
+			parts[0] === "staging" && parts.length === 3
+				? ImageId.safeParse(parts[2])
+				: undefined;
+		if (!parsedDeliveryId?.success || !parsedImageId?.success) {
+			return notFound(c);
+		}
+		const claim = await store.imageClaim(
+			parsedDeliveryId.data,
+			parsedImageId.data,
+		);
+		if (claim === undefined || claim.status !== "pending") {
+			return fail(
+				c,
+				409,
+				"invalid_request",
+				"This upload ticket has already been completed or expired.",
+			);
+		}
 		const declared = ImageMediaType.safeParse(
 			c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
 		);
@@ -509,8 +533,20 @@ export const deliveryRoutes = (
 				});
 				return c.json({ image } satisfies UploadedImage);
 			}
-			const head = await objectStore.inspectObject(claim.objectKey, 16);
+			const committedKey = objectStore.committedKey(delivery.id, claim.id);
+			if (!(await objectStore.copyObject(claim.objectKey, committedKey))) {
+				return fail(
+					c,
+					400,
+					"invalid_request",
+					"Upload payload was not found in object storage.",
+				);
+			}
+			const head = await objectStore.inspectObject(committedKey, 16);
 			if (head === undefined) {
+				await objectStore.deleteObject(committedKey).catch(() => undefined);
+				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
+				await store.deleteUnboundImageClaim(delivery.id, claim.id);
 				return fail(
 					c,
 					400,
@@ -519,6 +555,7 @@ export const deliveryRoutes = (
 				);
 			}
 			if (head.bytes > imageLimits.maxBytes) {
+				await objectStore.deleteObject(committedKey).catch(() => undefined);
 				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
 				await store.deleteUnboundImageClaim(delivery.id, claim.id);
 				return fail(c, 413, "invalid_request", imageSentences.size(claim.name));
@@ -527,12 +564,20 @@ export const deliveryRoutes = (
 				head.bytes !== claim.bytes ||
 				!magicMatches(claim.mediaType, head.headerBytes)
 			) {
+				await objectStore.deleteObject(committedKey).catch(() => undefined);
 				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
 				await store.deleteUnboundImageClaim(delivery.id, claim.id);
 				return fail(c, 400, "invalid_request", imageSentences.type(claim.name));
 			}
-			const staged = await store.markImageClaimStaged(delivery.id, claim.id);
+			const staged = await store.markImageClaimStaged(
+				delivery.id,
+				claim.id,
+				committedKey,
+			);
 			if (staged === undefined) return notFound(c);
+			if (claim.objectKey !== committedKey) {
+				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
+			}
 			const image = MessageImage.parse({
 				id: staged.id,
 				name: staged.name,
@@ -567,7 +612,7 @@ export const deliveryRoutes = (
 				mediaType: declared.data,
 				bytes: bytes.byteLength,
 			});
-			const objectKey = objectStore.stagingKey(delivery.id, image.id);
+			const objectKey = objectStore.committedKey(delivery.id, image.id);
 			await objectStore.putObject(objectKey, bytes, image.mediaType);
 			const nowMs = Date.now();
 			await store.insertImageClaim({
@@ -780,6 +825,7 @@ export const deliveryRoutes = (
 					);
 				}
 				for (const item of toPromote) {
+					if (!item.stagingKey.startsWith("staging/")) continue;
 					const committedKey = objectStore.committedKey(
 						room.delivery.id,
 						item.imageId,

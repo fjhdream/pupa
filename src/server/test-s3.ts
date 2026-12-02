@@ -24,6 +24,8 @@ const uriEncode = (input: string): string =>
 		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
 	);
 
+const compareAscii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 const readBody = (req: IncomingMessage): Promise<Buffer> =>
 	new Promise((resolve, reject) => {
 		const chunks: Buffer[] = [];
@@ -72,7 +74,7 @@ const verifyPresignedSigV4 = (
 		pairs.push([uriEncode(k), uriEncode(v)]);
 	}
 	pairs.sort((a, b) =>
-		a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]),
+		a[0] === b[0] ? compareAscii(a[1], b[1]) : compareAscii(a[0], b[0]),
 	);
 	const canonicalQuery = pairs.map(([k, v]) => `${k}=${v}`).join("&");
 
@@ -137,7 +139,7 @@ const verifyHeaderSigV4 = (
 		pairs.push([uriEncode(k), uriEncode(v)]);
 	}
 	pairs.sort((a, b) =>
-		a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]),
+		a[0] === b[0] ? compareAscii(a[1], b[1]) : compareAscii(a[0], b[0]),
 	);
 	const canonicalQuery = pairs.map(([k, v]) => `${k}=${v}`).join("&");
 	const payloadHash = sha256Hex(body);

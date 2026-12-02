@@ -600,6 +600,7 @@ export type Store = {
 	markImageClaimStaged(
 		deliveryId: DeliveryId,
 		imageId: ImageId,
+		objectKey?: string,
 	): Promise<ImageClaimRecord | undefined>;
 	imageClaim(
 		deliveryId: DeliveryId,
@@ -687,6 +688,10 @@ export type Store = {
 	pendingOutboxRunIds(): Promise<RunId[]>;
 	completeOutbox(id: string, processedAtIso: string): Promise<void>;
 	insertDurableRun(run: DurableRunInsert): Promise<boolean>;
+	tombstoneDurableRunCancel(
+		run: DurableRunInsert,
+		updatedAt: string,
+	): Promise<void>;
 	durableRun(runId: RunId): Promise<DurableRunRecord | undefined>;
 	durableRunsOfMachine(machineId: MachineId): Promise<DurableRunRecord[]>;
 	unfinishedDurableRuns(): Promise<DurableRunRecord[]>;
@@ -708,6 +713,7 @@ export type Store = {
 		epoch: number;
 		startedAt: string;
 		seenContext: SharedContext;
+		overwriteSeenContext?: boolean;
 		job?: MachineJob;
 		updatedAt: string;
 	}): Promise<boolean>;
@@ -1257,13 +1263,14 @@ export const storeOver = (database: Database): Store => {
 				],
 			);
 		},
-		markImageClaimStaged: (deliveryId, imageId) =>
+		markImageClaimStaged: (deliveryId, imageId, objectKey) =>
 			one(
 				`UPDATE image_claims
-				SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END
+				SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
+					object_key = COALESCE($3, object_key)
 				WHERE id = $1 AND delivery_id = $2
 				RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
-				[imageId, deliveryId],
+				[imageId, deliveryId, objectKey ?? null],
 				(row) => ImageClaimRow.parse(row),
 			),
 		imageClaim: (deliveryId, imageId) =>
@@ -1577,6 +1584,49 @@ export const storeOver = (database: Database): Store => {
 					run.createdAt,
 				],
 			),
+		tombstoneDurableRunCancel: async (run, updatedAt) => {
+			await query(
+				`INSERT INTO durable_runs (
+					id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name,
+					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
+					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
+					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
+				) VALUES (
+					$1, $2, $3, $4, $5, $6, $7,
+					$8, $9, 'finished', NULL, 0, NULL,
+					NULL, NULL, $10, NULL, $11,
+					NULL, NULL, $12, $13, $14, $15
+				)
+				ON CONFLICT (id) DO UPDATE SET
+					cancel_requested = $10,
+					status = CASE
+						WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN 'finished'
+						ELSE durable_runs.status
+					END,
+					lease_expires_at = CASE
+						WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN NULL
+						ELSE durable_runs.lease_expires_at
+					END,
+					updated_at = $15`,
+				[
+					run.id,
+					run.deliveryId,
+					run.agentId,
+					run.triggerMessageId,
+					run.hostKind,
+					run.machineId,
+					run.machineName,
+					run.runner,
+					run.thinking === undefined ? null : JSON.stringify(run.thinking),
+					true,
+					false,
+					run.nextBatch ?? 0,
+					run.stepCount ?? 0,
+					run.createdAt,
+					updatedAt,
+				],
+			);
+		},
 		durableRun: (runId) =>
 			one(
 				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
@@ -1713,13 +1763,17 @@ export const storeOver = (database: Database): Store => {
 			epoch,
 			startedAt,
 			seenContext,
+			overwriteSeenContext,
 			job,
 			updatedAt,
 		}) =>
 			changed(
 				`UPDATE durable_runs
 				SET started_at = COALESCE(started_at, $3),
-					seen_context_json = COALESCE(seen_context_json, $4),
+					seen_context_json = CASE
+						WHEN $9 = $10 OR reran_pending = $7 THEN $4
+						ELSE COALESCE(seen_context_json, $4)
+					END,
 					job_json = COALESCE($5, job_json),
 					reran_pending = $6,
 					grace_since = NULL,
@@ -1736,6 +1790,8 @@ export const storeOver = (database: Database): Store => {
 					false,
 					true,
 					updatedAt,
+					overwriteSeenContext === true ? 1 : 0,
+					1,
 				],
 			),
 		renewDurableRunLease: ({

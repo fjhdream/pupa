@@ -30,6 +30,7 @@ export type Room = {
 	replayedEventsCount(): number;
 	isBusy(): boolean;
 	lastUsedAt(): number;
+	sync(): Promise<void>;
 	transaction<T>(work: () => Promise<T>): Promise<T>;
 	append(bodies: EventBodies): Promise<TimelineEvent[]>;
 	attach(
@@ -121,9 +122,23 @@ export const openRoom = async ({
 	let state = initialDelta.reduce(reduceRoom, snapshot?.state ?? emptyRoom);
 	let currentEpoch = 0;
 	let activeTurns = 0;
+	let queuedTurns = 0;
 	let usedAt = now();
 	let evicted = false;
+	let turnChain: Promise<void> = Promise.resolve();
 	const localListeners = new Set<(event: TimelineEvent) => void>();
+
+	const enqueueTurn = <T>(work: () => Promise<T>): Promise<T> => {
+		queuedTurns += 1;
+		const run = turnChain.then(work).finally(() => {
+			queuedTurns -= 1;
+		});
+		turnChain = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	};
 
 	const acquireLeaseWithRetry = async () => {
 		const deadline = now() + leaseWaitTimeoutMs;
@@ -165,68 +180,82 @@ export const openRoom = async ({
 		}
 	};
 
-	const runOuterTurn = async <T>(work: () => Promise<T>): Promise<T> => {
-		activeTurns += 1;
-		usedAt = now();
-		let renewalTimer: ReturnType<typeof setInterval> | undefined;
-		let acquiredEpoch = currentEpoch;
-		let committedEvents: TimelineEvent[] = [];
-		let hasQueuedRuns = false;
-		let result: T;
-		try {
-			const lease = await acquireLeaseWithRetry();
-			acquiredEpoch = lease.epoch;
-			if (lease.epoch !== currentEpoch) {
+	const runOuterTurn = <T>(work: () => Promise<T>): Promise<T> =>
+		enqueueTurn(async () => {
+			activeTurns += 1;
+			usedAt = now();
+			let renewalTimer: ReturnType<typeof setInterval> | undefined;
+			let acquiredEpoch = currentEpoch;
+			let committedEvents: TimelineEvent[] = [];
+			let hasQueuedRuns = false;
+			let result: T;
+			try {
+				const lease = await acquireLeaseWithRetry();
+				acquiredEpoch = lease.epoch;
 				const delta = await store.eventsAfter(delivery.id, state.lastSeq);
 				if (delta.length > 0) {
-					replayed += delta.length;
+					if (lease.epoch !== currentEpoch) {
+						replayed += delta.length;
+					}
 					state = delta.reduce(reduceRoom, state);
 				}
 				currentEpoch = lease.epoch;
-			}
-			const renewEveryMs = Math.max(50, Math.floor(leaseTtlMs / 3));
-			renewalTimer = setInterval(() => {
-				const nextExpiry = new Date(now() + leaseTtlMs).toISOString();
-				void store
-					.renewRoomLease(delivery.id, holderId, acquiredEpoch, nextExpiry)
-					.catch(() => undefined);
-			}, renewEveryMs);
-			renewalTimer.unref();
+				const renewEveryMs = Math.max(50, Math.floor(leaseTtlMs / 3));
+				renewalTimer = setInterval(() => {
+					const nextExpiry = new Date(now() + leaseTtlMs).toISOString();
+					void store
+						.renewRoomLease(delivery.id, holderId, acquiredEpoch, nextExpiry)
+						.catch(() => undefined);
+				}, renewEveryMs);
+				renewalTimer.unref();
 
-			const context: TurnContext = {
-				epoch: acquiredEpoch,
-				committedEvents: [],
-				hasQueuedRuns: false,
-			};
-			const priorState = state;
-			const priorSnapshotSeq = snapshotSeq;
-			try {
-				result = await store.transaction(delivery.id, () =>
-					turnScope.run(context, work),
-				);
-			} catch (error) {
-				state = priorState;
-				snapshotSeq = priorSnapshotSeq;
-				if (error instanceof StaleRoomLeaseError) {
-					evicted = true;
-					onEvict?.();
+				const context: TurnContext = {
+					epoch: acquiredEpoch,
+					committedEvents: [],
+					hasQueuedRuns: false,
+				};
+				const priorState = state;
+				const priorSnapshotSeq = snapshotSeq;
+				try {
+					result = await store.transaction(delivery.id, () =>
+						turnScope.run(context, work),
+					);
+				} catch (error) {
+					state = priorState;
+					snapshotSeq = priorSnapshotSeq;
+					if (error instanceof StaleRoomLeaseError) {
+						evicted = true;
+						onEvict?.();
+					}
+					throw error;
 				}
-				throw error;
+				committedEvents = context.committedEvents;
+				hasQueuedRuns = context.hasQueuedRuns;
+			} finally {
+				if (renewalTimer !== undefined) clearInterval(renewalTimer);
+				activeTurns -= 1;
+				usedAt = now();
+				if (activeTurns === 0 && !evicted && acquiredEpoch > 0) {
+					await store
+						.parkRoomLease(delivery.id, holderId, acquiredEpoch)
+						.catch(() => undefined);
+				}
 			}
-			committedEvents = context.committedEvents;
-			hasQueuedRuns = context.hasQueuedRuns;
-		} finally {
-			if (renewalTimer !== undefined) clearInterval(renewalTimer);
-			activeTurns -= 1;
-			usedAt = now();
-			if (activeTurns === 0 && !evicted && acquiredEpoch > 0) {
-				await store
-					.parkRoomLease(delivery.id, holderId, acquiredEpoch)
-					.catch(() => undefined);
-			}
+			notifyCommitted(committedEvents, hasQueuedRuns);
+			return result;
+		});
+
+	const sync = (): Promise<void> => {
+		if (turnScope.getStore() !== undefined) {
+			return Promise.resolve();
 		}
-		notifyCommitted(committedEvents, hasQueuedRuns);
-		return result;
+		return enqueueTurn(async () => {
+			usedAt = now();
+			const delta = await store.eventsAfter(delivery.id, state.lastSeq);
+			if (delta.length > 0) {
+				state = delta.reduce(reduceRoom, state);
+			}
+		});
 	};
 
 	const transaction = <T>(work: () => Promise<T>): Promise<T> => {
@@ -288,8 +317,9 @@ export const openRoom = async ({
 		state: () => state,
 		epoch: () => currentEpoch,
 		replayedEventsCount: () => replayed,
-		isBusy: () => activeTurns > 0 || localListeners.size > 0,
+		isBusy: () => queuedTurns > 0 || activeTurns > 0 || localListeners.size > 0,
 		lastUsedAt: () => usedAt,
+		sync,
 		transaction,
 		append,
 		attach: async (after, listener) => {

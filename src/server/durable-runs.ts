@@ -222,11 +222,13 @@ export type DurableRunCoordinator = {
 		machineId: MachineId,
 		runId: RunId,
 		body: MachineStepsRequest,
+		contract?: Version,
 	): Promise<boolean>;
 	finishMachineRun(
 		machineId: MachineId,
 		runId: RunId,
 		body: MachineResultRequest,
+		contract?: Version,
 	): Promise<boolean>;
 	revokeMachine(machineId: MachineId): Promise<void>;
 	markMachineStopped(machineId: MachineId): Promise<void>;
@@ -237,6 +239,10 @@ export type DurableRunCoordinator = {
 		connection: MachineConnection,
 		contract: Version,
 	): Promise<() => Promise<void>>;
+	touchLegacyStream(
+		machineId: MachineId,
+		connectionId: MachineConnectionId,
+	): Promise<void>;
 	claimLegacyHeld(
 		machineId: MachineId,
 		connectionId: MachineConnectionId,
@@ -259,6 +265,7 @@ export const createDurableRunCoordinator = ({
 	log,
 	role = "all",
 	graceMs = disconnectGraceMs,
+	heartbeatMs = 25_000,
 	maxServerConcurrency = 8,
 	now = () => Date.now(),
 }: {
@@ -270,6 +277,7 @@ export const createDurableRunCoordinator = ({
 	log: Logger;
 	role?: CoordinatorRole;
 	graceMs?: number;
+	heartbeatMs?: number;
 	maxServerConcurrency?: number;
 	now?: () => number;
 }): DurableRunCoordinator => {
@@ -279,6 +287,7 @@ export const createDurableRunCoordinator = ({
 		12_000,
 		Math.max(80, Math.floor(graceMs * 0.45)),
 	);
+	const legacyLeaseTtlMs = Math.max(65_000, heartbeatMs * 3);
 	const serverLeaseTtlMs = 1_500;
 	const sweepMs = Math.min(250, Math.max(30, Math.floor(graceMs / 6)));
 
@@ -422,16 +431,20 @@ export const createDurableRunCoordinator = ({
 
 	const pullerAt = version("1.10.0");
 
+	const isPullConsumerState = (m: MachineStateRecord) =>
+		m.contractVersion !== null &&
+		compareVersions(versionOf(m.contractVersion), pullerAt) >= 0 &&
+		(m.connectionId === null || !legacyStreams.has(m.connectionId));
+
+	const leaseTtlForState = (m: MachineStateRecord) =>
+		isPullConsumerState(m) ? machineLeaseTtlMs : legacyLeaseTtlMs;
+
 	const isStateOnline = (m: MachineStateRecord | undefined, nowMs = now()) => {
 		if (m === undefined || m.intentionalStop || m.connectionId === null) {
 			return false;
 		}
 		if (m.lastSeenAt === null) return false;
-		const isPullConsumer =
-			m.contractVersion !== null &&
-			compareVersions(versionOf(m.contractVersion), pullerAt) >= 0 &&
-			!legacyStreams.has(m.connectionId);
-		const staleAfterMs = isPullConsumer ? machineLeaseTtlMs : 60_000;
+		const staleAfterMs = leaseTtlForState(m);
 		return nowMs - Date.parse(m.lastSeenAt) < staleAfterMs;
 	};
 
@@ -689,6 +702,14 @@ export const createDurableRunCoordinator = ({
 			const prepared = await rooms.withRoom(claimed.deliveryId, (room) =>
 				room.transaction(async () => {
 					const state = room.state();
+					if (state.runs.get(claimed.id)?.status.kind === "finished") {
+						await store.settleDurableRun({
+							runId: claimed.id,
+							epoch: claimed.leaseEpoch,
+							updatedAt: startedAt,
+						});
+						return undefined;
+					}
 					const found = participantsIn(
 						state,
 						claimed.agentId,
@@ -885,9 +906,19 @@ export const createDurableRunCoordinator = ({
 	const buildMachineJobForRun = async (
 		claimed: DurableRunRecord,
 		rerunning: boolean,
-	): Promise<{ job: MachineJob; seen: SharedContext } | "missing"> => {
+	): Promise<
+		{ job: MachineJob; seen: SharedContext } | "missing" | "already_finished"
+	> => {
 		const built = await rooms.withRoom(claimed.deliveryId, async (room) => {
 			const state = room.state();
+			if (state.runs.get(claimed.id)?.status.kind === "finished") {
+				await store.settleDurableRun({
+					runId: claimed.id,
+					epoch: claimed.leaseEpoch,
+					updatedAt: new Date(now()).toISOString(),
+				});
+				return "already_finished" as const;
+			}
 			const found = participantsIn(
 				state,
 				claimed.agentId,
@@ -1062,19 +1093,21 @@ export const createDurableRunCoordinator = ({
 				admissionOf(machineName, runner, "online", programs[runner]).kind ===
 				"ready",
 		);
+		const ttlMs = leaseTtlForState(mState);
 		const claimedList = await store.claimMachineRuns({
 			machineId,
 			connectionId,
 			readyRunners,
 			limit: freeSlots,
 			nowIso,
-			leaseExpiresAtIso: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+			leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
 		});
 
 		const jobs: MachineJob[] = [];
 		for (const claimed of claimedList) {
 			const rerunning = claimed.startedAt !== null;
 			const built = await buildMachineJobForRun(claimed, rerunning);
+			if (built === "already_finished") continue;
 			if (built === "missing") {
 				await settleRunOutcome(
 					claimed,
@@ -1112,6 +1145,7 @@ export const createDurableRunCoordinator = ({
 				epoch: claimed.leaseEpoch,
 				startedAt: new Date(now()).toISOString(),
 				seenContext: built.seen,
+				overwriteSeenContext: rerunning,
 				job: built.job,
 				updatedAt: new Date(now()).toISOString(),
 			});
@@ -1174,13 +1208,31 @@ export const createDurableRunCoordinator = ({
 					);
 					continue;
 				}
+				const isPullConsumer = isPullConsumerState(mState);
+				const staleAfterMs = isPullConsumer
+					? machineLeaseTtlMs
+					: legacyLeaseTtlMs;
 				const seenMs =
 					mState.lastSeenAt === null ? nowMs : Date.parse(mState.lastSeenAt);
+				if (
+					!isPullConsumer &&
+					mState.connectionId !== null &&
+					mState.connectionId === run.leaseHolder &&
+					nowMs - seenMs < legacyLeaseTtlMs
+				) {
+					await store.renewDurableRunLease({
+						runId: run.id,
+						epoch: run.leaseEpoch,
+						leaseExpiresAt: new Date(nowMs + legacyLeaseTtlMs).toISOString(),
+						updatedAt: nowIso,
+					});
+					continue;
+				}
 				const deadlineMs = seenMs + graceMs;
 				if (
 					mState.connectionId !== null &&
 					mState.lastSeenAt !== null &&
-					nowMs - seenMs >= machineLeaseTtlMs
+					nowMs - seenMs >= staleAfterMs
 				) {
 					await store.disconnectMachineSession({
 						id: run.machineId,
@@ -1479,8 +1531,16 @@ export const createDurableRunCoordinator = ({
 			void reconcileOnce().catch((error: unknown) => {
 				log.error("coordinator.reconcile_failed", { error });
 			});
+			if (enableWorker) pumpServerWorker();
+		} else if (enableWorker) {
+			void drainOutboxOnce()
+				.then(() => {
+					pumpServerWorker();
+				})
+				.catch((error: unknown) => {
+					log.error("coordinator.outbox_failed", { error });
+				});
 		}
-		if (enableWorker) pumpServerWorker();
 	}, sweepMs);
 	sweepTimer.unref();
 
@@ -1548,6 +1608,19 @@ export const createDurableRunCoordinator = ({
 				}
 			}
 		}
+		const unfinished = await store.unfinishedDurableRuns();
+		for (const run of unfinished) {
+			const room = await rooms.activate(run.deliveryId);
+			if (
+				room === undefined ||
+				room.state().runs.get(run.id)?.status.kind === "finished"
+			) {
+				await store.settleDurableRun({
+					runId: run.id,
+					updatedAt: new Date(now()).toISOString(),
+				});
+			}
+		}
 	};
 	const bootReady = adoptRecoveredOnBoot().then(() =>
 		drainOutboxOnce().then(() => {
@@ -1574,13 +1647,48 @@ export const createDurableRunCoordinator = ({
 				await drainOutboxOnce();
 				const afterOutbox = await store.requestDurableRunCancel(runId, nowIso);
 				if (afterOutbox === undefined) {
+					let cancelMachineId: MachineId | null = null;
 					await rooms.withRoom(deliveryId, (room) =>
-						room.append((state) => {
+						room.transaction(async () => {
+							const state = room.state();
 							const r = state.runs.get(runId);
-							if (r === undefined || r.status.kind === "finished") return [];
-							return finishRun(state, r, { kind: "aborted" });
+							if (r === undefined) return;
+							const member = state.members.find((m) => m.id === r.agentId);
+							const agent = member?.kind === "agent" ? member.agent : undefined;
+							const hostKind = agent?.host.kind ?? "server";
+							const machineId =
+								agent?.host.kind === "machine" ? agent.host.machineId : null;
+							const machineName =
+								agent?.host.kind === "machine" ? agent.host.machineName : null;
+							cancelMachineId = machineId;
+							await store.tombstoneDurableRunCancel(
+								{
+									id: r.id,
+									deliveryId,
+									agentId: r.agentId,
+									triggerMessageId: r.triggerMessageId,
+									hostKind,
+									machineId,
+									machineName,
+									runner: agent?.runner ?? "claude-code",
+									thinking: r.thinking,
+									nextBatch: r.nextBatch,
+									stepCount: r.steps.length,
+									createdAt: r.queuedAt,
+								},
+								nowIso,
+							);
+							if (r.status.kind !== "finished") {
+								await room.append(finishRun(state, r, { kind: "aborted" }));
+							}
 						}),
 					);
+					activeServerControllers.get(runId)?.abort();
+					await eventStream.publishControl({
+						kind: "run.cancel",
+						runId,
+						machineId: cancelMachineId,
+					});
 					return;
 				}
 				return void (await (async () => {
@@ -1800,8 +1908,16 @@ export const createDurableRunCoordinator = ({
 			};
 		},
 		pullMachineJobs: async (machineId, machineName, body, options) => {
+			if (stopping || options?.serverClosing?.aborted) {
+				return { replaced: false, jobs: [], abortRunIds: [] };
+			}
 			const signal = options?.signal;
 			const serverClosing = options?.serverClosing;
+			const trackDb = <T>(work: () => Promise<T>): Promise<T> => {
+				const p = work();
+				activeControlWork.add(p);
+				return p.finally(() => activeControlWork.delete(p));
+			};
 			const disconnectOnClientAbort = async () => {
 				if (!stopping && !serverClosing?.aborted) {
 					const nowDisconnectMs = now();
@@ -1871,13 +1987,15 @@ export const createDurableRunCoordinator = ({
 					}
 				}
 			};
-			await drainOutboxOnce();
-			const first = await claimReadyMachineJobsOnce(
-				machineId,
-				machineName,
-				body.connectionId,
-				body.freeSlots,
-			);
+			const first = await trackDb(async () => {
+				await drainOutboxOnce();
+				return claimReadyMachineJobsOnce(
+					machineId,
+					machineName,
+					body.connectionId,
+					body.freeSlots,
+				);
+			});
 			if (first === null) return undefined;
 			if (
 				first.replaced ||
@@ -1903,32 +2021,46 @@ export const createDurableRunCoordinator = ({
 				body.waitMs,
 				combinedSignal,
 			);
+			if (stopping || serverClosing?.aborted) {
+				return { replaced: false, jobs: [], abortRunIds: [] };
+			}
 			if (signal?.aborted) {
-				await disconnectOnClientAbort();
+				await trackDb(disconnectOnClientAbort);
 				return { replaced: false, jobs: [], abortRunIds: [] };
 			}
-			if (!woke || serverClosing?.aborted) {
-				const postWait = await store.machineState(machineId);
-				if (postWait === undefined) return undefined;
-				if (
-					postWait.connectionId !== null &&
-					postWait.connectionId !== body.connectionId
-				) {
-					return { replaced: true, jobs: [], abortRunIds: [] };
-				}
-				return { replaced: false, jobs: [], abortRunIds: [] };
+			if (!woke) {
+				return trackDb(async () => {
+					const postWait = await store.machineState(machineId);
+					if (postWait === undefined) return undefined;
+					if (
+						postWait.connectionId !== null &&
+						postWait.connectionId !== body.connectionId
+					) {
+						return { replaced: true, jobs: [], abortRunIds: [] };
+					}
+					return { replaced: false, jobs: [], abortRunIds: [] };
+				});
 			}
-			await drainOutboxOnce();
-			return (
-				(await claimReadyMachineJobsOnce(
-					machineId,
-					machineName,
-					body.connectionId,
-					body.freeSlots,
-				)) ?? undefined
-			);
+			return trackDb(async () => {
+				await drainOutboxOnce();
+				return (
+					(await claimReadyMachineJobsOnce(
+						machineId,
+						machineName,
+						body.connectionId,
+						body.freeSlots,
+					)) ?? undefined
+				);
+			});
 		},
-		recordMachineSteps: async (machineId, runId, body) => {
+		recordMachineSteps: async (machineId, runId, body, contract) => {
+			if (
+				contract !== undefined &&
+				compareVersions(contract, pullerAt) >= 0 &&
+				body.epoch === undefined
+			) {
+				return false;
+			}
 			await drainOutboxOnce();
 			const run = await store.durableRun(runId);
 			if (
@@ -1936,9 +2068,21 @@ export const createDurableRunCoordinator = ({
 				run.hostKind !== "machine" ||
 				run.machineId !== machineId ||
 				run.status === "finished" ||
-				run.cancelRequested
+				run.cancelRequested ||
+				run.reranPending
 			) {
 				return false;
+			}
+			const mState = await store.machineState(machineId);
+			if (body.epoch === undefined) {
+				if (
+					(mState?.connectionId !== null &&
+						mState?.connectionId !== undefined &&
+						mState.connectionId !== run.leaseHolder) ||
+					(run.leaseEpoch > 1 && mState?.connectionId !== run.leaseHolder)
+				) {
+					return false;
+				}
 			}
 			const recorded = await appendStepsToRoom(
 				runId,
@@ -1950,16 +2094,25 @@ export const createDurableRunCoordinator = ({
 			if (recorded === "fenced") return false;
 			if (run.status === "leased") {
 				const nowMs = now();
+				const ttlMs =
+					mState === undefined ? machineLeaseTtlMs : leaseTtlForState(mState);
 				await store.renewDurableRunLease({
 					runId,
 					epoch: run.leaseEpoch,
-					leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+					leaseExpiresAt: new Date(nowMs + ttlMs).toISOString(),
 					updatedAt: new Date(nowMs).toISOString(),
 				});
 			}
 			return true;
 		},
-		finishMachineRun: async (machineId, runId, body) => {
+		finishMachineRun: async (machineId, runId, body, contract) => {
+			if (
+				contract !== undefined &&
+				compareVersions(contract, pullerAt) >= 0 &&
+				body.epoch === undefined
+			) {
+				return false;
+			}
 			await drainOutboxOnce();
 			const run = await store.durableRun(runId);
 			if (
@@ -1967,9 +2120,21 @@ export const createDurableRunCoordinator = ({
 				run.hostKind !== "machine" ||
 				run.machineId !== machineId ||
 				run.status === "finished" ||
-				run.cancelRequested
+				run.cancelRequested ||
+				run.reranPending
 			) {
 				return false;
+			}
+			if (body.epoch === undefined) {
+				const mState = await store.machineState(machineId);
+				if (
+					(mState?.connectionId !== null &&
+						mState?.connectionId !== undefined &&
+						mState.connectionId !== run.leaseHolder) ||
+					(run.leaseEpoch > 1 && mState?.connectionId !== run.leaseHolder)
+				) {
+					return false;
+				}
 			}
 			const end: RunEnd =
 				body.kind === "replied"
@@ -2089,9 +2254,40 @@ export const createDurableRunCoordinator = ({
 										],
 							),
 						);
+					} else if (
+						run.status === "settling" &&
+						run.graceDeadline === null &&
+						disconnected.graceUntil !== null
+					) {
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseExpiresAt: null,
+							status: "settling",
+							graceSince: run.graceSince ?? nowDisconnectIso,
+							graceDeadline: disconnected.graceUntil,
+							updatedAt: nowDisconnectIso,
+						});
 					}
 				}
 			};
+		},
+		touchLegacyStream: async (machineId, connectionId) => {
+			const nowMs = now();
+			const nowIso = new Date(nowMs).toISOString();
+			await store.touchMachine(machineId, nowIso);
+			const nextExpiry = new Date(nowMs + legacyLeaseTtlMs).toISOString();
+			const runs = await store.durableRunsOfMachine(machineId);
+			for (const run of runs) {
+				if (run.status === "leased" && run.leaseHolder === connectionId) {
+					await store.renewDurableRunLease({
+						runId: run.id,
+						epoch: run.leaseEpoch,
+						leaseExpiresAt: nextExpiry,
+						updatedAt: nowIso,
+					});
+				}
+			}
 		},
 		claimLegacyHeld: async (machineId, connectionId, runs) => {
 			const res = await store.machineState(machineId);
@@ -2128,6 +2324,11 @@ export const createDurableRunCoordinator = ({
 							leaseExpiresAt: null,
 							status: "settling",
 							reranPending: false,
+							graceSince: run.graceSince ?? nowIso,
+							graceDeadline:
+								run.graceDeadline ??
+								res.graceUntil ??
+								new Date(nowMs + graceMs).toISOString(),
 							updatedAt: nowIso,
 						});
 					} else {
@@ -2138,7 +2339,7 @@ export const createDurableRunCoordinator = ({
 							runId: run.id,
 							epoch: run.leaseEpoch,
 							leaseHolder: connectionId,
-							leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+							leaseExpiresAt: new Date(nowMs + legacyLeaseTtlMs).toISOString(),
 							status: "leased",
 							reranPending: false,
 							graceSince: null,

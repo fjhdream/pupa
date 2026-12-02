@@ -92,9 +92,12 @@ export const openRooms = async ({
 		}
 	};
 
-	const activate = (id: DeliveryId): Promise<Room | undefined> => {
+	const activate = async (id: DeliveryId): Promise<Room | undefined> => {
 		const warm = active.get(id);
-		if (warm !== undefined) return Promise.resolve(warm);
+		if (warm !== undefined) {
+			await warm.sync();
+			return active.get(id) === warm ? warm : activate(id);
+		}
 		const inflight = activating.get(id);
 		if (inflight !== undefined) return inflight;
 

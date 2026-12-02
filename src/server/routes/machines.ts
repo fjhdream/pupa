@@ -287,7 +287,7 @@ export const machineRoutes = (
 					alive: async () => {
 						const current = await store.machineByToken(tokenHash);
 						if (current === undefined) return false;
-						await store.touchMachine(current.id, new Date().toISOString());
+						await coordinator.touchLegacyStream(current.id, connectionId);
 						return true;
 					},
 				},
@@ -372,6 +372,7 @@ export const machineRoutes = (
 				machine.id,
 				runId.data,
 				body.value,
+				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
 				: notFound(c);
@@ -390,6 +391,7 @@ export const machineRoutes = (
 				machine.id,
 				runId.data,
 				body.value,
+				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
 				: notFound(c);

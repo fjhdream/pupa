@@ -78,6 +78,7 @@ export type EventStream = {
 
 type Subscriber = {
 	cursor: number;
+	notifiedSeq: number;
 	ready: boolean;
 	closed: boolean;
 	buffered: Map<number, TimelineEvent>;
@@ -87,6 +88,7 @@ type Subscriber = {
 
 const createDeliveryHub = (store: Store) => {
 	const rooms = new Map<DeliveryId, Set<Subscriber>>();
+	const knownMaxSeq = new Map<DeliveryId, number>();
 
 	const catchUpSubscriber = (
 		deliveryId: DeliveryId,
@@ -135,6 +137,13 @@ const createDeliveryHub = (store: Store) => {
 	};
 
 	const offer = (deliveryId: DeliveryId, events: readonly TimelineEvent[]) => {
+		const lastSeq = events.at(-1)?.seq;
+		if (lastSeq !== undefined) {
+			knownMaxSeq.set(
+				deliveryId,
+				Math.max(knownMaxSeq.get(deliveryId) ?? 0, lastSeq),
+			);
+		}
 		const subs = rooms.get(deliveryId);
 		if (subs === undefined || subs.size === 0 || events.length === 0) return;
 		for (const sub of [...subs]) {
@@ -164,8 +173,21 @@ const createDeliveryHub = (store: Store) => {
 	};
 
 	const catchUpRoomTo = async (deliveryId: DeliveryId, maxSeq?: number) => {
+		if (maxSeq !== undefined) {
+			knownMaxSeq.set(
+				deliveryId,
+				Math.max(knownMaxSeq.get(deliveryId) ?? 0, maxSeq),
+			);
+		}
 		const subs = rooms.get(deliveryId);
 		if (subs === undefined || subs.size === 0) return;
+		if (maxSeq !== undefined) {
+			for (const sub of subs) {
+				if (!sub.closed && !sub.ready) {
+					sub.notifiedSeq = Math.max(sub.notifiedSeq, maxSeq);
+				}
+			}
+		}
 		const active = [...subs].filter(
 			(sub) =>
 				!sub.closed &&
@@ -191,6 +213,7 @@ const createDeliveryHub = (store: Store) => {
 	): Promise<EventSubscription> => {
 		const sub: Subscriber = {
 			cursor: afterSeq,
+			notifiedSeq: 0,
 			ready: false,
 			closed: false,
 			buffered: new Map(),
@@ -204,6 +227,23 @@ const createDeliveryHub = (store: Store) => {
 		try {
 			const replay = await store.eventsAfter(deliveryId, afterSeq);
 			sub.cursor = replay.at(-1)?.seq ?? afterSeq;
+			while (
+				!sub.closed &&
+				(sub.notifiedSeq > sub.cursor ||
+					(knownMaxSeq.get(deliveryId) ?? 0) > sub.cursor)
+			) {
+				const more = await store.eventsAfter(deliveryId, sub.cursor);
+				if (sub.closed || more.length === 0) break;
+				let advanced = false;
+				for (const event of more) {
+					if (event.seq <= sub.cursor) continue;
+					sub.buffered.delete(event.seq);
+					sub.cursor = event.seq;
+					replay.push(event);
+					advanced = true;
+				}
+				if (!advanced) break;
+			}
 			sub.ready = true;
 			const bufferedSeqs = [...sub.buffered.keys()]
 				.filter((seq) => seq > sub.cursor)

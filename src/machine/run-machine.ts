@@ -107,6 +107,7 @@ type SessionOutcome =
 
 type TrackedJob = {
 	controller: AbortController;
+	settleController: AbortController;
 	epoch: number;
 };
 
@@ -267,6 +268,12 @@ export const runMachine = async ({
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, TrackedJob>();
 	const settling = new Set<Promise<void>>();
+	const fatalStop = new AbortController();
+	if (signal.aborted) {
+		fatalStop.abort();
+	} else {
+		signal.addEventListener("abort", () => fatalStop.abort(), { once: true });
+	}
 	let dropCurrent = () => {};
 	let notifySlotChanged = () => {};
 	let sessionHealthy = false;
@@ -450,6 +457,7 @@ export const runMachine = async ({
 	const runJob = async (
 		job: MachineJob,
 		jobSignal: AbortSignal,
+		settleSignal: AbortSignal,
 		dropConnection: () => void,
 	) => {
 		const steps = createStepSender(job.epoch, async (request) => {
@@ -486,6 +494,7 @@ export const runMachine = async ({
 					job.epoch,
 				),
 				dropConnection,
+				settleSignal,
 			);
 			return;
 		}
@@ -506,6 +515,7 @@ export const runMachine = async ({
 								job.epoch,
 							),
 							dropConnection,
+							settleSignal,
 						);
 						return;
 					}
@@ -555,6 +565,7 @@ export const runMachine = async ({
 				job.epoch,
 				fit(result, job.epoch),
 				dropConnection,
+				settleSignal,
 			);
 		} finally {
 			removeStagedImages(stagedDir);
@@ -570,13 +581,24 @@ export const runMachine = async ({
 		const { runId } = job;
 		if (jobs.has(runId) || jobs.size >= maxJobs) return;
 		const controller = new AbortController();
-		jobs.set(runId, { controller, epoch: job.epoch ?? 0 });
+		const settleController = new AbortController();
+		const settleSignal = AbortSignal.any([
+			fatalStop.signal,
+			settleController.signal,
+		]);
+		jobs.set(runId, {
+			controller,
+			settleController,
+			epoch: job.epoch ?? 0,
+		});
 		track(
-			runJob(job, controller.signal, () => dropCurrent()).finally(() => {
-				jobs.delete(runId);
-				exited.delete(runId);
-				notifySlotChanged();
-			}),
+			runJob(job, controller.signal, settleSignal, () => dropCurrent()).finally(
+				() => {
+					jobs.delete(runId);
+					exited.delete(runId);
+					notifySlotChanged();
+				},
+			),
 		);
 	};
 
@@ -638,7 +660,9 @@ export const runMachine = async ({
 			const keepSet = new Set(parsed.data.keepRunIds);
 			for (const sent of runs) {
 				if (abortSet.has(sent.runId) || !keepSet.has(sent.runId)) {
-					jobs.get(sent.runId)?.controller.abort();
+					const tracked = jobs.get(sent.runId);
+					tracked?.controller.abort();
+					tracked?.settleController.abort();
 				}
 			}
 			return { kind: "ok", data: parsed.data };
@@ -692,6 +716,9 @@ export const runMachine = async ({
 		const currentOutcome = (): SessionOutcome => outcome;
 		const endWith = (next: SessionOutcome) => {
 			if (outcome === "opened") outcome = next;
+			if (next === "replaced" || next === "outdated") {
+				fatalStop.abort();
+			}
 			sessionEnding.abort();
 		};
 
@@ -795,83 +822,114 @@ export const runMachine = async ({
 			}
 		})();
 
+		const pullOnce = async (
+			freeSlots: number,
+			waitMs: number,
+			stop: AbortSignal,
+		): Promise<"continue" | "ended"> => {
+			try {
+				const response = await fetch(new URL(machinePaths.pull, serverUrl), {
+					method: "POST",
+					headers: {
+						...versioned,
+						authorization,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({
+						connectionId,
+						freeSlots,
+						waitMs,
+					}),
+					redirect: "error",
+					signal: AbortSignal.any([stop, AbortSignal.timeout(postTimeoutMs)]),
+				});
+				if (response.status === 401) {
+					await response.body?.cancel();
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				if (response.status === 426) {
+					await response.body?.cancel();
+					endWith("outdated");
+					return "ended";
+				}
+				if (!response.ok) {
+					await response.body?.cancel();
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				const parsed = MachinePullResponse.safeParse(
+					await readBoundedJson(response),
+				);
+				if (!parsed.success) {
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				if (parsed.data.replaced) {
+					endWith("replaced");
+					return "ended";
+				}
+				for (const abortId of parsed.data.abortRunIds) {
+					const tracked = jobs.get(abortId);
+					tracked?.controller.abort();
+					tracked?.settleController.abort();
+				}
+				for (const pulledJob of parsed.data.jobs) {
+					startLocalJob(pulledJob);
+				}
+				return "continue";
+			} catch (error) {
+				if (!stop.aborted) {
+					log.error("machine.stream_failed", {
+						error,
+						cause: causeOf(error),
+					});
+					sessionEnding.abort();
+				}
+				return "ended";
+			}
+		};
+
+		let quickPullFlight: Promise<void> | undefined;
+		let quickPullAgain = false;
+
+		const triggerQuickPull = (stop: AbortSignal) => {
+			if (stop.aborted || jobs.size >= maxJobs) return;
+			if (quickPullFlight !== undefined) {
+				quickPullAgain = true;
+				return;
+			}
+			const work = (async () => {
+				do {
+					quickPullAgain = false;
+					const slots = Math.max(0, maxJobs - jobs.size);
+					if (slots <= 0 || stop.aborted) break;
+					const step = await pullOnce(slots, 0, stop);
+					if (step === "ended") break;
+				} while (quickPullAgain && !stop.aborted && jobs.size < maxJobs);
+			})().finally(() => {
+				quickPullFlight = undefined;
+			});
+			quickPullFlight = work;
+		};
+
 		const pullLoop = (async () => {
 			const stop = AbortSignal.any([signal, sessionSignal]);
-			while (!stop.aborted) {
-				const freeSlots = Math.max(0, maxJobs - jobs.size);
-				const slotWake = new AbortController();
-				notifySlotChanged = () => {
-					if (freeSlots === 0 && jobs.size < maxJobs) {
-						slotWake.abort();
-					}
-				};
-				try {
-					const response = await fetch(new URL(machinePaths.pull, serverUrl), {
-						method: "POST",
-						headers: {
-							...versioned,
-							authorization,
-							"content-type": "application/json",
-						},
-						body: JSON.stringify({
-							connectionId,
-							freeSlots,
-							waitMs: 4_000,
-						}),
-						redirect: "error",
-						signal: AbortSignal.any([
-							stop,
-							slotWake.signal,
-							AbortSignal.timeout(postTimeoutMs),
-						]),
-					});
-					if (response.status === 401) {
-						await response.body?.cancel();
-						if (!stop.aborted) sessionEnding.abort();
-						return;
-					}
-					if (response.status === 426) {
-						await response.body?.cancel();
-						endWith("outdated");
-						return;
-					}
-					if (!response.ok) {
-						await response.body?.cancel();
-						if (!stop.aborted) sessionEnding.abort();
-						return;
-					}
-					const parsed = MachinePullResponse.safeParse(
-						await readBoundedJson(response),
-					);
-					if (!parsed.success) {
-						if (!stop.aborted) sessionEnding.abort();
-						return;
-					}
-					if (parsed.data.replaced) {
-						endWith("replaced");
-						return;
-					}
-					for (const abortId of parsed.data.abortRunIds) {
-						jobs.get(abortId)?.controller.abort();
-					}
-					for (const pulledJob of parsed.data.jobs) {
-						startLocalJob(pulledJob);
-					}
-				} catch (error) {
-					if (slotWake.signal.aborted && !stop.aborted) {
-						continue;
-					}
-					if (!stop.aborted) {
-						log.error("machine.stream_failed", {
-							error,
-							cause: causeOf(error),
-						});
-						sessionEnding.abort();
-					}
-					return;
-				} finally {
+			try {
+				while (!stop.aborted) {
+					const freeSlots = Math.max(0, maxJobs - jobs.size);
+					notifySlotChanged = () => {
+						if (freeSlots === 0 && jobs.size < maxJobs && !stop.aborted) {
+							triggerQuickPull(stop);
+						}
+					};
+					const step = await pullOnce(freeSlots, 4_000, stop);
 					notifySlotChanged = () => {};
+					if (step === "ended") return;
 				}
+			} finally {
+				notifySlotChanged = () => {};
+				await quickPullFlight;
 			}
 		})();
 
@@ -880,8 +938,16 @@ export const runMachine = async ({
 		} finally {
 			sessionHealthy = false;
 			sessionEnding.abort();
-			if (signal.aborted || currentOutcome() === "replaced") {
-				for (const { controller } of jobs.values()) controller.abort();
+			if (
+				signal.aborted ||
+				currentOutcome() === "replaced" ||
+				currentOutcome() === "outdated"
+			) {
+				fatalStop.abort();
+				for (const { controller, settleController } of jobs.values()) {
+					controller.abort();
+					settleController.abort();
+				}
 			} else {
 				noteOutage();
 			}
@@ -928,9 +994,11 @@ export const runMachine = async ({
 			switch (outcome) {
 				case "rejected":
 					stopJobs = true;
+					fatalStop.abort();
 					throw new MachineTokenRejectedError(serverUrl);
 				case "outdated":
 					stopJobs = true;
+					fatalStop.abort();
 					log.error("machine.outdated", {
 						serverUrl,
 						contract: contractVersion.machine,
@@ -939,6 +1007,7 @@ export const runMachine = async ({
 					throw new MachineOutdatedError(serverUrl);
 				case "replaced":
 					stopJobs = true;
+					fatalStop.abort();
 					log.error("machine.replaced", { serverUrl });
 					throw new MachineReplacedError(serverUrl);
 				case "opened":
@@ -963,7 +1032,11 @@ export const runMachine = async ({
 	} finally {
 		clearLocalGrace();
 		if (signal.aborted || stopJobs) {
-			for (const { controller } of jobs.values()) controller.abort();
+			fatalStop.abort();
+			for (const { controller, settleController } of jobs.values()) {
+				controller.abort();
+				settleController.abort();
+			}
 		}
 		await Promise.allSettled(settling);
 	}
