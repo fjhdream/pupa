@@ -87,12 +87,10 @@ export const accountRoutes = (
 		if (refusal !== undefined) return refusal;
 		const passwordHash = await passwords.hash(password);
 		const user: User = { id: newId.user(), email, displayName, isAdmin: true };
-		const created = await store.transaction("accounts", async () => {
-			if (await store.hasUsers()) return false;
-			await store.insertUser({ user, passwordHash }, new Date().toISOString());
-			await store.clearSetupCode();
-			return true;
-		});
+		const created = await store.createInitialAdmin(
+			{ user, passwordHash },
+			new Date().toISOString(),
+		);
 		if (!created) return setupDone(c);
 		await sessions.start(c, user);
 		log.info("user.created", { userId: user.id, isAdmin: true });

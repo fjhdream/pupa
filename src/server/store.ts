@@ -594,7 +594,9 @@ export type Store = {
 	activeSetupCodes(): Promise<string[]>;
 	clearSetupCode(): Promise<void>;
 	hasUsers(): Promise<boolean>;
+	createInitialAdmin(account: Account, createdAt: string): Promise<boolean>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
+	insertUserIfAbsent(account: Account, createdAt: string): Promise<boolean>;
 	accountByEmail(email: Email): Promise<Account | undefined>;
 	accountById(id: UserId): Promise<Account | undefined>;
 	users(): Promise<User[]>;
@@ -1202,6 +1204,27 @@ export const storeOver = (database: Database): Store => {
 			).count;
 			return count > 0;
 		},
+		createInitialAdmin: (account, createdAt) =>
+			transaction("accounts", async () => {
+				const inserted = await changed(
+					`INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at)
+					SELECT $1, $2, $3, $4, $5, $6
+					WHERE NOT EXISTS (SELECT 1 FROM users)
+					ON CONFLICT DO NOTHING`,
+					[
+						account.user.id,
+						account.user.email,
+						account.user.displayName,
+						account.passwordHash,
+						true,
+						createdAt,
+					],
+				);
+				if (inserted) {
+					await query("DELETE FROM cluster_setup");
+				}
+				return inserted;
+			}),
 		insertUser: async (account, createdAt) => {
 			await query(
 				"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -1215,6 +1238,18 @@ export const storeOver = (database: Database): Store => {
 				],
 			);
 		},
+		insertUserIfAbsent: (account, createdAt) =>
+			changed(
+				"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+				[
+					account.user.id,
+					account.user.email,
+					account.user.displayName,
+					account.passwordHash,
+					account.user.isAdmin,
+					createdAt,
+				],
+			),
 		accountByEmail: (email) =>
 			one(`SELECT ${userColumns} FROM users WHERE email = $1`, [email], (row) =>
 				UserRow.parse(row),
@@ -2408,31 +2443,45 @@ export const storeOver = (database: Database): Store => {
 			),
 		connectMachineSession: async ({ id, connectionId, contractVersion, at }) =>
 			transaction("machines", async () => {
-				const previous = await one(
-					"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL",
-					[id],
-					(row) =>
-						z.object({ connection_id: z.string().nullable() }).parse(row)
-							.connection_id,
-				);
-				await query(
-					`UPDATE machines
-					SET connection_id = $2,
-						contract_version = $3,
-						programs_json = NULL,
-						last_seen_at = $4,
-						intentional_stop = $5
-					WHERE id = $1 AND revoked_at IS NULL`,
-					[id, connectionId, contractVersion, at, false],
-				);
-				return {
-					previousConnectionId:
-						previous === null ||
-						previous === undefined ||
-						previous === connectionId
-							? null
-							: (MachineConnectionId.safeParse(previous).data ?? null),
-				};
+				for (;;) {
+					const existing = await one(
+						"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL",
+						[id],
+						(row) =>
+							z.object({ connection_id: z.string().nullable() }).parse(row),
+					);
+					if (existing === undefined) {
+						return { previousConnectionId: null };
+					}
+					const previous = existing.connection_id;
+					const updated = await changed(
+						previous === null
+							? `UPDATE machines
+								SET connection_id = $2,
+									contract_version = $3,
+									programs_json = NULL,
+									last_seen_at = $4,
+									intentional_stop = $5
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
+							: `UPDATE machines
+								SET connection_id = $2,
+									contract_version = $3,
+									programs_json = NULL,
+									last_seen_at = $4,
+									intentional_stop = $5
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id = $6`,
+						previous === null
+							? [id, connectionId, contractVersion, at, false]
+							: [id, connectionId, contractVersion, at, false, previous],
+					);
+					if (!updated) continue;
+					return {
+						previousConnectionId:
+							previous === null || previous === connectionId
+								? null
+								: (MachineConnectionId.safeParse(previous).data ?? null),
+					};
+				}
 			}),
 		disconnectMachineSession: ({
 			id,
@@ -2492,39 +2541,30 @@ export const storeOver = (database: Database): Store => {
 			at,
 		}) =>
 			transaction("machines", async () => {
-				const current = await one(
-					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
-					[id],
-					(row) => MachineStateRow.parse(row),
-				);
-				if (current === undefined) return null;
-				if (
-					!register &&
-					current.connectionId !== null &&
-					current.connectionId !== connectionId
-				) {
-					return {
-						replaced: true,
-						previousConnectionId: null,
-						hurry: false,
-					};
-				}
-				const previousConnectionId =
-					current.connectionId !== null && current.connectionId !== connectionId
-						? current.connectionId
-						: null;
-				await query(
-					`UPDATE machines
-					SET connection_id = $2,
-						contract_version = COALESCE($3, contract_version),
-						programs_json = CASE
-							WHEN $4 = $5 THEN NULL
-							ELSE COALESCE($6, programs_json)
-						END,
-						last_seen_at = $7,
-						intentional_stop = $8
-					WHERE id = $1 AND revoked_at IS NULL`,
-					[
+				for (;;) {
+					const current = await one(
+						`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+						[id],
+						(row) => MachineStateRow.parse(row),
+					);
+					if (current === undefined) return null;
+					if (
+						!register &&
+						current.connectionId !== null &&
+						current.connectionId !== connectionId
+					) {
+						return {
+							replaced: true,
+							previousConnectionId: null,
+							hurry: false,
+						};
+					}
+					const previousConnectionId =
+						current.connectionId !== null &&
+						current.connectionId !== connectionId
+							? current.connectionId
+							: null;
+					const baseParams = [
 						id,
 						connectionId,
 						contractVersion ?? null,
@@ -2533,13 +2573,40 @@ export const storeOver = (database: Database): Store => {
 						programs === undefined ? null : JSON.stringify(programs),
 						at,
 						false,
-					],
-				);
-				return {
-					replaced: false,
-					previousConnectionId,
-					hurry: current.hurry,
-				};
+					];
+					const updated = await changed(
+						current.connectionId === null
+							? `UPDATE machines
+								SET connection_id = $2,
+									contract_version = COALESCE($3, contract_version),
+									programs_json = CASE
+										WHEN $4 = $5 THEN NULL
+										ELSE COALESCE($6, programs_json)
+									END,
+									last_seen_at = $7,
+									intentional_stop = $8
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
+							: `UPDATE machines
+								SET connection_id = $2,
+									contract_version = COALESCE($3, contract_version),
+									programs_json = CASE
+										WHEN $4 = $5 THEN NULL
+										ELSE COALESCE($6, programs_json)
+									END,
+									last_seen_at = $7,
+									intentional_stop = $8
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9`,
+						current.connectionId === null
+							? baseParams
+							: [...baseParams, current.connectionId],
+					);
+					if (!updated) continue;
+					return {
+						replaced: false,
+						previousConnectionId,
+						hurry: current.hurry,
+					};
+				}
 			}),
 		requestMachineReconnect: async (id) => {
 			await query(
@@ -2554,22 +2621,34 @@ export const storeOver = (database: Database): Store => {
 			),
 		markMachineStopped: async (id) =>
 			transaction("machines", async () => {
-				const current = await one(
-					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
-					[id],
-					(row) => MachineStateRow.parse(row),
-				);
-				if (current === undefined) return null;
-				await query(
-					`UPDATE machines
-					SET grace_until = NULL,
-						programs_json = NULL,
-						connection_id = NULL,
-						intentional_stop = $2
-					WHERE id = $1`,
-					[id, current.connectionId !== null],
-				);
-				return current.connectionId;
+				for (;;) {
+					const current = await one(
+						`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+						[id],
+						(row) => MachineStateRow.parse(row),
+					);
+					if (current === undefined) return null;
+					const updated = await changed(
+						current.connectionId === null
+							? `UPDATE machines
+								SET grace_until = NULL,
+									programs_json = NULL,
+									connection_id = NULL,
+									intentional_stop = $2
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
+							: `UPDATE machines
+								SET grace_until = NULL,
+									programs_json = NULL,
+									connection_id = NULL,
+									intentional_stop = $2
+								WHERE id = $1 AND revoked_at IS NULL AND connection_id = $3`,
+						current.connectionId === null
+							? [id, false]
+							: [id, true, current.connectionId],
+					);
+					if (!updated) continue;
+					return current.connectionId;
+				}
 			}),
 		noteMachineGrace: async (id, graceUntil, nowIso) => {
 			if (nowIso >= graceUntil) return;

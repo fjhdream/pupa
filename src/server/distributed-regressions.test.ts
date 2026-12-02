@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Hono } from "hono";
+import pg from "pg";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import {
@@ -36,6 +37,7 @@ import { deliveryRoutes } from "./routes/deliveries.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { createSessions } from "./sessions.ts";
+import { type Database, type Sql, storeOver } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { startFakeS3Server } from "./test-s3.ts";
@@ -2457,4 +2459,202 @@ test("20. a pull-consumer heartbeat that omits a leased run releases it while a 
 	assert.equal(again.epoch, dropped.epoch + 1);
 	await pupa.close();
 	await Promise.resolve(openPull).catch(() => undefined);
+});
+
+test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently registered replacement connection", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const storeB = await openPostgresStore(databaseUrl);
+
+	const poolA = new pg.Pool({ connectionString: databaseUrl, max: 4 });
+	let interceptMachineRead = false;
+	const selectReadDone = Promise.withResolvers<void>();
+	const allowUpdateContinue = Promise.withResolvers<void>();
+
+	const wrapSql = (client: pg.Pool | pg.PoolClient): Sql => ({
+		query: async (sql, params = []) => {
+			const result = await client.query(sql, [...params]);
+			if (
+				interceptMachineRead &&
+				sql.includes("FROM machines WHERE id = $1 AND revoked_at IS NULL")
+			) {
+				interceptMachineRead = false;
+				selectReadDone.resolve();
+				await allowUpdateContinue.promise;
+			}
+			return { rows: result.rows, changes: result.rowCount ?? 0 };
+		},
+		script: async (sql) => {
+			await client.query(sql);
+		},
+	});
+
+	const dbA: Database = {
+		...wrapSql(poolA),
+		hold: async (work) => {
+			const client = await poolA.connect();
+			try {
+				return await work(wrapSql(client));
+			} finally {
+				client.release();
+			}
+		},
+		close: async () => {
+			await poolA.end().catch(() => undefined);
+		},
+	};
+	const storeA = storeOver(dbA);
+
+	t.after(async () => {
+		allowUpdateContinue.resolve();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	const ownerId = newId.user();
+	await storeB.insertUser(
+		{
+			user: {
+				id: ownerId,
+				email: Email.parse("owner@example.com"),
+				displayName: "Owner",
+				isAdmin: true,
+			},
+			passwordHash: "hash",
+		},
+		new Date().toISOString(),
+	);
+	const machineId = newId.machine();
+	await storeB.insertMachine(
+		{
+			id: machineId,
+			ownerId,
+			name: "Mac",
+			createdAt: new Date().toISOString(),
+		},
+		"tok-hash",
+	);
+
+	const conn1 = newId.machineConnection();
+	const conn2 = newId.machineConnection();
+
+	await storeB.heartbeatMachine({
+		id: machineId,
+		connectionId: conn1,
+		register: true,
+		contractVersion: contractVersion.machine,
+		at: new Date(1_000).toISOString(),
+	});
+
+	interceptMachineRead = true;
+	const staleBeatPromise = storeA.heartbeatMachine({
+		id: machineId,
+		connectionId: conn1,
+		register: false,
+		at: new Date(2_000).toISOString(),
+	});
+	await selectReadDone.promise;
+
+	const registerRes = await storeB.heartbeatMachine({
+		id: machineId,
+		connectionId: conn2,
+		register: true,
+		contractVersion: contractVersion.machine,
+		at: new Date(3_000).toISOString(),
+	});
+	assert.equal(registerRes?.replaced, false);
+	assert.equal(registerRes?.previousConnectionId, conn1);
+
+	allowUpdateContinue.resolve();
+	const staleBeat = await staleBeatPromise;
+	assert.equal(staleBeat?.replaced, true);
+
+	const finalState = await storeB.machineState(machineId);
+	assert.equal(finalState?.connectionId, conn2);
+
+	const nextBeatConn2 = await storeB.heartbeatMachine({
+		id: machineId,
+		connectionId: conn2,
+		register: false,
+		at: new Date(4_000).toISOString(),
+	});
+	assert.equal(nextBeatConn2?.replaced, false);
+});
+
+test("22. concurrent setup requests across gateways create only one administrator and return 409 setup_done to losers", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	let hashArrivals = 0;
+	const bothHashing = Promise.withResolvers<void>();
+	const barrierPasswords = {
+		hash: async (password: string) => {
+			hashArrivals += 1;
+			if (hashArrivals >= 2) bothHashing.resolve();
+			await Promise.race([bothHashing.promise, sleep(200)]);
+			return `hashed:${password}`;
+		},
+		verify: async (password: string, stored: string) =>
+			stored === `hashed:${password}`,
+	};
+
+	const gatewayA = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		passwords: barrierPasswords,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		passwords: barrierPasswords,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const directStore = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await Promise.all([gatewayA.close(), gatewayB.close()]);
+		await directStore.close();
+	});
+
+	const codes = await directStore.activeSetupCodes();
+	const code = codes[0];
+
+	const [resA, resB] = await Promise.all([
+		gatewayA.app.request(paths.setup, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				...(code === undefined ? {} : { code }),
+				email: "admin-a@example.com",
+				displayName: "Admin A",
+				password: "correct-horse-battery",
+			}),
+		}),
+		gatewayB.app.request(paths.setup, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				...(code === undefined ? {} : { code }),
+				email: "admin-b@example.com",
+				displayName: "Admin B",
+				password: "correct-horse-battery",
+			}),
+		}),
+	]);
+
+	const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+	assert.deepEqual(statuses, [201, 409]);
+
+	const users = await directStore.users();
+	assert.equal(users.length, 1);
+	assert.equal(users[0]?.isAdmin, true);
 });

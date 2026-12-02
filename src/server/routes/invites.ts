@@ -150,22 +150,31 @@ export const inviteRoutes = (
 			displayName: body.value.displayName,
 			isAdmin: false,
 		};
-		const blocker = await rooms.withRoom(invite.deliveryId, (activeRoom) =>
-			activeRoom.transaction(async () => {
-				const late = await signupBlocker((await read(tokenHash)) ?? match);
-				if (late !== undefined) return late;
-				const now = new Date().toISOString();
-				await store.insertUser({ user, passwordHash }, now);
-				if (!(await store.acceptInvite(tokenHash, now))) {
-					return {
-						kind: "invite_closed",
-						state: "accepted",
-					} satisfies Rejection;
+		const blocker = await rooms
+			.withRoom(invite.deliveryId, (activeRoom) =>
+				activeRoom.transaction(async () => {
+					const late = await signupBlocker((await read(tokenHash)) ?? match);
+					if (late !== undefined) return late;
+					const now = new Date().toISOString();
+					if (!(await store.acceptInvite(tokenHash, now))) {
+						return {
+							kind: "invite_closed",
+							state: "accepted",
+						} satisfies Rejection;
+					}
+					if (!(await store.insertUserIfAbsent({ user, passwordHash }, now))) {
+						throw new Error("email_taken");
+					}
+					await activeRoom.append(join(activeRoom.state(), user).events);
+					return undefined;
+				}),
+			)
+			.catch((error: unknown): Rejection => {
+				if (error instanceof Error && error.message === "email_taken") {
+					return { kind: "email_taken" };
 				}
-				await activeRoom.append(join(activeRoom.state(), user).events);
-				return undefined;
-			}),
-		);
+				throw error;
+			});
 		if (blocker === undefined) {
 			await sessions.start(c, user);
 			log.info("invite.signed_up", {

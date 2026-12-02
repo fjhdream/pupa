@@ -5,6 +5,8 @@ ALTER TABLE machines ADD COLUMN grace_until text;
 ALTER TABLE machines ADD COLUMN intentional_stop boolean NOT NULL DEFAULT 0;
 ALTER TABLE machines ADD COLUMN hurry boolean NOT NULL DEFAULT 0;
 
+CREATE UNIQUE INDEX idx_users_single_admin ON users (is_admin) WHERE is_admin = 1;
+
 CREATE TABLE cluster_setup (
 	id text PRIMARY KEY,
 	code text NOT NULL,
