@@ -1184,6 +1184,7 @@ test("a machine drops a pull response longer than its limit and reconnects", {
 	let streams = 0;
 	let pulls = 0;
 	let oversizedClosed = false;
+	const chunk = new TextEncoder().encode("x".repeat(maxFrameChars));
 	const { connect, online } = await setUp(t, async (request) => {
 		if ((await readHeartbeat(request))?.register === true) streams += 1;
 		if (new URL(request.url).pathname !== machinePaths.pull) return undefined;
@@ -1191,9 +1192,10 @@ test("a machine drops a pull response longer than its limit and reconnects", {
 		if (pulls > 1) return undefined;
 		const body = new ReadableStream<Uint8Array>({
 			start(controller) {
-				controller.enqueue(
-					new TextEncoder().encode(`{"jobs":"${"x".repeat(maxFrameChars)}"}`),
-				);
+				controller.enqueue(new TextEncoder().encode('{"jobs":"'));
+				for (let index = 0; index < 8; index += 1) {
+					controller.enqueue(chunk);
+				}
 			},
 			cancel() {
 				oversizedClosed = true;
@@ -1208,6 +1210,46 @@ test("a machine drops a pull response longer than its limit and reconnects", {
 
 	await eventually(() => oversizedClosed, "the oversized pull is closed");
 	await eventually(() => streams >= 2, "the machine reconnects");
+	await online(true);
+});
+
+test("a machine executes an unsplit multi-job pull response whose combined prompts exceed maxFrameChars", {
+	timeout: 15_000,
+}, async (t) => {
+	let streams = 0;
+	let sentBatch = false;
+	let executed = 0;
+	const largePrompt = "P".repeat(1_250_000);
+	const { workspaceDir, connect, online } = await setUp(t, async (request) => {
+		if ((await readHeartbeat(request))?.register === true) streams += 1;
+		if (new URL(request.url).pathname !== machinePaths.pull) return undefined;
+		if (sentBatch) return undefined;
+		sentBatch = true;
+		const jobs = Array.from({ length: 8 }, (_, index) => ({
+			runId: newId.run(),
+			prompt: `${largePrompt}-${index}`,
+			systemPrompt: "sys",
+			workspaceDir,
+			agent: {
+				runner: "claude-code" as const,
+				model: "claude-haiku-5-5" as const,
+			},
+			epoch: 1,
+		}));
+		return new Response(
+			JSON.stringify({ replaced: false, jobs, abortRunIds: [] }),
+			{ headers: { "content-type": "application/json" } },
+		);
+	});
+
+	connect(async ({ prompt }) => {
+		assert.ok(prompt.length > 1_250_000);
+		executed += 1;
+		return { reply: "ok" };
+	});
+
+	await eventually(() => executed === 8, "all 8 large jobs execute");
+	assert.equal(streams, 1);
 	await online(true);
 });
 

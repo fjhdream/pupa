@@ -82,6 +82,7 @@ export type Limits = {
 	roomSnapshotEveryEvents: number;
 	roomIdleEvictMs: number;
 	stagingTtlMs: number;
+	setupCodeTtlMs: number;
 };
 
 const defaultLimits: Limits = {
@@ -92,6 +93,7 @@ const defaultLimits: Limits = {
 	roomSnapshotEveryEvents: 50,
 	roomIdleEvictMs: 60_000,
 	stagingTtlMs: 24 * 60 * 60 * 1000,
+	setupCodeTtlMs: 90_000,
 };
 
 export type AppOptions = {
@@ -131,6 +133,7 @@ type Services = {
 	passwords: Passwords;
 	throttle: Throttle;
 	setupCode: string | undefined;
+	setupCodeTtlMs: number;
 	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
@@ -143,6 +146,7 @@ type Served = {
 	objectStore: ObjectStore;
 	listen: PupaApp["listen"];
 	setupCode: string | undefined;
+	stopSetupCodeRefresh?: () => void;
 	localComputer: LocalComputer | undefined;
 	signIns: SignIns | undefined;
 	routes(app: Hono, services: Services): void;
@@ -229,12 +233,34 @@ const serve = async (
 						!(await store.hasUsers())
 							? newSetupCode()
 							: undefined;
+					let setupCodeTimer: ReturnType<typeof setInterval> | undefined;
 					if (setupCode !== undefined) {
 						await store.registerSetupCode(
 							eventStream.nodeId,
 							setupCode,
 							new Date().toISOString(),
 						);
+						const refreshEveryMs = Math.max(
+							25,
+							Math.floor(limits.setupCodeTtlMs / 3),
+						);
+						setupCodeTimer = setInterval(() => {
+							void (async () => {
+								if (await store.hasUsers()) {
+									if (setupCodeTimer !== undefined) {
+										clearInterval(setupCodeTimer);
+										setupCodeTimer = undefined;
+									}
+									return;
+								}
+								await store.registerSetupCode(
+									eventStream.nodeId,
+									setupCode,
+									new Date().toISOString(),
+								);
+							})().catch(() => undefined);
+						}, refreshEveryMs);
+						setupCodeTimer.unref();
 						log.info("server.setup_code", {
 							code: setupCode,
 							hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
@@ -258,6 +284,12 @@ const serve = async (
 						objectStore,
 						listen: { host: mode.host, publicUrl: mode.publicUrl },
 						setupCode,
+						stopSetupCodeRefresh: () => {
+							if (setupCodeTimer !== undefined) {
+								clearInterval(setupCodeTimer);
+								setupCodeTimer = undefined;
+							}
+						},
 						localComputer: following,
 						signIns: following,
 						routes: (app, services) => {
@@ -398,6 +430,7 @@ const build = async (
 			maxDelayMs: limits.signInDelayMs.max,
 		}),
 		setupCode: served.setupCode,
+		setupCodeTtlMs: limits.setupCodeTtlMs,
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
@@ -555,6 +588,7 @@ const build = async (
 		await coordinator.shutdown();
 		await rooms.close();
 		sessions.close();
+		served.stopSetupCodeRefresh?.();
 		if (served.setupCode !== undefined) {
 			await store
 				.unregisterSetupCode(eventStream.nodeId)

@@ -45,6 +45,8 @@ const defaultMaxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
 const maxErrorChars = 16 * 1024;
 export const maxFrameChars = 8 * 1024 * 1024;
+export const maxPullChars = (freeSlots: number) =>
+	maxFrameChars * Math.max(1, Math.min(freeSlots, 64));
 const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes / 1024} kB of text to Pupa.]`;
 
 export type MachineOptions = {
@@ -850,7 +852,7 @@ export const runMachine = async ({
 					return "ended";
 				}
 				const parsed = MachinePullResponse.safeParse(
-					await readBoundedJson(response),
+					await readBoundedJson(response, maxPullChars(freeSlots)),
 				);
 				if (!parsed.success) {
 					if (!stop.aborted) sessionEnding.abort();

@@ -35,6 +35,7 @@ export const accountRoutes = (
 		passwords,
 		throttle,
 		setupCode,
+		setupCodeTtlMs,
 		log,
 	}: {
 		store: Store;
@@ -42,6 +43,7 @@ export const accountRoutes = (
 		passwords: Passwords;
 		throttle: Throttle;
 		setupCode: string | undefined;
+		setupCodeTtlMs?: number;
 		log: Logger;
 	},
 ) => {
@@ -60,7 +62,10 @@ export const accountRoutes = (
 		const valid = await throttle.attempt("setup", async () => {
 			const candidates = new Set([
 				setupCode,
-				...(await store.activeSetupCodes()),
+				...(await store.activeSetupCodes(
+					new Date().toISOString(),
+					setupCodeTtlMs,
+				)),
 			]);
 			let matched = false;
 			for (const candidate of candidates) {

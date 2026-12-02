@@ -142,7 +142,11 @@ export const seatedIn =
 			const id = DeliveryId.safeParse(c.req.param("id"));
 			if (!id.success) return notFound(c);
 			const response = await rooms.withRoom(id.data, async (room) => {
-				const admitted = admit(room.state(), user);
+				let admitted = admit(room.state(), user);
+				if (!admitted.ok) {
+					await room.transaction(async () => {});
+					admitted = admit(room.state(), user);
+				}
 				return admitted.ok
 					? handler(c, { user, room, member: admitted.member, session })
 					: refuse(c, admitted.rejection);

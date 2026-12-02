@@ -791,7 +791,15 @@ export const createDurableRunCoordinator = ({
 					return { delivery: room.delivery, state, found, seen };
 				}),
 			);
-			if (prepared === undefined || controller.signal.aborted) return;
+			if (prepared === undefined || controller.signal.aborted) {
+				if (!controller.signal.aborted) {
+					const latest = await store.durableRun(claimed.id);
+					if (latest?.cancelRequested) {
+						await settleRunOutcome(latest, { kind: "aborted" });
+					}
+				}
+				return;
+			}
 			log.info("run.started", {
 				deliveryId: claimed.deliveryId,
 				runId: claimed.id,
@@ -956,31 +964,27 @@ export const createDurableRunCoordinator = ({
 		})();
 	};
 
-	const buildMachineJobForRun = async (
-		claimed: DurableRunRecord,
+	const maxPullBatchChars = 8 * 1024 * 1024 - 64 * 1024;
+
+	const previewMachineJobChars = async (
+		candidate: DurableRunRecord,
 		rerunning: boolean,
-	): Promise<
-		{ job: MachineJob; seen: SharedContext } | "missing" | "already_finished"
-	> => {
-		const built = await rooms.withRoom(claimed.deliveryId, async (room) => {
+		nextEpoch: number,
+	): Promise<number | "skip"> => {
+		const size = await rooms.withRoom(candidate.deliveryId, async (room) => {
 			const state = room.state();
-			if (state.runs.get(claimed.id)?.status.kind === "finished") {
-				await store.settleDurableRun({
-					runId: claimed.id,
-					epoch: claimed.leaseEpoch,
-					updatedAt: new Date(now()).toISOString(),
-				});
-				return "already_finished" as const;
+			if (state.runs.get(candidate.id)?.status.kind === "finished") {
+				return "skip" as const;
 			}
 			const found = participantsIn(
 				state,
-				claimed.agentId,
-				claimed.triggerMessageId,
+				candidate.agentId,
+				candidate.triggerMessageId,
 			);
-			if (found === undefined) return "missing" as const;
+			if (found === undefined) return "skip" as const;
 			const seen =
-				!rerunning && claimed.seenContext !== undefined
-					? claimed.seenContext
+				!rerunning && candidate.seenContext !== undefined
+					? candidate.seenContext
 					: snapshotContext(state);
 			const prompt = buildRunPrompt({
 				delivery: room.delivery,
@@ -992,14 +996,14 @@ export const createDurableRunCoordinator = ({
 			const imageUrls: Record<ImageId, string> = {};
 			if (objectStore.kind === "s3" && attached.length > 0) {
 				for (const image of attached) {
-					const claim = await store.imageClaim(claimed.deliveryId, image.id);
+					const claim = await store.imageClaim(candidate.deliveryId, image.id);
 					const key =
 						claim?.objectKey ??
-						objectStore.committedKey(claimed.deliveryId, image.id);
+						objectStore.committedKey(candidate.deliveryId, image.id);
 					const presigned = await objectStore.presignDownload({
 						objectKey: key,
 						image,
-						deliveryId: claimed.deliveryId,
+						deliveryId: candidate.deliveryId,
 						directUrl: true,
 					});
 					if (presigned?.kind === "redirect") {
@@ -1008,16 +1012,120 @@ export const createDurableRunCoordinator = ({
 				}
 			}
 			const job: MachineJob = {
-				runId: claimed.id,
+				runId: candidate.id,
 				...prompt,
 				workspaceDir: room.delivery.workspaceDir,
-				agent: taskOf(found.agent.agent, claimed.thinking),
-				epoch: claimed.leaseEpoch,
+				agent: taskOf(found.agent.agent, candidate.thinking),
+				epoch: nextEpoch,
 				...(attached.length > 0 ? { images: [...attached] } : {}),
 				...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
 			};
-			if (claimed.startedAt === null) {
-				if (state.runs.get(claimed.id)?.status.kind === "waiting") {
+			return JSON.stringify(job).length;
+		});
+		return size ?? "skip";
+	};
+
+	const buildMachineJobForRun = async (
+		claimed: DurableRunRecord,
+		rerunning: boolean,
+		connectionId: MachineConnectionId,
+		contract: Version,
+	): Promise<
+		| { job: MachineJob; seen: SharedContext }
+		| "missing"
+		| "already_finished"
+		| "unsupported_images"
+		| "fenced"
+	> => {
+		const built = await rooms.withRoom(claimed.deliveryId, (room) =>
+			room.transaction(async () => {
+				const state = room.state();
+				if (state.runs.get(claimed.id)?.status.kind === "finished") {
+					await store.settleDurableRun({
+						runId: claimed.id,
+						epoch: claimed.leaseEpoch,
+						updatedAt: new Date(now()).toISOString(),
+					});
+					return "already_finished" as const;
+				}
+				const found = participantsIn(
+					state,
+					claimed.agentId,
+					claimed.triggerMessageId,
+				);
+				if (found === undefined) return "missing" as const;
+				const attached = imagesOf(found.trigger);
+				if (attached.length > 0 && compareVersions(contract, imagesAt) < 0) {
+					return "unsupported_images" as const;
+				}
+				const seen =
+					!rerunning && claimed.seenContext !== undefined
+						? claimed.seenContext
+						: snapshotContext(state);
+				const prompt = buildRunPrompt({
+					delivery: room.delivery,
+					state: { ...state, context: seen },
+					agent: found.agent,
+					trigger: found.trigger,
+				});
+				const imageUrls: Record<ImageId, string> = {};
+				if (objectStore.kind === "s3" && attached.length > 0) {
+					for (const image of attached) {
+						const claim = await store.imageClaim(claimed.deliveryId, image.id);
+						const key =
+							claim?.objectKey ??
+							objectStore.committedKey(claimed.deliveryId, image.id);
+						const presigned = await objectStore.presignDownload({
+							objectKey: key,
+							image,
+							deliveryId: claimed.deliveryId,
+							directUrl: true,
+						});
+						if (presigned?.kind === "redirect") {
+							imageUrls[image.id] = presigned.url;
+						}
+					}
+				}
+				const job: MachineJob = {
+					runId: claimed.id,
+					...prompt,
+					workspaceDir: room.delivery.workspaceDir,
+					agent: taskOf(found.agent.agent, claimed.thinking),
+					epoch: claimed.leaseEpoch,
+					...(attached.length > 0 ? { images: [...attached] } : {}),
+					...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+				};
+				const startIso = new Date(now()).toISOString();
+				const okStart = await store.updateDurableRunStart({
+					runId: claimed.id,
+					epoch: claimed.leaseEpoch,
+					connectionId,
+					startedAt: startIso,
+					seenContext: seen,
+					overwriteSeenContext: rerunning,
+					job,
+					updatedAt: startIso,
+				});
+				if (!okStart) return "fenced" as const;
+				if (claimed.startedAt === null) {
+					if (state.runs.get(claimed.id)?.status.kind === "waiting") {
+						const sinceMs =
+							claimed.graceSince === null
+								? now()
+								: Date.parse(claimed.graceSince);
+						await room.append([
+							{ kind: "run.recovering", runId: claimed.id },
+							{
+								kind: "run.resumed",
+								runId: claimed.id,
+								interruptedMs: Math.max(0, now() - sinceMs),
+								reran: false,
+							},
+						]);
+					} else {
+						await room.append([{ kind: "run.started", runId: claimed.id }]);
+					}
+				} else if (rerunning) {
 					const sinceMs =
 						claimed.graceSince === null
 							? now()
@@ -1028,28 +1136,98 @@ export const createDurableRunCoordinator = ({
 							kind: "run.resumed",
 							runId: claimed.id,
 							interruptedMs: Math.max(0, now() - sinceMs),
-							reran: false,
+							reran: true,
 						},
 					]);
-				} else {
-					await room.append([{ kind: "run.started", runId: claimed.id }]);
 				}
-			} else if (rerunning) {
-				const sinceMs =
-					claimed.graceSince === null ? now() : Date.parse(claimed.graceSince);
-				await room.append([
-					{ kind: "run.recovering", runId: claimed.id },
-					{
-						kind: "run.resumed",
-						runId: claimed.id,
-						interruptedMs: Math.max(0, now() - sinceMs),
-						reran: true,
-					},
-				]);
-			}
-			return { job, seen };
-		});
+				return { job, seen };
+			}),
+		);
 		return built ?? "missing";
+	};
+
+	const handleClaimedMachineRun = async (
+		claimed: DurableRunRecord,
+		connectionId: MachineConnectionId,
+		machineName: string,
+		contract: Version,
+	): Promise<MachineJob | undefined> => {
+		const rerunning = claimed.startedAt !== null;
+		const built = await buildMachineJobForRun(
+			claimed,
+			rerunning,
+			connectionId,
+			contract,
+		);
+		if (built === "already_finished") return undefined;
+		if (built === "missing") {
+			await settleRunOutcome(
+				claimed,
+				{
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail:
+							"The agent or the message that started this run is missing.",
+					},
+				},
+				claimed.leaseEpoch,
+			);
+			return undefined;
+		}
+		if (built === "unsupported_images") {
+			await settleRunOutcome(
+				claimed,
+				{
+					kind: "failed",
+					failure: {
+						reason: "agent",
+						detail: imageSentences.machine(machineName),
+					},
+				},
+				claimed.leaseEpoch,
+			);
+			return undefined;
+		}
+		if (built === "fenced") {
+			const latest = await store.durableRun(claimed.id);
+			if (latest?.cancelRequested) {
+				await settleRunOutcome(latest, { kind: "aborted" });
+			} else if (
+				latest !== undefined &&
+				latest.status === "leased" &&
+				latest.leaseHolder === connectionId &&
+				latest.leaseEpoch === claimed.leaseEpoch
+			) {
+				const releaseIso = new Date(now()).toISOString();
+				if (claimed.startedAt === null) {
+					await store.releaseDroppedMachineRun({
+						runId: claimed.id,
+						epoch: claimed.leaseEpoch,
+						connectionId,
+						updatedAt: releaseIso,
+					});
+				} else {
+					await store.renewDurableRunLease({
+						runId: claimed.id,
+						epoch: claimed.leaseEpoch,
+						leaseExpiresAt: null,
+						status: "waiting",
+						reranPending: true,
+						graceSince: claimed.graceSince,
+						graceDeadline: claimed.graceDeadline,
+						updatedAt: releaseIso,
+					});
+				}
+			}
+			return undefined;
+		}
+		log.info("run.started", {
+			deliveryId: claimed.deliveryId,
+			runId: claimed.id,
+			epoch: claimed.leaseEpoch,
+		});
+		return built.job;
 	};
 
 	const claimReadyMachineJobsOnce = async (
@@ -1057,6 +1235,7 @@ export const createDurableRunCoordinator = ({
 		machineName: string,
 		connectionId: MachineConnectionId,
 		freeSlots: number,
+		maxResponseChars?: number,
 	): Promise<{
 		replaced: boolean;
 		jobs: MachineJob[];
@@ -1155,67 +1334,89 @@ export const createDurableRunCoordinator = ({
 				"ready",
 		);
 		const ttlMs = leaseTtlForState(mState);
-		const claimedList = await store.claimMachineRuns({
-			machineId,
-			connectionId,
-			readyRunners,
-			limit: freeSlots,
-			nowIso,
-			leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
-		});
-
 		const jobs: MachineJob[] = [];
-		for (const claimed of claimedList) {
-			const rerunning = claimed.startedAt !== null;
-			const built = await buildMachineJobForRun(claimed, rerunning);
-			if (built === "already_finished") continue;
-			if (built === "missing") {
-				await settleRunOutcome(
+		let usedChars = JSON.stringify({
+			replaced: false,
+			jobs: [],
+			abortRunIds,
+		}).length;
+
+		if (maxResponseChars === undefined) {
+			const claimedList = await store.claimMachineRuns({
+				machineId,
+				connectionId,
+				readyRunners,
+				limit: freeSlots,
+				nowIso,
+				leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
+			});
+			for (const claimed of claimedList) {
+				const startedJob = await handleClaimedMachineRun(
 					claimed,
-					{
-						kind: "failed",
-						failure: {
-							reason: "agent",
-							detail:
-								"The agent or the message that started this run is missing.",
-						},
-					},
-					claimed.leaseEpoch,
+					connectionId,
+					machineName,
+					contract,
 				);
-				continue;
+				if (startedJob !== undefined) jobs.push(startedJob);
 			}
+		} else {
+			const seenCandidates = new Set<RunId>();
+			while (jobs.length < freeSlots) {
+				const [candidate] = await store.peekClaimableMachineRuns({
+					machineId,
+					readyRunners,
+					limit: 1,
+				});
+				if (candidate === undefined || seenCandidates.has(candidate.id)) {
+					break;
+				}
+				seenCandidates.add(candidate.id);
+				if (jobs.length > 0) {
+					const preview = await previewMachineJobChars(
+						candidate,
+						candidate.startedAt !== null,
+						candidate.leaseEpoch + 1,
+					);
+					if (
+						preview !== "skip" &&
+						usedChars + preview + 1 >= maxResponseChars
+					) {
+						break;
+					}
+				}
+				const [claimed] = await store.claimMachineRuns({
+					machineId,
+					connectionId,
+					readyRunners,
+					limit: 1,
+					onlyRunId: candidate.id,
+					nowIso,
+					leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
+				});
+				if (claimed === undefined) continue;
+				const startedJob = await handleClaimedMachineRun(
+					claimed,
+					connectionId,
+					machineName,
+					contract,
+				);
+				if (startedJob !== undefined) {
+					const jobChars = JSON.stringify(startedJob).length;
+					usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
+					jobs.push(startedJob);
+				}
+			}
+		}
+
+		if (jobs.length === 0) {
+			const latestState = await store.machineState(machineId);
+			if (latestState === undefined) return null;
 			if (
-				(built.job.images?.length ?? 0) > 0 &&
-				compareVersions(contract, imagesAt) < 0
+				latestState.connectionId !== null &&
+				latestState.connectionId !== connectionId
 			) {
-				await settleRunOutcome(
-					claimed,
-					{
-						kind: "failed",
-						failure: {
-							reason: "agent",
-							detail: imageSentences.machine(machineName),
-						},
-					},
-					claimed.leaseEpoch,
-				);
-				continue;
+				return { replaced: true, jobs: [], abortRunIds: [] };
 			}
-			await store.updateDurableRunStart({
-				runId: claimed.id,
-				epoch: claimed.leaseEpoch,
-				startedAt: new Date(now()).toISOString(),
-				seenContext: built.seen,
-				overwriteSeenContext: rerunning,
-				job: built.job,
-				updatedAt: new Date(now()).toISOString(),
-			});
-			log.info("run.started", {
-				deliveryId: claimed.deliveryId,
-				runId: claimed.id,
-				epoch: claimed.leaseEpoch,
-			});
-			jobs.push(built.job);
 		}
 
 		const remaining = await store.durableRunsOfMachine(machineId);
@@ -2118,6 +2319,7 @@ export const createDurableRunCoordinator = ({
 					machineName,
 					body.connectionId,
 					body.freeSlots,
+					maxPullBatchChars,
 				);
 			});
 			if (first === null) return undefined;
@@ -2198,6 +2400,7 @@ export const createDurableRunCoordinator = ({
 						machineName,
 						body.connectionId,
 						body.freeSlots,
+						maxPullBatchChars,
 					)) ?? undefined
 				);
 			});

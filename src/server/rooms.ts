@@ -98,31 +98,34 @@ export const openRooms = async ({
 			await warm.sync();
 			return active.get(id) === warm ? warm : activate(id);
 		}
-		const inflight = activating.get(id);
-		if (inflight !== undefined) return inflight;
-
-		const opening = (async () => {
-			const delivery = await store.delivery(id);
-			if (delivery === undefined) return undefined;
-			let actor: Room | undefined;
-			actor = await openRoom({
-				store,
-				delivery,
-				holderId,
-				eventStream,
-				onOutboxCommitted,
-				onEvict: () => removeActor(id, actor),
-				leaseTtlMs,
-				snapshotEveryEvents,
-				now,
+		let opening = activating.get(id);
+		if (opening === undefined) {
+			opening = (async () => {
+				const delivery = await store.delivery(id);
+				if (delivery === undefined) return undefined;
+				let actor: Room | undefined;
+				actor = await openRoom({
+					store,
+					delivery,
+					holderId,
+					eventStream,
+					onOutboxCommitted,
+					onEvict: () => removeActor(id, actor),
+					leaseTtlMs,
+					snapshotEveryEvents,
+					now,
+				});
+				active.set(id, actor);
+				return actor;
+			})().finally(() => {
+				activating.delete(id);
 			});
-			active.set(id, actor);
-			return actor;
-		})().finally(() => {
-			activating.delete(id);
-		});
-		activating.set(id, opening);
-		return opening;
+			activating.set(id, opening);
+		}
+		const opened = await opening;
+		if (opened === undefined) return undefined;
+		await opened.sync();
+		return active.get(id) === opened ? opened : activate(id);
 	};
 
 	const withRoom = async <T>(

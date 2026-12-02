@@ -591,7 +591,7 @@ export type Store = {
 		createdAt: string,
 	): Promise<void>;
 	unregisterSetupCode(nodeId: string): Promise<void>;
-	activeSetupCodes(): Promise<string[]>;
+	activeSetupCodes(nowIso?: string, ttlMs?: number): Promise<string[]>;
 	clearSetupCode(): Promise<void>;
 	hasUsers(): Promise<boolean>;
 	createInitialAdmin(account: Account, createdAt: string): Promise<boolean>;
@@ -751,17 +751,24 @@ export type Store = {
 		nowIso: string,
 		leaseExpiresAtIso: string,
 	): Promise<DurableRunRecord | undefined>;
+	peekClaimableMachineRuns(input: {
+		machineId: MachineId;
+		readyRunners: readonly RunnerKind[];
+		limit: number;
+	}): Promise<DurableRunRecord[]>;
 	claimMachineRuns(input: {
 		machineId: MachineId;
 		connectionId: string;
 		readyRunners: readonly RunnerKind[];
 		limit: number;
+		onlyRunId?: RunId;
 		nowIso: string;
 		leaseExpiresAtIso: string;
 	}): Promise<DurableRunRecord[]>;
 	updateDurableRunStart(input: {
 		runId: RunId;
 		epoch: number;
+		connectionId?: string;
 		startedAt: string;
 		seenContext: SharedContext;
 		overwriteSeenContext?: boolean;
@@ -1189,12 +1196,20 @@ export const storeOver = (database: Database): Store => {
 		unregisterSetupCode: async (nodeId) => {
 			await query("DELETE FROM cluster_setup WHERE id = $1", [nodeId]);
 		},
-		activeSetupCodes: () =>
-			many(
-				"SELECT code FROM cluster_setup",
-				[],
+		activeSetupCodes: async (
+			nowIso = new Date().toISOString(),
+			ttlMs = 90_000,
+		) => {
+			const cutoffIso = new Date(Date.parse(nowIso) - ttlMs).toISOString();
+			await query("DELETE FROM cluster_setup WHERE created_at <= $1", [
+				cutoffIso,
+			]);
+			return many(
+				"SELECT code FROM cluster_setup WHERE created_at > $1",
+				[cutoffIso],
 				(row) => z.object({ code: z.string() }).parse(row).code,
-			),
+			);
+		},
 		clearSetupCode: async () => {
 			await query("DELETE FROM cluster_setup");
 		},
@@ -1975,18 +1990,11 @@ export const storeOver = (database: Database): Store => {
 			}
 			return undefined;
 		},
-		claimMachineRuns: async ({
-			machineId,
-			connectionId,
-			readyRunners,
-			limit,
-			nowIso,
-			leaseExpiresAtIso,
-		}) => {
+		peekClaimableMachineRuns: async ({ machineId, readyRunners, limit }) => {
 			if (limit <= 0 || readyRunners.length === 0) return [];
 			const allowed = new Set<RunnerKind>(readyRunners);
-			const candidates = await many(
-				`SELECT id, runner FROM durable_runs
+			const rows = await many(
+				`SELECT ${durableRunColumns} FROM durable_runs
 				WHERE host_kind = 'machine'
 				  AND machine_id = $1
 				  AND cancel_requested = $2
@@ -2018,9 +2026,65 @@ export const storeOver = (database: Database): Store => {
 				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT $4`,
 				[machineId, false, true, Math.max(limit * 2, 8)],
-				(row) =>
-					z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+				(row) => DurableRunRow.parse(row),
 			);
+			return rows.filter((row) => allowed.has(row.runner)).slice(0, limit);
+		},
+		claimMachineRuns: async ({
+			machineId,
+			connectionId,
+			readyRunners,
+			limit,
+			onlyRunId,
+			nowIso,
+			leaseExpiresAtIso,
+		}) => {
+			if (limit <= 0 || readyRunners.length === 0) return [];
+			const allowed = new Set<RunnerKind>(readyRunners);
+			const candidates =
+				onlyRunId !== undefined
+					? await many(
+							`SELECT id, runner FROM durable_runs WHERE id = $1 AND host_kind = 'machine' AND machine_id = $2`,
+							[onlyRunId, machineId],
+							(row) =>
+								z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+						)
+					: await many(
+							`SELECT id, runner FROM durable_runs
+				WHERE host_kind = 'machine'
+				  AND machine_id = $1
+				  AND cancel_requested = $2
+				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
+				  AND NOT EXISTS (
+					SELECT 1 FROM durable_runs earlier
+					WHERE earlier.agent_id = durable_runs.agent_id
+					  AND earlier.status != 'finished'
+					  AND (
+						earlier.queued_seq < durable_runs.queued_seq
+						OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+					  )
+				  )
+				  AND NOT EXISTS (
+					SELECT 1 FROM outbox pending
+					WHERE pending.agent_id = durable_runs.agent_id
+					  AND pending.topic = 'run.queued'
+					  AND pending.processed_at IS NULL
+					  AND pending.event_seq IS NOT NULL
+					  AND pending.event_seq < durable_runs.queued_seq
+					  AND (
+						pending.run_id IS NULL
+						OR NOT EXISTS (
+							SELECT 1 FROM durable_runs materialized
+							WHERE materialized.id = pending.run_id
+						)
+					  )
+				  )
+				ORDER BY queued_seq ASC, row_id ASC
+				LIMIT $4`,
+							[machineId, false, true, Math.max(limit * 2, 8)],
+							(row) =>
+								z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+						);
 			const claimed: DurableRunRecord[] = [];
 			for (const candidate of candidates) {
 				if (claimed.length >= limit) break;
@@ -2037,6 +2101,13 @@ export const storeOver = (database: Database): Store => {
 					  AND machine_id = $5
 					  AND cancel_requested = $6
 					  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $7 OR started_at IS NULL)))
+					  AND EXISTS (
+						SELECT 1 FROM machines current_machine
+						WHERE current_machine.id = $5
+						  AND current_machine.revoked_at IS NULL
+						  AND current_machine.intentional_stop = $6
+						  AND current_machine.connection_id = $2
+					  )
 					  AND NOT EXISTS (
 						SELECT 1 FROM durable_runs earlier
 						WHERE earlier.agent_id = durable_runs.agent_id
@@ -2080,6 +2151,7 @@ export const storeOver = (database: Database): Store => {
 		updateDurableRunStart: ({
 			runId,
 			epoch,
+			connectionId,
 			startedAt,
 			seenContext,
 			overwriteSeenContext,
@@ -2088,33 +2160,85 @@ export const storeOver = (database: Database): Store => {
 			updatedAt,
 		}) =>
 			changed(
-				`UPDATE durable_runs
-				SET started_at = COALESCE(started_at, $3),
-					seen_context_json = CASE
-						WHEN $9 = $10 OR reran_pending = $7 THEN $4
-						ELSE COALESCE(seen_context_json, $4)
-					END,
-					job_json = COALESCE($5, job_json),
-					reran_pending = $6,
-					grace_since = CASE WHEN $11 = $12 THEN grace_since ELSE NULL END,
-					grace_deadline = CASE WHEN $11 = $12 THEN grace_deadline ELSE NULL END,
-					next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-					updated_at = $8
-				WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'`,
-				[
-					runId,
-					epoch,
-					startedAt,
-					serializeContext(seenContext),
-					job === undefined ? null : JSON.stringify(job),
-					false,
-					true,
-					updatedAt,
-					overwriteSeenContext === true ? 1 : 0,
-					1,
-					preserveGrace === true ? 1 : 0,
-					1,
-				],
+				preserveGrace === true
+					? `UPDATE durable_runs
+						SET started_at = COALESCE(started_at, $3),
+							seen_context_json = CASE
+								WHEN $9 = $10 OR reran_pending = $7 THEN $4
+								ELSE COALESCE(seen_context_json, $4)
+							END,
+							job_json = COALESCE($5, job_json),
+							reran_pending = $6,
+							next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
+							updated_at = $8
+						WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'`
+					: connectionId === undefined
+						? `UPDATE durable_runs
+							SET started_at = COALESCE(started_at, $3),
+								seen_context_json = CASE
+									WHEN $9 = $10 OR reran_pending = $7 THEN $4
+									ELSE COALESCE(seen_context_json, $4)
+								END,
+								job_json = COALESCE($5, job_json),
+								reran_pending = $6,
+								grace_since = NULL,
+								grace_deadline = NULL,
+								next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
+								updated_at = $8
+							WHERE id = $1
+							  AND lease_epoch = $2
+							  AND status = 'leased'
+							  AND cancel_requested = $6`
+						: `UPDATE durable_runs
+							SET started_at = COALESCE(started_at, $3),
+								seen_context_json = CASE
+									WHEN $9 = $10 OR reran_pending = $7 THEN $4
+									ELSE COALESCE(seen_context_json, $4)
+								END,
+								job_json = COALESCE($5, job_json),
+								reran_pending = $6,
+								grace_since = NULL,
+								grace_deadline = NULL,
+								next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
+								updated_at = $8
+							WHERE id = $1
+							  AND lease_epoch = $2
+							  AND status = 'leased'
+							  AND cancel_requested = $6
+							  AND lease_holder = $11
+							  AND EXISTS (
+								SELECT 1 FROM machines current_machine
+								WHERE current_machine.id = durable_runs.machine_id
+								  AND current_machine.revoked_at IS NULL
+								  AND current_machine.intentional_stop = $6
+								  AND current_machine.connection_id = $11
+							  )`,
+				connectionId === undefined || preserveGrace === true
+					? [
+							runId,
+							epoch,
+							startedAt,
+							serializeContext(seenContext),
+							job === undefined ? null : JSON.stringify(job),
+							false,
+							true,
+							updatedAt,
+							overwriteSeenContext === true ? 1 : 0,
+							1,
+						]
+					: [
+							runId,
+							epoch,
+							startedAt,
+							serializeContext(seenContext),
+							job === undefined ? null : JSON.stringify(job),
+							false,
+							true,
+							updatedAt,
+							overwriteSeenContext === true ? 1 : 0,
+							1,
+							connectionId,
+						],
 			),
 		renewDurableRunLease: ({
 			runId,
