@@ -10,7 +10,6 @@ export type UpdateMenu = {
 
 export type DataMenu = {
 	current: DataChoice;
-	serverUrlSaved: boolean;
 	reconnectNeeded: boolean;
 	choose(data: DataChoice): void;
 	changeServer(): void;
@@ -78,7 +77,6 @@ export const updateMenuItem = ({
 
 export const applicationMenuTemplate = ({
 	current,
-	serverUrlSaved,
 	reconnectNeeded,
 	choose,
 	changeServer,
@@ -117,7 +115,6 @@ export const applicationMenuTemplate = ({
 			{
 				id: changeServerMenuId,
 				label: "更改服务地址",
-				enabled: serverUrlSaved,
 				click: () => changeServer(),
 			},
 			...(reconnectNeeded

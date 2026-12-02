@@ -85,7 +85,6 @@ test("renders update menu item across idle, checking, downloading, ready, and er
 test("places update item under Pupa submenu while preserving data menu items", () => {
 	const template = applicationMenuTemplate({
 		current: "this-computer",
-		serverUrlSaved: true,
 		reconnectNeeded: true,
 		choose: () => {},
 		changeServer: () => {},
@@ -110,7 +109,7 @@ test("places update item under Pupa submenu while preserving data menu items", (
 		true,
 	);
 	assert.equal(
-		dataMenu.find((item) => item.id === changeServerMenuId)?.enabled,
+		dataMenu.some((item) => item.id === changeServerMenuId),
 		true,
 	);
 	assert.equal(
