@@ -2377,3 +2377,84 @@ test("19. completeImageUpload releases completion claims on S3 failures and reco
 	);
 	assert.equal(recoveredComplete.status, 200);
 });
+
+test("20. a pull-consumer heartbeat that omits a leased run releases it while a pull is open", {
+	timeout: 20_000,
+}, async (t) => {
+	const pupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Dropped lease" });
+	const machine = await createMachine(ana.client, "Box");
+	const headers = {
+		[contractHeader]: String(contractVersion.machine),
+		authorization: `Bearer ${machine.token}`,
+		"content-type": "application/json",
+	};
+	const connectionId = newId.machineConnection();
+	assert.equal(
+		(
+			await pupa.app.request(machinePaths.heartbeat, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					connectionId,
+					register: true,
+					contractVersion: String(contractVersion.machine),
+					programs: readyReport(),
+					runs: [],
+				}),
+			})
+		).status,
+		200,
+	);
+	await addAgent(ana.client, delivery.id, "bot", {
+		kind: "machine",
+		machineId: machine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await ana.client.post(paths.messages(delivery.id), { body: "@bot once" });
+	const first = (await (
+		await pupa.app.request(machinePaths.pull, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ connectionId, freeSlots: 1, waitMs: 0 }),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const dropped = first.jobs[0];
+	assert.ok(dropped);
+
+	const openPull = pupa.app.request(machinePaths.pull, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ connectionId, freeSlots: 0, waitMs: 8_000 }),
+	});
+	await sleep(5_000);
+	assert.equal(
+		(
+			await pupa.app.request(machinePaths.heartbeat, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					connectionId,
+					contractVersion: String(contractVersion.machine),
+					runs: [],
+				}),
+			})
+		).status,
+		200,
+	);
+	const second = (await (
+		await pupa.app.request(machinePaths.pull, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ connectionId, freeSlots: 1, waitMs: 0 }),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const again = second.jobs[0];
+	assert.ok(again);
+	assert.equal(again.runId, dropped.runId);
+	assert.equal(again.epoch, dropped.epoch + 1);
+	await pupa.close();
+	await openPull.catch(() => undefined);
+});
