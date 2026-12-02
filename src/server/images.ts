@@ -67,7 +67,9 @@ export const contentDispositionInline = (name: string) => {
 	return `inline; filename="${asciiName === "" ? "image" : asciiName}"; filename*=UTF-8''${encodeURIComponent(cleaned)}`;
 };
 
-export const imageResponseHeaders = (image: MessageImage) => ({
+export const imageResponseHeaders = (
+	image: Pick<MessageImage, "name" | "mediaType">,
+) => ({
 	"content-type": image.mediaType,
 	"x-content-type-options": "nosniff",
 	"content-disposition": contentDispositionInline(image.name),
