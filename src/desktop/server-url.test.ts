@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseServerUrl } from "./server-url.ts";
+import {
+	cloudOrigin,
+	defaultCloudOrigin,
+	parseServerUrl,
+} from "./server-url.ts";
+
+test("the cloud default is https://pupa-ai.com, and a saved address replaces it", () => {
+	assert.equal(defaultCloudOrigin, "https://pupa-ai.com");
+	assert.deepEqual(parseServerUrl(defaultCloudOrigin), {
+		ok: true,
+		origin: "https://pupa-ai.com",
+		unencrypted: false,
+	});
+	assert.equal(cloudOrigin(undefined), "https://pupa-ai.com");
+	assert.equal(
+		cloudOrigin("https://pupa.example.com"),
+		"https://pupa.example.com",
+	);
+});
 
 test("an https address is the origin of that service", () => {
 	assert.deepEqual(parseServerUrl("  https://pupa.example.com/room  "), {

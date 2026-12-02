@@ -9,6 +9,7 @@ import {
 	dataToOpen,
 	rememberChoice,
 	rememberedChoice,
+	startupChoice,
 } from "./data-choice.ts";
 
 const userData = "/tmp/pupa-fake-profile";
@@ -95,10 +96,77 @@ test("widens what the agent may read and reach as the environment says", () => {
 	assert.deepEqual(local.isolation.allowDomains, ["registry.example.com"]);
 });
 
-test("a first launch opens this computer", () => {
+test("opening with nothing remembered uses this computer", () => {
 	assert.deepEqual(dataToOpen(undefined), { data: "this-computer" });
 	assert.equal(asksForServerAddress(undefined), false);
 	assert.equal(asksForServerAddress(undefined, { DATABASE_URL: " " }), false);
+});
+
+test("a first launch with no saved choice asks for offline or online", () => {
+	assert.deepEqual(startupChoice(undefined, {}), { kind: "ask-mode" });
+	assert.deepEqual(startupChoice(undefined, { DATABASE_URL: " " }), {
+		kind: "ask-mode",
+	});
+	assert.deepEqual(startupChoice(undefined, {}, false), { kind: "ask-mode" });
+});
+
+test("an existing local database and no saved choice opens this computer", () => {
+	assert.deepEqual(startupChoice(undefined, {}, true), {
+		kind: "open",
+		choice: { data: "this-computer" },
+	});
+	assert.deepEqual(
+		startupChoice(undefined, { DATABASE_URL: databaseUrl }, true),
+		{ kind: "ask-address", current: undefined },
+	);
+});
+
+test("a dismissed choice asks again even after this computer created a database", () => {
+	assert.deepEqual(startupChoice(undefined, {}, true, true), {
+		kind: "ask-mode",
+	});
+});
+
+test("a saved choice opens that choice and does not ask for a mode", () => {
+	assert.deepEqual(startupChoice({ data: "this-computer" }, {}), {
+		kind: "open",
+		choice: { data: "this-computer" },
+	});
+	assert.deepEqual(
+		startupChoice(
+			{ data: "this-computer", serverUrl: "https://pupa.example.com" },
+			{},
+		),
+		{ kind: "open", choice: { data: "this-computer" } },
+	);
+	assert.deepEqual(
+		startupChoice(
+			{ data: "server", serverUrl: "https://pupa.example.com" },
+			{},
+		),
+		{
+			kind: "open",
+			choice: { data: "server", serverUrl: "https://pupa.example.com" },
+		},
+	);
+});
+
+test("a leftover database still asks for an address, not for a mode", () => {
+	assert.deepEqual(startupChoice(undefined, { DATABASE_URL: databaseUrl }), {
+		kind: "ask-address",
+		current: undefined,
+	});
+	assert.deepEqual(startupChoice({ data: "database" }, {}), {
+		kind: "ask-address",
+		current: undefined,
+	});
+	assert.deepEqual(
+		startupChoice(
+			{ data: "database", serverUrl: "https://pupa.example.com" },
+			{},
+		),
+		{ kind: "ask-address", current: "https://pupa.example.com" },
+	);
 });
 
 test("a leftover DATABASE_URL with no remembered choice asks for a service address", () => {
