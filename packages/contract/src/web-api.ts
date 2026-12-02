@@ -21,7 +21,7 @@ import {
 	RunId,
 	UserId,
 } from "./ids.ts";
-import { imageLimits, MessageImage } from "./images.ts";
+import { ImageMediaType, imageLimits, MessageImage } from "./images.ts";
 import { antigravityNotInstalled, MachineToken } from "./machine-api.ts";
 import {
 	AntigravityPermissions,
@@ -224,6 +224,26 @@ export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 export const PostMessageResponse = z.object({ messageId: MessageId });
 export const UploadedImage = z.object({ image: MessageImage });
 export type UploadedImage = z.infer<typeof UploadedImage>;
+
+export const CreateImageUploadRequest = z.object({
+	name: z.string().min(1).max(200),
+	mediaType: ImageMediaType,
+	bytes: z.number().int().positive().max(imageLimits.maxBytes),
+});
+export type CreateImageUploadRequest = z.infer<typeof CreateImageUploadRequest>;
+
+export const DirectUploadTarget = z.object({
+	method: z.literal("PUT"),
+	url: z.string().min(1),
+	headers: z.record(z.string(), z.string()),
+});
+export type DirectUploadTarget = z.infer<typeof DirectUploadTarget>;
+
+export const CreatedImageUpload = z.object({
+	image: MessageImage,
+	upload: DirectUploadTarget,
+});
+export type CreatedImageUpload = z.infer<typeof CreatedImageUpload>;
 
 const contextBaseText = z.string().max(contextLimits.text);
 const contextBaseList = z
@@ -466,6 +486,21 @@ export const webApi = {
 		params: inDelivery,
 		reply: UploadedImage,
 	}),
+	createImageUpload: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/images/uploads",
+		access: "session",
+		params: inDelivery,
+		body: CreateImageUploadRequest,
+		reply: CreatedImageUpload,
+	}),
+	completeImageUpload: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/images/:imageId/complete",
+		access: "session",
+		params: z.object({ id: DeliveryId, imageId: ImageId }),
+		reply: UploadedImage,
+	}),
 	image: route({
 		method: "GET",
 		pattern: "/api/deliveries/:id/images/:imageId",
@@ -580,6 +615,10 @@ export const paths = {
 	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
 	messages: (id: DeliveryId) => pathOf(webApi.postMessage, { id }),
 	uploadImage: (id: DeliveryId) => pathOf(webApi.uploadImage, { id }),
+	createImageUpload: (id: DeliveryId) =>
+		pathOf(webApi.createImageUpload, { id }),
+	completeImageUpload: (id: DeliveryId, imageId: ImageId) =>
+		pathOf(webApi.completeImageUpload, { id, imageId }),
 	image: (id: DeliveryId, imageId: ImageId) =>
 		pathOf(webApi.image, { id, imageId }),
 	deleteImage: (id: DeliveryId, imageId: ImageId) =>

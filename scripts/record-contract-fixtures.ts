@@ -170,6 +170,36 @@ try {
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 		"base64",
 	);
+	const claimRequest = {
+		name: "点.png",
+		mediaType: "image/png" as const,
+		bytes: png.byteLength,
+	};
+	const createdClaim = webApi.createImageUpload.reply.parse(
+		await json(
+			await recorded(
+				"createImageUpload",
+				ana.post(paths.createImageUpload(delivery.id), claimRequest),
+				claimRequest,
+			),
+		),
+	);
+	const claimPut = await app.request(createdClaim.upload.url, {
+		method: createdClaim.upload.method,
+		headers: createdClaim.upload.headers,
+		body: png,
+	});
+	assert.ok(claimPut.ok, `claim PUT answered ${claimPut.status}`);
+	const completedClaim = webApi.completeImageUpload.reply.parse(
+		await json(
+			await recorded(
+				"completeImageUpload",
+				ana.post(paths.completeImageUpload(delivery.id, createdClaim.image.id)),
+			),
+		),
+	);
+	await ana.delete(paths.deleteImage(delivery.id, completedClaim.image.id));
+
 	const uploaded = webApi.uploadImage.reply.parse(
 		await json(
 			await recorded(
@@ -355,6 +385,26 @@ try {
 	const runId = newId.run();
 	const machineSamples = {
 		requests: {
+			heartbeat: [
+				{
+					connectionId: newId.machineConnection(),
+					register: true,
+					contractVersion: contractVersion.machine,
+					runs: [],
+				},
+				{
+					connectionId: newId.machineConnection(),
+					programs: readyReport(),
+					runs: [{ runId, epoch: 1, phase: "alive" }],
+				},
+			],
+			pull: [
+				{
+					connectionId: newId.machineConnection(),
+					freeSlots: 8,
+					waitMs: 4000,
+				},
+			],
 			programs: [
 				{ connectionId: newId.machineConnection(), programs: readyReport() },
 				{
@@ -370,7 +420,7 @@ try {
 					},
 				},
 			],
-			steps: [{ batch: 0, steps }],
+			steps: [{ batch: 0, steps, epoch: 1 }],
 			held: [
 				{
 					connectionId: newId.machineConnection(),
@@ -379,10 +429,15 @@ try {
 			],
 			hurry: [{}],
 			result: [
-				{ kind: "replied", reply: "工作目录里有 README.md 和 src/。" },
+				{
+					kind: "replied",
+					reply: "工作目录里有 README.md 和 src/。",
+					epoch: 1,
+				},
 				{
 					kind: "failed",
 					failure: { reason: "agent", detail: "claude exited with code 1" },
+					epoch: 1,
 				},
 			],
 		},

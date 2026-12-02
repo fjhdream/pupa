@@ -57,9 +57,17 @@ export const accountRoutes = (
 				"Enter the setup code that the server wrote to its log when it started.",
 			);
 		}
-		const valid = await throttle.attempt("setup", async () =>
-			isSetupCode(given, setupCode),
-		);
+		const valid = await throttle.attempt("setup", async () => {
+			const candidates = new Set([
+				setupCode,
+				...(await store.activeSetupCodes()),
+			]);
+			let matched = false;
+			for (const candidate of candidates) {
+				if (isSetupCode(given, candidate)) matched = true;
+			}
+			return matched;
+		});
 		return valid
 			? undefined
 			: fail(
@@ -82,6 +90,7 @@ export const accountRoutes = (
 		const created = await store.transaction("accounts", async () => {
 			if (await store.hasUsers()) return false;
 			await store.insertUser({ user, passwordHash }, new Date().toISOString());
+			await store.clearSetupCode();
 			return true;
 		});
 		if (!created) return setupDone(c);
@@ -94,8 +103,9 @@ export const accountRoutes = (
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
-		const account = await store.accountByEmail(email);
+		let account: Awaited<ReturnType<Store["accountByEmail"]>>;
 		const valid = await throttle.attempt(email, async () => {
+			account = await store.accountByEmail(email);
 			const matches = await passwords.verify(
 				password,
 				account?.passwordHash ?? (await decoyHash),

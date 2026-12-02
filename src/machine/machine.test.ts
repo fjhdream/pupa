@@ -77,13 +77,28 @@ const refuseOnServer: AgentRunner = async () => {
 const machinesOf = async (client: Client) =>
 	MachineList.parse(await json(await client.get(paths.machines))).machines;
 
+const readHeartbeat = async (request: Request) => {
+	if (new URL(request.url).pathname !== machinePaths.heartbeat) {
+		return undefined;
+	}
+	return (await request
+		.clone()
+		.json()
+		.catch(() => undefined)) as
+		| {
+				register?: boolean;
+				runs?: { runId: string; phase: "alive" | "exited" }[];
+		  }
+		| undefined;
+};
+
 const setUp = async (
 	t: { after(fn: () => Promise<void>): void },
 	intercept?: (
 		request: Request,
 		app: Hono,
 		env: HttpBindings | Http2Bindings,
-	) => Response | Promise<Response> | undefined,
+	) => Response | undefined | Promise<Response | undefined>,
 	limits?: { disconnectGraceMs?: number },
 ) => {
 	const pupa = await startPupa({
@@ -214,7 +229,9 @@ test("a member creates, lists, and revokes their own machines", async (t) => {
 test("a machine the server no longer serves stops and says to update its code", async (t) => {
 	const sent: Array<string | null> = [];
 	const { connect } = await setUp(t, (request) => {
-		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
+		if (new URL(request.url).pathname !== machinePaths.heartbeat) {
+			return undefined;
+		}
 		sent.push(request.headers.get(contractHeader));
 		return Response.json(
 			{ error: { code: "client_outdated", message: "Update Pupa." } },
@@ -869,9 +886,9 @@ for (const [what, notFound] of [
 		let streams = 0;
 		const { ana, delivery, connect, online, machineAgent } = await setUp(
 			t,
-			(request) => {
+			async (request) => {
 				const { pathname } = new URL(request.url);
-				if (pathname === machinePaths.jobs) streams += 1;
+				if ((await readHeartbeat(request))?.register === true) streams += 1;
 				if (request.method !== "POST" || !resultPath.test(pathname)) {
 					return undefined;
 				}
@@ -902,9 +919,9 @@ test("a result Pupa answers with its own 404 is settled, and the machine stays c
 	let streams = 0;
 	const { ana, delivery, connect, online, machineAgent } = await setUp(
 		t,
-		(request, app) => {
+		async (request, app) => {
 			const { pathname } = new URL(request.url);
-			if (pathname === machinePaths.jobs) streams += 1;
+			if ((await readHeartbeat(request))?.register === true) streams += 1;
 			if (request.method !== "POST" || !resultPath.test(pathname)) {
 				return undefined;
 			}
@@ -957,7 +974,7 @@ test("a machine follows no redirect from the server", {
 					status: 307,
 					headers: { location: `${decoy.url}${pathname}` },
 				});
-			if (pathname === machinePaths.jobs) {
+			if (pathname === machinePaths.heartbeat) {
 				streams += 1;
 				return streams === 1 ? redirect() : undefined;
 			}
@@ -1055,12 +1072,14 @@ test("held claims that keep failing drop the socket and the local grace stops th
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
 		await setUp(
 			t,
-			(request) => {
-				const { pathname } = new URL(request.url);
-				if (pathname === machinePaths.jobs) streams += 1;
-				if (pathname === machinePaths.held) {
-					held += 1;
-					return new Response(null, { status: 503 });
+			async (request) => {
+				const hb = await readHeartbeat(request);
+				if (hb?.register === true) {
+					streams += 1;
+					if ((hb.runs?.length ?? 0) > 0) {
+						held += 1;
+						return new Response(null, { status: 503 });
+					}
 				}
 				return undefined;
 			},
@@ -1119,9 +1138,10 @@ test("a one-off held failure is retried before the exited run can be sent again"
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
 		await setUp(
 			t,
-			(request) => {
+			async (request) => {
 				const { pathname } = new URL(request.url);
-				if (pathname === machinePaths.held) {
+				const hb = await readHeartbeat(request);
+				if (hb?.register === true && (hb.runs?.length ?? 0) > 0) {
 					held += 1;
 					if (held === 1) return new Response(null, { status: 503 });
 				}
@@ -1158,19 +1178,21 @@ test("a one-off held failure is retried before the exited run can be sent again"
 	await online(true);
 });
 
-test("a machine drops a stream frame longer than its limit and reconnects", {
+test("a machine drops a pull response longer than its limit and reconnects", {
 	timeout: 15_000,
 }, async (t) => {
 	let streams = 0;
+	let pulls = 0;
 	let oversizedClosed = false;
-	const { connect, online } = await setUp(t, (request) => {
-		if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
-		streams += 1;
-		if (streams > 1) return undefined;
+	const { connect, online } = await setUp(t, async (request) => {
+		if ((await readHeartbeat(request))?.register === true) streams += 1;
+		if (new URL(request.url).pathname !== machinePaths.pull) return undefined;
+		pulls += 1;
+		if (pulls > 1) return undefined;
 		const body = new ReadableStream<Uint8Array>({
 			start(controller) {
 				controller.enqueue(
-					new TextEncoder().encode(`data: ${"x".repeat(maxFrameChars)}`),
+					new TextEncoder().encode(`{"jobs":"${"x".repeat(maxFrameChars)}"}`),
 				);
 			},
 			cancel() {
@@ -1178,30 +1200,40 @@ test("a machine drops a stream frame longer than its limit and reconnects", {
 			},
 		});
 		return new Response(body, {
-			headers: { "content-type": "text/event-stream" },
+			headers: { "content-type": "application/json" },
 		});
 	});
 
 	connect(createScriptedRunner());
 
+	await eventually(() => oversizedClosed, "the oversized pull is closed");
+	await eventually(() => streams >= 2, "the machine reconnects");
 	await online(true);
-	assert.equal(streams, 2);
-	await eventually(() => oversizedClosed, "the oversized stream is closed");
 });
 
-test("a machine runs at most 8 jobs at once and fails the next one", {
+test("a machine runs at most 8 jobs at once under pull backpressure, then pulls the 9th when a slot frees", {
 	timeout: 15_000,
 }, async (t) => {
 	const { ana, delivery, machine, connect, online } = await setUp(t);
-	connect(
-		({ signal }, emit) =>
-			new Promise((_resolve, reject) => {
-				emit({ kind: "note", text: "Working on the machine." });
+	let active = 0;
+	let peakActive = 0;
+	const releases: Array<() => void> = [];
+	connect(async ({ signal }, emit) => {
+		active += 1;
+		peakActive = Math.max(peakActive, active);
+		emit({ kind: "note", text: "Working on the machine." });
+		try {
+			await new Promise<void>((resolve, reject) => {
+				releases.push(resolve);
 				signal.addEventListener("abort", () => reject(signal.reason), {
 					once: true,
 				});
-			}),
-	);
+			});
+			return { reply: "Slot completed." };
+		} finally {
+			active -= 1;
+		}
+	});
 	await online(true);
 	const handles = Array.from({ length: 9 }, (_, index) => `worker${index}`);
 	for (const handle of handles) {
@@ -1217,93 +1249,108 @@ test("a machine runs at most 8 jobs at once and fails the next one", {
 		delivery.id,
 		handles.map((handle) => `@${handle}`).join(" "),
 	);
-	const events = await readEvents(
+	await eventually(() => active === 8, "8 jobs fill all machine slots");
+	const busyEvents = await readEvents(
 		ana.client,
 		delivery.id,
-		(seen) => finishedRuns(1)(seen) && progressOf(seen).length >= 8,
+		(seen) => startedRuns(8)(seen) && progressOf(seen).length >= 8,
+	);
+	assert.equal(
+		busyEvents.filter((event) => event.kind === "run.started").length,
+		8,
+	);
+	assert.equal(
+		busyEvents.filter((event) => event.kind === "run.finished").length,
+		0,
 	);
 
-	const finished = events.flatMap((event) =>
-		event.kind === "run.finished" ? [event.outcome] : [],
+	releases.shift()?.();
+	await eventually(
+		() => releases.length === 8,
+		"the 9th job is pulled into the freed slot",
 	);
-	assert.equal(finished.length, 1);
-	const [busy] = finished;
-	assert.ok(busy?.kind === "failed" && busy.failure.reason === "agent");
-	assert.match(busy.failure.detail, /8 jobs/);
-	assert.equal(progressOf(events).length, 8);
+	for (const finish of releases.splice(0)) finish();
+
+	const events = await readEvents(ana.client, delivery.id, finishedRuns(9));
+	assert.equal(peakActive, 8);
+	for (const runId of queuedRunIds(events)) {
+		assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+	}
 });
 
-test("a machine whose reports for jobs over its limit pile up past 32 reconnects and drops them", {
+test("a machine reports zero free slots at capacity and caps concurrent jobs at maxJobs", {
 	timeout: 15_000,
 }, async (t) => {
-	const job = () => ({
-		kind: "job",
-		job: {
-			runId: newId.run(),
-			prompt: "Busy work.",
-			systemPrompt: "",
-			workspaceDir: "/work/delivery",
-			agent: { runner: "claude-code", model: "claude-haiku-5-5" },
-		},
-	});
-	let flood: ReadableStreamDefaultController<Uint8Array> | undefined;
-	const sendJobs = (count: number) =>
-		flood?.enqueue(
-			new TextEncoder().encode(
-				Array.from({ length: count }, job)
-					.map((event) => `data: ${JSON.stringify(event)}\n\n`)
-					.join(""),
-			),
-		);
-	let streams = 0;
-	let floodClosed = false;
-	const reports = { started: 0, cancelled: 0 };
-	const { connect, online } = await setUp(t, (request) => {
-		const { pathname } = new URL(request.url);
-		if (pathname === machinePaths.jobs) {
-			streams += 1;
-			if (streams > 1) return undefined;
-			return new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						flood = controller;
-						sendJobs(8 + 32);
-					},
-					cancel() {
-						floodClosed = true;
-					},
-				}),
-				{ headers: { "content-type": "text/event-stream" } },
-			);
-		}
-		if (request.method !== "POST" || !resultPath.test(pathname)) {
+	const seenFreeSlots: number[] = [];
+	let injectedExtra = false;
+	const { ana, delivery, machine, connect, online } = await setUp(
+		t,
+		async (request) => {
+			if (new URL(request.url).pathname !== machinePaths.pull) return undefined;
+			const body = (await request.clone().json()) as { freeSlots: number };
+			seenFreeSlots.push(body.freeSlots);
+			if (body.freeSlots === 0 && !injectedExtra) {
+				injectedExtra = true;
+				return Response.json({
+					replaced: false,
+					abortRunIds: [],
+					jobs: [
+						{
+							runId: newId.run(),
+							prompt: "Overflow job.",
+							systemPrompt: "",
+							workspaceDir: "/work/delivery",
+							agent: {
+								runner: "claude-code",
+								model: "claude-haiku-5-5",
+								permissions: defaultClaudePermissions,
+							},
+						},
+					],
+				});
+			}
 			return undefined;
-		}
-		reports.started += 1;
-		return new Promise<Response>((resolve) => {
-			request.signal.addEventListener("abort", () => {
-				reports.cancelled += 1;
-				resolve(new Response(null, { status: 503 }));
+		},
+	);
+	let active = 0;
+	let peakActive = 0;
+	const releases: Array<() => void> = [];
+	const { stop } = connect(async ({ signal }) => {
+		active += 1;
+		peakActive = Math.max(peakActive, active);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				releases.push(resolve);
+				signal.addEventListener("abort", () => reject(signal.reason), {
+					once: true,
+				});
 			});
-		});
+			return { reply: "Done." };
+		} finally {
+			active -= 1;
+		}
 	});
-
-	const { stop } = connect(waitingRunner().runner);
-	await eventually(
-		() => reports.started === 32,
-		"32 reports for jobs over the limit are outstanding",
-	);
-
-	sendJobs(1);
-
-	await eventually(() => floodClosed, "the machine ends the flooding stream");
 	await online(true);
-	assert.equal(streams, 2);
-	assert.equal(reports.started, 32);
-	await eventually(
-		() => reports.cancelled === 32,
-		"the outstanding reports are cancelled",
+	for (let i = 0; i < 8; i += 1) {
+		await addAgent(ana.client, delivery.id, `slot${i}`, {
+			kind: "machine",
+			machineId: machine.id,
+			acceptsRoomCommands: true,
+		});
+	}
+	await say(
+		ana.client,
+		delivery.id,
+		Array.from({ length: 8 }, (_, i) => `@slot${i}`).join(" "),
 	);
+	await eventually(() => active === 8, "all 8 slots are busy");
+	await eventually(
+		() => seenFreeSlots.includes(0) && injectedExtra,
+		"machine reported freeSlots=0 and ignored overflow job",
+	);
+	assert.equal(peakActive, 8);
+	for (const finish of releases.splice(0)) finish();
+	await readEvents(ana.client, delivery.id, finishedRuns(8));
 	await stop();
 });
 
@@ -1927,8 +1974,8 @@ test("while the socket is down the machine retries every second", async (t) => {
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
 		await setUp(
 			t,
-			(request) => {
-				if (!new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+			async (request) => {
+				if ((await readHeartbeat(request))?.register !== true) {
 					return undefined;
 				}
 				jobs += 1;
@@ -2007,17 +2054,11 @@ test("a claim leaves out a child that was aborted and has not exited", async (t)
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
 		await setUp(
 			t,
-			(request) => {
-				if (new URL(request.url).pathname !== machinePaths.held) {
-					return undefined;
+			async (request) => {
+				const hb = await readHeartbeat(request);
+				if (hb !== undefined) {
+					for (const run of hb.runs ?? []) claimed.push(run.runId);
 				}
-				void request
-					.clone()
-					.json()
-					.then((body: unknown) => {
-						const parsed = body as { runs: { runId: string }[] };
-						for (const run of parsed.runs) claimed.push(run.runId);
-					});
 				return undefined;
 			},
 			{ disconnectGraceMs: 30_000 },
@@ -2064,8 +2105,8 @@ test("a result delivered during a drop does not kill the next job", {
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
 		await setUp(
 			t,
-			(request) => {
-				if (new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+			async (request) => {
+				if ((await readHeartbeat(request))?.register === true) {
 					streams += 1;
 				}
 				return undefined;
@@ -2117,8 +2158,8 @@ test("a drop with no job, and a second outage, both reconnect every second", {
 	let block = false;
 	const { connect, online, dropConnections } = await setUp(
 		t,
-		(request) => {
-			if (!new URL(request.url).pathname.endsWith("/api/machine/jobs")) {
+		async (request) => {
+			if ((await readHeartbeat(request))?.register !== true) {
 				return undefined;
 			}
 			opened += 1;
@@ -2395,8 +2436,8 @@ test("reconnectMachine wakes a machine that is waiting out a long backoff", {
 	let block = true;
 	const { ana, machine, connect, online, dropConnections } = await setUp(
 		t,
-		(request) => {
-			if (new URL(request.url).pathname !== machinePaths.jobs) return undefined;
+		async (request) => {
+			if ((await readHeartbeat(request))?.register !== true) return undefined;
 			opened += 1;
 			if (opened === 1 || !block) return undefined;
 			return new Response(null, { status: 503 });
@@ -2428,30 +2469,33 @@ test("a hanging hurry request is aborted at two seconds and does not stretch the
 	const lines: string[] = [];
 	const hurryMs: number[] = [];
 	let opened = 0;
-	const { connect, online, dropConnections } = await setUp(t, (request) => {
-		const { pathname } = new URL(request.url);
-		if (pathname === machinePaths.hurry) {
-			const started = Date.now();
-			return new Promise((resolve) => {
-				const timer = setTimeout(() => {
-					hurryMs.push(Date.now() - started);
-					resolve(Response.json({ hurry: false }));
-				}, 5_000);
-				request.signal.addEventListener(
-					"abort",
-					() => {
-						clearTimeout(timer);
+	const { connect, online, dropConnections } = await setUp(
+		t,
+		async (request) => {
+			const { pathname } = new URL(request.url);
+			if (pathname === machinePaths.hurry) {
+				const started = Date.now();
+				return new Promise((resolve) => {
+					const timer = setTimeout(() => {
 						hurryMs.push(Date.now() - started);
 						resolve(Response.json({ hurry: false }));
-					},
-					{ once: true },
-				);
-			});
-		}
-		if (pathname !== machinePaths.jobs) return undefined;
-		opened += 1;
-		return opened === 1 ? undefined : new Response(null, { status: 503 });
-	});
+					}, 5_000);
+					request.signal.addEventListener(
+						"abort",
+						() => {
+							clearTimeout(timer);
+							hurryMs.push(Date.now() - started);
+							resolve(Response.json({ hurry: false }));
+						},
+						{ once: true },
+					);
+				});
+			}
+			if ((await readHeartbeat(request))?.register !== true) return undefined;
+			opened += 1;
+			return opened === 1 ? undefined : new Response(null, { status: 503 });
+		},
+	);
 	connect(createScriptedRunner(), {
 		graceMs: 1,
 		log: createLogger((line) => lines.push(line)),

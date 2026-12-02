@@ -6,7 +6,12 @@ import type {
 	RunId,
 	UserId,
 } from "@pupa/contract/ids.ts";
-import { imageNameHeader } from "@pupa/contract/images.ts";
+import {
+	ImageMediaType,
+	imageLimits,
+	imageNameHeader,
+	imageSentences,
+} from "@pupa/contract/images.ts";
 import {
 	type AnyRoute,
 	type BodyOf,
@@ -144,7 +149,7 @@ const call = <R extends AnyRoute>(
 				},
 	);
 
-const uploadImage = async (
+const legacyUploadImage = async (
 	id: DeliveryId,
 	file: File,
 	signal?: AbortSignal,
@@ -179,6 +184,171 @@ const uploadImage = async (
 			error: other.success
 				? { kind: "unrecognized", message: other.data.error.message }
 				: { kind: "unexpected", status: response.status },
+		};
+	}
+	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+	if (failure.data.error.code === "client_outdated") announceOutdated();
+	return { ok: false, error: { kind: "api", ...failure.data.error } };
+};
+
+const uploadImage = async (
+	id: DeliveryId,
+	file: File,
+	signal?: AbortSignal,
+): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
+	const name = file.name.trim() === "" ? "image" : file.name.slice(0, 200);
+	const mediaType = ImageMediaType.safeParse(
+		file.type.split(";")[0]?.trim().toLowerCase(),
+	);
+	if (!mediaType.success) {
+		return {
+			ok: false,
+			error: {
+				kind: "api",
+				code: "invalid_request",
+				message: imageSentences.type(name),
+			},
+		};
+	}
+	if (file.size > imageLimits.maxBytes) {
+		return {
+			ok: false,
+			error: {
+				kind: "api",
+				code: "invalid_request",
+				message: imageSentences.size(name),
+			},
+		};
+	}
+	if (file.size <= 0) {
+		return {
+			ok: false,
+			error: {
+				kind: "api",
+				code: "invalid_request",
+				message: imageSentences.type(name),
+			},
+		};
+	}
+
+	let createResponse: Response;
+	try {
+		createResponse = await fetch(
+			fillPattern(webApi.createImageUpload.pattern, { id }),
+			{
+				method: "POST",
+				headers: { ...versioned, "content-type": "application/json" },
+				body: JSON.stringify({
+					name,
+					mediaType: mediaType.data,
+					bytes: file.size,
+				}),
+				signal,
+			},
+		);
+	} catch {
+		return { ok: false, error: { kind: "network" } };
+	}
+
+	if (createResponse.status === 404) {
+		const errBody = await readBody(createResponse).catch(() => undefined);
+		const apiErr = ApiError.safeParse(errBody);
+		if (
+			apiErr.success &&
+			apiErr.data.error.code === "not_found" &&
+			apiErr.data.error.message.includes(webApi.createImageUpload.method)
+		) {
+			return legacyUploadImage(id, file, signal);
+		}
+		return {
+			ok: false,
+			error: apiErr.success
+				? { kind: "api", ...apiErr.data.error }
+				: { kind: "unexpected", status: 404 },
+		};
+	}
+
+	const createdPayload = await readBody(createResponse).catch(() => undefined);
+	if (!createResponse.ok) {
+		const failure = ApiError.safeParse(createdPayload);
+		if (!failure.success) {
+			const other = UnknownApiError.safeParse(createdPayload);
+			return {
+				ok: false,
+				error: other.success
+					? { kind: "unrecognized", message: other.data.error.message }
+					: { kind: "unexpected", status: createResponse.status },
+			};
+		}
+		if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+		if (failure.data.error.code === "client_outdated") announceOutdated();
+		return { ok: false, error: { kind: "api", ...failure.data.error } };
+	}
+
+	const created = webApi.createImageUpload.reply.safeParse(createdPayload);
+	if (!created.success) {
+		return {
+			ok: false,
+			error: { kind: "unexpected", status: createResponse.status },
+		};
+	}
+
+	let transferResponse: Response;
+	try {
+		transferResponse = await fetch(created.data.upload.url, {
+			method: created.data.upload.method,
+			headers: created.data.upload.headers,
+			body: file,
+			signal,
+		});
+		await transferResponse.body?.cancel();
+	} catch {
+		return { ok: false, error: { kind: "network" } };
+	}
+	if (!transferResponse.ok) {
+		return {
+			ok: false,
+			error: { kind: "unexpected", status: transferResponse.status },
+		};
+	}
+
+	let completeResponse: Response;
+	try {
+		completeResponse = await fetch(
+			fillPattern(webApi.completeImageUpload.pattern, {
+				id,
+				imageId: created.data.image.id,
+			}),
+			{
+				method: "POST",
+				headers: { ...versioned, "content-type": "application/json" },
+				body: "{}",
+				signal,
+			},
+		);
+	} catch {
+		return { ok: false, error: { kind: "network" } };
+	}
+	const completePayload = await readBody(completeResponse).catch(
+		() => undefined,
+	);
+	if (completeResponse.ok) {
+		const parsed = webApi.completeImageUpload.reply.safeParse(completePayload);
+		return parsed.success
+			? { ok: true, value: parsed.data }
+			: {
+					ok: false,
+					error: { kind: "unexpected", status: completeResponse.status },
+				};
+	}
+	const failure = ApiError.safeParse(completePayload);
+	if (!failure.success) {
+		const other = UnknownApiError.safeParse(completePayload);
+		return {
+			ok: false,
+			error: other.success
+				? { kind: "unrecognized", message: other.data.error.message }
+				: { kind: "unexpected", status: completeResponse.status },
 		};
 	}
 	if (failure.data.error.code === "unauthenticated") announceSessionChanged();

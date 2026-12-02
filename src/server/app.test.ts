@@ -21,6 +21,7 @@ import {
 	createScriptedRunner,
 	defaultScript,
 } from "../runtime/runners/scripted.ts";
+import { newToken } from "./auth.ts";
 import { DatabaseInUseError } from "./store.ts";
 import { cloneDatabase, createTestDatabase } from "./test-postgres.ts";
 import {
@@ -367,7 +368,7 @@ test("mentions of two agents run at the same time", {
 	}
 });
 
-test("a second server on a database in use refuses to start and changes nothing", async (t) => {
+test("a second shared server starts alongside the first without disturbing active runs, while local SQLite still locks", async (t) => {
 	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
 	const first = await startPupa({
@@ -384,16 +385,38 @@ test("a second server on a database in use refuses to start and changes nothing"
 		events.some((event) => event.kind === "run.progress"),
 	);
 
-	await assert.rejects(
-		() => startPupa({ dataDir: tempDir(), databaseUrl }),
-		DatabaseInUseError,
-	);
+	const second = await startPupa({
+		runner: waitForAbort,
+		dataDir: tempDir(),
+		databaseUrl,
+	});
+	t.after(() => second.close());
 
-	const marker = await say(client, delivery.id, "still running");
+	const secondClient = clientFor(second.app, client.cookie);
+	const marker = await say(secondClient, delivery.id, "still running");
 	const after = await readEvents(client, delivery.id, hasMessage(marker));
 	assert.deepEqual(
 		after.map((event) => event.kind),
 		[...before.map((event) => event.kind), "message.posted"],
+	);
+
+	const localRoot = tempDir();
+	const localMode = {
+		kind: "local" as const,
+		person: { displayName: "Ana Lima" },
+		entryKey: newToken.entry(),
+		computer: {
+			bindingDir: join(localRoot, "machine"),
+			workspaceDir: join(localRoot, "work"),
+			machineName: "laptop",
+			connect: async () => "stopped" as const,
+		},
+	};
+	const localFirst = await startPupa({ dataDir: localRoot, mode: localMode });
+	t.after(() => localFirst.close());
+	await assert.rejects(
+		() => startPupa({ dataDir: localRoot, mode: localMode }),
+		DatabaseInUseError,
 	);
 });
 

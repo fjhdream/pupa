@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { openingFocus } from "../../packages/contract/src/context.ts";
@@ -18,9 +19,14 @@ import {
 	type RecoveryPlan,
 	type Rejection,
 } from "./decisions.ts";
+import type { EventStream } from "./event-stream.ts";
 import { disconnectGraceMs } from "./machines.ts";
 import { openRoom, type Room } from "./room.ts";
-import type { DeliveryRecord, Store } from "./store.ts";
+import {
+	type DeliveryRecord,
+	StaleRoomLeaseError,
+	type Store,
+} from "./store.ts";
 
 export type CreatedDelivery =
 	| { ok: true; delivery: Delivery }
@@ -28,49 +34,182 @@ export type CreatedDelivery =
 	| { ok: false; kind: "workspace_not_a_directory" };
 
 export type Rooms = {
-	get(id: DeliveryId): Room | undefined;
+	activate(id: DeliveryId): Promise<Room | undefined>;
+	withRoom<T>(
+		id: DeliveryId,
+		work: (room: Room) => Promise<T>,
+	): Promise<T | undefined>;
+	peek(id: DeliveryId): Room | undefined;
+	activeCount(): number;
+	evictIdle(nowMs?: number): Promise<number>;
 	create(user: User, request: CreateDeliveryRequest): Promise<CreatedDelivery>;
 	recoveries: { room: Room; run: RecoveredRun }[];
 	graces: RecoveryPlan["grace"];
+	close(): Promise<void>;
 };
 
 export const openRooms = async ({
 	dataDir,
 	store,
 	log,
+	eventStream,
+	onOutboxCommitted,
+	holderId = `actor_${randomBytes(6).toString("hex")}`,
 	graceMs = disconnectGraceMs,
+	leaseTtlMs = 1_500,
+	snapshotEveryEvents = 50,
+	idleEvictMs = 60_000,
+	evictSweepMs = 15_000,
+	reconcileStartup = true,
 	now = () => Date.now(),
 }: {
 	dataDir: string;
 	store: Store;
 	log: Logger;
+	eventStream?: EventStream;
+	onOutboxCommitted?: () => void;
+	holderId?: string;
 	graceMs?: number;
+	leaseTtlMs?: number;
+	snapshotEveryEvents?: number;
+	idleEvictMs?: number;
+	evictSweepMs?: number;
+	reconcileStartup?: boolean | "untracked";
 	now?: () => number;
 }): Promise<Rooms> => {
-	const rooms = new Map<DeliveryId, Room>();
-	for (const delivery of await store.deliveries()) {
-		rooms.set(delivery.id, await openRoom(store, delivery));
-	}
-	const seenAt = new Map(await store.machineLastSeen());
+	const active = new Map<DeliveryId, Room>();
+	const activating = new Map<DeliveryId, Promise<Room | undefined>>();
 	const recoveries: Rooms["recoveries"] = [];
 	const graces: Rooms["graces"] = [];
-	for (const room of rooms.values()) {
-		const plan = planRecovery(
-			room.state(),
-			(machineId) => seenAt.get(machineId),
-			now(),
-			graceMs,
-		);
-		if (plan.events.length > 0) {
-			await room.append(plan.events);
-			log.info("runs.recovered", {
-				deliveryId: room.delivery.id,
-				kept: plan.adopt.length,
-				finished: plan.events.length - plan.adopt.length,
-			});
+
+	const removeActor = (id: DeliveryId, target?: Room) => {
+		const existing = active.get(id);
+		if (
+			existing !== undefined &&
+			(target === undefined || existing === target)
+		) {
+			active.delete(id);
 		}
-		for (const run of plan.adopt) recoveries.push({ room, run });
-		graces.push(...plan.grace);
+	};
+
+	const activate = (id: DeliveryId): Promise<Room | undefined> => {
+		const warm = active.get(id);
+		if (warm !== undefined) return Promise.resolve(warm);
+		const inflight = activating.get(id);
+		if (inflight !== undefined) return inflight;
+
+		const opening = (async () => {
+			const delivery = await store.delivery(id);
+			if (delivery === undefined) return undefined;
+			let actor: Room | undefined;
+			actor = await openRoom({
+				store,
+				delivery,
+				holderId,
+				eventStream,
+				onOutboxCommitted,
+				onEvict: () => removeActor(id, actor),
+				leaseTtlMs,
+				snapshotEveryEvents,
+				now,
+			});
+			active.set(id, actor);
+			return actor;
+		})().finally(() => {
+			activating.delete(id);
+		});
+		activating.set(id, opening);
+		return opening;
+	};
+
+	const withRoom = async <T>(
+		id: DeliveryId,
+		work: (room: Room) => Promise<T>,
+	): Promise<T | undefined> => {
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			const room = await activate(id);
+			if (room === undefined) return undefined;
+			try {
+				return await work(room);
+			} catch (error) {
+				if (error instanceof StaleRoomLeaseError && attempt === 0) {
+					removeActor(id, room);
+					continue;
+				}
+				throw error;
+			}
+		}
+		return undefined;
+	};
+
+	const evictIdle = async (nowMs = now()): Promise<number> => {
+		let evicted = 0;
+		for (const [id, room] of [...active.entries()]) {
+			if (room.isBusy()) continue;
+			if (nowMs - room.lastUsedAt() < idleEvictMs) continue;
+			active.delete(id);
+			await room.passivate();
+			evicted += 1;
+		}
+		return evicted;
+	};
+
+	const sweepTimer =
+		evictSweepMs > 0
+			? setInterval(() => {
+					void evictIdle();
+				}, evictSweepMs)
+			: undefined;
+	sweepTimer?.unref();
+
+	if (reconcileStartup !== false) {
+		const unfinishedIds = await store.deliveriesWithUnfinishedRuns();
+		if (unfinishedIds.length > 0) {
+			const trackedRuns =
+				reconcileStartup === "untracked"
+					? new Set([
+							...(await store.unfinishedDurableRuns()).map((run) => run.id),
+							...(await store.pendingOutboxRunIds()),
+						])
+					: undefined;
+			const seenAt = new Map(await store.machineLastSeen());
+			for (const deliveryId of unfinishedIds) {
+				const room = await activate(deliveryId);
+				if (room === undefined) continue;
+				const currentState = room.state();
+				const filteredState =
+					trackedRuns === undefined
+						? currentState
+						: {
+								...currentState,
+								runs: new Map(
+									[...currentState.runs.entries()].filter(
+										([id]) => !trackedRuns.has(id),
+									),
+								),
+							};
+				const plan = planRecovery(
+					filteredState,
+					(machineId) => seenAt.get(machineId),
+					now(),
+					graceMs,
+				);
+				if (plan.events.length > 0) {
+					await room.append(plan.events);
+					log.info("runs.recovered", {
+						deliveryId: room.delivery.id,
+						kept: plan.adopt.length,
+						finished: plan.events.length - plan.adopt.length,
+					});
+				}
+				for (const run of plan.adopt) recoveries.push({ room, run });
+				graces.push(...plan.grace);
+				if (plan.adopt.length === 0) {
+					active.delete(deliveryId);
+					await room.passivate();
+				}
+			}
+		}
 	}
 
 	const workspaceFor = (id: DeliveryId, requested: string | null) => {
@@ -95,7 +234,11 @@ export const openRooms = async ({
 	return {
 		recoveries,
 		graces,
-		get: (id) => rooms.get(id),
+		activate,
+		withRoom,
+		peek: (id) => active.get(id),
+		activeCount: () => active.size,
+		evictIdle,
 		create: async (user, request) => {
 			const decision = foundDelivery(user, request);
 			if (!decision.ok) {
@@ -112,39 +255,53 @@ export const openRooms = async ({
 				brief: request.brief,
 				workspaceDir,
 				ownerId: decision.id,
-				createdAt: new Date().toISOString(),
+				createdAt: new Date(now()).toISOString(),
 			};
-			const room = await store.transaction(id, async () => {
-				await store.insertDelivery(delivery);
-				const room = await openRoom(store, delivery);
-				await room.append([
-					...decision.events,
-					{
-						kind: "context.patched",
-						authorId: decision.id,
-						patches: [
-							{
-								op: "set",
-								field: "focus",
-								value: openingFocus({
-									title: request.title,
-									brief: request.brief,
-									workspaceDir:
-										request.workspaceDir === null ? null : workspaceDir,
-								}),
-							},
-						],
-					},
-				]);
-				return room;
+			await store.insertDelivery(delivery);
+			let actor: Room | undefined;
+			actor = await openRoom({
+				store,
+				delivery,
+				holderId,
+				eventStream,
+				onOutboxCommitted,
+				onEvict: () => removeActor(id, actor),
+				leaseTtlMs,
+				snapshotEveryEvents,
+				now,
 			});
-			rooms.set(id, room);
+			active.set(id, actor);
+			await actor.append([
+				...decision.events,
+				{
+					kind: "context.patched",
+					authorId: decision.id,
+					patches: [
+						{
+							op: "set",
+							field: "focus",
+							value: openingFocus({
+								title: request.title,
+								brief: request.brief,
+								workspaceDir:
+									request.workspaceDir === null ? null : workspaceDir,
+							}),
+						},
+					],
+				},
+			]);
 			log.info("delivery.created", {
 				deliveryId: id,
 				userId: user.id,
 				workspaceDir,
 			});
 			return { ok: true, delivery: deliveryAsSeenBy(user, delivery) };
+		},
+		close: async () => {
+			if (sweepTimer !== undefined) clearInterval(sweepTimer);
+			const current = [...active.values()];
+			active.clear();
+			await Promise.all(current.map((room) => room.passivate()));
 		},
 	};
 };

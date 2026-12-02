@@ -1,25 +1,54 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import type { SharedContext } from "../../packages/contract/src/context.ts";
 import {
+	AgentConfig,
 	EventEnvelope,
+	Handle,
+	type HumanMember,
+	type Member,
+	Role,
+	type RunnerKind,
+	runnerOrder,
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import {
 	type ClientMessageId,
 	DeliveryId,
+	ImageId,
+	MachineConnectionId,
 	MachineId,
-	type MemberId,
+	MemberId,
 	MessageId,
+	RunId,
 	UserId,
 } from "../../packages/contract/src/ids.ts";
+import {
+	ImageMediaType,
+	imagesOf,
+	MessageImage,
+} from "../../packages/contract/src/images.ts";
+import {
+	MachineJob,
+	MachineProgramsReport,
+} from "../../packages/contract/src/machine-api.ts";
+import type { RoomState } from "../../packages/contract/src/room.ts";
+import { Thinking } from "../../packages/contract/src/thinking.ts";
 import {
 	Delivery,
 	DisplayName,
 	Email,
 	type User,
 } from "../../packages/contract/src/web-api.ts";
+import {
+	deserializeContext,
+	deserializeRoomState,
+	serializeContext,
+	serializeRoomState,
+} from "./room-snapshot.ts";
 import { readStoredEvent } from "./stored-event.ts";
 
 export type Account = { user: User; passwordHash: string };
@@ -47,16 +76,133 @@ export type MachineRecord = {
 	createdAt: string;
 };
 
+export type MachineStateRecord = MachineRecord & {
+	lastSeenAt: string | null;
+	connectionId: MachineConnectionId | null;
+	contractVersion: string | null;
+	programs: MachineProgramsReport["programs"] | null;
+	graceUntil: string | null;
+	intentionalStop: boolean;
+	hurry: boolean;
+};
+
+export type ImageClaimStatus = "pending" | "staged" | "committed";
+
+export type ImageClaimRecord = {
+	id: ImageId;
+	deliveryId: DeliveryId;
+	uploaderId: MemberId;
+	name: string;
+	mediaType: ImageMediaType;
+	bytes: number;
+	objectKey: string;
+	status: ImageClaimStatus;
+	createdAt: string;
+	expiresAt: string | null;
+	messageId: MessageId | null;
+};
+
+export type ImageClaimInsert = {
+	id: ImageId;
+	deliveryId: DeliveryId;
+	uploaderId: MemberId;
+	name: string;
+	mediaType: ImageMediaType;
+	bytes: number;
+	objectKey: string;
+	status: ImageClaimStatus;
+	createdAt: string;
+	expiresAt: string | null;
+};
+
+export type RoomLease = {
+	holderId: string;
+	epoch: number;
+	expiresAt: string;
+};
+
+export type OutboxTopic = "room.events" | "run.queued";
+
+export type OutboxInsert = {
+	id?: string;
+	topic: OutboxTopic;
+	deliveryId: DeliveryId;
+	payload: unknown;
+	createdAt: string;
+};
+
+export type OutboxRecord = {
+	id: string;
+	topic: OutboxTopic;
+	deliveryId: DeliveryId;
+	payload: unknown;
+	createdAt: string;
+};
+
+export type DurableRunStatus =
+	| "queued"
+	| "leased"
+	| "waiting"
+	| "settling"
+	| "finished";
+
+export type DurableRunInsert = {
+	id: RunId;
+	deliveryId: DeliveryId;
+	agentId: MemberId;
+	triggerMessageId: MessageId;
+	hostKind: "server" | "machine";
+	machineId: MachineId | null;
+	machineName: string | null;
+	runner: RunnerKind;
+	thinking?: Thinking;
+	nextBatch?: number;
+	stepCount?: number;
+	createdAt: string;
+};
+
+export type DurableRunRecord = {
+	id: RunId;
+	deliveryId: DeliveryId;
+	agentId: MemberId;
+	triggerMessageId: MessageId;
+	hostKind: "server" | "machine";
+	machineId: MachineId | null;
+	machineName: string | null;
+	runner: RunnerKind;
+	thinking: Thinking | undefined;
+	status: DurableRunStatus;
+	leaseHolder: string | null;
+	leaseEpoch: number;
+	leaseExpiresAt: string | null;
+	graceSince: string | null;
+	graceDeadline: string | null;
+	cancelRequested: boolean;
+	startedAt: string | null;
+	reranPending: boolean;
+	seenContext: SharedContext | undefined;
+	job: MachineJob | undefined;
+	nextBatch: number;
+	stepCount: number;
+	createdAt: string;
+	updatedAt: string;
+};
+
+const SqlBoolean = z
+	.union([z.boolean(), z.literal(0), z.literal(1)])
+	.transform(Boolean);
+
+const parseJson = (text: string): unknown => JSON.parse(text);
+
+const newOutboxId = () => `obx_${randomBytes(12).toString("hex")}`;
+
 const UserRow = z
 	.object({
 		id: UserId,
 		email: Email,
 		display_name: DisplayName,
 		password_hash: z.string(),
-		// SQLite keeps a boolean as 0 or 1.
-		is_admin: z
-			.union([z.boolean(), z.literal(0), z.literal(1)])
-			.transform(Boolean),
+		is_admin: SqlBoolean,
 	})
 	.transform(
 		(row): Account => ({
@@ -130,7 +276,213 @@ const MachineRow = z
 		}),
 	);
 
-const parseJson = (text: string): unknown => JSON.parse(text);
+const ProgramsPayload = MachineProgramsReport.shape.programs;
+
+const MachineStateRow = z
+	.object({
+		id: MachineId,
+		owner_id: UserId,
+		name: z.string(),
+		created_at: z.string(),
+		last_seen_at: z.string().nullable(),
+		connection_id: z.string().nullable(),
+		contract_version: z.string().nullable(),
+		programs_json: z.string().nullable(),
+		grace_until: z.string().nullable(),
+		intentional_stop: SqlBoolean,
+		hurry: SqlBoolean,
+	})
+	.transform(
+		(row): MachineStateRecord => ({
+			id: row.id,
+			ownerId: row.owner_id,
+			name: row.name,
+			createdAt: row.created_at,
+			lastSeenAt: row.last_seen_at,
+			connectionId:
+				row.connection_id === null
+					? null
+					: (MachineConnectionId.safeParse(row.connection_id).data ?? null),
+			contractVersion: row.contract_version,
+			programs:
+				row.programs_json === null
+					? null
+					: (ProgramsPayload.safeParse(parseJson(row.programs_json)).data ??
+						null),
+			graceUntil: row.grace_until,
+			intentionalStop: row.intentional_stop,
+			hurry: row.hurry,
+		}),
+	);
+
+const RoomMemberRow = z
+	.object({
+		member_id: MemberId,
+		kind: z.enum(["human", "agent"]),
+		user_id: z.string().nullable(),
+		handle: Handle,
+		display_name: z.string(),
+		role: z.string().nullable(),
+		agent_json: z.string().nullable(),
+	})
+	.transform((row): Member => {
+		if (row.kind === "human") {
+			return {
+				id: row.member_id,
+				kind: "human",
+				userId: UserId.parse(row.user_id),
+				handle: row.handle,
+				displayName: row.display_name,
+				role: Role.parse(row.role),
+			};
+		}
+		return {
+			id: row.member_id,
+			kind: "agent",
+			handle: row.handle,
+			displayName: row.display_name,
+			agent: AgentConfig.parse(parseJson(row.agent_json ?? "null")),
+		};
+	});
+
+const ImageClaimRow = z
+	.object({
+		id: ImageId,
+		delivery_id: DeliveryId,
+		uploader_id: MemberId,
+		name: z.string(),
+		media_type: ImageMediaType,
+		bytes: z.number(),
+		object_key: z.string(),
+		status: z.enum(["pending", "staged", "committed"]),
+		created_at: z.string(),
+		expires_at: z.string().nullable(),
+		message_id: z.string().nullable(),
+	})
+	.transform(
+		(row): ImageClaimRecord => ({
+			id: row.id,
+			deliveryId: row.delivery_id,
+			uploaderId: row.uploader_id,
+			name: row.name,
+			mediaType: row.media_type,
+			bytes: row.bytes,
+			objectKey: row.object_key,
+			status: row.status,
+			createdAt: row.created_at,
+			expiresAt: row.expires_at,
+			messageId:
+				row.message_id === null ? null : MessageId.parse(row.message_id),
+		}),
+	);
+
+const LeaseRow = z
+	.object({
+		holder_id: z.string(),
+		epoch: z.number(),
+		expires_at: z.string(),
+	})
+	.transform(
+		(row): RoomLease => ({
+			holderId: row.holder_id,
+			epoch: row.epoch,
+			expiresAt: row.expires_at,
+		}),
+	);
+
+const SnapshotRow = z
+	.object({
+		seq: z.number(),
+		state_json: z.string(),
+	})
+	.transform((row) => ({
+		seq: row.seq,
+		state: deserializeRoomState(row.state_json),
+	}));
+
+const OutboxRow = z
+	.object({
+		id: z.string(),
+		topic: z.enum(["room.events", "run.queued"]),
+		delivery_id: DeliveryId,
+		payload: z.string(),
+		created_at: z.string(),
+	})
+	.transform(
+		(row): OutboxRecord => ({
+			id: row.id,
+			topic: row.topic,
+			deliveryId: row.delivery_id,
+			payload: parseJson(row.payload),
+			createdAt: row.created_at,
+		}),
+	);
+
+const DurableRunRow = z
+	.object({
+		id: RunId,
+		delivery_id: DeliveryId,
+		agent_id: MemberId,
+		trigger_message_id: MessageId,
+		host_kind: z.enum(["server", "machine"]),
+		machine_id: z.string().nullable(),
+		machine_name: z.string().nullable(),
+		runner: z.enum(runnerOrder),
+		thinking_json: z.string().nullable(),
+		status: z.enum(["queued", "leased", "waiting", "settling", "finished"]),
+		lease_holder: z.string().nullable(),
+		lease_epoch: z.number(),
+		lease_expires_at: z.string().nullable(),
+		grace_since: z.string().nullable(),
+		grace_deadline: z.string().nullable(),
+		cancel_requested: SqlBoolean,
+		started_at: z.string().nullable(),
+		reran_pending: SqlBoolean,
+		seen_context_json: z.string().nullable(),
+		job_json: z.string().nullable(),
+		next_batch: z.number(),
+		step_count: z.number(),
+		created_at: z.string(),
+		updated_at: z.string(),
+	})
+	.transform(
+		(row): DurableRunRecord => ({
+			id: row.id,
+			deliveryId: row.delivery_id,
+			agentId: row.agent_id,
+			triggerMessageId: row.trigger_message_id,
+			hostKind: row.host_kind,
+			machineId:
+				row.machine_id === null ? null : MachineId.parse(row.machine_id),
+			machineName: row.machine_name,
+			runner: row.runner,
+			thinking:
+				row.thinking_json === null
+					? undefined
+					: Thinking.parse(parseJson(row.thinking_json)),
+			status: row.status,
+			leaseHolder: row.lease_holder,
+			leaseEpoch: row.lease_epoch,
+			leaseExpiresAt: row.lease_expires_at,
+			graceSince: row.grace_since,
+			graceDeadline: row.grace_deadline,
+			cancelRequested: row.cancel_requested,
+			startedAt: row.started_at,
+			reranPending: row.reran_pending,
+			seenContext:
+				row.seen_context_json === null
+					? undefined
+					: deserializeContext(row.seen_context_json),
+			job:
+				row.job_json === null
+					? undefined
+					: MachineJob.parse(parseJson(row.job_json)),
+			nextBatch: row.next_batch,
+			stepCount: row.step_count,
+			createdAt: row.created_at,
+			updatedAt: row.updated_at,
+		}),
+	);
 
 const EventRow = z
 	.object({
@@ -152,6 +504,7 @@ const EventRow = z
 
 const TokenHashRow = z.object({ token_hash: z.string() });
 const CountRow = z.object({ count: z.number() });
+const IdRow = z.object({ id: z.string() });
 
 export class DatabaseInUseError extends Error {
 	override name = "DatabaseInUseError";
@@ -163,11 +516,17 @@ export class DatabaseInUseError extends Error {
 	}
 }
 
-export class DatabaseLockLostError extends Error {
-	override name = "DatabaseLockLostError";
+export class StaleRoomLeaseError extends Error {
+	override name = "StaleRoomLeaseError";
+	readonly deliveryId: DeliveryId;
+	readonly expectedEpoch: number;
 
-	constructor() {
-		super("This server no longer holds the database's lock.");
+	constructor(deliveryId: DeliveryId, expectedEpoch: number) {
+		super(
+			`The room lease for ${deliveryId} at epoch ${expectedEpoch} is no longer current.`,
+		);
+		this.deliveryId = deliveryId;
+		this.expectedEpoch = expectedEpoch;
 	}
 }
 
@@ -193,10 +552,20 @@ type InviteInsert = {
 	expiresAt: string;
 };
 
-export type Lane = DeliveryId | "accounts";
+export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 
 export type Store = {
 	transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
+	backfillReadModels(): Promise<void>;
+	ensureSetupCode(code: string, createdAt: string): Promise<string>;
+	registerSetupCode(
+		nodeId: string,
+		code: string,
+		createdAt: string,
+	): Promise<void>;
+	unregisterSetupCode(nodeId: string): Promise<void>;
+	activeSetupCodes(): Promise<string[]>;
+	clearSetupCode(): Promise<void>;
 	hasUsers(): Promise<boolean>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
 	accountByEmail(email: Email): Promise<Account | undefined>;
@@ -213,13 +582,173 @@ export type Store = {
 	deleteSession(tokenHash: string): Promise<void>;
 	deleteSessionsOf(userId: UserId, keep: string | null): Promise<string[]>;
 	insertDelivery(delivery: DeliveryRecord): Promise<void>;
+	delivery(id: DeliveryId): Promise<DeliveryRecord | undefined>;
 	deliveries(): Promise<DeliveryRecord[]>;
+	deliveriesForUser(userId: UserId): Promise<DeliveryRecord[]>;
+	deliveriesWithUnfinishedRuns(): Promise<DeliveryId[]>;
+	roomSeat(
+		deliveryId: DeliveryId,
+		userId: UserId,
+	): Promise<
+		| { delivery: DeliveryRecord; member: HumanMember }
+		| "not_member"
+		| "not_found"
+	>;
+	roomMembers(deliveryId: DeliveryId): Promise<Member[]>;
+	hasImageRef(deliveryId: DeliveryId, imageId: ImageId): Promise<boolean>;
+	insertImageClaim(claim: ImageClaimInsert): Promise<void>;
+	markImageClaimStaged(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+	): Promise<ImageClaimRecord | undefined>;
+	imageClaim(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+	): Promise<ImageClaimRecord | undefined>;
+	deleteUnboundImageClaim(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+	): Promise<
+		| { kind: "deleted"; objectKey: string }
+		| { kind: "bound" }
+		| { kind: "missing" }
+	>;
+	expiredImageClaims(
+		nowIso: string,
+		limit: number,
+	): Promise<ImageClaimRecord[]>;
+	unpromotedCommittedImageClaims(limit: number): Promise<ImageClaimRecord[]>;
+	updateImageClaimObjectKey(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+		objectKey: string,
+	): Promise<boolean>;
+	deleteExpiredImageClaim(id: ImageId): Promise<boolean>;
+	jobImageAccess(
+		runId: RunId,
+		imageId: ImageId,
+		machineId: MachineId,
+	): Promise<
+		| {
+				deliveryId: DeliveryId;
+				image: MessageImage;
+				objectKey: string | undefined;
+		  }
+		| undefined
+	>;
+	acquireRoomLease(
+		deliveryId: DeliveryId,
+		holderId: string,
+		nowIso: string,
+		expiresAtIso: string,
+	): Promise<RoomLease | undefined>;
+	renewRoomLease(
+		deliveryId: DeliveryId,
+		holderId: string,
+		epoch: number,
+		expiresAtIso: string,
+	): Promise<boolean>;
+	parkRoomLease(
+		deliveryId: DeliveryId,
+		holderId: string,
+		epoch: number,
+	): Promise<void>;
+	releaseRoomLease(
+		deliveryId: DeliveryId,
+		holderId: string,
+		epoch: number,
+	): Promise<void>;
+	roomLease(deliveryId: DeliveryId): Promise<RoomLease | undefined>;
+	roomSnapshot(
+		deliveryId: DeliveryId,
+	): Promise<{ seq: number; state: RoomState } | undefined>;
+	saveRoomSnapshot(
+		deliveryId: DeliveryId,
+		seq: number,
+		state: RoomState,
+		updatedAt: string,
+	): Promise<void>;
+	appendRoomEvents(input: {
+		deliveryId: DeliveryId;
+		holderId: string;
+		epoch: number;
+		events: readonly TimelineEvent[];
+		outboxItems?: readonly OutboxInsert[];
+		snapshot?: { seq: number; state: RoomState; updatedAt: string };
+	}): Promise<void>;
 	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
 	eventsAfter(deliveryId: DeliveryId, seq: number): Promise<TimelineEvent[]>;
+	claimOutbox(
+		holderId: string,
+		nowIso: string,
+		claimUntilIso: string,
+		limit: number,
+	): Promise<OutboxRecord[]>;
+	pendingOutboxRunIds(): Promise<RunId[]>;
+	completeOutbox(id: string, processedAtIso: string): Promise<void>;
+	insertDurableRun(run: DurableRunInsert): Promise<boolean>;
+	durableRun(runId: RunId): Promise<DurableRunRecord | undefined>;
+	durableRunsOfMachine(machineId: MachineId): Promise<DurableRunRecord[]>;
+	unfinishedDurableRuns(): Promise<DurableRunRecord[]>;
+	claimServerRun(
+		workerId: string,
+		nowIso: string,
+		leaseExpiresAtIso: string,
+	): Promise<DurableRunRecord | undefined>;
+	claimMachineRuns(input: {
+		machineId: MachineId;
+		connectionId: string;
+		readyRunners: readonly RunnerKind[];
+		limit: number;
+		nowIso: string;
+		leaseExpiresAtIso: string;
+	}): Promise<DurableRunRecord[]>;
+	updateDurableRunStart(input: {
+		runId: RunId;
+		epoch: number;
+		startedAt: string;
+		seenContext: SharedContext;
+		job?: MachineJob;
+		updatedAt: string;
+	}): Promise<boolean>;
+	renewDurableRunLease(input: {
+		runId: RunId;
+		epoch: number;
+		leaseHolder?: string;
+		leaseExpiresAt: string | null;
+		status?: DurableRunStatus;
+		reranPending?: boolean;
+		graceSince?: string | null;
+		graceDeadline?: string | null;
+		updatedAt: string;
+	}): Promise<DurableRunRecord | undefined>;
+	requestDurableRunCancel(
+		runId: RunId,
+		updatedAt: string,
+	): Promise<DurableRunRecord | undefined>;
+	recordDurableRunSteps(input: {
+		runId: RunId;
+		epoch?: number;
+		batch?: number;
+		count: number;
+		maxSteps: number;
+		updatedAt: string;
+	}): Promise<
+		| { kind: "ok"; acceptCount: number; addCutNote: boolean }
+		| { kind: "duplicate_batch" }
+		| { kind: "fenced" }
+	>;
+	settleDurableRun(input: {
+		runId: RunId;
+		epoch?: number;
+		updatedAt: string;
+	}): Promise<DurableRunRecord | "fenced">;
+	expiredLeasedRuns(nowIso: string, limit: number): Promise<DurableRunRecord[]>;
+	expiredWaitingRuns(
+		nowIso: string,
+		limit: number,
+	): Promise<DurableRunRecord[]>;
 	messageByClientId(key: ClientMessageKey): Promise<MessageId | undefined>;
-	// Gives the key to messageId unless a message already holds it, and
-	// returns the message that holds it. A claim racing another transaction's
-	// claim of the same key waits for that transaction to end.
 	claimClientMessageId(
 		key: ClientMessageKey,
 		messageId: MessageId,
@@ -233,31 +762,72 @@ export type Store = {
 	touchMachine(id: MachineId, at: string): Promise<void>;
 	machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
 	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
+	machineStatesOf(ownerId: UserId): Promise<MachineStateRecord[]>;
 	machine(id: MachineId): Promise<MachineRecord | undefined>;
+	machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
 	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
 	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
+	connectMachineSession(input: {
+		id: MachineId;
+		connectionId: MachineConnectionId;
+		contractVersion: string;
+		at: string;
+	}): Promise<{ previousConnectionId: MachineConnectionId | null }>;
+	disconnectMachineSession(input: {
+		id: MachineId;
+		connectionId: MachineConnectionId;
+		at: string;
+		graceMs: number;
+	}): Promise<{ intentional: boolean; graceUntil: string | null } | undefined>;
+	recordMachinePrograms(input: {
+		id: MachineId;
+		connectionId: MachineConnectionId;
+		programs: MachineProgramsReport["programs"];
+		at: string;
+	}): Promise<boolean>;
+	heartbeatMachine(input: {
+		id: MachineId;
+		connectionId: MachineConnectionId;
+		register?: boolean;
+		contractVersion?: string;
+		programs?: MachineProgramsReport["programs"];
+		at: string;
+	}): Promise<{
+		replaced: boolean;
+		previousConnectionId: MachineConnectionId | null;
+		hurry: boolean;
+	} | null>;
+	requestMachineReconnect(id: MachineId): Promise<void>;
+	takeMachineReconnect(id: MachineId): Promise<boolean>;
+	markMachineStopped(id: MachineId): Promise<MachineConnectionId | null>;
+	noteMachineGrace(
+		id: MachineId,
+		graceUntil: string,
+		nowIso: string,
+	): Promise<void>;
+	clearMachineGrace(id: MachineId, connectionId?: string): Promise<void>;
 	close(): Promise<void>;
 };
 
 const userColumns =
 	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
 
-// One connection's worth of SQL, written with $1, $2… placeholders.
+const machineStateColumns =
+	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry";
+
+const durableRunColumns =
+	"id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
+
 export type Sql = {
 	query(
 		sql: string,
 		params?: readonly unknown[],
 	): Promise<{ rows: unknown[]; changes: number }>;
-	// Runs a script of several statements that take no parameters.
 	script(sql: string): Promise<void>;
 };
 
-// What the Postgres and SQLite stores each provide. The store's own logic,
-// its SQL included, is written once against it.
 export type Database = Sql & {
-	// Holds one connection for a transaction.
 	hold<T>(work: (sql: Sql) => Promise<T>): Promise<T>;
-	lockLost(): boolean;
 	close(): Promise<void>;
 };
 
@@ -308,14 +878,12 @@ export const storeOver = (database: Database): Store => {
 	const lanes = new Map<Lane, Promise<void>>();
 	let closed = false;
 
-	const query = (sql: string, params: unknown[] = []) => {
-		if (database.lockLost()) return Promise.reject(new DatabaseLockLostError());
-		return (tx.getStore()?.sql ?? database).query(sql, params);
-	};
+	const query = (sql: string, params: readonly unknown[] = []) =>
+		(tx.getStore()?.sql ?? database).query(sql, params);
 
 	const one = async <T>(
 		sql: string,
-		params: unknown[],
+		params: readonly unknown[],
 		parse: (row: unknown) => T,
 	): Promise<T | undefined> => {
 		const row = (await query(sql, params)).rows[0];
@@ -324,11 +892,11 @@ export const storeOver = (database: Database): Store => {
 
 	const many = async <T>(
 		sql: string,
-		params: unknown[],
+		params: readonly unknown[],
 		parse: (row: unknown) => T,
 	): Promise<T[]> => (await query(sql, params)).rows.map(parse);
 
-	const changed = async (sql: string, params: unknown[]) =>
+	const changed = async (sql: string, params: readonly unknown[]) =>
 		(await query(sql, params)).changes > 0;
 
 	const messageHolding = ({
@@ -346,7 +914,6 @@ export const storeOver = (database: Database): Store => {
 		lane: Lane,
 		work: () => Promise<T>,
 	): Promise<T> => {
-		if (database.lockLost()) throw new DatabaseLockLostError();
 		const current = tx.getStore();
 		if (current !== undefined) {
 			if (current.lane !== lane) {
@@ -392,8 +959,127 @@ export const storeOver = (database: Database): Store => {
 		return run;
 	};
 
+	const projectEvents = async (events: readonly TimelineEvent[]) => {
+		for (const event of events) {
+			if (event.kind === "member.joined") {
+				const { member } = event;
+				await query(
+					`INSERT INTO room_members (
+						delivery_id, member_id, kind, user_id, handle, display_name, role, agent_json, joined_seq
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+					ON CONFLICT (delivery_id, member_id) DO NOTHING`,
+					[
+						event.deliveryId,
+						member.id,
+						member.kind,
+						member.kind === "human" ? member.userId : null,
+						member.handle,
+						member.displayName,
+						member.kind === "human" ? member.role : null,
+						member.kind === "agent" ? JSON.stringify(member.agent) : null,
+						event.seq,
+					],
+				);
+			} else if (event.kind === "message.posted") {
+				for (const image of imagesOf(event.message)) {
+					await query(
+						`INSERT INTO room_image_refs (delivery_id, image_id, message_id, bound_seq)
+						VALUES ($1, $2, $3, $4)
+						ON CONFLICT (delivery_id, image_id) DO NOTHING`,
+						[event.deliveryId, image.id, event.message.id, event.seq],
+					);
+					await query(
+						`UPDATE image_claims
+						SET status = 'committed', expires_at = NULL, message_id = $1
+						WHERE id = $2 AND delivery_id = $3`,
+						[event.message.id, image.id, event.deliveryId],
+					);
+				}
+			}
+		}
+	};
+
+	const writeEventsAndProjections = async (
+		events: readonly TimelineEvent[],
+		outboxItems: readonly OutboxInsert[],
+	) => {
+		for (const { deliveryId, seq, at, ...body } of events) {
+			await query(
+				"INSERT INTO events (delivery_id, seq, at, payload) VALUES ($1, $2, $3, $4)",
+				[deliveryId, seq, at, JSON.stringify(body)],
+			);
+		}
+		await projectEvents(events);
+		for (const item of outboxItems) {
+			await query(
+				`INSERT INTO outbox (id, topic, delivery_id, payload, created_at)
+				VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (id) DO NOTHING`,
+				[
+					item.id ?? newOutboxId(),
+					item.topic,
+					item.deliveryId,
+					JSON.stringify(item.payload),
+					item.createdAt,
+				],
+			);
+		}
+	};
+
 	return {
 		transaction,
+		backfillReadModels: async () => {
+			const unprojected = await many(
+				`SELECT d.id
+				FROM deliveries d
+				WHERE EXISTS (SELECT 1 FROM events e WHERE e.delivery_id = d.id)
+				  AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.delivery_id = d.id)`,
+				[],
+				(row) => z.object({ id: DeliveryId }).parse(row).id,
+			);
+			for (const deliveryId of unprojected) {
+				await transaction(deliveryId, async () => {
+					const events = await many(
+						"SELECT delivery_id, seq, at, payload FROM events WHERE delivery_id = $1 ORDER BY seq",
+						[deliveryId],
+						(row) => EventRow.parse(row),
+					);
+					await projectEvents(events);
+				});
+			}
+		},
+		ensureSetupCode: async (code, createdAt) => {
+			await query(
+				"INSERT INTO cluster_setup (id, code, created_at) VALUES ('default', $1, $2) ON CONFLICT (id) DO NOTHING",
+				[code, createdAt],
+			);
+			const stored = await one(
+				"SELECT code FROM cluster_setup WHERE id = 'default'",
+				[],
+				(row) => z.object({ code: z.string() }).parse(row).code,
+			);
+			return stored ?? code;
+		},
+		registerSetupCode: async (nodeId, code, createdAt) => {
+			await query(
+				`INSERT INTO cluster_setup (id, code, created_at)
+				VALUES ($1, $2, $3)
+				ON CONFLICT (id) DO UPDATE SET code = excluded.code, created_at = excluded.created_at`,
+				[nodeId, code, createdAt],
+			);
+		},
+		unregisterSetupCode: async (nodeId) => {
+			await query("DELETE FROM cluster_setup WHERE id = $1", [nodeId]);
+		},
+		activeSetupCodes: () =>
+			many(
+				"SELECT code FROM cluster_setup",
+				[],
+				(row) => z.object({ code: z.string() }).parse(row).code,
+			),
+		clearSetupCode: async () => {
+			await query("DELETE FROM cluster_setup");
+		},
 		hasUsers: async () => {
 			const count = CountRow.parse(
 				(await query("SELECT CAST(count(*) AS integer) AS count FROM users"))
@@ -482,21 +1168,327 @@ export const storeOver = (database: Database): Store => {
 				],
 			);
 		},
+		delivery: (id) =>
+			one(
+				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries WHERE id = $1",
+				[id],
+				(row) => DeliveryRow.parse(row),
+			),
 		deliveries: () =>
 			many(
 				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries ORDER BY created_at DESC, row_id DESC",
 				[],
 				(row) => DeliveryRow.parse(row),
 			),
-		insertEvents: (events) => {
+		deliveriesForUser: (userId) =>
+			many(
+				`SELECT d.id, d.title, d.brief, d.workspace_dir, d.owner_id, d.created_at
+				FROM deliveries d
+				WHERE EXISTS (
+					SELECT 1 FROM room_members m
+					WHERE m.delivery_id = d.id AND m.kind = 'human' AND m.user_id = $1
+				)
+				ORDER BY d.created_at DESC, d.row_id DESC`,
+				[userId],
+				(row) => DeliveryRow.parse(row),
+			),
+		deliveriesWithUnfinishedRuns: () =>
+			many(
+				`SELECT DISTINCT delivery_id FROM durable_runs WHERE status != 'finished'
+				UNION
+				SELECT delivery_id FROM events
+				WHERE payload LIKE '%"kind":"run.queued"%' OR payload LIKE '%"kind":"run.finished"%'
+				GROUP BY delivery_id
+				HAVING SUM(CASE WHEN payload LIKE '%"kind":"run.queued"%' THEN 1 ELSE 0 END)
+				     > SUM(CASE WHEN payload LIKE '%"kind":"run.finished"%' THEN 1 ELSE 0 END)`,
+				[],
+				(row) => z.object({ delivery_id: DeliveryId }).parse(row).delivery_id,
+			),
+		roomSeat: async (deliveryId, userId) => {
+			const delivery = await one(
+				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries WHERE id = $1",
+				[deliveryId],
+				(row) => DeliveryRow.parse(row),
+			);
+			if (delivery === undefined) return "not_found";
+			const member = await one(
+				`SELECT member_id, kind, user_id, handle, display_name, role, agent_json
+				FROM room_members
+				WHERE delivery_id = $1 AND kind = 'human' AND user_id = $2
+				ORDER BY joined_seq ASC
+				LIMIT 1`,
+				[deliveryId, userId],
+				(row) => RoomMemberRow.parse(row),
+			);
+			if (member === undefined || member.kind !== "human") return "not_member";
+			return { delivery, member };
+		},
+		roomMembers: (deliveryId) =>
+			many(
+				`SELECT member_id, kind, user_id, handle, display_name, role, agent_json
+				FROM room_members
+				WHERE delivery_id = $1
+				ORDER BY joined_seq ASC`,
+				[deliveryId],
+				(row) => RoomMemberRow.parse(row),
+			),
+		hasImageRef: async (deliveryId, imageId) =>
+			(await one(
+				"SELECT image_id FROM room_image_refs WHERE delivery_id = $1 AND image_id = $2",
+				[deliveryId, imageId],
+				(row) => z.object({ image_id: ImageId }).parse(row).image_id,
+			)) !== undefined,
+		insertImageClaim: async (claim) => {
+			await query(
+				`INSERT INTO image_claims (
+					id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+				[
+					claim.id,
+					claim.deliveryId,
+					claim.uploaderId,
+					claim.name,
+					claim.mediaType,
+					claim.bytes,
+					claim.objectKey,
+					claim.status,
+					claim.createdAt,
+					claim.expiresAt,
+				],
+			);
+		},
+		markImageClaimStaged: (deliveryId, imageId) =>
+			one(
+				`UPDATE image_claims
+				SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END
+				WHERE id = $1 AND delivery_id = $2
+				RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
+				[imageId, deliveryId],
+				(row) => ImageClaimRow.parse(row),
+			),
+		imageClaim: (deliveryId, imageId) =>
+			one(
+				`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+				FROM image_claims
+				WHERE delivery_id = $1 AND id = $2`,
+				[deliveryId, imageId],
+				(row) => ImageClaimRow.parse(row),
+			),
+		deleteUnboundImageClaim: async (deliveryId, imageId) =>
+			transaction(deliveryId, async () => {
+				const bound = await one(
+					"SELECT image_id FROM room_image_refs WHERE delivery_id = $1 AND image_id = $2",
+					[deliveryId, imageId],
+					(row) => z.object({ image_id: ImageId }).parse(row).image_id,
+				);
+				if (bound !== undefined) return { kind: "bound" as const };
+				const deleted = await one(
+					`DELETE FROM image_claims
+					WHERE delivery_id = $1 AND id = $2 AND status != 'committed'
+					RETURNING object_key`,
+					[deliveryId, imageId],
+					(row) => z.object({ object_key: z.string() }).parse(row).object_key,
+				);
+				return deleted === undefined
+					? { kind: "missing" as const }
+					: { kind: "deleted" as const, objectKey: deleted };
+			}),
+		expiredImageClaims: (nowIso, limit) =>
+			many(
+				`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+				FROM image_claims
+				WHERE status != 'committed' AND expires_at IS NOT NULL AND expires_at <= $1
+				ORDER BY expires_at ASC
+				LIMIT $2`,
+				[nowIso, limit],
+				(row) => ImageClaimRow.parse(row),
+			),
+		unpromotedCommittedImageClaims: (limit) =>
+			many(
+				`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+				FROM image_claims
+				WHERE status = 'committed' AND object_key LIKE 'staging/%'
+				ORDER BY created_at ASC
+				LIMIT $1`,
+				[limit],
+				(row) => ImageClaimRow.parse(row),
+			),
+		updateImageClaimObjectKey: (deliveryId, imageId, objectKey) =>
+			changed(
+				"UPDATE image_claims SET object_key = $3 WHERE delivery_id = $1 AND id = $2",
+				[deliveryId, imageId, objectKey],
+			),
+		deleteExpiredImageClaim: (id) =>
+			changed(
+				"DELETE FROM image_claims WHERE id = $1 AND status != 'committed'",
+				[id],
+			),
+		jobImageAccess: async (runId, imageId, machineId) => {
+			const run = await one(
+				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
+				[runId],
+				(row) => DurableRunRow.parse(row),
+			);
+			if (
+				run === undefined ||
+				run.hostKind !== "machine" ||
+				run.machineId !== machineId
+			) {
+				return undefined;
+			}
+			const ref = await one(
+				`SELECT message_id FROM room_image_refs
+				WHERE delivery_id = $1 AND image_id = $2 AND message_id = $3`,
+				[run.deliveryId, imageId, run.triggerMessageId],
+				(row) => z.object({ message_id: MessageId }).parse(row).message_id,
+			);
+			if (ref === undefined) return undefined;
+			const claim = await one(
+				`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+				FROM image_claims
+				WHERE delivery_id = $1 AND id = $2`,
+				[run.deliveryId, imageId],
+				(row) => ImageClaimRow.parse(row),
+			);
+			if (claim !== undefined) {
+				return {
+					deliveryId: run.deliveryId,
+					image: MessageImage.parse({
+						id: claim.id,
+						name: claim.name,
+						mediaType: claim.mediaType,
+						bytes: claim.bytes,
+					}),
+					objectKey: claim.objectKey,
+				};
+			}
+			const jobImage = run.job?.images?.find(
+				(candidate) => candidate.id === imageId,
+			);
+			if (jobImage !== undefined) {
+				return {
+					deliveryId: run.deliveryId,
+					image: jobImage,
+					objectKey: undefined,
+				};
+			}
+			return undefined;
+		},
+		acquireRoomLease: (deliveryId, holderId, nowIso, expiresAtIso) =>
+			one(
+				`INSERT INTO room_leases (delivery_id, holder_id, epoch, expires_at)
+				VALUES ($1, $2, 1, $3)
+				ON CONFLICT (delivery_id) DO UPDATE SET
+					holder_id = excluded.holder_id,
+					epoch = CASE
+						WHEN (room_leases.holder_id = $2 AND room_leases.expires_at > $4)
+						  OR room_leases.holder_id = $5
+						THEN room_leases.epoch
+						ELSE room_leases.epoch + 1
+					END,
+					expires_at = excluded.expires_at
+				WHERE room_leases.holder_id = $2
+				   OR room_leases.holder_id = $5
+				   OR room_leases.expires_at <= $4
+				RETURNING holder_id, epoch, expires_at`,
+				[deliveryId, holderId, expiresAtIso, nowIso, `idle:${holderId}`],
+				(row) => LeaseRow.parse(row),
+			),
+		renewRoomLease: (deliveryId, holderId, epoch, expiresAtIso) =>
+			changed(
+				`UPDATE room_leases
+				SET expires_at = $4
+				WHERE delivery_id = $1 AND holder_id = $2 AND epoch = $3`,
+				[deliveryId, holderId, epoch, expiresAtIso],
+			),
+		parkRoomLease: async (deliveryId, holderId, epoch) => {
+			await query(
+				`UPDATE room_leases
+				SET holder_id = $4, expires_at = '1970-01-01T00:00:00.000Z'
+				WHERE delivery_id = $1 AND holder_id = $2 AND epoch = $3`,
+				[deliveryId, holderId, epoch, `idle:${holderId}`],
+			);
+		},
+		releaseRoomLease: async (deliveryId, holderId, epoch) => {
+			await query(
+				`UPDATE room_leases
+				SET holder_id = '', expires_at = '1970-01-01T00:00:00.000Z'
+				WHERE delivery_id = $1 AND (holder_id = $2 OR holder_id = $4) AND epoch = $3`,
+				[deliveryId, holderId, epoch, `idle:${holderId}`],
+			);
+		},
+		roomLease: (deliveryId) =>
+			one(
+				"SELECT holder_id, epoch, expires_at FROM room_leases WHERE delivery_id = $1",
+				[deliveryId],
+				(row) => LeaseRow.parse(row),
+			),
+		roomSnapshot: (deliveryId) =>
+			one(
+				"SELECT seq, state_json FROM room_snapshots WHERE delivery_id = $1",
+				[deliveryId],
+				(row) => SnapshotRow.parse(row),
+			),
+		saveRoomSnapshot: async (deliveryId, seq, state, updatedAt) => {
+			await query(
+				`INSERT INTO room_snapshots (delivery_id, seq, state_json, updated_at)
+				VALUES ($1, $2, $3, $4)
+				ON CONFLICT (delivery_id) DO UPDATE SET
+					seq = excluded.seq,
+					state_json = excluded.state_json,
+					updated_at = excluded.updated_at
+				WHERE excluded.seq > room_snapshots.seq`,
+				[deliveryId, seq, serializeRoomState(state), updatedAt],
+			);
+		},
+		appendRoomEvents: ({
+			deliveryId,
+			holderId,
+			epoch,
+			events,
+			outboxItems = [],
+			snapshot,
+		}) => {
 			const write = async () => {
-				for (const { deliveryId, seq, at, ...body } of events) {
+				const lease = await one(
+					"SELECT holder_id, epoch, expires_at FROM room_leases WHERE delivery_id = $1",
+					[deliveryId],
+					(row) => LeaseRow.parse(row),
+				);
+				if (
+					lease === undefined ||
+					lease.epoch !== epoch ||
+					(lease.holderId !== holderId && lease.holderId !== `idle:${holderId}`)
+				) {
+					throw new StaleRoomLeaseError(deliveryId, epoch);
+				}
+				if (events.length > 0 || outboxItems.length > 0) {
+					await writeEventsAndProjections(events, outboxItems);
+				}
+				if (snapshot !== undefined) {
 					await query(
-						"INSERT INTO events (delivery_id, seq, at, payload) VALUES ($1, $2, $3, $4)",
-						[deliveryId, seq, at, JSON.stringify(body)],
+						`INSERT INTO room_snapshots (delivery_id, seq, state_json, updated_at)
+						VALUES ($1, $2, $3, $4)
+						ON CONFLICT (delivery_id) DO UPDATE SET
+							seq = excluded.seq,
+							state_json = excluded.state_json,
+							updated_at = excluded.updated_at
+						WHERE excluded.seq > room_snapshots.seq`,
+						[
+							deliveryId,
+							snapshot.seq,
+							serializeRoomState(snapshot.state),
+							snapshot.updatedAt,
+						],
 					);
 				}
 			};
+			return tx.getStore() !== undefined
+				? write()
+				: transaction(deliveryId, write);
+		},
+		insertEvents: (events) => {
+			const write = () => writeEventsAndProjections(events, []);
 			const [first] = events;
 			return tx.getStore() !== undefined || first === undefined
 				? write()
@@ -507,6 +1499,401 @@ export const storeOver = (database: Database): Store => {
 				"SELECT delivery_id, seq, at, payload FROM events WHERE delivery_id = $1 AND seq > $2 ORDER BY seq",
 				[deliveryId, seq],
 				(row) => EventRow.parse(row),
+			),
+		claimOutbox: async (holderId, nowIso, claimUntilIso, limit) => {
+			const candidates = await many(
+				`SELECT id FROM outbox
+				WHERE processed_at IS NULL AND (claimed_until IS NULL OR claimed_until <= $1)
+				ORDER BY row_id ASC
+				LIMIT $2`,
+				[nowIso, limit],
+				(row) => IdRow.parse(row).id,
+			);
+			const claimed: OutboxRecord[] = [];
+			for (const id of candidates) {
+				const row = await one(
+					`UPDATE outbox
+					SET claimed_by = $2, claimed_until = $3
+					WHERE id = $1 AND processed_at IS NULL AND (claimed_until IS NULL OR claimed_until <= $4)
+					RETURNING id, topic, delivery_id, payload, created_at`,
+					[id, holderId, claimUntilIso, nowIso],
+					(item) => OutboxRow.parse(item),
+				);
+				if (row !== undefined) claimed.push(row);
+			}
+			return claimed;
+		},
+		completeOutbox: async (id, processedAtIso) => {
+			await query(
+				"UPDATE outbox SET processed_at = $2, claimed_until = NULL WHERE id = $1 AND processed_at IS NULL",
+				[id, processedAtIso],
+			);
+		},
+		pendingOutboxRunIds: async () => {
+			const rows = await many(
+				"SELECT payload FROM outbox WHERE topic = 'run.queued' AND processed_at IS NULL",
+				[],
+				(row) => z.object({ payload: z.string() }).parse(row).payload,
+			);
+			const ids: RunId[] = [];
+			for (const text of rows) {
+				try {
+					const parsed = z
+						.object({ run: z.object({ id: RunId }) })
+						.safeParse(parseJson(text));
+					if (parsed.success) ids.push(parsed.data.run.id);
+				} catch {}
+			}
+			return ids;
+		},
+		insertDurableRun: (run) =>
+			changed(
+				`INSERT INTO durable_runs (
+					id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name,
+					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
+					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
+					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
+				) VALUES (
+					$1, $2, $3, $4, $5, $6, $7,
+					$8, $9, 'queued', NULL, 0, NULL,
+					NULL, NULL, $10, NULL, $11,
+					NULL, NULL, $12, $13, $14, $14
+				)
+				ON CONFLICT (id) DO NOTHING`,
+				[
+					run.id,
+					run.deliveryId,
+					run.agentId,
+					run.triggerMessageId,
+					run.hostKind,
+					run.machineId,
+					run.machineName,
+					run.runner,
+					run.thinking === undefined ? null : JSON.stringify(run.thinking),
+					false,
+					false,
+					run.nextBatch ?? 0,
+					run.stepCount ?? 0,
+					run.createdAt,
+				],
+			),
+		durableRun: (runId) =>
+			one(
+				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
+				[runId],
+				(row) => DurableRunRow.parse(row),
+			),
+		durableRunsOfMachine: (machineId) =>
+			many(
+				`SELECT ${durableRunColumns} FROM durable_runs
+				WHERE host_kind = 'machine' AND machine_id = $1 AND status != 'finished'
+				ORDER BY row_id ASC`,
+				[machineId],
+				(row) => DurableRunRow.parse(row),
+			),
+		unfinishedDurableRuns: () =>
+			many(
+				`SELECT ${durableRunColumns} FROM durable_runs
+				WHERE status != 'finished'
+				ORDER BY row_id ASC`,
+				[],
+				(row) => DurableRunRow.parse(row),
+			),
+		claimServerRun: async (workerId, nowIso, leaseExpiresAtIso) => {
+			const candidates = await many(
+				`SELECT id FROM durable_runs
+				WHERE host_kind = 'server'
+				  AND status = 'queued'
+				  AND cancel_requested = $1
+				  AND NOT EXISTS (
+					SELECT 1 FROM durable_runs earlier
+					WHERE earlier.agent_id = durable_runs.agent_id
+					  AND earlier.status != 'finished'
+					  AND earlier.row_id < durable_runs.row_id
+				  )
+				ORDER BY row_id ASC
+				LIMIT 8`,
+				[false],
+				(row) => IdRow.parse(row).id,
+			);
+			for (const id of candidates) {
+				const claimed = await one(
+					`UPDATE durable_runs
+					SET status = 'leased',
+						lease_holder = $2,
+						lease_epoch = lease_epoch + 1,
+						lease_expires_at = $3,
+						updated_at = $4
+					WHERE id = $1
+					  AND host_kind = 'server'
+					  AND status = 'queued'
+					  AND cancel_requested = $5
+					  AND NOT EXISTS (
+						SELECT 1 FROM durable_runs earlier
+						WHERE earlier.agent_id = durable_runs.agent_id
+						  AND earlier.status != 'finished'
+						  AND earlier.row_id < durable_runs.row_id
+					  )
+					RETURNING ${durableRunColumns}`,
+					[id, workerId, leaseExpiresAtIso, nowIso, false],
+					(row) => DurableRunRow.parse(row),
+				);
+				if (claimed !== undefined) return claimed;
+			}
+			return undefined;
+		},
+		claimMachineRuns: async ({
+			machineId,
+			connectionId,
+			readyRunners,
+			limit,
+			nowIso,
+			leaseExpiresAtIso,
+		}) => {
+			if (limit <= 0 || readyRunners.length === 0) return [];
+			const allowed = new Set<RunnerKind>(readyRunners);
+			const candidates = await many(
+				`SELECT id, runner FROM durable_runs
+				WHERE host_kind = 'machine'
+				  AND machine_id = $1
+				  AND cancel_requested = $2
+				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
+				  AND NOT EXISTS (
+					SELECT 1 FROM durable_runs earlier
+					WHERE earlier.agent_id = durable_runs.agent_id
+					  AND earlier.status != 'finished'
+					  AND earlier.row_id < durable_runs.row_id
+				  )
+				ORDER BY row_id ASC
+				LIMIT $4`,
+				[machineId, false, true, Math.max(limit * 2, 8)],
+				(row) =>
+					z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+			);
+			const claimed: DurableRunRecord[] = [];
+			for (const candidate of candidates) {
+				if (claimed.length >= limit) break;
+				if (!allowed.has(candidate.runner)) continue;
+				const row = await one(
+					`UPDATE durable_runs
+					SET status = 'leased',
+						lease_holder = $2,
+						lease_epoch = lease_epoch + 1,
+						lease_expires_at = $3,
+						updated_at = $4
+					WHERE id = $1
+					  AND host_kind = 'machine'
+					  AND machine_id = $5
+					  AND cancel_requested = $6
+					  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $7 OR started_at IS NULL)))
+					  AND NOT EXISTS (
+						SELECT 1 FROM durable_runs earlier
+						WHERE earlier.agent_id = durable_runs.agent_id
+						  AND earlier.status != 'finished'
+						  AND earlier.row_id < durable_runs.row_id
+					  )
+					RETURNING ${durableRunColumns}`,
+					[
+						candidate.id,
+						connectionId,
+						leaseExpiresAtIso,
+						nowIso,
+						machineId,
+						false,
+						true,
+					],
+					(item) => DurableRunRow.parse(item),
+				);
+				if (row !== undefined) claimed.push(row);
+			}
+			return claimed;
+		},
+		updateDurableRunStart: ({
+			runId,
+			epoch,
+			startedAt,
+			seenContext,
+			job,
+			updatedAt,
+		}) =>
+			changed(
+				`UPDATE durable_runs
+				SET started_at = COALESCE(started_at, $3),
+					seen_context_json = COALESCE(seen_context_json, $4),
+					job_json = COALESCE($5, job_json),
+					reran_pending = $6,
+					grace_since = NULL,
+					grace_deadline = NULL,
+					next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
+					updated_at = $8
+				WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'`,
+				[
+					runId,
+					epoch,
+					startedAt,
+					serializeContext(seenContext),
+					job === undefined ? null : JSON.stringify(job),
+					false,
+					true,
+					updatedAt,
+				],
+			),
+		renewDurableRunLease: ({
+			runId,
+			epoch,
+			leaseHolder,
+			leaseExpiresAt,
+			status,
+			reranPending,
+			graceSince,
+			graceDeadline,
+			updatedAt,
+		}) =>
+			one(
+				`UPDATE durable_runs
+				SET lease_holder = COALESCE($3, lease_holder),
+					lease_expires_at = $4,
+					status = COALESCE($5, status),
+					reran_pending = COALESCE($6, reran_pending),
+					grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
+					grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
+					updated_at = $13
+				WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'
+				RETURNING ${durableRunColumns}`,
+				[
+					runId,
+					epoch,
+					leaseHolder ?? null,
+					leaseExpiresAt,
+					status ?? null,
+					reranPending ?? null,
+					graceSince !== undefined ? 1 : 0,
+					1,
+					graceSince ?? null,
+					graceDeadline !== undefined ? 1 : 0,
+					1,
+					graceDeadline ?? null,
+					updatedAt,
+				],
+				(row) => DurableRunRow.parse(row),
+			),
+		requestDurableRunCancel: (runId, updatedAt) =>
+			one(
+				`UPDATE durable_runs
+				SET cancel_requested = $2, updated_at = $3
+				WHERE id = $1 AND status != 'finished'
+				RETURNING ${durableRunColumns}`,
+				[runId, true, updatedAt],
+				(row) => DurableRunRow.parse(row),
+			),
+		recordDurableRunSteps: async ({
+			runId,
+			epoch,
+			batch,
+			count,
+			maxSteps,
+			updatedAt,
+		}) => {
+			const write = async () => {
+				const current = await one(
+					`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
+					[runId],
+					(row) => DurableRunRow.parse(row),
+				);
+				if (
+					current === undefined ||
+					current.status === "finished" ||
+					current.cancelRequested ||
+					(epoch !== undefined &&
+						current.leaseEpoch > 0 &&
+						current.leaseEpoch !== epoch)
+				) {
+					return { kind: "fenced" as const };
+				}
+				if (batch !== undefined && batch < current.nextBatch) {
+					return { kind: "duplicate_batch" as const };
+				}
+				const remaining = Math.max(0, maxSteps - current.stepCount);
+				const acceptCount = Math.min(count, remaining);
+				const overflowedBefore = current.stepCount > maxSteps;
+				const nextStepCount = Math.min(maxSteps + 1, current.stepCount + count);
+				const addCutNote = !overflowedBefore && nextStepCount > maxSteps;
+				const nextBatch =
+					batch === undefined
+						? current.nextBatch
+						: Math.max(current.nextBatch, batch + 1);
+				const updated = await changed(
+					`UPDATE durable_runs
+					SET step_count = $2, next_batch = $3, updated_at = $4
+					WHERE id = $1 AND lease_epoch = $5 AND next_batch = $6 AND status != 'finished'`,
+					[
+						runId,
+						nextStepCount,
+						nextBatch,
+						updatedAt,
+						current.leaseEpoch,
+						current.nextBatch,
+					],
+				);
+				if (!updated) {
+					const latest = await one(
+						`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
+						[runId],
+						(row) => DurableRunRow.parse(row),
+					);
+					if (
+						latest !== undefined &&
+						batch !== undefined &&
+						batch < latest.nextBatch &&
+						(epoch === undefined ||
+							latest.leaseEpoch === 0 ||
+							latest.leaseEpoch === epoch)
+					) {
+						return { kind: "duplicate_batch" as const };
+					}
+					return { kind: "fenced" as const };
+				}
+				return { kind: "ok" as const, acceptCount, addCutNote };
+			};
+			return tx.getStore() !== undefined ? write() : transaction("runs", write);
+		},
+		settleDurableRun: async ({ runId, epoch, updatedAt }) => {
+			const settled = await one(
+				epoch === undefined
+					? `UPDATE durable_runs
+						SET status = 'finished', lease_expires_at = NULL, updated_at = $2
+						WHERE id = $1 AND status != 'finished'
+						RETURNING ${durableRunColumns}`
+					: `UPDATE durable_runs
+						SET status = 'finished', lease_expires_at = NULL, updated_at = $3
+						WHERE id = $1 AND (lease_epoch = $2 OR lease_epoch = 0) AND status != 'finished'
+						RETURNING ${durableRunColumns}`,
+				epoch === undefined ? [runId, updatedAt] : [runId, epoch, updatedAt],
+				(row) => DurableRunRow.parse(row),
+			);
+			return settled ?? "fenced";
+		},
+		expiredLeasedRuns: (nowIso, limit) =>
+			many(
+				`SELECT ${durableRunColumns} FROM durable_runs
+				WHERE status = 'leased'
+				  AND lease_expires_at IS NOT NULL
+				  AND lease_expires_at <= $1
+				ORDER BY lease_expires_at ASC
+				LIMIT $2`,
+				[nowIso, limit],
+				(row) => DurableRunRow.parse(row),
+			),
+		expiredWaitingRuns: (nowIso, limit) =>
+			many(
+				`SELECT ${durableRunColumns} FROM durable_runs
+				WHERE status IN ('waiting', 'queued')
+				  AND grace_deadline IS NOT NULL
+				  AND grace_deadline <= $1
+				ORDER BY grace_deadline ASC
+				LIMIT $2`,
+				[nowIso, limit],
+				(row) => DurableRunRow.parse(row),
 			),
 		messageByClientId: (key) => messageHolding(key),
 		claimClientMessageId: async (key, messageId) => {
@@ -553,8 +1940,8 @@ export const storeOver = (database: Database): Store => {
 			),
 		closeInvitesFromNonAdmins: async (deliveryId, at) => {
 			await query(
-				"UPDATE invites SET expires_at = $1 WHERE delivery_id = $2 AND accepted_at IS NULL AND expires_at > $3 AND created_by IN (SELECT id FROM users WHERE is_admin = false)",
-				[at, deliveryId, at],
+				"UPDATE invites SET expires_at = $1 WHERE delivery_id = $2 AND accepted_at IS NULL AND expires_at > $3 AND created_by IN (SELECT id FROM users WHERE is_admin = $4)",
+				[at, deliveryId, at, false],
 			);
 		},
 		insertMachine: async (machine, tokenHash) => {
@@ -590,11 +1977,23 @@ export const storeOver = (database: Database): Store => {
 				[ownerId],
 				(row) => MachineRow.parse(row),
 			),
+		machineStatesOf: (ownerId) =>
+			many(
+				`SELECT ${machineStateColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id`,
+				[ownerId],
+				(row) => MachineStateRow.parse(row),
+			),
 		machine: (id) =>
 			one(
 				"SELECT id, owner_id, name, created_at FROM machines WHERE id = $1 AND revoked_at IS NULL",
 				[id],
 				(row) => MachineRow.parse(row),
+			),
+		machineState: (id) =>
+			one(
+				`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+				[id],
+				(row) => MachineStateRow.parse(row),
 			),
 		machineByToken: (tokenHash) =>
 			one(
@@ -604,9 +2003,189 @@ export const storeOver = (database: Database): Store => {
 			),
 		revokeMachine: (id, ownerId, at) =>
 			changed(
-				"UPDATE machines SET revoked_at = $1 WHERE id = $2 AND owner_id = $3 AND revoked_at IS NULL",
+				`UPDATE machines
+				SET revoked_at = $1, connection_id = NULL, grace_until = NULL, programs_json = NULL
+				WHERE id = $2 AND owner_id = $3 AND revoked_at IS NULL`,
 				[at, id, ownerId],
 			),
+		connectMachineSession: async ({ id, connectionId, contractVersion, at }) =>
+			transaction("machines", async () => {
+				const previous = await one(
+					"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL",
+					[id],
+					(row) =>
+						z.object({ connection_id: z.string().nullable() }).parse(row)
+							.connection_id,
+				);
+				await query(
+					`UPDATE machines
+					SET connection_id = $2,
+						contract_version = $3,
+						programs_json = NULL,
+						last_seen_at = $4,
+						intentional_stop = $5
+					WHERE id = $1 AND revoked_at IS NULL`,
+					[id, connectionId, contractVersion, at, false],
+				);
+				return {
+					previousConnectionId:
+						previous === null ||
+						previous === undefined ||
+						previous === connectionId
+							? null
+							: (MachineConnectionId.safeParse(previous).data ?? null),
+				};
+			}),
+		disconnectMachineSession: ({ id, connectionId, at, graceMs }) =>
+			transaction("machines", async () => {
+				const current = await one(
+					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+					[id],
+					(row) => MachineStateRow.parse(row),
+				);
+				if (current === undefined || current.connectionId !== connectionId) {
+					return undefined;
+				}
+				if (current.intentionalStop) {
+					await query(
+						`UPDATE machines
+						SET connection_id = NULL, programs_json = NULL, grace_until = NULL, intentional_stop = $2
+						WHERE id = $1 AND connection_id = $3`,
+						[id, false, connectionId],
+					);
+					return { intentional: true, graceUntil: null };
+				}
+				const baseMs =
+					current.lastSeenAt === null
+						? Date.parse(at)
+						: Date.parse(current.lastSeenAt);
+				const graceUntil =
+					current.graceUntil !== null &&
+					Date.parse(current.graceUntil) > Date.parse(at)
+						? current.graceUntil
+						: new Date(baseMs + graceMs).toISOString();
+				await query(
+					`UPDATE machines
+					SET connection_id = NULL, programs_json = NULL, grace_until = $2
+					WHERE id = $1 AND connection_id = $3`,
+					[id, graceUntil, connectionId],
+				);
+				return { intentional: false, graceUntil };
+			}),
+		recordMachinePrograms: ({ id, connectionId, programs, at }) =>
+			changed(
+				`UPDATE machines
+				SET programs_json = $3, last_seen_at = $4
+				WHERE id = $1 AND connection_id = $2 AND revoked_at IS NULL`,
+				[id, connectionId, JSON.stringify(programs), at],
+			),
+		heartbeatMachine: ({
+			id,
+			connectionId,
+			register = false,
+			contractVersion,
+			programs,
+			at,
+		}) =>
+			transaction("machines", async () => {
+				const current = await one(
+					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+					[id],
+					(row) => MachineStateRow.parse(row),
+				);
+				if (current === undefined) return null;
+				if (
+					!register &&
+					current.connectionId !== null &&
+					current.connectionId !== connectionId
+				) {
+					return {
+						replaced: true,
+						previousConnectionId: null,
+						hurry: false,
+					};
+				}
+				const previousConnectionId =
+					current.connectionId !== null && current.connectionId !== connectionId
+						? current.connectionId
+						: null;
+				await query(
+					`UPDATE machines
+					SET connection_id = $2,
+						contract_version = COALESCE($3, contract_version),
+						programs_json = CASE
+							WHEN $4 = $5 THEN NULL
+							ELSE COALESCE($6, programs_json)
+						END,
+						last_seen_at = $7,
+						intentional_stop = $8,
+						hurry = $9
+					WHERE id = $1 AND revoked_at IS NULL`,
+					[
+						id,
+						connectionId,
+						contractVersion ?? null,
+						register && programs === undefined ? 1 : 0,
+						1,
+						programs === undefined ? null : JSON.stringify(programs),
+						at,
+						false,
+						false,
+					],
+				);
+				return {
+					replaced: false,
+					previousConnectionId,
+					hurry: current.hurry,
+				};
+			}),
+		requestMachineReconnect: async (id) => {
+			await query(
+				"UPDATE machines SET hurry = $2 WHERE id = $1 AND revoked_at IS NULL",
+				[id, true],
+			);
+		},
+		takeMachineReconnect: async (id) =>
+			changed(
+				"UPDATE machines SET hurry = $2 WHERE id = $1 AND hurry = $3 AND revoked_at IS NULL",
+				[id, false, true],
+			),
+		markMachineStopped: async (id) =>
+			transaction("machines", async () => {
+				const current = await one(
+					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+					[id],
+					(row) => MachineStateRow.parse(row),
+				);
+				if (current === undefined) return null;
+				await query(
+					`UPDATE machines
+					SET grace_until = NULL,
+						programs_json = NULL,
+						connection_id = NULL,
+						intentional_stop = $2
+					WHERE id = $1`,
+					[id, current.connectionId !== null],
+				);
+				return current.connectionId;
+			}),
+		noteMachineGrace: async (id, graceUntil, nowIso) => {
+			if (nowIso >= graceUntil) return;
+			await query(
+				`UPDATE machines
+				SET grace_until = $2
+				WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`,
+				[id, graceUntil],
+			);
+		},
+		clearMachineGrace: async (id, connectionId) => {
+			await query(
+				connectionId === undefined
+					? "UPDATE machines SET grace_until = NULL WHERE id = $1"
+					: "UPDATE machines SET grace_until = NULL WHERE id = $1 AND connection_id = $2",
+				connectionId === undefined ? [id] : [id, connectionId],
+			);
+		},
 		close: async () => {
 			if (closed) return;
 			closed = true;

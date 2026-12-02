@@ -25,11 +25,9 @@ export const startServer = async ({
 	wrapFetch?: (fetch: Fetch) => Fetch;
 }): Promise<RunningServer> => {
 	const log = options.log ?? createLogger();
-	let closeHttp: (() => void) | undefined;
 	const pupa = await createApp({
 		...options,
 		log,
-		onDatabaseLockLost: () => closeHttp?.(),
 	});
 	const { host, publicUrl } = pupa.listen;
 	const listening = Promise.withResolvers<AddressInfo>();
@@ -70,12 +68,6 @@ export const startServer = async ({
 			if ("closeAllConnections" in server) server.closeAllConnections();
 		});
 		await pupa.close();
-	};
-	closeHttp = () => {
-		log.error("server.database_lock_lost", {
-			hint: "The PostgreSQL advisory lock connection closed, so this server is stopping. Restart it after no other Pupa process is using the database.",
-		});
-		closing ??= close();
 	};
 	return {
 		url,

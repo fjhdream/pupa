@@ -246,4 +246,90 @@ test("local mode refuses a database, a public URL and a host other computers rea
 				"PUPA_HOST must be unset or a loopback address such as 127.0.0.1, because local mode serves only this computer.",
 		});
 	}
+	assert.throws(() => loadConfig({ PUPA_ROLE: "control" }, defaults, "local"), {
+		name: "ConfigError",
+		message:
+			"PUPA_ROLE must be unset, because local mode runs in a single process.",
+	});
+	assert.throws(
+		() =>
+			loadConfig(
+				{ PUPA_S3_ENDPOINT: "http://127.0.0.1:9000" },
+				defaults,
+				"local",
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_S3_ENDPOINT must be unset, because local mode stores files in its data folder.",
+		},
+	);
+});
+
+test("shared mode parses PUPA_ROLE and S3 object store settings and rejects partial S3 config", () => {
+	assert.equal(
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" },
+			defaults,
+			"shared",
+		).mode.role,
+		"control",
+	);
+	assert.equal(
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" },
+			defaults,
+			"shared",
+		).mode.role,
+		"worker",
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_ROLE: "gateway" },
+				defaults,
+				"shared",
+			),
+		{
+			name: "ConfigError",
+			message: "PUPA_ROLE must be all, control, or worker.",
+		},
+	);
+
+	assert.deepEqual(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_S3_ENDPOINT: "http://s3.internal:9000",
+				PUPA_S3_PUBLIC_ENDPOINT: "https://objects.example.com",
+				PUPA_S3_BUCKET: "pupa-blobs",
+				PUPA_S3_ACCESS_KEY_ID: "ak",
+				PUPA_S3_SECRET_ACCESS_KEY: "sk",
+			},
+			defaults,
+			"shared",
+		).mode.s3,
+		{
+			endpoint: "http://s3.internal:9000",
+			publicEndpoint: "https://objects.example.com",
+			bucket: "pupa-blobs",
+			region: "us-east-1",
+			accessKeyId: "ak",
+			secretAccessKey: "sk",
+		},
+	);
+
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_S3_BUCKET: "pupa-blobs" },
+				defaults,
+				"shared",
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_S3_ENDPOINT must be an http or https S3 endpoint URL. PUPA_S3_ACCESS_KEY_ID must be a non-empty S3 access key ID. PUPA_S3_SECRET_ACCESS_KEY must be a non-empty S3 secret access key.",
+		},
+	);
 });

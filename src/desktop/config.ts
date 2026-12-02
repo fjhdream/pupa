@@ -14,6 +14,13 @@ export const loadDesktopConfig = (
 		PUPA_PUBLIC_URL: _publicUrl,
 		PUPA_WEB_DIR: _webDir,
 		DATABASE_URL: _databaseUrl,
+		PUPA_ROLE: _role,
+		PUPA_S3_ENDPOINT: _s3Endpoint,
+		PUPA_S3_PUBLIC_ENDPOINT: _s3PublicEndpoint,
+		PUPA_S3_BUCKET: _s3Bucket,
+		PUPA_S3_REGION: _s3Region,
+		PUPA_S3_ACCESS_KEY_ID: _s3AccessKeyId,
+		PUPA_S3_SECRET_ACCESS_KEY: _s3SecretAccessKey,
 		...own
 	} = env;
 	return {

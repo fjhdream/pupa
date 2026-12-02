@@ -58,7 +58,14 @@ test("ignores PORT, PUPA_HOST and PUPA_PUBLIC_URL for this computer's data, whet
 		["http", "", "not a url"],
 	]) {
 		const local = loadDesktopConfig(
-			{ PORT, PUPA_HOST, PUPA_PUBLIC_URL },
+			{
+				PORT,
+				PUPA_HOST,
+				PUPA_PUBLIC_URL,
+				PUPA_ROLE: "worker",
+				PUPA_S3_ENDPOINT: "http://127.0.0.1:9000",
+				PUPA_S3_BUCKET: "pupa",
+			},
 			userData,
 		);
 		assert.deepEqual(local.mode, { kind: "local" });

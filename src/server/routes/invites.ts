@@ -57,7 +57,7 @@ export const inviteRoutes = (
 ) => {
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
 		const invite = await store.invite(tokenHash);
-		const room = invite && rooms.get(invite.deliveryId);
+		const room = invite && (await rooms.activate(invite.deliveryId));
 		if (invite === undefined || room === undefined) return undefined;
 		const inviter = (await store.inviterOf(tokenHash))?.user;
 		return { invite, inviter, tokenHash, room };
@@ -138,7 +138,7 @@ export const inviteRoutes = (
 	mount(app, webApi.signupWithInvite, async (c) => {
 		const match = await found(c);
 		if (match === undefined) return notFound(c);
-		const { invite, tokenHash, room } = match;
+		const { invite, tokenHash } = match;
 		const early = await signupBlocker(match);
 		if (early !== undefined) return refuse(c, early);
 		const body = await parseBody(c, SignupWithInviteRequest);
@@ -150,32 +150,36 @@ export const inviteRoutes = (
 			displayName: body.value.displayName,
 			isAdmin: false,
 		};
-		const blocker = await room.transaction(async () => {
-			const late = await signupBlocker((await read(tokenHash)) ?? match);
-			if (late !== undefined) return late;
-			const now = new Date().toISOString();
-			await store.insertUser({ user, passwordHash }, now);
-			if (!(await store.acceptInvite(tokenHash, now))) {
-				return {
-					kind: "invite_closed",
-					state: "accepted",
-				} satisfies Rejection;
-			}
-			await room.append(join(room.state(), user).events);
-			return undefined;
-		});
-		if (blocker !== undefined) return refuse(c, blocker);
-		await sessions.start(c, user);
-		log.info("invite.signed_up", {
-			deliveryId: invite.deliveryId,
-			userId: user.id,
-		});
-		return c.json(
-			{ user, deliveryId: invite.deliveryId } satisfies z.infer<
-				typeof SignedUpWithInvite
-			>,
-			201,
+		const blocker = await rooms.withRoom(invite.deliveryId, (activeRoom) =>
+			activeRoom.transaction(async () => {
+				const late = await signupBlocker((await read(tokenHash)) ?? match);
+				if (late !== undefined) return late;
+				const now = new Date().toISOString();
+				await store.insertUser({ user, passwordHash }, now);
+				if (!(await store.acceptInvite(tokenHash, now))) {
+					return {
+						kind: "invite_closed",
+						state: "accepted",
+					} satisfies Rejection;
+				}
+				await activeRoom.append(join(activeRoom.state(), user).events);
+				return undefined;
+			}),
 		);
+		if (blocker === undefined) {
+			await sessions.start(c, user);
+			log.info("invite.signed_up", {
+				deliveryId: invite.deliveryId,
+				userId: user.id,
+			});
+			return c.json(
+				{ user, deliveryId: invite.deliveryId } satisfies z.infer<
+					typeof SignedUpWithInvite
+				>,
+				201,
+			);
+		}
+		return refuse(c, blocker);
 	});
 
 	mount(
@@ -185,32 +189,39 @@ export const inviteRoutes = (
 			const invited = await found(c);
 			if (invited === undefined) return notFound(c);
 			const { tokenHash } = invited;
-			const outcome = await invited.room.transaction(async () => {
-				const match = await read(tokenHash);
-				if (match === undefined) return { joined: false as const };
-				const decision = acceptInvite(
-					match.room.state(),
-					user,
-					match.invite,
-					match.inviter,
-					new Date(),
-				);
-				if (!decision.ok)
-					return { joined: false as const, rejection: decision.rejection };
-				if (!(await store.acceptInvite(tokenHash, new Date().toISOString()))) {
-					return {
-						joined: false as const,
-						rejection: {
-							kind: "invite_closed" as const,
-							state: "accepted" as const,
-						},
-					};
-				}
-				await match.room.append(decision.events);
-				return { joined: true as const, deliveryId: match.invite.deliveryId };
-			});
-			if (!outcome.joined) {
-				return outcome.rejection === undefined
+			const outcome = await rooms.withRoom(
+				invited.invite.deliveryId,
+				(activeRoom) =>
+					activeRoom.transaction(async () => {
+						const inv = await store.invite(tokenHash);
+						if (inv === undefined) return { joined: false as const };
+						const inviter = (await store.inviterOf(tokenHash))?.user;
+						const decision = acceptInvite(
+							activeRoom.state(),
+							user,
+							inv,
+							inviter,
+							new Date(),
+						);
+						if (!decision.ok)
+							return { joined: false as const, rejection: decision.rejection };
+						if (
+							!(await store.acceptInvite(tokenHash, new Date().toISOString()))
+						) {
+							return {
+								joined: false as const,
+								rejection: {
+									kind: "invite_closed" as const,
+									state: "accepted" as const,
+								},
+							};
+						}
+						await activeRoom.append(decision.events);
+						return { joined: true as const, deliveryId: inv.deliveryId };
+					}),
+			);
+			if (outcome === undefined || !outcome.joined) {
+				return outcome?.rejection === undefined
 					? notFound(c)
 					: refuse(c, outcome.rejection);
 			}

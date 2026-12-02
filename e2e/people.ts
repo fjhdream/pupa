@@ -1,6 +1,6 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -165,6 +165,10 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 				{ mode: 0o755 },
 			);
 		}
+		const inheritedDirs = (process.env.PATH ?? "")
+			.split(delimiter)
+			.filter((dir) => dir !== "" && !existsSync(join(dir, "cursor-agent")));
+		const isolatedPath = [fakeBin, ...inheritedDirs].join(delimiter);
 		const dirs = [fakeBin];
 		const started: { machine: Machine; token: string }[] = [];
 		await use({
@@ -182,7 +186,7 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 						cwd: projectDir,
 						env: {
 							...process.env,
-							PATH: `${fakeBin}${delimiter}${process.env.PATH}`,
+							PATH: isolatedPath,
 						},
 						stdio: ["pipe", "pipe", "inherit"],
 					},

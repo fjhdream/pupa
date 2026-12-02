@@ -1,0 +1,2222 @@
+import { z } from "zod";
+import type { SharedContext } from "../../packages/contract/src/context.ts";
+import {
+	type AgentMember,
+	type EventBody,
+	type Message,
+	type RunFailure,
+	type RunnerKind,
+	type RunStep,
+	runnerOrder,
+} from "../../packages/contract/src/events.ts";
+import {
+	type DeliveryId,
+	type ImageId,
+	type MachineConnectionId,
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+} from "../../packages/contract/src/ids.ts";
+import {
+	imageSentences,
+	imagesOf,
+	imagesSince,
+} from "../../packages/contract/src/images.ts";
+import type {
+	MachineEvent,
+	MachineHeartbeatRequest,
+	MachineHeartbeatResponse,
+	MachineJob,
+	MachineProgramsReport,
+	MachinePullRequest,
+	MachinePullResponse,
+	MachineResultRequest,
+	MachineStepsRequest,
+} from "../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../packages/contract/src/permissions.ts";
+import {
+	type Admission,
+	admissionOf,
+	checkingPrograms,
+	offlinePrograms,
+	programsFromReport,
+} from "../../packages/contract/src/programs.ts";
+import type { RoomState } from "../../packages/contract/src/room.ts";
+import { Thinking } from "../../packages/contract/src/thinking.ts";
+import {
+	compareVersions,
+	unversioned,
+	type Version,
+	version,
+	versionOf,
+} from "../../packages/contract/src/version.ts";
+import type { MachinePrograms } from "../../packages/contract/src/web-api.ts";
+import type { Logger } from "../runtime/log.ts";
+import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
+import {
+	RunnerFailedError,
+	runnerFailureOf,
+} from "../runtime/runner-failure.ts";
+import {
+	removeStagedImages,
+	stageImageFiles,
+} from "../runtime/staged-images.ts";
+import { finishRun, type RunEnd } from "./decisions.ts";
+import type { EventStream } from "./event-stream.ts";
+import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
+import type { ObjectStore } from "./object-store.ts";
+import { buildRunPrompt } from "./prompt.ts";
+import type { Rooms } from "./rooms.ts";
+import type { DurableRunRecord, MachineStateRecord, Store } from "./store.ts";
+
+const maxStepsPerRun = 2000;
+
+const stepsCut: RunStep = {
+	kind: "note",
+	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
+};
+
+const imagesAt = version(imagesSince);
+
+const OutboxRunQueuedPayload = z.object({
+	run: z.object({
+		id: RunId,
+		agentId: MemberId,
+		triggerMessageId: MessageId,
+		thinking: Thinking.optional(),
+	}),
+	hostKind: z.enum(["server", "machine"]),
+	machineId: MachineId.nullable(),
+	machineName: z.string().nullable(),
+	runner: z.enum(runnerOrder),
+});
+
+const OutboxRoomEventsPayload = z.object({
+	fromSeq: z.number().int().positive(),
+	toSeq: z.number().int().positive(),
+});
+
+const whenAborted = (signal: AbortSignal) =>
+	new Promise<void>((resolve) => {
+		if (signal.aborted) resolve();
+		else signal.addEventListener("abort", () => resolve(), { once: true });
+	});
+
+const taskOf = (
+	config: AgentMember["agent"],
+	thinking: Thinking | undefined,
+): MachineJob["agent"] => {
+	switch (config.runner) {
+		case "claude-code": {
+			const permissions = runPermissions(config);
+			return {
+				runner: config.runner,
+				model: config.model,
+				permissions: {
+					permissionMode: permissions.permissionMode,
+					permissionPrompts: permissions.permissionPrompts,
+					allowRead: permissions.allowRead,
+					allowDomains: permissions.allowDomains,
+					allowEnv: permissions.allowEnv,
+				},
+				...(thinking?.runner === "claude-code" ? { thinking } : {}),
+			};
+		}
+		case "codex": {
+			const permissions = runPermissions(config);
+			return {
+				runner: config.runner,
+				model: config.model,
+				permissions: {
+					askForApproval: permissions.askForApproval,
+					sandbox: permissions.sandbox,
+				},
+				...(thinking?.runner === "codex" ? { thinking } : {}),
+			};
+		}
+		case "cursor": {
+			const permissions = runPermissions(config);
+			return {
+				runner: config.runner,
+				model: config.model,
+				permissions: {
+					sandbox: permissions.sandbox,
+					force: permissions.force,
+				},
+			};
+		}
+		case "antigravity": {
+			const permissions = runPermissions(config);
+			return {
+				runner: config.runner,
+				model: config.model,
+				permissions: {
+					mode: permissions.mode,
+					dangerouslySkipPermissions: permissions.dangerouslySkipPermissions,
+				},
+				...(thinking?.runner === "antigravity" ? { thinking } : {}),
+			};
+		}
+		default: {
+			const _exhaustive: never = config;
+			return _exhaustive;
+		}
+	}
+};
+
+const participantsIn = (
+	state: RoomState,
+	agentId: MemberId,
+	triggerMessageId: MessageId,
+): { agent: AgentMember; trigger: Message } | undefined => {
+	const agent = state.members.find((member) => member.id === agentId);
+	const trigger = state.items.find(
+		(item) => item.kind === "message" && item.message.id === triggerMessageId,
+	);
+	return agent?.kind === "agent" && trigger?.kind === "message"
+		? { agent, trigger: trigger.message }
+		: undefined;
+};
+
+const snapshotContext = (state: RoomState): SharedContext => ({
+	...state.context,
+	constraints: [...state.context.constraints],
+	decisions: [...state.context.decisions],
+	openQuestions: [...state.context.openQuestions],
+});
+
+export type CoordinatorRole = "all" | "control" | "worker";
+
+export type DurableRunCoordinator = {
+	readonly machineLeaseTtlMs: number;
+	readonly graceWindowMs: number;
+	ready(): Promise<void>;
+	kickOutbox(): void;
+	drainOutboxOnce(): Promise<number>;
+	reconcileOnce(): Promise<void>;
+	cancelRun(deliveryId: DeliveryId, runId: RunId): Promise<void>;
+	machineView(machine: MachineStateRecord): {
+		online: boolean;
+		programs: MachinePrograms;
+	};
+	isMachineOnline(machineId: MachineId): Promise<boolean>;
+	isMachineMentionable(machineId: MachineId): Promise<boolean>;
+	machineContract(machineId: MachineId): Promise<Version | undefined>;
+	machineAdmission(
+		machineId: MachineId,
+		machineName: string,
+		runner: RunnerKind,
+	): Promise<Admission>;
+	heartbeatMachine(
+		machineId: MachineId,
+		body: MachineHeartbeatRequest,
+	): Promise<MachineHeartbeatResponse | undefined>;
+	pullMachineJobs(
+		machineId: MachineId,
+		machineName: string,
+		body: MachinePullRequest,
+		options?: { signal?: AbortSignal; serverClosing?: AbortSignal },
+	): Promise<MachinePullResponse | undefined>;
+	recordMachineSteps(
+		machineId: MachineId,
+		runId: RunId,
+		body: MachineStepsRequest,
+	): Promise<boolean>;
+	finishMachineRun(
+		machineId: MachineId,
+		runId: RunId,
+		body: MachineResultRequest,
+	): Promise<boolean>;
+	revokeMachine(machineId: MachineId): Promise<void>;
+	markMachineStopped(machineId: MachineId): Promise<void>;
+	connectLegacyStream(
+		machineId: MachineId,
+		machineName: string,
+		connectionId: MachineConnectionId,
+		connection: MachineConnection,
+		contract: Version,
+	): Promise<() => Promise<void>>;
+	claimLegacyHeld(
+		machineId: MachineId,
+		connectionId: MachineConnectionId,
+		runs: readonly { runId: RunId; phase: "alive" | "exited" }[],
+	): Promise<RunId[] | undefined>;
+	reportLegacyPrograms(
+		machineId: MachineId,
+		connectionId: MachineConnectionId,
+		programs: MachineProgramsReport["programs"],
+	): Promise<boolean>;
+	shutdown(): Promise<void>;
+};
+
+export const createDurableRunCoordinator = ({
+	store,
+	rooms,
+	eventStream,
+	objectStore,
+	runners,
+	log,
+	role = "all",
+	graceMs = disconnectGraceMs,
+	maxServerConcurrency = 8,
+	now = () => Date.now(),
+}: {
+	store: Store;
+	rooms: Rooms;
+	eventStream: EventStream;
+	objectStore: ObjectStore;
+	runners: Runners;
+	log: Logger;
+	role?: CoordinatorRole;
+	graceMs?: number;
+	maxServerConcurrency?: number;
+	now?: () => number;
+}): DurableRunCoordinator => {
+	const enableControl = role === "all" || role === "control";
+	const enableWorker = role === "all" || role === "worker";
+	const machineLeaseTtlMs = Math.min(
+		12_000,
+		Math.max(80, Math.floor(graceMs * 0.45)),
+	);
+	const serverLeaseTtlMs = 1_500;
+	const sweepMs = Math.min(250, Math.max(30, Math.floor(graceMs / 6)));
+
+	let stopping = false;
+	const activeServerControllers = new Map<RunId, AbortController>();
+	const activeServerWork = new Set<Promise<void>>();
+	const activeControlWork = new Set<Promise<unknown>>();
+	const legacyStreams = new Map<
+		MachineConnectionId,
+		{
+			machineId: MachineId;
+			machineName: string;
+			connection: MachineConnection;
+			stopPump: AbortController;
+		}
+	>();
+
+	const recoveryBatches = new Map<
+		string,
+		{
+			deliveryId: DeliveryId;
+			machineId: MachineId;
+			machineName: string;
+			runIds: RunId[];
+			cause: "timeout" | "revoked";
+		}
+	>();
+
+	const scheduleRecoveryCard = (
+		deliveryId: DeliveryId,
+		machineId: MachineId,
+		machineName: string,
+		runId: RunId,
+		cause: "timeout" | "revoked",
+	) => {
+		const key = `${deliveryId}:${machineId}:${cause}`;
+		const existing = recoveryBatches.get(key);
+		if (existing !== undefined) {
+			if (!existing.runIds.includes(runId)) existing.runIds.push(runId);
+			return;
+		}
+		recoveryBatches.set(key, {
+			deliveryId,
+			machineId,
+			machineName,
+			runIds: [runId],
+			cause,
+		});
+		queueMicrotask(() => {
+			const card = recoveryBatches.get(key);
+			recoveryBatches.delete(key);
+			if (card === undefined || stopping) return;
+			const events: EventBody[] = [];
+			for (let index = 0; index < card.runIds.length; index += 8) {
+				events.push({
+					kind: "recovery.failed",
+					machineId: card.machineId,
+					machineName: card.machineName,
+					runIds: card.runIds.slice(index, index + 8),
+					cause: card.cause,
+				});
+			}
+			void rooms
+				.withRoom(card.deliveryId, (room) => room.append(events))
+				.catch((error: unknown) => {
+					log.error("recovery.card_failed", { error });
+				});
+		});
+	};
+
+	const settleRunOutcome = async (
+		run: DurableRunRecord,
+		end: RunEnd,
+		epoch?: number,
+	): Promise<boolean> => {
+		const nowIso = new Date(now()).toISOString();
+		const settledInRoom = await rooms.withRoom(run.deliveryId, (room) =>
+			room.transaction(async () => {
+				const settled = await store.settleDurableRun({
+					runId: run.id,
+					epoch,
+					updatedAt: nowIso,
+				});
+				if (settled === "fenced") return "fenced" as const;
+				await room.append((state) => {
+					const existing = state.runs.get(settled.id);
+					if (existing?.status.kind === "finished") return [];
+					return finishRun(
+						state,
+						{ id: settled.id, agentId: settled.agentId },
+						end,
+						settled.seenContext,
+					);
+				});
+				return settled;
+			}),
+		);
+		const settled =
+			settledInRoom === undefined
+				? await store.settleDurableRun({
+						runId: run.id,
+						epoch,
+						updatedAt: nowIso,
+					})
+				: settledInRoom;
+		if (settled === "fenced") return false;
+		if (
+			end.kind === "failed" &&
+			settled.hostKind === "machine" &&
+			settled.machineId !== null
+		) {
+			const cause =
+				end.failure.reason === "machine-revoked"
+					? "revoked"
+					: end.failure.reason === "machine-disconnected" ||
+							end.failure.reason === "machine-offline"
+						? "timeout"
+						: undefined;
+			if (cause !== undefined) {
+				scheduleRecoveryCard(
+					settled.deliveryId,
+					settled.machineId,
+					settled.machineName ?? "这台机器",
+					settled.id,
+					cause,
+				);
+			}
+		}
+		log.info("run.finished", {
+			deliveryId: settled.deliveryId,
+			runId: settled.id,
+			end: end.kind,
+		});
+		await eventStream.publishControl({
+			kind: "run.wakeup",
+			hostKind: settled.hostKind,
+			machineId: settled.machineId,
+		});
+		return true;
+	};
+
+	const pullerAt = version("1.10.0");
+
+	const isStateOnline = (m: MachineStateRecord | undefined, nowMs = now()) => {
+		if (m === undefined || m.intentionalStop || m.connectionId === null) {
+			return false;
+		}
+		if (m.lastSeenAt === null) return false;
+		const isPullConsumer =
+			m.contractVersion !== null &&
+			compareVersions(versionOf(m.contractVersion), pullerAt) >= 0 &&
+			!legacyStreams.has(m.connectionId);
+		const staleAfterMs = isPullConsumer ? machineLeaseTtlMs : 60_000;
+		return nowMs - Date.parse(m.lastSeenAt) < staleAfterMs;
+	};
+
+	const machineView = (
+		m: MachineStateRecord,
+	): { online: boolean; programs: MachinePrograms } => {
+		const online = isStateOnline(m);
+		if (!online) return { online: false, programs: offlinePrograms() };
+		if (m.programs === null) {
+			return { online: true, programs: checkingPrograms() };
+		}
+		return { online: true, programs: programsFromReport(m.programs) };
+	};
+
+	const graceDeadlineMsOf = (m: MachineStateRecord | undefined): number => {
+		if (m === undefined || m.intentionalStop) return 0;
+		const explicit = m.graceUntil === null ? 0 : Date.parse(m.graceUntil);
+		const fromHeartbeat =
+			m.lastSeenAt === null ? 0 : Date.parse(m.lastSeenAt) + graceMs;
+		return Math.max(explicit, fromHeartbeat);
+	};
+
+	const isWithinGrace = (m: MachineStateRecord | undefined, nowMs = now()) =>
+		graceDeadlineMsOf(m) > nowMs;
+
+	let drainingOutbox: Promise<number> | undefined;
+	let drainRequestedAgain = false;
+
+	const drainOutboxOnce = (): Promise<number> => {
+		if (stopping) return Promise.resolve(0);
+		if (drainingOutbox !== undefined) {
+			drainRequestedAgain = true;
+			return drainingOutbox.then(async (firstCount) =>
+				stopping ? firstCount : firstCount + (await drainOutboxOnce()),
+			);
+		}
+		const work = (async () => {
+			let processed = 0;
+			do {
+				drainRequestedAgain = false;
+				for (;;) {
+					if (stopping) break;
+					const nowMs = now();
+					const nowIso = new Date(nowMs).toISOString();
+					const claimUntilIso = new Date(nowMs + 10_000).toISOString();
+					const items = await store.claimOutbox(
+						eventStream.nodeId,
+						nowIso,
+						claimUntilIso,
+						32,
+					);
+					if (items.length === 0) break;
+					for (const item of items) {
+						if (stopping) break;
+						if (item.topic === "room.events") {
+							const parsed = OutboxRoomEventsPayload.safeParse(item.payload);
+							if (parsed.success) {
+								await eventStream.notifyDeliverySeq(
+									item.deliveryId,
+									parsed.data.toSeq,
+								);
+							}
+						} else if (item.topic === "run.queued") {
+							const parsed = OutboxRunQueuedPayload.safeParse(item.payload);
+							if (parsed.success) {
+								const { run, hostKind, machineId, machineName, runner } =
+									parsed.data;
+								await store.insertDurableRun({
+									id: run.id,
+									deliveryId: item.deliveryId,
+									agentId: run.agentId,
+									triggerMessageId: run.triggerMessageId,
+									hostKind,
+									machineId,
+									machineName,
+									runner,
+									thinking: run.thinking,
+									createdAt: item.createdAt,
+								});
+								const durable = await store.durableRun(run.id);
+								if (
+									durable !== undefined &&
+									durable.status === "queued" &&
+									hostKind === "machine" &&
+									machineId !== null
+								) {
+									const mState = await store.machineState(machineId);
+									const mName = machineName ?? mState?.name ?? "这台机器";
+									if (mState === undefined) {
+										await settleRunOutcome(durable, {
+											kind: "failed",
+											failure: {
+												reason: "machine-revoked",
+												machineName: mName,
+											},
+										});
+									} else if (!isStateOnline(mState, nowMs)) {
+										const deadlineMs = graceDeadlineMsOf(mState);
+										if (deadlineMs > nowMs) {
+											const deadlineIso = new Date(deadlineMs).toISOString();
+											await store.renewDurableRunLease({
+												runId: durable.id,
+												epoch: durable.leaseEpoch,
+												leaseExpiresAt: null,
+												status: "waiting",
+												graceSince: nowIso,
+												graceDeadline: deadlineIso,
+												updatedAt: nowIso,
+											});
+											await rooms.withRoom(durable.deliveryId, (room) =>
+												room.append((state) =>
+													state.runs.get(durable.id)?.status.kind ===
+														"waiting" ||
+													state.runs.get(durable.id)?.status.kind === "finished"
+														? []
+														: [
+																{
+																	kind: "run.waiting",
+																	runId: durable.id,
+																	since: nowIso,
+																	deadline: deadlineIso,
+																},
+															],
+												),
+											);
+										} else {
+											await settleRunOutcome(durable, {
+												kind: "failed",
+												failure: {
+													reason: "machine-offline",
+													machineName: mName,
+												},
+											});
+										}
+									}
+								}
+								await eventStream.publishControl({
+									kind: "run.wakeup",
+									hostKind,
+									machineId,
+								});
+							}
+						}
+						await store.completeOutbox(item.id, new Date(now()).toISOString());
+						processed += 1;
+					}
+				}
+			} while (drainRequestedAgain && !stopping);
+			return processed;
+		})().finally(() => {
+			drainingOutbox = undefined;
+		});
+		drainingOutbox = work;
+		return work;
+	};
+
+	const readAttachmentFiles = async (
+		deliveryId: DeliveryId,
+		trigger: Message,
+	) => {
+		const attached = imagesOf(trigger);
+		if (attached.length === 0) return [];
+		const files = [];
+		for (const image of attached) {
+			const claim = await store.imageClaim(deliveryId, image.id);
+			const key =
+				claim?.objectKey ?? objectStore.committedKey(deliveryId, image.id);
+			const bytes = await objectStore.readObject(key, {
+				deliveryId,
+				imageId: image.id,
+			});
+			if (bytes === undefined) {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail: "这条消息里的图片读不出来，所以没有运行。",
+				});
+			}
+			files.push({
+				id: image.id,
+				name: image.name,
+				mediaType: image.mediaType,
+				bytes: Buffer.from(bytes),
+			});
+		}
+		return files;
+	};
+
+	const appendStepsToRoom = async (
+		runId: RunId,
+		deliveryId: DeliveryId,
+		epoch: number | undefined,
+		batch: number | undefined,
+		steps: readonly RunStep[],
+	): Promise<"ok" | "duplicate_batch" | "fenced"> => {
+		const nowIso = new Date(now()).toISOString();
+		const recorded = await rooms.withRoom(deliveryId, (room) =>
+			room.transaction(async () => {
+				const counted = await store.recordDurableRunSteps({
+					runId,
+					epoch,
+					batch,
+					count: steps.length,
+					maxSteps: maxStepsPerRun,
+					updatedAt: nowIso,
+				});
+				if (counted.kind !== "ok") return counted.kind;
+				const bodies: EventBody[] = [];
+				for (let i = 0; i < counted.acceptCount; i += 1) {
+					const step = steps[i];
+					if (step !== undefined) {
+						bodies.push({
+							kind: "run.progress",
+							runId,
+							step,
+							...(batch === undefined ? {} : { batch }),
+						});
+					}
+				}
+				if (counted.addCutNote) {
+					bodies.push({
+						kind: "run.progress",
+						runId,
+						step: stepsCut,
+						...(batch === undefined ? {} : { batch }),
+					});
+				}
+				if (bodies.length > 0) {
+					await room.append(bodies);
+				}
+				return "ok" as const;
+			}),
+		);
+		return recorded ?? "fenced";
+	};
+
+	const runOneServerJob = async (claimed: DurableRunRecord) => {
+		const controller = new AbortController();
+		activeServerControllers.set(claimed.id, controller);
+		let renewTimer: ReturnType<typeof setInterval> | undefined;
+		let stagedDir: string | undefined;
+		try {
+			const latestCheck = await store.durableRun(claimed.id);
+			if (latestCheck === undefined || latestCheck.status === "finished")
+				return;
+			if (latestCheck.cancelRequested) {
+				await settleRunOutcome(
+					claimed,
+					{ kind: "aborted" },
+					claimed.leaseEpoch,
+				);
+				return;
+			}
+
+			const startedAt = new Date(now()).toISOString();
+			const prepared = await rooms.withRoom(claimed.deliveryId, (room) =>
+				room.transaction(async () => {
+					const state = room.state();
+					const found = participantsIn(
+						state,
+						claimed.agentId,
+						claimed.triggerMessageId,
+					);
+					const seen = snapshotContext(state);
+					const okStart = await store.updateDurableRunStart({
+						runId: claimed.id,
+						epoch: claimed.leaseEpoch,
+						startedAt,
+						seenContext: seen,
+						updatedAt: startedAt,
+					});
+					if (!okStart) return undefined;
+					await room.append([{ kind: "run.started", runId: claimed.id }]);
+					return { delivery: room.delivery, state, found, seen };
+				}),
+			);
+			if (prepared === undefined) return;
+			log.info("run.started", {
+				deliveryId: claimed.deliveryId,
+				runId: claimed.id,
+			});
+
+			if (prepared.found === undefined) {
+				await settleRunOutcome(
+					{ ...claimed, seenContext: prepared.seen, startedAt },
+					{
+						kind: "failed",
+						failure: {
+							reason: "agent",
+							detail:
+								"The agent or the message that started this run is missing.",
+						},
+					},
+					claimed.leaseEpoch,
+				);
+				return;
+			}
+
+			renewTimer = setInterval(
+				() => {
+					const nextMs = now();
+					void store
+						.renewDurableRunLease({
+							runId: claimed.id,
+							epoch: claimed.leaseEpoch,
+							leaseExpiresAt: new Date(nextMs + serverLeaseTtlMs).toISOString(),
+							updatedAt: new Date(nextMs).toISOString(),
+						})
+						.then((renewed) => {
+							if (renewed === undefined || renewed.cancelRequested) {
+								controller.abort();
+							}
+						})
+						.catch(() => undefined);
+				},
+				Math.max(200, Math.floor(serverLeaseTtlMs / 3)),
+			);
+			renewTimer.unref();
+
+			const { agent, trigger } = prepared.found;
+			const prompt = buildRunPrompt({
+				delivery: prepared.delivery,
+				state: { ...prepared.state, context: prepared.seen },
+				agent,
+				trigger,
+			});
+			const pendingSteps: RunStep[] = [];
+			let stepPump: Promise<void> | undefined;
+			let stepWriteError: unknown;
+			let acceptingSteps = true;
+
+			const drainSteps = async () => {
+				while (pendingSteps.length > 0) {
+					const batch = pendingSteps.splice(0);
+					try {
+						await appendStepsToRoom(
+							claimed.id,
+							claimed.deliveryId,
+							claimed.leaseEpoch,
+							undefined,
+							batch,
+						);
+					} catch (error) {
+						stepWriteError ??= error;
+					}
+				}
+				stepPump = undefined;
+			};
+
+			const emit = (step: RunStep) => {
+				if (!acceptingSteps || controller.signal.aborted) return;
+				pendingSteps.push(step);
+				stepPump ??= drainSteps();
+			};
+
+			const invokePromise = (async (): Promise<RunEnd> => {
+				try {
+					let staged: ReturnType<typeof stageImageFiles>;
+					if (imagesOf(trigger).length > 0) {
+						const files = await readAttachmentFiles(
+							claimed.deliveryId,
+							trigger,
+						);
+						staged = stageImageFiles(files);
+						stagedDir = staged?.dir;
+					}
+					const { reply } = await hidingWorkspace(runners["claude-code"])(
+						{
+							...prompt,
+							workspaceDir: prepared.delivery.workspaceDir,
+							model:
+								agent.agent.runner === "claude-code"
+									? agent.agent.model
+									: "claude-haiku-5-5",
+							signal: controller.signal,
+							permissions: runPermissions(agent.agent),
+							...(claimed.thinking?.runner === agent.agent.runner
+								? { thinking: claimed.thinking }
+								: {}),
+							...(staged === undefined ? {} : { images: staged.images }),
+						},
+						emit,
+					);
+					return { kind: "replied", reply };
+				} catch (error) {
+					return { kind: "failed", failure: runnerFailureOf(error) };
+				}
+			})();
+
+			const raced = await Promise.race([
+				invokePromise,
+				whenAborted(controller.signal).then(() => undefined),
+			]);
+			acceptingSteps = false;
+			await stepPump;
+			const end: RunEnd =
+				raced === undefined
+					? { kind: "aborted" }
+					: stepWriteError !== undefined && !controller.signal.aborted
+						? { kind: "failed", failure: runnerFailureOf(stepWriteError) }
+						: raced;
+
+			await settleRunOutcome(
+				{ ...claimed, seenContext: prepared.seen, startedAt },
+				end,
+				claimed.leaseEpoch,
+			);
+		} finally {
+			removeStagedImages(stagedDir);
+			if (renewTimer !== undefined) clearInterval(renewTimer);
+			activeServerControllers.delete(claimed.id);
+		}
+	};
+
+	let pumpingWorker = false;
+	const pumpServerWorker = () => {
+		if (!enableWorker || stopping || pumpingWorker) return;
+		pumpingWorker = true;
+		void (async () => {
+			try {
+				while (
+					!stopping &&
+					activeServerControllers.size < maxServerConcurrency
+				) {
+					const nowMs = now();
+					const claimed = await store.claimServerRun(
+						eventStream.nodeId,
+						new Date(nowMs).toISOString(),
+						new Date(nowMs + serverLeaseTtlMs).toISOString(),
+					);
+					if (claimed === undefined) break;
+					const work = runOneServerJob(claimed)
+						.catch((error: unknown) => {
+							log.error("run.lifecycle_failed", {
+								deliveryId: claimed.deliveryId,
+								runId: claimed.id,
+								error,
+							});
+						})
+						.finally(() => {
+							activeServerWork.delete(work);
+							pumpServerWorker();
+						});
+					activeServerWork.add(work);
+				}
+			} finally {
+				pumpingWorker = false;
+			}
+		})();
+	};
+
+	const buildMachineJobForRun = async (
+		claimed: DurableRunRecord,
+		rerunning: boolean,
+	): Promise<{ job: MachineJob; seen: SharedContext } | "missing"> => {
+		const built = await rooms.withRoom(claimed.deliveryId, async (room) => {
+			const state = room.state();
+			const found = participantsIn(
+				state,
+				claimed.agentId,
+				claimed.triggerMessageId,
+			);
+			if (found === undefined) return "missing" as const;
+			const seen =
+				!rerunning && claimed.seenContext !== undefined
+					? claimed.seenContext
+					: snapshotContext(state);
+			const prompt = buildRunPrompt({
+				delivery: room.delivery,
+				state: { ...state, context: seen },
+				agent: found.agent,
+				trigger: found.trigger,
+			});
+			const attached = imagesOf(found.trigger);
+			const imageUrls: Record<ImageId, string> = {};
+			if (objectStore.kind === "s3" && attached.length > 0) {
+				for (const image of attached) {
+					const claim = await store.imageClaim(claimed.deliveryId, image.id);
+					const key =
+						claim?.objectKey ??
+						objectStore.committedKey(claimed.deliveryId, image.id);
+					const presigned = await objectStore.presignDownload({
+						objectKey: key,
+						image,
+						deliveryId: claimed.deliveryId,
+						directUrl: true,
+					});
+					if (presigned?.kind === "redirect") {
+						imageUrls[image.id] = presigned.url;
+					}
+				}
+			}
+			const job: MachineJob = {
+				runId: claimed.id,
+				...prompt,
+				workspaceDir: room.delivery.workspaceDir,
+				agent: taskOf(found.agent.agent, claimed.thinking),
+				epoch: claimed.leaseEpoch,
+				...(attached.length > 0 ? { images: [...attached] } : {}),
+				...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+			};
+			if (claimed.startedAt === null) {
+				if (state.runs.get(claimed.id)?.status.kind === "waiting") {
+					const sinceMs =
+						claimed.graceSince === null
+							? now()
+							: Date.parse(claimed.graceSince);
+					await room.append([
+						{ kind: "run.recovering", runId: claimed.id },
+						{
+							kind: "run.resumed",
+							runId: claimed.id,
+							interruptedMs: Math.max(0, now() - sinceMs),
+							reran: false,
+						},
+					]);
+				} else {
+					await room.append([{ kind: "run.started", runId: claimed.id }]);
+				}
+			} else if (rerunning) {
+				const sinceMs =
+					claimed.graceSince === null ? now() : Date.parse(claimed.graceSince);
+				await room.append([
+					{ kind: "run.recovering", runId: claimed.id },
+					{
+						kind: "run.resumed",
+						runId: claimed.id,
+						interruptedMs: Math.max(0, now() - sinceMs),
+						reran: true,
+					},
+				]);
+			}
+			return { job, seen };
+		});
+		return built ?? "missing";
+	};
+
+	const claimReadyMachineJobsOnce = async (
+		machineId: MachineId,
+		machineName: string,
+		connectionId: MachineConnectionId,
+		freeSlots: number,
+	): Promise<{
+		replaced: boolean;
+		jobs: MachineJob[];
+		abortRunIds: RunId[];
+	} | null> => {
+		const nowMs = now();
+		const nowIso = new Date(nowMs).toISOString();
+		const mState = await store.machineState(machineId);
+		if (mState === undefined) return null;
+		if (mState.connectionId !== null && mState.connectionId !== connectionId) {
+			return { replaced: true, jobs: [], abortRunIds: [] };
+		}
+		await store.touchMachine(machineId, nowIso);
+
+		const abortRunIds: RunId[] = [];
+		const openRuns = await store.durableRunsOfMachine(machineId);
+		for (const run of openRuns) {
+			if (run.cancelRequested) {
+				if (run.leaseHolder === connectionId) abortRunIds.push(run.id);
+				await settleRunOutcome(run, { kind: "aborted" });
+			}
+		}
+
+		if (freeSlots <= 0 || mState.programs === null || mState.intentionalStop) {
+			return { replaced: false, jobs: [], abortRunIds };
+		}
+
+		const programs = programsFromReport(mState.programs);
+		const contract = versionOf(mState.contractVersion ?? undefined);
+
+		for (const run of openRuns) {
+			if (run.cancelRequested || run.status === "finished") continue;
+			if (
+				run.status !== "queued" &&
+				!(
+					run.status === "waiting" &&
+					(run.reranPending || run.startedAt === null)
+				)
+			) {
+				continue;
+			}
+			const admission = admissionOf(
+				machineName,
+				run.runner,
+				"online",
+				programs[run.runner],
+			);
+			if (admission.kind !== "ready") {
+				await settleRunOutcome(run, {
+					kind: "failed",
+					failure: {
+						reason: "machine-not-ready",
+						machineName: admission.machineName,
+						runner: admission.runner,
+						state: admission.kind,
+						...(admission.problem === undefined
+							? {}
+							: { problem: admission.problem }),
+						hint: admission.hint,
+					},
+				});
+				continue;
+			}
+			if (compareVersions(contract, imagesAt) < 0) {
+				const hasImages = await rooms.withRoom(run.deliveryId, async (room) => {
+					const found = participantsIn(
+						room.state(),
+						run.agentId,
+						run.triggerMessageId,
+					);
+					return found !== undefined && imagesOf(found.trigger).length > 0;
+				});
+				if (hasImages) {
+					await settleRunOutcome(run, {
+						kind: "failed",
+						failure: {
+							reason: "agent",
+							detail: imageSentences.machine(machineName),
+						},
+					});
+				}
+			}
+		}
+
+		const readyRunners = runnerOrder.filter(
+			(runner) =>
+				admissionOf(machineName, runner, "online", programs[runner]).kind ===
+				"ready",
+		);
+		const claimedList = await store.claimMachineRuns({
+			machineId,
+			connectionId,
+			readyRunners,
+			limit: freeSlots,
+			nowIso,
+			leaseExpiresAtIso: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+		});
+
+		const jobs: MachineJob[] = [];
+		for (const claimed of claimedList) {
+			const rerunning = claimed.startedAt !== null;
+			const built = await buildMachineJobForRun(claimed, rerunning);
+			if (built === "missing") {
+				await settleRunOutcome(
+					claimed,
+					{
+						kind: "failed",
+						failure: {
+							reason: "agent",
+							detail:
+								"The agent or the message that started this run is missing.",
+						},
+					},
+					claimed.leaseEpoch,
+				);
+				continue;
+			}
+			if (
+				(built.job.images?.length ?? 0) > 0 &&
+				compareVersions(contract, imagesAt) < 0
+			) {
+				await settleRunOutcome(
+					claimed,
+					{
+						kind: "failed",
+						failure: {
+							reason: "agent",
+							detail: imageSentences.machine(machineName),
+						},
+					},
+					claimed.leaseEpoch,
+				);
+				continue;
+			}
+			await store.updateDurableRunStart({
+				runId: claimed.id,
+				epoch: claimed.leaseEpoch,
+				startedAt: new Date(now()).toISOString(),
+				seenContext: built.seen,
+				job: built.job,
+				updatedAt: new Date(now()).toISOString(),
+			});
+			log.info("run.started", {
+				deliveryId: claimed.deliveryId,
+				runId: claimed.id,
+				epoch: claimed.leaseEpoch,
+			});
+			jobs.push(built.job);
+		}
+
+		const remaining = await store.durableRunsOfMachine(machineId);
+		if (
+			remaining.every(
+				(run) => run.status !== "waiting" && run.status !== "settling",
+			)
+		) {
+			await store.clearMachineGrace(machineId, connectionId);
+		}
+
+		return { replaced: false, jobs, abortRunIds };
+	};
+
+	let reconciling: Promise<void> | undefined;
+
+	const reconcileOnce = (): Promise<void> => {
+		if (!enableControl || stopping) return Promise.resolve();
+		if (reconciling !== undefined) return reconciling;
+		const work = (async () => {
+			await drainOutboxOnce();
+			const nowMs = now();
+			const nowIso = new Date(nowMs).toISOString();
+
+			const expiredLeases = await store.expiredLeasedRuns(nowIso, 32);
+			for (const run of expiredLeases) {
+				if (stopping) break;
+				if (run.cancelRequested) {
+					await settleRunOutcome(run, { kind: "aborted" });
+					continue;
+				}
+				if (run.hostKind === "server") {
+					await settleRunOutcome(
+						run,
+						{ kind: "failed", failure: { reason: "server-restarted" } },
+						run.leaseEpoch,
+					);
+					continue;
+				}
+				if (run.machineId === null) continue;
+				const mState = await store.machineState(run.machineId);
+				const mName = run.machineName ?? mState?.name ?? "这台机器";
+				if (mState === undefined) {
+					await settleRunOutcome(
+						run,
+						{
+							kind: "failed",
+							failure: { reason: "machine-revoked", machineName: mName },
+						},
+						run.leaseEpoch,
+					);
+					continue;
+				}
+				const seenMs =
+					mState.lastSeenAt === null ? nowMs : Date.parse(mState.lastSeenAt);
+				const deadlineMs = seenMs + graceMs;
+				if (
+					mState.connectionId !== null &&
+					mState.lastSeenAt !== null &&
+					nowMs - seenMs >= machineLeaseTtlMs
+				) {
+					await store.disconnectMachineSession({
+						id: run.machineId,
+						connectionId: mState.connectionId,
+						at: nowIso,
+						graceMs,
+					});
+				}
+				if (nowMs >= deadlineMs) {
+					await settleRunOutcome(
+						run,
+						{
+							kind: "failed",
+							failure: { reason: "machine-disconnected", machineName: mName },
+						},
+						run.leaseEpoch,
+					);
+					continue;
+				}
+				const sinceIso = new Date(Math.min(nowMs, seenMs)).toISOString();
+				const deadlineIso = new Date(deadlineMs).toISOString();
+				const updated = await store.renewDurableRunLease({
+					runId: run.id,
+					epoch: run.leaseEpoch,
+					leaseExpiresAt: null,
+					status: "waiting",
+					graceSince: run.graceSince ?? sinceIso,
+					graceDeadline: run.graceDeadline ?? deadlineIso,
+					updatedAt: nowIso,
+				});
+				if (updated !== undefined) {
+					await store.noteMachineGrace(run.machineId, deadlineIso, nowIso);
+					await rooms.withRoom(run.deliveryId, (room) =>
+						room.append((state) => {
+							const r = state.runs.get(run.id);
+							if (
+								r === undefined ||
+								r.status.kind === "waiting" ||
+								r.status.kind === "finished"
+							) {
+								return [];
+							}
+							return [
+								{
+									kind: "run.waiting",
+									runId: run.id,
+									since: updated.graceSince ?? sinceIso,
+									deadline: updated.graceDeadline ?? deadlineIso,
+								},
+							];
+						}),
+					);
+				}
+			}
+
+			const expiredWaiting = await store.expiredWaitingRuns(nowIso, 32);
+			for (const run of expiredWaiting) {
+				if (stopping) break;
+				if (run.cancelRequested) {
+					await settleRunOutcome(run, { kind: "aborted" });
+					continue;
+				}
+				const mName = run.machineName ?? "这台机器";
+				const failure: RunFailure =
+					run.startedAt === null
+						? { reason: "machine-offline", machineName: mName }
+						: { reason: "machine-disconnected", machineName: mName };
+				await settleRunOutcome(
+					run,
+					{ kind: "failed", failure },
+					run.leaseEpoch,
+				);
+				if (run.machineId !== null) {
+					const mState = await store.machineState(run.machineId);
+					if (
+						mState?.graceUntil !== null &&
+						mState?.graceUntil !== undefined &&
+						Date.parse(mState.graceUntil) <= nowMs
+					) {
+						await store.clearMachineGrace(run.machineId);
+					}
+				}
+			}
+
+			const unsettled = await store.unfinishedDurableRuns();
+			for (const run of unsettled) {
+				if (stopping) break;
+				if (run.cancelRequested) {
+					await settleRunOutcome(run, { kind: "aborted" });
+					continue;
+				}
+				if (
+					run.hostKind === "machine" &&
+					run.status === "queued" &&
+					run.graceDeadline === null &&
+					run.machineId !== null
+				) {
+					const mState = await store.machineState(run.machineId);
+					const mName = run.machineName ?? mState?.name ?? "这台机器";
+					if (mState === undefined) {
+						await settleRunOutcome(run, {
+							kind: "failed",
+							failure: { reason: "machine-revoked", machineName: mName },
+						});
+						continue;
+					}
+					if (!isStateOnline(mState, nowMs)) {
+						const deadlineMs = graceDeadlineMsOf(mState);
+						if (deadlineMs > nowMs) {
+							const deadlineIso = new Date(deadlineMs).toISOString();
+							await store.renewDurableRunLease({
+								runId: run.id,
+								epoch: run.leaseEpoch,
+								leaseExpiresAt: null,
+								status: "waiting",
+								graceSince: nowIso,
+								graceDeadline: deadlineIso,
+								updatedAt: nowIso,
+							});
+							await rooms.withRoom(run.deliveryId, (room) =>
+								room.append((state) =>
+									state.runs.get(run.id)?.status.kind === "waiting" ||
+									state.runs.get(run.id)?.status.kind === "finished"
+										? []
+										: [
+												{
+													kind: "run.waiting",
+													runId: run.id,
+													since: nowIso,
+													deadline: deadlineIso,
+												},
+											],
+								),
+							);
+						} else {
+							await settleRunOutcome(run, {
+								kind: "failed",
+								failure: { reason: "machine-offline", machineName: mName },
+							});
+						}
+					}
+					continue;
+				}
+				if (run.status !== "settling") continue;
+				if (run.graceDeadline !== null) {
+					if (Date.parse(run.graceDeadline) > nowMs) continue;
+				} else if (
+					run.leaseExpiresAt === null ||
+					Date.parse(run.leaseExpiresAt) > nowMs
+				) {
+					continue;
+				} else if (run.machineId !== null) {
+					const mState = await store.machineState(run.machineId);
+					const deadlineMs = graceDeadlineMsOf(mState);
+					if (deadlineMs > nowMs) {
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseExpiresAt: null,
+							status: "settling",
+							graceDeadline: new Date(deadlineMs).toISOString(),
+							updatedAt: nowIso,
+						});
+						continue;
+					}
+				}
+				await settleRunOutcome(
+					run,
+					{
+						kind: "failed",
+						failure: {
+							reason: "machine-disconnected",
+							machineName: run.machineName ?? "这台机器",
+						},
+					},
+					run.leaseEpoch,
+				);
+			}
+
+			const expiredClaims = await store.expiredImageClaims(nowIso, 16);
+			for (const claim of expiredClaims) {
+				if (stopping) break;
+				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
+				await store.deleteExpiredImageClaim(claim.id);
+			}
+
+			const unpromoted = await store.unpromotedCommittedImageClaims(16);
+			for (const claim of unpromoted) {
+				if (stopping) break;
+				const committedKey = objectStore.committedKey(
+					claim.deliveryId,
+					claim.id,
+				);
+				if (await objectStore.copyObject(claim.objectKey, committedKey)) {
+					await store.updateImageClaimObjectKey(
+						claim.deliveryId,
+						claim.id,
+						committedKey,
+					);
+					await objectStore
+						.deleteObject(claim.objectKey)
+						.catch(() => undefined);
+				}
+			}
+		})().finally(() => {
+			reconciling = undefined;
+		});
+		reconciling = work;
+		return work;
+	};
+
+	const pumpLegacyStream = (connectionId: MachineConnectionId) => {
+		const entry = legacyStreams.get(connectionId);
+		if (entry === undefined || entry.stopPump.signal.aborted || stopping)
+			return;
+		void claimReadyMachineJobsOnce(
+			entry.machineId,
+			entry.machineName,
+			connectionId,
+			8,
+		)
+			.then((pulled) => {
+				if (pulled === null || entry.stopPump.signal.aborted) return;
+				if (pulled.replaced) {
+					entry.connection.send({ kind: "replaced" });
+					entry.connection.close();
+					return;
+				}
+				for (const runId of pulled.abortRunIds) {
+					entry.connection.send({ kind: "cancel", runId });
+				}
+				for (const job of pulled.jobs) {
+					entry.connection.send({ kind: "job", job });
+				}
+			})
+			.catch(() => undefined);
+	};
+
+	const unsubscribeControl = eventStream.onControl((signal) => {
+		switch (signal.kind) {
+			case "outbox.wakeup":
+				void drainOutboxOnce().then(() => {
+					if (enableWorker) pumpServerWorker();
+				});
+				return;
+			case "run.wakeup":
+				if (signal.hostKind === "server" && enableWorker) {
+					pumpServerWorker();
+				} else if (signal.hostKind === "machine" && signal.machineId !== null) {
+					for (const [connId, stream] of legacyStreams) {
+						if (stream.machineId === signal.machineId) pumpLegacyStream(connId);
+					}
+				}
+				return;
+			case "run.cancel":
+				activeServerControllers.get(signal.runId)?.abort();
+				if (signal.machineId !== null) {
+					for (const stream of legacyStreams.values()) {
+						if (stream.machineId === signal.machineId) {
+							stream.connection.send({ kind: "cancel", runId: signal.runId });
+						}
+					}
+				}
+				return;
+			case "machine.replaced": {
+				const old = legacyStreams.get(signal.connectionId);
+				if (old !== undefined) {
+					legacyStreams.delete(signal.connectionId);
+					old.stopPump.abort();
+					old.connection.send({ kind: "replaced" });
+					old.connection.close();
+				}
+				return;
+			}
+			case "machine.revoked":
+				for (const [connId, stream] of [...legacyStreams.entries()]) {
+					if (stream.machineId === signal.machineId) {
+						legacyStreams.delete(connId);
+						stream.stopPump.abort();
+						stream.connection.abort();
+					}
+				}
+				return;
+			case "machine.wakeup":
+			case "sessions.revoked":
+				return;
+			default: {
+				const _exhaustive: never = signal;
+				return _exhaustive;
+			}
+		}
+	});
+
+	const sweepTimer = setInterval(() => {
+		if (enableControl) {
+			void reconcileOnce().catch((error: unknown) => {
+				log.error("coordinator.reconcile_failed", { error });
+			});
+		}
+		if (enableWorker) pumpServerWorker();
+	}, sweepMs);
+	sweepTimer.unref();
+
+	void drainOutboxOnce().then(() => {
+		if (enableWorker) pumpServerWorker();
+	});
+
+	const adoptRecoveredOnBoot = async () => {
+		if (!enableControl) return;
+		for (const grace of rooms.graces) {
+			await store.noteMachineGrace(
+				grace.machineId,
+				grace.deadline,
+				new Date(now()).toISOString(),
+			);
+		}
+		for (const { room, run } of rooms.recoveries) {
+			const state = room.state();
+			const existingRun = state.runs.get(run.id);
+			const member = state.members.find((m) => m.id === run.agentId);
+			if (
+				existingRun === undefined ||
+				member?.kind !== "agent" ||
+				member.agent.host.kind !== "machine"
+			) {
+				continue;
+			}
+			const nowIso = new Date(now()).toISOString();
+			await store.insertDurableRun({
+				id: run.id,
+				deliveryId: room.delivery.id,
+				agentId: run.agentId,
+				triggerMessageId: run.triggerMessageId,
+				hostKind: "machine",
+				machineId: member.agent.host.machineId,
+				machineName: member.agent.host.machineName,
+				runner: member.agent.runner,
+				thinking: run.thinking,
+				nextBatch: existingRun.nextBatch,
+				stepCount: existingRun.steps.length,
+				createdAt: existingRun.queuedAt,
+			});
+			const durable = await store.durableRun(run.id);
+			if (durable !== undefined && existingRun.status.kind === "waiting") {
+				const wasStarted = existingRun.status.startedAt !== null;
+				await store.renewDurableRunLease({
+					runId: run.id,
+					epoch: durable.leaseEpoch,
+					leaseHolder: "adopted",
+					leaseExpiresAt: null,
+					status: "waiting",
+					reranPending: false,
+					graceSince: existingRun.status.since,
+					graceDeadline: existingRun.status.deadline,
+					updatedAt: nowIso,
+				});
+				if (wasStarted && existingRun.status.startedAt !== null) {
+					await store.updateDurableRunStart({
+						runId: run.id,
+						epoch: durable.leaseEpoch,
+						startedAt: existingRun.status.startedAt,
+						seenContext: snapshotContext(state),
+						updatedAt: nowIso,
+					});
+				}
+			}
+		}
+	};
+	const bootReady = adoptRecoveredOnBoot().then(() =>
+		drainOutboxOnce().then(() => {
+			if (enableWorker) pumpServerWorker();
+		}),
+	);
+
+	return {
+		machineLeaseTtlMs,
+		graceWindowMs: graceMs,
+		ready: () => bootReady,
+		kickOutbox: () => {
+			void drainOutboxOnce().then(() => {
+				if (enableWorker) pumpServerWorker();
+			});
+			void eventStream.publishControl({ kind: "outbox.wakeup" });
+		},
+		drainOutboxOnce,
+		reconcileOnce,
+		cancelRun: async (deliveryId, runId) => {
+			const nowIso = new Date(now()).toISOString();
+			const updated = await store.requestDurableRunCancel(runId, nowIso);
+			if (updated === undefined) {
+				await drainOutboxOnce();
+				const afterOutbox = await store.requestDurableRunCancel(runId, nowIso);
+				if (afterOutbox === undefined) {
+					await rooms.withRoom(deliveryId, (room) =>
+						room.append((state) => {
+							const r = state.runs.get(runId);
+							if (r === undefined || r.status.kind === "finished") return [];
+							return finishRun(state, r, { kind: "aborted" });
+						}),
+					);
+					return;
+				}
+				return void (await (async () => {
+					if (
+						afterOutbox.status === "queued" ||
+						afterOutbox.status === "waiting" ||
+						afterOutbox.status === "settling"
+					) {
+						await settleRunOutcome(afterOutbox, { kind: "aborted" });
+					}
+					await eventStream.publishControl({
+						kind: "run.cancel",
+						runId,
+						machineId: afterOutbox.machineId,
+					});
+				})());
+			}
+			if (
+				updated.status === "queued" ||
+				updated.status === "waiting" ||
+				updated.status === "settling"
+			) {
+				await settleRunOutcome(updated, { kind: "aborted" });
+			}
+			activeServerControllers.get(runId)?.abort();
+			await eventStream.publishControl({
+				kind: "run.cancel",
+				runId,
+				machineId: updated.machineId,
+			});
+		},
+		machineView,
+		isMachineOnline: async (machineId) =>
+			isStateOnline(await store.machineState(machineId)),
+		isMachineMentionable: async (machineId) => {
+			const state = await store.machineState(machineId);
+			return !isStateOnline(state) && isWithinGrace(state);
+		},
+		machineContract: async (machineId) => {
+			const state = await store.machineState(machineId);
+			if (!isStateOnline(state) || state?.contractVersion === null) {
+				return undefined;
+			}
+			return versionOf(state?.contractVersion);
+		},
+		machineAdmission: async (machineId, machineName, runner) => {
+			const state = await store.machineState(machineId);
+			if (state === undefined) {
+				return admissionOf(
+					machineName,
+					runner,
+					"revoked",
+					offlinePrograms()[runner],
+					false,
+				);
+			}
+			const view = machineView(state);
+			return admissionOf(
+				machineName,
+				runner,
+				view.online ? "online" : "offline",
+				view.programs[runner],
+				!view.online && isWithinGrace(state),
+			);
+		},
+		heartbeatMachine: async (machineId, body) => {
+			const nowMs = now();
+			const nowIso = new Date(nowMs).toISOString();
+			const preState = await store.machineState(machineId);
+			if (preState === undefined) return undefined;
+			const previousSeenMs =
+				preState.lastSeenAt === null ? nowMs : Date.parse(preState.lastSeenAt);
+
+			const beat = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: body.connectionId,
+				register: body.register,
+				contractVersion: body.contractVersion,
+				programs: body.programs,
+				at: nowIso,
+			});
+			if (beat === null) return undefined;
+			if (beat.replaced) {
+				return {
+					replaced: true,
+					hurry: false,
+					leaseTtlMs: machineLeaseTtlMs,
+					keepRunIds: [],
+					abortRunIds: [],
+				};
+			}
+			if (beat.previousConnectionId !== null) {
+				await eventStream.publishControl({
+					kind: "machine.replaced",
+					machineId,
+					connectionId: beat.previousConnectionId,
+				});
+			}
+
+			const reportedById = new Map(
+				body.runs.map((entry) => [entry.runId, entry]),
+			);
+			const serverRuns = await store.durableRunsOfMachine(machineId);
+			const keepRunIds: RunId[] = [];
+			const abortRunIds: RunId[] = [];
+
+			for (const report of body.runs) {
+				const run = serverRuns.find((item) => item.id === report.runId);
+				if (
+					run === undefined ||
+					run.status === "finished" ||
+					run.cancelRequested ||
+					(report.epoch > 0 &&
+						run.leaseEpoch > 0 &&
+						run.leaseEpoch !== report.epoch)
+				) {
+					abortRunIds.push(report.runId);
+					if (run?.cancelRequested) {
+						await settleRunOutcome(run, { kind: "aborted" });
+					}
+					continue;
+				}
+				keepRunIds.push(run.id);
+				if (report.phase === "exited") {
+					const settlingDeadline =
+						run.graceDeadline ??
+						preState.graceUntil ??
+						new Date(nowMs + graceMs).toISOString();
+					await store.renewDurableRunLease({
+						runId: run.id,
+						epoch: run.leaseEpoch,
+						leaseHolder: body.connectionId,
+						leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+						status: "settling",
+						reranPending: false,
+						graceDeadline: settlingDeadline,
+						updatedAt: nowIso,
+					});
+					continue;
+				}
+				const wasWaiting = run.status === "waiting";
+				const sinceMs =
+					run.graceSince === null ? previousSeenMs : Date.parse(run.graceSince);
+				await store.renewDurableRunLease({
+					runId: run.id,
+					epoch: run.leaseEpoch,
+					leaseHolder: body.connectionId,
+					leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+					status: "leased",
+					reranPending: false,
+					graceSince: null,
+					graceDeadline: null,
+					updatedAt: nowIso,
+				});
+				if (wasWaiting) {
+					const interruptedMs = Math.max(0, nowMs - sinceMs);
+					await rooms.withRoom(run.deliveryId, (room) =>
+						room.append([
+							{ kind: "run.recovering", runId: run.id },
+							{
+								kind: "run.resumed",
+								runId: run.id,
+								interruptedMs,
+								reran: false,
+							},
+						]),
+					);
+				}
+			}
+
+			if (body.register === true || body.programs !== undefined) {
+				for (const run of serverRuns) {
+					if (reportedById.has(run.id) || run.status === "finished") continue;
+					if (run.cancelRequested) {
+						await settleRunOutcome(run, { kind: "aborted" });
+						continue;
+					}
+					if (
+						run.startedAt !== null &&
+						run.leaseHolder !== body.connectionId &&
+						run.status !== "settling"
+					) {
+						const sinceIso =
+							run.graceSince ?? new Date(previousSeenMs).toISOString();
+						const deadlineIso =
+							run.graceDeadline ??
+							new Date(previousSeenMs + graceMs).toISOString();
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseHolder: body.connectionId,
+							leaseExpiresAt: null,
+							status: "waiting",
+							reranPending: true,
+							graceSince: sinceIso,
+							graceDeadline: deadlineIso,
+							updatedAt: nowIso,
+						});
+					}
+				}
+			}
+
+			if (body.programs !== undefined && serverRuns.length > 0) {
+				await eventStream.publishControl({
+					kind: "run.wakeup",
+					hostKind: "machine",
+					machineId,
+				});
+			}
+
+			return {
+				replaced: false,
+				hurry: beat.hurry,
+				leaseTtlMs: machineLeaseTtlMs,
+				keepRunIds,
+				abortRunIds,
+			};
+		},
+		pullMachineJobs: async (machineId, machineName, body, options) => {
+			const signal = options?.signal;
+			const serverClosing = options?.serverClosing;
+			const disconnectOnClientAbort = async () => {
+				if (!stopping && !serverClosing?.aborted) {
+					const nowDisconnectMs = now();
+					const nowIso = new Date(nowDisconnectMs).toISOString();
+					const disconnected = await store.disconnectMachineSession({
+						id: machineId,
+						connectionId: body.connectionId,
+						at: nowIso,
+						graceMs,
+					});
+					if (
+						disconnected !== undefined &&
+						!disconnected.intentional &&
+						disconnected.graceUntil !== null
+					) {
+						const deadlineIso = disconnected.graceUntil;
+						const openRuns = await store.durableRunsOfMachine(machineId);
+						for (const run of openRuns) {
+							if (run.leaseHolder !== body.connectionId) continue;
+							if (run.status === "leased") {
+								const sinceIso = run.graceSince ?? nowIso;
+								const runDeadline = run.graceDeadline ?? deadlineIso;
+								await store.renewDurableRunLease({
+									runId: run.id,
+									epoch: run.leaseEpoch,
+									leaseExpiresAt: null,
+									status: "waiting",
+									graceSince: sinceIso,
+									graceDeadline: runDeadline,
+									updatedAt: nowIso,
+								});
+								await rooms.withRoom(run.deliveryId, (room) =>
+									room.append((state) => {
+										const r = state.runs.get(run.id);
+										if (
+											r === undefined ||
+											r.status.kind === "waiting" ||
+											r.status.kind === "finished"
+										) {
+											return [];
+										}
+										return [
+											{
+												kind: "run.waiting",
+												runId: run.id,
+												since: sinceIso,
+												deadline: runDeadline,
+											},
+										];
+									}),
+								);
+							} else if (
+								run.status === "settling" &&
+								run.graceDeadline === null
+							) {
+								await store.renewDurableRunLease({
+									runId: run.id,
+									epoch: run.leaseEpoch,
+									leaseExpiresAt: null,
+									status: "settling",
+									graceSince: run.graceSince ?? nowIso,
+									graceDeadline: deadlineIso,
+									updatedAt: nowIso,
+								});
+							}
+						}
+					}
+				}
+			};
+			await drainOutboxOnce();
+			const first = await claimReadyMachineJobsOnce(
+				machineId,
+				machineName,
+				body.connectionId,
+				body.freeSlots,
+			);
+			if (first === null) return undefined;
+			if (
+				first.replaced ||
+				first.jobs.length > 0 ||
+				first.abortRunIds.length > 0 ||
+				body.waitMs <= 0
+			) {
+				return first;
+			}
+			const combinedSignal =
+				signal !== undefined && serverClosing !== undefined
+					? AbortSignal.any([signal, serverClosing])
+					: (signal ?? serverClosing);
+			const woke = await eventStream.waitForSignal(
+				(sig) =>
+					(sig.kind === "run.wakeup" &&
+						sig.hostKind === "machine" &&
+						sig.machineId === machineId) ||
+					(sig.kind === "run.cancel" && sig.machineId === machineId) ||
+					(sig.kind === "machine.replaced" && sig.machineId === machineId) ||
+					(sig.kind === "machine.revoked" && sig.machineId === machineId) ||
+					sig.kind === "outbox.wakeup",
+				body.waitMs,
+				combinedSignal,
+			);
+			if (signal?.aborted) {
+				await disconnectOnClientAbort();
+				return { replaced: false, jobs: [], abortRunIds: [] };
+			}
+			if (!woke || serverClosing?.aborted) {
+				const postWait = await store.machineState(machineId);
+				if (postWait === undefined) return undefined;
+				if (
+					postWait.connectionId !== null &&
+					postWait.connectionId !== body.connectionId
+				) {
+					return { replaced: true, jobs: [], abortRunIds: [] };
+				}
+				return { replaced: false, jobs: [], abortRunIds: [] };
+			}
+			await drainOutboxOnce();
+			return (
+				(await claimReadyMachineJobsOnce(
+					machineId,
+					machineName,
+					body.connectionId,
+					body.freeSlots,
+				)) ?? undefined
+			);
+		},
+		recordMachineSteps: async (machineId, runId, body) => {
+			await drainOutboxOnce();
+			const run = await store.durableRun(runId);
+			if (
+				run === undefined ||
+				run.hostKind !== "machine" ||
+				run.machineId !== machineId ||
+				run.status === "finished" ||
+				run.cancelRequested
+			) {
+				return false;
+			}
+			const recorded = await appendStepsToRoom(
+				runId,
+				run.deliveryId,
+				body.epoch,
+				body.batch,
+				body.steps,
+			);
+			if (recorded === "fenced") return false;
+			if (run.status === "leased") {
+				const nowMs = now();
+				await store.renewDurableRunLease({
+					runId,
+					epoch: run.leaseEpoch,
+					leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+					updatedAt: new Date(nowMs).toISOString(),
+				});
+			}
+			return true;
+		},
+		finishMachineRun: async (machineId, runId, body) => {
+			await drainOutboxOnce();
+			const run = await store.durableRun(runId);
+			if (
+				run === undefined ||
+				run.hostKind !== "machine" ||
+				run.machineId !== machineId ||
+				run.status === "finished" ||
+				run.cancelRequested
+			) {
+				return false;
+			}
+			const end: RunEnd =
+				body.kind === "replied"
+					? { kind: "replied", reply: body.reply }
+					: { kind: "failed", failure: body.failure };
+			return settleRunOutcome(run, end, body.epoch);
+		},
+		revokeMachine: async (machineId) => {
+			await drainOutboxOnce();
+			await store.clearMachineGrace(machineId);
+			const runs = await store.durableRunsOfMachine(machineId);
+			for (const run of runs) {
+				await settleRunOutcome(run, {
+					kind: "failed",
+					failure: {
+						reason: "machine-revoked",
+						machineName: run.machineName ?? "这台机器",
+					},
+				});
+			}
+			await eventStream.publishControl({
+				kind: "machine.revoked",
+				machineId,
+			});
+		},
+		markMachineStopped: async (machineId) => {
+			if (stopping) return;
+			const work = (async () => {
+				await drainOutboxOnce();
+				await store.markMachineStopped(machineId);
+				const runs = await store.durableRunsOfMachine(machineId);
+				for (const run of runs) {
+					await settleRunOutcome(run, { kind: "aborted" });
+				}
+				await eventStream.publishControl({
+					kind: "machine.revoked",
+					machineId,
+				});
+			})();
+			activeControlWork.add(work);
+			try {
+				await work;
+			} finally {
+				activeControlWork.delete(work);
+			}
+		},
+		connectLegacyStream: async (
+			machineId,
+			machineName,
+			connectionId,
+			connection,
+			contract = unversioned,
+		) => {
+			const nowIso = new Date(now()).toISOString();
+			const { previousConnectionId } = await store.connectMachineSession({
+				id: machineId,
+				connectionId,
+				contractVersion: `${contract.major}.${contract.minor}.${contract.patch}`,
+				at: nowIso,
+			});
+			if (previousConnectionId !== null) {
+				await eventStream.publishControl({
+					kind: "machine.replaced",
+					machineId,
+					connectionId: previousConnectionId,
+				});
+			}
+			const stopPump = new AbortController();
+			legacyStreams.set(connectionId, {
+				machineId,
+				machineName,
+				connection,
+				stopPump,
+			});
+			return async () => {
+				stopPump.abort();
+				legacyStreams.delete(connectionId);
+				const nowDisconnectMs = now();
+				const nowDisconnectIso = new Date(nowDisconnectMs).toISOString();
+				const disconnected = await store.disconnectMachineSession({
+					id: machineId,
+					connectionId,
+					at: nowDisconnectIso,
+					graceMs,
+				});
+				if (disconnected === undefined) return;
+				const runs = await store.durableRunsOfMachine(machineId);
+				for (const run of runs) {
+					if (run.leaseHolder !== connectionId) continue;
+					if (disconnected.intentional) {
+						await settleRunOutcome(run, { kind: "aborted" });
+					} else if (
+						run.status === "leased" &&
+						disconnected.graceUntil !== null
+					) {
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseExpiresAt: null,
+							status: "waiting",
+							graceSince: nowDisconnectIso,
+							graceDeadline: disconnected.graceUntil,
+							updatedAt: nowDisconnectIso,
+						});
+						await rooms.withRoom(run.deliveryId, (room) =>
+							room.append((state) =>
+								state.runs.get(run.id)?.status.kind === "waiting" ||
+								state.runs.get(run.id)?.status.kind === "finished"
+									? []
+									: [
+											{
+												kind: "run.waiting",
+												runId: run.id,
+												since: nowDisconnectIso,
+												deadline: disconnected.graceUntil ?? nowDisconnectIso,
+											},
+										],
+							),
+						);
+					}
+				}
+			};
+		},
+		claimLegacyHeld: async (machineId, connectionId, runs) => {
+			const res = await store.machineState(machineId);
+			if (res === undefined || res.connectionId !== connectionId) {
+				return undefined;
+			}
+			const beat = await (async () => {
+				const hb = await store.heartbeatMachine({
+					id: machineId,
+					connectionId,
+					register: false,
+					at: new Date(now()).toISOString(),
+				});
+				if (hb === null || hb.replaced) return undefined;
+				const accepted: RunId[] = [];
+				const serverRuns = await store.durableRunsOfMachine(machineId);
+				for (const report of runs) {
+					const run = serverRuns.find((item) => item.id === report.runId);
+					if (
+						run === undefined ||
+						run.status === "finished" ||
+						run.cancelRequested
+					) {
+						continue;
+					}
+					accepted.push(run.id);
+					const nowMs = now();
+					const nowIso = new Date(nowMs).toISOString();
+					if (report.phase === "exited") {
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseHolder: connectionId,
+							leaseExpiresAt: null,
+							status: "settling",
+							reranPending: false,
+							updatedAt: nowIso,
+						});
+					} else {
+						const wasWaiting = run.status === "waiting";
+						const sinceMs =
+							run.graceSince === null ? nowMs : Date.parse(run.graceSince);
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseHolder: connectionId,
+							leaseExpiresAt: new Date(nowMs + machineLeaseTtlMs).toISOString(),
+							status: "leased",
+							reranPending: false,
+							graceSince: null,
+							graceDeadline: null,
+							updatedAt: nowIso,
+						});
+						if (wasWaiting) {
+							await rooms.withRoom(run.deliveryId, (room) =>
+								room.append([
+									{ kind: "run.recovering", runId: run.id },
+									{
+										kind: "run.resumed",
+										runId: run.id,
+										interruptedMs: Math.max(0, nowMs - sinceMs),
+										reran: false,
+									},
+								]),
+							);
+						}
+					}
+				}
+				return accepted;
+			})();
+			return beat;
+		},
+		reportLegacyPrograms: async (machineId, connectionId, programs) => {
+			const nowIso = new Date(now()).toISOString();
+			const ok = await store.recordMachinePrograms({
+				id: machineId,
+				connectionId,
+				programs,
+				at: nowIso,
+			});
+			if (!ok) return false;
+			const serverRuns = await store.durableRunsOfMachine(machineId);
+			for (const run of serverRuns) {
+				if (
+					run.startedAt !== null &&
+					run.leaseHolder !== connectionId &&
+					run.status === "waiting"
+				) {
+					await store.renewDurableRunLease({
+						runId: run.id,
+						epoch: run.leaseEpoch,
+						leaseHolder: connectionId,
+						leaseExpiresAt: null,
+						status: "waiting",
+						reranPending: true,
+						updatedAt: nowIso,
+					});
+				}
+			}
+			pumpLegacyStream(connectionId);
+			await eventStream.publishControl({
+				kind: "run.wakeup",
+				hostKind: "machine",
+				machineId,
+			});
+			return true;
+		},
+		shutdown: async () => {
+			if (stopping) return;
+			stopping = true;
+			clearInterval(sweepTimer);
+			unsubscribeControl();
+			for (const stream of legacyStreams.values()) {
+				stream.stopPump.abort();
+				stream.connection.close();
+			}
+			legacyStreams.clear();
+			for (const controller of activeServerControllers.values()) {
+				controller.abort();
+			}
+			await Promise.allSettled(activeServerWork);
+			await Promise.allSettled(activeControlWork);
+			await drainingOutbox?.catch(() => undefined);
+			await reconciling?.catch(() => undefined);
+		},
+	};
+};
+export type { MachineEvent };

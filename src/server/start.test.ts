@@ -3,15 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import pg from "pg";
 import { z } from "zod";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { startServer } from "./start.ts";
-import { DatabaseInUseError, DatabaseLockLostError } from "./store.ts";
-import { databaseName, openPostgresStore } from "./store-postgres.ts";
-import { createTestDatabase, testAdminUrl } from "./test-postgres.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
 const tempDir = () => {
@@ -103,12 +100,15 @@ test("close stops serving and frees the database for the next server", async (t)
 	assert.equal((await sessionAt(second.url)).state, "setup");
 });
 
-test("a database in use rejects with DatabaseInUseError", async (t) => {
+test("two shared servers serve the same PostgreSQL database concurrently", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const first = await start(tempDir(), { databaseUrl });
 	t.after(() => first.close());
+	const second = await start(tempDir(), { databaseUrl });
+	t.after(() => second.close());
 
-	await assert.rejects(start(tempDir(), { databaseUrl }), DatabaseInUseError);
+	assert.equal((await sessionAt(first.url)).state, "setup");
+	assert.equal((await sessionAt(second.url)).state, "setup");
 });
 
 test("a taken port rejects and frees the database", async (t) => {
@@ -137,51 +137,4 @@ test("a port outside the valid range rejects and frees the database", async (t) 
 	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
 	assert.equal((await sessionAt(retry.url)).state, "setup");
-});
-
-const terminateLock = async (databaseUrl: string) => {
-	const admin = new pg.Client({ connectionString: await testAdminUrl() });
-	await admin.connect();
-	try {
-		await admin.query(
-			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND application_name = 'pupa-lock'",
-			[databaseName(databaseUrl)],
-		);
-	} finally {
-		await admin.end();
-	}
-};
-
-test("losing the advisory lock refuses later reads and stops the server", async (t) => {
-	const databaseUrl = await createTestDatabase();
-	let lost = false;
-	const store = await openPostgresStore(databaseUrl, {
-		onLockLost: () => {
-			lost = true;
-		},
-	});
-	t.after(() => store.close());
-	await terminateLock(databaseUrl);
-	const reported = Date.now() + 5000;
-	while (!lost) {
-		assert.ok(Date.now() < reported, "the lock loss was not reported");
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	await assert.rejects(store.hasUsers(), DatabaseLockLostError);
-
-	const serving = await createTestDatabase();
-	const server = await start(tempDir(), { databaseUrl: serving });
-	t.after(() => server.close());
-	await terminateLock(serving);
-	const stopped = Date.now() + 5000;
-	let down = false;
-	while (!down) {
-		assert.ok(Date.now() < stopped, "the server kept answering");
-		try {
-			await fetch(`${server.url}${paths.session}`);
-		} catch {
-			down = true;
-		}
-		if (!down) await new Promise((resolve) => setTimeout(resolve, 20));
-	}
 });

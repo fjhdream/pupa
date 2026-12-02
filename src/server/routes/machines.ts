@@ -6,17 +6,19 @@ import {
 	newId,
 	RunId,
 } from "../../../packages/contract/src/ids.ts";
-import { imagesOf } from "../../../packages/contract/src/images.ts";
 import {
+	MachineHeartbeatRequest,
 	type MachineHeldClaim,
 	MachineHeldReport,
 	MachineProgramsReport,
+	MachinePullRequest,
 	MachineResultRequest,
 	MachineStepsRequest,
 	MachineToken,
 	machineApi,
 	machineConnectionHeader,
 } from "../../../packages/contract/src/machine-api.ts";
+import { offlinePrograms } from "../../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	versionOf,
@@ -31,6 +33,7 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken } from "../auth.ts";
+import type { DurableRunCoordinator } from "../durable-runs.ts";
 import {
 	mount,
 	notFound,
@@ -41,17 +44,16 @@ import {
 } from "../http.ts";
 import { imageResponseHeaders, readImage } from "../images.ts";
 import type { LocalComputer } from "../local-computer.ts";
-import type { MachineHub } from "../machines.ts";
-import type { Rooms } from "../rooms.ts";
+import type { ObjectStore } from "../object-store.ts";
 import type { Sessions } from "../sessions.ts";
-import type { MachineRecord, Store } from "../store.ts";
+import type { MachineRecord, MachineStateRecord, Store } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
-const viewIn =
-	(machines: MachineHub) =>
-	(machine: MachineRecord): Machine => {
-		const status = machines.status(machine.id);
+const viewStateIn =
+	(coordinator: DurableRunCoordinator) =>
+	(machine: MachineStateRecord): Machine => {
+		const status = coordinator.machineView(machine);
 		return {
 			id: machine.id,
 			name: machine.name,
@@ -61,23 +63,18 @@ const viewIn =
 		};
 	};
 
-// Adding a machine hands out a token for another computer, so only a shared
-// server offers it.
 export const addMachineRoutes = (
 	app: Hono,
 	{
 		store,
 		sessions,
-		machines,
 		log,
 	}: {
 		store: Store;
 		sessions: Sessions;
-		machines: MachineHub;
 		log: Logger;
 	},
 ) => {
-	const view = viewIn(machines);
 	mount(
 		app,
 		webApi.createMachine,
@@ -95,7 +92,16 @@ export const addMachineRoutes = (
 				await store.insertMachine(machine, hashToken(token));
 				log.info("machine.created", { machineId: machine.id, userId: user.id });
 				return c.json(
-					{ machine: view(machine), token } satisfies CreatedMachine,
+					{
+						machine: {
+							id: machine.id,
+							name: machine.name,
+							online: false,
+							programs: offlinePrograms(),
+							createdAt: machine.createdAt,
+						},
+						token,
+					} satisfies CreatedMachine,
 					201,
 				);
 			},
@@ -107,9 +113,9 @@ export const machineRoutes = (
 	app: Hono,
 	{
 		store,
-		rooms,
 		sessions,
-		machines,
+		coordinator,
+		objectStore,
 		localComputer,
 		heartbeatMs,
 		log,
@@ -117,9 +123,9 @@ export const machineRoutes = (
 		dataDir,
 	}: {
 		store: Store;
-		rooms: Rooms;
 		sessions: Sessions;
-		machines: MachineHub;
+		coordinator: DurableRunCoordinator;
+		objectStore: ObjectStore;
 		localComputer: LocalComputer | undefined;
 		heartbeatMs: number;
 		log: Logger;
@@ -127,7 +133,7 @@ export const machineRoutes = (
 		dataDir: string;
 	},
 ) => {
-	const view = viewIn(machines);
+	const view = viewStateIn(coordinator);
 
 	const authenticated =
 		(
@@ -156,7 +162,7 @@ export const machineRoutes = (
 		webApi.machines,
 		sessions.required(async (c, user) =>
 			c.json({
-				machines: (await store.machinesOf(user.id)).map(view),
+				machines: (await store.machineStatesOf(user.id)).map(view),
 			} satisfies z.infer<typeof MachineList>),
 		),
 	);
@@ -172,7 +178,7 @@ export const machineRoutes = (
 			) {
 				return notFound(c);
 			}
-			machines.drop(id.data);
+			await coordinator.revokeMachine(id.data);
 			log.info("machine.revoked", { machineId: id.data, userId: user.id });
 			return c.body(null, 204);
 		}),
@@ -187,7 +193,7 @@ export const machineRoutes = (
 			const machine = await store.machine(id.data);
 			if (machine === undefined || machine.ownerId !== user.id)
 				return notFound(c);
-			machines.requestReconnect(machine.id);
+			await store.requestMachineReconnect(machine.id);
 			return c.body(null, 204);
 		}),
 	);
@@ -196,7 +202,7 @@ export const machineRoutes = (
 		app,
 		machineApi.hurry,
 		authenticated(async (c, machine) =>
-			c.json({ hurry: machines.takeReconnect(machine.id) }),
+			c.json({ hurry: await store.takeMachineReconnect(machine.id) }),
 		),
 	);
 
@@ -220,11 +226,57 @@ export const machineRoutes = (
 
 	mount(
 		app,
+		machineApi.heartbeat,
+		authenticated(async (c, machine) => {
+			const body = await parseBody(c, MachineHeartbeatRequest);
+			if (!body.ok) return body.response;
+			const response = await coordinator.heartbeatMachine(
+				machine.id,
+				body.value,
+			);
+			if (response === undefined) return unauthenticated(c);
+			if (body.value.register === true && !response.replaced) {
+				log.info("machine.connected", { machineId: machine.id });
+			}
+			if (body.value.programs !== undefined && !response.replaced) {
+				const reported = body.value.programs;
+				log.info("machine.programs", {
+					machineId: machine.id,
+					claudeCode:
+						reported["claude-code"].installed &&
+						reported["claude-code"].loggedIn,
+					codex: reported.codex.installed && reported.codex.loggedIn,
+					cursor: reported.cursor.installed && reported.cursor.loggedIn,
+					antigravity:
+						reported.antigravity.installed && reported.antigravity.loggedIn,
+				});
+			}
+			return c.json(response);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.pull,
+		authenticated(async (c, machine) => {
+			const body = await parseBody(c, MachinePullRequest);
+			if (!body.ok) return body.response;
+			const response = await coordinator.pullMachineJobs(
+				machine.id,
+				machine.name,
+				body.value,
+				{ signal: c.req.raw.signal, serverClosing: closing },
+			);
+			if (response === undefined) return unauthenticated(c);
+			return c.json(response);
+		}),
+	);
+
+	mount(
+		app,
 		machineApi.jobs,
 		authenticated(async (c, machine, tokenHash) => {
 			log.info("machine.connected", { machineId: machine.id });
-			machines.beat(machine.id);
-			await store.touchMachine(machine.id, new Date().toISOString());
 			const connectionId = newId.machineConnection();
 			c.header(machineConnectionHeader, connectionId);
 			return streamFrames(
@@ -235,14 +287,14 @@ export const machineRoutes = (
 					alive: async () => {
 						const current = await store.machineByToken(tokenHash);
 						if (current === undefined) return false;
-						machines.beat(current.id);
 						await store.touchMachine(current.id, new Date().toISOString());
 						return true;
 					},
 				},
-				({ push, end, abort }) => {
-					const disconnect = machines.connect(
+				async ({ push, end, abort }) => {
+					const disconnect = await coordinator.connectLegacyStream(
 						machine.id,
+						machine.name,
 						connectionId,
 						{
 							send: (event) => push({ data: JSON.stringify(event) }),
@@ -253,8 +305,8 @@ export const machineRoutes = (
 					);
 					return {
 						replay: [],
-						detach: () => {
-							disconnect();
+						detach: async () => {
+							await disconnect();
 							log.info("machine.disconnected", { machineId: machine.id });
 						},
 					};
@@ -269,7 +321,7 @@ export const machineRoutes = (
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineHeldReport);
 			if (!body.ok) return body.response;
-			const accepted = machines.claim(
+			const accepted = await coordinator.claimLegacyHeld(
 				machine.id,
 				body.value.connectionId,
 				body.value.runs,
@@ -286,11 +338,11 @@ export const machineRoutes = (
 			const body = await parseBody(c, MachineProgramsReport);
 			if (!body.ok) return body.response;
 			if (
-				!machines.reportPrograms(
+				!(await coordinator.reportLegacyPrograms(
 					machine.id,
 					body.value.connectionId,
 					body.value.programs,
-				)
+				))
 			) {
 				return notFound(c);
 			}
@@ -316,7 +368,11 @@ export const machineRoutes = (
 			if (!runId.success) return notFound(c);
 			const body = await parseBody(c, MachineStepsRequest);
 			if (!body.ok) return body.response;
-			return (await machines.steps(machine.id, runId.data, body.value))
+			return (await coordinator.recordMachineSteps(
+				machine.id,
+				runId.data,
+				body.value,
+			))
 				? c.body(null, 204)
 				: notFound(c);
 		}),
@@ -330,7 +386,11 @@ export const machineRoutes = (
 			if (!runId.success) return notFound(c);
 			const body = await parseBody(c, MachineResultRequest);
 			if (!body.ok) return body.response;
-			return (await machines.finish(machine.id, runId.data, body.value))
+			return (await coordinator.finishMachineRun(
+				machine.id,
+				runId.data,
+				body.value,
+			))
 				? c.body(null, 204)
 				: notFound(c);
 		}),
@@ -343,41 +403,33 @@ export const machineRoutes = (
 			const runId = RunId.safeParse(c.req.param("runId"));
 			const imageId = ImageId.safeParse(c.req.param("imageId"));
 			if (!runId.success || !imageId.success) return notFound(c);
-			for (const delivery of await store.deliveries()) {
-				const room = rooms.get(delivery.id);
-				const run = room?.state().runs.get(runId.data);
-				if (room === undefined || run === undefined) continue;
-				const member = room
-					.state()
-					.members.find((candidate) => candidate.id === run.agentId);
-				if (
-					member?.kind !== "agent" ||
-					member.agent.host.kind !== "machine" ||
-					member.agent.host.machineId !== machine.id
-				) {
-					return notFound(c);
+			const access = await store.jobImageAccess(
+				runId.data,
+				imageId.data,
+				machine.id,
+			);
+			if (access === undefined) return notFound(c);
+			if (access.objectKey !== undefined) {
+				const resolved = await objectStore.presignDownload({
+					objectKey: access.objectKey,
+					image: access.image,
+					deliveryId: access.deliveryId,
+				});
+				if (resolved === undefined) return notFound(c);
+				if (resolved.kind === "redirect") {
+					return c.redirect(resolved.url, 307);
 				}
-				const trigger = room
-					.state()
-					.items.find(
-						(item) =>
-							item.kind === "message" &&
-							item.message.id === run.triggerMessageId,
-					);
-				if (
-					trigger?.kind !== "message" ||
-					!imagesOf(trigger.message).some((image) => image.id === imageId.data)
-				) {
-					return notFound(c);
-				}
-				const stored = readImage(dataDir, delivery.id, imageId.data);
-				if (stored === undefined) return notFound(c);
-				return new Response(Uint8Array.from(stored.bytes), {
+				return new Response(Uint8Array.from(resolved.bytes), {
 					status: 200,
-					headers: imageResponseHeaders(stored.image),
+					headers: imageResponseHeaders(access.image),
 				});
 			}
-			return notFound(c);
+			const legacy = readImage(dataDir, access.deliveryId, imageId.data);
+			if (legacy === undefined) return notFound(c);
+			return new Response(Uint8Array.from(legacy.bytes), {
+				status: 200,
+				headers: imageResponseHeaders(legacy.image),
+			});
 		}),
 	);
 };

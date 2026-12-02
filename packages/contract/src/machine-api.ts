@@ -104,6 +104,8 @@ export const MachineJob = z.object({
 		}),
 	]),
 	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
+	epoch: z.int().positive().optional(),
+	imageUrls: z.record(ImageId, z.string().min(1)).optional(),
 });
 export type MachineJob = z.infer<typeof MachineJob>;
 
@@ -117,6 +119,7 @@ export type MachineEvent = z.infer<typeof MachineEvent>;
 export const MachineStepsRequest = z.object({
 	batch: z.int().nonnegative(),
 	steps: z.array(RunStep).min(1),
+	epoch: z.int().positive().optional(),
 });
 export type MachineStepsRequest = z.infer<typeof MachineStepsRequest>;
 
@@ -142,10 +145,57 @@ export const MachineHeldClaim = z.object({
 export type MachineHeldClaim = z.infer<typeof MachineHeldClaim>;
 
 export const MachineResultRequest = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("replied"), reply: z.string() }),
-	z.object({ kind: z.literal("failed"), failure: RunnerFailure }),
+	z.object({
+		kind: z.literal("replied"),
+		reply: z.string(),
+		epoch: z.int().positive().optional(),
+	}),
+	z.object({
+		kind: z.literal("failed"),
+		failure: RunnerFailure,
+		epoch: z.int().positive().optional(),
+	}),
 ]);
 export type MachineResultRequest = z.infer<typeof MachineResultRequest>;
+
+export const MachineRunReport = z.object({
+	runId: RunId,
+	epoch: z.int().nonnegative().default(0),
+	phase: z.enum(["alive", "exited"]),
+});
+export type MachineRunReport = z.infer<typeof MachineRunReport>;
+
+export const MachineHeartbeatRequest = z.object({
+	connectionId: MachineConnectionId,
+	register: z.boolean().optional(),
+	contractVersion: z.string().min(1).optional(),
+	programs: MachineProgramsReport.shape.programs.optional(),
+	runs: z.array(MachineRunReport).max(64).default([]),
+});
+export type MachineHeartbeatRequest = z.infer<typeof MachineHeartbeatRequest>;
+
+export const MachineHeartbeatResponse = z.object({
+	replaced: z.boolean(),
+	hurry: z.boolean(),
+	leaseTtlMs: z.int().positive(),
+	keepRunIds: z.array(RunId),
+	abortRunIds: z.array(RunId),
+});
+export type MachineHeartbeatResponse = z.infer<typeof MachineHeartbeatResponse>;
+
+export const MachinePullRequest = z.object({
+	connectionId: MachineConnectionId,
+	freeSlots: z.int().min(0).max(64),
+	waitMs: z.int().min(0).max(30_000).default(0),
+});
+export type MachinePullRequest = z.infer<typeof MachinePullRequest>;
+
+export const MachinePullResponse = z.object({
+	replaced: z.boolean(),
+	jobs: z.array(MachineJob),
+	abortRunIds: z.array(RunId),
+});
+export type MachinePullResponse = z.infer<typeof MachinePullResponse>;
 
 // Every route the machine program calls, with its token as the credential.
 export const machineApi = {
@@ -155,6 +205,20 @@ export const machineApi = {
 		access: "machine",
 		reply: MachineEvent,
 		stream: true,
+	}),
+	heartbeat: route({
+		method: "POST",
+		pattern: "/api/machine/heartbeat",
+		access: "machine",
+		body: MachineHeartbeatRequest,
+		reply: MachineHeartbeatResponse,
+	}),
+	pull: route({
+		method: "POST",
+		pattern: "/api/machine/pull",
+		access: "machine",
+		body: MachinePullRequest,
+		reply: MachinePullResponse,
 	}),
 	programs: route({
 		method: "POST",
@@ -201,6 +265,8 @@ export const machineApi = {
 // Paths built from machineApi, for tests that send raw requests.
 export const machinePaths = {
 	jobs: pathOf(machineApi.jobs),
+	heartbeat: pathOf(machineApi.heartbeat),
+	pull: pathOf(machineApi.pull),
 	programs: pathOf(machineApi.programs),
 	held: pathOf(machineApi.held),
 	hurry: pathOf(machineApi.hurry),
