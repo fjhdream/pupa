@@ -802,6 +802,8 @@ export type Store = {
 		graceSince?: string | null;
 		graceDeadline?: string | null;
 		ifLeaseExpiredAt?: string;
+		requireConnectionId?: string;
+		expectedLeaseHolder?: string;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | undefined>;
 	releaseDroppedMachineRun(input: {
@@ -2351,64 +2353,67 @@ export const storeOver = (database: Database): Store => {
 			graceSince,
 			graceDeadline,
 			ifLeaseExpiredAt,
+			requireConnectionId,
+			expectedLeaseHolder,
 			updatedAt,
-		}) =>
-			one(
-				ifLeaseExpiredAt === undefined
-					? `UPDATE durable_runs
-						SET lease_holder = COALESCE($3, lease_holder),
-							lease_expires_at = $4,
-							status = COALESCE($5, status),
-							reran_pending = COALESCE($6, reran_pending),
-							grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
-							grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
-							updated_at = $13
-						WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'
-						RETURNING ${durableRunColumns}`
-					: `UPDATE durable_runs
-						SET lease_holder = COALESCE($3, lease_holder),
-							lease_expires_at = $4,
-							status = COALESCE($5, status),
-							reran_pending = COALESCE($6, reran_pending),
-							grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
-							grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
-							updated_at = $13
-						WHERE id = $1 AND lease_epoch = $2 AND status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $14
-						RETURNING ${durableRunColumns}`,
-				ifLeaseExpiredAt === undefined
-					? [
-							runId,
-							epoch,
-							leaseHolder ?? null,
-							leaseExpiresAt,
-							status ?? null,
-							reranPending ?? null,
-							graceSince !== undefined ? 1 : 0,
-							1,
-							graceSince ?? null,
-							graceDeadline !== undefined ? 1 : 0,
-							1,
-							graceDeadline ?? null,
-							updatedAt,
-						]
-					: [
-							runId,
-							epoch,
-							leaseHolder ?? null,
-							leaseExpiresAt,
-							status ?? null,
-							reranPending ?? null,
-							graceSince !== undefined ? 1 : 0,
-							1,
-							graceSince ?? null,
-							graceDeadline !== undefined ? 1 : 0,
-							1,
-							graceDeadline ?? null,
-							updatedAt,
-							ifLeaseExpiredAt,
-						],
+		}) => {
+			const params: unknown[] = [
+				runId,
+				epoch,
+				leaseHolder ?? null,
+				leaseExpiresAt,
+				status ?? null,
+				reranPending ?? null,
+				graceSince !== undefined ? 1 : 0,
+				1,
+				graceSince ?? null,
+				graceDeadline !== undefined ? 1 : 0,
+				1,
+				graceDeadline ?? null,
+				updatedAt,
+			];
+			const conditions = ["id = $1", "lease_epoch = $2"];
+			if (ifLeaseExpiredAt !== undefined) {
+				params.push(ifLeaseExpiredAt);
+				conditions.push(
+					`status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $${params.length}`,
+				);
+			} else {
+				conditions.push("status != 'finished'");
+			}
+			if (expectedLeaseHolder !== undefined) {
+				params.push(expectedLeaseHolder);
+				conditions.push(`lease_holder = $${params.length}`);
+			}
+			if (requireConnectionId !== undefined) {
+				params.push(requireConnectionId, false);
+				const connIdx = params.length - 1;
+				const falseIdx = params.length;
+				conditions.push(
+					`EXISTS (
+						SELECT 1 FROM machines current_machine
+						WHERE current_machine.id = durable_runs.machine_id
+						  AND current_machine.revoked_at IS NULL
+						  AND current_machine.intentional_stop = $${falseIdx}
+						  AND current_machine.connection_id = $${connIdx}
+					)`,
+				);
+			}
+			return one(
+				`UPDATE durable_runs
+				SET lease_holder = COALESCE($3, lease_holder),
+					lease_expires_at = $4,
+					status = COALESCE($5, status),
+					reran_pending = COALESCE($6, reran_pending),
+					grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
+					grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
+					updated_at = $13
+				WHERE ${conditions.join(" AND ")}
+				RETURNING ${durableRunColumns}`,
+				params,
 				(row) => DurableRunRow.parse(row),
-			),
+			);
+		},
 		releaseDroppedMachineRun: ({ runId, epoch, connectionId, updatedAt }) =>
 			changed(
 				`UPDATE durable_runs

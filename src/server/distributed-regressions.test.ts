@@ -5054,3 +5054,389 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 	assert.deepEqual(machineSeenBytes, tinyPng);
 	assert.deepEqual(serverSeenBytes, tinyPng);
 });
+
+test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot overwrite replacement connection waiting reranPending state", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const rawStoreA = await openPostgresStore(databaseUrl);
+	let pauseAliveRenew = false;
+	let notifyPaused = () => {};
+	const pausedAtRenew = new Promise<void>((resolve) => {
+		notifyPaused = resolve;
+	});
+	let releasePaused = () => {};
+	const resumeGate = new Promise<void>((resolve) => {
+		releasePaused = resolve;
+	});
+
+	const storeA = new Proxy(rawStoreA, {
+		get(target, prop, receiver) {
+			if (prop === "renewDurableRunLease") {
+				return async (
+					input: Parameters<typeof target.renewDurableRunLease>[0],
+				) => {
+					if (pauseAliveRenew && input.status === "leased") {
+						pauseAliveRenew = false;
+						notifyPaused();
+						await resumeGate;
+					}
+					return target.renewDurableRunLease(input);
+				};
+			}
+			const value = Reflect.get(target, prop, receiver);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+
+	const streamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: silent,
+		nodeId: "node_stale_hb_a",
+	});
+	const objA = createDirectoryObjectStore({ dataDir: sharedDir });
+	const roomsA = await openRooms({
+		dataDir: sharedDir,
+		store: storeA,
+		log: silent,
+		eventStream: streamA,
+		holderId: "node_stale_hb_a",
+		reconcileStartup: false,
+	});
+	const coordinatorA = createDurableRunCoordinator({
+		store: storeA,
+		rooms: roomsA,
+		eventStream: streamA,
+		objectStore: objA,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 10_000,
+	});
+	await coordinatorA.ready();
+
+	const storeB = await openPostgresStore(databaseUrl);
+	const streamB = await createPostgresEventStream({
+		databaseUrl,
+		store: storeB,
+		log: silent,
+		nodeId: "node_stale_hb_b",
+	});
+	const objB = createDirectoryObjectStore({ dataDir: sharedDir });
+	const roomsB = await openRooms({
+		dataDir: sharedDir,
+		store: storeB,
+		log: silent,
+		eventStream: streamB,
+		holderId: "node_stale_hb_b",
+		reconcileStartup: false,
+	});
+	const coordinatorB = createDurableRunCoordinator({
+		store: storeB,
+		rooms: roomsB,
+		eventStream: streamB,
+		objectStore: objB,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 10_000,
+	});
+	await coordinatorB.ready();
+
+	t.after(async () => {
+		releasePaused();
+		await coordinatorA.shutdown();
+		await coordinatorB.shutdown();
+		await roomsA.close();
+		await roomsB.close();
+		await objA.close();
+		await objB.close();
+		await streamA.close();
+		await streamB.close();
+		await rawStoreA.close();
+		await storeB.close();
+	});
+
+	const user: User = {
+		id: newId.user(),
+		email: Email.parse("fencedhb@example.com"),
+		displayName: "Fenced HB",
+		isAdmin: true,
+	};
+	await rawStoreA.insertUser(
+		{ user, passwordHash: "unused" },
+		new Date().toISOString(),
+	);
+	const machineId = newId.machine();
+	await rawStoreA.insertMachine(
+		{
+			id: machineId,
+			ownerId: user.id,
+			name: "Fenced-HB-Box",
+			createdAt: new Date().toISOString(),
+		},
+		"hash_fenced_hb",
+	);
+
+	const conn1 = newId.machineConnection();
+	await coordinatorA.heartbeatMachine(machineId, {
+		connectionId: conn1,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		runs: [],
+	});
+
+	const created = await roomsA.create(user, {
+		title: "Stale heartbeat renewal race",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const deliveryId = created.delivery.id;
+
+	const agentId = newId.member();
+	const msgId = newId.message();
+	const runId = newId.run();
+	await roomsA.withRoom(deliveryId, async (room) => {
+		const owner = room.state().members.find((m) => m.kind === "human");
+		assert.ok(owner);
+		await room.append([
+			{
+				kind: "member.joined",
+				member: {
+					id: agentId,
+					kind: "agent",
+					handle: Handle.parse("claude"),
+					displayName: "Claude",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: {
+							kind: "machine",
+							machineId,
+							machineName: "Fenced-HB-Box",
+						},
+					},
+				},
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId: owner.id,
+					body: "@claude fence renewal",
+					mentions: [agentId],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: runId, agentId, triggerMessageId: msgId },
+			},
+		]);
+	});
+
+	const pulled1 = await coordinatorA.pullMachineJobs(
+		machineId,
+		"Fenced-HB-Box",
+		{
+			connectionId: conn1,
+			freeSlots: 1,
+			waitMs: 0,
+		},
+	);
+	assert.equal(pulled1?.jobs.length, 1);
+	const epoch1 = pulled1?.jobs[0]?.epoch ?? 1;
+
+	pauseAliveRenew = true;
+	const staleHbPromise = coordinatorA.heartbeatMachine(machineId, {
+		connectionId: conn1,
+		register: false,
+		runs: [{ runId, epoch: epoch1, phase: "alive" }],
+	});
+	await pausedAtRenew;
+
+	const conn2 = newId.machineConnection();
+	const reg2 = await coordinatorB.heartbeatMachine(machineId, {
+		connectionId: conn2,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		runs: [],
+	});
+	assert.equal(reg2?.replaced, false);
+
+	const afterReg2 = await storeB.durableRun(runId);
+	assert.equal(afterReg2?.status, "waiting");
+	assert.equal(afterReg2?.reranPending, true);
+
+	releasePaused();
+	const staleHbRes = await staleHbPromise;
+	assert.equal(staleHbRes?.replaced, true);
+
+	const afterStaleHb = await storeB.durableRun(runId);
+	assert.equal(afterStaleHb?.status, "waiting");
+	assert.equal(afterStaleHb?.reranPending, true);
+	assert.equal(afterStaleHb?.leaseHolder, conn2);
+
+	const pulled2 = await coordinatorB.pullMachineJobs(
+		machineId,
+		"Fenced-HB-Box",
+		{
+			connectionId: conn2,
+			freeSlots: 1,
+			waitMs: 0,
+		},
+	);
+	assert.equal(pulled2?.jobs.length, 1);
+	assert.equal(pulled2?.jobs[0]?.runId, runId);
+});
+
+test("40. legacy SSE client reconnecting after abrupt gateway failure recovers and reruns omitted run still leased to old connection", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const gatewayA = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const directStore = await openPostgresStore(databaseUrl);
+
+	t.after(async () => {
+		await gatewayA.close();
+		await gatewayB.close();
+		await directStore.close();
+	});
+
+	const ana = await setUpAdmin(gatewayA.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Legacy SSE abrupt crash recovery",
+	});
+	const machine = await createMachine(ana.client, "Legacy-Crash-Box");
+	const legacyHeaders = {
+		[contractHeader]: "1.9.0",
+		authorization: `Bearer ${machine.token}`,
+	};
+
+	const openLegacyStreamOn = async (app: Hono) => {
+		const res = await app.request(machinePaths.jobs, {
+			headers: legacyHeaders,
+		});
+		assert.equal(res.status, 200);
+		const connectionId = res.headers.get(machineConnectionHeader);
+		assert.ok(connectionId);
+		assert.ok(res.body);
+		const reader = res.body.getReader();
+		const decoder = new TextDecoder();
+		const receivedRunIds: string[] = [];
+		let buffer = "";
+		const pump = (async () => {
+			try {
+				for (;;) {
+					const chunk = await reader.read();
+					if (chunk.done) break;
+					buffer += decoder.decode(chunk.value, { stream: true });
+					const lines = buffer.split("\n");
+					buffer = lines.pop() ?? "";
+					for (const line of lines) {
+						if (!line.startsWith("data: ")) continue;
+						const parsed = JSON.parse(line.slice(6)) as {
+							kind?: string;
+							job?: { runId: string };
+						};
+						if (parsed.kind === "job" && parsed.job !== undefined) {
+							receivedRunIds.push(parsed.job.runId);
+						}
+					}
+				}
+			} catch {}
+		})();
+		const close = async () => {
+			await reader.cancel().catch(() => {});
+			await pump;
+		};
+		t.after(close);
+		return { connectionId, receivedRunIds, close };
+	};
+
+	const sse1 = await openLegacyStreamOn(gatewayA.app);
+	await eventually(async () => {
+		const prog1 = await gatewayA.app.request(machinePaths.programs, {
+			method: "POST",
+			headers: { ...legacyHeaders, "content-type": "application/json" },
+			body: JSON.stringify({
+				connectionId: sse1.connectionId,
+				programs: readyReport(),
+			}),
+		});
+		return prog1.status === 204;
+	}, "sse1 reports programs");
+
+	await addAgent(ana.client, delivery.id, "oldbot", {
+		kind: "machine",
+		machineId: machine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(ana.client, delivery.id, "@oldbot survive abrupt crash");
+
+	await eventually(
+		() => sse1.receivedRunIds.length === 1,
+		"sse1 received initial job",
+	);
+	const runId = RunId.parse(sse1.receivedRunIds[0]);
+	const leasedBefore = await directStore.durableRun(runId);
+	assert.equal(leasedBefore?.status, "leased");
+	assert.equal(leasedBefore?.leaseHolder, sse1.connectionId);
+
+	const sse2 = await openLegacyStreamOn(gatewayB.app);
+	await eventually(async () => {
+		const prog2 = await gatewayB.app.request(machinePaths.programs, {
+			method: "POST",
+			headers: { ...legacyHeaders, "content-type": "application/json" },
+			body: JSON.stringify({
+				connectionId: sse2.connectionId,
+				programs: readyReport(),
+			}),
+		});
+		return prog2.status === 204;
+	}, "sse2 reports programs");
+
+	await eventually(
+		() => sse2.receivedRunIds.includes(runId),
+		"sse2 received recovered job without waiting for 75s legacy lease expiry",
+	);
+
+	const resFinish = await gatewayB.app.request(machinePaths.result(runId), {
+		method: "POST",
+		headers: { ...legacyHeaders, "content-type": "application/json" },
+		body: JSON.stringify({
+			kind: "replied",
+			reply: "recovered cleanly on sse2",
+		}),
+	});
+	assert.equal(resFinish.status, 204);
+
+	const events = await directStore.eventsAfter(delivery.id, 0);
+	assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+});
