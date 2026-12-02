@@ -3764,3 +3764,357 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 	const [postRes] = await Promise.all([postPromise, coldOpenPromise]);
 	assert.equal(postRes.status, 201);
 });
+
+test("31. multi-job pull delayed past holdMs while assembling a second job is not released as dropped by a concurrent cross-gateway heartbeat", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	let clock = Date.parse("2026-07-01T00:00:00.000Z");
+
+	const setupNode = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const setupServer = await listen(setupNode.app);
+	const ana = await setUpAdmin(setupNode.app);
+	const client = clientAt(setupServer.url, ana.client.cookie);
+	const delivery1 = await createDelivery(client, { title: "Room One" });
+	const delivery2 = await createDelivery(client, { title: "Room Two" });
+	const createdMachine = await createMachine(client, "Multi-Room Box");
+
+	const conn = newId.machineConnection();
+	const machineHeaders = {
+		[contractHeader]: String(contractVersion.machine),
+		authorization: `Bearer ${createdMachine.token}`,
+		"content-type": "application/json",
+	};
+	await setupNode.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers: machineHeaders,
+		body: JSON.stringify({
+			connectionId: conn,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	await addAgent(client, delivery1.id, "bot1", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await addAgent(client, delivery2.id, "bot2", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(client, delivery1.id, "@bot1 first job");
+	await say(client, delivery2.id, "@bot2 second job");
+	await setupNode.close();
+	setupServer.close();
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	const streamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: silent,
+		nodeId: "pull-node-a",
+	});
+	const streamB = await createPostgresEventStream({
+		databaseUrl,
+		store: storeB,
+		log: silent,
+		nodeId: "hb-node-b",
+	});
+	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
+	const objectsB = createDirectoryObjectStore({ dataDir: sharedDir });
+	const roomsA = await openRooms({
+		dataDir: sharedDir,
+		store: storeA,
+		eventStream: streamA,
+		log: silent,
+		holderId: "pull-node-a",
+		evictSweepMs: 0,
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const roomsB = await openRooms({
+		dataDir: sharedDir,
+		store: storeB,
+		eventStream: streamB,
+		log: silent,
+		holderId: "hb-node-b",
+		evictSweepMs: 0,
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const coordinatorA = createDurableRunCoordinator({
+		store: storeA,
+		rooms: roomsA,
+		eventStream: streamA,
+		objectStore: objectsA,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		now: () => clock,
+	});
+	const coordinatorB = createDurableRunCoordinator({
+		store: storeB,
+		rooms: roomsB,
+		eventStream: streamB,
+		objectStore: objectsB,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		now: () => clock,
+	});
+
+	t.after(async () => {
+		await coordinatorA.shutdown();
+		await coordinatorB.shutdown();
+		await roomsA.close();
+		await roomsB.close();
+		await streamA.close();
+		await streamB.close();
+		await objectsA.close();
+		await objectsB.close();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	await coordinatorA.ready();
+	await coordinatorB.ready();
+	await coordinatorA.drainOutboxOnce();
+	await storeA.heartbeatMachine({
+		id: createdMachine.machine.id,
+		connectionId: conn,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		at: new Date(clock).toISOString(),
+	});
+
+	const blockingLease = await storeB.acquireRoomLease(
+		delivery2.id,
+		"contending-holder",
+		new Date(clock).toISOString(),
+		new Date(clock + 60_000).toISOString(),
+	);
+	assert.ok(blockingLease);
+
+	const pullPromise = coordinatorA.pullMachineJobs(
+		createdMachine.machine.id,
+		createdMachine.machine.name,
+		{ connectionId: conn, freeSlots: 2, waitMs: 0 },
+	);
+
+	await eventually(async () => {
+		const runs = await storeB.durableRunsOfMachine(createdMachine.machine.id);
+		return runs.some((run) => run.startedAt !== null);
+	}, "first job finished room start preparation while second job waits on room lease");
+
+	clock += 8_000;
+	const hbRes = await coordinatorB.heartbeatMachine(createdMachine.machine.id, {
+		connectionId: conn,
+		register: false,
+		runs: [],
+	});
+	assert.equal(hbRes?.replaced, false);
+
+	await storeB.releaseRoomLease(
+		delivery2.id,
+		"contending-holder",
+		blockingLease.epoch,
+	);
+
+	const pulled = await pullPromise;
+	assert.ok(pulled);
+	assert.equal(pulled.jobs.length, 2);
+
+	const secondPull = await coordinatorA.pullMachineJobs(
+		createdMachine.machine.id,
+		createdMachine.machine.name,
+		{ connectionId: conn, freeSlots: 2, waitMs: 0 },
+	);
+	assert.ok(secondPull);
+	assert.deepEqual(secondPull.jobs, []);
+});
+
+test("32. concurrent cross-gateway image deletion and postMessage never commit a message pointing to deleted object bytes", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const s3Config = {
+		endpoint: s3.endpoint,
+		publicEndpoint: s3.endpoint,
+		bucket: s3.bucket,
+		region: s3.region,
+		accessKeyId: s3.accessKeyId,
+		secretAccessKey: s3.secretAccessKey,
+	};
+
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+			s3: s3Config,
+		},
+	});
+	const serverB = await listen(gatewayB.app);
+	t.after(async () => {
+		await gatewayB.close();
+		serverB.close();
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gatewayB.app);
+	const clientB = clientAt(serverB.url, ana.client.cookie);
+	const delivery = await createDelivery(clientB, {
+		title: "Image delete race",
+	});
+
+	const uploadRes = await clientB.post(paths.createImageUpload(delivery.id), {
+		name: "race.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	assert.equal(uploadRes.status, 201);
+	const created = CreatedImageUpload.parse(await json(uploadRes));
+	assert.ok(created.upload);
+	const putRes = await fetch(created.upload.url, {
+		method: "PUT",
+		headers: created.upload.headers,
+		body: tinyPng,
+	});
+	assert.equal(putRes.status, 200);
+	const completeRes = await clientB.post(
+		paths.completeImageUpload(delivery.id, created.image.id),
+	);
+	assert.equal(completeRes.status, 200);
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const streamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: silent,
+		nodeId: "image-post-a",
+	});
+	const objectsA = await createS3ObjectStore(s3Config);
+
+	let deleteAfterReadClaim = false;
+	let deleteResponseStatus = 0;
+	const racingStoreA = new Proxy(storeA, {
+		get(target, prop, receiver) {
+			if (prop === "imageClaim") {
+				return async (
+					delId: typeof delivery.id,
+					imgId: typeof created.image.id,
+				) => {
+					const row = await target.imageClaim(delId, imgId);
+					if (deleteAfterReadClaim && imgId === created.image.id) {
+						deleteAfterReadClaim = false;
+						const delRes = await clientB.delete(
+							paths.deleteImage(delivery.id, created.image.id),
+						);
+						deleteResponseStatus = delRes.status;
+					}
+					return row;
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+
+	const roomsA = await openRooms({
+		dataDir: sharedDir,
+		store: racingStoreA,
+		eventStream: streamA,
+		log: silent,
+		holderId: "image-post-a",
+		evictSweepMs: 0,
+		reconcileStartup: false,
+	});
+	const coordinatorA = createDurableRunCoordinator({
+		store: racingStoreA,
+		rooms: roomsA,
+		eventStream: streamA,
+		objectStore: objectsA,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+	});
+	const sessionsA = createSessions({
+		store: racingStoreA,
+		secure: false,
+		signIns: undefined,
+		eventStream: streamA,
+	});
+	const appA = new Hono();
+	const servicesA = {
+		store: racingStoreA,
+		rooms: roomsA,
+		sessions: sessionsA,
+		coordinator: coordinatorA,
+		eventStream: streamA,
+		objectStore: objectsA,
+		passwords: createPasswords({ concurrency: 2, queue: 8 }),
+		throttle: createThrottle({ firstDelayMs: 10, maxDelayMs: 50 }),
+		setupCode: undefined,
+		heartbeatMs: 25_000,
+		log: silent,
+		closing: new AbortController().signal,
+		localComputer: undefined,
+	};
+	accountRoutes(appA, servicesA);
+	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
+	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	addMachineRoutes(appA, servicesA);
+	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	const serverA = await listen(appA);
+	const clientA = clientAt(serverA.url, ana.client.cookie);
+
+	t.after(async () => {
+		sessionsA.close();
+		await coordinatorA.shutdown();
+		await roomsA.close();
+		await streamA.close();
+		await objectsA.close();
+		await storeA.close();
+		serverA.close();
+	});
+
+	await coordinatorA.ready();
+
+	deleteAfterReadClaim = true;
+	const postRes = await clientA.post(paths.messages(delivery.id), {
+		body: "Look at this attachment",
+		images: [created.image.id],
+	});
+
+	if (postRes.status === 201) {
+		assert.equal(deleteResponseStatus, 409);
+		const readImg = await fetch(
+			new URL(paths.image(delivery.id, created.image.id), serverB.url),
+			{
+				headers: { cookie: ana.client.cookie },
+				redirect: "follow",
+			},
+		);
+		assert.equal(readImg.status, 200);
+		assert.deepEqual(Buffer.from(await readImg.arrayBuffer()), tinyPng);
+	} else {
+		assert.equal(postRes.status, 404);
+		assert.equal(deleteResponseStatus, 204);
+	}
+});

@@ -775,7 +775,23 @@ export const deliveryRoutes = (
 				await objectStore.deleteObject(outcome.objectKey).catch(() => {});
 				return c.body(null, 204);
 			}
-			removeImage(dataDir, delivery.id, imageId.data);
+			const legacyBound = await rooms.withRoom(delivery.id, (room) =>
+				room.transaction(async () => {
+					if (referencedImageIds(room.state()).has(imageId.data)) {
+						return true;
+					}
+					removeImage(dataDir, delivery.id, imageId.data);
+					return false;
+				}),
+			);
+			if (legacyBound === true) {
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					"That image is already part of a message.",
+				);
+			}
 			return c.body(null, 204);
 		}),
 	);
@@ -840,24 +856,44 @@ export const deliveryRoutes = (
 								if (claim.status === "committed" || claim.messageId !== null) {
 									throw new PostRefused("bound");
 								}
+								const nowIso = new Date().toISOString();
 								if (
 									claim.status !== "staged" ||
 									(claim.expiresAt !== null &&
-										Date.parse(claim.expiresAt) <= Date.now())
+										Date.parse(claim.expiresAt) <= Date.parse(nowIso))
 								) {
+									throw new PostRefused("missing");
+								}
+								const boundClaim = await store.bindImageClaimToMessage({
+									deliveryId: room.delivery.id,
+									imageId: claim.id,
+									messageId: id,
+									nowIso,
+								});
+								if (boundClaim === undefined) {
+									const after = await store.imageClaim(
+										room.delivery.id,
+										imageId,
+									);
+									if (
+										after !== undefined &&
+										(after.status === "committed" || after.messageId !== null)
+									) {
+										throw new PostRefused("bound");
+									}
 									throw new PostRefused("missing");
 								}
 								images.push(
 									MessageImage.parse({
-										id: claim.id,
-										name: claim.name,
-										mediaType: claim.mediaType,
-										bytes: claim.bytes,
+										id: boundClaim.id,
+										name: boundClaim.name,
+										mediaType: boundClaim.mediaType,
+										bytes: boundClaim.bytes,
 									}),
 								);
 								toPromote.push({
-									imageId: claim.id,
-									stagingKey: claim.objectKey,
+									imageId: boundClaim.id,
+									stagingKey: boundClaim.objectKey,
 								});
 								continue;
 							}

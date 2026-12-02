@@ -104,6 +104,7 @@ CREATE TABLE durable_runs (
 	grace_deadline text,
 	cancel_requested boolean NOT NULL,
 	started_at text,
+	dispatched_at text,
 	reran_pending boolean NOT NULL,
 	seen_context_json text,
 	job_json text,

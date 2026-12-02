@@ -1236,6 +1236,7 @@ export const createDurableRunCoordinator = ({
 		connectionId: MachineConnectionId,
 		freeSlots: number,
 		maxResponseChars?: number,
+		signal?: AbortSignal,
 	): Promise<{
 		replaced: boolean;
 		jobs: MachineJob[];
@@ -1404,6 +1405,42 @@ export const createDurableRunCoordinator = ({
 					const jobChars = JSON.stringify(startedJob).length;
 					usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
 					jobs.push(startedJob);
+				}
+			}
+		}
+
+		if (maxResponseChars !== undefined && jobs.length > 0 && !signal?.aborted) {
+			const dispatchMs = now();
+			const dispatchIso = new Date(dispatchMs).toISOString();
+			const dispatchedIds = await store.markMachineRunsDispatched({
+				runs: jobs.map((job) => ({
+					runId: job.runId,
+					epoch: job.epoch ?? 0,
+				})),
+				connectionId,
+				dispatchedAt: dispatchIso,
+				leaseExpiresAt: new Date(dispatchMs + ttlMs).toISOString(),
+			});
+			for (let idx = jobs.length - 1; idx >= 0; idx -= 1) {
+				const candidateJob = jobs[idx];
+				if (candidateJob === undefined || dispatchedIds.has(candidateJob.runId))
+					continue;
+				jobs.splice(idx, 1);
+				const latest = await store.durableRun(candidateJob.runId);
+				if (latest?.cancelRequested) {
+					await settleRunOutcome(latest, { kind: "aborted" });
+				} else if (
+					latest !== undefined &&
+					latest.status === "leased" &&
+					latest.leaseHolder === connectionId &&
+					latest.leaseEpoch === candidateJob.epoch
+				) {
+					await store.releaseDroppedMachineRun({
+						runId: latest.id,
+						epoch: latest.leaseEpoch,
+						connectionId,
+						updatedAt: dispatchIso,
+					});
 				}
 			}
 		}
@@ -2170,7 +2207,8 @@ export const createDurableRunCoordinator = ({
 						run.status !== "leased" ||
 						run.leaseHolder !== body.connectionId ||
 						run.startedAt === null ||
-						nowMs - Date.parse(run.startedAt) < holdMs
+						run.dispatchedAt === null ||
+						nowMs - Date.parse(run.dispatchedAt) < holdMs
 					) {
 						continue;
 					}
@@ -2320,6 +2358,7 @@ export const createDurableRunCoordinator = ({
 					body.connectionId,
 					body.freeSlots,
 					maxPullBatchChars,
+					signal,
 				);
 			});
 			if (first === null) return undefined;
@@ -2401,6 +2440,7 @@ export const createDurableRunCoordinator = ({
 						body.connectionId,
 						body.freeSlots,
 						maxPullBatchChars,
+						signal,
 					)) ?? undefined
 				);
 			});
@@ -2564,65 +2604,71 @@ export const createDurableRunCoordinator = ({
 			return async () => {
 				stopPump.abort();
 				legacyStreams.delete(connectionId);
-				const nowDisconnectMs = now();
-				const nowDisconnectIso = new Date(nowDisconnectMs).toISOString();
-				const disconnected = await store.disconnectMachineSession({
-					id: machineId,
-					connectionId,
-					at: nowDisconnectIso,
-					graceMs,
-					anchorAtDisconnect: true,
-				});
-				if (disconnected === undefined) return;
-				const runs = await store.durableRunsOfMachine(machineId);
-				for (const run of runs) {
-					if (run.leaseHolder !== connectionId) continue;
-					if (disconnected.intentional) {
-						await settleRunOutcome(run, { kind: "aborted" });
-					} else if (
-						run.status === "leased" &&
-						disconnected.graceUntil !== null
-					) {
-						await store.renewDurableRunLease({
-							runId: run.id,
-							epoch: run.leaseEpoch,
-							leaseExpiresAt: null,
-							status: "waiting",
-							graceSince: nowDisconnectIso,
-							graceDeadline: disconnected.graceUntil,
-							updatedAt: nowDisconnectIso,
-						});
-						await rooms.withRoom(run.deliveryId, (room) =>
-							room.append((state) =>
-								state.runs.get(run.id)?.status.kind === "waiting" ||
-								state.runs.get(run.id)?.status.kind === "finished"
-									? []
-									: [
-											{
-												kind: "run.waiting",
-												runId: run.id,
-												since: nowDisconnectIso,
-												deadline: disconnected.graceUntil ?? nowDisconnectIso,
-											},
-										],
-							),
-						);
-					} else if (
-						run.status === "settling" &&
-						run.graceDeadline === null &&
-						disconnected.graceUntil !== null
-					) {
-						await store.renewDurableRunLease({
-							runId: run.id,
-							epoch: run.leaseEpoch,
-							leaseExpiresAt: null,
-							status: "settling",
-							graceSince: run.graceSince ?? nowDisconnectIso,
-							graceDeadline: disconnected.graceUntil,
-							updatedAt: nowDisconnectIso,
-						});
+				if (stopping) return;
+				const work = (async () => {
+					const nowDisconnectMs = now();
+					const nowDisconnectIso = new Date(nowDisconnectMs).toISOString();
+					const disconnected = await store.disconnectMachineSession({
+						id: machineId,
+						connectionId,
+						at: nowDisconnectIso,
+						graceMs,
+						anchorAtDisconnect: true,
+					});
+					if (disconnected === undefined || stopping) return;
+					const runs = await store.durableRunsOfMachine(machineId);
+					for (const run of runs) {
+						if (stopping) break;
+						if (run.leaseHolder !== connectionId) continue;
+						if (disconnected.intentional) {
+							await settleRunOutcome(run, { kind: "aborted" });
+						} else if (
+							run.status === "leased" &&
+							disconnected.graceUntil !== null
+						) {
+							await store.renewDurableRunLease({
+								runId: run.id,
+								epoch: run.leaseEpoch,
+								leaseExpiresAt: null,
+								status: "waiting",
+								graceSince: nowDisconnectIso,
+								graceDeadline: disconnected.graceUntil,
+								updatedAt: nowDisconnectIso,
+							});
+							await rooms.withRoom(run.deliveryId, (room) =>
+								room.append((state) =>
+									state.runs.get(run.id)?.status.kind === "waiting" ||
+									state.runs.get(run.id)?.status.kind === "finished"
+										? []
+										: [
+												{
+													kind: "run.waiting",
+													runId: run.id,
+													since: nowDisconnectIso,
+													deadline: disconnected.graceUntil ?? nowDisconnectIso,
+												},
+											],
+								),
+							);
+						} else if (
+							run.status === "settling" &&
+							run.graceDeadline === null &&
+							disconnected.graceUntil !== null
+						) {
+							await store.renewDurableRunLease({
+								runId: run.id,
+								epoch: run.leaseEpoch,
+								leaseExpiresAt: null,
+								status: "settling",
+								graceSince: run.graceSince ?? nowDisconnectIso,
+								graceDeadline: disconnected.graceUntil,
+								updatedAt: nowDisconnectIso,
+							});
+						}
 					}
-				}
+				})();
+				activeControlWork.add(work);
+				await work.finally(() => activeControlWork.delete(work));
 			};
 		},
 		touchLegacyStream: async (machineId, connectionId) => {

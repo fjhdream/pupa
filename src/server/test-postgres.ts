@@ -155,13 +155,13 @@ const copiedTables = [
 	{
 		name: "outbox",
 		columns:
-			"id, topic, delivery_id, payload, created_at, claimed_by, claimed_until, processed_at, row_id",
+			"id, topic, delivery_id, payload, created_at, run_id, agent_id, event_seq, claimed_by, claimed_until, processed_at, row_id",
 		identity: true,
 	},
 	{
 		name: "durable_runs",
 		columns:
-			"id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at, row_id",
+			"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at, row_id",
 		identity: true,
 	},
 ] as const;

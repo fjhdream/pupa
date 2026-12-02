@@ -192,6 +192,7 @@ export type DurableRunRecord = {
 	graceDeadline: string | null;
 	cancelRequested: boolean;
 	startedAt: string | null;
+	dispatchedAt: string | null;
 	reranPending: boolean;
 	seenContext: SharedContext | undefined;
 	job: MachineJob | undefined;
@@ -463,6 +464,7 @@ const DurableRunRow = z
 		grace_deadline: z.string().nullable(),
 		cancel_requested: SqlBoolean,
 		started_at: z.string().nullable(),
+		dispatched_at: z.string().nullable(),
 		reran_pending: SqlBoolean,
 		seen_context_json: z.string().nullable(),
 		job_json: z.string().nullable(),
@@ -495,6 +497,7 @@ const DurableRunRow = z
 			graceDeadline: row.grace_deadline,
 			cancelRequested: row.cancel_requested,
 			startedAt: row.started_at,
+			dispatchedAt: row.dispatched_at,
 			reranPending: row.reran_pending,
 			seenContext:
 				row.seen_context_json === null
@@ -653,6 +656,12 @@ export type Store = {
 		deliveryId: DeliveryId,
 		imageId: ImageId,
 	): Promise<ImageClaimRecord | undefined>;
+	bindImageClaimToMessage(input: {
+		deliveryId: DeliveryId;
+		imageId: ImageId;
+		messageId: MessageId;
+		nowIso: string;
+	}): Promise<ImageClaimRecord | undefined>;
 	deleteUnboundImageClaim(
 		deliveryId: DeliveryId,
 		imageId: ImageId,
@@ -776,6 +785,12 @@ export type Store = {
 		job?: MachineJob;
 		updatedAt: string;
 	}): Promise<boolean>;
+	markMachineRunsDispatched(input: {
+		runs: readonly { runId: RunId; epoch: number }[];
+		connectionId: string;
+		dispatchedAt: string;
+		leaseExpiresAt: string;
+	}): Promise<Set<RunId>>;
 	renewDurableRunLease(input: {
 		runId: RunId;
 		epoch: number;
@@ -890,7 +905,7 @@ const machineStateColumns =
 	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry";
 
 const durableRunColumns =
-	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
+	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
 
 const completingLeaseExpired = (
 	objectKey: string,
@@ -1508,6 +1523,19 @@ export const storeOver = (database: Database): Store => {
 				[deliveryId, imageId],
 				(row) => ImageClaimRow.parse(row),
 			),
+		bindImageClaimToMessage: ({ deliveryId, imageId, messageId, nowIso }) =>
+			one(
+				`UPDATE image_claims
+				SET status = 'committed', expires_at = NULL, message_id = $3
+				WHERE delivery_id = $1
+				  AND id = $2
+				  AND status = 'staged'
+				  AND message_id IS NULL
+				  AND (expires_at IS NULL OR expires_at > $4)
+				RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
+				[deliveryId, imageId, messageId, nowIso],
+				(row) => ImageClaimRow.parse(row),
+			),
 		deleteUnboundImageClaim: async (deliveryId, imageId) =>
 			transaction(deliveryId, async () => {
 				const bound = await one(
@@ -1518,14 +1546,38 @@ export const storeOver = (database: Database): Store => {
 				if (bound !== undefined) return { kind: "bound" as const };
 				const deleted = await one(
 					`DELETE FROM image_claims
-					WHERE delivery_id = $1 AND id = $2 AND status != 'committed'
+					WHERE delivery_id = $1 AND id = $2 AND status != 'committed' AND message_id IS NULL
 					RETURNING object_key`,
 					[deliveryId, imageId],
 					(row) => z.object({ object_key: z.string() }).parse(row).object_key,
 				);
-				return deleted === undefined
-					? { kind: "missing" as const }
-					: { kind: "deleted" as const, objectKey: deleted };
+				if (deleted !== undefined) {
+					return { kind: "deleted" as const, objectKey: deleted };
+				}
+				const recheckBound = await one(
+					"SELECT image_id FROM room_image_refs WHERE delivery_id = $1 AND image_id = $2",
+					[deliveryId, imageId],
+					(row) => z.object({ image_id: ImageId }).parse(row).image_id,
+				);
+				if (recheckBound !== undefined) return { kind: "bound" as const };
+				const claim = await one(
+					"SELECT status, message_id FROM image_claims WHERE delivery_id = $1 AND id = $2",
+					[deliveryId, imageId],
+					(row) =>
+						z
+							.object({
+								status: z.string(),
+								message_id: z.string().nullable(),
+							})
+							.parse(row),
+				);
+				if (
+					claim !== undefined &&
+					(claim.status === "committed" || claim.message_id !== null)
+				) {
+					return { kind: "bound" as const };
+				}
+				return { kind: "missing" as const };
 			}),
 		expiredImageClaims: (nowIso, limit) =>
 			many(
@@ -1809,12 +1861,12 @@ export const storeOver = (database: Database): Store => {
 				`INSERT INTO durable_runs (
 					id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
 					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
-					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
+					grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending,
 					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
 				) VALUES (
 					$1, $2, $3, $4, $15, $5, $6, $7,
 					$8, $9, 'queued', NULL, 0, NULL,
-					NULL, NULL, $10, NULL, $11,
+					NULL, NULL, $10, NULL, NULL, $11,
 					NULL, NULL, $12, $13, $14, $14
 				)
 				ON CONFLICT (id) DO NOTHING`,
@@ -1850,12 +1902,12 @@ export const storeOver = (database: Database): Store => {
 				`INSERT INTO durable_runs (
 					id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
 					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
-					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
+					grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending,
 					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
 				) VALUES (
 					$1, $2, $3, $4, $16, $5, $6, $7,
 					$8, $9, 'finished', NULL, 0, NULL,
-					NULL, NULL, $10, NULL, $11,
+					NULL, NULL, $10, NULL, NULL, $11,
 					NULL, NULL, $12, $13, $14, $15
 				)
 				ON CONFLICT (id) DO UPDATE SET
@@ -1953,6 +2005,7 @@ export const storeOver = (database: Database): Store => {
 						lease_holder = $2,
 						lease_epoch = lease_epoch + 1,
 						lease_expires_at = $3,
+						dispatched_at = NULL,
 						updated_at = $4
 					WHERE id = $1
 					  AND host_kind = 'server'
@@ -2095,6 +2148,7 @@ export const storeOver = (database: Database): Store => {
 						lease_holder = $2,
 						lease_epoch = lease_epoch + 1,
 						lease_expires_at = $3,
+						dispatched_at = NULL,
 						updated_at = $4
 					WHERE id = $1
 					  AND host_kind = 'machine'
@@ -2240,6 +2294,44 @@ export const storeOver = (database: Database): Store => {
 							connectionId,
 						],
 			),
+		markMachineRunsDispatched: async ({
+			runs,
+			connectionId,
+			dispatchedAt,
+			leaseExpiresAt,
+		}) => {
+			const dispatched = new Set<RunId>();
+			for (const item of runs) {
+				const ok = await changed(
+					`UPDATE durable_runs
+					SET dispatched_at = $3,
+						lease_expires_at = $4,
+						updated_at = $3
+					WHERE id = $1
+					  AND lease_epoch = $2
+					  AND lease_holder = $5
+					  AND status = 'leased'
+					  AND cancel_requested = $6
+					  AND EXISTS (
+						SELECT 1 FROM machines current_machine
+						WHERE current_machine.id = durable_runs.machine_id
+						  AND current_machine.revoked_at IS NULL
+						  AND current_machine.intentional_stop = $6
+						  AND current_machine.connection_id = $5
+					  )`,
+					[
+						item.runId,
+						item.epoch,
+						dispatchedAt,
+						leaseExpiresAt,
+						connectionId,
+						false,
+					],
+				);
+				if (ok) dispatched.add(item.runId);
+			}
+			return dispatched;
+		},
 		renewDurableRunLease: ({
 			runId,
 			epoch,
@@ -2315,6 +2407,7 @@ export const storeOver = (database: Database): Store => {
 					lease_holder = NULL,
 					lease_expires_at = NULL,
 					started_at = NULL,
+					dispatched_at = NULL,
 					job_json = NULL,
 					updated_at = $4
 				WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased'`,
