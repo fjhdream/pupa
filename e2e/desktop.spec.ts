@@ -1,9 +1,12 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -23,6 +26,14 @@ import {
 } from "@playwright/test";
 import { z } from "zod";
 import { paths } from "../packages/contract/src/web-api.ts";
+import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
+import { updateMenuId } from "../src/desktop/menu-template.ts";
+import {
+	ReleaseArch,
+	type ReleaseManifest,
+	releaseArchiveName,
+	releaseManifestName,
+} from "../src/desktop/release.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
@@ -1347,4 +1358,182 @@ test.describe("a service address", () => {
 		await expect(earlierDelivery(third.page)).toBeVisible();
 		await quit(third);
 	});
+});
+
+test("background update check stages a signed release and Pupa -> 重启以更新 swaps the bundle on exit", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-update-"));
+	const profile = createProfile("pupa-desktop-e2e-update-profile-");
+	const arch = ReleaseArch.parse(process.arch);
+	const archiveName = releaseArchiveName("0.2.0", arch);
+
+	const writeBundle = (bundlePath: string, version: string) => {
+		const contents = join(bundlePath, "Contents");
+		const macOs = join(contents, "MacOS");
+		const resources = join(contents, "Resources");
+		mkdirSync(macOs, { recursive: true });
+		mkdirSync(resources, { recursive: true });
+		writeFileSync(
+			join(macOs, desktopIdentity.executable),
+			`#!/bin/sh\necho "${version}"\n`,
+			{ mode: 0o755 },
+		);
+		writeFileSync(join(resources, "version.txt"), version);
+		writeFileSync(
+			join(contents, "Info.plist"),
+			[
+				'<?xml version="1.0" encoding="UTF-8"?>',
+				'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+				'<plist version="1.0"><dict></dict></plist>',
+			].join("\n"),
+		);
+		for (const [key, value] of Object.entries(bundleInfo(version))) {
+			execFileSync("plutil", [
+				"-replace",
+				key,
+				"-string",
+				value,
+				join(contents, "Info.plist"),
+			]);
+		}
+		execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundlePath]);
+	};
+
+	const appsDir = join(dir, "Applications");
+	const targetBundle = join(appsDir, "Pupa.app");
+	writeBundle(targetBundle, "0.1.5");
+
+	const releaseBuildDir = join(dir, "release-build");
+	const releaseBundle = join(releaseBuildDir, "Pupa.app");
+	writeBundle(releaseBundle, "0.2.0");
+	const zipPath = join(releaseBuildDir, archiveName);
+	execFileSync(
+		"ditto",
+		["-c", "-k", "--sequesterRsrc", "--keepParent", "Pupa.app", zipPath],
+		{ cwd: releaseBuildDir },
+	);
+	const zipBytes = readFileSync(zipPath);
+	const zipSha256 = createHash("sha256").update(zipBytes).digest("hex");
+	const manifest: ReleaseManifest = {
+		version: "0.2.0",
+		assets: {
+			[`darwin-${arch}`]: {
+				name: archiveName,
+				sha256: zipSha256,
+				size: zipBytes.length,
+			},
+		},
+	};
+	const manifestBytes = Buffer.from(`${JSON.stringify(manifest)}\n`);
+
+	const binDir = join(dir, "bin");
+	const openedPath = join(dir, "opened.txt");
+	mkdirSync(binDir, { recursive: true });
+	writeFileSync(
+		join(binDir, "open"),
+		`#!/bin/sh\nprintf '%s' "$1" > ${JSON.stringify(openedPath)}\n`,
+		{ mode: 0o755 },
+	);
+
+	let serverOrigin = "";
+	const releaseServer = createServer((req, res) => {
+		if (req.url === "/releases/latest") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					tag_name: "v0.2.0",
+					draft: false,
+					assets: [
+						{
+							name: releaseManifestName,
+							url: `${serverOrigin}/assets/manifest`,
+							browser_download_url: `${serverOrigin}/download/manifest`,
+							size: manifestBytes.length,
+						},
+						{
+							name: archiveName,
+							url: `${serverOrigin}/assets/zip`,
+							browser_download_url: `${serverOrigin}/download/zip`,
+							size: zipBytes.length,
+							digest: `sha256:${zipSha256}`,
+						},
+					],
+				}),
+			);
+			return;
+		}
+		if (req.url === "/download/manifest") {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(manifestBytes);
+			return;
+		}
+		if (req.url === "/download/zip") {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			res.end(zipBytes);
+			return;
+		}
+		res.writeHead(404).end();
+	});
+	await new Promise<void>((resolve) => {
+		releaseServer.listen(0, "127.0.0.1", () => resolve());
+	});
+	const address = releaseServer.address();
+	if (address === null || typeof address === "string") {
+		throw new Error("release server has no port");
+	}
+	serverOrigin = `http://127.0.0.1:${address.port}`;
+
+	let started: Launched | undefined;
+	try {
+		const app = await _electron.launch({
+			args: launchArgs(profile),
+			colorScheme: null,
+			env: {
+				...launchEnv(),
+				PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+				PUPA_E2E_UPDATE_BUNDLE: targetBundle,
+				PUPA_UPDATE_URL: `${serverOrigin}/releases/latest`,
+			},
+		});
+		started = { app, child: app.process() };
+		const page = await pickOffline(app);
+		await expectSignedInHere(page);
+
+		const updateLabel = () =>
+			app.evaluate(({ Menu }, id) => {
+				const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+				return item ? { label: item.label, enabled: item.enabled } : undefined;
+			}, updateMenuId);
+
+		await expect.poll(updateLabel).toEqual({
+			label: "重启以更新到 v0.2.0",
+			enabled: true,
+		});
+
+		const exited = once(started.child, "exit");
+		await choose(started, updateMenuId);
+		expect(await exited).toEqual([0, null]);
+
+		await expect
+			.poll(() => {
+				try {
+					return readFileSync(
+						join(targetBundle, "Contents", "Resources", "version.txt"),
+						"utf8",
+					);
+				} catch {
+					return "";
+				}
+			})
+			.toBe("0.2.0");
+		await expect
+			.poll(() =>
+				existsSync(openedPath) ? readFileSync(openedPath, "utf8") : "",
+			)
+			.toBe(realpathSync(targetBundle));
+	} finally {
+		if (started !== undefined) await close(started);
+		await new Promise<void>((resolve) => releaseServer.close(() => resolve()));
+		await removeProfile(profile);
+		await rm(dir, { recursive: true, force: true, maxRetries: 25 });
+	}
 });
