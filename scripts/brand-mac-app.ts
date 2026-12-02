@@ -1,5 +1,5 @@
 import { execFileSync, type StdioOptions } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 
@@ -17,7 +17,11 @@ export const electronAppBundle = (electronExecutable: string) =>
 export const electronPackageJson = (electronExecutable: string) =>
 	resolve(electronExecutable, "../../../../../package.json");
 
-const writeIcon = (drawing: string, icns: string, scratch: string) => {
+export const writeMacAppIcon = (
+	drawing: string,
+	icns: string,
+	scratch: string,
+) => {
 	const iconset = join(scratch, "pupa.iconset");
 	mkdirSync(iconset, { recursive: true });
 	for (const size of [16, 32, 128, 256, 512]) {
@@ -53,7 +57,12 @@ export const copyElectronApp = (electronExecutable: string, bundle: string) => {
 
 export const brandMacApp = (
 	bundle: string,
-	options: { version: string; drawing: string; scratch: string },
+	options: {
+		version: string;
+		drawing: string;
+		scratch: string;
+		icnsPath?: string;
+	},
 ) => {
 	const contents = join(bundle, "Contents");
 	const resources = join(contents, "Resources");
@@ -63,18 +72,29 @@ export const brandMacApp = (
 		renameSync(stockExecutable, join(macOs, desktopIdentity.executable));
 	}
 	rmSync(join(resources, stockIcon), { force: true });
-	writeIcon(
-		options.drawing,
-		join(resources, desktopIdentity.iconFile),
-		options.scratch,
-	);
+	const targetIcon = join(resources, desktopIdentity.iconFile);
+	if (options.icnsPath !== undefined) {
+		cpSync(options.icnsPath, targetIcon);
+	} else {
+		writeMacAppIcon(options.drawing, targetIcon, options.scratch);
+	}
 	const plist = join(contents, "Info.plist");
 	for (const [key, value] of Object.entries(bundleInfo(options.version))) {
 		run("plutil", ["-replace", key, "-string", value, plist]);
 	}
 };
 
-export const signMacApp = (bundle: string) => {
-	run("codesign", ["--force", "--deep", "--sign", "-", bundle]);
+export const resolveCodesignIdentity = (
+	env: NodeJS.ProcessEnv = process.env,
+): string => {
+	const configured = env.PUPA_CODESIGN_IDENTITY?.trim() ?? "";
+	return configured === "" ? "-" : configured;
+};
+
+export const signMacApp = (
+	bundle: string,
+	identity: string = resolveCodesignIdentity(),
+) => {
+	run("codesign", ["--force", "--deep", "--sign", identity, bundle]);
 	run("codesign", ["--verify", "--deep", "--strict", bundle]);
 };

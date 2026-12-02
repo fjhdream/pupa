@@ -192,7 +192,17 @@ pnpm app
 pnpm app:pack
 ```
 
-产物是 `dist/desktop/Pupa.app`。再次打包会替换它。它只做了临时签名（ad-hoc），供这台 Mac 使用。它没有公证，不适合分发。
+产物是 `dist/desktop/Pupa.app`。再次打包会替换它。默认使用临时签名，可通过 `PUPA_CODESIGN_IDENTITY` 指定签名身份。
+
+要构建发布到 GitHub Releases 的双架构压缩包与清单，在 `pnpm build` 之后运行：
+
+```sh
+node scripts/pack-desktop.ts --release --version v0.2.0
+```
+
+产物在 `dist/release/` 下：`Pupa-0.2.0-darwin-arm64.zip`、`Pupa-0.2.0-darwin-x64.zip` 和 `pupa-release.json`。推送 `v*` 标签、在 GitHub 上发布 Release 或手动运行 `.github/workflows/release.yml` 时，GitHub Actions 会构建这两份压缩包和 `pupa-release.json` 并上传到对应的 Release。
+
+打包后的 `Pupa.app` 在启动后和之后每 4 小时会在后台检查 GitHub Releases，默认仓库是 `H-AI-data/pupa`，也可以在菜单栏「Pupa」里点「检查更新…」。仓库为私有时，应用依次读取 `PUPA_GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_TOKEN` 或 `gh auth token --hostname github.com` 重试，不把令牌写进日志。下载后核对 `pupa-release.json` 里的 SHA-256、`Info.plist` 和 `codesign` 签名，再把新应用拷进 `Pupa.app` 所在目录的隐藏暂存目录，不打断正在运行的 Agent。就绪后在「Pupa」菜单点「重启以更新到 v…」会退出、原子替换 `Pupa.app` 并重新打开。直接退出应用时则只完成替换，不重新打开。在磁盘镜像、隔离目录或无写权限目录里运行时，应用不会原地替换。
 
 - 只用这台电脑时，打开应用就进入 Pupa。每个窗口打开的都是本地模式的链接，链接不写进日志。
 - 连接到服务时，窗口打开的是那个地址。登录和交付都在那台服务上。这台电脑连成当前登录的人的机器，退出登录就断开。令牌写在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，文件权限是 `0600`。目录名是服务来源做了 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。界面和日志都不显示令牌。服务拒绝这个令牌时（例如在「我的机器」里撤销了这台电脑），应用把这个文件标成已撤销，不再自动申请新令牌，也不再重连。对话框和「数据」菜单里出现「重新连接这台电脑」，点了才会再领一把令牌并连上。
