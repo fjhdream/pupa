@@ -174,6 +174,7 @@ export type FakeS3Server = {
 	secretAccessKey: string;
 	lifecycleXml(): string | undefined;
 	objectKeys(): string[];
+	failNextCopy(): void;
 	runLifecycleExpiration(): number;
 	close(): Promise<void>;
 };
@@ -192,6 +193,7 @@ export const startFakeS3Server = async ({
 	const objects = new Map<string, { bytes: Buffer; contentType: string }>();
 	let lifecycle: string | undefined;
 	let expirePrefix: string | undefined;
+	let dropNextCopy = false;
 
 	const server = createServer(async (req, res) => {
 		const url = new URL(
@@ -241,6 +243,11 @@ export const startFakeS3Server = async ({
 		if (req.method === "PUT") {
 			const copySource = req.headers["x-amz-copy-source"];
 			if (typeof copySource === "string") {
+				if (dropNextCopy) {
+					dropNextCopy = false;
+					req.socket.destroy();
+					return;
+				}
 				const normalized = copySource.startsWith("/")
 					? copySource
 					: `/${copySource}`;
@@ -352,6 +359,9 @@ export const startFakeS3Server = async ({
 		secretAccessKey,
 		lifecycleXml: () => lifecycle,
 		objectKeys: () => [...objects.keys()].sort(),
+		failNextCopy: () => {
+			dropNextCopy = true;
+		},
 		runLifecycleExpiration: () => {
 			if (expirePrefix === undefined) return 0;
 			let deleted = 0;

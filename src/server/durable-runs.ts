@@ -68,7 +68,12 @@ import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import type { ObjectStore } from "./object-store.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Rooms } from "./rooms.ts";
-import type { DurableRunRecord, MachineStateRecord, Store } from "./store.ts";
+import type {
+	DurableRunExpiryGuard,
+	DurableRunRecord,
+	MachineStateRecord,
+	Store,
+} from "./store.ts";
 
 const maxStepsPerRun = 2000;
 
@@ -86,6 +91,7 @@ const OutboxRunQueuedPayload = z.object({
 		triggerMessageId: MessageId,
 		thinking: Thinking.optional(),
 	}),
+	queuedSeq: z.number().int().nonnegative().optional(),
 	hostKind: z.enum(["server", "machine"]),
 	machineId: MachineId.nullable(),
 	machineName: z.string().nullable(),
@@ -363,6 +369,7 @@ export const createDurableRunCoordinator = ({
 		run: DurableRunRecord,
 		end: RunEnd,
 		epoch?: number,
+		ifExpired?: DurableRunExpiryGuard,
 	): Promise<boolean> => {
 		const nowIso = new Date(now()).toISOString();
 		const settledInRoom = await rooms.withRoom(run.deliveryId, (room) =>
@@ -370,6 +377,7 @@ export const createDurableRunCoordinator = ({
 				const settled = await store.settleDurableRun({
 					runId: run.id,
 					epoch,
+					ifExpired,
 					updatedAt: nowIso,
 				});
 				if (settled === "fenced") return "fenced" as const;
@@ -391,6 +399,7 @@ export const createDurableRunCoordinator = ({
 				? await store.settleDurableRun({
 						runId: run.id,
 						epoch,
+						ifExpired,
 						updatedAt: nowIso,
 					})
 				: settledInRoom;
@@ -512,13 +521,20 @@ export const createDurableRunCoordinator = ({
 						} else if (item.topic === "run.queued") {
 							const parsed = OutboxRunQueuedPayload.safeParse(item.payload);
 							if (parsed.success) {
-								const { run, hostKind, machineId, machineName, runner } =
-									parsed.data;
+								const {
+									run,
+									queuedSeq,
+									hostKind,
+									machineId,
+									machineName,
+									runner,
+								} = parsed.data;
 								await store.insertDurableRun({
 									id: run.id,
 									deliveryId: item.deliveryId,
 									agentId: run.agentId,
 									triggerMessageId: run.triggerMessageId,
+									queuedSeq: queuedSeq ?? item.eventSeq ?? undefined,
 									hostKind,
 									machineId,
 									machineName,
@@ -1222,6 +1238,7 @@ export const createDurableRunCoordinator = ({
 						run,
 						{ kind: "failed", failure: { reason: "server-restarted" } },
 						run.leaseEpoch,
+						{ kind: "lease", at: nowIso },
 					);
 					continue;
 				}
@@ -1236,6 +1253,7 @@ export const createDurableRunCoordinator = ({
 							failure: { reason: "machine-revoked", machineName: mName },
 						},
 						run.leaseEpoch,
+						{ kind: "lease", at: nowIso },
 					);
 					continue;
 				}
@@ -1280,6 +1298,7 @@ export const createDurableRunCoordinator = ({
 							failure: { reason: "machine-disconnected", machineName: mName },
 						},
 						run.leaseEpoch,
+						{ kind: "lease", at: nowIso },
 					);
 					continue;
 				}
@@ -1292,6 +1311,7 @@ export const createDurableRunCoordinator = ({
 					status: "waiting",
 					graceSince: run.graceSince ?? sinceIso,
 					graceDeadline: run.graceDeadline ?? deadlineIso,
+					ifLeaseExpiredAt: nowIso,
 					updatedAt: nowIso,
 				});
 				if (updated !== undefined) {
@@ -1335,6 +1355,7 @@ export const createDurableRunCoordinator = ({
 					run,
 					{ kind: "failed", failure },
 					run.leaseEpoch,
+					{ kind: "grace", at: nowIso },
 				);
 				if (run.machineId !== null) {
 					const mState = await store.machineState(run.machineId);
@@ -1440,14 +1461,24 @@ export const createDurableRunCoordinator = ({
 						},
 					},
 					run.leaseEpoch,
+					{ kind: "settling", at: nowIso },
 				);
 			}
 
 			const expiredClaims = await store.expiredImageClaims(nowIso, 16);
 			for (const claim of expiredClaims) {
 				if (stopping) break;
-				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
-				await store.deleteExpiredImageClaim(claim.id);
+				const deletedKey = await store.deleteExpiredImageClaim(
+					claim.deliveryId,
+					claim.id,
+					nowIso,
+				);
+				if (deletedKey === undefined) continue;
+				await objectStore.deleteObject(deletedKey).catch(() => undefined);
+				const stagingKey = objectStore.stagingKey(claim.deliveryId, claim.id);
+				if (deletedKey !== stagingKey) {
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				}
 			}
 
 			const unpromoted = await store.unpromotedCommittedImageClaims(16);

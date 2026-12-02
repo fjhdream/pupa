@@ -412,16 +412,12 @@ export const machineRoutes = (
 			);
 			if (access === undefined) return notFound(c);
 			if (access.objectKey !== undefined) {
-				const resolved = await objectStore.presignDownload({
-					objectKey: access.objectKey,
-					image: access.image,
+				const bytes = await objectStore.readObject(access.objectKey, {
 					deliveryId: access.deliveryId,
+					imageId: imageId.data,
 				});
-				if (resolved === undefined) return notFound(c);
-				if (resolved.kind === "redirect") {
-					return c.redirect(resolved.url, 307);
-				}
-				return new Response(Uint8Array.from(resolved.bytes), {
+				if (bytes === undefined) return notFound(c);
+				return new Response(Uint8Array.from(bytes), {
 					status: 200,
 					headers: imageResponseHeaders(access.image),
 				});

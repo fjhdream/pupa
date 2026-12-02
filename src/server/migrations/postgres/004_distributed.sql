@@ -70,6 +70,9 @@ CREATE TABLE outbox (
 	delivery_id text NOT NULL REFERENCES deliveries (id),
 	payload text NOT NULL,
 	created_at text NOT NULL,
+	run_id text,
+	agent_id text,
+	event_seq integer,
 	claimed_by text,
 	claimed_until text,
 	processed_at text,
@@ -77,12 +80,14 @@ CREATE TABLE outbox (
 );
 
 CREATE INDEX idx_outbox_pending ON outbox (processed_at, claimed_until);
+CREATE INDEX idx_outbox_agent_seq ON outbox (agent_id, processed_at, event_seq);
 
 CREATE TABLE durable_runs (
 	id text PRIMARY KEY,
 	delivery_id text NOT NULL REFERENCES deliveries (id),
 	agent_id text NOT NULL,
 	trigger_message_id text NOT NULL,
+	queued_seq integer NOT NULL DEFAULT 0,
 	host_kind text NOT NULL,
 	machine_id text,
 	machine_name text,

@@ -534,13 +534,15 @@ export const deliveryRoutes = (
 				});
 				return c.json({ image } satisfies UploadedImage);
 			}
+			const nowMs = Date.now();
 			const stagingKey = objectStore.stagingKey(delivery.id, claim.id);
-			const completingKey = `staging/${delivery.id}/completing_${claim.id}`;
+			const completingKey = `staging/${delivery.id}/completing_${nowMs + 15_000}_${claim.id}`;
 			const won = await store.claimPendingImageCompletion(
 				delivery.id,
 				claim.id,
 				stagingKey,
 				completingKey,
+				nowMs,
 			);
 			if (!won) {
 				const deadline = Date.now() + 2_000;
@@ -566,62 +568,101 @@ export const deliveryRoutes = (
 				);
 			}
 			const committedKey = objectStore.committedKey(delivery.id, claim.id);
-			if (!(await objectStore.copyObject(stagingKey, committedKey))) {
-				await store.updateImageClaimObjectKey(
+			try {
+				if (!(await objectStore.copyObject(stagingKey, committedKey))) {
+					await store.releasePendingImageCompletion(
+						delivery.id,
+						claim.id,
+						completingKey,
+						stagingKey,
+					);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				const head = await objectStore.inspectObject(committedKey, 16);
+				if (head === undefined) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				if (head.bytes > imageLimits.maxBytes) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						413,
+						"invalid_request",
+						imageSentences.size(claim.name),
+					);
+				}
+				if (
+					head.bytes !== claim.bytes ||
+					!magicMatches(claim.mediaType, head.headerBytes)
+				) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						imageSentences.type(claim.name),
+					);
+				}
+				const staged = await store.markImageClaimStaged(
 					delivery.id,
 					claim.id,
-					stagingKey,
+					committedKey,
+					completingKey,
 				);
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"Upload payload was not found in object storage.",
-				);
+				if (staged === undefined) {
+					const latest = await store.imageClaim(delivery.id, claim.id);
+					if (latest !== undefined && latest.status !== "pending") {
+						const image = MessageImage.parse({
+							id: latest.id,
+							name: latest.name,
+							mediaType: latest.mediaType,
+							bytes: latest.bytes,
+						});
+						return c.json({ image } satisfies UploadedImage);
+					}
+					if (latest === undefined) {
+						await objectStore.deleteObject(committedKey).catch(() => undefined);
+					}
+					return notFound(c);
+				}
+				if (stagingKey !== committedKey) {
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				}
+				const image = MessageImage.parse({
+					id: staged.id,
+					name: staged.name,
+					mediaType: staged.mediaType,
+					bytes: staged.bytes,
+				});
+				return c.json({ image } satisfies UploadedImage);
+			} catch (error) {
+				await store
+					.releasePendingImageCompletion(
+						delivery.id,
+						claim.id,
+						completingKey,
+						stagingKey,
+					)
+					.catch(() => undefined);
+				throw error;
 			}
-			const head = await objectStore.inspectObject(committedKey, 16);
-			if (head === undefined) {
-				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(stagingKey).catch(() => undefined);
-				await store.deletePendingImageClaim(delivery.id, claim.id);
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"Upload payload was not found in object storage.",
-				);
-			}
-			if (head.bytes > imageLimits.maxBytes) {
-				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(stagingKey).catch(() => undefined);
-				await store.deletePendingImageClaim(delivery.id, claim.id);
-				return fail(c, 413, "invalid_request", imageSentences.size(claim.name));
-			}
-			if (
-				head.bytes !== claim.bytes ||
-				!magicMatches(claim.mediaType, head.headerBytes)
-			) {
-				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(stagingKey).catch(() => undefined);
-				await store.deletePendingImageClaim(delivery.id, claim.id);
-				return fail(c, 400, "invalid_request", imageSentences.type(claim.name));
-			}
-			const staged = await store.markImageClaimStaged(
-				delivery.id,
-				claim.id,
-				committedKey,
-			);
-			if (staged === undefined) return notFound(c);
-			if (stagingKey !== committedKey) {
-				await objectStore.deleteObject(stagingKey).catch(() => undefined);
-			}
-			const image = MessageImage.parse({
-				id: staged.id,
-				name: staged.name,
-				mediaType: staged.mediaType,
-				bytes: staged.bytes,
-			});
-			return c.json({ image } satisfies UploadedImage);
 		}),
 	);
 
@@ -795,7 +836,11 @@ export const deliveryRoutes = (
 								if (claim.status === "committed" || claim.messageId !== null) {
 									throw new PostRefused("bound");
 								}
-								if (claim.status !== "staged") {
+								if (
+									claim.status !== "staged" ||
+									(claim.expiresAt !== null &&
+										Date.parse(claim.expiresAt) <= Date.now())
+								) {
 									throw new PostRefused("missing");
 								}
 								images.push(

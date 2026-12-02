@@ -88,8 +88,12 @@ const outboxForEvents = (
 			id: `obx_run_${event.run.id}`,
 			topic: "run.queued",
 			deliveryId,
+			runId: event.run.id,
+			agentId: event.run.agentId,
+			eventSeq: event.seq,
 			payload: {
 				run: event.run,
+				queuedSeq: event.seq,
 				hostKind: agent?.host.kind ?? "server",
 				machineId: agent?.host.kind === "machine" ? agent.host.machineId : null,
 				machineName:

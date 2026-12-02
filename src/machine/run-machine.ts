@@ -906,6 +906,10 @@ export const runMachine = async ({
 			const stop = AbortSignal.any([signal, sessionSignal]);
 			try {
 				while (!stop.aborted) {
+					if (quickPullFlight !== undefined) {
+						await quickPullFlight;
+						if (stop.aborted) return;
+					}
 					const freeSlots = Math.max(0, maxJobs - jobs.size);
 					notifySlotChanged = () => {
 						if (freeSlots === 0 && jobs.size < maxJobs && !stop.aborted) {

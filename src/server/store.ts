@@ -127,6 +127,9 @@ export type OutboxInsert = {
 	id?: string;
 	topic: OutboxTopic;
 	deliveryId: DeliveryId;
+	runId?: RunId;
+	agentId?: MemberId;
+	eventSeq?: number;
 	payload: unknown;
 	createdAt: string;
 };
@@ -135,6 +138,9 @@ export type OutboxRecord = {
 	id: string;
 	topic: OutboxTopic;
 	deliveryId: DeliveryId;
+	runId: RunId | null;
+	agentId: MemberId | null;
+	eventSeq: number | null;
 	payload: unknown;
 	createdAt: string;
 };
@@ -146,11 +152,17 @@ export type DurableRunStatus =
 	| "settling"
 	| "finished";
 
+export type DurableRunExpiryGuard =
+	| { kind: "lease"; at: string }
+	| { kind: "grace"; at: string }
+	| { kind: "settling"; at: string };
+
 export type DurableRunInsert = {
 	id: RunId;
 	deliveryId: DeliveryId;
 	agentId: MemberId;
 	triggerMessageId: MessageId;
+	queuedSeq?: number;
 	hostKind: "server" | "machine";
 	machineId: MachineId | null;
 	machineName: string | null;
@@ -166,6 +178,7 @@ export type DurableRunRecord = {
 	deliveryId: DeliveryId;
 	agentId: MemberId;
 	triggerMessageId: MessageId;
+	queuedSeq: number;
 	hostKind: "server" | "machine";
 	machineId: MachineId | null;
 	machineName: string | null;
@@ -405,6 +418,9 @@ const OutboxRow = z
 		id: z.string(),
 		topic: z.enum(["room.events", "run.queued"]),
 		delivery_id: DeliveryId,
+		run_id: z.string().nullable().optional(),
+		agent_id: z.string().nullable().optional(),
+		event_seq: z.number().nullable().optional(),
 		payload: z.string(),
 		created_at: z.string(),
 	})
@@ -413,6 +429,15 @@ const OutboxRow = z
 			id: row.id,
 			topic: row.topic,
 			deliveryId: row.delivery_id,
+			runId:
+				row.run_id === null || row.run_id === undefined
+					? null
+					: (RunId.safeParse(row.run_id).data ?? null),
+			agentId:
+				row.agent_id === null || row.agent_id === undefined
+					? null
+					: (MemberId.safeParse(row.agent_id).data ?? null),
+			eventSeq: row.event_seq ?? null,
 			payload: parseJson(row.payload),
 			createdAt: row.created_at,
 		}),
@@ -424,6 +449,7 @@ const DurableRunRow = z
 		delivery_id: DeliveryId,
 		agent_id: MemberId,
 		trigger_message_id: MessageId,
+		queued_seq: z.number(),
 		host_kind: z.enum(["server", "machine"]),
 		machine_id: z.string().nullable(),
 		machine_name: z.string().nullable(),
@@ -451,6 +477,7 @@ const DurableRunRow = z
 			deliveryId: row.delivery_id,
 			agentId: row.agent_id,
 			triggerMessageId: row.trigger_message_id,
+			queuedSeq: row.queued_seq,
 			hostKind: row.host_kind,
 			machineId:
 				row.machine_id === null ? null : MachineId.parse(row.machine_id),
@@ -602,6 +629,13 @@ export type Store = {
 		imageId: ImageId,
 		expectedObjectKey: string,
 		completingObjectKey: string,
+		nowMs?: number,
+	): Promise<boolean>;
+	releasePendingImageCompletion(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+		completingObjectKey: string,
+		restoredObjectKey: string,
 	): Promise<boolean>;
 	deletePendingImageClaim(
 		deliveryId: DeliveryId,
@@ -611,6 +645,7 @@ export type Store = {
 		deliveryId: DeliveryId,
 		imageId: ImageId,
 		objectKey?: string,
+		expectedPendingKey?: string,
 	): Promise<ImageClaimRecord | undefined>;
 	imageClaim(
 		deliveryId: DeliveryId,
@@ -634,7 +669,11 @@ export type Store = {
 		imageId: ImageId,
 		objectKey: string,
 	): Promise<boolean>;
-	deleteExpiredImageClaim(id: ImageId): Promise<boolean>;
+	deleteExpiredImageClaim(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+		nowIso: string,
+	): Promise<string | undefined>;
 	jobImageAccess(
 		runId: RunId,
 		imageId: ImageId,
@@ -736,6 +775,7 @@ export type Store = {
 		reranPending?: boolean;
 		graceSince?: string | null;
 		graceDeadline?: string | null;
+		ifLeaseExpiredAt?: string;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | undefined>;
 	requestDurableRunCancel(
@@ -757,6 +797,7 @@ export type Store = {
 	settleDurableRun(input: {
 		runId: RunId;
 		epoch?: number;
+		ifExpired?: DurableRunExpiryGuard;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | "fenced">;
 	expiredLeasedRuns(nowIso: string, limit: number): Promise<DurableRunRecord[]>;
@@ -833,7 +874,32 @@ const machineStateColumns =
 	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry";
 
 const durableRunColumns =
-	"id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
+	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
+
+const completingLeaseExpired = (
+	objectKey: string,
+	deliveryId: DeliveryId,
+	imageId: ImageId,
+	nowMs: number,
+): boolean => {
+	const prefix = `staging/${deliveryId}/completing_`;
+	if (!objectKey.startsWith(prefix)) return false;
+	const rest = objectKey.slice(prefix.length);
+	if (rest === imageId) return true;
+	const sepIdx = rest.indexOf("_");
+	if (sepIdx <= 0) return false;
+	const untilMs = Number(rest.slice(0, sepIdx));
+	const suffixId = rest.slice(sepIdx + 1);
+	return suffixId === imageId && Number.isFinite(untilMs) && untilMs <= nowMs;
+};
+
+const OutboxRunMetadata = z.object({
+	run: z.object({
+		id: RunId,
+		agentId: MemberId,
+	}),
+	queuedSeq: z.number().int().nonnegative().optional(),
+});
 
 export type Sql = {
 	query(
@@ -1028,14 +1094,40 @@ export const storeOver = (database: Database): Store => {
 		}
 		await projectEvents(events);
 		for (const item of outboxItems) {
+			let runId = item.runId ?? null;
+			let agentId = item.agentId ?? null;
+			let eventSeq = item.eventSeq ?? null;
+			if (
+				item.topic === "run.queued" &&
+				(runId === null || agentId === null || eventSeq === null)
+			) {
+				const parsed = OutboxRunMetadata.safeParse(item.payload);
+				if (parsed.success) {
+					runId ??= parsed.data.run.id;
+					agentId ??= parsed.data.run.agentId;
+					eventSeq ??= parsed.data.queuedSeq ?? null;
+					if (eventSeq === null) {
+						const matched = events.find(
+							(ev) =>
+								ev.kind === "run.queued" && ev.run.id === parsed.data.run.id,
+						);
+						if (matched !== undefined) eventSeq = matched.seq;
+					}
+				}
+			}
 			await query(
-				`INSERT INTO outbox (id, topic, delivery_id, payload, created_at)
-				VALUES ($1, $2, $3, $4, $5)
+				`INSERT INTO outbox (
+					id, topic, delivery_id, run_id, agent_id, event_seq, payload, created_at
+				)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 				ON CONFLICT (id) DO NOTHING`,
 				[
 					item.id ?? newOutboxId(),
 					item.topic,
 					item.deliveryId,
+					runId,
+					agentId,
+					eventSeq,
 					JSON.stringify(item.payload),
 					item.createdAt,
 				],
@@ -1279,26 +1371,76 @@ export const storeOver = (database: Database): Store => {
 			imageId,
 			expectedObjectKey,
 			completingObjectKey,
+			nowMs = Date.now(),
+		) =>
+			transaction(deliveryId, async () => {
+				const existing = await one(
+					`SELECT status, object_key
+					FROM image_claims
+					WHERE delivery_id = $1 AND id = $2`,
+					[deliveryId, imageId],
+					(row) =>
+						z.object({ status: z.string(), object_key: z.string() }).parse(row),
+				);
+				if (existing === undefined || existing.status !== "pending") {
+					return false;
+				}
+				if (
+					existing.object_key !== expectedObjectKey &&
+					!completingLeaseExpired(
+						existing.object_key,
+						deliveryId,
+						imageId,
+						nowMs,
+					)
+				) {
+					return false;
+				}
+				return changed(
+					`UPDATE image_claims
+					SET object_key = $3
+					WHERE delivery_id = $1 AND id = $2 AND status = 'pending' AND object_key = $4`,
+					[deliveryId, imageId, completingObjectKey, existing.object_key],
+				);
+			}),
+		releasePendingImageCompletion: (
+			deliveryId,
+			imageId,
+			completingObjectKey,
+			restoredObjectKey,
 		) =>
 			changed(
 				`UPDATE image_claims
-				SET object_key = $3
-				WHERE delivery_id = $1 AND id = $2 AND status = 'pending' AND object_key = $4`,
-				[deliveryId, imageId, completingObjectKey, expectedObjectKey],
+				SET object_key = $4
+				WHERE delivery_id = $1 AND id = $2 AND status = 'pending' AND object_key = $3`,
+				[deliveryId, imageId, completingObjectKey, restoredObjectKey],
 			),
 		deletePendingImageClaim: (deliveryId, imageId) =>
 			changed(
 				"DELETE FROM image_claims WHERE delivery_id = $1 AND id = $2 AND status = 'pending'",
 				[deliveryId, imageId],
 			),
-		markImageClaimStaged: (deliveryId, imageId, objectKey) =>
+		markImageClaimStaged: (
+			deliveryId,
+			imageId,
+			objectKey,
+			expectedPendingKey,
+		) =>
 			one(
-				`UPDATE image_claims
-				SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
-					object_key = COALESCE($3, object_key)
-				WHERE id = $1 AND delivery_id = $2
-				RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
-				[imageId, deliveryId, objectKey ?? null],
+				expectedPendingKey === undefined
+					? `UPDATE image_claims
+						SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
+							object_key = COALESCE($3, object_key)
+						WHERE id = $1 AND delivery_id = $2
+						RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`
+					: `UPDATE image_claims
+						SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
+							object_key = COALESCE($3, object_key)
+						WHERE id = $1 AND delivery_id = $2 AND (status = 'committed' OR (status = 'pending' AND object_key = $4))
+						RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
+				expectedPendingKey === undefined
+					? [imageId, deliveryId, objectKey ?? null]
+					: [imageId, deliveryId, objectKey ?? null, expectedPendingKey],
 				(row) => ImageClaimRow.parse(row),
 			),
 		imageClaim: (deliveryId, imageId) =>
@@ -1353,11 +1495,27 @@ export const storeOver = (database: Database): Store => {
 				"UPDATE image_claims SET object_key = $3 WHERE delivery_id = $1 AND id = $2",
 				[deliveryId, imageId, objectKey],
 			),
-		deleteExpiredImageClaim: (id) =>
-			changed(
-				"DELETE FROM image_claims WHERE id = $1 AND status != 'committed'",
-				[id],
-			),
+		deleteExpiredImageClaim: (deliveryId, imageId, nowIso) =>
+			transaction(deliveryId, async () => {
+				const bound = await one(
+					"SELECT image_id FROM room_image_refs WHERE delivery_id = $1 AND image_id = $2",
+					[deliveryId, imageId],
+					(row) => z.object({ image_id: ImageId }).parse(row).image_id,
+				);
+				if (bound !== undefined) return undefined;
+				return one(
+					`DELETE FROM image_claims
+					WHERE delivery_id = $1
+					  AND id = $2
+					  AND status != 'committed'
+					  AND message_id IS NULL
+					  AND expires_at IS NOT NULL
+					  AND expires_at <= $3
+					RETURNING object_key`,
+					[deliveryId, imageId, nowIso],
+					(row) => z.object({ object_key: z.string() }).parse(row).object_key,
+				);
+			}),
 		jobImageAccess: async (runId, imageId, machineId) => {
 			const run = await one(
 				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
@@ -1550,7 +1708,7 @@ export const storeOver = (database: Database): Store => {
 					`UPDATE outbox
 					SET claimed_by = $2, claimed_until = $3
 					WHERE id = $1 AND processed_at IS NULL AND (claimed_until IS NULL OR claimed_until <= $4)
-					RETURNING id, topic, delivery_id, payload, created_at`,
+					RETURNING id, topic, delivery_id, run_id, agent_id, event_seq, payload, created_at`,
 					[id, holderId, claimUntilIso, nowIso],
 					(item) => OutboxRow.parse(item),
 				);
@@ -1581,15 +1739,23 @@ export const storeOver = (database: Database): Store => {
 			}
 			return ids;
 		},
-		insertDurableRun: (run) =>
-			changed(
+		insertDurableRun: async (run) => {
+			const resolvedSeq =
+				run.queuedSeq ??
+				(await one(
+					"SELECT event_seq FROM outbox WHERE run_id = $1 AND event_seq IS NOT NULL",
+					[run.id],
+					(row) => z.object({ event_seq: z.number() }).parse(row).event_seq,
+				)) ??
+				0;
+			return changed(
 				`INSERT INTO durable_runs (
-					id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name,
+					id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
 					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
 					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
 					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
 				) VALUES (
-					$1, $2, $3, $4, $5, $6, $7,
+					$1, $2, $3, $4, $15, $5, $6, $7,
 					$8, $9, 'queued', NULL, 0, NULL,
 					NULL, NULL, $10, NULL, $11,
 					NULL, NULL, $12, $13, $14, $14
@@ -1610,17 +1776,27 @@ export const storeOver = (database: Database): Store => {
 					run.nextBatch ?? 0,
 					run.stepCount ?? 0,
 					run.createdAt,
+					resolvedSeq,
 				],
-			),
+			);
+		},
 		tombstoneDurableRunCancel: async (run, updatedAt) => {
+			const resolvedSeq =
+				run.queuedSeq ??
+				(await one(
+					"SELECT event_seq FROM outbox WHERE run_id = $1 AND event_seq IS NOT NULL",
+					[run.id],
+					(row) => z.object({ event_seq: z.number() }).parse(row).event_seq,
+				)) ??
+				0;
 			await query(
 				`INSERT INTO durable_runs (
-					id, delivery_id, agent_id, trigger_message_id, host_kind, machine_id, machine_name,
+					id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
 					runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
 					grace_since, grace_deadline, cancel_requested, started_at, reran_pending,
 					seen_context_json, job_json, next_batch, step_count, created_at, updated_at
 				) VALUES (
-					$1, $2, $3, $4, $5, $6, $7,
+					$1, $2, $3, $4, $16, $5, $6, $7,
 					$8, $9, 'finished', NULL, 0, NULL,
 					NULL, NULL, $10, NULL, $11,
 					NULL, NULL, $12, $13, $14, $15
@@ -1652,6 +1828,7 @@ export const storeOver = (database: Database): Store => {
 					run.stepCount ?? 0,
 					run.createdAt,
 					updatedAt,
+					resolvedSeq,
 				],
 			);
 		},
@@ -1665,7 +1842,7 @@ export const storeOver = (database: Database): Store => {
 			many(
 				`SELECT ${durableRunColumns} FROM durable_runs
 				WHERE host_kind = 'machine' AND machine_id = $1 AND status != 'finished'
-				ORDER BY row_id ASC`,
+				ORDER BY queued_seq ASC, row_id ASC`,
 				[machineId],
 				(row) => DurableRunRow.parse(row),
 			),
@@ -1673,7 +1850,7 @@ export const storeOver = (database: Database): Store => {
 			many(
 				`SELECT ${durableRunColumns} FROM durable_runs
 				WHERE status != 'finished'
-				ORDER BY row_id ASC`,
+				ORDER BY queued_seq ASC, row_id ASC`,
 				[],
 				(row) => DurableRunRow.parse(row),
 			),
@@ -1687,9 +1864,27 @@ export const storeOver = (database: Database): Store => {
 					SELECT 1 FROM durable_runs earlier
 					WHERE earlier.agent_id = durable_runs.agent_id
 					  AND earlier.status != 'finished'
-					  AND earlier.row_id < durable_runs.row_id
+					  AND (
+						earlier.queued_seq < durable_runs.queued_seq
+						OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+					  )
 				  )
-				ORDER BY row_id ASC
+				  AND NOT EXISTS (
+					SELECT 1 FROM outbox pending
+					WHERE pending.agent_id = durable_runs.agent_id
+					  AND pending.topic = 'run.queued'
+					  AND pending.processed_at IS NULL
+					  AND pending.event_seq IS NOT NULL
+					  AND pending.event_seq < durable_runs.queued_seq
+					  AND (
+						pending.run_id IS NULL
+						OR NOT EXISTS (
+							SELECT 1 FROM durable_runs materialized
+							WHERE materialized.id = pending.run_id
+						)
+					  )
+				  )
+				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT 8`,
 				[false],
 				(row) => IdRow.parse(row).id,
@@ -1710,7 +1905,25 @@ export const storeOver = (database: Database): Store => {
 						SELECT 1 FROM durable_runs earlier
 						WHERE earlier.agent_id = durable_runs.agent_id
 						  AND earlier.status != 'finished'
-						  AND earlier.row_id < durable_runs.row_id
+						  AND (
+							earlier.queued_seq < durable_runs.queued_seq
+							OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+						  )
+					  )
+					  AND NOT EXISTS (
+						SELECT 1 FROM outbox pending
+						WHERE pending.agent_id = durable_runs.agent_id
+						  AND pending.topic = 'run.queued'
+						  AND pending.processed_at IS NULL
+						  AND pending.event_seq IS NOT NULL
+						  AND pending.event_seq < durable_runs.queued_seq
+						  AND (
+							pending.run_id IS NULL
+							OR NOT EXISTS (
+								SELECT 1 FROM durable_runs materialized
+								WHERE materialized.id = pending.run_id
+							)
+						  )
 					  )
 					RETURNING ${durableRunColumns}`,
 					[id, workerId, leaseExpiresAtIso, nowIso, false],
@@ -1740,9 +1953,27 @@ export const storeOver = (database: Database): Store => {
 					SELECT 1 FROM durable_runs earlier
 					WHERE earlier.agent_id = durable_runs.agent_id
 					  AND earlier.status != 'finished'
-					  AND earlier.row_id < durable_runs.row_id
+					  AND (
+						earlier.queued_seq < durable_runs.queued_seq
+						OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+					  )
 				  )
-				ORDER BY row_id ASC
+				  AND NOT EXISTS (
+					SELECT 1 FROM outbox pending
+					WHERE pending.agent_id = durable_runs.agent_id
+					  AND pending.topic = 'run.queued'
+					  AND pending.processed_at IS NULL
+					  AND pending.event_seq IS NOT NULL
+					  AND pending.event_seq < durable_runs.queued_seq
+					  AND (
+						pending.run_id IS NULL
+						OR NOT EXISTS (
+							SELECT 1 FROM durable_runs materialized
+							WHERE materialized.id = pending.run_id
+						)
+					  )
+				  )
+				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT $4`,
 				[machineId, false, true, Math.max(limit * 2, 8)],
 				(row) =>
@@ -1768,7 +1999,25 @@ export const storeOver = (database: Database): Store => {
 						SELECT 1 FROM durable_runs earlier
 						WHERE earlier.agent_id = durable_runs.agent_id
 						  AND earlier.status != 'finished'
-						  AND earlier.row_id < durable_runs.row_id
+						  AND (
+							earlier.queued_seq < durable_runs.queued_seq
+							OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+						  )
+					  )
+					  AND NOT EXISTS (
+						SELECT 1 FROM outbox pending
+						WHERE pending.agent_id = durable_runs.agent_id
+						  AND pending.topic = 'run.queued'
+						  AND pending.processed_at IS NULL
+						  AND pending.event_seq IS NOT NULL
+						  AND pending.event_seq < durable_runs.queued_seq
+						  AND (
+							pending.run_id IS NULL
+							OR NOT EXISTS (
+								SELECT 1 FROM durable_runs materialized
+								WHERE materialized.id = pending.run_id
+							)
+						  )
 					  )
 					RETURNING ${durableRunColumns}`,
 					[
@@ -1831,34 +2080,63 @@ export const storeOver = (database: Database): Store => {
 			reranPending,
 			graceSince,
 			graceDeadline,
+			ifLeaseExpiredAt,
 			updatedAt,
 		}) =>
 			one(
-				`UPDATE durable_runs
-				SET lease_holder = COALESCE($3, lease_holder),
-					lease_expires_at = $4,
-					status = COALESCE($5, status),
-					reran_pending = COALESCE($6, reran_pending),
-					grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
-					grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
-					updated_at = $13
-				WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'
-				RETURNING ${durableRunColumns}`,
-				[
-					runId,
-					epoch,
-					leaseHolder ?? null,
-					leaseExpiresAt,
-					status ?? null,
-					reranPending ?? null,
-					graceSince !== undefined ? 1 : 0,
-					1,
-					graceSince ?? null,
-					graceDeadline !== undefined ? 1 : 0,
-					1,
-					graceDeadline ?? null,
-					updatedAt,
-				],
+				ifLeaseExpiredAt === undefined
+					? `UPDATE durable_runs
+						SET lease_holder = COALESCE($3, lease_holder),
+							lease_expires_at = $4,
+							status = COALESCE($5, status),
+							reran_pending = COALESCE($6, reran_pending),
+							grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
+							grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
+							updated_at = $13
+						WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'
+						RETURNING ${durableRunColumns}`
+					: `UPDATE durable_runs
+						SET lease_holder = COALESCE($3, lease_holder),
+							lease_expires_at = $4,
+							status = COALESCE($5, status),
+							reran_pending = COALESCE($6, reran_pending),
+							grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
+							grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
+							updated_at = $13
+						WHERE id = $1 AND lease_epoch = $2 AND status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $14
+						RETURNING ${durableRunColumns}`,
+				ifLeaseExpiredAt === undefined
+					? [
+							runId,
+							epoch,
+							leaseHolder ?? null,
+							leaseExpiresAt,
+							status ?? null,
+							reranPending ?? null,
+							graceSince !== undefined ? 1 : 0,
+							1,
+							graceSince ?? null,
+							graceDeadline !== undefined ? 1 : 0,
+							1,
+							graceDeadline ?? null,
+							updatedAt,
+						]
+					: [
+							runId,
+							epoch,
+							leaseHolder ?? null,
+							leaseExpiresAt,
+							status ?? null,
+							reranPending ?? null,
+							graceSince !== undefined ? 1 : 0,
+							1,
+							graceSince ?? null,
+							graceDeadline !== undefined ? 1 : 0,
+							1,
+							graceDeadline ?? null,
+							updatedAt,
+							ifLeaseExpiredAt,
+						],
 				(row) => DurableRunRow.parse(row),
 			),
 		requestDurableRunCancel: (runId, updatedAt) =>
@@ -1941,18 +2219,36 @@ export const storeOver = (database: Database): Store => {
 			};
 			return tx.getStore() !== undefined ? write() : transaction("runs", write);
 		},
-		settleDurableRun: async ({ runId, epoch, updatedAt }) => {
+		settleDurableRun: async ({ runId, epoch, ifExpired, updatedAt }) => {
+			const params: unknown[] = [runId, updatedAt];
+			const conditions = ["id = $1", "status != 'finished'"];
+			if (epoch !== undefined) {
+				params.push(epoch);
+				conditions.push(`(lease_epoch = $${params.length} OR lease_epoch = 0)`);
+			}
+			if (ifExpired !== undefined) {
+				params.push(ifExpired.at);
+				const idx = params.length;
+				if (ifExpired.kind === "lease") {
+					conditions.push(
+						`status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $${idx}`,
+					);
+				} else if (ifExpired.kind === "grace") {
+					conditions.push(
+						`status IN ('waiting', 'queued') AND grace_deadline IS NOT NULL AND grace_deadline <= $${idx}`,
+					);
+				} else {
+					conditions.push(
+						`status = 'settling' AND ((grace_deadline IS NOT NULL AND grace_deadline <= $${idx}) OR (grace_deadline IS NULL AND lease_expires_at IS NOT NULL AND lease_expires_at <= $${idx}))`,
+					);
+				}
+			}
 			const settled = await one(
-				epoch === undefined
-					? `UPDATE durable_runs
-						SET status = 'finished', lease_expires_at = NULL, updated_at = $2
-						WHERE id = $1 AND status != 'finished'
-						RETURNING ${durableRunColumns}`
-					: `UPDATE durable_runs
-						SET status = 'finished', lease_expires_at = NULL, updated_at = $3
-						WHERE id = $1 AND (lease_epoch = $2 OR lease_epoch = 0) AND status != 'finished'
-						RETURNING ${durableRunColumns}`,
-				epoch === undefined ? [runId, updatedAt] : [runId, epoch, updatedAt],
+				`UPDATE durable_runs
+				SET status = 'finished', lease_expires_at = NULL, updated_at = $2
+				WHERE ${conditions.join(" AND ")}
+				RETURNING ${durableRunColumns}`,
+				params,
 				(row) => DurableRunRow.parse(row),
 			);
 			return settled ?? "fenced";

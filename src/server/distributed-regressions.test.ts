@@ -1651,3 +1651,729 @@ test("13. runMachine exits promptly with MachineReplacedError when an exited job
 	await machinePromise.catch(() => {});
 	assert.equal(outcome, "replaced");
 });
+
+test("14. per-agent run claiming preserves room event order across out-of-order outbox materialization", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const setupNode = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const setupServer = await listen(setupNode.app);
+	const ana = await setUpAdmin(setupNode.app);
+	const client = clientAt(setupServer.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Ordered outbox" });
+	const agentId = await addAgent(client, delivery.id, "claude", {
+		kind: "server",
+	});
+	setupServer.close();
+	await setupNode.close();
+
+	const directStore = await openPostgresStore(databaseUrl);
+	const writerRooms = await openRooms({
+		dataDir: sharedDir,
+		store: directStore,
+		log: silent,
+		reconcileStartup: false,
+	});
+	t.after(async () => {
+		await writerRooms.close();
+		await directStore.close();
+	});
+
+	const preDrainNow = new Date().toISOString();
+	const preExisting = await directStore.claimOutbox(
+		"setup-drain",
+		preDrainNow,
+		new Date(Date.now() + 5_000).toISOString(),
+		32,
+	);
+	for (const item of preExisting) {
+		await directStore.completeOutbox(item.id, preDrainNow);
+	}
+
+	await writerRooms.withRoom(delivery.id, async (room) => {
+		const owner = room.state().members.find((m) => m.kind === "human");
+		assert.ok(owner);
+		const msg1 = newId.message();
+		const run1 = newId.run();
+		await room.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: msg1,
+					authorId: owner.id,
+					body: "@claude first-task",
+					mentions: [agentId],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: run1, agentId, triggerMessageId: msg1 },
+			},
+		]);
+		const msg2 = newId.message();
+		const run2 = newId.run();
+		await room.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: msg2,
+					authorId: owner.id,
+					body: "@claude second-task",
+					mentions: [agentId],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: run2, agentId, triggerMessageId: msg2 },
+			},
+		]);
+	});
+
+	const nowMs = Date.now();
+	const stalledClaim = await directStore.claimOutbox(
+		"stalled-coordinator",
+		new Date(nowMs).toISOString(),
+		new Date(nowMs + 350).toISOString(),
+		2,
+	);
+	assert.equal(stalledClaim.length, 2);
+	assert.equal(stalledClaim[1]?.topic, "run.queued");
+
+	const executedOrder: string[] = [];
+	const worker = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		runner: async ({ prompt }) => {
+			if (prompt.includes("first-task")) executedOrder.push("first");
+			if (prompt.includes("second-task")) executedOrder.push("second");
+			return { reply: "ok" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+	});
+	t.after(() => worker.close());
+
+	await sleep(150);
+	assert.deepEqual(executedOrder, []);
+
+	await eventually(
+		() => executedOrder.length === 2,
+		"both queued runs eventually finish after stalled outbox lease expires",
+	);
+	assert.deepEqual(executedOrder, ["first", "second"]);
+});
+
+test("15. expired image sweep atomically deletes unbound claims before removing object bytes", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const s3Config = {
+		endpoint: s3.endpoint,
+		bucket: s3.bucket,
+		region: s3.region,
+		accessKeyId: s3.accessKeyId,
+		secretAccessKey: s3.secretAccessKey,
+	};
+
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+			s3: s3Config,
+		},
+	});
+	const server = await listen(gateway.app);
+
+	const realStore = await openPostgresStore(databaseUrl);
+	const sweeperStream = await createPostgresEventStream({
+		databaseUrl,
+		store: realStore,
+		log: silent,
+		nodeId: "sweeper-node",
+	});
+	const sweeperObjects = await createS3ObjectStore({
+		...s3Config,
+		configureLifecycle: false,
+	});
+	const sweeperRooms = await openRooms({
+		dataDir: sharedDir,
+		store: realStore,
+		eventStream: sweeperStream,
+		log: silent,
+		holderId: "sweeper-node",
+		reconcileStartup: false,
+	});
+
+	const expiredSelected = Promise.withResolvers<void>();
+	const allowSweepContinue = Promise.withResolvers<void>();
+	let interceptExpired = false;
+	const proxyStore = new Proxy(realStore, {
+		get(target, prop, receiver) {
+			if (prop === "expiredImageClaims") {
+				return async (nowIso: string, limit: number) => {
+					const found = await target.expiredImageClaims(nowIso, limit);
+					if (interceptExpired && found.length > 0) {
+						interceptExpired = false;
+						expiredSelected.resolve();
+						await allowSweepContinue.promise;
+					}
+					return found;
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+
+	let sweeperNow = Date.now();
+	const sweeper = createDurableRunCoordinator({
+		role: "control",
+		store: proxyStore,
+		rooms: sweeperRooms,
+		eventStream: sweeperStream,
+		objectStore: sweeperObjects,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		now: () => sweeperNow,
+	});
+	await sweeper.ready();
+
+	t.after(async () => {
+		server.close();
+		await sweeper.shutdown();
+		await sweeperRooms.close();
+		await sweeperObjects.close();
+		await sweeperStream.close();
+		await realStore.close();
+		await gateway.close();
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Claim race" });
+
+	const claimRes = await client.post(paths.createImageUpload(delivery.id), {
+		name: "race.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim = CreatedImageUpload.parse(await json(claimRes));
+	await fetch(claim.upload.url, {
+		method: claim.upload.method,
+		headers: claim.upload.headers,
+		body: tinyPng,
+	});
+	const completeRes = await client.post(
+		paths.completeImageUpload(delivery.id, claim.image.id),
+	);
+	assert.equal(completeRes.status, 200);
+
+	interceptExpired = true;
+	sweeperNow = Date.now() + 25 * 60 * 60 * 1000;
+	const sweepTask = sweeper.reconcileOnce();
+	await expiredSelected.promise;
+
+	const postRes = await client.post(paths.messages(delivery.id), {
+		body: "bound right before sweep delete",
+		images: [claim.image.id],
+	});
+	assert.equal(postRes.status, 201);
+
+	allowSweepContinue.resolve();
+	await sweepTask;
+
+	const redirectRes = await fetch(
+		new URL(paths.image(delivery.id, claim.image.id), server.url),
+		{
+			headers: { cookie: ana.client.cookie },
+			redirect: "manual",
+		},
+	);
+	assert.equal(redirectRes.status, 307);
+	const s3Location = redirectRes.headers.get("location");
+	assert.ok(s3Location);
+	const downloadRes = await fetch(s3Location);
+	assert.equal(downloadRes.status, 200);
+	assert.deepEqual(
+		Buffer.from(await downloadRes.arrayBuffer()),
+		Buffer.from(tinyPng),
+	);
+});
+
+test("16. runMachine serializes sidecar quick pulls with the main pull loop so capacity is never advertised twice", async (t) => {
+	const job1 = newId.run();
+	const job2 = newId.run();
+	const job3 = newId.run();
+	const queue = [job1, job2, job3];
+	const executed: string[] = [];
+
+	const finishJob1 = Promise.withResolvers<void>();
+	const zeroSlotObserved = Promise.withResolvers<void>();
+	const releaseZeroSlotPoll = Promise.withResolvers<void>();
+
+	let inFlightPositivePulls = 0;
+	let maxConcurrentPositivePulls = 0;
+
+	const server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (c: Buffer) => chunks.push(c));
+		req.on("end", async () => {
+			if (req.url === machinePaths.heartbeat) {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						replaced: false,
+						hurry: false,
+						leaseTtlMs: 5_000,
+						keepRunIds: [job1, job2, job3],
+						abortRunIds: [],
+					}),
+				);
+				return;
+			}
+			if (req.url === machinePaths.pull) {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+					freeSlots: number;
+					waitMs: number;
+				};
+				if (body.freeSlots === 0) {
+					zeroSlotObserved.resolve();
+					await releaseZeroSlotPoll.promise;
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({ replaced: false, abortRunIds: [], jobs: [] }),
+					);
+					return;
+				}
+				inFlightPositivePulls += 1;
+				maxConcurrentPositivePulls = Math.max(
+					maxConcurrentPositivePulls,
+					inFlightPositivePulls,
+				);
+				try {
+					if (body.waitMs === 0) {
+						releaseZeroSlotPoll.resolve();
+						await sleep(60);
+					}
+					const nextId = queue.shift();
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							replaced: false,
+							abortRunIds: [],
+							jobs:
+								nextId === undefined
+									? []
+									: [
+											{
+												runId: nextId,
+												epoch: 1,
+												prompt: nextId,
+												systemPrompt: "sys",
+												workspaceDir: "/tmp",
+												agent: {
+													runner: "claude-code",
+													model: "claude-sonnet-5-5",
+												},
+											},
+										],
+						}),
+					);
+				} finally {
+					inFlightPositivePulls -= 1;
+				}
+				return;
+			}
+			if (req.url?.includes("/result")) {
+				res.writeHead(204);
+				res.end();
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+	});
+
+	const port = await new Promise<number>((resolve) => {
+		server.listen(0, "127.0.0.1", () => {
+			const addr = server.address();
+			resolve(typeof addr === "object" && addr ? addr.port : 0);
+		});
+	});
+	const stop = new AbortController();
+	t.after(async () => {
+		stop.abort();
+		releaseZeroSlotPoll.resolve();
+		finishJob1.resolve();
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const loop = runMachine({
+		serverUrl: `http://127.0.0.1:${port}`,
+		token: newToken.machine(),
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		maxJobs: 1,
+		retryDelaysMs: [10, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stop.signal,
+		runners: {
+			"claude-code": async ({ prompt }) => {
+				executed.push(prompt);
+				if (prompt === job1) {
+					await finishJob1.promise;
+				}
+				return { reply: "done" };
+			},
+		},
+	});
+
+	await zeroSlotObserved.promise;
+	finishJob1.resolve();
+
+	await eventually(
+		() => executed.length === 3,
+		"all three sequential jobs execute without dropping any leased job",
+	);
+	assert.equal(maxConcurrentPositivePulls, 1);
+	assert.deepEqual(executed, [job1, job2, job3]);
+
+	stop.abort();
+	await loop.catch(() => {});
+});
+
+test("17. reconcileOnce atomically verifies lease expiration so a concurrent worker renewal is not failed as server-restarted", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const jobStarted = Promise.withResolvers<void>();
+	const finishJob = Promise.withResolvers<void>();
+
+	const node = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		runner: async () => {
+			jobStarted.resolve();
+			await finishJob.promise;
+			return { reply: "renewed-and-replied" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+		},
+	});
+	const server = await listen(node.app);
+
+	const realStore = await openPostgresStore(databaseUrl);
+	const sweeperStream = await createPostgresEventStream({
+		databaseUrl,
+		store: realStore,
+		log: silent,
+		nodeId: "control-sweeper",
+	});
+	const sweeperObjects = createDirectoryObjectStore({ dataDir: sharedDir });
+	const sweeperRooms = await openRooms({
+		dataDir: sharedDir,
+		store: realStore,
+		eventStream: sweeperStream,
+		log: silent,
+		holderId: "control-sweeper",
+		reconcileStartup: false,
+	});
+
+	let sweeperNow = Date.now();
+	let renewDuringSnapshot = false;
+	const proxyStore = new Proxy(realStore, {
+		get(target, prop, receiver) {
+			if (prop === "expiredLeasedRuns") {
+				return async (nowIso: string, limit: number) => {
+					const expired = await target.expiredLeasedRuns(nowIso, limit);
+					if (renewDuringSnapshot && expired.length > 0) {
+						renewDuringSnapshot = false;
+						for (const run of expired) {
+							await target.renewDurableRunLease({
+								runId: run.id,
+								epoch: run.leaseEpoch,
+								leaseExpiresAt: new Date(sweeperNow + 60_000).toISOString(),
+								updatedAt: new Date(sweeperNow).toISOString(),
+							});
+						}
+					}
+					return expired;
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+
+	const sweeper = createDurableRunCoordinator({
+		role: "control",
+		store: proxyStore,
+		rooms: sweeperRooms,
+		eventStream: sweeperStream,
+		objectStore: sweeperObjects,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		now: () => sweeperNow,
+	});
+	await sweeper.ready();
+
+	t.after(async () => {
+		finishJob.resolve();
+		server.close();
+		await sweeper.shutdown();
+		await sweeperRooms.close();
+		await sweeperObjects.close();
+		await sweeperStream.close();
+		await realStore.close();
+		await node.close();
+	});
+
+	const ana = await setUpAdmin(node.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Atomic expiry" });
+	await addAgent(client, delivery.id, "claude", { kind: "server" });
+
+	await say(client, delivery.id, "@claude hold-lease");
+	const initialEvents = await readEvents(
+		client,
+		delivery.id,
+		(evs) => queuedRunIds(evs).length >= 1,
+	);
+	const [runId] = queuedRunIds(initialEvents);
+	assert.ok(runId);
+	await jobStarted.promise;
+
+	renewDuringSnapshot = true;
+	sweeperNow = Date.now() + 30_000;
+	await sweeper.reconcileOnce();
+
+	finishJob.resolve();
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, runId)?.kind, "succeeded");
+});
+
+test("18. legacy pre-1.10 machine clients receive 200 image bytes instead of 307 redirects when S3 is enabled", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+			s3: {
+				endpoint: s3.endpoint,
+				bucket: s3.bucket,
+				region: s3.region,
+				accessKeyId: s3.accessKeyId,
+				secretAccessKey: s3.secretAccessKey,
+			},
+		},
+	});
+	const server = await listen(gateway.app);
+	t.after(async () => {
+		await gateway.close();
+		server.close();
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Legacy S3 image" });
+	const createdMachine = await createMachine(client, "LegacyMac");
+
+	const legacyHeaders = {
+		authorization: `Bearer ${createdMachine.token}`,
+		[contractHeader]: "1.9.0",
+	};
+	const sseRes = await gateway.app.request(machinePaths.jobs, {
+		headers: legacyHeaders,
+	});
+	assert.equal(sseRes.status, 200);
+	const connectionId = sseRes.headers.get(machineConnectionHeader);
+	assert.ok(connectionId);
+	assert.ok(sseRes.body);
+	const reader = sseRes.body.getReader();
+	const pump = (async () => {
+		try {
+			while (!(await reader.read()).done) {}
+		} catch {}
+	})();
+	t.after(async () => {
+		await reader.cancel().catch(() => {});
+		await pump;
+	});
+
+	await eventually(async () => {
+		const progRes = await gateway.app.request(machinePaths.programs, {
+			method: "POST",
+			headers: {
+				...legacyHeaders,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({
+				connectionId,
+				programs: readyReport(),
+			}),
+		});
+		return progRes.status === 204;
+	}, "legacy SSE reports programs");
+
+	await addAgent(client, delivery.id, "mac", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+
+	const claimRes = await client.post(paths.createImageUpload(delivery.id), {
+		name: "legacy.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim = CreatedImageUpload.parse(await json(claimRes));
+	await fetch(claim.upload.url, {
+		method: claim.upload.method,
+		headers: claim.upload.headers,
+		body: tinyPng,
+	});
+	const completeRes = await client.post(
+		paths.completeImageUpload(delivery.id, claim.image.id),
+	);
+	assert.equal(completeRes.status, 200);
+
+	const postRes = await client.post(paths.messages(delivery.id), {
+		body: "@mac describe image",
+		images: [claim.image.id],
+	});
+	assert.equal(postRes.status, 201);
+	const queuedEvents = await readEvents(
+		client,
+		delivery.id,
+		(evs) => queuedRunIds(evs).length >= 1,
+	);
+	const [runId] = queuedRunIds(queuedEvents);
+	assert.ok(runId);
+
+	const imageRes = await fetch(
+		new URL(machinePaths.jobImage(runId, claim.image.id), server.url),
+		{
+			headers: {
+				authorization: `Bearer ${createdMachine.token}`,
+				[contractHeader]: "1.9.0",
+			},
+			redirect: "error",
+		},
+	);
+	assert.equal(imageRes.status, 200);
+	assert.deepEqual(
+		Buffer.from(await imageRes.arrayBuffer()),
+		Buffer.from(tinyPng),
+	);
+});
+
+test("19. completeImageUpload releases completion claims on S3 failures and recovers abandoned completing claims", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+			s3: {
+				endpoint: s3.endpoint,
+				bucket: s3.bucket,
+				region: s3.region,
+				accessKeyId: s3.accessKeyId,
+				secretAccessKey: s3.secretAccessKey,
+			},
+		},
+	});
+	const server = await listen(gateway.app);
+	const directStore = await openPostgresStore(databaseUrl);
+
+	t.after(async () => {
+		await gateway.close();
+		server.close();
+		await directStore.close();
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, {
+		title: "Recover completing",
+	});
+
+	const claimRes1 = await client.post(paths.createImageUpload(delivery.id), {
+		name: "transient.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim1 = CreatedImageUpload.parse(await json(claimRes1));
+	await fetch(claim1.upload.url, {
+		method: claim1.upload.method,
+		headers: claim1.upload.headers,
+		body: tinyPng,
+	});
+
+	s3.failNextCopy();
+	const failedComplete = await client.post(
+		paths.completeImageUpload(delivery.id, claim1.image.id),
+	);
+	assert.equal(failedComplete.status >= 500, true);
+
+	const retryComplete = await client.post(
+		paths.completeImageUpload(delivery.id, claim1.image.id),
+	);
+	assert.equal(retryComplete.status, 200);
+
+	const claimRes2 = await client.post(paths.createImageUpload(delivery.id), {
+		name: "abandoned.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim2 = CreatedImageUpload.parse(await json(claimRes2));
+	await fetch(claim2.upload.url, {
+		method: claim2.upload.method,
+		headers: claim2.upload.headers,
+		body: tinyPng,
+	});
+
+	await directStore.updateImageClaimObjectKey(
+		delivery.id,
+		claim2.image.id,
+		`staging/${delivery.id}/completing_1_${claim2.image.id}`,
+	);
+	const recoveredComplete = await client.post(
+		paths.completeImageUpload(delivery.id, claim2.image.id),
+	);
+	assert.equal(recoveredComplete.status, 200);
+});
