@@ -295,6 +295,7 @@ export const createDurableRunCoordinator = ({
 	const activeServerControllers = new Map<RunId, AbortController>();
 	const activeServerWork = new Set<Promise<void>>();
 	const activeControlWork = new Set<Promise<unknown>>();
+	const activePulls = new Map<MachineConnectionId, number>();
 	const legacyStreams = new Map<
 		MachineConnectionId,
 		{
@@ -443,6 +444,7 @@ export const createDurableRunCoordinator = ({
 		if (m === undefined || m.intentionalStop || m.connectionId === null) {
 			return false;
 		}
+		if ((activePulls.get(m.connectionId) ?? 0) > 0) return true;
 		if (m.lastSeenAt === null) return false;
 		const staleAfterMs = leaseTtlForState(m);
 		return nowMs - Date.parse(m.lastSeenAt) < staleAfterMs;
@@ -581,11 +583,17 @@ export const createDurableRunCoordinator = ({
 										}
 									}
 								}
+								await store.completeOutbox(
+									item.id,
+									new Date(now()).toISOString(),
+								);
 								await eventStream.publishControl({
 									kind: "run.wakeup",
 									hostKind,
 									machineId,
 								});
+								processed += 1;
+								continue;
 							}
 						}
 						await store.completeOutbox(item.id, new Date(now()).toISOString());
@@ -785,7 +793,7 @@ export const createDurableRunCoordinator = ({
 
 			const drainSteps = async () => {
 				while (pendingSteps.length > 0) {
-					const batch = pendingSteps.splice(0);
+					const batch = pendingSteps.splice(0, 128);
 					try {
 						await appendStepsToRoom(
 							claimed.id,
@@ -794,6 +802,17 @@ export const createDurableRunCoordinator = ({
 							undefined,
 							batch,
 						);
+						const refreshedMs = now();
+						await store
+							.renewDurableRunLease({
+								runId: claimed.id,
+								epoch: claimed.leaseEpoch,
+								leaseExpiresAt: new Date(
+									refreshedMs + serverLeaseTtlMs,
+								).toISOString(),
+								updatedAt: new Date(refreshedMs).toISOString(),
+							})
+							.catch(() => undefined);
 					} catch (error) {
 						stepWriteError ??= error;
 					}
@@ -1187,6 +1206,18 @@ export const createDurableRunCoordinator = ({
 					continue;
 				}
 				if (run.hostKind === "server") {
+					if (
+						run.leaseHolder === eventStream.nodeId &&
+						activeServerControllers.has(run.id)
+					) {
+						await store.renewDurableRunLease({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							leaseExpiresAt: new Date(nowMs + serverLeaseTtlMs).toISOString(),
+							updatedAt: nowIso,
+						});
+						continue;
+					}
 					await settleRunOutcome(
 						run,
 						{ kind: "failed", failure: { reason: "server-restarted" } },
@@ -1215,15 +1246,15 @@ export const createDurableRunCoordinator = ({
 				const seenMs =
 					mState.lastSeenAt === null ? nowMs : Date.parse(mState.lastSeenAt);
 				if (
-					!isPullConsumer &&
 					mState.connectionId !== null &&
 					mState.connectionId === run.leaseHolder &&
-					nowMs - seenMs < legacyLeaseTtlMs
+					((activePulls.get(mState.connectionId) ?? 0) > 0 ||
+						(!isPullConsumer && nowMs - seenMs < legacyLeaseTtlMs))
 				) {
 					await store.renewDurableRunLease({
 						runId: run.id,
 						epoch: run.leaseEpoch,
-						leaseExpiresAt: new Date(nowMs + legacyLeaseTtlMs).toISOString(),
+						leaseExpiresAt: new Date(nowMs + staleAfterMs).toISOString(),
 						updatedAt: nowIso,
 					});
 					continue;
@@ -1816,7 +1847,9 @@ export const createDurableRunCoordinator = ({
 					const settlingDeadline =
 						run.graceDeadline ??
 						preState.graceUntil ??
-						new Date(nowMs + graceMs).toISOString();
+						(body.register === true
+							? new Date(nowMs + graceMs).toISOString()
+							: null);
 					await store.renewDurableRunLease({
 						runId: run.id,
 						epoch: run.leaseEpoch,
@@ -1927,6 +1960,7 @@ export const createDurableRunCoordinator = ({
 						connectionId: body.connectionId,
 						at: nowIso,
 						graceMs,
+						anchorAtDisconnect: true,
 					});
 					if (
 						disconnected !== undefined &&
@@ -2009,18 +2043,43 @@ export const createDurableRunCoordinator = ({
 				signal !== undefined && serverClosing !== undefined
 					? AbortSignal.any([signal, serverClosing])
 					: (signal ?? serverClosing);
-			const woke = await eventStream.waitForSignal(
-				(sig) =>
-					(sig.kind === "run.wakeup" &&
-						sig.hostKind === "machine" &&
-						sig.machineId === machineId) ||
-					(sig.kind === "run.cancel" && sig.machineId === machineId) ||
-					(sig.kind === "machine.replaced" && sig.machineId === machineId) ||
-					(sig.kind === "machine.revoked" && sig.machineId === machineId) ||
-					sig.kind === "outbox.wakeup",
-				body.waitMs,
-				combinedSignal,
-			);
+			let releasedPull = true;
+			const releasePull = () => {
+				if (releasedPull) return;
+				releasedPull = true;
+				const remaining = (activePulls.get(body.connectionId) ?? 1) - 1;
+				if (remaining <= 0) {
+					activePulls.delete(body.connectionId);
+				} else {
+					activePulls.set(body.connectionId, remaining);
+				}
+			};
+			if (!combinedSignal?.aborted) {
+				releasedPull = false;
+				activePulls.set(
+					body.connectionId,
+					(activePulls.get(body.connectionId) ?? 0) + 1,
+				);
+				signal?.addEventListener("abort", releasePull, { once: true });
+			}
+			let woke = false;
+			try {
+				woke = await eventStream.waitForSignal(
+					(sig) =>
+						(sig.kind === "run.wakeup" &&
+							sig.hostKind === "machine" &&
+							sig.machineId === machineId) ||
+						(sig.kind === "run.cancel" && sig.machineId === machineId) ||
+						(sig.kind === "machine.replaced" && sig.machineId === machineId) ||
+						(sig.kind === "machine.revoked" && sig.machineId === machineId) ||
+						sig.kind === "outbox.wakeup",
+					body.waitMs,
+					combinedSignal,
+				);
+			} finally {
+				signal?.removeEventListener("abort", releasePull);
+				releasePull();
+			}
 			if (stopping || serverClosing?.aborted) {
 				return { replaced: false, jobs: [], abortRunIds: [] };
 			}
@@ -2219,6 +2278,7 @@ export const createDurableRunCoordinator = ({
 					connectionId,
 					at: nowDisconnectIso,
 					graceMs,
+					anchorAtDisconnect: true,
 				});
 				if (disconnected === undefined) return;
 				const runs = await store.durableRunsOfMachine(machineId);

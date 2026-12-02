@@ -79,6 +79,7 @@ export type EventStream = {
 type Subscriber = {
 	cursor: number;
 	notifiedSeq: number;
+	recheck: boolean;
 	ready: boolean;
 	closed: boolean;
 	buffered: Map<number, TimelineEvent>;
@@ -88,7 +89,6 @@ type Subscriber = {
 
 const createDeliveryHub = (store: Store) => {
 	const rooms = new Map<DeliveryId, Set<Subscriber>>();
-	const knownMaxSeq = new Map<DeliveryId, number>();
 
 	const catchUpSubscriber = (
 		deliveryId: DeliveryId,
@@ -137,13 +137,6 @@ const createDeliveryHub = (store: Store) => {
 	};
 
 	const offer = (deliveryId: DeliveryId, events: readonly TimelineEvent[]) => {
-		const lastSeq = events.at(-1)?.seq;
-		if (lastSeq !== undefined) {
-			knownMaxSeq.set(
-				deliveryId,
-				Math.max(knownMaxSeq.get(deliveryId) ?? 0, lastSeq),
-			);
-		}
 		const subs = rooms.get(deliveryId);
 		if (subs === undefined || subs.size === 0 || events.length === 0) return;
 		for (const sub of [...subs]) {
@@ -152,6 +145,7 @@ const createDeliveryHub = (store: Store) => {
 				if (event.seq <= sub.cursor) continue;
 				if (!sub.ready || sub.catchingUp !== undefined) {
 					sub.buffered.set(event.seq, event);
+					sub.notifiedSeq = Math.max(sub.notifiedSeq, event.seq);
 					continue;
 				}
 				if (event.seq === sub.cursor + 1) {
@@ -173,17 +167,13 @@ const createDeliveryHub = (store: Store) => {
 	};
 
 	const catchUpRoomTo = async (deliveryId: DeliveryId, maxSeq?: number) => {
-		if (maxSeq !== undefined) {
-			knownMaxSeq.set(
-				deliveryId,
-				Math.max(knownMaxSeq.get(deliveryId) ?? 0, maxSeq),
-			);
-		}
 		const subs = rooms.get(deliveryId);
 		if (subs === undefined || subs.size === 0) return;
-		if (maxSeq !== undefined) {
-			for (const sub of subs) {
-				if (!sub.closed && !sub.ready) {
+		for (const sub of subs) {
+			if (!sub.closed && !sub.ready) {
+				if (maxSeq === undefined) {
+					sub.recheck = true;
+				} else {
 					sub.notifiedSeq = Math.max(sub.notifiedSeq, maxSeq);
 				}
 			}
@@ -214,6 +204,7 @@ const createDeliveryHub = (store: Store) => {
 		const sub: Subscriber = {
 			cursor: afterSeq,
 			notifiedSeq: 0,
+			recheck: false,
 			ready: false,
 			closed: false,
 			buffered: new Map(),
@@ -227,11 +218,8 @@ const createDeliveryHub = (store: Store) => {
 		try {
 			const replay = await store.eventsAfter(deliveryId, afterSeq);
 			sub.cursor = replay.at(-1)?.seq ?? afterSeq;
-			while (
-				!sub.closed &&
-				(sub.notifiedSeq > sub.cursor ||
-					(knownMaxSeq.get(deliveryId) ?? 0) > sub.cursor)
-			) {
+			while (!sub.closed && (sub.recheck || sub.notifiedSeq > sub.cursor)) {
+				sub.recheck = false;
 				const more = await store.eventsAfter(deliveryId, sub.cursor);
 				if (sub.closed || more.length === 0) break;
 				let advanced = false;

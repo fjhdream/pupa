@@ -597,6 +597,16 @@ export type Store = {
 	roomMembers(deliveryId: DeliveryId): Promise<Member[]>;
 	hasImageRef(deliveryId: DeliveryId, imageId: ImageId): Promise<boolean>;
 	insertImageClaim(claim: ImageClaimInsert): Promise<void>;
+	claimPendingImageCompletion(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+		expectedObjectKey: string,
+		completingObjectKey: string,
+	): Promise<boolean>;
+	deletePendingImageClaim(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+	): Promise<boolean>;
 	markImageClaimStaged(
 		deliveryId: DeliveryId,
 		imageId: ImageId,
@@ -784,6 +794,7 @@ export type Store = {
 		connectionId: MachineConnectionId;
 		at: string;
 		graceMs: number;
+		anchorAtDisconnect?: boolean;
 	}): Promise<{ intentional: boolean; graceUntil: string | null } | undefined>;
 	recordMachinePrograms(input: {
 		id: MachineId;
@@ -1263,6 +1274,23 @@ export const storeOver = (database: Database): Store => {
 				],
 			);
 		},
+		claimPendingImageCompletion: (
+			deliveryId,
+			imageId,
+			expectedObjectKey,
+			completingObjectKey,
+		) =>
+			changed(
+				`UPDATE image_claims
+				SET object_key = $3
+				WHERE delivery_id = $1 AND id = $2 AND status = 'pending' AND object_key = $4`,
+				[deliveryId, imageId, completingObjectKey, expectedObjectKey],
+			),
+		deletePendingImageClaim: (deliveryId, imageId) =>
+			changed(
+				"DELETE FROM image_claims WHERE delivery_id = $1 AND id = $2 AND status = 'pending'",
+				[deliveryId, imageId],
+			),
 		markImageClaimStaged: (deliveryId, imageId, objectKey) =>
 			one(
 				`UPDATE image_claims
@@ -2092,7 +2120,13 @@ export const storeOver = (database: Database): Store => {
 							: (MachineConnectionId.safeParse(previous).data ?? null),
 				};
 			}),
-		disconnectMachineSession: ({ id, connectionId, at, graceMs }) =>
+		disconnectMachineSession: ({
+			id,
+			connectionId,
+			at,
+			graceMs,
+			anchorAtDisconnect,
+		}) =>
 			transaction("machines", async () => {
 				const current = await one(
 					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
@@ -2112,7 +2146,7 @@ export const storeOver = (database: Database): Store => {
 					return { intentional: true, graceUntil: null };
 				}
 				const baseMs =
-					current.lastSeenAt === null
+					anchorAtDisconnect === true || current.lastSeenAt === null
 						? Date.parse(at)
 						: Date.parse(current.lastSeenAt);
 				const graceUntil =
@@ -2174,8 +2208,7 @@ export const storeOver = (database: Database): Store => {
 							ELSE COALESCE($6, programs_json)
 						END,
 						last_seen_at = $7,
-						intentional_stop = $8,
-						hurry = $9
+						intentional_stop = $8
 					WHERE id = $1 AND revoked_at IS NULL`,
 					[
 						id,
@@ -2185,7 +2218,6 @@ export const storeOver = (database: Database): Store => {
 						1,
 						programs === undefined ? null : JSON.stringify(programs),
 						at,
-						false,
 						false,
 					],
 				);

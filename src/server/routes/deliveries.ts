@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -533,8 +534,44 @@ export const deliveryRoutes = (
 				});
 				return c.json({ image } satisfies UploadedImage);
 			}
+			const stagingKey = objectStore.stagingKey(delivery.id, claim.id);
+			const completingKey = `staging/${delivery.id}/completing_${claim.id}`;
+			const won = await store.claimPendingImageCompletion(
+				delivery.id,
+				claim.id,
+				stagingKey,
+				completingKey,
+			);
+			if (!won) {
+				const deadline = Date.now() + 2_000;
+				while (Date.now() < deadline) {
+					const latest = await store.imageClaim(delivery.id, imageId.data);
+					if (latest === undefined) return notFound(c);
+					if (latest.status !== "pending") {
+						const image = MessageImage.parse({
+							id: latest.id,
+							name: latest.name,
+							mediaType: latest.mediaType,
+							bytes: latest.bytes,
+						});
+						return c.json({ image } satisfies UploadedImage);
+					}
+					await sleep(10);
+				}
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					"Image upload completion is already in progress.",
+				);
+			}
 			const committedKey = objectStore.committedKey(delivery.id, claim.id);
-			if (!(await objectStore.copyObject(claim.objectKey, committedKey))) {
+			if (!(await objectStore.copyObject(stagingKey, committedKey))) {
+				await store.updateImageClaimObjectKey(
+					delivery.id,
+					claim.id,
+					stagingKey,
+				);
 				return fail(
 					c,
 					400,
@@ -545,8 +582,8 @@ export const deliveryRoutes = (
 			const head = await objectStore.inspectObject(committedKey, 16);
 			if (head === undefined) {
 				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
-				await store.deleteUnboundImageClaim(delivery.id, claim.id);
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				await store.deletePendingImageClaim(delivery.id, claim.id);
 				return fail(
 					c,
 					400,
@@ -556,8 +593,8 @@ export const deliveryRoutes = (
 			}
 			if (head.bytes > imageLimits.maxBytes) {
 				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
-				await store.deleteUnboundImageClaim(delivery.id, claim.id);
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				await store.deletePendingImageClaim(delivery.id, claim.id);
 				return fail(c, 413, "invalid_request", imageSentences.size(claim.name));
 			}
 			if (
@@ -565,8 +602,8 @@ export const deliveryRoutes = (
 				!magicMatches(claim.mediaType, head.headerBytes)
 			) {
 				await objectStore.deleteObject(committedKey).catch(() => undefined);
-				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
-				await store.deleteUnboundImageClaim(delivery.id, claim.id);
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				await store.deletePendingImageClaim(delivery.id, claim.id);
 				return fail(c, 400, "invalid_request", imageSentences.type(claim.name));
 			}
 			const staged = await store.markImageClaimStaged(
@@ -575,8 +612,8 @@ export const deliveryRoutes = (
 				committedKey,
 			);
 			if (staged === undefined) return notFound(c);
-			if (claim.objectKey !== committedKey) {
-				await objectStore.deleteObject(claim.objectKey).catch(() => undefined);
+			if (stagingKey !== committedKey) {
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
 			}
 			const image = MessageImage.parse({
 				id: staged.id,

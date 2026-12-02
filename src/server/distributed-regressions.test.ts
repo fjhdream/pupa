@@ -613,10 +613,12 @@ test("6. claim-check promotes to immutable committed key on completeImageUpload,
 		headers: claim.upload.headers,
 		body: tinyPng,
 	});
-	const completeRes = await client.post(
-		paths.completeImageUpload(delivery.id, claim.image.id),
-	);
-	assert.equal(completeRes.status, 200);
+	const [completeResA, completeResB] = await Promise.all([
+		client.post(paths.completeImageUpload(delivery.id, claim.image.id)),
+		client.post(paths.completeImageUpload(delivery.id, claim.image.id)),
+	]);
+	assert.equal(completeResA.status, 200);
+	assert.equal(completeResB.status, 200);
 
 	const evilHtml = Buffer.alloc(
 		tinyPng.byteLength,
@@ -627,6 +629,10 @@ test("6. claim-check promotes to immutable committed key on completeImageUpload,
 		headers: claim.upload.headers,
 		body: evilHtml,
 	});
+	const completeAfterOverwrite = await client.post(
+		paths.completeImageUpload(delivery.id, claim.image.id),
+	);
+	assert.equal(completeAfterOverwrite.status, 200);
 
 	const postRes = await client.post(paths.messages(delivery.id), {
 		body: "attached",
@@ -946,6 +952,7 @@ test("8. zombie machine holders are fenced when omitting epoch or immediately up
 	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
 	const job1 = pull1.jobs[0];
 	assert.ok(job1);
+	assert.equal(job1.epoch, 1);
 
 	const conn2 = newId.machineConnection();
 	await pupa.app.request(machinePaths.heartbeat, {
@@ -968,6 +975,7 @@ test("8. zombie machine holders are fenced when omitting epoch or immediately up
 	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
 	const job1Rerun = pull2.jobs[0];
 	assert.ok(job1Rerun);
+	assert.equal(job1Rerun.epoch, 2);
 
 	const run1Id = job1.runId as ReturnType<typeof queuedRunIds>[number];
 	const noEpochStep = await pupa.app.request(machinePaths.steps(run1Id), {

@@ -107,7 +107,6 @@ type SessionOutcome =
 
 type TrackedJob = {
 	controller: AbortController;
-	settleController: AbortController;
 	epoch: number;
 };
 
@@ -581,24 +580,18 @@ export const runMachine = async ({
 		const { runId } = job;
 		if (jobs.has(runId) || jobs.size >= maxJobs) return;
 		const controller = new AbortController();
-		const settleController = new AbortController();
-		const settleSignal = AbortSignal.any([
-			fatalStop.signal,
-			settleController.signal,
-		]);
 		jobs.set(runId, {
 			controller,
-			settleController,
 			epoch: job.epoch ?? 0,
 		});
 		track(
-			runJob(job, controller.signal, settleSignal, () => dropCurrent()).finally(
-				() => {
-					jobs.delete(runId);
-					exited.delete(runId);
-					notifySlotChanged();
-				},
-			),
+			runJob(job, controller.signal, fatalStop.signal, () =>
+				dropCurrent(),
+			).finally(() => {
+				jobs.delete(runId);
+				exited.delete(runId);
+				notifySlotChanged();
+			}),
 		);
 	};
 
@@ -660,9 +653,7 @@ export const runMachine = async ({
 			const keepSet = new Set(parsed.data.keepRunIds);
 			for (const sent of runs) {
 				if (abortSet.has(sent.runId) || !keepSet.has(sent.runId)) {
-					const tracked = jobs.get(sent.runId);
-					tracked?.controller.abort();
-					tracked?.settleController.abort();
+					jobs.get(sent.runId)?.controller.abort();
 				}
 			}
 			return { kind: "ok", data: parsed.data };
@@ -870,9 +861,7 @@ export const runMachine = async ({
 					return "ended";
 				}
 				for (const abortId of parsed.data.abortRunIds) {
-					const tracked = jobs.get(abortId);
-					tracked?.controller.abort();
-					tracked?.settleController.abort();
+					jobs.get(abortId)?.controller.abort();
 				}
 				for (const pulledJob of parsed.data.jobs) {
 					startLocalJob(pulledJob);
@@ -944,9 +933,8 @@ export const runMachine = async ({
 				currentOutcome() === "outdated"
 			) {
 				fatalStop.abort();
-				for (const { controller, settleController } of jobs.values()) {
+				for (const { controller } of jobs.values()) {
 					controller.abort();
-					settleController.abort();
 				}
 			} else {
 				noteOutage();
@@ -1033,9 +1021,8 @@ export const runMachine = async ({
 		clearLocalGrace();
 		if (signal.aborted || stopJobs) {
 			fatalStop.abort();
-			for (const { controller, settleController } of jobs.values()) {
+			for (const { controller } of jobs.values()) {
 				controller.abort();
-				settleController.abort();
 			}
 		}
 		await Promise.allSettled(settling);
