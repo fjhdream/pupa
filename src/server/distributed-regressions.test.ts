@@ -1,0 +1,1645 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Hono } from "hono";
+import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	machineConnectionHeader,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	CreatedImageUpload,
+	Email,
+	MachineList,
+	paths,
+	type User,
+} from "../../packages/contract/src/web-api.ts";
+import { MachineReplacedError, runMachine } from "../machine/run-machine.ts";
+import { createLogger } from "../runtime/log.ts";
+import { createPasswords, createThrottle, newToken } from "./auth.ts";
+import { createDurableRunCoordinator } from "./durable-runs.ts";
+import { createPostgresEventStream } from "./event-stream.ts";
+import {
+	createDirectoryObjectStore,
+	createS3ObjectStore,
+} from "./object-store.ts";
+import { openRooms } from "./rooms.ts";
+import { accountRoutes } from "./routes/accounts.ts";
+import { deliveryRoutes } from "./routes/deliveries.ts";
+import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
+import { sessionRoutes } from "./routes/session.ts";
+import { createSessions } from "./sessions.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { createTestDatabase } from "./test-postgres.ts";
+import { startFakeS3Server } from "./test-s3.ts";
+import {
+	addAgent,
+	clientAt,
+	createDelivery,
+	createMachine,
+	eventually,
+	finishedRuns,
+	inviteToJoin,
+	json,
+	listen,
+	outcomeOf,
+	queuedRunIds,
+	quietLog,
+	readEvents,
+	say,
+	setUpAdmin,
+	startPupa,
+	tempDir,
+} from "./testing.ts";
+
+const tinyPng = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+	"base64",
+);
+
+const silent = createLogger(() => {});
+
+test("1. warm room actors synchronize tail events across gateways for member admission, invite restrictions, cancelRun, and retryRun", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const blockWorker = Promise.withResolvers<void>();
+
+	const gatewayA = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const worker = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		runner: async () => {
+			await blockWorker.promise;
+			return { reply: "ok" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+	});
+	const serverA = await listen(gatewayA.app);
+	const serverB = await listen(gatewayB.app);
+	const store = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		blockWorker.resolve();
+		serverA.close();
+		serverB.close();
+		await Promise.all([
+			gatewayA.close(),
+			gatewayB.close(),
+			worker.close(),
+			store.close(),
+		]);
+	});
+
+	const ana = await setUpAdmin(gatewayA.app);
+	const anaA = clientAt(serverA.url, ana.client.cookie);
+	const anaB = clientAt(serverB.url, ana.client.cookie);
+
+	const delivery = await createDelivery(anaA, { title: "Cross-gateway state" });
+	await say(anaA, delivery.id, "warm actor on gateway A");
+
+	const bo = await inviteToJoin(gatewayB.app, anaB, delivery.id, {
+		email: "bo@example.com",
+		displayName: "Bo",
+	});
+	const boA = clientAt(serverA.url, bo.client.cookie);
+	const boPostOnA = await boA.post(paths.messages(delivery.id), {
+		body: "Bo posting on Gateway A immediately",
+	});
+	assert.equal(boPostOnA.status, 201);
+
+	const boDeliveryOnA = await createDelivery(boA, { title: "Bo owned room" });
+	await say(boA, boDeliveryOnA.id, "warm Bo room on A");
+	const boDeliveryInvite = await boA.post(paths.invites(boDeliveryOnA.id), {
+		email: "ana@example.com",
+	});
+	assert.equal(boDeliveryInvite.status, 201);
+	const { token } = (await json(boDeliveryInvite)) as {
+		token: Parameters<typeof paths.acceptInvite>[0];
+	};
+	const acceptRes = await anaB.post(paths.acceptInvite(token));
+	assert.equal(acceptRes.status, 200);
+	await addAgent(anaB, boDeliveryOnA.id, "srv", { kind: "server" });
+
+	const illegalInviteOnA = await boA.post(paths.invites(boDeliveryOnA.id), {
+		email: "intruder@example.com",
+	});
+	assert.equal(illegalInviteOnA.status, 403);
+
+	await addAgent(anaB, delivery.id, "claude", { kind: "server" });
+	await say(anaB, delivery.id, "@claude first run to cancel");
+	let run1Id: ReturnType<typeof queuedRunIds>[number] | undefined;
+	await eventually(async () => {
+		const evs = await store.eventsAfter(delivery.id, 0);
+		run1Id = queuedRunIds(evs)[0];
+		if (run1Id === undefined) return false;
+		const dr = await store.durableRun(run1Id);
+		return dr?.status === "leased";
+	}, "run1 leased on worker");
+	assert.ok(run1Id);
+	const cancelRes = await anaA.post(paths.cancelRun(delivery.id, run1Id));
+	assert.equal(cancelRes.status, 202);
+	const afterCancel = await store.durableRun(run1Id);
+	assert.equal(afterCancel?.cancelRequested, true);
+	blockWorker.resolve();
+	await readEvents(anaB, delivery.id, finishedRuns(1));
+
+	const retryMachine = await createMachine(anaB, "Retry Box");
+	const retryConn = newId.machineConnection();
+	const retryHeaders = {
+		[contractHeader]: String(contractVersion.machine),
+		authorization: `Bearer ${retryMachine.token}`,
+		"content-type": "application/json",
+	};
+	await gatewayB.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers: retryHeaders,
+		body: JSON.stringify({
+			connectionId: retryConn,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	await addAgent(anaB, delivery.id, "macbot", {
+		kind: "machine",
+		machineId: retryMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(anaB, delivery.id, "@macbot second run that fails");
+	const pulledOnB = (await (
+		await gatewayB.app.request(machinePaths.pull, {
+			method: "POST",
+			headers: retryHeaders,
+			body: JSON.stringify({
+				connectionId: retryConn,
+				freeSlots: 1,
+				waitMs: 0,
+			}),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const failedJob = pulledOnB.jobs[0];
+	assert.ok(failedJob);
+	const run2Id = failedJob.runId as ReturnType<typeof queuedRunIds>[number];
+	assert.equal(
+		(
+			await gatewayB.app.request(machinePaths.result(run2Id), {
+				method: "POST",
+				headers: retryHeaders,
+				body: JSON.stringify({
+					epoch: failedJob.epoch,
+					kind: "failed",
+					failure: { reason: "agent", detail: "Simulated failure" },
+				}),
+			})
+		).status,
+		204,
+	);
+	const retryRes = await anaA.post(paths.retryRun(delivery.id, run2Id));
+	assert.equal(retryRes.status, 202);
+});
+
+test("2. pull-consumer machine on Gateway A executes second and subsequent runs triggered on Gateway B", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const gatewayA = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const serverA = await listen(gatewayA.app);
+	const serverB = await listen(gatewayB.app);
+	t.after(async () => {
+		serverA.close();
+		serverB.close();
+		await Promise.all([gatewayA.close(), gatewayB.close()]);
+	});
+
+	const ana = await setUpAdmin(gatewayA.app);
+	const clientA = clientAt(serverA.url, ana.client.cookie);
+	const clientB = clientAt(serverB.url, ana.client.cookie);
+	const delivery = await createDelivery(clientA, {
+		title: "Cross-gateway pull",
+	});
+	const createdMachine = await createMachine(clientA, "Laptop");
+
+	let calls = 0;
+	const stop = new AbortController();
+	const loop = runMachine({
+		serverUrl: serverA.url,
+		token: createdMachine.token,
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		retryDelaysMs: [10, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stop.signal,
+		runners: {
+			"claude-code": async () => {
+				calls += 1;
+				return { reply: `Run ${calls}` };
+			},
+		},
+	});
+	t.after(async () => {
+		stop.abort();
+		await loop.catch(() => {});
+	});
+
+	await eventually(async () => {
+		const list = MachineList.parse(
+			await json(await clientA.get(paths.machines)),
+		);
+		return list.machines[0]?.programs["claude-code"].state === "ready";
+	}, "machine ready on A");
+
+	await addAgent(clientB, delivery.id, "mac", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(clientB, delivery.id, "@mac turn one");
+	await readEvents(clientB, delivery.id, finishedRuns(1));
+	await say(clientB, delivery.id, "@mac turn two");
+	const evs = await readEvents(clientB, delivery.id, finishedRuns(2));
+	const ids = queuedRunIds(evs);
+	assert.equal(calls, 2);
+	assert.equal(outcomeOf(evs, ids[1])?.kind, "succeeded");
+});
+
+test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback and never park an active turn's lease", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const pupa = await startPupa({ databaseUrl });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Turn queue" });
+
+	const claimRes = await ana.client.post(paths.createImageUpload(delivery.id), {
+		name: "img.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim = CreatedImageUpload.parse(await json(claimRes));
+	await pupa.app.request(claim.upload.url, {
+		method: claim.upload.method,
+		headers: claim.upload.headers,
+		body: tinyPng,
+	});
+	await ana.client.post(paths.completeImageUpload(delivery.id, claim.image.id));
+	await ana.client.post(paths.messages(delivery.id), {
+		body: "bind once",
+		images: [claim.image.id],
+	});
+
+	const [validRes, invalidRes] = await Promise.all([
+		ana.client.post(paths.messages(delivery.id), { body: "valid concurrent" }),
+		ana.client.post(paths.messages(delivery.id), {
+			body: "rebind fails",
+			images: [claim.image.id],
+		}),
+	]);
+	assert.equal(validRes.status, 201);
+	assert.equal(invalidRes.status, 409);
+
+	const nextRes = await ana.client.post(paths.messages(delivery.id), {
+		body: "must succeed at next seq",
+	});
+	assert.equal(nextRes.status, 201);
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	const roomsA = await openRooms({
+		dataDir: tempDir(),
+		store: storeA,
+		log: silent,
+		holderId: "node-a",
+		leaseTtlMs: 5_000,
+		evictSweepMs: 0,
+	});
+	t.after(async () => {
+		await roomsA.close();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	const userObj: User = {
+		id: newId.user(),
+		email: Email.parse("owner@example.com"),
+		displayName: "Owner",
+		isAdmin: true,
+	};
+	const created = await roomsA.create(userObj, {
+		title: "Lease serialization",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const roomA = await roomsA.activate(created.delivery.id);
+	assert.ok(roomA);
+	const ownerMemberId = roomA.state().members[0]?.id;
+	assert.ok(ownerMemberId);
+
+	const origPark = storeA.parkRoomLease;
+	const parkStarted = Promise.withResolvers<void>();
+	const releasePark = Promise.withResolvers<void>();
+	let delayNextPark = true;
+	storeA.parkRoomLease = async (dId, holder, epoch) => {
+		if (delayNextPark) {
+			delayNextPark = false;
+			parkStarted.resolve();
+			await releasePark.promise;
+		}
+		return origPark(dId, holder, epoch);
+	};
+
+	const turn1 = roomA.transaction(async () => {});
+	await parkStarted.promise;
+
+	const turn2Inside = Promise.withResolvers<void>();
+	const releaseTurn2 = Promise.withResolvers<void>();
+	const turn2 = roomA.transaction(async () => {
+		turn2Inside.resolve();
+		await releaseTurn2.promise;
+		await roomA.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: newId.message(),
+					authorId: ownerMemberId,
+					body: "protected by active lease",
+					mentions: [],
+				},
+			},
+		]);
+	});
+
+	releasePark.resolve();
+	await turn1;
+	await turn2Inside.promise;
+
+	const stolen = await storeB.acquireRoomLease(
+		created.delivery.id,
+		"node-b",
+		new Date().toISOString(),
+		new Date(Date.now() + 5_000).toISOString(),
+	);
+	assert.equal(stolen, undefined);
+	releaseTurn2.resolve();
+	await turn2;
+});
+
+test("4. PostgresEventStream.subscribe catches up events notified during initial eventsAfter replay", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	const streamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: silent,
+		nodeId: "node-a",
+	});
+	const streamB = await createPostgresEventStream({
+		databaseUrl,
+		store: storeB,
+		log: silent,
+		nodeId: "node-b",
+	});
+	t.after(async () => {
+		await streamA.close();
+		await streamB.close();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const nowIso = new Date().toISOString();
+	await storeA.insertDelivery({
+		id: deliveryId,
+		title: "Gapless",
+		brief: "",
+		workspaceDir: "/tmp/gapless",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	await storeA.insertEvents([
+		{
+			deliveryId,
+			seq: 1,
+			at: nowIso,
+			kind: "member.joined",
+			member: {
+				id: memberId,
+				kind: "human",
+				userId: newId.user(),
+				handle: "ana" as never,
+				displayName: "Ana",
+				role: "owner",
+			},
+		},
+	]);
+
+	const origEventsAfter = storeB.eventsAfter;
+	const replayPaused = Promise.withResolvers<void>();
+	const releaseReplay = Promise.withResolvers<void>();
+	let pauseOnce = true;
+	storeB.eventsAfter = async (dId, seq) => {
+		const rows = await origEventsAfter(dId, seq);
+		if (pauseOnce && dId === deliveryId && seq === 0) {
+			pauseOnce = false;
+			replayPaused.resolve();
+			await releaseReplay.promise;
+		}
+		return rows;
+	};
+
+	const live: TimelineEvent[] = [];
+	const subPromise = streamB.subscribe(deliveryId, 0, (ev) => live.push(ev));
+	await replayPaused.promise;
+
+	const ev2: TimelineEvent = {
+		deliveryId,
+		seq: 2,
+		at: new Date().toISOString(),
+		kind: "message.posted",
+		message: {
+			id: newId.message(),
+			authorId: memberId,
+			body: "during replay",
+			mentions: [],
+		},
+	};
+	await storeA.insertEvents([ev2]);
+	await streamA.publishEvents(deliveryId, [ev2]);
+	await sleep(100);
+	releaseReplay.resolve();
+
+	const sub = await subPromise;
+	t.after(() => sub.unsubscribe());
+	await sleep(100);
+	const seen = [...sub.replay.map((e) => e.seq), ...live.map((e) => e.seq)];
+	assert.deepEqual(seen, [1, 2]);
+});
+
+test("5. createS3ObjectStore.presignDownload sorts canonical query keys in AWS SigV4 ASCII byte order", async (t) => {
+	const s3 = await startFakeS3Server();
+	t.after(() => s3.close());
+	const store = await createS3ObjectStore({
+		endpoint: s3.endpoint,
+		bucket: s3.bucket,
+		region: s3.region,
+		accessKeyId: s3.accessKeyId,
+		secretAccessKey: s3.secretAccessKey,
+	});
+	const deliveryId = newId.delivery();
+	const imageId = newId.image();
+	const key = store.committedKey(deliveryId, imageId);
+	await store.putObject(key, tinyPng, "image/png");
+	const dl = await store.presignDownload({
+		objectKey: key,
+		image: {
+			id: imageId,
+			name: "diagram.png",
+			mediaType: "image/png",
+			bytes: tinyPng.byteLength,
+		},
+	});
+	assert.equal(dl?.kind, "redirect");
+	if (dl?.kind !== "redirect") return;
+	const url = new URL(dl.url);
+	const keys = url.search
+		.slice(1)
+		.split("&")
+		.map((pair) => pair.split("=")[0] ?? "")
+		.filter((k) => k !== "X-Amz-Signature");
+	const asciiSorted = [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+	assert.deepEqual(keys, asciiSorted);
+	const getRes = await fetch(dl.url);
+	assert.equal(getRes.status, 200);
+});
+
+test("6. claim-check promotes to immutable committed key on completeImageUpload, blocking post-complete overwrites and staging 404 races", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const s3Config = {
+		endpoint: s3.endpoint,
+		bucket: s3.bucket,
+		region: s3.region,
+		accessKeyId: s3.accessKeyId,
+		secretAccessKey: s3.secretAccessKey,
+	};
+
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+			s3: s3Config,
+		},
+	});
+	const dirGateway = await startPupa({
+		databaseUrl: await createTestDatabase(),
+		dataDir: tempDir(),
+	});
+	const server = await listen(gateway.app);
+	t.after(async () => {
+		server.close();
+		await Promise.all([gateway.close(), dirGateway.close()]);
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Immutable claim" });
+
+	const claimRes = await client.post(paths.createImageUpload(delivery.id), {
+		name: "safe.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	const claim = CreatedImageUpload.parse(await json(claimRes));
+	await fetch(claim.upload.url, {
+		method: claim.upload.method,
+		headers: claim.upload.headers,
+		body: tinyPng,
+	});
+	const completeRes = await client.post(
+		paths.completeImageUpload(delivery.id, claim.image.id),
+	);
+	assert.equal(completeRes.status, 200);
+
+	const evilHtml = Buffer.alloc(
+		tinyPng.byteLength,
+		"<html><script>evil()</script>",
+	);
+	await fetch(claim.upload.url, {
+		method: claim.upload.method,
+		headers: claim.upload.headers,
+		body: evilHtml,
+	});
+
+	const postRes = await client.post(paths.messages(delivery.id), {
+		body: "attached",
+		images: [claim.image.id],
+	});
+	assert.equal(postRes.status, 201);
+
+	const redirectRes = await fetch(
+		new URL(paths.image(delivery.id, claim.image.id), server.url),
+		{
+			redirect: "manual",
+			headers: {
+				[contractHeader]: String(contractVersion.web),
+				...(ana.client.cookie === undefined
+					? {}
+					: { cookie: ana.client.cookie }),
+			},
+		},
+	);
+	assert.equal(redirectRes.status, 307);
+	const dlRes = await fetch(redirectRes.headers.get("location") ?? "");
+	assert.equal(dlRes.status, 200);
+	assert.deepEqual(Buffer.from(await dlRes.arrayBuffer()), tinyPng);
+
+	const dirAna = await setUpAdmin(dirGateway.app);
+	const dirDelivery = await createDelivery(dirAna.client, {
+		title: "Dir claim",
+	});
+	const dirClaimRes = await dirAna.client.post(
+		paths.createImageUpload(dirDelivery.id),
+		{
+			name: "dir.png",
+			mediaType: "image/png",
+			bytes: tinyPng.byteLength,
+		},
+	);
+	const dirClaim = CreatedImageUpload.parse(await json(dirClaimRes));
+	await dirGateway.app.request(dirClaim.upload.url, {
+		method: dirClaim.upload.method,
+		headers: dirClaim.upload.headers,
+		body: tinyPng,
+	});
+	assert.equal(
+		(
+			await dirAna.client.post(
+				paths.completeImageUpload(dirDelivery.id, dirClaim.image.id),
+			)
+		).status,
+		200,
+	);
+	const overwriteDirRes = await dirGateway.app.request(dirClaim.upload.url, {
+		method: dirClaim.upload.method,
+		headers: dirClaim.upload.headers,
+		body: evilHtml,
+	});
+	assert.equal(overwriteDirRes.status >= 400, true);
+});
+
+test("7. freeing a slot on a full runMachine claims queued jobs across gateways without aborting the active pull session", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		limits: { disconnectGraceMs: 10_000 },
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const rawStreamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: quietLog,
+	});
+	const delayedStreamA: typeof rawStreamA = {
+		...rawStreamA,
+		onControl: (listener) =>
+			rawStreamA.onControl((sig) => {
+				setTimeout(() => listener(sig), 80);
+			}),
+		waitForSignal: (predicate, timeoutMs, abortSignal) => {
+			if (timeoutMs <= 0 || abortSignal?.aborted) return Promise.resolve(false);
+			return new Promise<boolean>((resolve) => {
+				let settled = false;
+				const finish = (matched: boolean) => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					abortSignal?.removeEventListener("abort", onAbort);
+					off();
+					resolve(matched);
+				};
+				const onAbort = () => finish(false);
+				const off = delayedStreamA.onControl((sig) => {
+					if (predicate(sig)) finish(true);
+				});
+				const timer = setTimeout(() => finish(false), timeoutMs);
+				timer.unref();
+				abortSignal?.addEventListener("abort", onAbort, { once: true });
+			});
+		},
+	};
+	const objectStoreA = createDirectoryObjectStore({ dataDir: sharedDir });
+	const roomsA = await openRooms({
+		dataDir: sharedDir,
+		store: storeA,
+		log: quietLog,
+		eventStream: delayedStreamA,
+		holderId: delayedStreamA.nodeId,
+		graceMs: 10_000,
+	});
+	const coordinatorA = createDurableRunCoordinator({
+		store: storeA,
+		rooms: roomsA,
+		eventStream: delayedStreamA,
+		objectStore: objectStoreA,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: quietLog,
+		role: "control",
+		graceMs: 10_000,
+	});
+	await coordinatorA.ready();
+	const closingA = new AbortController();
+	const sessionsA = createSessions({
+		store: storeA,
+		secure: false,
+		signIns: undefined,
+		eventStream: delayedStreamA,
+	});
+	const appA = new Hono();
+	const servicesA = {
+		store: storeA,
+		rooms: roomsA,
+		sessions: sessionsA,
+		coordinator: coordinatorA,
+		eventStream: delayedStreamA,
+		objectStore: objectStoreA,
+		passwords: createPasswords({ concurrency: 4, queue: 64 }),
+		throttle: createThrottle({ firstDelayMs: 10, maxDelayMs: 50 }),
+		setupCode: undefined,
+		heartbeatMs: 25_000,
+		log: quietLog,
+		closing: closingA.signal,
+		localComputer: undefined,
+	};
+	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
+	accountRoutes(appA, servicesA);
+	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	addMachineRoutes(appA, servicesA);
+
+	const serverA = await listen(appA);
+	const serverB = await listen(gatewayB.app);
+	const proxy = createServer(async (req, res) => {
+		const target =
+			(req.url?.includes("/result") ?? false) ? serverB.url : serverA.url;
+		const chunks: Buffer[] = [];
+		for await (const c of req) chunks.push(c as Buffer);
+		const ac = new AbortController();
+		res.on("close", () => {
+			if (!res.writableEnded) ac.abort();
+		});
+		try {
+			const headers: Record<string, string> = {};
+			for (const [k, v] of Object.entries(req.headers)) {
+				if (typeof v === "string" && k !== "host") headers[k] = v;
+			}
+			const upstream = await fetch(new URL(req.url ?? "/", target), {
+				method: req.method,
+				headers,
+				body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
+				signal: ac.signal,
+			});
+			res.writeHead(upstream.status, Object.fromEntries(upstream.headers));
+			res.end(Buffer.from(await upstream.arrayBuffer()));
+		} catch {
+			if (!res.writableEnded) res.destroy();
+		}
+	});
+	await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+	const proxyAddr = proxy.address();
+	assert.ok(proxyAddr && typeof proxyAddr !== "string");
+
+	t.after(async () => {
+		closingA.abort();
+		proxy.close();
+		serverA.close();
+		serverB.close();
+		await coordinatorA.shutdown();
+		await roomsA.close();
+		sessionsA.close();
+		await rawStreamA.close();
+		await objectStoreA.close();
+		await storeA.close();
+		await gatewayB.close();
+	});
+
+	const ana = await setUpAdmin(appA);
+	const clientA = clientAt(serverA.url, ana.client.cookie);
+	const clientB = clientAt(serverB.url, ana.client.cookie);
+	const delivery = await createDelivery(clientA, { title: "Slot refill" });
+	const createdMachine = await createMachine(clientA, "Box");
+
+	let active = 0;
+	let totalCalls = 0;
+	const gates = [
+		Promise.withResolvers<void>(),
+		Promise.withResolvers<void>(),
+		Promise.withResolvers<void>(),
+	];
+	const stopMachine = new AbortController();
+	const machineLoop = runMachine({
+		serverUrl: `http://127.0.0.1:${proxyAddr.port}`,
+		token: createdMachine.token,
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		maxJobs: 2,
+		retryDelaysMs: [10, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stopMachine.signal,
+		runners: {
+			"claude-code": async () => {
+				const idx = totalCalls;
+				totalCalls += 1;
+				active += 1;
+				try {
+					await gates[idx]?.promise;
+					return { reply: `Done ${idx + 1}` };
+				} finally {
+					active -= 1;
+				}
+			},
+		},
+	});
+	t.after(async () => {
+		stopMachine.abort();
+		for (const g of gates) g.resolve();
+		await machineLoop.catch(() => {});
+	});
+
+	await eventually(async () => {
+		const list = MachineList.parse(
+			await json(await clientA.get(paths.machines)),
+		);
+		return list.machines[0]?.programs["claude-code"].state === "ready";
+	}, "machine online");
+
+	for (const h of ["m1", "m2", "m3"]) {
+		await addAgent(clientA, delivery.id, h, {
+			kind: "machine",
+			machineId: createdMachine.machine.id,
+			acceptsRoomCommands: true,
+		});
+	}
+	await say(clientA, delivery.id, "@m1 @m2 @m3 go");
+	await eventually(() => active === 2 && totalCalls === 2, "2 slots full");
+	await sleep(120);
+
+	gates[0]?.resolve();
+	await eventually(
+		() => totalCalls === 3,
+		"3rd job pulled immediately when slot 1 freed",
+	);
+
+	const listAfter = MachineList.parse(
+		await json(await clientB.get(paths.machines)),
+	);
+	assert.equal(listAfter.machines[0]?.programs["claude-code"].state, "ready");
+	gates[1]?.resolve();
+	gates[2]?.resolve();
+	const allEvents = await readEvents(clientA, delivery.id, finishedRuns(3));
+	assert.equal(allEvents.filter((e) => e.kind === "run.waiting").length, 0);
+});
+
+test("8. zombie machine holders are fenced when omitting epoch or immediately upon connection replacement", async (t) => {
+	const pupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Fencing" });
+	const machine = await createMachine(ana.client, "Runner");
+	const headers = {
+		[contractHeader]: String(contractVersion.machine),
+		authorization: `Bearer ${machine.token}`,
+		"content-type": "application/json",
+	};
+
+	const conn1 = newId.machineConnection();
+	await pupa.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			connectionId: conn1,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	await addAgent(ana.client, delivery.id, "bot", {
+		kind: "machine",
+		machineId: machine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(ana.client, delivery.id, "@bot one");
+	const pull1 = (await (
+		await pupa.app.request(machinePaths.pull, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ connectionId: conn1, freeSlots: 1, waitMs: 0 }),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const job1 = pull1.jobs[0];
+	assert.ok(job1);
+
+	const conn2 = newId.machineConnection();
+	await pupa.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			connectionId: conn2,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	const pull2 = (await (
+		await pupa.app.request(machinePaths.pull, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ connectionId: conn2, freeSlots: 1, waitMs: 0 }),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const job1Rerun = pull2.jobs[0];
+	assert.ok(job1Rerun);
+
+	const run1Id = job1.runId as ReturnType<typeof queuedRunIds>[number];
+	const noEpochStep = await pupa.app.request(machinePaths.steps(run1Id), {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			batch: 0,
+			steps: [{ kind: "note", text: "zombie" }],
+		}),
+	});
+	const noEpochResult = await pupa.app.request(machinePaths.result(run1Id), {
+		method: "POST",
+		headers,
+		body: JSON.stringify({ kind: "replied", reply: "zombie" }),
+	});
+	assert.equal(noEpochStep.status, 404);
+	assert.equal(noEpochResult.status, 404);
+
+	const validSettle1 = await pupa.app.request(machinePaths.result(run1Id), {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			epoch: job1Rerun.epoch,
+			kind: "replied",
+			reply: "conn2 done",
+		}),
+	});
+	assert.equal(validSettle1.status, 204);
+
+	await say(ana.client, delivery.id, "@bot two");
+	const pullTask2 = (await (
+		await pupa.app.request(machinePaths.pull, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ connectionId: conn2, freeSlots: 1, waitMs: 0 }),
+		})
+	).json()) as { jobs: Array<{ runId: string; epoch: number }> };
+	const job2 = pullTask2.jobs[0];
+	assert.ok(job2);
+
+	const conn3 = newId.machineConnection();
+	await pupa.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			connectionId: conn3,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			runs: [],
+		}),
+	});
+	const run2Id = job2.runId as ReturnType<typeof queuedRunIds>[number];
+	const replacedResult = await pupa.app.request(machinePaths.result(run2Id), {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			epoch: job2.epoch,
+			kind: "failed",
+			failure: { reason: "agent", detail: "zombie conn2" },
+		}),
+	});
+	assert.equal(replacedResult.status, 404);
+});
+
+test("9. legacy SSE machine clients stay online past machineLeaseTtlMs and exited held claims settle on grace expiry", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const pupa = await startPupa({
+		databaseUrl,
+		limits: { disconnectGraceMs: 600, heartbeatMs: 2_000 },
+	});
+	const store = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await pupa.close();
+		await store.close();
+	});
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Legacy SSE" });
+	const machine = await createMachine(ana.client, "Old Box");
+	const legacyHeaders = {
+		[contractHeader]: "1.9.0",
+		authorization: `Bearer ${machine.token}`,
+	};
+
+	const openLegacySse = async () => {
+		const res = await pupa.app.request(machinePaths.jobs, {
+			headers: legacyHeaders,
+		});
+		assert.equal(res.status, 200);
+		const connectionId = res.headers.get(machineConnectionHeader);
+		assert.ok(connectionId);
+		assert.ok(res.body);
+		const reader = res.body.getReader();
+		const pump = (async () => {
+			try {
+				while (!(await reader.read()).done) {}
+			} catch {}
+		})();
+		const close = async () => {
+			await reader.cancel().catch(() => {});
+			await pump;
+		};
+		t.after(close);
+		return { connectionId, close };
+	};
+
+	const sse1 = await openLegacySse();
+	await eventually(async () => {
+		const res = await pupa.app.request(machinePaths.programs, {
+			method: "POST",
+			headers: { ...legacyHeaders, "content-type": "application/json" },
+			body: JSON.stringify({
+				connectionId: sse1.connectionId,
+				programs: readyReport(),
+			}),
+		});
+		return res.status === 204;
+	}, "legacy SSE reports programs");
+
+	await addAgent(ana.client, delivery.id, "oldbot", {
+		kind: "machine",
+		machineId: machine.machine.id,
+		acceptsRoomCommands: true,
+	});
+
+	await say(ana.client, delivery.id, "@oldbot quiet work");
+	await eventually(async () => {
+		const evs = await store.eventsAfter(delivery.id, 0);
+		return evs.some((e) => e.kind === "run.started");
+	}, "legacy SSE job started");
+
+	await sleep(450);
+	const list = MachineList.parse(
+		await json(await ana.client.get(paths.machines)),
+	);
+	assert.equal(list.machines[0]?.online, true);
+	const midEvents = await store.eventsAfter(delivery.id, 0);
+	assert.equal(
+		midEvents.some((e) => e.kind === "run.waiting"),
+		false,
+	);
+
+	const runId = queuedRunIds(midEvents)[0];
+	assert.ok(runId);
+	await sse1.close();
+
+	const sse2 = await openLegacySse();
+	await eventually(async () => {
+		const res = await pupa.app.request(machinePaths.held, {
+			method: "POST",
+			headers: { ...legacyHeaders, "content-type": "application/json" },
+			body: JSON.stringify({
+				connectionId: sse2.connectionId,
+				runs: [{ runId, phase: "exited" }],
+			}),
+		});
+		return res.status === 200;
+	}, "legacy SSE claims held exited run");
+	await sse2.close();
+
+	await eventually(async () => {
+		const dr = await store.durableRun(runId);
+		return dr?.status === "finished";
+	}, "exited legacy run settles after grace expires");
+});
+
+test("10. cancelling a run while its outbox row is claimed by another node never resurrects or executes the run", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	let workerExecutions = 0;
+
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const directStore = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await gateway.close();
+		await directStore.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const delivery = await createDelivery(ana.client, { title: "Outbox cancel" });
+	const agentId = await addAgent(ana.client, delivery.id, "claude", {
+		kind: "server",
+	});
+	const room = await gateway.rooms.activate(delivery.id);
+	assert.ok(room);
+	const authorId = room.state().members[0]?.id;
+	assert.ok(authorId);
+
+	const msgId = newId.message();
+	const runId = newId.run();
+	const nowMs = Date.now();
+	const nowIso = new Date(nowMs).toISOString();
+	const prev = (await directStore.eventsAfter(delivery.id, 0)).at(-1)?.seq ?? 0;
+	const lease = await directStore.acquireRoomLease(
+		delivery.id,
+		"stalled-node",
+		nowIso,
+		new Date(nowMs + 5_000).toISOString(),
+	);
+	assert.ok(lease);
+	await directStore.appendRoomEvents({
+		deliveryId: delivery.id,
+		holderId: "stalled-node",
+		epoch: lease.epoch,
+		events: [
+			{
+				deliveryId: delivery.id,
+				seq: prev + 1,
+				at: nowIso,
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId,
+					body: "@claude cancel me",
+					mentions: [agentId],
+				},
+			},
+			{
+				deliveryId: delivery.id,
+				seq: prev + 2,
+				at: nowIso,
+				kind: "run.queued",
+				run: { id: runId, agentId, triggerMessageId: msgId },
+			},
+		],
+		outboxItems: [
+			{
+				id: `obx_run_${runId}`,
+				topic: "run.queued",
+				deliveryId: delivery.id,
+				payload: {
+					run: { id: runId, agentId, triggerMessageId: msgId },
+					hostKind: "server",
+					machineId: null,
+					machineName: null,
+					runner: "claude-code",
+				},
+				createdAt: nowIso,
+			},
+		],
+	});
+	await directStore.releaseRoomLease(delivery.id, "stalled-node", lease.epoch);
+
+	const claimed = await directStore.claimOutbox(
+		"stalled-worker",
+		nowIso,
+		new Date(nowMs + 300).toISOString(),
+		10,
+	);
+	assert.equal(claimed.length > 0, true);
+
+	const cancelRes = await ana.client.post(paths.cancelRun(delivery.id, runId));
+	assert.equal(cancelRes.status, 202);
+
+	const worker = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		limits: { disconnectGraceMs: 600 },
+		runner: async () => {
+			workerExecutions += 1;
+			return { reply: "should never run" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+	});
+	t.after(() => worker.close());
+
+	await sleep(600);
+	const evs = await directStore.eventsAfter(delivery.id, 0);
+	const finishes = evs.filter(
+		(e) => e.kind === "run.finished" && e.runId === runId,
+	);
+	assert.equal(workerExecutions, 0);
+	assert.equal(finishes.length, 1);
+});
+
+test("11. headless PUPA_ROLE=worker drains stranded outbox items when control gateways are down", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const ana = await setUpAdmin(gateway.app);
+	const delivery = await createDelivery(ana.client, { title: "Worker outbox" });
+	const agentId = await addAgent(ana.client, delivery.id, "claude", {
+		kind: "server",
+	});
+	const actor = await gateway.rooms.activate(delivery.id);
+	assert.ok(actor);
+	const authorId = actor.state().members[0]?.id;
+	assert.ok(authorId);
+	await gateway.close();
+
+	let workerRuns = 0;
+	const worker = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		limits: { disconnectGraceMs: 600 },
+		runner: async () => {
+			workerRuns += 1;
+			return { reply: "Drained by worker" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+	});
+	const directStore = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await worker.close();
+		await directStore.close();
+	});
+
+	const nowIso = new Date().toISOString();
+	const prev = (await directStore.eventsAfter(delivery.id, 0)).at(-1)?.seq ?? 0;
+	const msgId = newId.message();
+	const runId = newId.run();
+	const lease = await directStore.acquireRoomLease(
+		delivery.id,
+		"crashed-control",
+		nowIso,
+		new Date(Date.now() + 2_000).toISOString(),
+	);
+	assert.ok(lease);
+	await directStore.appendRoomEvents({
+		deliveryId: delivery.id,
+		holderId: "crashed-control",
+		epoch: lease.epoch,
+		events: [
+			{
+				deliveryId: delivery.id,
+				seq: prev + 1,
+				at: nowIso,
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId,
+					body: "@claude stranded",
+					mentions: [agentId],
+				},
+			},
+			{
+				deliveryId: delivery.id,
+				seq: prev + 2,
+				at: nowIso,
+				kind: "run.queued",
+				run: { id: runId, agentId, triggerMessageId: msgId },
+			},
+		],
+		outboxItems: [
+			{
+				id: `obx_run_${runId}`,
+				topic: "run.queued",
+				deliveryId: delivery.id,
+				payload: {
+					run: { id: runId, agentId, triggerMessageId: msgId },
+					hostKind: "server",
+					machineId: null,
+					machineName: null,
+					runner: "claude-code",
+				},
+				createdAt: nowIso,
+			},
+		],
+	});
+	await directStore.releaseRoomLease(
+		delivery.id,
+		"crashed-control",
+		lease.epoch,
+	);
+
+	await eventually(() => workerRuns === 1, "worker drains stranded outbox");
+	assert.deepEqual(await directStore.pendingOutboxRunIds(), []);
+});
+
+test("12. local SQLite restart does not execute queued server runs already failed by planRecovery, and machine reruns refresh seenContext", async (t) => {
+	const localDir = tempDir();
+	const entryKey1 = newToken.entry();
+	const firstStarted = Promise.withResolvers<void>();
+	const releaseFirst = Promise.withResolvers<void>();
+
+	const firstPupa = await startPupa({
+		dataDir: localDir,
+		runner: async ({ prompt }) => {
+			if (prompt.includes("first")) {
+				firstStarted.resolve();
+				await releaseFirst.promise;
+				return { reply: "first done" };
+			}
+			return { reply: "second" };
+		},
+		mode: {
+			kind: "local",
+			entryKey: entryKey1,
+			person: { displayName: "Local" },
+			computer: {
+				bindingDir: localDir,
+				workspaceDir: localDir,
+				machineName: "Mac",
+				connect: async () => "stopped",
+			},
+		},
+	});
+	const server1 = await listen(firstPupa.app);
+	const entry1 = await fetch(new URL(`/enter?key=${entryKey1}`, server1.url), {
+		redirect: "manual",
+	});
+	const cookie1 = entry1.headers.get("set-cookie")?.split(";")[0];
+	assert.ok(cookie1);
+	const client1 = clientAt(server1.url, cookie1);
+	const localDelivery = await createDelivery(client1, { title: "Local boot" });
+	await addAgent(client1, localDelivery.id, "claude", { kind: "server" });
+
+	await say(client1, localDelivery.id, "@claude first");
+	await firstStarted.promise;
+	await say(client1, localDelivery.id, "@claude second");
+	server1.close();
+	releaseFirst.resolve();
+	await firstPupa.close();
+
+	let secondBootCalls = 0;
+	const entryKey2 = newToken.entry();
+	const secondPupa = await startPupa({
+		dataDir: localDir,
+		runner: async () => {
+			secondBootCalls += 1;
+			return { reply: "ghost" };
+		},
+		mode: {
+			kind: "local",
+			entryKey: entryKey2,
+			person: { displayName: "Local" },
+			computer: {
+				bindingDir: localDir,
+				workspaceDir: localDir,
+				machineName: "Mac",
+				connect: async () => "stopped",
+			},
+		},
+	});
+	t.after(() => secondPupa.close());
+	await sleep(250);
+	assert.equal(secondBootCalls, 0);
+
+	const sharedPupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
+	const sharedServer = await listen(sharedPupa.app);
+	t.after(async () => {
+		sharedServer.close();
+		await sharedPupa.close();
+	});
+	const ana = await setUpAdmin(sharedPupa.app);
+	const client = clientAt(sharedServer.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Rerun context" });
+	const createdMachine = await createMachine(client, "Mac");
+
+	const attempt1Started = Promise.withResolvers<void>();
+	const stop1 = new AbortController();
+	const loop1 = runMachine({
+		serverUrl: sharedServer.url,
+		token: createdMachine.token,
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		retryDelaysMs: [10, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stop1.signal,
+		runners: {
+			"claude-code": async (req) => {
+				attempt1Started.resolve();
+				await sleep(30_000, undefined, { signal: req.signal }).catch(() => {});
+				return { reply: "aborted" };
+			},
+		},
+	});
+	await eventually(async () => {
+		const list = MachineList.parse(
+			await json(await client.get(paths.machines)),
+		);
+		return list.machines[0]?.programs["claude-code"].state === "ready";
+	}, "machine 1 ready");
+
+	await addAgent(client, delivery.id, "mac", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(client, delivery.id, "@mac update goal");
+	await attempt1Started.promise;
+	stop1.abort();
+	await loop1.catch(() => {});
+
+	const patchRes = await client.post(paths.context(delivery.id), {
+		patches: [{ op: "set", field: "goal", value: "Updated goal" }],
+		base: { goal: "" },
+	});
+	assert.equal(patchRes.status, 204);
+
+	const stop2 = new AbortController();
+	const loop2 = runMachine({
+		serverUrl: sharedServer.url,
+		token: createdMachine.token,
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		retryDelaysMs: [10, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stop2.signal,
+		runners: {
+			"claude-code": async () => ({
+				reply:
+					'Done.\n```pupa-context\n{"patches":[{"op":"set","field":"goal","value":"Final goal"}]}\n```',
+			}),
+		},
+	});
+	t.after(async () => {
+		stop2.abort();
+		await loop2.catch(() => {});
+	});
+
+	const evs = await readEvents(client, delivery.id, finishedRuns(1));
+	const replies = evs.flatMap((e) =>
+		e.kind === "message.posted" ? [e.message.body] : [],
+	);
+	assert.equal(
+		replies.some((b) => b.includes("这次没有改约定")),
+		false,
+	);
+});
+
+test("13. runMachine exits promptly with MachineReplacedError when an exited job is retrying settle against a 503 server", async (t) => {
+	const runId = newId.run();
+	let pulledOnce = false;
+	let resultAttempts = 0;
+
+	const server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (c: Buffer) => chunks.push(c));
+		req.on("end", async () => {
+			if (req.url === machinePaths.heartbeat) {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify(
+						resultAttempts === 0
+							? {
+									replaced: false,
+									hurry: false,
+									leaseTtlMs: 90,
+									keepRunIds: [runId],
+									abortRunIds: [],
+								}
+							: {
+									replaced: true,
+									hurry: false,
+									leaseTtlMs: 90,
+									keepRunIds: [],
+									abortRunIds: [runId],
+								},
+					),
+				);
+				return;
+			}
+			if (req.url === machinePaths.pull) {
+				if (!pulledOnce) {
+					pulledOnce = true;
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							replaced: false,
+							abortRunIds: [],
+							jobs: [
+								{
+									runId,
+									epoch: 1,
+									prompt: "hi",
+									systemPrompt: "sys",
+									workspaceDir: "/tmp",
+									agent: {
+										runner: "claude-code",
+										model: "claude-sonnet-5-5",
+									},
+								},
+							],
+						}),
+					);
+					return;
+				}
+				await sleep(40);
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						replaced: resultAttempts > 0,
+						jobs: [],
+						abortRunIds: [],
+					}),
+				);
+				return;
+			}
+			if (req.url === machinePaths.result(runId)) {
+				resultAttempts += 1;
+				res.writeHead(503, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						error: { code: "internal", message: "Overloaded" },
+					}),
+				);
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+	});
+
+	const port = await new Promise<number>((resolve) => {
+		server.listen(0, "127.0.0.1", () => {
+			const addr = server.address();
+			resolve(typeof addr === "object" && addr ? addr.port : 0);
+		});
+	});
+	const cleanupSignal = new AbortController();
+	t.after(async () => {
+		cleanupSignal.abort();
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const machinePromise = runMachine({
+		serverUrl: `http://127.0.0.1:${port}`,
+		token: newToken.machine(),
+		workspaceDir: tempDir(),
+		childrenDir: tempDir(),
+		retryDelaysMs: [20, 20],
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: cleanupSignal.signal,
+		runners: {
+			"claude-code": async () => ({ reply: "done" }),
+		},
+	});
+
+	const outcome = await Promise.race([
+		machinePromise.then(
+			() => "resolved" as const,
+			(err: unknown) =>
+				err instanceof MachineReplacedError
+					? ("replaced" as const)
+					: ("other_error" as const),
+		),
+		sleep(600).then(() => "hung_forever" as const),
+	]);
+	cleanupSignal.abort();
+	await machinePromise.catch(() => {});
+	assert.equal(outcome, "replaced");
+});
