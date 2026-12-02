@@ -1274,6 +1274,7 @@ export const createDurableRunCoordinator = ({
 						epoch: run.leaseEpoch,
 						leaseExpiresAt: new Date(nowMs + staleAfterMs).toISOString(),
 						updatedAt: nowIso,
+						ifLeaseExpiredAt: nowIso,
 					});
 					continue;
 				}
@@ -1920,6 +1921,28 @@ export const createDurableRunCoordinator = ({
 							},
 						]),
 					);
+				}
+			}
+
+			const heldState = await store.machineState(machineId);
+			if (heldState !== undefined && isPullConsumerState(heldState)) {
+				const holdMs = Math.floor(machineLeaseTtlMs / 3);
+				for (const run of serverRuns) {
+					if (
+						reportedById.has(run.id) ||
+						run.status !== "leased" ||
+						run.leaseHolder !== body.connectionId ||
+						run.startedAt === null ||
+						nowMs - Date.parse(run.startedAt) < holdMs
+					) {
+						continue;
+					}
+					await store.releaseDroppedMachineRun({
+						runId: run.id,
+						epoch: run.leaseEpoch,
+						connectionId: body.connectionId,
+						updatedAt: nowIso,
+					});
 				}
 			}
 

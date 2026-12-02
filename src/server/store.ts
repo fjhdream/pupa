@@ -778,6 +778,12 @@ export type Store = {
 		ifLeaseExpiredAt?: string;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | undefined>;
+	releaseDroppedMachineRun(input: {
+		runId: RunId;
+		epoch: number;
+		connectionId: string;
+		updatedAt: string;
+	}): Promise<boolean>;
 	requestDurableRunCancel(
 		runId: RunId,
 		updatedAt: string,
@@ -2138,6 +2144,18 @@ export const storeOver = (database: Database): Store => {
 							ifLeaseExpiredAt,
 						],
 				(row) => DurableRunRow.parse(row),
+			),
+		releaseDroppedMachineRun: ({ runId, epoch, connectionId, updatedAt }) =>
+			changed(
+				`UPDATE durable_runs
+				SET status = 'queued',
+					lease_holder = NULL,
+					lease_expires_at = NULL,
+					started_at = NULL,
+					job_json = NULL,
+					updated_at = $4
+				WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased'`,
+				[runId, epoch, connectionId, updatedAt],
 			),
 		requestDurableRunCancel: (runId, updatedAt) =>
 			one(
