@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,6 +10,7 @@ import {
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import { newId, RunId } from "../../packages/contract/src/ids.ts";
+import { MessageImage } from "../../packages/contract/src/images.ts";
 import {
 	machineConnectionHeader,
 	machinePaths,
@@ -31,6 +33,7 @@ import { createLogger } from "../runtime/log.ts";
 import { createPasswords, createThrottle, newToken } from "./auth.ts";
 import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
+import { writeImage } from "./images.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
@@ -4845,4 +4848,209 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 			machineName: "Grace-Laptop",
 		},
 	});
+});
+
+test("38. enabling S3 on an existing deployment preserves legacy dataDir image downloads for machine and server runs", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	const machineWorkspace = tempDir();
+
+	const legacyGateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const legacyServer = await listen(legacyGateway.app);
+	const ana = await setUpAdmin(legacyGateway.app);
+	const legacyClient = clientAt(legacyServer.url, ana.client.cookie);
+	const delivery = await createDelivery(legacyClient, {
+		title: "Legacy image S3 upgrade",
+	});
+	const createdMachine = await createMachine(legacyClient, "S3-Upgrade-Laptop");
+
+	const legacyImage = MessageImage.parse({
+		id: newId.image(),
+		name: "legacy.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	writeImage(sharedDir, delivery.id, legacyImage, tinyPng);
+
+	const machineAgentId = newId.member();
+	const serverAgentId = newId.member();
+	const msgId = newId.message();
+	const failedMachineRunId = newId.run();
+	await legacyGateway.rooms.withRoom(delivery.id, async (room) => {
+		const owner = room.state().members.find((m) => m.kind === "human");
+		assert.ok(owner);
+		await room.append([
+			{
+				kind: "member.joined",
+				member: {
+					id: machineAgentId,
+					kind: "agent",
+					handle: Handle.parse("claude-box"),
+					displayName: "Claude Box",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: {
+							kind: "machine",
+							machineId: createdMachine.machine.id,
+							machineName: "S3-Upgrade-Laptop",
+						},
+					},
+				},
+			},
+			{
+				kind: "member.joined",
+				member: {
+					id: serverAgentId,
+					kind: "agent",
+					handle: Handle.parse("claude-srv"),
+					displayName: "Claude Server",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: { kind: "server" },
+					},
+				},
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId: owner.id,
+					body: "@claude-box @claude-srv inspect legacy image",
+					mentions: [machineAgentId, serverAgentId],
+					images: [legacyImage],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: {
+					id: failedMachineRunId,
+					agentId: machineAgentId,
+					triggerMessageId: msgId,
+				},
+			},
+			{
+				kind: "run.finished",
+				runId: failedMachineRunId,
+				outcome: {
+					kind: "failed",
+					failure: {
+						reason: "machine-offline",
+						machineName: "S3-Upgrade-Laptop",
+					},
+				},
+			},
+		]);
+	});
+
+	legacyServer.close();
+	await legacyGateway.close();
+
+	let serverSeenBytes: Buffer | undefined;
+	const s3Gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		runner: async (req) => {
+			const img = req.images?.[0];
+			if (img !== undefined) {
+				serverSeenBytes = readFileSync(img.path);
+			}
+			return { reply: "server read legacy image" };
+		},
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "all",
+			s3: {
+				endpoint: s3.endpoint,
+				publicEndpoint: s3.endpoint,
+				bucket: s3.bucket,
+				region: s3.region,
+				accessKeyId: s3.accessKeyId,
+				secretAccessKey: s3.secretAccessKey,
+			},
+		},
+	});
+	const s3Server = await listen(s3Gateway.app);
+	const stopMachine = new AbortController();
+	let machineSeenBytes: Buffer | undefined;
+	const machineLoop = runMachine({
+		serverUrl: s3Server.url,
+		token: createdMachine.token,
+		workspaceDir: machineWorkspace,
+		childrenDir: machineWorkspace,
+		runners: {
+			"claude-code": async (req) => {
+				const img = req.images?.[0];
+				if (img !== undefined) {
+					machineSeenBytes = readFileSync(img.path);
+				}
+				return { reply: "machine read legacy image" };
+			},
+		},
+		probe: async () => readyReport(),
+		log: quietLog,
+		signal: stopMachine.signal,
+		retryDelaysMs: [10, 10],
+	});
+
+	t.after(async () => {
+		stopMachine.abort();
+		await machineLoop.catch(() => undefined);
+		s3Server.close();
+		await s3Gateway.close();
+		await s3.close();
+	});
+
+	const s3Client = clientAt(s3Server.url, ana.client.cookie);
+	await eventually(async () => {
+		const res = await s3Client.get(paths.machines);
+		const parsed = MachineList.parse(await json(res));
+		const m = parsed.machines.find(
+			(item) => item.id === createdMachine.machine.id,
+		);
+		return m?.online === true && m.programs["claude-code"].state === "ready";
+	}, "machine online on S3 gateway");
+
+	const retryMachineRes = await s3Client.post(
+		paths.retryRun(delivery.id, failedMachineRunId),
+		{},
+	);
+	assert.equal(retryMachineRes.status, 202);
+
+	const serverRunId = newId.run();
+	await s3Gateway.rooms.withRoom(delivery.id, (room) =>
+		room.append([
+			{
+				kind: "run.queued",
+				run: {
+					id: serverRunId,
+					agentId: serverAgentId,
+					triggerMessageId: msgId,
+				},
+			},
+		]),
+	);
+
+	const events = await readEvents(s3Client, delivery.id, finishedRuns(3));
+	const allRunIds = queuedRunIds(events);
+	assert.equal(allRunIds.length, 3);
+	assert.equal(outcomeOf(events, allRunIds[1])?.kind, "succeeded");
+	assert.equal(outcomeOf(events, serverRunId)?.kind, "succeeded");
+	assert.deepEqual(machineSeenBytes, tinyPng);
+	assert.deepEqual(serverSeenBytes, tinyPng);
 });

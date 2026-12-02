@@ -410,6 +410,7 @@ export type S3ObjectStoreOptions = {
 	region: string;
 	accessKeyId: string;
 	secretAccessKey: string;
+	dataDir?: string;
 	stagingExpirationDays?: number;
 	configureLifecycle?: boolean;
 	configureCors?: boolean;
@@ -653,6 +654,7 @@ export const createS3ObjectStore = async ({
 	region,
 	accessKeyId,
 	secretAccessKey,
+	dataDir,
 	stagingExpirationDays = 1,
 	configureLifecycle = true,
 	configureCors = configureLifecycle,
@@ -936,7 +938,7 @@ export const createS3ObjectStore = async ({
 				headerBytes,
 			};
 		},
-		readObject: async (objectKey) => {
+		readObject: async (objectKey, fallback) => {
 			const fetchObject = (key: string) =>
 				signedS3Fetch({
 					method: "GET",
@@ -956,7 +958,19 @@ export const createS3ObjectStore = async ({
 				);
 			}
 			if (!response.ok) {
+				const missing = response.status === 404;
 				await response.body?.cancel();
+				if (missing && fallback !== undefined && dataDir !== undefined) {
+					try {
+						return new Uint8Array(
+							readFileSync(
+								imageFile(dataDir, fallback.deliveryId, fallback.imageId),
+							),
+						);
+					} catch {
+						return undefined;
+					}
+				}
 				return undefined;
 			}
 			return new Uint8Array(await response.arrayBuffer());

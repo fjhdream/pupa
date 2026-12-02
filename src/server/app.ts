@@ -224,6 +224,7 @@ const serve = async (
 								})
 							: await createS3ObjectStore({
 									...mode.s3,
+									dataDir,
 									...(mode.publicUrl === undefined
 										? {}
 										: { allowedOrigins: [mode.publicUrl.origin] }),

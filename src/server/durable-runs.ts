@@ -1024,11 +1024,9 @@ export const createDurableRunCoordinator = ({
 			if (objectStore.kind === "s3" && attached.length > 0) {
 				for (const image of attached) {
 					const claim = await store.imageClaim(candidate.deliveryId, image.id);
-					const key =
-						claim?.objectKey ??
-						objectStore.committedKey(candidate.deliveryId, image.id);
+					if (claim === undefined) continue;
 					const presigned = await objectStore.presignDownload({
-						objectKey: key,
+						objectKey: claim.objectKey,
 						image,
 						deliveryId: candidate.deliveryId,
 						directUrl: true,
@@ -1099,11 +1097,9 @@ export const createDurableRunCoordinator = ({
 				if (objectStore.kind === "s3" && attached.length > 0) {
 					for (const image of attached) {
 						const claim = await store.imageClaim(claimed.deliveryId, image.id);
-						const key =
-							claim?.objectKey ??
-							objectStore.committedKey(claimed.deliveryId, image.id);
+						if (claim === undefined) continue;
 						const presigned = await objectStore.presignDownload({
-							objectKey: key,
+							objectKey: claim.objectKey,
 							image,
 							deliveryId: claimed.deliveryId,
 							directUrl: true,
