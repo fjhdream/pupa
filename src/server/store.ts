@@ -764,6 +764,7 @@ export type Store = {
 		machineId: MachineId;
 		readyRunners: readonly RunnerKind[];
 		limit: number;
+		nowIso: string;
 	}): Promise<DurableRunRecord[]>;
 	claimMachineRuns(input: {
 		machineId: MachineId;
@@ -829,6 +830,7 @@ export type Store = {
 		runId: RunId;
 		epoch?: number;
 		ifExpired?: DurableRunExpiryGuard;
+		requireUncancelled?: boolean;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | "fenced">;
 	expiredLeasedRuns(nowIso: string, limit: number): Promise<DurableRunRecord[]>;
@@ -2042,7 +2044,12 @@ export const storeOver = (database: Database): Store => {
 			}
 			return undefined;
 		},
-		peekClaimableMachineRuns: async ({ machineId, readyRunners, limit }) => {
+		peekClaimableMachineRuns: async ({
+			machineId,
+			readyRunners,
+			limit,
+			nowIso,
+		}) => {
 			if (limit <= 0 || readyRunners.length === 0) return [];
 			const allowed = new Set<RunnerKind>(readyRunners);
 			const rows = await many(
@@ -2051,6 +2058,7 @@ export const storeOver = (database: Database): Store => {
 				  AND machine_id = $1
 				  AND cancel_requested = $2
 				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
+				  AND (grace_deadline IS NULL OR grace_deadline > $5)
 				  AND NOT EXISTS (
 					SELECT 1 FROM durable_runs earlier
 					WHERE earlier.agent_id = durable_runs.agent_id
@@ -2077,7 +2085,7 @@ export const storeOver = (database: Database): Store => {
 				  )
 				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT $4`,
-				[machineId, false, true, Math.max(limit * 2, 8)],
+				[machineId, false, true, Math.max(limit * 2, 8), nowIso],
 				(row) => DurableRunRow.parse(row),
 			);
 			return rows.filter((row) => allowed.has(row.runner)).slice(0, limit);
@@ -2107,6 +2115,7 @@ export const storeOver = (database: Database): Store => {
 				  AND machine_id = $1
 				  AND cancel_requested = $2
 				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
+				  AND (grace_deadline IS NULL OR grace_deadline > $5)
 				  AND NOT EXISTS (
 					SELECT 1 FROM durable_runs earlier
 					WHERE earlier.agent_id = durable_runs.agent_id
@@ -2133,7 +2142,7 @@ export const storeOver = (database: Database): Store => {
 				  )
 				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT $4`,
-							[machineId, false, true, Math.max(limit * 2, 8)],
+							[machineId, false, true, Math.max(limit * 2, 8), nowIso],
 							(row) =>
 								z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
 						);
@@ -2154,6 +2163,7 @@ export const storeOver = (database: Database): Store => {
 					  AND machine_id = $5
 					  AND cancel_requested = $6
 					  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $7 OR started_at IS NULL)))
+					  AND (grace_deadline IS NULL OR grace_deadline > $4)
 					  AND EXISTS (
 						SELECT 1 FROM machines current_machine
 						WHERE current_machine.id = $5
@@ -2492,9 +2502,19 @@ export const storeOver = (database: Database): Store => {
 			};
 			return tx.getStore() !== undefined ? write() : transaction("runs", write);
 		},
-		settleDurableRun: async ({ runId, epoch, ifExpired, updatedAt }) => {
+		settleDurableRun: async ({
+			runId,
+			epoch,
+			ifExpired,
+			requireUncancelled,
+			updatedAt,
+		}) => {
 			const params: unknown[] = [runId, updatedAt];
 			const conditions = ["id = $1", "status != 'finished'"];
+			if (requireUncancelled === true) {
+				params.push(false);
+				conditions.push(`cancel_requested = $${params.length}`);
+			}
 			if (epoch !== undefined) {
 				params.push(epoch);
 				conditions.push(`(lease_epoch = $${params.length} OR lease_epoch = 0)`);

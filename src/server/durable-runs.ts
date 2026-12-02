@@ -370,6 +370,7 @@ export const createDurableRunCoordinator = ({
 		end: RunEnd,
 		epoch?: number,
 		ifExpired?: DurableRunExpiryGuard,
+		options?: { requireUncancelled?: boolean },
 	): Promise<boolean> => {
 		const nowIso = new Date(now()).toISOString();
 		const settledInRoom = await rooms.withRoom(run.deliveryId, (room) =>
@@ -378,6 +379,7 @@ export const createDurableRunCoordinator = ({
 					runId: run.id,
 					epoch,
 					ifExpired,
+					requireUncancelled: options?.requireUncancelled,
 					updatedAt: nowIso,
 				});
 				if (settled === "fenced") return "fenced" as const;
@@ -400,6 +402,7 @@ export const createDurableRunCoordinator = ({
 						runId: run.id,
 						epoch,
 						ifExpired,
+						requireUncancelled: options?.requireUncancelled,
 						updatedAt: nowIso,
 					})
 				: settledInRoom;
@@ -915,11 +918,23 @@ export const createDurableRunCoordinator = ({
 						? { kind: "failed", failure: runnerFailureOf(stepWriteError) }
 						: raced;
 
-			await settleRunOutcome(
+			const settledOk = await settleRunOutcome(
 				{ ...claimed, seenContext: prepared.seen, startedAt },
 				end,
 				claimed.leaseEpoch,
+				undefined,
+				end.kind === "aborted" ? undefined : { requireUncancelled: true },
 			);
+			if (!settledOk && end.kind !== "aborted") {
+				const latest = await store.durableRun(claimed.id);
+				if (latest?.cancelRequested) {
+					await settleRunOutcome(
+						{ ...claimed, seenContext: prepared.seen, startedAt },
+						{ kind: "aborted" },
+						claimed.leaseEpoch,
+					);
+				}
+			}
 		} finally {
 			removeStagedImages(stagedDir);
 			if (renewTimer !== undefined) clearInterval(renewTimer);
@@ -928,36 +943,48 @@ export const createDurableRunCoordinator = ({
 	};
 
 	let pumpingWorker = false;
+	let pumpWorkerAgain = false;
 	const pumpServerWorker = () => {
-		if (!enableWorker || stopping || pumpingWorker) return;
+		if (!enableWorker || stopping) return;
+		if (pumpingWorker) {
+			pumpWorkerAgain = true;
+			return;
+		}
 		pumpingWorker = true;
 		void (async () => {
 			try {
-				while (
+				do {
+					pumpWorkerAgain = false;
+					while (
+						!stopping &&
+						activeServerControllers.size < maxServerConcurrency
+					) {
+						const nowMs = now();
+						const claimed = await store.claimServerRun(
+							eventStream.nodeId,
+							new Date(nowMs).toISOString(),
+							new Date(nowMs + serverLeaseTtlMs).toISOString(),
+						);
+						if (claimed === undefined) break;
+						const work = runOneServerJob(claimed)
+							.catch((error: unknown) => {
+								log.error("run.lifecycle_failed", {
+									deliveryId: claimed.deliveryId,
+									runId: claimed.id,
+									error,
+								});
+							})
+							.finally(() => {
+								activeServerWork.delete(work);
+								pumpServerWorker();
+							});
+						activeServerWork.add(work);
+					}
+				} while (
+					pumpWorkerAgain &&
 					!stopping &&
 					activeServerControllers.size < maxServerConcurrency
-				) {
-					const nowMs = now();
-					const claimed = await store.claimServerRun(
-						eventStream.nodeId,
-						new Date(nowMs).toISOString(),
-						new Date(nowMs + serverLeaseTtlMs).toISOString(),
-					);
-					if (claimed === undefined) break;
-					const work = runOneServerJob(claimed)
-						.catch((error: unknown) => {
-							log.error("run.lifecycle_failed", {
-								deliveryId: claimed.deliveryId,
-								runId: claimed.id,
-								error,
-							});
-						})
-						.finally(() => {
-							activeServerWork.delete(work);
-							pumpServerWorker();
-						});
-					activeServerWork.add(work);
-				}
+				);
 			} finally {
 				pumpingWorker = false;
 			}
@@ -1396,6 +1423,7 @@ export const createDurableRunCoordinator = ({
 						machineId,
 						readyRunners,
 						limit: 1,
+						nowIso: new Date(now()).toISOString(),
 					});
 					if (candidate === undefined || seenCandidates.has(candidate.id)) {
 						break;
@@ -2291,6 +2319,40 @@ export const createDurableRunCoordinator = ({
 						await settleRunOutcome(run, { kind: "aborted" });
 						continue;
 					}
+					const mName = run.machineName ?? "这台机器";
+					if (
+						run.graceDeadline !== null &&
+						Date.parse(run.graceDeadline) <= nowMs
+					) {
+						if (run.status === "settling") {
+							await settleRunOutcome(
+								run,
+								{
+									kind: "failed",
+									failure: {
+										reason: "machine-disconnected",
+										machineName: mName,
+									},
+								},
+								run.leaseEpoch,
+								{ kind: "settling", at: nowIso },
+								{ requireUncancelled: true },
+							);
+						} else if (run.status === "waiting" || run.status === "queued") {
+							const failure: RunFailure =
+								run.startedAt === null
+									? { reason: "machine-offline", machineName: mName }
+									: { reason: "machine-disconnected", machineName: mName };
+							await settleRunOutcome(
+								run,
+								{ kind: "failed", failure },
+								run.leaseEpoch,
+								{ kind: "grace", at: nowIso },
+								{ requireUncancelled: true },
+							);
+						}
+						continue;
+					}
 					if (
 						run.startedAt !== null &&
 						run.leaseHolder !== body.connectionId &&
@@ -2301,6 +2363,22 @@ export const createDurableRunCoordinator = ({
 						const deadlineIso =
 							run.graceDeadline ??
 							new Date(previousSeenMs + graceMs).toISOString();
+						if (Date.parse(deadlineIso) <= nowMs) {
+							await settleRunOutcome(
+								run,
+								{
+									kind: "failed",
+									failure: {
+										reason: "machine-disconnected",
+										machineName: mName,
+									},
+								},
+								run.leaseEpoch,
+								undefined,
+								{ requireUncancelled: true },
+							);
+							continue;
+						}
 						await store.renewDurableRunLease({
 							runId: run.id,
 							epoch: run.leaseEpoch,
@@ -2596,9 +2674,12 @@ export const createDurableRunCoordinator = ({
 				run.hostKind !== "machine" ||
 				run.machineId !== machineId ||
 				run.status === "finished" ||
-				run.cancelRequested ||
 				run.reranPending
 			) {
+				return false;
+			}
+			if (run.cancelRequested) {
+				await settleRunOutcome(run, { kind: "aborted" });
 				return false;
 			}
 			if (body.epoch === undefined) {
@@ -2616,7 +2697,17 @@ export const createDurableRunCoordinator = ({
 				body.kind === "replied"
 					? { kind: "replied", reply: body.reply }
 					: { kind: "failed", failure: body.failure };
-			return settleRunOutcome(run, end, body.epoch);
+			const accepted = await settleRunOutcome(run, end, body.epoch, undefined, {
+				requireUncancelled: true,
+			});
+			if (!accepted) {
+				const latest = await store.durableRun(runId);
+				if (latest?.cancelRequested) {
+					await settleRunOutcome(latest, { kind: "aborted" });
+				}
+				return false;
+			}
+			return true;
 		},
 		revokeMachine: async (machineId) => {
 			await drainOutboxOnce();

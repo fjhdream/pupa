@@ -8,7 +8,7 @@ import {
 	Handle,
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
-import { newId } from "../../packages/contract/src/ids.ts";
+import { newId, RunId } from "../../packages/contract/src/ids.ts";
 import {
 	machineConnectionHeader,
 	machinePaths,
@@ -1766,8 +1766,9 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: async ({ prompt }) => {
-			if (prompt.includes("first-task")) executedOrder.push("first");
-			if (prompt.includes("second-task")) executedOrder.push("second");
+			const requestLine = prompt.split("Request to act on:\n")[1] ?? "";
+			if (requestLine.includes("first-task")) executedOrder.push("first");
+			if (requestLine.includes("second-task")) executedOrder.push("second");
 			return { reply: "ok" };
 		},
 		mode: {
@@ -4486,4 +4487,362 @@ test("35. transient S3 HTTP 503 during completeImageUpload inspection preserves 
 		images: [created.image.id],
 	});
 	assert.equal(postRes.status, 201);
+});
+
+test("36. finishMachineRun atomically honors a cancellation committed while waiting for the room lease", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const gatewayA = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const serverA = await listen(gatewayA.app);
+
+	const gatewayB = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const serverB = await listen(gatewayB.app);
+
+	t.after(async () => {
+		await gatewayA.close();
+		await gatewayB.close();
+		serverA.close();
+		serverB.close();
+	});
+
+	const ana = await setUpAdmin(gatewayA.app);
+	const clientA = clientAt(serverA.url, ana.client.cookie);
+	const clientB = clientAt(serverB.url, ana.client.cookie);
+	const delivery = await createDelivery(clientA, {
+		title: "Cancel vs result race",
+	});
+	const createdMachine = await createMachine(clientA, "Result-Race-Box");
+	const connectionId = newId.machineConnection();
+	const authHeaders = {
+		authorization: `Bearer ${createdMachine.token}`,
+		[contractHeader]: String(contractVersion.machine),
+		"content-type": "application/json",
+	};
+
+	const regRes = await fetch(new URL(machinePaths.heartbeat, serverA.url), {
+		method: "POST",
+		headers: authHeaders,
+		body: JSON.stringify({
+			connectionId,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	assert.equal(regRes.status, 200);
+
+	await addAgent(clientA, delivery.id, "claude", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(clientA, delivery.id, "@claude patch-if-not-cancelled");
+
+	const pullRes = await fetch(new URL(machinePaths.pull, serverA.url), {
+		method: "POST",
+		headers: authHeaders,
+		body: JSON.stringify({
+			connectionId,
+			freeSlots: 1,
+			waitMs: 1_000,
+		}),
+	});
+	assert.equal(pullRes.status, 200);
+	const pulled = (await pullRes.json()) as {
+		jobs: Array<{ runId: string; epoch?: number }>;
+	};
+	assert.equal(pulled.jobs.length, 1);
+	const job = pulled.jobs[0];
+	assert.ok(job);
+	const runId = RunId.parse(job.runId);
+
+	const directStore = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await directStore.close();
+	});
+
+	const holdNow = Date.now();
+	const heldLease = await directStore.acquireRoomLease(
+		delivery.id,
+		"external_lease_holder",
+		new Date(holdNow).toISOString(),
+		new Date(holdNow + 5_000).toISOString(),
+	);
+	assert.ok(heldLease);
+
+	const replyWithPatch = [
+		"Should not be accepted",
+		"",
+		"```pupa-context",
+		JSON.stringify({
+			patches: [
+				{
+					op: "set",
+					field: "goal",
+					value: "hijacked-by-cancelled-run",
+				},
+			],
+		}),
+		"```",
+	].join("\n");
+
+	const resultPromise = fetch(
+		new URL(machinePaths.result(runId), serverA.url),
+		{
+			method: "POST",
+			headers: authHeaders,
+			body: JSON.stringify({
+				kind: "replied",
+				epoch: job.epoch,
+				reply: replyWithPatch,
+			}),
+		},
+	);
+
+	await sleep(80);
+
+	const cancelRes = await clientB.post(paths.cancelRun(delivery.id, runId), {});
+	assert.equal(cancelRes.status, 202);
+
+	await directStore.releaseRoomLease(
+		delivery.id,
+		"external_lease_holder",
+		heldLease.epoch,
+	);
+
+	const resultRes = await resultPromise;
+	assert.equal(resultRes.status, 404);
+
+	const events = await readEvents(clientA, delivery.id, finishedRuns(1));
+	assert.equal(outcomeOf(events, runId)?.kind, "cancelled");
+	assert.equal(
+		events.some(
+			(e) =>
+				e.kind === "message.posted" &&
+				e.message.body.includes("Should not be accepted"),
+		),
+		false,
+	);
+	assert.equal(
+		events.some(
+			(e) =>
+				e.kind === "context.patched" &&
+				e.patches.some(
+					(p) =>
+						p.op === "set" &&
+						p.field === "goal" &&
+						p.value === "hijacked-by-cancelled-run",
+				),
+		),
+		false,
+	);
+});
+
+test("37. reconnecting machine after graceDeadline expiry before sweep settles omitted started run as machine-disconnected instead of rerunning", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	let clock = Date.parse("2026-12-02T16:00:00.000Z");
+
+	const store = await openPostgresStore(databaseUrl);
+	const stream = await createPostgresEventStream({
+		databaseUrl,
+		store,
+		log: silent,
+		nodeId: "node_grace_race",
+	});
+	const objectStore = createDirectoryObjectStore({ dataDir: sharedDir });
+	const rooms = await openRooms({
+		dataDir: sharedDir,
+		store,
+		log: silent,
+		eventStream: stream,
+		holderId: "node_grace_race",
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const coordinator = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream: stream,
+		objectStore,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 2_200,
+		now: () => clock,
+	});
+	await coordinator.ready();
+
+	t.after(async () => {
+		await coordinator.shutdown();
+		await rooms.close();
+		await objectStore.close();
+		await stream.close();
+		await store.close();
+	});
+
+	const user: User = {
+		id: newId.user(),
+		email: Email.parse("grace@example.com"),
+		displayName: "Grace",
+		isAdmin: true,
+	};
+	await store.insertUser(
+		{ user, passwordHash: "unused" },
+		new Date(clock).toISOString(),
+	);
+	const machineId = newId.machine();
+	await store.insertMachine(
+		{
+			id: machineId,
+			ownerId: user.id,
+			name: "Grace-Laptop",
+			createdAt: new Date(clock).toISOString(),
+		},
+		"hash_grace_laptop",
+	);
+
+	const conn1 = newId.machineConnection();
+	await coordinator.heartbeatMachine(machineId, {
+		connectionId: conn1,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		runs: [],
+	});
+
+	const created = await rooms.create(user, {
+		title: "Grace expiry race",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const deliveryId = created.delivery.id;
+
+	const agentId = newId.member();
+	const msgId = newId.message();
+	const runId = newId.run();
+	await rooms.withRoom(deliveryId, async (room) => {
+		const owner = room.state().members.find((m) => m.kind === "human");
+		assert.ok(owner);
+		await room.append([
+			{
+				kind: "member.joined",
+				member: {
+					id: agentId,
+					kind: "agent",
+					handle: Handle.parse("claude"),
+					displayName: "Claude",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: {
+							kind: "machine",
+							machineId,
+							machineName: "Grace-Laptop",
+						},
+					},
+				},
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: msgId,
+					authorId: owner.id,
+					body: "@claude check grace",
+					mentions: [agentId],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: runId, agentId, triggerMessageId: msgId },
+			},
+		]);
+	});
+
+	const firstPull = await coordinator.pullMachineJobs(
+		machineId,
+		"Grace-Laptop",
+		{
+			connectionId: conn1,
+			freeSlots: 1,
+			waitMs: 0,
+		},
+	);
+	assert.equal(firstPull?.jobs.length, 1);
+
+	const dropAbort = new AbortController();
+	const pullWait = coordinator.pullMachineJobs(
+		machineId,
+		"Grace-Laptop",
+		{
+			connectionId: conn1,
+			freeSlots: 1,
+			waitMs: 2_000,
+		},
+		{ signal: dropAbort.signal },
+	);
+	await sleep(30);
+	dropAbort.abort();
+	await pullWait;
+
+	const waitingRun = await store.durableRun(runId);
+	assert.equal(waitingRun?.status, "waiting");
+	assert.ok(waitingRun?.graceDeadline !== null);
+
+	clock += 2_400;
+
+	const conn2 = newId.machineConnection();
+	await coordinator.heartbeatMachine(machineId, {
+		connectionId: conn2,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		runs: [],
+	});
+
+	const secondPull = await coordinator.pullMachineJobs(
+		machineId,
+		"Grace-Laptop",
+		{
+			connectionId: conn2,
+			freeSlots: 1,
+			waitMs: 0,
+		},
+	);
+	assert.equal(secondPull?.jobs.length, 0);
+
+	const finalRun = await store.durableRun(runId);
+	assert.equal(finalRun?.status, "finished");
+
+	const events = await store.eventsAfter(deliveryId, 0);
+	assert.deepEqual(outcomeOf(events, runId), {
+		kind: "failed",
+		failure: {
+			reason: "machine-disconnected",
+			machineName: "Grace-Laptop",
+		},
+	});
 });
