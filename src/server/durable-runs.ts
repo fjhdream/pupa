@@ -1701,6 +1701,7 @@ export const createDurableRunCoordinator = ({
 						epoch: durable.leaseEpoch,
 						startedAt: existingRun.status.startedAt,
 						seenContext: snapshotContext(state),
+						preserveGrace: true,
 						updatedAt: nowIso,
 					});
 				}

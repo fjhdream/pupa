@@ -765,6 +765,7 @@ export type Store = {
 		startedAt: string;
 		seenContext: SharedContext;
 		overwriteSeenContext?: boolean;
+		preserveGrace?: boolean;
 		job?: MachineJob;
 		updatedAt: string;
 	}): Promise<boolean>;
@@ -2082,6 +2083,7 @@ export const storeOver = (database: Database): Store => {
 			startedAt,
 			seenContext,
 			overwriteSeenContext,
+			preserveGrace,
 			job,
 			updatedAt,
 		}) =>
@@ -2094,8 +2096,8 @@ export const storeOver = (database: Database): Store => {
 					END,
 					job_json = COALESCE($5, job_json),
 					reran_pending = $6,
-					grace_since = NULL,
-					grace_deadline = NULL,
+					grace_since = CASE WHEN $11 = $12 THEN grace_since ELSE NULL END,
+					grace_deadline = CASE WHEN $11 = $12 THEN grace_deadline ELSE NULL END,
 					next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
 					updated_at = $8
 				WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'`,
@@ -2109,6 +2111,8 @@ export const storeOver = (database: Database): Store => {
 					true,
 					updatedAt,
 					overwriteSeenContext === true ? 1 : 0,
+					1,
+					preserveGrace === true ? 1 : 0,
 					1,
 				],
 			),

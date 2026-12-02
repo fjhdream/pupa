@@ -4,12 +4,16 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Hono } from "hono";
 import pg from "pg";
-import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import {
+	Handle,
+	type TimelineEvent,
+} from "../../packages/contract/src/events.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import {
 	machineConnectionHeader,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
@@ -2657,6 +2661,176 @@ test("22. concurrent setup requests across gateways create only one administrato
 	const users = await directStore.users();
 	assert.equal(users.length, 1);
 	assert.equal(users[0]?.isAdmin, true);
+});
+
+test("24. restarting during machine grace keeps a started waiting run recoverable", async (t) => {
+	const dataDir = tempDir();
+	const databaseUrl = await createTestDatabase();
+	const seen = "2026-11-28T00:00:10.000Z";
+	const seenMs = Date.parse(seen);
+	const graceMs = 120_000;
+	const deadline = new Date(seenMs + graceMs).toISOString();
+	const machineId = newId.machine();
+	const agentId = newId.member();
+	const humanId = newId.member();
+	const runId = newId.run();
+	const laterRunId = newId.run();
+	const messageId = newId.message();
+	const ana: User = {
+		id: newId.user(),
+		email: Email.parse("grace@example.com"),
+		displayName: "Grace",
+		isAdmin: true,
+	};
+
+	const firstStore = await openPostgresStore(databaseUrl);
+	await firstStore.insertUser(
+		{ user: ana, passwordHash: "hash" },
+		"2026-11-28T00:00:00.000Z",
+	);
+	await firstStore.insertMachine(
+		{
+			id: machineId,
+			ownerId: ana.id,
+			name: "laptop",
+			createdAt: "2026-11-28T00:00:00.000Z",
+		},
+		"token",
+	);
+	await firstStore.touchMachine(machineId, seen);
+	const first = await openRooms({ dataDir, store: firstStore, log: silent });
+	const created = await first.create(ana, {
+		title: "Grace",
+		brief: "",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const room = await first.activate(created.delivery.id);
+	assert.ok(room);
+	await room.append([
+		{
+			kind: "member.joined",
+			member: {
+				id: humanId,
+				handle: Handle.parse("ana"),
+				displayName: "Ana",
+				kind: "human",
+				userId: ana.id,
+				role: "owner",
+			},
+		},
+		{
+			kind: "member.joined",
+			member: {
+				id: agentId,
+				handle: Handle.parse("claude"),
+				displayName: "Claude",
+				kind: "agent",
+				agent: {
+					runner: "claude-code",
+					model: "claude-haiku-5-5",
+					host: { kind: "machine", machineId, machineName: "laptop" },
+					permissions: defaultClaudePermissions,
+				},
+			},
+		},
+		{
+			kind: "message.posted",
+			message: {
+				id: messageId,
+				authorId: humanId,
+				body: "@claude go",
+				mentions: [agentId],
+			},
+		},
+		{
+			kind: "run.queued",
+			run: { id: runId, agentId, triggerMessageId: messageId },
+		},
+		{ kind: "run.started", runId },
+	]);
+	await first.close();
+	await firstStore.close();
+
+	let clock = seenMs + 30_000;
+	const store = await openPostgresStore(databaseUrl);
+	const stream = await createPostgresEventStream({
+		databaseUrl,
+		store,
+		log: silent,
+		nodeId: "grace-restart",
+	});
+	const objects = createDirectoryObjectStore({ dataDir });
+	const rooms = await openRooms({
+		dataDir,
+		store,
+		eventStream: stream,
+		log: silent,
+		holderId: "grace-restart",
+		graceMs,
+		now: () => clock,
+	});
+	const coordinator = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream: stream,
+		objectStore: objects,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs,
+		now: () => clock,
+	});
+	t.after(async () => {
+		await coordinator.shutdown();
+		await rooms.close();
+		await stream.close();
+		await objects.close();
+		await store.close();
+	});
+	await coordinator.ready();
+
+	const recovered = await store.durableRun(runId);
+	assert.equal(recovered?.status, "waiting");
+	assert.ok(recovered?.startedAt);
+	assert.equal(recovered?.graceDeadline, deadline);
+	assert.deepEqual(
+		await store.claimMachineRuns({
+			machineId,
+			connectionId: "mcn_later",
+			readyRunners: ["claude-code"],
+			limit: 1,
+			nowIso: new Date(clock).toISOString(),
+			leaseExpiresAtIso: new Date(clock + 60_000).toISOString(),
+		}),
+		[],
+	);
+
+	clock = seenMs + graceMs + 1_000;
+	await coordinator.reconcileOnce();
+	assert.equal((await store.durableRun(runId))?.status, "finished");
+	await store.insertDurableRun({
+		id: laterRunId,
+		deliveryId: created.delivery.id,
+		agentId,
+		triggerMessageId: newId.message(),
+		hostKind: "machine",
+		machineId,
+		machineName: "laptop",
+		runner: "claude-code",
+		queuedSeq: (recovered?.queuedSeq ?? 0) + 1,
+		createdAt: new Date(clock).toISOString(),
+	});
+	const later = await store.claimMachineRuns({
+		machineId,
+		connectionId: "mcn_later",
+		readyRunners: ["claude-code"],
+		limit: 1,
+		nowIso: new Date(clock).toISOString(),
+		leaseExpiresAtIso: new Date(clock + 60_000).toISOString(),
+	});
+	assert.equal(later[0]?.id, laterRunId);
 });
 
 test("23. an offline sweep does not fail a queued run a reconnecting pull already leased", async (t) => {
