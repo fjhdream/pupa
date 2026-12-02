@@ -354,8 +354,15 @@ export const createDirectoryObjectStore = ({
 					closeSync(fd);
 				}
 				return { bytes: stat.size, headerBytes: buffer };
-			} catch {
-				return undefined;
+			} catch (error) {
+				if (
+					error instanceof Error &&
+					"code" in error &&
+					error.code === "ENOENT"
+				) {
+					return undefined;
+				}
+				throw error;
 			}
 		},
 		readObject: async (objectKey, fallback) => readBytes(objectKey, fallback),
@@ -919,7 +926,9 @@ export const createS3ObjectStore = async ({
 			}
 			if (!response.ok) {
 				await response.body?.cancel();
-				return undefined;
+				throw new Error(
+					`S3 GET ${objectKey} failed with HTTP ${response.status}.`,
+				);
 			}
 			const headerBytes = new Uint8Array(await response.arrayBuffer());
 			return {

@@ -1752,16 +1752,15 @@ export const storeOver = (database: Database): Store => {
 			snapshot,
 		}) => {
 			const write = async () => {
-				const lease = await one(
-					"SELECT holder_id, epoch, expires_at FROM room_leases WHERE delivery_id = $1",
-					[deliveryId],
-					(row) => LeaseRow.parse(row),
+				const locked = await changed(
+					`UPDATE room_leases
+					SET epoch = epoch
+					WHERE delivery_id = $1
+					  AND epoch = $2
+					  AND (holder_id = $3 OR holder_id = $4)`,
+					[deliveryId, epoch, holderId, `idle:${holderId}`],
 				);
-				if (
-					lease === undefined ||
-					lease.epoch !== epoch ||
-					(lease.holderId !== holderId && lease.holderId !== `idle:${holderId}`)
-				) {
+				if (!locked) {
 					throw new StaleRoomLeaseError(deliveryId, epoch);
 				}
 				if (events.length > 0 || outboxItems.length > 0) {

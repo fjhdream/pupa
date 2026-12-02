@@ -41,7 +41,12 @@ import { deliveryRoutes } from "./routes/deliveries.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { createSessions } from "./sessions.ts";
-import { type Database, type Sql, storeOver } from "./store.ts";
+import {
+	type Database,
+	type Sql,
+	StaleRoomLeaseError,
+	storeOver,
+} from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { startFakeS3Server } from "./test-s3.ts";
@@ -4117,4 +4122,368 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		assert.equal(postRes.status, 404);
 		assert.equal(deleteResponseStatus, 204);
 	}
+});
+
+test("33. pullMachineJobs renews earlier claimed job leases throughout batch preparation so a concurrent sweeper never strands them", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+	let clock = Date.parse("2026-08-01T00:00:00.000Z");
+
+	const setupNode = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const setupServer = await listen(setupNode.app);
+	const ana = await setUpAdmin(setupNode.app);
+	const client = clientAt(setupServer.url, ana.client.cookie);
+	const delivery1 = await createDelivery(client, { title: "Prep Lease 1" });
+	const delivery2 = await createDelivery(client, { title: "Prep Lease 2" });
+	const createdMachine = await createMachine(client, "Slow Prep Box");
+
+	const conn = newId.machineConnection();
+	const machineHeaders = {
+		[contractHeader]: String(contractVersion.machine),
+		authorization: `Bearer ${createdMachine.token}`,
+		"content-type": "application/json",
+	};
+	await setupNode.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers: machineHeaders,
+		body: JSON.stringify({
+			connectionId: conn,
+			register: true,
+			contractVersion: String(contractVersion.machine),
+			programs: readyReport(),
+			runs: [],
+		}),
+	});
+	await addAgent(client, delivery1.id, "bot1", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await addAgent(client, delivery2.id, "bot2", {
+		kind: "machine",
+		machineId: createdMachine.machine.id,
+		acceptsRoomCommands: true,
+	});
+	await say(client, delivery1.id, "@bot1 first slow-prep job");
+	await say(client, delivery2.id, "@bot2 second slow-prep job");
+	await setupNode.close();
+	setupServer.close();
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	const streamA = await createPostgresEventStream({
+		databaseUrl,
+		store: storeA,
+		log: silent,
+		nodeId: "prep-renew-a",
+	});
+	const streamB = await createPostgresEventStream({
+		databaseUrl,
+		store: storeB,
+		log: silent,
+		nodeId: "prep-sweeper-b",
+	});
+	const objectsA = createDirectoryObjectStore({ dataDir: sharedDir });
+	const objectsB = createDirectoryObjectStore({ dataDir: sharedDir });
+	const roomsA = await openRooms({
+		dataDir: sharedDir,
+		store: storeA,
+		eventStream: streamA,
+		log: silent,
+		holderId: "prep-renew-a",
+		graceMs: 4_000,
+		evictSweepMs: 0,
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const roomsB = await openRooms({
+		dataDir: sharedDir,
+		store: storeB,
+		eventStream: streamB,
+		log: silent,
+		holderId: "prep-sweeper-b",
+		graceMs: 4_000,
+		evictSweepMs: 0,
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const coordinatorA = createDurableRunCoordinator({
+		store: storeA,
+		rooms: roomsA,
+		eventStream: streamA,
+		objectStore: objectsA,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 4_000,
+		now: () => clock,
+	});
+	const coordinatorB = createDurableRunCoordinator({
+		store: storeB,
+		rooms: roomsB,
+		eventStream: streamB,
+		objectStore: objectsB,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silent,
+		role: "control",
+		graceMs: 4_000,
+		now: () => clock,
+	});
+
+	t.after(async () => {
+		await coordinatorA.shutdown();
+		await coordinatorB.shutdown();
+		await roomsA.close();
+		await roomsB.close();
+		await streamA.close();
+		await streamB.close();
+		await objectsA.close();
+		await objectsB.close();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	await coordinatorA.ready();
+	await coordinatorB.ready();
+	await coordinatorA.drainOutboxOnce();
+	await storeA.heartbeatMachine({
+		id: createdMachine.machine.id,
+		connectionId: conn,
+		register: true,
+		contractVersion: String(contractVersion.machine),
+		programs: readyReport(),
+		at: new Date(clock).toISOString(),
+	});
+
+	const blockingLease = await storeB.acquireRoomLease(
+		delivery2.id,
+		"contending-holder",
+		new Date(clock).toISOString(),
+		new Date(clock + 60_000).toISOString(),
+	);
+	assert.ok(blockingLease);
+
+	const pullPromise = coordinatorA.pullMachineJobs(
+		createdMachine.machine.id,
+		createdMachine.machine.name,
+		{ connectionId: conn, freeSlots: 2, waitMs: 0 },
+	);
+
+	await eventually(async () => {
+		const runs = await storeB.durableRunsOfMachine(createdMachine.machine.id);
+		return runs.some((run) => run.startedAt !== null);
+	}, "first job claimed and prepared while second job waits on room lease");
+
+	for (let step = 0; step < 3; step += 1) {
+		await sleep(650);
+		clock += 750;
+	}
+	await sleep(650);
+	await coordinatorB.reconcileOnce();
+
+	await storeB.releaseRoomLease(
+		delivery2.id,
+		"contending-holder",
+		blockingLease.epoch,
+	);
+
+	const pulled = await pullPromise;
+	assert.ok(pulled);
+	assert.equal(pulled.jobs.length, 2);
+	const allRuns = await storeB.durableRunsOfMachine(createdMachine.machine.id);
+	assert.equal(allRuns.length, 2);
+	for (const r of allRuns) {
+		assert.equal(r.status, "leased");
+		assert.notEqual(r.dispatchedAt, null);
+	}
+});
+
+test("34. appendRoomEvents locks room_leases through commit so a stalled gateway cannot collide on sequence numbers with a new epoch holder", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	t.after(async () => {
+		await storeA.close();
+		await storeB.close();
+	});
+
+	const owner = {
+		user: {
+			id: newId.user(),
+			email: Email.parse("lease-lock@example.com"),
+			displayName: "Lease Lock",
+			isAdmin: true,
+		} satisfies User,
+		passwordHash: "hash",
+	};
+	await storeA.insertUser(owner, "2026-09-01T00:00:00.000Z");
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	await storeA.insertDelivery({
+		id: deliveryId,
+		title: "Atomic lease append",
+		brief: "",
+		workspaceDir: sharedDir,
+		ownerId: memberId,
+		createdAt: "2026-09-01T00:00:00.000Z",
+	});
+
+	const t0 = Date.parse("2026-09-01T00:00:00.000Z");
+	const lease1 = await storeA.acquireRoomLease(
+		deliveryId,
+		"gateway-a",
+		new Date(t0).toISOString(),
+		new Date(t0 + 1_000).toISOString(),
+	);
+	assert.ok(lease1);
+	assert.equal(lease1.epoch, 1);
+
+	let acquiredNewLease = false;
+	let newLeasePromise: Promise<unknown> | undefined;
+	await storeA.transaction(deliveryId, async () => {
+		const appendPromise = storeA.appendRoomEvents({
+			deliveryId,
+			holderId: "gateway-a",
+			epoch: lease1.epoch,
+			events: [
+				{
+					deliveryId,
+					seq: 1,
+					at: new Date(t0 + 500).toISOString(),
+					kind: "message.posted",
+					message: {
+						id: newId.message(),
+						authorId: memberId,
+						body: "committed under epoch 1",
+						mentions: [],
+					},
+				},
+			],
+		});
+		await appendPromise;
+
+		newLeasePromise = storeB
+			.acquireRoomLease(
+				deliveryId,
+				"gateway-b",
+				new Date(t0 + 5_000).toISOString(),
+				new Date(t0 + 10_000).toISOString(),
+			)
+			.then((res) => {
+				acquiredNewLease = true;
+				return res;
+			});
+
+		await sleep(80);
+		assert.equal(acquiredNewLease, false);
+	});
+
+	const lease2 = (await newLeasePromise) as { epoch: number } | undefined;
+	assert.ok(lease2);
+	assert.equal(lease2.epoch, 2);
+	const tailOnB = await storeB.eventsAfter(deliveryId, 0);
+	assert.equal(tailOnB.length, 1);
+	assert.equal(tailOnB[0]?.seq, 1);
+
+	await assert.rejects(
+		() =>
+			storeA.appendRoomEvents({
+				deliveryId,
+				holderId: "gateway-a",
+				epoch: 1,
+				events: [
+					{
+						deliveryId,
+						seq: 2,
+						at: new Date(t0 + 6_000).toISOString(),
+						kind: "message.posted",
+						message: {
+							id: newId.message(),
+							authorId: memberId,
+							body: "stale epoch write",
+							mentions: [],
+						},
+					},
+				],
+			}),
+		StaleRoomLeaseError,
+	);
+});
+
+test("35. transient S3 HTTP 503 during completeImageUpload inspection preserves uploaded bytes and claim for clean retry", async (t) => {
+	const s3 = await startFakeS3Server();
+	const databaseUrl = await createTestDatabase();
+	const sharedDir = tempDir();
+
+	const gateway = await startPupa({
+		databaseUrl,
+		dataDir: sharedDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+			s3: {
+				endpoint: s3.endpoint,
+				publicEndpoint: s3.endpoint,
+				bucket: s3.bucket,
+				region: s3.region,
+				accessKeyId: s3.accessKeyId,
+				secretAccessKey: s3.secretAccessKey,
+			},
+		},
+	});
+	const server = await listen(gateway.app);
+	t.after(async () => {
+		await gateway.close();
+		server.close();
+		await s3.close();
+	});
+
+	const ana = await setUpAdmin(gateway.app);
+	const client = clientAt(server.url, ana.client.cookie);
+	const delivery = await createDelivery(client, { title: "Transient S3 503" });
+
+	const uploadRes = await client.post(paths.createImageUpload(delivery.id), {
+		name: "retryable.png",
+		mediaType: "image/png",
+		bytes: tinyPng.byteLength,
+	});
+	assert.equal(uploadRes.status, 201);
+	const created = CreatedImageUpload.parse(await json(uploadRes));
+	assert.ok(created.upload);
+	const putRes = await fetch(created.upload.url, {
+		method: "PUT",
+		headers: created.upload.headers,
+		body: tinyPng,
+	});
+	assert.equal(putRes.status, 200);
+
+	s3.failNextGetWithStatus(503);
+	const transientRes = await client.post(
+		paths.completeImageUpload(delivery.id, created.image.id),
+	);
+	assert.equal(transientRes.status, 500);
+
+	const retryRes = await client.post(
+		paths.completeImageUpload(delivery.id, created.image.id),
+	);
+	assert.equal(retryRes.status, 200);
+
+	const postRes = await client.post(paths.messages(delivery.id), {
+		body: "Completed on retry without re-uploading",
+		images: [created.image.id],
+	});
+	assert.equal(postRes.status, 201);
 });

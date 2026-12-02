@@ -63,7 +63,7 @@ import {
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
-import type { EventStream } from "./event-stream.ts";
+import type { ControlSignal, EventStream } from "./event-stream.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import type { ObjectStore } from "./object-store.ts";
 import { buildRunPrompt } from "./prompt.ts";
@@ -1341,108 +1341,168 @@ export const createDurableRunCoordinator = ({
 			jobs: [],
 			abortRunIds,
 		}).length;
-
-		if (maxResponseChars === undefined) {
-			const claimedList = await store.claimMachineRuns({
-				machineId,
-				connectionId,
-				readyRunners,
-				limit: freeSlots,
-				nowIso,
-				leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
-			});
-			for (const claimed of claimedList) {
-				const startedJob = await handleClaimedMachineRun(
-					claimed,
-					connectionId,
-					machineName,
-					contract,
-				);
-				if (startedJob !== undefined) jobs.push(startedJob);
+		const inFlightClaims = new Map<RunId, number>();
+		const renewEveryMs = Math.max(50, Math.floor(ttlMs / 3));
+		const batchRenewTimer = setInterval(() => {
+			if (stopping || signal?.aborted || inFlightClaims.size === 0) return;
+			const renewMs = now();
+			const renewIso = new Date(renewMs).toISOString();
+			const nextExpiryIso = new Date(renewMs + ttlMs).toISOString();
+			void store.touchMachine(machineId, renewIso).catch(() => undefined);
+			for (const [claimedId, claimedEpoch] of [...inFlightClaims.entries()]) {
+				void store
+					.renewDurableRunLease({
+						runId: claimedId,
+						epoch: claimedEpoch,
+						leaseExpiresAt: nextExpiryIso,
+						updatedAt: renewIso,
+					})
+					.catch(() => undefined);
 			}
-		} else {
-			const seenCandidates = new Set<RunId>();
-			while (jobs.length < freeSlots) {
-				const [candidate] = await store.peekClaimableMachineRuns({
+		}, renewEveryMs);
+		batchRenewTimer.unref();
+
+		try {
+			if (maxResponseChars === undefined) {
+				const claimNowMs = now();
+				const claimedList = await store.claimMachineRuns({
 					machineId,
+					connectionId,
 					readyRunners,
-					limit: 1,
+					limit: freeSlots,
+					nowIso: new Date(claimNowMs).toISOString(),
+					leaseExpiresAtIso: new Date(claimNowMs + ttlMs).toISOString(),
 				});
-				if (candidate === undefined || seenCandidates.has(candidate.id)) {
-					break;
+				for (const claimed of claimedList) {
+					inFlightClaims.set(claimed.id, claimed.leaseEpoch);
 				}
-				seenCandidates.add(candidate.id);
-				if (jobs.length > 0) {
-					const preview = await previewMachineJobChars(
-						candidate,
-						candidate.startedAt !== null,
-						candidate.leaseEpoch + 1,
+				for (const claimed of claimedList) {
+					const startedJob = await handleClaimedMachineRun(
+						claimed,
+						connectionId,
+						machineName,
+						contract,
 					);
-					if (
-						preview !== "skip" &&
-						usedChars + preview + 1 >= maxResponseChars
-					) {
-						break;
+					if (startedJob !== undefined) {
+						jobs.push(startedJob);
+					} else {
+						inFlightClaims.delete(claimed.id);
 					}
 				}
-				const [claimed] = await store.claimMachineRuns({
-					machineId,
-					connectionId,
-					readyRunners,
-					limit: 1,
-					onlyRunId: candidate.id,
-					nowIso,
-					leaseExpiresAtIso: new Date(nowMs + ttlMs).toISOString(),
-				});
-				if (claimed === undefined) continue;
-				const startedJob = await handleClaimedMachineRun(
-					claimed,
-					connectionId,
-					machineName,
-					contract,
-				);
-				if (startedJob !== undefined) {
-					const jobChars = JSON.stringify(startedJob).length;
-					usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
-					jobs.push(startedJob);
-				}
-			}
-		}
-
-		if (maxResponseChars !== undefined && jobs.length > 0 && !signal?.aborted) {
-			const dispatchMs = now();
-			const dispatchIso = new Date(dispatchMs).toISOString();
-			const dispatchedIds = await store.markMachineRunsDispatched({
-				runs: jobs.map((job) => ({
-					runId: job.runId,
-					epoch: job.epoch ?? 0,
-				})),
-				connectionId,
-				dispatchedAt: dispatchIso,
-				leaseExpiresAt: new Date(dispatchMs + ttlMs).toISOString(),
-			});
-			for (let idx = jobs.length - 1; idx >= 0; idx -= 1) {
-				const candidateJob = jobs[idx];
-				if (candidateJob === undefined || dispatchedIds.has(candidateJob.runId))
-					continue;
-				jobs.splice(idx, 1);
-				const latest = await store.durableRun(candidateJob.runId);
-				if (latest?.cancelRequested) {
-					await settleRunOutcome(latest, { kind: "aborted" });
-				} else if (
-					latest !== undefined &&
-					latest.status === "leased" &&
-					latest.leaseHolder === connectionId &&
-					latest.leaseEpoch === candidateJob.epoch
-				) {
-					await store.releaseDroppedMachineRun({
-						runId: latest.id,
-						epoch: latest.leaseEpoch,
-						connectionId,
-						updatedAt: dispatchIso,
+			} else {
+				const seenCandidates = new Set<RunId>();
+				while (jobs.length < freeSlots) {
+					const [candidate] = await store.peekClaimableMachineRuns({
+						machineId,
+						readyRunners,
+						limit: 1,
 					});
+					if (candidate === undefined || seenCandidates.has(candidate.id)) {
+						break;
+					}
+					seenCandidates.add(candidate.id);
+					if (jobs.length > 0) {
+						const preview = await previewMachineJobChars(
+							candidate,
+							candidate.startedAt !== null,
+							candidate.leaseEpoch + 1,
+						);
+						if (
+							preview !== "skip" &&
+							usedChars + preview + 1 >= maxResponseChars
+						) {
+							break;
+						}
+					}
+					const claimNowMs = now();
+					const [claimed] = await store.claimMachineRuns({
+						machineId,
+						connectionId,
+						readyRunners,
+						limit: 1,
+						onlyRunId: candidate.id,
+						nowIso: new Date(claimNowMs).toISOString(),
+						leaseExpiresAtIso: new Date(claimNowMs + ttlMs).toISOString(),
+					});
+					if (claimed === undefined) continue;
+					inFlightClaims.set(claimed.id, claimed.leaseEpoch);
+					const startedJob = await handleClaimedMachineRun(
+						claimed,
+						connectionId,
+						machineName,
+						contract,
+					);
+					if (startedJob !== undefined) {
+						const jobChars = JSON.stringify(startedJob).length;
+						usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
+						jobs.push(startedJob);
+					} else {
+						inFlightClaims.delete(claimed.id);
+					}
 				}
 			}
+
+			if (
+				maxResponseChars !== undefined &&
+				jobs.length > 0 &&
+				!signal?.aborted
+			) {
+				const dispatchMs = now();
+				const dispatchIso = new Date(dispatchMs).toISOString();
+				const dispatchedIds = await store.markMachineRunsDispatched({
+					runs: jobs.map((job) => ({
+						runId: job.runId,
+						epoch: job.epoch ?? 0,
+					})),
+					connectionId,
+					dispatchedAt: dispatchIso,
+					leaseExpiresAt: new Date(dispatchMs + ttlMs).toISOString(),
+				});
+				for (let idx = jobs.length - 1; idx >= 0; idx -= 1) {
+					const candidateJob = jobs[idx];
+					if (
+						candidateJob === undefined ||
+						dispatchedIds.has(candidateJob.runId)
+					) {
+						continue;
+					}
+					jobs.splice(idx, 1);
+					inFlightClaims.delete(candidateJob.runId);
+					const latest = await store.durableRun(candidateJob.runId);
+					if (latest?.cancelRequested) {
+						await settleRunOutcome(latest, { kind: "aborted" });
+					} else if (
+						latest !== undefined &&
+						latest.status === "leased" &&
+						latest.leaseHolder === connectionId &&
+						latest.leaseEpoch === candidateJob.epoch
+					) {
+						if (latest.startedAt === null) {
+							await store.releaseDroppedMachineRun({
+								runId: latest.id,
+								epoch: latest.leaseEpoch,
+								connectionId,
+								updatedAt: dispatchIso,
+							});
+						} else {
+							await store.renewDurableRunLease({
+								runId: latest.id,
+								epoch: latest.leaseEpoch,
+								leaseExpiresAt: null,
+								status: "waiting",
+								reranPending: true,
+								graceSince: latest.graceSince ?? dispatchIso,
+								graceDeadline:
+									latest.graceDeadline ??
+									new Date(dispatchMs + graceMs).toISOString(),
+								updatedAt: dispatchIso,
+							});
+						}
+					}
+				}
+			}
+		} finally {
+			clearInterval(batchRenewTimer);
 		}
 
 		if (jobs.length === 0) {
@@ -2125,6 +2185,9 @@ export const createDurableRunCoordinator = ({
 				});
 			}
 
+			if (body.programs !== undefined) {
+				await drainOutboxOnce();
+			}
 			const reportedById = new Map(
 				body.runs.map((entry) => [entry.runId, entry]),
 			);
@@ -2350,26 +2413,6 @@ export const createDurableRunCoordinator = ({
 					}
 				}
 			};
-			const first = await trackDb(async () => {
-				await drainOutboxOnce();
-				return claimReadyMachineJobsOnce(
-					machineId,
-					machineName,
-					body.connectionId,
-					body.freeSlots,
-					maxPullBatchChars,
-					signal,
-				);
-			});
-			if (first === null) return undefined;
-			if (
-				first.replaced ||
-				first.jobs.length > 0 ||
-				first.abortRunIds.length > 0 ||
-				body.waitMs <= 0
-			) {
-				return first;
-			}
 			const combinedSignal =
 				signal !== undefined && serverClosing !== undefined
 					? AbortSignal.any([signal, serverClosing])
@@ -2393,57 +2436,98 @@ export const createDurableRunCoordinator = ({
 				);
 				signal?.addEventListener("abort", releasePull, { once: true });
 			}
-			let woke = false;
+			const matchesWakeup = (sig: ControlSignal) =>
+				(sig.kind === "run.wakeup" &&
+					sig.hostKind === "machine" &&
+					sig.machineId === machineId) ||
+				(sig.kind === "run.cancel" && sig.machineId === machineId) ||
+				(sig.kind === "machine.replaced" && sig.machineId === machineId) ||
+				(sig.kind === "machine.revoked" && sig.machineId === machineId) ||
+				sig.kind === "outbox.wakeup";
+			let earlyWoke = false;
+			const offEarly =
+				body.waitMs > 0
+					? eventStream.onControl((sig) => {
+							if (matchesWakeup(sig)) earlyWoke = true;
+						})
+					: () => {};
 			try {
-				woke = await eventStream.waitForSignal(
-					(sig) =>
-						(sig.kind === "run.wakeup" &&
-							sig.hostKind === "machine" &&
-							sig.machineId === machineId) ||
-						(sig.kind === "run.cancel" && sig.machineId === machineId) ||
-						(sig.kind === "machine.replaced" && sig.machineId === machineId) ||
-						(sig.kind === "machine.revoked" && sig.machineId === machineId) ||
-						sig.kind === "outbox.wakeup",
-					body.waitMs,
-					combinedSignal,
-				);
-			} finally {
-				signal?.removeEventListener("abort", releasePull);
-				releasePull();
-			}
-			if (stopping || serverClosing?.aborted) {
-				return { replaced: false, jobs: [], abortRunIds: [] };
-			}
-			if (signal?.aborted) {
-				await trackDb(disconnectOnClientAbort);
-				return { replaced: false, jobs: [], abortRunIds: [] };
-			}
-			if (!woke) {
-				return trackDb(async () => {
-					const postWait = await store.machineState(machineId);
-					if (postWait === undefined) return undefined;
-					if (
-						postWait.connectionId !== null &&
-						postWait.connectionId !== body.connectionId
-					) {
-						return { replaced: true, jobs: [], abortRunIds: [] };
-					}
-					return { replaced: false, jobs: [], abortRunIds: [] };
-				});
-			}
-			return trackDb(async () => {
-				await drainOutboxOnce();
-				return (
-					(await claimReadyMachineJobsOnce(
+				const first = await trackDb(async () => {
+					await drainOutboxOnce();
+					return claimReadyMachineJobsOnce(
 						machineId,
 						machineName,
 						body.connectionId,
 						body.freeSlots,
 						maxPullBatchChars,
 						signal,
-					)) ?? undefined
-				);
-			});
+					);
+				});
+				if (first === null) {
+					offEarly();
+					return undefined;
+				}
+				if (
+					first.replaced ||
+					first.jobs.length > 0 ||
+					first.abortRunIds.length > 0 ||
+					body.waitMs <= 0
+				) {
+					offEarly();
+					return first;
+				}
+				let woke = earlyWoke;
+				offEarly();
+				if (!woke) {
+					woke = await eventStream.waitForSignal(
+						matchesWakeup,
+						body.waitMs,
+						combinedSignal,
+					);
+				}
+				if (stopping || serverClosing?.aborted) {
+					return { replaced: false, jobs: [], abortRunIds: [] };
+				}
+				if (signal?.aborted) {
+					await trackDb(disconnectOnClientAbort);
+					return { replaced: false, jobs: [], abortRunIds: [] };
+				}
+				if (!woke && body.freeSlots <= 0) {
+					return trackDb(async () => {
+						const postWait = await store.machineState(machineId);
+						if (postWait === undefined) return undefined;
+						if (
+							postWait.connectionId !== null &&
+							postWait.connectionId !== body.connectionId
+						) {
+							return { replaced: true, jobs: [], abortRunIds: [] };
+						}
+						return { replaced: false, jobs: [], abortRunIds: [] };
+					});
+				}
+				const second = await trackDb(async () => {
+					await drainOutboxOnce();
+					return (
+						(await claimReadyMachineJobsOnce(
+							machineId,
+							machineName,
+							body.connectionId,
+							body.freeSlots,
+							maxPullBatchChars,
+							signal,
+						)) ?? undefined
+					);
+				});
+				if (signal?.aborted && !stopping && !serverClosing?.aborted) {
+					await trackDb(disconnectOnClientAbort);
+					return { replaced: false, jobs: [], abortRunIds: [] };
+				}
+				return second;
+			} finally {
+				offEarly();
+				signal?.removeEventListener("abort", releasePull);
+				releasePull();
+			}
 		},
 		recordMachineSteps: async (machineId, runId, body, contract) => {
 			if (

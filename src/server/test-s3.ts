@@ -178,6 +178,7 @@ export type FakeS3Server = {
 	seedCorsXml(xml: string): void;
 	objectKeys(): string[];
 	failNextCopy(): void;
+	failNextGetWithStatus(status: number): void;
 	runLifecycleExpiration(): number;
 	close(): Promise<void>;
 };
@@ -198,6 +199,7 @@ export const startFakeS3Server = async ({
 	let cors: string | undefined;
 	let expirePrefixes: string[] = [];
 	let dropNextCopy = false;
+	let nextGetStatus: number | undefined;
 
 	const updateExpirePrefixes = (xml: string) => {
 		expirePrefixes = [...xml.matchAll(/<Prefix>([^<]+)<\/Prefix>/g)].map(
@@ -387,6 +389,13 @@ export const startFakeS3Server = async ({
 		}
 
 		if (req.method === "GET") {
+			if (nextGetStatus !== undefined) {
+				const code = nextGetStatus;
+				nextGetStatus = undefined;
+				res.writeHead(code);
+				res.end();
+				return;
+			}
 			const entry = objects.get(key);
 			if (entry === undefined) {
 				res.writeHead(404);
@@ -463,6 +472,9 @@ export const startFakeS3Server = async ({
 		objectKeys: () => [...objects.keys()].sort(),
 		failNextCopy: () => {
 			dropNextCopy = true;
+		},
+		failNextGetWithStatus: (status: number) => {
+			nextGetStatus = status;
 		},
 		runLifecycleExpiration: () => {
 			if (expirePrefixes.length === 0) return 0;
