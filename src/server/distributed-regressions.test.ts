@@ -2456,5 +2456,5 @@ test("20. a pull-consumer heartbeat that omits a leased run releases it while a 
 	assert.equal(again.runId, dropped.runId);
 	assert.equal(again.epoch, dropped.epoch + 1);
 	await pupa.close();
-	await openPull.catch(() => undefined);
+	await Promise.resolve(openPull).catch(() => undefined);
 });
