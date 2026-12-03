@@ -4,18 +4,20 @@ import {
 	type ApiErrorCode,
 } from "../../packages/contract/src/errors.ts";
 import type { RunStep } from "../../packages/contract/src/events.ts";
-import type { RunId } from "../../packages/contract/src/ids.ts";
-import { MachineConnectionId } from "../../packages/contract/src/ids.ts";
+import {
+	type MachineConnectionId,
+	newId,
+	type RunId,
+} from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import {
-	MachineEvent,
-	MachineHeldClaim,
+	MachineHeartbeatResponse,
 	type MachineJob,
 	type MachineProgramsReport,
+	MachinePullResponse,
 	type MachineResultRequest,
 	type MachineStepsRequest,
 	type MachineToken,
-	machineConnectionHeader,
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
@@ -39,11 +41,12 @@ const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
 const postTimeoutMs = 30_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
-const maxJobs = 8;
-const maxBusyReports = 32;
+const defaultMaxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
 const maxErrorChars = 16 * 1024;
 export const maxFrameChars = 8 * 1024 * 1024;
+export const maxPullChars = (freeSlots: number) =>
+	maxFrameChars * Math.max(1, Math.min(freeSlots, 64));
 const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes / 1024} kB of text to Pupa.]`;
 
 export type MachineOptions = {
@@ -56,6 +59,7 @@ export type MachineOptions = {
 	retryDelaysMs?: readonly number[];
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	graceMs?: number;
+	maxJobs?: number;
 	childrenDir?: string;
 };
 
@@ -96,42 +100,17 @@ type Delivery =
 	| { kind: "refused"; status: number }
 	| { kind: "undelivered" };
 
-type Connection = {
-	signal: AbortSignal;
-	drop: () => void;
-	busyReports: number;
+type SessionOutcome =
+	| "rejected"
+	| "outdated"
+	| "opened"
+	| "unreachable"
+	| "replaced";
+
+type TrackedJob = {
+	controller: AbortController;
+	epoch: number;
 };
-
-const frameTooLarge = () =>
-	new Error(
-		`The server sent a stream frame longer than ${maxFrameChars} characters.`,
-	);
-
-async function* frameData(
-	body: NonNullable<Response["body"]>,
-): AsyncGenerator<string> {
-	let buffer = "";
-	for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
-		const from = Math.max(0, buffer.length - 1);
-		buffer += chunk;
-		for (
-			let end = buffer.indexOf("\n\n", from);
-			end !== -1;
-			end = buffer.indexOf("\n\n")
-		) {
-			if (end > maxFrameChars) throw frameTooLarge();
-			const data = buffer
-				.slice(0, end)
-				.split("\n")
-				.filter((line) => line.startsWith("data:"))
-				.map((line) => line.slice(5).replace(/^ /, ""))
-				.join("\n");
-			buffer = buffer.slice(end + 2);
-			if (data !== "") yield data;
-		}
-		if (buffer.length > maxFrameChars) throw frameTooLarge();
-	}
-}
 
 const errorCodeOf = async (
 	response: Response,
@@ -154,16 +133,36 @@ const errorCodeOf = async (
 	}
 };
 
-const causeOf = (error: unknown) =>
-	error instanceof Error ? error.cause : undefined;
-
-const parseEvent = (data: string): MachineEvent | undefined => {
+const readBoundedJson = async (
+	response: Response,
+	maxChars = maxFrameChars,
+): Promise<unknown> => {
+	if (response.body === null) return undefined;
+	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+	let text = "";
 	try {
-		return MachineEvent.safeParse(JSON.parse(data)).data;
+		for (;;) {
+			const chunk = await reader.read();
+			if (chunk.done) break;
+			text += chunk.value;
+			if (text.length >= maxChars) {
+				await reader.cancel();
+				return undefined;
+			}
+		}
+	} catch {
+		await reader.cancel().catch(() => {});
+		return undefined;
+	}
+	try {
+		return JSON.parse(text);
 	} catch {
 		return undefined;
 	}
 };
+
+const causeOf = (error: unknown) =>
+	error instanceof Error ? error.cause : undefined;
 
 const encoder = new TextEncoder();
 const jsonBytes = (text: string) => Buffer.byteLength(JSON.stringify(text));
@@ -180,15 +179,27 @@ const fitted = (text: string): string => {
 	}
 };
 
-const fit = (result: MachineResultRequest): MachineResultRequest => {
+const withEpoch = (
+	result: MachineResultRequest,
+	epoch: number | undefined,
+): MachineResultRequest =>
+	epoch === undefined || epoch <= 0 ? result : { ...result, epoch };
+
+const fit = (
+	result: MachineResultRequest,
+	epoch: number | undefined,
+): MachineResultRequest => {
 	switch (result.kind) {
 		case "replied":
-			return { kind: "replied", reply: fitted(result.reply) };
+			return withEpoch({ kind: "replied", reply: fitted(result.reply) }, epoch);
 		case "failed":
-			return {
-				kind: "failed",
-				failure: { ...result.failure, detail: fitted(result.failure.detail) },
-			};
+			return withEpoch(
+				{
+					kind: "failed",
+					failure: { ...result.failure, detail: fitted(result.failure.detail) },
+				},
+				epoch,
+			);
 		default: {
 			const _exhaustive: never = result;
 			return _exhaustive;
@@ -196,12 +207,17 @@ const fit = (result: MachineResultRequest): MachineResultRequest => {
 	}
 };
 
-const failure = (detail: string): MachineResultRequest => ({
-	kind: "failed",
-	failure: { reason: "agent", detail },
-});
+const failure = (detail: string, epoch?: number): MachineResultRequest =>
+	withEpoch(
+		{
+			kind: "failed",
+			failure: { reason: "agent", detail },
+		},
+		epoch,
+	);
 
 const createStepSender = (
+	epoch: number | undefined,
 	send: (request: MachineStepsRequest) => Promise<unknown>,
 ) => {
 	let waiting: RunStep[] = [];
@@ -211,7 +227,11 @@ const createStepSender = (
 		while (waiting.length > 0) {
 			const steps = waiting;
 			waiting = [];
-			await send({ batch, steps });
+			await send({
+				batch,
+				steps,
+				...(epoch === undefined || epoch <= 0 ? {} : { epoch }),
+			});
 			batch += 1;
 		}
 		flight = undefined;
@@ -237,6 +257,7 @@ export const runMachine = async ({
 	retryDelaysMs = defaultRetryDelaysMs,
 	probe,
 	graceMs = 120_000,
+	maxJobs = defaultMaxJobs,
 	childrenDir,
 }: MachineOptions): Promise<void> => {
 	const check =
@@ -246,30 +267,52 @@ export const runMachine = async ({
 	stopRememberedChildren(childrenDir);
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
-	const jobs = new Map<RunId, AbortController>();
+	const jobs = new Map<RunId, TrackedJob>();
 	const settling = new Set<Promise<void>>();
+	const fatalStop = new AbortController();
+	if (signal.aborted) {
+		fatalStop.abort();
+	} else {
+		signal.addEventListener("abort", () => fatalStop.abort(), { once: true });
+	}
 	let dropCurrent = () => {};
-	let streamHealthy = false;
+	let notifySlotChanged = () => {};
+	let sessionHealthy = false;
 	const exited = new Set<RunId>();
 	let localGrace: ReturnType<typeof setTimeout> | undefined;
 	let outageAt: number | undefined;
+
 	const noteOutage = () => {
-		if (outageAt === undefined) outageAt = Date.now();
+		outageAt ??= Date.now();
 		if (localGrace !== undefined || jobs.size === 0) return;
 		localGrace = setTimeout(() => {
 			localGrace = undefined;
-			outageAt = undefined;
-			for (const controller of jobs.values()) controller.abort();
+			for (const { controller } of jobs.values()) controller.abort();
 			dropCurrent();
 			log.info("machine.grace_elapsed");
 		}, graceMs);
 		localGrace.unref();
 	};
+
 	const clearLocalGrace = () => {
 		clearTimeout(localGrace);
 		localGrace = undefined;
 		outageAt = undefined;
 	};
+
+	const currentRuns = () =>
+		[...jobs.entries()].flatMap(([runId, entry]) => {
+			const finished = exited.has(runId);
+			if (entry.controller.signal.aborted && !finished) return [];
+			return [
+				{
+					runId,
+					epoch: entry.epoch,
+					phase: finished ? ("exited" as const) : ("alive" as const),
+				},
+			];
+		});
+
 	const server = new URL(serverUrl);
 	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
 		log.warn("machine.unencrypted_server", {
@@ -337,6 +380,7 @@ export const runMachine = async ({
 
 	const settle = async (
 		runId: RunId,
+		epoch: number | undefined,
 		result: MachineResultRequest,
 		dropConnection: () => void,
 		cancel?: AbortSignal,
@@ -346,11 +390,17 @@ export const runMachine = async ({
 		const started = Date.now();
 		let dropped = false;
 		let pending = result;
+		let attempt = 0;
+		const steadyWaitMs = Math.min(
+			minBackoffMs,
+			Math.max(10, (retryDelaysMs.at(-1) ?? minBackoffMs) * 2),
+		);
 		while (!stop.aborted) {
 			let delivery = await postOnce(path, pending, stop);
 			if (delivery.kind === "refused") {
 				pending = failure(
 					`Pupa refused the result this machine sent for the run (HTTP ${delivery.status}).`,
+					epoch,
 				);
 				delivery = await postOnce(path, pending, stop);
 				if (delivery.kind === "refused") {
@@ -365,29 +415,38 @@ export const runMachine = async ({
 			) {
 				return;
 			}
-			if (!dropped && streamHealthy && Date.now() - started >= graceMs) {
+			if (!dropped && sessionHealthy && Date.now() - started >= graceMs) {
 				dropped = true;
 				dropConnection();
 			}
-			await sleep(minBackoffMs, undefined, { signal: stop }).catch(() => {});
+			const delayMs = retryDelaysMs[attempt] ?? steadyWaitMs;
+			attempt += 1;
+			await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
 		}
 	};
 
 	const downloadImage = async (
-		runId: RunId,
+		job: MachineJob,
 		image: MessageImage,
 		cancel: AbortSignal,
 	): Promise<Uint8Array | undefined> => {
 		const timeout = AbortSignal.timeout(postTimeoutMs);
+		const directUrl = job.imageUrls?.[image.id];
 		try {
-			const response = await fetch(
-				new URL(machinePaths.jobImage(runId, image.id), serverUrl),
-				{
-					headers: { ...versioned, authorization },
-					redirect: "error",
-					signal: AbortSignal.any([timeout, cancel, signal]),
-				},
-			);
+			const response =
+				directUrl !== undefined
+					? await fetch(new URL(directUrl, serverUrl), {
+							redirect: "error",
+							signal: AbortSignal.any([timeout, cancel, signal]),
+						})
+					: await fetch(
+							new URL(machinePaths.jobImage(job.runId, image.id), serverUrl),
+							{
+								headers: { ...versioned, authorization },
+								redirect: "error",
+								signal: AbortSignal.any([timeout, cancel, signal]),
+							},
+						);
 			if (!response.ok) return undefined;
 			const bytes = new Uint8Array(await response.arrayBuffer());
 			return bytes.byteLength === image.bytes ? bytes : undefined;
@@ -399,9 +458,10 @@ export const runMachine = async ({
 	const runJob = async (
 		job: MachineJob,
 		jobSignal: AbortSignal,
+		settleSignal: AbortSignal,
 		dropConnection: () => void,
 	) => {
-		const steps = createStepSender(async (request) => {
+		const steps = createStepSender(job.epoch, async (request) => {
 			while (!jobSignal.aborted) {
 				const outcome = await post(
 					machinePaths.steps(job.runId),
@@ -412,7 +472,7 @@ export const runMachine = async ({
 				await sleep(200, undefined, { signal: jobSignal }).catch(() => {});
 			}
 		});
-		log.info("machine.job_started", { runId: job.runId });
+		log.info("machine.job_started", { runId: job.runId, epoch: job.epoch });
 		const runner = runners[job.agent.runner];
 		if (runner === undefined) {
 			const program =
@@ -429,10 +489,13 @@ export const runMachine = async ({
 			});
 			await settle(
 				job.runId,
+				job.epoch,
 				failure(
 					`这台机器的程序不能运行 ${program}。请更新机器程序后再 @ 它一次。`,
+					job.epoch,
 				),
 				dropConnection,
+				settleSignal,
 			);
 			return;
 		}
@@ -443,12 +506,17 @@ export const runMachine = async ({
 			if (images.length > 0) {
 				const files = [];
 				for (const image of images) {
-					const bytes = await downloadImage(job.runId, image, jobSignal);
+					const bytes = await downloadImage(job, image, jobSignal);
 					if (bytes === undefined) {
 						await settle(
 							job.runId,
-							failure("图片没有下载到这台电脑，所以 Agent 没有运行。"),
+							job.epoch,
+							failure(
+								"图片没有下载到这台电脑，所以 Agent 没有运行。",
+								job.epoch,
+							),
 							dropConnection,
+							settleSignal,
 						);
 						return;
 					}
@@ -493,7 +561,13 @@ export const runMachine = async ({
 			});
 			if (jobSignal.aborted) return;
 			exited.add(job.runId);
-			await settle(job.runId, fit(result), dropConnection);
+			await settle(
+				job.runId,
+				job.epoch,
+				fit(result, job.epoch),
+				dropConnection,
+				settleSignal,
+			);
 		} finally {
 			removeStagedImages(stagedDir);
 		}
@@ -504,253 +578,376 @@ export const runMachine = async ({
 		settling.add(done);
 	};
 
-	const handle = (
-		event: MachineEvent,
-		connection: Connection,
-	): "listening" | "replaced" => {
-		switch (event.kind) {
-			case "job": {
-				const { runId } = event.job;
-				if (jobs.has(runId)) return "listening";
-				if (jobs.size >= maxJobs) {
-					if (connection.busyReports >= maxBusyReports) {
-						log.error("machine.flooded", {
-							runId,
-							hint: `The server keeps sending jobs while ${maxBusyReports} refusals of jobs over the limit still wait to be delivered. Reconnecting, and dropping those refusals.`,
-						});
-						connection.drop();
-						return "listening";
-					}
-					log.error("machine.busy", { runId, running: jobs.size });
-					const busy = `This machine is already running ${maxJobs} jobs, the most it runs at once. Try again when one of them finishes.`;
-					connection.busyReports += 1;
-					track(
-						settle(
-							runId,
-							failure(busy),
-							connection.drop,
-							connection.signal,
-						).finally(() => {
-							connection.busyReports -= 1;
-						}),
-					);
-					return "listening";
-				}
-				const controller = new AbortController();
-				jobs.set(runId, controller);
-				track(
-					runJob(event.job, controller.signal, () => dropCurrent()).finally(
-						() => {
-							jobs.delete(runId);
-							exited.delete(runId);
-						},
-					),
-				);
-				return "listening";
-			}
-			case "cancel":
-				jobs.get(event.runId)?.abort();
-				return "listening";
-			case "replaced":
-				return "replaced";
-			default: {
-				const _exhaustive: never = event;
-				return _exhaustive;
-			}
-		}
-	};
-
-	const reportPrograms = async (
-		connection: Connection,
-		connectionId: MachineConnectionId,
-	) => {
-		const stop = AbortSignal.any([signal, connection.signal]);
-		let programs: MachineProgramsReport["programs"];
-		try {
-			programs = await check(stop);
-		} catch (error) {
-			if (stop.aborted || error instanceof ProbeAbortedError) return;
-			log.error("machine.probe_failed", { error });
-			connection.drop();
-			return;
-		}
-		if (stop.aborted) return;
-		let delayMs = minBackoffMs;
-		let logged = false;
-		while (!stop.aborted) {
-			const outcome = await postOnce(
-				machinePaths.programs,
-				{ connectionId, programs },
-				connection.signal,
-			);
-			if (outcome.kind === "delivered") {
-				log.info("machine.programs_reported", {
-					claudeCode: programs["claude-code"].loggedIn,
-					codex: programs.codex.loggedIn,
-					cursor: programs.cursor.loggedIn,
-					antigravity: programs.antigravity.loggedIn,
-				});
-				return;
-			}
-			if (outcome.kind === "cancelled" || stop.aborted) return;
-			if (
-				outcome.kind === "refused" &&
-				(outcome.status === 400 || outcome.status === 401)
-			) {
-				log.error("machine.programs_rejected", { status: outcome.status });
-				connection.drop();
-				return;
-			}
-			if (!logged) {
-				log.error("machine.programs_unreported", {
-					outcome: outcome.kind,
-					...(outcome.kind === "refused" ? { status: outcome.status } : {}),
-				});
-				logged = true;
-			}
-			await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
-			delayMs = Math.min(delayMs * 2, maxBackoffMs);
-		}
-	};
-
-	const claimHeld = async (
-		connection: Connection,
-		connectionId: MachineConnectionId,
-	) => {
-		const runs = [...jobs.entries()].flatMap(([runId, controller]) => {
-			const finished = exited.has(runId);
-			if (controller.signal.aborted && !finished) return [];
-			return [
-				{
-					runId,
-					phase: finished ? ("exited" as const) : ("alive" as const),
-				},
-			];
+	const startLocalJob = (job: MachineJob) => {
+		const { runId } = job;
+		if (jobs.has(runId) || jobs.size >= maxJobs) return;
+		const controller = new AbortController();
+		jobs.set(runId, {
+			controller,
+			epoch: job.epoch ?? 0,
 		});
-		if (runs.length === 0) {
-			clearLocalGrace();
-			return true;
-		}
+		track(
+			runJob(job, controller.signal, fatalStop.signal, () =>
+				dropCurrent(),
+			).finally(() => {
+				jobs.delete(runId);
+				exited.delete(runId);
+				notifySlotChanged();
+			}),
+		);
+	};
+
+	const sendHeartbeat = async (
+		connectionId: MachineConnectionId,
+		options: {
+			register: boolean;
+			programs?: MachineProgramsReport["programs"];
+			sessionSignal: AbortSignal;
+		},
+	): Promise<
+		| { kind: "ok"; data: MachineHeartbeatResponse }
+		| { kind: "rejected" }
+		| { kind: "outdated" }
+		| { kind: "failed"; status?: number; error?: unknown }
+	> => {
+		const runs = currentRuns();
 		try {
-			const response = await fetch(new URL(machinePaths.held, serverUrl), {
+			const response = await fetch(new URL(machinePaths.heartbeat, serverUrl), {
 				method: "POST",
 				headers: {
 					...versioned,
 					authorization,
 					"content-type": "application/json",
 				},
-				body: JSON.stringify({ connectionId, runs }),
+				body: JSON.stringify({
+					connectionId,
+					register: options.register,
+					contractVersion: String(contractVersion.machine),
+					...(options.programs === undefined
+						? {}
+						: { programs: options.programs }),
+					runs,
+				}),
 				redirect: "error",
 				signal: AbortSignal.any([
 					AbortSignal.timeout(postTimeoutMs),
-					connection.signal,
+					options.sessionSignal,
 					signal,
 				]),
 			});
+			if (response.status === 401) {
+				await response.body?.cancel();
+				return { kind: "rejected" };
+			}
+			if (response.status === 426) {
+				await response.body?.cancel();
+				return { kind: "outdated" };
+			}
 			if (!response.ok) {
-				log.info("machine.held_unclaimed", { status: response.status });
-				return false;
+				await response.body?.cancel();
+				return { kind: "failed", status: response.status };
 			}
-			const claimed = MachineHeldClaim.safeParse(await response.json());
-			if (!claimed.success) return false;
-			clearLocalGrace();
-			const accepted = new Set(claimed.data.runIds);
-			for (const [runId, controller] of jobs) {
-				if (!accepted.has(runId)) controller.abort();
+			const parsed = MachineHeartbeatResponse.safeParse(
+				await readBoundedJson(response),
+			);
+			if (!parsed.success) return { kind: "failed" };
+			const abortSet = new Set(parsed.data.abortRunIds);
+			const keepSet = new Set(parsed.data.keepRunIds);
+			for (const sent of runs) {
+				if (abortSet.has(sent.runId) || !keepSet.has(sent.runId)) {
+					jobs.get(sent.runId)?.controller.abort();
+				}
 			}
-			return true;
+			return { kind: "ok", data: parsed.data };
 		} catch (error) {
-			if (!signal.aborted) log.error("machine.held_unclaimed", { error });
-			return false;
+			return { kind: "failed", error };
 		}
 	};
 
-	const listen = async (): Promise<
-		"rejected" | "outdated" | "opened" | "unreachable" | "replaced"
-	> => {
-		const ending = new AbortController();
-		const connection: Connection = {
-			signal: ending.signal,
-			drop: () => ending.abort(),
-			busyReports: 0,
-		};
-		dropCurrent = () => connection.drop();
-		let response: Response;
-		try {
-			response = await fetch(new URL(machinePaths.jobs, serverUrl), {
-				headers: { ...versioned, authorization, accept: "text/event-stream" },
-				redirect: "error",
-				signal: AbortSignal.any([signal, connection.signal]),
-			});
-		} catch (error) {
-			if (!signal.aborted) {
-				log.error("machine.connect_failed", { error, cause: causeOf(error) });
+	const runSession = async (): Promise<SessionOutcome> => {
+		const sessionEnding = new AbortController();
+		const sessionSignal = sessionEnding.signal;
+		dropCurrent = () => sessionEnding.abort();
+		const connectionId = newId.machineConnection();
+
+		const maxRegisterAttempts = jobs.size > 0 ? 3 : 1;
+		let registered: MachineHeartbeatResponse | undefined;
+		for (let attempt = 0; attempt < maxRegisterAttempts; attempt += 1) {
+			if (signal.aborted || sessionSignal.aborted) return "unreachable";
+			if (attempt > 0) {
+				await sleep(200, undefined, {
+					signal: AbortSignal.any([signal, sessionSignal]),
+				}).catch(() => {});
 			}
-			return "unreachable";
+			const outcome = await sendHeartbeat(connectionId, {
+				register: true,
+				sessionSignal,
+			});
+			if (outcome.kind === "rejected") return "rejected";
+			if (outcome.kind === "outdated") return "outdated";
+			if (outcome.kind === "ok") {
+				registered = outcome.data;
+				break;
+			}
+			if (outcome.error !== undefined && !signal.aborted) {
+				log.error("machine.connect_failed", {
+					error: outcome.error,
+					cause: causeOf(outcome.error),
+				});
+			} else if (outcome.status !== undefined) {
+				log.error("machine.connect_refused", { status: outcome.status });
+			}
 		}
-		if (response.status === 401) return "rejected";
-		if (response.status === 426) {
-			await response.body?.cancel();
-			return "outdated";
-		}
-		if (!response.ok || response.body === null) {
-			log.error("machine.connect_refused", { status: response.status });
-			await response.body?.cancel();
-			return "unreachable";
-		}
-		streamHealthy = true;
+
+		if (registered === undefined) return "unreachable";
+
+		clearLocalGrace();
+		sessionHealthy = true;
 		log.info("machine.connected", { serverUrl, workspaceDir });
-		const marked = MachineConnectionId.safeParse(
-			response.headers.get(machineConnectionHeader),
+
+		let outcome: SessionOutcome = "opened";
+		const currentOutcome = (): SessionOutcome => outcome;
+		const endWith = (next: SessionOutcome) => {
+			if (outcome === "opened") outcome = next;
+			if (next === "replaced" || next === "outdated") {
+				fatalStop.abort();
+			}
+			sessionEnding.abort();
+		};
+
+		const leaseTtlMs = registered.leaseTtlMs;
+		const heartbeatEveryMs = Math.min(
+			5_000,
+			Math.max(30, Math.floor(leaseTtlMs / 3)),
 		);
-		if (marked.success) {
-			let claimed = false;
-			for (let attempt = 0; attempt < 3 && !claimed; attempt += 1) {
-				if (signal.aborted || connection.signal.aborted) break;
-				if (attempt > 0) {
-					await sleep(200, undefined, {
-						signal: AbortSignal.any([signal, connection.signal]),
-					}).catch(() => {});
+
+		const probeAndReport = (async () => {
+			const stop = AbortSignal.any([signal, sessionSignal]);
+			let programs: MachineProgramsReport["programs"];
+			try {
+				programs = await check(stop);
+			} catch (error) {
+				if (stop.aborted || error instanceof ProbeAbortedError) {
+					return;
 				}
-				claimed = await claimHeld(connection, marked.data);
+				log.error("machine.probe_failed", { error });
+				sessionEnding.abort();
+				return;
 			}
-			if (claimed) void reportPrograms(connection, marked.data);
-			else if (!signal.aborted && !connection.signal.aborted) {
-				connection.drop();
+			if (stop.aborted) {
+				return;
 			}
-		} else {
-			log.error("machine.connection_unmarked", {
-				hint: "The server did not name this connection, so its program check cannot be reported.",
+			let delayMs = minBackoffMs;
+			let logged = false;
+			while (!stop.aborted) {
+				const res = await sendHeartbeat(connectionId, {
+					register: false,
+					programs,
+					sessionSignal,
+				});
+				if (res.kind === "rejected") {
+					if (!stop.aborted) sessionEnding.abort();
+					return;
+				}
+				if (res.kind === "outdated") {
+					endWith("outdated");
+					return;
+				}
+				if (res.kind === "ok") {
+					if (res.data.replaced) {
+						endWith("replaced");
+						return;
+					}
+					log.info("machine.programs_reported", {
+						claudeCode: programs["claude-code"].loggedIn,
+						codex: programs.codex.loggedIn,
+						cursor: programs.cursor.loggedIn,
+						antigravity: programs.antigravity.loggedIn,
+					});
+					return;
+				}
+				if (res.status === 400) {
+					log.error("machine.programs_rejected", { status: res.status });
+					sessionEnding.abort();
+					return;
+				}
+				if (!logged) {
+					log.error("machine.programs_unreported", {
+						...(res.status === undefined ? {} : { status: res.status }),
+					});
+					logged = true;
+				}
+				await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
+				delayMs = Math.min(delayMs * 2, maxBackoffMs);
+			}
+		})();
+
+		const heartbeatLoop = (async () => {
+			const stop = AbortSignal.any([signal, sessionSignal]);
+			while (!stop.aborted) {
+				await sleep(heartbeatEveryMs, undefined, { signal: stop }).catch(
+					() => {},
+				);
+				if (stop.aborted) break;
+				const res = await sendHeartbeat(connectionId, {
+					register: false,
+					sessionSignal,
+				});
+				if (res.kind === "rejected") {
+					if (!stop.aborted) sessionEnding.abort();
+					return;
+				}
+				if (res.kind === "outdated") {
+					endWith("outdated");
+					return;
+				}
+				if (res.kind === "ok") {
+					if (res.data.replaced) {
+						endWith("replaced");
+						return;
+					}
+					continue;
+				}
+				if (!stop.aborted) {
+					sessionEnding.abort();
+				}
+				return;
+			}
+		})();
+
+		const pullOnce = async (
+			freeSlots: number,
+			waitMs: number,
+			stop: AbortSignal,
+		): Promise<"continue" | "ended"> => {
+			try {
+				const response = await fetch(new URL(machinePaths.pull, serverUrl), {
+					method: "POST",
+					headers: {
+						...versioned,
+						authorization,
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({
+						connectionId,
+						freeSlots,
+						waitMs,
+					}),
+					redirect: "error",
+					signal: AbortSignal.any([stop, AbortSignal.timeout(postTimeoutMs)]),
+				});
+				if (response.status === 401) {
+					await response.body?.cancel();
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				if (response.status === 426) {
+					await response.body?.cancel();
+					endWith("outdated");
+					return "ended";
+				}
+				if (!response.ok) {
+					await response.body?.cancel();
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				const parsed = MachinePullResponse.safeParse(
+					await readBoundedJson(response, maxPullChars(freeSlots)),
+				);
+				if (!parsed.success) {
+					if (!stop.aborted) sessionEnding.abort();
+					return "ended";
+				}
+				if (parsed.data.replaced) {
+					endWith("replaced");
+					return "ended";
+				}
+				for (const abortId of parsed.data.abortRunIds) {
+					jobs.get(abortId)?.controller.abort();
+				}
+				for (const pulledJob of parsed.data.jobs) {
+					startLocalJob(pulledJob);
+				}
+				return "continue";
+			} catch (error) {
+				if (!stop.aborted) {
+					log.error("machine.stream_failed", {
+						error,
+						cause: causeOf(error),
+					});
+					sessionEnding.abort();
+				}
+				return "ended";
+			}
+		};
+
+		let quickPullFlight: Promise<void> | undefined;
+		let quickPullAgain = false;
+
+		const triggerQuickPull = (stop: AbortSignal) => {
+			if (stop.aborted || jobs.size >= maxJobs) return;
+			if (quickPullFlight !== undefined) {
+				quickPullAgain = true;
+				return;
+			}
+			const work = (async () => {
+				do {
+					quickPullAgain = false;
+					const slots = Math.max(0, maxJobs - jobs.size);
+					if (slots <= 0 || stop.aborted) break;
+					const step = await pullOnce(slots, 0, stop);
+					if (step === "ended") break;
+				} while (quickPullAgain && !stop.aborted && jobs.size < maxJobs);
+			})().finally(() => {
+				quickPullFlight = undefined;
 			});
-		}
-		let replaced = false;
-		try {
-			for await (const data of frameData(response.body)) {
-				if (connection.signal.aborted) break;
-				const event = parseEvent(data);
-				if (event === undefined) log.error("machine.event_invalid", { data });
-				else if (handle(event, connection) === "replaced") {
-					replaced = true;
-					return "replaced";
+			quickPullFlight = work;
+		};
+
+		const pullLoop = (async () => {
+			const stop = AbortSignal.any([signal, sessionSignal]);
+			try {
+				while (!stop.aborted) {
+					if (quickPullFlight !== undefined) {
+						await quickPullFlight;
+						if (stop.aborted) return;
+					}
+					const freeSlots = Math.max(0, maxJobs - jobs.size);
+					notifySlotChanged = () => {
+						if (freeSlots === 0 && jobs.size < maxJobs && !stop.aborted) {
+							triggerQuickPull(stop);
+						}
+					};
+					const step = await pullOnce(freeSlots, 4_000, stop);
+					notifySlotChanged = () => {};
+					if (step === "ended") return;
 				}
+			} finally {
+				notifySlotChanged = () => {};
+				await quickPullFlight;
 			}
-		} catch (error) {
-			if (!signal.aborted && !connection.signal.aborted) {
-				log.error("machine.stream_failed", { error });
-			}
+		})();
+
+		try {
+			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
 		} finally {
-			streamHealthy = false;
-			connection.drop();
-			// Any drop, with or without a child, reconnects every second for the
-			// grace window. A child still running is stopped if that window ends.
-			if (signal.aborted || replaced) {
-				for (const controller of jobs.values()) controller.abort();
+			sessionHealthy = false;
+			sessionEnding.abort();
+			if (
+				signal.aborted ||
+				currentOutcome() === "replaced" ||
+				currentOutcome() === "outdated"
+			) {
+				fatalStop.abort();
+				for (const { controller } of jobs.values()) {
+					controller.abort();
+				}
 			} else {
 				noteOutage();
 			}
 		}
 		log.info("machine.disconnected", { serverUrl });
-		return "opened";
+		return outcome;
 	};
 
 	const waitToReconnect = async (totalMs: number) => {
@@ -778,9 +975,7 @@ export const runMachine = async ({
 					const body = (await response.json()) as { hurry?: boolean };
 					if (body.hurry === true) return;
 				}
-			} catch {
-				// The server is still unreachable. Keep the backoff.
-			}
+			} catch {}
 			left -= Date.now() - askedAt;
 		}
 	};
@@ -789,19 +984,25 @@ export const runMachine = async ({
 	let stopJobs = false;
 	try {
 		while (!signal.aborted) {
-			const outcome = await listen();
+			const outcome = await runSession();
 			switch (outcome) {
 				case "rejected":
 					stopJobs = true;
+					fatalStop.abort();
 					throw new MachineTokenRejectedError(serverUrl);
 				case "outdated":
 					stopJobs = true;
+					fatalStop.abort();
 					log.error("machine.outdated", {
 						serverUrl,
-						hint: "Update Pupa's code on this computer, then start the machine again.",
+						contract: contractVersion.machine,
+						hint: "Update Pupa's code on this computer and start the machine again.",
 					});
 					throw new MachineOutdatedError(serverUrl);
 				case "replaced":
+					stopJobs = true;
+					fatalStop.abort();
+					log.error("machine.replaced", { serverUrl });
 					throw new MachineReplacedError(serverUrl);
 				case "opened":
 					backoffMs = minBackoffMs;
@@ -814,17 +1015,21 @@ export const runMachine = async ({
 				}
 			}
 			if (signal.aborted) break;
-			const withinGrace =
-				outageAt !== undefined && Date.now() - outageAt < graceMs;
-			const waitMs = withinGrace ? minBackoffMs : backoffMs;
-			log.info("machine.reconnecting", { inMs: waitMs });
-			await waitToReconnect(waitMs);
-			if (!withinGrace) backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+			const inGrace = outageAt !== undefined && Date.now() - outageAt < graceMs;
+			const delayMs = inGrace ? minBackoffMs : backoffMs;
+			if (!inGrace) {
+				backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
+			}
+			log.info("machine.reconnecting", { serverUrl, inMs: delayMs });
+			await waitToReconnect(delayMs);
 		}
 	} finally {
 		clearLocalGrace();
 		if (signal.aborted || stopJobs) {
-			for (const controller of jobs.values()) controller.abort();
+			fatalStop.abort();
+			for (const { controller } of jobs.values()) {
+				controller.abort();
+			}
 		}
 		await Promise.allSettled(settling);
 	}

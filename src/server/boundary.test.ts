@@ -70,6 +70,8 @@ test("every route that needs a session answers 401 without a valid one", async (
 		addAgent: { id },
 		agentReadiness: { id },
 		postMessage: { id },
+		createImageUpload: { id },
+		completeImageUpload: { id, imageId: newId.image() },
 		uploadImage: { id },
 		image: { id, imageId: newId.image() },
 		deleteImage: { id, imageId: newId.image() },

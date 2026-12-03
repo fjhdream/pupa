@@ -83,6 +83,11 @@ export const createTestDatabase = async (): Promise<string> => {
 
 const copiedTables = [
 	{
+		name: "cluster_setup",
+		columns: "id, code, created_at",
+		identity: false,
+	},
+	{
 		name: "users",
 		columns:
 			"id, email, display_name, password_hash, is_admin, created_at, row_id",
@@ -104,6 +109,11 @@ const copiedTables = [
 		identity: false,
 	},
 	{
+		name: "client_message_ids",
+		columns: "delivery_id, author_id, client_message_id, message_id",
+		identity: false,
+	},
+	{
 		name: "invites",
 		columns:
 			"token_hash, delivery_id, email, created_by, created_at, expires_at, accepted_at",
@@ -112,7 +122,46 @@ const copiedTables = [
 	{
 		name: "machines",
 		columns:
-			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id",
+			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry",
+		identity: true,
+	},
+	{
+		name: "room_leases",
+		columns: "delivery_id, holder_id, epoch, expires_at",
+		identity: false,
+	},
+	{
+		name: "room_snapshots",
+		columns: "delivery_id, seq, state_json, updated_at",
+		identity: false,
+	},
+	{
+		name: "room_members",
+		columns:
+			"delivery_id, member_id, kind, user_id, handle, display_name, role, agent_json, joined_seq",
+		identity: false,
+	},
+	{
+		name: "room_image_refs",
+		columns: "delivery_id, image_id, message_id, bound_seq",
+		identity: false,
+	},
+	{
+		name: "image_claims",
+		columns:
+			"id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id",
+		identity: false,
+	},
+	{
+		name: "outbox",
+		columns:
+			"id, topic, delivery_id, payload, created_at, run_id, agent_id, event_seq, claimed_by, claimed_until, processed_at, row_id",
+		identity: true,
+	},
+	{
+		name: "durable_runs",
+		columns:
+			"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at, row_id",
 		identity: true,
 	},
 ] as const;

@@ -89,10 +89,11 @@ export const openSqliteStore = async (file: string): Promise<Store> => {
 		query: (text, params) => serial(() => sql.query(text, params)),
 		script: (text) => serial(() => sql.script(text)),
 		hold: (work) => serial(() => work(sql)),
-		lockLost: () => false,
 		close: async () => {
 			if (db.isOpen) db.close();
 		},
 	};
-	return storeOver(database);
+	const store = storeOver(database);
+	await store.backfillReadModels();
+	return store;
 };

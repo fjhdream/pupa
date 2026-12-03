@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
+import { createApp } from "./app.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { startServer } from "./start.ts";
-import { DatabaseInUseError } from "./store.ts";
 
 const log = createLogger();
 
@@ -37,9 +37,6 @@ const readConfig = async () => {
 
 const { isolation, webDir, port, dataDir, mode } = await readConfig();
 
-// pnpm dev serves the page through Vite, so an unbuilt dist/web is normal
-// there and the server answers only /api. A folder PUPA_WEB_DIR names is
-// served even when empty, so the server logs that it is missing.
 const web =
 	existsSync(join(webDir, "index.html")) || process.env.PUPA_WEB_DIR
 		? { root: webDir }
@@ -49,22 +46,27 @@ const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
 
 const start = async () => {
+	const runners = { "claude-code": createClaudeCodeRunner(isolation) };
+	if (mode.role === "worker") {
+		const worker = await createApp({
+			dataDir,
+			mode,
+			runners,
+			log,
+		});
+		log.info("server.worker_started", { dataDir });
+		return worker;
+	}
 	try {
 		return await startServer({
 			port,
 			dataDir,
 			mode,
 			...(web === undefined ? {} : { web }),
-			runners: { "claude-code": createClaudeCodeRunner(isolation) },
+			runners,
 			log,
 		});
 	} catch (error) {
-		if (error instanceof DatabaseInUseError) {
-			return refuseToStart("server.database_in_use", {
-				database: error.database,
-				hint: "Another Pupa server is using this database. Stop it. Rooms, the run scheduler, and machine connections live in this process, so only one server may hold the database.",
-			});
-		}
 		if (isPortInUse(error)) {
 			return refuseToStart("server.port_in_use", {
 				port,

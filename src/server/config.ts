@@ -7,6 +7,8 @@ import {
 	ReadablePath,
 	VariableName,
 } from "../runtime/runners/confine.ts";
+import type { CoordinatorRole } from "./durable-runs.ts";
+import type { S3ObjectStoreOptions } from "./object-store.ts";
 
 const commaList = z
 	.string()
@@ -27,6 +29,10 @@ const postgresUrl = z
 		"a postgres:// or postgresql:// URL",
 	);
 
+const httpUrlString = z
+	.url({ protocol: /^https?$/ })
+	.transform((url) => url.trim());
+
 const common = {
 	PORT: z.coerce.number().int().min(1).max(65535).optional(),
 	PUPA_DATA_DIR: z.string().min(1).optional(),
@@ -44,11 +50,15 @@ const SharedEnvironment = z.object({
 		.url({ protocol: /^https?$/ })
 		.transform((url) => new URL(url))
 		.optional(),
+	PUPA_ROLE: z.enum(["all", "control", "worker"]).optional(),
+	PUPA_S3_ENDPOINT: httpUrlString.optional(),
+	PUPA_S3_PUBLIC_ENDPOINT: httpUrlString.optional(),
+	PUPA_S3_BUCKET: z.string().trim().min(1).optional(),
+	PUPA_S3_REGION: z.string().trim().min(1).optional(),
+	PUPA_S3_ACCESS_KEY_ID: z.string().trim().min(1).optional(),
+	PUPA_S3_SECRET_ACCESS_KEY: z.string().trim().min(1).optional(),
 });
 
-// A local server keeps its own database and answers only this computer, so
-// it refuses the settings that would point it elsewhere. A blank value
-// counts as unset.
 const unset = z.string().trim().max(0).optional();
 const LocalEnvironment = z.object({
 	...common,
@@ -59,6 +69,13 @@ const LocalEnvironment = z.object({
 		.refine((host) => host === "" || isLoopbackHostname(host))
 		.optional(),
 	PUPA_PUBLIC_URL: unset,
+	PUPA_ROLE: unset,
+	PUPA_S3_ENDPOINT: unset,
+	PUPA_S3_PUBLIC_ENDPOINT: unset,
+	PUPA_S3_BUCKET: unset,
+	PUPA_S3_REGION: unset,
+	PUPA_S3_ACCESS_KEY_ID: unset,
+	PUPA_S3_SECRET_ACCESS_KEY: unset,
 });
 
 const expected = {
@@ -68,6 +85,13 @@ const expected = {
 	PUPA_WEB_DIR: "a path that is not empty",
 	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
 	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
+	PUPA_ROLE: "all, control, or worker",
+	PUPA_S3_ENDPOINT: "an http or https S3 endpoint URL",
+	PUPA_S3_PUBLIC_ENDPOINT: "an http or https S3 endpoint URL",
+	PUPA_S3_BUCKET: "a non-empty S3 bucket name",
+	PUPA_S3_REGION: "a non-empty S3 region name, such as us-east-1",
+	PUPA_S3_ACCESS_KEY_ID: "a non-empty S3 access key ID",
+	PUPA_S3_SECRET_ACCESS_KEY: "a non-empty S3 secret access key",
 	PUPA_AGENT_ALLOW_READ:
 		"absolute paths, or paths that start with ~/, separated by commas",
 	PUPA_AGENT_ALLOW_DOMAINS:
@@ -83,6 +107,16 @@ const expectedLocally = {
 	PUPA_HOST:
 		"unset or a loopback address such as 127.0.0.1, because local mode serves only this computer",
 	PUPA_PUBLIC_URL: "unset, because local mode serves only this computer",
+	PUPA_ROLE: "unset, because local mode runs in a single process",
+	PUPA_S3_ENDPOINT: "unset, because local mode stores files in its data folder",
+	PUPA_S3_PUBLIC_ENDPOINT:
+		"unset, because local mode stores files in its data folder",
+	PUPA_S3_BUCKET: "unset, because local mode stores files in its data folder",
+	PUPA_S3_REGION: "unset, because local mode stores files in its data folder",
+	PUPA_S3_ACCESS_KEY_ID:
+		"unset, because local mode stores files in its data folder",
+	PUPA_S3_SECRET_ACCESS_KEY:
+		"unset, because local mode stores files in its data folder",
 } satisfies Record<keyof z.infer<typeof LocalEnvironment>, string>;
 
 export class ConfigError extends Error {
@@ -104,6 +138,8 @@ export type SharedConfig = Common & {
 		databaseUrl: string;
 		host: string;
 		publicUrl: URL | undefined;
+		role?: CoordinatorRole;
+		s3?: S3ObjectStoreOptions;
 	};
 };
 
@@ -145,6 +181,47 @@ const commonOf = (
 	};
 };
 
+const parseS3Options = (
+	parsed: z.output<typeof SharedEnvironment>,
+): S3ObjectStoreOptions | undefined => {
+	const anySet =
+		parsed.PUPA_S3_ENDPOINT !== undefined ||
+		parsed.PUPA_S3_PUBLIC_ENDPOINT !== undefined ||
+		parsed.PUPA_S3_BUCKET !== undefined ||
+		parsed.PUPA_S3_REGION !== undefined ||
+		parsed.PUPA_S3_ACCESS_KEY_ID !== undefined ||
+		parsed.PUPA_S3_SECRET_ACCESS_KEY !== undefined;
+	if (!anySet) return undefined;
+	const missing: string[] = [];
+	if (parsed.PUPA_S3_ENDPOINT === undefined) {
+		missing.push(`PUPA_S3_ENDPOINT must be ${expected.PUPA_S3_ENDPOINT}.`);
+	}
+	if (parsed.PUPA_S3_BUCKET === undefined) {
+		missing.push(`PUPA_S3_BUCKET must be ${expected.PUPA_S3_BUCKET}.`);
+	}
+	if (parsed.PUPA_S3_ACCESS_KEY_ID === undefined) {
+		missing.push(
+			`PUPA_S3_ACCESS_KEY_ID must be ${expected.PUPA_S3_ACCESS_KEY_ID}.`,
+		);
+	}
+	if (parsed.PUPA_S3_SECRET_ACCESS_KEY === undefined) {
+		missing.push(
+			`PUPA_S3_SECRET_ACCESS_KEY must be ${expected.PUPA_S3_SECRET_ACCESS_KEY}.`,
+		);
+	}
+	if (missing.length > 0) throw new ConfigError(missing.join(" "));
+	return {
+		endpoint: parsed.PUPA_S3_ENDPOINT ?? "",
+		...(parsed.PUPA_S3_PUBLIC_ENDPOINT === undefined
+			? {}
+			: { publicEndpoint: parsed.PUPA_S3_PUBLIC_ENDPOINT }),
+		bucket: parsed.PUPA_S3_BUCKET ?? "",
+		region: parsed.PUPA_S3_REGION ?? "us-east-1",
+		accessKeyId: parsed.PUPA_S3_ACCESS_KEY_ID ?? "",
+		secretAccessKey: parsed.PUPA_S3_SECRET_ACCESS_KEY ?? "",
+	};
+};
+
 export function loadConfig(
 	env: NodeJS.ProcessEnv,
 	defaults: Defaults,
@@ -172,6 +249,7 @@ export function loadConfig(
 			? "Without one, pnpm local runs Pupa on this computer alone."
 			: "",
 	);
+	const s3 = parseS3Options(parsed);
 	return {
 		...commonOf(parsed, defaults),
 		mode: {
@@ -179,6 +257,8 @@ export function loadConfig(
 			databaseUrl: parsed.DATABASE_URL,
 			host: parsed.PUPA_HOST,
 			publicUrl: parsed.PUPA_PUBLIC_URL,
+			...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
+			...(s3 === undefined ? {} : { s3 }),
 		},
 	};
 }

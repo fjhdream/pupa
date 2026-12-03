@@ -19,6 +19,7 @@ import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { finishRun } from "./decisions.ts";
 import { openRooms } from "./rooms.ts";
+import { StaleRoomLeaseError } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
@@ -51,7 +52,10 @@ const open = async () => {
 
 test("a delivery without a chosen directory is created there and registered", async (t) => {
 	const { dataDir, store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const ana = person("ana", false);
 
 	const created = await rooms.create(ana, {
@@ -66,7 +70,7 @@ test("a delivery without a chosen directory is created there and registered", as
 	assert.equal(created.delivery.workspaceDir, null);
 	assert.equal(created.delivery.brief, "notes");
 	assert.equal(statSync(join(workspace, ".git")).isDirectory(), true);
-	const room = rooms.get(created.delivery.id);
+	const room = await rooms.activate(created.delivery.id);
 	assert.equal(room?.delivery.workspaceDir, workspace);
 	const [owner] = room?.state().members ?? [];
 	assert.equal(owner?.kind, "human");
@@ -79,7 +83,10 @@ test("a delivery without a chosen directory is created there and registered", as
 
 test("an administrator's workspace is the directory the path really points at", async (t) => {
 	const { store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const root = tempDir();
 	mkdirSync(join(root, "repo", "nested"), { recursive: true });
 	mkdirSync(join(root, "repo", "project"));
@@ -96,14 +103,17 @@ test("an administrator's workspace is the directory the path really points at", 
 	const place = realpathSync(join(root, "repo", "project"));
 	assert.equal(created.delivery.workspaceDir, place);
 	assert.equal(
-		rooms.get(created.delivery.id)?.state().context.focus,
+		(await rooms.activate(created.delivery.id))?.state().context.focus,
 		`在 ${basename(place)}：Through a link`,
 	);
 });
 
 test("creating a delivery writes the current step from the title, the brief, and the directory", async (t) => {
 	const { dataDir, store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const admin = person("ana", true);
 	const project = realpathSync(tempDir());
 	const title = "给 pupa 增加日间夜间模式";
@@ -116,7 +126,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 	});
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
-	const room = rooms.get(created.delivery.id);
+	const room = await rooms.activate(created.delivery.id);
 	assert.ok(room);
 	assert.equal(
 		room.state().context.focus,
@@ -133,7 +143,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 	});
 	assert.equal(plain.ok, true);
 	if (!plain.ok) return;
-	const plainRoom = rooms.get(plain.delivery.id);
+	const plainRoom = await rooms.activate(plain.delivery.id);
 	assert.equal(plainRoom?.state().context.focus, "只有标题");
 	assert.equal(plainRoom?.state().context.focus.includes(dataDir), false);
 
@@ -145,14 +155,17 @@ test("creating a delivery writes the current step from the title, the brief, and
 	assert.equal(titled.ok, true);
 	if (!titled.ok) return;
 	assert.equal(
-		rooms.get(titled.delivery.id)?.state().context.focus,
+		(await rooms.activate(titled.delivery.id))?.state().context.focus,
 		`在 ${basename(project)}：只有标题和目录`,
 	);
 });
 
 test("a workspace that is not a directory is refused and stores nothing", async (t) => {
 	const { store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const admin = person("ana", true);
 	const file = join(tempDir(), "notes.txt");
 	writeFileSync(file, "x");
@@ -174,7 +187,10 @@ test("a workspace that is not a directory is refused and stores nothing", async 
 
 test("someone who is not an administrator cannot choose a server directory", async (t) => {
 	const { store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 
 	const created = await rooms.create(person("bo", false), {
 		title: "Elsewhere",
@@ -190,7 +206,10 @@ test("someone who is not an administrator cannot choose a server directory", asy
 
 test("an agent patch is rebuilt inside the append transaction", async (t) => {
 	const { store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const created = await rooms.create(person("ana", false), {
 		title: "Agreement",
 		brief: "",
@@ -198,7 +217,7 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 	});
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
-	const room = rooms.get(created.delivery.id);
+	const room = await rooms.activate(created.delivery.id);
 	assert.ok(room);
 	const owner = room.state().members[0];
 	assert.equal(owner?.kind, "human");
@@ -257,7 +276,10 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 
 test("a transaction held open in one room does not hold up an append in another room", async (t) => {
 	const { store, rooms } = await open();
-	t.after(() => store.close());
+	t.after(async () => {
+		await rooms.close();
+		await store.close();
+	});
 	const ana = person("ana", false);
 	const first = await rooms.create(ana, {
 		title: "First",
@@ -271,8 +293,8 @@ test("a transaction held open in one room does not hold up an append in another 
 	});
 	assert.equal(first.ok && second.ok, true);
 	if (!first.ok || !second.ok) return;
-	const held = rooms.get(first.delivery.id);
-	const other = rooms.get(second.delivery.id);
+	const held = await rooms.activate(first.delivery.id);
+	const other = await rooms.activate(second.delivery.id);
 	assert.ok(held && other);
 	const owner = other.state().members[0];
 	assert.ok(owner);
@@ -314,7 +336,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 	});
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
-	const room = first.get(created.delivery.id);
+	const room = await first.activate(created.delivery.id);
 	assert.ok(room);
 	const runId = newId.run();
 	await room.append([
@@ -328,13 +350,16 @@ test("reopening the database fails runs the previous process left unfinished, on
 		},
 		{ kind: "run.started", runId },
 	]);
+	await first.close();
 	await firstStore.close();
 
 	lines.length = 0;
 	const secondStore = await openPostgresStore(databaseUrl);
 	try {
 		const second = await openRooms({ dataDir, store: secondStore, log });
-		const restored = second.get(created.delivery.id)?.state().runs.get(runId);
+		const restored = (await second.activate(created.delivery.id))
+			?.state()
+			.runs.get(runId);
 		assert.equal(restored?.status.kind, "finished");
 		if (restored?.status.kind === "finished") {
 			assert.deepEqual(restored.status.outcome, {
@@ -343,16 +368,21 @@ test("reopening the database fails runs the previous process left unfinished, on
 			});
 		}
 		assert.match(lines.join("\n"), /runs\.recovered/);
+		await second.close();
 	} finally {
 		await secondStore.close();
 	}
 
 	lines.length = 0;
 	const thirdStore = await openPostgresStore(databaseUrl);
-	t.after(() => thirdStore.close());
-	await openRooms({ dataDir, store: thirdStore, log });
+	const third = await openRooms({ dataDir, store: thirdStore, log });
+	t.after(async () => {
+		await third.close();
+		await thirdStore.close();
+	});
+	assert.equal(third.activeCount(), 0);
 	assert.equal(
-		lines.some((line) => line.includes("runs.abandoned")),
+		lines.some((line) => line.includes("runs.recovered")),
 		false,
 	);
 });
@@ -394,7 +424,7 @@ test("a second restart keeps a machine run until the deadline from its last hear
 	});
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
-	const room = first.get(created.delivery.id);
+	const room = await first.activate(created.delivery.id);
 	assert.ok(room);
 	await room.append([
 		{
@@ -438,6 +468,7 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		},
 		{ kind: "run.started", runId },
 	]);
+	await first.close();
 	await firstStore.close();
 
 	const secondStore = await openPostgresStore(databaseUrl);
@@ -448,7 +479,9 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		graceMs,
 		now: () => seenMs + 30_000,
 	});
-	const waiting = second.get(created.delivery.id)?.state().runs.get(runId);
+	const waiting = (await second.activate(created.delivery.id))
+		?.state()
+		.runs.get(runId);
 	assert.equal(waiting?.status.kind, "waiting");
 	if (waiting?.status.kind === "waiting") {
 		assert.equal(waiting.status.deadline, deadline);
@@ -457,6 +490,7 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		second.recoveries.some((recovery) => recovery.run.id === runId),
 		true,
 	);
+	await second.close();
 	await secondStore.close();
 
 	const thirdStore = await openPostgresStore(databaseUrl);
@@ -467,7 +501,9 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		graceMs,
 		now: () => seenMs + 90_000,
 	});
-	const still = third.get(created.delivery.id)?.state().runs.get(runId);
+	const still = (await third.activate(created.delivery.id))
+		?.state()
+		.runs.get(runId);
 	assert.equal(still?.status.kind, "waiting");
 	if (still?.status.kind === "waiting") {
 		assert.equal(still.status.deadline, deadline);
@@ -476,10 +512,10 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		third.recoveries.some((recovery) => recovery.run.id === runId),
 		true,
 	);
+	await third.close();
 	await thirdStore.close();
 
 	const fourthStore = await openPostgresStore(databaseUrl);
-	t.after(() => fourthStore.close());
 	const fourth = await openRooms({
 		dataDir,
 		store: fourthStore,
@@ -487,7 +523,13 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		graceMs,
 		now: () => seenMs + graceMs + 1_000,
 	});
-	const late = fourth.get(created.delivery.id)?.state().runs.get(runId);
+	t.after(async () => {
+		await fourth.close();
+		await fourthStore.close();
+	});
+	const late = (await fourth.activate(created.delivery.id))
+		?.state()
+		.runs.get(runId);
 	assert.equal(late?.status.kind, "finished");
 	if (late?.status.kind === "finished") {
 		assert.equal(late.status.outcome.kind, "failed");
@@ -498,5 +540,134 @@ test("a second restart keeps a machine run until the deadline from its last hear
 	assert.equal(
 		fourth.recoveries.some((recovery) => recovery.run.id === runId),
 		false,
+	);
+});
+
+test("virtual actors boot with zero active rooms, snapshot history, evict when idle, and sync monotonic epochs across nodes", async (t) => {
+	const dataDir = tempDir();
+	const databaseUrl = await createTestDatabase();
+	let clock = 1_000_000;
+	const storeA = await openPostgresStore(databaseUrl);
+	const storeB = await openPostgresStore(databaseUrl);
+	const roomsA = await openRooms({
+		dataDir,
+		store: storeA,
+		log: silent,
+		holderId: "node-a",
+		snapshotEveryEvents: 5,
+		idleEvictMs: 100,
+		evictSweepMs: 0,
+		now: () => clock,
+	});
+	const roomsB = await openRooms({
+		dataDir,
+		store: storeB,
+		log: silent,
+		holderId: "node-b",
+		snapshotEveryEvents: 5,
+		idleEvictMs: 100,
+		evictSweepMs: 0,
+		now: () => clock,
+	});
+	t.after(async () => {
+		await roomsA.close();
+		await roomsB.close();
+		await storeA.close();
+		await storeB.close();
+	});
+
+	const ana = person("ana", false);
+	const created = await roomsA.create(ana, {
+		title: "Virtual Actor",
+		brief: "snapshotting",
+		workspaceDir: null,
+	});
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	const deliveryId = created.delivery.id;
+
+	const actorA = await roomsA.activate(deliveryId);
+	assert.ok(actorA);
+	const ownerId = actorA.state().members[0]?.id ?? newId.member();
+	for (let i = 0; i < 6; i += 1) {
+		await actorA.append([
+			{
+				kind: "message.posted",
+				message: {
+					id: newId.message(),
+					authorId: ownerId,
+					body: `msg-${i}`,
+					mentions: [],
+				},
+			},
+		]);
+	}
+	const snap = await storeA.roomSnapshot(deliveryId);
+	assert.ok(snap !== undefined && snap.seq >= 5);
+
+	clock += 500;
+	assert.equal(await roomsA.evictIdle(clock), 1);
+	assert.equal(roomsA.activeCount(), 0);
+
+	const storeCold = await openPostgresStore(databaseUrl);
+	const roomsCold = await openRooms({
+		dataDir,
+		store: storeCold,
+		log: silent,
+		holderId: "node-cold",
+		evictSweepMs: 0,
+		now: () => clock,
+	});
+	t.after(async () => {
+		await roomsCold.close();
+		await storeCold.close();
+	});
+	assert.equal(roomsCold.activeCount(), 0);
+
+	const reactivatedB = await roomsB.activate(deliveryId);
+	assert.ok(reactivatedB);
+	assert.equal(reactivatedB.replayedEventsCount(), 0);
+	assert.equal(reactivatedB.state().lastSeq, 8);
+
+	await reactivatedB.append([
+		{
+			kind: "message.posted",
+			message: {
+				id: newId.message(),
+				authorId: ownerId,
+				body: "from-node-b",
+				mentions: [],
+			},
+		},
+	]);
+	const epochB = reactivatedB.epoch();
+	assert.ok(epochB >= 2);
+
+	const reactivatedCold = await roomsCold.activate(deliveryId);
+	assert.ok(reactivatedCold);
+	assert.equal(reactivatedCold.replayedEventsCount(), 1);
+	assert.equal(reactivatedCold.state().lastSeq, 9);
+
+	await assert.rejects(
+		storeA.appendRoomEvents({
+			deliveryId,
+			holderId: "node-a",
+			epoch: 1,
+			events: [
+				{
+					deliveryId,
+					seq: 10,
+					at: new Date(clock).toISOString(),
+					kind: "message.posted",
+					message: {
+						id: newId.message(),
+						authorId: ownerId,
+						body: "zombie",
+						mentions: [],
+					},
+				},
+			],
+		}),
+		StaleRoomLeaseError,
 	);
 });

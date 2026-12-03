@@ -5,14 +5,17 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import {
+	Handle,
+	type TimelineEvent,
+} from "../../packages/contract/src/events.ts";
 import { type DeliveryId, newId } from "../../packages/contract/src/ids.ts";
+import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import {
 	DatabaseInUseError,
-	type Sql,
+	StaleRoomLeaseError,
 	type Store,
-	storeOver,
 } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
@@ -478,54 +481,242 @@ for (const { name, connections, open } of stores) {
 			assert.deepEqual(await store.machinesOf(ana.user.id), [second]);
 		});
 
-		test("keeps everything across a reopen, and no second opener shares it meanwhile", async (t) => {
+		test("keeps everything across a reopen, and only SQLite locks out a second opener", async (t) => {
 			const { store, reopen } = await open();
 			const ana = person("ana", true);
 			await store.insertUser(ana, at(1));
-			await assert.rejects(reopen(), DatabaseInUseError);
+			if (connections === "one") {
+				await assert.rejects(reopen(), DatabaseInUseError);
+			} else {
+				const peer = await reopen();
+				assert.deepEqual(await peer.users(), [ana.user]);
+				await peer.close();
+			}
 			await store.close();
 
 			const again = await reopen();
 			t.after(() => again.close());
 			assert.deepEqual(await again.users(), [ana.user]);
 		});
+
+		test("projects CQRS read models, fences stale room epochs, and drains outbox and durable runs", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			const bo = person("bo");
+			await store.insertUser(ana, at(1));
+			await store.insertUser(bo, at(1));
+			const room = delivery("room", at(1));
+			await store.insertDelivery(room);
+
+			const lease1 = await store.acquireRoomLease(
+				room.id,
+				"node-a",
+				at(1),
+				at(10),
+			);
+			assert.equal(lease1?.epoch, 1);
+			const memberId = newId.member();
+			const agentId = newId.member();
+			const imageId = newId.image();
+			const messageId = newId.message();
+			const run1 = newId.run();
+			const run2 = newId.run();
+			await store.insertImageClaim({
+				id: imageId,
+				deliveryId: room.id,
+				uploaderId: memberId,
+				name: "shot.png",
+				mediaType: "image/png",
+				bytes: 42,
+				objectKey: `staging/${room.id}/${imageId}`,
+				status: "staged",
+				createdAt: at(1),
+				expiresAt: at(60),
+			});
+			const joined: TimelineEvent = {
+				deliveryId: room.id,
+				seq: 1,
+				at: at(2),
+				kind: "member.joined",
+				member: {
+					id: memberId,
+					kind: "human",
+					userId: ana.user.id,
+					handle: Handle.parse("ana"),
+					displayName: "Ana",
+					role: "owner",
+				},
+			};
+			const posted: TimelineEvent = {
+				deliveryId: room.id,
+				seq: 2,
+				at: at(3),
+				kind: "message.posted",
+				message: {
+					id: messageId,
+					authorId: memberId,
+					body: "see image",
+					mentions: [],
+					images: [
+						{
+							id: imageId,
+							name: "shot.png",
+							mediaType: "image/png",
+							bytes: 42,
+						},
+					],
+				},
+			};
+			const snapshotState = [joined, posted].reduce(reduceRoom, emptyRoom);
+			await store.appendRoomEvents({
+				deliveryId: room.id,
+				holderId: "node-a",
+				epoch: 1,
+				events: [joined, posted],
+				outboxItems: [
+					{
+						topic: "run.queued",
+						deliveryId: room.id,
+						payload: { runId: run1 },
+						createdAt: at(3),
+					},
+				],
+				snapshot: { seq: 2, state: snapshotState, updatedAt: at(3) },
+			});
+			await store.parkRoomLease(room.id, "node-a", 1);
+
+			assert.deepEqual(
+				(await store.deliveriesForUser(ana.user.id)).map((item) => item.id),
+				[room.id],
+			);
+			assert.deepEqual(await store.deliveriesForUser(bo.user.id), []);
+			const seat = await store.roomSeat(room.id, ana.user.id);
+			assert.ok(typeof seat === "object" && seat.member.id === memberId);
+			assert.equal(await store.roomSeat(room.id, bo.user.id), "not_member");
+			assert.equal(await store.hasImageRef(room.id, imageId), true);
+			assert.equal(
+				(await store.imageClaim(room.id, imageId))?.status,
+				"committed",
+			);
+			assert.deepEqual(await store.deleteUnboundImageClaim(room.id, imageId), {
+				kind: "bound",
+			});
+			assert.deepEqual(await store.roomSnapshot(room.id), {
+				seq: 2,
+				state: snapshotState,
+			});
+
+			const lease2 = await store.acquireRoomLease(
+				room.id,
+				"node-b",
+				at(4),
+				at(15),
+			);
+			assert.equal(lease2?.epoch, 2);
+			await assert.rejects(
+				store.appendRoomEvents({
+					deliveryId: room.id,
+					holderId: "node-a",
+					epoch: 1,
+					events: [started(room.id, 3)],
+				}),
+				StaleRoomLeaseError,
+			);
+
+			const outbox = await store.claimOutbox("relay-1", at(4), at(20), 10);
+			assert.equal(outbox.length, 1);
+			assert.deepEqual(
+				await store.claimOutbox("relay-2", at(5), at(20), 10),
+				[],
+			);
+			await store.completeOutbox(outbox[0]?.id ?? "", at(5));
+
+			assert.equal(
+				await store.insertDurableRun({
+					id: run1,
+					deliveryId: room.id,
+					agentId,
+					triggerMessageId: messageId,
+					hostKind: "server",
+					machineId: null,
+					machineName: null,
+					runner: "claude-code",
+					createdAt: at(3),
+				}),
+				true,
+			);
+			assert.equal(
+				await store.insertDurableRun({
+					id: run1,
+					deliveryId: room.id,
+					agentId,
+					triggerMessageId: messageId,
+					hostKind: "server",
+					machineId: null,
+					machineName: null,
+					runner: "claude-code",
+					createdAt: at(3),
+				}),
+				false,
+			);
+			await store.insertDurableRun({
+				id: run2,
+				deliveryId: room.id,
+				agentId,
+				triggerMessageId: messageId,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(4),
+			});
+
+			const claimed1 = await store.claimServerRun("worker-1", at(5), at(25));
+			assert.equal(claimed1?.id, run1);
+			assert.equal(claimed1?.leaseEpoch, 1);
+			assert.equal(
+				await store.claimServerRun("worker-2", at(5), at(25)),
+				undefined,
+			);
+
+			assert.deepEqual(
+				await store.recordDurableRunSteps({
+					runId: run1,
+					epoch: 0,
+					count: 1,
+					maxSteps: 2000,
+					updatedAt: at(6),
+				}),
+				{ kind: "fenced" },
+			);
+			assert.equal(
+				await store.settleDurableRun({
+					runId: run1,
+					epoch: 0,
+					updatedAt: at(6),
+				}),
+				"fenced",
+			);
+			const settled1 = await store.settleDurableRun({
+				runId: run1,
+				epoch: 1,
+				updatedAt: at(6),
+			});
+			assert.ok(settled1 !== "fenced" && settled1.status === "finished");
+
+			const claimed2 = await store.claimServerRun("worker-2", at(7), at(25));
+			assert.equal(claimed2?.id, run2);
+			assert.equal(claimed2?.leaseEpoch, 1);
+		});
 	});
 }
-
-// A second store on one PostgreSQL database, whose transactions overlap the
-// first one's. It skips the advisory lock that keeps a second server out.
-// SQLite's exclusive lock lets no second connection in at all.
-const secondStoreOn = (url: string): Store => {
-	const pool = new pg.Pool({ connectionString: url, max: 2 });
-	const sqlOf = (client: pg.Pool | pg.PoolClient): Sql => ({
-		query: async (sql, params = []) => {
-			const result = await client.query(sql, [...params]);
-			return { rows: result.rows, changes: result.rowCount ?? 0 };
-		},
-		script: async (sql) => {
-			await client.query(sql);
-		},
-	});
-	return storeOver({
-		...sqlOf(pool),
-		hold: async (work) => {
-			const client = await pool.connect();
-			try {
-				return await work(sqlOf(client));
-			} finally {
-				client.release();
-			}
-		},
-		lockLost: () => false,
-		close: () => pool.end(),
-	});
-};
 
 test("two overlapping PostgreSQL transactions that claim one client ID store one message and both get it", async (t) => {
 	const url = await createTestDatabase();
 	const first = await openPostgresStore(url);
 	t.after(() => first.close());
-	const second = secondStoreOn(url);
+	const second = await openPostgresStore(url);
 	t.after(() => second.close());
 	const watcher = new pg.Client({ connectionString: url });
 	await watcher.connect();

@@ -2,18 +2,14 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import {
 	type Database,
-	DatabaseInUseError,
 	migrate,
 	type Sql,
 	type Store,
 	storeOver,
 } from "./store.ts";
 
-// Rooms, the run scheduler, and machine connections live in this process.
-// The lock is held on a dedicated connection until the process exits, so a
-// second server cannot share the database and diverge from that memory.
-const advisoryLockKey1 = 1_482_186_561;
-const advisoryLockKey2 = 1;
+const migrationLockKey1 = 1_482_186_561;
+const migrationLockKey2 = 2;
 
 const migrations = fileURLToPath(
 	new URL("./migrations/postgres/", import.meta.url),
@@ -40,48 +36,39 @@ const sqlOf = (client: pg.Pool | pg.PoolClient | pg.Client): Sql => ({
 
 export const openPostgresStore = async (
 	databaseUrl: string,
-	options?: { onLockLost?: () => void },
 ): Promise<Store> => {
 	const pool = new pg.Pool({
 		connectionString: databaseUrl,
-		max: 10,
+		max: 16,
 		application_name: "pupa",
 	});
 	pool.on("error", () => undefined);
-	const lock = new pg.Client({
-		connectionString: databaseUrl,
-		application_name: "pupa-lock",
-	});
-	const release = async () => {
-		await lock.end().catch(() => undefined);
+
+	const bootClient = await pool.connect().catch(async (error: unknown) => {
 		await pool.end().catch(() => undefined);
-	};
+		throw error;
+	});
 	try {
-		await lock.connect();
-		const locked = await lock.query<{ locked: boolean }>(
-			"SELECT pg_try_advisory_lock($1, $2) AS locked",
-			[advisoryLockKey1, advisoryLockKey2],
-		);
-		if (locked.rows[0]?.locked !== true) {
-			throw new DatabaseInUseError(databaseName(databaseUrl));
+		await bootClient.query("SELECT pg_advisory_lock($1, $2)", [
+			migrationLockKey1,
+			migrationLockKey2,
+		]);
+		try {
+			await migrate(sqlOf(bootClient), migrations);
+		} finally {
+			await bootClient
+				.query("SELECT pg_advisory_unlock($1, $2)", [
+					migrationLockKey1,
+					migrationLockKey2,
+				])
+				.catch(() => undefined);
 		}
-		await migrate(sqlOf(lock), migrations);
 	} catch (error) {
-		await release();
+		bootClient.release();
+		await pool.end().catch(() => undefined);
 		throw error;
 	}
-
-	let closed = false;
-	let lockLost = false;
-	const noteLockLost = () => {
-		if (closed || lockLost) return;
-		lockLost = true;
-		queueMicrotask(() => {
-			options?.onLockLost?.();
-		});
-	};
-	lock.on("error", noteLockLost);
-	lock.on("end", noteLockLost);
+	bootClient.release();
 
 	const database: Database = {
 		...sqlOf(pool),
@@ -93,11 +80,11 @@ export const openPostgresStore = async (
 				client.release();
 			}
 		},
-		lockLost: () => lockLost,
 		close: async () => {
-			closed = true;
-			await release();
+			await pool.end().catch(() => undefined);
 		},
 	};
-	return storeOver(database);
+	const store = storeOver(database);
+	await store.backfillReadModels();
+	return store;
 };

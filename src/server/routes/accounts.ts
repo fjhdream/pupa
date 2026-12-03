@@ -35,6 +35,7 @@ export const accountRoutes = (
 		passwords,
 		throttle,
 		setupCode,
+		setupCodeTtlMs,
 		log,
 	}: {
 		store: Store;
@@ -42,6 +43,7 @@ export const accountRoutes = (
 		passwords: Passwords;
 		throttle: Throttle;
 		setupCode: string | undefined;
+		setupCodeTtlMs?: number;
 		log: Logger;
 	},
 ) => {
@@ -57,9 +59,20 @@ export const accountRoutes = (
 				"Enter the setup code that the server wrote to its log when it started.",
 			);
 		}
-		const valid = await throttle.attempt("setup", async () =>
-			isSetupCode(given, setupCode),
-		);
+		const valid = await throttle.attempt("setup", async () => {
+			const candidates = new Set([
+				setupCode,
+				...(await store.activeSetupCodes(
+					new Date().toISOString(),
+					setupCodeTtlMs,
+				)),
+			]);
+			let matched = false;
+			for (const candidate of candidates) {
+				if (isSetupCode(given, candidate)) matched = true;
+			}
+			return matched;
+		});
 		return valid
 			? undefined
 			: fail(
@@ -79,11 +92,10 @@ export const accountRoutes = (
 		if (refusal !== undefined) return refusal;
 		const passwordHash = await passwords.hash(password);
 		const user: User = { id: newId.user(), email, displayName, isAdmin: true };
-		const created = await store.transaction("accounts", async () => {
-			if (await store.hasUsers()) return false;
-			await store.insertUser({ user, passwordHash }, new Date().toISOString());
-			return true;
-		});
+		const created = await store.createInitialAdmin(
+			{ user, passwordHash },
+			new Date().toISOString(),
+		);
 		if (!created) return setupDone(c);
 		await sessions.start(c, user);
 		log.info("user.created", { userId: user.id, isAdmin: true });
@@ -94,8 +106,9 @@ export const accountRoutes = (
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
-		const account = await store.accountByEmail(email);
+		let account: Awaited<ReturnType<Store["accountByEmail"]>>;
 		const valid = await throttle.attempt(email, async () => {
+			account = await store.accountByEmail(email);
 			const matches = await passwords.verify(
 				password,
 				account?.passwordHash ?? (await decoyHash),

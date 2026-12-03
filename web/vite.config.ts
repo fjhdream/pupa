@@ -14,5 +14,10 @@ export default defineConfig({
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
 		emptyOutDir: true,
 	},
-	server: { proxy: { "/api/": devApiProxy(serverOrigin) } },
+	server: {
+		proxy: {
+			"/api/": devApiProxy(serverOrigin),
+			"/object-transfer/": devApiProxy(serverOrigin),
+		},
+	},
 });

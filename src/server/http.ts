@@ -176,7 +176,10 @@ export type StreamControl = {
 	abort(): void;
 };
 
-export type Feed = { replay: readonly Frame[]; detach(): void };
+export type Feed = {
+	replay: readonly Frame[];
+	detach(): void | Promise<void>;
+};
 
 const maxFramesBehind = 2000;
 
@@ -240,7 +243,7 @@ export const streamFrames = (
 		let behind = 0;
 		let ending = false;
 		let wake = () => {};
-		let detach = () => {};
+		let detach: () => void | Promise<void> = () => {};
 		const abort = () => stream.abort();
 		stream.onAbort(() => wake());
 		closing.addEventListener("abort", abort, { once: true });
@@ -291,7 +294,7 @@ export const streamFrames = (
 			clearInterval(heartbeat);
 			closing.removeEventListener("abort", abort);
 			release();
-			detach();
+			await detach();
 		}
 	});
 

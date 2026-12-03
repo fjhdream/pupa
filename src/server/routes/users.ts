@@ -11,8 +11,8 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import type { Passwords } from "../auth.ts";
+import type { DurableRunCoordinator } from "../durable-runs.ts";
 import { type Gate, gateAgainAfter, mount, notFound, refuse } from "../http.ts";
-import type { MachineHub } from "../machines.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
 
@@ -28,13 +28,13 @@ export const userRoutes = (
 		store,
 		sessions,
 		passwords,
-		machines,
+		coordinator,
 		log,
 	}: {
 		store: Store;
 		sessions: Sessions;
 		passwords: Passwords;
-		machines: MachineHub;
+		coordinator: DurableRunCoordinator;
 		log: Logger;
 	},
 ) => {
@@ -102,7 +102,9 @@ export const userRoutes = (
 				}
 				return revoked;
 			});
-			for (const machine of revoked) machines.drop(machine.id);
+			for (const machine of revoked) {
+				await coordinator.revokeMachine(machine.id);
+			}
 			log.info("user.machines_revoked", {
 				userId: ownerId,
 				by: admin.id,

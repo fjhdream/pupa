@@ -4,6 +4,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import type { UserId } from "../../packages/contract/src/ids.ts";
 import type { User } from "../../packages/contract/src/web-api.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
+import type { EventStream } from "./event-stream.ts";
 import { unauthenticated } from "./http.ts";
 import type { SignIns } from "./local-computer.ts";
 import type { Store } from "./store.ts";
@@ -19,10 +20,12 @@ export const createSessions = ({
 	store,
 	secure,
 	signIns,
+	eventStream,
 }: {
 	store: Store;
 	secure: boolean;
 	signIns: SignIns | undefined;
+	eventStream?: EventStream;
 }) => {
 	const cookieOptions: CookieOptions = {
 		httpOnly: true,
@@ -38,6 +41,21 @@ export const createSessions = ({
 			streams.delete(key);
 		}
 	};
+
+	const notifyRevoked = async (keys: readonly SessionKey[]) => {
+		if (keys.length === 0) return;
+		closeStreams(keys);
+		await eventStream?.publishControl({
+			kind: "sessions.revoked",
+			sessionKeys: [...keys],
+		});
+	};
+
+	const unsubscribeControl = eventStream?.onControl((signal) => {
+		if (signal.kind === "sessions.revoked") {
+			closeStreams(signal.sessionKeys);
+		}
+	});
 
 	const keyOf = (c: Context): SessionKey | undefined => {
 		const token = SessionToken.safeParse(getCookie(c, sessionCookie)).data;
@@ -60,7 +78,7 @@ export const createSessions = ({
 			const replaced = keyOf(c);
 			if (replaced !== undefined) {
 				await store.deleteSession(replaced);
-				closeStreams([replaced]);
+				await notifyRevoked([replaced]);
 			}
 			const token = newToken.session();
 			const now = new Date();
@@ -80,13 +98,14 @@ export const createSessions = ({
 			const key = keyOf(c);
 			if (key !== undefined) {
 				await store.deleteSession(key);
-				closeStreams([key]);
+				await notifyRevoked([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
 			if (key !== undefined) signIns?.signedOut({ session: key });
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
-			closeStreams(await store.deleteSessionsOf(userId, keep));
+			const deleted = await store.deleteSessionsOf(userId, keep);
+			await notifyRevoked(deleted);
 			if (keep === null) signIns?.signedOut({ user: userId });
 			else signIns?.keptSession(userId, keep);
 		},
@@ -100,6 +119,9 @@ export const createSessions = ({
 					streams.delete(key);
 				}
 			};
+		},
+		close: () => {
+			unsubscribeControl?.();
 		},
 		required:
 			(

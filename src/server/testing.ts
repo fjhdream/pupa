@@ -525,15 +525,15 @@ export const listen = (
 	intercept: (
 		request: Request,
 		env: HttpBindings | Http2Bindings,
-	) => Response | Promise<Response> | undefined = () => undefined,
+	) => Response | undefined | Promise<Response | undefined> = () => undefined,
 	port = 0,
 ) =>
 	new Promise<{ url: string; close(): void; dropConnections(): void }>(
 		(resolve) => {
 			const server = serve(
 				{
-					fetch: (request, env) =>
-						intercept(request, env) ?? app.fetch(request, env),
+					fetch: async (request, env) =>
+						(await intercept(request, env)) ?? app.fetch(request, env),
 					hostname: "127.0.0.1",
 					port,
 				},

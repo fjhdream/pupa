@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -34,6 +35,15 @@ import {
 	type Throttle,
 } from "./auth.ts";
 import {
+	createDurableRunCoordinator,
+	type DurableRunCoordinator,
+} from "./durable-runs.ts";
+import {
+	createLocalEventStream,
+	createPostgresEventStream,
+	type EventStream,
+} from "./event-stream.ts";
+import {
 	createGuard,
 	isMachinePath,
 	reachableFromOtherComputers,
@@ -45,8 +55,13 @@ import {
 	type LocalComputer,
 	type SignIns,
 } from "./local-computer.ts";
-import { createMachineHub, type MachineHub } from "./machines.ts";
 import type { ServerMode } from "./mode.ts";
+import {
+	createDirectoryObjectStore,
+	createS3ObjectStore,
+	type ObjectStore,
+	objectTransferPrefix,
+} from "./object-store.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
@@ -54,7 +69,6 @@ import { inviteRoutes } from "./routes/invites.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
-import { createRunScheduler, type RunScheduler } from "./runs.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
@@ -65,6 +79,10 @@ export type Limits = {
 	signInDelayMs: { first: number; max: number };
 	heartbeatMs: number;
 	disconnectGraceMs: number;
+	roomSnapshotEveryEvents: number;
+	roomIdleEvictMs: number;
+	stagingTtlMs: number;
+	setupCodeTtlMs: number;
 };
 
 const defaultLimits: Limits = {
@@ -72,6 +90,10 @@ const defaultLimits: Limits = {
 	signInDelayMs: { first: 1000, max: 8000 },
 	heartbeatMs: 25_000,
 	disconnectGraceMs: 120_000,
+	roomSnapshotEveryEvents: 50,
+	roomIdleEvictMs: 60_000,
+	stagingTtlMs: 24 * 60 * 60 * 1000,
+	setupCodeTtlMs: 90_000,
 };
 
 export type AppOptions = {
@@ -83,14 +105,14 @@ export type AppOptions = {
 	passwords?: Passwords;
 	onDatabaseLockLost?: () => void;
 	contract?: Partial<ContractWindows>;
-	// The built page to serve. Without it the server answers only /api.
 	web?: { root: string };
 };
 
 export type PupaApp = {
 	app: Hono;
-	// Where startServer listens. publicUrl is the address people open when
-	// it differs.
+	rooms: Rooms;
+	coordinator: DurableRunCoordinator;
+	objectStore: ObjectStore;
 	listen: { host: string; publicUrl: URL | undefined };
 	listening(url: string): void;
 	close(): Promise<void>;
@@ -105,11 +127,13 @@ type Services = {
 	store: Store;
 	rooms: Rooms;
 	sessions: Sessions;
-	machines: MachineHub;
-	scheduler: RunScheduler;
+	coordinator: DurableRunCoordinator;
+	eventStream: EventStream;
+	objectStore: ObjectStore;
 	passwords: Passwords;
 	throttle: Throttle;
 	setupCode: string | undefined;
+	setupCodeTtlMs: number;
 	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
@@ -118,8 +142,11 @@ type Services = {
 
 type Served = {
 	store: Store;
+	eventStream: EventStream;
+	objectStore: ObjectStore;
 	listen: PupaApp["listen"];
 	setupCode: string | undefined;
+	stopSetupCodeRefresh?: () => void;
 	localComputer: LocalComputer | undefined;
 	signIns: SignIns | undefined;
 	routes(app: Hono, services: Services): void;
@@ -127,9 +154,6 @@ type Served = {
 
 const localEmail = Email.parse("local@pupa.localhost");
 
-// The person a local server serves: its administrator, so they may choose
-// any folder on their computer as a delivery's work folder. No password
-// signs them in; the entry link does.
 const localPerson = async (
 	store: Store,
 	passwords: Passwords,
@@ -164,71 +188,137 @@ const closingOnFailure = async (
 	}
 };
 
-// The one place a mode becomes behavior: its database, where it listens,
-// and its own routes. Routes both modes share are mounted by build.
 const serve = async (
 	mode: ServerMode,
 	{
 		dataDir,
+		limits,
 		passwords,
 		log,
-		onLockLost,
 		onMachineStop,
 	}: {
 		dataDir: string;
+		limits: Limits;
 		passwords: Passwords;
 		log: Logger;
-		onLockLost: () => void;
 		onMachineStop: (machineId: MachineId) => void;
 	},
 ): Promise<Served> => {
 	switch (mode.kind) {
 		case "shared": {
-			const store = await openPostgresStore(mode.databaseUrl, { onLockLost });
+			const store = await openPostgresStore(mode.databaseUrl);
 			return closingOnFailure(store, async () => {
-				const setupCode =
-					reachableFromOtherComputers(mode.host, mode.publicUrl) &&
-					!(await store.hasUsers())
-						? newSetupCode()
-						: undefined;
-				if (setupCode !== undefined) {
-					log.info("server.setup_code", {
-						code: setupCode,
-						hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
-					});
+				const eventStream = await createPostgresEventStream({
+					databaseUrl: mode.databaseUrl,
+					store,
+					log,
+				});
+				let objectStore: ObjectStore | undefined;
+				try {
+					objectStore =
+						mode.s3 === undefined
+							? createDirectoryObjectStore({
+									dataDir,
+									stagingTtlMs: limits.stagingTtlMs,
+									publicBaseUrl: mode.publicUrl?.href,
+								})
+							: await createS3ObjectStore({
+									...mode.s3,
+									dataDir,
+									...(mode.publicUrl === undefined
+										? {}
+										: { allowedOrigins: [mode.publicUrl.origin] }),
+								});
+					const setupCode =
+						reachableFromOtherComputers(mode.host, mode.publicUrl) &&
+						!(await store.hasUsers())
+							? newSetupCode()
+							: undefined;
+					let setupCodeTimer: ReturnType<typeof setInterval> | undefined;
+					if (setupCode !== undefined) {
+						await store.registerSetupCode(
+							eventStream.nodeId,
+							setupCode,
+							new Date().toISOString(),
+						);
+						const refreshEveryMs = Math.max(
+							25,
+							Math.floor(limits.setupCodeTtlMs / 3),
+						);
+						setupCodeTimer = setInterval(() => {
+							void (async () => {
+								if (await store.hasUsers()) {
+									if (setupCodeTimer !== undefined) {
+										clearInterval(setupCodeTimer);
+										setupCodeTimer = undefined;
+									}
+									return;
+								}
+								await store.registerSetupCode(
+									eventStream.nodeId,
+									setupCode,
+									new Date().toISOString(),
+								);
+							})().catch(() => undefined);
+						}, refreshEveryMs);
+						setupCodeTimer.unref();
+						log.info("server.setup_code", {
+							code: setupCode,
+							hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
+						});
+					}
+					const { computer } = mode;
+					const following =
+						computer === undefined
+							? undefined
+							: followSignIns((owner) =>
+									createLocalComputer({
+										...computer,
+										store,
+										log,
+										owner,
+										onStop: onMachineStop,
+									}),
+								);
+					return {
+						eventStream,
+						objectStore,
+						listen: { host: mode.host, publicUrl: mode.publicUrl },
+						setupCode,
+						stopSetupCodeRefresh: () => {
+							if (setupCodeTimer !== undefined) {
+								clearInterval(setupCodeTimer);
+								setupCodeTimer = undefined;
+							}
+						},
+						localComputer: following,
+						signIns: following,
+						routes: (app, services) => {
+							accountRoutes(app, services);
+							inviteRoutes(app, services);
+							userRoutes(app, services);
+							addMachineRoutes(app, services);
+						},
+					};
+				} catch (error) {
+					await objectStore?.close();
+					await eventStream.close();
+					throw error;
 				}
-				const { computer } = mode;
-				const following =
-					computer === undefined
-						? undefined
-						: followSignIns((owner) =>
-								createLocalComputer({
-									...computer,
-									store,
-									log,
-									owner,
-									onStop: onMachineStop,
-								}),
-							);
-				return {
-					listen: { host: mode.host, publicUrl: mode.publicUrl },
-					setupCode,
-					localComputer: following,
-					signIns: following,
-					routes: (app, services) => {
-						accountRoutes(app, services);
-						inviteRoutes(app, services);
-						userRoutes(app, services);
-						addMachineRoutes(app, services);
-					},
-				};
 			});
 		}
 		case "local": {
 			const store = await openSqliteStore(join(dataDir, "pupa.sqlite"));
 			return closingOnFailure(store, async () => {
+				const eventStream = createLocalEventStream({ store });
+				const objectStore = createDirectoryObjectStore({
+					dataDir,
+					stagingTtlMs: limits.stagingTtlMs,
+				});
 				const person = await localPerson(store, passwords, log, mode.person);
 				return {
+					eventStream,
+					objectStore,
 					listen: { host: "127.0.0.1", publicUrl: undefined },
 					setupCode: undefined,
 					signIns: undefined,
@@ -255,25 +345,22 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const log = options.log ?? createLogger();
 	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
-	const lost = {
-		stop: () => {
-			options.onDatabaseLockLost?.();
-		},
-	};
 	const passwords = options.passwords ?? createPasswords(limits.hashing);
 	const bridge: { cancel: (machineId: MachineId) => void } = {
 		cancel: () => {},
 	};
 	const served = await serve(options.mode, {
 		dataDir: options.dataDir,
+		limits,
 		passwords,
 		log,
-		onLockLost: () => lost.stop(),
 		onMachineStop: (machineId) => bridge.cancel(machineId),
 	});
 	try {
-		return await build(options, log, limits, passwords, served, lost, bridge);
+		return await build(options, log, limits, passwords, served, bridge);
 	} catch (error) {
+		await served.objectStore.close();
+		await served.eventStream.close();
 		await served.store.close();
 		throw error;
 	}
@@ -285,51 +372,66 @@ const build = async (
 	limits: Limits,
 	passwords: Passwords,
 	served: Served,
-	lost: { stop: () => void },
 	bridge: { cancel: (machineId: MachineId) => void },
 ): Promise<PupaApp> => {
-	const { store } = served;
+	const { store, eventStream, objectStore } = served;
+	const role =
+		options.mode.kind === "shared" ? (options.mode.role ?? "all") : "all";
+	let coordinatorRef: DurableRunCoordinator | undefined;
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
 		log,
+		eventStream,
+		holderId: eventStream.nodeId,
+		onOutboxCommitted: () => coordinatorRef?.kickOutbox(),
 		graceMs: limits.disconnectGraceMs,
+		snapshotEveryEvents: limits.roomSnapshotEveryEvents,
+		idleEvictMs: limits.roomIdleEvictMs,
+		evictSweepMs: Math.min(15_000, Math.max(25, limits.roomIdleEvictMs)),
+		reconcileStartup: options.mode.kind === "shared" ? "untracked" : true,
 	});
-	const machines = createMachineHub({ graceMs: limits.disconnectGraceMs });
-	for (const grace of rooms.graces) {
-		machines.noteGrace(grace.machineId, Date.parse(grace.deadline));
-	}
-	const scheduler = createRunScheduler({
+	const coordinator = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream,
+		objectStore,
 		runners: options.runners,
-		machines,
 		log,
-		dataDir: options.dataDir,
+		role,
+		graceMs: limits.disconnectGraceMs,
+		heartbeatMs: limits.heartbeatMs,
 	});
-	for (const recovery of rooms.recoveries) {
-		scheduler.adopt(recovery.room, recovery.run);
-	}
+	coordinatorRef = coordinator;
+	await coordinator.ready();
+	const detachedStop = new AsyncResource("pupa-machine-stop");
 	bridge.cancel = (machineId) => {
-		machines.markStopped(machineId);
-		scheduler.cancelMachine(machineId);
+		detachedStop.runInAsyncScope(() => {
+			void coordinator.markMachineStopped(machineId);
+		});
 	};
 	const closing = new AbortController();
 	const guard = createGuard(served.listen.publicUrl);
+	const sessions = createSessions({
+		store,
+		secure: served.listen.publicUrl?.protocol === "https:",
+		signIns: served.signIns,
+		eventStream,
+	});
 	const services: Services = {
 		store,
 		rooms,
-		sessions: createSessions({
-			store,
-			secure: served.listen.publicUrl?.protocol === "https:",
-			signIns: served.signIns,
-		}),
-		machines,
-		scheduler,
+		sessions,
+		coordinator,
+		eventStream,
+		objectStore,
 		passwords,
 		throttle: createThrottle({
 			firstDelayMs: limits.signInDelayMs.first,
 			maxDelayMs: limits.signInDelayMs.max,
 		}),
 		setupCode: served.setupCode,
+		setupCodeTtlMs: limits.setupCodeTtlMs,
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
@@ -361,7 +463,7 @@ const build = async (
 	});
 
 	const imageBytes =
-		/^\/api\/(?:deliveries\/[^/]+\/images|machine\/jobs\/[^/]+\/images)\/[^/]+$/;
+		/^\/api\/(?:deliveries\/[^/]+\/images\/[^/]+|machine\/jobs\/[^/]+\/images\/[^/]+)$/;
 	app.use("/api/*", async (c, next) => {
 		await next();
 		c.header(
@@ -418,6 +520,20 @@ const build = async (
 
 	const imageUpload = /^\/api\/deliveries\/[^/]+\/images$/;
 	const imageBodyAllowance = 8 * 1024;
+	app.use(`${objectTransferPrefix}/*`, (c, next) =>
+		bodyLimit({
+			maxSize: imageLimits.maxBytes + imageBodyAllowance,
+			onError: () =>
+				fail(
+					c,
+					413,
+					"invalid_request",
+					imageSentences.size(
+						imageNameFromHeader(c.req.header(imageNameHeader)),
+					),
+				),
+		})(c, next),
+	);
 	app.use("/api/*", async (c, next) => {
 		if (c.req.method !== "POST" || !imageUpload.test(c.req.path)) {
 			return bodyLimit({
@@ -468,21 +584,27 @@ const build = async (
 
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
-		machines.beginShutdown();
 		closing.abort();
-		// Runs end as cancelled before this computer disconnects, which would
-		// otherwise fail the ones running on it.
-		await scheduler.shutdown();
 		await served.localComputer?.stop();
+		await coordinator.shutdown();
+		await rooms.close();
+		sessions.close();
+		served.stopSetupCodeRefresh?.();
+		if (served.setupCode !== undefined) {
+			await store
+				.unregisterSetupCode(eventStream.nodeId)
+				.catch(() => undefined);
+		}
+		await eventStream.close();
+		await objectStore.close();
 		await store.close();
-	};
-	lost.stop = () => {
-		closed ??= shutDown();
-		options.onDatabaseLockLost?.();
 	};
 
 	return {
 		app,
+		rooms,
+		coordinator,
+		objectStore,
 		listen: served.listen,
 		listening: (url) => served.localComputer?.bind(url),
 		close: () => {

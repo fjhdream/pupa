@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
 import { z } from "zod";
 import type {
@@ -26,15 +27,20 @@ import {
 	type Admission,
 	admissionOf,
 	blocksMention,
-	type MachinePresence,
+	offlinePrograms,
 } from "../../../packages/contract/src/programs.ts";
-import { humanOf } from "../../../packages/contract/src/room.ts";
 import { offersThinking } from "../../../packages/contract/src/thinking.ts";
+import {
+	type Version,
+	versionOf,
+} from "../../../packages/contract/src/version.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
 	type AgentReadinessList,
 	CreateDeliveryRequest,
+	type CreatedImageUpload,
+	CreateImageUploadRequest,
 	type DeliveryList,
 	PatchContextRequest,
 	PostMessageRequest,
@@ -50,6 +56,8 @@ import {
 	patchContext,
 	postMessage,
 } from "../decisions.ts";
+import type { DurableRunCoordinator } from "../durable-runs.ts";
+import type { EventStream } from "../event-stream.ts";
 import {
 	createStreamSlots,
 	fail,
@@ -66,30 +74,34 @@ import {
 	readImage,
 	referencedImageIds,
 	removeImage,
-	writeImage,
 } from "../images.ts";
-import type { MachineHub } from "../machines.ts";
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
+import { type ObjectStore, objectTransferPrefix } from "../object-store.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
-import type { RunScheduler } from "../runs.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";
-import type { Store } from "../store.ts";
+import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const maxStreamsPerSession = 16;
 const maxStreamsPerAccount = 64;
 const maxStreams = 2000;
+const claimCheckTtlMs = 24 * 60 * 60 * 1000;
 
-type Seat = {
+export type Seat = {
 	user: User;
 	room: Room;
 	member: HumanMember;
 	session: SessionKey;
 };
 
-// Thrown inside a post's transaction, so its client ID claim rolls back and
-// the ID stays free for the post sent again.
+type ReadSeat = {
+	user: User;
+	delivery: DeliveryRecord;
+	member: HumanMember;
+	session: SessionKey;
+};
+
 class PostRefused extends Error {
 	override name = "PostRefused";
 	readonly reason: "bound" | "missing" | "patch" | "thinking";
@@ -100,17 +112,46 @@ class PostRefused extends Error {
 	}
 }
 
+export const readSeatedIn =
+	({
+		store,
+		sessions,
+	}: {
+		store: Store;
+		sessions: Sessions;
+	}): Gate<[ReadSeat]> =>
+	(handler) =>
+		sessions.required(async (c, user, session) => {
+			const id = DeliveryId.safeParse(c.req.param("id"));
+			if (!id.success) return notFound(c);
+			const seat = await store.roomSeat(id.data, user.id);
+			if (seat === "not_found") return notFound(c);
+			if (seat === "not_member") return refuse(c, { kind: "not_member" });
+			return handler(c, {
+				user,
+				delivery: seat.delivery,
+				member: seat.member,
+				session,
+			});
+		});
+
 export const seatedIn =
 	({ rooms, sessions }: { rooms: Rooms; sessions: Sessions }): Gate<[Seat]> =>
 	(handler) =>
-		sessions.required((c, user, session) => {
+		sessions.required(async (c, user, session) => {
 			const id = DeliveryId.safeParse(c.req.param("id"));
-			const room = id.success ? rooms.get(id.data) : undefined;
-			if (room === undefined) return notFound(c);
-			const admitted = admit(room.state(), user);
-			return admitted.ok
-				? handler(c, { user, room, member: admitted.member, session })
-				: refuse(c, admitted.rejection);
+			if (!id.success) return notFound(c);
+			const response = await rooms.withRoom(id.data, async (room) => {
+				let admitted = admit(room.state(), user);
+				if (!admitted.ok) {
+					await room.transaction(async () => {});
+					admitted = admit(room.state(), user);
+				}
+				return admitted.ok
+					? handler(c, { user, room, member: admitted.member, session })
+					: refuse(c, admitted.rejection);
+			});
+			return response ?? notFound(c);
 		});
 
 export const deliveryRoutes = (
@@ -119,8 +160,9 @@ export const deliveryRoutes = (
 		store,
 		rooms,
 		sessions,
-		machines,
-		scheduler,
+		coordinator,
+		eventStream,
+		objectStore,
 		heartbeatMs,
 		closing,
 		dataDir,
@@ -128,8 +170,9 @@ export const deliveryRoutes = (
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
-		machines: MachineHub;
-		scheduler: RunScheduler;
+		coordinator: DurableRunCoordinator;
+		eventStream: EventStream;
+		objectStore: ObjectStore;
 		heartbeatMs: number;
 		closing: AbortSignal;
 		dataDir: string;
@@ -140,51 +183,142 @@ export const deliveryRoutes = (
 		each: { session: maxStreamsPerSession, account: maxStreamsPerAccount },
 	});
 
-	const presenceOf = async (machineId: MachineId): Promise<MachinePresence> => {
-		if (machines.isOnline(machineId)) return "online";
-		return (await store.machine(machineId)) === undefined
-			? "revoked"
-			: "offline";
-	};
-
-	const admissionsOf = async (members: readonly Member[]) => {
-		const presence = new Map<MachineId, Promise<MachinePresence>>();
+	const admissionsAndContractsOf = async (members: readonly Member[]) => {
+		const machineStates = new Map<
+			MachineId,
+			Promise<MachineStateRecord | undefined>
+		>();
 		const admissions = new Map<MemberId, Admission>();
+		const contracts = new Map<MachineId, Version | undefined>();
+
 		for (const member of members) {
 			if (member.kind !== "agent" || member.agent.host.kind !== "machine") {
 				continue;
 			}
 			const { machineId, machineName } = member.agent.host;
-			const known = presence.get(machineId) ?? presenceOf(machineId);
-			presence.set(machineId, known);
+			const loading =
+				machineStates.get(machineId) ?? store.machineState(machineId);
+			machineStates.set(machineId, loading);
+			const mState = await loading;
 			const { runner } = member.agent;
+			if (mState === undefined) {
+				admissions.set(
+					member.id,
+					admissionOf(
+						machineName,
+						runner,
+						"revoked",
+						offlinePrograms()[runner],
+						false,
+					),
+				);
+				contracts.set(machineId, undefined);
+				continue;
+			}
+			const view = coordinator.machineView(mState);
+			const nowMs = Date.now();
+			const withinGrace =
+				!mState.intentionalStop &&
+				((mState.graceUntil !== null &&
+					nowMs < Date.parse(mState.graceUntil)) ||
+					(mState.lastSeenAt !== null &&
+						nowMs < Date.parse(mState.lastSeenAt) + coordinator.graceWindowMs));
 			admissions.set(
 				member.id,
 				admissionOf(
 					machineName,
 					runner,
-					await known,
-					machines.status(machineId).programs[runner],
-					machines.mentionable(machineId),
+					view.online ? "online" : "offline",
+					view.programs[runner],
+					!view.online && withinGrace,
 				),
 			);
+			contracts.set(
+				machineId,
+				view.online && mState.contractVersion !== null
+					? versionOf(mState.contractVersion)
+					: undefined,
+			);
 		}
-		return admissions;
+		return { admissions, contracts };
 	};
 
+	const readSeated = readSeatedIn({ store, sessions });
 	const seated = seatedIn({ rooms, sessions });
+
+	app.put(`${objectTransferPrefix}/:token`, async (c) => {
+		const ticket = objectStore.verifyTransferToken?.(c.req.param("token"));
+		if (ticket === undefined || ticket.action !== "put") return notFound(c);
+		const parts = ticket.objectKey.split("/");
+		const parsedDeliveryId =
+			parts[0] === "staging" && parts.length === 3
+				? DeliveryId.safeParse(parts[1])
+				: undefined;
+		const parsedImageId =
+			parts[0] === "staging" && parts.length === 3
+				? ImageId.safeParse(parts[2])
+				: undefined;
+		if (!parsedDeliveryId?.success || !parsedImageId?.success) {
+			return notFound(c);
+		}
+		const claim = await store.imageClaim(
+			parsedDeliveryId.data,
+			parsedImageId.data,
+		);
+		if (claim === undefined || claim.status !== "pending") {
+			return fail(
+				c,
+				409,
+				"invalid_request",
+				"This upload ticket has already been completed or expired.",
+			);
+		}
+		const declared = ImageMediaType.safeParse(
+			c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
+		);
+		if (!declared.success || declared.data !== ticket.mediaType) {
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Upload content-type must match the presigned mediaType.",
+			);
+		}
+		const bytes = new Uint8Array(await c.req.arrayBuffer());
+		if (bytes.byteLength !== ticket.bytes) {
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Uploaded byte length does not match the claimed size.",
+			);
+		}
+		await objectStore.putObject(ticket.objectKey, bytes, ticket.mediaType);
+		return c.body(null, 200);
+	});
+
+	app.get(`${objectTransferPrefix}/:token`, async (c) => {
+		const ticket = objectStore.verifyTransferToken?.(c.req.param("token"));
+		if (ticket === undefined || ticket.action !== "get") return notFound(c);
+		const bytes = await objectStore.readObject(ticket.objectKey);
+		if (bytes === undefined) return notFound(c);
+		return new Response(Uint8Array.from(bytes), {
+			status: 200,
+			headers: imageResponseHeaders({
+				name: ticket.name,
+				mediaType: ticket.mediaType,
+			}),
+		});
+	});
 
 	mount(
 		app,
 		webApi.deliveries,
 		sessions.required(async (c, user) =>
 			c.json({
-				deliveries: (await store.deliveries())
-					.filter((delivery) => {
-						const room = rooms.get(delivery.id);
-						return room !== undefined && humanOf(room.state(), user.id);
-					})
-					.map((delivery) => deliveryAsSeenBy(user, delivery)),
+				deliveries: (await store.deliveriesForUser(user.id)).map((delivery) =>
+					deliveryAsSeenBy(user, delivery),
+				),
 			} satisfies z.infer<typeof DeliveryList>),
 		),
 	);
@@ -215,7 +349,7 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.events,
-		seated((c, { user, room, session }) => {
+		readSeated((c, { user, delivery, session }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
 			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
 			if (!after.success || !lastEventId.success) {
@@ -233,7 +367,9 @@ export const deliveryRoutes = (
 			});
 			const stillSeated = async () => {
 				const current = await sessions.userBy(session);
-				return current !== undefined && admit(room.state(), current).ok;
+				if (current === undefined) return false;
+				const seat = await store.roomSeat(delivery.id, current.id);
+				return seat !== "not_found" && seat !== "not_member";
 			};
 			const release = streamSlots.take({ session, account: user.id });
 			if (release === undefined) {
@@ -249,8 +385,10 @@ export const deliveryRoutes = (
 				{ closing, heartbeatMs, alive: stillSeated, release },
 				async ({ push, abort }) => {
 					const unwatch = sessions.watch(session, abort);
-					const attached = await room.attach(cursor, (event) =>
-						push(frame(event)),
+					const attached = await eventStream.subscribe(
+						delivery.id,
+						cursor,
+						(event) => push(frame(event)),
 					);
 					return {
 						replay: attached.replay.map(frame),
@@ -272,21 +410,33 @@ export const deliveryRoutes = (
 			AddAgentRequest,
 			async (c, body, { user, room, member }) => {
 				const placed = await room.transaction(async () => {
-					const machine =
+					const machineState =
 						body.host.kind === "machine"
-							? await store.machine(body.host.machineId)
+							? await store.machineState(body.host.machineId)
 							: undefined;
+					const machineAdmission =
+						machineState === undefined
+							? undefined
+							: await coordinator.machineAdmission(
+									machineState.id,
+									machineState.name,
+									body.runner,
+								);
 					const decision = addAgent(
 						room.state(),
 						{ member, isAdmin: user.isAdmin },
 						body,
-						(id) => (machine?.id === id ? machine : undefined),
+						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>
-							machines.admission(
-								id,
-								machine?.id === id ? machine.name : "这台机器",
-								runner,
-							),
+							machineState?.id === id && machineAdmission !== undefined
+								? machineAdmission
+								: admissionOf(
+										"这台机器",
+										runner,
+										"revoked",
+										offlinePrograms()[runner],
+										false,
+									),
 					);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
@@ -310,8 +460,9 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.agentReadiness,
-		seated(async (c, { room }) => {
-			const admissions = await admissionsOf(room.state().members);
+		readSeated(async (c, { delivery }) => {
+			const members = await store.roomMembers(delivery.id);
+			const { admissions } = await admissionsAndContractsOf(members);
 			const blocked = [...admissions].flatMap(([memberId, admission]) =>
 				blocksMention(admission)
 					? [
@@ -334,8 +485,195 @@ export const deliveryRoutes = (
 
 	mount(
 		app,
+		webApi.createImageUpload,
+		withBody(
+			readSeated,
+			CreateImageUploadRequest,
+			async (c, body, { delivery, member }) => {
+				const name = imageNameFromHeader(encodeURIComponent(body.name));
+				const image = MessageImage.parse({
+					id: newId.image(),
+					name,
+					mediaType: body.mediaType,
+					bytes: body.bytes,
+				});
+				const objectKey = objectStore.stagingKey(delivery.id, image.id);
+				const nowMs = Date.now();
+				await store.insertImageClaim({
+					id: image.id,
+					deliveryId: delivery.id,
+					uploaderId: member.id,
+					name: image.name,
+					mediaType: image.mediaType,
+					bytes: image.bytes,
+					objectKey,
+					status: "pending",
+					createdAt: new Date(nowMs).toISOString(),
+					expiresAt: new Date(nowMs + claimCheckTtlMs).toISOString(),
+				});
+				const upload = await objectStore.presignUpload({
+					objectKey,
+					mediaType: image.mediaType,
+					bytes: image.bytes,
+				});
+				return c.json({ image, upload } satisfies CreatedImageUpload, 201);
+			},
+		),
+	);
+
+	mount(
+		app,
+		webApi.completeImageUpload,
+		readSeated(async (c, { delivery }) => {
+			const imageId = ImageId.safeParse(c.req.param("imageId"));
+			if (!imageId.success) return notFound(c);
+			const claim = await store.imageClaim(delivery.id, imageId.data);
+			if (claim === undefined) return notFound(c);
+			if (claim.status !== "pending") {
+				const image = MessageImage.parse({
+					id: claim.id,
+					name: claim.name,
+					mediaType: claim.mediaType,
+					bytes: claim.bytes,
+				});
+				return c.json({ image } satisfies UploadedImage);
+			}
+			const nowMs = Date.now();
+			const stagingKey = objectStore.stagingKey(delivery.id, claim.id);
+			const completingKey = `staging/${delivery.id}/completing_${nowMs + 15_000}_${claim.id}`;
+			const won = await store.claimPendingImageCompletion(
+				delivery.id,
+				claim.id,
+				stagingKey,
+				completingKey,
+				nowMs,
+			);
+			if (!won) {
+				const deadline = Date.now() + 2_000;
+				while (Date.now() < deadline) {
+					const latest = await store.imageClaim(delivery.id, imageId.data);
+					if (latest === undefined) return notFound(c);
+					if (latest.status !== "pending") {
+						const image = MessageImage.parse({
+							id: latest.id,
+							name: latest.name,
+							mediaType: latest.mediaType,
+							bytes: latest.bytes,
+						});
+						return c.json({ image } satisfies UploadedImage);
+					}
+					await sleep(10);
+				}
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					"Image upload completion is already in progress.",
+				);
+			}
+			const committedKey = objectStore.committedKey(delivery.id, claim.id);
+			try {
+				if (!(await objectStore.copyObject(stagingKey, committedKey))) {
+					await store.releasePendingImageCompletion(
+						delivery.id,
+						claim.id,
+						completingKey,
+						stagingKey,
+					);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				const head = await objectStore.inspectObject(committedKey, 16);
+				if (head === undefined) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				if (head.bytes > imageLimits.maxBytes) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						413,
+						"invalid_request",
+						imageSentences.size(claim.name),
+					);
+				}
+				if (
+					head.bytes !== claim.bytes ||
+					!magicMatches(claim.mediaType, head.headerBytes)
+				) {
+					await objectStore.deleteObject(committedKey).catch(() => undefined);
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+					await store.deletePendingImageClaim(delivery.id, claim.id);
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						imageSentences.type(claim.name),
+					);
+				}
+				const staged = await store.markImageClaimStaged(
+					delivery.id,
+					claim.id,
+					committedKey,
+					completingKey,
+				);
+				if (staged === undefined) {
+					const latest = await store.imageClaim(delivery.id, claim.id);
+					if (latest !== undefined && latest.status !== "pending") {
+						const image = MessageImage.parse({
+							id: latest.id,
+							name: latest.name,
+							mediaType: latest.mediaType,
+							bytes: latest.bytes,
+						});
+						return c.json({ image } satisfies UploadedImage);
+					}
+					if (latest === undefined) {
+						await objectStore.deleteObject(committedKey).catch(() => undefined);
+					}
+					return notFound(c);
+				}
+				if (stagingKey !== committedKey) {
+					await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				}
+				const image = MessageImage.parse({
+					id: staged.id,
+					name: staged.name,
+					mediaType: staged.mediaType,
+					bytes: staged.bytes,
+				});
+				return c.json({ image } satisfies UploadedImage);
+			} catch (error) {
+				await store
+					.releasePendingImageCompletion(
+						delivery.id,
+						claim.id,
+						completingKey,
+						stagingKey,
+					)
+					.catch(() => undefined);
+				throw error;
+			}
+		}),
+	);
+
+	mount(
+		app,
 		webApi.uploadImage,
-		seated(async (c, { room }) => {
+		readSeated(async (c, { delivery, member }) => {
 			const name = imageNameFromHeader(c.req.header(imageNameHeader));
 			const declared = ImageMediaType.safeParse(
 				c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
@@ -356,7 +694,21 @@ export const deliveryRoutes = (
 				mediaType: declared.data,
 				bytes: bytes.byteLength,
 			});
-			writeImage(dataDir, room.delivery.id, image, bytes);
+			const objectKey = objectStore.committedKey(delivery.id, image.id);
+			await objectStore.putObject(objectKey, bytes, image.mediaType);
+			const nowMs = Date.now();
+			await store.insertImageClaim({
+				id: image.id,
+				deliveryId: delivery.id,
+				uploaderId: member.id,
+				name: image.name,
+				mediaType: image.mediaType,
+				bytes: image.bytes,
+				objectKey,
+				status: "staged",
+				createdAt: new Date(nowMs).toISOString(),
+				expiresAt: new Date(nowMs + claimCheckTtlMs).toISOString(),
+			});
 			return c.json({ image } satisfies UploadedImage, 201);
 		}),
 	);
@@ -364,16 +716,39 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.image,
-		seated(async (c, { room }) => {
+		readSeated(async (c, { delivery }) => {
 			const imageId = ImageId.safeParse(c.req.param("imageId"));
 			if (!imageId.success) return notFound(c);
-			if (!referencedImageIds(room.state()).has(imageId.data))
+			if (!(await store.hasImageRef(delivery.id, imageId.data))) {
 				return notFound(c);
-			const stored = readImage(dataDir, room.delivery.id, imageId.data);
-			if (stored === undefined) return notFound(c);
-			return new Response(Uint8Array.from(stored.bytes), {
+			}
+			const claim = await store.imageClaim(delivery.id, imageId.data);
+			if (claim !== undefined) {
+				const image = MessageImage.parse({
+					id: claim.id,
+					name: claim.name,
+					mediaType: claim.mediaType,
+					bytes: claim.bytes,
+				});
+				const resolved = await objectStore.presignDownload({
+					objectKey: claim.objectKey,
+					image,
+					deliveryId: delivery.id,
+				});
+				if (resolved === undefined) return notFound(c);
+				if (resolved.kind === "redirect") {
+					return c.redirect(resolved.url, 307);
+				}
+				return new Response(Uint8Array.from(resolved.bytes), {
+					status: 200,
+					headers: imageResponseHeaders(image),
+				});
+			}
+			const legacy = readImage(dataDir, delivery.id, imageId.data);
+			if (legacy === undefined) return notFound(c);
+			return new Response(Uint8Array.from(legacy.bytes), {
 				status: 200,
-				headers: imageResponseHeaders(stored.image),
+				headers: imageResponseHeaders(legacy.image),
 			});
 		}),
 	);
@@ -381,24 +756,43 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.deleteImage,
-		seated(async (c, { room }) => {
+		readSeated(async (c, { delivery }) => {
 			const imageId = ImageId.safeParse(c.req.param("imageId"));
 			if (!imageId.success) return notFound(c);
-			const outcome = await room.transaction(async () => {
-				if (referencedImageIds(room.state()).has(imageId.data)) {
-					return "bound" as const;
-				}
-				removeImage(dataDir, room.delivery.id, imageId.data);
-				return "gone" as const;
-			});
-			return outcome === "bound"
-				? fail(
-						c,
-						409,
-						"invalid_request",
-						"That image is already part of a message.",
-					)
-				: c.body(null, 204);
+			const outcome = await store.deleteUnboundImageClaim(
+				delivery.id,
+				imageId.data,
+			);
+			if (outcome.kind === "bound") {
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					"That image is already part of a message.",
+				);
+			}
+			if (outcome.kind === "deleted") {
+				await objectStore.deleteObject(outcome.objectKey).catch(() => {});
+				return c.body(null, 204);
+			}
+			const legacyBound = await rooms.withRoom(delivery.id, (room) =>
+				room.transaction(async () => {
+					if (referencedImageIds(room.state()).has(imageId.data)) {
+						return true;
+					}
+					removeImage(dataDir, delivery.id, imageId.data);
+					return false;
+				}),
+			);
+			if (legacyBound === true) {
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					"That image is already part of a message.",
+				);
+			}
+			return c.body(null, 204);
 		}),
 	);
 
@@ -424,26 +818,25 @@ export const deliveryRoutes = (
 								authorId: member.id,
 								clientMessageId,
 							};
-				// A repeat is answered even if the post would be refused now.
 				const repeated =
 					key === undefined ? undefined : await store.messageByClientId(key);
 				if (repeated !== undefined) return posted(repeated);
 				const { members } = room.state();
-				const admissions = await admissionsOf(members);
+				const { admissions, contracts } =
+					await admissionsAndContractsOf(members);
 				const block =
 					requested.length > 0
 						? imageMentionBlock(members, body, admissions, (machineId) =>
-								machines.contractOf(machineId),
+								contracts.get(machineId),
 							)
 						: mentionBlock(members, body, admissions);
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
+				const toPromote: Array<{ imageId: ImageId; stagingKey: string }> = [];
 				const outcome = await room
 					.transaction(async () => {
 						const id = newId.message();
-						// Claimed before the room is read, so a copy of this post still
-						// in flight is waited for and answered as a repeat.
 						const holder =
 							key === undefined
 								? id
@@ -458,9 +851,55 @@ export const deliveryRoutes = (
 							) {
 								throw new PostRefused("bound");
 							}
-							const stored = readImage(dataDir, room.delivery.id, imageId);
-							if (stored === undefined) throw new PostRefused("missing");
-							images.push(stored.image);
+							const claim = await store.imageClaim(room.delivery.id, imageId);
+							if (claim !== undefined) {
+								if (claim.status === "committed" || claim.messageId !== null) {
+									throw new PostRefused("bound");
+								}
+								const nowIso = new Date().toISOString();
+								if (
+									claim.status !== "staged" ||
+									(claim.expiresAt !== null &&
+										Date.parse(claim.expiresAt) <= Date.parse(nowIso))
+								) {
+									throw new PostRefused("missing");
+								}
+								const boundClaim = await store.bindImageClaimToMessage({
+									deliveryId: room.delivery.id,
+									imageId: claim.id,
+									messageId: id,
+									nowIso,
+								});
+								if (boundClaim === undefined) {
+									const after = await store.imageClaim(
+										room.delivery.id,
+										imageId,
+									);
+									if (
+										after !== undefined &&
+										(after.status === "committed" || after.messageId !== null)
+									) {
+										throw new PostRefused("bound");
+									}
+									throw new PostRefused("missing");
+								}
+								images.push(
+									MessageImage.parse({
+										id: boundClaim.id,
+										name: boundClaim.name,
+										mediaType: boundClaim.mediaType,
+										bytes: boundClaim.bytes,
+									}),
+								);
+								toPromote.push({
+									imageId: boundClaim.id,
+									stagingKey: boundClaim.objectKey,
+								});
+								continue;
+							}
+							const legacy = readImage(dataDir, room.delivery.id, imageId);
+							if (legacy === undefined) throw new PostRefused("missing");
+							images.push(legacy.image);
 						}
 						const decision = postMessage(
 							room.state(),
@@ -507,8 +946,26 @@ export const deliveryRoutes = (
 						"The pupa-context patch in this message does not apply. Read the agreement and send a patch whose fields match it.",
 					);
 				}
-				for (const event of outcome.events) {
-					if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
+				for (const item of toPromote) {
+					if (!item.stagingKey.startsWith("staging/")) continue;
+					const committedKey = objectStore.committedKey(
+						room.delivery.id,
+						item.imageId,
+					);
+					if (await objectStore.copyObject(item.stagingKey, committedKey)) {
+						await store.updateImageClaimObjectKey(
+							room.delivery.id,
+							item.imageId,
+							committedKey,
+						);
+						await objectStore
+							.deleteObject(item.stagingKey)
+							.catch(() => undefined);
+					}
+				}
+				if (outcome.events.some((event) => event.kind === "run.queued")) {
+					await coordinator.drainOutboxOnce();
+					coordinator.kickOutbox();
 				}
 				return posted(outcome.id);
 			},
@@ -551,10 +1008,12 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.cancelRun,
-		seated((c, { room }) => {
+		seated(async (c, { room }) => {
 			const runId = RunId.safeParse(c.req.param("runId"));
 			if (!runId.success) return notFound(c);
-			if (room.state().runs.has(runId.data)) scheduler.cancel(runId.data);
+			if (room.state().runs.has(runId.data)) {
+				await coordinator.cancelRun(room.delivery.id, runId.data);
+			}
 			return c.body(null, 202);
 		}),
 	);
@@ -579,9 +1038,10 @@ export const deliveryRoutes = (
 				return notFound(c);
 			}
 			const machine = await store.machine(agent.agent.host.machineId);
-			const admission = (await admissionsOf(room.state().members)).get(
-				run.agentId,
+			const { admissions } = await admissionsAndContractsOf(
+				room.state().members,
 			);
+			const admission = admissions.get(run.agentId);
 			if (
 				machine === undefined ||
 				run.status.outcome.failure.reason === "machine-revoked" ||
@@ -622,8 +1082,9 @@ export const deliveryRoutes = (
 					},
 				];
 			});
-			for (const event of written) {
-				if (event.kind === "run.queued") scheduler.enqueue(room, event.run);
+			if (written.some((event) => event.kind === "run.queued")) {
+				await coordinator.drainOutboxOnce();
+				coordinator.kickOutbox();
 			}
 			return c.body(null, 202);
 		}),
