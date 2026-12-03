@@ -8,7 +8,12 @@ import {
 	RunnerFailure,
 	RunStep,
 } from "./events.ts";
-import { ImageId, MachineConnectionId, RunId } from "./ids.ts";
+import {
+	ImageId,
+	MachineConnectionId,
+	RunId,
+	WorkspaceProbeId,
+} from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
 import {
 	AntigravityPermissions,
@@ -190,6 +195,35 @@ export const MachinePullRequest = z.object({
 });
 export type MachinePullRequest = z.infer<typeof MachinePullRequest>;
 
+// Since machine contract 1.11.0. The server asks a connected computer
+// whether an absolute path is a directory there.
+export const WorkspaceProbeOffer = z.object({
+	id: WorkspaceProbeId,
+	path: z.string().min(1).max(4096),
+});
+export type WorkspaceProbeOffer = z.infer<typeof WorkspaceProbeOffer>;
+
+export const WorkspaceProbeWait = z.object({
+	waitMs: z.int().min(0).max(30_000).default(0),
+});
+export type WorkspaceProbeWait = z.infer<typeof WorkspaceProbeWait>;
+
+export const WorkspaceProbeWaitReply = z.object({
+	probe: WorkspaceProbeOffer.nullable(),
+});
+export type WorkspaceProbeWaitReply = z.infer<typeof WorkspaceProbeWaitReply>;
+
+export const WorkspaceProbeReport = z
+	.object({
+		found: z.boolean(),
+		path: z.string().min(1).max(4096).nullable(),
+	})
+	.refine(
+		(report) => report.found === (report.path !== null),
+		"found is true only together with the directory's real path",
+	);
+export type WorkspaceProbeReport = z.infer<typeof WorkspaceProbeReport>;
+
 export const MachinePullResponse = z.object({
 	replaced: z.boolean(),
 	jobs: z.array(MachineJob),
@@ -260,6 +294,20 @@ export const machineApi = {
 		access: "machine",
 		params: z.object({ runId: RunId, imageId: ImageId }),
 	}),
+	workspaceProbes: route({
+		method: "POST",
+		pattern: "/api/machine/workspace-probes",
+		access: "machine",
+		body: WorkspaceProbeWait,
+		reply: WorkspaceProbeWaitReply,
+	}),
+	workspaceProbeReport: route({
+		method: "POST",
+		pattern: "/api/machine/workspace-probes/:id",
+		access: "machine",
+		params: z.object({ id: WorkspaceProbeId }),
+		body: WorkspaceProbeReport,
+	}),
 } as const;
 
 // Paths built from machineApi, for tests that send raw requests.
@@ -274,4 +322,7 @@ export const machinePaths = {
 	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
 	jobImage: (runId: RunId, imageId: ImageId) =>
 		pathOf(machineApi.jobImage, { runId, imageId }),
+	workspaceProbes: pathOf(machineApi.workspaceProbes),
+	workspaceProbeReport: (id: WorkspaceProbeId) =>
+		pathOf(machineApi.workspaceProbeReport, { id }),
 } as const;

@@ -19,6 +19,7 @@ import {
 	type MachineStepsRequest,
 	type MachineToken,
 	machinePaths,
+	WorkspaceProbeWaitReply,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import { offersThinking } from "../../packages/contract/src/thinking.ts";
@@ -35,6 +36,7 @@ import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
+import { directoryReport } from "../runtime/workspace-path.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 
 const minBackoffMs = 1_000;
@@ -930,8 +932,98 @@ export const runMachine = async ({
 			}
 		})();
 
+		const workspaceProbeLoop = async () => {
+			const stop = AbortSignal.any([signal, sessionSignal]);
+			while (!stop.aborted) {
+				try {
+					const response = await fetch(
+						new URL(machinePaths.workspaceProbes, serverUrl),
+						{
+							method: "POST",
+							headers: {
+								...versioned,
+								authorization,
+								"content-type": "application/json",
+							},
+							body: JSON.stringify({ waitMs: 4_000 }),
+							redirect: "error",
+							signal: AbortSignal.any([
+								stop,
+								AbortSignal.timeout(postTimeoutMs),
+							]),
+						},
+					);
+					if (response.status === 401) {
+						await response.body?.cancel();
+						if (!stop.aborted) sessionEnding.abort();
+						return;
+					}
+					if (response.status === 426) {
+						await response.body?.cancel();
+						endWith("outdated");
+						return;
+					}
+					if (response.status === 404) {
+						await response.body?.cancel();
+						await sleep(30_000, undefined, { signal: stop }).catch(() => {});
+						continue;
+					}
+					if (!response.ok) {
+						await response.body?.cancel();
+						await sleep(1_000, undefined, { signal: stop }).catch(() => {});
+						continue;
+					}
+					const parsed = WorkspaceProbeWaitReply.safeParse(
+						await readBoundedJson(response),
+					);
+					if (!parsed.success || parsed.data.probe === null) continue;
+					const answered = await fetch(
+						new URL(
+							machinePaths.workspaceProbeReport(parsed.data.probe.id),
+							serverUrl,
+						),
+						{
+							method: "POST",
+							headers: {
+								...versioned,
+								authorization,
+								"content-type": "application/json",
+							},
+							body: JSON.stringify(directoryReport(parsed.data.probe.path)),
+							redirect: "error",
+							signal: AbortSignal.any([
+								stop,
+								AbortSignal.timeout(postTimeoutMs),
+							]),
+						},
+					);
+					await answered.body?.cancel();
+					if (answered.status === 401) {
+						if (!stop.aborted) sessionEnding.abort();
+						return;
+					}
+					if (answered.status === 426) {
+						endWith("outdated");
+						return;
+					}
+				} catch (error) {
+					if (stop.aborted) return;
+					log.error("machine.workspace_probe_failed", {
+						error,
+						cause: causeOf(error),
+					});
+					await sleep(1_000, undefined, { signal: stop }).catch(() => {});
+				}
+			}
+		};
+
 		try {
-			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
+			await Promise.all([
+				probeAndReport,
+				heartbeatLoop,
+				pullLoop,
+				workspaceProbeLoop(),
+			]);
 		} finally {
 			sessionHealthy = false;
 			sessionEnding.abort();

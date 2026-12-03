@@ -33,6 +33,9 @@ export type MachineId = z.infer<typeof MachineId>;
 export const MachineConnectionId = prefixed<"MachineConnectionId">("mcn");
 export type MachineConnectionId = z.infer<typeof MachineConnectionId>;
 
+export const WorkspaceProbeId = prefixed<"WorkspaceProbeId">("wsp");
+export type WorkspaceProbeId = z.infer<typeof WorkspaceProbeId>;
+
 export const idPrefix = {
 	delivery: "dlv",
 	member: "mem",
@@ -43,6 +46,7 @@ export const idPrefix = {
 	user: "usr",
 	machine: "mch",
 	machineConnection: "mcn",
+	workspaceProbe: "wsp",
 } as const;
 
 const randomSuffix = () =>
@@ -64,4 +68,6 @@ export const newId = {
 		MachineConnectionId.parse(
 			`${idPrefix.machineConnection}_${randomSuffix()}`,
 		),
+	workspaceProbe: () =>
+		WorkspaceProbeId.parse(`${idPrefix.workspaceProbe}_${randomSuffix()}`),
 };

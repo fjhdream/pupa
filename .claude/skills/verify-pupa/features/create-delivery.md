@@ -41,4 +41,5 @@ In every step `dialog` is `page.getByRole("dialog", { name: "新建交付" })`.
 - The main area and the sidebar each have a `新建交付` button. Scope the locator to `complementary` or `main`.
 - A typed directory is stored as its real path. On macOS a temp directory typed as `/var/…` is stored as `/private/var/…`. The directory Pupa creates for a blank field is the joined path, with no realpath.
 - An empty `工作目录` creates `data/workspaces/<delivery id>` inside the run directory, which `pupa-verify stop` deletes.
+- A path the server cannot see is accepted when one of the administrator's connected machines, on machine contract 1.11 or newer, resolves it to a directory. The stored path is that computer's real path. A path nobody can see is still rejected beside the field.
 - `/` on an instance where Operator has deliveries shows the heading `选择一个交付`. It does not open the newest room.

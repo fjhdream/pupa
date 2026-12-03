@@ -69,6 +69,7 @@ import { inviteRoutes } from "./routes/invites.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
+import { workspaceProbeRoutes } from "./routes/workspace-probes.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
@@ -79,6 +80,7 @@ import {
 	isServerTimingEnabled,
 	recordTiming,
 } from "./timing.ts";
+import { resolveWorkspaceElsewhere } from "./workspace-probes.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -384,6 +386,9 @@ const build = async (
 	const role =
 		options.mode.kind === "shared" ? (options.mode.role ?? "all") : "all";
 	let coordinatorRef: DurableRunCoordinator | undefined;
+	const elsewhere: {
+		resolve: (user: User, requested: string) => Promise<string | undefined>;
+	} = { resolve: async () => undefined };
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
@@ -396,6 +401,7 @@ const build = async (
 		idleEvictMs: limits.roomIdleEvictMs,
 		evictSweepMs: Math.min(15_000, Math.max(25, limits.roomIdleEvictMs)),
 		reconcileStartup: options.mode.kind === "shared" ? "untracked" : true,
+		resolveElsewhere: (user, requested) => elsewhere.resolve(user, requested),
 	});
 	const coordinator = createDurableRunCoordinator({
 		store,
@@ -417,6 +423,14 @@ const build = async (
 		});
 	};
 	const closing = new AbortController();
+	elsewhere.resolve = (user, requested) =>
+		resolveWorkspaceElsewhere({
+			store,
+			coordinator,
+			ownerId: user.id,
+			requested,
+			signal: closing.signal,
+		});
 	const guard = createGuard(served.listen.publicUrl);
 	const sessions = createSessions({
 		store,
@@ -589,6 +603,7 @@ const build = async (
 	});
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
+	workspaceProbeRoutes(app, { store, closing: closing.signal });
 	served.routes(app, services);
 	app.all("/api/*", notFound);
 
