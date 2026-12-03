@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { openingFocus } from "../../packages/contract/src/context.ts";
 import type { DeliveryId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
@@ -11,6 +11,7 @@ import type {
 	User,
 } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
+import { lookUpDirectory } from "../runtime/workspace-path.ts";
 import {
 	deliveryAsSeenBy,
 	foundDelivery,
@@ -62,6 +63,7 @@ export const openRooms = async ({
 	evictSweepMs = 15_000,
 	reconcileStartup = true,
 	now = () => Date.now(),
+	resolveElsewhere,
 }: {
 	dataDir: string;
 	store: Store;
@@ -76,6 +78,12 @@ export const openRooms = async ({
 	evictSweepMs?: number;
 	reconcileStartup?: boolean | "untracked";
 	now?: () => number;
+	// A path this process cannot see may still be a directory on a computer
+	// the person has connected. Absent means only this process is asked.
+	resolveElsewhere?: (
+		user: User,
+		requested: string,
+	) => Promise<string | undefined>;
 }): Promise<Rooms> => {
 	const active = new Map<DeliveryId, Room>();
 	const activating = new Map<DeliveryId, Promise<Room | undefined>>();
@@ -218,7 +226,11 @@ export const openRooms = async ({
 		}
 	}
 
-	const workspaceFor = (id: DeliveryId, requested: string | null) => {
+	const workspaceFor = async (
+		id: DeliveryId,
+		requested: string | null,
+		user: User,
+	) => {
 		if (requested === null) {
 			const dir = join(dataDir, "workspaces", id);
 			mkdirSync(dir, { recursive: true });
@@ -228,13 +240,14 @@ export const openRooms = async ({
 			}
 			return dir;
 		}
-		if (!isAbsolute(requested)) return undefined;
-		try {
-			const real = realpathSync.native(requested);
-			return statSync(real).isDirectory() ? real : undefined;
-		} catch {
+		const looked = lookUpDirectory(requested);
+		if (looked.kind === "directory") return looked.path;
+		// A file, or a path that is not absolute, is refused here. Only a path
+		// this process cannot see is taken to a connected computer.
+		if (looked.kind !== "missing" || resolveElsewhere === undefined) {
 			return undefined;
 		}
+		return resolveElsewhere(user, requested);
 	};
 
 	return {
@@ -251,7 +264,7 @@ export const openRooms = async ({
 				return { ok: false, kind: "rejected", rejection: decision.rejection };
 			}
 			const id = newId.delivery();
-			const workspaceDir = workspaceFor(id, request.workspaceDir);
+			const workspaceDir = await workspaceFor(id, request.workspaceDir, user);
 			if (workspaceDir === undefined) {
 				return { ok: false, kind: "workspace_not_a_directory" };
 			}

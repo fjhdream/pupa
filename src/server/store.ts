@@ -25,6 +25,7 @@ import {
 	MessageId,
 	RunId,
 	UserId,
+	WorkspaceProbeId,
 } from "../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
@@ -902,6 +903,35 @@ export type Store = {
 		nowIso: string,
 	): Promise<void>;
 	clearMachineGrace(id: MachineId, connectionId?: string): Promise<void>;
+	deleteExpiredWorkspaceProbes(beforeIso: string): Promise<void>;
+	insertWorkspaceProbe(probe: {
+		id: WorkspaceProbeId;
+		ownerId: UserId;
+		requested: string;
+		createdAt: string;
+	}): Promise<void>;
+	workspaceProbe(id: WorkspaceProbeId): Promise<
+		| {
+				id: WorkspaceProbeId;
+				ownerId: UserId;
+				requested: string;
+				realPath: string | null;
+		  }
+		| undefined
+	>;
+	nextWorkspaceProbe(
+		ownerId: UserId,
+		machineId: MachineId,
+	): Promise<{ id: WorkspaceProbeId; requested: string } | undefined>;
+	workspaceProbeReports(
+		id: WorkspaceProbeId,
+	): Promise<{ machineId: MachineId }[]>;
+	answerWorkspaceProbe(input: {
+		probeId: WorkspaceProbeId;
+		machineId: MachineId;
+		realPath: string | null;
+	}): Promise<void>;
+	deleteWorkspaceProbe(id: WorkspaceProbeId): Promise<void>;
 	close(): Promise<void>;
 };
 
@@ -2940,6 +2970,84 @@ export const storeOver = (database: Database): Store => {
 					: "UPDATE machines SET grace_until = NULL WHERE id = $1 AND connection_id = $2",
 				connectionId === undefined ? [id] : [id, connectionId],
 			);
+		},
+		deleteExpiredWorkspaceProbes: async (beforeIso) => {
+			await query("DELETE FROM workspace_probes WHERE created_at < $1", [
+				beforeIso,
+			]);
+		},
+		insertWorkspaceProbe: async (probe) => {
+			await query(
+				"INSERT INTO workspace_probes (id, owner_id, requested, created_at) VALUES ($1, $2, $3, $4)",
+				[probe.id, probe.ownerId, probe.requested, probe.createdAt],
+			);
+		},
+		workspaceProbe: (id) =>
+			one(
+				"SELECT id, owner_id, requested, real_path FROM workspace_probes WHERE id = $1",
+				[id],
+				(row) => {
+					const parsed = z
+						.object({
+							id: WorkspaceProbeId,
+							owner_id: UserId,
+							requested: z.string(),
+							real_path: z.string().nullable(),
+						})
+						.parse(row);
+					return {
+						id: parsed.id,
+						ownerId: parsed.owner_id,
+						requested: parsed.requested,
+						realPath: parsed.real_path,
+					};
+				},
+			),
+		nextWorkspaceProbe: (ownerId, machineId) =>
+			one(
+				`SELECT id, requested FROM workspace_probes
+				WHERE owner_id = $1 AND real_path IS NULL
+				AND NOT EXISTS (
+					SELECT 1 FROM workspace_probe_reports
+					WHERE probe_id = workspace_probes.id AND machine_id = $2
+				)
+				ORDER BY created_at
+				LIMIT 1`,
+				[ownerId, machineId],
+				(row) =>
+					z.object({ id: WorkspaceProbeId, requested: z.string() }).parse(row),
+			),
+		workspaceProbeReports: (id) =>
+			many(
+				"SELECT machine_id FROM workspace_probe_reports WHERE probe_id = $1",
+				[id],
+				(row) => {
+					const parsed = z.object({ machine_id: MachineId }).parse(row);
+					return { machineId: parsed.machine_id };
+				},
+			),
+		answerWorkspaceProbe: (input) =>
+			transaction("machines", async () => {
+				await query(
+					`INSERT INTO workspace_probe_reports (probe_id, machine_id, found, real_path)
+					VALUES ($1, $2, $3, $4)
+					ON CONFLICT (probe_id, machine_id) DO NOTHING`,
+					[
+						input.probeId,
+						input.machineId,
+						input.realPath !== null,
+						input.realPath,
+					],
+				);
+				if (input.realPath !== null) {
+					await query(
+						"UPDATE workspace_probes SET real_path = $1 WHERE id = $2 AND real_path IS NULL",
+						[input.realPath, input.probeId],
+					);
+				}
+			}),
+		deleteWorkspaceProbe: async (id) => {
+			await query("DELETE FROM workspace_probes WHERE id = $1", [id]);
 		},
 		close: async () => {
 			if (closed) return;
