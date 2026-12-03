@@ -235,6 +235,7 @@ export const machineRoutes = (
 				body.value,
 			);
 			if (response === undefined) return unauthenticated(c);
+			if (response.sessionExpired === true) return c.body(null, 409);
 			if (body.value.register === true && !response.replaced) {
 				log.info("machine.connected", { machineId: machine.id });
 			}

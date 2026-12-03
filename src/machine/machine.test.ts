@@ -148,6 +148,7 @@ const setUp = async (
 			graceMs,
 			childrenDir: workspaceDir,
 		});
+		running.catch(() => {});
 		const stop = async () => {
 			stopping.abort();
 			await running.catch(() => {});

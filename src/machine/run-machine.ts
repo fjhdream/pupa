@@ -766,8 +766,10 @@ export const runMachine = async ({
 					});
 					return;
 				}
-				if (res.status === 400) {
-					log.error("machine.programs_rejected", { status: res.status });
+				if (res.status === 400 || res.status === 409) {
+					if (res.status === 400) {
+						log.error("machine.programs_rejected", { status: res.status });
+					}
 					sessionEnding.abort();
 					return;
 				}
