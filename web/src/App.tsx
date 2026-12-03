@@ -24,6 +24,7 @@ import {
 } from "./api.ts";
 import { InvitePage } from "./InvitePage.tsx";
 import { OffersContext, offersByMode } from "./mode.ts";
+import { mark, measure } from "./perf.ts";
 import { currentAccount, switchAccount } from "./room-feed.ts";
 import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -57,12 +58,18 @@ const useSession = () => {
 	const [session, setSessionState] = useState<SessionState>({
 		state: "loading",
 	});
+	const sessionMarked = useRef(false);
 	const setSession = useCallback((next: SessionState) => {
 		switchAccount(accountOf(next));
 		setSessionState(next);
 	}, []);
 	const reload = useCallback(async () => {
 		const result = await api.session();
+		if (!sessionMarked.current) {
+			sessionMarked.current = true;
+			mark("pupa:session-ready");
+			measure("pupa:boot-to-session", "pupa:boot", "pupa:session-ready");
+		}
 		setSession(
 			result.ok ? result.value : { state: "unreachable", error: result.error },
 		);

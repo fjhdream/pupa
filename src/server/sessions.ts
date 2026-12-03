@@ -8,6 +8,7 @@ import type { EventStream } from "./event-stream.ts";
 import { unauthenticated } from "./http.ts";
 import type { SignIns } from "./local-computer.ts";
 import type { Store } from "./store.ts";
+import { timeSpan } from "./timing.ts";
 
 export const sessionCookie = "pupa_session";
 const maxAgeSeconds = 30 * 24 * 60 * 60;
@@ -67,7 +68,9 @@ export const createSessions = ({
 
 	const userOf = async (c: Context): Promise<User | undefined> => {
 		const key = keyOf(c);
-		return key === undefined ? undefined : userBy(key);
+		return key === undefined
+			? undefined
+			: timeSpan(c.req.raw, "auth", () => userBy(key));
 	};
 
 	return {
@@ -133,7 +136,10 @@ export const createSessions = ({
 			) =>
 			async (c: Context) => {
 				const key = keyOf(c);
-				const user = key === undefined ? undefined : await userBy(key);
+				const user =
+					key === undefined
+						? undefined
+						: await timeSpan(c.req.raw, "auth", () => userBy(key));
 				return key === undefined || user === undefined
 					? unauthenticated(c)
 					: handler(c, user, key);

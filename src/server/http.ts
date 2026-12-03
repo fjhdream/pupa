@@ -223,7 +223,7 @@ export const createStreamSlots = <Holder extends string>({
 	};
 };
 
-export const streamFrames = (
+export const streamFrames = async (
 	c: Context,
 	{
 		closing,
@@ -237,40 +237,55 @@ export const streamFrames = (
 		release?: () => void;
 	},
 	open: (control: StreamControl) => Feed | Promise<Feed>,
-) =>
-	streamSSE(c, async (stream) => {
-		let queue: Frame[] = [];
-		let behind = 0;
-		let ending = false;
-		let wake = () => {};
-		let detach: () => void | Promise<void> = () => {};
-		const abort = () => stream.abort();
+) => {
+	let queue: Frame[] = [];
+	let behind = 0;
+	let ending = false;
+	let aborted = closing.aborted;
+	let wake = () => {};
+	let abortStream: (() => void) | undefined;
+	const abort = () => {
+		aborted = true;
+		abortStream?.();
+		wake();
+	};
+	closing.addEventListener("abort", abort, { once: true });
+	let feed: Feed;
+	try {
+		feed = await open({
+			push: (frame) => {
+				queue.push(frame);
+				behind += 1;
+				if (behind > maxFramesBehind) abort();
+				else wake();
+			},
+			end: () => {
+				ending = true;
+				wake();
+			},
+			abort,
+		});
+	} catch (error) {
+		closing.removeEventListener("abort", abort);
+		release();
+		throw error;
+	}
+	return streamSSE(c, async (stream) => {
+		abortStream = () => stream.abort();
 		stream.onAbort(() => wake());
-		closing.addEventListener("abort", abort, { once: true });
-		const heartbeat = setInterval(() => {
-			void Promise.resolve()
-				.then(alive)
-				.then((beating) => {
-					if (beating) void stream.write(": heartbeat\n\n");
-					else abort();
-				})
-				.catch(() => abort());
-		}, heartbeatMs);
+		if (aborted || closing.aborted) stream.abort();
+		const heartbeat = stream.aborted
+			? undefined
+			: setInterval(() => {
+					void Promise.resolve()
+						.then(alive)
+						.then((beating) => {
+							if (beating) void stream.write(": heartbeat\n\n");
+							else abort();
+						})
+						.catch(() => abort());
+				}, heartbeatMs);
 		try {
-			const feed = await open({
-				push: (frame) => {
-					queue.push(frame);
-					behind += 1;
-					if (behind > maxFramesBehind) abort();
-					else wake();
-				},
-				end: () => {
-					ending = true;
-					wake();
-				},
-				abort,
-			});
-			detach = feed.detach;
 			for (const frame of feed.replay) {
 				if (stream.aborted) break;
 				await stream.writeSSE(frame);
@@ -286,6 +301,7 @@ export const streamFrames = (
 				const batch = queue;
 				queue = [];
 				for (const frame of batch) {
+					if (stream.aborted) break;
 					await stream.writeSSE(frame);
 					behind -= 1;
 				}
@@ -294,9 +310,10 @@ export const streamFrames = (
 			clearInterval(heartbeat);
 			closing.removeEventListener("abort", abort);
 			release();
-			await detach();
+			await feed.detach();
 		}
 	});
+};
 
 // Registers a route from the contract's route table, so the server never
 // writes a path or a method of its own.

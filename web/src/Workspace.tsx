@@ -1,5 +1,11 @@
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useDocumentTitle } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
@@ -8,6 +14,7 @@ import { MachinesDialog } from "./MachinesDialog.tsx";
 import { useOffers } from "./mode.ts";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { PasswordDialog } from "./PasswordDialog.tsx";
+import { mark, measure } from "./perf.ts";
 import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
 import { type AccountDialog, type DeliveryList, Sidebar } from "./Sidebar.tsx";
@@ -59,8 +66,18 @@ const newestFirst = (deliveries: readonly Delivery[]) =>
 
 const useDeliveries = () => {
 	const [list, setList] = useState<DeliveryList>({ kind: "loading" });
+	const deliveriesMarked = useRef(false);
 	const reload = useCallback(async () => {
 		const result = await api.listDeliveries();
+		if (!deliveriesMarked.current) {
+			deliveriesMarked.current = true;
+			mark("pupa:deliveries-ready");
+			measure(
+				"pupa:session-to-deliveries",
+				"pupa:session-ready",
+				"pupa:deliveries-ready",
+			);
+		}
 		setList(
 			result.ok
 				? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }

@@ -39,6 +39,12 @@ import {
 } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
+import {
+	createStartupPerf,
+	type ProcessMetricSnapshot,
+	parseSpawnEpoch,
+	type StartupPerf,
+} from "./startup-perf.ts";
 import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
 
 const fileLogger = (path: string): Logger =>
@@ -52,22 +58,74 @@ const fileLogger = (path: string): Logger =>
 const pathEntries = () =>
 	(process.env.PATH ?? "").split(":").filter(Boolean).length;
 
-const loadShellEnvironment = async (log: Logger) => {
+const loadShellEnvironment = async (
+	log: Logger,
+): Promise<"inherited" | "probed" | "failed"> => {
 	if (startedFromShell(process.env)) {
 		log.info("desktop.shell_env_inherited", { pathEntries: pathEntries() });
-		return;
+		return "inherited";
 	}
 	const result = await readLoginShellEnvironment();
 	if (!result.ok) {
 		log.error("desktop.shell_env_failed", { reason: result.reason });
-		return;
+		return "failed";
 	}
 	Object.assign(process.env, result.env);
 	log.info("desktop.shell_env_loaded", {
 		variables: Object.keys(result.env).length,
 		pathEntries: pathEntries(),
 	});
+	return "probed";
 };
+
+const snapshotAppMetrics = (): ProcessMetricSnapshot[] =>
+	app.getAppMetrics().map((metric) => ({
+		pid: metric.pid,
+		type: metric.type,
+		...(metric.name !== undefined
+			? { name: metric.name }
+			: metric.serviceName !== undefined
+				? { name: metric.serviceName }
+				: {}),
+		workingSetKB: metric.memory.workingSetSize,
+		peakWorkingSetKB: metric.memory.peakWorkingSetSize,
+		cumulativeCpuSec: metric.cpu.cumulativeCPUUsage ?? 0,
+	}));
+
+const interactiveProbeScript = `(() => new Promise((resolve) => {
+	const deadline = performance.now() + 10000;
+	const selector = ".brand-mark, .sidebar, .composer, .auth-card";
+	let done = false;
+	let timer = 0;
+	const finish = (matched) => {
+		if (done) return;
+		done = true;
+		clearTimeout(timer);
+		let webPerf;
+		try {
+			const perf = window.__pupaPerf;
+			const raw = perf && typeof perf.snapshot === "function" ? perf.snapshot() : undefined;
+			if (raw && typeof raw === "object" && !Array.isArray(raw)) webPerf = raw;
+		} catch {}
+		resolve({ matched, webPerf });
+	};
+	const check = () => {
+		if (done) return;
+		if (document.querySelector(selector)) {
+			finish(true);
+			return;
+		}
+		if (performance.now() >= deadline) {
+			finish(false);
+			return;
+		}
+		clearTimeout(timer);
+		timer = setTimeout(check, 100);
+		requestAnimationFrame(check);
+	};
+	timer = setTimeout(check, 100);
+	requestAnimationFrame(check);
+}))()`;
 
 const describeStartFailure = (error: unknown) => {
 	if (error instanceof DatabaseInUseError) {
@@ -90,6 +148,7 @@ const openWindow = (
 	// The data on show can change, and with it the server's origin.
 	currentOrigin: () => string,
 	partition: string,
+	startupPerf?: StartupPerf,
 ) => {
 	denyPermissions(session.fromPartition(partition));
 	const win = new BrowserWindow({
@@ -108,6 +167,7 @@ const openWindow = (
 			nodeIntegration: false,
 		},
 	});
+	startupPerf?.mark("window_created");
 	const follow = (target: string) => {
 		const action = classifyLink(target, currentOrigin());
 		if (action === "open-in-browser") {
@@ -127,7 +187,87 @@ const openWindow = (
 	win.webContents.on("did-change-theme-color", (_event, color) => {
 		if (color !== null) win.setBackgroundColor(color);
 	});
-	if (show) win.once("ready-to-show", () => win.show());
+	let readyToShowFired = false;
+	let interactiveDone = false;
+	let quitTimer: ReturnType<typeof setTimeout> | undefined;
+	const finalizePerfOut = (perfOut: string) => {
+		try {
+			startupPerf?.writeSummaryFile(perfOut);
+		} catch (error) {
+			log.error("desktop.startup_perf_write_failed", { error });
+		}
+		if (
+			process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1" &&
+			interactiveDone &&
+			readyToShowFired
+		) {
+			clearTimeout(quitTimer);
+			app.quit();
+		}
+	};
+	if (show || startupPerf !== undefined) {
+		win.once("ready-to-show", () => {
+			readyToShowFired = true;
+			startupPerf?.mark("ready_to_show");
+			if (show) win.show();
+			const perfOut = process.env.PUPA_PERF_OUT?.trim();
+			if (interactiveDone && perfOut !== undefined && perfOut !== "") {
+				finalizePerfOut(perfOut);
+			}
+		});
+	}
+	if (startupPerf !== undefined) {
+		win.webContents.once("did-finish-load", () => {
+			startupPerf.mark("did_finish_load");
+			log.info("desktop.startup_perf", startupPerf.summary());
+			const perfOut = process.env.PUPA_PERF_OUT?.trim();
+			if (perfOut === undefined || perfOut === "") return;
+			try {
+				startupPerf.writeSummaryFile(perfOut);
+			} catch (error) {
+				log.error("desktop.startup_perf_write_failed", { error });
+			}
+			if (win.isDestroyed()) return;
+			void win.webContents
+				.executeJavaScript(interactiveProbeScript)
+				.then((result: unknown) => {
+					const probe =
+						result !== null && typeof result === "object"
+							? (result as { matched?: unknown; webPerf?: unknown })
+							: {};
+					if (probe.matched === true) {
+						startupPerf.mark("renderer_interactive");
+					}
+					if (
+						probe.webPerf !== null &&
+						typeof probe.webPerf === "object" &&
+						!Array.isArray(probe.webPerf)
+					) {
+						startupPerf.setWebPerf(probe.webPerf as Record<string, unknown>);
+					}
+					startupPerf.setAppMetrics(snapshotAppMetrics());
+					const summary = startupPerf.summary();
+					log.info("desktop.startup_interactive", summary);
+					interactiveDone = true;
+					finalizePerfOut(perfOut);
+					if (
+						process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1" &&
+						!readyToShowFired
+					) {
+						quitTimer = setTimeout(() => app.quit(), 2000);
+					}
+				})
+				.catch((error: unknown) => {
+					if (!win.isDestroyed()) {
+						log.error("desktop.startup_interactive_failed", { error });
+						if (process.env.PUPA_PERF_EXIT_AFTER_INTERACTIVE === "1") {
+							app.quit();
+						}
+					}
+				});
+		});
+	}
+	startupPerf?.mark("load_url_start");
 	void win.loadURL(url);
 	return win;
 };
@@ -151,23 +291,25 @@ const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
 		: dialog.showMessageBox(options);
 };
 
-const startDesktop = async ({
-	runners,
-	probe,
-	show,
-	update,
-}: DesktopOptions) => {
+const startDesktop = async (
+	{ runners, probe, show, update }: DesktopOptions,
+	startupPerf: StartupPerf,
+) => {
 	// A startup dialog can be the only window. Without this, closing it quits
 	// the app before this computer's own window exists.
 	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
 	mkdirSync(join(userData, "logs"), { recursive: true });
 	const log = fileLogger(join(userData, "logs", "pupa.log"));
-	await loadShellEnvironment(log);
+	startupPerf.mark("shell_env_start");
+	const shellEnvMode = await loadShellEnvironment(log);
+	startupPerf.setShellEnvMode(shellEnvMode);
+	startupPerf.mark("shell_env_done");
 	const local = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
 	const askAgainFile = join(userData, "ask-again");
 	const remembered = rememberedChoice(choiceFile);
+	startupPerf.mark("config_loaded");
 	const clearAskAgain = () => {
 		try {
 			unlinkSync(askAgainFile);
@@ -284,6 +426,13 @@ const startDesktop = async ({
 	};
 
 	const open = (choice: OpenChoice) => {
+		const initial = !sessionReady;
+		if (initial) {
+			startupPerf.setMode(
+				choice.data === "server" ? "server" : "this-computer",
+			);
+			startupPerf.mark("open_data_start");
+		}
 		noteUnencrypted(choice);
 		return openDesktopData(choice, {
 			startLocal: async () => {
@@ -301,6 +450,9 @@ const startDesktop = async ({
 			},
 		})
 			.then(async (opened) => {
+				if (initial && choice.data === "this-computer") {
+					startupPerf.mark("start_local_done");
+				}
 				if (opened.choice.data !== "server") return opened;
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
@@ -379,6 +531,7 @@ const startDesktop = async ({
 	if (startup.kind === "ask-address") {
 		await app.whenReady();
 		const origin = await askServerUrl(startup.current);
+		startupPerf.mark("choice_resolved");
 		if (origin !== undefined) keptServerUrl = origin;
 		running = await open(
 			origin === undefined
@@ -390,6 +543,7 @@ const startDesktop = async ({
 	} else if (startup.kind === "ask-mode") {
 		await app.whenReady();
 		const mode = await askMode();
+		startupPerf.mark("choice_resolved");
 		if (mode === "online") {
 			keptServerUrl = defaultCloudOrigin;
 			running = await open({
@@ -407,6 +561,7 @@ const startDesktop = async ({
 			writeFileSync(askAgainFile, "");
 		}
 	} else {
+		startupPerf.mark("choice_resolved");
 		running = await open(startup.choice);
 	}
 	sessionReady = true;
@@ -488,6 +643,7 @@ const startDesktop = async ({
 		await switchTo({ data: "server", serverUrl: origin });
 	};
 
+	let trackedFirstWindow = false;
 	const present = () => {
 		const partition = sessionPartition(running.choice);
 		const jar = session.fromPartition(partition);
@@ -501,7 +657,16 @@ const startDesktop = async ({
 			existing.focus();
 			return existing;
 		}
-		const opened = openWindow(running.url, show, log, currentOrigin, partition);
+		const perfForWindow = trackedFirstWindow ? undefined : startupPerf;
+		trackedFirstWindow = true;
+		const opened = openWindow(
+			running.url,
+			show,
+			log,
+			currentOrigin,
+			partition,
+			perfForWindow,
+		);
 		for (const win of BrowserWindow.getAllWindows()) {
 			if (win !== opened && !win.isModal() && !win.isDestroyed()) win.close();
 		}
@@ -515,6 +680,7 @@ const startDesktop = async ({
 	app.on("second-instance", () => void app.whenReady().then(present));
 
 	void app.whenReady().then(() => {
+		startupPerf.mark("app_ready");
 		showMenu();
 		if (autoCheckEnabled) updater?.startSchedule();
 		denyPermissions(session.defaultSession);
@@ -524,13 +690,18 @@ const startDesktop = async ({
 };
 
 export const runDesktop = async (options: DesktopOptions) => {
+	const startupPerf = createStartupPerf({
+		spawnEpochMs: parseSpawnEpoch(process.env.PUPA_BENCH_SPAWN_MS),
+	});
+	startupPerf.mark("entry");
 	app.setName(desktopIdentity.productName);
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 		return;
 	}
+	startupPerf.mark("single_instance_lock");
 	try {
-		await startDesktop(options);
+		await startDesktop(options, startupPerf);
 	} catch (error) {
 		dialog.showErrorBox("Pupa 无法启动", describeStartFailure(error));
 		app.exit(1);

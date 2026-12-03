@@ -7,6 +7,7 @@ import { webApi } from "@pupa/contract/web-api.ts";
 import { useEffect, useSyncExternalStore } from "react";
 import { confirmAccount } from "./api.ts";
 import { readFeedFrame } from "./feed-frame.ts";
+import { mark, measure, perfNow, recordPhase } from "./perf.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
 // stale: the feed skipped at least one event it could not read, so the
@@ -66,18 +67,23 @@ const connect = (id: DeliveryId): (() => void) => {
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let source: EventSource | undefined;
 	let reopened = false;
+	let firstFrameSeen = false;
 
 	const setConnection = (connection: Connection) =>
 		update((feed) => ({ ...feed, connection }));
 
 	const flush = () => {
+		const f0 = perfNow();
 		frame = 0;
 		const batch = pending;
 		pending = [];
-		update((feed) => ({
-			...feed,
-			state: batch.reduce(reduceRoom, feed.state),
-		}));
+		update((feed) => {
+			const r0 = perfNow();
+			const state = batch.reduce(reduceRoom, feed.state);
+			recordPhase("reduceRoom", r0);
+			return { ...feed, state };
+		});
+		recordPhase("feedFlush", f0);
 	};
 
 	const stop = () => {
@@ -92,13 +98,28 @@ const connect = (id: DeliveryId): (() => void) => {
 		);
 		source = current;
 		current.onopen = () => {
+			if (!reopened) {
+				mark("pupa:feed-open");
+				measure("pupa:room-open-to-feed", "pupa:room-open", "pupa:feed-open");
+			}
 			failures = 0;
 			setConnection("live");
 			if (reopened) void confirmAccount(account);
 			reopened = true;
 		};
 		current.onmessage = (message: MessageEvent<string>) => {
+			if (!firstFrameSeen) {
+				firstFrameSeen = true;
+				mark("pupa:feed-first-frame");
+				measure(
+					"pupa:room-open-to-first-frame",
+					"pupa:room-open",
+					"pupa:feed-first-frame",
+				);
+			}
+			const t0 = perfNow();
 			const read = readFeedFrame(message.data);
+			recordPhase("readFeedFrame", t0);
 			if (read.kind === "malformed") {
 				stop();
 				setConnection("broken");
