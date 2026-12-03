@@ -709,6 +709,247 @@ for (const { name, connections, open } of stores) {
 			assert.equal(claimed2?.id, run2);
 			assert.equal(claimed2?.leaseEpoch, 1);
 		});
+
+		test("heartbeatMachine({ register: false }) refuses to resurrect a stopped machine", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.insertUser(ana, at(1));
+			const machineId = newId.machine();
+			await store.insertMachine(
+				{
+					id: machineId,
+					ownerId: ana.user.id,
+					name: "Laptop",
+					createdAt: at(1),
+				},
+				"tok-stop",
+			);
+
+			const conn1 = newId.machineConnection();
+			const registered = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn1,
+				register: true,
+				contractVersion: "1.10.0",
+				at: at(2),
+			});
+			assert.deepEqual(registered, {
+				replaced: false,
+				previousConnectionId: null,
+				hurry: false,
+			});
+
+			assert.equal(await store.markMachineStopped(machineId), conn1);
+
+			const staleBeat = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn1,
+				register: false,
+				at: at(3),
+			});
+			assert.deepEqual(staleBeat, {
+				replaced: true,
+				previousConnectionId: null,
+				hurry: false,
+			});
+
+			const stoppedState = await store.machineState(machineId);
+			assert.equal(stoppedState?.connectionId, null);
+			assert.equal(stoppedState?.intentionalStop, true);
+			assert.equal(stoppedState?.lastSeenAt, at(2));
+
+			const conn2 = newId.machineConnection();
+			const reregistered = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn2,
+				register: true,
+				contractVersion: "1.10.0",
+				at: at(4),
+			});
+			assert.deepEqual(reregistered, {
+				replaced: false,
+				previousConnectionId: null,
+				hurry: false,
+			});
+			const liveState = await store.machineState(machineId);
+			assert.equal(liveState?.connectionId, conn2);
+			assert.equal(liveState?.intentionalStop, false);
+			assert.equal(liveState?.lastSeenAt, at(4));
+		});
+
+		test("heartbeatMachine({ register: false }) rejects a replaced connection after the replacement disconnects", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.insertUser(ana, at(1));
+			const machineId = newId.machine();
+			await store.insertMachine(
+				{
+					id: machineId,
+					ownerId: ana.user.id,
+					name: "Laptop",
+					createdAt: at(1),
+				},
+				"tok-replace",
+			);
+
+			const conn1 = newId.machineConnection();
+			const conn2 = newId.machineConnection();
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn1,
+				register: true,
+				contractVersion: "1.10.0",
+				at: at(2),
+			});
+			const replaced = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn2,
+				register: true,
+				contractVersion: "1.10.0",
+				at: at(3),
+			});
+			assert.deepEqual(replaced, {
+				replaced: false,
+				previousConnectionId: conn1,
+				hurry: false,
+			});
+
+			const disconnected = await store.disconnectMachineSession({
+				id: machineId,
+				connectionId: conn2,
+				at: at(4),
+				graceMs: 30_000,
+			});
+			assert.equal(disconnected?.intentional, false);
+
+			const hijackAttempt = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn1,
+				register: false,
+				at: at(5),
+			});
+			assert.deepEqual(hijackAttempt, {
+				replaced: false,
+				expired: true,
+				previousConnectionId: null,
+				hurry: false,
+			});
+
+			const afterConn1 = await store.machineState(machineId);
+			assert.equal(afterConn1?.connectionId, null);
+			assert.equal(afterConn1?.lastSeenAt, at(3));
+
+			const disconnectedConn2Beat = await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn2,
+				register: false,
+				at: at(6),
+			});
+			assert.deepEqual(disconnectedConn2Beat, {
+				replaced: false,
+				expired: true,
+				previousConnectionId: null,
+				hurry: false,
+			});
+			assert.equal((await store.machineState(machineId))?.connectionId, null);
+		});
+
+		test("fences settleDurableRun and recordDurableRunSteps while reran_pending is true", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("rerun-fence", at(1));
+			await store.insertDelivery(room);
+			const runId = newId.run();
+			const agentId = newId.member();
+			const messageId = newId.message();
+			assert.equal(
+				await store.insertDurableRun({
+					id: runId,
+					deliveryId: room.id,
+					agentId,
+					triggerMessageId: messageId,
+					hostKind: "server",
+					machineId: null,
+					machineName: null,
+					runner: "claude-code",
+					createdAt: at(2),
+				}),
+				true,
+			);
+			const claimed = await store.claimServerRun("worker-1", at(3), at(30));
+			assert.equal(claimed?.id, runId);
+			assert.equal(claimed?.leaseEpoch, 1);
+
+			const markedRerun = await store.renewDurableRunLease({
+				runId,
+				epoch: 1,
+				leaseExpiresAt: at(30),
+				reranPending: true,
+				updatedAt: at(4),
+			});
+			assert.equal(markedRerun?.reranPending, true);
+
+			assert.deepEqual(
+				await store.recordDurableRunSteps({
+					runId,
+					epoch: 1,
+					batch: 0,
+					count: 2,
+					maxSteps: 100,
+					updatedAt: at(5),
+				}),
+				{ kind: "fenced" },
+			);
+			assert.deepEqual(
+				await store.recordDurableRunSteps({
+					runId,
+					count: 2,
+					maxSteps: 100,
+					updatedAt: at(5),
+				}),
+				{ kind: "fenced" },
+			);
+			assert.equal(
+				await store.settleDurableRun({
+					runId,
+					epoch: 1,
+					requireNotReranPending: true,
+					updatedAt: at(6),
+				}),
+				"fenced",
+			);
+			assert.equal((await store.durableRun(runId))?.status, "leased");
+
+			const clearedRerun = await store.renewDurableRunLease({
+				runId,
+				epoch: 1,
+				leaseExpiresAt: at(30),
+				reranPending: false,
+				updatedAt: at(7),
+			});
+			assert.equal(clearedRerun?.reranPending, false);
+
+			assert.deepEqual(
+				await store.recordDurableRunSteps({
+					runId,
+					epoch: 1,
+					batch: 0,
+					count: 2,
+					maxSteps: 100,
+					updatedAt: at(8),
+				}),
+				{ kind: "ok", acceptCount: 2, addCutNote: false },
+			);
+			const settled = await store.settleDurableRun({
+				runId,
+				epoch: 1,
+				requireNotReranPending: true,
+				updatedAt: at(9),
+			});
+			assert.ok(settled !== "fenced" && settled.status === "finished");
+		});
 	});
 }
 

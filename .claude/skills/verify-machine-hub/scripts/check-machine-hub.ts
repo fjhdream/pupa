@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,29 +6,50 @@ import { dirname, join, resolve } from "node:path";
 import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { Handle } from "../../../../packages/contract/src/events.ts";
 import {
 	type MachineConnectionId,
+	type MachineId,
+	type MemberId,
 	newId,
+	type RunId,
 } from "../../../../packages/contract/src/ids.ts";
-import type { MachineEvent } from "../../../../packages/contract/src/machine-api.ts";
+import type {
+	MachineEvent,
+	MachineJob,
+	MachineProgramsReport,
+} from "../../../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
-	createMachineHub,
-	type RunSink,
-} from "../../../../src/server/machines.ts";
+	contractVersion,
+	version,
+} from "../../../../packages/contract/src/version.ts";
+import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../../../src/runtime/log.ts";
+import {
+	createDurableRunCoordinator,
+	type DurableRunCoordinator,
+} from "../../../../src/server/durable-runs.ts";
+import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
+import { createDirectoryObjectStore } from "../../../../src/server/object-store.ts";
+import { openRooms, type Rooms } from "../../../../src/server/rooms.ts";
+import type { Store } from "../../../../src/server/store.ts";
+import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";
 
 const execFileAsync = promisify(execFile);
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
-const specFile = join(skillDir, "MachineHub.tla");
+const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "4510f28e98e2d7d22a4a1bb8c2f061f52e9e700b";
+export const syncCommit = "7b611b652a5fc54da9bad8b917e7027455ba7015";
 export const coveredPaths = [
-	"src/server/machines.ts",
-	"src/server/runs.ts",
+	"src/server/durable-runs.ts",
+	"src/server/store.ts",
+	"src/server/room.ts",
+	"src/server/rooms.ts",
 	"src/server/app.ts",
 	"src/server/routes/machines.ts",
 	"src/server/routes/deliveries.ts",
@@ -39,74 +61,131 @@ const javaTool = "java@temurin-25";
 
 export const invariants = [
 	{
-		name: "ExclusiveTracking",
-		promise: "A run is never in both inFlight and held at the same time.",
-		harm: "Duplicate tracking makes cancel, claim, and redispatch act twice on the same run.",
+		name: "ValidLeaseOwnership",
+		promise:
+			"Every leased run has a live holder and bounded lease, a stale disconnect never overwrites a newer connection's active run, and an intentionally stopped local machine is never resurrected without register=true.",
+		harm: "A dead disconnect strands or kills the replacement connection's healthy run on grace expiry, or an in-flight heartbeat brings a signed-out local machine back online.",
 	},
 	{
-		name: "NoDuplicateOrClaimedSend",
+		name: "NoDuplicateOrUnauthorizedDispatch",
 		promise:
-			"A run is sent at most once unless redispatch recorded a rerun, and never resent on a connection that claimed it.",
-		harm: "Sending the same job twice runs two agents concurrently in one workspace and charges credits twice.",
+			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, is never resent to a claiming connection, and is never dispatched after cancel, revoke, or intentional stop.",
+		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), or a stopped/cancelled run executes anyway.",
 	},
 	{
-		name: "InFlightOnLiveSocket",
+		name: "FencedZombieWrite",
 		promise:
-			"Every run in inFlight sits on the machine's currently open connection.",
-		harm: "A run left inFlight after its stream closed never enters grace or fails, deadlocking that agent's queue.",
+			"Once a newer lease_epoch is claimed or a rerun is requested, a stale epoch or pre-rerun result settlement never succeeds in renewing leases, recording steps, or settling the run.",
+		harm: "A zombie machine process overwrites or terminates a newer rerun with stale steps or a stale answer.",
 	},
 	{
-		name: "NoDroppedResult",
+		name: "NoDroppedLiveResult",
 		promise:
-			"While a sent run has neither settled nor been cancelled, hub.finish() never rejects its result POST with 404.",
-		harm: "Replying 404 discards a finished agent answer and reruns the prompt from scratch.",
+			"While a dispatched run on the current lease_epoch has neither finished, been cancelled, been marked for rerun, nor had its machine revoked, finishMachineRun never rejects its result POST with 404.",
+		harm: "Replying 404 makes the machine discard a completed agent reply and forces a rerun from scratch.",
 	},
 	{
-		name: "NoGhostAfterSettle",
+		name: "TerminalAndCancelHonored",
 		promise:
-			"Once a run's dispatch() Promise has settled or been cancelled, no entry for it remains in inFlight or held.",
-		harm: "A cancelled run put back into held triggers extra resume writes on reconnect and skews grace timers.",
+			"Once finished, a run never appends post-finish room recovery events; and once cancel_requested is committed before settlement, the run never settles as replied or failed (only cancelled).",
+		harm: "A cancelled run lands a reply, mutates shared context, or shows a failure/recovery card instead of cancelled; or post-finish events pollute the timeline.",
 	},
 	{
-		name: "NoStrandedHeldRun",
+		name: "NoStrandedRun",
 		promise:
-			"Every unsettled run in held has an armed expiry timer and is never left idle in held while the machine is ready.",
-		harm: "The run card stays stuck forever and blocks every later @mention of that agent until server restart.",
+			"Every unfinished run has a bounded exit path: leased runs have lease_expires_at and are not pinned undelivered by an open pull, waiting runs have grace_deadline and are not left un-rerunnable on a ready connection, and settling runs have grace_deadline or lease_expires_at.",
+		harm: "The run stays stuck forever and blocks every later @mention of that agent via per-agent FIFO ordering.",
 	},
 ] as const;
 
 export type InvariantName = (typeof invariants)[number]["name"];
 
 type ActionName =
-	| "DispatchFresh"
+	| "EnqueueRun"
+	| "OutboxDrainBegin"
+	| "OutboxDrainFinish"
 	| "AdoptStarted"
-	| "DispatchStep"
-	| "DispatchResumeOk"
-	| "DispatchResumeFail"
-	| "Connect"
-	| "Disconnect"
-	| "ClaimAlive"
-	| "ClaimResumeOk"
-	| "ClaimResumeFail"
-	| "ClaimExited"
-	| "ReportReady"
-	| "ReportNotReady"
-	| "RedispatchResumeOk"
-	| "RedispatchResumeFail"
-	| "FinishRun"
-	| "ExpireGrace"
-	| "CancelRun"
+	| "PullRegisterBegin"
+	| "PullHeartbeatBegin"
+	| "HeartbeatApply"
+	| "HeartbeatAppendResumed"
+	| "LegacyConnect"
+	| "LegacyClaimBegin"
+	| "LegacyReportProgramsBegin"
+	| "LegacyTouch"
+	| "ClosePull"
+	| "PullClaim"
+	| "PullBuildStart"
+	| "PullDispatch"
+	| "PullAbortBeforeDispatch"
+	| "DisconnectBegin"
+	| "DisconnectApply"
+	| "JobExitsOnMachine"
+	| "RecordSteps"
+	| "FinishBegin"
+	| "FinishApply"
+	| "TickLeaseTtl"
+	| "TickGrace"
+	| "ReconcileBegin"
+	| "ReconcileApply"
+	| "CancelRunBegin"
+	| "CancelRunSettle"
 	| "StopLocalMachine"
 	| "RevokeMachine";
 
+type TlcStateVars = {
+	mMode: "pull" | "legacy";
+	nextConn: number;
+	mConn: number;
+	mProg: "none" | "ready" | "not_ready";
+	mIntentional: boolean;
+	mRevoked: boolean;
+	openPullConn: number;
+	outboxState: string;
+	rStatus: string;
+	rHolder: number;
+	rEpoch: number;
+	rCancelReq: boolean;
+	rStarted: boolean;
+	rDispatched: boolean;
+	rReranPending: boolean;
+	pullPhase: string;
+	pullConn: number;
+	hbPhase: string;
+	hbConn: number;
+	hbRepEpoch: number;
+	discPhase: string;
+	discConn: number;
+	finPhase: string;
+	finConn: number;
+	finEpoch: number;
+	sweepPhase: string;
+	connHasJob: readonly ("none" | "alive" | "exited")[];
+	connJobEpoch: readonly number[];
+	violation: string;
+};
+
+type TraceStep = {
+	action: ActionName;
+	from: TlcStateVars;
+	to: TlcStateVars;
+};
+
 const usage = `Usage: node .claude/skills/verify-machine-hub/scripts/check-machine-hub.ts [--only <Invariant>] [--json] [--help]
 
-Checks Pupa's MachineHub concurrency invariants (src/server/machines.ts):
+Checks Pupa's DurableRunCoordinator remote-machine concurrency invariants
+(src/server/durable-runs.ts + src/server/store.ts):
   1. Checks git diff from sync commit ${syncCommit.slice(0, 7)} on covered files.
-  2. Model-checks MachineHub.tla with pinned TLC 1.7.4 across all 6 invariants.
-  3. Replays every TLC counterexample against the real createMachineHub and runs
-     a bounded systematic interleaving sweep on the live TypeScript code.
+  2. Model-checks DurableRunCoordinator.tla with pinned TLC 1.7.4 across all 6 invariants.
+  3. Replays every TLC counterexample and curated regression traces directly against
+     the real createDurableRunCoordinator + openSqliteStore + openRooms.
 `;
+
+const silentLog: Logger = {
+	info: () => {},
+	warn: () => {},
+	error: () => {},
+};
 
 const runCmd = async (
 	file: string,
@@ -165,18 +244,101 @@ const resolveTlc = async (): Promise<{ java: string; jar: string }> => {
 
 type TlcVerdict =
 	| { ok: true; distinctStates: number }
-	| { ok: false; broken: InvariantName; trace: ActionName[] };
+	| {
+			ok: false;
+			broken: InvariantName;
+			steps: TraceStep[];
+			distinctStates: number;
+	  };
 
-const parseActionTrace = (stdout: string): ActionName[] => {
-	const actions: ActionName[] = [];
-	const pattern = /^State \d+: <(\w+) line \d+,/gm;
-	for (const match of stdout.matchAll(pattern)) {
-		const action = match[1];
-		if (action !== undefined && action !== "Done") {
-			actions.push(action as ActionName);
-		}
+const parseStringVar = (block: string, name: string, fallback = "none") =>
+	block.match(new RegExp(`/\\\\ ${name} = "([^"]*)"`))?.[1] ?? fallback;
+
+const parseBoolVar = (block: string, name: string) =>
+	block.match(new RegExp(`/\\\\ ${name} = (TRUE|FALSE)`))?.[1] === "TRUE";
+
+const parseIntVar = (block: string, name: string) => {
+	const raw = block.match(new RegExp(`/\\\\ ${name} = (-?\\d+)`))?.[1];
+	return raw === undefined ? 0 : Number(raw);
+};
+
+const parseTupleStrings = (block: string, name: string) => {
+	const raw = block.match(new RegExp(`/\\\\ ${name} = <<([^>]*)>>`))?.[1];
+	if (raw === undefined) return ["none", "none"] as const;
+	return [...raw.matchAll(/"([^"]*)"/g)].map(
+		(m) => (m[1] ?? "none") as "none" | "alive" | "exited",
+	);
+};
+
+const parseTupleInts = (block: string, name: string) => {
+	const raw = block.match(new RegExp(`/\\\\ ${name} = <<([^>]*)>>`))?.[1];
+	if (raw === undefined) return [0, 0];
+	return raw
+		.split(",")
+		.map((part) => Number(part.trim()))
+		.filter((n) => !Number.isNaN(n));
+};
+
+const parseStateBlock = (block: string): TlcStateVars => ({
+	mMode: parseStringVar(block, "mMode", "pull") as "pull" | "legacy",
+	nextConn: parseIntVar(block, "nextConn"),
+	mConn: parseIntVar(block, "mConn"),
+	mProg: parseStringVar(block, "mProg", "none") as
+		| "none"
+		| "ready"
+		| "not_ready",
+	mIntentional: parseBoolVar(block, "mIntentional"),
+	mRevoked: parseBoolVar(block, "mRevoked"),
+	openPullConn: parseIntVar(block, "openPullConn"),
+	outboxState: parseStringVar(block, "outboxState"),
+	rStatus: parseStringVar(block, "rStatus"),
+	rHolder: parseIntVar(block, "rHolder"),
+	rEpoch: parseIntVar(block, "rEpoch"),
+	rCancelReq: parseBoolVar(block, "rCancelReq"),
+	rStarted: parseBoolVar(block, "rStarted"),
+	rDispatched: parseBoolVar(block, "rDispatched"),
+	rReranPending: parseBoolVar(block, "rReranPending"),
+	pullPhase: parseStringVar(block, "pullPhase"),
+	pullConn: parseIntVar(block, "pullConn"),
+	hbPhase: parseStringVar(block, "hbPhase"),
+	hbConn: parseIntVar(block, "hbConn"),
+	hbRepEpoch: parseIntVar(block, "hbRepEpoch"),
+	discPhase: parseStringVar(block, "discPhase"),
+	discConn: parseIntVar(block, "discConn"),
+	finPhase: parseStringVar(block, "finPhase"),
+	finConn: parseIntVar(block, "finConn"),
+	finEpoch: parseIntVar(block, "finEpoch"),
+	sweepPhase: parseStringVar(block, "sweepPhase"),
+	connHasJob: parseTupleStrings(block, "connHasJob"),
+	connJobEpoch: parseTupleInts(block, "connJobEpoch"),
+	violation: parseStringVar(block, "violation"),
+});
+
+const parseTlcTrace = (stdout: string): TraceStep[] => {
+	const chunks = stdout.split(/^State \d+: /m).slice(1);
+	const states: { action: string; vars: TlcStateVars }[] = [];
+	for (const chunk of chunks) {
+		const headerEnd = chunk.indexOf("\n");
+		const header = headerEnd === -1 ? chunk : chunk.slice(0, headerEnd);
+		const body = headerEnd === -1 ? "" : chunk.slice(headerEnd + 1);
+		const actionMatch = header.match(/^<(\w+)/);
+		const action = actionMatch?.[1] ?? "Initial";
+		states.push({ action, vars: parseStateBlock(body) });
 	}
-	return actions;
+	const steps: TraceStep[] = [];
+	for (let i = 1; i < states.length; i += 1) {
+		const prev = states[i - 1];
+		const curr = states[i];
+		if (prev === undefined || curr === undefined || curr.action === "Done") {
+			continue;
+		}
+		steps.push({
+			action: curr.action as ActionName,
+			from: prev.vars,
+			to: curr.vars,
+		});
+	}
+	return steps;
 };
 
 const runTlcOnce = async (
@@ -184,17 +346,19 @@ const runTlcOnce = async (
 	jar: string,
 	activeInvariants: readonly InvariantName[],
 ): Promise<TlcVerdict> => {
-	const workDir = mkdtempSync(join(tmpdir(), "pupa-machine-hub-tlc-"));
+	const workDir = mkdtempSync(join(tmpdir(), "pupa-durable-coord-tlc-"));
 	try {
-		copyFileSync(specFile, join(workDir, "MachineHub.tla"));
+		copyFileSync(specFile, join(workDir, "DurableRunCoordinator.tla"));
 		const cfg = [
 			"INIT Init",
 			"NEXT Next",
-			"CONSTANT MaxConn = 3",
+			"CONSTANT MaxConn = 2",
+			"CONSTANT MaxEpoch = 2",
+			"CONSTANT MaxInflight = 2",
 			...activeInvariants.map((inv) => `INVARIANT ${inv}`),
 			"",
 		].join("\n");
-		writeFileSync(join(workDir, "MachineHub.cfg"), cfg);
+		writeFileSync(join(workDir, "DurableRunCoordinator.cfg"), cfg);
 		const res = await runCmd(
 			java,
 			[
@@ -208,52 +372,39 @@ const runTlcOnce = async (
 				"0",
 				"-cleanup",
 				"-config",
-				"MachineHub.cfg",
-				"MachineHub.tla",
+				"DurableRunCoordinator.cfg",
+				"DurableRunCoordinator.tla",
 			],
 			workDir,
 		);
 		const combined = `${res.stdout}\n${res.stderr}`;
+		const stateMatches = [
+			...combined.matchAll(/([\d,]+) distinct states found/g),
+		];
+		const lastStatesRaw = stateMatches.at(-1)?.[1]?.replaceAll(",", "");
+		const distinctStates = lastStatesRaw ? Number(lastStatesRaw) : 0;
 		const violated = combined.match(/^Error: Invariant (\w+) is violated\./m);
 		if (violated?.[1] !== undefined) {
 			return {
 				ok: false,
 				broken: violated[1] as InvariantName,
-				trace: parseActionTrace(combined),
+				steps: parseTlcTrace(combined),
+				distinctStates,
 			};
 		}
 		if (res.code !== 0) {
 			throw new Error(`TLC exited with code ${res.code}:\n${combined.trim()}`);
 		}
-		const statesMatch = combined.match(/(\d+) distinct states found/);
 		return {
 			ok: true,
-			distinctStates: statesMatch?.[1] ? Number(statesMatch[1]) : 0,
+			distinctStates,
 		};
 	} finally {
 		rmSync(workDir, { recursive: true, force: true });
 	}
 };
 
-type LinkRecord = {
-	index: number;
-	id: MachineConnectionId;
-	sent: MachineEvent[];
-	disconnect: () => void;
-	claimedThisConn: boolean;
-};
-
-type ResumeGate = PromiseWithResolvers<
-	{ prompt: string; systemPrompt: string } | undefined
->;
-
-const flushMicrotasks = async () => {
-	for (let i = 0; i < 8; i += 1) {
-		await Promise.resolve();
-	}
-};
-
-const unreadyReport = () => ({
+const unreadyReport = (): MachineProgramsReport["programs"] => ({
 	...readyReport(),
 	"claude-code": {
 		installed: false,
@@ -262,448 +413,1667 @@ const unreadyReport = () => ({
 	},
 });
 
-const replayTraceOnRealCode = async (
-	trace: readonly ActionName[],
-): Promise<{ broken: Set<InvariantName>; summary: string }> => {
-	const graceMs = 120_000;
-	const hub = createMachineHub({ graceMs, now: () => Date.now() });
-	const machineId = newId.machine();
-	const host = {
-		kind: "machine" as const,
-		machineId,
-		machineName: "笔记本",
-	};
-	const job = {
-		runId: newId.run(),
-		prompt: "hello",
-		systemPrompt: "",
-		workspaceDir: "/work/delivery",
-		agent: {
-			runner: "claude-code" as const,
-			model: "claude-haiku-5-5" as const,
-			permissions: defaultClaudePermissions,
-		},
-	};
-	const sink: RunSink = {
-		record: async () => {},
-		ended: Promise.resolve(),
-	};
-	const controller = new AbortController();
+const programsFor = (
+	prog: "none" | "ready" | "not_ready",
+): MachineProgramsReport["programs"] | undefined =>
+	prog === "ready"
+		? readyReport()
+		: prog === "not_ready"
+			? unreadyReport()
+			: undefined;
 
-	let dispatched = false;
-	let adoptedStarted = false;
-	let settled = false;
-	let outcome = "none";
-	let revoked = false;
-	let aborted = false;
-	let stopBeforeDisconnect = false;
-	let currentLink: LinkRecord | undefined;
-	const links: LinkRecord[] = [];
-	let reranResolvedCount = 0;
-	let claimedResent = false;
-	let resultDropped = false;
-	let claimedExited = false;
-
-	let dispatchResume: ResumeGate | undefined;
-	let redispatchResume: ResumeGate | undefined;
-	let claimResume: ResumeGate | undefined;
-
-	const everSent = () =>
-		adoptedStarted ||
-		links.some((l) => l.sent.some((event) => event.kind === "job"));
-
-	const totalJobsSent = () =>
-		(adoptedStarted ? 1 : 0) +
-		links.reduce(
-			(sum, l) => sum + l.sent.filter((event) => event.kind === "job").length,
-			0,
-		);
-
-	const broken = new Set<InvariantName>();
-
-	const attachSettlement = (promise: Promise<{ reply: string }>) => {
-		promise.then(
-			() => {
-				settled = true;
-				outcome = "replied";
-			},
-			(err: unknown) => {
-				settled = true;
-				outcome = err instanceof Error ? err.name : "rejected";
-			},
-		);
-	};
-
-	const observer = {
-		suspended: () => {},
-		resuming: (_interruptedMs: number, reran: boolean) => {
-			const gate: ResumeGate = Promise.withResolvers();
-			if (reran) {
-				redispatchResume = gate;
-			} else if (!everSent()) {
-				dispatchResume = gate;
-			} else {
-				claimResume = gate;
-			}
-			return gate.promise;
-		},
-	};
-
-	for (const action of trace) {
-		switch (action) {
-			case "DispatchFresh": {
-				dispatched = true;
-				attachSettlement(
-					hub.dispatch(host, job, sink, controller.signal, observer),
-				);
-				await flushMicrotasks();
-				break;
-			}
-			case "AdoptStarted": {
-				dispatched = true;
-				adoptedStarted = true;
-				const now = Date.now();
-				hub.noteGrace(machineId, now + graceMs);
-				attachSettlement(
-					hub.dispatch(host, job, sink, controller.signal, observer, {
-						kind: "started",
-						since: now,
-						deadline: now + graceMs,
-					}),
-				);
-				await flushMicrotasks();
-				break;
-			}
-			case "DispatchStep": {
-				await flushMicrotasks();
-				break;
-			}
-			case "DispatchResumeOk": {
-				dispatchResume?.resolve(undefined);
-				dispatchResume = undefined;
-				await flushMicrotasks();
-				break;
-			}
-			case "DispatchResumeFail": {
-				dispatchResume?.reject(new Error("dispatch resume failed"));
-				dispatchResume = undefined;
-				await flushMicrotasks();
-				break;
-			}
-			case "Connect": {
-				const id = newId.machineConnection();
-				const sent: MachineEvent[] = [];
-				const index = links.length + 1;
-				const record: LinkRecord = {
-					index,
-					id,
-					sent,
-					disconnect: () => {},
-					claimedThisConn: false,
-				};
-				record.disconnect = hub.connect(machineId, id, {
-					send: (event) => {
-						sent.push(event);
-						if (event.kind === "job" && record.claimedThisConn) {
-							claimedResent = true;
-						}
-					},
-					close: () => {},
-					abort: () => {},
-				});
-				links.push(record);
-				currentLink = record;
-				stopBeforeDisconnect = false;
-				await flushMicrotasks();
-				break;
-			}
-			case "Disconnect": {
-				const leaving = currentLink;
-				currentLink = undefined;
-				leaving?.disconnect();
-				await flushMicrotasks();
-				break;
-			}
-			case "ClaimAlive": {
-				if (currentLink !== undefined) {
-					const accepted = hub.claim(machineId, currentLink.id, [
-						{ runId: job.runId, phase: "alive" },
-					]);
-					if (accepted?.includes(job.runId)) {
-						currentLink.claimedThisConn = true;
-						claimedExited = false;
-					}
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "ClaimResumeOk": {
-				claimResume?.resolve(undefined);
-				claimResume = undefined;
-				await flushMicrotasks();
-				break;
-			}
-			case "ClaimResumeFail": {
-				claimResume?.reject(new Error("claim resume failed"));
-				claimResume = undefined;
-				await flushMicrotasks();
-				break;
-			}
-			case "ClaimExited": {
-				if (currentLink !== undefined) {
-					const accepted = hub.claim(machineId, currentLink.id, [
-						{ runId: job.runId, phase: "exited" },
-					]);
-					if (accepted?.includes(job.runId)) {
-						currentLink.claimedThisConn = true;
-						claimedExited = true;
-					}
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "ReportReady": {
-				if (currentLink !== undefined) {
-					hub.reportPrograms(machineId, currentLink.id, readyReport());
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "ReportNotReady": {
-				if (currentLink !== undefined) {
-					hub.reportPrograms(machineId, currentLink.id, unreadyReport());
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "RedispatchResumeOk": {
-				const targetConn = currentLink;
-				const beforeSent = totalJobsSent();
-				redispatchResume?.resolve({ prompt: "fresh", systemPrompt: "again" });
-				redispatchResume = undefined;
-				await flushMicrotasks();
-				if (totalJobsSent() > beforeSent && targetConn !== undefined) {
-					reranResolvedCount += 1;
-				}
-				break;
-			}
-			case "RedispatchResumeFail": {
-				redispatchResume?.reject(new Error("redispatch resume failed"));
-				redispatchResume = undefined;
-				await flushMicrotasks();
-				break;
-			}
-			case "FinishRun": {
-				const ok = await hub.finish(machineId, job.runId, {
-					kind: "replied",
-					reply: "ok",
-				});
-				if (!ok && everSent() && !settled && !aborted && !revoked) {
-					resultDropped = true;
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "ExpireGrace": {
-				mock.timers.tick(graceMs + 1);
-				await flushMicrotasks();
-				break;
-			}
-			case "CancelRun": {
-				aborted = true;
-				controller.abort();
-				await flushMicrotasks();
-				break;
-			}
-			case "StopLocalMachine": {
-				hub.markStopped(machineId);
-				stopBeforeDisconnect = true;
-				if (dispatched && !aborted && !settled) {
-					aborted = true;
-					controller.abort();
-				}
-				await flushMicrotasks();
-				break;
-			}
-			case "RevokeMachine": {
-				revoked = true;
-				currentLink = undefined;
-				hub.drop(machineId);
-				await flushMicrotasks();
-				break;
-			}
-			default: {
-				const _exhaustive: never = action;
-				return _exhaustive;
-			}
-		}
-
-		if (totalJobsSent() > 1 + reranResolvedCount || claimedResent) {
-			broken.add("NoDuplicateOrClaimedSend");
-		}
-		if (resultDropped) {
-			broken.add("NoDroppedResult");
-		}
+const flushAsync = async (turns = 16) => {
+	for (let i = 0; i < turns; i += 1) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
 	}
-
-	// Non-destructive and disposable end-of-trace checks on the real hub instance
-	if (settled) {
-		const stillOnMap = await hub.steps(machineId, job.runId, {
-			batch: 0,
-			steps: [],
-		});
-		if (stillOnMap) {
-			broken.add("NoGhostAfterSettle");
-		}
-	}
-
-	const midResume =
-		dispatchResume !== undefined || redispatchResume !== undefined;
-
-	if (dispatched && !settled && !midResume) {
-		if (currentLink !== undefined) {
-			const slotStatus = hub.status(machineId).programs["claude-code"].state;
-			const claimedFromHeld =
-				hub
-					.claim(machineId, currentLink.id, [
-						{ runId: job.runId, phase: "exited" },
-					])
-					?.includes(job.runId) ?? false;
-
-			if (claimedFromHeld && slotStatus === "ready" && !claimedExited) {
-				broken.add("NoStrandedHeldRun");
-			}
-
-			const sentBeforeAbort = currentLink.sent.filter(
-				(event) => event.kind === "cancel",
-			).length;
-			controller.abort();
-			await flushMicrotasks();
-			const sentCancelOnLive =
-				currentLink.sent.filter((event) => event.kind === "cancel").length >
-				sentBeforeAbort;
-
-			if (claimedFromHeld && sentCancelOnLive) {
-				broken.add("ExclusiveTracking");
-			}
-		} else {
-			// Offline with no open resume gate: advancing past graceMs must settle the run.
-			mock.timers.tick(graceMs + 1_000);
-			await flushMicrotasks();
-			if (!settled) {
-				if (stopBeforeDisconnect) {
-					broken.add("InFlightOnLiveSocket");
-				} else {
-					broken.add("NoStrandedHeldRun");
-				}
-			}
-		}
-	}
-
-	const snapshotSettled = settled;
-	const snapshotOutcome = outcome;
-
-	controller.abort();
-	dispatchResume?.resolve(undefined);
-	redispatchResume?.resolve(undefined);
-	claimResume?.resolve(undefined);
-	await flushMicrotasks();
-
-	return {
-		broken,
-		summary: `settled=${snapshotSettled}(${snapshotOutcome}), jobsSent=${totalJobsSent()}, reran=${reranResolvedCount}, droppedResult=${resultDropped}`,
-	};
 };
 
-// Systematic real-code suite covering the core action combinations directly on
-// src/server/machines.ts so an unmodeled edit in machines.ts is caught even before
-// MachineHub.tla is updated.
-const curatedRealCodeTraces: readonly {
+type PauseGate = {
+	reached: Promise<void>;
+	markReached: () => void;
+	release: () => void;
+	wait: Promise<void>;
+	hit: boolean;
+};
+
+const newGate = (): PauseGate => {
+	const r = Promise.withResolvers<void>();
+	const w = Promise.withResolvers<void>();
+	const gate: PauseGate = {
+		reached: r.promise,
+		markReached: () => {
+			gate.hit = true;
+			r.resolve();
+		},
+		release: () => w.resolve(),
+		wait: w.promise,
+		hit: false,
+	};
+	return gate;
+};
+
+type ScopeKind = "outbox" | "hb" | "pull" | "disc" | "fin" | "cancel" | "sweep";
+
+type ScopeContext = {
+	kind: ScopeKind;
+	preGate?: PauseGate;
+	postGate?: PauseGate;
+};
+
+const gateScope = new AsyncLocalStorage<ScopeContext>();
+
+const wrapStoreWithGates = (rawStore: Store): Store =>
+	new Proxy(rawStore, {
+		get(target, prop, receiver) {
+			if (
+				prop === "renewDurableRunLease" ||
+				prop === "releaseDroppedMachineRun"
+			) {
+				return async (...args: unknown[]) => {
+					const ctx = gateScope.getStore();
+					if (
+						ctx !== undefined &&
+						ctx.preGate !== undefined &&
+						!ctx.preGate.hit &&
+						(ctx.kind === "hb" ||
+							ctx.kind === "disc" ||
+							ctx.kind === "outbox" ||
+							ctx.kind === "sweep")
+					) {
+						ctx.preGate.markReached();
+						await ctx.preGate.wait;
+					}
+					const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
+					return fn.apply(target, args);
+				};
+			}
+			const value = Reflect.get(target, prop, receiver);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+
+const wrapRoomsWithGates = (rawRooms: Rooms): Rooms =>
+	new Proxy(rawRooms, {
+		get(target, prop, receiver) {
+			if (prop === "withRoom") {
+				return async (...args: unknown[]) => {
+					const ctx = gateScope.getStore();
+					if (
+						ctx !== undefined &&
+						ctx.preGate !== undefined &&
+						!ctx.preGate.hit
+					) {
+						if (
+							ctx.kind === "pull" ||
+							ctx.kind === "fin" ||
+							ctx.kind === "cancel" ||
+							ctx.kind === "outbox" ||
+							ctx.kind === "sweep" ||
+							ctx.kind === "hb" ||
+							ctx.kind === "disc"
+						) {
+							ctx.preGate.markReached();
+							await ctx.preGate.wait;
+						}
+					}
+					const result = await (
+						target.withRoom as (...a: unknown[]) => Promise<unknown>
+					)(...args);
+					if (
+						ctx !== undefined &&
+						ctx.postGate !== undefined &&
+						!ctx.postGate.hit &&
+						ctx.kind === "pull"
+					) {
+						ctx.postGate.markReached();
+						await ctx.postGate.wait;
+					}
+					return result;
+				};
+			}
+			const value = Reflect.get(target, prop, receiver);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+
+type ConnRecord = {
+	index: number;
+	id: MachineConnectionId;
+	claimed: boolean;
+	legacyDisconnect?: () => Promise<void>;
+	legacyEvents: MachineEvent[];
+	openPullAbort?: AbortController;
+	openPullPromise?: Promise<unknown>;
+};
+
+const replayTraceOnRealCode = async (
+	steps: readonly TraceStep[],
+): Promise<{ broken: Set<InvariantName>; summary: string }> => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-durable-replay-"));
+	const graceMs = 10_000;
+	let clock = Date.parse("2026-12-03T00:00:00.000Z");
+
+	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const store = wrapStoreWithGates(rawStore);
+	const eventStream = createLocalEventStream({ store: rawStore });
+	const objectStore = createDirectoryObjectStore({ dataDir: dir });
+
+	const makeRoomsAndCoord = async (reconcileStartup: boolean) => {
+		const rawRooms = await openRooms({
+			dataDir: dir,
+			store: rawStore,
+			log: silentLog,
+			eventStream,
+			holderId: "replay_gateway",
+			graceMs,
+			idleEvictMs: 0,
+			evictSweepMs: 0,
+			reconcileStartup,
+			now: () => clock,
+		});
+		const rooms = wrapRoomsWithGates(rawRooms);
+		const coordinator = createDurableRunCoordinator({
+			store,
+			rooms,
+			eventStream,
+			objectStore,
+			runners: { "claude-code": async () => ({ reply: "unused" }) },
+			log: silentLog,
+			role: "control",
+			graceMs,
+			heartbeatMs: 25_000,
+			now: () => clock,
+		});
+		await coordinator.ready();
+		return { rawRooms, rooms, coordinator };
+	};
+
+	const user: User = {
+		id: newId.user(),
+		email: Email.parse("verify@example.com"),
+		displayName: "Verifier",
+		isAdmin: true,
+	};
+	await rawStore.insertUser(
+		{ user, passwordHash: "unused" },
+		new Date(clock).toISOString(),
+	);
+	const machineId: MachineId = newId.machine();
+	const machineName = "Verify-Box";
+	await rawStore.insertMachine(
+		{
+			id: machineId,
+			ownerId: user.id,
+			name: machineName,
+			createdAt: new Date(clock).toISOString(),
+		},
+		`hash_${machineId}`,
+	);
+
+	let { rawRooms, coordinator } = await makeRoomsAndCoord(false);
+	const created = await rawRooms.create(user, {
+		title: "Verification delivery",
+		brief: "",
+		workspaceDir: null,
+	});
+	if (!created.ok) throw new Error("Failed to create verification delivery");
+	const deliveryId = created.delivery.id;
+	const agentId: MemberId = newId.member();
+	const msgId = newId.message();
+	const runId: RunId = newId.run();
+	await rawRooms.withRoom(deliveryId, async (room) => {
+		await room.append([
+			{
+				kind: "member.joined",
+				member: {
+					id: agentId,
+					kind: "agent",
+					handle: Handle.parse("claude"),
+					displayName: "Claude",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: { kind: "machine", machineId, machineName },
+					},
+				},
+			},
+		]);
+	});
+
+	const broken = new Set<InvariantName>();
+	const conns = new Map<number, ConnRecord>();
+	const connJobState = new Map<
+		number,
+		{ phase: "alive" | "exited"; epoch: number }
+	>();
+
+	let dispatchCount = 0;
+	let authorizedReruns = 0;
+	let sawReranPending = false;
+	let sawCancelRequested = false;
+	let sawFinished = false;
+	let lastDispatchedRunEpoch = 0;
+
+	const inflight: {
+		outbox?: { gate: PauseGate; promise: Promise<unknown> };
+		hb?: {
+			ctx: ScopeContext;
+			preGate: PauseGate;
+			resumedGate?: PauseGate;
+			connIndex: number;
+			phase: string;
+			promise: Promise<unknown>;
+		};
+		pull?: {
+			preGate: PauseGate;
+			postGate: PauseGate;
+			connIndex: number;
+			abort: AbortController;
+			promise: Promise<unknown>;
+		};
+		disc?: {
+			gate: PauseGate;
+			connIndex: number;
+			promise: Promise<unknown>;
+		};
+		fin?: {
+			gate: PauseGate;
+			connIndex: number;
+			origEpoch: number;
+			sentEpoch: number | undefined;
+			promise: Promise<boolean>;
+		};
+		cancel?: { gate: PauseGate; promise: Promise<unknown> };
+		sweep?: { gate: PauseGate; promise: Promise<unknown> };
+	} = {};
+
+	const allBackground = new Set<Promise<unknown>>();
+	const track = <T>(p: Promise<T>): Promise<T> => {
+		const wrapped = p.catch(() => undefined);
+		allBackground.add(wrapped);
+		return p;
+	};
+
+	const ensureConn = (idx: number): ConnRecord => {
+		let rec = conns.get(idx);
+		if (rec === undefined) {
+			rec = {
+				index: idx,
+				id: newId.machineConnection(),
+				claimed: false,
+				legacyEvents: [],
+			};
+			conns.set(idx, rec);
+		}
+		return rec;
+	};
+
+	const openBackgroundPull = (rec: ConnRecord) => {
+		rec.openPullAbort?.abort();
+		const abort = new AbortController();
+		rec.openPullAbort = abort;
+		rec.openPullPromise = track(
+			coordinator.pullMachineJobs(
+				machineId,
+				machineName,
+				{ connectionId: rec.id, freeSlots: 0, waitMs: 60_000 },
+				{ signal: abort.signal },
+			),
+		);
+	};
+
+	const checkDbInvariants = async (mMode: "pull" | "legacy") => {
+		const run = await rawStore.durableRun(runId);
+		const mState = await rawStore.machineState(machineId);
+		if (run !== undefined) {
+			if (run.reranPending && !sawReranPending) {
+				sawReranPending = true;
+				authorizedReruns += 1;
+			} else if (!run.reranPending) {
+				sawReranPending = false;
+			}
+			if (run.cancelRequested && run.status !== "finished") {
+				sawCancelRequested = true;
+			}
+			if (run.status === "finished") {
+				sawFinished = true;
+			} else if (sawFinished) {
+				broken.add("TerminalAndCancelHonored");
+			}
+			if (run.status === "leased") {
+				const validHolder =
+					run.leaseHolder !== null &&
+					run.leaseHolder !== "adopted" &&
+					run.leaseExpiresAt !== null;
+				if (!validHolder) broken.add("ValidLeaseOwnership");
+				if (run.leaseExpiresAt === null) broken.add("NoStrandedRun");
+			}
+			if (run.status === "waiting" && run.graceDeadline === null) {
+				broken.add("NoStrandedRun");
+			}
+			if (
+				run.status === "settling" &&
+				run.graceDeadline === null &&
+				run.leaseExpiresAt === null
+			) {
+				broken.add("NoStrandedRun");
+			}
+			if (
+				mMode === "pull" &&
+				run.status === "leased" &&
+				inflight.pull === undefined &&
+				run.startedAt !== null &&
+				run.dispatchedAt === null &&
+				mState?.connectionId === run.leaseHolder
+			) {
+				const holderRec = [...conns.values()].find(
+					(c) => c.id === run.leaseHolder,
+				);
+				if (
+					holderRec !== undefined &&
+					!connJobState.has(holderRec.index) &&
+					holderRec.openPullAbort !== undefined &&
+					!holderRec.openPullAbort.signal.aborted
+				) {
+					broken.add("NoStrandedRun");
+				}
+			}
+			if (
+				run.status === "waiting" &&
+				run.startedAt !== null &&
+				!run.reranPending &&
+				mState !== undefined &&
+				!mState.intentionalStop &&
+				mState.connectionId !== null &&
+				mState.programs?.["claude-code"].installed &&
+				mState.programs["claude-code"].loggedIn &&
+				mState.connectionId === run.leaseHolder &&
+				inflight.hb === undefined &&
+				inflight.disc === undefined
+			) {
+				const holderRec = [...conns.values()].find(
+					(c) => c.id === mState.connectionId,
+				);
+				if (
+					mMode === "legacy" ||
+					(holderRec !== undefined && !connJobState.has(holderRec.index))
+				) {
+					broken.add("NoStrandedRun");
+				}
+			}
+		}
+
+		const events = await rawStore.eventsAfter(deliveryId, 0);
+		let finishedIndex = -1;
+		for (let i = 0; i < events.length; i += 1) {
+			const ev = events[i];
+			if (ev === undefined) continue;
+			if (ev.kind === "run.finished" && ev.runId === runId) {
+				if (finishedIndex === -1) {
+					finishedIndex = i;
+					if (sawCancelRequested && ev.outcome.kind !== "cancelled") {
+						broken.add("TerminalAndCancelHonored");
+					}
+				} else {
+					broken.add("TerminalAndCancelHonored");
+				}
+			} else if (
+				finishedIndex !== -1 &&
+				"runId" in ev &&
+				ev.runId === runId &&
+				(ev.kind === "run.recovering" ||
+					ev.kind === "run.resumed" ||
+					ev.kind === "run.started" ||
+					ev.kind === "run.waiting")
+			) {
+				broken.add("TerminalAndCancelHonored");
+			}
+		}
+
+		if (dispatchCount > 1 + authorizedReruns) {
+			broken.add("NoDuplicateOrUnauthorizedDispatch");
+		}
+	};
+
+	const mode: "pull" | "legacy" = steps[0]?.from.mMode ?? "pull";
+
+	try {
+		for (const step of steps) {
+			const { action, from, to } = step;
+			switch (action) {
+				case "EnqueueRun": {
+					await rawRooms.withRoom(deliveryId, async (room) => {
+						const owner = room.state().members.find((m) => m.kind === "human");
+						if (owner === undefined) throw new Error("missing owner");
+						await room.append([
+							{
+								kind: "message.posted",
+								message: {
+									id: msgId,
+									authorId: owner.id,
+									body: "@claude do task",
+									mentions: [agentId],
+								},
+							},
+							{
+								kind: "run.queued",
+								run: { id: runId, agentId, triggerMessageId: msgId },
+							},
+						]);
+					});
+					break;
+				}
+				case "AdoptStarted": {
+					const startedIso = new Date(clock).toISOString();
+					await rawStore.touchMachine(machineId, startedIso);
+					await rawRooms.withRoom(deliveryId, async (room) => {
+						const owner = room.state().members.find((m) => m.kind === "human");
+						if (owner === undefined) throw new Error("missing owner");
+						await room.append([
+							{
+								kind: "message.posted",
+								message: {
+									id: msgId,
+									authorId: owner.id,
+									body: "@claude adopted task",
+									mentions: [agentId],
+								},
+							},
+							{
+								kind: "run.queued",
+								run: { id: runId, agentId, triggerMessageId: msgId },
+							},
+							{ kind: "run.started", runId },
+						]);
+					});
+					await coordinator.shutdown();
+					await rawRooms.close();
+					({ rawRooms, coordinator } = await makeRoomsAndCoord(true));
+					dispatchCount = 1;
+					break;
+				}
+				case "OutboxDrainBegin": {
+					const gate = newGate();
+					const ctx: ScopeContext = { kind: "outbox", preGate: gate };
+					const promise = track(
+						gateScope.run(ctx, () => coordinator.drainOutboxOnce()),
+					);
+					await flushAsync();
+					if (
+						to.outboxState === "processing_revoked" ||
+						to.outboxState === "processing_waiting" ||
+						to.outboxState === "processing_offline"
+					) {
+						inflight.outbox = { gate, promise };
+					} else {
+						gate.release();
+						await promise;
+					}
+					break;
+				}
+				case "OutboxDrainFinish": {
+					const item = inflight.outbox;
+					inflight.outbox = undefined;
+					if (item !== undefined) {
+						item.gate.release();
+						await item.promise;
+					}
+					break;
+				}
+				case "PullRegisterBegin": {
+					const cIdx = to.nextConn;
+					const rec = ensureConn(cIdx);
+					const prog = programsFor(to.mProg);
+					const carried = to.connHasJob[cIdx - 1];
+					const repEpoch = to.connJobEpoch[cIdx - 1] ?? 0;
+					const runs =
+						carried === "alive" || carried === "exited"
+							? [{ runId, epoch: repEpoch, phase: carried }]
+							: [];
+					if (carried === "alive" || carried === "exited") {
+						connJobState.clear();
+						connJobState.set(cIdx, { phase: carried, epoch: repEpoch });
+					}
+					const preGate = newGate();
+					const ctx: ScopeContext = { kind: "hb", preGate };
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.heartbeatMachine(machineId, {
+								connectionId: rec.id,
+								register: true,
+								contractVersion: String(contractVersion.machine),
+								...(prog === undefined ? {} : { programs: prog }),
+								runs,
+							}),
+						),
+					);
+					await flushAsync();
+					if (to.hbPhase !== "none") {
+						inflight.hb = {
+							ctx,
+							preGate,
+							connIndex: cIdx,
+							phase: to.hbPhase,
+							promise,
+						};
+					} else {
+						preGate.release();
+						await promise;
+					}
+					if (to.openPullConn === cIdx) {
+						openBackgroundPull(rec);
+						await flushAsync();
+					}
+					break;
+				}
+				case "PullHeartbeatBegin": {
+					const cIdx = to.mConn;
+					const rec = ensureConn(cIdx);
+					const beforeMachine = await rawStore.machineState(machineId);
+					const wasIntentionalStop =
+						beforeMachine?.connectionId === null &&
+						beforeMachine.intentionalStop === true;
+					const prog =
+						from.mProg === "none" && to.mProg !== "none"
+							? programsFor(to.mProg)
+							: undefined;
+					const jobOnConn = connJobState.get(cIdx);
+					const runs =
+						jobOnConn !== undefined
+							? [{ runId, epoch: jobOnConn.epoch, phase: jobOnConn.phase }]
+							: [];
+					if (to.hbPhase === "omit_drop") {
+						clock += Math.floor((coordinator.machineLeaseTtlMs * 2) / 3) + 10;
+					}
+					const preGate = newGate();
+					const ctx: ScopeContext = { kind: "hb", preGate };
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.heartbeatMachine(machineId, {
+								connectionId: rec.id,
+								register: false,
+								...(prog === undefined ? {} : { programs: prog }),
+								runs,
+							}),
+						),
+					);
+					await flushAsync();
+					const afterMachine = await rawStore.machineState(machineId);
+					if (
+						wasIntentionalStop &&
+						afterMachine?.connectionId === rec.id &&
+						!afterMachine.intentionalStop
+					) {
+						broken.add("ValidLeaseOwnership");
+					}
+					if (to.hbPhase !== "none") {
+						inflight.hb = {
+							ctx,
+							preGate,
+							connIndex: cIdx,
+							phase: to.hbPhase,
+							promise,
+						};
+					} else {
+						preGate.release();
+						await promise;
+					}
+					break;
+				}
+				case "HeartbeatApply": {
+					const item = inflight.hb;
+					if (item !== undefined) {
+						const runBefore = await rawStore.durableRun(runId);
+						if (to.hbPhase === "alive_append_resumed") {
+							const resumedGate = newGate();
+							item.resumedGate = resumedGate;
+							item.ctx.preGate = resumedGate;
+							item.preGate.release();
+							await flushAsync();
+							if (
+								item.phase === "alive" ||
+								item.phase === "legacy_alive" ||
+								item.phase === "exited" ||
+								item.phase === "legacy_exited"
+							) {
+								const runAfter = await rawStore.durableRun(runId);
+								if (
+									runAfter !== undefined &&
+									(runAfter.status === "leased" ||
+										runAfter.status === "settling") &&
+									runAfter.leaseHolder === ensureConn(item.connIndex).id
+								) {
+									ensureConn(item.connIndex).claimed = true;
+								}
+							}
+						} else {
+							item.preGate.release();
+							await item.promise;
+							inflight.hb = undefined;
+							const runAfter = await rawStore.durableRun(runId);
+							if (
+								(item.phase === "alive" ||
+									item.phase === "legacy_alive" ||
+									item.phase === "exited" ||
+									item.phase === "legacy_exited") &&
+								runAfter !== undefined &&
+								(runAfter.status === "leased" ||
+									runAfter.status === "settling") &&
+								runAfter.leaseHolder === ensureConn(item.connIndex).id
+							) {
+								ensureConn(item.connIndex).claimed = true;
+							}
+							if (
+								item.phase === "omit_drop" &&
+								runBefore?.status === "leased" &&
+								runAfter?.status === "queued"
+							) {
+								authorizedReruns += 1;
+							}
+						}
+					}
+					break;
+				}
+				case "HeartbeatAppendResumed": {
+					const item = inflight.hb;
+					if (item !== undefined) {
+						item.resumedGate?.release();
+						await item.promise;
+						inflight.hb = undefined;
+					}
+					break;
+				}
+				case "LegacyConnect": {
+					const cIdx = to.nextConn;
+					const rec = ensureConn(cIdx);
+					rec.legacyDisconnect = await coordinator.connectLegacyStream(
+						machineId,
+						machineName,
+						rec.id,
+						{
+							send: (event) => {
+								rec.legacyEvents.push(event);
+								if (event.kind === "job") {
+									dispatchCount += 1;
+									lastDispatchedRunEpoch = event.job.epoch ?? 0;
+									connJobState.set(cIdx, {
+										phase: "alive",
+										epoch: event.job.epoch ?? 0,
+									});
+									if (rec.claimed) {
+										broken.add("NoDuplicateOrUnauthorizedDispatch");
+									}
+								}
+							},
+							close: () => {},
+							abort: () => {},
+						},
+						version("1.9.0"),
+					);
+					await flushAsync();
+					break;
+				}
+				case "LegacyClaimBegin": {
+					const cIdx = to.hbConn;
+					const rec = ensureConn(cIdx);
+					const phase: "alive" | "exited" =
+						to.hbPhase === "legacy_exited" ? "exited" : "alive";
+					const ep = to.connJobEpoch[cIdx - 1] ?? 0;
+					connJobState.clear();
+					connJobState.set(cIdx, { phase, epoch: ep });
+					const preGate = newGate();
+					const ctx: ScopeContext = { kind: "hb", preGate };
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.claimLegacyHeld(machineId, rec.id, [
+								{ runId, phase },
+							]),
+						),
+					);
+					await flushAsync();
+					inflight.hb = {
+						ctx,
+						preGate,
+						connIndex: cIdx,
+						phase: to.hbPhase,
+						promise,
+					};
+					break;
+				}
+				case "LegacyReportProgramsBegin": {
+					const cIdx = to.mConn;
+					const rec = ensureConn(cIdx);
+					const prog = programsFor(to.mProg) ?? readyReport();
+					const preGate = newGate();
+					const ctx: ScopeContext = { kind: "hb", preGate };
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.reportLegacyPrograms(machineId, rec.id, prog),
+						),
+					);
+					await flushAsync();
+					if (to.hbPhase !== "none") {
+						inflight.hb = {
+							ctx,
+							preGate,
+							connIndex: cIdx,
+							phase: to.hbPhase,
+							promise,
+						};
+					} else {
+						preGate.release();
+						await promise;
+					}
+					break;
+				}
+				case "LegacyTouch": {
+					const rec = ensureConn(to.mConn);
+					await coordinator.touchLegacyStream(machineId, rec.id);
+					break;
+				}
+				case "ClosePull": {
+					const rec = ensureConn(from.openPullConn);
+					rec.openPullAbort?.abort();
+					rec.openPullAbort = undefined;
+					await flushAsync();
+					break;
+				}
+				case "PullClaim": {
+					const cIdx = to.pullConn !== 0 ? to.pullConn : to.mConn;
+					const rec = ensureConn(cIdx);
+					if (mode === "legacy") {
+						// Legacy pump runs inside reportLegacyPrograms; if still claimable, trigger a pull directly on the same claim path
+						const preGate = newGate();
+						const postGate = newGate();
+						const abort = new AbortController();
+						const ctx: ScopeContext = { kind: "pull", preGate, postGate };
+						const promise = track(
+							gateScope.run(ctx, () =>
+								coordinator.pullMachineJobs(
+									machineId,
+									machineName,
+									{ connectionId: rec.id, freeSlots: 1, waitMs: 0 },
+									{ signal: abort.signal },
+								),
+							),
+						);
+						await flushAsync();
+						if (to.pullPhase === "claimed") {
+							inflight.pull = {
+								preGate,
+								postGate,
+								connIndex: cIdx,
+								abort,
+								promise,
+							};
+						} else {
+							preGate.release();
+							postGate.release();
+							await promise;
+						}
+					} else {
+						const preGate = newGate();
+						const postGate = newGate();
+						const abort = new AbortController();
+						const ctx: ScopeContext = { kind: "pull", preGate, postGate };
+						const promise = track(
+							gateScope.run(ctx, () =>
+								coordinator.pullMachineJobs(
+									machineId,
+									machineName,
+									{ connectionId: rec.id, freeSlots: 1, waitMs: 0 },
+									{ signal: abort.signal },
+								),
+							),
+						);
+						await flushAsync();
+						if (to.pullPhase === "claimed") {
+							inflight.pull = {
+								preGate,
+								postGate,
+								connIndex: cIdx,
+								abort,
+								promise,
+							};
+						} else {
+							preGate.release();
+							postGate.release();
+							await promise;
+						}
+					}
+					break;
+				}
+				case "PullBuildStart": {
+					const item = inflight.pull;
+					if (item !== undefined) {
+						item.preGate.release();
+						await flushAsync();
+						if (to.pullPhase === "none") {
+							item.postGate.release();
+							const res = (await item.promise) as
+								| { jobs: MachineJob[] }
+								| undefined;
+							inflight.pull = undefined;
+							if (res !== undefined && res.jobs.length > 0) {
+								const job = res.jobs[0];
+								if (job !== undefined) {
+									const rec = ensureConn(item.connIndex);
+									dispatchCount += 1;
+									lastDispatchedRunEpoch = job.epoch ?? 0;
+									connJobState.set(item.connIndex, {
+										phase: "alive",
+										epoch: job.epoch ?? 0,
+									});
+									if (rec.claimed) {
+										broken.add("NoDuplicateOrUnauthorizedDispatch");
+									}
+								}
+							}
+						}
+					}
+					break;
+				}
+				case "PullDispatch": {
+					const item = inflight.pull;
+					if (item !== undefined) {
+						item.postGate.release();
+						const res = (await item.promise) as
+							| { jobs: MachineJob[] }
+							| undefined;
+						inflight.pull = undefined;
+						if (res !== undefined && res.jobs.length > 0) {
+							const job = res.jobs[0];
+							if (job !== undefined) {
+								const rec = ensureConn(item.connIndex);
+								dispatchCount += 1;
+								lastDispatchedRunEpoch = job.epoch ?? 0;
+								connJobState.set(item.connIndex, {
+									phase: "alive",
+									epoch: job.epoch ?? 0,
+								});
+								if (rec.claimed) {
+									broken.add("NoDuplicateOrUnauthorizedDispatch");
+								}
+							}
+						}
+					}
+					break;
+				}
+				case "PullAbortBeforeDispatch": {
+					const item = inflight.pull;
+					if (item !== undefined) {
+						item.abort.abort();
+						item.postGate.release();
+						await item.promise;
+						inflight.pull = undefined;
+					}
+					break;
+				}
+				case "DisconnectBegin": {
+					const cIdx = from.mConn;
+					const rec = ensureConn(cIdx);
+					const gate = newGate();
+					const ctx: ScopeContext = { kind: "disc", preGate: gate };
+					let promise: Promise<unknown>;
+					if (mode === "legacy" && rec.legacyDisconnect !== undefined) {
+						const disc = rec.legacyDisconnect;
+						rec.legacyDisconnect = undefined;
+						promise = track(gateScope.run(ctx, () => disc()));
+					} else {
+						// Abort a long-poll pull inside the disc gate scope so disconnectOnClientAbort pauses at renewDurableRunLease
+						const abort = new AbortController();
+						rec.openPullAbort?.abort();
+						rec.openPullAbort = undefined;
+						promise = track(
+							gateScope.run(ctx, () =>
+								coordinator.pullMachineJobs(
+									machineId,
+									machineName,
+									{ connectionId: rec.id, freeSlots: 0, waitMs: 60_000 },
+									{ signal: abort.signal },
+								),
+							),
+						);
+						await flushAsync();
+						abort.abort();
+					}
+					await flushAsync();
+					if (to.discPhase !== "none") {
+						inflight.disc = { gate, connIndex: cIdx, promise };
+					} else {
+						gate.release();
+						await promise;
+					}
+					break;
+				}
+				case "DisconnectApply": {
+					const item = inflight.disc;
+					if (item !== undefined) {
+						const before = await rawStore.durableRun(runId);
+						const discConnId = ensureConn(item.connIndex).id;
+						const newerHolderActive =
+							before !== undefined &&
+							before.leaseHolder !== null &&
+							before.leaseHolder !== discConnId &&
+							(before.status === "leased" || before.status === "settling");
+						item.gate.release();
+						await item.promise;
+						inflight.disc = undefined;
+						const after = await rawStore.durableRun(runId);
+						if (
+							newerHolderActive &&
+							after !== undefined &&
+							after.status === "waiting"
+						) {
+							broken.add("ValidLeaseOwnership");
+						}
+					}
+					break;
+				}
+				case "JobExitsOnMachine": {
+					for (let idx = 1; idx <= 2; idx += 1) {
+						if (
+							from.connHasJob[idx - 1] === "alive" &&
+							to.connHasJob[idx - 1] === "exited"
+						) {
+							const prev = connJobState.get(idx);
+							connJobState.set(idx, {
+								phase: "exited",
+								epoch: prev?.epoch ?? to.connJobEpoch[idx - 1] ?? 0,
+							});
+						}
+					}
+					break;
+				}
+				case "RecordSteps": {
+					for (let idx = 1; idx <= 2; idx += 1) {
+						const job = connJobState.get(idx);
+						if (job?.phase === "alive") {
+							const before = await rawStore.durableRun(runId);
+							const ok = await coordinator.recordMachineSteps(
+								machineId,
+								runId,
+								{
+									batch: 0,
+									steps: [{ kind: "note", text: "step" }],
+									...(mode === "pull" ? { epoch: job.epoch } : {}),
+								},
+								mode === "pull"
+									? version(contractVersion.machine)
+									: version("1.9.0"),
+							);
+							if (
+								ok &&
+								before !== undefined &&
+								((mode === "pull" &&
+									job.epoch > 0 &&
+									job.epoch < before.leaseEpoch) ||
+									(mode === "legacy" && before.reranPending))
+							) {
+								broken.add("FencedZombieWrite");
+							}
+							break;
+						}
+					}
+					break;
+				}
+				case "FinishBegin": {
+					let cIdx = to.finConn;
+					if (cIdx === 0) {
+						cIdx =
+							[...connJobState.entries()].find(
+								([, v]) => v.phase === "exited",
+							)?.[0] ?? 1;
+					}
+					const job = connJobState.get(cIdx) ?? {
+						phase: "exited" as const,
+						epoch: lastDispatchedRunEpoch,
+					};
+					const before = await rawStore.durableRun(runId);
+					const mBefore = await rawStore.machineState(machineId);
+					const liveEligible =
+						before !== undefined &&
+						(before.status === "leased" ||
+							before.status === "waiting" ||
+							before.status === "settling") &&
+						!before.cancelRequested &&
+						!before.reranPending &&
+						mBefore !== undefined &&
+						(mode === "legacy" ||
+							before.leaseEpoch === 0 ||
+							before.leaseEpoch === job.epoch) &&
+						(mode === "pull" ||
+							mBefore.connectionId === null ||
+							mBefore.connectionId === ensureConn(cIdx).id);
+					const gate = newGate();
+					const ctx: ScopeContext = { kind: "fin", preGate: gate };
+					const sentEpoch = mode === "pull" ? job.epoch : undefined;
+					const promise = track(
+						gateScope.run(ctx, () =>
+							coordinator.finishMachineRun(
+								machineId,
+								runId,
+								{
+									kind: "replied",
+									reply: "ok",
+									...(sentEpoch === undefined ? {} : { epoch: sentEpoch }),
+								},
+								mode === "pull"
+									? version(contractVersion.machine)
+									: version("1.9.0"),
+							),
+						),
+					);
+					await flushAsync();
+					if (to.finPhase === "settling" && gate.hit) {
+						inflight.fin = {
+							gate,
+							connIndex: cIdx,
+							origEpoch: before?.leaseEpoch ?? 0,
+							sentEpoch,
+							promise,
+						};
+					} else {
+						gate.release();
+						const ok = await promise;
+						if (!ok && liveEligible) {
+							broken.add("NoDroppedLiveResult");
+						}
+						if (ok) connJobState.delete(cIdx);
+					}
+					break;
+				}
+				case "FinishApply": {
+					const item = inflight.fin;
+					if (item !== undefined) {
+						const before = await rawStore.durableRun(runId);
+						const mBefore = await rawStore.machineState(machineId);
+						const liveEligible =
+							before !== undefined &&
+							(before.status === "leased" ||
+								before.status === "waiting" ||
+								before.status === "settling") &&
+							!before.cancelRequested &&
+							!before.reranPending &&
+							mBefore !== undefined &&
+							(item.sentEpoch === undefined ||
+								before.leaseEpoch === 0 ||
+								before.leaseEpoch === item.sentEpoch) &&
+							(mode === "pull" ||
+								mBefore.connectionId === null ||
+								mBefore.connectionId === ensureConn(item.connIndex).id);
+						const isZombie =
+							before !== undefined &&
+							((mode === "pull" &&
+								item.sentEpoch !== undefined &&
+								item.sentEpoch > 0 &&
+								item.sentEpoch < before.leaseEpoch) ||
+								(mode === "legacy" &&
+									(before.leaseEpoch > item.origEpoch || before.reranPending)));
+						item.gate.release();
+						const ok = await item.promise;
+						inflight.fin = undefined;
+						if (ok) {
+							connJobState.delete(item.connIndex);
+							if (isZombie) broken.add("FencedZombieWrite");
+						} else if (liveEligible) {
+							broken.add("NoDroppedLiveResult");
+						}
+					}
+					break;
+				}
+				case "TickLeaseTtl": {
+					clock +=
+						(mode === "pull" ? coordinator.machineLeaseTtlMs : 75_000) + 50;
+					break;
+				}
+				case "TickGrace": {
+					clock += Math.max(graceMs, mode === "legacy" ? 75_000 : graceMs) + 50;
+					break;
+				}
+				case "ReconcileBegin": {
+					const gate = newGate();
+					const ctx: ScopeContext = { kind: "sweep", preGate: gate };
+					const promise = track(
+						gateScope.run(ctx, () => coordinator.reconcileOnce()),
+					);
+					await flushAsync();
+					if (to.sweepPhase !== "none" && gate.hit) {
+						inflight.sweep = { gate, promise };
+					} else {
+						gate.release();
+						await promise;
+					}
+					break;
+				}
+				case "ReconcileApply": {
+					const item = inflight.sweep;
+					if (item !== undefined) {
+						item.gate.release();
+						await item.promise;
+						inflight.sweep = undefined;
+					}
+					break;
+				}
+				case "CancelRunBegin": {
+					const gate = newGate();
+					const ctx: ScopeContext = { kind: "cancel", preGate: gate };
+					const promise = track(
+						gateScope.run(ctx, () => coordinator.cancelRun(deliveryId, runId)),
+					);
+					await flushAsync();
+					if (gate.hit) {
+						inflight.cancel = { gate, promise };
+					} else {
+						gate.release();
+						await promise;
+					}
+					break;
+				}
+				case "CancelRunSettle": {
+					const item = inflight.cancel;
+					if (item !== undefined) {
+						item.gate.release();
+						await item.promise;
+						inflight.cancel = undefined;
+					}
+					break;
+				}
+				case "StopLocalMachine": {
+					// Real app.ts:408 calls markMachineStopped BEFORE the local machine stream disconnects
+					await coordinator.markMachineStopped(machineId);
+					for (const rec of conns.values()) {
+						rec.openPullAbort?.abort();
+						rec.openPullAbort = undefined;
+					}
+					await flushAsync();
+					break;
+				}
+				case "RevokeMachine": {
+					for (const rec of conns.values()) {
+						rec.openPullAbort?.abort();
+						rec.openPullAbort = undefined;
+					}
+					await rawStore.revokeMachine(
+						machineId,
+						user.id,
+						new Date(clock).toISOString(),
+					);
+					await coordinator.revokeMachine(machineId);
+					break;
+				}
+				default: {
+					const _exhaustive: never = action;
+					return _exhaustive;
+				}
+			}
+			await checkDbInvariants(mode);
+		}
+
+		// Capture snapshot before releasing cleanup gates
+		const finalRun = await rawStore.durableRun(runId);
+		const finalMachine = await rawStore.machineState(machineId);
+		const summary = `mode=${mode}, run=${finalRun?.status ?? "none"}(ep=${finalRun?.leaseEpoch ?? 0},cancel=${finalRun?.cancelRequested ?? false},dispatched=${finalRun?.dispatchedAt !== null && finalRun?.dispatchedAt !== undefined}), machineConn=${finalMachine?.connectionId === null || finalMachine === undefined ? "null" : "live"}, intentional=${finalMachine?.intentionalStop ?? false}`;
+
+		return { broken, summary };
+	} finally {
+		for (const rec of conns.values()) {
+			rec.openPullAbort?.abort();
+		}
+		inflight.outbox?.gate.release();
+		inflight.hb?.preGate.release();
+		inflight.hb?.resumedGate?.release();
+		inflight.pull?.abort.abort();
+		inflight.pull?.preGate.release();
+		inflight.pull?.postGate.release();
+		inflight.disc?.gate.release();
+		inflight.fin?.gate.release();
+		inflight.cancel?.gate.release();
+		inflight.sweep?.gate.release();
+		await Promise.allSettled([...allBackground]);
+		await coordinator.shutdown();
+		await rawRooms.close();
+		await eventStream.close();
+		await objectStore.close();
+		await rawStore.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+// Direct live-code scenarios exercising real createDurableRunCoordinator + openSqliteStore
+// independently of TLC counterexamples (catches regressions & multi-bug paths).
+type CuratedScenario = {
 	label: string;
-	trace: readonly ActionName[];
-}[] = [
+	run: () => Promise<{ broken: Set<InvariantName>; summary: string }>;
+};
+
+const runDirectLiveScenario = async (
+	fn: (env: {
+		rawStore: Store;
+		store: Store;
+		rawRooms: Rooms;
+		coordinator: DurableRunCoordinator;
+		user: User;
+		machineId: MachineId;
+		deliveryId: ReturnType<typeof newId.delivery>;
+		agentId: MemberId;
+		msgId: ReturnType<typeof newId.message>;
+		runId: RunId;
+		getClock: () => number;
+		advanceClock: (ms: number) => void;
+		graceMs: number;
+		queueRun: () => Promise<void>;
+	}) => Promise<{ broken: Set<InvariantName>; summary: string }>,
+): Promise<{ broken: Set<InvariantName>; summary: string }> => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-durable-curated-"));
+	const graceMs = 10_000;
+	let clock = Date.parse("2026-12-03T00:00:00.000Z");
+	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const store = wrapStoreWithGates(rawStore);
+	const eventStream = createLocalEventStream({ store: rawStore });
+	const objectStore = createDirectoryObjectStore({ dataDir: dir });
+	const rawRooms = await openRooms({
+		dataDir: dir,
+		store: rawStore,
+		log: silentLog,
+		eventStream,
+		holderId: "curated_gw",
+		graceMs,
+		idleEvictMs: 0,
+		evictSweepMs: 0,
+		reconcileStartup: false,
+		now: () => clock,
+	});
+	const rooms = wrapRoomsWithGates(rawRooms);
+	const coordinator = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream,
+		objectStore,
+		runners: { "claude-code": async () => ({ reply: "unused" }) },
+		log: silentLog,
+		role: "control",
+		graceMs,
+		heartbeatMs: 25_000,
+		now: () => clock,
+	});
+	await coordinator.ready();
+	const user: User = {
+		id: newId.user(),
+		email: Email.parse("curated@example.com"),
+		displayName: "Curated",
+		isAdmin: true,
+	};
+	await rawStore.insertUser(
+		{ user, passwordHash: "unused" },
+		new Date(clock).toISOString(),
+	);
+	const machineId = newId.machine();
+	await rawStore.insertMachine(
+		{
+			id: machineId,
+			ownerId: user.id,
+			name: "Curated-Box",
+			createdAt: new Date(clock).toISOString(),
+		},
+		`hash_${machineId}`,
+	);
+	const created = await rawRooms.create(user, {
+		title: "Curated delivery",
+		brief: "",
+		workspaceDir: null,
+	});
+	if (!created.ok) throw new Error("failed to create curated delivery");
+	const deliveryId = created.delivery.id;
+	const agentId = newId.member();
+	const msgId = newId.message();
+	const runId = newId.run();
+	await rawRooms.withRoom(deliveryId, async (room) => {
+		await room.append([
+			{
+				kind: "member.joined",
+				member: {
+					id: agentId,
+					kind: "agent",
+					handle: Handle.parse("claude"),
+					displayName: "Claude",
+					agent: {
+						runner: "claude-code",
+						model: "claude-sonnet-5-5",
+						permissions: defaultClaudePermissions,
+						host: { kind: "machine", machineId, machineName: "Curated-Box" },
+					},
+				},
+			},
+		]);
+	});
+	const queueRun = async () => {
+		await rawRooms.withRoom(deliveryId, async (room) => {
+			const owner = room.state().members.find((m) => m.kind === "human");
+			if (owner === undefined) throw new Error("missing owner");
+			await room.append([
+				{
+					kind: "message.posted",
+					message: {
+						id: msgId,
+						authorId: owner.id,
+						body: "@claude run",
+						mentions: [agentId],
+					},
+				},
+				{
+					kind: "run.queued",
+					run: { id: runId, agentId, triggerMessageId: msgId },
+				},
+			]);
+		});
+		await coordinator.drainOutboxOnce();
+	};
+	try {
+		return await fn({
+			rawStore,
+			store,
+			rawRooms,
+			coordinator,
+			user,
+			machineId,
+			deliveryId,
+			agentId,
+			msgId,
+			runId,
+			getClock: () => clock,
+			advanceClock: (ms) => {
+				clock += ms;
+			},
+			graceMs,
+			queueRun,
+		});
+	} finally {
+		await coordinator.shutdown();
+		await rawRooms.close();
+		await eventStream.close();
+		await objectStore.close();
+		await rawStore.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 	{
-		label: "alive claim followed by ready report",
-		trace: [
-			"AdoptStarted",
-			"Connect",
-			"ClaimAlive",
-			"ClaimResumeOk",
-			"ReportReady",
-			"RedispatchResumeOk",
-		],
+		label:
+			"stale disconnect overwrites newer connection's reattached leased run",
+		run: () =>
+			runDirectLiveScenario(
+				async ({ rawStore, coordinator, machineId, runId, queueRun }) => {
+					const broken = new Set<InvariantName>();
+					const conn1 = newId.machineConnection();
+					const conn2 = newId.machineConnection();
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn1,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					await queueRun();
+					const pulled = await coordinator.pullMachineJobs(
+						machineId,
+						"Curated-Box",
+						{
+							connectionId: conn1,
+							freeSlots: 1,
+							waitMs: 0,
+						},
+					);
+					const epoch1 = pulled?.jobs[0]?.epoch ?? 1;
+
+					// Start conn1 pull and abort it so disconnectOnClientAbort pauses right before renewDurableRunLease
+					const discGate = newGate();
+					const abort1 = new AbortController();
+					const discPromise = gateScope.run(
+						{ kind: "disc", preGate: discGate },
+						() =>
+							coordinator.pullMachineJobs(
+								machineId,
+								"Curated-Box",
+								{ connectionId: conn1, freeSlots: 0, waitMs: 60_000 },
+								{ signal: abort1.signal },
+							),
+					);
+					await flushAsync();
+					abort1.abort();
+					await flushAsync();
+
+					// conn2 reconnects and claims surviving run at epoch1 -> status="leased", leaseHolder=conn2
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn2,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [{ runId, epoch: epoch1, phase: "alive" }],
+					});
+					const beforeApply = await rawStore.durableRun(runId);
+
+					discGate.release();
+					await discPromise;
+					const afterApply = await rawStore.durableRun(runId);
+					if (
+						beforeApply?.status === "leased" &&
+						beforeApply.leaseHolder === conn2 &&
+						afterApply?.status === "waiting"
+					) {
+						broken.add("ValidLeaseOwnership");
+					}
+					return {
+						broken,
+						summary: `before=${beforeApply?.status}(holder=conn2) -> after=${afterApply?.status}(holder=${afterApply?.leaseHolder === conn2 ? "conn2" : "other"})`,
+					};
+				},
+			),
 	},
 	{
-		label: "alive claim checked directly for dual tracking",
-		trace: ["AdoptStarted", "Connect", "ClaimAlive", "ClaimResumeOk"],
+		label:
+			"reconcileOnce overrides committed cancel_requested with failed_disconnected",
+		run: () =>
+			runDirectLiveScenario(
+				async ({
+					rawStore,
+					coordinator,
+					machineId,
+					deliveryId,
+					runId,
+					graceMs,
+					advanceClock,
+					queueRun,
+				}) => {
+					const broken = new Set<InvariantName>();
+					const conn1 = newId.machineConnection();
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn1,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					await queueRun();
+					await coordinator.pullMachineJobs(machineId, "Curated-Box", {
+						connectionId: conn1,
+						freeSlots: 1,
+						waitMs: 0,
+					});
+					advanceClock(graceMs + 50);
+
+					// Start reconcileOnce and pause right before settleRunOutcome
+					const sweepGate = newGate();
+					const sweepPromise = gateScope.run(
+						{ kind: "sweep", preGate: sweepGate },
+						() => coordinator.reconcileOnce(),
+					);
+					await flushAsync();
+
+					// Concurrently commit cancel_requested = true
+					await coordinator.cancelRun(deliveryId, runId);
+
+					sweepGate.release();
+					await sweepPromise;
+
+					const events = await rawStore.eventsAfter(deliveryId, 0);
+					const finished = events.find(
+						(e) => e.kind === "run.finished" && e.runId === runId,
+					);
+					if (
+						finished?.kind === "run.finished" &&
+						finished.outcome.kind !== "cancelled"
+					) {
+						broken.add("TerminalAndCancelHonored");
+					}
+					return {
+						broken,
+						summary: `finishedOutcome=${finished?.kind === "run.finished" ? finished.outcome.kind : "none"}`,
+					};
+				},
+			),
 	},
 	{
-		label: "exited claim followed by ready report",
-		trace: [
-			"AdoptStarted",
-			"Connect",
-			"ClaimExited",
-			"ReportReady",
-			"RedispatchResumeOk",
-		],
+		label:
+			"heartbeat alive appends run.recovering/run.resumed after run.finished",
+		run: () =>
+			runDirectLiveScenario(
+				async ({
+					rawStore,
+					coordinator,
+					machineId,
+					deliveryId,
+					runId,
+					advanceClock,
+					queueRun,
+				}) => {
+					const broken = new Set<InvariantName>();
+					const conn1 = newId.machineConnection();
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn1,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					await queueRun();
+					const pulled = await coordinator.pullMachineJobs(
+						machineId,
+						"Curated-Box",
+						{
+							connectionId: conn1,
+							freeSlots: 1,
+							waitMs: 0,
+						},
+					);
+					const epoch1 = pulled?.jobs[0]?.epoch ?? 1;
+					advanceClock(coordinator.machineLeaseTtlMs + 50);
+					await coordinator.reconcileOnce();
+
+					// Reconnect alive: let renewDurableRunLease run, pause before room.append([run.recovering, run.resumed])
+					const conn2 = newId.machineConnection();
+					const appendGate = newGate();
+					// Pause ONLY rooms.withRoom inside hb scope (by running without store gate)
+					const hbPromise = gateScope.run(
+						{ kind: "cancel", preGate: appendGate },
+						() =>
+							coordinator.heartbeatMachine(machineId, {
+								connectionId: conn2,
+								register: true,
+								contractVersion: String(contractVersion.machine),
+								programs: readyReport(),
+								runs: [{ runId, epoch: epoch1, phase: "alive" }],
+							}),
+					);
+					await flushAsync();
+
+					// Stop local machine while heartbeat waits to append run.resumed
+					await coordinator.markMachineStopped(machineId);
+
+					appendGate.release();
+					await hbPromise;
+
+					const events = await rawStore.eventsAfter(deliveryId, 0);
+					const finIdx = events.findIndex(
+						(e) => e.kind === "run.finished" && e.runId === runId,
+					);
+					const postResumed = events
+						.slice(finIdx + 1)
+						.some(
+							(e) =>
+								(e.kind === "run.recovering" || e.kind === "run.resumed") &&
+								e.runId === runId,
+						);
+					if (finIdx !== -1 && postResumed) {
+						broken.add("TerminalAndCancelHonored");
+					}
+					return {
+						broken,
+						summary: `finishedAtSeq=${finIdx}, postFinishResumed=${postResumed}`,
+					};
+				},
+			),
 	},
 	{
-		label: "result posted while redispatch awaits resuming",
-		trace: ["AdoptStarted", "Connect", "ReportReady", "FinishRun"],
-	},
-	{
-		label: "run cancelled while redispatch awaits resuming",
-		trace: [
-			"AdoptStarted",
-			"Connect",
-			"ReportReady",
-			"CancelRun",
-			"RedispatchResumeOk",
-		],
-	},
-	{
-		label: "machine revoked while redispatch awaits resuming",
-		trace: [
-			"AdoptStarted",
-			"Connect",
-			"ReportReady",
-			"RevokeMachine",
-			"RedispatchResumeOk",
-		],
-	},
-	{
-		label: "connection replaced while redispatch awaits resuming",
-		trace: [
-			"AdoptStarted",
-			"Connect",
-			"ReportReady",
-			"Connect",
-			"ReportReady",
-			"RedispatchResumeOk",
-		],
-	},
-	{
-		label: "local machine stop raced by new mention before stream close",
-		trace: [
-			"Connect",
-			"ReportReady",
-			"StopLocalMachine",
-			"DispatchFresh",
-			"Disconnect",
-		],
-	},
-	{
-		label: "drop after live dispatch and rerun on second connection",
-		trace: [
-			"Connect",
-			"ReportReady",
-			"DispatchFresh",
-			"Disconnect",
-			"Connect",
-			"ReportReady",
-			"RedispatchResumeOk",
-			"FinishRun",
-		],
+		label:
+			"healthy pull-consumer dispatch -> finish settles cleanly with no violations",
+		run: () =>
+			runDirectLiveScenario(
+				async ({
+					rawStore,
+					coordinator,
+					machineId,
+					deliveryId,
+					runId,
+					queueRun,
+				}) => {
+					const broken = new Set<InvariantName>();
+					const conn1 = newId.machineConnection();
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn1,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					await queueRun();
+					const pulled = await coordinator.pullMachineJobs(
+						machineId,
+						"Curated-Box",
+						{
+							connectionId: conn1,
+							freeSlots: 1,
+							waitMs: 0,
+						},
+					);
+					const epoch = pulled?.jobs[0]?.epoch;
+					const finishedOk = await coordinator.finishMachineRun(
+						machineId,
+						runId,
+						{ kind: "replied", reply: "done", epoch },
+						version(contractVersion.machine),
+					);
+					if (!finishedOk) broken.add("NoDroppedLiveResult");
+					const staleOk = await coordinator.finishMachineRun(
+						machineId,
+						runId,
+						{ kind: "replied", reply: "stale", epoch },
+						version(contractVersion.machine),
+					);
+					if (staleOk) broken.add("FencedZombieWrite");
+					const events = await rawStore.eventsAfter(deliveryId, 0);
+					const finCount = events.filter(
+						(e) => e.kind === "run.finished" && e.runId === runId,
+					).length;
+					if (finCount !== 1) broken.add("TerminalAndCancelHonored");
+					return {
+						broken,
+						summary: `finishedOk=${finishedOk}, staleRejected=${!staleOk}, finishedEvents=${finCount}`,
+					};
+				},
+			),
 	},
 ];
 
@@ -763,17 +2133,17 @@ const main = async () => {
 	];
 
 	const { java, jar } = await resolveTlc();
-	const tlcFailures = new Map<InvariantName, ActionName[]>();
+	const tlcFailures = new Map<InvariantName, TraceStep[]>();
 	let remaining: InvariantName[] = selected.map((item) => item.name);
 	let distinctStates = 0;
 
 	while (remaining.length > 0) {
 		const verdict = await runTlcOnce(java, jar, remaining);
+		distinctStates = Math.max(distinctStates, verdict.distinctStates);
 		if (verdict.ok) {
-			distinctStates = Math.max(distinctStates, verdict.distinctStates);
 			break;
 		}
-		tlcFailures.set(verdict.broken, verdict.trace);
+		tlcFailures.set(verdict.broken, verdict.steps);
 		remaining = remaining.filter((name) => name !== verdict.broken);
 	}
 
@@ -782,21 +2152,25 @@ const main = async () => {
 		{ trace: readonly ActionName[]; summary: string }
 	>();
 
-	mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	// Freeze periodic setInterval sweepers/renewers so replay follows trace steps deterministically.
+	mock.timers.enable({ apis: ["setInterval"] });
 	try {
-		for (const [brokenName, trace] of tlcFailures) {
-			const replayed = await replayTraceOnRealCode(trace);
+		for (const [brokenName, steps] of tlcFailures) {
+			const replayed = await replayTraceOnRealCode(steps);
 			if (replayed.broken.has(brokenName)) {
-				realFailures.set(brokenName, { trace, summary: replayed.summary });
+				realFailures.set(brokenName, {
+					trace: steps.map((s) => s.action),
+					summary: replayed.summary,
+				});
 			}
 		}
-		for (const item of curatedRealCodeTraces) {
-			const replayed = await replayTraceOnRealCode(item.trace);
-			for (const brokenName of replayed.broken) {
+		for (const scenario of curatedRealCodeScenarios) {
+			const result = await scenario.run();
+			for (const brokenName of result.broken) {
 				if (!realFailures.has(brokenName)) {
 					realFailures.set(brokenName, {
-						trace: item.trace,
-						summary: `${item.label} (${replayed.summary})`,
+						trace: [],
+						summary: `${scenario.label} (${result.summary})`,
 					});
 				}
 			}
@@ -806,9 +2180,9 @@ const main = async () => {
 	}
 
 	const reports: InvariantReport[] = selected.map((item) => {
-		const tlcTrace = tlcFailures.get(item.name);
+		const tlcSteps = tlcFailures.get(item.name);
 		const realHit = realFailures.get(item.name);
-		const tlc: "pass" | "fail" = tlcTrace === undefined ? "pass" : "fail";
+		const tlc: "pass" | "fail" = tlcSteps === undefined ? "pass" : "fail";
 		const realCode: "pass" | "fail" = realHit === undefined ? "pass" : "fail";
 		const classification =
 			tlc === "pass" && realCode === "pass"
@@ -825,8 +2199,8 @@ const main = async () => {
 			tlc,
 			realCode,
 			classification,
-			...(tlcTrace !== undefined
-				? { trace: tlcTrace }
+			...(tlcSteps !== undefined
+				? { trace: tlcSteps.map((s) => s.action) }
 				: realHit !== undefined
 					? { trace: realHit.trace }
 					: {}),
@@ -854,12 +2228,12 @@ const main = async () => {
 	}
 
 	process.stdout.write(
-		`MachineHub formal check (sync ${syncCommit.slice(0, 7)}, HEAD ${headSha.slice(0, 7)}, TLC ${distinctStates} states)\n`,
+		`DurableRunCoordinator formal check (sync ${syncCommit.slice(0, 7)}, HEAD ${headSha.slice(0, 7)}, TLC ${distinctStates} states)\n`,
 	);
 	if (touchedFiles.length > 0) {
 		process.stdout.write(
 			`Covered files modified since sync: ${touchedFiles.join(", ")}\n` +
-				`Ensure MachineHub.tla reflects any intended code change before trusting a pass.\n`,
+				`Ensure DurableRunCoordinator.tla reflects any intended code change before trusting a pass.\n`,
 		);
 	} else {
 		process.stdout.write("Covered files match sync commit.\n");
@@ -871,15 +2245,15 @@ const main = async () => {
 			report.classification === "pass"
 				? "PASS"
 				: report.classification === "real_bug"
-					? "FAIL [REAL BUG - reproduced on src/server/machines.ts]"
+					? "FAIL [REAL BUG - reproduced on src/server/durable-runs.ts + src/server/store.ts]"
 					: report.classification === "model_drift"
-						? "FAIL [MODEL DRIFT - TLC failed, real code passed; update MachineHub.tla]"
-						: "FAIL [CODE REGRESSION - real code failed, MachineHub.tla not yet updated]";
+						? "FAIL [MODEL DRIFT - TLC failed, real code passed; update DurableRunCoordinator.tla]"
+						: "FAIL [CODE REGRESSION - real code failed, DurableRunCoordinator.tla not yet updated]";
 		process.stdout.write(`${badge} ${report.name}\n`);
 		process.stdout.write(`  Promise: ${report.promise}\n`);
 		if (report.classification !== "pass") {
 			process.stdout.write(`  Harm:    ${report.harm}\n`);
-			if (report.trace !== undefined) {
+			if (report.trace !== undefined && report.trace.length > 0) {
 				process.stdout.write(`  Steps:   ${report.trace.join(" -> ")}\n`);
 			}
 			if (report.realSummary !== undefined) {

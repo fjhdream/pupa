@@ -804,6 +804,7 @@ export type Store = {
 		ifLeaseExpiredAt?: string;
 		requireConnectionId?: string;
 		expectedLeaseHolder?: string;
+		requireUndispatched?: boolean;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | undefined>;
 	releaseDroppedMachineRun(input: {
@@ -833,6 +834,7 @@ export type Store = {
 		epoch?: number;
 		ifExpired?: DurableRunExpiryGuard;
 		requireUncancelled?: boolean;
+		requireNotReranPending?: boolean;
 		updatedAt: string;
 	}): Promise<DurableRunRecord | "fenced">;
 	expiredLeasedRuns(nowIso: string, limit: number): Promise<DurableRunRecord[]>;
@@ -887,6 +889,7 @@ export type Store = {
 		at: string;
 	}): Promise<{
 		replaced: boolean;
+		expired?: boolean;
 		previousConnectionId: MachineConnectionId | null;
 		hurry: boolean;
 	} | null>;
@@ -2355,6 +2358,7 @@ export const storeOver = (database: Database): Store => {
 			ifLeaseExpiredAt,
 			requireConnectionId,
 			expectedLeaseHolder,
+			requireUndispatched,
 			updatedAt,
 		}) => {
 			const params: unknown[] = [
@@ -2384,6 +2388,9 @@ export const storeOver = (database: Database): Store => {
 			if (expectedLeaseHolder !== undefined) {
 				params.push(expectedLeaseHolder);
 				conditions.push(`lease_holder = $${params.length}`);
+			}
+			if (requireUndispatched === true) {
+				conditions.push("dispatched_at IS NULL");
 			}
 			if (requireConnectionId !== undefined) {
 				params.push(requireConnectionId, false);
@@ -2454,6 +2461,7 @@ export const storeOver = (database: Database): Store => {
 					current === undefined ||
 					current.status === "finished" ||
 					current.cancelRequested ||
+					current.reranPending ||
 					(epoch !== undefined &&
 						current.leaseEpoch > 0 &&
 						current.leaseEpoch !== epoch)
@@ -2475,7 +2483,12 @@ export const storeOver = (database: Database): Store => {
 				const updated = await changed(
 					`UPDATE durable_runs
 					SET step_count = $2, next_batch = $3, updated_at = $4
-					WHERE id = $1 AND lease_epoch = $5 AND next_batch = $6 AND status != 'finished'`,
+					WHERE id = $1
+					  AND lease_epoch = $5
+					  AND next_batch = $6
+					  AND status != 'finished'
+					  AND cancel_requested = $7
+					  AND reran_pending = $8`,
 					[
 						runId,
 						nextStepCount,
@@ -2483,6 +2496,8 @@ export const storeOver = (database: Database): Store => {
 						updatedAt,
 						current.leaseEpoch,
 						current.nextBatch,
+						false,
+						false,
 					],
 				);
 				if (!updated) {
@@ -2493,6 +2508,9 @@ export const storeOver = (database: Database): Store => {
 					);
 					if (
 						latest !== undefined &&
+						latest.status !== "finished" &&
+						!latest.cancelRequested &&
+						!latest.reranPending &&
 						batch !== undefined &&
 						batch < latest.nextBatch &&
 						(epoch === undefined ||
@@ -2512,6 +2530,7 @@ export const storeOver = (database: Database): Store => {
 			epoch,
 			ifExpired,
 			requireUncancelled,
+			requireNotReranPending,
 			updatedAt,
 		}) => {
 			const params: unknown[] = [runId, updatedAt];
@@ -2519,6 +2538,10 @@ export const storeOver = (database: Database): Store => {
 			if (requireUncancelled === true) {
 				params.push(false);
 				conditions.push(`cancel_requested = $${params.length}`);
+			}
+			if (requireNotReranPending === true) {
+				params.push(false);
+				conditions.push(`reran_pending = $${params.length}`);
 			}
 			if (epoch !== undefined) {
 				params.push(epoch);
@@ -2793,11 +2816,22 @@ export const storeOver = (database: Database): Store => {
 						(row) => MachineStateRow.parse(row),
 					);
 					if (current === undefined) return null;
-					if (
-						!register &&
-						current.connectionId !== null &&
-						current.connectionId !== connectionId
-					) {
+					if (!register && current.connectionId !== connectionId) {
+						if (current.connectionId === null && !current.intentionalStop) {
+							return {
+								replaced: false,
+								expired: true,
+								previousConnectionId: null,
+								hurry: false,
+							};
+						}
+						return {
+							replaced: true,
+							previousConnectionId: null,
+							hurry: false,
+						};
+					}
+					if (!register && current.intentionalStop) {
 						return {
 							replaced: true,
 							previousConnectionId: null,
@@ -2819,28 +2853,23 @@ export const storeOver = (database: Database): Store => {
 						at,
 						false,
 					];
-					const updated = await changed(
+					const whereClause =
 						current.connectionId === null
-							? `UPDATE machines
-								SET connection_id = $2,
-									contract_version = COALESCE($3, contract_version),
-									programs_json = CASE
-										WHEN $4 = $5 THEN NULL
-										ELSE COALESCE($6, programs_json)
-									END,
-									last_seen_at = $7,
-									intentional_stop = $8
-								WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
-							: `UPDATE machines
-								SET connection_id = $2,
-									contract_version = COALESCE($3, contract_version),
-									programs_json = CASE
-										WHEN $4 = $5 THEN NULL
-										ELSE COALESCE($6, programs_json)
-									END,
-									last_seen_at = $7,
-									intentional_stop = $8
-								WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9`,
+							? "WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL"
+							: register
+								? "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9"
+								: "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9 AND intentional_stop = $8";
+					const updated = await changed(
+						`UPDATE machines
+						SET connection_id = $2,
+							contract_version = COALESCE($3, contract_version),
+							programs_json = CASE
+								WHEN $4 = $5 THEN NULL
+								ELSE COALESCE($6, programs_json)
+							END,
+							last_seen_at = $7,
+							intentional_stop = $8
+						${whereClause}`,
 						current.connectionId === null
 							? baseParams
 							: [...baseParams, current.connectionId],
