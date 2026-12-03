@@ -20,6 +20,14 @@ test("a command rejects a flag it does not take, and accepts session flags", () 
 		check("send", ["hi"], { wait: true, session: "a", live: true }),
 		null,
 	);
+	assert.equal(
+		check("info", [], { json: true, prod: true, session: "a" }),
+		null,
+	);
+	assert.equal(
+		check("info", [], { cdp: "http://127.0.0.1:9222", session: "a" }),
+		null,
+	);
 	assert.match(check("home", [], { wait: true }) ?? "", /does not take --wait/);
 });
 
@@ -34,6 +42,8 @@ test("help lists every command under its group", () => {
 	assert.match(text, /help <command>/);
 	assert.match(text, /--json/);
 	assert.match(text, /--dry-run/);
+	assert.match(text, /--prod/);
+	assert.match(text, /--cdp <url>/);
 });
 
 test("only a command that destroys state accepts --dry-run", () => {

@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -85,6 +92,88 @@ export const endSessionProcesses = async (
 export const isLinked = (path: string) =>
 	lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 
+const isSafePostgresDir = (dir: string | undefined): dir is string => {
+	if (dir === undefined) return false;
+	const prefix = join(tmpdir(), "pupa-postgres-");
+	if (!dir.startsWith(prefix)) return false;
+	const normalized = resolve(dir);
+	const normalizedPrefix = join(resolve(tmpdir()), "pupa-postgres-");
+	return (
+		normalized.startsWith(normalizedPrefix) &&
+		normalized.length > normalizedPrefix.length &&
+		dirname(normalized) === resolve(tmpdir()) &&
+		!isLinked(normalized)
+	);
+};
+
+const readPostmasterPid = (dir: string): number | undefined => {
+	try {
+		const firstLine = readFileSync(join(dir, "postmaster.pid"), "utf8")
+			.split("\n", 1)[0]
+			?.trim();
+		if (firstLine === undefined || !/^\d+$/.test(firstLine)) return undefined;
+		const parsed = Number(firstLine);
+		return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const isOwnedPostgres = (
+	pid: number,
+	dir: string | undefined,
+	safeDir: string | null,
+) => {
+	const command = commandOf(pid).trim();
+	if (!/(^|\/)postgres(\s|$)/.test(command)) return false;
+	if (safeDir !== null) {
+		return (
+			command.includes(safeDir) || (dir !== undefined && command.includes(dir))
+		);
+	}
+	if (dir !== undefined) return false;
+	return command.includes("pupa-postgres-");
+};
+
+export const stopPostgresProcess = async (
+	pid: number | undefined,
+	dir: string | undefined,
+): Promise<boolean> => {
+	const safeDir = isSafePostgresDir(dir) ? resolve(dir) : null;
+	const targetPid =
+		pid ?? (safeDir !== null ? readPostmasterPid(safeDir) : undefined);
+	let stopped = false;
+	if (
+		targetPid !== undefined &&
+		Number.isInteger(targetPid) &&
+		targetPid > 0 &&
+		isOwnedPostgres(targetPid, dir, safeDir)
+	) {
+		const waitGone = async (attempts: number) => {
+			for (let attempt = 0; attempt < attempts; attempt += 1) {
+				if (!isOwnedPostgres(targetPid, dir, safeDir)) return true;
+				await delay(100);
+			}
+			return !isOwnedPostgres(targetPid, dir, safeDir);
+		};
+		signalAll([targetPid], "SIGINT");
+		if (!(await waitGone(30)) && isOwnedPostgres(targetPid, dir, safeDir)) {
+			signalAll([targetPid], "SIGTERM");
+			if (!(await waitGone(15)) && isOwnedPostgres(targetPid, dir, safeDir)) {
+				signalAll([targetPid], "SIGKILL");
+				await waitGone(5);
+			}
+		}
+		stopped = true;
+	}
+	let removed = false;
+	if (safeDir !== null && existsSync(safeDir) && !isLinked(safeDir)) {
+		rmSync(safeDir, { recursive: true, force: true });
+		removed = true;
+	}
+	return stopped || removed;
+};
+
 export const SessionRecord = z.object({
 	name: SessionName,
 	pid: z.number().int().positive(),
@@ -92,12 +181,19 @@ export const SessionRecord = z.object({
 	token: z.string().min(16),
 	codeHash: z.string().min(1),
 	startedAt: z.string().min(1),
+	postgresPid: z.number().int().positive().optional(),
+	postgresDir: z.string().min(1).optional(),
 });
 export type SessionRecord = z.infer<typeof SessionRecord>;
 
 export const Target = z.discriminatedUnion("kind", [
-	z.object({ kind: z.literal("managed"), agent: z.enum(["scripted", "live"]) }),
+	z.object({
+		kind: z.literal("managed"),
+		agent: z.enum(["scripted", "live"]),
+		web: z.enum(["dev", "prod"]).default("dev"),
+	}),
 	z.object({ kind: z.literal("attached"), url: z.string().min(1) }),
+	z.object({ kind: z.literal("cdp"), cdpUrl: z.string().min(1) }),
 ]);
 export type Target = z.infer<typeof Target>;
 
@@ -112,6 +208,7 @@ export const Status = z.object({
 		daemon: z.number(),
 		server: z.number().nullable(),
 		vite: z.number().nullable(),
+		postgres: z.number().nullable(),
 	}),
 	browserConnected: z.boolean(),
 	pageUrl: z.string(),

@@ -73,6 +73,12 @@ import { createSessions, type Sessions } from "./sessions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
+import {
+	formatServerTiming,
+	initRequestTiming,
+	isServerTimingEnabled,
+	recordTiming,
+} from "./timing.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -460,6 +466,21 @@ const build = async (
 			"internal",
 			"The server failed to handle this request. Retry it once. If it fails again, read the server log event http.unhandled.",
 		);
+	});
+
+	app.use("/api/*", async (c, next) => {
+		if (!isServerTimingEnabled()) {
+			await next();
+			return;
+		}
+		initRequestTiming(c.req.raw);
+		const startedAt = performance.now();
+		await next();
+		recordTiming(c.req.raw, "total", performance.now() - startedAt);
+		const header = formatServerTiming(c.req.raw);
+		if (header !== undefined) {
+			c.header("Server-Timing", header);
+		}
 	});
 
 	const imageBytes =

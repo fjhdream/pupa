@@ -1,6 +1,6 @@
 import { humanOf, invitePermission } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddAgentDialog } from "./AddAgentDialog.tsx";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
@@ -9,6 +9,7 @@ import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
 import { useOffers } from "./mode.ts";
+import { mark, perfNow, recordPhase, resetRoomPerf } from "./perf.ts";
 import { useBlockedAgents } from "./readiness.ts";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
@@ -52,6 +53,20 @@ export const RoomView = ({
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
 }) => {
+	const renderStart = useRef<number | null>(null);
+	renderStart.current = perfNow();
+	const openedDelivery = useRef<Delivery["id"] | null>(null);
+	if (openedDelivery.current !== delivery.id) {
+		openedDelivery.current = delivery.id;
+		resetRoomPerf();
+		mark("pupa:room-open");
+	}
+	useLayoutEffect(() => {
+		if (renderStart.current !== null) {
+			recordPhase("reactCommit", renderStart.current);
+			renderStart.current = null;
+		}
+	});
 	const offers = useOffers();
 	const { state, connection, stale } = useRoomFeed(delivery.id);
 	const blocked = useBlockedAgents(delivery.id);

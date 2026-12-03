@@ -14,6 +14,7 @@ import {
 import { modelLabel, runsWhere } from "./labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
+import { mark, measure, perfNow, recordPhase } from "./perf.ts";
 import { RunGroup } from "./RunCard.tsx";
 import type { BlockedAgents } from "./readiness.ts";
 import {
@@ -154,6 +155,8 @@ export const Timeline = ({
 	const scroller = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	const seenItems = useRef(0);
+	const settled = useRef(false);
+	const lastRenderedSeq = useRef(0);
 	const [unseen, setUnseen] = useState(false);
 
 	const jumpToBottom = () => {
@@ -163,13 +166,34 @@ export const Timeline = ({
 	};
 
 	useLayoutEffect(() => {
+		const l0 = perfNow();
 		const element = scroller.current;
-		if (element === null) return;
-		const grew = state.items.length > seenItems.current;
-		seenItems.current = state.items.length;
-		if (stuck.current) element.scrollTop = element.scrollHeight;
-		else if (grew) setUnseen(true);
+		if (element !== null) {
+			const grew = state.items.length > seenItems.current;
+			seenItems.current = state.items.length;
+			if (stuck.current) element.scrollTop = element.scrollHeight;
+			else if (grew) setUnseen(true);
+			recordPhase("timelineLayout", l0);
+		}
+		if (!settled.current && state.lastSeq > lastRenderedSeq.current) {
+			lastRenderedSeq.current = state.lastSeq;
+			mark("pupa:room-rendered");
+			measure(
+				"pupa:room-open-to-rendered",
+				"pupa:room-open",
+				"pupa:room-rendered",
+			);
+			measure("pupa:boot-to-rendered", "pupa:boot", "pupa:room-rendered");
+		}
 	});
+
+	useEffect(() => {
+		if (settled.current || state.lastSeq === 0) return;
+		const timer = setTimeout(() => {
+			settled.current = true;
+		}, 250);
+		return () => clearTimeout(timer);
+	}, [state.lastSeq]);
 
 	useEffect(() => {
 		const element = scroller.current;

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,13 +23,39 @@ const freePort = () =>
 
 let cluster: Promise<string> | undefined;
 let postgres: EmbeddedPostgres | undefined;
+let postgresDir: string | undefined;
+
+const readPostmasterPid = (databaseDir: string): number | null => {
+	try {
+		const firstLine = readFileSync(join(databaseDir, "postmaster.pid"), "utf8")
+			.split("\n", 1)[0]
+			?.trim();
+		if (firstLine === undefined || !/^\d+$/.test(firstLine)) return null;
+		const pid = Number(firstLine);
+		return Number.isInteger(pid) && pid > 0 ? pid : null;
+	} catch {
+		return null;
+	}
+};
+
+export const testPostgresInfo = ():
+	| { pid: number | null; databaseDir: string }
+	| undefined => {
+	if (postgres === undefined || postgresDir === undefined) return undefined;
+	return {
+		pid: readPostmasterPid(postgresDir),
+		databaseDir: postgresDir,
+	};
+};
 
 const startCluster = async (): Promise<string> => {
 	const configured = process.env.PUPA_TEST_ADMIN_URL?.trim();
 	if (configured) return configured;
 	const port = await freePort();
+	const databaseDir = mkdtempSync(join(tmpdir(), "pupa-postgres-"));
+	postgresDir = databaseDir;
 	postgres = new EmbeddedPostgres({
-		databaseDir: mkdtempSync(join(tmpdir(), "pupa-postgres-")),
+		databaseDir,
 		user: "pupa",
 		password: "pupa",
 		port,
@@ -49,16 +75,29 @@ const startCluster = async (): Promise<string> => {
 		onLog: () => undefined,
 		onError: () => undefined,
 	});
-	await postgres.initialise();
-	await postgres.start();
+	try {
+		await postgres.initialise();
+		await postgres.start();
+	} catch (error) {
+		await stopTestPostgres().catch(() => undefined);
+		throw error;
+	}
 	return `postgres://pupa:pupa@127.0.0.1:${port}/postgres`;
 };
 
 export const stopTestPostgres = async () => {
 	const running = postgres;
+	const dir = postgresDir;
 	postgres = undefined;
+	postgresDir = undefined;
 	cluster = undefined;
-	await running?.stop();
+	try {
+		await running?.stop();
+	} finally {
+		if (dir !== undefined) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
 };
 
 export const testAdminUrl = (): Promise<string> => {

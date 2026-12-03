@@ -81,6 +81,7 @@ import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";
 import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
+import { recordTiming, timeSpan, timeSync } from "../timing.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const maxStreamsPerSession = 16;
@@ -124,7 +125,9 @@ export const readSeatedIn =
 		sessions.required(async (c, user, session) => {
 			const id = DeliveryId.safeParse(c.req.param("id"));
 			if (!id.success) return notFound(c);
-			const seat = await store.roomSeat(id.data, user.id);
+			const seat = await timeSpan(c.req.raw, "seat", () =>
+				store.roomSeat(id.data, user.id),
+			);
 			if (seat === "not_found") return notFound(c);
 			if (seat === "not_member") return refuse(c, { kind: "not_member" });
 			return handler(c, {
@@ -141,17 +144,23 @@ export const seatedIn =
 		sessions.required(async (c, user, session) => {
 			const id = DeliveryId.safeParse(c.req.param("id"));
 			if (!id.success) return notFound(c);
+			const seatStart = performance.now();
 			const response = await rooms.withRoom(id.data, async (room) => {
 				let admitted = admit(room.state(), user);
 				if (!admitted.ok) {
 					await room.transaction(async () => {});
 					admitted = admit(room.state(), user);
 				}
+				recordTiming(c.req.raw, "seat", performance.now() - seatStart);
 				return admitted.ok
 					? handler(c, { user, room, member: admitted.member, session })
 					: refuse(c, admitted.rejection);
 			});
-			return response ?? notFound(c);
+			if (response === undefined) {
+				recordTiming(c.req.raw, "seat", performance.now() - seatStart);
+				return notFound(c);
+			}
+			return response;
 		});
 
 export const deliveryRoutes = (
@@ -314,13 +323,19 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.deliveries,
-		sessions.required(async (c, user) =>
-			c.json({
-				deliveries: (await store.deliveriesForUser(user.id)).map((delivery) =>
+		sessions.required(async (c, user) => {
+			const deliveries = await timeSpan(
+				c.req.raw,
+				"db",
+				() => store.deliveriesForUser(user.id),
+				(rows) => `n=${rows.length}`,
+			);
+			return c.json({
+				deliveries: deliveries.map((delivery) =>
 					deliveryAsSeenBy(user, delivery),
 				),
-			} satisfies z.infer<typeof DeliveryList>),
-		),
+			} satisfies z.infer<typeof DeliveryList>);
+		}),
 	);
 
 	mount(
@@ -385,18 +400,30 @@ export const deliveryRoutes = (
 				{ closing, heartbeatMs, alive: stillSeated, release },
 				async ({ push, abort }) => {
 					const unwatch = sessions.watch(session, abort);
-					const attached = await eventStream.subscribe(
-						delivery.id,
-						cursor,
-						(event) => push(frame(event)),
-					);
-					return {
-						replay: attached.replay.map(frame),
-						detach: () => {
-							unwatch();
-							attached.unsubscribe();
-						},
-					};
+					try {
+						const attached = await timeSpan(
+							c.req.raw,
+							"replay_db",
+							() =>
+								eventStream.subscribe(delivery.id, cursor, (event) =>
+									push(frame(event)),
+								),
+							(sub) => `n=${sub.replay.length}`,
+						);
+						const replay = timeSync(c.req.raw, "replay_encode", () =>
+							attached.replay.map(frame),
+						);
+						return {
+							replay,
+							detach: () => {
+								unwatch();
+								attached.unsubscribe();
+							},
+						};
+					} catch (error) {
+						unwatch();
+						throw error;
+					}
 				},
 			);
 		}),

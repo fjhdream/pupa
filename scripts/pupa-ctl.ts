@@ -35,12 +35,19 @@ import {
 	sessionDir,
 	sessionFile,
 	sessionProcesses,
+	stopPostgresProcess,
 	tokenHeader,
 } from "./pupa-ctl/session.ts";
 
 class Refusal extends Error {}
 
-type Creation = { live: boolean; url: string | undefined; headed: boolean };
+type Creation = {
+	live: boolean;
+	prod: boolean;
+	url: string | undefined;
+	cdp: string | undefined;
+	headed: boolean;
+};
 
 const say = (line: string) => process.stdout.write(`${line}\n`);
 const note = (line: string) => process.stderr.write(`${line}\n`);
@@ -106,7 +113,9 @@ const spawnDaemon = (name: string, creation: Creation) => {
 			"__daemon",
 			`--session=${name}`,
 			...(creation.live ? ["--live"] : []),
+			...(creation.prod ? ["--prod"] : []),
 			...(creation.url === undefined ? [] : [`--url=${creation.url}`]),
+			...(creation.cdp === undefined ? [] : [`--cdp=${creation.cdp}`]),
 			...(creation.headed ? ["--headed"] : []),
 		],
 		{ cwd: repoRoot, detached: true, stdio: ["ignore", log, log] },
@@ -137,15 +146,28 @@ const start = async (name: string, creation: Creation) => {
 	throw new Refusal(`Session ${name} did not start.\n${logTail(name)}`);
 };
 
-const describeTarget = (status: Status) =>
-	status.target.kind === "managed"
-		? `a managed dev server with a ${status.target.agent} agent`
-		: `the app at ${status.target.url}`;
+const describeTarget = (status: Status) => {
+	switch (status.target.kind) {
+		case "managed":
+			return `a managed ${status.target.web} server with a ${status.target.agent} agent`;
+		case "attached":
+			return `the app at ${status.target.url}`;
+		case "cdp":
+			return `the CDP target at ${status.target.cdpUrl}`;
+		default: {
+			const _exhaustive: never = status.target;
+			return _exhaustive;
+		}
+	}
+};
 
 const fits = ({ target, headed }: Status, creation: Creation) =>
 	(creation.url === undefined ||
 		(target.kind === "attached" && target.url === creation.url)) &&
+	(creation.cdp === undefined ||
+		(target.kind === "cdp" && target.cdpUrl === creation.cdp)) &&
 	(!creation.live || (target.kind === "managed" && target.agent === "live")) &&
+	(!creation.prod || (target.kind === "managed" && target.web === "prod")) &&
 	(!creation.headed || headed);
 
 const ensure = async (name: string, creation: Creation) => {
@@ -249,6 +271,7 @@ const doctor = async (name: string, json: boolean) => {
 		status.apiUrl !== null &&
 		isAlive(status.pids.server) &&
 		(await answers(`${status.apiUrl}/api/session`));
+	const postgresPid = status?.pids.postgres ?? record.postgresPid ?? null;
 	const checks: [name: string, ok: boolean, detail: string][] = [
 		[
 			"daemon",
@@ -289,8 +312,19 @@ const doctor = async (name: string, json: boolean) => {
 							? `pid ${status.pids.server} answers at ${status.apiUrl}`
 							: `${isAlive(status.pids.server) ? `the managed server at ${status.apiUrl} does not answer` : `the managed server process ${status.pids.server} is gone`}. Run \`pupa-ctl watch --restart --for 1\`.`,
 					],
-					["vite", isAlive(status.pids.vite), `pid ${status.pids.vite}`],
+					...(status.target.web === "dev"
+						? ([
+								["vite", isAlive(status.pids.vite), `pid ${status.pids.vite}`],
+							] satisfies [string, boolean, string][])
+						: []),
 				] satisfies [string, boolean, string][])
+			: []),
+		...(postgresPid !== null
+			? ([["postgres", isAlive(postgresPid), `pid ${postgresPid}`]] satisfies [
+					string,
+					boolean,
+					string,
+				][])
 			: []),
 	];
 	return sayChecks(
@@ -315,6 +349,12 @@ const cleanupPlan = (name: string) => {
 		changed: false,
 		daemonAnswers: pid !== null && isDaemon(pid, name),
 		wouldStopPids: sessionProcesses(name, ["daemon", "server", "vite"]),
+		...(record?.postgresPid !== undefined
+			? { postgresPid: record.postgresPid }
+			: {}),
+		...(record?.postgresDir !== undefined
+			? { postgresDir: record.postgresDir }
+			: {}),
 		wouldDelete: [
 			present(join(sessionDir(name), "data")),
 			present(sessionFile(name)),
@@ -361,10 +401,18 @@ const cleanup = async (name: string) => {
 		}
 	}
 	const left = await endSessionProcesses(name, ["daemon", "server", "vite"]);
+	const stoppedPostgres = await stopPostgresProcess(
+		record?.postgresPid,
+		record?.postgresDir,
+	);
 	if (daemonUp) say(`stopped   session ${name}`);
-	else if (left > 0)
-		say(`stopped   ${left} leftover processes of session ${name}`);
-	else say(`No session named ${name} is running.`);
+	else if (left > 0 || stoppedPostgres) {
+		const parts = [
+			left > 0 ? `${left} leftover processes` : null,
+			stoppedPostgres ? "embedded postgres" : null,
+		].filter((part) => part !== null);
+		say(`stopped   ${parts.join(" and ")} of session ${name}`);
+	} else say(`No session named ${name} is running.`);
 	for (const scratch of [
 		join(sessionDir(name), "data"),
 		sessionFile(name),
@@ -377,11 +425,11 @@ const cleanup = async (name: string) => {
 	return 0;
 };
 
-const appOrigin = (given: string) => {
+const appOrigin = (given: string, flag = "--url") => {
 	const parsed = URL.canParse(given) ? new URL(given) : null;
 	if (parsed === null || !/^https?:$/.test(parsed.protocol)) {
 		throw new Refusal(
-			"--url takes an http or https address, such as http://127.0.0.1:8787.",
+			`${flag} takes an http or https address, such as http://127.0.0.1:8787.`,
 		);
 	}
 	return parsed.origin;
@@ -445,9 +493,28 @@ const main = async () => {
 	}
 	const creation: Creation = {
 		live: values.live === true,
-		url: typeof values.url === "string" ? appOrigin(values.url) : undefined,
+		prod: values.prod === true,
+		url:
+			typeof values.url === "string"
+				? appOrigin(values.url, "--url")
+				: undefined,
+		cdp:
+			typeof values.cdp === "string"
+				? appOrigin(values.cdp, "--cdp")
+				: undefined,
 		headed: values.headed === true,
 	};
+	if (creation.url !== undefined && creation.cdp !== undefined) {
+		throw new Refusal("Pass either --url or --cdp, not both.");
+	}
+	if (
+		creation.prod &&
+		(creation.url !== undefined || creation.cdp !== undefined)
+	) {
+		throw new Refusal(
+			"--prod starts a managed server and cannot be combined with --url or --cdp.",
+		);
+	}
 	if (command === "__daemon") {
 		const { runDaemon } = await import("./pupa-ctl/daemon.ts");
 		return runDaemon({ name, ...creation });
@@ -475,6 +542,16 @@ const main = async () => {
 	}
 	if (command === "cleanup") {
 		process.exitCode = await cleanup(name);
+		return;
+	}
+	if (command === "bench") {
+		const { runBenchCommand } = await import("./pupa-ctl/bench.ts");
+		process.exitCode = await runBenchCommand(args, flags);
+		return;
+	}
+	if (command === "bench-diff") {
+		const { runBenchDiffCommand } = await import("./pupa-ctl/bench.ts");
+		process.exitCode = await runBenchDiffCommand(args, flags);
 		return;
 	}
 	const record = await ensure(name, creation);

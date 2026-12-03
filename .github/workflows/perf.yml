@@ -1,0 +1,94 @@
+name: Perf
+
+on:
+  pull_request:
+  schedule:
+    - cron: "0 20 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web-pr:
+    name: web-perf
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.2
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Enforce JS gzip bundle SLO (<= 200 KiB)
+        run: node scripts/pupa-ctl.ts bench bundle --enforce-bundle-slo --label pr-bundle --out .verify/bench/pr-bundle
+      - name: Run web benchmark (advisory report)
+        continue-on-error: true
+        run: pnpm bench web --profile standard --rounds 3 --label "pr-${{ github.event.pull_request.number || github.run_number }}" --out .verify/bench/pr-web
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f .verify/bench/pr-web/report.md ]; then
+            cat .verify/bench/pr-web/report.md >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f .verify/bench/pr-bundle/report.md ]; then
+            cat .verify/bench/pr-bundle/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload web benchmark report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-web-pr
+          path: |
+            .verify/bench/pr-bundle/
+            .verify/bench/pr-web/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  desktop-scheduled:
+    name: desktop-perf
+    if: github.event_name == 'schedule' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.30.2
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Run web and desktop benchmark
+        run: pnpm bench all --profile standard --rounds 5 --trace --label "desktop-${{ github.run_number }}" --out .verify/bench/desktop-nightly
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f .verify/bench/desktop-nightly/report.md ]; then
+            cat .verify/bench/desktop-nightly/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload desktop benchmark report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-desktop-macos
+          path: .verify/bench/desktop-nightly/
+          if-no-files-found: ignore
+          retention-days: 30

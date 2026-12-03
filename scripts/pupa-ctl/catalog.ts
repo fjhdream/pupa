@@ -3,6 +3,7 @@ import { administrator, defaultPassword } from "./session.ts";
 export const stringFlags = [
 	"session",
 	"url",
+	"cdp",
 	"title",
 	"brief",
 	"workspace",
@@ -19,10 +20,24 @@ export const stringFlags = [
 	"nth",
 	"password",
 	"on",
+	"profile",
+	"rounds",
+	"label",
+	"out",
+	"mode",
+	"scenarios",
+	"rooms",
+	"messages",
+	"completed-runs",
+	"run-steps",
+	"stream-steps",
+	"stream-interval",
+	"agents",
 ] as const;
 
 export const booleanFlags = [
 	"live",
+	"prod",
 	"headed",
 	"wait",
 	"full",
@@ -36,6 +51,14 @@ export const booleanFlags = [
 	"runs",
 	"dom",
 	"accept-room-commands",
+	"trace",
+	"pftrace",
+	"profile-cpu",
+	"shell-env-probe",
+	"real-main",
+	"enforce-slo",
+	"enforce-bundle-slo",
+	"enforce-redline",
 	"dry-run",
 	"help",
 ] as const;
@@ -367,6 +390,53 @@ export const catalog = {
 		instead:
 			"Pass `--timeout` of at least 500. Pass `--runs` to also wait until runs finish.",
 	},
+	bench: {
+		group: "Performance",
+		usage:
+			"bench [web|desktop|all|bundle] [--profile p] [--rounds n] [--out dir]",
+		summary:
+			"run web (dist/web) and desktop benchmarks and write baseline JSON + Markdown",
+		args: [0, 1],
+		flags: [
+			"profile",
+			"rounds",
+			"label",
+			"out",
+			"mode",
+			"scenarios",
+			"trace",
+			"pftrace",
+			"profile-cpu",
+			"shell-env-probe",
+			"real-main",
+			"enforce-slo",
+			"enforce-bundle-slo",
+			"rooms",
+			"messages",
+			"completed-runs",
+			"run-steps",
+			"stream-steps",
+			"stream-interval",
+			"agents",
+			"json",
+		],
+		effect: "local",
+		note: "This runs isolated benchmark processes without starting a pupa-ctl dev session, and writes baseline.json and report.md under .verify/bench/<label> (or --out). Flags: --profile standard|heavy, --rounds n, --label name, --mode local|remote|both, --scenarios cold,stream,switch, --trace, --pftrace, --profile-cpu, --shell-env-probe, --real-main, --enforce-slo, --enforce-bundle-slo, --rooms, --messages, --completed-runs, --run-steps, --stream-steps, --stream-interval, --agents, --json. There is no --dry-run.",
+		instead:
+			"Run `pnpm build` first so dist/web/index.html exists. Inspect checks in baseline.json when bench exits 1.",
+	},
+	"bench-diff": {
+		group: "Performance",
+		usage: "bench-diff <before.json> <after.json> [--out file] [--json]",
+		summary:
+			"compare two baseline JSON files and print regressions and stage deltas",
+		args: [2, 2],
+		flags: ["out", "json", "enforce-redline"],
+		effect: "local",
+		note: "This reads two baseline JSON files and writes a Markdown diff only when --out is given. Pass --enforce-redline to exit 1 when any metric has a non-overlapping >5% regression. There is no --dry-run.",
+		instead:
+			"Pass two baseline.json paths produced by `pupa-ctl bench`. Pass `--out <path>` to save Markdown or `--json` for machine-readable output.",
+	},
 	console: {
 		group: "Streaming",
 		usage: "console [--errors] [--follow] [--for s] [--clear]",
@@ -445,7 +515,14 @@ export type CommandName = keyof typeof catalog;
 export const isCommand = (name: string): name is CommandName =>
 	Object.hasOwn(catalog, name);
 
-const sessionFlags: readonly FlagName[] = ["session", "live", "url", "headed"];
+const sessionFlags: readonly FlagName[] = [
+	"session",
+	"live",
+	"prod",
+	"url",
+	"cdp",
+	"headed",
+];
 
 const effectText = (entry: Entry) => {
 	if (entry.note !== undefined) return entry.note;
@@ -516,8 +593,11 @@ export const help = () => {
 		`in to use the password ${defaultPassword} unless you pass --password.`,
 		"These flags choose another session:",
 		"  --live        managed server that runs real Claude Code",
+		"  --prod        managed server serving the built dist/web bundle without Vite",
 		"  --url <url>   attach to an app that is already running. It creates no account,",
 		"                join there needs --password, and cleanup signs its page out",
+		"  --cdp <url>   attach to a running Chrome or Electron app over CDP without",
+		"                navigating, and cleanup disconnects without closing it",
 		"  --headed      show the browser window",
 		"  --session <n> name the session, to run several side by side",
 		"",

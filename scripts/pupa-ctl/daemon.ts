@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
 	appendFileSync,
 	closeSync,
+	existsSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -18,11 +19,21 @@ import { createServer as createTcpServer } from "node:net";
 import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
-import { type CDPSession, chromium, type Page } from "@playwright/test";
+import {
+	type Browser,
+	type BrowserContext,
+	type CDPSession,
+	chromium,
+	type Page,
+} from "@playwright/test";
 import { DeliveryId } from "../../packages/contract/src/ids.ts";
 import { versionHeaders } from "../../packages/contract/src/version.ts";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
-import { createTestDatabase } from "../../src/server/test-postgres.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+	testPostgresInfo,
+} from "../../src/server/test-postgres.ts";
 import type { CommandName, FlagName, Flags } from "./catalog.ts";
 import {
 	type ConsoleEntry,
@@ -68,7 +79,9 @@ import {
 export type DaemonOptions = {
 	name: string;
 	live: boolean;
+	prod: boolean;
 	url: string | undefined;
+	cdp: string | undefined;
 	headed: boolean;
 };
 
@@ -79,7 +92,10 @@ type Io = {
 	gone: AbortSignal;
 };
 type Handler = (io: Io) => Promise<void>;
-type DaemonCommand = Exclude<CommandName, "doctor" | "cleanup">;
+type DaemonCommand = Exclude<
+	CommandName,
+	"doctor" | "cleanup" | "bench" | "bench-diff"
+>;
 
 class Failure extends Error {}
 
@@ -297,6 +313,60 @@ const claimLock = (name: string) => {
 	return false;
 };
 
+const pickCdpPage = async (
+	browser: Browser,
+): Promise<{ context: BrowserContext; page: Page }> => {
+	const isHttpPage = (candidate: Page) => {
+		const url = candidate.url();
+		return /^https?:\/\//i.test(url) && !url.startsWith("data:");
+	};
+	const find = () => {
+		for (const ctx of browser.contexts()) {
+			const match = ctx.pages().find(isHttpPage);
+			if (match !== undefined) return { context: ctx, page: match };
+		}
+		return null;
+	};
+	for (let attempt = 0; attempt < 20; attempt += 1) {
+		const found = find();
+		if (found !== null) return found;
+		await delay(150);
+	}
+	const existingContext = browser.contexts()[0];
+	if (existingContext !== undefined) {
+		const existingPage = existingContext.pages()[0];
+		if (existingPage !== undefined) {
+			return { context: existingContext, page: existingPage };
+		}
+		return { context: existingContext, page: await existingContext.newPage() };
+	}
+	const freshContext = await browser.newContext();
+	return { context: freshContext, page: await freshContext.newPage() };
+};
+
+const pageOrigin = (url: string, fallback: string) => {
+	if (URL.canParse(url)) {
+		const parsed = new URL(url);
+		if (/^https?:$/.test(parsed.protocol)) return parsed.origin;
+	}
+	return fallback;
+};
+
+const describeTargetInfo = (target: Target) => {
+	switch (target.kind) {
+		case "managed":
+			return `managed ${target.web} server with a ${target.agent} agent`;
+		case "attached":
+			return "attached to an app this session does not manage";
+		case "cdp":
+			return `attached via CDP to ${target.cdpUrl}`;
+		default: {
+			const _exhaustive: never = target;
+			return _exhaustive;
+		}
+	}
+};
+
 export const runDaemon = async (options: DaemonOptions) => {
 	const { name, headed } = options;
 	const dir = sessionDir(name);
@@ -304,11 +374,17 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const dataDir = join(dir, "data");
 	mkdirSync(artifactsDir, { recursive: true });
 	if (!claimLock(name)) return;
-	const databaseUrl =
-		process.env.DATABASE_URL !== undefined &&
-		/^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL)
-			? process.env.DATABASE_URL
-			: await createTestDatabase();
+
+	const target: Target =
+		options.cdp !== undefined
+			? { kind: "cdp", cdpUrl: options.cdp.replace(/\/$/, "") }
+			: options.url !== undefined
+				? { kind: "attached", url: options.url.replace(/\/$/, "") }
+				: {
+						kind: "managed",
+						agent: options.live ? "live" : "scripted",
+						web: options.prod ? "prod" : "dev",
+					};
 
 	const consoleFeed = createFeed<ConsoleEntry>();
 	const networkFeed = createFeed<NetworkEntry>();
@@ -316,6 +392,48 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const pending = new Map<object, NetworkEntry>();
 	const openStreams = new Map<object, NetworkEntry>();
 	const children: ChildProcess[] = [];
+	let activeBrowser: Browser | undefined;
+
+	const stopChildren = async () => {
+		await Promise.all(children.map(end));
+		await endSessionProcesses(name, ["server", "vite"]);
+	};
+
+	const abandon = async (error: unknown) => {
+		process.stderr.write(`${describeError(error)}\n`);
+		await activeBrowser?.close().catch(() => undefined);
+		await stopChildren();
+		await stopTestPostgres().catch(() => undefined);
+		rmSync(lockFile(name), { force: true });
+		process.exit(1);
+	};
+
+	if (
+		target.kind === "managed" &&
+		target.web === "prod" &&
+		!existsSync(join(repoRoot, "dist/web/index.html"))
+	) {
+		await abandon(
+			new Error(
+				"Built web bundle not found at dist/web/index.html. Run `pnpm build` first.",
+			),
+		);
+		return;
+	}
+
+	let databaseUrl: string | null = null;
+	if (target.kind === "managed") {
+		try {
+			databaseUrl =
+				process.env.DATABASE_URL !== undefined &&
+				/^postgres(ql)?:\/\//i.test(process.env.DATABASE_URL)
+					? process.env.DATABASE_URL
+					: await createTestDatabase();
+		} catch (error) {
+			await abandon(error);
+			return;
+		}
+	}
 
 	const capture = (child: ChildProcess, source: ServerLine["source"]) => {
 		for (const stream of [child.stdout, child.stderr]) {
@@ -334,17 +452,27 @@ export const runDaemon = async (options: DaemonOptions) => {
 		return child;
 	};
 
-	const target: Target =
-		options.url === undefined
-			? { kind: "managed", agent: options.live ? "live" : "scripted" }
-			: { kind: "attached", url: options.url.replace(/\/$/, "") };
+	let apiPort: number | null = null;
+	let webPort: number | null = null;
+	try {
+		if (target.kind === "managed") {
+			apiPort = await freePort();
+			if (target.web === "dev") webPort = await freePort();
+		}
+	} catch (error) {
+		await abandon(error);
+		return;
+	}
 
-	const apiPort = await freePort();
-	const webPort = await freePort();
-	const appUrl =
-		target.kind === "attached" ? target.url : `http://127.0.0.1:${webPort}`;
-	const apiUrl =
-		target.kind === "attached" ? null : `http://127.0.0.1:${apiPort}`;
+	const apiUrl = apiPort === null ? null : `http://127.0.0.1:${apiPort}`;
+	let appUrl =
+		target.kind === "attached"
+			? target.url
+			: target.kind === "cdp"
+				? target.cdpUrl
+				: webPort !== null
+					? `http://127.0.0.1:${webPort}`
+					: `http://127.0.0.1:${apiPort}`;
 
 	const apiAnswers = () =>
 		apiUrl === null
@@ -366,13 +494,18 @@ export const runDaemon = async (options: DaemonOptions) => {
 	};
 
 	const startServer = () => {
+		if (databaseUrl === null || apiPort === null) {
+			throw new Error("Cannot start managed server without database or port.");
+		}
 		mkdirSync(dataDir, { recursive: true });
+		const watchArgs =
+			target.kind === "managed" && target.web === "prod" ? [] : ["--watch"];
 		return capture(
 			spawn(
 				process.execPath,
 				[
 					`--title=${processTitle(name, "server")}`,
-					"--watch",
+					...watchArgs,
 					...(options.live
 						? ["src/server/main.ts"]
 						: ["e2e/serve.ts", `--data-dir=${dataDir}`, "--log"]),
@@ -392,8 +525,11 @@ export const runDaemon = async (options: DaemonOptions) => {
 		);
 	};
 
-	const startVite = () =>
-		capture(
+	const startVite = () => {
+		if (webPort === null || apiPort === null) {
+			throw new Error("Cannot start Vite without web and API ports.");
+		}
+		return capture(
 			spawn(
 				process.execPath,
 				[
@@ -413,6 +549,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			),
 			"vite",
 		);
+	};
 
 	const untilAnswering = async () => {
 		for (let attempt = 0; attempt < 240; attempt += 1) {
@@ -429,35 +566,40 @@ export const runDaemon = async (options: DaemonOptions) => {
 	};
 
 	let server = target.kind === "managed" ? startServer() : null;
-	const vite = target.kind === "managed" ? startVite() : null;
+	const vite =
+		target.kind === "managed" && target.web === "dev" ? startVite() : null;
 
-	const stopChildren = async () => {
-		await Promise.all(children.map(end));
-		await endSessionProcesses(name, ["server", "vite"]);
-	};
-
-	const abandon = async (error: unknown) => {
-		process.stderr.write(`${describeError(error)}\n`);
-		await stopChildren();
-		rmSync(lockFile(name), { force: true });
-		process.exit(1);
-	};
-
-	try {
-		await untilAnswering();
-	} catch (error) {
-		await abandon(error);
+	if (target.kind !== "cdp") {
+		try {
+			await untilAnswering();
+		} catch (error) {
+			await abandon(error);
+			return;
+		}
 	}
 
-	const browser = await chromium
-		.launch({ channel: "chrome", headless: !headed })
-		.catch(abandon);
-	if (browser === undefined) return;
-	const context = await browser.newContext({
-		locale: "zh-CN",
-		viewport: wideViewport,
-	});
-	const page = await context.newPage();
+	let browser: Browser;
+	let context: BrowserContext;
+	let page: Page;
+	try {
+		if (target.kind === "cdp") {
+			browser = await chromium.connectOverCDP(target.cdpUrl);
+			activeBrowser = browser;
+			({ context, page } = await pickCdpPage(browser));
+			appUrl = pageOrigin(page.url(), target.cdpUrl);
+		} else {
+			browser = await chromium.launch({ channel: "chrome", headless: !headed });
+			activeBrowser = browser;
+			context = await browser.newContext({
+				locale: "zh-CN",
+				viewport: wideViewport,
+			});
+			page = await context.newPage();
+		}
+	} catch (error) {
+		await abandon(error);
+		return;
+	}
 	page.setDefaultTimeout(8000);
 
 	page.on("console", (message) => {
@@ -572,10 +714,23 @@ export const runDaemon = async (options: DaemonOptions) => {
 		}
 	};
 
-	const counters = await context.newCDPSession(page);
-	await counters.send("Performance.enable");
-	if (target.kind === "managed") await signInAdministrator().catch(abandon);
-	await page.goto(`${appUrl}/`).catch(abandon);
+	let counters: CDPSession;
+	try {
+		counters = await context.newCDPSession(page);
+		await counters.send("Performance.enable");
+		if (target.kind === "managed") await signInAdministrator();
+		if (target.kind !== "cdp") await page.goto(`${appUrl}/`);
+	} catch (error) {
+		await abandon(error);
+		return;
+	}
+
+	const currentPids = () => ({
+		daemon: process.pid,
+		server: server?.pid ?? null,
+		vite: vite?.pid ?? null,
+		postgres: testPostgresInfo()?.pid ?? null,
+	});
 
 	const perf: {
 		tracing: boolean;
@@ -625,7 +780,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 	};
 
 	const managedServer = () => {
-		if (target.kind === "attached" || server === null) {
+		if (target.kind !== "managed" || server === null) {
 			throw new Failure(
 				`This session is attached to ${appUrl}. It manages no server, so read that server's own output.`,
 			);
@@ -672,8 +827,9 @@ export const runDaemon = async (options: DaemonOptions) => {
 				session: name,
 				target,
 				appUrl,
+				pids: currentPids(),
 				account: session,
-				browser: headed ? "headed" : "headless",
+				browser: target.kind === "cdp" ? "cdp" : headed ? "headed" : "headless",
 				page: state,
 				console: {
 					messages: consoleFeed.all().length,
@@ -697,13 +853,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				out(JSON.stringify(facts, null, 2));
 				return;
 			}
-			out(
-				`session    ${name}, ${
-					target.kind === "managed"
-						? `managed dev server with a ${target.agent} agent`
-						: "attached to an app this session does not manage"
-				}`,
-			);
+			out(`session    ${name}, ${describeTargetInfo(target)}`);
 			out(`app        ${appUrl}`);
 			out(
 				`account    ${describeAccount(session)}${
@@ -713,7 +863,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				}`,
 			);
 			out(
-				`browser    ${facts.browser} Chrome, ${state.viewport}, ${state.dark ? "dark" : "light"}`,
+				`browser    ${target.kind === "cdp" ? "CDP" : `${facts.browser} Chrome`}, ${state.viewport}, ${state.dark ? "dark" : "light"}`,
 			);
 			out(`page       ${describeState(state, session)}`);
 			out(
@@ -764,7 +914,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			if (result.truncated) {
 				out("… cut off. Pass a selector, or raise --depth.");
 			}
-			if (target.kind === "attached") {
+			if (target.kind !== "managed" || target.web === "prod") {
 				out("note: a built client has minified component names.");
 			}
 		},
@@ -1010,7 +1160,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				throw new Failure("Pass an invite link, /invite/<token>.");
 			}
 			const given = textFlag(io.flags, "password");
-			if (given === undefined && target.kind === "attached") {
+			if (given === undefined && target.kind !== "managed") {
 				throw new Failure(
 					`This session is attached to ${appUrl}, which may be a real server, so join will not sign anyone up or in there with the built-in password ${defaultPassword}. Pass --password.`,
 				);
@@ -1447,9 +1597,25 @@ export const runDaemon = async (options: DaemonOptions) => {
 				["main thread task time", seconds("TaskDuration")],
 			];
 			if (flags.json === true) {
+				const pupaPerf: unknown = await page
+					.evaluate(() => {
+						const hook: unknown = Reflect.get(window, "__pupaPerf");
+						if (typeof hook !== "object" || hook === null) return null;
+						const snapshot: unknown = Reflect.get(hook, "snapshot");
+						return typeof snapshot === "function"
+							? (snapshot.call(hook) as unknown)
+							: null;
+					})
+					.catch(() => null);
 				out(
 					JSON.stringify(
-						{ vitals, browser: Object.fromEntries(browserMetrics) },
+						{
+							vitals,
+							browser: Object.fromEntries(browserMetrics),
+							...(pupaPerf === null || pupaPerf === undefined
+								? {}
+								: { pupaPerf }),
+						},
 						null,
 						2,
 					),
@@ -1602,11 +1768,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		apiUrl,
 		headed,
 		codeHash: codeHash(),
-		pids: {
-			daemon: process.pid,
-			server: server?.pid ?? null,
-			vite: vite?.pid ?? null,
-		},
+		pids: currentPids(),
 		browserConnected: browser.isConnected(),
 		pageUrl: page.url(),
 		pageResponsive: await Promise.race([
@@ -1626,6 +1788,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		if (ending) return;
 		ending = true;
 		rmSync(sessionFile(name), { force: true });
+		rpc.close();
 		if (target.kind === "attached") {
 			await context.request
 				.post(`${appUrl}${paths.logout}`, { data: {}, timeout: 3000 })
@@ -1633,6 +1796,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		}
 		await browser.close().catch(() => undefined);
 		await stopChildren();
+		await stopTestPostgres().catch(() => undefined);
 		rmSync(lockFile(name), { force: true });
 		process.exit(0);
 	};
@@ -1697,6 +1861,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 	rpc.listen(0, "127.0.0.1", () => {
 		const address = rpc.address();
 		if (typeof address !== "object" || address === null) return;
+		const postgres = testPostgresInfo();
 		const record: SessionRecord = {
 			name,
 			pid: process.pid,
@@ -1704,6 +1869,10 @@ export const runDaemon = async (options: DaemonOptions) => {
 			token,
 			codeHash: loadedCode,
 			startedAt: now(),
+			...(postgres !== undefined && postgres.pid !== null
+				? { postgresPid: postgres.pid }
+				: {}),
+			...(postgres !== undefined ? { postgresDir: postgres.databaseDir } : {}),
 		};
 		writeFileSync(
 			`${sessionFile(name)}.tmp`,
