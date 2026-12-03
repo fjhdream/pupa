@@ -155,7 +155,8 @@ export const Timeline = ({
 	const scroller = useRef<HTMLDivElement>(null);
 	const stuck = useRef(true);
 	const seenItems = useRef(0);
-	const rendered = useRef(false);
+	const settled = useRef(false);
+	const lastRenderedSeq = useRef(0);
 	const [unseen, setUnseen] = useState(false);
 
 	const jumpToBottom = () => {
@@ -174,8 +175,8 @@ export const Timeline = ({
 			else if (grew) setUnseen(true);
 			recordPhase("timelineLayout", l0);
 		}
-		if (!rendered.current && state.lastSeq > 0) {
-			rendered.current = true;
+		if (!settled.current && state.lastSeq > lastRenderedSeq.current) {
+			lastRenderedSeq.current = state.lastSeq;
 			mark("pupa:room-rendered");
 			measure(
 				"pupa:room-open-to-rendered",
@@ -185,6 +186,14 @@ export const Timeline = ({
 			measure("pupa:boot-to-rendered", "pupa:boot", "pupa:room-rendered");
 		}
 	});
+
+	useEffect(() => {
+		if (settled.current || state.lastSeq === 0) return;
+		const timer = setTimeout(() => {
+			settled.current = true;
+		}, 250);
+		return () => clearTimeout(timer);
+	}, [state.lastSeq]);
 
 	useEffect(() => {
 		const element = scroller.current;

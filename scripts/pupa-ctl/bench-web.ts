@@ -385,6 +385,11 @@ const waitForAnimationFrames = async (
 	);
 };
 
+type RoomRenderTiming = {
+	roomOpenToRenderedMs?: number;
+	bootToRenderedMs?: number;
+};
+
 const waitForRoomRendered = async (
 	page: Page,
 	options: {
@@ -393,8 +398,8 @@ const waitForRoomRendered = async (
 		expectedTitle?: string;
 		timeoutMs: number;
 	},
-): Promise<void> => {
-	await page.waitForFunction(
+): Promise<RoomRenderTiming> => {
+	const handle = await page.waitForFunction(
 		({ expectedMessages, expectedPath, expectedTitle }) => {
 			if (
 				expectedPath !== undefined &&
@@ -414,15 +419,42 @@ const waitForRoomRendered = async (
 			}
 			const perf = (
 				window as unknown as {
-					__pupaPerf?: { snapshot?: () => { marks?: Record<string, number> } };
+					__pupaPerf?: {
+						snapshot?: () => {
+							marks?: Record<string, number>;
+							measures?: Record<string, number>;
+						};
+					};
 				}
 			).__pupaPerf;
-			return perf?.snapshot?.().marks?.["pupa:room-rendered"] !== undefined;
+			const snap = perf?.snapshot?.();
+			const renderedAt = snap?.marks?.["pupa:room-rendered"];
+			if (renderedAt === undefined) return false;
+			const now = performance.now();
+			const stalledEarlier = now - renderedAt > 25;
+			const roomOpenAt = snap?.marks?.["pupa:room-open"];
+			const bootAt = snap?.marks?.["pupa:boot"];
+			return {
+				roomOpenToRenderedMs:
+					stalledEarlier && roomOpenAt !== undefined
+						? Math.max(0, now - roomOpenAt)
+						: snap?.measures?.["pupa:room-open-to-rendered"],
+				bootToRenderedMs:
+					stalledEarlier && bootAt !== undefined
+						? Math.max(0, now - bootAt)
+						: snap?.measures?.["pupa:boot-to-rendered"],
+			};
 		},
 		options,
 		{ polling: "raf", timeout: options.timeoutMs },
 	);
-	await waitForAnimationFrames(page, 2);
+	try {
+		const timing = (await handle.jsonValue()) as RoomRenderTiming | boolean;
+		await waitForAnimationFrames(page, 2);
+		return typeof timing === "object" && timing !== null ? timing : {};
+	} finally {
+		await handle.dispose();
+	}
 };
 
 const collectGarbageTwice = async (cdp: CDPSession): Promise<void> => {
@@ -544,7 +576,7 @@ const runColdScenario = async ({
 			waitUntil: "domcontentloaded",
 			timeout: 45_000,
 		});
-		await waitForRoomRendered(page, {
+		const coldRenderTiming = await waitForRoomRendered(page, {
 			expectedMessages: expectedSeededMessages(seeded.profile),
 			expectedPath: `/d/${seeded.primaryDeliveryId}`,
 			expectedTitle: roomTitle(0, seeded.profile.name),
@@ -579,7 +611,9 @@ const runColdScenario = async ({
 		}
 
 		if (perf !== null) {
-			const roomOpenToRendered = perf.measures["pupa:room-open-to-rendered"];
+			const roomOpenToRendered =
+				coldRenderTiming.roomOpenToRenderedMs ??
+				perf.measures["pupa:room-open-to-rendered"];
 			if (roomOpenToRendered === undefined) {
 				errors.push("[web.cold] Missing pupa:room-open-to-rendered measure.");
 			}
@@ -594,7 +628,8 @@ const runColdScenario = async ({
 				metrics,
 				units,
 				"web.cold.boot_to_rendered_ms",
-				perf.measures["pupa:boot-to-rendered"],
+				coldRenderTiming.bootToRenderedMs ??
+					perf.measures["pupa:boot-to-rendered"],
 				"ms",
 			);
 			recordMetric(
