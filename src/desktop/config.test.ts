@@ -134,6 +134,16 @@ test("a dismissed choice asks again even after this computer created a database"
 	});
 });
 
+test("a previously saved service address is not replaced by the cloud default", () => {
+	assert.deepEqual(
+		startupChoice({ data: "server", serverUrl: "https://pupa-ai.com" }, {}),
+		{
+			kind: "open",
+			choice: { data: "server", serverUrl: "https://pupa-ai.com" },
+		},
+	);
+});
+
 test("a saved choice opens that choice and does not ask for a mode", () => {
 	assert.deepEqual(startupChoice({ data: "this-computer" }, {}), {
 		kind: "open",

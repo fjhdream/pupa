@@ -45,7 +45,7 @@
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](../README.md#让其他电脑访问)。
 
-`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、任何 `PUPA_S3_*` 变量或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过选择、环境里也没有 `DATABASE_URL`、数据目录里也没有 `pupa.sqlite` 时，第一次打开并排显示「本地」和「联网」，点一下就进入。「本地」留在本机。「联网」打开 `https://pupa-ai.com`。选择会记下来。关掉窗口而没有选择时，这一次用这台电脑，下次还会再问。已经有 `pupa.sqlite` 但没有保存过选择时，直接用这台电脑。「连接到服务」在没有保存过地址时直接打开 `https://pupa-ai.com`，不再询问。「更改服务地址」在没有正在切换数据、也没有打开地址框时会打开地址框。正在切换或地址框还开着时，再点不会生效。输入框先填已保存的地址，没有保存过时填 `https://pupa-ai.com`。见[桌面应用](../README.md#桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
+`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](../README.md#本地模式)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、任何 `PUPA_S3_*` 变量或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过选择、环境里也没有 `DATABASE_URL`、数据目录里也没有 `pupa.sqlite` 时，第一次打开并排显示「本地」和「联网」，点一下就进入。「本地」留在本机。「联网」打开 `https://pupa.neosober.tech`。选择会记下来。关掉窗口而没有选择时，这一次用这台电脑，下次还会再问。已经有 `pupa.sqlite` 但没有保存过选择时，直接用这台电脑。「连接到服务」在没有保存过地址时直接打开 `https://pupa.neosober.tech`，不再询问。「更改服务地址」在没有正在切换数据、也没有打开地址框时会打开地址框。正在切换或地址框还开着时，再点不会生效。输入框先填已保存的地址，没有保存过时填 `https://pupa.neosober.tech`。见[桌面应用](../README.md#桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
 
 ## 限制
 

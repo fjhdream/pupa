@@ -6,14 +6,15 @@ import {
 	parseServerUrl,
 } from "./server-url.ts";
 
-test("the cloud default is https://pupa-ai.com, and a saved address replaces it", () => {
-	assert.equal(defaultCloudOrigin, "https://pupa-ai.com");
+test("the cloud default is https://pupa.neosober.tech, and a saved address is not overwritten", () => {
+	assert.equal(defaultCloudOrigin, "https://pupa.neosober.tech");
 	assert.deepEqual(parseServerUrl(defaultCloudOrigin), {
 		ok: true,
-		origin: "https://pupa-ai.com",
+		origin: "https://pupa.neosober.tech",
 		unencrypted: false,
 	});
-	assert.equal(cloudOrigin(undefined), "https://pupa-ai.com");
+	assert.equal(cloudOrigin(undefined), "https://pupa.neosober.tech");
+	assert.equal(cloudOrigin("https://pupa-ai.com"), "https://pupa-ai.com");
 	assert.equal(
 		cloudOrigin("https://pupa.example.com"),
 		"https://pupa.example.com",
