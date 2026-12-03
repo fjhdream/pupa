@@ -1079,7 +1079,7 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	}
 });
 
-test("联网 opens https://pupa-ai.com and the next launch does not ask", async () => {
+test("联网 opens https://pupa.neosober.tech and the next launch does not ask", async () => {
 	const profile = createProfile("pupa-desktop-e2e-online-");
 	const started = await launch(profile);
 	try {
@@ -1093,18 +1093,18 @@ test("联网 opens https://pupa-ai.com and the next launch does not ask", async 
 		const page = await opened;
 		await expect
 			.poll(() => openedServerUrl(started.app))
-			.toBe("https://pupa-ai.com/");
+			.toBe("https://pupa.neosober.tech/");
 		await expect(page.getByLabel("服务地址")).toHaveCount(0);
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "server", serverUrl: "https://pupa-ai.com" });
+		).toEqual({ data: "server", serverUrl: "https://pupa.neosober.tech" });
 		await close(started);
 		const again = await launch(profile);
 		try {
 			const next = await again.app.firstWindow();
 			await expect
 				.poll(() => openedServerUrl(again.app))
-				.toBe("https://pupa-ai.com/");
+				.toBe("https://pupa.neosober.tech/");
 			await expect(next.getByRole("button", { name: "本地" })).toHaveCount(0);
 			expect(again.app.windows()).toHaveLength(1);
 		} finally {
@@ -1173,7 +1173,7 @@ test("an existing local database and no saved choice opens this computer", async
 	}
 });
 
-test("连接到服务 with no saved address opens https://pupa-ai.com without the address dialog", async () => {
+test("连接到服务 with no saved address opens https://pupa.neosober.tech without the address dialog", async () => {
 	const profile = createProfile("pupa-desktop-e2e-connect-");
 	const started = await launch(profile);
 	try {
@@ -1183,7 +1183,7 @@ test("连接到服务 with no saved address opens https://pupa-ai.com without th
 		const page = await opened;
 		await expect
 			.poll(() => openedServerUrl(started.app))
-			.toBe("https://pupa-ai.com/");
+			.toBe("https://pupa.neosober.tech/");
 		await expect(page.getByLabel("服务地址")).toHaveCount(0);
 		const titles = await started.app.evaluate(({ BrowserWindow }) =>
 			BrowserWindow.getAllWindows()
@@ -1197,7 +1197,7 @@ test("连接到服务 with no saved address opens https://pupa-ai.com without th
 	}
 });
 
-test("更改服务地址 is available before a service is saved and starts from https://pupa-ai.com", async () => {
+test("更改服务地址 is available before a service is saved and starts from https://pupa.neosober.tech", async () => {
 	const profile = createProfile("pupa-desktop-e2e-change-");
 	const started = await launch(profile);
 	try {
@@ -1211,7 +1211,7 @@ test("更改服务地址 is available before a service is saved and starts from 
 		await choose(started, dataMenu.changeServer);
 		const dialog = await dialogReady;
 		await expect(dialog.getByLabel("服务地址")).toHaveValue(
-			"https://pupa-ai.com",
+			"https://pupa.neosober.tech",
 		);
 	} finally {
 		await close(started);
