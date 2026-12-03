@@ -28,6 +28,7 @@
 		"load-test": "node scripts/load-test.ts",
 		"machine": "exec node src/machine/main.ts",
 		"ctl": "node scripts/pupa-ctl.ts",
+		"bench": "node scripts/pupa-ctl.ts bench",
 		"e2e": "pnpm build && playwright test",
 		"e2e:live": "pnpm build && PUPA_E2E=live playwright test",
 		"e2e:skew": "node scripts/skew-e2e.ts",
