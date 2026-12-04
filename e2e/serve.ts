@@ -34,6 +34,8 @@ const server = await startServer({
 		databaseUrl,
 		host: "127.0.0.1",
 		publicUrl: undefined,
+		// PUPA_ORG_SIGNUP=open, so e2e/teams.spec.ts can sign up new teams.
+		orgSignup: true,
 	},
 	port,
 	runners: scriptedRunners,

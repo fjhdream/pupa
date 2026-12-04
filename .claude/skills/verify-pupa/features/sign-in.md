@@ -1,6 +1,6 @@
 # Sign in and out
 
-A person signs in to the server with an email and a password, works under that account, and signs out. Pupa has no open sign-up. The first account is the administrator, and everyone else gets an account through an invite.
+A person signs in to the server with an email and a password, works under that account, and signs out. The first account is the administrator. Everyone else gets an account through an invite, or, only on a server started with `PUPA_ORG_SIGNUP=open`, by signing up a new team from the sign-in form.
 
 ## Sub-features
 
@@ -26,7 +26,7 @@ Preconditions:
 
 In every step `card` is `visitor.getByRole("region", { name: "登录 Pupa" })`, `account` is `visitor.getByRole("region", { name: "当前账号" })`, and signing in means filling `visitor.getByLabel("邮箱")` and `visitor.getByLabel("密码")`, then clicking `card.getByRole("button", { name: "登录", exact: true })`.
 
-- **See the form.** Call `visitor.goto("/")`. `card` is visible and contains `打开邀请链接就能创建账号并加入`. The `登录` button is disabled until both fields have text.
+- **See the form.** Call `visitor.goto("/")`. `card` is visible. A scripted instance runs `e2e/serve.ts`, which takes sign-ups, so `card` contains `也可以打开别人发给你的邀请链接加入` and a `创建团队` button. A live instance takes none, so `card` contains `打开邀请链接就能创建账号并加入` and no such button. The `登录` button is disabled until both fields have text.
 - **Reject a malformed email.** Sign in with the email `operator`. `card.getByRole("alert")` reads `请输入有效的邮箱地址。`.
 - **Reject wrong credentials.** Sign in as `operator@example.com` with a wrong password. `card.getByRole("alert")` reads `邮箱或密码不对。`. An email with no account gets the same text.
 - **Sign in.** Sign in as `operator@example.com` with `operator-password`. The closed row's button shows `Operator` and not `operator@example.com`. The email is in the region, hidden until the menu opens, so do not assert its absence on the region. Click `account.getByRole("button")` to open the menu. The menu contains `operator@example.com`.

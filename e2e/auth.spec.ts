@@ -22,7 +22,9 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await page.goto("/");
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
-	await expect(card).toContainText("打开邀请链接就能创建账号并加入");
+	// The e2e server takes sign-ups, so the card also offers 创建团队.
+	await expect(card).toContainText("也可以打开别人发给你的邀请链接加入");
+	await expect(card.getByRole("button", { name: "创建团队" })).toBeVisible();
 	await shot(page, "auth-03-sign-in");
 
 	await signIn(page, e2e.ana.email, "not the password");
