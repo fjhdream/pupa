@@ -59,7 +59,6 @@ import { inviteLifetimeMs } from "./invites.ts";
 
 type OrgSeat = { user: User; org: OrgStanding; caller: Caller };
 
-// How a refusal names each action an org route asks about.
 const refusedAction = {
 	listOrgDeliveries: "list this team's deliveries",
 	createOrgDelivery: "start a delivery in this team",
@@ -80,9 +79,6 @@ const orgGate = ({
 	sessions: Sessions;
 	callers: Callers;
 }) => {
-	// To someone with no role in the org a refusal reads as nothing there, so
-	// an org id does not tell an outsider that the org exists.
-	// Passes when the caller may do any one of `actions`.
 	const refusal = (
 		c: Context,
 		caller: Caller,
@@ -115,7 +111,6 @@ const orgGate = ({
 const isMember = async (store: Store, orgId: OrgId, userId: UserId) =>
 	((await store.orgStanding(orgId, userId))?.role ?? null) !== null;
 
-// The org routes every server mounts.
 export const orgRoutes = (
 	app: Hono,
 	services: {
@@ -239,7 +234,6 @@ export const orgRoutes = (
 	);
 };
 
-// Thrown inside a transaction to roll it back and answer with a rejection.
 class Refused extends Error {
 	readonly rejection: Rejection;
 
@@ -251,7 +245,6 @@ class Refused extends Error {
 
 type Match = { invite: OrgInvite; state: InviteState; tokenHash: string };
 
-// Org invites and sign-up, which only a shared server takes.
 export const orgInviteRoutes = (
 	app: Hono,
 	services: {
@@ -265,7 +258,6 @@ export const orgInviteRoutes = (
 	const { store, sessions, passwords, callers, log } = services;
 	const { inOrg, refusal } = orgGate(services);
 
-	// An invite whose inviter may no longer invite its role reads as expired.
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
 		const invite = await store.orgInvite(tokenHash);
 		if (invite === undefined) return undefined;
@@ -288,8 +280,6 @@ export const orgInviteRoutes = (
 		return token.success ? read(hashToken(token.data)) : undefined;
 	};
 
-	// Account writes in one transaction. A Refused thrown inside rolls it
-	// back and becomes the answer.
 	const settled = (work: () => Promise<Rejection | undefined>) =>
 		store.transaction("accounts", work).catch((error: unknown) => {
 			if (error instanceof Refused) return error.rejection;
@@ -310,8 +300,6 @@ export const orgInviteRoutes = (
 		app,
 		webApi.createOrgInvite,
 		withBody(
-			// Whoever may invite in some role gets as far as the body, which
-			// names the role the one rule below decides.
 			inOrg("inviteToOrg", "inviteOrgOwner"),
 			CreateOrgInviteRequest,
 			async (c, { email, role }, { user, org, caller }) => {
@@ -458,9 +446,6 @@ export const orgInviteRoutes = (
 		}),
 	);
 
-	// Someone not signed in starts an org by signing up, which the policy
-	// allows only while the server takes sign-ups. The first account is made
-	// by setup, never here.
 	mount(app, webApi.signup, async (c) => {
 		if (!(await store.hasUsers()) || !may("createOrg", callers.of(undefined))) {
 			return refuse(c, { kind: "signup_closed" });

@@ -1,11 +1,5 @@
 LOCK TABLE invites, deliveries IN ACCESS EXCLUSIVE MODE;
 
--- Every server has the default org, and it may run server agents. It is
--- dated by the first account, or by this migration on an empty database,
--- whose first account then joins it as owner (store.createInitialAdmin).
--- Only this file and the SQLite 006 make it, SQLite with its own clock
--- (org-migration.test.ts checks). 008 must not: by the time it runs, the
--- platform admin may have revoked server agents.
 INSERT INTO orgs (id, name, created_at)
 VALUES (
 	'org_0000000000000000',

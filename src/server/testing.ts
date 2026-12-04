@@ -110,8 +110,7 @@ export const startPupa = async ({
 	sharedStore?: AppOptions["sharedStore"];
 } = {}) => {
 	const logged: LogEntry[] = [];
-	// A local server keeps its own SQLite file in dataDir, and a shared one
-	// handed a store has no database of its own.
+	// A local server keeps its own SQLite file in dataDir.
 	const url =
 		mode.kind === "local" || sharedStore !== undefined
 			? ""

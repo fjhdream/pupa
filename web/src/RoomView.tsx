@@ -51,7 +51,6 @@ export const RoomView = ({
 	onOpenMachines,
 }: {
 	me: User;
-	// Who the person is in the delivery's org.
 	caller: Caller;
 	delivery: Delivery;
 	onOpenNav: () => void;

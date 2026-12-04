@@ -42,7 +42,6 @@ export const userRoutes = (
 		log: Logger;
 	},
 ) => {
-	// Accounts and machines span orgs, so no org role reaches these actions.
 	const allowedTo =
 		(action: Action, phrase: string): Gate<[User]> =>
 		(handler) =>

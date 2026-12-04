@@ -8,25 +8,17 @@ export type DeliveryList =
 	| { kind: "ready"; deliveries: readonly Delivery[] }
 	| { kind: "failed"; message: string };
 
-// What GET /api/orgs and GET /api/deliveries sent: the person's orgs, and
-// every delivery they sit in, whichever org holds it.
 export type Directory = {
 	orgs: readonly Org[];
 	rooms: readonly Delivery[];
 };
 
-// The workspace's org state.
 export type OrgPage = Directory & {
-	// The org whose deliveries the sidebar lists. Null for someone in no org.
 	current: Org | null;
-	// The current org's deliveries, or every delivery for someone in no org.
 	deliveries: DeliveryList;
-	// Deliveries the person sits in as a guest of an org they are not in.
 	elsewhere: readonly Delivery[];
 };
 
-// Where "/" lands: the org used last on this browser while the person is
-// still in it, else their first org.
 export const landingOrg = (
 	orgs: readonly Org[],
 	lastUsed: string | null,
@@ -52,8 +44,6 @@ const namedOrg = (
 	}
 };
 
-// The org the route names, when the person is in it: /o/:orgId, or the org
-// of the delivery /d/:id opens. Anything else shows the landing org.
 export const currentOrg = (
 	route: WorkspaceRoute,
 	{ orgs, rooms }: Directory,
@@ -94,8 +84,6 @@ export const orgPage = (
 export const orgOf = (orgs: readonly Org[], delivery: Delivery): Org | null =>
 	orgs.find(({ id }) => id === delivery.orgId) ?? null;
 
-// Who the person is for an action in one org. A guest or an outsider has no
-// role there.
 export const callerIn = (
 	me: User,
 	org: Org | null,

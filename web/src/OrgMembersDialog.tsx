@@ -283,7 +283,6 @@ export const OrgMembersDialog = ({
 }: {
 	me: User;
 	org: Org;
-	// Who the person is in this org.
 	caller: Caller;
 	onClose: () => void;
 }) => {

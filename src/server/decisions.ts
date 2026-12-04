@@ -138,8 +138,6 @@ export const admit = (
 		: { ok: true, member };
 };
 
-// mayChooseWorkspace is orgs.ts's chooseServerWorkspace in the delivery's
-// org. The same answer decides who sees a delivery's workspace path.
 export const foundDelivery = (
 	user: User,
 	request: CreateDeliveryRequest,
@@ -171,8 +169,6 @@ export type InviteState = "open" | "expired" | "accepted";
 
 export type Inviter = { id: UserId; mayRunServerAgents: boolean };
 
-// An invite, to a delivery or to an org, is open until it is used or it
-// expires, and only while the person who made it may still invite.
 export const inviteStateFor = (
 	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
 	inviterMayInvite: boolean,
@@ -202,7 +198,6 @@ export const usableInvite = (
 		: reject({ kind: "invite_closed", state: current });
 };
 
-// An account made after its invite may be a guest by the time it accepts.
 export const acceptInvite = (
 	state: RoomState,
 	user: User,
@@ -266,7 +261,6 @@ const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
 	);
 };
 
-// A guest would join the delivery without being in its org.
 export const inviteTo = (
 	state: RoomState,
 	by: Caller,

@@ -27,14 +27,12 @@ import { deliveryHref, type InviteRoute } from "./route.ts";
 
 type Joined = { user: User; landing: string };
 
-// One kind of invite link: into a delivery, or into an org.
 type InviteKind<Open extends OpenView> = {
 	fetch: (token: InviteToken) => Promise<Result<Open | ClosedView>>;
 	signUp: (
 		token: InviteToken,
 		account: { displayName: string; password: string },
 	) => Promise<Result<Joined>>;
-	// Resolves to the path to land on.
 	accept: (token: InviteToken) => Promise<Result<string>>;
 	name: (invite: Open) => string;
 	invitation: (invite: Open) => ReactNode;

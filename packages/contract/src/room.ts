@@ -329,8 +329,7 @@ const hasServerAgent = (state: RoomState) =>
 	);
 
 // The server enforces this rule. The page calls the same function to decide
-// whether to show the invite button. mayRunServerAgents is the answer of
-// orgs.ts's runServerAgents for the delivery's org.
+// whether to show the invite button.
 export const invitePermission = (
 	state: RoomState,
 	caller: { id: UserId; mayRunServerAgents: boolean },

@@ -475,8 +475,6 @@ for (const { name, connections, open } of stores) {
 			assert.equal(await store.acceptInvite("plain-guest", at(3)), false);
 			assert.equal((await store.invite("plain-guest"))?.acceptedAt, at(2));
 
-			// The team does not hold server_agents, so only the platform admin's
-			// invite stays open. The accepted one is left as it was.
 			await store.closeInvitesFromNonAdmins(
 				plain,
 				policy.runServerAgents,

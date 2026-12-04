@@ -1,7 +1,5 @@
--- Orgs: ../postgres/006_orgs.sql to 008 in one file. SQLite cannot make an
--- existing column NOT NULL with a reference, so deliveries is rebuilt. This
--- runs with foreign keys off (store-sqlite.ts) and is rolled back if it
--- leaves any row pointing at nothing.
+-- SQLite cannot make an existing column NOT NULL with a reference, so
+-- deliveries is rebuilt.
 CREATE TABLE orgs (
 	id text PRIMARY KEY,
 	name text NOT NULL,
@@ -18,7 +16,6 @@ CREATE TABLE org_members (
 
 CREATE INDEX idx_org_members_user ON org_members (user_id);
 
--- A row means the platform admin granted the org that capability.
 CREATE TABLE org_capabilities (
 	org_id text NOT NULL REFERENCES orgs (id),
 	capability text NOT NULL,
@@ -39,12 +36,6 @@ CREATE TABLE org_invites (
 
 ALTER TABLE deliveries ADD COLUMN org_id text;
 
--- Every server has the default org, and it may run server agents. It is
--- dated by the first account, or by this migration on an empty database,
--- whose first account then joins it as owner (store.createInitialAdmin).
--- Only this file and the SQLite 006 make it, SQLite with its own clock
--- (org-migration.test.ts checks). 008 must not: by the time it runs, the
--- platform admin may have revoked server agents.
 INSERT INTO orgs (id, name, created_at)
 VALUES (
 	'org_0000000000000000',

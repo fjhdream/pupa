@@ -69,7 +69,6 @@ export const inviteRoutes = (
 		deliveryInvitesAdmitGuests: boolean;
 	},
 ) => {
-	// The inviter as they stand now in the delivery's org.
 	const inviterOf = async (
 		tokenHash: string,
 		orgId: OrgId,
@@ -83,7 +82,6 @@ export const inviteRoutes = (
 		};
 	};
 
-	// Whether the invitee would join the delivery without joining its org.
 	const isGuest = async (userId: UserId | undefined, orgId: OrgId) =>
 		userId === undefined
 			? !deliveryInviteSignupJoinsOrg

@@ -238,8 +238,6 @@ export const cloneDatabase = async (sourceUrl: string): Promise<string> => {
 	try {
 		await source.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
 		await destination.query("BEGIN");
-		// The migrations put the default org in every new database; the copy
-		// takes the source's instead.
 		for (const table of [...copiedTables].reverse()) {
 			await destination.query(`DELETE FROM ${table.name}`);
 		}

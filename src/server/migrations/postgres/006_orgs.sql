@@ -1,8 +1,5 @@
--- Orgs, in three files that ship together: this one adds the tables and an
--- empty deliveries.org_id, 007 files existing data into the default org, and
--- 008 fills anything written in between and makes org_id required. Each file
--- locks invites before deliveries, the order an invite insert takes them;
--- the other order deadlocked with one.
+-- Each file locks invites before deliveries, the order an invite insert takes
+-- them; the other order deadlocked with one.
 LOCK TABLE invites, deliveries IN ACCESS EXCLUSIVE MODE;
 
 CREATE TABLE orgs (
@@ -21,7 +18,6 @@ CREATE TABLE org_members (
 
 CREATE INDEX idx_org_members_user ON org_members (user_id);
 
--- A row means the platform admin granted the org that capability.
 CREATE TABLE org_capabilities (
 	org_id text NOT NULL REFERENCES orgs (id),
 	capability text NOT NULL,

@@ -46,7 +46,6 @@ const signupOpen: TestMode = {
 
 type Pupa = Awaited<ReturnType<typeof startPupa>>;
 
-// A server that takes sign-ups, with its platform admin already set up.
 const openServer = async (t: TestContext) => {
 	const pupa = await startPupa({ mode: signupOpen });
 	t.after(() => pupa.close());
@@ -309,8 +308,6 @@ test("a delivery started without naming a team lands in the person's first team,
 		globex.orgId,
 	);
 
-	// Nothing in this build leaves an account in no team, so the test writes
-	// one straight into the database.
 	const store = await openPostgresStore(pupa.databaseUrl);
 	t.after(() => store.close());
 	const loner = {
@@ -372,8 +369,6 @@ test("an org route answers someone outside the team as if it did not exist, and 
 	);
 	await inviteToOrg(ed, acme.orgId, emailOf("Zed"), "admin");
 
-	// The platform admin is in no team but the default one. They grant a
-	// team's capabilities and see nothing else of it.
 	const grant = { capability: "server_agents", granted: true };
 	assert.deepEqual(await orgsOf(admin.client), [
 		{ id: defaultOrgId, role: "owner" },

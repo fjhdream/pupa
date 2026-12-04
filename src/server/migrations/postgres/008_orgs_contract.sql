@@ -17,9 +17,6 @@ ON CONFLICT (org_id, user_id) DO NOTHING;
 UPDATE deliveries SET org_id = 'org_0000000000000000'
 WHERE org_id IS NULL;
 
--- The catch-up above ran again under the lock, so a delivery a node without
--- orgs wrote after 007 has its org before the column becomes required. An
--- account such a node wrote joins the default org too.
 ALTER TABLE deliveries ALTER COLUMN org_id SET NOT NULL;
 
 ALTER TABLE deliveries ADD CONSTRAINT deliveries_org_id_fkey FOREIGN KEY (org_id) REFERENCES orgs (id);

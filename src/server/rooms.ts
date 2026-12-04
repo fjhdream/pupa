@@ -43,7 +43,6 @@ export type Rooms = {
 	peek(id: DeliveryId): Room | undefined;
 	activeCount(): number;
 	evictIdle(nowMs?: number): Promise<number>;
-	// mayChooseWorkspace is orgs.ts's chooseServerWorkspace in that org.
 	create(
 		user: User,
 		request: CreateDeliveryRequest,

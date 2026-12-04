@@ -34,7 +34,6 @@ const tempDir = () => {
 	return dir;
 };
 
-// Plain SQL on a database no store holds open.
 type Raw = {
 	rows(sql: string): Promise<unknown[]>;
 	script(sql: string): Promise<void>;
@@ -43,9 +42,6 @@ type Raw = {
 
 const versionOf = (name: string) => Number(name.split("_")[0]);
 const lock = "LOCK TABLE invites, deliveries IN ACCESS EXCLUSIVE MODE;";
-// The backfill as 007 runs it: the seed, which makes the default org, then
-// the catch-up, which files what is outside every org. SQLite's copy differs
-// only in how the seed reads the clock for an empty database's default org.
 const postgresBackfill = readFileSync(
 	join(postgresMigrations, "007_orgs_backfill.sql"),
 	"utf8",
@@ -64,7 +60,6 @@ const drivers: ReadonlyArray<{
 	name: string;
 	migrations: string;
 	backfill: string;
-	// The highest migration left applied when the org migration is refused.
 	refusedAt: number;
 	create(): Promise<string>;
 	open(where: string, migrations?: string): Promise<Store>;
@@ -107,9 +102,6 @@ const drivers: ReadonlyArray<{
 	},
 ];
 
-// A folder of the driver's migrations: those numbered below `before`, or
-// all of them with the org files passed through `edit`. An edit that does
-// not change the catch-up would test nothing, so it must.
 const migrationsFolder = (
 	{ migrations }: (typeof drivers)[number],
 	pick: { before: number } | { edit: (sql: string) => string },
@@ -134,9 +126,6 @@ const at = (minute: number) =>
 type Person = { id: UserId; name: string; admin: boolean };
 type Room = { id: DeliveryId; title: string; seated: Person[] };
 
-// People who worked together before orgs: bo runs the server, fay drops into
-// rooms the others keep to themselves, gus and hal sit in no room, and one
-// room has nobody in it.
 const team = () => {
 	const person = (name: string, admin = false): Person => ({
 		id: newId.user(),
@@ -225,8 +214,6 @@ const seedSql = (people: Team) => {
 	return statements.join("\n");
 };
 
-// The deliveries each person could open before orgs: the rooms they sit
-// in, which is what store.deliveriesForUser read then.
 const openableBefore = async (raw: Raw) => {
 	const Row = z.object({ user_id: z.string(), delivery_id: z.string() });
 	const openable = new Map<string, string[]>();
@@ -240,10 +227,6 @@ const openableBefore = async (raw: Raw) => {
 	return openable;
 };
 
-// Where the migrated store differs from the database it started from: who
-// opens other deliveries than before, who is not in the default org with
-// the role they should have (the platform admin its owner), and which
-// deliveries are outside it.
 const differences = async (
 	store: Store,
 	{ people, rooms }: Team,
@@ -327,7 +310,6 @@ test("the SQLite 006 repeats the seed and the catch-up, 008 only the catch-up, a
 
 for (const driver of drivers) {
 	describe(`the org migration on ${driver.name}`, () => {
-		// A database at the last schema before orgs, holding `people`'s work.
 		const beforeOrgs = async (people: Team) => {
 			const where = await driver.create();
 			await (
@@ -434,8 +416,6 @@ for (const driver of drivers) {
 			}
 		});
 
-		// The backfill with the support room filed under `orgId` first, after
-		// `prelude` runs.
 		const fileSupport =
 			(people: Team, orgId: string, prelude = "") =>
 			(sql: string) =>
@@ -527,8 +507,6 @@ for (const driver of drivers) {
 			}
 		});
 
-		// Only Postgres splits the org migration, so only there can an operator
-		// hold 008 back a release while nodes without orgs keep running.
 		if (driver.name === "PostgreSQL") {
 			test("008 a release after 007 files what a node without orgs wrote and leaves real orgs alone", async () => {
 				const { where } = await beforeOrgs(team());

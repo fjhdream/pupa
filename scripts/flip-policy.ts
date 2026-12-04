@@ -1,13 +1,3 @@
-// Mutation check for the org permission matrix. Each mutant changes one thing
-// in packages/contract/src/orgs.ts: one standing added to or removed from one
-// rule of the policy table, one rule's capability dropped, or one switch
-// turned. The script runs src/server/org-permissions.test.ts against every
-// mutant in a copy of this checkout, uncommitted changes included, and
-// expects it to fail. A mutant the matrix passes is a gap in the matrix or a
-// cell no standing can reach. Exits 1 when any mutant survives.
-//
-//   node scripts/flip-policy.ts [--jobs 3]
-
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -49,8 +39,6 @@ const orgsFile = "packages/contract/src/orgs.ts";
 const matrixTest = "src/server/org-permissions.test.ts";
 const runLimitMs = 180_000;
 
-// A mutant names the export of orgs.ts it changes and the value that export
-// must then hold, which is checked before the matrix runs against it.
 type Mutant = {
 	name: string;
 	source: string;
@@ -64,7 +52,6 @@ const rules: Record<string, Rule> = policy;
 const policyStart = "export const policy = {";
 const policyEnd = "} as const satisfies Record<string, Rule>;";
 
-// orgs.ts with its policy table written out from `table`.
 const withPolicy = (name: string, table: Record<string, Rule>): Mutant => {
 	const start = original.indexOf(policyStart);
 	const end = original.indexOf(policyEnd, start);
@@ -82,8 +69,6 @@ const withPolicy = (name: string, table: Record<string, Rule>): Mutant => {
 	};
 };
 
-// One standing in or out of `rule`. A rule takes only the standings its type
-// allows (standingsOn), so a server-wide rule is never handed an org role.
 const toggled = (rule: Rule, standing: Standing) => ({
 	...rule,
 	by: (rule.by as readonly Standing[]).includes(standing)
@@ -110,7 +95,6 @@ const policyMutants: Mutant[] = Object.entries(rules).flatMap(
 	],
 );
 
-// orgs.ts with the one line that declares `name` set to `value`.
 const withSwitch = (line: string, name: string, value: unknown): Mutant => {
 	const declared = line.slice(0, line.lastIndexOf(" = "));
 	return {
@@ -145,10 +129,6 @@ const switchMutants: Mutant[] = [
 	),
 ];
 
-// Two controls bracket the mutants. The table written back unchanged must
-// pass, or a failing mutant proves nothing about the cell it flipped. A table
-// that lets nobody do anything must fail, or this script cannot see the
-// matrix fail at all.
 const unchangedControl = withPolicy(
 	"control: the table rewritten unchanged",
 	rules,
@@ -161,7 +141,6 @@ const emptiedControl = withPolicy(
 );
 const mutants = [...policyMutants, ...switchMutants];
 
-// Every tracked file and every untracked one git does not ignore.
 const checkoutFiles = spawnSync(
 	"git",
 	["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -196,9 +175,7 @@ const runningGroups = new Set<number>();
 const killGroup = (pid: number) => {
 	try {
 		process.kill(-pid, "SIGKILL");
-	} catch {
-		// The group has already exited.
-	}
+	} catch {}
 };
 
 // Synchronous, so it finishes before embedded-postgres's own signal hook
@@ -270,8 +247,6 @@ const verdictOf = ({ exitCode, output, timedOut }: Run): Verdict => {
 	return "unclear";
 };
 
-// The first sign of why the matrix failed: how many cells differ and the
-// first of them, or the first assertion that stopped the test.
 const whyFailed = (output: string) => {
 	const cells = output.match(/(\d+) cells differ from the brief:\n\s*(.+)/);
 	if (cells !== null) {
@@ -293,7 +268,6 @@ const whyFailed = (output: string) => {
 type Result = { mutant: string; verdict: Verdict; why: string; ms: number };
 
 const main = async () => {
-	// A cluster of this script's own, so nothing outlives it.
 	delete process.env.PUPA_TEST_ADMIN_URL;
 	const adminUrl = await testAdminUrl();
 	const sql = async (text: string) => {
@@ -306,9 +280,6 @@ const main = async () => {
 		}
 	};
 
-	// Each worker signs in to Postgres as its own role, so the databases one
-	// run made are exactly the ones that role owns. Set up one at a time, so
-	// a failure leaves no copy half made behind the cleanup.
 	const tag = randomBytes(4).toString("hex");
 	const workers: { role: string; url: string; copy: string }[] = [];
 	for (let index = 0; index < jobs; index += 1) {
@@ -374,7 +345,6 @@ const main = async () => {
 			for (const [index, mutant] of queue) {
 				if (interrupted) return;
 				let run = await runMutant(worker, mutant);
-				// A run cut off by the time limit says nothing; try it once more.
 				if (run.timedOut && !interrupted) run = await runMutant(worker, mutant);
 				const verdict = verdictOf(run);
 				results[index] = {
@@ -411,8 +381,6 @@ const main = async () => {
 try {
 	process.exitCode = await main();
 } catch (error) {
-	// After an interrupt the cluster is gone, and the errors that follow
-	// say only that.
 	if (!interrupted) console.error(error);
 	process.exitCode = interrupted ? 130 : 1;
 } finally {

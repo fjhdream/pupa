@@ -66,10 +66,6 @@ import {
 	tempDir,
 } from "./testing.ts";
 
-// Org B's data carries random markers. Every web and machine route, called by
-// every standing org A has and with org B's ids in its path, must answer
-// without one of them in its body, its headers, or its stream frames.
-
 const markerKinds = [
 	"orgName",
 	"deliveryTitle",
@@ -92,8 +88,6 @@ type Marker = { kind: MarkerKind; value: string };
 
 const unique = () => randomBytes(6).toString("hex");
 
-// Every free text org A's calls write carries this, so B's timeline can be
-// checked for anything A wrote into it.
 const ink = `ink${unique()}`;
 
 const png = Buffer.from(
@@ -118,8 +112,6 @@ type StandingName =
 	| "platform admin"
 	| "B owner";
 
-// One caller: who they are, a delivery they sit in, their own machine, and
-// open invites of their own org and delivery.
 type Standing = {
 	name: StandingName;
 	cookie: string;
@@ -129,7 +121,6 @@ type Standing = {
 	inviteTokens: InviteToken[];
 };
 
-// Org B's ids, put into every path parameter.
 type Target = {
 	orgId: OrgId;
 	deliveryId: DeliveryId;
@@ -139,22 +130,16 @@ type Target = {
 	runIds: RunId[];
 };
 
-// What a standing sees of org B by design. Accounts span orgs, and the
-// platform admin lists every one of them.
 const allowed: Partial<
 	Record<StandingName, Partial<Record<string, readonly MarkerKind[]>>>
 > = {
 	"platform admin": { users: ["accountName"] },
 };
 
-// What one pass of one standing's sweep hands the recipes.
 type Sweep = {
 	me: Standing;
 	b: Target;
 	connectionId: string;
-	// Bearer secrets, not ids: a random one, the caller's own org's, and any
-	// the caller's own calls got back. Org B's tokens are never handed to A's
-	// callers, because whoever holds an invite link may read that invite.
 	inviteTokens: InviteToken[];
 	machineTokens: MachineToken[];
 };
@@ -170,8 +155,6 @@ type BodyField<R extends AnyRoute> = R["body"] extends z.ZodType
 	? { body: z.input<R["body"]> }
 	: { body?: undefined };
 
-// `spare` sends the call on a fresh session of the same person, for a route
-// that ends or replaces the session it is sent with.
 type WebShot<R extends AnyRoute> = ParamsField<R> &
 	BodyField<R> & { spare?: true; raw?: Raw };
 
@@ -181,7 +164,6 @@ type MachineShot<R extends AnyRoute> = ParamsField<R> &
 type WebName = keyof typeof webApi;
 type MachineName = keyof typeof machineApi;
 
-// B's delivery, and the caller's own one with B's run or image id in it.
 const bothDeliveries = (s: Sweep) => [s.b.deliveryId, s.me.deliveryId];
 
 const eachRun = (s: Sweep) =>
@@ -198,8 +180,6 @@ const pngUpload = (): Raw => ({
 	},
 });
 
-// One recipe per route, keyed by the route table, so a new route does not
-// typecheck until it has one.
 const webRecipes: {
 	[K in WebName]: (s: Sweep) => WebShot<(typeof webApi)[K]>[];
 } = {
@@ -401,14 +381,11 @@ const routeNames = [
 	...Object.keys(machineApi).map((name) => `machine.${name}`),
 ].sort();
 
-// One answer as a caller sees it: headers, then the body or the stream frames
-// read in the window, as bytes taken one to one so binary keeps every marker.
 type Seen = {
 	route: string;
 	call: string;
 	status: number;
 	text: string;
-	// The marker of the fresh org B event made while this stream was open.
 	fresh?: string;
 };
 
@@ -497,8 +474,6 @@ const sessionUser = async (app: Hono, cookie: string) => {
 	return session.state === "signed-in" ? session.user.id : undefined;
 };
 
-// Every route, twice, as one standing. The second pass reads what the first
-// pass's writes left behind.
 const sweep = async (
 	app: Hono,
 	me: Standing,
@@ -531,7 +506,6 @@ const sweep = async (
 			inviteTokens: [newToken.invite(), ...me.inviteTokens, ...harvested],
 			machineTokens: [newToken.machine(), me.machineToken],
 		};
-		// Machine routes first: a web route may revoke the caller's own machine.
 		for (const name of Object.keys(machineApi) as MachineName[]) {
 			for (const shot of machineRecipes[name](s)) {
 				const sent = fire(
@@ -670,8 +644,6 @@ const seat = async (
 	assert.equal(response.status, 200);
 };
 
-// Open invites of an org and one of its deliveries, for a caller to use as
-// their own org's tokens.
 const ownInvites = async (
 	app: Hono,
 	owner: Person,
@@ -712,8 +684,6 @@ const uploadPng = async (
 	return UploadedImage.parse(await json(response)).image.id;
 };
 
-// The store the test reads org B back from: for Postgres a second store on
-// the server's database, for SQLite the very store the server runs on.
 const drivers: ReadonlyArray<{
 	name: string;
 	start(runner: AgentRunner): Promise<{
@@ -772,7 +742,6 @@ for (const driver of drivers) {
 		});
 		const { app } = pupa;
 
-		// Org B, every piece of it marked.
 		const root = await setUpAdmin(app, {
 			email: "root@example.com",
 			displayName: "Root",
@@ -881,14 +850,12 @@ for (const driver of drivers) {
 			runIds,
 		};
 
-		// A fresh org B event, made while a caller holds a stream open.
 		const freshEvent = async () => {
 			const fresh = plant("freshEvent");
 			await say(bClient, bDelivery, `@bserver ${fresh}`);
 			return fresh;
 		};
 
-		// Org A, a guest of it, and the platform admin, who is in no org B.
 		const aOwner = await signUpTeam(app, "A owner", "Acme");
 		const aRoom = await createDelivery(clientFor(app, aOwner.cookie), {
 			title: "A room",
@@ -978,8 +945,6 @@ for (const driver of drivers) {
 			"nothing org A wrote reached org B's timeline",
 		);
 
-		// The same sweep as org B's owner sees every kind of marker, so the
-		// harness can see what it looks for.
 		const bSeen = await sweep(
 			app,
 			{

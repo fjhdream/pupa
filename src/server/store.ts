@@ -78,14 +78,10 @@ export const DeliveryRecord = Delivery.extend({
 });
 export type DeliveryRecord = z.infer<typeof DeliveryRecord>;
 
-// The org the org migration makes on every server. Everything that existed
-// before orgs is in it, and a new server's first account owns it.
 export const defaultOrgId = OrgId.parse("org_0000000000000000");
 
 export type OrgRecord = { id: OrgId; name: string; createdAt: string };
 
-// An org as one person stands in it: their role, or null for a guest or an
-// outsider, and the capabilities the org holds.
 export type OrgStanding = {
 	id: OrgId;
 	name: string;
@@ -115,9 +111,6 @@ export type OrgInvite = {
 	acceptedAt: string | null;
 };
 
-// A policy row the database can answer about the person who made an
-// invite: "platform" is users.is_admin, a role is their role in the
-// delivery's org. "self-serve" depends on the server's settings, not on data.
 export type StoredRule = {
 	readonly by: readonly Exclude<Standing, "self-serve">[];
 	readonly needs?: Capability;
@@ -315,9 +308,6 @@ const OrgRow = z.object({
 
 const StandingRow = OrgRow.extend({ role: OrgRole.nullable() });
 
-// Rows of one org per capability it holds (one row with none when it holds
-// nothing), gathered into orgs in the order the rows came. A capability this
-// code no longer knows is left out.
 const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
 	rows: readonly Row[],
 ) => {
@@ -744,8 +734,6 @@ export type Store = {
 	hasUsers(): Promise<boolean>;
 	createInitialAdmin(account: Account, createdAt: string): Promise<boolean>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
-	// With a membership, a new account also joins that org. Call it inside a
-	// transaction, so the account and its membership commit together.
 	insertUserIfAbsent(
 		account: Account,
 		createdAt: string,
@@ -1004,8 +992,6 @@ export type Store = {
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
 	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
-	// Expires the delivery's open invites whose maker holds none of the rule's
-	// standings in it.
 	closeInvitesFromNonAdmins(
 		deliveryId: DeliveryId,
 		rule: StoredRule,
@@ -1173,8 +1159,6 @@ const migrationsOf = (dir: string) =>
 
 const VersionRow = z.object({ version: z.number() });
 
-// `check` runs inside each file's transaction before it commits, so a check
-// that throws rolls that file back.
 export const migrate = async (
 	sql: Sql,
 	dir: string,

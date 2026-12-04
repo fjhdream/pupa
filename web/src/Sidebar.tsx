@@ -40,7 +40,6 @@ export type AccountDialog = "machines" | "password" | "users";
 
 export type OrgDialog = "members" | "new-org";
 
-// The org menu's part of the sidebar. Null hides it.
 export type OrgMenuState = {
 	orgs: readonly Org[];
 	current: Org | null;

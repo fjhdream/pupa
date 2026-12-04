@@ -13,9 +13,6 @@ import {
 	timeline,
 } from "./room.ts";
 
-// Self-serve teams on a server that takes sign-ups (e2e/serve.ts turns
-// PUPA_ORG_SIGNUP on). Nobody here is the platform admin.
-
 type Team = { org: string; owner: string; email: string };
 
 const orgRegion = (page: Page) =>
@@ -168,7 +165,6 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
 	const addAgent = cai.getByRole("dialog", { name: "添加 Agent" });
-	// A new team holds no server_agents, so the server is not on offer.
 	await expect(addAgent.getByRole("radio", { name: "服务器" })).toHaveCount(0);
 	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
 	await addAgent.getByLabel("名称").fill("Cai 的 Codex");

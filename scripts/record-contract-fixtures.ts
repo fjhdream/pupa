@@ -98,8 +98,6 @@ const recordLocalSessions = async () => {
 const dataDir = tempDir();
 const pupa = await startPupa({
 	dataDir,
-	// Open sign-up, so the samples have the sign-up route and a session that
-	// offers it. The local server's sessions offer none.
 	mode: {
 		kind: "shared",
 		host: "127.0.0.1",

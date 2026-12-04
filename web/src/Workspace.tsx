@@ -133,8 +133,6 @@ const useDirectory = () => {
 	return { load, reload };
 };
 
-// Lists are kept per org, so a late answer for the org shown before a switch
-// cannot replace the list of the org shown now.
 const useOrgDeliveries = (orgId: OrgId | null) => {
 	const [lists, setLists] = useState<ReadonlyMap<OrgId, DeliveryList>>(
 		() => new Map(),

@@ -33,9 +33,6 @@ import {
 	tempDir,
 } from "./testing.ts";
 
-// Who the caller is to the org a row names. The platform admin and the guest
-// each sit in one of org A's deliveries through a delivery invite; neither is
-// in org A. The outsider has an org of their own and nothing in org A.
 const standings = [
 	"platform",
 	"owner",
@@ -46,8 +43,6 @@ const standings = [
 ] as const;
 type Standing = (typeof standings)[number];
 
-// own: org A, where the standing holds. other: org B, where no caller has
-// any standing. none: the action names no org.
 type Scope = "own" | "other" | "none";
 
 const signupOpen: TestMode = {
@@ -107,7 +102,6 @@ const startDelivery = async (client: Client, path: string, title: string) => {
 	return Delivery.parse(await json(response)).id;
 };
 
-// An existing account accepts a delivery invite and sits in that delivery.
 const seat = async (owner: Client, deliveryId: DeliveryId, person: Person) => {
 	const { token } = await invite(owner, deliveryId, person.user.email);
 	const accepted = await person.client.post(paths.acceptInvite(token));
@@ -151,7 +145,6 @@ const buildWorld = async (app: Hono) => {
 		admin: await startDelivery(admin.client, inA, "Ada's audit"),
 		member: await startDelivery(member.client, inA, "Mia's migration"),
 		guest: await startDelivery(owner.client, inA, "Gus's review"),
-		// The outsider reaches for a delivery of org A they do not sit in.
 		outsider: undefined,
 	};
 	await seat(owner.client, seats.guest, guest);
@@ -193,7 +186,6 @@ const buildWorld = async (app: Hono) => {
 type Target = { org: OrgId; delivery: DeliveryId; victim: UserId };
 type Act = (caller: Client, target: Target) => Promise<string>;
 
-// "200", or "403 forbidden": the status, then the code of a refusal.
 const outcome = async (response: Response) => {
 	if (response.ok) {
 		await response.body?.cancel();
@@ -276,12 +268,8 @@ const refused = "403 forbidden";
 const hidden = "404 not_found";
 const nowhere: Cells = [hidden, hidden, hidden, hidden, hidden, hidden];
 
-// What each standing gets, written from the brief, never read from the
-// policy table. Rows run in order on one server, so a row may count on what
-// an earlier row left behind. Org A and org B hold no capability yet.
 // biome-ignore format: the matrix reads as a table
 const beforeGrant: readonly Row[] = [
-	//                                        platform       owner          admin          member          guest          outsider
 	["list my orgs", "own", listMyOrgs,       ["200 absent", "200 owner",   "200 admin",   "200 member",   "200 absent",  "200 absent"]],
 	["list my orgs", "other", listMyOrgs,     ["200 absent", "200 absent",  "200 absent",  "200 absent",   "200 absent",  "200 absent"]],
 	["list org deliveries", "own", listOrgDeliveries,      [hidden, ok,      ok,      ok,      hidden,  hidden]],
@@ -313,10 +301,8 @@ const beforeGrant: readonly Row[] = [
 	["add a server agent, org without server_agents", "other", addServerAgent, nowhere],
 ];
 
-// After the platform admin grants server_agents to org A and org B.
 // biome-ignore format: the matrix reads as a table
 const afterGrant: readonly Row[] = [
-	//                                        platform owner    admin    member   guest    outsider
 	["grant server_agents", "own", setServerAgents(true),     [ok,     refused, refused, refused, hidden,  hidden]],
 	["grant server_agents", "other", setServerAgents(true),   [ok,     hidden,  hidden,  hidden,  hidden,  hidden]],
 	["add a server agent, org with server_agents", "own", addServerAgent,   [made, made, made, refused, refused, hidden]],
@@ -324,14 +310,11 @@ const afterGrant: readonly Row[] = [
 	["create an org, sign-up open", "none", createOrg,        [made,   made,    made,    made,    made,    made]],
 ];
 
-// The same accounts on a server that takes no sign-ups.
 // biome-ignore format: the matrix reads as a table
 const signupClosedRows: readonly Row[] = [
-	//                                        platform owner    admin    member   guest    outsider
 	["create an org, sign-up closed", "none", createOrg,      [made,   refused, refused, refused, refused, refused]],
 ];
 
-// Every cell that differs, as "row [scope] as standing: expected X, got Y".
 const differences = async (
 	rows: readonly Row[],
 	callers: Record<Standing, Client>,
@@ -365,7 +348,6 @@ test("each standing gets what the brief says at every org and platform action", 
 	const world = await buildWorld(pupa.app);
 	const { owner, admin, member, platform } = world;
 
-	// A new org holds no capability until the platform admin grants one.
 	assert.deepEqual(
 		OrgList.parse(await json(await owner.client.get(paths.orgs))).orgs.map(
 			({ id, capabilities }) => ({ id, capabilities }),
@@ -373,9 +355,6 @@ test("each standing gets what the brief says at every org and platform action", 
 		[{ id: owner.orgId, capabilities: [] }],
 	);
 
-	// readEveryOrgDelivery is off: an org's list holds only the deliveries
-	// the caller sits in, even for its owner, its admin and the platform
-	// admin in the org it owns.
 	assert.deepEqual((await titlesIn(owner.client, owner.orgId)).sort(), [
 		"Gus's review",
 		"Owen's launch",
@@ -398,9 +377,6 @@ test("each standing gets what the brief says at every org and platform action", 
 		"Root's plan",
 	]);
 
-	// A new account made through a delivery invite joins the delivery's org
-	// as a member. The existing account that accepted one (the guest) stays
-	// outside it, which the matrix's guest column shows.
 	const { token } = await invite(
 		owner.client,
 		world.target("owner", "own").delivery,
@@ -470,7 +446,6 @@ test("with delivery invites admitting no guests, an existing account outside the
 	const inviteTo = (email: string) =>
 		owner.client.post(paths.invites(delivery), { email });
 
-	// A member of the org and a new address may still be invited.
 	const member = await joinOrg(
 		pupa.app,
 		owner.client,
@@ -481,11 +456,9 @@ test("with delivery invites admitting no guests, an existing account outside the
 	assert.equal(await outcome(await inviteTo(member.user.email)), made);
 	assert.equal(await outcome(await inviteTo(emailOf("Nell"))), made);
 
-	// An account that exists outside the org is refused when invited.
 	const outsider = await startTeam(pupa.app, "Xia", "Xia's team");
 	assert.equal(await outcome(await inviteTo(outsider.user.email)), refused);
 
-	// So is one made after its invite, when it accepts.
 	const { token } = await invite(owner.client, delivery, emailOf("Dan"));
 	const dan = await startTeam(pupa.app, "Dan", "Dan's team");
 	assert.equal(

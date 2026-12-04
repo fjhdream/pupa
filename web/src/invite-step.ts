@@ -1,6 +1,5 @@
 import type { Email, Session, User } from "@pupa/contract/web-api.ts";
 
-// What the steps need from an open invite, into a delivery or into an org.
 export type OpenView = { state: "open"; email: Email; hasAccount: boolean };
 export type ClosedView = { state: "expired" } | { state: "accepted" };
 

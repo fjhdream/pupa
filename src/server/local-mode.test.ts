@@ -44,9 +44,6 @@ const local = (entryKey: EntryKey): ServerMode => {
 	};
 };
 
-// The routes a local server serves. Every other route in webApi is for a
-// shared server only, so a route added there is checked below unless it is
-// named here. The org routes stay, since a local server keeps the default org.
 const servedLocally = new Set<keyof typeof webApi>([
 	"session",
 	"deliveries",
@@ -166,8 +163,6 @@ test("a local server answers 404 to every route only a shared server has", async
 	});
 	assert.equal(delivery.workspaceDir, realpathSync(workspaceDir));
 
-	// Path values this server has, so a route mounted here by mistake would
-	// find what it names instead of answering 404 for something missing.
 	const values = [delivery.id, user.id, defaultOrgId, `inv_${"a".repeat(43)}`];
 	const pathTo = (route: AnyRoute) =>
 		fillPattern(

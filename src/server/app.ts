@@ -117,10 +117,7 @@ export type AppOptions = {
 	onDatabaseLockLost?: () => void;
 	contract?: Partial<ContractWindows>;
 	web?: { root: string };
-	// orgs.ts's switch of the same name, unless a test turns it.
 	deliveryInvitesAdmitGuests?: boolean;
-	// Tests only: a shared server over this open store, which may be SQLite,
-	// instead of the Postgres at mode.databaseUrl. No config sets it.
 	sharedStore?: Store;
 };
 
@@ -189,7 +186,6 @@ const localPerson = async (
 	const passwordHash = await passwords.hash(
 		randomBytes(32).toString("base64url"),
 	);
-	// As the first account on a shared server, it owns the default org.
 	const created = await store.createInitialAdmin(
 		{ user, passwordHash },
 		new Date().toISOString(),

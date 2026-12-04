@@ -8,7 +8,6 @@ export type WorkspaceRoute =
 	| { kind: "delivery"; id: DeliveryId }
 	| { kind: "unknown-delivery" };
 
-// What an invite link brings someone into.
 export type InviteTarget = "delivery" | "org";
 
 export type InviteRoute =

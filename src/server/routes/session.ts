@@ -32,7 +32,6 @@ export const sessionRoutes = (
 	},
 ) => {
 	mount(app, webApi.session, async (c) => {
-		// Whether someone not signed in may start an org, which is signing up.
 		const orgSignup = may("createOrg", callers.of(undefined));
 		if (!(await store.hasUsers())) {
 			return c.json({

@@ -374,8 +374,6 @@ export const deliveryRoutes = (
 			sessions.required,
 			CreateDeliveryRequest,
 			async (c, body, user) => {
-				// Without an org named, the delivery lands in the first of the
-				// person's orgs that lets them start one.
 				const home = (await store.orgsOf(user.id)).find((org) =>
 					may("createOrgDelivery", callers.of(user, org)),
 				);
