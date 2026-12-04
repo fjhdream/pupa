@@ -259,7 +259,14 @@ const addServerAgent: Act = (caller, { delivery }) =>
 const createOrg: Act = (caller) =>
 	caller.post(paths.orgs, { name: fresh("Team") }).then(outcome);
 
-type Cells = readonly [string, string, string, string, string, string];
+type Cells = readonly [
+	platform: string,
+	owner: string,
+	admin: string,
+	member: string,
+	guest: string,
+	outsider: string,
+];
 type Row = readonly [string, Scope, Act, Cells];
 
 const ok = "200";

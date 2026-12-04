@@ -501,7 +501,7 @@ export const deliveryRoutes = (
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
 					if (body.host.kind === "server") {
-						await store.closeInvitesFromNonAdmins(
+						await store.closeInvitesNotAllowedBy(
 							room.delivery.id,
 							policy.runServerAgents,
 							new Date().toISOString(),

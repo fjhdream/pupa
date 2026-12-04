@@ -113,7 +113,7 @@ export type OrgInvite = {
 
 export type StoredRule = {
 	readonly by: readonly Exclude<Standing, "self-serve">[];
-	readonly needs?: Capability;
+	readonly rolesNeed?: Capability;
 };
 
 export type MachineRecord = {
@@ -992,7 +992,7 @@ export type Store = {
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
 	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
-	closeInvitesFromNonAdmins(
+	closeInvitesNotAllowedBy(
 		deliveryId: DeliveryId,
 		rule: StoredRule,
 		at: string,
@@ -2874,16 +2874,16 @@ export const storeOver = (database: Database): Store => {
 				"UPDATE invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
 				[at, tokenHash],
 			),
-		closeInvitesFromNonAdmins: async (deliveryId, rule, at) => {
+		closeInvitesNotAllowedBy: async (deliveryId, rule, at) => {
 			const params: unknown[] = [at, deliveryId];
 			const bound = (value: unknown) => {
 				params.push(value);
 				return `$${params.length}`;
 			};
 			const capability = () =>
-				rule.needs === undefined
+				rule.rolesNeed === undefined
 					? ""
-					: ` AND EXISTS (SELECT 1 FROM org_capabilities c WHERE c.org_id = d.org_id AND c.capability = ${bound(rule.needs)})`;
+					: ` AND EXISTS (SELECT 1 FROM org_capabilities c WHERE c.org_id = d.org_id AND c.capability = ${bound(rule.rolesNeed)})`;
 			const keeps = rule.by.map((standing) =>
 				standing === "platform"
 					? `created_by IN (SELECT id FROM users WHERE is_admin = ${bound(true)})`

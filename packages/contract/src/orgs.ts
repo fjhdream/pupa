@@ -30,7 +30,7 @@ export type Rule =
 	| {
 			readonly on: "org";
 			readonly by: readonly Standing[];
-			readonly needs?: Capability;
+			readonly rolesNeed?: Capability;
 	  };
 
 export const policy = {
@@ -42,14 +42,14 @@ export const policy = {
 	createOrgDelivery: { on: "org", by: ["owner", "admin", "member"] },
 	readEveryOrgDelivery: { on: "org", by: [] },
 	listOrgMembers: { on: "org", by: ["owner", "admin", "member"] },
-	inviteToOrg: { on: "org", by: ["owner", "admin"] },
+	inviteMemberOrAdmin: { on: "org", by: ["owner", "admin"] },
 	inviteOrgOwner: { on: "org", by: ["owner"] },
 	setOrgCapability: { on: "org", by: ["platform"] },
 	chooseServerWorkspace: { on: "org", by: ["platform"] },
 	runServerAgents: {
 		on: "org",
 		by: ["platform", "owner", "admin"],
-		needs: "server_agents",
+		rolesNeed: "server_agents",
 	},
 } as const satisfies Record<string, Rule>;
 
@@ -62,7 +62,7 @@ const holds = (standing: Standing, rule: Rule, caller: Caller): boolean => {
 		case "self-serve":
 			return caller.selfServe;
 		default: {
-			const needs = rule.on === "org" ? rule.needs : undefined;
+			const needs = rule.on === "org" ? rule.rolesNeed : undefined;
 			return (
 				caller.role === standing &&
 				(needs === undefined || caller.capabilities.includes(needs))
@@ -77,7 +77,7 @@ export const may = (action: Action, caller: Caller): boolean => {
 };
 
 export const inviteAction = (role: OrgRole) =>
-	role === "owner" ? "inviteOrgOwner" : "inviteToOrg";
+	role === "owner" ? "inviteOrgOwner" : "inviteMemberOrAdmin";
 
 export const mayInviteSomeone = (caller: Caller) =>
 	OrgRole.options.some((role) => may(inviteAction(role), caller));

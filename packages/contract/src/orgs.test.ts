@@ -35,7 +35,7 @@ test("anyone may create an org only while the server takes sign-ups", () => {
 
 test("an org admin may invite people but not owners", () => {
 	const admin: Caller = { ...outsider, role: "admin" };
-	assert.equal(may("inviteToOrg", admin), true);
+	assert.equal(may("inviteMemberOrAdmin", admin), true);
 	assert.equal(may("inviteOrgOwner", admin), false);
 	assert.equal(may("inviteOrgOwner", { ...admin, role: "owner" }), true);
 });

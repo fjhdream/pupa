@@ -475,7 +475,7 @@ for (const { name, connections, open } of stores) {
 			assert.equal(await store.acceptInvite("plain-guest", at(3)), false);
 			assert.equal((await store.invite("plain-guest"))?.acceptedAt, at(2));
 
-			await store.closeInvitesFromNonAdmins(
+			await store.closeInvitesNotAllowedBy(
 				plain,
 				policy.runServerAgents,
 				at(4),
@@ -485,7 +485,7 @@ for (const { name, connections, open } of stores) {
 
 			await store.setOrgCapability(team.id, "server_agents", true, at(5));
 			const granted = await invitedTo("granted");
-			await store.closeInvitesFromNonAdmins(
+			await store.closeInvitesNotAllowedBy(
 				granted,
 				policy.runServerAgents,
 				at(6),
@@ -497,7 +497,7 @@ for (const { name, connections, open } of stores) {
 			]);
 
 			const widened = await invitedTo("widened");
-			await store.closeInvitesFromNonAdmins(
+			await store.closeInvitesNotAllowedBy(
 				widened,
 				{
 					...policy.runServerAgents,

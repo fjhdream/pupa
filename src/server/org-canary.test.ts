@@ -156,7 +156,7 @@ type BodyField<R extends AnyRoute> = R["body"] extends z.ZodType
 	: { body?: undefined };
 
 type WebShot<R extends AnyRoute> = ParamsField<R> &
-	BodyField<R> & { spare?: true; raw?: Raw };
+	BodyField<R> & { freshSession?: true; raw?: Raw };
 
 type MachineShot<R extends AnyRoute> = ParamsField<R> &
 	BodyField<R> & { token: MachineToken };
@@ -187,8 +187,10 @@ const webRecipes: {
 	setup: () => [
 		{ body: { email: "late@example.com", displayName: ink, password } },
 	],
-	login: (s) => [{ spare: true, body: { email: s.me.user.email, password } }],
-	logout: () => [{ spare: true }],
+	login: (s) => [
+		{ freshSession: true, body: { email: s.me.user.email, password } },
+	],
+	logout: () => [{ freshSession: true }],
 	changePassword: () => [{ body: { current: password, next: password } }],
 	users: () => [{}],
 	resetPassword: (s) => [{ params: { id: s.b.memberId } }],
@@ -256,7 +258,7 @@ const webRecipes: {
 	invite: (s) => s.inviteTokens.map((token) => ({ params: { token } })),
 	signupWithInvite: (s) =>
 		s.inviteTokens.map((token) => ({
-			spare: true,
+			freshSession: true,
 			params: { token },
 			body: { displayName: ink, password },
 		})),
@@ -288,7 +290,7 @@ const webRecipes: {
 	orgInvite: (s) => s.inviteTokens.map((token) => ({ params: { token } })),
 	signupWithOrgInvite: (s) =>
 		s.inviteTokens.map((token) => ({
-			spare: true,
+			freshSession: true,
 			params: { token },
 			body: { displayName: ink, password },
 		})),
@@ -296,7 +298,7 @@ const webRecipes: {
 		s.inviteTokens.map((token) => ({ params: { token } })),
 	signup: () => [
 		{
-			spare: true,
+			freshSession: true,
 			body: {
 				email: `${unique()}@example.com`,
 				displayName: ink,
@@ -520,7 +522,9 @@ const sweep = async (
 		}
 		for (const name of Object.keys(webApi) as WebName[]) {
 			for (const shot of webRecipes[name](s)) {
-				const cookie = shot.spare ? await signIn(app, me.user) : me.cookie;
+				const cookie = shot.freshSession
+					? await signIn(app, me.user)
+					: me.cookie;
 				const sent = fire(
 					app,
 					name,

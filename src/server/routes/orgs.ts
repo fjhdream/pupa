@@ -63,7 +63,7 @@ const refusedAction = {
 	listOrgDeliveries: "list this team's deliveries",
 	createOrgDelivery: "start a delivery in this team",
 	listOrgMembers: "list this team's members",
-	inviteToOrg: "invite people to this team",
+	inviteMemberOrAdmin: "invite people to this team",
 	inviteOrgOwner: "invite an owner to this team",
 	setOrgCapability: "change what this team may use",
 } as const satisfies Partial<Record<Action, string>>;
@@ -300,7 +300,7 @@ export const orgInviteRoutes = (
 		app,
 		webApi.createOrgInvite,
 		withBody(
-			inOrg("inviteToOrg", "inviteOrgOwner"),
+			inOrg("inviteMemberOrAdmin", "inviteOrgOwner"),
 			CreateOrgInviteRequest,
 			async (c, { email, role }, { user, org, caller }) => {
 				const refused = refusal(c, caller, inviteAction(role));

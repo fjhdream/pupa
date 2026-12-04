@@ -84,10 +84,10 @@ const policyMutants: Mutant[] = Object.entries(rules).flatMap(
 				{ ...rules, [action]: toggled(rule, standing) as Rule },
 			),
 		),
-		...(rule.on === "server" || rule.needs === undefined
+		...(rule.on === "server" || rule.rolesNeed === undefined
 			? []
 			: [
-					withPolicy(`${action} without needs ${rule.needs}`, {
+					withPolicy(`${action} without rolesNeed ${rule.rolesNeed}`, {
 						...rules,
 						[action]: { on: rule.on, by: rule.by },
 					}),
