@@ -119,6 +119,9 @@ export type AppOptions = {
 	web?: { root: string };
 	// orgs.ts's switch of the same name, unless a test turns it.
 	deliveryInvitesAdmitGuests?: boolean;
+	// Tests only: a shared server over this open store, which may be SQLite,
+	// instead of the Postgres at mode.databaseUrl. No config sets it.
+	sharedStore?: Store;
 };
 
 export type PupaApp = {
@@ -216,23 +219,28 @@ const serve = async (
 		passwords,
 		log,
 		onMachineStop,
+		sharedStore,
 	}: {
 		dataDir: string;
 		limits: Limits;
 		passwords: Passwords;
 		log: Logger;
 		onMachineStop: (machineId: MachineId) => void;
+		sharedStore: Store | undefined;
 	},
 ): Promise<Served> => {
 	switch (mode.kind) {
 		case "shared": {
-			const store = await openPostgresStore(mode.databaseUrl);
+			const store = sharedStore ?? (await openPostgresStore(mode.databaseUrl));
 			return closingOnFailure(store, async () => {
-				const eventStream = await createPostgresEventStream({
-					databaseUrl: mode.databaseUrl,
-					store,
-					log,
-				});
+				const eventStream =
+					sharedStore === undefined
+						? await createPostgresEventStream({
+								databaseUrl: mode.databaseUrl,
+								store,
+								log,
+							})
+						: createLocalEventStream({ store });
 				let objectStore: ObjectStore | undefined;
 				try {
 					objectStore =
@@ -376,6 +384,7 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 		passwords,
 		log,
 		onMachineStop: (machineId) => bridge.cancel(machineId),
+		sharedStore: options.sharedStore,
 	});
 	try {
 		return await build(options, log, limits, passwords, served, bridge);
