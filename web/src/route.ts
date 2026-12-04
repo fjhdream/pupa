@@ -1,8 +1,10 @@
-import { DeliveryId } from "@pupa/contract/ids.ts";
+import { DeliveryId, OrgId } from "@pupa/contract/ids.ts";
 import { InviteToken } from "@pupa/contract/web-api.ts";
 
 export type WorkspaceRoute =
 	| { kind: "home" }
+	| { kind: "org"; id: OrgId }
+	| { kind: "unknown-org" }
 	| { kind: "delivery"; id: DeliveryId }
 	| { kind: "unknown-delivery" };
 
@@ -13,6 +15,7 @@ export type InviteRoute =
 export type Route = WorkspaceRoute | InviteRoute;
 
 const deliveryPath = /^\/d\/([^/]+)\/?$/;
+const orgPath = /^\/o\/([^/]+)\/?$/;
 const invitePath = /^\/invite\/([^/]+)\/?$/;
 
 export const parseRoute = (pathname: string): Route => {
@@ -22,6 +25,11 @@ export const parseRoute = (pathname: string): Route => {
 		return token.success
 			? { kind: "invite", token: token.data }
 			: { kind: "unknown-invite" };
+	}
+	const org = orgPath.exec(pathname);
+	if (org !== null) {
+		const id = OrgId.safeParse(org[1]);
+		return id.success ? { kind: "org", id: id.data } : { kind: "unknown-org" };
 	}
 	const delivery = deliveryPath.exec(pathname);
 	if (delivery === null) return { kind: "home" };

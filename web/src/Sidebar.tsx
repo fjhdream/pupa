@@ -25,16 +25,12 @@ import {
 	UsersIcon,
 } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
+import type { DeliveryList } from "./org-page.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
 
 export type AccountDialog = "machines" | "password" | "users";
-
-export type DeliveryList =
-	| { kind: "loading" }
-	| { kind: "ready"; deliveries: readonly Delivery[] }
-	| { kind: "failed"; message: string };
 
 const opensElsewhere = (event: MouseEvent) =>
 	event.button !== 0 ||
@@ -239,9 +235,45 @@ const Account = ({
 	);
 };
 
+const DeliveryLinks = ({
+	deliveries,
+	selectedId,
+	onSelect,
+}: {
+	deliveries: readonly Delivery[];
+	selectedId: DeliveryId | null;
+	onSelect: (id: DeliveryId) => void;
+}) => {
+	const now = new Date();
+	return (
+		<ul className="delivery-list">
+			{deliveries.map((delivery) => (
+				<li key={delivery.id}>
+					<a
+						className="delivery-link"
+						href={deliveryHref(delivery.id)}
+						aria-current={delivery.id === selectedId ? "page" : undefined}
+						onClick={(event) => {
+							if (opensElsewhere(event)) return;
+							event.preventDefault();
+							onSelect(delivery.id);
+						}}
+					>
+						<span className="delivery-link-title">{delivery.title}</span>
+						<span className="delivery-link-date">
+							{listDate(delivery.createdAt, now)}
+						</span>
+					</a>
+				</li>
+			))}
+		</ul>
+	);
+};
+
 export const Sidebar = ({
 	me,
-	list,
+	deliveries,
+	elsewhere,
 	selectedId,
 	onNew,
 	onSelect,
@@ -249,20 +281,20 @@ export const Sidebar = ({
 	onSignOut,
 }: {
 	me: User;
-	list: DeliveryList;
+	deliveries: DeliveryList;
+	elsewhere: readonly Delivery[];
 	selectedId: DeliveryId | null;
-	onNew: () => void;
+	onNew: (() => void) | null;
 	onSelect: (id: DeliveryId) => void;
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
-}) => {
-	const now = new Date();
-	return (
-		<aside className="sidebar">
-			<div className="brand">
-				<BrandMark />
-				Pupa
-			</div>
+}) => (
+	<aside className="sidebar">
+		<div className="brand">
+			<BrandMark />
+			Pupa
+		</div>
+		{onNew !== null && (
 			<button
 				type="button"
 				className="button button-primary button-block"
@@ -271,38 +303,34 @@ export const Sidebar = ({
 				<PlusIcon />
 				新建交付
 			</button>
-			<nav className="delivery-nav" aria-label="交付">
-				<h2 className="nav-label">交付</h2>
-				{list.kind === "loading" && <p className="nav-empty">正在载入…</p>}
-				{list.kind === "failed" && <p className="nav-empty">{list.message}</p>}
-				{list.kind === "ready" && list.deliveries.length === 0 && (
-					<p className="nav-empty">还没有交付</p>
-				)}
-				{list.kind === "ready" && list.deliveries.length > 0 && (
-					<ul className="delivery-list">
-						{list.deliveries.map((delivery) => (
-							<li key={delivery.id}>
-								<a
-									className="delivery-link"
-									href={deliveryHref(delivery.id)}
-									aria-current={delivery.id === selectedId ? "page" : undefined}
-									onClick={(event) => {
-										if (opensElsewhere(event)) return;
-										event.preventDefault();
-										onSelect(delivery.id);
-									}}
-								>
-									<span className="delivery-link-title">{delivery.title}</span>
-									<span className="delivery-link-date">
-										{listDate(delivery.createdAt, now)}
-									</span>
-								</a>
-							</li>
-						))}
-					</ul>
-				)}
-			</nav>
-			<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
-		</aside>
-	);
-};
+		)}
+		<nav className="delivery-nav" aria-label="交付">
+			<h2 className="nav-label">交付</h2>
+			{deliveries.kind === "loading" && <p className="nav-empty">正在载入…</p>}
+			{deliveries.kind === "failed" && (
+				<p className="nav-empty">{deliveries.message}</p>
+			)}
+			{deliveries.kind === "ready" && deliveries.deliveries.length === 0 && (
+				<p className="nav-empty">还没有交付</p>
+			)}
+			{deliveries.kind === "ready" && deliveries.deliveries.length > 0 && (
+				<DeliveryLinks
+					deliveries={deliveries.deliveries}
+					selectedId={selectedId}
+					onSelect={onSelect}
+				/>
+			)}
+			{elsewhere.length > 0 && (
+				<>
+					<h2 className="nav-label">其他团队的交付</h2>
+					<DeliveryLinks
+						deliveries={elsewhere}
+						selectedId={selectedId}
+						onSelect={onSelect}
+					/>
+				</>
+			)}
+		</nav>
+		<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
+	</aside>
+);

@@ -3,6 +3,7 @@ import type {
 	DeliveryId,
 	ImageId,
 	MachineId,
+	OrgId,
 	RunId,
 	UserId,
 } from "@pupa/contract/ids.ts";
@@ -374,8 +375,13 @@ export const api = {
 	revokeMachinesOf: (id: UserId) =>
 		call(webApi.revokeMachinesOf, { params: { id } }),
 	listDeliveries: () => call(webApi.deliveries),
-	createDelivery: (body: BodyOf<typeof webApi.createDelivery>) =>
-		call(webApi.createDelivery, { body }),
+	orgs: () => call(webApi.orgs),
+	orgDeliveries: (orgId: OrgId) =>
+		call(webApi.orgDeliveries, { params: { orgId } }),
+	createOrgDelivery: (
+		orgId: OrgId,
+		body: BodyOf<typeof webApi.createOrgDelivery>,
+	) => call(webApi.createOrgDelivery, { params: { orgId }, body }),
 	addAgent: (id: DeliveryId, body: BodyOf<typeof webApi.addAgent>) =>
 		call(webApi.addAgent, { params: { id }, body }),
 	postMessage: (id: DeliveryId, body: BodyOf<typeof webApi.postMessage>) =>

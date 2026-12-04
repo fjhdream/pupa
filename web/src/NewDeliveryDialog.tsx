@@ -1,4 +1,5 @@
 import { openingFocus } from "@pupa/contract/context.ts";
+import type { OrgId } from "@pupa/contract/ids.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useId, useState } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
@@ -6,10 +7,12 @@ import { Dialog } from "./Dialog.tsx";
 import { useOffers } from "./mode.ts";
 
 export const NewDeliveryDialog = ({
+	orgId,
 	canChooseWorkspace,
 	onClose,
 	onCreated,
 }: {
+	orgId: OrgId;
 	canChooseWorkspace: boolean;
 	onClose: () => void;
 	onCreated: (delivery: Delivery) => void;
@@ -34,7 +37,7 @@ export const NewDeliveryDialog = ({
 		event.preventDefault();
 		setPending(true);
 		setError(null);
-		const result = await api.createDelivery({
+		const result = await api.createOrgDelivery(orgId, {
 			title,
 			brief,
 			workspaceDir: namedDirectory,

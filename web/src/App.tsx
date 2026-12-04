@@ -202,6 +202,7 @@ export const App = () => {
 					<Workspace
 						key={session.user.id}
 						me={session.user}
+						selfServe={session.orgSignup}
 						route={route}
 						go={go}
 						onSignOut={async () => {
