@@ -202,6 +202,7 @@ export const Workspace = ({
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
 	const offers = useOffers();
+	const callerOf = (org: Org | null) => callerIn(me, org, selfServe);
 	const directory = useDirectory();
 	const ready =
 		directory.load.kind === "ready" ? directory.load.directory : null;
@@ -226,8 +227,7 @@ export const Workspace = ({
 
 	const openNav = () => setNavOpen(true);
 	const startCreating =
-		current !== null &&
-		may("createOrgDelivery", callerIn(me, current, selfServe))
+		current !== null && may("createOrgDelivery", callerOf(current))
 			? () => {
 					setNavOpen(false);
 					setCreatingIn(current);
@@ -252,9 +252,10 @@ export const Workspace = ({
 			case "members":
 				return current === null ? null : (
 					<OrgMembersDialog
+						key={current.id}
 						me={me}
 						org={current}
-						caller={callerIn(me, current, selfServe)}
+						caller={callerOf(current)}
 						onClose={closeDialog}
 					/>
 				);
@@ -356,7 +357,7 @@ export const Workspace = ({
 					<RoomView
 						key={view.delivery.id}
 						me={me}
-						caller={callerIn(me, view.org, selfServe)}
+						caller={callerOf(view.org)}
 						delivery={view.delivery}
 						onOpenNav={openNav}
 						onOpenMachines={openMachines}
@@ -373,17 +374,14 @@ export const Workspace = ({
 		<div className="app" data-nav={navOpen ? "open" : "closed"}>
 			<Sidebar
 				me={me}
-				canListAccounts={may("listAccounts", callerIn(me, null, selfServe))}
+				canListAccounts={may("listAccounts", callerOf(null))}
 				orgMenu={
 					offers.orgs && page !== null
 						? {
 								orgs: page.orgs,
 								current: page.current,
-								canListMembers: may(
-									"listOrgMembers",
-									callerIn(me, page.current, selfServe),
-								),
-								canCreateOrg: may("createOrg", callerIn(me, null, selfServe)),
+								canListMembers: may("listOrgMembers", callerOf(page.current)),
+								canCreateOrg: may("createOrg", callerOf(null)),
 							}
 						: null
 				}
@@ -415,7 +413,7 @@ export const Workspace = ({
 					orgId={creatingIn.id}
 					canChooseWorkspace={may(
 						"chooseServerWorkspace",
-						callerIn(me, creatingIn, selfServe),
+						callerOf(creatingIn),
 					)}
 					onClose={() => setCreatingIn(null)}
 					onCreated={async (delivery) => {
