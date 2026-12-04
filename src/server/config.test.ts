@@ -19,6 +19,7 @@ test("uses the host's defaults when the environment sets nothing but the databas
 				databaseUrl,
 				host: "127.0.0.1",
 				publicUrl: undefined,
+				orgSignup: false,
 			},
 			isolation: {
 				denyRead: [resolve("./data")],
@@ -48,6 +49,7 @@ test("lets the environment override every default", () => {
 				PUPA_WEB_DIR: "/srv/pupa-web",
 				PUPA_HOST: "0.0.0.0",
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
+				PUPA_ORG_SIGNUP: "open",
 				PUPA_AGENT_ALLOW_READ: "/opt/shared, ~/notes",
 				PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com,*.Example.org",
 				PUPA_AGENT_ALLOW_ENV: "NPM_TOKEN",
@@ -64,6 +66,7 @@ test("lets the environment override every default", () => {
 				databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
 				host: "0.0.0.0",
 				publicUrl: new URL("https://pupa.example.com"),
+				orgSignup: true,
 			},
 			isolation: {
 				denyRead: ["/tmp/pupa-elsewhere"],
@@ -252,6 +255,14 @@ test("local mode refuses a database, a public URL and a host other computers rea
 			"PUPA_ROLE must be unset, because local mode runs in a single process.",
 	});
 	assert.throws(
+		() => loadConfig({ PUPA_ORG_SIGNUP: "open" }, defaults, "local"),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_ORG_SIGNUP must be unset, because local mode serves one person.",
+		},
+	);
+	assert.throws(
 		() =>
 			loadConfig(
 				{ PUPA_S3_ENDPOINT: "http://127.0.0.1:9000" },
@@ -293,6 +304,19 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 		{
 			name: "ConfigError",
 			message: "PUPA_ROLE must be all, control, or worker.",
+		},
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_ORG_SIGNUP: "yes" },
+				defaults,
+				"shared",
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_ORG_SIGNUP must be open, so that anyone may sign up and start a team, or unset to take no sign-ups.",
 		},
 	);
 

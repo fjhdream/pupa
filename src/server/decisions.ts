@@ -49,7 +49,12 @@ import type {
 	User,
 } from "../../packages/contract/src/web-api.ts";
 import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
-import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
+import type {
+	DeliveryRecord,
+	Invite,
+	MachineRecord,
+	OrgInvite,
+} from "./store.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -64,7 +69,13 @@ export type Rejection =
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "wrong_account" }
 	| { kind: "email_taken" }
-	| { kind: "guest_refused" };
+	| { kind: "guest_refused" }
+	| { kind: "org_role_only"; action: string }
+	| { kind: "no_org" }
+	| { kind: "signup_closed" }
+	| { kind: "account_exists" }
+	| { kind: "already_in_org"; email: Email }
+	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> };
 
 export type Rejected = { ok: false; rejection: Rejection };
 
@@ -161,16 +172,24 @@ export type InviteState = "open" | "expired" | "accepted";
 
 export type Inviter = { id: UserId; mayRunServerAgents: boolean };
 
+// An invite, to a delivery or to an org, is open until it is used or it
+// expires, and only while the person who made it may still invite.
+export const inviteStateFor = (
+	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
+	inviterMayInvite: boolean,
+	now: Date,
+): InviteState => {
+	if (invite.acceptedAt !== null) return "accepted";
+	if (invite.expiresAt <= now.toISOString()) return "expired";
+	return inviterMayInvite ? "open" : "expired";
+};
+
 export const inviteState = (
 	state: RoomState,
 	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
 	inviter: Inviter | undefined,
 	now: Date,
-): InviteState => {
-	if (invite.acceptedAt !== null) return "accepted";
-	if (invite.expiresAt <= now.toISOString()) return "expired";
-	return mayStillInvite(state, inviter) ? "open" : "expired";
-};
+): InviteState => inviteStateFor(invite, mayStillInvite(state, inviter), now);
 
 export const usableInvite = (
 	state: RoomState,
@@ -195,6 +214,18 @@ export const acceptInvite = (
 	if (!usable.ok) return usable;
 	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
 	return join(state, user);
+};
+
+export const joinOrg = (
+	invite: Pick<OrgInvite, "email">,
+	state: InviteState,
+	user: User,
+	inOrg: boolean,
+): { ok: true } | Rejected => {
+	if (state !== "open") return reject({ kind: "org_invite_closed", state });
+	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
+	if (inOrg) return reject({ kind: "already_in_org", email: user.email });
+	return { ok: true };
 };
 
 export type Caller = { member: HumanMember; mayRunServerAgents: boolean };

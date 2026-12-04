@@ -108,6 +108,7 @@ export type OrgInvite = {
 	orgName: string;
 	email: Email;
 	role: OrgRole;
+	createdBy: UserId;
 	inviterName: string;
 	createdAt: string;
 	expiresAt: string;
@@ -363,6 +364,7 @@ const OrgInviteRow = z
 		org_name: z.string(),
 		email: Email,
 		role: OrgRole,
+		created_by: UserId,
 		inviter_name: z.string(),
 		created_at: z.string(),
 		expires_at: z.string(),
@@ -375,6 +377,7 @@ const OrgInviteRow = z
 			orgName: row.org_name,
 			email: row.email,
 			role: row.role,
+			createdBy: row.created_by,
 			inviterName: row.inviter_name,
 			createdAt: row.created_at,
 			expiresAt: row.expires_at,
@@ -3004,7 +3007,7 @@ export const storeOver = (database: Database): Store => {
 		orgInvite: (tokenHash) =>
 			one(
 				`SELECT i.token_hash, i.org_id, orgs.name AS org_name, i.email, i.role,
-					users.display_name AS inviter_name, i.created_at, i.expires_at, i.accepted_at
+					i.created_by, users.display_name AS inviter_name, i.created_at, i.expires_at, i.accepted_at
 				FROM org_invites i
 				JOIN orgs ON orgs.id = i.org_id
 				JOIN users ON users.id = i.created_by

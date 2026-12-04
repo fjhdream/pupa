@@ -71,10 +71,12 @@ test("setup creates the administrator once and signs them in", async (t) => {
 		state: "signed-in",
 		user,
 		mode: "shared",
+		orgSignup: false,
 	});
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "anonymous",
 		mode: "shared",
+		orgSignup: false,
 	});
 	for (const client of [anonymous, admin]) {
 		await expectError(
@@ -186,6 +188,7 @@ test("signing in from a browser that is already signed in ends the session it ha
 		state: "signed-in",
 		user: bo.user,
 		mode: "shared",
+		orgSignup: false,
 	});
 });
 

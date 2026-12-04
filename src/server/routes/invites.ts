@@ -36,7 +36,7 @@ import type { Sessions } from "../sessions.ts";
 import type { Account, Invite, Store } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
-const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 type Match = {
 	invite: Invite;

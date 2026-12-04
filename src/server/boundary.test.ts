@@ -9,16 +9,19 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { type AnyRoute, pathOf } from "../../packages/contract/src/route.ts";
 import {
+	CreatedOrgInvite,
 	InviteToken,
 	paths,
 	webApi,
 } from "../../packages/contract/src/web-api.ts";
+import { defaultOrgId } from "./store.ts";
 import {
 	clientFor,
 	createDelivery,
 	createMachine,
 	expectError,
 	invite,
+	json,
 	password,
 	setUpAdmin,
 	setupCodesIn,
@@ -88,6 +91,17 @@ test("every route that needs a session answers 401 without a valid one", async (
 		revokeMachine: { id: machine.id },
 		desktopReconnect: {},
 		reconnectDesktop: {},
+		orgs: {},
+		createOrg: {},
+		orgDeliveries: { orgId: defaultOrgId },
+		createOrgDelivery: { orgId: defaultOrgId },
+		orgMembers: { orgId: defaultOrgId },
+		createOrgInvite: { orgId: defaultOrgId },
+		setOrgCapability: { orgId: defaultOrgId },
+		orgInvite: { token },
+		signupWithOrgInvite: { token },
+		acceptOrgInvite: { token },
+		signup: {},
 	};
 	const needSession = Object.entries(webApi).filter(
 		([, route]) => route.access === "session",
@@ -112,16 +126,60 @@ test("every route that needs a session answers 401 without a valid one", async (
 	}
 });
 
-test("the session, setup, login, and invite routes need no sign-in", async (t) => {
+test("the session, setup, login, sign-up, and invite routes need no sign-in", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const { token } = await invite(ana.client, delivery.id, "bo@example.com");
+	const toTeam = CreatedOrgInvite.parse(
+		await json(
+			await ana.client.post(paths.orgInvites(defaultOrgId), {
+				email: "cy@example.com",
+				role: "member",
+			}),
+		),
+	);
 	const anonymous = clientFor(pupa.app);
 
 	assert.equal((await anonymous.get(paths.session)).status, 200);
 	assert.equal((await anonymous.get(paths.invite(token))).status, 200);
+	assert.equal(
+		(await anonymous.get(paths.orgInvite(toTeam.token))).status,
+		200,
+	);
+	await expectError(
+		await anonymous.get(paths.orgInvite(forged.invite)),
+		404,
+		"not_found",
+	);
+	await expectError(
+		await anonymous.post(paths.signupWithOrgInvite(forged.invite), {
+			displayName: "Eve",
+			password,
+		}),
+		404,
+		"not_found",
+	);
+	assert.equal(
+		(
+			await anonymous.post(paths.signupWithOrgInvite(toTeam.token), {
+				displayName: "Cy",
+				password,
+			})
+		).status,
+		201,
+	);
+	await expectError(
+		await anonymous.post(paths.signup, {
+			email: "eve@example.com",
+			displayName: "Eve",
+			password,
+			orgName: "Eve 的团队",
+		}),
+		403,
+		"forbidden",
+	);
 	await expectError(
 		await anonymous.post(paths.setup, {
 			email: "eve@example.com",

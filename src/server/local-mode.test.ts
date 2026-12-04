@@ -82,6 +82,7 @@ test("a local server never asks for setup and signs its one person in only throu
 		{
 			state: "anonymous",
 			mode: "local",
+			orgSignup: false,
 		},
 	);
 	for (const wrong of [newToken.entry(), "pek_short", "", key.toUpperCase()]) {

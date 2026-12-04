@@ -168,6 +168,50 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"forbidden",
 				"This person is not in the delivery's team. Invite them to the team first.",
 			);
+		case "org_role_only":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				`Your role in this team does not let you ${rejection.action}.`,
+			);
+		case "no_org":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"Join a team before you start a delivery.",
+			);
+		case "signup_closed":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"This server does not take sign-ups. Ask someone on it to invite you.",
+			);
+		case "account_exists":
+			return fail(
+				c,
+				409,
+				"email_taken",
+				"An account with this email already exists. Sign in with it.",
+			);
+		case "already_in_org":
+			return fail(
+				c,
+				409,
+				"invite_not_usable",
+				`${rejection.email} is already a member of this team.`,
+			);
+		case "org_invite_closed":
+			return fail(
+				c,
+				410,
+				"invite_not_usable",
+				rejection.state === "accepted"
+					? "This invite has already been used."
+					: "This invite has expired. Ask the team's owner or an admin for a new one.",
+			);
 		default: {
 			const _exhaustive: never = rejection;
 			return _exhaustive;

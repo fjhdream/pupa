@@ -760,6 +760,7 @@ for (const { name, connections, open } of stores) {
 				orgName: "团队",
 				email,
 				role: "admin",
+				createdBy: ana.user.id,
 				inviterName: "ana",
 				createdAt: at(2),
 				expiresAt: at(50),

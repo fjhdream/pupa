@@ -68,6 +68,7 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
+import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
 import { workspaceProbeRoutes } from "./routes/workspace-probes.ts";
@@ -311,6 +312,7 @@ const serve = async (
 						routes: (app, services) => {
 							accountRoutes(app, services);
 							inviteRoutes(app, services);
+							orgInviteRoutes(app, services);
 							userRoutes(app, services);
 							addMachineRoutes(app, services);
 						},
@@ -613,6 +615,7 @@ const build = async (
 		signIns: served.signIns,
 	});
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
+	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
 	workspaceProbeRoutes(app, { store, closing: closing.signal });
 	served.routes(app, services);

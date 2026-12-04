@@ -1,10 +1,12 @@
 import type { Hono } from "hono";
+import { may } from "../../../packages/contract/src/orgs.ts";
 import {
 	type Session,
 	type User,
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
 import { type EntryKey, isEntryKey } from "../auth.ts";
+import type { Callers } from "../callers.ts";
 import { mount } from "../http.ts";
 import type { SignIns } from "../local-computer.ts";
 import type { ServerMode } from "../mode.ts";
@@ -19,12 +21,14 @@ export const sessionRoutes = (
 		setupCode,
 		mode,
 		signIns,
+		callers,
 	}: {
 		store: Store;
 		sessions: Sessions;
 		setupCode: string | undefined;
 		mode: ServerMode["kind"];
 		signIns: SignIns | undefined;
+		callers: Callers;
 	},
 ) => {
 	mount(app, webApi.session, async (c) => {
@@ -43,10 +47,12 @@ export const sessionRoutes = (
 		} else if (session !== undefined) {
 			signIns?.signedOut({ session });
 		}
+		// Whether someone not signed in may start an org, which is signing up.
+		const orgSignup = may("createOrg", callers.of(undefined));
 		return c.json(
 			(user === undefined
-				? { state: "anonymous", mode }
-				: { state: "signed-in", user, mode }) satisfies Session,
+				? { state: "anonymous", mode, orgSignup }
+				: { state: "signed-in", user, mode, orgSignup }) satisfies Session,
 		);
 	});
 };

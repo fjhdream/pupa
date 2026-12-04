@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type {
 	HumanMember,
@@ -80,14 +80,9 @@ import {
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import { type ObjectStore, objectTransferPrefix } from "../object-store.ts";
 import type { Room } from "../room.ts";
-import type { Rooms } from "../rooms.ts";
+import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";
-import {
-	type DeliveryRecord,
-	defaultOrgId,
-	type MachineStateRecord,
-	type Store,
-} from "../store.ts";
+import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
 import { recordTiming, timeSpan, timeSync } from "../timing.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
@@ -169,6 +164,18 @@ export const seatedIn =
 			}
 			return response;
 		});
+
+export const answerCreated = (c: Context, created: CreatedDelivery) => {
+	if (created.ok) return c.json(created.delivery, 201);
+	return created.kind === "workspace_not_a_directory"
+		? fail(
+				c,
+				400,
+				"workspace_not_a_directory",
+				"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
+			)
+		: refuse(c, created.rejection);
+};
 
 export const deliveryRoutes = (
 	app: Hono,
@@ -367,24 +374,20 @@ export const deliveryRoutes = (
 			sessions.required,
 			CreateDeliveryRequest,
 			async (c, body, user) => {
+				// Without an org named, the delivery lands in the first of the
+				// person's orgs that lets them start one.
+				const home = (await store.orgsOf(user.id)).find((org) =>
+					may("createOrgDelivery", callers.of(user, org)),
+				);
+				if (home === undefined) return refuse(c, { kind: "no_org" });
 				const created = await rooms.create(user, body, {
-					id: defaultOrgId,
+					id: home.id,
 					mayChooseWorkspace: may(
 						"chooseServerWorkspace",
-						await callers.in(user, defaultOrgId),
+						callers.of(user, home),
 					),
 				});
-				if (!created.ok) {
-					return created.kind === "workspace_not_a_directory"
-						? fail(
-								c,
-								400,
-								"workspace_not_a_directory",
-								"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
-							)
-						: refuse(c, created.rejection);
-				}
-				return c.json(created.delivery, 201);
+				return answerCreated(c, created);
 			},
 		),
 	);
