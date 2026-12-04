@@ -478,3 +478,42 @@ test("with delivery invites admitting no guests, an existing account outside the
 		[],
 	);
 });
+
+test("with sign-ups kept out of the org and no guests, an invite made before the switch signs no one up", async (t) => {
+	const before = await startPupa({ mode: signupOpen });
+	t.after(() => before.close());
+	await setUpAdmin(before.app, { email: emailOf("Root") });
+	const owner = await startTeam(before.app, "Owen", "Acme");
+	const delivery = await startDelivery(
+		owner.client,
+		paths.orgDeliveries(owner.orgId),
+		"Owen's launch",
+	);
+	const { token } = await invite(owner.client, delivery, emailOf("Gail"));
+
+	const after = await startPupa({
+		mode: signupOpen,
+		databaseUrl: before.databaseUrl,
+		deliveryInvitesAdmitGuests: false,
+		deliveryInviteSignupJoinsOrg: false,
+	});
+	t.after(() => after.close());
+	assert.equal(
+		await outcome(
+			await clientFor(after.app).post(paths.signupWithInvite(token), {
+				displayName: "Gail",
+				password,
+			}),
+		),
+		refused,
+	);
+	assert.equal(
+		await outcome(
+			await clientFor(after.app).post(paths.login, {
+				email: emailOf("Gail"),
+				password,
+			}),
+		),
+		"401 invalid_credentials",
+	);
+});

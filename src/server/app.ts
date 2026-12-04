@@ -14,7 +14,10 @@ import {
 	imageSentences,
 } from "../../packages/contract/src/images.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
-import { deliveryInvitesAdmitGuests } from "../../packages/contract/src/orgs.ts";
+import {
+	deliveryInviteSignupJoinsOrg,
+	deliveryInvitesAdmitGuests,
+} from "../../packages/contract/src/orgs.ts";
 import {
 	type ContractClient,
 	type ContractWindows,
@@ -118,6 +121,7 @@ export type AppOptions = {
 	contract?: Partial<ContractWindows>;
 	web?: { root: string };
 	deliveryInvitesAdmitGuests?: boolean;
+	deliveryInviteSignupJoinsOrg?: boolean;
 	sharedStore?: Store;
 };
 
@@ -153,6 +157,7 @@ type Services = {
 	localComputer: LocalComputer | undefined;
 	callers: Callers;
 	deliveryInvitesAdmitGuests: boolean;
+	deliveryInviteSignupJoinsOrg: boolean;
 };
 
 type Served = {
@@ -480,6 +485,8 @@ const build = async (
 		),
 		deliveryInvitesAdmitGuests:
 			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg:
+			options.deliveryInviteSignupJoinsOrg ?? deliveryInviteSignupJoinsOrg,
 	};
 
 	const app = new Hono();

@@ -5,11 +5,7 @@ import {
 	type OrgId,
 	type UserId,
 } from "../../../packages/contract/src/ids.ts";
-import {
-	deliveryInviteSignupJoinsOrg,
-	may,
-	OrgRole,
-} from "../../../packages/contract/src/orgs.ts";
+import { may, OrgRole } from "../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedInvite,
 	type CreatedInvite,
@@ -59,6 +55,7 @@ export const inviteRoutes = (
 		callers,
 		log,
 		deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg,
 	}: {
 		store: Store;
 		rooms: Rooms;
@@ -67,6 +64,7 @@ export const inviteRoutes = (
 		callers: Callers;
 		log: Logger;
 		deliveryInvitesAdmitGuests: boolean;
+		deliveryInviteSignupJoinsOrg: boolean;
 	},
 ) => {
 	const inviterOf = async (
@@ -107,6 +105,12 @@ export const inviteRoutes = (
 	}: Match): Promise<Rejection | undefined> => {
 		const usable = usableInvite(room.state(), invite, inviter, new Date());
 		if (!usable.ok) return usable.rejection;
+		if (
+			!deliveryInvitesAdmitGuests &&
+			(await isGuest(undefined, room.delivery.orgId))
+		) {
+			return { kind: "guest_refused" };
+		}
 		return (await store.accountByEmail(invite.email)) === undefined
 			? undefined
 			: { kind: "email_taken" };

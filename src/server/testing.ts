@@ -96,6 +96,7 @@ export const startPupa = async ({
 	contract,
 	web,
 	deliveryInvitesAdmitGuests,
+	deliveryInviteSignupJoinsOrg,
 	sharedStore,
 }: {
 	runner?: AgentRunner;
@@ -107,6 +108,7 @@ export const startPupa = async ({
 	contract?: AppOptions["contract"];
 	web?: AppOptions["web"];
 	deliveryInvitesAdmitGuests?: boolean;
+	deliveryInviteSignupJoinsOrg?: boolean;
 	sharedStore?: AppOptions["sharedStore"];
 } = {}) => {
 	const logged: LogEntry[] = [];
@@ -124,6 +126,7 @@ export const startPupa = async ({
 		contract,
 		web,
 		deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg,
 		sharedStore,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
