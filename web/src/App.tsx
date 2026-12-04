@@ -1,4 +1,3 @@
-import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { Session, User } from "@pupa/contract/web-api.ts";
 import {
 	useCallback,
@@ -26,7 +25,7 @@ import { InvitePage } from "./InvitePage.tsx";
 import { OffersContext, offersByMode } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import { currentAccount, switchAccount } from "./room-feed.ts";
-import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
+import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
 type SessionState =
@@ -170,9 +169,9 @@ export const App = () => {
 			<InvitePage
 				route={route}
 				session={session}
-				onJoined={(user: User, deliveryId: DeliveryId) => {
+				onJoined={(user: User, landing: string) => {
 					signIn(user);
-					go(deliveryHref(deliveryId), "replace");
+					go(landing, "replace");
 				}}
 				onSignedIn={signIn}
 				onSignOut={signOut}

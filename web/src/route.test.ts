@@ -4,6 +4,7 @@ import { newId } from "@pupa/contract/ids.ts";
 import {
 	InviteToken,
 	invitePagePath,
+	orgInvitePagePath,
 	orgPagePath,
 } from "@pupa/contract/web-api.ts";
 import { deliveryHref, parseRoute } from "./route.ts";
@@ -35,13 +36,28 @@ test("reads an invite link back into its token", () => {
 	const token = InviteToken.parse(`inv_${"a".repeat(43)}`);
 	assert.deepEqual(parseRoute(invitePagePath(token)), {
 		kind: "invite",
+		to: "delivery",
 		token,
+	});
+});
+
+test("reads an org invite link back into its token", () => {
+	const token = InviteToken.parse(`inv_${"b".repeat(43)}`);
+	assert.deepEqual(parseRoute(orgInvitePagePath(token)), {
+		kind: "invite",
+		to: "org",
+		token,
+	});
+	assert.deepEqual(parseRoute("/join/inv_short"), {
+		kind: "unknown-invite",
+		to: "org",
 	});
 });
 
 test("treats a malformed invite token as an unknown invite", () => {
 	assert.deepEqual(parseRoute("/invite/inv_short"), {
 		kind: "unknown-invite",
+		to: "delivery",
 	});
 });
 

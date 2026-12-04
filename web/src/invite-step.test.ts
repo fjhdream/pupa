@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
-import { Email, type Session, type User } from "@pupa/contract/web-api.ts";
-import { inviteStep, type OpenInvite } from "./invite-step.ts";
+import {
+	Email,
+	type InviteView,
+	type OrgInviteView,
+	type Session,
+	type User,
+} from "@pupa/contract/web-api.ts";
+import { inviteStep } from "./invite-step.ts";
+
+type OpenInvite = Extract<InviteView, { state: "open" }>;
 
 const invite = (overrides: Partial<OpenInvite> = {}): OpenInvite => ({
 	state: "open",
@@ -66,6 +74,27 @@ test("names the mismatch when another account is signed in", () => {
 		kind: "wrong-account",
 		invite: open,
 		user: ana,
+	});
+});
+
+test("an org invite takes the same steps as a delivery invite", () => {
+	const org: OrgInviteView = {
+		state: "open",
+		email: Email.parse("ben@example.com"),
+		orgName: "设计组",
+		inviterName: "Ana Lima",
+		role: "admin",
+		hasAccount: false,
+	};
+	const ben = userWith("ben@example.com");
+	assert.deepEqual(inviteStep(org, anonymous), {
+		kind: "sign-up",
+		invite: org,
+	});
+	assert.deepEqual(inviteStep(org, signedIn(ben)), {
+		kind: "join",
+		invite: org,
+		user: ben,
 	});
 });
 

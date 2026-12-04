@@ -414,6 +414,14 @@ export const api = {
 	) => call(webApi.signupWithInvite, { params: { token }, body }),
 	acceptInvite: (token: InviteToken) =>
 		call(webApi.acceptInvite, { params: { token } }),
+	orgInvite: (token: InviteToken) =>
+		call(webApi.orgInvite, { params: { token } }),
+	signUpWithOrgInvite: (
+		token: InviteToken,
+		body: BodyOf<typeof webApi.signupWithOrgInvite>,
+	) => call(webApi.signupWithOrgInvite, { params: { token }, body }),
+	acceptOrgInvite: (token: InviteToken) =>
+		call(webApi.acceptOrgInvite, { params: { token } }),
 	machines: () => call(webApi.machines),
 	desktopReconnect: () => call(webApi.desktopReconnect),
 	reconnectDesktop: () => call(webApi.reconnectDesktop),

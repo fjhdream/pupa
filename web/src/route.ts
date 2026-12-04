@@ -8,24 +8,37 @@ export type WorkspaceRoute =
 	| { kind: "delivery"; id: DeliveryId }
 	| { kind: "unknown-delivery" };
 
+// What an invite link brings someone into.
+export type InviteTarget = "delivery" | "org";
+
 export type InviteRoute =
-	| { kind: "invite"; token: InviteToken }
-	| { kind: "unknown-invite" };
+	| { kind: "invite"; to: InviteTarget; token: InviteToken }
+	| { kind: "unknown-invite"; to: InviteTarget };
 
 export type Route = WorkspaceRoute | InviteRoute;
 
 const deliveryPath = /^\/d\/([^/]+)\/?$/;
 const orgPath = /^\/o\/([^/]+)\/?$/;
-const invitePath = /^\/invite\/([^/]+)\/?$/;
+const invitePaths = {
+	delivery: /^\/invite\/([^/]+)\/?$/,
+	org: /^\/join\/([^/]+)\/?$/,
+} satisfies Record<InviteTarget, RegExp>;
 
-export const parseRoute = (pathname: string): Route => {
-	const invite = invitePath.exec(pathname);
-	if (invite !== null) {
+const inviteRoute = (pathname: string): InviteRoute | null => {
+	for (const to of ["delivery", "org"] as const) {
+		const invite = invitePaths[to].exec(pathname);
+		if (invite === null) continue;
 		const token = InviteToken.safeParse(invite[1]);
 		return token.success
-			? { kind: "invite", token: token.data }
-			: { kind: "unknown-invite" };
+			? { kind: "invite", to, token: token.data }
+			: { kind: "unknown-invite", to };
 	}
+	return null;
+};
+
+export const parseRoute = (pathname: string): Route => {
+	const invite = inviteRoute(pathname);
+	if (invite !== null) return invite;
 	const org = orgPath.exec(pathname);
 	if (org !== null) {
 		const id = OrgId.safeParse(org[1]);
