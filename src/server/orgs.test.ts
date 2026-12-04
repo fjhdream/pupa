@@ -447,6 +447,11 @@ test("the session says whether the server takes sign-ups, and who may start a te
 	const open = await startPupa({ mode: signupOpen });
 	t.after(() => open.close());
 	await expectError(await signup(open, emailOf("Early")), 403, "forbidden");
+	assert.deepEqual(await sessionOf(clientFor(open.app)), {
+		state: "setup",
+		needsCode: false,
+		orgSignup: true,
+	});
 	await setUpAdmin(open.app);
 	assert.deepEqual(await sessionOf(clientFor(open.app)), {
 		state: "anonymous",

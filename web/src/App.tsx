@@ -58,7 +58,8 @@ const accountOf = (session: SessionState) =>
 	session.state === "signed-in" ? session.user.id : null;
 
 const takesSignups = (session: SessionState) =>
-	(session.state === "anonymous" || session.state === "signed-in") &&
+	session.state !== "loading" &&
+	session.state !== "unreachable" &&
 	session.orgSignup;
 
 const useSession = () => {

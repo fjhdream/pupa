@@ -162,7 +162,8 @@
 		"session": [
 			{
 				"state": "setup",
-				"needsCode": false
+				"needsCode": false,
+				"orgSignup": true
 			},
 			{
 				"state": "signed-in",

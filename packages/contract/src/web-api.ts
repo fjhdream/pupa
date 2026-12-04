@@ -80,7 +80,7 @@ const servedMode = ServerMode.default("shared");
 const orgSignup = z.boolean().default(false);
 
 export const Session = z.discriminatedUnion("state", [
-	z.object({ state: z.literal("setup"), needsCode: z.boolean() }),
+	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
 	z.object({ state: z.literal("anonymous"), mode: servedMode, orgSignup }),
 	z.object({
 		state: z.literal("signed-in"),
