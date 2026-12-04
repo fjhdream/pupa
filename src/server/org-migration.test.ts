@@ -43,14 +43,18 @@ type Raw = {
 
 const versionOf = (name: string) => Number(name.split("_")[0]);
 const lock = "LOCK TABLE invites, deliveries IN ACCESS EXCLUSIVE MODE;";
-// The backfill as 007 runs it. SQLite's copies differ only in how they read
-// the clock for an empty database's default org.
+// The backfill as 007 runs it: the seed, which makes the default org, then
+// the catch-up, which files what is outside every org. SQLite's copy differs
+// only in how the seed reads the clock for an empty database's default org.
 const postgresBackfill = readFileSync(
 	join(postgresMigrations, "007_orgs_backfill.sql"),
 	"utf8",
 )
 	.replace(lock, "")
 	.trim();
+const catchUpAt = postgresBackfill.indexOf("-- The catch-up:");
+assert.ok(catchUpAt > 0);
+const catchUp = postgresBackfill.slice(catchUpAt);
 const postgresClock = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 const sqliteClock = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 assert.ok(postgresBackfill.includes(postgresClock));
@@ -103,11 +107,11 @@ const drivers: ReadonlyArray<{
 	},
 ];
 
-// A folder of the driver's migrations: those before orgs only, or all of
-// them with the org files passed through `edit`. An edit that does not
-// change the backfill would test nothing, so it must.
+// A folder of the driver's migrations: those numbered below `before`, or
+// all of them with the org files passed through `edit`. An edit that does
+// not change the catch-up would test nothing, so it must.
 const migrationsFolder = (
-	{ migrations, backfill }: (typeof drivers)[number],
+	{ migrations }: (typeof drivers)[number],
 	pick: { before: number } | { edit: (sql: string) => string },
 ) => {
 	const dir = tempDir();
@@ -118,7 +122,7 @@ const migrationsFolder = (
 			continue;
 		}
 		const edited = pick.edit(sql);
-		if (sql.includes(backfill)) assert.notEqual(edited, sql, name);
+		if (sql.includes(catchUp)) assert.notEqual(edited, sql, name);
 		writeFileSync(join(dir, name), edited);
 	}
 	return dir;
@@ -297,13 +301,18 @@ const highestMigration = async (raw: Raw) =>
 			)[0],
 		).version;
 
-test("every org migration file repeats the backfill, and Postgres locks invites before deliveries first", () => {
-	for (const [file, backfill] of [
-		[join(postgresMigrations, "008_orgs_contract.sql"), postgresBackfill],
-		[join(sqliteMigrations, "006_orgs.sql"), sqliteBackfill],
-	] as const) {
-		assert.ok(readFileSync(file, "utf8").includes(backfill), file);
-	}
+test("the SQLite 006 repeats the seed and the catch-up, 008 only the catch-up, and Postgres locks invites before deliveries first", () => {
+	assert.ok(
+		readFileSync(join(sqliteMigrations, "006_orgs.sql"), "utf8").includes(
+			sqliteBackfill,
+		),
+	);
+	assert.ok(
+		readFileSync(
+			join(postgresMigrations, "008_orgs_contract.sql"),
+			"utf8",
+		).startsWith(`${lock}\n\n${catchUp}\n\n`),
+	);
 	for (const name of [
 		"006_orgs.sql",
 		"007_orgs_backfill.sql",
@@ -517,5 +526,86 @@ for (const driver of drivers) {
 				await store.close();
 			}
 		});
+
+		// Only Postgres splits the org migration, so only there can an operator
+		// hold 008 back a release while nodes without orgs keep running.
+		if (driver.name === "PostgreSQL") {
+			test("008 a release after 007 files what a node without orgs wrote and leaves real orgs alone", async () => {
+				const { where } = await beforeOrgs(team());
+				const ivy = {
+					id: newId.user(),
+					email: Email.parse("ivy@example.com"),
+					displayName: "ivy",
+					isAdmin: false,
+				};
+				const acme = { id: newId.org(), name: "acme", createdAt: at(50) };
+				const released = await driver.open(
+					where,
+					migrationsFolder(driver, { before: 8 }),
+				);
+				try {
+					await released.insertUserIfAbsent(
+						{ user: ivy, passwordHash: "hash" },
+						at(50),
+					);
+					await released.createOrg(acme, ivy.id);
+					await released.setOrgCapability(
+						defaultOrgId,
+						"server_agents",
+						false,
+						at(51),
+					);
+				} finally {
+					await released.close();
+				}
+
+				const kit = newId.user();
+				const stray = newId.delivery();
+				const old = await driver.raw(where);
+				try {
+					await old.script(
+						`INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at)
+						VALUES ('${kit}', 'kit@example.com', 'kit', 'hash', FALSE, '${at(52)}');
+						INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at)
+						VALUES ('${stray}', 'stray', '', '/work/stray', '${newId.member()}', '${at(53)}');`,
+					);
+				} finally {
+					await old.close();
+				}
+
+				const store = await driver.open(where);
+				try {
+					assert.deepEqual(
+						{
+							ivy: await store.orgsOf(ivy.id),
+							kit: await store.orgsOf(kit),
+							stray: (await store.delivery(stray))?.orgId,
+						},
+						{
+							ivy: [
+								{ id: acme.id, name: "acme", role: "owner", capabilities: [] },
+							],
+							kit: [
+								{
+									id: defaultOrgId,
+									name: "默认团队",
+									role: "member",
+									capabilities: [],
+								},
+							],
+							stray: defaultOrgId,
+						},
+					);
+				} finally {
+					await store.close();
+				}
+				const raw = await driver.raw(where);
+				try {
+					assert.equal(await highestMigration(raw), 8);
+				} finally {
+					await raw.close();
+				}
+			});
+		}
 	});
 }
