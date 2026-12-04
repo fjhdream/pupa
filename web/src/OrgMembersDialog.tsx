@@ -1,5 +1,11 @@
 import type { OrgId } from "@pupa/contract/ids.ts";
-import { type Caller, may, OrgRole } from "@pupa/contract/orgs.ts";
+import {
+	type Caller,
+	inviteAction,
+	may,
+	mayInviteSomeone,
+	OrgRole,
+} from "@pupa/contract/orgs.ts";
 import {
 	type CreatedOrgInvite,
 	Email,
@@ -305,7 +311,7 @@ export const OrgMembersDialog = ({
 						me={me}
 						org={org}
 						load={load}
-						onInvite={may("inviteToOrg", caller) ? invite : null}
+						onInvite={mayInviteSomeone(caller) ? invite : null}
 						onClose={onClose}
 					/>
 				);
@@ -313,8 +319,8 @@ export const OrgMembersDialog = ({
 				return (
 					<InviteForm
 						orgId={org.id}
-						roles={invitedRoles.filter(
-							(role) => role !== "owner" || may("inviteOrgOwner", caller),
+						roles={invitedRoles.filter((role) =>
+							may(inviteAction(role), caller),
 						)}
 						onCreated={(created) =>
 							setStep({ kind: "invited", invite: created })

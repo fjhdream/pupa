@@ -26,32 +26,47 @@ export type Caller = {
 // "self-serve" is anyone at all, but only while PUPA_ORG_SIGNUP=open.
 export type Standing = "platform" | OrgRole | "self-serve";
 
-type Rule = {
-	readonly by: readonly Standing[];
-	// An org role counts only while the org holds this capability. The platform
-	// admin does not need it.
-	readonly needs?: Capability;
-};
+// Accounts, machines and starting a new org span the whole server, so no org
+// role can grant them. Only an action inside one org takes org roles.
+export const standingsOn = {
+	server: ["platform", "self-serve"],
+	org: ["platform", "self-serve", ...OrgRole.options],
+} as const satisfies Record<string, readonly Standing[]>;
+
+export type Rule =
+	| {
+			readonly on: "server";
+			readonly by: readonly (typeof standingsOn.server)[number][];
+	  }
+	| {
+			readonly on: "org";
+			readonly by: readonly Standing[];
+			// An org role counts only while the org holds this capability. The
+			// platform admin does not need it.
+			readonly needs?: Capability;
+	  };
 
 // Every org-level and platform-level decision, in one table. The server asks
 // it through `may` at each route, and the page asks the same table to decide
 // which controls to show. Delivery-level rules (room owner, room member) stay
 // in room.ts.
 export const policy = {
-	createOrg: { by: ["platform", "self-serve"] },
-	listOrgDeliveries: { by: ["owner", "admin", "member"] },
-	createOrgDelivery: { by: ["owner", "admin", "member"] },
+	createOrg: { on: "server", by: ["platform", "self-serve"] },
+	listAccounts: { on: "server", by: ["platform"] },
+	resetPassword: { on: "server", by: ["platform"] },
+	revokeMachinesOf: { on: "server", by: ["platform"] },
+	listOrgDeliveries: { on: "org", by: ["owner", "admin", "member"] },
+	createOrgDelivery: { on: "org", by: ["owner", "admin", "member"] },
 	// Provisional: nobody sees a delivery they have not joined, as before orgs.
-	readEveryOrgDelivery: { by: [] },
-	listOrgMembers: { by: ["owner", "admin", "member"] },
-	inviteToOrg: { by: ["owner", "admin"] },
-	inviteOrgOwner: { by: ["owner"] },
-	setOrgCapability: { by: ["platform"] },
-	listAccounts: { by: ["platform"] },
-	resetPassword: { by: ["platform"] },
-	revokeMachinesOf: { by: ["platform"] },
-	chooseServerWorkspace: { by: ["platform"] },
+	readEveryOrgDelivery: { on: "org", by: [] },
+	listOrgMembers: { on: "org", by: ["owner", "admin", "member"] },
+	// Inviting someone as a member or an admin.
+	inviteToOrg: { on: "org", by: ["owner", "admin"] },
+	inviteOrgOwner: { on: "org", by: ["owner"] },
+	setOrgCapability: { on: "org", by: ["platform"] },
+	chooseServerWorkspace: { on: "org", by: ["platform"] },
 	runServerAgents: {
+		on: "org",
 		by: ["platform", "owner", "admin"],
 		needs: "server_agents",
 	},
@@ -65,11 +80,13 @@ const holds = (standing: Standing, rule: Rule, caller: Caller): boolean => {
 			return caller.platform;
 		case "self-serve":
 			return caller.selfServe;
-		default:
+		default: {
+			const needs = rule.on === "org" ? rule.needs : undefined;
 			return (
 				caller.role === standing &&
-				(rule.needs === undefined || caller.capabilities.includes(rule.needs))
+				(needs === undefined || caller.capabilities.includes(needs))
 			);
+		}
 	}
 };
 
@@ -77,6 +94,14 @@ export const may = (action: Action, caller: Caller): boolean => {
 	const rule: Rule = policy[action];
 	return rule.by.some((standing) => holds(standing, rule, caller));
 };
+
+// The rule that decides inviting someone into an org as `role`.
+export const inviteAction = (role: OrgRole) =>
+	role === "owner" ? "inviteOrgOwner" : "inviteToOrg";
+
+// Whether the caller may invite anyone into the org, in whatever role.
+export const mayInviteSomeone = (caller: Caller) =>
+	OrgRole.options.some((role) => may(inviteAction(role), caller));
 
 // Provisional: a delivery invite may bring in someone outside the delivery's
 // org. They join that delivery as a guest, not the org.

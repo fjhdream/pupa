@@ -29,9 +29,10 @@ import { parseArgs } from "node:util";
 import pg from "pg";
 import {
 	Capability,
-	OrgRole,
 	policy,
+	type Rule,
 	type Standing,
+	standingsOn,
 } from "../packages/contract/src/orgs.ts";
 import { stopTestPostgres, testAdminUrl } from "../src/server/test-postgres.ts";
 
@@ -48,8 +49,6 @@ const orgsFile = "packages/contract/src/orgs.ts";
 const matrixTest = "src/server/org-permissions.test.ts";
 const runLimitMs = 180_000;
 
-type Rule = { readonly by: readonly Standing[]; readonly needs?: Capability };
-
 // A mutant names the export of orgs.ts it changes and the value that export
 // must then hold, which is checked before the matrix runs against it.
 type Mutant = {
@@ -61,11 +60,6 @@ type Mutant = {
 
 const original = readFileSync(join(repo, orgsFile), "utf8");
 const rules: Record<string, Rule> = policy;
-const standings: readonly Standing[] = [
-	"platform",
-	"self-serve",
-	...OrgRole.options,
-];
 
 const policyStart = "export const policy = {";
 const policyEnd = "} as const satisfies Record<string, Rule>;";
@@ -88,27 +82,29 @@ const withPolicy = (name: string, table: Record<string, Rule>): Mutant => {
 	};
 };
 
-const toggled = (rule: Rule, standing: Standing): Rule => ({
+// One standing in or out of `rule`. A rule takes only the standings its type
+// allows (standingsOn), so a server-wide rule is never handed an org role.
+const toggled = (rule: Rule, standing: Standing) => ({
 	...rule,
-	by: rule.by.includes(standing)
+	by: (rule.by as readonly Standing[]).includes(standing)
 		? rule.by.filter((each) => each !== standing)
 		: [...rule.by, standing],
 });
 
 const policyMutants: Mutant[] = Object.entries(rules).flatMap(
 	([action, rule]) => [
-		...standings.map((standing) =>
+		...standingsOn[rule.on].map((standing) =>
 			withPolicy(
-				`${action} ${rule.by.includes(standing) ? "-" : "+"} ${standing}`,
-				{ ...rules, [action]: toggled(rule, standing) },
+				`${action} ${(rule.by as readonly Standing[]).includes(standing) ? "-" : "+"} ${standing}`,
+				{ ...rules, [action]: toggled(rule, standing) as Rule },
 			),
 		),
-		...(rule.needs === undefined
+		...(rule.on === "server" || rule.needs === undefined
 			? []
 			: [
 					withPolicy(`${action} without needs ${rule.needs}`, {
 						...rules,
-						[action]: { by: rule.by },
+						[action]: { on: rule.on, by: rule.by },
 					}),
 				]),
 	],
@@ -159,7 +155,9 @@ const unchangedControl = withPolicy(
 );
 const emptiedControl = withPolicy(
 	"control: every rule emptied",
-	Object.fromEntries(Object.keys(rules).map((action) => [action, { by: [] }])),
+	Object.fromEntries(
+		Object.entries(rules).map(([action, { on }]) => [action, { on, by: [] }]),
+	),
 );
 const mutants = [...policyMutants, ...switchMutants];
 

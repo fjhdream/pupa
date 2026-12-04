@@ -8,9 +8,9 @@ import {
 import {
 	type Action,
 	type Caller,
+	inviteAction,
 	may,
 	newOrgCapabilities,
-	type OrgRole,
 } from "../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedOrgInvite,
@@ -71,9 +71,6 @@ const refusedAction = {
 
 type OrgAction = keyof typeof refusedAction;
 
-const inviteAction = (role: OrgRole): OrgAction =>
-	role === "owner" ? "inviteOrgOwner" : "inviteToOrg";
-
 const orgGate = ({
 	store,
 	sessions,
@@ -85,15 +82,20 @@ const orgGate = ({
 }) => {
 	// To someone with no role in the org a refusal reads as nothing there, so
 	// an org id does not tell an outsider that the org exists.
-	const refusal = (c: Context, caller: Caller, action: OrgAction) => {
-		if (may(action, caller)) return undefined;
+	// Passes when the caller may do any one of `actions`.
+	const refusal = (
+		c: Context,
+		caller: Caller,
+		...[action, ...others]: [OrgAction, ...OrgAction[]]
+	) => {
+		if ([action, ...others].some((each) => may(each, caller))) return undefined;
 		return caller.role === null
 			? notFound(c)
 			: refuse(c, { kind: "org_role_only", action: refusedAction[action] });
 	};
 
 	const inOrg =
-		(action: OrgAction): Gate<[OrgSeat]> =>
+		(...actions: [OrgAction, ...OrgAction[]]): Gate<[OrgSeat]> =>
 		(handler) =>
 			sessions.required(async (c, user) => {
 				const id = OrgId.safeParse(c.req.param("orgId"));
@@ -102,7 +104,9 @@ const orgGate = ({
 					: undefined;
 				if (org === undefined) return notFound(c);
 				const caller = callers.of(user, org);
-				return refusal(c, caller, action) ?? handler(c, { user, org, caller });
+				return (
+					refusal(c, caller, ...actions) ?? handler(c, { user, org, caller })
+				);
 			});
 
 	return { inOrg, refusal };
@@ -306,7 +310,9 @@ export const orgInviteRoutes = (
 		app,
 		webApi.createOrgInvite,
 		withBody(
-			inOrg("inviteToOrg"),
+			// Whoever may invite in some role gets as far as the body, which
+			// names the role the one rule below decides.
+			inOrg("inviteToOrg", "inviteOrgOwner"),
 			CreateOrgInviteRequest,
 			async (c, { email, role }, { user, org, caller }) => {
 				const refused = refusal(c, caller, inviteAction(role));
