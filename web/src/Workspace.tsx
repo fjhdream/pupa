@@ -23,6 +23,7 @@ import {
 	type Directory,
 	isMember,
 	type OrgPage,
+	orgOf,
 	orgPage,
 } from "./org-page.ts";
 import { PasswordDialog } from "./PasswordDialog.tsx";
@@ -39,7 +40,7 @@ type MainView =
 	| { kind: "pick" }
 	| { kind: "missing" }
 	| { kind: "missing-org" }
-	| { kind: "room"; delivery: Delivery };
+	| { kind: "room"; delivery: Delivery; org: Org | null };
 
 type DirectoryLoad =
 	| { kind: "loading" }
@@ -80,7 +81,7 @@ const mainView = (route: WorkspaceRoute, page: OrgPage): MainView => {
 			const delivery = page.rooms.find(({ id }) => id === route.id);
 			return delivery === undefined
 				? { kind: "missing" }
-				: { kind: "room", delivery };
+				: { kind: "room", delivery, org: orgOf(page.orgs, delivery) };
 		}
 		default: {
 			const _exhaustive: never = route;
@@ -330,6 +331,7 @@ export const Workspace = ({
 					<RoomView
 						key={view.delivery.id}
 						me={me}
+						caller={callerIn(me, view.org, selfServe)}
 						delivery={view.delivery}
 						onOpenNav={openNav}
 						onOpenMachines={openMachines}
@@ -346,6 +348,7 @@ export const Workspace = ({
 		<div className="app" data-nav={navOpen ? "open" : "closed"}>
 			<Sidebar
 				me={me}
+				canListAccounts={may("listAccounts", callerIn(me, null, selfServe))}
 				deliveries={page?.deliveries ?? unloaded}
 				elsewhere={page?.elsewhere ?? []}
 				selectedId={view.kind === "room" ? view.delivery.id : null}
@@ -368,7 +371,10 @@ export const Workspace = ({
 			{creatingIn !== null && (
 				<NewDeliveryDialog
 					orgId={creatingIn.id}
-					canChooseWorkspace={me.isAdmin}
+					canChooseWorkspace={may(
+						"chooseServerWorkspace",
+						callerIn(me, creatingIn, selfServe),
+					)}
 					onClose={() => setCreatingIn(null)}
 					onCreated={async (delivery) => {
 						await reload();

@@ -122,10 +122,12 @@ const ThemePicker = () => {
 
 const Account = ({
 	me,
+	canListAccounts,
 	onOpen,
 	onSignOut,
 }: {
 	me: User;
+	canListAccounts: boolean;
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
@@ -191,7 +193,7 @@ const Account = ({
 					<LaptopIcon />
 					我的机器
 				</button>
-				{offers.accounts && me.isAdmin && (
+				{offers.accounts && canListAccounts && (
 					<button
 						type="button"
 						className="nav-button"
@@ -272,6 +274,7 @@ const DeliveryLinks = ({
 
 export const Sidebar = ({
 	me,
+	canListAccounts,
 	deliveries,
 	elsewhere,
 	selectedId,
@@ -281,6 +284,7 @@ export const Sidebar = ({
 	onSignOut,
 }: {
 	me: User;
+	canListAccounts: boolean;
 	deliveries: DeliveryList;
 	elsewhere: readonly Delivery[];
 	selectedId: DeliveryId | null;
@@ -331,6 +335,11 @@ export const Sidebar = ({
 				</>
 			)}
 		</nav>
-		<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
+		<Account
+			me={me}
+			canListAccounts={canListAccounts}
+			onOpen={onOpen}
+			onSignOut={onSignOut}
+		/>
 	</aside>
 );
