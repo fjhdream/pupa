@@ -177,7 +177,7 @@ test("with sign-up open, a team signs up, brings a colleague in by link, and nei
 	assert.deepEqual(await orgsOf(cy), [{ id: acme.orgId, role: "member" }]);
 	assert.deepEqual(
 		OrgMemberList.parse(
-			await json(await cy.get(paths.orgMembers(acme.orgId))),
+			await json(await acme.client.get(paths.orgMembers(acme.orgId))),
 		).members.map(({ displayName, role }) => ({ displayName, role })),
 		[
 			{ displayName: "Ana", role: "owner" },

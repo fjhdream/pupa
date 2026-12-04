@@ -281,7 +281,7 @@ const beforeGrant: readonly Row[] = [
 	["list my orgs", "other", listMyOrgs,     ["200 absent", "200 absent",  "200 absent",  "200 absent",   "200 absent",  "200 absent"]],
 	["list org deliveries", "own", listOrgDeliveries,      [hidden, ok,      ok,      ok,      hidden,  hidden]],
 	["list org deliveries", "other", listOrgDeliveries,    nowhere],
-	["list org members", "own", listOrgMembers,            [hidden, ok,      ok,      ok,      hidden,  hidden]],
+	["list org members", "own", listOrgMembers,            [hidden, ok,      ok,      refused, hidden,  hidden]],
 	["list org members", "other", listOrgMembers,          nowhere],
 	["create a delivery in the org", "own", createOrgDelivery,   [hidden, made, made, made, hidden, hidden]],
 	["create a delivery in the org", "other", createOrgDelivery, nowhere],

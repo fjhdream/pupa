@@ -41,7 +41,7 @@ export const policy = {
 	listOrgDeliveries: { on: "org", by: ["owner", "admin", "member"] },
 	createOrgDelivery: { on: "org", by: ["owner", "admin", "member"] },
 	readEveryOrgDelivery: { on: "org", by: [] },
-	listOrgMembers: { on: "org", by: ["owner", "admin", "member"] },
+	listOrgMembers: { on: "org", by: ["owner", "admin"] },
 	inviteMemberOrAdmin: { on: "org", by: ["owner", "admin"] },
 	inviteOrgOwner: { on: "org", by: ["owner"] },
 	setOrgCapability: { on: "org", by: ["platform"] },
