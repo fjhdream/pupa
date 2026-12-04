@@ -1,3 +1,5 @@
+import type { OrgId } from "@pupa/contract/ids.ts";
+import { OrgName } from "@pupa/contract/orgs.ts";
 import {
 	DisplayName,
 	Email,
@@ -196,9 +198,19 @@ export const SignInForm = ({
 	);
 };
 
-type NewAccount = Credentials & { displayName: string; code: string };
+type NewAccount = Credentials & {
+	displayName: string;
+	code: string;
+	orgName: string;
+};
 
-const accountProblem = ({ email, displayName, password }: NewAccount) =>
+const accountProblem = (
+	{ email, displayName, password, orgName }: NewAccount,
+	needsOrgName: boolean,
+) =>
+	(needsOrgName && !OrgName.safeParse(orgName).success
+		? "团队名称不能为空，最多 60 个字符。"
+		: null) ??
 	emailProblem(email) ??
 	(DisplayName.safeParse(displayName).success
 		? null
@@ -208,6 +220,7 @@ const accountProblem = ({ email, displayName, password }: NewAccount) =>
 export const AccountForm = ({
 	fixedEmail,
 	needsCode,
+	needsOrgName = false,
 	submitLabel,
 	pendingLabel,
 	describeError = errorText,
@@ -215,6 +228,7 @@ export const AccountForm = ({
 }: {
 	fixedEmail: string | null;
 	needsCode: boolean;
+	needsOrgName?: boolean;
 	submitLabel: string;
 	pendingLabel: string;
 	describeError?: (error: ClientError) => string;
@@ -224,13 +238,14 @@ export const AccountForm = ({
 	const [displayName, setDisplayName] = useState("");
 	const [password, setPassword] = useState("");
 	const [code, setCode] = useState("");
+	const [orgName, setOrgName] = useState("");
 	const [pending, setPending] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		const account = { email, displayName, password, code };
-		const invalid = accountProblem(account);
+		const account = { email, displayName, password, code, orgName };
+		const invalid = accountProblem(account, needsOrgName);
 		setProblem(invalid);
 		if (invalid !== null) return;
 		setPending(true);
@@ -253,6 +268,16 @@ export const AccountForm = ({
 					placeholder="XXXX-XXXX-XXXX"
 					hint="服务器每次启动都会换一个设置码，请用最近一次启动时写下的那个。"
 					onValue={setCode}
+				/>
+			)}
+			{needsOrgName && (
+				<TextField
+					label="团队名称"
+					value={orgName}
+					maxLength={60}
+					autoComplete="organization"
+					placeholder="例如：设计组"
+					onValue={setOrgName}
 				/>
 			)}
 			<EmailField
@@ -283,6 +308,7 @@ export const AccountForm = ({
 				className="button button-primary button-block button-large"
 				disabled={
 					(needsCode && code.trim() === "") ||
+					(needsOrgName && orgName.trim() === "") ||
 					email.trim() === "" ||
 					displayName.trim() === "" ||
 					password === "" ||
@@ -355,33 +381,113 @@ export const SetupScreen = ({
 	</AuthPage>
 );
 
-export const SignInScreen = ({
-	onSignedIn,
+const signupErrorText = (error: ClientError) =>
+	isApiError(error, "forbidden")
+		? "这台服务器现在不开放创建团队。请服务器的管理员为你创建。"
+		: errorText(error);
+
+const SignupScreen = ({
+	onSignedUp,
+	onSignIn,
 }: {
-	onSignedIn: (user: User) => void;
+	onSignedUp: (user: User, orgId: OrgId) => void;
+	onSignIn: () => void;
 }) => (
 	<AuthPage
-		title="登录 Pupa"
+		title="创建团队"
+		lead={<p>创建你的 Pupa 账号和团队。之后可以邀请同事加入团队。</p>}
 		foot={
-			<p>
-				还没有账号？Pupa
-				不开放注册。请交付的所有者或管理员邀请你，打开邀请链接就能创建账号并加入。
-			</p>
+			<>
+				<p>已经有账号了？</p>
+				<button
+					type="button"
+					className="button button-block button-large"
+					onClick={onSignIn}
+				>
+					登录
+				</button>
+			</>
 		}
 	>
-		<SignInForm
+		<AccountForm
 			fixedEmail={null}
-			submitLabel="登录"
-			pendingLabel="正在登录…"
-			onSubmit={async (credentials) => {
-				const result = await api.login(credentials);
+			needsCode={false}
+			needsOrgName
+			submitLabel="创建团队并进入"
+			pendingLabel="正在创建…"
+			describeError={signupErrorText}
+			onSubmit={async ({ email, displayName, password, orgName }) => {
+				const result = await api.signup({
+					email,
+					displayName,
+					password,
+					orgName,
+				});
 				if (!result.ok) return result.error;
-				onSignedIn(result.value.user);
+				onSignedUp(result.value.user, result.value.orgId);
 				return null;
 			}}
 		/>
 	</AuthPage>
 );
+
+export const SignInScreen = ({
+	orgSignup,
+	onSignedIn,
+	onSignedUp,
+}: {
+	orgSignup: boolean;
+	onSignedIn: (user: User) => void;
+	onSignedUp: (user: User, orgId: OrgId) => void;
+}) => {
+	const [signingUp, setSigningUp] = useState(false);
+	if (orgSignup && signingUp) {
+		return (
+			<SignupScreen
+				onSignedUp={onSignedUp}
+				onSignIn={() => setSigningUp(false)}
+			/>
+		);
+	}
+	return (
+		<AuthPage
+			title="登录 Pupa"
+			foot={
+				orgSignup ? (
+					<>
+						<p>
+							还没有账号？可以创建一个团队，也可以打开别人发给你的邀请链接加入。
+						</p>
+						<button
+							type="button"
+							className="button button-block button-large"
+							onClick={() => setSigningUp(true)}
+						>
+							创建团队
+						</button>
+					</>
+				) : (
+					<p>
+						还没有账号？Pupa
+						不开放注册。请交付的所有者或管理员邀请你，打开邀请链接就能创建账号并加入。
+					</p>
+				)
+			}
+		>
+			<SignInForm
+				fixedEmail={null}
+				submitLabel="登录"
+				pendingLabel="正在登录…"
+				onSubmit={async (credentials) => {
+					const result = await api.login(credentials);
+					if (!result.ok) return result.error;
+					onSignedIn(result.value.user);
+					return null;
+				}}
+			/>
+		</AuthPage>
+	);
+};
 
 export const OpenLinkScreen = () => (
 	<AuthPage

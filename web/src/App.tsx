@@ -1,4 +1,8 @@
-import type { Session, User } from "@pupa/contract/web-api.ts";
+import {
+	orgPagePath,
+	type Session,
+	type User,
+} from "@pupa/contract/web-api.ts";
 import {
 	useCallback,
 	useEffect,
@@ -191,7 +195,14 @@ export const App = () => {
 			);
 		case "anonymous":
 			return offersByMode[session.mode].accounts ? (
-				<SignInScreen onSignedIn={signIn} />
+				<SignInScreen
+					orgSignup={session.orgSignup}
+					onSignedIn={signIn}
+					onSignedUp={(user, orgId) => {
+						signIn(user);
+						go(orgPagePath(orgId), "replace");
+					}}
+				/>
 			) : (
 				<OpenLinkScreen />
 			);
