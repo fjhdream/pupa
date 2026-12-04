@@ -23,7 +23,7 @@ import {
 	imageSentences,
 	MessageImage,
 } from "../../../packages/contract/src/images.ts";
-import { policy } from "../../../packages/contract/src/orgs.ts";
+import { may, policy } from "../../../packages/contract/src/orgs.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -50,6 +50,7 @@ import {
 	type User,
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
+import type { Callers } from "../callers.ts";
 import {
 	addAgent,
 	admit,
@@ -181,10 +182,12 @@ export const deliveryRoutes = (
 		heartbeatMs,
 		closing,
 		dataDir,
+		callers,
 	}: {
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
+		callers: Callers;
 		coordinator: DurableRunCoordinator;
 		eventStream: EventStream;
 		objectStore: ObjectStore;
@@ -330,15 +333,28 @@ export const deliveryRoutes = (
 		app,
 		webApi.deliveries,
 		sessions.required(async (c, user) => {
-			const deliveries = await timeSpan(
+			const [deliveries, orgs] = await timeSpan(
 				c.req.raw,
 				"db",
-				() => store.deliveriesForUser(user.id),
-				(rows) => `n=${rows.length}`,
+				() =>
+					Promise.all([
+						store.deliveriesForUser(user.id),
+						store.orgsOf(user.id),
+					]),
+				([rows]) => `n=${rows.length}`,
 			);
 			return c.json({
 				deliveries: deliveries.map((delivery) =>
-					deliveryAsSeenBy(user, delivery),
+					deliveryAsSeenBy(
+						may(
+							"chooseServerWorkspace",
+							callers.of(
+								user,
+								orgs.find((org) => org.id === delivery.orgId),
+							),
+						),
+						delivery,
+					),
 				),
 			} satisfies z.infer<typeof DeliveryList>);
 		}),
@@ -351,7 +367,13 @@ export const deliveryRoutes = (
 			sessions.required,
 			CreateDeliveryRequest,
 			async (c, body, user) => {
-				const created = await rooms.create(user, body, defaultOrgId);
+				const created = await rooms.create(user, body, {
+					id: defaultOrgId,
+					mayChooseWorkspace: may(
+						"chooseServerWorkspace",
+						await callers.in(user, defaultOrgId),
+					),
+				});
 				if (!created.ok) {
 					return created.kind === "workspace_not_a_directory"
 						? fail(
@@ -442,6 +464,10 @@ export const deliveryRoutes = (
 			seated,
 			AddAgentRequest,
 			async (c, body, { user, room, member }) => {
+				const mayRunServerAgents = may(
+					"runServerAgents",
+					await callers.in(user, room.delivery.orgId),
+				);
 				const placed = await room.transaction(async () => {
 					const machineState =
 						body.host.kind === "machine"
@@ -457,7 +483,7 @@ export const deliveryRoutes = (
 								);
 					const decision = addAgent(
 						room.state(),
-						{ member, mayRunServerAgents: user.isAdmin },
+						{ member, mayRunServerAgents },
 						body,
 						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>

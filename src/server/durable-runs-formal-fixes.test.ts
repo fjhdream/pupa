@@ -268,7 +268,7 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 			brief: "",
 			workspaceDir,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	if (!created.ok) {
 		throw new Error("Failed to create test delivery");

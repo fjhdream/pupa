@@ -67,11 +67,11 @@ const user = (
 const anaUser = user("ana@example.com", "Ana");
 
 const founded = () => {
-	const decision = foundDelivery(anaUser, {
-		title: "Beta",
-		brief: "",
-		workspaceDir: null,
-	});
+	const decision = foundDelivery(
+		anaUser,
+		{ title: "Beta", brief: "", workspaceDir: null },
+		false,
+	);
 	assert.ok(decision.ok);
 	const state = apply(emptyRoom, decision.events);
 	const ana = state.members[0];
@@ -121,17 +121,17 @@ test("founding a delivery joins its creator as the owner", () => {
 	});
 });
 
-test("only an administrator may name a workspace directory", () => {
+test("only someone who may choose a server workspace names a directory", () => {
 	const request = { title: "x", brief: "", workspaceDir: "/srv/repo" };
 
-	assert.deepEqual(foundDelivery(anaUser, request), {
+	assert.deepEqual(foundDelivery(anaUser, request, false), {
 		ok: false,
 		rejection: {
 			kind: "admin_only",
 			action: "choose a workspace directory on the server",
 		},
 	});
-	assert.ok(foundDelivery({ ...anaUser, isAdmin: true }, request).ok);
+	assert.ok(foundDelivery(anaUser, request, true).ok);
 });
 
 test("a joining human's handle comes from the name, else the email, else member", () => {

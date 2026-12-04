@@ -65,7 +65,7 @@ test("a delivery without a chosen directory is created there and registered", as
 			brief: "notes",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 
 	assert.equal(created.ok, true);
@@ -103,7 +103,7 @@ test("an administrator's workspace is the directory the path really points at", 
 			brief: "",
 			workspaceDir: `${root}/link/../project`,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 
 	assert.equal(created.ok, true);
@@ -134,7 +134,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 			brief,
 			workspaceDir: project,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -155,7 +155,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 	assert.equal(plain.ok, true);
 	if (!plain.ok) return;
@@ -170,7 +170,7 @@ test("creating a delivery writes the current step from the title, the brief, and
 			brief: "",
 			workspaceDir: project,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(titled.ok, true);
 	if (!titled.ok) return;
@@ -194,7 +194,7 @@ test("a workspace that is not a directory is refused and stores nothing", async 
 		await rooms.create(
 			admin,
 			{ title: "File", brief: "", workspaceDir: file },
-			defaultOrgId,
+			{ id: defaultOrgId, mayChooseWorkspace: true },
 		),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
@@ -206,7 +206,7 @@ test("a workspace that is not a directory is refused and stores nothing", async 
 				brief: "",
 				workspaceDir: "relative/dir",
 			},
-			defaultOrgId,
+			{ id: defaultOrgId, mayChooseWorkspace: true },
 		),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
@@ -227,7 +227,7 @@ test("someone who is not an administrator cannot choose a server directory", asy
 			brief: "",
 			workspaceDir: tempDir(),
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 
 	assert.equal(created.ok, false);
@@ -249,7 +249,7 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -324,7 +324,7 @@ test("a transaction held open in one room does not hold up an append in another 
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 	const second = await rooms.create(
 		ana,
@@ -333,7 +333,7 @@ test("a transaction held open in one room does not hold up an append in another 
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 	assert.equal(first.ok && second.ok, true);
 	if (!first.ok || !second.ok) return;
@@ -380,7 +380,7 @@ test("reopening the database fails runs the previous process left unfinished, on
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -472,7 +472,7 @@ test("a second restart keeps a machine run until the deadline from its last hear
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -636,7 +636,7 @@ test("virtual actors boot with zero active rooms, snapshot history, evict when i
 			brief: "snapshotting",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: false },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;

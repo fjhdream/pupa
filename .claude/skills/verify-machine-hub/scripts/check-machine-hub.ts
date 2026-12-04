@@ -618,7 +618,7 @@ const replayTraceOnRealCode = async (
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	if (!created.ok) throw new Error("Failed to create verification delivery");
 	const deliveryId = created.delivery.id;
@@ -1730,7 +1730,7 @@ const runDirectLiveScenario = async (
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	if (!created.ok) throw new Error("failed to create curated delivery");
 	const deliveryId = created.delivery.id;

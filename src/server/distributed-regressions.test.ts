@@ -31,6 +31,7 @@ import {
 import { MachineReplacedError, runMachine } from "../machine/run-machine.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createPasswords, createThrottle, newToken } from "./auth.ts";
+import { callersOver } from "./callers.ts";
 import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
 import { writeImage } from "./images.ts";
@@ -397,7 +398,7 @@ test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback an
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -804,6 +805,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		log: quietLog,
 		closing: closingA.signal,
 		localComputer: undefined,
+		callers: callersOver(storeA, false),
 	};
 	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
 	accountRoutes(appA, servicesA);
@@ -2723,7 +2725,7 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -3746,6 +3748,7 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 		log: silent,
 		closing: new AbortController().signal,
 		localComputer: undefined,
+		callers: callersOver(racingStoreB, false),
 	};
 	accountRoutes(appB, servicesB);
 	sessionRoutes(appB, { ...servicesB, mode: "shared", signIns: undefined });
@@ -4095,6 +4098,7 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		log: silent,
 		closing: new AbortController().signal,
 		localComputer: undefined,
+		callers: callersOver(racingStoreA, false),
 	};
 	accountRoutes(appA, servicesA);
 	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
@@ -4753,7 +4757,7 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -5211,7 +5215,7 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 			brief: "",
 			workspaceDir: null,
 		},
-		defaultOrgId,
+		{ id: defaultOrgId, mayChooseWorkspace: true },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;

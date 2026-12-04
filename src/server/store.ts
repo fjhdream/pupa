@@ -741,7 +741,13 @@ export type Store = {
 	hasUsers(): Promise<boolean>;
 	createInitialAdmin(account: Account, createdAt: string): Promise<boolean>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
-	insertUserIfAbsent(account: Account, createdAt: string): Promise<boolean>;
+	// With a membership, a new account also joins that org. Call it inside a
+	// transaction, so the account and its membership commit together.
+	insertUserIfAbsent(
+		account: Account,
+		createdAt: string,
+		membership?: { orgId: OrgId; role: OrgRole },
+	): Promise<boolean>;
 	accountByEmail(email: Email): Promise<Account | undefined>;
 	accountById(id: UserId): Promise<Account | undefined>;
 	users(): Promise<User[]>;
@@ -1488,8 +1494,8 @@ export const storeOver = (database: Database): Store => {
 				],
 			);
 		},
-		insertUserIfAbsent: (account, createdAt) =>
-			changed(
+		insertUserIfAbsent: async (account, createdAt, membership) => {
+			const inserted = await changed(
 				"INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
 				[
 					account.user.id,
@@ -1499,7 +1505,15 @@ export const storeOver = (database: Database): Store => {
 					account.user.isAdmin,
 					createdAt,
 				],
-			),
+			);
+			if (inserted && membership !== undefined) {
+				await query(
+					"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)",
+					[membership.orgId, account.user.id, membership.role, createdAt],
+				);
+			}
+			return inserted;
+		},
 		accountByEmail: (email) =>
 			one(`SELECT ${userColumns} FROM users WHERE email = $1`, [email], (row) =>
 				UserRow.parse(row),

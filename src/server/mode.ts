@@ -12,6 +12,8 @@ export type ServerMode =
 			role?: CoordinatorRole;
 			s3?: S3ObjectStoreOptions;
 			computer?: LocalComputerConfig;
+			// PUPA_ORG_SIGNUP=open: anyone may sign up and start an org.
+			orgSignup?: boolean;
 	  }
 	| {
 			kind: "local";

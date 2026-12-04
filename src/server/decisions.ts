@@ -22,6 +22,7 @@ import {
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import { parseMentions } from "../../packages/contract/src/mentions.ts";
+import { deliveryInvitesAdmitGuests } from "../../packages/contract/src/orgs.ts";
 import {
 	loosensAccess,
 	runPermissions,
@@ -62,7 +63,8 @@ export type Rejection =
 	| { kind: "already_member"; email: Email }
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "wrong_account" }
-	| { kind: "email_taken" };
+	| { kind: "email_taken" }
+	| { kind: "guest_refused" };
 
 export type Rejected = { ok: false; rejection: Rejection };
 
@@ -126,11 +128,14 @@ export const admit = (
 		: { ok: true, member };
 };
 
+// mayChooseWorkspace is orgs.ts's chooseServerWorkspace in the delivery's
+// org. The same answer decides who sees a delivery's workspace path.
 export const foundDelivery = (
 	user: User,
 	request: CreateDeliveryRequest,
+	mayChooseWorkspace: boolean,
 ): Decision<MemberId> =>
-	request.workspaceDir !== null && !user.isAdmin
+	request.workspaceDir !== null && !mayChooseWorkspace
 		? reject({
 				kind: "admin_only",
 				action: "choose a workspace directory on the server",
@@ -138,11 +143,11 @@ export const foundDelivery = (
 		: joined(emptyRoom, user, "owner");
 
 export const deliveryAsSeenBy = (
-	user: User,
+	mayChooseWorkspace: boolean,
 	delivery: DeliveryRecord,
 ): Delivery => ({
 	...delivery,
-	workspaceDir: user.isAdmin ? delivery.workspaceDir : null,
+	workspaceDir: mayChooseWorkspace ? delivery.workspaceDir : null,
 });
 
 export const join = (state: RoomState, user: User): Accepted<MemberId> => {
@@ -228,15 +233,19 @@ const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
 	);
 };
 
+// A guest would join the delivery without being in its org.
 export const inviteTo = (
 	state: RoomState,
 	by: Caller,
-	invitee: { email: Email; userId: UserId | undefined },
+	invitee: { email: Email; userId: UserId | undefined; guest: boolean },
 ): { ok: true } | Rejected => {
 	const allowed = mayInvite(state, by);
 	if (!allowed.ok) return allowed;
 	if (invitee.userId !== undefined && humanOf(state, invitee.userId)) {
 		return reject({ kind: "already_member", email: invitee.email });
+	}
+	if (invitee.guest && !deliveryInvitesAdmitGuests) {
+		return reject({ kind: "guest_refused" });
 	}
 	return { ok: true };
 };

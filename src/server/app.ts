@@ -34,6 +34,7 @@ import {
 	type Passwords,
 	type Throttle,
 } from "./auth.ts";
+import { type Callers, callersOver } from "./callers.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
@@ -146,6 +147,7 @@ type Services = {
 	log: Logger;
 	closing: AbortSignal;
 	localComputer: LocalComputer | undefined;
+	callers: Callers;
 };
 
 type Served = {
@@ -461,6 +463,10 @@ const build = async (
 		log,
 		closing: closing.signal,
 		localComputer: served.localComputer,
+		callers: callersOver(
+			store,
+			options.mode.kind === "shared" && options.mode.orgSignup === true,
+		),
 	};
 
 	const app = new Hono();

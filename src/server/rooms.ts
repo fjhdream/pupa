@@ -43,10 +43,11 @@ export type Rooms = {
 	peek(id: DeliveryId): Room | undefined;
 	activeCount(): number;
 	evictIdle(nowMs?: number): Promise<number>;
+	// mayChooseWorkspace is orgs.ts's chooseServerWorkspace in that org.
 	create(
 		user: User,
 		request: CreateDeliveryRequest,
-		orgId: OrgId,
+		org: { id: OrgId; mayChooseWorkspace: boolean },
 	): Promise<CreatedDelivery>;
 	recoveries: { room: Room; run: RecoveredRun }[];
 	graces: RecoveryPlan["grace"];
@@ -262,8 +263,8 @@ export const openRooms = async ({
 		peek: (id) => active.get(id),
 		activeCount: () => active.size,
 		evictIdle,
-		create: async (user, request, orgId) => {
-			const decision = foundDelivery(user, request);
+		create: async (user, request, org) => {
+			const decision = foundDelivery(user, request, org.mayChooseWorkspace);
 			if (!decision.ok) {
 				return { ok: false, kind: "rejected", rejection: decision.rejection };
 			}
@@ -279,7 +280,7 @@ export const openRooms = async ({
 				workspaceDir,
 				ownerId: decision.id,
 				createdAt: new Date(now()).toISOString(),
-				orgId,
+				orgId: org.id,
 			};
 			await store.insertDelivery(delivery);
 			let actor: Room | undefined;
@@ -319,7 +320,10 @@ export const openRooms = async ({
 				userId: user.id,
 				workspaceDir,
 			});
-			return { ok: true, delivery: deliveryAsSeenBy(user, delivery) };
+			return {
+				ok: true,
+				delivery: deliveryAsSeenBy(org.mayChooseWorkspace, delivery),
+			};
 		},
 		close: async () => {
 			if (sweepTimer !== undefined) clearInterval(sweepTimer);

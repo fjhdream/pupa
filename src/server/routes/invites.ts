@@ -1,6 +1,11 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { newId } from "../../../packages/contract/src/ids.ts";
+import { newId, type OrgId } from "../../../packages/contract/src/ids.ts";
+import {
+	deliveryInviteSignupJoinsOrg,
+	may,
+	OrgRole,
+} from "../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedInvite,
 	type CreatedInvite,
@@ -14,6 +19,7 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken, type Passwords } from "../auth.ts";
+import type { Callers } from "../callers.ts";
 import {
 	acceptInvite,
 	type Inviter,
@@ -32,12 +38,6 @@ import { seatedIn } from "./deliveries.ts";
 
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
-const inviterFrom = (account: Account | undefined): Inviter | undefined =>
-	account && {
-		id: account.user.id,
-		mayRunServerAgents: account.user.isAdmin,
-	};
-
 type Match = {
 	invite: Invite;
 	inviter: Inviter | undefined;
@@ -52,20 +52,42 @@ export const inviteRoutes = (
 		rooms,
 		sessions,
 		passwords,
+		callers,
 		log,
 	}: {
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
 		passwords: Passwords;
+		callers: Callers;
 		log: Logger;
 	},
 ) => {
+	// The inviter as they stand now in the delivery's org.
+	const inviterOf = async (
+		tokenHash: string,
+		orgId: OrgId,
+	): Promise<Inviter | undefined> => {
+		const account = await store.inviterOf(tokenHash);
+		if (account === undefined) return undefined;
+		const caller = await callers.in(account.user, orgId);
+		return {
+			id: account.user.id,
+			mayRunServerAgents: may("runServerAgents", caller),
+		};
+	};
+
+	// Whether the invitee would join the delivery without joining its org.
+	const isGuest = async (account: Account | undefined, orgId: OrgId) =>
+		account === undefined
+			? !deliveryInviteSignupJoinsOrg
+			: (await store.orgStanding(orgId, account.user.id))?.role === null;
+
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
 		const invite = await store.invite(tokenHash);
 		const room = invite && (await rooms.activate(invite.deliveryId));
 		if (invite === undefined || room === undefined) return undefined;
-		const inviter = inviterFrom(await store.inviterOf(tokenHash));
+		const inviter = await inviterOf(tokenHash, room.delivery.orgId);
 		return { invite, inviter, tokenHash, room };
 	};
 
@@ -94,10 +116,21 @@ export const inviteRoutes = (
 			CreateInviteRequest,
 			async (c, { email }, { user, room, member }) => {
 				const account = await store.accountByEmail(email);
+				const { orgId } = room.delivery;
 				const decision = inviteTo(
 					room.state(),
-					{ member, mayRunServerAgents: user.isAdmin },
-					{ email, userId: account?.user.id },
+					{
+						member,
+						mayRunServerAgents: may(
+							"runServerAgents",
+							await callers.in(user, orgId),
+						),
+					},
+					{
+						email,
+						userId: account?.user.id,
+						guest: await isGuest(account, orgId),
+					},
 				);
 				if (!decision.ok) return refuse(c, decision.rejection);
 				const token = newToken.invite();
@@ -168,7 +201,16 @@ export const inviteRoutes = (
 							state: "accepted",
 						} satisfies Rejection;
 					}
-					if (!(await store.insertUserIfAbsent({ user, passwordHash }, now))) {
+					const membership = deliveryInviteSignupJoinsOrg
+						? { orgId: activeRoom.delivery.orgId, role: OrgRole.enum.member }
+						: undefined;
+					if (
+						!(await store.insertUserIfAbsent(
+							{ user, passwordHash },
+							now,
+							membership,
+						))
+					) {
 						throw new Error("email_taken");
 					}
 					await activeRoom.append(join(activeRoom.state(), user).events);
@@ -210,7 +252,10 @@ export const inviteRoutes = (
 					activeRoom.transaction(async () => {
 						const inv = await store.invite(tokenHash);
 						if (inv === undefined) return { joined: false as const };
-						const inviter = inviterFrom(await store.inviterOf(tokenHash));
+						const inviter = await inviterOf(
+							tokenHash,
+							activeRoom.delivery.orgId,
+						);
 						const decision = acceptInvite(
 							activeRoom.state(),
 							user,

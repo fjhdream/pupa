@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { Hono } from "hono";
 import type { z } from "zod";
 import { UserId } from "../../../packages/contract/src/ids.ts";
+import { type Action, may } from "../../../packages/contract/src/orgs.ts";
 import {
 	type PasswordReset,
 	type RevokedMachines,
@@ -11,6 +12,7 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import type { Passwords } from "../auth.ts";
+import type { Callers } from "../callers.ts";
 import type { DurableRunCoordinator } from "../durable-runs.ts";
 import { type Gate, gateAgainAfter, mount, notFound, refuse } from "../http.ts";
 import type { Sessions } from "../sessions.ts";
@@ -29,28 +31,34 @@ export const userRoutes = (
 		sessions,
 		passwords,
 		coordinator,
+		callers,
 		log,
 	}: {
 		store: Store;
 		sessions: Sessions;
+		callers: Callers;
 		passwords: Passwords;
 		coordinator: DurableRunCoordinator;
 		log: Logger;
 	},
 ) => {
-	const asAdmin =
-		(action: string): Gate<[User]> =>
+	// Accounts and machines span orgs, so no org role reaches these actions.
+	const allowedTo =
+		(action: Action, phrase: string): Gate<[User]> =>
 		(handler) =>
 			sessions.required((c, user) =>
-				user.isAdmin
+				may(action, callers.of(user))
 					? handler(c, user)
-					: refuse(c, { kind: "admin_only", action }),
+					: refuse(c, { kind: "admin_only", action: phrase }),
 			);
 
 	mount(
 		app,
 		webApi.users,
-		asAdmin("list the accounts")(async (c) =>
+		allowedTo(
+			"listAccounts",
+			"list the accounts",
+		)(async (c) =>
 			c.json({ users: await store.users() } satisfies z.infer<typeof UserList>),
 		),
 	);
@@ -59,7 +67,7 @@ export const userRoutes = (
 		app,
 		webApi.resetPassword,
 		gateAgainAfter<[User], Reset>(
-			asAdmin("reset a password"),
+			allowedTo("resetPassword", "reset a password"),
 			async (c) => {
 				const id = UserId.safeParse(c.req.param("id"));
 				const target = id.success
@@ -87,7 +95,10 @@ export const userRoutes = (
 	mount(
 		app,
 		webApi.revokeMachinesOf,
-		asAdmin("revoke someone's machines")(async (c, admin) => {
+		allowedTo(
+			"revokeMachinesOf",
+			"revoke someone's machines",
+		)(async (c, admin) => {
 			const id = UserId.safeParse(c.req.param("id"));
 			const target = id.success ? await store.accountById(id.data) : undefined;
 			if (target === undefined) return notFound(c);

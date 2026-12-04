@@ -82,6 +82,11 @@ export const may = (action: Action, caller: Caller): boolean => {
 // org. They join that delivery as a guest, not the org.
 export const deliveryInvitesAdmitGuests = true;
 
+// Provisional: a new account made through a delivery invite also becomes a
+// member of that delivery's org. An existing account that accepts one joins
+// only the delivery.
+export const deliveryInviteSignupJoinsOrg = true;
+
 // Provisional: a new org starts with no capability. The migration grants the
 // default org server_agents, so the server's existing team keeps them.
 export const newOrgCapabilities: readonly Capability[] = [];

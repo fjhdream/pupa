@@ -161,6 +161,13 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"email_taken",
 				"An account with this email already exists. Sign in to accept the invite.",
 			);
+		case "guest_refused":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"This person is not in the delivery's team. Invite them to the team first.",
+			);
 		default: {
 			const _exhaustive: never = rejection;
 			return _exhaustive;

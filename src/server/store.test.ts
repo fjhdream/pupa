@@ -613,6 +613,31 @@ for (const { name, connections, open } of stores) {
 			);
 		});
 
+		test("a new account joins the org it is made for, and none is kept when its email is taken or its org is missing", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const team = { id: newId.org(), name: "团队", createdAt: at(1) };
+			await store.createOrg(team, ana.user.id);
+			const insert = (account: typeof ana, orgId = team.id) =>
+				store.transaction("accounts", () =>
+					store.insertUserIfAbsent(account, at(2), { orgId, role: "member" }),
+				);
+			const bo = person("bo");
+			const anotherBo = person("bo");
+			const cy = person("cy");
+
+			assert.equal(await insert(bo), true);
+			assert.equal(await insert(anotherBo), false);
+			await assert.rejects(insert(cy, newId.org()));
+			assert.deepEqual(await store.orgsOf(bo.user.id), [
+				{ id: team.id, name: "团队", role: "member", capabilities: [] },
+			]);
+			assert.equal(await store.accountById(anotherBo.user.id), undefined);
+			assert.equal(await store.accountById(cy.user.id), undefined);
+		});
+
 		test("a capability is granted and revoked once each way, and the org reads what it holds", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
