@@ -379,6 +379,10 @@ export const api = {
 	createOrg: (body: BodyOf<typeof webApi.createOrg>) =>
 		call(webApi.createOrg, { body }),
 	orgMembers: (orgId: OrgId) => call(webApi.orgMembers, { params: { orgId } }),
+	createOrgInvite: (
+		orgId: OrgId,
+		body: BodyOf<typeof webApi.createOrgInvite>,
+	) => call(webApi.createOrgInvite, { params: { orgId }, body }),
 	orgDeliveries: (orgId: OrgId) =>
 		call(webApi.orgDeliveries, { params: { orgId } }),
 	createOrgDelivery: (

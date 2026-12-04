@@ -251,7 +251,12 @@ export const Workspace = ({
 				return <UsersDialog me={me} onClose={closeDialog} />;
 			case "members":
 				return current === null ? null : (
-					<OrgMembersDialog me={me} org={current} onClose={closeDialog} />
+					<OrgMembersDialog
+						me={me}
+						org={current}
+						caller={callerIn(me, current, selfServe)}
+						onClose={closeDialog}
+					/>
 				);
 			case "new-org":
 				return (
