@@ -365,6 +365,14 @@ test("each standing gets what the brief says at every org and platform action", 
 	const world = await buildWorld(pupa.app);
 	const { owner, admin, member, platform } = world;
 
+	// A new org holds no capability until the platform admin grants one.
+	assert.deepEqual(
+		OrgList.parse(await json(await owner.client.get(paths.orgs))).orgs.map(
+			({ id, capabilities }) => ({ id, capabilities }),
+		),
+		[{ id: owner.orgId, capabilities: [] }],
+	);
+
 	// readEveryOrgDelivery is off: an org's list holds only the deliveries
 	// the caller sits in, even for its owner, its admin and the platform
 	// admin in the org it owns.
@@ -439,7 +447,11 @@ test("each standing gets what the brief says at every org and platform action", 
 		refused,
 	);
 
-	assert.deepEqual(found, []);
+	assert.deepEqual(
+		found,
+		[],
+		`${found.length} cells differ from the brief:\n${found.join("\n")}`,
+	);
 });
 
 test("with delivery invites admitting no guests, an existing account outside the org cannot join a delivery", async (t) => {
