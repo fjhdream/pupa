@@ -23,6 +23,7 @@ import {
 	imageSentences,
 	MessageImage,
 } from "../../../packages/contract/src/images.ts";
+import { policy } from "../../../packages/contract/src/orgs.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -80,7 +81,12 @@ import { type ObjectStore, objectTransferPrefix } from "../object-store.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";
-import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
+import {
+	type DeliveryRecord,
+	defaultOrgId,
+	type MachineStateRecord,
+	type Store,
+} from "../store.ts";
 import { recordTiming, timeSpan, timeSync } from "../timing.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
@@ -345,7 +351,7 @@ export const deliveryRoutes = (
 			sessions.required,
 			CreateDeliveryRequest,
 			async (c, body, user) => {
-				const created = await rooms.create(user, body);
+				const created = await rooms.create(user, body, defaultOrgId);
 				if (!created.ok) {
 					return created.kind === "workspace_not_a_directory"
 						? fail(
@@ -470,6 +476,7 @@ export const deliveryRoutes = (
 					if (body.host.kind === "server") {
 						await store.closeInvitesFromNonAdmins(
 							room.delivery.id,
+							policy.runServerAgents,
 							new Date().toISOString(),
 						);
 					}

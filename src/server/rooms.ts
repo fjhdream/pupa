@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openingFocus } from "../../packages/contract/src/context.ts";
-import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import type { DeliveryId, OrgId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import type {
 	CreateDeliveryRequest,
@@ -43,7 +43,11 @@ export type Rooms = {
 	peek(id: DeliveryId): Room | undefined;
 	activeCount(): number;
 	evictIdle(nowMs?: number): Promise<number>;
-	create(user: User, request: CreateDeliveryRequest): Promise<CreatedDelivery>;
+	create(
+		user: User,
+		request: CreateDeliveryRequest,
+		orgId: OrgId,
+	): Promise<CreatedDelivery>;
 	recoveries: { room: Room; run: RecoveredRun }[];
 	graces: RecoveryPlan["grace"];
 	close(): Promise<void>;
@@ -258,7 +262,7 @@ export const openRooms = async ({
 		peek: (id) => active.get(id),
 		activeCount: () => active.size,
 		evictIdle,
-		create: async (user, request) => {
+		create: async (user, request, orgId) => {
 			const decision = foundDelivery(user, request);
 			if (!decision.ok) {
 				return { ok: false, kind: "rejected", rejection: decision.rejection };
@@ -275,6 +279,7 @@ export const openRooms = async ({
 				workspaceDir,
 				ownerId: decision.id,
 				createdAt: new Date(now()).toISOString(),
+				orgId,
 			};
 			await store.insertDelivery(delivery);
 			let actor: Room | undefined;

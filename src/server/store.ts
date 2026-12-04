@@ -23,6 +23,7 @@ import {
 	MachineId,
 	MemberId,
 	MessageId,
+	OrgId,
 	RunId,
 	UserId,
 	WorkspaceProbeId,
@@ -36,6 +37,12 @@ import {
 	MachineJob,
 	MachineProgramsReport,
 } from "../../packages/contract/src/machine-api.ts";
+import {
+	Capability,
+	newOrgCapabilities,
+	OrgRole,
+	type Standing,
+} from "../../packages/contract/src/orgs.ts";
 import type { RoomState } from "../../packages/contract/src/room.ts";
 import { Thinking } from "../../packages/contract/src/thinking.ts";
 import {
@@ -67,8 +74,53 @@ export type Invite = {
 
 export const DeliveryRecord = Delivery.extend({
 	workspaceDir: z.string().min(1),
+	orgId: OrgId,
 });
 export type DeliveryRecord = z.infer<typeof DeliveryRecord>;
+
+// The org the org migration makes on every server. Everything that existed
+// before orgs is in it, and a new server's first account owns it.
+export const defaultOrgId = OrgId.parse("org_0000000000000000");
+
+export type OrgRecord = { id: OrgId; name: string; createdAt: string };
+
+// An org as one person stands in it: their role, or null for a guest or an
+// outsider, and the capabilities the org holds.
+export type OrgStanding = {
+	id: OrgId;
+	name: string;
+	role: OrgRole | null;
+	capabilities: Capability[];
+};
+
+export type OrgMembership = OrgStanding & { role: OrgRole };
+
+export type OrgMemberRecord = {
+	id: UserId;
+	displayName: string;
+	email: Email;
+	role: OrgRole;
+};
+
+export type OrgInvite = {
+	tokenHash: string;
+	orgId: OrgId;
+	orgName: string;
+	email: Email;
+	role: OrgRole;
+	inviterName: string;
+	createdAt: string;
+	expiresAt: string;
+	acceptedAt: string | null;
+};
+
+// A policy row the database can answer about the person who made an
+// invite: "platform" is users.is_admin, a role is their role in the
+// delivery's org. "self-serve" depends on the server's settings, not on data.
+export type StoredRule = {
+	readonly by: readonly Exclude<Standing, "self-serve">[];
+	readonly needs?: Capability;
+};
 
 export type MachineRecord = {
 	id: MachineId;
@@ -239,6 +291,7 @@ const DeliveryRow = z
 		workspace_dir: z.string(),
 		owner_id: z.string(),
 		created_at: z.string(),
+		org_id: z.string(),
 	})
 	.transform((row) =>
 		DeliveryRecord.parse({
@@ -248,6 +301,84 @@ const DeliveryRow = z
 			workspaceDir: row.workspace_dir,
 			ownerId: row.owner_id,
 			createdAt: row.created_at,
+			orgId: row.org_id,
+		}),
+	);
+
+const OrgRow = z.object({
+	id: OrgId,
+	name: z.string(),
+	role: OrgRole,
+	capability: z.string().nullable(),
+});
+
+const StandingRow = OrgRow.extend({ role: OrgRole.nullable() });
+
+// Rows of one org per capability it holds (one row with none when it holds
+// nothing), gathered into orgs in the order the rows came. A capability this
+// code no longer knows is left out.
+const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
+	rows: readonly Row[],
+) => {
+	const orgs = new Map<
+		OrgId,
+		Omit<Row, "capability"> & { capabilities: Capability[] }
+	>();
+	for (const row of rows) {
+		const { capability, ...org } = row;
+		const gathered = orgs.get(row.id) ?? { ...org, capabilities: [] };
+		orgs.set(row.id, gathered);
+		const known = Capability.safeParse(capability);
+		if (known.success) gathered.capabilities.push(known.data);
+	}
+	return [...orgs.values()];
+};
+
+const knownCapabilities = (rows: readonly unknown[]) =>
+	rows.flatMap((row) => {
+		const known = z.object({ capability: Capability }).safeParse(row);
+		return known.success ? [known.data.capability] : [];
+	});
+
+const OrgMemberRow = z
+	.object({
+		id: UserId,
+		display_name: DisplayName,
+		email: Email,
+		role: OrgRole,
+	})
+	.transform(
+		(row): OrgMemberRecord => ({
+			id: row.id,
+			displayName: row.display_name,
+			email: row.email,
+			role: row.role,
+		}),
+	);
+
+const OrgInviteRow = z
+	.object({
+		token_hash: z.string(),
+		org_id: OrgId,
+		org_name: z.string(),
+		email: Email,
+		role: OrgRole,
+		inviter_name: z.string(),
+		created_at: z.string(),
+		expires_at: z.string(),
+		accepted_at: z.string().nullable(),
+	})
+	.transform(
+		(row): OrgInvite => ({
+			tokenHash: row.token_hash,
+			orgId: row.org_id,
+			orgName: row.org_name,
+			email: row.email,
+			role: row.role,
+			inviterName: row.inviter_name,
+			createdAt: row.created_at,
+			expiresAt: row.expires_at,
+			acceptedAt: row.accepted_at,
 		}),
 	);
 
@@ -583,6 +714,16 @@ type InviteInsert = {
 	expiresAt: string;
 };
 
+type OrgInviteInsert = {
+	tokenHash: string;
+	orgId: OrgId;
+	email: Email;
+	role: OrgRole;
+	createdBy: UserId;
+	createdAt: string;
+	expiresAt: string;
+};
+
 export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 
 export type Store = {
@@ -618,6 +759,8 @@ export type Store = {
 	delivery(id: DeliveryId): Promise<DeliveryRecord | undefined>;
 	deliveries(): Promise<DeliveryRecord[]>;
 	deliveriesForUser(userId: UserId): Promise<DeliveryRecord[]>;
+	deliveriesInOrgFor(orgId: OrgId, userId: UserId): Promise<DeliveryRecord[]>;
+	deliveriesInOrg(orgId: OrgId): Promise<DeliveryRecord[]>;
 	deliveriesWithUnfinishedRuns(): Promise<DeliveryId[]>;
 	roomSeat(
 		deliveryId: DeliveryId,
@@ -852,7 +995,32 @@ export type Store = {
 	invite(tokenHash: string): Promise<Invite | undefined>;
 	inviterOf(tokenHash: string): Promise<Account | undefined>;
 	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
-	closeInvitesFromNonAdmins(deliveryId: DeliveryId, at: string): Promise<void>;
+	// Expires the delivery's open invites whose maker holds none of the rule's
+	// standings in it.
+	closeInvitesFromNonAdmins(
+		deliveryId: DeliveryId,
+		rule: StoredRule,
+		at: string,
+	): Promise<void>;
+	orgsOf(userId: UserId): Promise<OrgMembership[]>;
+	orgStanding(orgId: OrgId, userId: UserId): Promise<OrgStanding | undefined>;
+	createOrg(org: OrgRecord, ownerId: UserId): Promise<void>;
+	addOrgMember(
+		orgId: OrgId,
+		userId: UserId,
+		role: OrgRole,
+		at: string,
+	): Promise<boolean>;
+	orgMembers(orgId: OrgId): Promise<OrgMemberRecord[]>;
+	setOrgCapability(
+		orgId: OrgId,
+		capability: Capability,
+		granted: boolean,
+		at: string,
+	): Promise<Capability[]>;
+	insertOrgInvite(invite: OrgInviteInsert): Promise<void>;
+	orgInvite(tokenHash: string): Promise<OrgInvite | undefined>;
+	acceptOrgInvite(tokenHash: string, at: string): Promise<boolean>;
 	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
 	touchMachine(id: MachineId, at: string): Promise<void>;
 	machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
@@ -938,6 +1106,9 @@ export type Store = {
 const userColumns =
 	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
 
+const deliveryColumns =
+	"d.id, d.title, d.brief, d.workspace_dir, d.owner_id, d.created_at, d.org_id";
+
 const machineStateColumns =
 	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry";
 
@@ -993,7 +1164,13 @@ const migrationsOf = (dir: string) =>
 
 const VersionRow = z.object({ version: z.number() });
 
-export const migrate = async (sql: Sql, dir: string) => {
+// `check` runs inside each file's transaction before it commits, so a check
+// that throws rolls that file back.
+export const migrate = async (
+	sql: Sql,
+	dir: string,
+	check: (sql: Sql) => Promise<void> = async () => {},
+) => {
 	await sql.script(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version integer PRIMARY KEY,
@@ -1010,6 +1187,7 @@ export const migrate = async (sql: Sql, dir: string) => {
 		await sql.script("BEGIN");
 		try {
 			await sql.script(migration.sql);
+			await check(sql);
 			await sql.query(
 				"INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
 				[migration.version, new Date().toISOString()],
@@ -1290,6 +1468,10 @@ export const storeOver = (database: Database): Store => {
 				);
 				if (inserted) {
 					await query("DELETE FROM cluster_setup");
+					await query(
+						"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, user_id) DO NOTHING",
+						[defaultOrgId, account.user.id, OrgRole.enum.owner, createdAt],
+					);
 				}
 				return inserted;
 			}),
@@ -1375,7 +1557,7 @@ export const storeOver = (database: Database): Store => {
 			),
 		insertDelivery: async (delivery) => {
 			await query(
-				"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
+				"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at, org_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
 				[
 					delivery.id,
 					delivery.title,
@@ -1383,24 +1565,25 @@ export const storeOver = (database: Database): Store => {
 					delivery.workspaceDir,
 					delivery.ownerId,
 					delivery.createdAt,
+					delivery.orgId,
 				],
 			);
 		},
 		delivery: (id) =>
 			one(
-				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries WHERE id = $1",
+				`SELECT ${deliveryColumns} FROM deliveries d WHERE d.id = $1`,
 				[id],
 				(row) => DeliveryRow.parse(row),
 			),
 		deliveries: () =>
 			many(
-				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries ORDER BY created_at DESC, row_id DESC",
+				`SELECT ${deliveryColumns} FROM deliveries d ORDER BY d.created_at DESC, d.row_id DESC`,
 				[],
 				(row) => DeliveryRow.parse(row),
 			),
 		deliveriesForUser: (userId) =>
 			many(
-				`SELECT d.id, d.title, d.brief, d.workspace_dir, d.owner_id, d.created_at
+				`SELECT ${deliveryColumns}
 				FROM deliveries d
 				WHERE EXISTS (
 					SELECT 1 FROM room_members m
@@ -1408,6 +1591,27 @@ export const storeOver = (database: Database): Store => {
 				)
 				ORDER BY d.created_at DESC, d.row_id DESC`,
 				[userId],
+				(row) => DeliveryRow.parse(row),
+			),
+		deliveriesInOrgFor: (orgId, userId) =>
+			many(
+				`SELECT ${deliveryColumns}
+				FROM deliveries d
+				WHERE d.org_id = $1 AND EXISTS (
+					SELECT 1 FROM room_members m
+					WHERE m.delivery_id = d.id AND m.kind = 'human' AND m.user_id = $2
+				)
+				ORDER BY d.created_at DESC, d.row_id DESC`,
+				[orgId, userId],
+				(row) => DeliveryRow.parse(row),
+			),
+		deliveriesInOrg: (orgId) =>
+			many(
+				`SELECT ${deliveryColumns}
+				FROM deliveries d
+				WHERE d.org_id = $1
+				ORDER BY d.created_at DESC, d.row_id DESC`,
+				[orgId],
 				(row) => DeliveryRow.parse(row),
 			),
 		deliveriesWithUnfinishedRuns: () =>
@@ -1424,7 +1628,7 @@ export const storeOver = (database: Database): Store => {
 			),
 		roomSeat: async (deliveryId, userId) => {
 			const delivery = await one(
-				"SELECT id, title, brief, workspace_dir, owner_id, created_at FROM deliveries WHERE id = $1",
+				`SELECT ${deliveryColumns} FROM deliveries d WHERE d.id = $1`,
 				[deliveryId],
 				(row) => DeliveryRow.parse(row),
 			);
@@ -2669,12 +2873,138 @@ export const storeOver = (database: Database): Store => {
 				"UPDATE invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
 				[at, tokenHash],
 			),
-		closeInvitesFromNonAdmins: async (deliveryId, at) => {
+		closeInvitesFromNonAdmins: async (deliveryId, rule, at) => {
+			const params: unknown[] = [at, deliveryId];
+			const bound = (value: unknown) => {
+				params.push(value);
+				return `$${params.length}`;
+			};
+			const capability = () =>
+				rule.needs === undefined
+					? ""
+					: ` AND EXISTS (SELECT 1 FROM org_capabilities c WHERE c.org_id = d.org_id AND c.capability = ${bound(rule.needs)})`;
+			const keeps = rule.by.map((standing) =>
+				standing === "platform"
+					? `created_by IN (SELECT id FROM users WHERE is_admin = ${bound(true)})`
+					: `created_by IN (SELECT m.user_id FROM deliveries d JOIN org_members m ON m.org_id = d.org_id WHERE d.id = $2 AND m.role = ${bound(standing)}${capability()})`,
+			);
 			await query(
-				"UPDATE invites SET expires_at = $1 WHERE delivery_id = $2 AND accepted_at IS NULL AND expires_at > $3 AND created_by IN (SELECT id FROM users WHERE is_admin = $4)",
-				[at, deliveryId, at, false],
+				`UPDATE invites SET expires_at = $1
+				WHERE delivery_id = $2 AND accepted_at IS NULL AND expires_at > $1
+				  AND NOT (${["FALSE", ...keeps].join(" OR ")})`,
+				params,
 			);
 		},
+		orgsOf: async (userId) =>
+			orgsFrom(
+				await many(
+					`SELECT o.id, o.name, m.role, c.capability
+					FROM org_members m
+					JOIN orgs o ON o.id = m.org_id
+					LEFT JOIN org_capabilities c ON c.org_id = o.id
+					WHERE m.user_id = $1
+					ORDER BY m.created_at, o.id, c.capability`,
+					[userId],
+					(row) => OrgRow.parse(row),
+				),
+			),
+		orgStanding: async (orgId, userId) =>
+			orgsFrom(
+				await many(
+					`SELECT o.id, o.name, m.role, c.capability
+					FROM orgs o
+					LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $2
+					LEFT JOIN org_capabilities c ON c.org_id = o.id
+					WHERE o.id = $1
+					ORDER BY c.capability`,
+					[orgId, userId],
+					(row) => StandingRow.parse(row),
+				),
+			)[0],
+		createOrg: (org, ownerId) =>
+			transaction("accounts", async () => {
+				await query(
+					"INSERT INTO orgs (id, name, created_at) VALUES ($1, $2, $3)",
+					[org.id, org.name, org.createdAt],
+				);
+				await query(
+					"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)",
+					[org.id, ownerId, OrgRole.enum.owner, org.createdAt],
+				);
+				for (const capability of newOrgCapabilities) {
+					await query(
+						"INSERT INTO org_capabilities (org_id, capability, granted_at) VALUES ($1, $2, $3)",
+						[org.id, capability, org.createdAt],
+					);
+				}
+			}),
+		addOrgMember: (orgId, userId, role, at) =>
+			transaction("accounts", () =>
+				changed(
+					"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, user_id) DO NOTHING",
+					[orgId, userId, role, at],
+				),
+			),
+		orgMembers: (orgId) =>
+			many(
+				`SELECT users.id, users.display_name, users.email, m.role
+				FROM org_members m
+				JOIN users ON users.id = m.user_id
+				WHERE m.org_id = $1
+				ORDER BY m.created_at, users.row_id`,
+				[orgId],
+				(row) => OrgMemberRow.parse(row),
+			),
+		setOrgCapability: (orgId, capability, granted, at) =>
+			transaction("accounts", async () => {
+				await query(
+					granted
+						? "INSERT INTO org_capabilities (org_id, capability, granted_at) VALUES ($1, $2, $3) ON CONFLICT (org_id, capability) DO NOTHING"
+						: "DELETE FROM org_capabilities WHERE org_id = $1 AND capability = $2",
+					granted ? [orgId, capability, at] : [orgId, capability],
+				);
+				return knownCapabilities(
+					(
+						await query(
+							"SELECT capability FROM org_capabilities WHERE org_id = $1 ORDER BY capability",
+							[orgId],
+						)
+					).rows,
+				);
+			}),
+		insertOrgInvite: (invite) =>
+			transaction("accounts", async () => {
+				await query(
+					"INSERT INTO org_invites (token_hash, org_id, email, role, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+					[
+						invite.tokenHash,
+						invite.orgId,
+						invite.email,
+						invite.role,
+						invite.createdBy,
+						invite.createdAt,
+						invite.expiresAt,
+					],
+				);
+			}),
+		orgInvite: (tokenHash) =>
+			one(
+				`SELECT i.token_hash, i.org_id, orgs.name AS org_name, i.email, i.role,
+					users.display_name AS inviter_name, i.created_at, i.expires_at, i.accepted_at
+				FROM org_invites i
+				JOIN orgs ON orgs.id = i.org_id
+				JOIN users ON users.id = i.created_by
+				WHERE i.token_hash = $1`,
+				[tokenHash],
+				(row) => OrgInviteRow.parse(row),
+			),
+		acceptOrgInvite: (tokenHash, at) =>
+			transaction("accounts", () =>
+				changed(
+					"UPDATE org_invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
+					[at, tokenHash],
+				),
+			),
 		insertMachine: async (machine, tokenHash) => {
 			await query(
 				"INSERT INTO machines (id, owner_id, name, token_hash, created_at) VALUES ($1, $2, $3, $4, $5)",

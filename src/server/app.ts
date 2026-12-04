@@ -179,7 +179,12 @@ const localPerson = async (
 	const passwordHash = await passwords.hash(
 		randomBytes(32).toString("base64url"),
 	);
-	await store.insertUser({ user, passwordHash }, new Date().toISOString());
+	// As the first account on a shared server, it owns the default org.
+	const created = await store.createInitialAdmin(
+		{ user, passwordHash },
+		new Date().toISOString(),
+	);
+	if (!created) throw new Error("This database has accounts but no admin.");
 	log.info("user.created", { userId: user.id, isAdmin: true });
 	return user;
 };

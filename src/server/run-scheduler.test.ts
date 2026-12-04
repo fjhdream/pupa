@@ -23,7 +23,7 @@ import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createMachineHub, MachineDisconnectedError } from "./machines.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";
-import type { DeliveryRecord } from "./store.ts";
+import { type DeliveryRecord, defaultOrgId } from "./store.ts";
 
 const log = createLogger(() => {});
 const noMachine = {
@@ -49,6 +49,7 @@ const createTarget = (): Target => {
 		workspaceDir: "/work/beta",
 		ownerId,
 		createdAt: "2026-01-01T00:00:00.000Z",
+		orgId: defaultOrgId,
 	};
 	let state = emptyRoom;
 	const events: TimelineEvent[] = [];

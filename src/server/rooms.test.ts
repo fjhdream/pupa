@@ -19,7 +19,7 @@ import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { finishRun } from "./decisions.ts";
 import { openRooms } from "./rooms.ts";
-import { StaleRoomLeaseError } from "./store.ts";
+import { defaultOrgId, StaleRoomLeaseError } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
@@ -58,11 +58,15 @@ test("a delivery without a chosen directory is created there and registered", as
 	});
 	const ana = person("ana", false);
 
-	const created = await rooms.create(ana, {
-		title: "Ship the beta",
-		brief: "notes",
-		workspaceDir: null,
-	});
+	const created = await rooms.create(
+		ana,
+		{
+			title: "Ship the beta",
+			brief: "notes",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -92,11 +96,15 @@ test("an administrator's workspace is the directory the path really points at", 
 	mkdirSync(join(root, "repo", "project"));
 	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
 
-	const created = await rooms.create(person("ana", true), {
-		title: "Through a link",
-		brief: "",
-		workspaceDir: `${root}/link/../project`,
-	});
+	const created = await rooms.create(
+		person("ana", true),
+		{
+			title: "Through a link",
+			brief: "",
+			workspaceDir: `${root}/link/../project`,
+		},
+		defaultOrgId,
+	);
 
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -119,11 +127,15 @@ test("creating a delivery writes the current step from the title, the brief, and
 	const title = "给 pupa 增加日间夜间模式";
 	const brief = "默认随 system 切换，设置里可以改回手动。";
 
-	const created = await rooms.create(admin, {
-		title,
-		brief,
-		workspaceDir: project,
-	});
+	const created = await rooms.create(
+		admin,
+		{
+			title,
+			brief,
+			workspaceDir: project,
+		},
+		defaultOrgId,
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await rooms.activate(created.delivery.id);
@@ -136,22 +148,30 @@ test("creating a delivery writes the current step from the title, the brief, and
 	assert.equal(room.state().context.goal, "");
 	assert.deepEqual(room.state().context.decisions, []);
 
-	const plain = await rooms.create(person("bo", false), {
-		title: "只有标题",
-		brief: "",
-		workspaceDir: null,
-	});
+	const plain = await rooms.create(
+		person("bo", false),
+		{
+			title: "只有标题",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(plain.ok, true);
 	if (!plain.ok) return;
 	const plainRoom = await rooms.activate(plain.delivery.id);
 	assert.equal(plainRoom?.state().context.focus, "只有标题");
 	assert.equal(plainRoom?.state().context.focus.includes(dataDir), false);
 
-	const titled = await rooms.create(admin, {
-		title: "只有标题和目录",
-		brief: "",
-		workspaceDir: project,
-	});
+	const titled = await rooms.create(
+		admin,
+		{
+			title: "只有标题和目录",
+			brief: "",
+			workspaceDir: project,
+		},
+		defaultOrgId,
+	);
 	assert.equal(titled.ok, true);
 	if (!titled.ok) return;
 	assert.equal(
@@ -171,15 +191,23 @@ test("a workspace that is not a directory is refused and stores nothing", async 
 	writeFileSync(file, "x");
 
 	assert.deepEqual(
-		await rooms.create(admin, { title: "File", brief: "", workspaceDir: file }),
+		await rooms.create(
+			admin,
+			{ title: "File", brief: "", workspaceDir: file },
+			defaultOrgId,
+		),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
 	assert.deepEqual(
-		await rooms.create(admin, {
-			title: "Relative",
-			brief: "",
-			workspaceDir: "relative/dir",
-		}),
+		await rooms.create(
+			admin,
+			{
+				title: "Relative",
+				brief: "",
+				workspaceDir: "relative/dir",
+			},
+			defaultOrgId,
+		),
 		{ ok: false, kind: "workspace_not_a_directory" },
 	);
 	assert.deepEqual(await store.deliveries(), []);
@@ -192,11 +220,15 @@ test("someone who is not an administrator cannot choose a server directory", asy
 		await store.close();
 	});
 
-	const created = await rooms.create(person("bo", false), {
-		title: "Elsewhere",
-		brief: "",
-		workspaceDir: tempDir(),
-	});
+	const created = await rooms.create(
+		person("bo", false),
+		{
+			title: "Elsewhere",
+			brief: "",
+			workspaceDir: tempDir(),
+		},
+		defaultOrgId,
+	);
 
 	assert.equal(created.ok, false);
 	if (created.ok || created.kind !== "rejected") return;
@@ -210,11 +242,15 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 		await rooms.close();
 		await store.close();
 	});
-	const created = await rooms.create(person("ana", false), {
-		title: "Agreement",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await rooms.create(
+		person("ana", false),
+		{
+			title: "Agreement",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await rooms.activate(created.delivery.id);
@@ -281,16 +317,24 @@ test("a transaction held open in one room does not hold up an append in another 
 		await store.close();
 	});
 	const ana = person("ana", false);
-	const first = await rooms.create(ana, {
-		title: "First",
-		brief: "",
-		workspaceDir: null,
-	});
-	const second = await rooms.create(ana, {
-		title: "Second",
-		brief: "",
-		workspaceDir: null,
-	});
+	const first = await rooms.create(
+		ana,
+		{
+			title: "First",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
+	const second = await rooms.create(
+		ana,
+		{
+			title: "Second",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(first.ok && second.ok, true);
 	if (!first.ok || !second.ok) return;
 	const held = await rooms.activate(first.delivery.id);
@@ -329,11 +373,15 @@ test("reopening the database fails runs the previous process left unfinished, on
 	const log = createLogger((line) => lines.push(line));
 	const firstStore = await openPostgresStore(databaseUrl);
 	const first = await openRooms({ dataDir, store: firstStore, log });
-	const created = await first.create(person("ana", true), {
-		title: "Ship",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await first.create(
+		person("ana", true),
+		{
+			title: "Ship",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await first.activate(created.delivery.id);
@@ -417,11 +465,15 @@ test("a second restart keeps a machine run until the deadline from its last hear
 	);
 	await firstStore.touchMachine(machineId, seen);
 	const first = await openRooms({ dataDir, store: firstStore, log: silent });
-	const created = await first.create(ana, {
-		title: "Ship",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await first.create(
+		ana,
+		{
+			title: "Ship",
+			brief: "",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await first.activate(created.delivery.id);
@@ -577,11 +629,15 @@ test("virtual actors boot with zero active rooms, snapshot history, evict when i
 	});
 
 	const ana = person("ana", false);
-	const created = await roomsA.create(ana, {
-		title: "Virtual Actor",
-		brief: "snapshotting",
-		workspaceDir: null,
-	});
+	const created = await roomsA.create(
+		ana,
+		{
+			title: "Virtual Actor",
+			brief: "snapshotting",
+			workspaceDir: null,
+		},
+		defaultOrgId,
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const deliveryId = created.delivery.id;

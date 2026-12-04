@@ -133,8 +133,30 @@ const copiedTables = [
 		identity: true,
 	},
 	{
+		name: "orgs",
+		columns: "id, name, created_at",
+		identity: false,
+	},
+	{
+		name: "org_members",
+		columns: "org_id, user_id, role, created_at",
+		identity: false,
+	},
+	{
+		name: "org_capabilities",
+		columns: "org_id, capability, granted_at",
+		identity: false,
+	},
+	{
+		name: "org_invites",
+		columns:
+			"token_hash, org_id, email, role, created_by, created_at, expires_at, accepted_at",
+		identity: false,
+	},
+	{
 		name: "deliveries",
-		columns: "id, title, brief, workspace_dir, owner_id, created_at, row_id",
+		columns:
+			"id, title, brief, workspace_dir, owner_id, created_at, org_id, row_id",
 		identity: true,
 	},
 	{
@@ -216,6 +238,11 @@ export const cloneDatabase = async (sourceUrl: string): Promise<string> => {
 	try {
 		await source.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
 		await destination.query("BEGIN");
+		// The migrations put the default org in every new database; the copy
+		// takes the source's instead.
+		for (const table of [...copiedTables].reverse()) {
+			await destination.query(`DELETE FROM ${table.name}`);
+		}
 		for (const table of copiedTables) {
 			const rows = await source.query<Record<string, unknown>>(
 				`SELECT ${table.columns} FROM ${table.name}`,

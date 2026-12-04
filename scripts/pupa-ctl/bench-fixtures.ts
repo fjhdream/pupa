@@ -20,7 +20,7 @@ import { claudePermissionsDefault } from "../../packages/contract/src/permission
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { hashToken, newToken } from "../../src/server/auth.ts";
-import type { Store } from "../../src/server/store.ts";
+import { defaultOrgId, type Store } from "../../src/server/store.ts";
 import { openPostgresStore } from "../../src/server/store-postgres.ts";
 import { openSqliteStore } from "../../src/server/store-sqlite.ts";
 import { buildBenchReply, buildBenchStep } from "./bench-runner.ts";
@@ -249,10 +249,11 @@ export const seedStore = async (
 		isAdmin: true,
 	};
 	const userCreatedAt = new Date(seedEpochMs).toISOString();
-	await store.insertUser(
+	const created = await store.createInitialAdmin(
 		{ user, passwordHash: dummyPasswordHash },
 		userCreatedAt,
 	);
+	if (!created) throw new Error("seedStore needs a store with no accounts.");
 
 	let sessionToken = "";
 	if (options.mode === "shared") {
@@ -303,6 +304,7 @@ export const seedStore = async (
 			workspaceDir: options.workspaceDir,
 			ownerId: humanMemId,
 			createdAt: roomCreatedAt,
+			orgId: defaultOrgId,
 		});
 		deliveryIds.push(deliveryId);
 
