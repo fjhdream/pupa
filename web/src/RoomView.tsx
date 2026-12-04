@@ -78,7 +78,10 @@ export const RoomView = ({
 		[state.members],
 	);
 	const self = humanOf(state, me.id);
-	const permission = invitePermission(state, me);
+	const permission = invitePermission(state, {
+		id: me.id,
+		mayRunServerAgents: me.isAdmin,
+	});
 	const notice =
 		connectionNotice(connection) ??
 		(stale ? "Pupa 已更新，刷新页面后才能看到全部内容。" : null);

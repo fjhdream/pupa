@@ -154,7 +154,7 @@ export const join = (state: RoomState, user: User): Accepted<MemberId> => {
 
 export type InviteState = "open" | "expired" | "accepted";
 
-export type Inviter = Pick<User, "id" | "isAdmin">;
+export type Inviter = { id: UserId; mayRunServerAgents: boolean };
 
 export const inviteState = (
 	state: RoomState,
@@ -192,12 +192,12 @@ export const acceptInvite = (
 	return join(state, user);
 };
 
-export type Caller = { member: HumanMember; isAdmin: boolean };
+export type Caller = { member: HumanMember; mayRunServerAgents: boolean };
 
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
 	const permission = invitePermission(state, {
 		id: by.member.userId,
-		isAdmin: by.isAdmin,
+		mayRunServerAgents: by.mayRunServerAgents,
 	});
 	switch (permission.kind) {
 		case "allowed":
@@ -221,7 +221,10 @@ const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
 	const member = humanOf(state, inviter.id);
 	return (
 		member !== undefined &&
-		mayInvite(state, { member, isAdmin: inviter.isAdmin }).ok
+		mayInvite(state, {
+			member,
+			mayRunServerAgents: inviter.mayRunServerAgents,
+		}).ok
 	);
 };
 
@@ -247,7 +250,7 @@ const hostFor = (
 	const placement = request.host;
 	switch (placement.kind) {
 		case "server":
-			return by.isAdmin
+			return by.mayRunServerAgents
 				? { ok: true, host: { kind: "server" } }
 				: reject({
 						kind: "admin_only",

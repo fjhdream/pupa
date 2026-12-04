@@ -329,14 +329,15 @@ const hasServerAgent = (state: RoomState) =>
 	);
 
 // The server enforces this rule. The page calls the same function to decide
-// whether to show the invite button.
+// whether to show the invite button. mayRunServerAgents is the answer of
+// orgs.ts's runServerAgents for the delivery's org.
 export const invitePermission = (
 	state: RoomState,
-	caller: { id: UserId; isAdmin: boolean },
+	caller: { id: UserId; mayRunServerAgents: boolean },
 ): InvitePermission => {
 	const isOwner = humanOf(state, caller.id)?.role === "owner";
 	if (hasServerAgent(state)) {
-		return caller.isAdmin
+		return caller.mayRunServerAgents
 			? { kind: "allowed" }
 			: { kind: "admin-only", isOwner };
 	}

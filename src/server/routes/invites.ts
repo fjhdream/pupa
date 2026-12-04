@@ -27,10 +27,16 @@ import { mount, notFound, parseBody, refuse, withBody } from "../http.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { Sessions } from "../sessions.ts";
-import type { Invite, Store } from "../store.ts";
+import type { Account, Invite, Store } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
 const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+
+const inviterFrom = (account: Account | undefined): Inviter | undefined =>
+	account && {
+		id: account.user.id,
+		mayRunServerAgents: account.user.isAdmin,
+	};
 
 type Match = {
 	invite: Invite;
@@ -59,7 +65,7 @@ export const inviteRoutes = (
 		const invite = await store.invite(tokenHash);
 		const room = invite && (await rooms.activate(invite.deliveryId));
 		if (invite === undefined || room === undefined) return undefined;
-		const inviter = (await store.inviterOf(tokenHash))?.user;
+		const inviter = inviterFrom(await store.inviterOf(tokenHash));
 		return { invite, inviter, tokenHash, room };
 	};
 
@@ -90,7 +96,7 @@ export const inviteRoutes = (
 				const account = await store.accountByEmail(email);
 				const decision = inviteTo(
 					room.state(),
-					{ member, isAdmin: user.isAdmin },
+					{ member, mayRunServerAgents: user.isAdmin },
 					{ email, userId: account?.user.id },
 				);
 				if (!decision.ok) return refuse(c, decision.rejection);
@@ -204,7 +210,7 @@ export const inviteRoutes = (
 					activeRoom.transaction(async () => {
 						const inv = await store.invite(tokenHash);
 						if (inv === undefined) return { joined: false as const };
-						const inviter = (await store.inviterOf(tokenHash))?.user;
+						const inviter = inviterFrom(await store.inviterOf(tokenHash));
 						const decision = acceptInvite(
 							activeRoom.state(),
 							user,

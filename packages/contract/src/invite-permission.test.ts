@@ -6,11 +6,14 @@ import { defaultClaudePermissions } from "./permissions.ts";
 import { emptyRoom, invitePermission, type RoomState } from "./room.ts";
 import { Email, type User } from "./web-api.ts";
 
-const person = (isAdmin: boolean): User => ({
+const person = (
+	mayRunServerAgents: boolean,
+): User & { mayRunServerAgents: boolean } => ({
 	id: newId.user(),
 	email: Email.parse(`${newId.user()}@example.com`),
 	displayName: "Someone",
-	isAdmin,
+	isAdmin: false,
+	mayRunServerAgents,
 });
 
 const seat = (user: User, role: "owner" | "member"): Member => ({
@@ -55,7 +58,7 @@ test("keeps a plain member from inviting", () => {
 	assert.deepEqual(invitePermission(state, carol), { kind: "owner-only" });
 });
 
-test("leaves inviting to an administrator once an agent runs on the server", () => {
+test("leaves inviting to those who may run server agents once an agent runs on the server", () => {
 	const ben = person(false);
 	const ana = person(true);
 	const state = room(

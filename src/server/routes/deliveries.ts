@@ -451,7 +451,7 @@ export const deliveryRoutes = (
 								);
 					const decision = addAgent(
 						room.state(),
-						{ member, isAdmin: user.isAdmin },
+						{ member, mayRunServerAgents: user.isAdmin },
 						body,
 						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>
