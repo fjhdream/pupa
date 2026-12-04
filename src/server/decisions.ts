@@ -22,7 +22,6 @@ import {
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import { parseMentions } from "../../packages/contract/src/mentions.ts";
-import { deliveryInvitesAdmitGuests } from "../../packages/contract/src/orgs.ts";
 import {
 	loosensAccess,
 	runPermissions,
@@ -269,13 +268,14 @@ export const inviteTo = (
 	state: RoomState,
 	by: Caller,
 	invitee: { email: Email; userId: UserId | undefined; guest: boolean },
+	admitsGuests: boolean,
 ): { ok: true } | Rejected => {
 	const allowed = mayInvite(state, by);
 	if (!allowed.ok) return allowed;
 	if (invitee.userId !== undefined && humanOf(state, invitee.userId)) {
 		return reject({ kind: "already_member", email: invitee.email });
 	}
-	if (invitee.guest && !deliveryInvitesAdmitGuests) {
+	if (invitee.guest && !admitsGuests) {
 		return reject({ kind: "guest_refused" });
 	}
 	return { ok: true };

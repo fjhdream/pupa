@@ -54,6 +54,7 @@ export const inviteRoutes = (
 		passwords,
 		callers,
 		log,
+		deliveryInvitesAdmitGuests,
 	}: {
 		store: Store;
 		rooms: Rooms;
@@ -61,6 +62,7 @@ export const inviteRoutes = (
 		passwords: Passwords;
 		callers: Callers;
 		log: Logger;
+		deliveryInvitesAdmitGuests: boolean;
 	},
 ) => {
 	// The inviter as they stand now in the delivery's org.
@@ -131,6 +133,7 @@ export const inviteRoutes = (
 						userId: account?.user.id,
 						guest: await isGuest(account, orgId),
 					},
+					deliveryInvitesAdmitGuests,
 				);
 				if (!decision.ok) return refuse(c, decision.rejection);
 				const token = newToken.invite();

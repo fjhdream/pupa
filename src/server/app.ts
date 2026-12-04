@@ -14,6 +14,7 @@ import {
 	imageSentences,
 } from "../../packages/contract/src/images.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
+import { deliveryInvitesAdmitGuests } from "../../packages/contract/src/orgs.ts";
 import {
 	type ContractClient,
 	type ContractWindows,
@@ -116,6 +117,8 @@ export type AppOptions = {
 	onDatabaseLockLost?: () => void;
 	contract?: Partial<ContractWindows>;
 	web?: { root: string };
+	// orgs.ts's switch of the same name, unless a test turns it.
+	deliveryInvitesAdmitGuests?: boolean;
 };
 
 export type PupaApp = {
@@ -149,6 +152,7 @@ type Services = {
 	closing: AbortSignal;
 	localComputer: LocalComputer | undefined;
 	callers: Callers;
+	deliveryInvitesAdmitGuests: boolean;
 };
 
 type Served = {
@@ -469,6 +473,8 @@ const build = async (
 			store,
 			options.mode.kind === "shared" && options.mode.orgSignup === true,
 		),
+		deliveryInvitesAdmitGuests:
+			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
 	};
 
 	const app = new Hono();
