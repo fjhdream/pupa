@@ -537,11 +537,20 @@ test("an invite is open until it expires or someone accepts it", () => {
 	);
 });
 
+const orgMember = { guest: false, admitsGuests: true };
+
 test("only the invited email can accept an open invite", () => {
 	const now = new Date("2026-11-25T00:00:00.000Z");
 	const bo = user("bo@example.com", "Bo");
 
-	const accepted = acceptInvite(room, bo, openInvite(), anaUser, now);
+	const accepted = acceptInvite(
+		room,
+		bo,
+		openInvite(),
+		anaUser,
+		now,
+		orgMember,
+	);
 	assert.ok(accepted.ok);
 	assert.equal(humanAt(apply(room, accepted.events), 1).userId, bo.id);
 	assert.deepEqual(
@@ -551,6 +560,7 @@ test("only the invited email can accept an open invite", () => {
 			openInvite(),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "wrong_account" } },
 	);
@@ -561,9 +571,26 @@ test("only the invited email can accept an open invite", () => {
 			openInvite({ acceptedAt: now.toISOString() }),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "invite_closed", state: "accepted" } },
 	);
+});
+
+test("a guest accepts a delivery invite only while delivery invites admit guests", () => {
+	const now = new Date("2026-11-25T00:00:00.000Z");
+	const bo = user("bo@example.com", "Bo");
+	const asGuest = (admitsGuests: boolean) =>
+		acceptInvite(room, bo, openInvite(), anaUser, now, {
+			guest: true,
+			admitsGuests,
+		});
+
+	assert.ok(asGuest(true).ok);
+	assert.deepEqual(asGuest(false), {
+		ok: false,
+		rejection: { kind: "guest_refused" },
+	});
 });
 
 test("an invite stays open only while the person who made it may still invite", () => {
@@ -588,6 +615,7 @@ test("an invite stays open only while the person who made it may still invite", 
 			openInvite(),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "invite_closed", state: "expired" } },
 	);

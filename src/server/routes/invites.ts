@@ -1,6 +1,10 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { newId, type OrgId } from "../../../packages/contract/src/ids.ts";
+import {
+	newId,
+	type OrgId,
+	type UserId,
+} from "../../../packages/contract/src/ids.ts";
 import {
 	deliveryInviteSignupJoinsOrg,
 	may,
@@ -33,7 +37,7 @@ import { mount, notFound, parseBody, refuse, withBody } from "../http.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
 import type { Sessions } from "../sessions.ts";
-import type { Account, Invite, Store } from "../store.ts";
+import type { Invite, Store } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
 export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
@@ -80,10 +84,10 @@ export const inviteRoutes = (
 	};
 
 	// Whether the invitee would join the delivery without joining its org.
-	const isGuest = async (account: Account | undefined, orgId: OrgId) =>
-		account === undefined
+	const isGuest = async (userId: UserId | undefined, orgId: OrgId) =>
+		userId === undefined
 			? !deliveryInviteSignupJoinsOrg
-			: (await store.orgStanding(orgId, account.user.id))?.role === null;
+			: (await store.orgStanding(orgId, userId))?.role === null;
 
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
 		const invite = await store.invite(tokenHash);
@@ -131,7 +135,7 @@ export const inviteRoutes = (
 					{
 						email,
 						userId: account?.user.id,
-						guest: await isGuest(account, orgId),
+						guest: await isGuest(account?.user.id, orgId),
 					},
 					deliveryInvitesAdmitGuests,
 				);
@@ -265,6 +269,10 @@ export const inviteRoutes = (
 							inv,
 							inviter,
 							new Date(),
+							{
+								guest: await isGuest(user.id, activeRoom.delivery.orgId),
+								admitsGuests: deliveryInvitesAdmitGuests,
+							},
 						);
 						if (!decision.ok)
 							return { joined: false as const, rejection: decision.rejection };

@@ -202,16 +202,19 @@ export const usableInvite = (
 		: reject({ kind: "invite_closed", state: current });
 };
 
+// An account made after its invite may be a guest by the time it accepts.
 export const acceptInvite = (
 	state: RoomState,
 	user: User,
 	invite: Invite,
 	inviter: Inviter | undefined,
 	now: Date,
+	{ guest, admitsGuests }: { guest: boolean; admitsGuests: boolean },
 ): Decision<MemberId> => {
 	const usable = usableInvite(state, invite, inviter, now);
 	if (!usable.ok) return usable;
 	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
+	if (guest && !admitsGuests) return reject({ kind: "guest_refused" });
 	return join(state, user);
 };
 
