@@ -1,5 +1,10 @@
-import type { DeliveryId } from "@pupa/contract/ids.ts";
-import type { Delivery, User } from "@pupa/contract/web-api.ts";
+import type { DeliveryId, OrgId } from "@pupa/contract/ids.ts";
+import {
+	type Delivery,
+	type Org,
+	orgPagePath,
+	type User,
+} from "@pupa/contract/web-api.ts";
 import {
 	type MouseEvent,
 	type ReactNode,
@@ -13,6 +18,7 @@ import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { listDate } from "./format.ts";
 import {
+	CheckIcon,
 	ChevronIcon,
 	KeyIcon,
 	LaptopIcon,
@@ -31,6 +37,16 @@ import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
 
 export type AccountDialog = "machines" | "password" | "users";
+
+export type OrgDialog = "members" | "new-org";
+
+// The org menu's part of the sidebar. Null hides it.
+export type OrgMenuState = {
+	orgs: readonly Org[];
+	current: Org | null;
+	canListMembers: boolean;
+	canCreateOrg: boolean;
+} | null;
 
 const opensElsewhere = (event: MouseEvent) =>
 	event.button !== 0 ||
@@ -237,6 +253,133 @@ const Account = ({
 	);
 };
 
+const OrgMenu = ({
+	orgs,
+	current,
+	canListMembers,
+	canCreateOrg,
+	onSwitch,
+	onOpen,
+}: {
+	orgs: readonly Org[];
+	current: Org;
+	canListMembers: boolean;
+	canCreateOrg: boolean;
+	onSwitch: (id: OrgId) => void;
+	onOpen: (dialog: OrgDialog) => void;
+}) => {
+	const menuId = useId();
+	const menuRef = useRef<HTMLDivElement>(null);
+	const choose = (dialog: OrgDialog) => {
+		hideMenu(menuRef.current);
+		onOpen(dialog);
+	};
+	return (
+		<section className="org" aria-label="当前团队">
+			<button
+				type="button"
+				className="org-trigger"
+				popoverTarget={menuId}
+				aria-haspopup="dialog"
+			>
+				<span className="org-name">{current.name}</span>
+				<span className="org-chevron">
+					<ChevronIcon />
+				</span>
+			</button>
+			<div
+				ref={menuRef}
+				id={menuId}
+				popover="auto"
+				className="popover org-menu"
+				role="dialog"
+				aria-label="团队菜单"
+			>
+				{orgs.length > 1 && (
+					<>
+						<h2 className="nav-label">切换团队</h2>
+						<ul className="org-list">
+							{orgs.map((org) => (
+								<li key={org.id}>
+									<a
+										className="nav-button"
+										href={orgPagePath(org.id)}
+										aria-current={org.id === current.id ? "page" : undefined}
+										onClick={(event) => {
+											if (opensElsewhere(event)) return;
+											event.preventDefault();
+											hideMenu(menuRef.current);
+											onSwitch(org.id);
+										}}
+									>
+										<span className="org-name">{org.name}</span>
+										{org.id === current.id && <CheckIcon />}
+									</a>
+								</li>
+							))}
+						</ul>
+						<hr className="account-menu-rule" />
+					</>
+				)}
+				{canListMembers && (
+					<button
+						type="button"
+						className="nav-button"
+						onClick={() => choose("members")}
+					>
+						<UsersIcon />
+						团队成员
+					</button>
+				)}
+				{canCreateOrg && (
+					<button
+						type="button"
+						className="nav-button"
+						onClick={() => choose("new-org")}
+					>
+						<PlusIcon />
+						创建团队
+					</button>
+				)}
+			</div>
+		</section>
+	);
+};
+
+const OrgSlot = ({
+	menu,
+	onSwitch,
+	onOpen,
+}: {
+	menu: OrgMenuState;
+	onSwitch: (id: OrgId) => void;
+	onOpen: (dialog: OrgDialog) => void;
+}) => {
+	if (menu === null) return null;
+	if (menu.current !== null) {
+		return (
+			<OrgMenu
+				orgs={menu.orgs}
+				current={menu.current}
+				canListMembers={menu.canListMembers}
+				canCreateOrg={menu.canCreateOrg}
+				onSwitch={onSwitch}
+				onOpen={onOpen}
+			/>
+		);
+	}
+	return menu.canCreateOrg ? (
+		<button
+			type="button"
+			className="button button-block"
+			onClick={() => onOpen("new-org")}
+		>
+			<PlusIcon />
+			创建团队
+		</button>
+	) : null;
+};
+
 const DeliveryLinks = ({
 	deliveries,
 	selectedId,
@@ -275,22 +418,26 @@ const DeliveryLinks = ({
 export const Sidebar = ({
 	me,
 	canListAccounts,
+	orgMenu,
 	deliveries,
 	elsewhere,
 	selectedId,
 	onNew,
 	onSelect,
+	onSwitchOrg,
 	onOpen,
 	onSignOut,
 }: {
 	me: User;
 	canListAccounts: boolean;
+	orgMenu: OrgMenuState;
 	deliveries: DeliveryList;
 	elsewhere: readonly Delivery[];
 	selectedId: DeliveryId | null;
 	onNew: (() => void) | null;
 	onSelect: (id: DeliveryId) => void;
-	onOpen: (dialog: AccountDialog) => void;
+	onSwitchOrg: (id: OrgId) => void;
+	onOpen: (dialog: AccountDialog | OrgDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => (
 	<aside className="sidebar">
@@ -298,6 +445,7 @@ export const Sidebar = ({
 			<BrandMark />
 			Pupa
 		</div>
+		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
 		{onNew !== null && (
 			<button
 				type="button"

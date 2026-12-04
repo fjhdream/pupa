@@ -1,6 +1,11 @@
 import type { OrgId } from "@pupa/contract/ids.ts";
 import { may } from "@pupa/contract/orgs.ts";
-import type { Delivery, Org, User } from "@pupa/contract/web-api.ts";
+import {
+	type Delivery,
+	type Org,
+	orgPagePath,
+	type User,
+} from "@pupa/contract/web-api.ts";
 import {
 	type ReactNode,
 	useCallback,
@@ -16,6 +21,8 @@ import { readLastOrg, rememberOrg } from "./last-org.ts";
 import { MachinesDialog } from "./MachinesDialog.tsx";
 import { useOffers } from "./mode.ts";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
+import { NewOrgDialog } from "./NewOrgDialog.tsx";
+import { OrgMembersDialog } from "./OrgMembersDialog.tsx";
 import {
 	callerIn,
 	currentOrg,
@@ -30,7 +37,7 @@ import { PasswordDialog } from "./PasswordDialog.tsx";
 import { mark, measure } from "./perf.ts";
 import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
-import { type AccountDialog, Sidebar } from "./Sidebar.tsx";
+import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
 import { UsersDialog } from "./UsersDialog.tsx";
 
 type MainView =
@@ -207,9 +214,7 @@ export const Workspace = ({
 	}, [me.id, currentId]);
 	const page = ready === null ? null : orgPage(ready, current, orgList.list);
 	const [creatingIn, setCreatingIn] = useState<Org | null>(null);
-	const [accountDialog, setAccountDialog] = useState<AccountDialog | null>(
-		null,
-	);
+	const [dialog, setDialog] = useState<AccountDialog | OrgDialog | null>(null);
 	const [navOpen, setNavOpen] = useState(false);
 	const unloaded: Exclude<DeliveryList, { kind: "ready" }> =
 		directory.load.kind === "failed" ? directory.load : { kind: "loading" };
@@ -228,24 +233,39 @@ export const Workspace = ({
 					setCreatingIn(current);
 				}
 			: null;
-	const openAccountDialog = (dialog: AccountDialog) => {
+	const openDialog = (next: AccountDialog | OrgDialog) => {
 		setNavOpen(false);
-		setAccountDialog(dialog);
+		setDialog(next);
 	};
-	const openMachines = () => openAccountDialog("machines");
-	const closeAccountDialog = () => setAccountDialog(null);
-	const accountDialogView = (() => {
-		switch (accountDialog) {
+	const openMachines = () => openDialog("machines");
+	const closeDialog = () => setDialog(null);
+	const dialogView = (() => {
+		switch (dialog) {
 			case null:
 				return null;
 			case "machines":
-				return <MachinesDialog onClose={closeAccountDialog} />;
+				return <MachinesDialog onClose={closeDialog} />;
 			case "password":
-				return <PasswordDialog email={me.email} onClose={closeAccountDialog} />;
+				return <PasswordDialog email={me.email} onClose={closeDialog} />;
 			case "users":
-				return <UsersDialog me={me} onClose={closeAccountDialog} />;
+				return <UsersDialog me={me} onClose={closeDialog} />;
+			case "members":
+				return current === null ? null : (
+					<OrgMembersDialog me={me} org={current} onClose={closeDialog} />
+				);
+			case "new-org":
+				return (
+					<NewOrgDialog
+						onClose={closeDialog}
+						onCreated={async (org) => {
+							await directory.reload();
+							closeDialog();
+							go(orgPagePath(org.id));
+						}}
+					/>
+				);
 			default: {
-				const _exhaustive: never = accountDialog;
+				const _exhaustive: never = dialog;
 				return _exhaustive;
 			}
 		}
@@ -349,6 +369,19 @@ export const Workspace = ({
 			<Sidebar
 				me={me}
 				canListAccounts={may("listAccounts", callerIn(me, null, selfServe))}
+				orgMenu={
+					offers.orgs && page !== null
+						? {
+								orgs: page.orgs,
+								current: page.current,
+								canListMembers: may(
+									"listOrgMembers",
+									callerIn(me, page.current, selfServe),
+								),
+								canCreateOrg: may("createOrg", callerIn(me, null, selfServe)),
+							}
+						: null
+				}
 				deliveries={page?.deliveries ?? unloaded}
 				elsewhere={page?.elsewhere ?? []}
 				selectedId={view.kind === "room" ? view.delivery.id : null}
@@ -357,7 +390,11 @@ export const Workspace = ({
 					setNavOpen(false);
 					go(deliveryHref(id));
 				}}
-				onOpen={openAccountDialog}
+				onSwitchOrg={(id) => {
+					setNavOpen(false);
+					go(orgPagePath(id));
+				}}
+				onOpen={openDialog}
 				onSignOut={onSignOut}
 			/>
 			<button
@@ -383,7 +420,7 @@ export const Workspace = ({
 					}}
 				/>
 			)}
-			{accountDialogView}
+			{dialogView}
 		</div>
 	);
 };

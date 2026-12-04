@@ -376,6 +376,9 @@ export const api = {
 		call(webApi.revokeMachinesOf, { params: { id } }),
 	listDeliveries: () => call(webApi.deliveries),
 	orgs: () => call(webApi.orgs),
+	createOrg: (body: BodyOf<typeof webApi.createOrg>) =>
+		call(webApi.createOrg, { body }),
+	orgMembers: (orgId: OrgId) => call(webApi.orgMembers, { params: { orgId } }),
 	orgDeliveries: (orgId: OrgId) =>
 		call(webApi.orgDeliveries, { params: { orgId } }),
 	createOrgDelivery: (

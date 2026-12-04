@@ -6,6 +6,7 @@ import type {
 	RunFailure,
 	RunnerKind,
 } from "@pupa/contract/events.ts";
+import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { AgentBlock } from "./readiness.ts";
 
@@ -40,6 +41,12 @@ export const modelLabel = (runner: RunnerKind, model: AgentModel): string => {
 	}
 	return modelLabels[model];
 };
+
+export const orgRoleLabels = {
+	owner: "所有者",
+	admin: "管理员",
+	member: "成员",
+} satisfies Record<OrgRole, string>;
 
 export const runnerLabels = {
 	"claude-code": "Claude Code",
