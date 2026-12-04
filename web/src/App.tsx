@@ -54,6 +54,10 @@ const useRoute = () => {
 const accountOf = (session: SessionState) =>
 	session.state === "signed-in" ? session.user.id : null;
 
+const takesSignups = (session: SessionState) =>
+	(session.state === "anonymous" || session.state === "signed-in") &&
+	session.orgSignup;
+
 const useSession = () => {
 	const [session, setSessionState] = useState<SessionState>({
 		state: "loading",
@@ -103,19 +107,23 @@ const useSession = () => {
 				state: "signed-in",
 				user,
 				mode: "shared",
-				orgSignup: false,
+				orgSignup: takesSignups(session),
 			});
 			otherTabs.current?.postMessage("changed");
 		},
-		[setSession],
+		[session, setSession],
 	);
 	const signOut = useCallback(async (): Promise<ClientError | null> => {
 		const result = await api.logout();
 		if (!result.ok) return result.error;
-		setSession({ state: "anonymous", mode: "shared", orgSignup: false });
+		setSession({
+			state: "anonymous",
+			mode: "shared",
+			orgSignup: takesSignups(session),
+		});
 		otherTabs.current?.postMessage("changed");
 		return null;
-	}, [setSession]);
+	}, [session, setSession]);
 	return { session, reload, signIn, signOut };
 };
 
