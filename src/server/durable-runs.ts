@@ -1279,6 +1279,16 @@ export const createDurableRunCoordinator = ({
 					throw new WorkspaceSyncAbortedError();
 				}
 			};
+			const notifyServerWakeup = () => {
+				if (stopping) return;
+				void eventStream
+					.publishControl({
+						kind: "run.wakeup",
+						hostKind: "server",
+						machineId: null,
+					})
+					.catch(() => undefined);
+			};
 			try {
 				renewTimer = setInterval(() => {
 					void store
@@ -1302,7 +1312,7 @@ export const createDurableRunCoordinator = ({
 					await assertSyncClaimActive();
 					const workspace = await store.workspace(sync.workspaceId);
 					if (workspace === undefined || workspace.hostKind !== "server") {
-						await store.completeServerWorkspaceSync({
+						const failed = await store.completeServerWorkspaceSync({
 							syncId: sync.id,
 							claimOwner: eventStream.nodeId,
 							claimEpoch: sync.claimEpoch,
@@ -1310,6 +1320,7 @@ export const createDurableRunCoordinator = ({
 							error: "Server workspace not found.",
 							updatedAt: new Date(now()).toISOString(),
 						});
+						if (failed !== undefined) notifyServerWakeup();
 						return;
 					}
 					const executionWs = executionWorkspace({
@@ -1372,13 +1383,14 @@ export const createDurableRunCoordinator = ({
 							}),
 						);
 					}
-					await store.completeServerWorkspaceSync({
+					const done = await store.completeServerWorkspaceSync({
 						syncId: sync.id,
 						claimOwner: eventStream.nodeId,
 						claimEpoch: sync.claimEpoch,
 						ok: true,
 						updatedAt: new Date(now()).toISOString(),
 					});
+					if (done !== undefined) notifyServerWakeup();
 				});
 			} catch (error) {
 				if (
@@ -1399,7 +1411,7 @@ export const createDurableRunCoordinator = ({
 				}
 				const message =
 					error instanceof Error ? error.message.slice(0, 400) : String(error);
-				await store
+				const failed = await store
 					.completeServerWorkspaceSync({
 						syncId: sync.id,
 						claimOwner: eventStream.nodeId,
@@ -1409,6 +1421,7 @@ export const createDurableRunCoordinator = ({
 						updatedAt: new Date(now()).toISOString(),
 					})
 					.catch(() => undefined);
+				if (failed !== undefined) notifyServerWakeup();
 				log.error("workspace.server_sync_failed", {
 					syncId: sync.id,
 					workspaceId: sync.workspaceId,

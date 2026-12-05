@@ -2489,7 +2489,7 @@ export const storeOver = (database: Database): Store => {
 			),
 		claimServerRun: async (workerId, nowIso, leaseExpiresAtIso) => {
 			const candidates = await many(
-				`SELECT id FROM durable_runs
+				`SELECT id, delivery_id, agent_id FROM durable_runs
 				WHERE host_kind = 'server'
 				  AND status = 'queued'
 				  AND cancel_requested = $1
@@ -2517,52 +2517,95 @@ export const storeOver = (database: Database): Store => {
 						)
 					  )
 				  )
+				  AND NOT EXISTS (
+					SELECT 1 FROM workspaces w
+					JOIN workspace_syncs ws ON ws.workspace_id = w.id
+					WHERE w.delivery_id = durable_runs.delivery_id
+					  AND w.member_id = durable_runs.agent_id
+					  AND ws.machine_id IS NULL
+					  AND ws.status = 'running'
+				  )
 				ORDER BY queued_seq ASC, row_id ASC
 				LIMIT 8`,
 				[false],
-				(row) => IdRow.parse(row).id,
+				(row) =>
+					z
+						.object({
+							id: RunId,
+							delivery_id: DeliveryId,
+							agent_id: MemberId,
+						})
+						.parse(row),
 			);
-			for (const id of candidates) {
-				const claimed = await one(
-					`UPDATE durable_runs
-					SET status = 'leased',
-						lease_holder = $2,
-						lease_epoch = lease_epoch + 1,
-						lease_expires_at = $3,
-						dispatched_at = NULL,
-						updated_at = $4
-					WHERE id = $1
-					  AND host_kind = 'server'
-					  AND status = 'queued'
-					  AND cancel_requested = $5
-					  AND NOT EXISTS (
-						SELECT 1 FROM durable_runs earlier
-						WHERE earlier.agent_id = durable_runs.agent_id
-						  AND earlier.status != 'finished'
-						  AND (
-							earlier.queued_seq < durable_runs.queued_seq
-							OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+			for (const {
+				id,
+				delivery_id: deliveryId,
+				agent_id: agentId,
+			} of candidates) {
+				const tryClaim = async () => {
+					// Lock the agent's workspace row first (global lock order:
+					// workspaces -> workspace_syncs -> durable_runs) so concurrent
+					// server run and workspace sync claims serialize atomically across
+					// workers in both PostgreSQL READ COMMITTED and SQLite.
+					await query(
+						`UPDATE workspaces
+						SET updated_at = updated_at
+						WHERE delivery_id = $1 AND member_id = $2`,
+						[deliveryId, agentId],
+					);
+					return await one(
+						`UPDATE durable_runs
+						SET status = 'leased',
+							lease_holder = $2,
+							lease_epoch = lease_epoch + 1,
+							lease_expires_at = $3,
+							dispatched_at = NULL,
+							updated_at = $4
+						WHERE id = $1
+						  AND host_kind = 'server'
+						  AND status = 'queued'
+						  AND cancel_requested = $5
+						  AND NOT EXISTS (
+							SELECT 1 FROM durable_runs earlier
+							WHERE earlier.agent_id = durable_runs.agent_id
+							  AND earlier.status != 'finished'
+							  AND (
+								earlier.queued_seq < durable_runs.queued_seq
+								OR (earlier.queued_seq = durable_runs.queued_seq AND earlier.row_id < durable_runs.row_id)
+							  )
 						  )
-					  )
-					  AND NOT EXISTS (
-						SELECT 1 FROM outbox pending
-						WHERE pending.agent_id = durable_runs.agent_id
-						  AND pending.topic = 'run.queued'
-						  AND pending.processed_at IS NULL
-						  AND pending.event_seq IS NOT NULL
-						  AND pending.event_seq < durable_runs.queued_seq
-						  AND (
-							pending.run_id IS NULL
-							OR NOT EXISTS (
-								SELECT 1 FROM durable_runs materialized
-								WHERE materialized.id = pending.run_id
-							)
+						  AND NOT EXISTS (
+							SELECT 1 FROM outbox pending
+							WHERE pending.agent_id = durable_runs.agent_id
+							  AND pending.topic = 'run.queued'
+							  AND pending.processed_at IS NULL
+							  AND pending.event_seq IS NOT NULL
+							  AND pending.event_seq < durable_runs.queued_seq
+							  AND (
+								pending.run_id IS NULL
+								OR NOT EXISTS (
+									SELECT 1 FROM durable_runs materialized
+									WHERE materialized.id = pending.run_id
+								)
+							  )
 						  )
-					  )
-					RETURNING ${durableRunColumns}`,
-					[id, workerId, leaseExpiresAtIso, nowIso, false],
-					(row) => DurableRunRow.parse(row),
-				);
+						  AND NOT EXISTS (
+							SELECT 1 FROM workspaces w
+							JOIN workspace_syncs ws ON ws.workspace_id = w.id
+							WHERE w.delivery_id = durable_runs.delivery_id
+							  AND w.member_id = durable_runs.agent_id
+							  AND ws.machine_id IS NULL
+							  AND ws.status = 'running'
+						  )
+						RETURNING ${durableRunColumns}`,
+						[id, workerId, leaseExpiresAtIso, nowIso, false],
+						(row) => DurableRunRow.parse(row),
+					);
+				};
+				const claimed =
+					tx.getStore() !== undefined
+						? await tryClaim()
+						: await transaction("runs", tryClaim);
 				if (claimed !== undefined) return claimed;
 			}
 			return undefined;
@@ -3801,135 +3844,126 @@ export const storeOver = (database: Database): Store => {
 				[syncId],
 				(row) => WorkspaceSyncRow.parse(row),
 			),
-		claimPendingServerWorkspaceSyncs: (
+		claimPendingServerWorkspaceSyncs: async (
 			owner,
 			updatedAt,
 			staleBeforeIso,
 			excludeWorkspaceIds,
 		) => {
 			const excluded = new Set(excludeWorkspaceIds ?? []);
-			const claim = async () => {
-				const busySyncWorkspaces =
-					staleBeforeIso === undefined
-						? await many(
-								`SELECT DISTINCT workspace_id FROM workspace_syncs
-								WHERE machine_id IS NULL AND status = 'running'`,
-								[],
-								(row) =>
-									z.object({ workspace_id: WorkspaceId }).parse(row)
-										.workspace_id,
+			const candidates =
+				staleBeforeIso === undefined
+					? await many(
+							`SELECT id, workspace_id FROM workspace_syncs
+							WHERE machine_id IS NULL AND status = 'pending'
+							ORDER BY created_at ASC, id ASC`,
+							[],
+							(row) =>
+								z
+									.object({
+										id: WorkspaceSyncId,
+										workspace_id: WorkspaceId,
+									})
+									.parse(row),
+						)
+					: await many(
+							`SELECT id, workspace_id FROM workspace_syncs
+							WHERE machine_id IS NULL
+								AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
+							ORDER BY created_at ASC, id ASC`,
+							[staleBeforeIso],
+							(row) =>
+								z
+									.object({
+										id: WorkspaceSyncId,
+										workspace_id: WorkspaceId,
+									})
+									.parse(row),
+						);
+			const claimed: WorkspaceSyncRecord[] = [];
+			for (const { id, workspace_id: workspaceId } of candidates) {
+				if (excluded.has(workspaceId)) continue;
+				excluded.add(workspaceId);
+				const tryClaim = async () => {
+					// Lock the workspace row first (global lock order:
+					// workspaces -> workspace_syncs -> durable_runs) so concurrent
+					// server sync claims and server run claims serialize atomically
+					// across workers in both PostgreSQL READ COMMITTED and SQLite.
+					await query(
+						`UPDATE workspaces
+						SET updated_at = updated_at
+						WHERE id = $1`,
+						[workspaceId],
+					);
+					return staleBeforeIso === undefined
+						? await one(
+								`UPDATE workspace_syncs
+								SET status = 'running',
+									claim_owner = $2,
+									claim_epoch = claim_epoch + 1,
+									updated_at = $3
+								WHERE id = $1
+									AND machine_id IS NULL
+									AND status = 'pending'
+									AND NOT EXISTS (
+										SELECT 1 FROM workspace_syncs active
+										WHERE active.workspace_id = workspace_syncs.workspace_id
+											AND active.machine_id IS NULL
+											AND active.status = 'running'
+									)
+									AND NOT EXISTS (
+										SELECT 1 FROM workspaces w
+										JOIN durable_runs r
+											ON r.delivery_id = w.delivery_id
+											AND r.agent_id = w.member_id
+										WHERE w.id = workspace_syncs.workspace_id
+											AND w.host_kind = 'server'
+											AND r.host_kind = 'server'
+											AND r.status IN ('leased', 'settling')
+									)
+								RETURNING ${workspaceSyncColumns}`,
+								[id, owner, updatedAt],
+								(item) => WorkspaceSyncRow.parse(item),
 							)
-						: await many(
-								`SELECT DISTINCT workspace_id FROM workspace_syncs
-								WHERE machine_id IS NULL AND status = 'running' AND updated_at > $1`,
-								[staleBeforeIso],
-								(row) =>
-									z.object({ workspace_id: WorkspaceId }).parse(row)
-										.workspace_id,
+						: await one(
+								`UPDATE workspace_syncs
+								SET status = 'running',
+									claim_owner = $2,
+									claim_epoch = claim_epoch + 1,
+									updated_at = $3
+								WHERE id = $1
+									AND machine_id IS NULL
+									AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
+									AND NOT EXISTS (
+										SELECT 1 FROM workspace_syncs active
+										WHERE active.workspace_id = workspace_syncs.workspace_id
+											AND active.machine_id IS NULL
+											AND active.status = 'running'
+											AND active.id != workspace_syncs.id
+											AND active.updated_at > $4
+									)
+									AND NOT EXISTS (
+										SELECT 1 FROM workspaces w
+										JOIN durable_runs r
+											ON r.delivery_id = w.delivery_id
+											AND r.agent_id = w.member_id
+										WHERE w.id = workspace_syncs.workspace_id
+											AND w.host_kind = 'server'
+											AND r.host_kind = 'server'
+											AND r.status IN ('leased', 'settling')
+									)
+								RETURNING ${workspaceSyncColumns}`,
+								[id, owner, updatedAt, staleBeforeIso],
+								(item) => WorkspaceSyncRow.parse(item),
 							);
-				for (const workspaceId of busySyncWorkspaces) {
-					excluded.add(workspaceId);
-				}
-				const busyRunWorkspaces = await many(
-					`SELECT w.id FROM workspaces w
-					WHERE w.host_kind = 'server'
-						AND EXISTS (
-							SELECT 1 FROM durable_runs r
-							WHERE r.delivery_id = w.delivery_id
-								AND r.agent_id = w.member_id
-								AND r.host_kind = 'server'
-								AND r.status IN ('leased', 'settling')
-								AND r.lease_expires_at IS NOT NULL
-								AND r.lease_expires_at > $1
-						)`,
-					[updatedAt],
-					(row) => z.object({ id: WorkspaceId }).parse(row).id,
-				);
-				for (const workspaceId of busyRunWorkspaces) {
-					excluded.add(workspaceId);
-				}
-				const candidates =
-					staleBeforeIso === undefined
-						? await many(
-								`SELECT id, workspace_id FROM workspace_syncs
-								WHERE machine_id IS NULL AND status = 'pending'
-								ORDER BY created_at ASC, id ASC`,
-								[],
-								(row) =>
-									z
-										.object({
-											id: WorkspaceSyncId,
-											workspace_id: WorkspaceId,
-										})
-										.parse(row),
-							)
-						: await many(
-								`SELECT id, workspace_id FROM workspace_syncs
-								WHERE machine_id IS NULL
-									AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
-								ORDER BY created_at ASC, id ASC`,
-								[staleBeforeIso],
-								(row) =>
-									z
-										.object({
-											id: WorkspaceSyncId,
-											workspace_id: WorkspaceId,
-										})
-										.parse(row),
-							);
-				const claimed: WorkspaceSyncRecord[] = [];
-				for (const { id, workspace_id: workspaceId } of candidates) {
-					if (excluded.has(workspaceId)) continue;
-					const row =
-						staleBeforeIso === undefined
-							? await one(
-									`UPDATE workspace_syncs
-									SET status = 'running',
-										claim_owner = $2,
-										claim_epoch = claim_epoch + 1,
-										updated_at = $3
-									WHERE id = $1
-										AND machine_id IS NULL
-										AND status = 'pending'
-										AND NOT EXISTS (
-											SELECT 1 FROM workspace_syncs active
-											WHERE active.workspace_id = workspace_syncs.workspace_id
-												AND active.machine_id IS NULL
-												AND active.status = 'running'
-										)
-									RETURNING ${workspaceSyncColumns}`,
-									[id, owner, updatedAt],
-									(item) => WorkspaceSyncRow.parse(item),
-								)
-							: await one(
-									`UPDATE workspace_syncs
-									SET status = 'running',
-										claim_owner = $2,
-										claim_epoch = claim_epoch + 1,
-										updated_at = $3
-									WHERE id = $1
-										AND machine_id IS NULL
-										AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
-										AND NOT EXISTS (
-											SELECT 1 FROM workspace_syncs active
-											WHERE active.workspace_id = workspace_syncs.workspace_id
-												AND active.machine_id IS NULL
-												AND active.status = 'running'
-												AND active.id != workspace_syncs.id
-												AND active.updated_at > $4
-										)
-									RETURNING ${workspaceSyncColumns}`,
-									[id, owner, updatedAt, staleBeforeIso],
-									(item) => WorkspaceSyncRow.parse(item),
-								);
-					excluded.add(workspaceId);
-					if (row !== undefined) claimed.push(row);
-				}
-				return claimed;
-			};
-			return tx.getStore() !== undefined
-				? claim()
-				: transaction("machines", claim);
+				};
+				const row =
+					tx.getStore() !== undefined
+						? await tryClaim()
+						: await transaction("runs", tryClaim);
+				if (row !== undefined) claimed.push(row);
+			}
+			return claimed;
 		},
 		renewServerWorkspaceSync: ({ syncId, claimOwner, claimEpoch, updatedAt }) =>
 			one(

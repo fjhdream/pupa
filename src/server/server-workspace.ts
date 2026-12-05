@@ -958,13 +958,17 @@ export const publishOutboxAndPushServerWorkspace = async ({
 						store.transaction(workspace.deliveryId, () => work(append)));
 				const updatedWorkspace = await runTx(async (txAppend) => {
 					assertSyncNotAborted(signal);
-					await assertActive?.();
+					// Commit manifest (locking workspaces) before assertActive (locking
+					// workspace_syncs) to maintain global lock order:
+					// workspaces -> workspace_syncs -> durable_runs. If assertActive
+					// throws, runTx rolls back the workspace manifest update cleanly.
 					const committed = await store.commitWorkspaceManifest({
 						id: current.id,
 						expectedRevision: current.remoteRevision,
 						files,
 						syncedAt: nowIso,
 					});
+					await assertActive?.();
 					if (!committed.ok) {
 						if (committed.kind === "conflict") {
 							throw new WorkspaceManifestConflictError(

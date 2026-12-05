@@ -1889,6 +1889,62 @@ for (const { name, connections, open } of stores) {
 			assert.equal(claimed2.length, 1);
 			assert.equal(claimed2[0]?.id, sync2.id);
 			assert.equal(claimed2[0]?.claimEpoch, 1);
+
+			// Reciprocal check: while sync2 is running on memberId's workspace,
+			// claimServerRun skips memberId's queued run without blocking another
+			// agent's run, and claims memberId's run once sync2 finishes.
+			const blockedRunId = newId.run();
+			const otherMemberId = newId.member();
+			const otherRunId = newId.run();
+			await store.insertDurableRun({
+				id: blockedRunId,
+				deliveryId: room.id,
+				agentId: memberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 2,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(19),
+			});
+			await store.insertDurableRun({
+				id: otherRunId,
+				deliveryId: room.id,
+				agentId: otherMemberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 3,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(19),
+			});
+
+			const claimedOther = await store.claimServerRun(
+				"worker-run",
+				at(20),
+				at(25),
+			);
+			assert.equal(claimedOther?.id, otherRunId);
+			assert.equal(
+				await store.claimServerRun("worker-run", at(20), at(25)),
+				undefined,
+			);
+
+			await store.completeServerWorkspaceSync({
+				syncId: sync2.id,
+				claimOwner: "worker-c",
+				claimEpoch: 1,
+				ok: true,
+				updatedAt: at(21),
+			});
+			const unblockedRun = await store.claimServerRun(
+				"worker-run",
+				at(22),
+				at(27),
+			);
+			assert.equal(unblockedRun?.id, blockedRunId);
 		});
 	});
 }
@@ -1966,4 +2022,113 @@ test("two overlapping PostgreSQL transactions that claim one client ID store one
 		},
 		{ answers: [answers[0], answers[0]], messages: [answers[0]], mappings: 1 },
 	);
+});
+
+test("simultaneous PostgreSQL claimServerRun and claimPendingServerWorkspaceSyncs are strictly mutually exclusive on the same workspace", async (t) => {
+	const url = await createTestDatabase();
+	const first = await openPostgresStore(url);
+	t.after(() => first.close());
+	const second = await openPostgresStore(url);
+	t.after(() => second.close());
+
+	const room = delivery("pg-mutex-room", at(1));
+	await first.insertDelivery(room);
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	await first.insertWorkspace({
+		id: workspaceId,
+		deliveryId: room.id,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		createdAt: at(1),
+		updatedAt: at(1),
+	});
+
+	for (let round = 0; round < 12; round += 1) {
+		const baseSec = 10 + round * 10;
+		const runId = newId.run();
+		await first.insertDurableRun({
+			id: runId,
+			deliveryId: room.id,
+			agentId: memberId,
+			triggerMessageId: newId.message(),
+			queuedSeq: round + 1,
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: at(baseSec),
+		});
+		const sync = await first.enqueueWorkspaceSync({
+			id: newId.workspaceSync(),
+			workspaceId,
+			deliveryId: room.id,
+			machineId: null,
+			direction: "push",
+			requestedBy: memberId,
+			createdAt: at(baseSec),
+		});
+
+		const [claimedRun, claimedSyncs] = await Promise.all([
+			first.claimServerRun("worker-run", at(baseSec + 1), at(baseSec + 8)),
+			second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 1),
+				at(baseSec - 5),
+			),
+		]);
+
+		// Exactly one of the two claims must win — never both.
+		assert.notEqual(
+			claimedRun !== undefined,
+			claimedSyncs.length === 1,
+			`round ${round}: run=${claimedRun?.id ?? "none"}, syncs=${claimedSyncs.length}`,
+		);
+
+		if (claimedRun !== undefined) {
+			assert.equal(claimedRun.id, runId);
+			await first.settleDurableRun({
+				runId: claimedRun.id,
+				epoch: claimedRun.leaseEpoch,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterRunSyncs = await second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 3),
+				at(baseSec - 5),
+			);
+			assert.equal(afterRunSyncs.length, 1);
+			assert.equal(afterRunSyncs[0]?.id, sync.id);
+			await second.completeServerWorkspaceSync({
+				syncId: sync.id,
+				claimOwner: "worker-sync",
+				claimEpoch: afterRunSyncs[0]?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 4),
+			});
+		} else {
+			assert.equal(claimedSyncs[0]?.id, sync.id);
+			await second.completeServerWorkspaceSync({
+				syncId: sync.id,
+				claimOwner: "worker-sync",
+				claimEpoch: claimedSyncs[0]?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterSyncRun = await first.claimServerRun(
+				"worker-run",
+				at(baseSec + 3),
+				at(baseSec + 9),
+			);
+			assert.equal(afterSyncRun?.id, runId);
+			await first.settleDurableRun({
+				runId,
+				epoch: afterSyncRun?.leaseEpoch,
+				updatedAt: at(baseSec + 4),
+			});
+		}
+	}
 });
