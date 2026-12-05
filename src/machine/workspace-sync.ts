@@ -32,6 +32,7 @@ import type {
 	ArtifactId,
 	RunId,
 	WorkspaceId,
+	WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import {
 	type CompleteWorkspaceSyncRequest,
@@ -40,7 +41,9 @@ import {
 	JobArtifactList,
 	type MachineSyncTask,
 	type MachineToken,
+	machineIdempotencyKeyHeader,
 	machinePaths,
+	machineRunEpochHeader,
 	PublishedWorkspaceArtifact,
 } from "../../packages/contract/src/machine-api.ts";
 import { versionHeaders } from "../../packages/contract/src/version.ts";
@@ -1000,6 +1003,9 @@ export const publishOutboxArtifacts = async ({
 	token,
 	workspaceId,
 	runId,
+	runEpoch,
+	syncId,
+	idempotencyKeys,
 	executionWs,
 	signal,
 	fetch: fetchImpl = fetch,
@@ -1008,6 +1014,9 @@ export const publishOutboxArtifacts = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	runId?: RunId;
+	runEpoch?: number;
+	syncId?: WorkspaceSyncId;
+	idempotencyKeys?: Map<string, string>;
 	executionWs: ExecutionWorkspace;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
@@ -1021,6 +1030,20 @@ export const publishOutboxArtifacts = async ({
 			artifactLimits.maxBytes,
 		);
 		if (before === undefined) continue;
+		const keySlot = `${file.path}\0${before.sha256}`;
+		let idempotencyKey = idempotencyKeys?.get(keySlot);
+		if (idempotencyKey === undefined) {
+			const scope =
+				runId !== undefined
+					? `run:${runId}:${runEpoch ?? 0}`
+					: syncId !== undefined
+						? `sync:${syncId}`
+						: `ad-hoc:${randomBytes(12).toString("hex")}`;
+			idempotencyKey = createHash("sha256")
+				.update(`${scope}\0${keySlot}`)
+				.digest("hex");
+			idempotencyKeys?.set(keySlot, idempotencyKey);
+		}
 		const response = await fetchImpl(
 			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
 			{
@@ -1028,7 +1051,11 @@ export const publishOutboxArtifacts = async ({
 				headers: machineHeaders(token, {
 					"content-type": file.mediaType,
 					[artifactNameHeader]: encodeURIComponent(file.path),
+					[machineIdempotencyKeyHeader]: idempotencyKey,
 					...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
+					...(runId !== undefined && runEpoch !== undefined
+						? { [machineRunEpochHeader]: String(runEpoch) }
+						: {}),
 				}),
 				body: Uint8Array.from(before.bytes),
 				redirect: "error",
@@ -1175,6 +1202,7 @@ export const executeSyncTask = async ({
 				serverUrl,
 				token,
 				workspaceId: task.workspaceId,
+				syncId: task.syncId,
 				executionWs,
 				signal,
 				fetch: fetchImpl,

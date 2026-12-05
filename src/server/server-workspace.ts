@@ -24,7 +24,7 @@ import type {
 	EventBody,
 } from "../../packages/contract/src/events.ts";
 import {
-	type ArtifactId,
+	ArtifactId,
 	type DeliveryId,
 	type MemberId,
 	newId,
@@ -108,6 +108,31 @@ export class WorkspaceBlobUnavailableError extends Error {
 		);
 	}
 }
+
+export class WorkspaceIdempotencyConflictError extends Error {
+	override name = "WorkspaceIdempotencyConflictError";
+
+	constructor() {
+		super(
+			"Artifact idempotency key was already committed with different content or path.",
+		);
+	}
+}
+
+const deterministicArtifactId = (
+	deliveryId: DeliveryId,
+	workspaceId: WorkspaceId | null,
+	idempotencyKey: string,
+): ArtifactId => {
+	const digest = createHash("sha256")
+		.update(`${deliveryId}\0${workspaceId ?? ""}\0${idempotencyKey}`)
+		.digest();
+	let suffix = "";
+	for (let i = 0; i < 16; i += 1) {
+		suffix += ((digest[i] ?? 0) % 36).toString(36);
+	}
+	return ArtifactId.parse(`art_${suffix}`);
+};
 
 const assertSyncNotAborted = (signal?: AbortSignal) => {
 	if (signal?.aborted) {
@@ -486,6 +511,7 @@ export const publishRoomArtifact = async ({
 	inTransaction,
 	signal,
 	assertActive,
+	idempotencyKey,
 	deliveryId,
 	name,
 	mediaType,
@@ -502,6 +528,7 @@ export const publishRoomArtifact = async ({
 	inTransaction?: RoomTransactionRunner;
 	signal?: AbortSignal;
 	assertActive?: () => Promise<void>;
+	idempotencyKey?: string;
 	deliveryId: DeliveryId;
 	name: string;
 	mediaType: string;
@@ -513,12 +540,31 @@ export const publishRoomArtifact = async ({
 	nowIso: string;
 }): Promise<RoomArtifact> => {
 	assertSyncNotAborted(signal);
-	await assertActive?.();
 	const cleanName = ArtifactName.parse(cleanArtifactName(name));
 	const resolvedMediaType =
 		mediaType.trim() === "" ? "application/octet-stream" : mediaType.trim();
 	const sha256 = Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
-	const id = newId.artifact();
+	const id =
+		idempotencyKey !== undefined
+			? deterministicArtifactId(deliveryId, workspaceId, idempotencyKey)
+			: newId.artifact();
+	const matchCommitted = (existing: RoomArtifactRowRecord): RoomArtifact => {
+		if (
+			existing.workspaceId !== workspaceId ||
+			existing.name !== cleanName ||
+			existing.sha256 !== sha256
+		) {
+			throw new WorkspaceIdempotencyConflictError();
+		}
+		return artifactRowToRoomArtifact(existing);
+	};
+	if (idempotencyKey !== undefined) {
+		const existing = await store.roomArtifact(deliveryId, id);
+		if (existing !== undefined) {
+			return matchCommitted(existing);
+		}
+	}
+	await assertActive?.();
 	const objectKey = objectStore.artifactKey(deliveryId, id);
 	await objectStore.putObject(objectKey, bytes, resolvedMediaType);
 	const runTx: RoomTransactionRunner =
@@ -528,6 +574,12 @@ export const publishRoomArtifact = async ({
 		assertSyncNotAborted(signal);
 		const published = await runTx(async (txAppend) => {
 			assertSyncNotAborted(signal);
+			if (idempotencyKey !== undefined) {
+				const existingInTx = await store.roomArtifact(deliveryId, id);
+				if (existingInTx !== undefined) {
+					return matchCommitted(existingInTx);
+				}
+			}
 			await assertActive?.();
 			const row = await store.insertRoomArtifact({
 				id,
@@ -555,7 +607,14 @@ export const publishRoomArtifact = async ({
 		}
 		return published;
 	} catch (error) {
-		await objectStore.deleteObject(objectKey).catch(() => undefined);
+		// Never delete an object that belongs to an already-committed idempotent row.
+		const committed =
+			idempotencyKey !== undefined
+				? await store.roomArtifact(deliveryId, id).catch(() => undefined)
+				: undefined;
+		if (committed === undefined) {
+			await objectStore.deleteObject(objectKey).catch(() => undefined);
+		}
 		throw error;
 	}
 };

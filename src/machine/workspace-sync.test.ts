@@ -24,7 +24,9 @@ import {
 	type MachineResultRequest,
 	type MachineSyncTask,
 	MachineToken,
+	machineIdempotencyKeyHeader,
 	machinePaths,
+	machineRunEpochHeader,
 } from "../../packages/contract/src/machine-api.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
@@ -2122,4 +2124,83 @@ test("publishOutboxArtifacts preserves outbox files modified while publication i
 	assert.equal(uploadedBody, "v1-content");
 	assert.equal(existsSync(outFile), true);
 	assert.equal(readFileSync(outFile, "utf8"), "v2-updated-while-uploading");
+});
+
+test("publishOutboxArtifacts sends stable idempotency key and run epoch across retries", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const runId = newId.run();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	writeFileSync(join(ws.outboxPath, "deliverable.txt"), "payload");
+
+	const seenKeys: string[] = [];
+	const seenEpochs: string[] = [];
+	let attempts = 0;
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		if (
+			(init?.method ?? "GET") === "POST" &&
+			url.pathname === machinePaths.publishWorkspaceArtifact(workspaceId)
+		) {
+			attempts += 1;
+			const headers = new Headers(init?.headers);
+			seenKeys.push(headers.get(machineIdempotencyKeyHeader) ?? "");
+			seenEpochs.push(headers.get(machineRunEpochHeader) ?? "");
+			if (attempts === 1) {
+				return new Response("transient gateway timeout", { status: 503 });
+			}
+			return Response.json(
+				{
+					artifact: {
+						id: newId.artifact(),
+						lineageKey: "deliverable.txt",
+						name: "deliverable.txt",
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "file",
+							mediaType: "text/plain",
+							bytes: 7,
+							sha256: sha256("payload"),
+						},
+						createdBy: newId.member(),
+						runId,
+						workspaceId,
+					} satisfies RoomArtifact,
+				},
+				{ status: 201 },
+			);
+		}
+		return new Response("not found", { status: 404 });
+	};
+
+	const publishKeys = new Map<string, string>();
+	await assert.rejects(
+		publishOutboxArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			runId,
+			runEpoch: 3,
+			idempotencyKeys: publishKeys,
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+	);
+	const published = await publishOutboxArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		runId,
+		runEpoch: 3,
+		idempotencyKeys: publishKeys,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(published.length, 1);
+	assert.equal(seenKeys.length, 2);
+	assert.ok(seenKeys[0] && seenKeys[0] === seenKeys[1]);
+	assert.deepEqual(seenEpochs, ["3", "3"]);
 });

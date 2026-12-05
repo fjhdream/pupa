@@ -14,6 +14,8 @@ import {
 	type JobArtifactList,
 	MachineToken,
 	machineApi,
+	machineIdempotencyKeyHeader,
+	machineRunEpochHeader,
 	type PublishedWorkspaceArtifact,
 	type UploadedWorkspaceBlob,
 } from "../../../packages/contract/src/machine-api.ts";
@@ -65,8 +67,10 @@ import {
 	tryWithServerWorkspaceLock,
 	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
+	WorkspaceIdempotencyConflictError,
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
+	WorkspaceSyncAbortedError,
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
@@ -707,15 +711,38 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		machineApi.publishWorkspaceArtifact,
-		ownedWorkspace(async (c, _machine, workspace) => {
+		ownedWorkspace(async (c, machine, workspace) => {
 			const rawRun = c.req.header(artifactRunHeader);
 			let runId: RunId | null = null;
+			let runEpoch: number | undefined;
 			if (rawRun !== undefined && rawRun.trim() !== "") {
 				const parsedRun = RunId.safeParse(rawRun.trim());
 				if (!parsedRun.success) {
 					return fail(c, 400, "invalid_request", "Invalid run id header.");
 				}
 				runId = parsedRun.data;
+				const rawEpoch = c.req.header(machineRunEpochHeader);
+				if (rawEpoch !== undefined && rawEpoch.trim() !== "") {
+					const trimmedEpoch = rawEpoch.trim();
+					if (!/^[1-9]\d*$/.test(trimmedEpoch)) {
+						return fail(c, 400, "invalid_request", "Invalid run epoch header.");
+					}
+					runEpoch = Number(trimmedEpoch);
+				}
+			}
+			const rawIdempotency = c.req.header(machineIdempotencyKeyHeader);
+			let idempotencyKey: string | undefined;
+			if (rawIdempotency !== undefined && rawIdempotency.trim() !== "") {
+				const trimmedKey = rawIdempotency.trim();
+				if (trimmedKey.length > 200) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Idempotency key header exceeds 200 characters.",
+					);
+				}
+				idempotencyKey = trimmedKey;
 			}
 			const name = ArtifactName.parse(
 				artifactNameFromHeader(c.req.header(artifactNameHeader)),
@@ -731,26 +758,55 @@ export const workspaceRoutes = (
 					"Artifact exceeds the 100 MB size limit.",
 				);
 			}
-			const artifact = await publishRoomArtifact({
-				store,
-				objectStore,
-				append: (events) =>
-					rooms.withRoom(workspace.deliveryId, (room) => room.append(events)),
-				inTransaction: (work) =>
-					rooms.withRoom(workspace.deliveryId, (room) =>
-						room.transaction(() => work((events) => room.append(events))),
-					),
-				deliveryId: workspace.deliveryId,
-				name,
-				mediaType,
-				bytes,
-				createdBy: workspace.memberId,
-				runId,
-				workspaceId: workspace.id,
-				summary,
-				nowIso: new Date().toISOString(),
-			});
-			return c.json({ artifact } satisfies PublishedWorkspaceArtifact, 201);
+			const assertActive =
+				runId === null
+					? undefined
+					: async () => {
+							const live = await store.durableRun(runId);
+							if (
+								live === undefined ||
+								live.deliveryId !== workspace.deliveryId ||
+								live.agentId !== workspace.memberId ||
+								live.machineId !== machine.id ||
+								live.status === "finished" ||
+								live.cancelRequested ||
+								(runEpoch !== undefined && live.leaseEpoch !== runEpoch)
+							) {
+								throw new WorkspaceSyncAbortedError();
+							}
+						};
+			try {
+				const artifact = await publishRoomArtifact({
+					store,
+					objectStore,
+					append: (events) =>
+						rooms.withRoom(workspace.deliveryId, (room) => room.append(events)),
+					inTransaction: (work) =>
+						rooms.withRoom(workspace.deliveryId, (room) =>
+							room.transaction(() => work((events) => room.append(events))),
+						),
+					assertActive,
+					idempotencyKey,
+					deliveryId: workspace.deliveryId,
+					name,
+					mediaType,
+					bytes,
+					createdBy: workspace.memberId,
+					runId,
+					workspaceId: workspace.id,
+					summary,
+					nowIso: new Date().toISOString(),
+				});
+				return c.json({ artifact } satisfies PublishedWorkspaceArtifact, 201);
+			} catch (error) {
+				if (
+					error instanceof WorkspaceSyncAbortedError ||
+					error instanceof WorkspaceIdempotencyConflictError
+				) {
+					return fail(c, 409, "invalid_request", error.message);
+				}
+				throw error;
+			}
 		}),
 	);
 

@@ -68,6 +68,8 @@ export const ProgramProbe = z
 export type ProgramProbe = z.infer<typeof ProgramProbe>;
 
 export const machineConnectionHeader = "x-pupa-connection";
+export const machineRunEpochHeader = "x-pupa-run-epoch";
+export const machineIdempotencyKeyHeader = "x-pupa-idempotency-key";
 
 export const MachineProgramsReport = z.object({
 	connectionId: MachineConnectionId,

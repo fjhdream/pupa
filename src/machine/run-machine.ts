@@ -740,6 +740,7 @@ export const runMachine = async ({
 							job.workspace.backing.kind === "remote-desk";
 						try {
 							if (doPublishOutbox) {
+								const publishKeys = new Map<string, string>();
 								await withSyncRetry(
 									() =>
 										publishOutboxArtifacts({
@@ -747,6 +748,8 @@ export const runMachine = async ({
 											token,
 											workspaceId: job.workspace.id,
 											runId: job.runId,
+											runEpoch: job.epoch,
+											idempotencyKeys: publishKeys,
 											executionWs,
 											signal: jobSignal,
 										}),

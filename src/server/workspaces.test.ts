@@ -14,7 +14,9 @@ import { newId } from "../../packages/contract/src/ids.ts";
 import {
 	JobArtifactList,
 	MachinePullResponse,
+	machineIdempotencyKeyHeader,
 	machinePaths,
+	machineRunEpochHeader,
 	PublishedWorkspaceArtifact,
 	UploadedWorkspaceBlob,
 } from "../../packages/contract/src/machine-api.ts";
@@ -470,10 +472,11 @@ test("machine mounts, workspace policy, blob/manifest CAS, machine artifacts, an
 	assert.equal(manifest1.revision, 1);
 	assert.deepEqual(manifest1.files, files);
 
-	// Machine publishes artifact, lists it, and downloads it
+	// Machine artifact publish with a non-existent runId must be fenced (409),
+	// while standalone manual sync publication (no runId) succeeds.
 	const clipBytes = Buffer.from("rendered-audio-track", "utf8");
 	const fakeRunId = newId.run();
-	const pubArtifact = await pupa.app.request(
+	const fencedArtifact = await pupa.app.request(
 		machinePaths.publishWorkspaceArtifact(workspaceId),
 		{
 			method: "POST",
@@ -485,12 +488,25 @@ test("machine mounts, workspace policy, blob/manifest CAS, machine artifacts, an
 			body: clipBytes,
 		},
 	);
+	assert.equal(fencedArtifact.status, 409);
+
+	const pubArtifact = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "audio/mpeg",
+				[artifactNameHeader]: encodeURIComponent("audio/mix.mp3"),
+			}),
+			body: clipBytes,
+		},
+	);
 	assert.equal(pubArtifact.status, 201);
 	const { artifact: published } = PublishedWorkspaceArtifact.parse(
 		await json(pubArtifact),
 	);
 	assert.equal(published.name, "audio/mix.mp3");
-	assert.equal(published.runId, fakeRunId);
+	assert.equal(published.runId, null);
 	assert.equal(published.workspaceId, workspaceId);
 
 	const listedArtifacts = await pupa.app.request(
@@ -1427,4 +1443,185 @@ test("publishRoomArtifact rolls back metadata and object on append failure, and 
 		(await store.workspace(workspaceId))?.manifest.map((entry) => entry.path),
 		["newer.txt"],
 	);
+});
+
+test("machine artifact publication fences stale epochs/cancelled runs and handles idempotent retries without clobbering newer versions", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Machine artifact fence and idempotency",
+	});
+	const created = await createMachine(ana.client, "Fenced Laptop");
+	const machineHeaders = (extra: Record<string, string> = {}) => ({
+		authorization: `Bearer ${created.token}`,
+		[contractHeader]: String(contractVersion.machine),
+		...extra,
+	});
+	const conn = newId.machineConnection();
+	assert.equal(
+		(
+			await pupa.app.request(machinePaths.heartbeat, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn,
+					register: true,
+					contractVersion: String(contractVersion.machine),
+					programs: readyReport(),
+					runs: [],
+				}),
+			})
+		).status,
+		200,
+	);
+
+	const addRes = await ana.client.post(paths.agents(delivery.id), {
+		handle: "pub-bot",
+		displayName: "Pub Bot",
+		runner: "claude-code",
+		model: "claude-sonnet-5-5",
+		host: {
+			kind: "machine",
+			machineId: created.machine.id,
+			acceptsRoomCommands: true,
+		},
+		workspace: { backing: { kind: "remote-desk" }, syncMode: "manual" },
+	});
+	assert.equal(addRes.status, 201);
+	const { memberId } = AddAgentResponse.parse(await json(addRes));
+
+	await say(ana.client, delivery.id, "@pub-bot publish report");
+	const pull = MachinePullResponse.parse(
+		await json(
+			await pupa.app.request(machinePaths.pull, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn,
+					freeSlots: 1,
+					waitMs: 5_000,
+				}),
+			}),
+		),
+	);
+	assert.equal(pull.jobs.length, 1);
+	const job = pull.jobs[0];
+	assert.ok(job);
+	const workspaceId = job.workspace.id;
+	const epoch = job.epoch ?? 1;
+
+	// Wrong epoch must be fenced (409).
+	const staleEpochRes = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "text/plain",
+				[artifactNameHeader]: encodeURIComponent("report.txt"),
+				[artifactRunHeader]: job.runId,
+				[machineRunEpochHeader]: String(epoch + 1),
+				[machineIdempotencyKeyHeader]: "stale-epoch-key",
+			}),
+			body: Buffer.from("stale-epoch-payload", "utf8"),
+		},
+	);
+	assert.equal(staleEpochRes.status, 409);
+
+	// Matching active run + epoch publishes v1.
+	const v1Key = "run-v1-idempotency-key";
+	const v1Res = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "text/plain",
+				[artifactNameHeader]: encodeURIComponent("report.txt"),
+				[artifactRunHeader]: job.runId,
+				[machineRunEpochHeader]: String(epoch),
+				[machineIdempotencyKeyHeader]: v1Key,
+			}),
+			body: Buffer.from("v1-payload", "utf8"),
+		},
+	);
+	assert.equal(v1Res.status, 201);
+	const v1 = PublishedWorkspaceArtifact.parse(await json(v1Res)).artifact;
+	assert.equal(v1.version, 1);
+	assert.equal(v1.runId, job.runId);
+
+	// Human uploads v2 for the same filename before the machine retries its lost v1 response.
+	const v2Upload = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "text/plain",
+			[artifactNameHeader]: encodeURIComponent("report.txt"),
+		},
+		body: Buffer.from("v2-human-update", "utf8"),
+	});
+	assert.equal(v2Upload.status, 201);
+	const v2 = UploadedArtifact.parse(await json(v2Upload)).artifact;
+	assert.equal(v2.version, 2);
+
+	// Retrying v1 with the same idempotency key returns the already-committed v1
+	// without minting v3 or overriding v2 as latest.
+	const retryRes = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "text/plain",
+				[artifactNameHeader]: encodeURIComponent("report.txt"),
+				[artifactRunHeader]: job.runId,
+				[machineRunEpochHeader]: String(epoch),
+				[machineIdempotencyKeyHeader]: v1Key,
+			}),
+			body: Buffer.from("v1-payload", "utf8"),
+		},
+	);
+	assert.equal(retryRes.status, 201);
+	const retried = PublishedWorkspaceArtifact.parse(
+		await json(retryRes),
+	).artifact;
+	assert.equal(retried.id, v1.id);
+	assert.equal(retried.version, 1);
+
+	const latestList = JobArtifactList.parse(
+		await json(
+			await pupa.app.request(machinePaths.workspaceArtifacts(workspaceId), {
+				headers: machineHeaders(),
+			}),
+		),
+	);
+	assert.deepEqual(
+		latestList.artifacts.map((item) => [item.id, item.version]),
+		[[v2.id, 2]],
+	);
+
+	// Cancelling the run must fence any new publication from that run (409).
+	const cancelRes = await ana.client.post(
+		paths.cancelRun(delivery.id, job.runId),
+		{},
+	);
+	assert.equal(cancelRes.status, 202);
+	const afterCancelRes = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "text/plain",
+				[artifactNameHeader]: encodeURIComponent("late.txt"),
+				[artifactRunHeader]: job.runId,
+				[machineRunEpochHeader]: String(epoch),
+				[machineIdempotencyKeyHeader]: "after-cancel-key",
+			}),
+			body: Buffer.from("should-be-fenced", "utf8"),
+		},
+	);
+	assert.equal(afterCancelRes.status, 409);
+
+	// Suppress unused memberId warning while keeping assertion meaningful.
+	assert.ok(memberId);
 });
