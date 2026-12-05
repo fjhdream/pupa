@@ -205,7 +205,8 @@ export type WorkspaceScanTruncation = {
 		| "file-too-large"
 		| "too-many-files"
 		| "total-bytes-exceeded"
-		| "unreadable";
+		| "unreadable"
+		| "invalid-path";
 	path: string;
 };
 
@@ -387,7 +388,10 @@ export const scanWorkspaceFilesChecked = (
 				continue;
 			}
 			const parsedName = ArtifactName.safeParse(relPath);
-			if (!parsedName.success || parsedName.data !== relPath) continue;
+			if (!parsedName.success || parsedName.data !== relPath) {
+				truncated ??= { reason: "invalid-path", path: relPath };
+				continue;
+			}
 			const remaining = Math.min(maxBytes, maxTotalBytes - totalBytes);
 			const hashed = hashRegularFile(absPath, remaining);
 			if (hashed.kind === "skip") continue;
@@ -428,8 +432,13 @@ export const scanWorkspaceFiles = (
 	options?: WorkspaceScanOptions,
 ): LocalWorkspaceFile[] => scanWorkspaceFilesChecked(rootPath, options).files;
 
+export const scanOutboxFilesChecked = (
+	outboxPath: string,
+): { files: LocalWorkspaceFile[]; truncated: WorkspaceScanTruncation | null } =>
+	scanWorkspaceFilesChecked(outboxPath, { ignoreTopLevel: [] });
+
 export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
-	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });
+	scanOutboxFilesChecked(outboxPath).files;
 
 const maxPathSegmentBytes = 255;
 const maxDisambiguatedExtChars = 24;

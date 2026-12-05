@@ -773,6 +773,8 @@ export const runMachine = async ({
 												token,
 												workspaceId: job.workspace.id,
 												executionWs,
+												runId: job.runId,
+												runEpoch: job.epoch,
 												expectedRevision: job.workspace.remoteRevision,
 												signal: jobSignal,
 											}),

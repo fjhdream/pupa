@@ -71,6 +71,7 @@ import {
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
+	WorkspaceUnsafeDestinationError,
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
@@ -415,6 +416,9 @@ export const workspaceRoutes = (
 									if (error instanceof WorkspaceBlobUnavailableError) {
 										return fail(c, 503, "internal", error.message);
 									}
+									if (error instanceof WorkspaceUnsafeDestinationError) {
+										return fail(c, 409, "invalid_request", error.message);
+									}
 									throw error;
 								}
 							}
@@ -520,10 +524,68 @@ export const workspaceRoutes = (
 		),
 	);
 
+	const parseRunFenceHeaders = (
+		c: Context,
+	):
+		| { ok: true; runId: RunId | null; runEpoch: number | undefined }
+		| { ok: false; response: Response } => {
+		const rawRun = c.req.header(artifactRunHeader);
+		if (rawRun === undefined || rawRun.trim() === "") {
+			return { ok: true, runId: null, runEpoch: undefined };
+		}
+		const parsedRun = RunId.safeParse(rawRun.trim());
+		if (!parsedRun.success) {
+			return {
+				ok: false,
+				response: fail(c, 400, "invalid_request", "Invalid run id header."),
+			};
+		}
+		const rawEpoch = c.req.header(machineRunEpochHeader);
+		let runEpoch: number | undefined;
+		if (rawEpoch !== undefined && rawEpoch.trim() !== "") {
+			const trimmedEpoch = rawEpoch.trim();
+			if (!/^[1-9]\d*$/.test(trimmedEpoch)) {
+				return {
+					ok: false,
+					response: fail(
+						c,
+						400,
+						"invalid_request",
+						"Invalid run epoch header.",
+					),
+				};
+			}
+			runEpoch = Number(trimmedEpoch);
+		}
+		return { ok: true, runId: parsedRun.data, runEpoch };
+	};
+
+	const assertMachineRunActive = async (
+		machine: MachineRecord,
+		workspace: WorkspaceRecord,
+		runId: RunId,
+		runEpoch: number | undefined,
+	) => {
+		const live = await store.durableRun(runId);
+		if (
+			live === undefined ||
+			live.deliveryId !== workspace.deliveryId ||
+			live.agentId !== workspace.memberId ||
+			live.machineId !== machine.id ||
+			live.status === "finished" ||
+			live.cancelRequested ||
+			(runEpoch !== undefined && live.leaseEpoch !== runEpoch)
+		) {
+			throw new WorkspaceSyncAbortedError();
+		}
+	};
+
 	mount(
 		app,
 		machineApi.commitWorkspaceManifest,
-		ownedWorkspace(async (c, _machine, workspace) => {
+		ownedWorkspace(async (c, machine, workspace) => {
+			const fence = parseRunFenceHeaders(c);
+			if (!fence.ok) return fence.response;
 			const body = await parseBody(c, CommitWorkspaceManifestRequest);
 			if (!body.ok) return body.response;
 			const totalBytes = body.value.files.reduce(
@@ -538,41 +600,62 @@ export const workspaceRoutes = (
 					"Workspace total size exceeds limit.",
 				);
 			}
-			const committed = await store.commitWorkspaceManifest({
-				id: workspace.id,
-				expectedRevision: body.value.expectedRevision,
-				files: body.value.files,
-				syncedAt: new Date().toISOString(),
-			});
-			if (!committed.ok) {
-				if (committed.kind === "not-found") return notFound(c);
-				return fail(
-					c,
-					409,
-					"invalid_request",
-					`Workspace manifest conflict: expected revision ${body.value.expectedRevision}, current revision is ${committed.currentRevision ?? 0}.`,
+			try {
+				const outcome = await rooms.withRoom(workspace.deliveryId, (room) =>
+					room.transaction(async () => {
+						if (fence.runId !== null) {
+							await assertMachineRunActive(
+								machine,
+								workspace,
+								fence.runId,
+								fence.runEpoch,
+							);
+						}
+						const committed = await store.commitWorkspaceManifest({
+							id: workspace.id,
+							expectedRevision: body.value.expectedRevision,
+							files: body.value.files,
+							syncedAt: new Date().toISOString(),
+						});
+						if (!committed.ok) return committed;
+						const updated = committed.workspace;
+						await room.append([
+							{
+								kind: "workspace.updated",
+								workspaceId: updated.id,
+								memberId: updated.memberId,
+								backing: updated.backing,
+								syncMode: updated.syncMode,
+								remoteRevision: updated.remoteRevision,
+								lastSyncedAt: updated.lastSyncedAt,
+							},
+						]);
+						return committed;
+					}),
 				);
+				if (outcome === undefined) return notFound(c);
+				if (!outcome.ok) {
+					if (outcome.kind === "not-found") return notFound(c);
+					return fail(
+						c,
+						409,
+						"invalid_request",
+						`Workspace manifest conflict: expected revision ${body.value.expectedRevision}, current revision is ${outcome.currentRevision ?? 0}.`,
+					);
+				}
+				const updated = outcome.workspace;
+				return c.json({
+					workspaceId: updated.id,
+					revision: updated.remoteRevision,
+					files: [...updated.manifest],
+					updatedAt: updated.updatedAt,
+				} satisfies WorkspaceManifest);
+			} catch (error) {
+				if (error instanceof WorkspaceSyncAbortedError) {
+					return fail(c, 409, "invalid_request", error.message);
+				}
+				throw error;
 			}
-			const updated = committed.workspace;
-			await rooms.withRoom(updated.deliveryId, (room) =>
-				room.append([
-					{
-						kind: "workspace.updated",
-						workspaceId: updated.id,
-						memberId: updated.memberId,
-						backing: updated.backing,
-						syncMode: updated.syncMode,
-						remoteRevision: updated.remoteRevision,
-						lastSyncedAt: updated.lastSyncedAt,
-					},
-				]),
-			);
-			return c.json({
-				workspaceId: updated.id,
-				revision: updated.remoteRevision,
-				files: [...updated.manifest],
-				updatedAt: updated.updatedAt,
-			} satisfies WorkspaceManifest);
 		}),
 	);
 
@@ -712,24 +795,9 @@ export const workspaceRoutes = (
 		app,
 		machineApi.publishWorkspaceArtifact,
 		ownedWorkspace(async (c, machine, workspace) => {
-			const rawRun = c.req.header(artifactRunHeader);
-			let runId: RunId | null = null;
-			let runEpoch: number | undefined;
-			if (rawRun !== undefined && rawRun.trim() !== "") {
-				const parsedRun = RunId.safeParse(rawRun.trim());
-				if (!parsedRun.success) {
-					return fail(c, 400, "invalid_request", "Invalid run id header.");
-				}
-				runId = parsedRun.data;
-				const rawEpoch = c.req.header(machineRunEpochHeader);
-				if (rawEpoch !== undefined && rawEpoch.trim() !== "") {
-					const trimmedEpoch = rawEpoch.trim();
-					if (!/^[1-9]\d*$/.test(trimmedEpoch)) {
-						return fail(c, 400, "invalid_request", "Invalid run epoch header.");
-					}
-					runEpoch = Number(trimmedEpoch);
-				}
-			}
+			const fence = parseRunFenceHeaders(c);
+			if (!fence.ok) return fence.response;
+			const { runId, runEpoch } = fence;
 			const rawIdempotency = c.req.header(machineIdempotencyKeyHeader);
 			let idempotencyKey: string | undefined;
 			if (rawIdempotency !== undefined && rawIdempotency.trim() !== "") {
@@ -761,20 +829,7 @@ export const workspaceRoutes = (
 			const assertActive =
 				runId === null
 					? undefined
-					: async () => {
-							const live = await store.durableRun(runId);
-							if (
-								live === undefined ||
-								live.deliveryId !== workspace.deliveryId ||
-								live.agentId !== workspace.memberId ||
-								live.machineId !== machine.id ||
-								live.status === "finished" ||
-								live.cancelRequested ||
-								(runEpoch !== undefined && live.leaseEpoch !== runEpoch)
-							) {
-								throw new WorkspaceSyncAbortedError();
-							}
-						};
+					: () => assertMachineRunActive(machine, workspace, runId, runEpoch);
 			try {
 				const artifact = await publishRoomArtifact({
 					store,

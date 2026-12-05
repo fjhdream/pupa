@@ -2203,4 +2203,32 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 	assert.equal(seenKeys.length, 2);
 	assert.ok(seenKeys[0] && seenKeys[0] === seenKeys[1]);
 	assert.deepEqual(seenEpochs, ["3", "3"]);
+
+	// Paths longer than 160 chars must fail both pushRemoteDesk and
+	// publishOutboxArtifacts with WorkspaceScanLimitError (invalid-path).
+	const deepRel = join("d".repeat(60), "e".repeat(60), "f".repeat(60));
+	mkdirSync(join(ws.outboxPath, deepRel), { recursive: true });
+	writeFileSync(join(ws.outboxPath, deepRel, "nested.txt"), "x");
+	await assert.rejects(
+		publishOutboxArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+		WorkspaceScanLimitError,
+	);
+	mkdirSync(join(ws.rootPath, deepRel), { recursive: true });
+	writeFileSync(join(ws.rootPath, deepRel, "nested.txt"), "x");
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+		WorkspaceScanLimitError,
+	);
 });

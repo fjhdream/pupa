@@ -21,7 +21,9 @@ import {
 	parseSyncDirective,
 	resolveArtifactStagingPaths,
 	scanOutboxFiles,
+	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
+	scanWorkspaceFilesChecked,
 } from "./workspace.ts";
 
 const dirs: string[] = [];
@@ -454,6 +456,23 @@ test("scanOutboxFiles and scanWorkspaceFiles reject symlinked scan roots", () =>
 
 	assert.deepEqual(scanOutboxFiles(ws.outboxPath), []);
 	assert.deepEqual(scanWorkspaceFiles(ws.outboxPath), []);
+});
+
+test("scanWorkspaceFilesChecked and scanOutboxFilesChecked report paths exceeding 160 chars as truncated", () => {
+	const base = tempDir();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ rootPath: join(base, "long-paths") }),
+	);
+	const deepDir = join("a".repeat(60), "b".repeat(60), "c".repeat(60));
+	mkdirSync(join(ws.rootPath, deepDir), { recursive: true });
+	writeFileSync(join(ws.rootPath, deepDir, "file.txt"), "too-deep");
+	const deskScan = scanWorkspaceFilesChecked(ws.rootPath);
+	assert.equal(deskScan.truncated?.reason, "invalid-path");
+
+	mkdirSync(join(ws.outboxPath, deepDir), { recursive: true });
+	writeFileSync(join(ws.outboxPath, deepDir, "out.txt"), "too-deep");
+	const outboxScan = scanOutboxFilesChecked(ws.outboxPath);
+	assert.equal(outboxScan.truncated?.reason, "invalid-path");
 });
 
 test("resolveArtifactStagingPaths disambiguates simultaneous prefix and duplicate name conflicts", () => {

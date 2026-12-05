@@ -66,7 +66,7 @@ import {
 	executionWorkspace,
 	type LocalWorkspaceFile,
 	resolveArtifactStagingPaths,
-	scanOutboxFiles,
+	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
 	WorkspaceScanLimitError,
@@ -707,6 +707,8 @@ export const pushRemoteDesk = async ({
 	token,
 	workspaceId,
 	executionWs,
+	runId,
+	runEpoch,
 	expectedRevision: _expectedRevision,
 	scanOptions,
 	signal,
@@ -716,6 +718,8 @@ export const pushRemoteDesk = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	executionWs: ExecutionWorkspace;
+	runId?: RunId;
+	runEpoch?: number;
 	expectedRevision?: number;
 	scanOptions?: WorkspaceScanOptions;
 	signal?: AbortSignal;
@@ -815,6 +819,10 @@ export const pushRemoteDesk = async ({
 			method: "POST",
 			headers: machineHeaders(token, {
 				"content-type": "application/json",
+				...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
+				...(runId !== undefined && runEpoch !== undefined
+					? { [machineRunEpochHeader]: String(runEpoch) }
+					: {}),
 			}),
 			body: JSON.stringify({
 				expectedRevision: remote.revision,
@@ -1021,7 +1029,11 @@ export const publishOutboxArtifacts = async ({
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<RoomArtifact[]> => {
-	const files = scanOutboxFiles(executionWs.outboxPath);
+	const scannedOutbox = scanOutboxFilesChecked(executionWs.outboxPath);
+	if (scannedOutbox.truncated !== null) {
+		throw new WorkspaceScanLimitError(scannedOutbox.truncated);
+	}
+	const files = scannedOutbox.files;
 	const published: RoomArtifact[] = [];
 
 	for (const file of files) {

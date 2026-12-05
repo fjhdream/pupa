@@ -44,7 +44,7 @@ import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
 	resolveArtifactStagingPaths,
-	scanOutboxFiles,
+	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
 	WorkspaceScanLimitError,
@@ -115,6 +115,16 @@ export class WorkspaceIdempotencyConflictError extends Error {
 	constructor() {
 		super(
 			"Artifact idempotency key was already committed with different content or path.",
+		);
+	}
+}
+
+export class WorkspaceUnsafeDestinationError extends Error {
+	override name = "WorkspaceUnsafeDestinationError";
+
+	constructor(path: string) {
+		super(
+			`Cannot restore workspace path "${path}": destination is a symlink, directory conflict, or outside workspace.`,
 		);
 	}
 }
@@ -677,7 +687,9 @@ export const pullServerWorkspace = async ({
 				if (existing !== undefined && existing.sha256 === entry.sha256)
 					continue;
 				const dest = safePathWithin(executionWs.rootPath, entry.path);
-				if (dest === undefined) continue;
+				if (dest === undefined) {
+					throw new WorkspaceUnsafeDestinationError(entry.path);
+				}
 				const blob = await objectStore.readObject(
 					objectStore.workspaceBlobKey(workspace.id, entry.sha256),
 				);
@@ -719,7 +731,9 @@ export const pullServerWorkspace = async ({
 			)) {
 				assertSyncNotAborted(signal);
 				const dest = safePathWithin(executionWs.inboxPath, stagePath);
-				if (dest === undefined) continue;
+				if (dest === undefined) {
+					throw new WorkspaceUnsafeDestinationError(stagePath);
+				}
 				const bytes = await objectStore.readObject(row.objectKey);
 				assertSyncNotAborted(signal);
 				if (bytes === undefined) {
@@ -791,7 +805,11 @@ export const publishOutboxAndPushServerWorkspace = async ({
 
 		const published: RoomArtifact[] = [];
 		if (publishOutbox) {
-			const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
+			const scannedOutbox = scanOutboxFilesChecked(executionWs.outboxPath);
+			if (scannedOutbox.truncated !== null) {
+				throw new WorkspaceScanLimitError(scannedOutbox.truncated);
+			}
+			const outboxFiles = scannedOutbox.files;
 			for (const file of outboxFiles) {
 				assertSyncNotAborted(signal);
 				const before = readRegularFileSnapshot(

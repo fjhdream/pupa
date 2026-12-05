@@ -57,6 +57,7 @@ import {
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
+	WorkspaceUnsafeDestinationError,
 } from "./server-workspace.ts";
 import { defaultOrgId } from "./store.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
@@ -631,7 +632,7 @@ test("server workspace pull rejects symlinked ancestor directories planted by an
 		paths.syncWorkspace(delivery.id, workspaceId),
 		{ direction: "pull" },
 	);
-	assert.equal(syncRes.status, 200);
+	assert.equal(syncRes.status, 409);
 	assert.equal(
 		existsSync(join(outsideDir, "note.txt")),
 		false,
@@ -1443,6 +1444,34 @@ test("publishRoomArtifact rolls back metadata and object on append failure, and 
 		(await store.workspace(workspaceId))?.manifest.map((entry) => entry.path),
 		["newer.txt"],
 	);
+
+	// An untracked local directory colliding with a required manifest file path
+	// must fail pullServerWorkspace before writing synced-manifest.json.
+	await objectStore.putObject(
+		objectStore.workspaceBlobKey(workspaceId, newerSha),
+		newerBlob,
+		"text/plain",
+	);
+	const conflictRoot = join(dir, "dir-conflict-worker", workspaceId);
+	const conflictWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: conflictRoot,
+	});
+	mkdirSync(join(conflictWs.rootPath, "newer.txt"), { recursive: true });
+	writeFileSync(join(conflictWs.rootPath, "newer.txt", "nested.txt"), "local");
+	await assert.rejects(
+		pullServerWorkspace({
+			store,
+			objectStore,
+			workspace: currentWs,
+			executionWs: conflictWs,
+		}),
+		WorkspaceUnsafeDestinationError,
+	);
+	assert.equal(
+		existsSync(join(conflictWs.scratchDir, "synced-manifest.json")),
+		false,
+	);
 });
 
 test("machine artifact publication fences stale epochs/cancelled runs and handles idempotent retries without clobbering newer versions", async (t) => {
@@ -1600,7 +1629,7 @@ test("machine artifact publication fences stale epochs/cancelled runs and handle
 		[[v2.id, 2]],
 	);
 
-	// Cancelling the run must fence any new publication from that run (409).
+	// Cancelling the run must fence any new publication and manifest commit from that run (409).
 	const cancelRes = await ana.client.post(
 		paths.cancelRun(delivery.id, job.runId),
 		{},
@@ -1621,6 +1650,31 @@ test("machine artifact publication fences stale epochs/cancelled runs and handle
 		},
 	);
 	assert.equal(afterCancelRes.status, 409);
+
+	const staleManifestRes = await pupa.app.request(
+		machinePaths.commitWorkspaceManifest(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "application/json",
+				[artifactRunHeader]: job.runId,
+				[machineRunEpochHeader]: String(epoch),
+			}),
+			body: JSON.stringify({ expectedRevision: 0, files: [] }),
+		},
+	);
+	assert.equal(staleManifestRes.status, 409);
+
+	// Standalone manual manifest commit (without runId) remains allowed.
+	const manualManifestRes = await pupa.app.request(
+		machinePaths.commitWorkspaceManifest(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({ "content-type": "application/json" }),
+			body: JSON.stringify({ expectedRevision: 0, files: [] }),
+		},
+	);
+	assert.equal(manualManifestRes.status, 200);
 
 	// Suppress unused memberId warning while keeping assertion meaningful.
 	assert.ok(memberId);
