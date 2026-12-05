@@ -431,17 +431,35 @@ export const scanWorkspaceFiles = (
 export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
 	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });
 
-const sliceUtf16Safe = (value: string, maxUnits: number): string => {
-	if (maxUnits <= 0) return "";
+const maxPathSegmentBytes = 255;
+const maxDisambiguatedExtChars = 24;
+const maxDisambiguatedExtBytes = 48;
+
+const utf8Bytes = (value: string): number => Buffer.byteLength(value, "utf8");
+
+const hasOversizedSegment = (relPath: string): boolean =>
+	relPath
+		.split("/")
+		.some((segment) => utf8Bytes(segment) > maxPathSegmentBytes);
+
+const sliceUtf8Safe = (
+	value: string,
+	maxUnits: number,
+	maxBytes: number,
+): string => {
+	if (maxUnits <= 0 || maxBytes <= 0) return "";
 	let out = "";
+	let bytes = 0;
 	for (const char of value) {
-		if (out.length + char.length > maxUnits) break;
+		const charBytes = utf8Bytes(char);
+		if (out.length + char.length > maxUnits || bytes + charBytes > maxBytes) {
+			break;
+		}
 		out += char;
+		bytes += charBytes;
 	}
 	return out;
 };
-
-const maxDisambiguatedExtChars = 24;
 
 const disambiguateArtifactPath = (
 	name: ArtifactName,
@@ -452,7 +470,11 @@ const disambiguateArtifactPath = (
 	const base = slash === -1 ? name : name.slice(slash + 1);
 	const dot = base.lastIndexOf(".");
 	const rawExt = dot > 0 ? base.slice(dot) : "";
-	const ext = rawExt.length <= maxDisambiguatedExtChars ? rawExt : "";
+	const ext =
+		rawExt.length <= maxDisambiguatedExtChars &&
+		utf8Bytes(rawExt) <= maxDisambiguatedExtBytes
+			? rawExt
+			: "";
 	const stem = ext !== "" ? base.slice(0, dot) : base;
 
 	const tryFormat = (
@@ -461,13 +483,18 @@ const disambiguateArtifactPath = (
 		tag: string,
 		extension: string,
 	): ArtifactName | undefined => {
-		const budget =
+		if (prefix !== "" && hasOversizedSegment(prefix.slice(0, -1))) {
+			return undefined;
+		}
+		const charBudget =
 			artifactLimits.maxNameChars -
 			prefix.length -
 			tag.length -
 			extension.length;
-		if (budget < 1) return undefined;
-		const trimmed = sliceUtf16Safe(stemSource, budget);
+		const byteBudget =
+			maxPathSegmentBytes - utf8Bytes(tag) - utf8Bytes(extension);
+		if (charBudget < 1 || byteBudget < 1) return undefined;
+		const trimmed = sliceUtf8Safe(stemSource, charBudget, byteBudget);
 		const safeStem =
 			(prefix === "" ? trimmed.trimStart() : trimmed).trim() === ""
 				? "f"
@@ -475,14 +502,19 @@ const disambiguateArtifactPath = (
 					? trimmed.trimStart()
 					: trimmed;
 		const candidate = `${prefix}${safeStem}${tag}${extension}`;
-		if (candidate.length > artifactLimits.maxNameChars) return undefined;
+		if (
+			candidate.length > artifactLimits.maxNameChars ||
+			hasOversizedSegment(candidate)
+		) {
+			return undefined;
+		}
 		const parsed = ArtifactName.safeParse(candidate);
 		return parsed.success && parsed.data === candidate
 			? parsed.data
 			: undefined;
 	};
 
-	// 1. Preserve directory and bounded extension when they fit within maxNameChars.
+	// 1. Preserve directory and bounded extension when they fit within char and byte limits.
 	const withDirAndExt = tryFormat(dir, stem, suffix, ext);
 	if (withDirAndExt !== undefined) return withDirAndExt;
 
@@ -498,7 +530,7 @@ const disambiguateArtifactPath = (
 	const flatNoExt = tryFormat("", base, suffix, "");
 	if (flatNoExt !== undefined) return flatNoExt;
 
-	// 4. Last-resort bounded hash tag if the suffix itself exceeds maxNameChars.
+	// 4. Last-resort bounded hash tag if the suffix itself exceeds limits.
 	const shortHash = createHash("sha256")
 		.update(`${name}\0${suffix}`)
 		.digest("hex")
@@ -507,8 +539,8 @@ const disambiguateArtifactPath = (
 };
 
 // Resolves inbox staging paths for a set of artifacts so simultaneous
-// prefix conflicts (e.g. "foo" alongside "foo/bar") or multi-version pulls of
-// the same lineage never block room synchronization.
+// prefix conflicts (e.g. "foo" alongside "foo/bar"), multi-version pulls of
+// the same lineage, or >255-byte UTF-8 segments never block room synchronization.
 export const resolveArtifactStagingPaths = <
 	T extends { id: ArtifactId; name: ArtifactName; version: number },
 >(
@@ -529,7 +561,8 @@ export const resolveArtifactStagingPaths = <
 		const conflicts =
 			(nameCounts.get(artifact.name) ?? 0) > 1 ||
 			dirPrefixes.has(artifact.name) ||
-			used.has(artifact.name);
+			used.has(artifact.name) ||
+			hasOversizedSegment(artifact.name);
 		let stagePath = artifact.name;
 		if (conflicts) {
 			let attempt = 0;

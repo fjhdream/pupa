@@ -228,10 +228,9 @@ export const resolveExecutionWorkspace = ({
 	const mount = mounts.find(
 		(candidate) => candidate.name === backing.mountName,
 	);
-	if (
-		mount === undefined ||
-		realExistingDirectory(mount.rootPath) === undefined
-	) {
+	const canonicalMountRoot =
+		mount === undefined ? undefined : realExistingDirectory(mount.rootPath);
+	if (mount === undefined || canonicalMountRoot === undefined) {
 		return {
 			ok: false,
 			detail: `本机挂载 ${backing.mountName} 不可用，请检查启动参数 --mount。`,
@@ -241,10 +240,36 @@ export const resolveExecutionWorkspace = ({
 		ok: true,
 		workspace: executionWorkspace({
 			id: workspaceId,
-			rootPath: mount.rootPath,
-			redactRoots: [mount.rootPath, rootBase],
+			rootPath: canonicalMountRoot,
+			redactRoots: [canonicalMountRoot, mount.rootPath, rootBase],
 		}),
 	};
+};
+
+// Serializes concurrent machine runs and standalone sync tasks by the
+// canonical resolved workspace directory so distinct agents (and mount aliases)
+// pointing at the same host-mount directory never clobber each other's inbox or
+// outbox.
+export const workspaceLockKey = ({
+	workspaceId,
+	backing,
+	workspacesRoot,
+	mounts,
+}: {
+	workspaceId: WorkspaceId;
+	backing: WorkspaceBacking;
+	workspacesRoot: string;
+	mounts: readonly DeclaredMount[];
+}): string => {
+	const resolved = resolveExecutionWorkspace({
+		workspaceId,
+		backing,
+		workspacesRoot,
+		mounts,
+	});
+	if (!resolved.ok) return `workspace:${workspaceId}`;
+	const canonical = realExistingDirectory(resolved.workspace.rootPath);
+	return canonical ?? resolve(resolved.workspace.rootPath);
 };
 
 const machineHeaders = (

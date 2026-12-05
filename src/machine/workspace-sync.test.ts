@@ -58,6 +58,7 @@ import {
 	resolveExecutionWorkspace,
 	stageRoomArtifacts,
 	WorkspaceDeskNotInitializedError,
+	workspaceLockKey,
 } from "./workspace-sync.ts";
 
 const dirs: string[] = [];
@@ -1881,4 +1882,186 @@ test("pushRemoteDesk and executeSyncTask(push) reject uninitialized local remote
 		WorkspaceDeskNotInitializedError,
 	);
 	assert.equal(commitAttempts, 0);
+});
+
+test("workspaceLockKey and runMachine serialize distinct workspaces sharing one canonical host mount", async () => {
+	const root = tempDir();
+	const realMountDir = join(root, "shared-mount");
+	mkdirSync(realMountDir, { recursive: true });
+	const aliasMountDir = join(root, "alias-link");
+	symlinkSync(realMountDir, aliasMountDir);
+
+	const mounts = [
+		{
+			name: MountName.parse("shared"),
+			label: "Shared",
+			rootPath: realMountDir,
+		},
+		{
+			name: MountName.parse("shared-alias"),
+			label: "Alias",
+			rootPath: aliasMountDir,
+		},
+	];
+	const wsA = newId.workspace();
+	const wsB = newId.workspace();
+	const keyA = workspaceLockKey({
+		workspaceId: wsA,
+		backing: { kind: "host-mount", mountName: MountName.parse("shared") },
+		workspacesRoot: join(root, "ws"),
+		mounts,
+	});
+	const keyB = workspaceLockKey({
+		workspaceId: wsB,
+		backing: { kind: "host-mount", mountName: MountName.parse("shared-alias") },
+		workspacesRoot: join(root, "ws"),
+		mounts,
+	});
+	assert.equal(keyA, keyB);
+
+	// Verify runMachine serializes a job on wsA and a standalone sync on wsB
+	// pointing at the same canonical directory.
+	const deliveryId = newId.delivery();
+	const runA = newId.run();
+	const syncB = newId.workspaceSync();
+	const order: string[] = [];
+	let releaseRunA!: () => void;
+	const runAGate = new Promise<void>((resolve) => {
+		releaseRunA = resolve;
+	});
+	let runAStarted!: () => void;
+	const runAEntered = new Promise<void>((resolve) => {
+		runAStarted = resolve;
+	});
+	let pullCount = 0;
+	let syncCompleted!: () => void;
+	const syncDone = new Promise<void>((resolve) => {
+		syncCompleted = resolve;
+	});
+	let jobFinished!: () => void;
+	const jobDone = new Promise<void>((resolve) => {
+		jobFinished = resolve;
+	});
+
+	const app = new Hono();
+	app.post(machinePaths.heartbeat, async (c) => {
+		const body = (await c.req.json()) as MachineHeartbeatRequest;
+		return c.json({
+			replaced: false,
+			hurry: false,
+			leaseTtlMs: 10_000,
+			keepRunIds: body.runs.map((r) => r.runId),
+			abortRunIds: [],
+		});
+	});
+	app.post(machinePaths.pull, async (c) => {
+		pullCount += 1;
+		if (pullCount === 1) {
+			return c.json({
+				replaced: false,
+				jobs: [
+					{
+						runId: runA,
+						prompt: "run-on-shared-mount",
+						systemPrompt: "",
+						workspace: {
+							id: wsA,
+							backing: {
+								kind: "host-mount",
+								mountName: MountName.parse("shared"),
+							},
+							syncMode: "manual",
+							pullBeforeRun: false,
+							pushAfterRun: false,
+							remoteRevision: 0,
+							artifacts: [],
+						},
+						agent: {
+							runner: "claude-code",
+							model: "claude-haiku-5-5",
+							permissions: defaultClaudePermissions,
+						},
+						epoch: 1,
+					} satisfies MachineJob,
+				],
+				abortRunIds: [],
+				syncTasks: [],
+			});
+		}
+		if (pullCount === 2) {
+			await runAEntered;
+			return c.json({
+				replaced: false,
+				jobs: [],
+				abortRunIds: [],
+				syncTasks: [
+					{
+						syncId: syncB,
+						workspaceId: wsB,
+						deliveryId,
+						backing: {
+							kind: "host-mount",
+							mountName: MountName.parse("shared-alias"),
+						},
+						direction: "pull",
+						remoteRevision: 0,
+						artifacts: [],
+					} satisfies MachineSyncTask,
+				],
+			});
+		}
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		return c.json({
+			replaced: false,
+			jobs: [],
+			abortRunIds: [],
+			syncTasks: [],
+		});
+	});
+	app.post("/api/machine/jobs/:runId/result", async (c) => {
+		jobFinished();
+		return c.json({ ok: true });
+	});
+	app.post("/api/machine/workspace-syncs/:syncId/complete", async (c) => {
+		order.push("syncB:complete");
+		syncCompleted();
+		return c.json({ ok: true });
+	});
+
+	const server = await startMockServer(app);
+	const stop = new AbortController();
+	const machineDone = runMachine({
+		serverUrl: server.url,
+		token,
+		workspacesRoot: join(root, "ws"),
+		childrenDir: join(root, "ws"),
+		mounts,
+		probe: async () => readyReport(),
+		retryDelaysMs: [5, 5],
+		runners: {
+			"claude-code": async () => {
+				order.push("runA:start");
+				runAStarted();
+				await runAGate;
+				order.push("runA:end");
+				return { reply: "done" };
+			},
+		},
+		log: createLogger(() => {}),
+		signal: stop.signal,
+		maxJobs: 4,
+	});
+	try {
+		await runAEntered;
+		// Let pull #2 deliver syncB while runA is still active.
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		assert.deepEqual(order, ["runA:start"]);
+		releaseRunA();
+		await Promise.all([jobDone, syncDone]);
+		assert.deepEqual(order, ["runA:start", "runA:end", "syncB:complete"]);
+	} finally {
+		stop.abort();
+		await machineDone;
+		await server.close();
+	}
 });

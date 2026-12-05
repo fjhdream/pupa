@@ -8,7 +8,6 @@ import {
 	type MachineConnectionId,
 	newId,
 	type RunId,
-	type WorkspaceId,
 	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
@@ -59,6 +58,7 @@ import {
 	sameLocalFiles,
 	stageRoomArtifacts,
 	WorkspaceSyncHttpError,
+	workspaceLockKey,
 } from "./workspace-sync.ts";
 
 const minBackoffMs = 1_000;
@@ -301,7 +301,7 @@ export const runMachine = async ({
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, TrackedJob>();
-	const workspaceLocks = new Map<WorkspaceId, Promise<void>>();
+	const workspaceLocks = new Map<string, Promise<void>>();
 	const activeSyncs = new Set<WorkspaceSyncId>();
 	const settling = new Set<Promise<void>>();
 	const fatalStop = new AbortController();
@@ -491,23 +491,23 @@ export const runMachine = async ({
 	};
 
 	const withWorkspaceLock = async <T>(
-		workspaceId: WorkspaceId,
+		lockKey: string,
 		work: () => Promise<T>,
 	): Promise<T> => {
-		const previous = workspaceLocks.get(workspaceId) ?? Promise.resolve();
+		const previous = workspaceLocks.get(lockKey) ?? Promise.resolve();
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => {
 			release = resolve;
 		});
 		const tail = previous.then(() => gate);
-		workspaceLocks.set(workspaceId, tail);
+		workspaceLocks.set(lockKey, tail);
 		await previous;
 		try {
 			return await work();
 		} finally {
 			release();
-			if (workspaceLocks.get(workspaceId) === tail) {
-				workspaceLocks.delete(workspaceId);
+			if (workspaceLocks.get(lockKey) === tail) {
+				workspaceLocks.delete(lockKey);
 			}
 		}
 	};
@@ -639,8 +639,14 @@ export const runMachine = async ({
 				staged = stageImageFiles(files);
 				stagedDir = staged?.dir;
 			}
+			const lockKey = workspaceLockKey({
+				workspaceId: job.workspace.id,
+				backing: job.workspace.backing,
+				workspacesRoot,
+				mounts,
+			});
 			const result = await withWorkspaceLock(
-				job.workspace.id,
+				lockKey,
 				async (): Promise<MachineResultRequest | undefined> => {
 					if (jobSignal.aborted) return undefined;
 					let beforeDesk: ReturnType<typeof scanWorkspaceFiles> | undefined;
@@ -861,8 +867,14 @@ export const runMachine = async ({
 	const startSyncTask = (task: MachineSyncTask) => {
 		if (activeSyncs.has(task.syncId)) return;
 		activeSyncs.add(task.syncId);
+		const lockKey = workspaceLockKey({
+			workspaceId: task.workspaceId,
+			backing: task.backing,
+			workspacesRoot,
+			mounts,
+		});
 		track(
-			withWorkspaceLock(task.workspaceId, async () => {
+			withWorkspaceLock(lockKey, async () => {
 				if (fatalStop.signal.aborted) return;
 				const outcome = await executeSyncTask({
 					serverUrl,

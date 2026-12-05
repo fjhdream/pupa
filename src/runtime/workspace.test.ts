@@ -528,4 +528,36 @@ test("resolveArtifactStagingPaths bounds disambiguated paths under long director
 	assert.notEqual(byId.get(artLongExt1.id), byId.get(artLongExt2.id));
 	assert.equal(byId.get(artSpaceChild.id), `${leadingSpaceDir}/ f/child`);
 	assert.notEqual(byId.get(artSpacePrefix.id), `${leadingSpaceDir}/ f`);
+
+	// 80 Chinese characters (240 UTF-8 bytes) alongside its /child descendant
+	// and a 100-Chinese-character standalone filename (304 UTF-8 bytes) must
+	// produce staging basenames strictly within the 255-byte Linux NAME_MAX.
+	const cjk80 = "中".repeat(80);
+	const artCjkPrefix = { id: newId.artifact(), name: cjk80, version: 1 };
+	const artCjkChild = {
+		id: newId.artifact(),
+		name: `${cjk80}/child`,
+		version: 1,
+	};
+	const artCjk100 = {
+		id: newId.artifact(),
+		name: `${"文".repeat(100)}.pdf`,
+		version: 1,
+	};
+	const cjkPlan = resolveArtifactStagingPaths([
+		artCjkPrefix,
+		artCjkChild,
+		artCjk100,
+	]);
+	assert.equal(cjkPlan.length, 3);
+	assert.equal(new Set(cjkPlan.map((item) => item.stagePath)).size, 3);
+	for (const { stagePath } of cjkPlan) {
+		assert.ok(stagePath.length <= 160, `exceeded 160 chars: ${stagePath}`);
+		for (const segment of stagePath.split("/")) {
+			assert.ok(
+				Buffer.byteLength(segment, "utf8") <= 255,
+				`segment exceeded 255 UTF-8 bytes (${Buffer.byteLength(segment, "utf8")}): ${segment}`,
+			);
+		}
+	}
 });
