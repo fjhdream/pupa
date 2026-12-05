@@ -398,10 +398,19 @@ const pruneEmptyParents = (filePath: string, stopAtDir: string) => {
 	}
 };
 
-const readRegularFileBytes = (
+type RegularFileSnapshot = {
+	bytes: Uint8Array;
+	sha256: Sha256;
+	dev: number;
+	ino: number;
+	mtimeMs: number;
+	size: number;
+};
+
+const readRegularFileSnapshot = (
 	absPath: string,
 	maxBytes: number,
-): Uint8Array | undefined => {
+): RegularFileSnapshot | undefined => {
 	let fd: number;
 	try {
 		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -421,11 +430,37 @@ const readRegularFileBytes = (
 			if (total > maxBytes) return undefined;
 			chunks.push(Buffer.from(buf.subarray(0, read)));
 		}
-		return Uint8Array.from(Buffer.concat(chunks, total));
+		const bytes = Uint8Array.from(Buffer.concat(chunks, total));
+		return {
+			bytes,
+			sha256: sha256Of(bytes),
+			dev: stat.dev,
+			ino: stat.ino,
+			mtimeMs: stat.mtimeMs,
+			size: bytes.byteLength,
+		};
+	} catch {
+		return undefined;
 	} finally {
 		closeSync(fd);
 	}
 };
+
+const sameFileSnapshot = (
+	before: RegularFileSnapshot,
+	after: RegularFileSnapshot | undefined,
+): boolean =>
+	after !== undefined &&
+	after.dev === before.dev &&
+	after.ino === before.ino &&
+	after.mtimeMs === before.mtimeMs &&
+	after.size === before.size &&
+	after.sha256 === before.sha256;
+
+const readRegularFileBytes = (
+	absPath: string,
+	maxBytes: number,
+): Uint8Array | undefined => readRegularFileSnapshot(absPath, maxBytes)?.bytes;
 
 const hashRegularFileIfPresent = (absPath: string): Sha256 | undefined => {
 	let fd: number;
@@ -981,8 +1016,11 @@ export const publishOutboxArtifacts = async ({
 	const published: RoomArtifact[] = [];
 
 	for (const file of files) {
-		const bytes = readRegularFileBytes(file.absPath, artifactLimits.maxBytes);
-		if (bytes === undefined) continue;
+		const before = readRegularFileSnapshot(
+			file.absPath,
+			artifactLimits.maxBytes,
+		);
+		if (before === undefined) continue;
 		const response = await fetchImpl(
 			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
 			{
@@ -992,7 +1030,7 @@ export const publishOutboxArtifacts = async ({
 					[artifactNameHeader]: encodeURIComponent(file.path),
 					...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
 				}),
-				body: Uint8Array.from(bytes),
+				body: Uint8Array.from(before.bytes),
 				redirect: "error",
 				signal,
 			},
@@ -1006,11 +1044,17 @@ export const publishOutboxArtifacts = async ({
 		}
 		const parsed = PublishedWorkspaceArtifact.parse(await response.json());
 		published.push(parsed.artifact);
-		try {
-			unlinkSync(file.absPath);
-			pruneEmptyParents(file.absPath, executionWs.outboxPath);
-		} catch {
-			// Already gone.
+		const after = readRegularFileSnapshot(
+			file.absPath,
+			artifactLimits.maxBytes,
+		);
+		if (sameFileSnapshot(before, after)) {
+			try {
+				unlinkSync(file.absPath);
+				pruneEmptyParents(file.absPath, executionWs.outboxPath);
+			} catch {
+				// Already gone.
+			}
 		}
 	}
 

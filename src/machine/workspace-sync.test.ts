@@ -2065,3 +2065,61 @@ test("workspaceLockKey and runMachine serialize distinct workspaces sharing one 
 		await server.close();
 	}
 });
+
+test("publishOutboxArtifacts preserves outbox files modified while publication is in flight", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	const outFile = join(ws.outboxPath, "report.txt");
+	writeFileSync(outFile, "v1-content");
+	let uploadedBody = "";
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		if (
+			(init?.method ?? "GET") === "POST" &&
+			url.pathname === machinePaths.publishWorkspaceArtifact(workspaceId)
+		) {
+			uploadedBody = Buffer.from(
+				await new Response(init?.body).arrayBuffer(),
+			).toString("utf8");
+			// External editor replaces the file with v2 while v1 upload is in flight.
+			writeFileSync(outFile, "v2-updated-while-uploading");
+			return Response.json(
+				{
+					artifact: {
+						id: newId.artifact(),
+						lineageKey: "report.txt",
+						name: "report.txt",
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "file",
+							mediaType: "text/plain",
+							bytes: Buffer.byteLength(uploadedBody),
+							sha256: sha256(uploadedBody),
+						},
+						createdBy: newId.member(),
+						runId: null,
+						workspaceId,
+					} satisfies RoomArtifact,
+				},
+				{ status: 201 },
+			);
+		}
+		return new Response("not found", { status: 404 });
+	};
+
+	const published = await publishOutboxArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(published.length, 1);
+	assert.equal(uploadedBody, "v1-content");
+	assert.equal(existsSync(outFile), true);
+	assert.equal(readFileSync(outFile, "utf8"), "v2-updated-while-uploading");
+});

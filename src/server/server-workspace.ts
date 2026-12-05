@@ -74,10 +74,19 @@ export class WorkspaceFileChangedError extends Error {
 const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
 
-const readRegularFileBytes = (
+type RegularFileSnapshot = {
+	bytes: Uint8Array;
+	sha256: Sha256;
+	dev: number;
+	ino: number;
+	mtimeMs: number;
+	size: number;
+};
+
+const readRegularFileSnapshot = (
 	absPath: string,
 	maxBytes: number,
-): Uint8Array | undefined => {
+): RegularFileSnapshot | undefined => {
 	let fd: number;
 	try {
 		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -97,13 +106,37 @@ const readRegularFileBytes = (
 			if (total > maxBytes) return undefined;
 			chunks.push(Buffer.from(buffer.subarray(0, read)));
 		}
-		return Buffer.concat(chunks, total);
+		const bytes = Buffer.concat(chunks, total);
+		return {
+			bytes,
+			sha256: sha256OfBytes(bytes),
+			dev: stat.dev,
+			ino: stat.ino,
+			mtimeMs: stat.mtimeMs,
+			size: bytes.byteLength,
+		};
 	} catch {
 		return undefined;
 	} finally {
 		closeSync(fd);
 	}
 };
+
+const sameFileSnapshot = (
+	before: RegularFileSnapshot,
+	after: RegularFileSnapshot | undefined,
+): boolean =>
+	after !== undefined &&
+	after.dev === before.dev &&
+	after.ino === before.ino &&
+	after.mtimeMs === before.mtimeMs &&
+	after.size === before.size &&
+	after.sha256 === before.sha256;
+
+const readRegularFileBytes = (
+	absPath: string,
+	maxBytes: number,
+): Uint8Array | undefined => readRegularFileSnapshot(absPath, maxBytes)?.bytes;
 
 const serverWorkspaceLocks = new Map<string, Promise<void>>();
 const heldServerWorkspaceLocks = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -396,10 +429,17 @@ const manifestsEqual = (
 	return true;
 };
 
+export type RoomTransactionRunner = <T>(
+	work: (
+		append: (events: readonly EventBody[]) => Promise<unknown>,
+	) => Promise<T>,
+) => Promise<T | undefined>;
+
 export const publishRoomArtifact = async ({
 	store,
 	objectStore,
 	append,
+	inTransaction,
 	deliveryId,
 	name,
 	mediaType,
@@ -413,6 +453,7 @@ export const publishRoomArtifact = async ({
 	store: Store;
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
+	inTransaction?: RoomTransactionRunner;
 	deliveryId: DeliveryId;
 	name: string;
 	mediaType: string;
@@ -430,32 +471,40 @@ export const publishRoomArtifact = async ({
 	const id = newId.artifact();
 	const objectKey = objectStore.artifactKey(deliveryId, id);
 	await objectStore.putObject(objectKey, bytes, resolvedMediaType);
-	let row: RoomArtifactRowRecord;
+	const runTx: RoomTransactionRunner =
+		inTransaction ??
+		((work) => store.transaction(deliveryId, () => work(append)));
 	try {
-		row = await store.insertRoomArtifact({
-			id,
-			deliveryId,
-			lineageKey: cleanName,
-			name: cleanName,
-			mediaType: resolvedMediaType,
-			bytes: bytes.byteLength,
-			sha256,
-			objectKey,
-			createdBy,
-			runId,
-			workspaceId,
-			...(summary === undefined || summary.trim() === ""
-				? {}
-				: { summary: summary.trim() }),
-			createdAt: nowIso,
+		const published = await runTx(async (txAppend) => {
+			const row = await store.insertRoomArtifact({
+				id,
+				deliveryId,
+				lineageKey: cleanName,
+				name: cleanName,
+				mediaType: resolvedMediaType,
+				bytes: bytes.byteLength,
+				sha256,
+				objectKey,
+				createdBy,
+				runId,
+				workspaceId,
+				...(summary === undefined || summary.trim() === ""
+					? {}
+					: { summary: summary.trim() }),
+				createdAt: nowIso,
+			});
+			const artifact = artifactRowToRoomArtifact(row);
+			await txAppend([{ kind: "artifact.published", artifact }]);
+			return artifact;
 		});
+		if (published === undefined) {
+			throw new Error("Delivery room not found while publishing artifact.");
+		}
+		return published;
 	} catch (error) {
 		await objectStore.deleteObject(objectKey).catch(() => undefined);
 		throw error;
 	}
-	const artifact = artifactRowToRoomArtifact(row);
-	await append([{ kind: "artifact.published", artifact }]);
-	return artifact;
 };
 
 export const pullServerWorkspace = async ({
@@ -556,6 +605,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	store,
 	objectStore,
 	append,
+	inTransaction,
 	workspace,
 	executionWs,
 	agentId,
@@ -569,6 +619,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	store: Store;
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
+	inTransaction?: RoomTransactionRunner;
 	workspace: WorkspaceRecord;
 	executionWs: ExecutionWorkspace;
 	agentId: MemberId;
@@ -604,27 +655,34 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		if (publishOutbox) {
 			const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
 			for (const file of outboxFiles) {
-				const bytes = readRegularFileBytes(
+				const before = readRegularFileSnapshot(
 					file.absPath,
 					artifactLimits.maxBytes,
 				);
-				if (bytes === undefined) continue;
+				if (before === undefined) continue;
 				const artifact = await publishRoomArtifact({
 					store,
 					objectStore,
 					append,
+					inTransaction,
 					deliveryId: workspace.deliveryId,
 					name: file.path,
 					mediaType: file.mediaType,
-					bytes,
+					bytes: before.bytes,
 					createdBy: agentId,
 					runId,
 					workspaceId: workspace.id,
 					nowIso,
 				});
 				published.push(artifact);
-				rmSync(file.absPath, { force: true });
-				pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+				const after = readRegularFileSnapshot(
+					file.absPath,
+					artifactLimits.maxBytes,
+				);
+				if (sameFileSnapshot(before, after)) {
+					rmSync(file.absPath, { force: true });
+					pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+				}
 			}
 		}
 

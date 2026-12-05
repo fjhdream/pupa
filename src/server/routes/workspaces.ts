@@ -189,6 +189,8 @@ export const workspaceRoutes = (
 				store,
 				objectStore,
 				append: (events) => room.append(events),
+				inTransaction: (work) =>
+					room.transaction(() => work((events) => room.append(events))),
 				deliveryId: room.delivery.id,
 				name,
 				mediaType,
@@ -409,6 +411,10 @@ export const workspaceRoutes = (
 										store,
 										objectStore,
 										append: (events) => room.append(events),
+										inTransaction: (work) =>
+											room.transaction(() =>
+												work((events) => room.append(events)),
+											),
 										workspace: current,
 										executionWs,
 										agentId: current.memberId,
@@ -720,6 +726,10 @@ export const workspaceRoutes = (
 				objectStore,
 				append: (events) =>
 					rooms.withRoom(workspace.deliveryId, (room) => room.append(events)),
+				inTransaction: (work) =>
+					rooms.withRoom(workspace.deliveryId, (room) =>
+						room.transaction(() => work((events) => room.append(events))),
+					),
 				deliveryId: workspace.deliveryId,
 				name,
 				mediaType,

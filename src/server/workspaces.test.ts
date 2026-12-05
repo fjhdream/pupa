@@ -48,6 +48,7 @@ import {
 import { createDirectoryObjectStore } from "./object-store.ts";
 import {
 	publishOutboxAndPushServerWorkspace,
+	publishRoomArtifact,
 	pullServerWorkspace,
 	WorkspaceFileChangedError,
 	WorkspaceNotInitializedError,
@@ -1195,4 +1196,96 @@ test("server manual pull during an active run queues behind the run and stages 2
 			?.remoteRevision,
 		2,
 	);
+});
+
+test("publishRoomArtifact rolls back metadata and object on append failure, and server outbox publisher preserves modified files", async (t) => {
+	const dir = tempDir();
+	const store = await openSqliteStore(join(dir, "pupa.db"));
+	t.after(() => store.close());
+	const objectStore = createDirectoryObjectStore({ dataDir: dir });
+	t.after(() => objectStore.close());
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	const nowIso = "2026-12-05T12:00:00.000Z";
+	await store.insertDelivery({
+		id: deliveryId,
+		orgId: defaultOrgId,
+		title: "Atomic publish",
+		brief: "",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	const ws = await store.insertWorkspace({
+		id: workspaceId,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	});
+
+	// If room append fails inside the transaction, neither the DB row nor the
+	// object may persist, and a retry must start cleanly at version 1.
+	await assert.rejects(
+		publishRoomArtifact({
+			store,
+			objectStore,
+			append: async () => {
+				throw new Error("simulated append failure");
+			},
+			deliveryId,
+			name: "spec.txt",
+			mediaType: "text/plain",
+			bytes: Buffer.from("v1-bytes", "utf8"),
+			createdBy: memberId,
+			runId: null,
+			workspaceId: null,
+			nowIso,
+		}),
+		/simulated append failure/,
+	);
+	assert.deepEqual(await store.latestRoomArtifacts(deliveryId), []);
+
+	const retried = await publishRoomArtifact({
+		store,
+		objectStore,
+		append: async () => {},
+		deliveryId,
+		name: "spec.txt",
+		mediaType: "text/plain",
+		bytes: Buffer.from("v1-bytes", "utf8"),
+		createdBy: memberId,
+		runId: null,
+		workspaceId: null,
+		nowIso,
+	});
+	assert.equal(retried.version, 1);
+
+	// Server-side outbox publication must preserve a file rewritten while publish is in flight.
+	const wsRoot = join(dir, "server-outbox", workspaceId);
+	const executionWs = executionWorkspace({ id: workspaceId, rootPath: wsRoot });
+	mkdirSync(executionWs.outboxPath, { recursive: true });
+	const outFile = join(executionWs.outboxPath, "deliverable.txt");
+	writeFileSync(outFile, "outbox-v1");
+	const result = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {
+			writeFileSync(outFile, "outbox-v2-concurrent-edit");
+		},
+		workspace: ws,
+		executionWs,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: true,
+		pushDesk: false,
+		nowIso,
+	});
+	assert.equal(result.published.length, 1);
+	assert.equal(readFileSync(outFile, "utf8"), "outbox-v2-concurrent-edit");
 });

@@ -1100,6 +1100,12 @@ export const createDurableRunCoordinator = ({
 									rooms.withRoom(claimed.deliveryId, (room) =>
 										room.append(events),
 									),
+								inTransaction: (work) =>
+									rooms.withRoom(claimed.deliveryId, (room) =>
+										room.transaction(() =>
+											work((events) => room.append(events)),
+										),
+									),
 								workspace,
 								executionWs,
 								agentId: agent.id,
@@ -1256,6 +1262,10 @@ export const createDurableRunCoordinator = ({
 									room.append(events),
 								);
 							},
+							inTransaction: (work) =>
+								rooms.withRoom(sync.deliveryId, (room) =>
+									room.transaction(() => work((events) => room.append(events))),
+								),
 							workspace: current,
 							executionWs,
 							agentId: current.memberId,

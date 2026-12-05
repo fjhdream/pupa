@@ -13,6 +13,7 @@ import {
 	workspaceOfMember,
 } from "../../packages/contract/src/room.ts";
 import type { Delivery } from "../../packages/contract/src/web-api.ts";
+import { resolveArtifactStagingPaths } from "../runtime/workspace.ts";
 
 const transcriptLength = 40;
 export const digestStepLimit = 30;
@@ -122,9 +123,10 @@ export type RunPrompt = { systemPrompt: string; prompt: string };
 const artifactsText = (state: RoomState): string => {
 	const artifacts = latestArtifacts(state);
 	if (artifacts.length === 0) return "";
+	const staged = resolveArtifactStagingPaths(artifacts);
 	const lines = [
 		"Room Artifacts (latest published versions, staged read-only under inbox/):",
-		...artifacts.map((artifact) => {
+		...staged.map(({ artifact, stagePath }) => {
 			const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
 			const finalNote =
 				accepted?.artifactId === artifact.id ? ", accepted as final" : "";
@@ -132,7 +134,7 @@ const artifactsText = (state: RoomState): string => {
 				artifact.summary === undefined || artifact.summary === ""
 					? ""
 					: ` — ${oneLine(artifact.summary)}`;
-			return `- ${oneLine(artifact.name)} (v${artifact.version}, ${oneLine(artifact.source.mediaType)}, ${artifact.source.bytes} bytes${finalNote}) -> inbox/${oneLine(artifact.name)}${summary}`;
+			return `- ${oneLine(artifact.name)} (v${artifact.version}, ${oneLine(artifact.source.mediaType)}, ${artifact.source.bytes} bytes${finalNote}) -> inbox/${oneLine(stagePath)}${summary}`;
 		}),
 	];
 	return lines.join("\n");

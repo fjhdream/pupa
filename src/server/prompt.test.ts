@@ -303,6 +303,68 @@ test("the prompt lists latest published Room Artifacts with version, inbox path,
 	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude 审阅最新文稿"));
 });
 
+test("the prompt advertises disambiguated inbox staging paths for conflicting and oversized artifact names", () => {
+	const trigger = message(ana, "@claude read inputs");
+	const fooId = newId.artifact();
+	const fooBarId = newId.artifact();
+	const sha = Sha256.parse("b".repeat(64));
+	const state = fold(
+		[ana, claude],
+		[
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: fooId,
+					lineageKey: ArtifactName.parse("foo"),
+					name: ArtifactName.parse("foo"),
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType: "text/plain",
+						bytes: 10,
+						sha256: sha,
+					},
+					createdBy: ana.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: fooBarId,
+					lineageKey: ArtifactName.parse("foo/bar"),
+					name: ArtifactName.parse("foo/bar"),
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType: "text/plain",
+						bytes: 12,
+						sha256: sha,
+					},
+					createdBy: ana.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{ kind: "message.posted", message: trigger },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, new RegExp(`-> inbox/foo__v1_${fooId}`));
+	assert.match(prompt, /-> inbox\/foo\/bar/);
+	assert.doesNotMatch(prompt, /-> inbox\/foo\b(?![/_])/);
+});
+
 test("the prompt holds the brief, the roster, the last 40 messages, and the trigger", () => {
 	const history = Array.from({ length: 45 }, (_, index) =>
 		message(index % 2 === 0 ? ana : claude, `note ${index}`),
