@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
-	chmodSync,
 	closeSync,
 	constants,
 	existsSync,
@@ -13,11 +12,8 @@ import {
 	readdirSync,
 	readFileSync,
 	readSync,
-	renameSync,
 	rmdirSync,
 	rmSync,
-	unlinkSync,
-	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -46,10 +42,12 @@ import {
 import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
+	materializeWorkspaceFile,
 	resolveArtifactStagingPaths,
 	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
+	WorkspaceMaterializationError,
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
@@ -443,42 +441,43 @@ const writeSyncedManifest = (
 	} catch {
 		mkdirSync(scratchRoot, { recursive: true });
 	}
-	const dest = safePathWithin(
-		scratchRoot,
-		ArtifactName.parse("synced-manifest.json"),
-	);
-	if (dest === undefined) return;
 	const uniquePaths = [...new Set(state.paths)].sort();
-	writeFileAtomic(
-		dest,
-		new TextEncoder().encode(
-			`${JSON.stringify({ revision: state.revision, paths: uniquePaths })}\n`,
-		),
-	);
+	try {
+		materializeWorkspaceFile({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: scratchRoot,
+			relPath: "synced-manifest.json",
+			bytes: new TextEncoder().encode(
+				`${JSON.stringify({ revision: state.revision, paths: uniquePaths })}\n`,
+			),
+			modePolicy: "private",
+		});
+	} catch (error) {
+		if (error instanceof WorkspaceMaterializationError) return;
+		throw error;
+	}
 };
 
-const writeFileAtomic = (
-	filePath: string,
+const writeFileWithinServerWorkspace = (
+	executionWs: ExecutionWorkspace,
+	targetRoot: string,
+	relPath: ArtifactName,
 	bytes: Uint8Array,
 	executable = false,
 ) => {
-	const dir = dirname(filePath);
-	mkdirSync(dir, { recursive: true });
-	const temp = join(
-		dir,
-		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
-	);
-	const mode = executable ? 0o700 : 0o600;
 	try {
-		writeFileSync(temp, bytes, { mode });
-		if (process.platform !== "win32") {
-			chmodSync(temp, mode);
-		}
-		renameSync(temp, filePath);
+		materializeWorkspaceFile({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot,
+			relPath,
+			bytes,
+			modePolicy: "private",
+			executable,
+		});
 	} catch (error) {
-		try {
-			unlinkSync(temp);
-		} catch {}
+		if (error instanceof WorkspaceMaterializationError) {
+			throw new WorkspaceUnsafeDestinationError(relPath);
+		}
 		throw error;
 	}
 };
@@ -748,7 +747,13 @@ export const pullServerWorkspace = async ({
 				if (sha256OfBytes(blob) !== entry.sha256) {
 					throw new WorkspaceBlobUnavailableError(entry.path, "corrupted");
 				}
-				writeFileAtomic(dest, blob, wantExecutable);
+				writeFileWithinServerWorkspace(
+					executionWs,
+					executionWs.rootPath,
+					entry.path,
+					blob,
+					wantExecutable,
+				);
 			}
 
 			assertSyncNotAborted(signal);
@@ -762,6 +767,28 @@ export const pullServerWorkspace = async ({
 		if (pullArtifacts !== false) {
 			assertSyncNotAborted(signal);
 			await assertActive?.();
+			try {
+				const rootStat = lstatSync(resolve(executionWs.rootPath));
+				if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+					throw new WorkspaceUnsafeDestinationError("inbox");
+				}
+			} catch (error) {
+				if (error instanceof WorkspaceUnsafeDestinationError) throw error;
+				throw new WorkspaceUnsafeDestinationError("inbox");
+			}
+			try {
+				const inboxStat = lstatSync(resolve(executionWs.inboxPath));
+				if (inboxStat.isSymbolicLink() || !inboxStat.isDirectory()) {
+					throw new WorkspaceUnsafeDestinationError("inbox");
+				}
+			} catch (error) {
+				if (error instanceof WorkspaceUnsafeDestinationError) throw error;
+				const code =
+					error instanceof Error && "code" in error ? error.code : undefined;
+				if (code !== "ENOENT") {
+					throw new WorkspaceUnsafeDestinationError("inbox");
+				}
+			}
 			rmSync(executionWs.inboxPath, { recursive: true, force: true });
 			mkdirSync(executionWs.inboxPath, { recursive: true });
 
@@ -792,7 +819,12 @@ export const pullServerWorkspace = async ({
 				if (sha256OfBytes(bytes) !== row.sha256) {
 					throw new WorkspaceBlobUnavailableError(row.name, "corrupted");
 				}
-				writeFileAtomic(dest, bytes);
+				writeFileWithinServerWorkspace(
+					executionWs,
+					executionWs.inboxPath,
+					stagePath,
+					bytes,
+				);
 			}
 		}
 	});

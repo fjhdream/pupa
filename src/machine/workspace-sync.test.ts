@@ -49,6 +49,7 @@ import { createLogger } from "../runtime/log.ts";
 import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
+	WorkspaceMaterializationError,
 	WorkspaceScanLimitError,
 } from "../runtime/workspace.ts";
 import { runMachine } from "./run-machine.ts";
@@ -2429,4 +2430,85 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		WorkspaceDeskStaleError,
 	);
 	assert.deepEqual(remoteFiles, remoteRev4);
+});
+
+test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited downloads against symlink swaps", async () => {
+	const workspaceId = newId.workspace();
+	const base = tempDir();
+	const outsideDir = join(base, "outside");
+	mkdirSync(outsideDir, { recursive: true });
+	const victimPath = join(outsideDir, "victim.txt");
+	writeFileSync(victimPath, "untouched-external");
+
+	// Case 1: inbox/ is replaced with an external symlink while artifact download is in flight.
+	const ws1 = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(base, "ws1") }),
+	);
+	const payload = new TextEncoder().encode("pwned-by-download");
+	const artId = newId.artifact();
+	await assert.rejects(
+		stageRoomArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws1,
+			artifacts: [
+				{
+					id: artId,
+					lineageKey: "victim.txt",
+					name: "victim.txt",
+					version: 1,
+					mediaType: "text/plain",
+					bytes: payload.byteLength,
+					sha256: sha256(payload),
+				},
+			],
+			fetch: async () => {
+				rmSync(ws1.inboxPath, { recursive: true, force: true });
+				symlinkSync(outsideDir, ws1.inboxPath);
+				return new Response(Uint8Array.from(payload), { status: 200 });
+			},
+		}),
+		WorkspaceMaterializationError,
+	);
+	assert.equal(readFileSync(victimPath, "utf8"), "untouched-external");
+
+	// Case 2: a nested desk parent directory is replaced with an external symlink during pullRemoteDesk.
+	const ws2 = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(base, "ws2") }),
+	);
+	mkdirSync(join(ws2.rootPath, "sub"), { recursive: true });
+	const deskBytes = new TextEncoder().encode("pwned-by-desk");
+	const deskSha = sha256(deskBytes);
+	await assert.rejects(
+		pullRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws2,
+			fetch: async (input) => {
+				const url = new URL(String(input));
+				if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
+					return Response.json({
+						workspaceId,
+						revision: 1,
+						files: [
+							{
+								path: "sub/victim.txt",
+								bytes: deskBytes.byteLength,
+								sha256: deskSha,
+								mediaType: "text/plain",
+							},
+						],
+						updatedAt: "2026-04-01T00:00:00.000Z",
+					} satisfies WorkspaceManifest);
+				}
+				rmSync(join(ws2.rootPath, "sub"), { recursive: true, force: true });
+				symlinkSync(outsideDir, join(ws2.rootPath, "sub"));
+				return new Response(Uint8Array.from(deskBytes), { status: 200 });
+			},
+		}),
+		WorkspaceMaterializationError,
+	);
+	assert.equal(readFileSync(victimPath, "utf8"), "untouched-external");
 });

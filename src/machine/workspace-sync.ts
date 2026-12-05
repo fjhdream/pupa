@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-	chmodSync,
 	closeSync,
 	constants,
 	existsSync,
@@ -13,11 +12,9 @@ import {
 	readFileSync,
 	readSync,
 	realpathSync,
-	renameSync,
 	rmdirSync,
 	statSync,
 	unlinkSync,
-	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -67,6 +64,7 @@ import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
 	type LocalWorkspaceFile,
+	materializeWorkspaceFile,
 	resolveArtifactStagingPaths,
 	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
@@ -372,37 +370,6 @@ const safeTargetPath = (rootDir: string, relPath: string): string => {
 	return target;
 };
 
-const writeFileAtomically = (
-	targetPath: string,
-	bytes: Uint8Array,
-	executable = false,
-) => {
-	const dir = dirname(targetPath);
-	mkdirSync(dir, { recursive: true });
-	const temp = join(
-		dir,
-		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
-	);
-	try {
-		writeFileSync(temp, bytes, { mode: executable ? 0o755 : 0o644 });
-		if (process.platform !== "win32") {
-			const mode = lstatSync(temp).mode & 0o777;
-			const nextMode = executable
-				? mode | ((mode & 0o444) >> 2) | 0o100
-				: mode & ~0o111;
-			if (nextMode !== mode) {
-				chmodSync(temp, nextMode);
-			}
-		}
-		renameSync(temp, targetPath);
-	} catch (error) {
-		try {
-			unlinkSync(temp);
-		} catch {}
-		throw error;
-	}
-};
-
 const applyExecutableBit = (targetPath: string, executable: boolean) => {
 	if (process.platform === "win32") return;
 	const fd = openSync(
@@ -553,11 +520,17 @@ const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
 	state: { revision: number; paths: readonly ArtifactName[] },
 ) => {
+	assertSafeDirectory(executionWs.rootPath);
 	assertSafeDirectory(executionWs.scratchDir);
-	const target = safeTargetPath(executionWs.scratchDir, "synced-manifest.json");
 	const sorted = [...new Set(state.paths)].sort(compareStrings);
 	const payload = `${JSON.stringify({ revision: state.revision, paths: sorted })}\n`;
-	writeFileAtomically(target, new TextEncoder().encode(payload));
+	materializeWorkspaceFile({
+		boundaryRoot: executionWs.rootPath,
+		targetRoot: executionWs.scratchDir,
+		relPath: "synced-manifest.json",
+		bytes: new TextEncoder().encode(payload),
+		modePolicy: "user",
+	});
 };
 
 const toManifestEntries = (
@@ -701,7 +674,7 @@ export const pullRemoteDesk = async ({
 			}
 			continue;
 		}
-		const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
+		safeTargetPath(executionWs.rootPath, entry.path);
 		const response = await fetchImpl(
 			new URL(
 				machinePaths.downloadWorkspaceBlob(workspaceId, entry.sha256),
@@ -725,7 +698,14 @@ export const pullRemoteDesk = async ({
 		if (sha256Of(bytes) !== entry.sha256) {
 			throw new Error(`SHA-256 mismatch while downloading "${entry.path}".`);
 		}
-		writeFileAtomically(targetPath, bytes, wantExecutable);
+		materializeWorkspaceFile({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.rootPath,
+			relPath: entry.path,
+			bytes,
+			modePolicy: "user",
+			executable: wantExecutable,
+		});
 		downloaded += 1;
 	}
 
@@ -1036,7 +1016,13 @@ export const stageRoomArtifacts = async ({
 				`SHA-256 mismatch while downloading artifact "${artifact.name}".`,
 			);
 		}
-		writeFileAtomically(targetPath, bytes);
+		materializeWorkspaceFile({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.inboxPath,
+			relPath: stagePath,
+			bytes,
+			modePolicy: "user",
+		});
 		downloaded += 1;
 	}
 

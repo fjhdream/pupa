@@ -2270,3 +2270,136 @@ test("inline HTTP server sync enqueues behind a remotely leased server run and r
 	}, "queued pull completes after remote run settles");
 	assert.equal(readFileSync(join(wsRoot, "v2.txt"), "utf8"), "from-node-b");
 });
+
+test("pullServerWorkspace revalidates desk and inbox directories after awaited object reads against symlink swaps", async (t) => {
+	const dir = tempDir();
+	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	t.after(() => store.close());
+	const baseObjectStore = createDirectoryObjectStore({ dataDir: dir });
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	const nowIso = "2026-04-01T00:00:00.000Z";
+	await store.insertDelivery({
+		id: deliveryId,
+		orgId: defaultOrgId,
+		title: "Server Symlink Swap Guard",
+		brief: "Verify post-await revalidation on server pulls",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	const ws = await store.insertWorkspace({
+		id: workspaceId,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	});
+
+	const outsideDir = join(dir, "outside");
+	mkdirSync(outsideDir, { recursive: true });
+	const victimPath = join(outsideDir, "victim.txt");
+	writeFileSync(victimPath, "untouched-server-external");
+
+	const deskBytes = Buffer.from("desk-swap-payload", "utf8");
+	const deskSha = sha256Of(deskBytes);
+	await baseObjectStore.putObject(
+		baseObjectStore.workspaceBlobKey(workspaceId, deskSha),
+		deskBytes,
+		"text/plain",
+	);
+	const committed = await store.commitWorkspaceManifest({
+		id: workspaceId,
+		expectedRevision: 0,
+		files: [
+			{
+				path: "nested/victim.txt",
+				bytes: deskBytes.byteLength,
+				sha256: deskSha,
+				mediaType: "text/plain",
+			},
+		],
+		syncedAt: nowIso,
+	});
+	assert.equal(committed.ok, true);
+	if (!committed.ok) return;
+
+	// Case 1: desk parent directory swapped with symlink during objectStore.readObject.
+	const deskWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: join(dir, "worker-desk", workspaceId),
+	});
+	mkdirSync(join(deskWs.rootPath, "nested"), { recursive: true });
+	const swappingDeskStore: ObjectStore = {
+		...baseObjectStore,
+		readObject: async (key, fallback) => {
+			const bytes = await baseObjectStore.readObject(key, fallback);
+			rmSync(join(deskWs.rootPath, "nested"), { recursive: true, force: true });
+			symlinkSync(outsideDir, join(deskWs.rootPath, "nested"));
+			return bytes;
+		},
+	};
+	await assert.rejects(
+		pullServerWorkspace({
+			store,
+			objectStore: swappingDeskStore,
+			workspace: committed.workspace,
+			executionWs: deskWs,
+			pullDesk: true,
+			pullArtifacts: false,
+		}),
+		WorkspaceUnsafeDestinationError,
+	);
+	assert.equal(readFileSync(victimPath, "utf8"), "untouched-server-external");
+	assert.equal(
+		existsSync(join(deskWs.scratchDir, "synced-manifest.json")),
+		false,
+	);
+
+	// Case 2: inbox/ swapped with symlink during artifact objectStore.readObject.
+	const artBytes = Buffer.from("inbox-swap-payload", "utf8");
+	await publishRoomArtifact({
+		store,
+		objectStore: baseObjectStore,
+		append: async () => {},
+		deliveryId,
+		name: "victim.txt",
+		mediaType: "text/plain",
+		bytes: artBytes,
+		createdBy: memberId,
+		runId: null,
+		workspaceId,
+		nowIso,
+	});
+	const inboxWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: join(dir, "worker-inbox", workspaceId),
+	});
+	const swappingInboxStore: ObjectStore = {
+		...baseObjectStore,
+		readObject: async (key, fallback) => {
+			const bytes = await baseObjectStore.readObject(key, fallback);
+			rmSync(inboxWs.inboxPath, { recursive: true, force: true });
+			symlinkSync(outsideDir, inboxWs.inboxPath);
+			return bytes;
+		},
+	};
+	await assert.rejects(
+		pullServerWorkspace({
+			store,
+			objectStore: swappingInboxStore,
+			workspace: committed.workspace,
+			executionWs: inboxWs,
+			pullDesk: false,
+			pullArtifacts: "latest",
+		}),
+		WorkspaceUnsafeDestinationError,
+	);
+	assert.equal(readFileSync(victimPath, "utf8"), "untouched-server-external");
+	assert.ok(ws);
+});
