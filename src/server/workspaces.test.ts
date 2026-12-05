@@ -50,6 +50,7 @@ import {
 	publishOutboxAndPushServerWorkspace,
 	publishRoomArtifact,
 	pullServerWorkspace,
+	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
@@ -1378,6 +1379,52 @@ test("publishRoomArtifact rolls back metadata and object on append failure, and 
 	assert.equal(currentWs?.remoteRevision, 1);
 	assert.deepEqual(
 		currentWs?.manifest.map((entry) => entry.path),
+		["newer.txt"],
+	);
+
+	// Missing or corrupted manifest blobs must fail pullServerWorkspace BEFORE
+	// writing synced-manifest.json so a storage outage can never turn into a
+	// destructive push.
+	const missingRoot = join(dir, "missing-blob-worker", workspaceId);
+	const missingWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: missingRoot,
+	});
+	await objectStore.deleteObject(
+		objectStore.workspaceBlobKey(workspaceId, newerSha),
+	);
+	assert.ok(currentWs);
+	await assert.rejects(
+		pullServerWorkspace({
+			store,
+			objectStore,
+			workspace: currentWs,
+			executionWs: missingWs,
+		}),
+		WorkspaceBlobUnavailableError,
+	);
+	assert.equal(
+		existsSync(join(missingWs.scratchDir, "synced-manifest.json")),
+		false,
+	);
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore,
+			append: async () => {},
+			workspace: currentWs,
+			executionWs: missingWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: false,
+			pushDesk: true,
+			forceCommit: true,
+			nowIso,
+		}),
+		WorkspaceNotInitializedError,
+	);
+	assert.deepEqual(
+		(await store.workspace(workspaceId))?.manifest.map((entry) => entry.path),
 		["newer.txt"],
 	);
 });

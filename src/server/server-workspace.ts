@@ -97,6 +97,18 @@ export class WorkspaceManifestConflictError extends Error {
 	}
 }
 
+export class WorkspaceBlobUnavailableError extends Error {
+	override name = "WorkspaceBlobUnavailableError";
+
+	constructor(path: string, reason: "missing" | "corrupted") {
+		super(
+			reason === "missing"
+				? `Workspace file "${path}" could not be restored from storage.`
+				: `Workspace file "${path}" failed SHA-256 verification when restoring from storage.`,
+		);
+	}
+}
+
 const assertSyncNotAborted = (signal?: AbortSignal) => {
 	if (signal?.aborted) {
 		throw new WorkspaceSyncAbortedError();
@@ -611,7 +623,12 @@ export const pullServerWorkspace = async ({
 					objectStore.workspaceBlobKey(workspace.id, entry.sha256),
 				);
 				assertSyncNotAborted(signal);
-				if (blob === undefined) continue;
+				if (blob === undefined) {
+					throw new WorkspaceBlobUnavailableError(entry.path, "missing");
+				}
+				if (sha256OfBytes(blob) !== entry.sha256) {
+					throw new WorkspaceBlobUnavailableError(entry.path, "corrupted");
+				}
 				writeFileAtomic(dest, blob);
 			}
 
@@ -646,7 +663,12 @@ export const pullServerWorkspace = async ({
 				if (dest === undefined) continue;
 				const bytes = await objectStore.readObject(row.objectKey);
 				assertSyncNotAborted(signal);
-				if (bytes === undefined) continue;
+				if (bytes === undefined) {
+					throw new WorkspaceBlobUnavailableError(row.name, "missing");
+				}
+				if (sha256OfBytes(bytes) !== row.sha256) {
+					throw new WorkspaceBlobUnavailableError(row.name, "corrupted");
+				}
 				writeFileAtomic(dest, bytes);
 			}
 		}

@@ -63,6 +63,7 @@ import {
 	pullServerWorkspace,
 	serverWorkspaceRoot,
 	tryWithServerWorkspaceLock,
+	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
 	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
@@ -399,12 +400,19 @@ export const workspaceRoutes = (
 							}
 							let current = latest;
 							if (body.direction === "pull" || body.direction === "both") {
-								await pullServerWorkspace({
-									store,
-									objectStore,
-									workspace: current,
-									executionWs,
-								});
+								try {
+									await pullServerWorkspace({
+										store,
+										objectStore,
+										workspace: current,
+										executionWs,
+									});
+								} catch (error) {
+									if (error instanceof WorkspaceBlobUnavailableError) {
+										return fail(c, 503, "internal", error.message);
+									}
+									throw error;
+								}
 							}
 							if (body.direction === "push" || body.direction === "both") {
 								try {
