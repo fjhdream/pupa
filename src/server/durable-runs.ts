@@ -26,18 +26,19 @@ import {
 	imagesOf,
 	imagesSince,
 } from "../../packages/contract/src/images.ts";
-import type {
-	MachineEvent,
-	MachineHeartbeatRequest,
-	MachineHeartbeatResponse,
-	MachineJob,
-	MachineJobWorkspace,
-	MachineProgramsReport,
-	MachinePullRequest,
-	MachinePullResponse,
-	MachineResultRequest,
-	MachineStepsRequest,
-	MachineSyncTask,
+import {
+	inlineJobArtifactsLimit,
+	type MachineEvent,
+	type MachineHeartbeatRequest,
+	type MachineHeartbeatResponse,
+	type MachineJob,
+	type MachineJobWorkspace,
+	type MachineProgramsReport,
+	type MachinePullRequest,
+	type MachinePullResponse,
+	type MachineResultRequest,
+	type MachineStepsRequest,
+	type MachineSyncTask,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import {
@@ -1309,7 +1310,7 @@ export const createDurableRunCoordinator = ({
 		const syncMode = workspace?.syncMode ?? configured?.syncMode ?? "auto";
 		const runSync = state.runs.get(runId)?.sync;
 		const artifacts = (await store.latestRoomArtifacts(deliveryId))
-			.slice(0, 200)
+			.slice(0, inlineJobArtifactsLimit)
 			.map(artifactRowToJobInput);
 		return {
 			id: workspace?.id ?? configured?.id ?? newId.workspace(),
@@ -3014,7 +3015,7 @@ export const createDurableRunCoordinator = ({
 						continue;
 					}
 					const artifacts = (await store.latestRoomArtifacts(sync.deliveryId))
-						.slice(0, 200)
+						.slice(0, inlineJobArtifactsLimit)
 						.map(artifactRowToJobInput);
 					tasks.push({
 						syncId: sync.id,

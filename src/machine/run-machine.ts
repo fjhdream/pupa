@@ -13,6 +13,7 @@ import {
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import {
+	inlineJobArtifactsLimit,
 	MachineHeartbeatResponse,
 	type MachineJob,
 	type MachineProgramsReport,
@@ -44,6 +45,7 @@ import {
 	ensureExecutionWorkspace,
 	parseSyncDirective,
 	scanWorkspaceFiles,
+	scanWorkspaceFilesChecked,
 } from "../runtime/workspace.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 import {
@@ -659,13 +661,26 @@ export const runMachine = async ({
 								);
 								beforeDesk = scanWorkspaceFiles(executionWs.rootPath);
 							}
+							const artifactsToStage =
+								job.workspace.artifacts.length >= inlineJobArtifactsLimit
+									? await withSyncRetry(
+											() =>
+												fetchLatestArtifacts({
+													serverUrl,
+													token,
+													workspaceId: job.workspace.id,
+													signal: jobSignal,
+												}),
+											jobSignal,
+										)
+									: job.workspace.artifacts;
 							await withSyncRetry(
 								() =>
 									stageRoomArtifacts({
 										serverUrl,
 										token,
 										workspaceId: job.workspace.id,
-										artifacts: job.workspace.artifacts,
+										artifacts: artifactsToStage,
 										executionWs,
 										signal: jobSignal,
 									}),
@@ -733,13 +748,14 @@ export const runMachine = async ({
 								);
 							}
 							if (doPushDesk) {
+								const afterScan = scanWorkspaceFilesChecked(
+									executionWs.rootPath,
+								);
 								const deskChanged =
 									directive?.pushDesk === true ||
 									beforeDesk === undefined ||
-									!sameLocalFiles(
-										beforeDesk,
-										scanWorkspaceFiles(executionWs.rootPath),
-									);
+									afterScan.truncated !== null ||
+									!sameLocalFiles(beforeDesk, afterScan.files);
 								if (deskChanged) {
 									await withSyncRetry(
 										() =>

@@ -16,10 +16,11 @@ import {
 	type RunId,
 } from "../../packages/contract/src/ids.ts";
 import { imagesOf } from "../../packages/contract/src/images.ts";
-import type {
-	JobArtifactInput,
-	MachineJob,
-	MachineJobWorkspace,
+import {
+	inlineJobArtifactsLimit,
+	type JobArtifactInput,
+	type MachineJob,
+	type MachineJobWorkspace,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import {
@@ -359,7 +360,7 @@ export const createRunScheduler = ({
 					const configuredWs = config.workspace;
 					const syncMode = roomWs?.syncMode ?? configuredWs?.syncMode ?? "auto";
 					const artifacts: JobArtifactInput[] = latestArtifacts(state)
-						.slice(0, 200)
+						.slice(0, inlineJobArtifactsLimit)
 						.map((artifact) => ({
 							id: artifact.id,
 							lineageKey: artifact.lineageKey,

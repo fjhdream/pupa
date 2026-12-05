@@ -98,6 +98,8 @@ export const JobArtifactList = z.object({
 });
 export type JobArtifactList = z.infer<typeof JobArtifactList>;
 
+export const inlineJobArtifactsLimit = 200;
+
 export const MachineJobWorkspace = z.object({
 	id: WorkspaceId,
 	backing: WorkspaceBacking,
@@ -105,7 +107,7 @@ export const MachineJobWorkspace = z.object({
 	pullBeforeRun: z.boolean(),
 	pushAfterRun: z.boolean(),
 	remoteRevision: z.number().int().nonnegative(),
-	artifacts: z.array(JobArtifactInput).max(200).default([]),
+	artifacts: z.array(JobArtifactInput).max(inlineJobArtifactsLimit).default([]),
 });
 export type MachineJobWorkspace = z.infer<typeof MachineJobWorkspace>;
 
@@ -237,7 +239,7 @@ export const MachineSyncTask = z.object({
 	backing: WorkspaceBacking,
 	direction: SyncDirection,
 	remoteRevision: z.number().int().nonnegative(),
-	artifacts: z.array(JobArtifactInput).max(200).default([]),
+	artifacts: z.array(JobArtifactInput).max(inlineJobArtifactsLimit).default([]),
 });
 export type MachineSyncTask = z.infer<typeof MachineSyncTask>;
 

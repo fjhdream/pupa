@@ -17,6 +17,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { newId } from "../../packages/contract/src/ids.ts";
 import {
+	inlineJobArtifactsLimit,
 	type JobArtifactInput,
 	type MachineHeartbeatRequest,
 	type MachineJob,
@@ -1695,4 +1696,97 @@ test("pushRemoteDesk refuses incomplete scans and leaves the remote manifest unt
 		WorkspaceScanLimitError,
 	);
 	assert.equal(commitAttempts, 0);
+});
+
+test("executeSyncTask fetches the full artifact list when inline artifacts hit the 200 cap", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const deliveryId = newId.delivery();
+	const syncId = newId.workspaceSync();
+	const allArtifacts: JobArtifactInput[] = [];
+	const bodies = new Map<string, string>();
+	for (let i = 1; i <= inlineJobArtifactsLimit + 5; i += 1) {
+		const id = newId.artifact();
+		const body = `artifact-body-${i}`;
+		bodies.set(id, body);
+		allArtifacts.push({
+			id,
+			lineageKey: `item-${String(i).padStart(3, "0")}.txt`,
+			name: `item-${String(i).padStart(3, "0")}.txt`,
+			version: 1,
+			mediaType: "text/plain",
+			bytes: Buffer.byteLength(body),
+			sha256: sha256(body),
+		});
+	}
+	let listFetches = 0;
+	let completedOk = false;
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		if (
+			method === "GET" &&
+			url.pathname === machinePaths.workspaceManifest(workspaceId)
+		) {
+			return Response.json({
+				workspaceId,
+				revision: 0,
+				files: [],
+				updatedAt: "2026-12-05T12:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			method === "GET" &&
+			url.pathname === machinePaths.workspaceArtifacts(workspaceId)
+		) {
+			listFetches += 1;
+			return Response.json({ artifacts: allArtifacts });
+		}
+		if (
+			method === "POST" &&
+			url.pathname === machinePaths.completeWorkspaceSync(syncId)
+		) {
+			completedOk = true;
+			return Response.json({ ok: true });
+		}
+		for (const artifact of allArtifacts) {
+			if (
+				method === "GET" &&
+				url.pathname ===
+					machinePaths.downloadWorkspaceArtifact(workspaceId, artifact.id)
+			) {
+				return new Response(bodies.get(artifact.id), {
+					status: 200,
+					headers: { "content-type": "text/plain" },
+				});
+			}
+		}
+		return new Response("not found", { status: 404 });
+	};
+
+	const result = await executeSyncTask({
+		serverUrl,
+		token,
+		task: {
+			syncId,
+			workspaceId,
+			deliveryId,
+			backing: { kind: "remote-desk" },
+			direction: "pull",
+			remoteRevision: 0,
+			artifacts: allArtifacts.slice(0, inlineJobArtifactsLimit),
+		},
+		workspacesRoot: root,
+		mounts: [],
+		fetch: mockFetch,
+	});
+	assert.equal(result.ok, true);
+	assert.equal(completedOk, true);
+	assert.equal(listFetches, 1);
+	const lastArtifact = allArtifacts.at(-1);
+	assert.ok(lastArtifact);
+	assert.equal(
+		readFileSync(join(root, workspaceId, "inbox", lastArtifact.name), "utf8"),
+		`artifact-body-${inlineJobArtifactsLimit + 5}`,
+	);
 });

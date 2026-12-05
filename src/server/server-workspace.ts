@@ -1,10 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+	closeSync,
+	constants,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	renameSync,
 	rmdirSync,
 	rmSync,
@@ -27,6 +32,7 @@ import {
 import type { JobArtifactInput } from "../../packages/contract/src/machine-api.ts";
 import {
 	ArtifactName,
+	artifactLimits,
 	cleanArtifactName,
 	type RoomArtifact,
 	Sha256,
@@ -54,6 +60,48 @@ export class WorkspaceNotInitializedError extends Error {
 		);
 	}
 }
+
+export class WorkspaceFileChangedError extends Error {
+	override name = "WorkspaceFileChangedError";
+
+	constructor(path: string) {
+		super(`Workspace file "${path}" changed during push.`);
+	}
+}
+
+const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
+	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
+
+const readRegularFileBytes = (
+	absPath: string,
+	maxBytes: number,
+): Uint8Array | undefined => {
+	let fd: number;
+	try {
+		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch {
+		return undefined;
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > maxBytes) return undefined;
+		const chunks: Buffer[] = [];
+		const buffer = Buffer.allocUnsafe(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const read = readSync(fd, buffer, 0, buffer.length, null);
+			if (read === 0) break;
+			total += read;
+			if (total > maxBytes) return undefined;
+			chunks.push(Buffer.from(buffer.subarray(0, read)));
+		}
+		return Buffer.concat(chunks, total);
+	} catch {
+		return undefined;
+	} finally {
+		closeSync(fd);
+	}
+};
 
 const serverWorkspaceLocks = new Map<string, Promise<void>>();
 
@@ -497,7 +545,11 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		if (publishOutbox) {
 			const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
 			for (const file of outboxFiles) {
-				const bytes = readFileSync(file.absPath);
+				const bytes = readRegularFileBytes(
+					file.absPath,
+					artifactLimits.maxBytes,
+				);
+				if (bytes === undefined) continue;
 				const artifact = await publishRoomArtifact({
 					store,
 					objectStore,
@@ -538,7 +590,17 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
 			for (const file of localFiles) {
 				if (knownShas.has(file.sha256)) continue;
-				const bytes = readFileSync(file.absPath);
+				const bytes = readRegularFileBytes(
+					file.absPath,
+					artifactLimits.maxBytes,
+				);
+				if (
+					bytes === undefined ||
+					bytes.byteLength !== file.bytes ||
+					sha256OfBytes(bytes) !== file.sha256
+				) {
+					throw new WorkspaceFileChangedError(file.path);
+				}
 				await objectStore.putObject(
 					objectStore.workspaceBlobKey(current.id, file.sha256),
 					bytes,

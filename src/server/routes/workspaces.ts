@@ -62,6 +62,7 @@ import {
 	publishRoomArtifact,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
+	WorkspaceFileChangedError,
 	WorkspaceNotInitializedError,
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
@@ -408,7 +409,10 @@ export const workspaceRoutes = (
 							if (error instanceof WorkspaceScanLimitError) {
 								return fail(c, 413, "invalid_request", error.message);
 							}
-							if (error instanceof WorkspaceNotInitializedError) {
+							if (
+								error instanceof WorkspaceNotInitializedError ||
+								error instanceof WorkspaceFileChangedError
+							) {
 								return fail(c, 409, "invalid_request", error.message);
 							}
 							throw error;

@@ -34,6 +34,7 @@ import type {
 } from "../../packages/contract/src/ids.ts";
 import {
 	type CompleteWorkspaceSyncRequest,
+	inlineJobArtifactsLimit,
 	type JobArtifactInput,
 	JobArtifactList,
 	type MachineSyncTask,
@@ -676,7 +677,11 @@ export const pushRemoteDesk = async ({
 	for (const file of localFiles) {
 		if (knownShas.has(file.sha256)) continue;
 		const bytes = readRegularFileBytes(file.absPath, artifactLimits.maxBytes);
-		if (bytes === undefined || sha256Of(bytes) !== file.sha256) {
+		if (
+			bytes === undefined ||
+			bytes.byteLength !== file.bytes ||
+			sha256Of(bytes) !== file.sha256
+		) {
 			throw new Error(`Workspace file "${file.path}" changed during push.`);
 		}
 		const response = await fetchImpl(
@@ -1033,11 +1038,21 @@ export const executeSyncTask = async ({
 				});
 				remoteRevision = pulled.revision;
 			}
+			const artifactsToStage =
+				task.artifacts.length >= inlineJobArtifactsLimit
+					? await fetchLatestArtifacts({
+							serverUrl,
+							token,
+							workspaceId: task.workspaceId,
+							signal,
+							fetch: fetchImpl,
+						})
+					: task.artifacts;
 			await stageRoomArtifacts({
 				serverUrl,
 				token,
 				workspaceId: task.workspaceId,
-				artifacts: task.artifacts,
+				artifacts: artifactsToStage,
 				executionWs,
 				signal,
 				fetch: fetchImpl,

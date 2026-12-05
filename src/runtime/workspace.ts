@@ -431,6 +431,18 @@ export const scanWorkspaceFiles = (
 export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
 	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });
 
+const sliceUtf16Safe = (value: string, maxUnits: number): string => {
+	if (maxUnits <= 0) return "";
+	let out = "";
+	for (const char of value) {
+		if (out.length + char.length > maxUnits) break;
+		out += char;
+	}
+	return out;
+};
+
+const maxDisambiguatedExtChars = 24;
+
 const disambiguateArtifactPath = (
 	name: ArtifactName,
 	suffix: string,
@@ -439,14 +451,59 @@ const disambiguateArtifactPath = (
 	const dir = slash === -1 ? "" : name.slice(0, slash + 1);
 	const base = slash === -1 ? name : name.slice(slash + 1);
 	const dot = base.lastIndexOf(".");
-	const ext = dot > 0 ? base.slice(dot) : "";
-	const stem = dot > 0 ? base.slice(0, dot) : base;
-	const maxStemChars = Math.max(
-		1,
-		artifactLimits.maxNameChars - dir.length - suffix.length - ext.length,
-	);
-	const trimmedStem = [...stem].slice(0, maxStemChars).join("");
-	return ArtifactName.parse(`${dir}${trimmedStem}${suffix}${ext}`);
+	const rawExt = dot > 0 ? base.slice(dot) : "";
+	const ext = rawExt.length <= maxDisambiguatedExtChars ? rawExt : "";
+	const stem = ext !== "" ? base.slice(0, dot) : base;
+
+	const tryFormat = (
+		prefix: string,
+		stemSource: string,
+		tag: string,
+		extension: string,
+	): ArtifactName | undefined => {
+		const budget =
+			artifactLimits.maxNameChars -
+			prefix.length -
+			tag.length -
+			extension.length;
+		if (budget < 1) return undefined;
+		const trimmed = sliceUtf16Safe(stemSource, budget);
+		const safeStem =
+			(prefix === "" ? trimmed.trimStart() : trimmed).trim() === ""
+				? "f"
+				: prefix === ""
+					? trimmed.trimStart()
+					: trimmed;
+		const candidate = `${prefix}${safeStem}${tag}${extension}`;
+		if (candidate.length > artifactLimits.maxNameChars) return undefined;
+		const parsed = ArtifactName.safeParse(candidate);
+		return parsed.success && parsed.data === candidate
+			? parsed.data
+			: undefined;
+	};
+
+	// 1. Preserve directory and bounded extension when they fit within maxNameChars.
+	const withDirAndExt = tryFormat(dir, stem, suffix, ext);
+	if (withDirAndExt !== undefined) return withDirAndExt;
+
+	// 2. Preserve directory without extension if extension pushed it over.
+	if (ext !== "") {
+		const withDirOnly = tryFormat(dir, base, suffix, "");
+		if (withDirOnly !== undefined) return withDirOnly;
+	}
+
+	// 3. Fall back to a flat root path when the directory prefix consumes the budget.
+	const flatWithExt = tryFormat("", stem, suffix, ext);
+	if (flatWithExt !== undefined) return flatWithExt;
+	const flatNoExt = tryFormat("", base, suffix, "");
+	if (flatNoExt !== undefined) return flatNoExt;
+
+	// 4. Last-resort bounded hash tag if the suffix itself exceeds maxNameChars.
+	const shortHash = createHash("sha256")
+		.update(`${name}\0${suffix}`)
+		.digest("hex")
+		.slice(0, 16);
+	return ArtifactName.parse(`artifact__${shortHash}`);
 };
 
 // Resolves inbox staging paths for a set of artifacts so simultaneous

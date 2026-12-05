@@ -48,6 +48,7 @@ import {
 import { createDirectoryObjectStore } from "./object-store.ts";
 import {
 	publishOutboxAndPushServerWorkspace,
+	WorkspaceFileChangedError,
 	WorkspaceNotInitializedError,
 } from "./server-workspace.ts";
 import { defaultOrgId } from "./store.ts";
@@ -1023,4 +1024,56 @@ test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitiali
 		after?.manifest.map((entry) => entry.path),
 		["keep.txt"],
 	);
+
+	// Mutating a file between scan and blob upload must abort before writing
+	// mismatched bytes under the old SHA-256 key.
+	const racingRoot = join(dir, "racing-worker", workspaceId);
+	mkdirSync(racingRoot, { recursive: true });
+	writeFileSync(join(racingRoot, "a.txt"), "first-file");
+	writeFileSync(join(racingRoot, "b.txt"), "second-before-mutation");
+	const originalBSha = sha256Of(Buffer.from("second-before-mutation", "utf8"));
+	const racingWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: racingRoot,
+	});
+	const racingObjectStore = {
+		...objectStore,
+		putObject: async (key: string, bytes: Uint8Array, contentType: string) => {
+			if (
+				key ===
+				objectStore.workspaceBlobKey(
+					workspaceId,
+					sha256Of(Buffer.from("first-file", "utf8")),
+				)
+			) {
+				// Simulate an agent modifying b.txt while a.txt is uploading.
+				writeFileSync(join(racingRoot, "b.txt"), "second-mutated-mid-push");
+			}
+			await objectStore.putObject(key, bytes, contentType);
+		},
+	};
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore: racingObjectStore,
+			append: async () => {},
+			workspace: committed.workspace,
+			executionWs: racingWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: false,
+			pushDesk: true,
+			forceCommit: true,
+			nowIso,
+		}),
+		WorkspaceFileChangedError,
+	);
+	assert.equal(
+		await objectStore.readObject(
+			objectStore.workspaceBlobKey(workspaceId, originalBSha),
+		),
+		undefined,
+		"mutated bytes must never be stored under the stale SHA-256 key",
+	);
+	assert.equal((await store.workspace(workspaceId))?.remoteRevision, 1);
 });

@@ -480,3 +480,52 @@ test("resolveArtifactStagingPaths disambiguates simultaneous prefix and duplicat
 	assert.ok(byId.get(artDup1.id)?.endsWith(".pptx"));
 	assert.ok(byId.get(artDup2.id)?.endsWith(".pptx"));
 });
+
+test("resolveArtifactStagingPaths bounds disambiguated paths under long directories and extensions", () => {
+	const longDir = "a".repeat(130);
+	const artLongPrefix = {
+		id: newId.artifact(),
+		name: `${longDir}/f`,
+		version: 1,
+	};
+	const artLongChild = {
+		id: newId.artifact(),
+		name: `${longDir}/f/child`,
+		version: 1,
+	};
+	const longExtName = `doc.${"x".repeat(150)}`;
+	const artLongExt1 = { id: newId.artifact(), name: longExtName, version: 1 };
+	const artLongExt2 = { id: newId.artifact(), name: longExtName, version: 2 };
+	const leadingSpaceDir = "b".repeat(130);
+	const artSpacePrefix = {
+		id: newId.artifact(),
+		name: `${leadingSpaceDir}/ f`,
+		version: 1,
+	};
+	const artSpaceChild = {
+		id: newId.artifact(),
+		name: `${leadingSpaceDir}/ f/child`,
+		version: 1,
+	};
+
+	const plan = resolveArtifactStagingPaths([
+		artLongPrefix,
+		artLongChild,
+		artLongExt1,
+		artLongExt2,
+		artSpacePrefix,
+		artSpaceChild,
+	]);
+	const byId = new Map(plan.map((item) => [item.artifact.id, item.stagePath]));
+
+	assert.equal(plan.length, 6);
+	assert.equal(new Set(plan.map((item) => item.stagePath)).size, 6);
+	for (const { stagePath } of plan) {
+		assert.ok(stagePath.length <= 160, `exceeded 160 chars: ${stagePath}`);
+	}
+	assert.equal(byId.get(artLongChild.id), `${longDir}/f/child`);
+	assert.notEqual(byId.get(artLongPrefix.id), `${longDir}/f`);
+	assert.notEqual(byId.get(artLongExt1.id), byId.get(artLongExt2.id));
+	assert.equal(byId.get(artSpaceChild.id), `${leadingSpaceDir}/ f/child`);
+	assert.notEqual(byId.get(artSpacePrefix.id), `${leadingSpaceDir}/ f`);
+});
