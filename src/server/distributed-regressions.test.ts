@@ -2794,6 +2794,7 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 		graceMs,
 		now: () => clock,
 	});
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const coordinator = createDurableRunCoordinator({
 		store,
 		rooms,
