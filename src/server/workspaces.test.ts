@@ -717,4 +717,57 @@ test("interrupted machine workspace syncs are recovered on reconnect and after s
 	);
 	assert.equal(recoveredPull.syncTasks.length, 1);
 	assert.equal(recoveredPull.syncTasks[0]?.syncId, queued.syncId);
+
+	// Explicit ?ids= query resolves older non-latest artifact versions directly.
+	const uploadV1 = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "text/plain",
+			[artifactNameHeader]: encodeURIComponent("spec.txt"),
+		},
+		body: Buffer.from("spec-v1", "utf8"),
+	});
+	assert.equal(uploadV1.status, 201);
+	const v1 = UploadedArtifact.parse(await json(uploadV1)).artifact;
+
+	const uploadV2 = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "text/plain",
+			[artifactNameHeader]: encodeURIComponent("spec.txt"),
+		},
+		body: Buffer.from("spec-v2", "utf8"),
+	});
+	assert.equal(uploadV2.status, 201);
+	const v2 = UploadedArtifact.parse(await json(uploadV2)).artifact;
+
+	const latestList = JobArtifactList.parse(
+		await json(
+			await pupa.app.request(machinePaths.workspaceArtifacts(workspaceId), {
+				headers: machineHeaders(),
+			}),
+		),
+	);
+	assert.deepEqual(
+		latestList.artifacts.map((item) => item.id),
+		[v2.id],
+	);
+
+	const explicitV1List = JobArtifactList.parse(
+		await json(
+			await pupa.app.request(
+				`${machinePaths.workspaceArtifacts(workspaceId)}?ids=${v1.id}`,
+				{ headers: machineHeaders() },
+			),
+		),
+	);
+	assert.deepEqual(
+		explicitV1List.artifacts.map((item) => item.id),
+		[v1.id],
+	);
+	assert.equal(explicitV1List.artifacts[0]?.version, 1);
 });

@@ -8,10 +8,13 @@ import {
 	openSync,
 	readdirSync,
 	readSync,
-	statSync,
 } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { newId, type WorkspaceId } from "../../packages/contract/src/ids.ts";
+import {
+	type ArtifactId,
+	newId,
+	type WorkspaceId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	ArtifactName,
 	artifactLimits,
@@ -52,13 +55,22 @@ export const executionWorkspace = (input: {
 	};
 };
 
+const ensureSafeDir = (dirPath: string) => {
+	try {
+		const stat = lstatSync(dirPath);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+	} catch {
+		mkdirSync(dirPath, { recursive: true });
+	}
+};
+
 export const ensureExecutionWorkspace = (
 	ws: ExecutionWorkspace,
 ): ExecutionWorkspace => {
-	mkdirSync(ws.rootPath, { recursive: true });
-	mkdirSync(ws.inboxPath, { recursive: true });
-	mkdirSync(ws.outboxPath, { recursive: true });
-	mkdirSync(ws.scratchDir, { recursive: true });
+	ensureSafeDir(ws.rootPath);
+	ensureSafeDir(ws.inboxPath);
+	ensureSafeDir(ws.outboxPath);
+	ensureSafeDir(ws.scratchDir);
 	return ws;
 };
 
@@ -280,7 +292,8 @@ export const scanWorkspaceFiles = (
 ): LocalWorkspaceFile[] => {
 	const root = resolve(rootPath);
 	try {
-		if (!statSync(root).isDirectory()) return [];
+		const rootStat = lstatSync(root);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
 	} catch {
 		return [];
 	}
@@ -343,3 +356,67 @@ export const scanWorkspaceFiles = (
 
 export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
 	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });
+
+const disambiguateArtifactPath = (
+	name: ArtifactName,
+	suffix: string,
+): ArtifactName => {
+	const slash = name.lastIndexOf("/");
+	const dir = slash === -1 ? "" : name.slice(0, slash + 1);
+	const base = slash === -1 ? name : name.slice(slash + 1);
+	const dot = base.lastIndexOf(".");
+	const ext = dot > 0 ? base.slice(dot) : "";
+	const stem = dot > 0 ? base.slice(0, dot) : base;
+	const maxStemChars = Math.max(
+		1,
+		artifactLimits.maxNameChars - dir.length - suffix.length - ext.length,
+	);
+	const trimmedStem = [...stem].slice(0, maxStemChars).join("");
+	return ArtifactName.parse(`${dir}${trimmedStem}${suffix}${ext}`);
+};
+
+// Resolves inbox staging paths for a set of artifacts so simultaneous
+// prefix conflicts (e.g. "foo" alongside "foo/bar") or multi-version pulls of
+// the same lineage never block room synchronization.
+export const resolveArtifactStagingPaths = <
+	T extends { id: ArtifactId; name: ArtifactName; version: number },
+>(
+	artifacts: readonly T[],
+): Array<{ artifact: T; stagePath: ArtifactName }> => {
+	const dirPrefixes = new Set<string>();
+	const nameCounts = new Map<string, number>();
+	for (const artifact of artifacts) {
+		nameCounts.set(artifact.name, (nameCounts.get(artifact.name) ?? 0) + 1);
+		const parts = artifact.name.split("/");
+		for (let i = 1; i < parts.length; i += 1) {
+			dirPrefixes.add(parts.slice(0, i).join("/"));
+		}
+	}
+	const used = new Set<string>();
+	const resolved: Array<{ artifact: T; stagePath: ArtifactName }> = [];
+	for (const artifact of artifacts) {
+		const conflicts =
+			(nameCounts.get(artifact.name) ?? 0) > 1 ||
+			dirPrefixes.has(artifact.name) ||
+			used.has(artifact.name);
+		let stagePath = artifact.name;
+		if (conflicts) {
+			let attempt = 0;
+			for (;;) {
+				const tag =
+					attempt === 0
+						? `__v${artifact.version}_${artifact.id}`
+						: `__v${artifact.version}_${artifact.id}_${attempt}`;
+				const candidate = disambiguateArtifactPath(artifact.name, tag);
+				if (!used.has(candidate) && !dirPrefixes.has(candidate)) {
+					stagePath = candidate;
+					break;
+				}
+				attempt += 1;
+			}
+		}
+		used.add(stagePath);
+		resolved.push({ artifact, stagePath });
+	}
+	return resolved;
+};

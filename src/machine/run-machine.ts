@@ -773,22 +773,19 @@ export const runMachine = async ({
 							}
 							const pullArtifacts = directive?.pullArtifacts;
 							if (pullArtifacts !== undefined) {
-								const latest = await withSyncRetry(
+								const selected = await withSyncRetry(
 									() =>
 										fetchLatestArtifacts({
 											serverUrl,
 											token,
 											workspaceId: job.workspace.id,
+											...(pullArtifacts === "latest"
+												? {}
+												: { artifactIds: pullArtifacts }),
 											signal: jobSignal,
 										}),
 									jobSignal,
 								);
-								const selected =
-									pullArtifacts === "latest"
-										? latest
-										: latest.filter((artifact) =>
-												pullArtifacts.includes(artifact.id),
-											);
 								await withSyncRetry(
 									() =>
 										stageRoomArtifacts({

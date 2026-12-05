@@ -557,6 +557,47 @@ export const workspaceRoutes = (
 		app,
 		machineApi.workspaceArtifacts,
 		ownedWorkspace(async (c, _machine, workspace) => {
+			const idsParam = c.req.query("ids");
+			if (idsParam !== undefined) {
+				const rawIds =
+					idsParam === ""
+						? []
+						: idsParam
+								.split(",")
+								.map((item) => item.trim())
+								.filter((item) => item !== "");
+				if (rawIds.length > 100) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"At most 100 artifact ids may be requested.",
+					);
+				}
+				const seen = new Set<ArtifactId>();
+				const rows = [];
+				for (const rawId of rawIds) {
+					const parsed = ArtifactId.safeParse(rawId);
+					if (!parsed.success) {
+						return fail(
+							c,
+							400,
+							"invalid_request",
+							"Invalid artifact id in ids query.",
+						);
+					}
+					if (seen.has(parsed.data)) continue;
+					seen.add(parsed.data);
+					const row = await store.roomArtifact(
+						workspace.deliveryId,
+						parsed.data,
+					);
+					if (row !== undefined) rows.push(row);
+				}
+				return c.json({
+					artifacts: rows.map(artifactRowToJobInput),
+				} satisfies JobArtifactList);
+			}
 			const rows = await store.latestRoomArtifacts(workspace.deliveryId);
 			return c.json({
 				artifacts: rows.map(artifactRowToJobInput),

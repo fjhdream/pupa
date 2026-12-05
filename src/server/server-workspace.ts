@@ -33,6 +33,7 @@ import {
 import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
+	resolveArtifactStagingPaths,
 	scanOutboxFiles,
 	scanWorkspaceFiles,
 } from "../runtime/workspace.ts";
@@ -325,8 +326,10 @@ export const pullServerWorkspace = async ({
 						)
 					).filter((row): row is RoomArtifactRowRecord => row !== undefined);
 
-		for (const row of rows) {
-			const dest = safePathWithin(executionWs.inboxPath, row.name);
+		for (const { artifact: row, stagePath } of resolveArtifactStagingPaths(
+			rows,
+		)) {
+			const dest = safePathWithin(executionWs.inboxPath, stagePath);
 			if (dest === undefined) continue;
 			const bytes = await objectStore.readObject(row.objectKey);
 			if (bytes === undefined) continue;

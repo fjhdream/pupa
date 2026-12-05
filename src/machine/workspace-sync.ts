@@ -27,7 +27,11 @@ import {
 	sep,
 } from "node:path";
 import { z } from "zod";
-import type { RunId, WorkspaceId } from "../../packages/contract/src/ids.ts";
+import type {
+	ArtifactId,
+	RunId,
+	WorkspaceId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	type CompleteWorkspaceSyncRequest,
 	type JobArtifactInput,
@@ -56,6 +60,7 @@ import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
 	type LocalWorkspaceFile,
+	resolveArtifactStagingPaths,
 	scanOutboxFiles,
 	scanWorkspaceFiles,
 } from "../runtime/workspace.ts";
@@ -743,8 +748,9 @@ export const stageRoomArtifacts = async ({
 }): Promise<{ staged: number; downloaded: number; removed: number }> => {
 	mkdirSync(executionWs.inboxPath, { recursive: true });
 	const serverOrigin = new URL(serverUrl).origin;
+	const stagedPlan = resolveArtifactStagingPaths(artifacts);
 	const desiredPaths = new Set<string>(
-		artifacts.map((artifact) => artifact.name),
+		stagedPlan.map((entry) => entry.stagePath),
 	);
 
 	// Remove stale regular inbox files before writing replacements so path
@@ -769,8 +775,8 @@ export const stageRoomArtifacts = async ({
 
 	let downloaded = 0;
 
-	for (const artifact of artifacts) {
-		const targetPath = safeTargetPath(executionWs.inboxPath, artifact.name);
+	for (const { artifact, stagePath } of stagedPlan) {
+		const targetPath = safeTargetPath(executionWs.inboxPath, stagePath);
 		if (hashRegularFileIfPresent(targetPath) === artifact.sha256) continue;
 		const downloadTarget = new URL(
 			artifact.downloadUrl ??
@@ -811,24 +817,27 @@ export const fetchLatestArtifacts = async ({
 	serverUrl,
 	token,
 	workspaceId,
+	artifactIds,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
 	token: MachineToken;
 	workspaceId: WorkspaceId;
+	artifactIds?: readonly ArtifactId[];
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<JobArtifactInput[]> => {
-	const response = await fetchImpl(
-		new URL(machinePaths.workspaceArtifacts(workspaceId), serverUrl),
-		{
-			method: "GET",
-			headers: machineHeaders(token),
-			redirect: "error",
-			signal,
-		},
-	);
+	const url = new URL(machinePaths.workspaceArtifacts(workspaceId), serverUrl);
+	if (artifactIds !== undefined) {
+		url.searchParams.set("ids", artifactIds.join(","));
+	}
+	const response = await fetchImpl(url, {
+		method: "GET",
+		headers: machineHeaders(token),
+		redirect: "error",
+		signal,
+	});
 	if (!response.ok) {
 		await response.body?.cancel();
 		throw new WorkspaceSyncHttpError(

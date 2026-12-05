@@ -19,6 +19,7 @@ import {
 	executionWorkspace,
 	guessMediaType,
 	parseSyncDirective,
+	resolveArtifactStagingPaths,
 	scanOutboxFiles,
 	scanWorkspaceFiles,
 } from "./workspace.ts";
@@ -437,4 +438,45 @@ test("hidingWorkspace scrubs rootPath and redactRoots from steps, reply, and fai
 			return true;
 		},
 	);
+});
+
+test("scanOutboxFiles and scanWorkspaceFiles reject symlinked scan roots", () => {
+	const base = tempDir();
+	const outside = join(base, "outside");
+	mkdirSync(outside, { recursive: true });
+	writeFileSync(join(outside, "secret.txt"), "do-not-exfiltrate");
+
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ rootPath: join(base, "work") }),
+	);
+	rmSync(ws.outboxPath, { recursive: true, force: true });
+	symlinkSync(outside, ws.outboxPath);
+
+	assert.deepEqual(scanOutboxFiles(ws.outboxPath), []);
+	assert.deepEqual(scanWorkspaceFiles(ws.outboxPath), []);
+});
+
+test("resolveArtifactStagingPaths disambiguates simultaneous prefix and duplicate name conflicts", () => {
+	const artFoo = { id: newId.artifact(), name: "foo", version: 1 };
+	const artFooBar = { id: newId.artifact(), name: "foo/bar", version: 1 };
+	const artDup1 = { id: newId.artifact(), name: "deck.pptx", version: 1 };
+	const artDup2 = { id: newId.artifact(), name: "deck.pptx", version: 2 };
+	const artPlain = { id: newId.artifact(), name: "notes.md", version: 1 };
+
+	const plan = resolveArtifactStagingPaths([
+		artFoo,
+		artFooBar,
+		artDup1,
+		artDup2,
+		artPlain,
+	]);
+	const byId = new Map(plan.map((item) => [item.artifact.id, item.stagePath]));
+
+	assert.equal(byId.get(artFooBar.id), "foo/bar");
+	assert.equal(byId.get(artPlain.id), "notes.md");
+	assert.notEqual(byId.get(artFoo.id), "foo");
+	assert.ok(byId.get(artFoo.id)?.includes(artFoo.id));
+	assert.notEqual(byId.get(artDup1.id), byId.get(artDup2.id));
+	assert.ok(byId.get(artDup1.id)?.endsWith(".pptx"));
+	assert.ok(byId.get(artDup2.id)?.endsWith(".pptx"));
 });

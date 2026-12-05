@@ -1565,4 +1565,44 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		readFileSync(join(ws.inboxPath, "foo"), "utf8"),
 		"top-level-foo",
 	);
+
+	// Simultaneously staging both "foo" and "foo/bar" disambiguates "foo" cleanly.
+	const simultaneous = await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [artFile, artNested],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(simultaneous.staged, 2);
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "foo", "bar"), "utf8"),
+		"nested-foo-bar",
+	);
+	assert.equal(
+		readFileSync(join(ws.inboxPath, `foo__v1_${artFile.id}`), "utf8"),
+		"top-level-foo",
+	);
+
+	// Symlinked outbox root is never read, published, or unlinked.
+	const externalDir = tempDir();
+	const externalFile = join(externalDir, "secret.txt");
+	writeFileSync(externalFile, "untouched-secret");
+	rmSync(ws.outboxPath, { recursive: true, force: true });
+	symlinkSync(externalDir, ws.outboxPath);
+	let publishCalls = 0;
+	const published = await publishOutboxArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: async () => {
+			publishCalls += 1;
+			return new Response(null, { status: 500 });
+		},
+	});
+	assert.deepEqual(published, []);
+	assert.equal(publishCalls, 0);
+	assert.equal(readFileSync(externalFile, "utf8"), "untouched-secret");
 });
