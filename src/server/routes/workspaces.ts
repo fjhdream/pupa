@@ -64,6 +64,7 @@ import {
 	serverWorkspaceRoot,
 	tryWithServerWorkspaceLock,
 	WorkspaceFileChangedError,
+	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
@@ -431,7 +432,8 @@ export const workspaceRoutes = (
 									}
 									if (
 										error instanceof WorkspaceNotInitializedError ||
-										error instanceof WorkspaceFileChangedError
+										error instanceof WorkspaceFileChangedError ||
+										error instanceof WorkspaceManifestConflictError
 									) {
 										return fail(c, 409, "invalid_request", error.message);
 									}

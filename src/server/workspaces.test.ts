@@ -51,7 +51,9 @@ import {
 	publishRoomArtifact,
 	pullServerWorkspace,
 	WorkspaceFileChangedError,
+	WorkspaceManifestConflictError,
 	WorkspaceNotInitializedError,
+	WorkspaceSyncAbortedError,
 } from "./server-workspace.ts";
 import { defaultOrgId } from "./store.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
@@ -1288,4 +1290,94 @@ test("publishRoomArtifact rolls back metadata and object on append failure, and 
 	});
 	assert.equal(result.published.length, 1);
 	assert.equal(readFileSync(outFile, "utf8"), "outbox-v2-concurrent-edit");
+
+	// Aborting during an in-flight object upload must fence artifact metadata,
+	// preserve the outbox file, and refuse committing the desk manifest.
+	const abortController = new AbortController();
+	const abortRoot = join(dir, "aborted-run", workspaceId);
+	const abortWs = executionWorkspace({ id: workspaceId, rootPath: abortRoot });
+	mkdirSync(abortWs.outboxPath, { recursive: true });
+	const pendingOutbox = join(abortWs.outboxPath, "aborted-artifact.txt");
+	writeFileSync(pendingOutbox, "should-not-publish");
+	writeFileSync(join(abortWs.rootPath, "desk.txt"), "should-not-commit");
+	let uploadedArtifactKey = "";
+	const abortingObjectStore = {
+		...objectStore,
+		putObject: async (key: string, bytes: Uint8Array, contentType: string) => {
+			uploadedArtifactKey = key;
+			await objectStore.putObject(key, bytes, contentType);
+			abortController.abort();
+		},
+	};
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore: abortingObjectStore,
+			append: async () => {},
+			signal: abortController.signal,
+			workspace: ws,
+			executionWs: abortWs,
+			agentId: memberId,
+			runId: newId.run(),
+			publishOutbox: true,
+			pushDesk: true,
+			nowIso,
+		}),
+		WorkspaceSyncAbortedError,
+	);
+	assert.equal(
+		(await store.latestRoomArtifacts(deliveryId)).some(
+			(item) => item.name === "aborted-artifact.txt",
+		),
+		false,
+	);
+	assert.equal(await objectStore.readObject(uploadedArtifactKey), undefined);
+	assert.equal(existsSync(pendingOutbox), true);
+	assert.equal((await store.workspace(workspaceId))?.remoteRevision, 0);
+
+	// A stale baseline workspace must fail with WorkspaceManifestConflictError
+	// rather than blindly overwriting a newer revision committed by subsequent work.
+	const newerBlob = Buffer.from("newer-work", "utf8");
+	const newerSha = sha256Of(newerBlob);
+	await objectStore.putObject(
+		objectStore.workspaceBlobKey(workspaceId, newerSha),
+		newerBlob,
+		"text/plain",
+	);
+	const advanced = await store.commitWorkspaceManifest({
+		id: workspaceId,
+		expectedRevision: 0,
+		files: [
+			{
+				path: "newer.txt",
+				bytes: newerBlob.byteLength,
+				sha256: newerSha,
+				mediaType: "text/plain",
+			},
+		],
+		syncedAt: nowIso,
+	});
+	assert.equal(advanced.ok, true);
+
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore,
+			append: async () => {},
+			workspace: ws, // stale remoteRevision: 0
+			executionWs: abortWs,
+			agentId: memberId,
+			runId: newId.run(),
+			publishOutbox: false,
+			pushDesk: true,
+			nowIso,
+		}),
+		WorkspaceManifestConflictError,
+	);
+	const currentWs = await store.workspace(workspaceId);
+	assert.equal(currentWs?.remoteRevision, 1);
+	assert.deepEqual(
+		currentWs?.manifest.map((entry) => entry.path),
+		["newer.txt"],
+	);
 });

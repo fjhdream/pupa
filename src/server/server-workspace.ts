@@ -71,6 +71,38 @@ export class WorkspaceFileChangedError extends Error {
 	}
 }
 
+export class WorkspaceSyncAbortedError extends Error {
+	override name = "WorkspaceSyncAbortedError";
+
+	constructor() {
+		super("Workspace sync was aborted.");
+	}
+}
+
+export class WorkspaceManifestConflictError extends Error {
+	override name = "WorkspaceManifestConflictError";
+	readonly expectedRevision: number;
+	readonly currentRevision: number;
+
+	constructor(
+		workspaceId: WorkspaceId,
+		expectedRevision: number,
+		currentRevision: number,
+	) {
+		super(
+			`Workspace "${workspaceId}" manifest conflict: expected revision ${expectedRevision}, current revision is ${currentRevision}.`,
+		);
+		this.expectedRevision = expectedRevision;
+		this.currentRevision = currentRevision;
+	}
+}
+
+const assertSyncNotAborted = (signal?: AbortSignal) => {
+	if (signal?.aborted) {
+		throw new WorkspaceSyncAbortedError();
+	}
+};
+
 const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
 
@@ -440,6 +472,8 @@ export const publishRoomArtifact = async ({
 	objectStore,
 	append,
 	inTransaction,
+	signal,
+	assertActive,
 	deliveryId,
 	name,
 	mediaType,
@@ -454,6 +488,8 @@ export const publishRoomArtifact = async ({
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
 	inTransaction?: RoomTransactionRunner;
+	signal?: AbortSignal;
+	assertActive?: () => Promise<void>;
 	deliveryId: DeliveryId;
 	name: string;
 	mediaType: string;
@@ -464,6 +500,8 @@ export const publishRoomArtifact = async ({
 	summary?: string;
 	nowIso: string;
 }): Promise<RoomArtifact> => {
+	assertSyncNotAborted(signal);
+	await assertActive?.();
 	const cleanName = ArtifactName.parse(cleanArtifactName(name));
 	const resolvedMediaType =
 		mediaType.trim() === "" ? "application/octet-stream" : mediaType.trim();
@@ -475,7 +513,10 @@ export const publishRoomArtifact = async ({
 		inTransaction ??
 		((work) => store.transaction(deliveryId, () => work(append)));
 	try {
+		assertSyncNotAborted(signal);
 		const published = await runTx(async (txAppend) => {
+			assertSyncNotAborted(signal);
+			await assertActive?.();
 			const row = await store.insertRoomArtifact({
 				id,
 				deliveryId,
@@ -514,6 +555,7 @@ export const pullServerWorkspace = async ({
 	executionWs,
 	pullDesk = true,
 	pullArtifacts = "latest",
+	signal,
 }: {
 	store: Store;
 	objectStore: ObjectStore;
@@ -521,8 +563,10 @@ export const pullServerWorkspace = async ({
 	executionWs: ExecutionWorkspace;
 	pullDesk?: boolean;
 	pullArtifacts?: "latest" | readonly ArtifactId[] | false;
+	signal?: AbortSignal;
 }): Promise<void> =>
 	withServerWorkspaceLock(executionWs.rootPath, async () => {
+		assertSyncNotAborted(signal);
 		ensureExecutionWorkspace(executionWs);
 
 		if (pullDesk) {
@@ -537,6 +581,7 @@ export const pullServerWorkspace = async ({
 			const previous = readSyncedManifest(executionWs);
 			if (previous !== undefined) {
 				for (const stalePath of previous.paths) {
+					assertSyncNotAborted(signal);
 					if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
 						continue;
 					}
@@ -556,6 +601,7 @@ export const pullServerWorkspace = async ({
 			const localByPath = new Map(localFiles.map((file) => [file.path, file]));
 
 			for (const entry of remoteEntries) {
+				assertSyncNotAborted(signal);
 				const existing = localByPath.get(entry.path);
 				if (existing !== undefined && existing.sha256 === entry.sha256)
 					continue;
@@ -564,10 +610,12 @@ export const pullServerWorkspace = async ({
 				const blob = await objectStore.readObject(
 					objectStore.workspaceBlobKey(workspace.id, entry.sha256),
 				);
+				assertSyncNotAborted(signal);
 				if (blob === undefined) continue;
 				writeFileAtomic(dest, blob);
 			}
 
+			assertSyncNotAborted(signal);
 			writeSyncedManifest(executionWs, {
 				revision: workspace.remoteRevision,
 				paths: [...manifestPaths],
@@ -575,6 +623,7 @@ export const pullServerWorkspace = async ({
 		}
 
 		if (pullArtifacts !== false) {
+			assertSyncNotAborted(signal);
 			rmSync(executionWs.inboxPath, { recursive: true, force: true });
 			mkdirSync(executionWs.inboxPath, { recursive: true });
 
@@ -592,9 +641,11 @@ export const pullServerWorkspace = async ({
 			for (const { artifact: row, stagePath } of resolveArtifactStagingPaths(
 				rows,
 			)) {
+				assertSyncNotAborted(signal);
 				const dest = safePathWithin(executionWs.inboxPath, stagePath);
 				if (dest === undefined) continue;
 				const bytes = await objectStore.readObject(row.objectKey);
+				assertSyncNotAborted(signal);
 				if (bytes === undefined) continue;
 				writeFileAtomic(dest, bytes);
 			}
@@ -606,6 +657,8 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	objectStore,
 	append,
 	inTransaction,
+	signal,
+	assertActive,
 	workspace,
 	executionWs,
 	agentId,
@@ -620,6 +673,8 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
 	inTransaction?: RoomTransactionRunner;
+	signal?: AbortSignal;
+	assertActive?: () => Promise<void>;
 	workspace: WorkspaceRecord;
 	executionWs: ExecutionWorkspace;
 	agentId: MemberId;
@@ -631,6 +686,8 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	nowIso: string;
 }): Promise<{ published: RoomArtifact[]; workspace: WorkspaceRecord }> =>
 	withServerWorkspaceLock(executionWs.rootPath, async () => {
+		assertSyncNotAborted(signal);
+		await assertActive?.();
 		// Guard against pushing an empty or uninitialized desk from a worker that
 		// has never pulled or pushed when remote desk content already exists — and
 		// refuse BEFORE creating an empty root directory so repeated pushes cannot
@@ -655,6 +712,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		if (publishOutbox) {
 			const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
 			for (const file of outboxFiles) {
+				assertSyncNotAborted(signal);
 				const before = readRegularFileSnapshot(
 					file.absPath,
 					artifactLimits.maxBytes,
@@ -665,6 +723,8 @@ export const publishOutboxAndPushServerWorkspace = async ({
 					objectStore,
 					append,
 					inTransaction,
+					signal,
+					assertActive,
 					deliveryId: workspace.deliveryId,
 					name: file.path,
 					mediaType: file.mediaType,
@@ -675,19 +735,22 @@ export const publishOutboxAndPushServerWorkspace = async ({
 					nowIso,
 				});
 				published.push(artifact);
-				const after = readRegularFileSnapshot(
-					file.absPath,
-					artifactLimits.maxBytes,
-				);
-				if (sameFileSnapshot(before, after)) {
-					rmSync(file.absPath, { force: true });
-					pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+				if (!signal?.aborted) {
+					const after = readRegularFileSnapshot(
+						file.absPath,
+						artifactLimits.maxBytes,
+					);
+					if (sameFileSnapshot(before, after)) {
+						rmSync(file.absPath, { force: true });
+						pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+					}
 				}
 			}
 		}
 
 		let current = workspace;
 		if (pushDesk) {
+			assertSyncNotAborted(signal);
 			const scanned = scanWorkspaceFilesChecked(
 				executionWs.rootPath,
 				scanOptions,
@@ -706,6 +769,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			);
 			const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
 			for (const file of localFiles) {
+				assertSyncNotAborted(signal);
 				if (knownShas.has(file.sha256)) continue;
 				const bytes = readRegularFileBytes(
 					file.absPath,
@@ -723,37 +787,52 @@ export const publishOutboxAndPushServerWorkspace = async ({
 					bytes,
 					file.mediaType,
 				);
+				assertSyncNotAborted(signal);
 				knownShas.add(file.sha256);
 			}
 			if (forceCommit || !manifestsEqual(current.manifest, files)) {
-				for (let attempt = 0; attempt < 2; attempt += 1) {
+				assertSyncNotAborted(signal);
+				const runTx: RoomTransactionRunner =
+					inTransaction ??
+					((work) =>
+						store.transaction(workspace.deliveryId, () => work(append)));
+				const updatedWorkspace = await runTx(async (txAppend) => {
+					assertSyncNotAborted(signal);
+					await assertActive?.();
 					const committed = await store.commitWorkspaceManifest({
 						id: current.id,
 						expectedRevision: current.remoteRevision,
 						files,
 						syncedAt: nowIso,
 					});
-					if (committed.ok) {
-						current = committed.workspace;
-						await append([
-							{
-								kind: "workspace.updated",
-								workspaceId: current.id,
-								memberId: current.memberId,
-								backing: current.backing,
-								syncMode: current.syncMode,
-								remoteRevision: current.remoteRevision,
-								lastSyncedAt: current.lastSyncedAt,
-							},
-						]);
-						break;
+					if (!committed.ok) {
+						if (committed.kind === "conflict") {
+							throw new WorkspaceManifestConflictError(
+								current.id,
+								current.remoteRevision,
+								committed.currentRevision ?? 0,
+							);
+						}
+						return undefined;
 					}
-					if (committed.kind !== "conflict") break;
-					const refreshed = await store.workspace(current.id);
-					if (refreshed === undefined) break;
-					current = refreshed;
+					await txAppend([
+						{
+							kind: "workspace.updated",
+							workspaceId: committed.workspace.id,
+							memberId: committed.workspace.memberId,
+							backing: committed.workspace.backing,
+							syncMode: committed.workspace.syncMode,
+							remoteRevision: committed.workspace.remoteRevision,
+							lastSyncedAt: committed.workspace.lastSyncedAt,
+						},
+					]);
+					return committed.workspace;
+				});
+				if (updatedWorkspace !== undefined) {
+					current = updatedWorkspace;
 				}
 			}
+			assertSyncNotAborted(signal);
 			writeSyncedManifest(executionWs, {
 				revision: current.remoteRevision,
 				paths: current.manifest.map((entry) => entry.path),

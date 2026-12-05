@@ -88,6 +88,7 @@ import {
 	publishOutboxAndPushServerWorkspace,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
+	WorkspaceSyncAbortedError,
 	withServerWorkspaceLock,
 } from "./server-workspace.ts";
 import type {
@@ -881,6 +882,7 @@ export const createDurableRunCoordinator = ({
 								objectStore,
 								workspace,
 								executionWs,
+								signal: controller.signal,
 							});
 						} else {
 							ensureExecutionWorkspace(executionWs);
@@ -1056,6 +1058,7 @@ export const createDurableRunCoordinator = ({
 									objectStore,
 									workspace,
 									executionWs,
+									signal: controller.signal,
 								});
 							} else {
 								ensureExecutionWorkspace(executionWs);
@@ -1092,6 +1095,21 @@ export const createDurableRunCoordinator = ({
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
+						const assertRunActive = async () => {
+							if (controller.signal.aborted) {
+								throw new WorkspaceSyncAbortedError();
+							}
+							const live = await store.durableRun(claimed.id);
+							if (
+								live === undefined ||
+								live.status === "finished" ||
+								live.cancelRequested ||
+								live.leaseEpoch !== claimed.leaseEpoch
+							) {
+								controller.abort();
+								throw new WorkspaceSyncAbortedError();
+							}
+						};
 						if (doPublish || doPush) {
 							await publishOutboxAndPushServerWorkspace({
 								store,
@@ -1106,6 +1124,8 @@ export const createDurableRunCoordinator = ({
 											work((events) => room.append(events)),
 										),
 									),
+								signal: controller.signal,
+								assertActive: assertRunActive,
 								workspace,
 								executionWs,
 								agentId: agent.id,
@@ -1120,6 +1140,7 @@ export const createDurableRunCoordinator = ({
 							directive?.pullDesk === true ||
 							directive?.pullArtifacts !== undefined
 						) {
+							await assertRunActive();
 							const latestWs =
 								(await store.workspace(workspace.id)) ?? workspace;
 							await pullServerWorkspace({
@@ -1132,10 +1153,17 @@ export const createDurableRunCoordinator = ({
 									directive.pullArtifacts === undefined
 										? false
 										: directive.pullArtifacts,
+								signal: controller.signal,
 							});
 						}
 						return { kind: "replied", reply };
 					} catch (error) {
+						if (
+							error instanceof WorkspaceSyncAbortedError ||
+							controller.signal.aborted
+						) {
+							return { kind: "aborted" };
+						}
 						return { kind: "failed", failure: runnerFailureOf(error) };
 					}
 				})();
