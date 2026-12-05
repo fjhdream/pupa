@@ -12,6 +12,7 @@ export type ServerMode =
 			role?: CoordinatorRole;
 			s3?: S3ObjectStoreOptions;
 			computer?: LocalComputerConfig;
+			orgSignup?: boolean;
 	  }
 	| {
 			kind: "local";

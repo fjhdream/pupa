@@ -2,15 +2,22 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { z } from "zod";
+import { ApiError } from "../../packages/contract/src/errors.ts";
 import {
-	type InviteToken,
+	type AnyRoute,
+	fillPattern,
+} from "../../packages/contract/src/route.ts";
+import {
 	paths,
 	Session,
 	type User,
+	webApi,
 } from "../../packages/contract/src/web-api.ts";
 import { type EntryKey, newToken } from "./auth.ts";
 import type { ServerMode } from "./mode.ts";
 import { entryUrl } from "./routes/session.ts";
+import { defaultOrgId } from "./store.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -36,6 +43,35 @@ const local = (entryKey: EntryKey): ServerMode => {
 		},
 	};
 };
+
+const servedLocally = new Set<keyof typeof webApi>([
+	"session",
+	"deliveries",
+	"createDelivery",
+	"events",
+	"addAgent",
+	"agentReadiness",
+	"postMessage",
+	"uploadImage",
+	"createImageUpload",
+	"completeImageUpload",
+	"image",
+	"deleteImage",
+	"patchContext",
+	"cancelRun",
+	"retryRun",
+	"reconnectMachine",
+	"machines",
+	"revokeMachine",
+	"desktopReconnect",
+	"reconnectDesktop",
+	"orgs",
+	"createOrg",
+	"orgDeliveries",
+	"createOrgDelivery",
+	"orgMembers",
+	"setOrgCapability",
+]);
 
 const entryPath = (key: string) => {
 	const url = new URL(entryUrl("http://127.0.0.1:1", key as EntryKey));
@@ -82,6 +118,7 @@ test("a local server never asks for setup and signs its one person in only throu
 		{
 			state: "anonymous",
 			mode: "local",
+			orgSignup: false,
 		},
 	);
 	for (const wrong of [newToken.entry(), "pek_short", "", key.toUpperCase()]) {
@@ -125,42 +162,42 @@ test("a local server answers 404 to every route only a shared server has", async
 		workspaceDir,
 	});
 	assert.equal(delivery.workspaceDir, realpathSync(workspaceDir));
-	const token = `inv_${"a".repeat(43)}` as InviteToken;
 
-	const sharedOnly: Array<() => Promise<Response>> = [
-		() =>
-			person.post(paths.setup, {
-				email: "eve@example.com",
-				displayName: "Eve",
-				password: "correct horse battery",
-			}),
-		() =>
-			person.post(paths.login, {
-				email: user.email,
-				password: "correct horse battery",
-			}),
-		() => person.post(paths.logout),
-		() =>
-			person.post(paths.password, {
-				current: "correct horse battery",
-				next: "another horse battery",
-			}),
-		() => person.get(paths.users),
-		() => person.post(paths.passwordReset(user.id)),
-		() => person.post(paths.revokeMachinesOf(user.id)),
-		() => person.post(paths.invites(delivery.id), { email: "bo@example.com" }),
-		() => person.get(paths.invite(token)),
-		() =>
-			person.post(paths.signupWithInvite(token), {
-				displayName: "Bo",
-				password: "correct horse battery",
-			}),
-		() => person.post(paths.acceptInvite(token)),
-		() => person.post(paths.machines, { name: "laptop" }),
-	];
-	for (const call of sharedOnly) {
-		await expectError(await call(), 404, "not_found");
+	const values = [delivery.id, user.id, defaultOrgId, `inv_${"a".repeat(43)}`];
+	const pathTo = (route: AnyRoute) =>
+		fillPattern(
+			route.pattern,
+			Object.fromEntries(
+				[...route.pattern.matchAll(/:(\w+)/g)].map(([, param = ""]) => {
+					const schema =
+						route.params instanceof z.ZodObject
+							? route.params.shape[param]
+							: undefined;
+					return [
+						param,
+						values.find((value) => schema?.safeParse(value).success),
+					];
+				}),
+			),
+		);
+	const sharedOnly = Object.entries(webApi).filter(
+		([name]) => !servedLocally.has(name as keyof typeof webApi),
+	);
+	const answers: string[] = [];
+	for (const [name, route] of sharedOnly) {
+		const path = pathTo(route);
+		const response = await {
+			GET: () => person.get(path),
+			POST: () => person.post(path),
+			DELETE: () => person.delete(path),
+		}[route.method]();
+		const reply = ApiError.safeParse(await response.json().catch(() => null));
+		answers.push(`${name} ${response.status} ${reply.data?.error.code}`);
 	}
+	assert.deepEqual(
+		answers,
+		sharedOnly.map(([name]) => `${name} 404 not_found`),
+	);
 
 	assert.equal((await person.get(paths.deliveries)).status, 200);
 	assert.equal((await person.get(paths.machines)).status, 200);

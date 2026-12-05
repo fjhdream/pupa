@@ -34,7 +34,7 @@ import {
 import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
 import { createDirectoryObjectStore } from "../../../../src/server/object-store.ts";
 import { openRooms, type Rooms } from "../../../../src/server/rooms.ts";
-import type { Store } from "../../../../src/server/store.ts";
+import { defaultOrgId, type Store } from "../../../../src/server/store.ts";
 import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";
 
 const execFileAsync = promisify(execFile);
@@ -611,11 +611,15 @@ const replayTraceOnRealCode = async (
 	);
 
 	let { rawRooms, coordinator } = await makeRoomsAndCoord(false);
-	const created = await rawRooms.create(user, {
-		title: "Verification delivery",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await rawRooms.create(
+		user,
+		{
+			title: "Verification delivery",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	if (!created.ok) throw new Error("Failed to create verification delivery");
 	const deliveryId = created.delivery.id;
 	const agentId: MemberId = newId.member();
@@ -1719,11 +1723,15 @@ const runDirectLiveScenario = async (
 		},
 		`hash_${machineId}`,
 	);
-	const created = await rawRooms.create(user, {
-		title: "Curated delivery",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await rawRooms.create(
+		user,
+		{
+			title: "Curated delivery",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	if (!created.ok) throw new Error("failed to create curated delivery");
 	const deliveryId = created.delivery.id;
 	const agentId = newId.member();

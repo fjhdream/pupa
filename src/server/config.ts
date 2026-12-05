@@ -51,6 +51,7 @@ const SharedEnvironment = z.object({
 		.transform((url) => new URL(url))
 		.optional(),
 	PUPA_ROLE: z.enum(["all", "control", "worker"]).optional(),
+	PUPA_ORG_SIGNUP: z.literal("open").optional(),
 	PUPA_S3_ENDPOINT: httpUrlString.optional(),
 	PUPA_S3_PUBLIC_ENDPOINT: httpUrlString.optional(),
 	PUPA_S3_BUCKET: z.string().trim().min(1).optional(),
@@ -70,6 +71,7 @@ const LocalEnvironment = z.object({
 		.optional(),
 	PUPA_PUBLIC_URL: unset,
 	PUPA_ROLE: unset,
+	PUPA_ORG_SIGNUP: unset,
 	PUPA_S3_ENDPOINT: unset,
 	PUPA_S3_PUBLIC_ENDPOINT: unset,
 	PUPA_S3_BUCKET: unset,
@@ -86,6 +88,8 @@ const expected = {
 	PUPA_HOST: "an address to listen on, such as 127.0.0.1 or 0.0.0.0",
 	PUPA_PUBLIC_URL: "an http or https address, such as https://pupa.example.com",
 	PUPA_ROLE: "all, control, or worker",
+	PUPA_ORG_SIGNUP:
+		"open, so that anyone may sign up and start a team, or unset to take no sign-ups",
 	PUPA_S3_ENDPOINT: "an http or https S3 endpoint URL",
 	PUPA_S3_PUBLIC_ENDPOINT: "an http or https S3 endpoint URL",
 	PUPA_S3_BUCKET: "a non-empty S3 bucket name",
@@ -108,6 +112,7 @@ const expectedLocally = {
 		"unset or a loopback address such as 127.0.0.1, because local mode serves only this computer",
 	PUPA_PUBLIC_URL: "unset, because local mode serves only this computer",
 	PUPA_ROLE: "unset, because local mode runs in a single process",
+	PUPA_ORG_SIGNUP: "unset, because local mode serves one person",
 	PUPA_S3_ENDPOINT: "unset, because local mode stores files in its data folder",
 	PUPA_S3_PUBLIC_ENDPOINT:
 		"unset, because local mode stores files in its data folder",
@@ -140,6 +145,7 @@ export type SharedConfig = Common & {
 		publicUrl: URL | undefined;
 		role?: CoordinatorRole;
 		s3?: S3ObjectStoreOptions;
+		orgSignup: boolean;
 	};
 };
 
@@ -259,6 +265,7 @@ export function loadConfig(
 			publicUrl: parsed.PUPA_PUBLIC_URL,
 			...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
 			...(s3 === undefined ? {} : { s3 }),
+			orgSignup: parsed.PUPA_ORG_SIGNUP === "open",
 		},
 	};
 }

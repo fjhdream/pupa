@@ -1,5 +1,8 @@
-import type { DeliveryId } from "@pupa/contract/ids.ts";
-import type { Session, User } from "@pupa/contract/web-api.ts";
+import {
+	orgPagePath,
+	type Session,
+	type User,
+} from "@pupa/contract/web-api.ts";
 import {
 	useCallback,
 	useEffect,
@@ -26,7 +29,7 @@ import { InvitePage } from "./InvitePage.tsx";
 import { OffersContext, offersByMode } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import { currentAccount, switchAccount } from "./room-feed.ts";
-import { deliveryHref, type Navigate, parseRoute } from "./route.ts";
+import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 
 type SessionState =
@@ -53,6 +56,11 @@ const useRoute = () => {
 
 const accountOf = (session: SessionState) =>
 	session.state === "signed-in" ? session.user.id : null;
+
+const takesSignups = (session: SessionState) =>
+	session.state !== "loading" &&
+	session.state !== "unreachable" &&
+	session.orgSignup;
 
 const useSession = () => {
 	const [session, setSessionState] = useState<SessionState>({
@@ -99,18 +107,27 @@ const useSession = () => {
 	}, [reload]);
 	const signIn = useCallback(
 		(user: User) => {
-			setSession({ state: "signed-in", user, mode: "shared" });
+			setSession({
+				state: "signed-in",
+				user,
+				mode: "shared",
+				orgSignup: takesSignups(session),
+			});
 			otherTabs.current?.postMessage("changed");
 		},
-		[setSession],
+		[session, setSession],
 	);
 	const signOut = useCallback(async (): Promise<ClientError | null> => {
 		const result = await api.logout();
 		if (!result.ok) return result.error;
-		setSession({ state: "anonymous", mode: "shared" });
+		setSession({
+			state: "anonymous",
+			mode: "shared",
+			orgSignup: takesSignups(session),
+		});
 		otherTabs.current?.postMessage("changed");
 		return null;
-	}, [setSession]);
+	}, [session, setSession]);
 	return { session, reload, signIn, signOut };
 };
 
@@ -157,9 +174,9 @@ export const App = () => {
 			<InvitePage
 				route={route}
 				session={session}
-				onJoined={(user: User, deliveryId: DeliveryId) => {
+				onJoined={(user: User, landing: string) => {
 					signIn(user);
-					go(deliveryHref(deliveryId), "replace");
+					go(landing, "replace");
 				}}
 				onSignedIn={signIn}
 				onSignOut={signOut}
@@ -179,7 +196,14 @@ export const App = () => {
 			);
 		case "anonymous":
 			return offersByMode[session.mode].accounts ? (
-				<SignInScreen onSignedIn={signIn} />
+				<SignInScreen
+					orgSignup={session.orgSignup}
+					onSignedIn={signIn}
+					onSignedUp={(user, orgId) => {
+						signIn(user);
+						go(orgPagePath(orgId), "replace");
+					}}
+				/>
 			) : (
 				<OpenLinkScreen />
 			);
@@ -189,6 +213,7 @@ export const App = () => {
 					<Workspace
 						key={session.user.id}
 						me={session.user}
+						selfServe={session.orgSignup}
 						route={route}
 						go={go}
 						onSignOut={async () => {

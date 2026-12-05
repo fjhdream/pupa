@@ -3,6 +3,7 @@ import type {
 	DeliveryId,
 	ImageId,
 	MachineId,
+	OrgId,
 	RunId,
 	UserId,
 } from "@pupa/contract/ids.ts";
@@ -367,6 +368,7 @@ export const api = {
 	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
 	login: (body: BodyOf<typeof webApi.login>) => call(webApi.login, { body }),
 	logout: () => call(webApi.logout),
+	signup: (body: BodyOf<typeof webApi.signup>) => call(webApi.signup, { body }),
 	changePassword: (body: BodyOf<typeof webApi.changePassword>) =>
 		call(webApi.changePassword, { body }),
 	users: () => call(webApi.users),
@@ -374,8 +376,20 @@ export const api = {
 	revokeMachinesOf: (id: UserId) =>
 		call(webApi.revokeMachinesOf, { params: { id } }),
 	listDeliveries: () => call(webApi.deliveries),
-	createDelivery: (body: BodyOf<typeof webApi.createDelivery>) =>
-		call(webApi.createDelivery, { body }),
+	orgs: () => call(webApi.orgs),
+	createOrg: (body: BodyOf<typeof webApi.createOrg>) =>
+		call(webApi.createOrg, { body }),
+	orgMembers: (orgId: OrgId) => call(webApi.orgMembers, { params: { orgId } }),
+	createOrgInvite: (
+		orgId: OrgId,
+		body: BodyOf<typeof webApi.createOrgInvite>,
+	) => call(webApi.createOrgInvite, { params: { orgId }, body }),
+	orgDeliveries: (orgId: OrgId) =>
+		call(webApi.orgDeliveries, { params: { orgId } }),
+	createOrgDelivery: (
+		orgId: OrgId,
+		body: BodyOf<typeof webApi.createOrgDelivery>,
+	) => call(webApi.createOrgDelivery, { params: { orgId }, body }),
 	addAgent: (id: DeliveryId, body: BodyOf<typeof webApi.addAgent>) =>
 		call(webApi.addAgent, { params: { id }, body }),
 	postMessage: (id: DeliveryId, body: BodyOf<typeof webApi.postMessage>) =>
@@ -401,6 +415,14 @@ export const api = {
 	) => call(webApi.signupWithInvite, { params: { token }, body }),
 	acceptInvite: (token: InviteToken) =>
 		call(webApi.acceptInvite, { params: { token } }),
+	orgInvite: (token: InviteToken) =>
+		call(webApi.orgInvite, { params: { token } }),
+	signUpWithOrgInvite: (
+		token: InviteToken,
+		body: BodyOf<typeof webApi.signupWithOrgInvite>,
+	) => call(webApi.signupWithOrgInvite, { params: { token }, body }),
+	acceptOrgInvite: (token: InviteToken) =>
+		call(webApi.acceptOrgInvite, { params: { token } }),
 	machines: () => call(webApi.machines),
 	desktopReconnect: () => call(webApi.desktopReconnect),
 	reconnectDesktop: () => call(webApi.reconnectDesktop),

@@ -25,6 +25,7 @@ import {
 	addAgent,
 	finishRun,
 	foundDelivery,
+	type Inviter,
 	inviteState,
 	join,
 	patchContext,
@@ -52,21 +53,25 @@ const queuedRunIds = (events: EventBody[]) =>
 		event.kind === "run.queued" ? [event.run.id] : [],
 	);
 
-const user = (email: string, displayName: string): User => ({
+const user = (
+	email: string,
+	displayName: string,
+): User & { mayRunServerAgents: boolean } => ({
 	id: newId.user(),
 	email: Email.parse(email),
 	displayName,
 	isAdmin: false,
+	mayRunServerAgents: false,
 });
 
 const anaUser = user("ana@example.com", "Ana");
 
 const founded = () => {
-	const decision = foundDelivery(anaUser, {
-		title: "Beta",
-		brief: "",
-		workspaceDir: null,
-	});
+	const decision = foundDelivery(
+		anaUser,
+		{ title: "Beta", brief: "", workspaceDir: null },
+		false,
+	);
 	assert.ok(decision.ok);
 	const state = apply(emptyRoom, decision.events);
 	const ana = state.members[0];
@@ -85,7 +90,7 @@ const humanAt = (state: RoomState, index: number): HumanMember => {
 const joinAgent = (state: RoomState, handle: string) => {
 	const decision = addAgent(
 		state,
-		{ member: ana, isAdmin: true },
+		{ member: ana, mayRunServerAgents: true },
 		{
 			handle: Handle.parse(handle),
 			displayName: handle,
@@ -116,17 +121,17 @@ test("founding a delivery joins its creator as the owner", () => {
 	});
 });
 
-test("only an administrator may name a workspace directory", () => {
+test("only someone who may choose a server workspace names a directory", () => {
 	const request = { title: "x", brief: "", workspaceDir: "/srv/repo" };
 
-	assert.deepEqual(foundDelivery(anaUser, request), {
+	assert.deepEqual(foundDelivery(anaUser, request, false), {
 		ok: false,
 		rejection: {
 			kind: "admin_only",
 			action: "choose a workspace directory on the server",
 		},
 	});
-	assert.ok(foundDelivery({ ...anaUser, isAdmin: true }, request).ok);
+	assert.ok(foundDelivery(anaUser, request, true).ok);
 });
 
 test("a joining human's handle comes from the name, else the email, else member", () => {
@@ -168,7 +173,7 @@ test("adding an agent emits its member.joined with its host", () => {
 	};
 	const decision = addAgent(
 		room,
-		{ member: ana, isAdmin: true },
+		{ member: ana, mayRunServerAgents: true },
 		{
 			handle: Handle.parse("claude"),
 			displayName: "Claude",
@@ -221,7 +226,7 @@ test("a codex agent is placed on the caller's machine", () => {
 	};
 	const decision = addAgent(
 		room,
-		{ member: ana, isAdmin: false },
+		{ member: ana, mayRunServerAgents: false },
 		{
 			handle: Handle.parse("codex"),
 			displayName: "Codex",
@@ -278,7 +283,12 @@ test("only an administrator places an agent on the server, whatever their role",
 	);
 
 	assert.deepEqual(
-		addAgent(room, { member: ana, isAdmin: false }, onServer, () => undefined),
+		addAgent(
+			room,
+			{ member: ana, mayRunServerAgents: false },
+			onServer,
+			() => undefined,
+		),
 		{
 			ok: false,
 			rejection: {
@@ -289,7 +299,12 @@ test("only an administrator places an agent on the server, whatever their role",
 	);
 	assert.equal(bo.role, "member");
 	assert.ok(
-		addAgent(room, { member: bo, isAdmin: true }, onServer, () => undefined).ok,
+		addAgent(
+			room,
+			{ member: bo, mayRunServerAgents: true },
+			onServer,
+			() => undefined,
+		).ok,
 	);
 });
 
@@ -306,12 +321,17 @@ test("a loosening permission is stored only after it is confirmed", () => {
 		},
 	};
 	assert.deepEqual(
-		addAgent(room, { member: ana, isAdmin: true }, request, () => undefined),
+		addAgent(
+			room,
+			{ member: ana, mayRunServerAgents: true },
+			request,
+			() => undefined,
+		),
 		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
 	);
 	const confirmed = addAgent(
 		room,
-		{ member: ana, isAdmin: true },
+		{ member: ana, mayRunServerAgents: true },
 		{ ...request, acceptsRisk: true },
 		() => undefined,
 	);
@@ -352,7 +372,7 @@ test("codex and cursor loosening is stored only after it is confirmed", () => {
 		},
 	};
 	assert.deepEqual(
-		addAgent(room, { member: ana, isAdmin: false }, codex, (id) =>
+		addAgent(room, { member: ana, mayRunServerAgents: false }, codex, (id) =>
 			id === machine.id ? machine : undefined,
 		),
 		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
@@ -360,7 +380,7 @@ test("codex and cursor loosening is stored only after it is confirmed", () => {
 	assert.equal(
 		addAgent(
 			room,
-			{ member: ana, isAdmin: false },
+			{ member: ana, mayRunServerAgents: false },
 			{ ...codex, acceptsRisk: true },
 			(id) => (id === machine.id ? machine : undefined),
 		).ok,
@@ -376,7 +396,7 @@ test("codex and cursor loosening is stored only after it is confirmed", () => {
 		permissions: { sandbox: "disabled" as const, force: true },
 	};
 	assert.deepEqual(
-		addAgent(room, { member: ana, isAdmin: false }, cursor, (id) =>
+		addAgent(room, { member: ana, mayRunServerAgents: false }, cursor, (id) =>
 			id === machine.id ? machine : undefined,
 		),
 		{ ok: false, rejection: { kind: "risk_unconfirmed" } },
@@ -387,8 +407,11 @@ test("codex and cursor loosening is stored only after it is confirmed", () => {
 		permissions: { sandbox: "disabled" as const, force: false },
 	};
 	assert.equal(
-		addAgent(room, { member: ana, isAdmin: false }, disabledOnly, (id) =>
-			id === machine.id ? machine : undefined,
+		addAgent(
+			room,
+			{ member: ana, mayRunServerAgents: false },
+			disabledOnly,
+			(id) => (id === machine.id ? machine : undefined),
 		).ok,
 		false,
 	);
@@ -400,7 +423,7 @@ test("codex and cursor loosening is stored only after it is confirmed", () => {
 	assert.equal(
 		addAgent(
 			room,
-			{ member: ana, isAdmin: false },
+			{ member: ana, mayRunServerAgents: false },
 			{ ...forceOnly, acceptsRisk: true },
 			(id) => (id === machine.id ? machine : undefined),
 		).ok,
@@ -415,7 +438,7 @@ test("adding an agent with a handle already in the room is rejected", () => {
 		assert.deepEqual(
 			addAgent(
 				state,
-				{ member: ana, isAdmin: true },
+				{ member: ana, mayRunServerAgents: true },
 				{
 					handle: Handle.parse(handle),
 					displayName: "Someone",
@@ -514,11 +537,20 @@ test("an invite is open until it expires or someone accepts it", () => {
 	);
 });
 
+const orgMember = { guest: false, admitsGuests: true };
+
 test("only the invited email can accept an open invite", () => {
 	const now = new Date("2026-11-25T00:00:00.000Z");
 	const bo = user("bo@example.com", "Bo");
 
-	const accepted = acceptInvite(room, bo, openInvite(), anaUser, now);
+	const accepted = acceptInvite(
+		room,
+		bo,
+		openInvite(),
+		anaUser,
+		now,
+		orgMember,
+	);
 	assert.ok(accepted.ok);
 	assert.equal(humanAt(apply(room, accepted.events), 1).userId, bo.id);
 	assert.deepEqual(
@@ -528,6 +560,7 @@ test("only the invited email can accept an open invite", () => {
 			openInvite(),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "wrong_account" } },
 	);
@@ -538,9 +571,26 @@ test("only the invited email can accept an open invite", () => {
 			openInvite({ acceptedAt: now.toISOString() }),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "invite_closed", state: "accepted" } },
 	);
+});
+
+test("a guest accepts a delivery invite only while delivery invites admit guests", () => {
+	const now = new Date("2026-11-25T00:00:00.000Z");
+	const bo = user("bo@example.com", "Bo");
+	const asGuest = (admitsGuests: boolean) =>
+		acceptInvite(room, bo, openInvite(), anaUser, now, {
+			guest: true,
+			admitsGuests,
+		});
+
+	assert.ok(asGuest(true).ok);
+	assert.deepEqual(asGuest(false), {
+		ok: false,
+		rejection: { kind: "guest_refused" },
+	});
 });
 
 test("an invite stays open only while the person who made it may still invite", () => {
@@ -548,8 +598,8 @@ test("an invite stays open only while the person who made it may still invite", 
 	const bo = user("bo@example.com", "Bo");
 	const withBo = apply(room, join(room, bo).events);
 	const withAgent = joinAgent(withBo, "claude").state;
-	const admin = { ...bo, isAdmin: true };
-	const stateFrom = (state: RoomState, inviter: User | undefined) =>
+	const admin = { ...bo, mayRunServerAgents: true };
+	const stateFrom = (state: RoomState, inviter: Inviter | undefined) =>
 		inviteState(state, openInvite(), inviter, now);
 
 	assert.equal(stateFrom(withBo, anaUser), "open");
@@ -565,6 +615,7 @@ test("an invite stays open only while the person who made it may still invite", 
 			openInvite(),
 			anaUser,
 			now,
+			orgMember,
 		),
 		{ ok: false, rejection: { kind: "invite_closed", state: "expired" } },
 	);
@@ -1253,7 +1304,7 @@ test("cursor add and mention do not store thinking", () => {
 	};
 	const added = addAgent(
 		room,
-		{ member: ana, isAdmin: false },
+		{ member: ana, mayRunServerAgents: false },
 		{
 			handle: Handle.parse("cursor"),
 			displayName: "Cursor",

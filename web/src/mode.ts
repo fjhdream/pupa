@@ -6,6 +6,7 @@ export type Offers = {
 	otherPeople: boolean;
 	serverAgents: boolean;
 	otherComputers: boolean;
+	orgs: boolean;
 };
 
 export const offersByMode = {
@@ -14,12 +15,14 @@ export const offersByMode = {
 		otherPeople: true,
 		serverAgents: true,
 		otherComputers: true,
+		orgs: true,
 	},
 	local: {
 		accounts: false,
 		otherPeople: false,
 		serverAgents: false,
 		otherComputers: false,
+		orgs: false,
 	},
 } satisfies Record<ServerMode, Offers>;
 

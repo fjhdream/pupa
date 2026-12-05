@@ -9,11 +9,17 @@ import {
 	Handle,
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
-import { type DeliveryId, newId } from "../../packages/contract/src/ids.ts";
+import {
+	type DeliveryId,
+	newId,
+	type OrgId,
+} from "../../packages/contract/src/ids.ts";
+import { policy } from "../../packages/contract/src/orgs.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import {
 	DatabaseInUseError,
+	defaultOrgId,
 	StaleRoomLeaseError,
 	type Store,
 } from "./store.ts";
@@ -78,13 +84,18 @@ const person = (
 	passwordHash: `hash-of-${name}`,
 });
 
-const delivery = (title: string, createdAt: string) => ({
+const delivery = (
+	title: string,
+	createdAt: string,
+	orgId: OrgId = defaultOrgId,
+) => ({
 	id: newId.delivery(),
 	title,
 	brief: "",
 	workspaceDir: `/work/${title}`,
 	ownerId: newId.member(),
 	createdAt,
+	orgId,
 });
 
 const started = (deliveryId: DeliveryId, seq: number): TimelineEvent => ({
@@ -407,39 +418,356 @@ for (const { name, connections, open } of stores) {
 			});
 		}
 
-		test("an invite is accepted once, and a non-admin's open invites close", async (t) => {
+		test("an invite is accepted once, and closing keeps open only invites from makers the rule names", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const makers = {
+				platform: person("platform", true),
+				owner: person("owner"),
+				admin: person("admin"),
+				member: person("member"),
+				guest: person("guest"),
+			};
+			await store.createInitialAdmin(makers.platform, at(1));
+			for (const maker of [
+				makers.owner,
+				makers.admin,
+				makers.member,
+				makers.guest,
+			]) {
+				await store.insertUser(maker, at(1));
+			}
+			const team = { id: newId.org(), name: "team", createdAt: at(1) };
+			await store.createOrg(team, makers.owner.user.id);
+			await store.addOrgMember(team.id, makers.admin.user.id, "admin", at(1));
+			await store.addOrgMember(team.id, makers.member.user.id, "member", at(1));
+			const invitedTo = async (title: string) => {
+				const room = delivery(title, at(1), team.id);
+				await store.insertDelivery(room);
+				for (const [name, maker] of Object.entries(makers)) {
+					await store.insertInvite({
+						tokenHash: `${title}-${name}`,
+						deliveryId: room.id,
+						email: Email.parse(`${name}@example.com`),
+						createdBy: maker.user.id,
+						createdAt: at(1),
+						expiresAt: at(50),
+					});
+				}
+				return room.id;
+			};
+			const unexpired = async (title: string) => {
+				const names: string[] = [];
+				for (const name of Object.keys(makers)) {
+					const invite = await store.invite(`${title}-${name}`);
+					if (invite?.expiresAt === at(50)) names.push(name);
+				}
+				return names;
+			};
+
+			const plain = await invitedTo("plain");
+			const seen = await store.invite("plain-platform");
+			assert.equal(seen?.deliveryTitle, "plain");
+			assert.equal(seen?.inviterName, "platform");
+			assert.equal(seen?.acceptedAt, null);
+			assert.deepEqual(await store.inviterOf("plain-member"), makers.member);
+			assert.equal(await store.acceptInvite("plain-guest", at(2)), true);
+			assert.equal(await store.acceptInvite("plain-guest", at(3)), false);
+			assert.equal((await store.invite("plain-guest"))?.acceptedAt, at(2));
+
+			await store.closeInvitesNotAllowedBy(
+				plain,
+				policy.runServerAgents,
+				at(4),
+			);
+			assert.deepEqual(await unexpired("plain"), ["platform", "guest"]);
+			assert.equal((await store.invite("plain-owner"))?.expiresAt, at(4));
+
+			await store.setOrgCapability(team.id, "server_agents", true, at(5));
+			const granted = await invitedTo("granted");
+			await store.closeInvitesNotAllowedBy(
+				granted,
+				policy.runServerAgents,
+				at(6),
+			);
+			assert.deepEqual(await unexpired("granted"), [
+				"platform",
+				"owner",
+				"admin",
+			]);
+
+			const widened = await invitedTo("widened");
+			await store.closeInvitesNotAllowedBy(
+				widened,
+				{
+					...policy.runServerAgents,
+					by: [...policy.runServerAgents.by, "member"],
+				},
+				at(7),
+			);
+			assert.deepEqual(await unexpired("widened"), [
+				"platform",
+				"owner",
+				"admin",
+				"member",
+			]);
+		});
+
+		test("a new server has the default org, which may run server agents, and its first account owns it", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			const bo = person("bo", true);
+			assert.deepEqual(await store.orgStanding(defaultOrgId, ana.user.id), {
+				id: defaultOrgId,
+				name: "默认团队",
+				role: null,
+				capabilities: ["server_agents"],
+			});
+			assert.deepEqual(await store.orgMembers(defaultOrgId), []);
+
+			assert.equal(await store.createInitialAdmin(ana, at(1)), true);
+			assert.equal(await store.createInitialAdmin(bo, at(2)), false);
+
+			assert.deepEqual(await store.orgsOf(ana.user.id), [
+				{
+					id: defaultOrgId,
+					name: "默认团队",
+					role: "owner",
+					capabilities: ["server_agents"],
+				},
+			]);
+			assert.deepEqual(await store.orgsOf(bo.user.id), []);
+			assert.deepEqual(await store.orgMembers(defaultOrgId), [
+				{
+					id: ana.user.id,
+					displayName: "ana",
+					email: ana.user.email,
+					role: "owner",
+				},
+			]);
+		});
+
+		test("an org starts with its owner and no capabilities, takes each person once, and lists orgs in the order they were joined", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
 			const ana = person("ana", true);
 			const bo = person("bo");
-			await store.insertUser(ana, at(1));
+			const cy = person("cy");
+			await store.createInitialAdmin(ana, at(1));
 			await store.insertUser(bo, at(1));
-			const room = delivery("room", at(1));
-			await store.insertDelivery(room);
-			const invite = (tokenHash: string, createdBy: User["id"]) =>
-				store.insertInvite({
-					tokenHash,
-					deliveryId: room.id,
-					email: Email.parse(`${tokenHash}@example.com`),
-					createdBy,
-					createdAt: at(1),
-					expiresAt: at(50),
-				});
-			await invite("from-ana", ana.user.id);
-			await invite("from-bo", bo.user.id);
+			await store.insertUser(cy, at(1));
+			const team = { id: newId.org(), name: "团队", createdAt: at(2) };
+			await store.createOrg(team, bo.user.id);
 
-			const seen = await store.invite("from-ana");
-			assert.equal(seen?.deliveryTitle, "room");
-			assert.equal(seen?.inviterName, "ana");
-			assert.equal(seen?.acceptedAt, null);
-			assert.deepEqual(await store.inviterOf("from-bo"), bo);
-			assert.equal(await store.acceptInvite("from-ana", at(2)), true);
-			assert.equal(await store.acceptInvite("from-ana", at(3)), false);
-			assert.equal((await store.invite("from-ana"))?.acceptedAt, at(2));
+			assert.equal(
+				await store.addOrgMember(team.id, cy.user.id, "member", at(3)),
+				true,
+			);
+			assert.equal(
+				await store.addOrgMember(team.id, cy.user.id, "admin", at(4)),
+				false,
+			);
+			assert.equal(
+				await store.addOrgMember(defaultOrgId, cy.user.id, "member", at(5)),
+				true,
+			);
 
-			await store.closeInvitesFromNonAdmins(room.id, at(4));
-			assert.equal((await store.invite("from-bo"))?.expiresAt, at(4));
-			assert.equal((await store.invite("from-ana"))?.expiresAt, at(50));
+			assert.deepEqual(await store.orgsOf(bo.user.id), [
+				{ id: team.id, name: "团队", role: "owner", capabilities: [] },
+			]);
+			assert.deepEqual(await store.orgsOf(cy.user.id), [
+				{ id: team.id, name: "团队", role: "member", capabilities: [] },
+				{
+					id: defaultOrgId,
+					name: "默认团队",
+					role: "member",
+					capabilities: ["server_agents"],
+				},
+			]);
+			assert.deepEqual(await store.orgMembers(team.id), [
+				{
+					id: bo.user.id,
+					displayName: "bo",
+					email: bo.user.email,
+					role: "owner",
+				},
+				{
+					id: cy.user.id,
+					displayName: "cy",
+					email: cy.user.email,
+					role: "member",
+				},
+			]);
+			assert.deepEqual(await store.orgStanding(team.id, ana.user.id), {
+				id: team.id,
+				name: "团队",
+				role: null,
+				capabilities: [],
+			});
+			assert.equal(
+				await store.orgStanding(newId.org(), ana.user.id),
+				undefined,
+			);
+		});
+
+		test("a new account joins the org it is made for, and none is kept when its email is taken or its org is missing", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const team = { id: newId.org(), name: "团队", createdAt: at(1) };
+			await store.createOrg(team, ana.user.id);
+			const insert = (account: typeof ana, orgId = team.id) =>
+				store.transaction("accounts", () =>
+					store.insertUserIfAbsent(account, at(2), { orgId, role: "member" }),
+				);
+			const bo = person("bo");
+			const anotherBo = person("bo");
+			const cy = person("cy");
+
+			assert.equal(await insert(bo), true);
+			assert.equal(await insert(anotherBo), false);
+			await assert.rejects(insert(cy, newId.org()));
+			assert.deepEqual(await store.orgsOf(bo.user.id), [
+				{ id: team.id, name: "团队", role: "member", capabilities: [] },
+			]);
+			assert.equal(await store.accountById(anotherBo.user.id), undefined);
+			assert.equal(await store.accountById(cy.user.id), undefined);
+		});
+
+		test("a capability is granted and revoked once each way, and the org reads what it holds", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const team = { id: newId.org(), name: "team", createdAt: at(2) };
+			await store.createOrg(team, ana.user.id);
+
+			for (const second of [3, 4]) {
+				assert.deepEqual(
+					await store.setOrgCapability(
+						team.id,
+						"server_agents",
+						true,
+						at(second),
+					),
+					["server_agents"],
+				);
+			}
+			assert.deepEqual(
+				(await store.orgStanding(team.id, ana.user.id))?.capabilities,
+				["server_agents"],
+			);
+			for (const second of [5, 6]) {
+				assert.deepEqual(
+					await store.setOrgCapability(
+						team.id,
+						"server_agents",
+						false,
+						at(second),
+					),
+					[],
+				);
+			}
+			assert.deepEqual(await store.orgsOf(ana.user.id), [
+				{
+					id: defaultOrgId,
+					name: "默认团队",
+					role: "owner",
+					capabilities: ["server_agents"],
+				},
+				{ id: team.id, name: "team", role: "owner", capabilities: [] },
+			]);
+		});
+
+		test("lists an org's deliveries, all of them or the ones a person sits in, newest first", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			const bo = person("bo");
+			await store.createInitialAdmin(ana, at(1));
+			await store.insertUser(bo, at(1));
+			const team = { id: newId.org(), name: "team", createdAt: at(1) };
+			await store.createOrg(team, bo.user.id);
+			const older = delivery("older", at(1), team.id);
+			const newer = delivery("newer", at(2), team.id);
+			const home = delivery("home", at(3));
+			for (const room of [older, newer, home]) {
+				await store.insertDelivery(room);
+			}
+			for (const room of [older, home]) {
+				await store.insertEvents([
+					{
+						deliveryId: room.id,
+						seq: 1,
+						at: at(4),
+						kind: "member.joined",
+						member: {
+							id: newId.member(),
+							kind: "human",
+							userId: bo.user.id,
+							handle: Handle.parse("bo"),
+							displayName: "bo",
+							role: "member",
+						},
+					},
+				]);
+			}
+
+			assert.deepEqual(await store.deliveriesInOrg(team.id), [newer, older]);
+			assert.deepEqual(await store.deliveriesInOrgFor(team.id, bo.user.id), [
+				older,
+			]);
+			assert.deepEqual(
+				await store.deliveriesInOrgFor(defaultOrgId, bo.user.id),
+				[home],
+			);
+			assert.deepEqual(
+				await store.deliveriesInOrgFor(team.id, ana.user.id),
+				[],
+			);
+			assert.deepEqual(await store.deliveriesForUser(bo.user.id), [
+				home,
+				older,
+			]);
+			assert.deepEqual(await store.delivery(newer.id), newer);
+		});
+
+		test("an org invite is read with its org and inviter, and accepted once", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const team = { id: newId.org(), name: "团队", createdAt: at(1) };
+			await store.createOrg(team, ana.user.id);
+			const email = Email.parse("cy@example.com");
+			await store.insertOrgInvite({
+				tokenHash: "join",
+				orgId: team.id,
+				email,
+				role: "admin",
+				createdBy: ana.user.id,
+				createdAt: at(2),
+				expiresAt: at(50),
+			});
+
+			assert.deepEqual(await store.orgInvite("join"), {
+				tokenHash: "join",
+				orgId: team.id,
+				orgName: "团队",
+				email,
+				role: "admin",
+				createdBy: ana.user.id,
+				inviterName: "ana",
+				createdAt: at(2),
+				expiresAt: at(50),
+				acceptedAt: null,
+			});
+			assert.equal(await store.orgInvite("unknown"), undefined);
+			assert.equal(await store.acceptOrgInvite("join", at(3)), true);
+			assert.equal(await store.acceptOrgInvite("join", at(4)), false);
+			assert.equal((await store.orgInvite("join"))?.acceptedAt, at(3));
 		});
 
 		test("a machine is found by id and token until its owner revokes it", async (t) => {

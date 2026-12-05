@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type {
 	HumanMember,
@@ -23,6 +23,7 @@ import {
 	imageSentences,
 	MessageImage,
 } from "../../../packages/contract/src/images.ts";
+import { may, policy } from "../../../packages/contract/src/orgs.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -49,6 +50,7 @@ import {
 	type User,
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
+import type { Callers } from "../callers.ts";
 import {
 	addAgent,
 	admit,
@@ -78,7 +80,7 @@ import {
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import { type ObjectStore, objectTransferPrefix } from "../object-store.ts";
 import type { Room } from "../room.ts";
-import type { Rooms } from "../rooms.ts";
+import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";
 import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
 import { recordTiming, timeSpan, timeSync } from "../timing.ts";
@@ -163,6 +165,18 @@ export const seatedIn =
 			return response;
 		});
 
+export const answerCreated = (c: Context, created: CreatedDelivery) => {
+	if (created.ok) return c.json(created.delivery, 201);
+	return created.kind === "workspace_not_a_directory"
+		? fail(
+				c,
+				400,
+				"workspace_not_a_directory",
+				"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
+			)
+		: refuse(c, created.rejection);
+};
+
 export const deliveryRoutes = (
 	app: Hono,
 	{
@@ -175,10 +189,12 @@ export const deliveryRoutes = (
 		heartbeatMs,
 		closing,
 		dataDir,
+		callers,
 	}: {
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
+		callers: Callers;
 		coordinator: DurableRunCoordinator;
 		eventStream: EventStream;
 		objectStore: ObjectStore;
@@ -324,15 +340,28 @@ export const deliveryRoutes = (
 		app,
 		webApi.deliveries,
 		sessions.required(async (c, user) => {
-			const deliveries = await timeSpan(
+			const [deliveries, orgs] = await timeSpan(
 				c.req.raw,
 				"db",
-				() => store.deliveriesForUser(user.id),
-				(rows) => `n=${rows.length}`,
+				() =>
+					Promise.all([
+						store.deliveriesForUser(user.id),
+						store.orgsOf(user.id),
+					]),
+				([rows]) => `n=${rows.length}`,
 			);
 			return c.json({
 				deliveries: deliveries.map((delivery) =>
-					deliveryAsSeenBy(user, delivery),
+					deliveryAsSeenBy(
+						may(
+							"chooseServerWorkspace",
+							callers.of(
+								user,
+								orgs.find((org) => org.id === delivery.orgId),
+							),
+						),
+						delivery,
+					),
 				),
 			} satisfies z.infer<typeof DeliveryList>);
 		}),
@@ -345,18 +374,18 @@ export const deliveryRoutes = (
 			sessions.required,
 			CreateDeliveryRequest,
 			async (c, body, user) => {
-				const created = await rooms.create(user, body);
-				if (!created.ok) {
-					return created.kind === "workspace_not_a_directory"
-						? fail(
-								c,
-								400,
-								"workspace_not_a_directory",
-								"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
-							)
-						: refuse(c, created.rejection);
-				}
-				return c.json(created.delivery, 201);
+				const home = (await store.orgsOf(user.id)).find((org) =>
+					may("createOrgDelivery", callers.of(user, org)),
+				);
+				if (home === undefined) return refuse(c, { kind: "no_org" });
+				const created = await rooms.create(user, body, {
+					id: home.id,
+					mayChooseWorkspace: may(
+						"chooseServerWorkspace",
+						callers.of(user, home),
+					),
+				});
+				return answerCreated(c, created);
 			},
 		),
 	);
@@ -436,6 +465,10 @@ export const deliveryRoutes = (
 			seated,
 			AddAgentRequest,
 			async (c, body, { user, room, member }) => {
+				const mayRunServerAgents = may(
+					"runServerAgents",
+					await callers.in(user, room.delivery.orgId),
+				);
 				const placed = await room.transaction(async () => {
 					const machineState =
 						body.host.kind === "machine"
@@ -451,7 +484,7 @@ export const deliveryRoutes = (
 								);
 					const decision = addAgent(
 						room.state(),
-						{ member, isAdmin: user.isAdmin },
+						{ member, mayRunServerAgents },
 						body,
 						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>
@@ -468,8 +501,9 @@ export const deliveryRoutes = (
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
 					if (body.host.kind === "server") {
-						await store.closeInvitesFromNonAdmins(
+						await store.closeInvitesNotAllowedBy(
 							room.delivery.id,
+							policy.runServerAgents,
 							new Date().toISOString(),
 						);
 					}

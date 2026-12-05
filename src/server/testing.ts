@@ -95,6 +95,9 @@ export const startPupa = async ({
 	passwords,
 	contract,
 	web,
+	deliveryInvitesAdmitGuests,
+	deliveryInviteSignupJoinsOrg,
+	sharedStore,
 }: {
 	runner?: AgentRunner;
 	dataDir?: string;
@@ -104,11 +107,16 @@ export const startPupa = async ({
 	passwords?: Passwords;
 	contract?: AppOptions["contract"];
 	web?: AppOptions["web"];
+	deliveryInvitesAdmitGuests?: boolean;
+	deliveryInviteSignupJoinsOrg?: boolean;
+	sharedStore?: AppOptions["sharedStore"];
 } = {}) => {
 	const logged: LogEntry[] = [];
 	// A local server keeps its own SQLite file in dataDir.
 	const url =
-		mode.kind === "local" ? "" : await (databaseUrl ?? createTestDatabase());
+		mode.kind === "local" || sharedStore !== undefined
+			? ""
+			: await (databaseUrl ?? createTestDatabase());
 	const pupa = await createApp({
 		dataDir,
 		runners: { "claude-code": runner },
@@ -117,6 +125,9 @@ export const startPupa = async ({
 		passwords,
 		contract,
 		web,
+		deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg,
+		sharedStore,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged, databaseUrl: url };

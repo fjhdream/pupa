@@ -408,6 +408,53 @@ a.button {
 	font-size: 13px;
 }
 
+.org {
+	flex: none;
+}
+
+.org-trigger {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+	padding: 6px 8px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+	anchor-name: --org-trigger;
+}
+
+.org-trigger:hover,
+.org-trigger:has(+ .org-menu:popover-open) {
+	background: var(--hover);
+}
+
+.org-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.org-chevron {
+	display: grid;
+	flex: none;
+	color: var(--text-faint);
+	transform: rotate(90deg);
+	transition: transform var(--duration-fast) ease;
+}
+
+.org-trigger:has(+ .org-menu:popover-open) .org-chevron {
+	transform: rotate(-90deg);
+}
+
 .delivery-nav {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -656,6 +703,21 @@ a.button {
 .nav-button-danger:hover:not(:disabled) {
 	background: var(--danger-soft);
 	color: var(--danger);
+}
+
+.org-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.org-list .nav-button {
+	text-decoration: none;
+}
+
+.org-list .nav-button[aria-current="page"] {
+	color: var(--text);
+	font-weight: 600;
 }
 
 .delivery-list {
@@ -2202,6 +2264,18 @@ textarea.input {
 	position-anchor: --account-trigger;
 }
 
+.popover.org-menu {
+	position: fixed;
+	inset: auto;
+	top: calc(anchor(bottom) + 6px);
+	left: anchor(left);
+	width: anchor-size(width);
+	max-height: min(320px, calc(100dvh - 16px));
+	margin: 0;
+	overflow: auto;
+	position-anchor: --org-trigger;
+}
+
 .member-panel {
 	position: fixed;
 	inset: auto;
@@ -2404,6 +2478,9 @@ textarea.input {
 }
 
 .auth-foot {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 	padding-top: 14px;
 	border-top: 1px solid var(--border);
 }

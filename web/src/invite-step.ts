@@ -1,15 +1,19 @@
-import type { InviteView, Session, User } from "@pupa/contract/web-api.ts";
+import type { Email, Session, User } from "@pupa/contract/web-api.ts";
 
-export type OpenInvite = Extract<InviteView, { state: "open" }>;
+export type OpenView = { state: "open"; email: Email; hasAccount: boolean };
+export type ClosedView = { state: "expired" } | { state: "accepted" };
 
-export type InviteStep =
-	| { kind: "closed"; reason: Exclude<InviteView["state"], "open"> }
-	| { kind: "sign-up"; invite: OpenInvite }
-	| { kind: "sign-in"; invite: OpenInvite }
-	| { kind: "join"; invite: OpenInvite; user: User }
-	| { kind: "wrong-account"; invite: OpenInvite; user: User };
+export type InviteStep<Open extends OpenView> =
+	| { kind: "closed"; reason: ClosedView["state"] }
+	| { kind: "sign-up"; invite: Open }
+	| { kind: "sign-in"; invite: Open }
+	| { kind: "join"; invite: Open; user: User }
+	| { kind: "wrong-account"; invite: Open; user: User };
 
-const openStep = (invite: OpenInvite, session: Session): InviteStep => {
+const openStep = <Open extends OpenView>(
+	invite: Open,
+	session: Session,
+): InviteStep<Open> => {
 	switch (session.state) {
 		case "signed-in":
 			return session.user.email === invite.email
@@ -27,10 +31,10 @@ const openStep = (invite: OpenInvite, session: Session): InviteStep => {
 	}
 };
 
-export const inviteStep = (
-	invite: InviteView,
+export const inviteStep = <Open extends OpenView>(
+	invite: Open | ClosedView,
 	session: Session,
-): InviteStep => {
+): InviteStep<Open> => {
 	switch (invite.state) {
 		case "expired":
 		case "accepted":

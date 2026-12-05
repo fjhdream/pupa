@@ -1,6 +1,11 @@
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { newId } from "../../../packages/contract/src/ids.ts";
+import {
+	newId,
+	type OrgId,
+	type UserId,
+} from "../../../packages/contract/src/ids.ts";
+import { may, OrgRole } from "../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedInvite,
 	type CreatedInvite,
@@ -14,6 +19,7 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken, type Passwords } from "../auth.ts";
+import type { Callers } from "../callers.ts";
 import {
 	acceptInvite,
 	type Inviter,
@@ -30,7 +36,7 @@ import type { Sessions } from "../sessions.ts";
 import type { Invite, Store } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
-const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 
 type Match = {
 	invite: Invite;
@@ -46,20 +52,44 @@ export const inviteRoutes = (
 		rooms,
 		sessions,
 		passwords,
+		callers,
 		log,
+		deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg,
 	}: {
 		store: Store;
 		rooms: Rooms;
 		sessions: Sessions;
 		passwords: Passwords;
+		callers: Callers;
 		log: Logger;
+		deliveryInvitesAdmitGuests: boolean;
+		deliveryInviteSignupJoinsOrg: boolean;
 	},
 ) => {
+	const inviterOf = async (
+		tokenHash: string,
+		orgId: OrgId,
+	): Promise<Inviter | undefined> => {
+		const account = await store.inviterOf(tokenHash);
+		if (account === undefined) return undefined;
+		const caller = await callers.in(account.user, orgId);
+		return {
+			id: account.user.id,
+			mayRunServerAgents: may("runServerAgents", caller),
+		};
+	};
+
+	const isGuest = async (userId: UserId | undefined, orgId: OrgId) =>
+		userId === undefined
+			? !deliveryInviteSignupJoinsOrg
+			: (await store.orgStanding(orgId, userId))?.role === null;
+
 	const read = async (tokenHash: string): Promise<Match | undefined> => {
 		const invite = await store.invite(tokenHash);
 		const room = invite && (await rooms.activate(invite.deliveryId));
 		if (invite === undefined || room === undefined) return undefined;
-		const inviter = (await store.inviterOf(tokenHash))?.user;
+		const inviter = await inviterOf(tokenHash, room.delivery.orgId);
 		return { invite, inviter, tokenHash, room };
 	};
 
@@ -75,6 +105,12 @@ export const inviteRoutes = (
 	}: Match): Promise<Rejection | undefined> => {
 		const usable = usableInvite(room.state(), invite, inviter, new Date());
 		if (!usable.ok) return usable.rejection;
+		if (
+			!deliveryInvitesAdmitGuests &&
+			(await isGuest(undefined, room.delivery.orgId))
+		) {
+			return { kind: "guest_refused" };
+		}
 		return (await store.accountByEmail(invite.email)) === undefined
 			? undefined
 			: { kind: "email_taken" };
@@ -88,10 +124,22 @@ export const inviteRoutes = (
 			CreateInviteRequest,
 			async (c, { email }, { user, room, member }) => {
 				const account = await store.accountByEmail(email);
+				const { orgId } = room.delivery;
 				const decision = inviteTo(
 					room.state(),
-					{ member, isAdmin: user.isAdmin },
-					{ email, userId: account?.user.id },
+					{
+						member,
+						mayRunServerAgents: may(
+							"runServerAgents",
+							await callers.in(user, orgId),
+						),
+					},
+					{
+						email,
+						userId: account?.user.id,
+						guest: await isGuest(account?.user.id, orgId),
+					},
+					deliveryInvitesAdmitGuests,
 				);
 				if (!decision.ok) return refuse(c, decision.rejection);
 				const token = newToken.invite();
@@ -162,7 +210,16 @@ export const inviteRoutes = (
 							state: "accepted",
 						} satisfies Rejection;
 					}
-					if (!(await store.insertUserIfAbsent({ user, passwordHash }, now))) {
+					const membership = deliveryInviteSignupJoinsOrg
+						? { orgId: activeRoom.delivery.orgId, role: OrgRole.enum.member }
+						: undefined;
+					if (
+						!(await store.insertUserIfAbsent(
+							{ user, passwordHash },
+							now,
+							membership,
+						))
+					) {
 						throw new Error("email_taken");
 					}
 					await activeRoom.append(join(activeRoom.state(), user).events);
@@ -204,13 +261,20 @@ export const inviteRoutes = (
 					activeRoom.transaction(async () => {
 						const inv = await store.invite(tokenHash);
 						if (inv === undefined) return { joined: false as const };
-						const inviter = (await store.inviterOf(tokenHash))?.user;
+						const inviter = await inviterOf(
+							tokenHash,
+							activeRoom.delivery.orgId,
+						);
 						const decision = acceptInvite(
 							activeRoom.state(),
 							user,
 							inv,
 							inviter,
 							new Date(),
+							{
+								guest: await isGuest(user.id, activeRoom.delivery.orgId),
+								admitsGuests: deliveryInvitesAdmitGuests,
+							},
 						);
 						if (!decision.ok)
 							return { joined: false as const, rejection: decision.rejection };

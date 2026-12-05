@@ -34,6 +34,7 @@ const server = await startServer({
 		databaseUrl,
 		host: "127.0.0.1",
 		publicUrl: undefined,
+		orgSignup: true,
 	},
 	port,
 	runners: scriptedRunners,

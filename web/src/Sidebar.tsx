@@ -1,5 +1,10 @@
-import type { DeliveryId } from "@pupa/contract/ids.ts";
-import type { Delivery, User } from "@pupa/contract/web-api.ts";
+import type { DeliveryId, OrgId } from "@pupa/contract/ids.ts";
+import {
+	type Delivery,
+	type Org,
+	orgPagePath,
+	type User,
+} from "@pupa/contract/web-api.ts";
 import {
 	type MouseEvent,
 	type ReactNode,
@@ -13,6 +18,7 @@ import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { listDate } from "./format.ts";
 import {
+	CheckIcon,
 	ChevronIcon,
 	KeyIcon,
 	LaptopIcon,
@@ -25,16 +31,21 @@ import {
 	UsersIcon,
 } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
+import type { DeliveryList } from "./org-page.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
 
 export type AccountDialog = "machines" | "password" | "users";
 
-export type DeliveryList =
-	| { kind: "loading" }
-	| { kind: "ready"; deliveries: readonly Delivery[] }
-	| { kind: "failed"; message: string };
+export type OrgDialog = "members" | "new-org";
+
+export type OrgMenuState = {
+	orgs: readonly Org[];
+	current: Org | null;
+	canListMembers: boolean;
+	canCreateOrg: boolean;
+} | null;
 
 const opensElsewhere = (event: MouseEvent) =>
 	event.button !== 0 ||
@@ -126,10 +137,12 @@ const ThemePicker = () => {
 
 const Account = ({
 	me,
+	canListAccounts,
 	onOpen,
 	onSignOut,
 }: {
 	me: User;
+	canListAccounts: boolean;
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
@@ -195,7 +208,7 @@ const Account = ({
 					<LaptopIcon />
 					我的机器
 				</button>
-				{offers.accounts && me.isAdmin && (
+				{offers.accounts && canListAccounts && (
 					<button
 						type="button"
 						className="nav-button"
@@ -239,30 +252,200 @@ const Account = ({
 	);
 };
 
+const OrgMenu = ({
+	orgs,
+	current,
+	canListMembers,
+	canCreateOrg,
+	onSwitch,
+	onOpen,
+}: {
+	orgs: readonly Org[];
+	current: Org;
+	canListMembers: boolean;
+	canCreateOrg: boolean;
+	onSwitch: (id: OrgId) => void;
+	onOpen: (dialog: OrgDialog) => void;
+}) => {
+	const menuId = useId();
+	const menuRef = useRef<HTMLDivElement>(null);
+	const choose = (dialog: OrgDialog) => {
+		hideMenu(menuRef.current);
+		onOpen(dialog);
+	};
+	return (
+		<section className="org" aria-label="当前团队">
+			<button
+				type="button"
+				className="org-trigger"
+				popoverTarget={menuId}
+				aria-haspopup="dialog"
+			>
+				<span className="org-name">{current.name}</span>
+				<span className="org-chevron">
+					<ChevronIcon />
+				</span>
+			</button>
+			<div
+				ref={menuRef}
+				id={menuId}
+				popover="auto"
+				className="popover org-menu"
+				role="dialog"
+				aria-label="团队菜单"
+			>
+				{orgs.length > 1 && (
+					<>
+						<h2 className="nav-label">切换团队</h2>
+						<ul className="org-list">
+							{orgs.map((org) => (
+								<li key={org.id}>
+									<a
+										className="nav-button"
+										href={orgPagePath(org.id)}
+										aria-current={org.id === current.id ? "page" : undefined}
+										onClick={(event) => {
+											if (opensElsewhere(event)) return;
+											event.preventDefault();
+											hideMenu(menuRef.current);
+											onSwitch(org.id);
+										}}
+									>
+										<span className="org-name">{org.name}</span>
+										{org.id === current.id && <CheckIcon />}
+									</a>
+								</li>
+							))}
+						</ul>
+						<hr className="account-menu-rule" />
+					</>
+				)}
+				{canListMembers && (
+					<button
+						type="button"
+						className="nav-button"
+						onClick={() => choose("members")}
+					>
+						<UsersIcon />
+						团队成员
+					</button>
+				)}
+				{canCreateOrg && (
+					<button
+						type="button"
+						className="nav-button"
+						onClick={() => choose("new-org")}
+					>
+						<PlusIcon />
+						创建团队
+					</button>
+				)}
+			</div>
+		</section>
+	);
+};
+
+const OrgSlot = ({
+	menu,
+	onSwitch,
+	onOpen,
+}: {
+	menu: OrgMenuState;
+	onSwitch: (id: OrgId) => void;
+	onOpen: (dialog: OrgDialog) => void;
+}) => {
+	if (menu === null) return null;
+	if (menu.current !== null) {
+		return (
+			<OrgMenu
+				orgs={menu.orgs}
+				current={menu.current}
+				canListMembers={menu.canListMembers}
+				canCreateOrg={menu.canCreateOrg}
+				onSwitch={onSwitch}
+				onOpen={onOpen}
+			/>
+		);
+	}
+	return menu.canCreateOrg ? (
+		<button
+			type="button"
+			className="button button-block"
+			onClick={() => onOpen("new-org")}
+		>
+			<PlusIcon />
+			创建团队
+		</button>
+	) : null;
+};
+
+const DeliveryLinks = ({
+	deliveries,
+	selectedId,
+	onSelect,
+}: {
+	deliveries: readonly Delivery[];
+	selectedId: DeliveryId | null;
+	onSelect: (id: DeliveryId) => void;
+}) => {
+	const now = new Date();
+	return (
+		<ul className="delivery-list">
+			{deliveries.map((delivery) => (
+				<li key={delivery.id}>
+					<a
+						className="delivery-link"
+						href={deliveryHref(delivery.id)}
+						aria-current={delivery.id === selectedId ? "page" : undefined}
+						onClick={(event) => {
+							if (opensElsewhere(event)) return;
+							event.preventDefault();
+							onSelect(delivery.id);
+						}}
+					>
+						<span className="delivery-link-title">{delivery.title}</span>
+						<span className="delivery-link-date">
+							{listDate(delivery.createdAt, now)}
+						</span>
+					</a>
+				</li>
+			))}
+		</ul>
+	);
+};
+
 export const Sidebar = ({
 	me,
-	list,
+	canListAccounts,
+	orgMenu,
+	deliveries,
+	elsewhere,
 	selectedId,
 	onNew,
 	onSelect,
+	onSwitchOrg,
 	onOpen,
 	onSignOut,
 }: {
 	me: User;
-	list: DeliveryList;
+	canListAccounts: boolean;
+	orgMenu: OrgMenuState;
+	deliveries: DeliveryList;
+	elsewhere: readonly Delivery[];
 	selectedId: DeliveryId | null;
-	onNew: () => void;
+	onNew: (() => void) | null;
 	onSelect: (id: DeliveryId) => void;
-	onOpen: (dialog: AccountDialog) => void;
+	onSwitchOrg: (id: OrgId) => void;
+	onOpen: (dialog: AccountDialog | OrgDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
-}) => {
-	const now = new Date();
-	return (
-		<aside className="sidebar">
-			<div className="brand">
-				<BrandMark />
-				Pupa
-			</div>
+}) => (
+	<aside className="sidebar">
+		<div className="brand">
+			<BrandMark />
+			Pupa
+		</div>
+		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
+		{onNew !== null && (
 			<button
 				type="button"
 				className="button button-primary button-block"
@@ -271,38 +454,39 @@ export const Sidebar = ({
 				<PlusIcon />
 				新建交付
 			</button>
-			<nav className="delivery-nav" aria-label="交付">
-				<h2 className="nav-label">交付</h2>
-				{list.kind === "loading" && <p className="nav-empty">正在载入…</p>}
-				{list.kind === "failed" && <p className="nav-empty">{list.message}</p>}
-				{list.kind === "ready" && list.deliveries.length === 0 && (
-					<p className="nav-empty">还没有交付</p>
-				)}
-				{list.kind === "ready" && list.deliveries.length > 0 && (
-					<ul className="delivery-list">
-						{list.deliveries.map((delivery) => (
-							<li key={delivery.id}>
-								<a
-									className="delivery-link"
-									href={deliveryHref(delivery.id)}
-									aria-current={delivery.id === selectedId ? "page" : undefined}
-									onClick={(event) => {
-										if (opensElsewhere(event)) return;
-										event.preventDefault();
-										onSelect(delivery.id);
-									}}
-								>
-									<span className="delivery-link-title">{delivery.title}</span>
-									<span className="delivery-link-date">
-										{listDate(delivery.createdAt, now)}
-									</span>
-								</a>
-							</li>
-						))}
-					</ul>
-				)}
-			</nav>
-			<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
-		</aside>
-	);
-};
+		)}
+		<nav className="delivery-nav" aria-label="交付">
+			<h2 className="nav-label">交付</h2>
+			{deliveries.kind === "loading" && <p className="nav-empty">正在载入…</p>}
+			{deliveries.kind === "failed" && (
+				<p className="nav-empty">{deliveries.message}</p>
+			)}
+			{deliveries.kind === "ready" && deliveries.deliveries.length === 0 && (
+				<p className="nav-empty">还没有交付</p>
+			)}
+			{deliveries.kind === "ready" && deliveries.deliveries.length > 0 && (
+				<DeliveryLinks
+					deliveries={deliveries.deliveries}
+					selectedId={selectedId}
+					onSelect={onSelect}
+				/>
+			)}
+			{elsewhere.length > 0 && (
+				<>
+					<h2 className="nav-label">其他团队的交付</h2>
+					<DeliveryLinks
+						deliveries={elsewhere}
+						selectedId={selectedId}
+						onSelect={onSelect}
+					/>
+				</>
+			)}
+		</nav>
+		<Account
+			me={me}
+			canListAccounts={canListAccounts}
+			onOpen={onOpen}
+			onSignOut={onSignOut}
+		/>
+	</aside>
+);

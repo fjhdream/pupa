@@ -332,11 +332,11 @@ const hasServerAgent = (state: RoomState) =>
 // whether to show the invite button.
 export const invitePermission = (
 	state: RoomState,
-	caller: { id: UserId; isAdmin: boolean },
+	caller: { id: UserId; mayRunServerAgents: boolean },
 ): InvitePermission => {
 	const isOwner = humanOf(state, caller.id)?.role === "owner";
 	if (hasServerAgent(state)) {
-		return caller.isAdmin
+		return caller.mayRunServerAgents
 			? { kind: "allowed" }
 			: { kind: "admin-only", isOwner };
 	}

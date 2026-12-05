@@ -15,6 +15,10 @@ import {
 } from "../../packages/contract/src/images.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
+	deliveryInviteSignupJoinsOrg,
+	deliveryInvitesAdmitGuests,
+} from "../../packages/contract/src/orgs.ts";
+import {
 	type ContractClient,
 	type ContractWindows,
 	contractHeader,
@@ -34,6 +38,7 @@ import {
 	type Passwords,
 	type Throttle,
 } from "./auth.ts";
+import { type Callers, callersOver } from "./callers.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
@@ -67,6 +72,7 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
+import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
 import { workspaceProbeRoutes } from "./routes/workspace-probes.ts";
@@ -114,6 +120,9 @@ export type AppOptions = {
 	onDatabaseLockLost?: () => void;
 	contract?: Partial<ContractWindows>;
 	web?: { root: string };
+	deliveryInvitesAdmitGuests?: boolean;
+	deliveryInviteSignupJoinsOrg?: boolean;
+	sharedStore?: Store;
 };
 
 export type PupaApp = {
@@ -146,6 +155,9 @@ type Services = {
 	log: Logger;
 	closing: AbortSignal;
 	localComputer: LocalComputer | undefined;
+	callers: Callers;
+	deliveryInvitesAdmitGuests: boolean;
+	deliveryInviteSignupJoinsOrg: boolean;
 };
 
 type Served = {
@@ -179,7 +191,11 @@ const localPerson = async (
 	const passwordHash = await passwords.hash(
 		randomBytes(32).toString("base64url"),
 	);
-	await store.insertUser({ user, passwordHash }, new Date().toISOString());
+	const created = await store.createInitialAdmin(
+		{ user, passwordHash },
+		new Date().toISOString(),
+	);
+	if (!created) throw new Error("This database has accounts but no admin.");
 	log.info("user.created", { userId: user.id, isAdmin: true });
 	return user;
 };
@@ -204,23 +220,28 @@ const serve = async (
 		passwords,
 		log,
 		onMachineStop,
+		sharedStore,
 	}: {
 		dataDir: string;
 		limits: Limits;
 		passwords: Passwords;
 		log: Logger;
 		onMachineStop: (machineId: MachineId) => void;
+		sharedStore: Store | undefined;
 	},
 ): Promise<Served> => {
 	switch (mode.kind) {
 		case "shared": {
-			const store = await openPostgresStore(mode.databaseUrl);
+			const store = sharedStore ?? (await openPostgresStore(mode.databaseUrl));
 			return closingOnFailure(store, async () => {
-				const eventStream = await createPostgresEventStream({
-					databaseUrl: mode.databaseUrl,
-					store,
-					log,
-				});
+				const eventStream =
+					sharedStore === undefined
+						? await createPostgresEventStream({
+								databaseUrl: mode.databaseUrl,
+								store,
+								log,
+							})
+						: createLocalEventStream({ store });
 				let objectStore: ObjectStore | undefined;
 				try {
 					objectStore =
@@ -304,6 +325,7 @@ const serve = async (
 						routes: (app, services) => {
 							accountRoutes(app, services);
 							inviteRoutes(app, services);
+							orgInviteRoutes(app, services);
 							userRoutes(app, services);
 							addMachineRoutes(app, services);
 						},
@@ -363,6 +385,7 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 		passwords,
 		log,
 		onMachineStop: (machineId) => bridge.cancel(machineId),
+		sharedStore: options.sharedStore,
 	});
 	try {
 		return await build(options, log, limits, passwords, served, bridge);
@@ -456,6 +479,14 @@ const build = async (
 		log,
 		closing: closing.signal,
 		localComputer: served.localComputer,
+		callers: callersOver(
+			store,
+			options.mode.kind === "shared" && options.mode.orgSignup === true,
+		),
+		deliveryInvitesAdmitGuests:
+			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
+		deliveryInviteSignupJoinsOrg:
+			options.deliveryInviteSignupJoinsOrg ?? deliveryInviteSignupJoinsOrg,
 	};
 
 	const app = new Hono();
@@ -602,6 +633,7 @@ const build = async (
 		signIns: served.signIns,
 	});
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
+	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
 	workspaceProbeRoutes(app, { store, closing: closing.signal });
 	served.routes(app, services);

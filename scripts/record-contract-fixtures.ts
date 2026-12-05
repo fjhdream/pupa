@@ -98,6 +98,12 @@ const recordLocalSessions = async () => {
 const dataDir = tempDir();
 const pupa = await startPupa({
 	dataDir,
+	mode: {
+		kind: "shared",
+		host: "127.0.0.1",
+		publicUrl: undefined,
+		orgSignup: true,
+	},
 	// The sample needs the agent to read as offline. The live grace is two
 	// minutes, which is longer than this script waits.
 	limits: { disconnectGraceMs: 200 },
@@ -271,6 +277,63 @@ try {
 		await json(again),
 	);
 	await recorded("acceptInvite", bo.post(paths.acceptInvite(secondToken)));
+
+	await recorded("orgs", ana.get(paths.orgs));
+	const team = { name: "设计组" };
+	const org = webApi.createOrg.reply.parse(
+		await json(await recorded("createOrg", ana.post(paths.orgs, team), team)),
+	);
+	const orgDelivery = { title: "改版首页", brief: "" };
+	await recorded(
+		"createOrgDelivery",
+		ana.post(paths.orgDeliveries(org.id), orgDelivery),
+		orgDelivery,
+	);
+	await recorded("orgDeliveries", ana.get(paths.orgDeliveries(org.id)));
+	const toCy = { email: "cy@example.com", role: "member" };
+	const { token: cyToken } = webApi.createOrgInvite.reply.parse(
+		await json(
+			await recorded(
+				"createOrgInvite",
+				ana.post(paths.orgInvites(org.id), toCy),
+				toCy,
+			),
+		),
+	);
+	await recorded("orgInvite", anonymous.get(paths.orgInvite(cyToken)));
+	const cySignup = { displayName: "Cy", password };
+	await recorded(
+		"signupWithOrgInvite",
+		anonymous.post(paths.signupWithOrgInvite(cyToken), cySignup),
+		cySignup,
+	);
+	await recorded("orgInvite", anonymous.get(paths.orgInvite(cyToken)));
+	const boAsAdmin = { email: "bo@example.com", role: "admin" };
+	const { token: boToken } = webApi.createOrgInvite.reply.parse(
+		await json(
+			await recorded(
+				"createOrgInvite",
+				ana.post(paths.orgInvites(org.id), boAsAdmin),
+				boAsAdmin,
+			),
+		),
+	);
+	await recorded("acceptOrgInvite", bo.post(paths.acceptOrgInvite(boToken)));
+	await recorded("orgs", bo.get(paths.orgs));
+	await recorded("orgMembers", ana.get(paths.orgMembers(org.id)));
+	const grant = { capability: "server_agents", granted: true };
+	await recorded(
+		"setOrgCapability",
+		ana.post(paths.orgCapabilities(org.id), grant),
+		grant,
+	);
+	const newTeam = {
+		email: "dee@example.com",
+		displayName: "Dee",
+		password,
+		orgName: "Dee 的工作室",
+	};
+	await recorded("signup", anonymous.post(paths.signup, newTeam), newTeam);
 
 	const machine = { name: "laptop" };
 	const createdMachine = webApi.createMachine.reply.parse(

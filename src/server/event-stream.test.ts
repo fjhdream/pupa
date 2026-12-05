@@ -10,6 +10,7 @@ import {
 	createLocalEventStream,
 	createPostgresEventStream,
 } from "./event-stream.ts";
+import { defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
@@ -70,6 +71,7 @@ test("PostgreSQL event stream broadcasts across nodes, heals gaps, and resumes f
 		workspaceDir: "/work/stream",
 		ownerId: newId.member(),
 		createdAt: "2026-12-02T00:00:00.000Z",
+		orgId: defaultOrgId,
 	});
 
 	const largeBody = `reply-${"x".repeat(12_000)}`;
@@ -143,6 +145,7 @@ test("SQLite local event stream replays after cursor and delivers live appends",
 		workspaceDir: "/work/local",
 		ownerId: newId.member(),
 		createdAt: "2026-12-02T00:00:00.000Z",
+		orgId: defaultOrgId,
 	});
 	const e1 = makeEvent(deliveryId, 1, "one");
 	await store.insertEvents([e1]);

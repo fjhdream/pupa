@@ -18,11 +18,13 @@ import {
 	MachineId,
 	MemberId,
 	MessageId,
+	OrgId,
 	RunId,
 	UserId,
 } from "./ids.ts";
 import { ImageMediaType, imageLimits, MessageImage } from "./images.ts";
 import { antigravityNotInstalled, MachineToken } from "./machine-api.ts";
+import { Capability, OrgName, OrgRole } from "./orgs.ts";
 import {
 	AntigravityPermissions,
 	ClaudePermissions,
@@ -73,10 +75,19 @@ export type ServerMode = z.infer<typeof ServerMode>;
 // Servers older than 1.3.0 send no mode, and all of them are shared.
 const servedMode = ServerMode.default("shared");
 
+// Since web contract 1.13.0: whether anyone may sign up and start an org
+// (PUPA_ORG_SIGNUP=open). Older servers never take sign-ups.
+const orgSignup = z.boolean().default(false);
+
 export const Session = z.discriminatedUnion("state", [
-	z.object({ state: z.literal("setup"), needsCode: z.boolean() }),
-	z.object({ state: z.literal("anonymous"), mode: servedMode }),
-	z.object({ state: z.literal("signed-in"), user: User, mode: servedMode }),
+	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
+	z.object({ state: z.literal("anonymous"), mode: servedMode, orgSignup }),
+	z.object({
+		state: z.literal("signed-in"),
+		user: User,
+		mode: servedMode,
+		orgSignup,
+	}),
 ]);
 export type Session = z.infer<typeof Session>;
 
@@ -117,6 +128,8 @@ export const Delivery = z.object({
 	workspaceDir: z.string().min(1).nullable(),
 	ownerId: MemberId,
 	createdAt: z.iso.datetime(),
+	// Since web contract 1.13.0. Every delivery belongs to one org.
+	orgId: OrgId.optional(),
 });
 export type Delivery = z.infer<typeof Delivery>;
 
@@ -128,6 +141,48 @@ export const CreateDeliveryRequest = z.object({
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
 
 export const DeliveryList = z.object({ deliveries: z.array(Delivery) });
+
+// Since web contract 1.13.0: orgs, the teams that share one server.
+export const Org = z.object({
+	id: OrgId,
+	name: OrgName,
+	role: OrgRole,
+	capabilities: z.array(Capability),
+});
+export type Org = z.infer<typeof Org>;
+
+export const OrgList = z.object({ orgs: z.array(Org) });
+
+export const CreateOrgRequest = z.object({ name: OrgName });
+export type CreateOrgRequest = z.infer<typeof CreateOrgRequest>;
+
+export const OrgMember = z.object({
+	id: UserId,
+	displayName: DisplayName,
+	email: Email,
+	role: OrgRole,
+});
+export type OrgMember = z.infer<typeof OrgMember>;
+
+export const OrgMemberList = z.object({ members: z.array(OrgMember) });
+
+export const SetCapabilityRequest = z.object({
+	capability: Capability,
+	granted: z.boolean(),
+});
+export type SetCapabilityRequest = z.infer<typeof SetCapabilityRequest>;
+
+export const OrgCapabilities = z.object({ capabilities: z.array(Capability) });
+
+export const SignupRequest = z.object({
+	email: Email,
+	displayName: DisplayName,
+	password: NewPassword,
+	orgName: OrgName,
+});
+export type SignupRequest = z.infer<typeof SignupRequest>;
+
+export const SignedUp = z.object({ user: User, orgId: OrgId });
 
 export const AgentPlacement = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("server") }),
@@ -303,6 +358,34 @@ export const SignedUpWithInvite = z.object({
 	deliveryId: DeliveryId,
 });
 
+export const CreateOrgInviteRequest = z.object({ email: Email, role: OrgRole });
+export type CreateOrgInviteRequest = z.infer<typeof CreateOrgInviteRequest>;
+
+export const CreatedOrgInvite = z.object({
+	token: InviteToken,
+	email: Email,
+	role: OrgRole,
+	expiresAt: z.iso.datetime(),
+});
+export type CreatedOrgInvite = z.infer<typeof CreatedOrgInvite>;
+
+export const OrgInviteView = z.discriminatedUnion("state", [
+	z.object({
+		state: z.literal("open"),
+		email: Email,
+		orgName: OrgName,
+		inviterName: z.string(),
+		role: OrgRole,
+		hasAccount: z.boolean(),
+	}),
+	z.object({ state: z.literal("expired") }),
+	z.object({ state: z.literal("accepted") }),
+]);
+export type OrgInviteView = z.infer<typeof OrgInviteView>;
+
+export const AcceptedOrgInvite = z.object({ orgId: OrgId });
+export const SignedUpWithOrgInvite = z.object({ user: User, orgId: OrgId });
+
 export const ProgramStatus = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("offline") }),
 	z.object({ state: z.literal("checking") }),
@@ -383,6 +466,7 @@ export const AgentReadinessList = z.object({
 export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
 
 const inDelivery = z.object({ id: DeliveryId });
+const inOrg = z.object({ orgId: OrgId });
 const byToken = z.object({ token: InviteToken });
 
 // Every route the browser calls. The server mounts each entry and the page
@@ -598,6 +682,86 @@ export const webApi = {
 		pattern: "/api/desktop/reconnect",
 		access: "session",
 	}),
+	orgs: route({
+		method: "GET",
+		pattern: "/api/orgs",
+		access: "session",
+		reply: OrgList,
+	}),
+	createOrg: route({
+		method: "POST",
+		pattern: "/api/orgs",
+		access: "session",
+		body: CreateOrgRequest,
+		reply: Org,
+	}),
+	orgDeliveries: route({
+		method: "GET",
+		pattern: "/api/orgs/:orgId/deliveries",
+		access: "session",
+		params: inOrg,
+		reply: DeliveryList,
+	}),
+	createOrgDelivery: route({
+		method: "POST",
+		pattern: "/api/orgs/:orgId/deliveries",
+		access: "session",
+		params: inOrg,
+		body: CreateDeliveryRequest,
+		reply: Delivery,
+	}),
+	orgMembers: route({
+		method: "GET",
+		pattern: "/api/orgs/:orgId/members",
+		access: "session",
+		params: inOrg,
+		reply: OrgMemberList,
+	}),
+	createOrgInvite: route({
+		method: "POST",
+		pattern: "/api/orgs/:orgId/invites",
+		access: "session",
+		params: inOrg,
+		body: CreateOrgInviteRequest,
+		reply: CreatedOrgInvite,
+	}),
+	setOrgCapability: route({
+		method: "POST",
+		pattern: "/api/orgs/:orgId/capabilities",
+		access: "session",
+		params: inOrg,
+		body: SetCapabilityRequest,
+		reply: OrgCapabilities,
+	}),
+	orgInvite: route({
+		method: "GET",
+		pattern: "/api/org-invites/:token",
+		access: "public",
+		params: byToken,
+		reply: OrgInviteView,
+	}),
+	signupWithOrgInvite: route({
+		method: "POST",
+		pattern: "/api/org-invites/:token/signup",
+		access: "public",
+		params: byToken,
+		body: SignupWithInviteRequest,
+		reply: SignedUpWithOrgInvite,
+	}),
+	acceptOrgInvite: route({
+		method: "POST",
+		pattern: "/api/org-invites/:token/accept",
+		access: "session",
+		params: byToken,
+		reply: AcceptedOrgInvite,
+	}),
+	signup: route({
+		method: "POST",
+		pattern: "/api/signup",
+		access: "public",
+		body: SignupRequest,
+		reply: SignedUp,
+	}),
 } as const;
 
 // Paths built from webApi, for tests and scripts that send raw requests.
@@ -638,6 +802,19 @@ export const paths = {
 	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
 	desktopReconnect: pathOf(webApi.desktopReconnect),
 	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
+	orgs: pathOf(webApi.orgs),
+	orgDeliveries: (orgId: OrgId) => pathOf(webApi.orgDeliveries, { orgId }),
+	orgMembers: (orgId: OrgId) => pathOf(webApi.orgMembers, { orgId }),
+	orgInvites: (orgId: OrgId) => pathOf(webApi.createOrgInvite, { orgId }),
+	orgCapabilities: (orgId: OrgId) => pathOf(webApi.setOrgCapability, { orgId }),
+	orgInvite: (token: InviteToken) => pathOf(webApi.orgInvite, { token }),
+	signupWithOrgInvite: (token: InviteToken) =>
+		pathOf(webApi.signupWithOrgInvite, { token }),
+	acceptOrgInvite: (token: InviteToken) =>
+		pathOf(webApi.acceptOrgInvite, { token }),
+	signup: pathOf(webApi.signup),
 } as const;
 
 export const invitePagePath = (token: InviteToken) => `/invite/${token}`;
+export const orgInvitePagePath = (token: InviteToken) => `/join/${token}`;
+export const orgPagePath = (orgId: OrgId) => `/o/${orgId}`;

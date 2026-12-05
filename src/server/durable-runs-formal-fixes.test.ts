@@ -33,7 +33,7 @@ import { createLocalEventStream } from "./event-stream.ts";
 import type { MachineConnection } from "./machines.ts";
 import { createDirectoryObjectStore } from "./object-store.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
-import type { Store } from "./store.ts";
+import { defaultOrgId, type Store } from "./store.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
 
 const silentLog = createLogger(() => {});
@@ -261,11 +261,15 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 
 	let runtime = await openRuntime(false);
 
-	const created = await runtime.rawRooms.create(user, {
-		title: "Formal verification regression",
-		brief: "",
-		workspaceDir,
-	});
+	const created = await runtime.rawRooms.create(
+		user,
+		{
+			title: "Formal verification regression",
+			brief: "",
+			workspaceDir,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	if (!created.ok) {
 		throw new Error("Failed to create test delivery");
 	}

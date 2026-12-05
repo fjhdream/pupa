@@ -48,7 +48,12 @@ import type {
 	User,
 } from "../../packages/contract/src/web-api.ts";
 import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
-import type { DeliveryRecord, Invite, MachineRecord } from "./store.ts";
+import type {
+	DeliveryRecord,
+	Invite,
+	MachineRecord,
+	OrgInvite,
+} from "./store.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -62,7 +67,14 @@ export type Rejection =
 	| { kind: "already_member"; email: Email }
 	| { kind: "invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "wrong_account" }
-	| { kind: "email_taken" };
+	| { kind: "email_taken" }
+	| { kind: "guest_refused" }
+	| { kind: "org_role_only"; action: string }
+	| { kind: "no_org" }
+	| { kind: "signup_closed" }
+	| { kind: "account_exists" }
+	| { kind: "already_in_org"; email: Email }
+	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> };
 
 export type Rejected = { ok: false; rejection: Rejection };
 
@@ -129,8 +141,9 @@ export const admit = (
 export const foundDelivery = (
 	user: User,
 	request: CreateDeliveryRequest,
+	mayChooseWorkspace: boolean,
 ): Decision<MemberId> =>
-	request.workspaceDir !== null && !user.isAdmin
+	request.workspaceDir !== null && !mayChooseWorkspace
 		? reject({
 				kind: "admin_only",
 				action: "choose a workspace directory on the server",
@@ -138,11 +151,11 @@ export const foundDelivery = (
 		: joined(emptyRoom, user, "owner");
 
 export const deliveryAsSeenBy = (
-	user: User,
+	mayChooseWorkspace: boolean,
 	delivery: DeliveryRecord,
 ): Delivery => ({
 	...delivery,
-	workspaceDir: user.isAdmin ? delivery.workspaceDir : null,
+	workspaceDir: mayChooseWorkspace ? delivery.workspaceDir : null,
 });
 
 export const join = (state: RoomState, user: User): Accepted<MemberId> => {
@@ -154,18 +167,24 @@ export const join = (state: RoomState, user: User): Accepted<MemberId> => {
 
 export type InviteState = "open" | "expired" | "accepted";
 
-export type Inviter = Pick<User, "id" | "isAdmin">;
+export type Inviter = { id: UserId; mayRunServerAgents: boolean };
+
+export const inviteStateFor = (
+	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
+	inviterMayInvite: boolean,
+	now: Date,
+): InviteState => {
+	if (invite.acceptedAt !== null) return "accepted";
+	if (invite.expiresAt <= now.toISOString()) return "expired";
+	return inviterMayInvite ? "open" : "expired";
+};
 
 export const inviteState = (
 	state: RoomState,
 	invite: Pick<Invite, "acceptedAt" | "expiresAt">,
 	inviter: Inviter | undefined,
 	now: Date,
-): InviteState => {
-	if (invite.acceptedAt !== null) return "accepted";
-	if (invite.expiresAt <= now.toISOString()) return "expired";
-	return mayStillInvite(state, inviter) ? "open" : "expired";
-};
+): InviteState => inviteStateFor(invite, mayStillInvite(state, inviter), now);
 
 export const usableInvite = (
 	state: RoomState,
@@ -185,19 +204,33 @@ export const acceptInvite = (
 	invite: Invite,
 	inviter: Inviter | undefined,
 	now: Date,
+	{ guest, admitsGuests }: { guest: boolean; admitsGuests: boolean },
 ): Decision<MemberId> => {
 	const usable = usableInvite(state, invite, inviter, now);
 	if (!usable.ok) return usable;
 	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
+	if (guest && !admitsGuests) return reject({ kind: "guest_refused" });
 	return join(state, user);
 };
 
-export type Caller = { member: HumanMember; isAdmin: boolean };
+export const joinOrg = (
+	invite: Pick<OrgInvite, "email">,
+	state: InviteState,
+	user: User,
+	inOrg: boolean,
+): { ok: true } | Rejected => {
+	if (state !== "open") return reject({ kind: "org_invite_closed", state });
+	if (invite.email !== user.email) return reject({ kind: "wrong_account" });
+	if (inOrg) return reject({ kind: "already_in_org", email: user.email });
+	return { ok: true };
+};
+
+export type Caller = { member: HumanMember; mayRunServerAgents: boolean };
 
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
 	const permission = invitePermission(state, {
 		id: by.member.userId,
-		isAdmin: by.isAdmin,
+		mayRunServerAgents: by.mayRunServerAgents,
 	});
 	switch (permission.kind) {
 		case "allowed":
@@ -221,19 +254,26 @@ const mayStillInvite = (state: RoomState, inviter: Inviter | undefined) => {
 	const member = humanOf(state, inviter.id);
 	return (
 		member !== undefined &&
-		mayInvite(state, { member, isAdmin: inviter.isAdmin }).ok
+		mayInvite(state, {
+			member,
+			mayRunServerAgents: inviter.mayRunServerAgents,
+		}).ok
 	);
 };
 
 export const inviteTo = (
 	state: RoomState,
 	by: Caller,
-	invitee: { email: Email; userId: UserId | undefined },
+	invitee: { email: Email; userId: UserId | undefined; guest: boolean },
+	admitsGuests: boolean,
 ): { ok: true } | Rejected => {
 	const allowed = mayInvite(state, by);
 	if (!allowed.ok) return allowed;
 	if (invitee.userId !== undefined && humanOf(state, invitee.userId)) {
 		return reject({ kind: "already_member", email: invitee.email });
+	}
+	if (invitee.guest && !admitsGuests) {
+		return reject({ kind: "guest_refused" });
 	}
 	return { ok: true };
 };
@@ -247,7 +287,7 @@ const hostFor = (
 	const placement = request.host;
 	switch (placement.kind) {
 		case "server":
-			return by.isAdmin
+			return by.mayRunServerAgents
 				? { ok: true, host: { kind: "server" } }
 				: reject({
 						kind: "admin_only",

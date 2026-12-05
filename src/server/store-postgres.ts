@@ -11,7 +11,7 @@ import {
 const migrationLockKey1 = 1_482_186_561;
 const migrationLockKey2 = 2;
 
-const migrations = fileURLToPath(
+export const postgresMigrations = fileURLToPath(
 	new URL("./migrations/postgres/", import.meta.url),
 );
 
@@ -36,6 +36,7 @@ const sqlOf = (client: pg.Pool | pg.PoolClient | pg.Client): Sql => ({
 
 export const openPostgresStore = async (
 	databaseUrl: string,
+	migrations = postgresMigrations,
 ): Promise<Store> => {
 	const pool = new pg.Pool({
 		connectionString: databaseUrl,

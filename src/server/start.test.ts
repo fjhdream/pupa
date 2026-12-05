@@ -60,6 +60,7 @@ test("serves the API at the URL it resolves with", async (t) => {
 	assert.deepEqual(await sessionAt(server.url), {
 		state: "setup",
 		needsCode: false,
+		orgSignup: false,
 	});
 });
 
@@ -80,6 +81,7 @@ test("with a public URL, the log names that URL and gives the setup code the fir
 	assert.deepEqual(await sessionAt(server.url), {
 		state: "setup",
 		needsCode: true,
+		orgSignup: false,
 	});
 	const events = logged.map((entry) => entry.event);
 	assert.ok(events.includes("server.setup_code"));

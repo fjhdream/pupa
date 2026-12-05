@@ -1,3 +1,4 @@
+import { type Caller, may } from "@pupa/contract/orgs.ts";
 import { humanOf, invitePermission } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -44,11 +45,13 @@ type RoomDialog = "none" | "add-agent" | "invite";
 
 export const RoomView = ({
 	me,
+	caller,
 	delivery,
 	onOpenNav,
 	onOpenMachines,
 }: {
 	me: User;
+	caller: Caller;
 	delivery: Delivery;
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
@@ -78,7 +81,11 @@ export const RoomView = ({
 		[state.members],
 	);
 	const self = humanOf(state, me.id);
-	const permission = invitePermission(state, me);
+	const mayRunServerAgents = may("runServerAgents", caller);
+	const permission = invitePermission(state, {
+		id: me.id,
+		mayRunServerAgents,
+	});
 	const notice =
 		connectionNotice(connection) ??
 		(stale ? "Pupa 已更新，刷新页面后才能看到全部内容。" : null);
@@ -184,7 +191,7 @@ export const RoomView = ({
 			{dialog === "add-agent" && (
 				<AddAgentDialog
 					deliveryId={delivery.id}
-					canUseServer={offers.serverAgents && me.isAdmin}
+					canUseServer={offers.serverAgents && mayRunServerAgents}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

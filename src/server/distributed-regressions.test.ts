@@ -31,6 +31,7 @@ import {
 import { MachineReplacedError, runMachine } from "../machine/run-machine.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createPasswords, createThrottle, newToken } from "./auth.ts";
+import { callersOver } from "./callers.ts";
 import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
 import { writeImage } from "./images.ts";
@@ -46,6 +47,7 @@ import { sessionRoutes } from "./routes/session.ts";
 import { createSessions } from "./sessions.ts";
 import {
 	type Database,
+	defaultOrgId,
 	type Sql,
 	StaleRoomLeaseError,
 	storeOver,
@@ -389,11 +391,15 @@ test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback an
 		displayName: "Owner",
 		isAdmin: true,
 	};
-	const created = await roomsA.create(userObj, {
-		title: "Lease serialization",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await roomsA.create(
+		userObj,
+		{
+			title: "Lease serialization",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const roomA = await roomsA.activate(created.delivery.id);
@@ -483,6 +489,7 @@ test("4. PostgresEventStream.subscribe catches up events notified during initial
 		workspaceDir: "/tmp/gapless",
 		ownerId: memberId,
 		createdAt: nowIso,
+		orgId: defaultOrgId,
 	});
 	await storeA.insertEvents([
 		{
@@ -798,6 +805,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		log: quietLog,
 		closing: closingA.signal,
 		localComputer: undefined,
+		callers: callersOver(storeA, false),
 	};
 	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
 	accountRoutes(appA, servicesA);
@@ -1859,6 +1867,7 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 	});
 
 	let sweeperNow = Date.now();
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const sweeper = createDurableRunCoordinator({
 		role: "control",
 		store: proxyStore,
@@ -1869,6 +1878,7 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 		log: silent,
 		now: () => sweeperNow,
 	});
+	t.mock.timers.reset();
 	await sweeper.ready();
 
 	t.after(async () => {
@@ -2143,6 +2153,7 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 		},
 	});
 
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const sweeper = createDurableRunCoordinator({
 		role: "control",
 		store: proxyStore,
@@ -2153,6 +2164,7 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 		log: silent,
 		now: () => sweeperNow,
 	});
+	t.mock.timers.reset();
 	await sweeper.ready();
 
 	t.after(async () => {
@@ -2710,11 +2722,15 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 	);
 	await firstStore.touchMachine(machineId, seen);
 	const first = await openRooms({ dataDir, store: firstStore, log: silent });
-	const created = await first.create(ana, {
-		title: "Grace",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await first.create(
+		ana,
+		{
+			title: "Grace",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await first.activate(created.delivery.id);
@@ -2782,6 +2798,7 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 		graceMs,
 		now: () => clock,
 	});
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const coordinator = createDurableRunCoordinator({
 		store,
 		rooms,
@@ -2887,6 +2904,7 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 		workspaceDir: "/work/offline",
 		ownerId: newId.member(),
 		createdAt: new Date(0).toISOString(),
+		orgId: defaultOrgId,
 	};
 	await store.insertDelivery(delivery);
 	const machineId = newId.machine();
@@ -3735,6 +3753,7 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 		log: silent,
 		closing: new AbortController().signal,
 		localComputer: undefined,
+		callers: callersOver(racingStoreB, false),
 	};
 	accountRoutes(appB, servicesB);
 	sessionRoutes(appB, { ...servicesB, mode: "shared", signIns: undefined });
@@ -4084,6 +4103,7 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		log: silent,
 		closing: new AbortController().signal,
 		localComputer: undefined,
+		callers: callersOver(racingStoreA, false),
 	};
 	accountRoutes(appA, servicesA);
 	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
@@ -4292,6 +4312,8 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 		clock += 750;
 	}
 	await sleep(650);
+	// The first call may join a sweep that read the clock before the last advance.
+	await coordinatorB.reconcileOnce();
 	await coordinatorB.reconcileOnce();
 
 	await storeB.releaseRoomLease(
@@ -4341,6 +4363,7 @@ test("34. appendRoomEvents locks room_leases through commit so a stalled gateway
 		workspaceDir: sharedDir,
 		ownerId: memberId,
 		createdAt: "2026-09-01T00:00:00.000Z",
+		orgId: defaultOrgId,
 	});
 
 	const t0 = Date.parse("2026-09-01T00:00:00.000Z");
@@ -4734,11 +4757,15 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 		runs: [],
 	});
 
-	const created = await rooms.create(user, {
-		title: "Grace expiry race",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await rooms.create(
+		user,
+		{
+			title: "Grace expiry race",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const deliveryId = created.delivery.id;
@@ -5188,11 +5215,15 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 		runs: [],
 	});
 
-	const created = await roomsA.create(user, {
-		title: "Stale heartbeat renewal race",
-		brief: "",
-		workspaceDir: null,
-	});
+	const created = await roomsA.create(
+		user,
+		{
+			title: "Stale heartbeat renewal race",
+			brief: "",
+			workspaceDir: null,
+		},
+		{ id: defaultOrgId, mayChooseWorkspace: true },
+	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const deliveryId = created.delivery.id;
