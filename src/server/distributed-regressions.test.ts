@@ -1867,6 +1867,7 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 	});
 
 	let sweeperNow = Date.now();
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const sweeper = createDurableRunCoordinator({
 		role: "control",
 		store: proxyStore,
@@ -1877,6 +1878,7 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 		log: silent,
 		now: () => sweeperNow,
 	});
+	t.mock.timers.reset();
 	await sweeper.ready();
 
 	t.after(async () => {
@@ -2151,6 +2153,7 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 		},
 	});
 
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const sweeper = createDurableRunCoordinator({
 		role: "control",
 		store: proxyStore,
@@ -2161,6 +2164,7 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 		log: silent,
 		now: () => sweeperNow,
 	});
+	t.mock.timers.reset();
 	await sweeper.ready();
 
 	t.after(async () => {
@@ -4308,6 +4312,8 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 		clock += 750;
 	}
 	await sleep(650);
+	// The first call may join a sweep that read the clock before the last advance.
+	await coordinatorB.reconcileOnce();
 	await coordinatorB.reconcileOnce();
 
 	await storeB.releaseRoomLease(
