@@ -2150,6 +2150,35 @@ test("server workspace push and pull preserve executable bits across fresh worke
 	assert.ok(
 		latestAfterStale?.manifest.some((entry) => entry.path === "newer.txt"),
 	);
+
+	// Lost-marker recovery: if worker 1 committed rev 4 before crashing prior to
+	// advancing its local synced-manifest.json (still at rev 3), retrying push on
+	// worker 1 recognizes the exact matching snapshot and advances the marker to
+	// rev 4 without bumping to rev 5 or failing with conflict.
+	writeFileSync(
+		join(worker1Ws.scratchDir, "synced-manifest.json"),
+		JSON.stringify({ revision: 3, paths: ["build.sh", "notes.txt"] }),
+	);
+	const recoveredServerPush = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {},
+		workspace: pushed4.workspace,
+		executionWs: worker1Ws,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: false,
+		pushDesk: true,
+		forceCommit: true,
+		nowIso: "2026-04-01T00:05:00.000Z",
+	});
+	assert.equal(recoveredServerPush.workspace.remoteRevision, 4);
+	assert.equal(
+		JSON.parse(
+			readFileSync(join(worker1Ws.scratchDir, "synced-manifest.json"), "utf8"),
+		).revision,
+		4,
+	);
 });
 
 test("inline HTTP server sync enqueues behind a remotely leased server run and rejects stale local cache pushes with 409", async (t) => {

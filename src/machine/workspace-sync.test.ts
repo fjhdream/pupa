@@ -2415,10 +2415,75 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		0,
 	);
 
-	// Stale local cache (synced-manifest.json behind remote revision) must be
-	// rejected before uploading blobs or clobbering the newer remote manifest.
-	revision = 4;
-	const remoteRev4 = [...remoteFiles];
+	// Lost commit response recovery: if a commit succeeded on the server (advancing
+	// remote revision to 4 with our exact files) but the response was dropped before
+	// synced-manifest.json advanced, retrying pushRemoteDesk recovers cleanly.
+	const lostResBytes = new TextEncoder().encode("committed-response-lost");
+	writeFileSync(join(targetWs.rootPath, "lost-res.txt"), lostResBytes);
+	let dropNextCommitResponse = true;
+	const flakyFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		if (
+			url.pathname === machinePaths.workspaceManifest(workspaceId) &&
+			method === "POST" &&
+			dropNextCommitResponse
+		) {
+			dropNextCommitResponse = false;
+			// Server commits rev 4, then network drops before the machine sees the reply.
+			await mockFetch(input, init);
+			throw new TypeError("socket hang up");
+		}
+		return mockFetch(input, init);
+	};
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: targetWs,
+			fetch: flakyFetch,
+		}),
+		TypeError,
+	);
+	assert.equal(revision, 4);
+	assert.equal(
+		JSON.parse(
+			readFileSync(join(targetWs.scratchDir, "synced-manifest.json"), "utf8"),
+		).revision,
+		3,
+	);
+	const recovered = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: targetWs,
+		fetch: mockFetch,
+	});
+	assert.equal(recovered.revision, 4);
+	assert.equal(recovered.uploaded, 0);
+	assert.equal(
+		JSON.parse(
+			readFileSync(join(targetWs.scratchDir, "synced-manifest.json"), "utf8"),
+		).revision,
+		4,
+	);
+
+	// Genuinely stale local cache (another machine advanced remote to rev 5 with
+	// different files) must still be rejected with WorkspaceDeskStaleError before
+	// uploading blobs or clobbering rev 5.
+	const otherBytes = new TextEncoder().encode("from-another-machine");
+	revision = 5;
+	remoteFiles = [
+		...remoteFiles,
+		{
+			path: "other.txt",
+			bytes: otherBytes.byteLength,
+			sha256: sha256(otherBytes),
+			mediaType: "text/plain",
+		},
+	];
+	const remoteRev5 = [...remoteFiles];
 	await assert.rejects(
 		pushRemoteDesk({
 			serverUrl,
@@ -2429,7 +2494,7 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		}),
 		WorkspaceDeskStaleError,
 	);
-	assert.deepEqual(remoteFiles, remoteRev4);
+	assert.deepEqual(remoteFiles, remoteRev5);
 });
 
 test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited downloads against symlink swaps", async () => {

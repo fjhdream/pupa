@@ -842,16 +842,47 @@ export const publishOutboxAndPushServerWorkspace = async ({
 		const previousSynced = hadLocalRoot
 			? readSyncedManifest(executionWs)
 			: undefined;
+		let recoveredCommittedDesk = false;
 		if (workspace.remoteRevision > 0 && pushDesk) {
-			if (!hadLocalRoot || previousSynced === undefined) {
-				throw new WorkspaceNotInitializedError(workspace.id);
-			}
-			if (previousSynced.revision !== workspace.remoteRevision) {
-				throw new WorkspaceManifestConflictError(
-					workspace.id,
-					previousSynced.revision,
-					workspace.remoteRevision,
+			const matchesCommittedRemote = (
+				allowUninitializedNonEmpty: boolean,
+			): boolean => {
+				if (!hadLocalRoot) return false;
+				const scanned = scanWorkspaceFilesChecked(
+					executionWs.rootPath,
+					scanOptions,
 				);
+				if (scanned.truncated !== null) return false;
+				const localEntries: WorkspaceFileEntry[] = scanned.files.map(
+					({ path, bytes, sha256, mediaType, executable }) => ({
+						path,
+						bytes,
+						sha256,
+						mediaType,
+						...(executable ? { executable: true } : {}),
+					}),
+				);
+				if (allowUninitializedNonEmpty && localEntries.length === 0) {
+					return false;
+				}
+				return manifestsEqual(workspace.manifest, localEntries);
+			};
+			if (!hadLocalRoot || previousSynced === undefined) {
+				if (matchesCommittedRemote(true)) {
+					recoveredCommittedDesk = true;
+				} else {
+					throw new WorkspaceNotInitializedError(workspace.id);
+				}
+			} else if (previousSynced.revision !== workspace.remoteRevision) {
+				if (matchesCommittedRemote(false)) {
+					recoveredCommittedDesk = true;
+				} else {
+					throw new WorkspaceManifestConflictError(
+						workspace.id,
+						previousSynced.revision,
+						workspace.remoteRevision,
+					);
+				}
 			}
 		}
 		if (!hadLocalRoot && !pushDesk) {
@@ -954,7 +985,10 @@ export const publishOutboxAndPushServerWorkspace = async ({
 				assertSyncNotAborted(signal);
 				knownShas.add(file.sha256);
 			}
-			if (forceCommit || !manifestsEqual(current.manifest, files)) {
+			if (
+				(forceCommit && !recoveredCommittedDesk) ||
+				!manifestsEqual(current.manifest, files)
+			) {
 				assertSyncNotAborted(signal);
 				const runTx: RoomTransactionRunner =
 					inTransaction ??

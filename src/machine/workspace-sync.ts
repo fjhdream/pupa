@@ -678,10 +678,38 @@ export const pushRemoteDesk = async ({
 		fetchImpl,
 	});
 	if (remote.revision > 0) {
+		const localEntries =
+			localFiles === undefined ? undefined : toManifestEntries(localFiles);
 		if (!hadLocalRoot || previousSynced === undefined) {
+			// Recover if an initial rev-0 push committed on the server before its
+			// response was lost (local non-empty desk matches remote byte-for-byte).
+			if (
+				hadLocalRoot &&
+				localEntries !== undefined &&
+				localEntries.length > 0 &&
+				manifestsEqual(localEntries, remote.files)
+			) {
+				writeSyncedManifest(executionWs, {
+					revision: remote.revision,
+					paths: localEntries.map((file) => file.path),
+				});
+				return { revision: remote.revision, uploaded: 0 };
+			}
 			throw new WorkspaceDeskNotInitializedError(workspaceId);
 		}
 		if (previousSynced.revision !== remote.revision) {
+			// Recover if a previous commit succeeded on the server but its response
+			// was lost before synced-manifest.json could be advanced.
+			if (
+				localEntries !== undefined &&
+				manifestsEqual(localEntries, remote.files)
+			) {
+				writeSyncedManifest(executionWs, {
+					revision: remote.revision,
+					paths: localEntries.map((file) => file.path),
+				});
+				return { revision: remote.revision, uploaded: 0 };
+			}
 			throw new WorkspaceDeskStaleError(
 				workspaceId,
 				previousSynced.revision,
