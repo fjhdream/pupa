@@ -233,7 +233,7 @@ const copiedTables = [
 	{
 		name: "workspace_syncs",
 		columns:
-			"id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at",
+			"id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at",
 		identity: false,
 	},
 	{

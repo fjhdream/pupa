@@ -47,11 +47,18 @@ import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
 } from "../runtime/workspace.ts";
-import { createDirectoryObjectStore } from "./object-store.ts";
+import { createDurableRunCoordinator } from "./durable-runs.ts";
+import { createLocalEventStream } from "./event-stream.ts";
+import {
+	createDirectoryObjectStore,
+	type ObjectStore,
+} from "./object-store.ts";
+import { openRooms } from "./rooms.ts";
 import {
 	publishOutboxAndPushServerWorkspace,
 	publishRoomArtifact,
 	pullServerWorkspace,
+	serverWorkspaceRoot,
 	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
 	WorkspaceManifestConflictError,
@@ -66,9 +73,11 @@ import {
 	addAgent,
 	createDelivery,
 	createMachine,
+	eventually,
 	expectError,
 	finishedRuns,
 	json,
+	quietLog,
 	readEvents,
 	say,
 	setUpAdmin,
@@ -1678,4 +1687,268 @@ test("machine artifact publication fences stale epochs/cancelled runs and handle
 
 	// Suppress unused memberId warning while keeping assertion meaningful.
 	assert.ok(memberId);
+});
+
+test("server workspace sync renews long-running claims, fences stale workers, and deduplicates outbox artifacts across reclaims", async (t) => {
+	const dir = tempDir();
+	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	t.after(() => store.close());
+	const baseObjectStore = createDirectoryObjectStore({ dataDir: dir });
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	const nowIso = "2026-04-01T00:00:00.000Z";
+	await store.insertDelivery({
+		id: deliveryId,
+		orgId: defaultOrgId,
+		title: "Multi-worker Server Sync",
+		brief: "Verify claim renewal and fencing",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	const ws = await store.insertWorkspace({
+		id: workspaceId,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	});
+
+	// Part 1: Two workers sharing a workspace directory where sync1 is reclaimed
+	// mid-flight: stale claim is fenced from publishing/deleting active blobs, and
+	// re-publishing the same outbox file under the same syncId is idempotent.
+	const sharedRoot = serverWorkspaceRoot(dir, workspaceId);
+	const sharedWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: sharedRoot,
+	});
+	mkdirSync(sharedWs.outboxPath, { recursive: true });
+	const outboxFile = join(sharedWs.outboxPath, "brief.txt");
+	writeFileSync(outboxFile, "shared-outbox-v1", "utf8");
+
+	const sync1 = await store.enqueueWorkspaceSync({
+		id: newId.workspaceSync(),
+		workspaceId,
+		deliveryId,
+		machineId: null,
+		direction: "push",
+		requestedBy: memberId,
+		createdAt: nowIso,
+	});
+	const [claim1] = await store.claimPendingServerWorkspaceSyncs(
+		"worker-1",
+		"2026-04-01T00:00:01.000Z",
+		"2026-04-01T00:00:00.000Z",
+	);
+	assert.ok(claim1);
+
+	// Worker 2 reclaims sync1 before Worker 1 commits.
+	const [claim2] = await store.claimPendingServerWorkspaceSyncs(
+		"worker-2",
+		"2026-04-01T00:01:00.000Z",
+		"2026-04-01T00:00:30.000Z",
+	);
+	assert.ok(claim2);
+	assert.equal(claim2.claimEpoch, 2);
+
+	const assertClaim = (owner: string, epoch: number) => async () => {
+		const renewed = await store.renewServerWorkspaceSync({
+			syncId: sync1.id,
+			claimOwner: owner,
+			claimEpoch: epoch,
+			updatedAt: "2026-04-01T00:01:01.000Z",
+		});
+		if (renewed === undefined) {
+			throw new WorkspaceSyncAbortedError();
+		}
+	};
+
+	// Stale Worker 1 (epoch 1) is fenced before publishing anything or removing the outbox file.
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore: baseObjectStore,
+			append: async () => {},
+			assertActive: assertClaim("worker-1", claim1.claimEpoch),
+			syncId: sync1.id,
+			workspace: ws,
+			executionWs: sharedWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: true,
+			pushDesk: false,
+			nowIso: "2026-04-01T00:01:01.000Z",
+		}),
+		WorkspaceSyncAbortedError,
+	);
+	assert.equal((await store.latestRoomArtifacts(deliveryId)).length, 0);
+	assert.equal(existsSync(outboxFile), true);
+
+	// Active Worker 2 (epoch 2) publishes v1 cleanly.
+	const worker2Publish = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore: baseObjectStore,
+		append: async () => {},
+		assertActive: assertClaim("worker-2", claim2.claimEpoch),
+		syncId: sync1.id,
+		workspace: ws,
+		executionWs: sharedWs,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: true,
+		pushDesk: false,
+		nowIso: "2026-04-01T00:01:02.000Z",
+	});
+	assert.equal(worker2Publish.published.length, 1);
+	const firstPublished = worker2Publish.published[0];
+	assert.ok(firstPublished);
+	assert.equal(firstPublished.version, 1);
+	const committedRow = await store.roomArtifact(deliveryId, firstPublished.id);
+	assert.ok(committedRow);
+	assert.equal(existsSync(outboxFile), false);
+
+	// Even if Worker 2 crashed before deleting the outbox file and Worker 3
+	// reclaimed sync1 (epoch 3), re-publishing the same file with the same syncId
+	// reuses v1 idempotently without minting v2 and keeps the committed blob intact.
+	writeFileSync(outboxFile, "shared-outbox-v1", "utf8");
+	const [claim3] = await store.claimPendingServerWorkspaceSyncs(
+		"worker-3",
+		"2026-04-01T00:02:00.000Z",
+		"2026-04-01T00:01:30.000Z",
+	);
+	assert.ok(claim3);
+	assert.equal(claim3.claimEpoch, 3);
+	const worker3Publish = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore: baseObjectStore,
+		append: async () => {},
+		assertActive: async () => {
+			const renewed = await store.renewServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-3",
+				claimEpoch: claim3.claimEpoch,
+				updatedAt: "2026-04-01T00:02:01.000Z",
+			});
+			if (renewed === undefined) throw new WorkspaceSyncAbortedError();
+		},
+		syncId: sync1.id,
+		workspace: ws,
+		executionWs: sharedWs,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: true,
+		pushDesk: false,
+		nowIso: "2026-04-01T00:02:01.000Z",
+	});
+	assert.equal(worker3Publish.published.length, 1);
+	assert.equal(worker3Publish.published[0]?.id, committedRow.id);
+	assert.equal(worker3Publish.published[0]?.version, 1);
+	assert.equal(
+		Buffer.from(
+			(await baseObjectStore.readObject(committedRow.objectKey)) ?? [],
+		).toString("utf8"),
+		"shared-outbox-v1",
+	);
+	await store.completeServerWorkspaceSync({
+		syncId: sync1.id,
+		claimOwner: "worker-3",
+		claimEpoch: claim3.claimEpoch,
+		ok: true,
+		updatedAt: "2026-04-01T00:02:02.000Z",
+	});
+
+	// Part 2: Two live worker coordinators sharing the store and workspace dir.
+	// A sync lasting longer than serverSyncLeaseTtlMs renews its claim so the
+	// second worker never reclaims it or creates a duplicate artifact version.
+	let putCount = 0;
+	const slowObjectStore: ObjectStore = {
+		...baseObjectStore,
+		putObject: async (key, bytes, mediaType) => {
+			putCount += 1;
+			await new Promise((resolve) => setTimeout(resolve, 450));
+			await baseObjectStore.putObject(key, bytes, mediaType);
+		},
+	};
+	const streamA = createLocalEventStream({ store, nodeId: "worker-node-a" });
+	const streamB = createLocalEventStream({ store, nodeId: "worker-node-b" });
+	const rooms = await openRooms({
+		store,
+		log: quietLog,
+		eventStream: streamA,
+		reconcileStartup: false,
+	});
+	t.after(() => rooms.close());
+
+	const emptyRunners = {
+		"claude-code": async () => ({ reply: "" }),
+		codex: async () => ({ reply: "" }),
+		cursor: async () => ({ reply: "" }),
+		antigravity: async () => ({ reply: "" }),
+	};
+	const workerA = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream: streamA,
+		objectStore: slowObjectStore,
+		runners: emptyRunners,
+		log: quietLog,
+		dataDir: dir,
+		role: "worker",
+		graceMs: 300,
+		serverSyncLeaseTtlMs: 200,
+	});
+	t.after(() => workerA.shutdown());
+	const workerB = createDurableRunCoordinator({
+		store,
+		rooms,
+		eventStream: streamB,
+		objectStore: slowObjectStore,
+		runners: emptyRunners,
+		log: quietLog,
+		dataDir: dir,
+		role: "worker",
+		graceMs: 300,
+		serverSyncLeaseTtlMs: 200,
+	});
+	t.after(() => workerB.shutdown());
+
+	writeFileSync(join(sharedWs.outboxPath, "long-sync.txt"), "slow-payload");
+	const longSync = await store.enqueueWorkspaceSync({
+		id: newId.workspaceSync(),
+		workspaceId,
+		deliveryId,
+		machineId: null,
+		direction: "push",
+		requestedBy: memberId,
+		createdAt: new Date().toISOString(),
+	});
+	await streamA.publishControl({
+		kind: "run.wakeup",
+		hostKind: "server",
+		machineId: null,
+	});
+	await streamB.publishControl({
+		kind: "run.wakeup",
+		hostKind: "server",
+		machineId: null,
+	});
+
+	await eventually(async () => {
+		const current = await store.workspaceSync(longSync.id);
+		return current?.status === "completed";
+	}, "slow server sync completes via claim renewal without reclamation");
+
+	const settled = await store.workspaceSync(longSync.id);
+	assert.equal(settled?.status, "completed");
+	assert.equal(settled?.claimEpoch, 1);
+	const artifacts = await store.latestRoomArtifacts(deliveryId);
+	const longArt = artifacts.find((item) => item.name === "long-sync.txt");
+	assert.ok(longArt);
+	assert.equal(longArt.version, 1);
+	assert.equal(putCount, 1);
 });

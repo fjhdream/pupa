@@ -30,6 +30,7 @@ import {
 	newId,
 	type RunId,
 	type WorkspaceId,
+	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import type { JobArtifactInput } from "../../packages/contract/src/machine-api.ts";
 import {
@@ -550,6 +551,7 @@ export const publishRoomArtifact = async ({
 	nowIso: string;
 }): Promise<RoomArtifact> => {
 	assertSyncNotAborted(signal);
+	await assertActive?.();
 	const cleanName = ArtifactName.parse(cleanArtifactName(name));
 	const resolvedMediaType =
 		mediaType.trim() === "" ? "application/octet-stream" : mediaType.trim();
@@ -574,23 +576,27 @@ export const publishRoomArtifact = async ({
 			return matchCommitted(existing);
 		}
 	}
-	await assertActive?.();
-	const objectKey = objectStore.artifactKey(deliveryId, id);
+	const objectKey = objectStore.artifactKey(
+		deliveryId,
+		idempotencyKey !== undefined ? newId.artifact() : id,
+	);
 	await objectStore.putObject(objectKey, bytes, resolvedMediaType);
 	const runTx: RoomTransactionRunner =
 		inTransaction ??
 		((work) => store.transaction(deliveryId, () => work(append)));
+	let reusedExisting = false;
 	try {
 		assertSyncNotAborted(signal);
 		const published = await runTx(async (txAppend) => {
 			assertSyncNotAborted(signal);
+			await assertActive?.();
 			if (idempotencyKey !== undefined) {
 				const existingInTx = await store.roomArtifact(deliveryId, id);
 				if (existingInTx !== undefined) {
+					reusedExisting = true;
 					return matchCommitted(existingInTx);
 				}
 			}
-			await assertActive?.();
 			const row = await store.insertRoomArtifact({
 				id,
 				deliveryId,
@@ -612,19 +618,15 @@ export const publishRoomArtifact = async ({
 			await txAppend([{ kind: "artifact.published", artifact }]);
 			return artifact;
 		});
+		if (reusedExisting) {
+			await objectStore.deleteObject(objectKey).catch(() => undefined);
+		}
 		if (published === undefined) {
 			throw new Error("Delivery room not found while publishing artifact.");
 		}
 		return published;
 	} catch (error) {
-		// Never delete an object that belongs to an already-committed idempotent row.
-		const committed =
-			idempotencyKey !== undefined
-				? await store.roomArtifact(deliveryId, id).catch(() => undefined)
-				: undefined;
-		if (committed === undefined) {
-			await objectStore.deleteObject(objectKey).catch(() => undefined);
-		}
+		await objectStore.deleteObject(objectKey).catch(() => undefined);
 		throw error;
 	}
 };
@@ -637,6 +639,7 @@ export const pullServerWorkspace = async ({
 	pullDesk = true,
 	pullArtifacts = "latest",
 	signal,
+	assertActive,
 }: {
 	store: Store;
 	objectStore: ObjectStore;
@@ -645,9 +648,11 @@ export const pullServerWorkspace = async ({
 	pullDesk?: boolean;
 	pullArtifacts?: "latest" | readonly ArtifactId[] | false;
 	signal?: AbortSignal;
+	assertActive?: () => Promise<void>;
 }): Promise<void> =>
 	withServerWorkspaceLock(executionWs.rootPath, async () => {
 		assertSyncNotAborted(signal);
+		await assertActive?.();
 		ensureExecutionWorkspace(executionWs);
 
 		if (pullDesk) {
@@ -704,6 +709,7 @@ export const pullServerWorkspace = async ({
 			}
 
 			assertSyncNotAborted(signal);
+			await assertActive?.();
 			writeSyncedManifest(executionWs, {
 				revision: workspace.remoteRevision,
 				paths: [...manifestPaths],
@@ -712,6 +718,7 @@ export const pullServerWorkspace = async ({
 
 		if (pullArtifacts !== false) {
 			assertSyncNotAborted(signal);
+			await assertActive?.();
 			rmSync(executionWs.inboxPath, { recursive: true, force: true });
 			mkdirSync(executionWs.inboxPath, { recursive: true });
 
@@ -754,6 +761,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	inTransaction,
 	signal,
 	assertActive,
+	syncId,
 	workspace,
 	executionWs,
 	agentId,
@@ -770,6 +778,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	inTransaction?: RoomTransactionRunner;
 	signal?: AbortSignal;
 	assertActive?: () => Promise<void>;
+	syncId?: WorkspaceSyncId;
 	workspace: WorkspaceRecord;
 	executionWs: ExecutionWorkspace;
 	agentId: MemberId;
@@ -817,6 +826,12 @@ export const publishOutboxAndPushServerWorkspace = async ({
 					artifactLimits.maxBytes,
 				);
 				if (before === undefined) continue;
+				const idempotencyKey =
+					syncId !== undefined
+						? `server-sync:${syncId}:${file.path}:${before.sha256}`
+						: runId !== null
+							? `server-run:${runId}:${file.path}:${before.sha256}`
+							: undefined;
 				const artifact = await publishRoomArtifact({
 					store,
 					objectStore,
@@ -824,6 +839,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 					inTransaction,
 					signal,
 					assertActive,
+					...(idempotencyKey === undefined ? {} : { idempotencyKey }),
 					deliveryId: workspace.deliveryId,
 					name: file.path,
 					mediaType: file.mediaType,
@@ -867,6 +883,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 				}),
 			);
 			const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
+			await assertActive?.();
 			for (const file of localFiles) {
 				assertSyncNotAborted(signal);
 				if (knownShas.has(file.sha256)) continue;
@@ -932,6 +949,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 				}
 			}
 			assertSyncNotAborted(signal);
+			await assertActive?.();
 			writeSyncedManifest(executionWs, {
 				revision: current.remoteRevision,
 				paths: current.manifest.map((entry) => entry.path),

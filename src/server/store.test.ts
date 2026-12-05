@@ -1682,6 +1682,214 @@ for (const { name, connections, open } of stores) {
 			const legacyState = deserializeRoomState(legacyPayload);
 			assert.deepEqual(legacyState, emptyRoom);
 		});
+
+		test("tracks claim ownership, epochs, renewal, reclamation, and workspace exclusion for server workspace syncs", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("server-sync-claims", at(1));
+			await store.insertDelivery(room);
+			const memberId = newId.member();
+			const workspaceId = newId.workspace();
+			await store.insertWorkspace({
+				id: workspaceId,
+				deliveryId: room.id,
+				memberId,
+				hostKind: "server",
+				machineId: null,
+				backing: { kind: "remote-desk" },
+				syncMode: "manual",
+				createdAt: at(1),
+				updatedAt: at(1),
+			});
+
+			const sync1 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				machineId: null,
+				direction: "push",
+				requestedBy: memberId,
+				createdAt: at(2),
+			});
+			const sync2 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				machineId: null,
+				direction: "both",
+				requestedBy: memberId,
+				createdAt: at(3),
+			});
+			assert.equal(sync1.claimOwner, null);
+			assert.equal(sync1.claimEpoch, 0);
+
+			// Claiming must pick at most one sync per workspace and bump epoch 0 -> 1.
+			const claimed1 = await store.claimPendingServerWorkspaceSyncs(
+				"worker-a",
+				at(4),
+				at(0),
+			);
+			assert.equal(claimed1.length, 1);
+			assert.equal(claimed1[0]?.id, sync1.id);
+			assert.equal(claimed1[0]?.claimOwner, "worker-a");
+			assert.equal(claimed1[0]?.claimEpoch, 1);
+
+			// While sync1 is fresh, another worker cannot reclaim sync1 or claim sync2 on the same workspace.
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs("worker-b", at(5), at(3)),
+				[],
+			);
+
+			// Renewing with mismatched owner or epoch fails; matching claim advances updatedAt.
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-b",
+					claimEpoch: 1,
+					updatedAt: at(6),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 2,
+					updatedAt: at(6),
+				}),
+				undefined,
+			);
+			const renewed = await store.renewServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-a",
+				claimEpoch: 1,
+				updatedAt: at(6),
+			});
+			assert.equal(renewed?.updatedAt, at(6));
+			assert.equal(renewed?.claimEpoch, 1);
+
+			// Because updatedAt was renewed to at(6), staleBeforeIso=at(5) does NOT reclaim sync1.
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs("worker-b", at(7), at(5)),
+				[],
+			);
+
+			// Once stale (updatedAt <= staleBeforeIso), worker-b reclaims sync1 with epoch 2.
+			const reclaimed = await store.claimPendingServerWorkspaceSyncs(
+				"worker-b",
+				at(10),
+				at(6),
+			);
+			assert.equal(reclaimed.length, 1);
+			assert.equal(reclaimed[0]?.id, sync1.id);
+			assert.equal(reclaimed[0]?.claimOwner, "worker-b");
+			assert.equal(reclaimed[0]?.claimEpoch, 2);
+
+			// Stale worker-a (epoch 1) is fenced from renewing, releasing, or completing sync1.
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.releaseServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.completeServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					ok: false,
+					error: "stale failure",
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			const stillWorkerB = await store.workspaceSync(sync1.id);
+			assert.equal(stillWorkerB?.status, "running");
+			assert.equal(stillWorkerB?.claimOwner, "worker-b");
+			assert.equal(stillWorkerB?.claimEpoch, 2);
+
+			// Graceful release returns sync1 to pending without resetting claimEpoch, so the next claim bumps to 3.
+			const released = await store.releaseServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-b",
+				claimEpoch: 2,
+				updatedAt: at(12),
+			});
+			assert.equal(released?.status, "pending");
+			assert.equal(released?.claimOwner, null);
+			assert.equal(released?.claimEpoch, 2);
+
+			const reclaimedAgain = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(13),
+				at(10),
+			);
+			assert.equal(reclaimedAgain.length, 1);
+			assert.equal(reclaimedAgain[0]?.id, sync1.id);
+			assert.equal(reclaimedAgain[0]?.claimOwner, "worker-c");
+			assert.equal(reclaimedAgain[0]?.claimEpoch, 3);
+
+			const done1 = await store.completeServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-c",
+				claimEpoch: 3,
+				ok: true,
+				updatedAt: at(14),
+			});
+			assert.equal(done1?.status, "completed");
+
+			// An active leased server run on the same workspace blocks sync2 from being claimed
+			// until the run lease expires or settles.
+			const runId = newId.run();
+			await store.insertDurableRun({
+				id: runId,
+				deliveryId: room.id,
+				agentId: memberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 1,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(14),
+			});
+			const leased = await store.claimServerRun("worker-run", at(15), at(20));
+			assert.equal(leased?.id, runId);
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs(
+					"worker-c",
+					at(16),
+					at(12),
+				),
+				[],
+			);
+			await store.settleDurableRun({
+				runId,
+				epoch: leased?.leaseEpoch,
+				updatedAt: at(17),
+			});
+
+			const claimed2 = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(18),
+				at(12),
+			);
+			assert.equal(claimed2.length, 1);
+			assert.equal(claimed2[0]?.id, sync2.id);
+			assert.equal(claimed2[0]?.claimEpoch, 1);
+		});
 	});
 }
 

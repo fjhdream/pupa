@@ -167,6 +167,8 @@ export type WorkspaceSyncRecord = {
 	machineId: MachineId | null;
 	direction: SyncDirection;
 	status: "pending" | "running" | "completed" | "failed";
+	claimOwner: string | null;
+	claimEpoch: number;
 	errorText: string | null;
 	requestedBy: MemberId | null;
 	createdAt: string;
@@ -578,6 +580,8 @@ const WorkspaceSyncRow = z
 		machine_id: z.string().nullable(),
 		direction: SyncDirection,
 		status: WorkspaceSyncStatus,
+		claim_owner: z.string().nullable(),
+		claim_epoch: z.number().int().nonnegative(),
 		error_text: z.string().nullable(),
 		requested_by: z.string().nullable(),
 		created_at: z.string(),
@@ -592,6 +596,8 @@ const WorkspaceSyncRow = z
 				row.machine_id === null ? null : MachineId.parse(row.machine_id),
 			direction: row.direction,
 			status: row.status,
+			claimOwner: row.claim_owner,
+			claimEpoch: row.claim_epoch,
 			errorText: row.error_text,
 			requestedBy:
 				row.requested_by === null ? null : MemberId.parse(row.requested_by),
@@ -1308,13 +1314,31 @@ export type Store = {
 		machineId: MachineId,
 		updatedAt: string,
 	): Promise<number>;
+	workspaceSync(
+		syncId: WorkspaceSyncId,
+	): Promise<WorkspaceSyncRecord | undefined>;
 	claimPendingServerWorkspaceSyncs(
+		owner: string,
 		updatedAt: string,
 		staleBeforeIso?: string,
 		excludeWorkspaceIds?: readonly WorkspaceId[],
 	): Promise<WorkspaceSyncRecord[]>;
+	renewServerWorkspaceSync(input: {
+		syncId: WorkspaceSyncId;
+		claimOwner: string;
+		claimEpoch: number;
+		updatedAt: string;
+	}): Promise<WorkspaceSyncRecord | undefined>;
+	releaseServerWorkspaceSync(input: {
+		syncId: WorkspaceSyncId;
+		claimOwner: string;
+		claimEpoch: number;
+		updatedAt: string;
+	}): Promise<WorkspaceSyncRecord | undefined>;
 	completeServerWorkspaceSync(input: {
 		syncId: WorkspaceSyncId;
+		claimOwner: string;
+		claimEpoch: number;
 		ok: boolean;
 		error?: string;
 		updatedAt: string;
@@ -1362,7 +1386,7 @@ const workspaceColumns =
 	"id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name, sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at";
 
 const workspaceSyncColumns =
-	"id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at";
+	"id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at";
 
 const roomArtifactColumns =
 	"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at";
@@ -3670,8 +3694,8 @@ export const storeOver = (database: Database): Store => {
 		}) => {
 			const inserted = await one(
 				`INSERT INTO workspace_syncs (
-					id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at
-				) VALUES ($1, $2, $3, $4, $5, 'pending', NULL, $6, $7, $7)
+					id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
+				) VALUES ($1, $2, $3, $4, $5, 'pending', NULL, 0, NULL, $6, $7, $7)
 				RETURNING ${workspaceSyncColumns}`,
 				[
 					id,
@@ -3769,13 +3793,61 @@ export const storeOver = (database: Database): Store => {
 			);
 			return rows.length;
 		},
+		workspaceSync: (syncId) =>
+			one(
+				`SELECT ${workspaceSyncColumns}
+				FROM workspace_syncs
+				WHERE id = $1`,
+				[syncId],
+				(row) => WorkspaceSyncRow.parse(row),
+			),
 		claimPendingServerWorkspaceSyncs: (
+			owner,
 			updatedAt,
 			staleBeforeIso,
 			excludeWorkspaceIds,
 		) => {
 			const excluded = new Set(excludeWorkspaceIds ?? []);
 			const claim = async () => {
+				const busySyncWorkspaces =
+					staleBeforeIso === undefined
+						? await many(
+								`SELECT DISTINCT workspace_id FROM workspace_syncs
+								WHERE machine_id IS NULL AND status = 'running'`,
+								[],
+								(row) =>
+									z.object({ workspace_id: WorkspaceId }).parse(row)
+										.workspace_id,
+							)
+						: await many(
+								`SELECT DISTINCT workspace_id FROM workspace_syncs
+								WHERE machine_id IS NULL AND status = 'running' AND updated_at > $1`,
+								[staleBeforeIso],
+								(row) =>
+									z.object({ workspace_id: WorkspaceId }).parse(row)
+										.workspace_id,
+							);
+				for (const workspaceId of busySyncWorkspaces) {
+					excluded.add(workspaceId);
+				}
+				const busyRunWorkspaces = await many(
+					`SELECT w.id FROM workspaces w
+					WHERE w.host_kind = 'server'
+						AND EXISTS (
+							SELECT 1 FROM durable_runs r
+							WHERE r.delivery_id = w.delivery_id
+								AND r.agent_id = w.member_id
+								AND r.host_kind = 'server'
+								AND r.status IN ('leased', 'settling')
+								AND r.lease_expires_at IS NOT NULL
+								AND r.lease_expires_at > $1
+						)`,
+					[updatedAt],
+					(row) => z.object({ id: WorkspaceId }).parse(row).id,
+				);
+				for (const workspaceId of busyRunWorkspaces) {
+					excluded.add(workspaceId);
+				}
 				const candidates =
 					staleBeforeIso === undefined
 						? await many(
@@ -3812,21 +3884,45 @@ export const storeOver = (database: Database): Store => {
 						staleBeforeIso === undefined
 							? await one(
 									`UPDATE workspace_syncs
-									SET status = 'running', updated_at = $2
-									WHERE id = $1 AND machine_id IS NULL AND status = 'pending'
+									SET status = 'running',
+										claim_owner = $2,
+										claim_epoch = claim_epoch + 1,
+										updated_at = $3
+									WHERE id = $1
+										AND machine_id IS NULL
+										AND status = 'pending'
+										AND NOT EXISTS (
+											SELECT 1 FROM workspace_syncs active
+											WHERE active.workspace_id = workspace_syncs.workspace_id
+												AND active.machine_id IS NULL
+												AND active.status = 'running'
+										)
 									RETURNING ${workspaceSyncColumns}`,
-									[id, updatedAt],
+									[id, owner, updatedAt],
 									(item) => WorkspaceSyncRow.parse(item),
 								)
 							: await one(
 									`UPDATE workspace_syncs
-									SET status = 'running', updated_at = $2
-									WHERE id = $1 AND machine_id IS NULL
-										AND (status = 'pending' OR (status = 'running' AND updated_at <= $3))
+									SET status = 'running',
+										claim_owner = $2,
+										claim_epoch = claim_epoch + 1,
+										updated_at = $3
+									WHERE id = $1
+										AND machine_id IS NULL
+										AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
+										AND NOT EXISTS (
+											SELECT 1 FROM workspace_syncs active
+											WHERE active.workspace_id = workspace_syncs.workspace_id
+												AND active.machine_id IS NULL
+												AND active.status = 'running'
+												AND active.id != workspace_syncs.id
+												AND active.updated_at > $4
+										)
 									RETURNING ${workspaceSyncColumns}`,
-									[id, updatedAt, staleBeforeIso],
+									[id, owner, updatedAt, staleBeforeIso],
 									(item) => WorkspaceSyncRow.parse(item),
 								);
+					excluded.add(workspaceId);
 					if (row !== undefined) claimed.push(row);
 				}
 				return claimed;
@@ -3835,16 +3931,62 @@ export const storeOver = (database: Database): Store => {
 				? claim()
 				: transaction("machines", claim);
 		},
-		completeServerWorkspaceSync: ({ syncId, ok, error, updatedAt }) =>
+		renewServerWorkspaceSync: ({ syncId, claimOwner, claimEpoch, updatedAt }) =>
 			one(
 				`UPDATE workspace_syncs
-				SET status = $2,
-					error_text = $3,
+				SET updated_at = CASE WHEN updated_at < $4 THEN $4 ELSE updated_at END
+				WHERE id = $1
+					AND machine_id IS NULL
+					AND status = 'running'
+					AND claim_owner = $2
+					AND claim_epoch = $3
+				RETURNING ${workspaceSyncColumns}`,
+				[syncId, claimOwner, claimEpoch, updatedAt],
+				(row) => WorkspaceSyncRow.parse(row),
+			),
+		releaseServerWorkspaceSync: ({
+			syncId,
+			claimOwner,
+			claimEpoch,
+			updatedAt,
+		}) =>
+			one(
+				`UPDATE workspace_syncs
+				SET status = 'pending',
+					claim_owner = NULL,
 					updated_at = $4
-				WHERE id = $1 AND machine_id IS NULL AND status IN ('pending', 'running')
+				WHERE id = $1
+					AND machine_id IS NULL
+					AND status = 'running'
+					AND claim_owner = $2
+					AND claim_epoch = $3
+				RETURNING ${workspaceSyncColumns}`,
+				[syncId, claimOwner, claimEpoch, updatedAt],
+				(row) => WorkspaceSyncRow.parse(row),
+			),
+		completeServerWorkspaceSync: ({
+			syncId,
+			claimOwner,
+			claimEpoch,
+			ok,
+			error,
+			updatedAt,
+		}) =>
+			one(
+				`UPDATE workspace_syncs
+				SET status = $4,
+					error_text = $5,
+					updated_at = $6
+				WHERE id = $1
+					AND machine_id IS NULL
+					AND status = 'running'
+					AND claim_owner = $2
+					AND claim_epoch = $3
 				RETURNING ${workspaceSyncColumns}`,
 				[
 					syncId,
+					claimOwner,
+					claimEpoch,
 					ok ? "completed" : "failed",
 					ok ? null : (error ?? null),
 					updatedAt,

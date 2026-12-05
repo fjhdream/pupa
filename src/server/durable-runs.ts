@@ -299,6 +299,7 @@ export const createDurableRunCoordinator = ({
 	dataDir = join(tmpdir(), "pupa-workspaces"),
 	role = "all",
 	graceMs = disconnectGraceMs,
+	serverSyncLeaseTtlMs,
 	heartbeatMs = 25_000,
 	maxServerConcurrency = 8,
 	now = () => Date.now(),
@@ -312,6 +313,7 @@ export const createDurableRunCoordinator = ({
 	dataDir?: string;
 	role?: CoordinatorRole;
 	graceMs?: number;
+	serverSyncLeaseTtlMs?: number;
 	heartbeatMs?: number;
 	maxServerConcurrency?: number;
 	now?: () => number;
@@ -324,10 +326,17 @@ export const createDurableRunCoordinator = ({
 	);
 	const legacyLeaseTtlMs = Math.max(65_000, heartbeatMs * 3);
 	const serverLeaseTtlMs = 1_500;
+	const effectiveServerSyncLeaseTtlMs =
+		serverSyncLeaseTtlMs ?? Math.max(30_000, graceMs);
+	const serverSyncRenewMs = Math.max(
+		50,
+		Math.min(5_000, Math.floor(effectiveServerSyncLeaseTtlMs / 3)),
+	);
 	const sweepMs = Math.min(250, Math.max(30, Math.floor(graceMs / 6)));
 
 	let stopping = false;
 	const activeServerControllers = new Map<RunId, AbortController>();
+	const activeServerSyncControllers = new Set<AbortController>();
 	const activeServerWork = new Set<Promise<void>>();
 	const activeServerWorkspaceCounts = new Map<WorkspaceId, number>();
 	const enterServerWorkspace = (workspaceId: WorkspaceId) => {
@@ -858,6 +867,22 @@ export const createDurableRunCoordinator = ({
 				}
 			}
 
+			const assertRunActive = async () => {
+				if (controller.signal.aborted) {
+					throw new WorkspaceSyncAbortedError();
+				}
+				const live = await store.durableRun(claimed.id);
+				if (
+					live === undefined ||
+					live.status === "finished" ||
+					live.cancelRequested ||
+					live.leaseEpoch !== claimed.leaseEpoch
+				) {
+					controller.abort();
+					throw new WorkspaceSyncAbortedError();
+				}
+			};
+
 			const executeUnderWorkspaceLock = async () => {
 				let preparedWorkspace:
 					| {
@@ -883,6 +908,7 @@ export const createDurableRunCoordinator = ({
 								workspace,
 								executionWs,
 								signal: controller.signal,
+								assertActive: assertRunActive,
 							});
 						} else {
 							ensureExecutionWorkspace(executionWs);
@@ -1095,21 +1121,6 @@ export const createDurableRunCoordinator = ({
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
-						const assertRunActive = async () => {
-							if (controller.signal.aborted) {
-								throw new WorkspaceSyncAbortedError();
-							}
-							const live = await store.durableRun(claimed.id);
-							if (
-								live === undefined ||
-								live.status === "finished" ||
-								live.cancelRequested ||
-								live.leaseEpoch !== claimed.leaseEpoch
-							) {
-								controller.abort();
-								throw new WorkspaceSyncAbortedError();
-							}
-						};
 						if (doPublish || doPush) {
 							await publishOutboxAndPushServerWorkspace({
 								store,
@@ -1154,6 +1165,7 @@ export const createDurableRunCoordinator = ({
 										? false
 										: directive.pullArtifacts,
 								signal: controller.signal,
+								assertActive: assertRunActive,
 							});
 						}
 						return { kind: "replied", reply };
@@ -1247,24 +1259,56 @@ export const createDurableRunCoordinator = ({
 			pumpWorkerAgain = true;
 			return;
 		}
-		const executeServerWorkspaceSync = async (sync: {
-			id: WorkspaceSyncRecord["id"];
-			workspaceId: WorkspaceSyncRecord["workspaceId"];
-			deliveryId: DeliveryId;
-			direction: WorkspaceSyncRecord["direction"];
-		}) => {
+		const executeServerWorkspaceSync = async (sync: WorkspaceSyncRecord) => {
 			enterServerWorkspace(sync.workspaceId);
-			const nowIso = new Date(now()).toISOString();
+			const syncController = new AbortController();
+			activeServerSyncControllers.add(syncController);
+			let renewTimer: ReturnType<typeof setInterval> | undefined;
+			const assertSyncClaimActive = async () => {
+				if (syncController.signal.aborted) {
+					throw new WorkspaceSyncAbortedError();
+				}
+				const renewed = await store.renewServerWorkspaceSync({
+					syncId: sync.id,
+					claimOwner: eventStream.nodeId,
+					claimEpoch: sync.claimEpoch,
+					updatedAt: new Date(now()).toISOString(),
+				});
+				if (renewed === undefined) {
+					syncController.abort();
+					throw new WorkspaceSyncAbortedError();
+				}
+			};
 			try {
+				renewTimer = setInterval(() => {
+					void store
+						.renewServerWorkspaceSync({
+							syncId: sync.id,
+							claimOwner: eventStream.nodeId,
+							claimEpoch: sync.claimEpoch,
+							updatedAt: new Date(now()).toISOString(),
+						})
+						.then((renewed) => {
+							if (renewed === undefined) {
+								syncController.abort();
+							}
+						})
+						.catch(() => undefined);
+				}, serverSyncRenewMs);
+				renewTimer.unref();
+
 				const rootPath = serverWorkspaceRoot(dataDir, sync.workspaceId);
 				await withServerWorkspaceLock(rootPath, async () => {
+					await assertSyncClaimActive();
 					const workspace = await store.workspace(sync.workspaceId);
 					if (workspace === undefined || workspace.hostKind !== "server") {
 						await store.completeServerWorkspaceSync({
 							syncId: sync.id,
+							claimOwner: eventStream.nodeId,
+							claimEpoch: sync.claimEpoch,
 							ok: false,
 							error: "Server workspace not found.",
-							updatedAt: nowIso,
+							updatedAt: new Date(now()).toISOString(),
 						});
 						return;
 					}
@@ -1279,8 +1323,11 @@ export const createDurableRunCoordinator = ({
 							objectStore,
 							workspace: current,
 							executionWs,
+							signal: syncController.signal,
+							assertActive: assertSyncClaimActive,
 						});
 					}
+					const syncIso = new Date(now()).toISOString();
 					if (sync.direction === "push" || sync.direction === "both") {
 						const pushed = await publishOutboxAndPushServerWorkspace({
 							store,
@@ -1294,6 +1341,9 @@ export const createDurableRunCoordinator = ({
 								rooms.withRoom(sync.deliveryId, (room) =>
 									room.transaction(() => work((events) => room.append(events))),
 								),
+							signal: syncController.signal,
+							assertActive: assertSyncClaimActive,
+							syncId: sync.id,
 							workspace: current,
 							executionWs,
 							agentId: current.memberId,
@@ -1301,36 +1351,59 @@ export const createDurableRunCoordinator = ({
 							publishOutbox: true,
 							pushDesk: true,
 							forceCommit: true,
-							nowIso,
+							nowIso: syncIso,
 						});
 						current = pushed.workspace;
 					} else {
 						await rooms.withRoom(sync.deliveryId, (room) =>
-							room.append([
-								{
-									kind: "workspace.updated",
-									workspaceId: current.id,
-									memberId: current.memberId,
-									backing: current.backing,
-									syncMode: current.syncMode,
-									remoteRevision: current.remoteRevision,
-									lastSyncedAt: nowIso,
-								},
-							]),
+							room.transaction(async () => {
+								await assertSyncClaimActive();
+								await room.append([
+									{
+										kind: "workspace.updated",
+										workspaceId: current.id,
+										memberId: current.memberId,
+										backing: current.backing,
+										syncMode: current.syncMode,
+										remoteRevision: current.remoteRevision,
+										lastSyncedAt: syncIso,
+									},
+								]);
+							}),
 						);
 					}
 					await store.completeServerWorkspaceSync({
 						syncId: sync.id,
+						claimOwner: eventStream.nodeId,
+						claimEpoch: sync.claimEpoch,
 						ok: true,
 						updatedAt: new Date(now()).toISOString(),
 					});
 				});
 			} catch (error) {
+				if (
+					error instanceof WorkspaceSyncAbortedError ||
+					syncController.signal.aborted
+				) {
+					if (stopping) {
+						await store
+							.releaseServerWorkspaceSync({
+								syncId: sync.id,
+								claimOwner: eventStream.nodeId,
+								claimEpoch: sync.claimEpoch,
+								updatedAt: new Date(now()).toISOString(),
+							})
+							.catch(() => undefined);
+					}
+					return;
+				}
 				const message =
 					error instanceof Error ? error.message.slice(0, 400) : String(error);
 				await store
 					.completeServerWorkspaceSync({
 						syncId: sync.id,
+						claimOwner: eventStream.nodeId,
+						claimEpoch: sync.claimEpoch,
 						ok: false,
 						error: message,
 						updatedAt: new Date(now()).toISOString(),
@@ -1342,6 +1415,8 @@ export const createDurableRunCoordinator = ({
 					error,
 				});
 			} finally {
+				if (renewTimer !== undefined) clearInterval(renewTimer);
+				activeServerSyncControllers.delete(syncController);
 				leaveServerWorkspace(sync.workspaceId);
 			}
 		};
@@ -1355,15 +1430,26 @@ export const createDurableRunCoordinator = ({
 						const nowMs = now();
 						const nowIso = new Date(nowMs).toISOString();
 						const staleBeforeIso = new Date(
-							nowMs - Math.max(30_000, graceMs),
+							nowMs - effectiveServerSyncLeaseTtlMs,
 						).toISOString();
 						const pendingSyncs = await store.claimPendingServerWorkspaceSyncs(
+							eventStream.nodeId,
 							nowIso,
 							staleBeforeIso,
 							[...activeServerWorkspaceCounts.keys()],
 						);
 						for (const sync of pendingSyncs) {
-							if (stopping) break;
+							if (stopping) {
+								await store
+									.releaseServerWorkspaceSync({
+										syncId: sync.id,
+										claimOwner: eventStream.nodeId,
+										claimEpoch: sync.claimEpoch,
+										updatedAt: new Date(now()).toISOString(),
+									})
+									.catch(() => undefined);
+								continue;
+							}
 							const syncWork = executeServerWorkspaceSync(sync).finally(() => {
 								activeServerWork.delete(syncWork);
 								pumpServerWorker();
@@ -3969,6 +4055,9 @@ export const createDurableRunCoordinator = ({
 			}
 			legacyStreams.clear();
 			for (const controller of activeServerControllers.values()) {
+				controller.abort();
+			}
+			for (const controller of activeServerSyncControllers) {
 				controller.abort();
 			}
 			await Promise.allSettled(activeServerWork);

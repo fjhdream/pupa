@@ -30,6 +30,8 @@ CREATE TABLE workspace_syncs (
 	machine_id text REFERENCES machines (id) ON DELETE CASCADE,
 	direction text NOT NULL,
 	status text NOT NULL,
+	claim_owner text,
+	claim_epoch integer NOT NULL DEFAULT 0,
 	error_text text,
 	requested_by text,
 	created_at text NOT NULL,
