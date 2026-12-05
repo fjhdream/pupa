@@ -654,7 +654,11 @@ const build = async (
 		signIns: served.signIns,
 	});
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
-	workspaceRoutes(app, { ...services, dataDir: options.dataDir });
+	workspaceRoutes(app, {
+		...services,
+		dataDir: options.dataDir,
+		runsServerWorkspaces: role === "all" || role === "worker",
+	});
 	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
 	served.routes(app, services);

@@ -92,6 +92,7 @@ import type {
 	DurableRunRecord,
 	MachineStateRecord,
 	Store,
+	WorkspaceSyncRecord,
 } from "./store.ts";
 
 const maxStepsPerRun = 2000;
@@ -1142,11 +1143,118 @@ export const createDurableRunCoordinator = ({
 			pumpWorkerAgain = true;
 			return;
 		}
+		const executeServerWorkspaceSync = async (sync: {
+			id: WorkspaceSyncRecord["id"];
+			workspaceId: WorkspaceSyncRecord["workspaceId"];
+			deliveryId: DeliveryId;
+			direction: WorkspaceSyncRecord["direction"];
+		}) => {
+			const nowIso = new Date(now()).toISOString();
+			try {
+				const workspace = await store.workspace(sync.workspaceId);
+				if (workspace === undefined || workspace.hostKind !== "server") {
+					await store.completeServerWorkspaceSync({
+						syncId: sync.id,
+						ok: false,
+						error: "Server workspace not found.",
+						updatedAt: nowIso,
+					});
+					return;
+				}
+				const executionWs = executionWorkspace({
+					id: workspace.id,
+					rootPath: serverWorkspaceRoot(dataDir, workspace.id),
+				});
+				let current = workspace;
+				if (sync.direction === "pull" || sync.direction === "both") {
+					await pullServerWorkspace({
+						store,
+						objectStore,
+						workspace: current,
+						executionWs,
+					});
+				}
+				if (sync.direction === "push" || sync.direction === "both") {
+					const pushed = await publishOutboxAndPushServerWorkspace({
+						store,
+						objectStore,
+						append: async (events) => {
+							await rooms.withRoom(sync.deliveryId, (room) =>
+								room.append(events),
+							);
+						},
+						workspace: current,
+						executionWs,
+						agentId: current.memberId,
+						runId: null,
+						publishOutbox: true,
+						pushDesk: true,
+						forceCommit: true,
+						nowIso,
+					});
+					current = pushed.workspace;
+				} else {
+					await rooms.withRoom(sync.deliveryId, (room) =>
+						room.append([
+							{
+								kind: "workspace.updated",
+								workspaceId: current.id,
+								memberId: current.memberId,
+								backing: current.backing,
+								syncMode: current.syncMode,
+								remoteRevision: current.remoteRevision,
+								lastSyncedAt: nowIso,
+							},
+						]),
+					);
+				}
+				await store.completeServerWorkspaceSync({
+					syncId: sync.id,
+					ok: true,
+					updatedAt: new Date(now()).toISOString(),
+				});
+			} catch (error) {
+				const message =
+					error instanceof Error ? error.message.slice(0, 400) : String(error);
+				await store
+					.completeServerWorkspaceSync({
+						syncId: sync.id,
+						ok: false,
+						error: message,
+						updatedAt: new Date(now()).toISOString(),
+					})
+					.catch(() => undefined);
+				log.error("workspace.server_sync_failed", {
+					syncId: sync.id,
+					workspaceId: sync.workspaceId,
+					error,
+				});
+			}
+		};
+
 		pumpingWorker = true;
 		void (async () => {
 			try {
 				do {
 					pumpWorkerAgain = false;
+					if (!stopping) {
+						const nowMs = now();
+						const nowIso = new Date(nowMs).toISOString();
+						const staleBeforeIso = new Date(
+							nowMs - Math.max(30_000, graceMs),
+						).toISOString();
+						const pendingSyncs = await store.claimPendingServerWorkspaceSyncs(
+							nowIso,
+							staleBeforeIso,
+						);
+						for (const sync of pendingSyncs) {
+							if (stopping) break;
+							const syncWork = executeServerWorkspaceSync(sync).finally(() => {
+								activeServerWork.delete(syncWork);
+							});
+							activeServerWork.add(syncWork);
+						}
+					}
 					while (
 						!stopping &&
 						activeServerControllers.size < maxServerConcurrency
@@ -1172,11 +1280,7 @@ export const createDurableRunCoordinator = ({
 							});
 						activeServerWork.add(work);
 					}
-				} while (
-					pumpWorkerAgain &&
-					!stopping &&
-					activeServerControllers.size < maxServerConcurrency
-				);
+				} while (pumpWorkerAgain && !stopping);
 			} finally {
 				pumpingWorker = false;
 			}

@@ -38,7 +38,10 @@ import {
 	Sha256,
 	type WorkspaceManifest,
 } from "../../../packages/contract/src/workspaces.ts";
-import { executionWorkspace } from "../../runtime/workspace.ts";
+import {
+	executionWorkspace,
+	WorkspaceScanLimitError,
+} from "../../runtime/workspace.ts";
 import { hashToken } from "../auth.ts";
 import { acceptArtifact, updateWorkspacePolicy } from "../decisions.ts";
 import type { EventStream } from "../event-stream.ts";
@@ -59,6 +62,7 @@ import {
 	publishRoomArtifact,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
+	WorkspaceNotInitializedError,
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
@@ -107,6 +111,7 @@ export const workspaceRoutes = (
 		eventStream,
 		objectStore,
 		dataDir,
+		runsServerWorkspaces = true,
 	}: {
 		store: Store;
 		rooms: Rooms;
@@ -114,6 +119,7 @@ export const workspaceRoutes = (
 		eventStream: EventStream;
 		objectStore: ObjectStore;
 		dataDir: string;
+		runsServerWorkspaces?: boolean;
 	},
 ) => {
 	const readSeated = readSeatedIn({ store, sessions });
@@ -346,6 +352,29 @@ export const workspaceRoutes = (
 				const syncId = newId.workspaceSync();
 				const nowIso = new Date().toISOString();
 				if (workspace.hostKind === "server") {
+					if (!runsServerWorkspaces) {
+						await store.enqueueWorkspaceSync({
+							id: syncId,
+							workspaceId: workspace.id,
+							deliveryId: room.delivery.id,
+							machineId: null,
+							direction: body.direction,
+							requestedBy: member.id,
+							createdAt: nowIso,
+						});
+						await eventStream.publishControl({
+							kind: "run.wakeup",
+							hostKind: "server",
+							machineId: null,
+						});
+						return c.json(
+							{
+								syncId,
+								status: "queued",
+							} satisfies WorkspaceSyncResponse,
+							202,
+						);
+					}
 					const executionWs = executionWorkspace({
 						id: workspace.id,
 						rootPath: serverWorkspaceRoot(dataDir, workspace.id),
@@ -360,20 +389,30 @@ export const workspaceRoutes = (
 						});
 					}
 					if (body.direction === "push" || body.direction === "both") {
-						const pushed = await publishOutboxAndPushServerWorkspace({
-							store,
-							objectStore,
-							append: (events) => room.append(events),
-							workspace: current,
-							executionWs,
-							agentId: current.memberId,
-							runId: null,
-							publishOutbox: true,
-							pushDesk: true,
-							forceCommit: true,
-							nowIso,
-						});
-						current = pushed.workspace;
+						try {
+							const pushed = await publishOutboxAndPushServerWorkspace({
+								store,
+								objectStore,
+								append: (events) => room.append(events),
+								workspace: current,
+								executionWs,
+								agentId: current.memberId,
+								runId: null,
+								publishOutbox: true,
+								pushDesk: true,
+								forceCommit: true,
+								nowIso,
+							});
+							current = pushed.workspace;
+						} catch (error) {
+							if (error instanceof WorkspaceScanLimitError) {
+								return fail(c, 413, "invalid_request", error.message);
+							}
+							if (error instanceof WorkspaceNotInitializedError) {
+								return fail(c, 409, "invalid_request", error.message);
+							}
+							throw error;
+						}
 					} else {
 						await room.append([
 							{

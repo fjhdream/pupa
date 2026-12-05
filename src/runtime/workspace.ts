@@ -200,6 +200,34 @@ export type LocalWorkspaceFile = {
 	mediaType: string;
 };
 
+export type WorkspaceScanTruncation = {
+	reason:
+		| "file-too-large"
+		| "too-many-files"
+		| "total-bytes-exceeded"
+		| "unreadable";
+	path: string;
+};
+
+export type WorkspaceScanOptions = {
+	ignoreTopLevel?: readonly string[];
+	maxBytes?: number;
+	maxFiles?: number;
+	maxTotalBytes?: number;
+};
+
+export class WorkspaceScanLimitError extends Error {
+	override name = "WorkspaceScanLimitError";
+	readonly truncation: WorkspaceScanTruncation;
+
+	constructor(truncation: WorkspaceScanTruncation) {
+		super(
+			`Cannot sync workspace: "${truncation.path}" exceeds workspace sync limits (${truncation.reason}). Remote manifest was not replaced.`,
+		);
+		this.truncation = truncation;
+	}
+}
+
 const mediaTypes: Readonly<Record<string, string>> = {
 	".pptx":
 		"application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -253,19 +281,31 @@ const defaultIgnoreTopLevel = [
 
 const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+type HashRegularFileResult =
+	| { kind: "ok"; bytes: number; sha256: Sha256 }
+	| { kind: "skip" }
+	| { kind: "too-large" }
+	| { kind: "unreadable" };
+
 const hashRegularFile = (
 	absPath: string,
 	maxBytes: number,
-): { bytes: number; sha256: Sha256 } | undefined => {
+): HashRegularFileResult => {
 	let fd: number;
 	try {
 		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		return undefined;
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error
+				? String((error as NodeJS.ErrnoException).code)
+				: "";
+		if (code === "ENOENT" || code === "ELOOP") return { kind: "skip" };
+		return { kind: "unreadable" };
 	}
 	try {
 		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > maxBytes) return undefined;
+		if (!stat.isFile()) return { kind: "skip" };
+		if (stat.size > maxBytes) return { kind: "too-large" };
 		const hash = createHash("sha256");
 		const chunk = Buffer.allocUnsafe(64 * 1024);
 		let bytes = 0;
@@ -273,46 +313,51 @@ const hashRegularFile = (
 			const read = readSync(fd, chunk, 0, chunk.length, null);
 			if (read === 0) break;
 			bytes += read;
-			if (bytes > maxBytes) return undefined;
+			if (bytes > maxBytes) return { kind: "too-large" };
 			hash.update(chunk.subarray(0, read));
 		}
-		return { bytes, sha256: Sha256.parse(hash.digest("hex")) };
+		return { kind: "ok", bytes, sha256: Sha256.parse(hash.digest("hex")) };
+	} catch {
+		return { kind: "unreadable" };
 	} finally {
 		closeSync(fd);
 	}
 };
 
-export const scanWorkspaceFiles = (
+export const scanWorkspaceFilesChecked = (
 	rootPath: string,
-	options?: {
-		ignoreTopLevel?: readonly string[];
-		maxFiles?: number;
-		maxTotalBytes?: number;
-	},
-): LocalWorkspaceFile[] => {
+	options?: WorkspaceScanOptions,
+): {
+	files: LocalWorkspaceFile[];
+	truncated: WorkspaceScanTruncation | null;
+} => {
 	const root = resolve(rootPath);
 	try {
 		const rootStat = lstatSync(root);
-		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+			return { files: [], truncated: null };
+		}
 	} catch {
-		return [];
+		return { files: [], truncated: null };
 	}
 	const ignored = new Set(options?.ignoreTopLevel ?? defaultIgnoreTopLevel);
+	const maxBytes = options?.maxBytes ?? artifactLimits.maxBytes;
 	const maxFiles = options?.maxFiles ?? artifactLimits.maxWorkspaceFiles;
 	const maxTotalBytes =
 		options?.maxTotalBytes ?? artifactLimits.maxWorkspaceTotalBytes;
 	const found: LocalWorkspaceFile[] = [];
 	let totalBytes = 0;
+	let truncated: WorkspaceScanTruncation | null = null;
 
 	const walk = (dir: string, prefix: string) => {
 		let entries: string[];
 		try {
 			entries = readdirSync(dir).sort(compareStrings);
 		} catch {
+			truncated ??= { reason: "unreadable", path: prefix || "." };
 			return;
 		}
 		for (const entry of entries) {
-			if (found.length >= maxFiles) return;
 			if (entry === ".DS_Store") continue;
 			if (prefix === "" && ignored.has(entry)) continue;
 			const absPath = join(dir, entry);
@@ -329,16 +374,37 @@ export const scanWorkspaceFiles = (
 				continue;
 			}
 			if (!stat.isFile()) continue;
-			if (stat.size > artifactLimits.maxBytes) continue;
-			if (totalBytes + stat.size > maxTotalBytes) continue;
+			if (found.length >= maxFiles) {
+				truncated ??= { reason: "too-many-files", path: relPath };
+				return;
+			}
+			if (stat.size > maxBytes) {
+				truncated ??= { reason: "file-too-large", path: relPath };
+				continue;
+			}
+			if (totalBytes + stat.size > maxTotalBytes) {
+				truncated ??= { reason: "total-bytes-exceeded", path: relPath };
+				continue;
+			}
 			const parsedName = ArtifactName.safeParse(relPath);
 			if (!parsedName.success || parsedName.data !== relPath) continue;
-			const remaining = Math.min(
-				artifactLimits.maxBytes,
-				maxTotalBytes - totalBytes,
-			);
+			const remaining = Math.min(maxBytes, maxTotalBytes - totalBytes);
 			const hashed = hashRegularFile(absPath, remaining);
-			if (hashed === undefined) continue;
+			if (hashed.kind === "skip") continue;
+			if (hashed.kind === "unreadable") {
+				truncated ??= { reason: "unreadable", path: relPath };
+				continue;
+			}
+			if (hashed.kind === "too-large") {
+				truncated ??= {
+					reason:
+						maxBytes <= maxTotalBytes - totalBytes
+							? "file-too-large"
+							: "total-bytes-exceeded",
+					path: relPath,
+				};
+				continue;
+			}
 			totalBytes += hashed.bytes;
 			found.push({
 				path: parsedName.data,
@@ -351,8 +417,16 @@ export const scanWorkspaceFiles = (
 	};
 
 	walk(root, "");
-	return found.sort((a, b) => compareStrings(a.path, b.path));
+	return {
+		files: found.sort((a, b) => compareStrings(a.path, b.path)),
+		truncated,
+	};
 };
+
+export const scanWorkspaceFiles = (
+	rootPath: string,
+	options?: WorkspaceScanOptions,
+): LocalWorkspaceFile[] => scanWorkspaceFilesChecked(rootPath, options).files;
 
 export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
 	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });

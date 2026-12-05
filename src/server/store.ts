@@ -1308,6 +1308,16 @@ export type Store = {
 		machineId: MachineId,
 		updatedAt: string,
 	): Promise<number>;
+	claimPendingServerWorkspaceSyncs(
+		updatedAt: string,
+		staleBeforeIso?: string,
+	): Promise<WorkspaceSyncRecord[]>;
+	completeServerWorkspaceSync(input: {
+		syncId: WorkspaceSyncId;
+		ok: boolean;
+		error?: string;
+		updatedAt: string;
+	}): Promise<WorkspaceSyncRecord | undefined>;
 	completeWorkspaceSync(input: {
 		syncId: WorkspaceSyncId;
 		machineId: MachineId;
@@ -3758,6 +3768,70 @@ export const storeOver = (database: Database): Store => {
 			);
 			return rows.length;
 		},
+		claimPendingServerWorkspaceSyncs: (updatedAt, staleBeforeIso) => {
+			const claim = async () => {
+				const candidateIds =
+					staleBeforeIso === undefined
+						? await many(
+								`SELECT id FROM workspace_syncs
+								WHERE machine_id IS NULL AND status = 'pending'
+								ORDER BY created_at ASC, id ASC`,
+								[],
+								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+							)
+						: await many(
+								`SELECT id FROM workspace_syncs
+								WHERE machine_id IS NULL
+									AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
+								ORDER BY created_at ASC, id ASC`,
+								[staleBeforeIso],
+								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+							);
+				const claimed: WorkspaceSyncRecord[] = [];
+				for (const id of candidateIds) {
+					const row =
+						staleBeforeIso === undefined
+							? await one(
+									`UPDATE workspace_syncs
+									SET status = 'running', updated_at = $2
+									WHERE id = $1 AND machine_id IS NULL AND status = 'pending'
+									RETURNING ${workspaceSyncColumns}`,
+									[id, updatedAt],
+									(item) => WorkspaceSyncRow.parse(item),
+								)
+							: await one(
+									`UPDATE workspace_syncs
+									SET status = 'running', updated_at = $2
+									WHERE id = $1 AND machine_id IS NULL
+										AND (status = 'pending' OR (status = 'running' AND updated_at <= $3))
+									RETURNING ${workspaceSyncColumns}`,
+									[id, updatedAt, staleBeforeIso],
+									(item) => WorkspaceSyncRow.parse(item),
+								);
+					if (row !== undefined) claimed.push(row);
+				}
+				return claimed;
+			};
+			return tx.getStore() !== undefined
+				? claim()
+				: transaction("machines", claim);
+		},
+		completeServerWorkspaceSync: ({ syncId, ok, error, updatedAt }) =>
+			one(
+				`UPDATE workspace_syncs
+				SET status = $2,
+					error_text = $3,
+					updated_at = $4
+				WHERE id = $1 AND machine_id IS NULL AND status IN ('pending', 'running')
+				RETURNING ${workspaceSyncColumns}`,
+				[
+					syncId,
+					ok ? "completed" : "failed",
+					ok ? null : (error ?? null),
+					updatedAt,
+				],
+				(row) => WorkspaceSyncRow.parse(row),
+			),
 		completeWorkspaceSync: ({ syncId, machineId, ok, error, updatedAt }) =>
 			one(
 				`UPDATE workspace_syncs

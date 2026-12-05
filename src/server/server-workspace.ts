@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -37,9 +38,47 @@ import {
 	resolveArtifactStagingPaths,
 	scanOutboxFiles,
 	scanWorkspaceFiles,
+	scanWorkspaceFilesChecked,
+	WorkspaceScanLimitError,
+	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
 import type { ObjectStore } from "./object-store.ts";
 import type { RoomArtifactRowRecord, Store, WorkspaceRecord } from "./store.ts";
+
+export class WorkspaceNotInitializedError extends Error {
+	override name = "WorkspaceNotInitializedError";
+
+	constructor(workspaceId: WorkspaceId) {
+		super(
+			`Server workspace "${workspaceId}" has not been pulled onto this worker yet; pull before pushing.`,
+		);
+	}
+}
+
+const serverWorkspaceLocks = new Map<string, Promise<void>>();
+
+const withServerWorkspaceLock = async <T>(
+	rootPath: string,
+	work: () => Promise<T>,
+): Promise<T> => {
+	const key = resolve(rootPath);
+	const previous = serverWorkspaceLocks.get(key) ?? Promise.resolve();
+	let release!: () => void;
+	const gate = new Promise<void>((resolveGate) => {
+		release = resolveGate;
+	});
+	const tail = previous.then(() => gate);
+	serverWorkspaceLocks.set(key, tail);
+	await previous;
+	try {
+		return await work();
+	} finally {
+		release();
+		if (serverWorkspaceLocks.get(key) === tail) {
+			serverWorkspaceLocks.delete(key);
+		}
+	}
+};
 
 export const serverWorkspaceRoot = (
 	dataDir: string,
@@ -333,83 +372,85 @@ export const pullServerWorkspace = async ({
 	executionWs: ExecutionWorkspace;
 	pullDesk?: boolean;
 	pullArtifacts?: "latest" | readonly ArtifactId[] | false;
-}): Promise<void> => {
-	ensureExecutionWorkspace(executionWs);
+}): Promise<void> =>
+	withServerWorkspaceLock(executionWs.rootPath, async () => {
+		ensureExecutionWorkspace(executionWs);
 
-	if (pullDesk) {
-		const remoteEntries = workspace.manifest.filter((entry) =>
-			isSafeDeskPath(entry.path),
-		);
-		const manifestPaths = new Set(remoteEntries.map((entry) => entry.path));
+		if (pullDesk) {
+			const remoteEntries = workspace.manifest.filter((entry) =>
+				isSafeDeskPath(entry.path),
+			);
+			const manifestPaths = new Set(remoteEntries.map((entry) => entry.path));
 
-		// Remove only obsolete previously synced paths (preserving untracked
-		// local drafts from pushDesk: false, cancelled, or failed runs) before
-		// materializing replacements.
-		const previous = readSyncedManifest(executionWs);
-		if (previous !== undefined) {
-			for (const stalePath of previous.paths) {
-				if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
-					continue;
-				}
-				const target = safePathWithin(executionWs.rootPath, stalePath);
-				if (target === undefined) continue;
-				try {
-					const stat = lstatSync(target);
-					if (stat.isFile()) {
-						rmSync(target, { force: true });
-						pruneEmptyParents(executionWs.rootPath, dirname(target));
+			// Remove only obsolete previously synced paths (preserving untracked
+			// local drafts from pushDesk: false, cancelled, or failed runs) before
+			// materializing replacements.
+			const previous = readSyncedManifest(executionWs);
+			if (previous !== undefined) {
+				for (const stalePath of previous.paths) {
+					if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
+						continue;
 					}
-				} catch {}
+					const target = safePathWithin(executionWs.rootPath, stalePath);
+					if (target === undefined) continue;
+					try {
+						const stat = lstatSync(target);
+						if (stat.isFile()) {
+							rmSync(target, { force: true });
+							pruneEmptyParents(executionWs.rootPath, dirname(target));
+						}
+					} catch {}
+				}
+			}
+
+			const localFiles = scanWorkspaceFiles(executionWs.rootPath);
+			const localByPath = new Map(localFiles.map((file) => [file.path, file]));
+
+			for (const entry of remoteEntries) {
+				const existing = localByPath.get(entry.path);
+				if (existing !== undefined && existing.sha256 === entry.sha256)
+					continue;
+				const dest = safePathWithin(executionWs.rootPath, entry.path);
+				if (dest === undefined) continue;
+				const blob = await objectStore.readObject(
+					objectStore.workspaceBlobKey(workspace.id, entry.sha256),
+				);
+				if (blob === undefined) continue;
+				writeFileAtomic(dest, blob);
+			}
+
+			writeSyncedManifest(executionWs, {
+				revision: workspace.remoteRevision,
+				paths: [...manifestPaths],
+			});
+		}
+
+		if (pullArtifacts !== false) {
+			rmSync(executionWs.inboxPath, { recursive: true, force: true });
+			mkdirSync(executionWs.inboxPath, { recursive: true });
+
+			const rows: RoomArtifactRowRecord[] =
+				pullArtifacts === "latest"
+					? await store.latestRoomArtifacts(workspace.deliveryId)
+					: (
+							await Promise.all(
+								pullArtifacts.map((artifactId) =>
+									store.roomArtifact(workspace.deliveryId, artifactId),
+								),
+							)
+						).filter((row): row is RoomArtifactRowRecord => row !== undefined);
+
+			for (const { artifact: row, stagePath } of resolveArtifactStagingPaths(
+				rows,
+			)) {
+				const dest = safePathWithin(executionWs.inboxPath, stagePath);
+				if (dest === undefined) continue;
+				const bytes = await objectStore.readObject(row.objectKey);
+				if (bytes === undefined) continue;
+				writeFileAtomic(dest, bytes);
 			}
 		}
-
-		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
-		const localByPath = new Map(localFiles.map((file) => [file.path, file]));
-
-		for (const entry of remoteEntries) {
-			const existing = localByPath.get(entry.path);
-			if (existing !== undefined && existing.sha256 === entry.sha256) continue;
-			const dest = safePathWithin(executionWs.rootPath, entry.path);
-			if (dest === undefined) continue;
-			const blob = await objectStore.readObject(
-				objectStore.workspaceBlobKey(workspace.id, entry.sha256),
-			);
-			if (blob === undefined) continue;
-			writeFileAtomic(dest, blob);
-		}
-
-		writeSyncedManifest(executionWs, {
-			revision: workspace.remoteRevision,
-			paths: [...manifestPaths],
-		});
-	}
-
-	if (pullArtifacts !== false) {
-		rmSync(executionWs.inboxPath, { recursive: true, force: true });
-		mkdirSync(executionWs.inboxPath, { recursive: true });
-
-		const rows: RoomArtifactRowRecord[] =
-			pullArtifacts === "latest"
-				? await store.latestRoomArtifacts(workspace.deliveryId)
-				: (
-						await Promise.all(
-							pullArtifacts.map((artifactId) =>
-								store.roomArtifact(workspace.deliveryId, artifactId),
-							),
-						)
-					).filter((row): row is RoomArtifactRowRecord => row !== undefined);
-
-		for (const { artifact: row, stagePath } of resolveArtifactStagingPaths(
-			rows,
-		)) {
-			const dest = safePathWithin(executionWs.inboxPath, stagePath);
-			if (dest === undefined) continue;
-			const bytes = await objectStore.readObject(row.objectKey);
-			if (bytes === undefined) continue;
-			writeFileAtomic(dest, bytes);
-		}
-	}
-};
+	});
 
 export const publishOutboxAndPushServerWorkspace = async ({
 	store,
@@ -422,6 +463,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	publishOutbox,
 	pushDesk,
 	forceCommit = false,
+	scanOptions,
 	nowIso,
 }: {
 	store: Store;
@@ -434,90 +476,110 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	publishOutbox: boolean;
 	pushDesk: boolean;
 	forceCommit?: boolean;
+	scanOptions?: WorkspaceScanOptions;
 	nowIso: string;
-}): Promise<{ published: RoomArtifact[]; workspace: WorkspaceRecord }> => {
-	ensureExecutionWorkspace(executionWs);
-
-	const published: RoomArtifact[] = [];
-	if (publishOutbox) {
-		const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
-		for (const file of outboxFiles) {
-			const bytes = readFileSync(file.absPath);
-			const artifact = await publishRoomArtifact({
-				store,
-				objectStore,
-				append,
-				deliveryId: workspace.deliveryId,
-				name: file.path,
-				mediaType: file.mediaType,
-				bytes,
-				createdBy: agentId,
-				runId,
-				workspaceId: workspace.id,
-				nowIso,
-			});
-			published.push(artifact);
-			rmSync(file.absPath, { force: true });
-			pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+}): Promise<{ published: RoomArtifact[]; workspace: WorkspaceRecord }> =>
+	withServerWorkspaceLock(executionWs.rootPath, async () => {
+		// Guard against pushing an empty manifest from a worker whose local
+		// workspace directory has never been materialized when remote desk content
+		// already exists — and refuse BEFORE creating an empty root directory so a
+		// repeated push cannot bypass the guard.
+		const hadLocalRoot = existsSync(executionWs.rootPath);
+		if (!hadLocalRoot && workspace.remoteRevision > 0 && pushDesk) {
+			throw new WorkspaceNotInitializedError(workspace.id);
 		}
-	}
-
-	let current = workspace;
-	if (pushDesk) {
-		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
-		const files: WorkspaceFileEntry[] = localFiles.map(
-			({ path, bytes, sha256, mediaType }) => ({
-				path,
-				bytes,
-				sha256,
-				mediaType,
-			}),
-		);
-		const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
-		for (const file of localFiles) {
-			if (knownShas.has(file.sha256)) continue;
-			const bytes = readFileSync(file.absPath);
-			await objectStore.putObject(
-				objectStore.workspaceBlobKey(current.id, file.sha256),
-				bytes,
-				file.mediaType,
-			);
-			knownShas.add(file.sha256);
+		if (!hadLocalRoot && !pushDesk) {
+			return { published: [], workspace };
 		}
-		if (forceCommit || !manifestsEqual(current.manifest, files)) {
-			for (let attempt = 0; attempt < 2; attempt += 1) {
-				const committed = await store.commitWorkspaceManifest({
-					id: current.id,
-					expectedRevision: current.remoteRevision,
-					files,
-					syncedAt: nowIso,
+		ensureExecutionWorkspace(executionWs);
+
+		const published: RoomArtifact[] = [];
+		if (publishOutbox) {
+			const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
+			for (const file of outboxFiles) {
+				const bytes = readFileSync(file.absPath);
+				const artifact = await publishRoomArtifact({
+					store,
+					objectStore,
+					append,
+					deliveryId: workspace.deliveryId,
+					name: file.path,
+					mediaType: file.mediaType,
+					bytes,
+					createdBy: agentId,
+					runId,
+					workspaceId: workspace.id,
+					nowIso,
 				});
-				if (committed.ok) {
-					current = committed.workspace;
-					await append([
-						{
-							kind: "workspace.updated",
-							workspaceId: current.id,
-							memberId: current.memberId,
-							backing: current.backing,
-							syncMode: current.syncMode,
-							remoteRevision: current.remoteRevision,
-							lastSyncedAt: current.lastSyncedAt,
-						},
-					]);
-					break;
-				}
-				if (committed.kind !== "conflict") break;
-				const refreshed = await store.workspace(current.id);
-				if (refreshed === undefined) break;
-				current = refreshed;
+				published.push(artifact);
+				rmSync(file.absPath, { force: true });
+				pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
 			}
 		}
-		writeSyncedManifest(executionWs, {
-			revision: current.remoteRevision,
-			paths: current.manifest.map((entry) => entry.path),
-		});
-	}
 
-	return { published, workspace: current };
-};
+		let current = workspace;
+		if (pushDesk) {
+			const scanned = scanWorkspaceFilesChecked(
+				executionWs.rootPath,
+				scanOptions,
+			);
+			if (scanned.truncated !== null) {
+				throw new WorkspaceScanLimitError(scanned.truncated);
+			}
+			const localFiles = scanned.files;
+			const files: WorkspaceFileEntry[] = localFiles.map(
+				({ path, bytes, sha256, mediaType }) => ({
+					path,
+					bytes,
+					sha256,
+					mediaType,
+				}),
+			);
+			const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
+			for (const file of localFiles) {
+				if (knownShas.has(file.sha256)) continue;
+				const bytes = readFileSync(file.absPath);
+				await objectStore.putObject(
+					objectStore.workspaceBlobKey(current.id, file.sha256),
+					bytes,
+					file.mediaType,
+				);
+				knownShas.add(file.sha256);
+			}
+			if (forceCommit || !manifestsEqual(current.manifest, files)) {
+				for (let attempt = 0; attempt < 2; attempt += 1) {
+					const committed = await store.commitWorkspaceManifest({
+						id: current.id,
+						expectedRevision: current.remoteRevision,
+						files,
+						syncedAt: nowIso,
+					});
+					if (committed.ok) {
+						current = committed.workspace;
+						await append([
+							{
+								kind: "workspace.updated",
+								workspaceId: current.id,
+								memberId: current.memberId,
+								backing: current.backing,
+								syncMode: current.syncMode,
+								remoteRevision: current.remoteRevision,
+								lastSyncedAt: current.lastSyncedAt,
+							},
+						]);
+						break;
+					}
+					if (committed.kind !== "conflict") break;
+					const refreshed = await store.workspace(current.id);
+					if (refreshed === undefined) break;
+					current = refreshed;
+				}
+			}
+			writeSyncedManifest(executionWs, {
+				revision: current.remoteRevision,
+				paths: current.manifest.map((entry) => entry.path),
+			});
+		}
+
+		return { published, workspace: current };
+	});

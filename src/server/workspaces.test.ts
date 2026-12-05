@@ -42,6 +42,18 @@ import {
 	WorkspaceManifest,
 } from "../../packages/contract/src/workspaces.ts";
 import {
+	executionWorkspace,
+	WorkspaceScanLimitError,
+} from "../runtime/workspace.ts";
+import { createDirectoryObjectStore } from "./object-store.ts";
+import {
+	publishOutboxAndPushServerWorkspace,
+	WorkspaceNotInitializedError,
+} from "./server-workspace.ts";
+import { defaultOrgId } from "./store.ts";
+import { openSqliteStore } from "./store-sqlite.ts";
+import { createTestDatabase } from "./test-postgres.ts";
+import {
 	addAgent,
 	createDelivery,
 	createMachine,
@@ -646,6 +658,98 @@ test("automatic server pre-run pull preserves untracked drafts created with push
 	assert.equal(sawDraftOnTurn2, "unpushed-local-draft");
 });
 
+test("split control/worker deployment dispatches server workspace syncs to the worker instead of wiping remote desk from control node", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const controlDir = tempDir();
+	const workerDir = tempDir();
+
+	const control = await startPupa({
+		databaseUrl,
+		dataDir: controlDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "control",
+		},
+	});
+	const worker = await startPupa({
+		databaseUrl,
+		dataDir: workerDir,
+		mode: {
+			kind: "shared",
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			role: "worker",
+		},
+		runner: async (request) => {
+			writeFileSync(
+				join(request.workspace.rootPath, "worker-file.txt"),
+				"from-worker-node",
+			);
+			mkdirSync(request.workspace.outboxPath, { recursive: true });
+			writeFileSync(
+				join(request.workspace.outboxPath, "deliverable.txt"),
+				"from-worker-outbox",
+			);
+			return {
+				reply:
+					'Saved on worker.\n```pupa-sync\n{"publishOutbox": false, "pushDesk": false}\n```',
+			};
+		},
+	});
+	t.after(async () => {
+		await worker.close();
+		await control.close();
+	});
+
+	const ana = await setUpAdmin(control.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Split control worker sync",
+	});
+	await addAgent(ana.client, delivery.id, "claude", { kind: "server" });
+
+	await say(ana.client, delivery.id, "@claude write files on worker");
+	const afterRun = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const ws = [...afterRun.reduce(reduceRoom, emptyRoom).workspaces.values()][0];
+	assert.ok(ws);
+	assert.equal(ws.remoteRevision, 0);
+
+	// Control node does NOT hold the worker's files; sync must queue (202) and execute on worker.
+	const syncRes = await ana.client.post(
+		paths.syncWorkspace(delivery.id, ws.id),
+		{ direction: "push" },
+	);
+	assert.equal(syncRes.status, 202);
+	const syncBody = WorkspaceSyncResponse.parse(await json(syncRes));
+	assert.equal(syncBody.status, "queued");
+
+	// Worker executes the queued server sync, publishes outbox/deliverable.txt, and advances remoteRevision to 1.
+	const afterSync = await readEvents(
+		ana.client,
+		delivery.id,
+		(list) =>
+			list.some(
+				(e) =>
+					e.kind === "artifact.published" &&
+					e.artifact.name === "deliverable.txt",
+			) &&
+			list.some(
+				(e) =>
+					e.kind === "workspace.updated" &&
+					e.workspaceId === ws.id &&
+					e.remoteRevision === 1,
+			),
+	);
+	const finalState = afterSync.reduce(reduceRoom, emptyRoom);
+	assert.equal(finalState.workspaces.get(ws.id)?.remoteRevision, 1);
+	assert.equal(
+		existsSync(join(controlDir, "workspaces", ws.id)),
+		false,
+		"control node must never materialize an empty local workspace dir",
+	);
+});
+
 test("interrupted machine workspace syncs are recovered on reconnect and after stale lease", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
@@ -811,4 +915,112 @@ test("interrupted machine workspace syncs are recovered on reconnect and after s
 		[v1.id],
 	);
 	assert.equal(explicitV1List.artifacts[0]?.version, 1);
+});
+
+test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitialized cold workers without wiping remote manifest", async (t) => {
+	const dir = tempDir();
+	const store = await openSqliteStore(join(dir, "pupa.db"));
+	t.after(() => store.close());
+	const objectStore = createDirectoryObjectStore({ dataDir: dir });
+	t.after(() => objectStore.close());
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	const nowIso = "2026-12-05T12:00:00.000Z";
+	await store.insertDelivery({
+		id: deliveryId,
+		orgId: defaultOrgId,
+		title: "Scan guard",
+		brief: "",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	await store.insertWorkspace({
+		id: workspaceId,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	});
+	const blobBytes = Buffer.from("keep-me", "utf8");
+	const blobSha = sha256Of(blobBytes);
+	await objectStore.putObject(
+		objectStore.workspaceBlobKey(workspaceId, blobSha),
+		blobBytes,
+		"text/plain",
+	);
+	const committed = await store.commitWorkspaceManifest({
+		id: workspaceId,
+		expectedRevision: 0,
+		files: [
+			{
+				path: "keep.txt",
+				bytes: blobBytes.byteLength,
+				sha256: blobSha,
+				mediaType: "text/plain",
+			},
+		],
+		syncedAt: nowIso,
+	});
+	assert.equal(committed.ok, true);
+	if (!committed.ok) return;
+
+	// Cold worker without local workspace directory must fail cleanly AND must not
+	// materialize an empty directory that would let a second push wipe remoteRevision 1.
+	const coldRoot = join(dir, "cold-worker", workspaceId);
+	const coldWs = executionWorkspace({ id: workspaceId, rootPath: coldRoot });
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore,
+			append: async () => {},
+			workspace: committed.workspace,
+			executionWs: coldWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: true,
+			pushDesk: true,
+			forceCommit: true,
+			nowIso,
+		}),
+		WorkspaceNotInitializedError,
+	);
+	assert.equal(existsSync(coldRoot), false);
+	assert.equal((await store.workspace(workspaceId))?.remoteRevision, 1);
+
+	// Warm worker whose scan hits limits must throw WorkspaceScanLimitError and
+	// leave the remote manifest untouched.
+	const warmRoot = join(dir, "warm-worker", workspaceId);
+	mkdirSync(warmRoot, { recursive: true });
+	writeFileSync(join(warmRoot, "keep.txt"), "keep-me");
+	writeFileSync(join(warmRoot, "extra.txt"), "extra-file");
+	const warmWs = executionWorkspace({ id: workspaceId, rootPath: warmRoot });
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore,
+			append: async () => {},
+			workspace: committed.workspace,
+			executionWs: warmWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: false,
+			pushDesk: true,
+			forceCommit: true,
+			scanOptions: { maxFiles: 1 },
+			nowIso,
+		}),
+		WorkspaceScanLimitError,
+	);
+	const after = await store.workspace(workspaceId);
+	assert.equal(after?.remoteRevision, 1);
+	assert.deepEqual(
+		after?.manifest.map((entry) => entry.path),
+		["keep.txt"],
+	);
 });

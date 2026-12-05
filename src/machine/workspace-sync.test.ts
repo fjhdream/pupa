@@ -44,6 +44,7 @@ import { createLogger } from "../runtime/log.ts";
 import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
+	WorkspaceScanLimitError,
 } from "../runtime/workspace.ts";
 import { runMachine } from "./run-machine.ts";
 import {
@@ -1633,4 +1634,65 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 		/symlink/,
 	);
 	assert.equal(readFileSync(externalFile, "utf8"), "untouched-secret");
+});
+
+test("pushRemoteDesk refuses incomplete scans and leaves the remote manifest untouched", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	writeFileSync(join(ws.rootPath, "a.txt"), "aaaa");
+	writeFileSync(join(ws.rootPath, "b.txt"), "bbbb");
+	let commitAttempts = 0;
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		if (
+			(init?.method ?? "GET") === "POST" &&
+			url.pathname === machinePaths.commitWorkspaceManifest(workspaceId)
+		) {
+			commitAttempts += 1;
+		}
+		return Response.json({
+			workspaceId,
+			revision: 1,
+			files: [],
+			updatedAt: "2026-12-05T12:00:00.000Z",
+		} satisfies WorkspaceManifest);
+	};
+
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			scanOptions: { maxFiles: 1 },
+			fetch: mockFetch,
+		}),
+		WorkspaceScanLimitError,
+	);
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			scanOptions: { maxBytes: 3 },
+			fetch: mockFetch,
+		}),
+		WorkspaceScanLimitError,
+	);
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			scanOptions: { maxTotalBytes: 5 },
+			fetch: mockFetch,
+		}),
+		WorkspaceScanLimitError,
+	);
+	assert.equal(commitAttempts, 0);
 });

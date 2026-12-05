@@ -63,6 +63,9 @@ import {
 	resolveArtifactStagingPaths,
 	scanOutboxFiles,
 	scanWorkspaceFiles,
+	scanWorkspaceFilesChecked,
+	WorkspaceScanLimitError,
+	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
 
 export type DeclaredMount = {
@@ -630,6 +633,7 @@ export const pushRemoteDesk = async ({
 	workspaceId,
 	executionWs,
 	expectedRevision: _expectedRevision,
+	scanOptions,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -638,10 +642,17 @@ export const pushRemoteDesk = async ({
 	workspaceId: WorkspaceId;
 	executionWs: ExecutionWorkspace;
 	expectedRevision?: number;
+	scanOptions?: WorkspaceScanOptions;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; uploaded: number }> => {
 	ensureExecutionWorkspace(executionWs);
+	assertSafeDirectory(executionWs.rootPath);
+	const scanned = scanWorkspaceFilesChecked(executionWs.rootPath, scanOptions);
+	if (scanned.truncated !== null) {
+		throw new WorkspaceScanLimitError(scanned.truncated);
+	}
+	const localFiles = scanned.files;
 	const remote = await fetchManifest({
 		serverUrl,
 		token,
@@ -649,7 +660,6 @@ export const pushRemoteDesk = async ({
 		signal,
 		fetchImpl,
 	});
-	const localFiles = scanWorkspaceFiles(executionWs.rootPath);
 	const files = toManifestEntries(localFiles);
 
 	if (manifestsEqual(files, remote.files)) {
