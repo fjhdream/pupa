@@ -12,6 +12,13 @@ const programTitle = {
 const offline = (): ProgramStatus => ({ state: "offline" });
 const checking = (): ProgramStatus => ({ state: "checking" });
 
+export const antigravityNotInstalled = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "missing",
+	hint: "没有安装 Antigravity CLI。请先安装 Antigravity CLI（命令 agy），然后重新连接这台机器。",
+});
+
 export const offlinePrograms = (): MachinePrograms => ({
 	"claude-code": offline(),
 	codex: offline(),

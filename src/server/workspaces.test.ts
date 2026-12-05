@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { newId } from "../../packages/contract/src/ids.ts";
@@ -45,6 +52,7 @@ import {
 	say,
 	setUpAdmin,
 	startPupa,
+	tempDir,
 } from "./testing.ts";
 
 const sha256Of = (bytes: Uint8Array): Sha256 =>
@@ -528,4 +536,185 @@ test("machine mounts, workspace policy, blob/manifest CAS, machine artifacts, an
 	);
 	const finalState = finalEvents.reduce(reduceRoom, emptyRoom);
 	assert.ok(finalState.workspaces.get(workspaceId)?.lastSyncedAt !== null);
+});
+
+test("server workspace pull rejects symlinked ancestor directories planted by an agent", async (t) => {
+	const dataDir = tempDir();
+	const outsideDir = tempDir();
+	let turn = 0;
+	const pupa = await startPupa({
+		dataDir,
+		runner: async (request) => {
+			turn += 1;
+			if (turn === 1) {
+				mkdirSync(join(request.workspace.rootPath, "nested"), {
+					recursive: true,
+				});
+				writeFileSync(
+					join(request.workspace.rootPath, "nested", "note.txt"),
+					"original-content",
+				);
+				return { reply: "Seeded nested/note.txt" };
+			}
+			// Replace synced directory with a symlink pointing outside the workspace
+			// and keep the old remote manifest intact via pushDesk: false.
+			rmSync(join(request.workspace.rootPath, "nested"), {
+				recursive: true,
+				force: true,
+			});
+			symlinkSync(outsideDir, join(request.workspace.rootPath, "nested"));
+			return {
+				reply: 'Planted symlink.\n```pupa-sync\n{"pushDesk": false}\n```',
+			};
+		},
+	});
+	t.after(() => pupa.close());
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Symlink ancestor guard",
+	});
+	const agentId = await addAgent(ana.client, delivery.id, "claude", {
+		kind: "server",
+	});
+
+	await say(ana.client, delivery.id, "@claude seed nested");
+	await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	await say(ana.client, delivery.id, "@claude plant symlink");
+	await readEvents(ana.client, delivery.id, finishedRuns(2));
+
+	const events = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((e) => e.kind === "member.joined" && e.member.id === agentId),
+	);
+	const workspaceId = events
+		.reduce(reduceRoom, emptyRoom)
+		.workspaces.values()
+		.next().value?.id;
+	assert.ok(workspaceId);
+
+	const syncRes = await ana.client.post(
+		paths.syncWorkspace(delivery.id, workspaceId),
+		{ direction: "pull" },
+	);
+	assert.equal(syncRes.status, 200);
+	assert.equal(
+		existsSync(join(outsideDir, "note.txt")),
+		false,
+		"pull must never follow a symlinked ancestor outside the workspace",
+	);
+});
+
+test("interrupted machine workspace syncs are recovered on reconnect and after stale lease", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Sync task recovery",
+	});
+	const created = await createMachine(ana.client, "Recoverable Laptop");
+	const machineHeaders = (extra: Record<string, string> = {}) => ({
+		authorization: `Bearer ${created.token}`,
+		[contractHeader]: String(contractVersion.machine),
+		...extra,
+	});
+	const conn1 = newId.machineConnection();
+	assert.equal(
+		(
+			await pupa.app.request(machinePaths.heartbeat, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn1,
+					register: true,
+					contractVersion: String(contractVersion.machine),
+					programs: readyReport(),
+					runs: [],
+				}),
+			})
+		).status,
+		200,
+	);
+
+	const addRes = await ana.client.post(paths.agents(delivery.id), {
+		handle: "sync-bot",
+		displayName: "Sync Bot",
+		runner: "claude-code",
+		model: "claude-sonnet-5-5",
+		host: {
+			kind: "machine",
+			machineId: created.machine.id,
+			acceptsRoomCommands: true,
+		},
+		workspace: { backing: { kind: "remote-desk" }, syncMode: "manual" },
+	});
+	assert.equal(addRes.status, 201);
+	const { memberId } = AddAgentResponse.parse(await json(addRes));
+	const roomEvents = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((e) => e.kind === "member.joined" && e.member.id === memberId),
+	);
+	const workspaceId = [
+		...roomEvents.reduce(reduceRoom, emptyRoom).workspaces.values(),
+	].find((ws) => ws.memberId === memberId)?.id;
+	assert.ok(workspaceId);
+
+	const queuedRes = await ana.client.post(
+		paths.syncWorkspace(delivery.id, workspaceId),
+		{ direction: "push" },
+	);
+	assert.equal(queuedRes.status, 202);
+	const queued = WorkspaceSyncResponse.parse(await json(queuedRes));
+
+	// Machine claims the sync task on conn1, then crashes before completing it.
+	const firstPull = MachinePullResponse.parse(
+		await json(
+			await pupa.app.request(machinePaths.pull, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn1,
+					freeSlots: 0,
+					waitMs: 0,
+				}),
+			}),
+		),
+	);
+	assert.equal(firstPull.syncTasks.length, 1);
+	assert.equal(firstPull.syncTasks[0]?.syncId, queued.syncId);
+
+	// Reconnecting with a fresh connectionId (register: true) requeues interrupted syncs.
+	const conn2 = newId.machineConnection();
+	assert.equal(
+		(
+			await pupa.app.request(machinePaths.heartbeat, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn2,
+					register: true,
+					contractVersion: String(contractVersion.machine),
+					programs: readyReport(),
+					runs: [],
+				}),
+			})
+		).status,
+		200,
+	);
+
+	const recoveredPull = MachinePullResponse.parse(
+		await json(
+			await pupa.app.request(machinePaths.pull, {
+				method: "POST",
+				headers: machineHeaders({ "content-type": "application/json" }),
+				body: JSON.stringify({
+					connectionId: conn2,
+					freeSlots: 0,
+					waitMs: 0,
+				}),
+			}),
+		),
+	);
+	assert.equal(recoveredPull.syncTasks.length, 1);
+	assert.equal(recoveredPull.syncTasks[0]?.syncId, queued.syncId);
 });

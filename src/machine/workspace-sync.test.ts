@@ -1402,3 +1402,167 @@ test("runMachine sends declared mounts on heartbeat, runs pre/post workspace syn
 	const extraDownloadIdx = eventsLog.indexOf(`artifact:download:${extraArtId}`);
 	assert.ok(extraDownloadIdx !== -1 && extraDownloadIdx < resultIdx);
 });
+
+test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directory-to-file path transitions cleanly", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	const fileBytes = new TextEncoder().encode("top-level-foo");
+	const nestedBytes = new TextEncoder().encode("nested-foo-bar");
+	const blobs = new Map<string, Uint8Array>([
+		[sha256(fileBytes), fileBytes],
+		[sha256(nestedBytes), nestedBytes],
+	]);
+	let remoteFiles: WorkspaceFileEntry[] = [
+		{
+			path: "foo",
+			bytes: fileBytes.byteLength,
+			sha256: sha256(fileBytes),
+			mediaType: "text/plain",
+		},
+	];
+	let revision = 1;
+
+	const mockFetch: typeof fetch = async (input) => {
+		const url = new URL(String(input));
+		if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
+			return Response.json({
+				workspaceId,
+				revision,
+				files: remoteFiles,
+				updatedAt: "2026-12-05T12:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			url.pathname.startsWith(`/api/machine/workspaces/${workspaceId}/blobs/`)
+		) {
+			const hash = url.pathname.split("/").pop() ?? "";
+			const data = blobs.get(hash);
+			if (data !== undefined) {
+				return new Response(Uint8Array.from(data), { status: 200 });
+			}
+		}
+		if (
+			url.pathname.startsWith(
+				`/api/machine/workspaces/${workspaceId}/artifacts/`,
+			)
+		) {
+			const id = url.pathname.split("/").pop() ?? "";
+			const data = id === artFile.id ? fileBytes : nestedBytes;
+			return new Response(Uint8Array.from(data), { status: 200 });
+		}
+		return new Response(null, { status: 404 });
+	};
+
+	// Step 1: Desk pulls file "foo".
+	await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(readFileSync(join(ws.rootPath, "foo"), "utf8"), "top-level-foo");
+
+	// Step 2: Remote replaces "foo" with "foo/bar".
+	revision = 2;
+	remoteFiles = [
+		{
+			path: "foo/bar",
+			bytes: nestedBytes.byteLength,
+			sha256: sha256(nestedBytes),
+			mediaType: "text/plain",
+		},
+	];
+	await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(
+		readFileSync(join(ws.rootPath, "foo", "bar"), "utf8"),
+		"nested-foo-bar",
+	);
+
+	// Step 3: Remote replaces "foo/bar" back with file "foo".
+	revision = 3;
+	remoteFiles = [
+		{
+			path: "foo",
+			bytes: fileBytes.byteLength,
+			sha256: sha256(fileBytes),
+			mediaType: "text/plain",
+		},
+	];
+	await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(readFileSync(join(ws.rootPath, "foo"), "utf8"), "top-level-foo");
+
+	// Same transitions for stageRoomArtifacts inside inbox/.
+	const artFile: JobArtifactInput = {
+		id: newId.artifact(),
+		lineageKey: "foo",
+		name: "foo",
+		version: 1,
+		mediaType: "text/plain",
+		bytes: fileBytes.byteLength,
+		sha256: sha256(fileBytes),
+	};
+	const artNested: JobArtifactInput = {
+		id: newId.artifact(),
+		lineageKey: "foo/bar",
+		name: "foo/bar",
+		version: 1,
+		mediaType: "text/plain",
+		bytes: nestedBytes.byteLength,
+		sha256: sha256(nestedBytes),
+	};
+
+	await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [artFile],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "foo"), "utf8"),
+		"top-level-foo",
+	);
+
+	await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [artNested],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "foo", "bar"), "utf8"),
+		"nested-foo-bar",
+	);
+
+	await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [artFile],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "foo"), "utf8"),
+		"top-level-foo",
+	);
+});

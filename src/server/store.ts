@@ -1297,7 +1297,17 @@ export type Store = {
 	claimPendingWorkspaceSyncs(
 		machineId: MachineId,
 		updatedAt: string,
+		staleBeforeIso?: string,
 	): Promise<WorkspaceSyncRecord[]>;
+	releaseWorkspaceSyncs(
+		machineId: MachineId,
+		syncIds: readonly WorkspaceSyncId[],
+		updatedAt: string,
+	): Promise<number>;
+	requeueRunningWorkspaceSyncs(
+		machineId: MachineId,
+		updatedAt: string,
+	): Promise<number>;
 	completeWorkspaceSync(input: {
 		syncId: WorkspaceSyncId;
 		machineId: MachineId;
@@ -3668,25 +3678,46 @@ export const storeOver = (database: Database): Store => {
 			}
 			return inserted;
 		},
-		claimPendingWorkspaceSyncs: (machineId, updatedAt) => {
+		claimPendingWorkspaceSyncs: (machineId, updatedAt, staleBeforeIso) => {
 			const claim = async () => {
-				const pending = await many(
-					`SELECT id FROM workspace_syncs
-					WHERE machine_id = $1 AND status = 'pending'
-					ORDER BY created_at ASC, id ASC`,
-					[machineId],
-					(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
-				);
+				const candidateIds =
+					staleBeforeIso === undefined
+						? await many(
+								`SELECT id FROM workspace_syncs
+								WHERE machine_id = $1 AND status = 'pending'
+								ORDER BY created_at ASC, id ASC`,
+								[machineId],
+								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+							)
+						: await many(
+								`SELECT id FROM workspace_syncs
+								WHERE machine_id = $1
+									AND (status = 'pending' OR (status = 'running' AND updated_at <= $2))
+								ORDER BY created_at ASC, id ASC`,
+								[machineId, staleBeforeIso],
+								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+							);
 				const claimed: WorkspaceSyncRecord[] = [];
-				for (const id of pending) {
-					const row = await one(
-						`UPDATE workspace_syncs
-						SET status = 'running', updated_at = $2
-						WHERE id = $1 AND machine_id = $3 AND status = 'pending'
-						RETURNING ${workspaceSyncColumns}`,
-						[id, updatedAt, machineId],
-						(item) => WorkspaceSyncRow.parse(item),
-					);
+				for (const id of candidateIds) {
+					const row =
+						staleBeforeIso === undefined
+							? await one(
+									`UPDATE workspace_syncs
+									SET status = 'running', updated_at = $2
+									WHERE id = $1 AND machine_id = $3 AND status = 'pending'
+									RETURNING ${workspaceSyncColumns}`,
+									[id, updatedAt, machineId],
+									(item) => WorkspaceSyncRow.parse(item),
+								)
+							: await one(
+									`UPDATE workspace_syncs
+									SET status = 'running', updated_at = $2
+									WHERE id = $1 AND machine_id = $3
+										AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
+									RETURNING ${workspaceSyncColumns}`,
+									[id, updatedAt, machineId, staleBeforeIso],
+									(item) => WorkspaceSyncRow.parse(item),
+								);
 					if (row !== undefined) claimed.push(row);
 				}
 				return claimed;
@@ -3694,6 +3725,38 @@ export const storeOver = (database: Database): Store => {
 			return tx.getStore() !== undefined
 				? claim()
 				: transaction("machines", claim);
+		},
+		releaseWorkspaceSyncs: (machineId, syncIds, updatedAt) => {
+			if (syncIds.length === 0) return Promise.resolve(0);
+			const release = async () => {
+				let released = 0;
+				for (const syncId of syncIds) {
+					const row = await one(
+						`UPDATE workspace_syncs
+						SET status = 'pending', updated_at = $3
+						WHERE id = $1 AND machine_id = $2 AND status = 'running'
+						RETURNING id`,
+						[syncId, machineId, updatedAt],
+						(item) => z.object({ id: WorkspaceSyncId }).parse(item),
+					);
+					if (row !== undefined) released += 1;
+				}
+				return released;
+			};
+			return tx.getStore() !== undefined
+				? release()
+				: transaction("machines", release);
+		},
+		requeueRunningWorkspaceSyncs: async (machineId, updatedAt) => {
+			const rows = await many(
+				`UPDATE workspace_syncs
+				SET status = 'pending', updated_at = $2
+				WHERE machine_id = $1 AND status = 'running'
+				RETURNING id`,
+				[machineId, updatedAt],
+				(item) => z.object({ id: WorkspaceSyncId }).parse(item),
+			);
+			return rows.length;
 		},
 		completeWorkspaceSync: ({ syncId, machineId, ok, error, updatedAt }) =>
 			one(

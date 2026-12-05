@@ -2855,7 +2855,15 @@ export const createDurableRunCoordinator = ({
 				}
 			}
 
-			if (body.programs !== undefined && serverRuns.length > 0) {
+			const requeuedSyncs =
+				body.register === true
+					? await store.requeueRunningWorkspaceSyncs(machineId, nowIso)
+					: 0;
+
+			if (
+				(body.programs !== undefined && serverRuns.length > 0) ||
+				requeuedSyncs > 0
+			) {
 				await eventStream.publishControl({
 					kind: "run.wakeup",
 					hostKind: "machine",
@@ -2875,12 +2883,17 @@ export const createDurableRunCoordinator = ({
 			if (stopping || options?.serverClosing?.aborted) {
 				return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 			}
+			const syncStaleMs = Math.max(30_000, graceMs);
 			const claimMachineSyncTasksOnce = async (
 				nowIso: string,
 			): Promise<MachineSyncTask[]> => {
+				const staleBeforeIso = new Date(
+					Date.parse(nowIso) - syncStaleMs,
+				).toISOString();
 				const claimed = await store.claimPendingWorkspaceSyncs(
 					machineId,
 					nowIso,
+					staleBeforeIso,
 				);
 				if (claimed.length === 0) return [];
 				const tasks: MachineSyncTask[] = [];
@@ -2910,6 +2923,16 @@ export const createDurableRunCoordinator = ({
 					});
 				}
 				return tasks;
+			};
+			const releaseClaimedSyncTasks = async (
+				tasks: readonly MachineSyncTask[],
+			) => {
+				if (tasks.length === 0) return;
+				await store.releaseWorkspaceSyncs(
+					machineId,
+					tasks.map((task) => task.syncId),
+					new Date(now()).toISOString(),
+				);
 			};
 			const signal = options?.signal;
 			const serverClosing = options?.serverClosing;
@@ -3060,6 +3083,7 @@ export const createDurableRunCoordinator = ({
 				}
 				if (signal?.aborted) {
 					offEarly();
+					await trackDb(() => releaseClaimedSyncTasks(first.syncTasks));
 					if (
 						!stopping &&
 						!serverClosing?.aborted &&
@@ -3114,6 +3138,15 @@ export const createDurableRunCoordinator = ({
 						const syncTasks = await claimMachineSyncTasksOnce(
 							new Date(now()).toISOString(),
 						);
+						if (signal?.aborted || stopping || serverClosing?.aborted) {
+							await releaseClaimedSyncTasks(syncTasks);
+							return {
+								replaced: false,
+								jobs: [],
+								abortRunIds: [],
+								syncTasks: [],
+							};
+						}
 						return {
 							replaced: false,
 							jobs: [],
@@ -3145,9 +3178,14 @@ export const createDurableRunCoordinator = ({
 					return second;
 				}
 				if (signal?.aborted && !stopping && !serverClosing?.aborted) {
+					await trackDb(() => releaseClaimedSyncTasks(second.syncTasks));
 					if ((activePulls.get(body.connectionId) ?? 0) === 0) {
 						await trackDb(disconnectOnClientAbort);
 					}
+					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
+				}
+				if (stopping || serverClosing?.aborted) {
+					await trackDb(() => releaseClaimedSyncTasks(second.syncTasks));
 					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 				}
 				return second;

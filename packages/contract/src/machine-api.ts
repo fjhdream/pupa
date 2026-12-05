@@ -13,6 +13,7 @@ import {
 	DeliveryId,
 	ImageId,
 	MachineConnectionId,
+	MachineToken,
 	RunId,
 	WorkspaceId,
 	WorkspaceSyncId,
@@ -28,6 +29,7 @@ import {
 	codexPermissionsDefault,
 	cursorPermissionsDefault,
 } from "./permissions.ts";
+import { antigravityNotInstalled } from "./programs.ts";
 import { pathOf, route } from "./route.ts";
 import {
 	AntigravityThinking,
@@ -48,18 +50,7 @@ import {
 	WorkspaceManifest,
 } from "./workspaces.ts";
 
-export const antigravityNotInstalled = (): ProgramProbe => ({
-	installed: false,
-	loggedIn: false,
-	problem: "missing",
-	hint: "没有安装 Antigravity CLI。请先安装 Antigravity CLI（命令 agy），然后重新连接这台机器。",
-});
-
-export const MachineToken = z
-	.string()
-	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
-	.brand<"MachineToken">();
-export type MachineToken = z.infer<typeof MachineToken>;
+export { antigravityNotInstalled, MachineToken };
 
 export const ProgramProbe = z
 	.object({

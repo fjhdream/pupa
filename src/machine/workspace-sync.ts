@@ -516,18 +516,42 @@ export const pullRemoteDesk = async ({
 		signal,
 		fetchImpl,
 	});
+	const remoteEntries = manifest.files.filter((entry) =>
+		isSafeDeskPath(entry.path),
+	);
+	const remotePaths = new Set<ArtifactName>(
+		remoteEntries.map((entry) => entry.path),
+	);
+
+	// Remove obsolete tracked files and prune their empty parent directories
+	// before materializing replacements so file<->directory transitions
+	// (e.g. "foo" -> "foo/bar" and "foo/bar" -> "foo") succeed cleanly.
+	const previous = readSyncedManifest(executionWs);
+	if (previous !== undefined) {
+		for (const stalePath of previous.paths) {
+			if (remotePaths.has(stalePath) || !isSafeDeskPath(stalePath)) continue;
+			try {
+				const target = safeTargetPath(executionWs.rootPath, stalePath);
+				const stat = lstatSync(target);
+				if (stat.isFile()) {
+					unlinkSync(target);
+					pruneEmptyParents(target, executionWs.rootPath);
+				}
+			} catch {
+				// Already absent, symlinked, or inaccessible.
+			}
+		}
+	}
+
 	const localByPath = new Map(
 		scanWorkspaceFiles(executionWs.rootPath).map((file) => [
 			file.path,
 			file.sha256,
 		]),
 	);
-	const remotePaths = new Set<ArtifactName>();
 	let downloaded = 0;
 
-	for (const entry of manifest.files) {
-		if (!isSafeDeskPath(entry.path)) continue;
-		remotePaths.add(entry.path);
+	for (const entry of remoteEntries) {
 		if (localByPath.get(entry.path) === entry.sha256) continue;
 		const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
 		const response = await fetchImpl(
@@ -555,23 +579,6 @@ export const pullRemoteDesk = async ({
 		}
 		writeFileAtomically(targetPath, bytes);
 		downloaded += 1;
-	}
-
-	const previous = readSyncedManifest(executionWs);
-	if (previous !== undefined) {
-		for (const stalePath of previous.paths) {
-			if (remotePaths.has(stalePath) || !isSafeDeskPath(stalePath)) continue;
-			try {
-				const target = safeTargetPath(executionWs.rootPath, stalePath);
-				const stat = lstatSync(target);
-				if (stat.isFile()) {
-					unlinkSync(target);
-					pruneEmptyParents(target, executionWs.rootPath);
-				}
-			} catch {
-				// Already absent, symlinked, or inaccessible.
-			}
-		}
 	}
 
 	writeSyncedManifest(executionWs, {
@@ -736,12 +743,34 @@ export const stageRoomArtifacts = async ({
 }): Promise<{ staged: number; downloaded: number; removed: number }> => {
 	mkdirSync(executionWs.inboxPath, { recursive: true });
 	const serverOrigin = new URL(serverUrl).origin;
-	const desiredPaths = new Set<string>();
+	const desiredPaths = new Set<string>(
+		artifacts.map((artifact) => artifact.name),
+	);
+
+	// Remove stale regular inbox files before writing replacements so path
+	// shape changes (e.g. "foo" -> "foo/bar" or "foo/bar" -> "foo") do not
+	// collide, while leaving any planted symlinks intact for safeTargetPath to
+	// reject loudly.
+	let removed = 0;
+	for (const existing of listRelativeFiles(executionWs.inboxPath)) {
+		if (desiredPaths.has(existing)) continue;
+		const abs = resolve(executionWs.inboxPath, existing);
+		if (!withinStrict(resolve(executionWs.inboxPath), abs)) continue;
+		try {
+			const stat = lstatSync(abs);
+			if (!stat.isFile()) continue;
+			unlinkSync(abs);
+			pruneEmptyParents(abs, executionWs.inboxPath);
+			removed += 1;
+		} catch {
+			// Ignore if already removed.
+		}
+	}
+
 	let downloaded = 0;
 
 	for (const artifact of artifacts) {
 		const targetPath = safeTargetPath(executionWs.inboxPath, artifact.name);
-		desiredPaths.add(artifact.name);
 		if (hashRegularFileIfPresent(targetPath) === artifact.sha256) continue;
 		const downloadTarget = new URL(
 			artifact.downloadUrl ??
@@ -773,20 +802,6 @@ export const stageRoomArtifacts = async ({
 		}
 		writeFileAtomically(targetPath, bytes);
 		downloaded += 1;
-	}
-
-	let removed = 0;
-	for (const existing of listRelativeFiles(executionWs.inboxPath)) {
-		if (desiredPaths.has(existing)) continue;
-		const abs = resolve(executionWs.inboxPath, existing);
-		if (!withinStrict(resolve(executionWs.inboxPath), abs)) continue;
-		try {
-			unlinkSync(abs);
-			pruneEmptyParents(abs, executionWs.inboxPath);
-			removed += 1;
-		} catch {
-			// Ignore if already removed.
-		}
 	}
 
 	return { staged: desiredPaths.size, downloaded, removed };

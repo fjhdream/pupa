@@ -17,6 +17,7 @@ import {
 	DeliveryId,
 	ImageId,
 	MachineId,
+	MachineToken,
 	MemberId,
 	MessageId,
 	OrgId,
@@ -26,7 +27,6 @@ import {
 	WorkspaceSyncId,
 } from "./ids.ts";
 import { ImageMediaType, imageLimits, MessageImage } from "./images.ts";
-import { antigravityNotInstalled, MachineToken } from "./machine-api.ts";
 import { Capability, OrgName, OrgRole } from "./orgs.ts";
 import {
 	AntigravityPermissions,
@@ -34,6 +34,7 @@ import {
 	CodexPermissions,
 	CursorPermissions,
 } from "./permissions.ts";
+import { antigravityNotInstalled } from "./programs.ts";
 import { pathOf, route } from "./route.ts";
 import {
 	AntigravityThinking,

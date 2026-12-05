@@ -45,6 +45,12 @@ export type WorkspaceSyncId = z.infer<typeof WorkspaceSyncId>;
 export const OrgId = prefixed<"OrgId">("org");
 export type OrgId = z.infer<typeof OrgId>;
 
+export const MachineToken = z
+	.string()
+	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
+	.brand<"MachineToken">();
+export type MachineToken = z.infer<typeof MachineToken>;
+
 export const idPrefix = {
 	delivery: "dlv",
 	member: "mem",

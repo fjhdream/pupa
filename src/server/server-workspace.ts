@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -110,13 +111,54 @@ export const ensureWorkspaceRecord = async ({
 	}
 };
 
+const protectedDeskTopLevel = new Set([
+	".git",
+	"node_modules",
+	".pupa-scratch",
+	"inbox",
+	"outbox",
+]);
+
+const isSafeDeskPath = (relPath: ArtifactName): boolean => {
+	const top = relPath.split("/")[0] ?? "";
+	return !protectedDeskTopLevel.has(top);
+};
+
 const safePathWithin = (
 	rootDir: string,
 	relPath: ArtifactName,
 ): string | undefined => {
 	const base = resolve(rootDir);
+	try {
+		const rootStat = lstatSync(base);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+			return undefined;
+		}
+	} catch {
+		return undefined;
+	}
 	const target = resolve(base, relPath);
-	return target.startsWith(`${base}${sep}`) ? target : undefined;
+	if (!target.startsWith(`${base}${sep}`)) return undefined;
+	const segments = relPath.split("/");
+	let current = base;
+	for (let index = 0; index < segments.length; index += 1) {
+		const segment = segments[index] ?? "";
+		current = join(current, segment);
+		let stat: ReturnType<typeof lstatSync>;
+		try {
+			stat = lstatSync(current);
+		} catch (error) {
+			const code =
+				error instanceof Error && "code" in error ? error.code : undefined;
+			if (code === "ENOENT") break;
+			return undefined;
+		}
+		if (stat.isSymbolicLink()) return undefined;
+		const isLast = index === segments.length - 1;
+		if (!isLast && !stat.isDirectory()) return undefined;
+		if (isLast && stat.isDirectory()) return undefined;
+	}
+	return target;
 };
 
 const writeFileAtomic = (filePath: string, bytes: Uint8Array) => {
@@ -255,6 +297,7 @@ export const pullServerWorkspace = async ({
 		}
 
 		for (const entry of workspace.manifest) {
+			if (!isSafeDeskPath(entry.path)) continue;
 			const existing = localByPath.get(entry.path);
 			if (existing !== undefined && existing.sha256 === entry.sha256) continue;
 			const dest = safePathWithin(executionWs.rootPath, entry.path);
