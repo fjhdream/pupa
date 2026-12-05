@@ -394,7 +394,7 @@ const examine = async (instance: Instance): Promise<Check[]> => {
 			ok: true,
 			detail:
 				user === undefined
-					? `the saved sign-in no longer works. The next drive, snapshot, rooms, or timeline signs in as ${admin.email} again.`
+					? `the saved sign-in no longer works. The next drive, snapshot, rooms, timeline, or machine signs in as ${admin.email} again.`
 					: `signed in as ${user.displayName} <${user.email}>`,
 		},
 	];
@@ -443,10 +443,10 @@ const launch = async (live: boolean) => {
 	const launched = fingerprint();
 	const port = await freePort();
 	const url = `http://127.0.0.1:${port}`;
+	const databaseUrl = await freshDatabase(runId);
 	mkdirSync(dataDirOf(runId), { recursive: true });
 	mkdirSync(artifactsOf(runId), { recursive: true });
 	mkdirSync(journeysDir, { recursive: true });
-	const databaseUrl = await freshDatabase(runId);
 	const log = openSync(join(runDirOf(runId), "server.log"), "a");
 	const child = spawn(
 		process.execPath,
@@ -569,7 +569,9 @@ const drive = async (instance: Instance, specs: string[]) => {
 
 const snapshot = async (instance: Instance, route: string) => {
 	if (!/^\/(?!\/)/.test(route)) {
-		throw new Refusal("Pass a route of this instance, such as / or /d/<id>.");
+		throw new Refusal(
+			"Pass a route of this instance, such as /, /o/<id>, or /d/<id>.",
+		);
 	}
 	await requireHealthy(instance);
 	const slug = route.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -588,7 +590,23 @@ const snapshot = async (instance: Instance, route: string) => {
 			await page
 				.getByRole("log", { name: "交付动态" })
 				.getByText("创建了交付")
-				.or(page.getByRole("heading", { name: "找不到这个交付" }))
+				.or(
+					page.getByRole("heading", {
+						name: /^(找不到这个交付|载入交付失败|登录 Pupa|Pupa 已经更新|连不上 Pupa)$/,
+					}),
+				)
+				.waitFor();
+		} else if (route.startsWith("/invite/") || route.startsWith("/join/")) {
+			await page
+				.getByRole("heading", {
+					name: /^(加入「|这个邀请发给了另一个邮箱|邀请已过期|邀请已经用过了|找不到这个邀请|载入邀请失败|Pupa 已经更新|连不上 Pupa)/,
+				})
+				.waitFor();
+		} else {
+			await page
+				.getByRole("heading", {
+					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录 Pupa|创建管理员账号|Pupa 已经更新|连不上 Pupa)$/,
+				})
 				.waitFor();
 		}
 		const aria = await page.locator("body").ariaSnapshot();
@@ -924,7 +942,49 @@ const rememberProgramDir = (runId: string, dir: string) => {
 	writeFileSync(scriptedProgramsFile(runId), `${[...next].join("\n")}\n`);
 };
 
-const machine = async (instance: Instance, given: string | undefined) => {
+const readyPrograms = ["antigravity", "cursor"] as const;
+type ReadyProgram = (typeof readyPrograms)[number];
+
+const parseReadyPrograms = (values: readonly string[]): Set<ReadyProgram> => {
+	const chosen = new Set<ReadyProgram>();
+	for (const raw of values) {
+		for (const item of raw.split(",")) {
+			const name = item.trim();
+			if (name === "") continue;
+			if (!(readyPrograms as readonly string[]).includes(name)) {
+				throw new Refusal(
+					`Unknown --ready program ${JSON.stringify(name)}. Pass one of: ${readyPrograms.join(", ")}.`,
+				);
+			}
+			chosen.add(name as ReadyProgram);
+		}
+	}
+	return chosen;
+};
+
+const machinePath = (instance: Instance, workDir: string) => {
+	const inherited = (process.env.PATH ?? "")
+		.split(delimiter)
+		.filter(
+			(dir) =>
+				dir !== "" &&
+				(instance.mode !== "scripted" ||
+					!existsSync(join(dir, "cursor-agent"))),
+		)
+		.join(delimiter);
+	return `${scriptedPrograms(instance, workDir)}${inherited}`;
+};
+
+const machine = async (
+	instance: Instance,
+	given: string | undefined,
+	ready: ReadonlySet<ReadyProgram>,
+) => {
+	if (ready.size > 0 && instance.mode !== "scripted") {
+		throw new Refusal(
+			"--ready applies only to a scripted instance. A live instance probes real programs on PATH.",
+		);
+	}
 	const token = await readMachineToken();
 	const project = given === undefined ? undefined : resolve(given);
 	if (
@@ -959,7 +1019,9 @@ const machine = async (instance: Instance, given: string | undefined) => {
 			detached: true,
 			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
 			env: childEnv({
-				PATH: `${scriptedPrograms(instance, workDir)}${process.env.PATH ?? ""}`,
+				PATH: machinePath(instance, workDir),
+				...(ready.has("antigravity") ? { PUPA_E2E_AGY_READY: "1" } : {}),
+				...(ready.has("cursor") ? { PUPA_E2E_CURSOR_LOGGED_IN: "1" } : {}),
 			}),
 		},
 	);
@@ -1020,11 +1082,16 @@ const freshDatabase = async (runId: string) => {
 	const admin = adminDatabaseUrl();
 	const name = databaseNameFor(runId);
 	const client = new pg.Client({ connectionString: admin });
-	await client.connect();
 	try {
-		await client.query(`CREATE DATABASE ${name}`);
-	} finally {
-		await client.end();
+		await client.connect();
+		try {
+			await client.query(`CREATE DATABASE ${name}`);
+		} finally {
+			await client.end();
+		}
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new Refusal(`Could not create database ${name}: ${detail}`);
 	}
 	const url = new URL(admin);
 	url.pathname = `/${name}`;
@@ -1143,7 +1210,9 @@ const usage = `pupa-verify <command>
   snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
   drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
   timeline <dlv_id> [--run id]   print and save a delivery's events so far. The saved file is JSON lines
-  machine [--dir d] [--run id]   read a machine token on stdin, start the machine program, wait until it connects
+  machine [--dir d] [--ready p] [--run id]
+                                 read a machine token on stdin, start the machine program, wait until it connects
+                                 (--ready antigravity|cursor marks scripted shims ready)
   stop [--run id] [--dry-run]    stop the machines and the instance, save its stored timelines, delete its data and sign-in
 
 stop --dry-run prints one JSON object and deletes nothing. When it cannot pick one instance, that object has ok false. Evidence under .verify/<run>/artifacts stays either way.
@@ -1183,6 +1252,7 @@ const main = async () => {
 		live: boolean;
 		run?: string;
 		dir?: string;
+		ready?: string[];
 		"dry-run": boolean;
 		json: boolean;
 		help: boolean;
@@ -1195,6 +1265,7 @@ const main = async () => {
 				live: { type: "boolean", default: false },
 				run: { type: "string" },
 				dir: { type: "string" },
+				ready: { type: "string", multiple: true },
 				"dry-run": { type: "boolean", default: false },
 				json: { type: "boolean", default: false },
 				help: { type: "boolean", default: false },
@@ -1219,6 +1290,9 @@ const main = async () => {
 		throw new Refusal(
 			`\`${command}\` has no --json.\n\`doctor --json\` and \`rooms --json\` print one JSON object. This command prints prose.\nThe instance record is \`.verify/<run>/instance.json\`, and \`timeline\` writes JSON lines under the artifacts directory.\n\n${usage}`,
 		);
+	}
+	if ((values.ready?.length ?? 0) > 0 && command !== "machine") {
+		throw new Refusal(`\`${command}\` has no --ready.\n\n${usage}`);
 	}
 	const [least, most] = positionalCounts[command];
 	if (rest.length < least || rest.length > most) {
@@ -1248,7 +1322,11 @@ const main = async () => {
 		case "timeline":
 			return timeline(pickInstance(values.run), first);
 		case "machine":
-			return machine(pickInstance(values.run), values.dir);
+			return machine(
+				pickInstance(values.run),
+				values.dir,
+				parseReadyPrograms(values.ready ?? []),
+			);
 		case "stop": {
 			let instance: Instance;
 			try {

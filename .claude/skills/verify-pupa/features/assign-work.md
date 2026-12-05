@@ -4,17 +4,18 @@ A person in a delivery writes a message in the composer, mentions an agent with 
 
 ## Sub-features
 
-- `assign-menu` opens a member menu on `@` with agents first, then people, never yourself, and inserts the chosen handle from the keyboard.
-- `assign-send` sends on Enter, adds a line on Shift+Enter, and keeps the text while an input method is composing.
-- `assign-run` queues one run for each agent the message mentions, and shows the mention as a chip.
+- `assign-menu` opens a member menu on `@` (matching handle or display name prefix, never inside an email address) with agents first (showing their thinking mark, e.g. `medium`), then people, never yourself, listing blocked agents separately under `还不能提及`, and inserts the chosen handle from keyboard (`ArrowDown`/`ArrowUp`/`Tab`/`Enter`) or mouse.
+- `assign-once` reveals `.mention-once` (`这一次 · <Agent>`) above the composer whenever the draft mentions a Claude Code, Codex, or Antigravity agent (hidden for Cursor and Antigravity `Orchestrator`), letting the user override `思考强度`, `超级编码`, or `速度` for that single send without changing the agent's defaults.
+- `assign-send` sends on Enter, preserves `Shift+Enter` line breaks as `<br>` in the posted message, and keeps the text while an input method is composing. For attaching images and sending image-only messages, see [Image attachments](./attachments.md).
+- `assign-run` queues one run per unique agent the message mentions (deduplicating repeated mentions of the same agent), and shows each mention as a chip.
 - `assign-person` shows a mentioned person as a chip and queues nothing.
-- `assign-code` treats a handle written inside code as text, with no chip and no run.
-- `assign-retry` keeps the text and says why when a send fails.
+- `assign-code` treats a handle written inside inline or fenced code as text, with no chip and no run.
+- `assign-retry` keeps the text (and ready attachments/thinking overrides) and says why when a send fails, reusing the same `clientMessageId` on retry so a dropped response (`connectionreset`) never duplicates the message or runs.
 
 ## How to get to it (user POV)
 
-- Type in the textbox named `消息` at the bottom of a room and press Enter.
-- Type in the same textbox and choose the `发送` button.
+- Type in the textbox named `消息` at the bottom of a room, pick members from `@` via keyboard or click, optionally adjust `这一次 · <Agent>`, and press Enter.
+- Type in the same textbox (or attach images) and choose the `发送` button.
 
 ## Driving it with pupa-verify
 
@@ -26,19 +27,18 @@ Preconditions:
 
 In every step `composer` is `page.getByRole("textbox", { name: "消息" })`, `menu` is `page.getByRole("listbox", { name: "提及成员" })`, and `timeline` is `page.getByRole("log", { name: "交付动态" })`.
 
-- **Open the menu.** Call `composer.pressSequentially("@cl")`. `menu` appears, and its one option matches `/Claude@claude/`. With the text `@`, the options match `/Claude@claude/`, `/Reviewer@reviewer/`, and `/Ben@ben/` in that order, and none contains `Operator`.
-- **Move and pick.** With the text `@`, the first option has `aria-selected="true"`. `composer.press("ArrowDown")` selects the second, and `composer.press("Tab")` makes the composer hold `@reviewer ` and hides `menu`.
-- **Pick from the keyboard.** In an empty composer, call `composer.pressSequentially("@cl")` and `composer.press("Enter")`. The composer holds `@claude ` and `menu` is hidden.
-- **Send.** Type the request after the handle and call `composer.press("Enter")`. The composer is empty. The timeline has an `article` with the request, and its `.mention-agent` reads `@claude`. A run card appears.
-- **Send by button.** `page.getByRole("button", { name: "发送" })` is disabled while the composer is empty. Fill the composer and click it. The composer is empty and the timeline has the message.
-- **Add a line.** Call `composer.press("Shift+Enter")`. The composer's value gains a newline and nothing is sent.
+- **Open the menu.** Call `composer.pressSequentially("@cl")`. `menu` appears, and its one option matches `/Claude@claude/` (showing `Agent` and its thinking mark such as `medium`). With the text `@`, the options match `/Claude@claude/`, `/Reviewer@reviewer/`, and `/Ben@ben/` in that order, and none contains `Operator`. Blocked agents appear under `page.getByRole("list", { name: "还不能提及" })` instead of `menu` (see [Run an agent on a machine](./run-on-a-machine.md)).
+- **Move and pick.** With the text `@`, the first option has `aria-selected="true"`. `composer.press("ArrowDown")` selects the second (`ArrowUp` wraps), and `composer.press("Tab")` makes the composer hold `@reviewer ` and hides `menu`.
+- **Pick from the keyboard and override thinking once.** In an empty composer, call `composer.pressSequentially("@cl")` and `composer.press("Enter")`. The composer holds `@claude ` and `menu` is hidden. `page.locator(".mention-once")` shows `这一次 · Claude` with `思考强度 medium` and `超级编码 off`. Open `思考强度 medium` and check `xhigh`: the button becomes `思考强度 xhigh`, and after sending the override resets while Claude's saved default in `成员` stays `medium`.
+- **Send.** Type the request after the handle, press `Shift+Enter`, type a second line, and call `composer.press("Enter")`. The composer is empty. The timeline `article` preserves the line break (`<br>`), its `.mention-agent` reads `@claude`, and a run card appears.
+- **Send by button.** `page.getByRole("button", { name: "发送" })` is disabled while the composer has neither text nor ready images (or while an attachment is uploading/failed, or a mentioned agent is blocked). Fill the composer and click `发送`. The composer is empty and the timeline has the message.
 - **Compose with an input method.** Call `composer.dispatchEvent("keydown", { key: "Enter", isComposing: true })`. The composer's value is unchanged.
-- **Mention two agents.** Send `@claude @reviewer <request>`. One group named `/^2 个 Agent/` appears under that message. Inside it, a row named `/^Reviewer 的运行/` appears, and a row named `/^Claude 的运行/`.
+- **Mention two agents (and deduplicate).** Send `@claude @reviewer <request>`. One group named `/^2 个 Agent/` appears under that message containing `/^Claude 的运行/` and `/^Reviewer 的运行/` while active (the group collapses once both settle). Sending `@claude @claude <request>` creates only one `1 个 Agent` group with one `run.queued`.
 - **Mention a person.** Send `@ben <text>`. The new `article` has a `.mention-human` that reads `@ben`, has no `.mention-agent`, and no run card appears.
 - **Quote a handle.** Send ``输入 `@claude` 可以派活``. The new `article` has a `code` element that reads `@claude`, has no `.mention-agent`, and no run card appears.
-- **Fail a send.** Call `page.route("**/api/deliveries/<delivery id>/messages", (route) => route.abort("connectionrefused"))` and send. `page.getByRole("alert")` reads `没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。` and the composer keeps the text. After `page.unroute(…)`, Enter sends it and the alert is hidden.
+- **Fail a send and retry idempotently.** Route `**/api/deliveries/<delivery id>/messages` to abort with `connectionrefused` and send: `page.getByRole("alert")` reads `没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。` and the composer keeps the text. Unroute, then intercept once with `await route.fetch(); await route.abort("connectionreset");` and press Enter: the alert reappears and the text stays, even though the server saved the message. Press Enter once more: the composer clears, the alert hides, and the timeline contains the message exactly once (same `clientMessageId` reused).
 - **Close the menu.** Call `composer.pressSequentially("@cl")` and `composer.press("Escape")`. `menu` is hidden and the composer still holds `@cl`.
-- **Proof.** Call `evidence()` with the composer filled and again after the run card appears. `pupa-verify timeline <delivery id>` shows each mentioning `message.posted` followed by one `run.queued` for each agent it mentions. An agreement line, such as `下一步：`, inserts `context.patched` between them. A message with no agreement line has nothing between them. For the person and the quoted handle it shows `message.posted` with no `run.queued` after it.
+- **Proof.** Call `evidence()` with `.mention-once` adjusted and again after the run card appears. `pupa-verify timeline <delivery id>` shows each mentioning `message.posted` followed by one `run.queued` per unique agent (with `context.patched` in between only when an agreement line actually changes context), and no `run.queued` for person or quoted mentions. Inspect `.verify/<run>/artifacts/timelines/<delivery id>.jsonl` to verify `run.thinking.effort === "xhigh"` on the overridden run.
 
 ## Gotchas
 
