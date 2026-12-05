@@ -2402,4 +2402,53 @@ test("pullServerWorkspace revalidates desk and inbox directories after awaited o
 	);
 	assert.equal(readFileSync(victimPath, "utf8"), "untouched-server-external");
 	assert.ok(ws);
+
+	// Case 3: outbox/sub swapped with an external symlink during server outbox publication
+	// must be rejected before reading or deleting the external file.
+	const outboxWs = executionWorkspace({
+		id: workspaceId,
+		rootPath: join(dir, "worker-outbox", workspaceId),
+	});
+	mkdirSync(join(outboxWs.outboxPath, "sub"), { recursive: true });
+	writeFileSync(join(outboxWs.outboxPath, "a.txt"), "server-first");
+	writeFileSync(
+		join(outboxWs.outboxPath, "sub", "victim.txt"),
+		"local-placeholder",
+	);
+	let swapped = false;
+	const swappingPutStore: ObjectStore = {
+		...baseObjectStore,
+		putObject: async (key, bytes, mediaType) => {
+			await baseObjectStore.putObject(key, bytes, mediaType);
+			if (!swapped) {
+				swapped = true;
+				rmSync(join(outboxWs.outboxPath, "sub"), {
+					recursive: true,
+					force: true,
+				});
+				symlinkSync(outsideDir, join(outboxWs.outboxPath, "sub"));
+			}
+		},
+	};
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore: swappingPutStore,
+			append: async () => {},
+			workspace: committed.workspace,
+			executionWs: outboxWs,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: true,
+			pushDesk: false,
+			nowIso,
+		}),
+		WorkspaceUnsafeDestinationError,
+	);
+	assert.equal(readFileSync(victimPath, "utf8"), "untouched-server-external");
+	const latestArts = await store.latestRoomArtifacts(deliveryId);
+	assert.equal(
+		latestArts.some((art) => art.name === "sub/victim.txt"),
+		false,
+	);
 });

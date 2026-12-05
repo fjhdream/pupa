@@ -1,16 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
-	closeSync,
-	constants,
 	existsSync,
-	fchmodSync,
-	fstatSync,
 	lstatSync,
 	mkdirSync,
-	openSync,
 	readdirSync,
-	readFileSync,
-	readSync,
 	realpathSync,
 	rmdirSync,
 	statSync,
@@ -60,15 +53,18 @@ import {
 	WorkspaceManifest,
 } from "../../packages/contract/src/workspaces.ts";
 import {
+	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
 	executionWorkspace,
 	type LocalWorkspaceFile,
 	materializeWorkspaceFile,
+	readWorkspaceFileSnapshot,
 	resolveArtifactStagingPaths,
 	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
+	setWorkspaceFileExecutable,
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
@@ -370,29 +366,6 @@ const safeTargetPath = (rootDir: string, relPath: string): string => {
 	return target;
 };
 
-const applyExecutableBit = (targetPath: string, executable: boolean) => {
-	if (process.platform === "win32") return;
-	const fd = openSync(
-		targetPath,
-		constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
-	);
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile()) {
-			throw new Error(`Workspace target is not a regular file: ${targetPath}`);
-		}
-		const mode = stat.mode & 0o777;
-		const nextMode = executable
-			? mode | ((mode & 0o444) >> 2) | 0o100
-			: mode & ~0o111;
-		if (nextMode !== mode) {
-			fchmodSync(fd, nextMode);
-		}
-	} finally {
-		closeSync(fd);
-	}
-};
-
 const pruneEmptyParents = (filePath: string, stopAtDir: string) => {
 	const root = resolve(stopAtDir);
 	let current = dirname(resolve(filePath));
@@ -406,109 +379,17 @@ const pruneEmptyParents = (filePath: string, stopAtDir: string) => {
 	}
 };
 
-type RegularFileSnapshot = {
-	bytes: Uint8Array;
-	sha256: Sha256;
-	dev: number;
-	ino: number;
-	mtimeMs: number;
-	size: number;
-};
-
-const readRegularFileSnapshot = (
-	absPath: string,
-	maxBytes: number,
-): RegularFileSnapshot | undefined => {
-	let fd: number;
-	try {
-		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		return undefined;
-	}
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > maxBytes) return undefined;
-		const chunks: Buffer[] = [];
-		const buf = Buffer.allocUnsafe(64 * 1024);
-		let total = 0;
-		for (;;) {
-			const read = readSync(fd, buf, 0, buf.length, null);
-			if (read === 0) break;
-			total += read;
-			if (total > maxBytes) return undefined;
-			chunks.push(Buffer.from(buf.subarray(0, read)));
-		}
-		const bytes = Uint8Array.from(Buffer.concat(chunks, total));
-		return {
-			bytes,
-			sha256: sha256Of(bytes),
-			dev: stat.dev,
-			ino: stat.ino,
-			mtimeMs: stat.mtimeMs,
-			size: bytes.byteLength,
-		};
-	} catch {
-		return undefined;
-	} finally {
-		closeSync(fd);
-	}
-};
-
-const sameFileSnapshot = (
-	before: RegularFileSnapshot,
-	after: RegularFileSnapshot | undefined,
-): boolean =>
-	after !== undefined &&
-	after.dev === before.dev &&
-	after.ino === before.ino &&
-	after.mtimeMs === before.mtimeMs &&
-	after.size === before.size &&
-	after.sha256 === before.sha256;
-
-const readRegularFileBytes = (
-	absPath: string,
-	maxBytes: number,
-): Uint8Array | undefined => readRegularFileSnapshot(absPath, maxBytes)?.bytes;
-
-const hashRegularFileIfPresent = (absPath: string): Sha256 | undefined => {
-	let fd: number;
-	try {
-		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		return undefined;
-	}
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > artifactLimits.maxBytes) return undefined;
-		const hash = createHash("sha256");
-		const buf = Buffer.allocUnsafe(64 * 1024);
-		let total = 0;
-		for (;;) {
-			const read = readSync(fd, buf, 0, buf.length, null);
-			if (read === 0) break;
-			total += read;
-			if (total > artifactLimits.maxBytes) return undefined;
-			hash.update(buf.subarray(0, read));
-		}
-		return Sha256.parse(hash.digest("hex"));
-	} finally {
-		closeSync(fd);
-	}
-};
-
-const syncedManifestPath = (executionWs: ExecutionWorkspace) =>
-	join(executionWs.scratchDir, "synced-manifest.json");
-
 const readSyncedManifest = (
 	executionWs: ExecutionWorkspace,
 ): z.infer<typeof SyncedManifestState> | undefined => {
 	try {
-		const dirStat = lstatSync(resolve(executionWs.scratchDir));
-		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return undefined;
-		const manifestFile = syncedManifestPath(executionWs);
-		const fileStat = lstatSync(manifestFile);
-		if (fileStat.isSymbolicLink() || !fileStat.isFile()) return undefined;
-		const raw = readFileSync(manifestFile, "utf8");
+		const snapshot = readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.scratchDir,
+			relPath: "synced-manifest.json",
+		});
+		if (snapshot === undefined) return undefined;
+		const raw = new TextDecoder().decode(snapshot.bytes);
 		const parsed = SyncedManifestState.safeParse(JSON.parse(raw));
 		return parsed.success ? parsed.data : undefined;
 	} catch {
@@ -669,8 +550,13 @@ export const pullRemoteDesk = async ({
 		const wantExecutable = entry.executable === true;
 		if (existing !== undefined && existing.sha256 === entry.sha256) {
 			if (existing.executable !== wantExecutable) {
-				const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
-				applyExecutableBit(targetPath, wantExecutable);
+				setWorkspaceFileExecutable({
+					boundaryRoot: executionWs.rootPath,
+					targetRoot: executionWs.rootPath,
+					relPath: entry.path,
+					executable: wantExecutable,
+					modePolicy: "user",
+				});
 			}
 			continue;
 		}
@@ -830,14 +716,20 @@ export const pushRemoteDesk = async ({
 
 	for (const file of localFiles) {
 		if (knownShas.has(file.sha256)) continue;
-		const bytes = readRegularFileBytes(file.absPath, artifactLimits.maxBytes);
+		const snapshot = readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.rootPath,
+			relPath: file.path,
+			maxBytes: artifactLimits.maxBytes,
+		});
 		if (
-			bytes === undefined ||
-			bytes.byteLength !== file.bytes ||
-			sha256Of(bytes) !== file.sha256
+			snapshot === undefined ||
+			snapshot.size !== file.bytes ||
+			snapshot.sha256 !== file.sha256
 		) {
 			throw new Error(`Workspace file "${file.path}" changed during push.`);
 		}
+		const bytes = snapshot.bytes;
 		const response = await fetchImpl(
 			new URL(
 				machinePaths.uploadWorkspaceBlob(workspaceId, file.sha256),
@@ -986,8 +878,14 @@ export const stageRoomArtifacts = async ({
 	let downloaded = 0;
 
 	for (const { artifact, stagePath } of stagedPlan) {
-		const targetPath = safeTargetPath(executionWs.inboxPath, stagePath);
-		if (hashRegularFileIfPresent(targetPath) === artifact.sha256) continue;
+		safeTargetPath(executionWs.inboxPath, stagePath);
+		const existingSnapshot = readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.inboxPath,
+			relPath: stagePath,
+			maxBytes: artifactLimits.maxBytes,
+		});
+		if (existingSnapshot?.sha256 === artifact.sha256) continue;
 		const downloadTarget = new URL(
 			artifact.downloadUrl ??
 				machinePaths.downloadWorkspaceArtifact(workspaceId, artifact.id),
@@ -1095,10 +993,12 @@ export const publishOutboxArtifacts = async ({
 	const published: RoomArtifact[] = [];
 
 	for (const file of files) {
-		const before = readRegularFileSnapshot(
-			file.absPath,
-			artifactLimits.maxBytes,
-		);
+		const before = readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.outboxPath,
+			relPath: file.path,
+			maxBytes: artifactLimits.maxBytes,
+		});
 		if (before === undefined) continue;
 		const keySlot = `${file.path}\0${before.sha256}`;
 		let idempotencyKey = idempotencyKeys?.get(keySlot);
@@ -1141,18 +1041,13 @@ export const publishOutboxArtifacts = async ({
 		}
 		const parsed = PublishedWorkspaceArtifact.parse(await response.json());
 		published.push(parsed.artifact);
-		const after = readRegularFileSnapshot(
-			file.absPath,
-			artifactLimits.maxBytes,
-		);
-		if (sameFileSnapshot(before, after)) {
-			try {
-				unlinkSync(file.absPath);
-				pruneEmptyParents(file.absPath, executionWs.outboxPath);
-			} catch {
-				// Already gone.
-			}
-		}
+		deleteWorkspaceFileIfUnchanged({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.outboxPath,
+			relPath: file.path,
+			expected: before,
+			maxBytes: artifactLimits.maxBytes,
+		});
 	}
 
 	return published;

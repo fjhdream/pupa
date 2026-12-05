@@ -11,10 +11,19 @@ import {
 	readSync,
 	realpathSync,
 	renameSync,
+	rmdirSync,
 	unlinkSync,
 	writeSync,
 } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	dirname,
+	extname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
 import {
 	type ArtifactId,
 	newId,
@@ -618,9 +627,9 @@ const withinStrictPath = (base: string, target: string): boolean => {
 	);
 };
 
-const lstatIfExists = (
-	path: string,
-): ReturnType<typeof lstatSync> | undefined => {
+type FsStats = NonNullable<ReturnType<typeof lstatSync>>;
+
+const lstatIfExists = (path: string): FsStats | undefined => {
 	try {
 		return lstatSync(path);
 	} catch (error) {
@@ -952,5 +961,456 @@ export const materializeWorkspaceFile = ({
 			} catch {}
 		}
 		throw error;
+	}
+};
+
+export type RegularFileSnapshot = {
+	bytes: Uint8Array;
+	sha256: Sha256;
+	dev: number;
+	ino: number;
+	mtimeMs: number;
+	size: number;
+};
+
+export const sameRegularFileSnapshot = (
+	before: RegularFileSnapshot,
+	after: RegularFileSnapshot | undefined,
+): boolean =>
+	after !== undefined &&
+	after.dev === before.dev &&
+	after.ino === before.ino &&
+	after.mtimeMs === before.mtimeMs &&
+	after.size === before.size &&
+	after.sha256 === before.sha256;
+
+type ExistingTargetChain =
+	| { kind: "missing" }
+	| {
+			kind: "ok";
+			resolvedBoundary: string;
+			boundaryStat: FsStats;
+			canonicalBoundary: string;
+			resolvedTarget: string;
+			targetStat: FsStats;
+			canonicalTarget: string;
+			currentDir: string;
+			currentDirStat: FsStats;
+			finalPath: string;
+			leafStat: FsStats;
+	  };
+
+const validateExistingTargetChain = ({
+	boundaryRoot,
+	targetRoot,
+	relPath,
+}: {
+	boundaryRoot: string;
+	targetRoot: string;
+	relPath: string;
+}): ExistingTargetChain => {
+	const parsed = ArtifactName.safeParse(relPath);
+	if (!parsed.success || parsed.data !== relPath) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Unsafe workspace path: ${relPath}`,
+		);
+	}
+
+	const resolvedBoundary = resolve(boundaryRoot);
+	let boundaryStat: ReturnType<typeof lstatSync> | undefined;
+	try {
+		boundaryStat = lstatIfExists(resolvedBoundary);
+	} catch {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Unable to inspect workspace root: ${resolvedBoundary}`,
+		);
+	}
+	if (boundaryStat === undefined) return { kind: "missing" };
+	if (boundaryStat.isSymbolicLink() || !boundaryStat.isDirectory()) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Refusing to traverse unsafe workspace root: ${resolvedBoundary}`,
+		);
+	}
+	const canonicalBoundary = realpathSync(resolvedBoundary);
+
+	const resolvedTarget = resolve(targetRoot);
+	let targetStat: ReturnType<typeof lstatSync>;
+	let canonicalTarget: string;
+	if (resolvedTarget === resolvedBoundary) {
+		targetStat = boundaryStat;
+		canonicalTarget = canonicalBoundary;
+	} else if (withinStrictPath(resolvedBoundary, resolvedTarget)) {
+		const relTarget = relative(resolvedBoundary, resolvedTarget)
+			.split(sep)
+			.filter((seg) => seg !== "");
+		let cursor = resolvedBoundary;
+		let lastStat: ReturnType<typeof lstatSync> = boundaryStat;
+		for (const seg of relTarget) {
+			cursor = join(cursor, seg);
+			let segStat: ReturnType<typeof lstatSync> | undefined;
+			try {
+				segStat = lstatIfExists(cursor);
+			} catch {
+				throw new WorkspaceMaterializationError(
+					relPath,
+					`Unable to inspect workspace directory: ${cursor}`,
+				);
+			}
+			if (segStat === undefined) return { kind: "missing" };
+			if (segStat.isSymbolicLink() || !segStat.isDirectory()) {
+				throw new WorkspaceMaterializationError(
+					relPath,
+					`Refusing to traverse symlink or non-directory root: ${cursor}`,
+				);
+			}
+			lastStat = segStat;
+		}
+		targetStat = lastStat;
+		canonicalTarget = realpathSync(resolvedTarget);
+		if (!withinStrictPath(canonicalBoundary, canonicalTarget)) {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Workspace target directory escaped root: ${resolvedTarget}`,
+			);
+		}
+	} else {
+		let extStat: ReturnType<typeof lstatSync> | undefined;
+		try {
+			extStat = lstatIfExists(resolvedTarget);
+		} catch {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Unable to inspect target directory: ${resolvedTarget}`,
+			);
+		}
+		if (extStat === undefined) return { kind: "missing" };
+		if (extStat.isSymbolicLink() || !extStat.isDirectory()) {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Refusing to traverse unsafe target directory: ${resolvedTarget}`,
+			);
+		}
+		targetStat = extStat;
+		canonicalTarget = realpathSync(resolvedTarget);
+	}
+
+	const segments = parsed.data.split("/");
+	const leaf = segments[segments.length - 1];
+	if (leaf === undefined || leaf === "") {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Unsafe workspace path: ${relPath}`,
+		);
+	}
+	const parents = segments.slice(0, -1);
+	let currentDir = canonicalTarget;
+	let currentDirStat = targetStat;
+	for (const segment of parents) {
+		const nextDir = join(currentDir, segment);
+		let stat: ReturnType<typeof lstatSync> | undefined;
+		try {
+			stat = lstatIfExists(nextDir);
+		} catch {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Unable to inspect workspace directory along "${relPath}".`,
+			);
+		}
+		if (stat === undefined) return { kind: "missing" };
+		if (stat.isSymbolicLink() || !stat.isDirectory()) {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Refusing to traverse symlink or non-directory along "${relPath}".`,
+			);
+		}
+		const canonicalNext = realpathSync(nextDir);
+		if (!withinStrictPath(canonicalTarget, canonicalNext)) {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Workspace directory escaped root along "${relPath}".`,
+			);
+		}
+		currentDir = canonicalNext;
+		currentDirStat = stat;
+	}
+
+	const finalPath = join(currentDir, leaf);
+	let leafStat: ReturnType<typeof lstatSync> | undefined;
+	try {
+		leafStat = lstatIfExists(finalPath);
+	} catch {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Unable to inspect workspace file "${relPath}".`,
+		);
+	}
+	if (leafStat === undefined) return { kind: "missing" };
+	if (leafStat.isSymbolicLink() || !leafStat.isFile()) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Refusing to access symlink or non-file at "${relPath}".`,
+		);
+	}
+	return {
+		kind: "ok",
+		resolvedBoundary,
+		boundaryStat,
+		canonicalBoundary,
+		resolvedTarget,
+		targetStat,
+		canonicalTarget,
+		currentDir,
+		currentDirStat,
+		finalPath,
+		leafStat,
+	};
+};
+
+const recheckDirectoryChain = (
+	chain: Extract<ExistingTargetChain, { kind: "ok" }>,
+	relPath: string,
+) => {
+	const recheckBoundary = lstatIfExists(chain.resolvedBoundary);
+	if (
+		recheckBoundary === undefined ||
+		recheckBoundary.isSymbolicLink() ||
+		!recheckBoundary.isDirectory() ||
+		recheckBoundary.dev !== chain.boundaryStat.dev ||
+		recheckBoundary.ino !== chain.boundaryStat.ino ||
+		realpathSync(chain.resolvedBoundary) !== chain.canonicalBoundary
+	) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Workspace root changed while accessing "${relPath}".`,
+		);
+	}
+	const recheckTarget = lstatIfExists(chain.resolvedTarget);
+	if (
+		recheckTarget === undefined ||
+		recheckTarget.isSymbolicLink() ||
+		!recheckTarget.isDirectory() ||
+		recheckTarget.dev !== chain.targetStat.dev ||
+		recheckTarget.ino !== chain.targetStat.ino ||
+		realpathSync(chain.resolvedTarget) !== chain.canonicalTarget
+	) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Workspace target root changed while accessing "${relPath}".`,
+		);
+	}
+	const recheckDir = lstatIfExists(chain.currentDir);
+	if (
+		recheckDir === undefined ||
+		recheckDir.isSymbolicLink() ||
+		!recheckDir.isDirectory() ||
+		recheckDir.dev !== chain.currentDirStat.dev ||
+		recheckDir.ino !== chain.currentDirStat.ino ||
+		(chain.currentDir !== chain.canonicalTarget &&
+			!withinStrictPath(chain.canonicalTarget, realpathSync(chain.currentDir)))
+	) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Workspace parent directory changed while accessing "${relPath}".`,
+		);
+	}
+};
+
+const readSnapshotFromPath = (
+	finalPath: string,
+	maxBytes: number,
+	relPath: string,
+): RegularFileSnapshot | undefined => {
+	let fd: number;
+	try {
+		fd = openSync(finalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		if (code === "ENOENT") return undefined;
+		if (code === "ELOOP") {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Refusing to follow symlink at "${relPath}".`,
+			);
+		}
+		return undefined;
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > maxBytes) return undefined;
+		const chunks: Buffer[] = [];
+		const buf = Buffer.allocUnsafe(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const read = readSync(fd, buf, 0, buf.length, null);
+			if (read === 0) break;
+			total += read;
+			if (total > maxBytes) return undefined;
+			chunks.push(Buffer.from(buf.subarray(0, read)));
+		}
+		const bytes = Buffer.concat(chunks, total);
+		const sha256 = Sha256.parse(
+			createHash("sha256").update(bytes).digest("hex"),
+		);
+		return {
+			bytes,
+			sha256,
+			dev: stat.dev,
+			ino: stat.ino,
+			mtimeMs: stat.mtimeMs,
+			size: bytes.byteLength,
+		};
+	} finally {
+		closeSync(fd);
+	}
+};
+
+export const readWorkspaceFileSnapshot = ({
+	boundaryRoot,
+	targetRoot,
+	relPath,
+	maxBytes = artifactLimits.maxBytes,
+}: {
+	boundaryRoot: string;
+	targetRoot: string;
+	relPath: string;
+	maxBytes?: number;
+}): RegularFileSnapshot | undefined => {
+	const chain = validateExistingTargetChain({
+		boundaryRoot,
+		targetRoot,
+		relPath,
+	});
+	if (chain.kind === "missing") return undefined;
+	const snapshot = readSnapshotFromPath(chain.finalPath, maxBytes, relPath);
+	recheckDirectoryChain(chain, relPath);
+	return snapshot;
+};
+
+export const deleteWorkspaceFileIfUnchanged = ({
+	boundaryRoot,
+	targetRoot,
+	relPath,
+	expected,
+	maxBytes = artifactLimits.maxBytes,
+}: {
+	boundaryRoot: string;
+	targetRoot: string;
+	relPath: string;
+	expected: RegularFileSnapshot;
+	maxBytes?: number;
+}): boolean => {
+	const chain = validateExistingTargetChain({
+		boundaryRoot,
+		targetRoot,
+		relPath,
+	});
+	if (chain.kind === "missing") return false;
+	const after = readSnapshotFromPath(chain.finalPath, maxBytes, relPath);
+	if (!sameRegularFileSnapshot(expected, after)) return false;
+	recheckDirectoryChain(chain, relPath);
+	const recheckLeaf = lstatIfExists(chain.finalPath);
+	if (recheckLeaf === undefined) return false;
+	if (recheckLeaf.isSymbolicLink() || !recheckLeaf.isFile()) {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Refusing to delete symlink or non-file at "${relPath}".`,
+		);
+	}
+	if (recheckLeaf.dev !== expected.dev || recheckLeaf.ino !== expected.ino) {
+		return false;
+	}
+	try {
+		unlinkSync(chain.finalPath);
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		if (code === "ENOENT") return false;
+		throw error;
+	}
+	// Safely prune empty parent directories strictly inside canonicalTarget.
+	let dir = chain.currentDir;
+	while (withinStrictPath(chain.canonicalTarget, dir)) {
+		try {
+			const stat = lstatIfExists(dir);
+			if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) {
+				break;
+			}
+			if (!withinStrictPath(chain.canonicalTarget, realpathSync(dir))) {
+				break;
+			}
+			if (readdirSync(dir).length > 0) break;
+			rmdirSync(dir);
+		} catch {
+			break;
+		}
+		dir = dirname(dir);
+	}
+	return true;
+};
+
+export const setWorkspaceFileExecutable = ({
+	boundaryRoot,
+	targetRoot,
+	relPath,
+	executable,
+	modePolicy,
+}: {
+	boundaryRoot: string;
+	targetRoot: string;
+	relPath: string;
+	executable: boolean;
+	modePolicy: "private" | "user";
+}): void => {
+	if (process.platform === "win32") return;
+	const chain = validateExistingTargetChain({
+		boundaryRoot,
+		targetRoot,
+		relPath,
+	});
+	if (chain.kind === "missing") {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Workspace target not found: ${relPath}`,
+		);
+	}
+	let fd: number;
+	try {
+		fd = openSync(
+			chain.finalPath,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+		);
+	} catch {
+		throw new WorkspaceMaterializationError(
+			relPath,
+			`Refusing to follow symlink at "${relPath}".`,
+		);
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile()) {
+			throw new WorkspaceMaterializationError(
+				relPath,
+				`Workspace target is not a regular file: ${relPath}`,
+			);
+		}
+		recheckDirectoryChain(chain, relPath);
+		const mode = stat.mode & 0o777;
+		const nextMode =
+			modePolicy === "private"
+				? executable
+					? 0o700
+					: 0o600
+				: executable
+					? mode | ((mode & 0o444) >> 2) | 0o100
+					: mode & ~0o111;
+		if (nextMode !== mode) {
+			fchmodSync(fd, nextMode);
+		}
+	} finally {
+		closeSync(fd);
 	}
 };

@@ -1,17 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
-	closeSync,
-	constants,
 	existsSync,
-	fchmodSync,
-	fstatSync,
 	lstatSync,
 	mkdirSync,
-	openSync,
 	readdirSync,
-	readFileSync,
-	readSync,
 	rmdirSync,
 	rmSync,
 } from "node:fs";
@@ -40,13 +33,17 @@ import {
 	type WorkspaceFileEntry,
 } from "../../packages/contract/src/workspaces.ts";
 import {
+	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
 	materializeWorkspaceFile,
+	type RegularFileSnapshot,
+	readWorkspaceFileSnapshot,
 	resolveArtifactStagingPaths,
 	scanOutboxFilesChecked,
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
+	setWorkspaceFileExecutable,
 	WorkspaceMaterializationError,
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
@@ -153,70 +150,6 @@ const assertSyncNotAborted = (signal?: AbortSignal) => {
 
 const sha256OfBytes = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
-
-type RegularFileSnapshot = {
-	bytes: Uint8Array;
-	sha256: Sha256;
-	dev: number;
-	ino: number;
-	mtimeMs: number;
-	size: number;
-};
-
-const readRegularFileSnapshot = (
-	absPath: string,
-	maxBytes: number,
-): RegularFileSnapshot | undefined => {
-	let fd: number;
-	try {
-		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		return undefined;
-	}
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > maxBytes) return undefined;
-		const chunks: Buffer[] = [];
-		const buffer = Buffer.allocUnsafe(64 * 1024);
-		let total = 0;
-		for (;;) {
-			const read = readSync(fd, buffer, 0, buffer.length, null);
-			if (read === 0) break;
-			total += read;
-			if (total > maxBytes) return undefined;
-			chunks.push(Buffer.from(buffer.subarray(0, read)));
-		}
-		const bytes = Buffer.concat(chunks, total);
-		return {
-			bytes,
-			sha256: sha256OfBytes(bytes),
-			dev: stat.dev,
-			ino: stat.ino,
-			mtimeMs: stat.mtimeMs,
-			size: bytes.byteLength,
-		};
-	} catch {
-		return undefined;
-	} finally {
-		closeSync(fd);
-	}
-};
-
-const sameFileSnapshot = (
-	before: RegularFileSnapshot,
-	after: RegularFileSnapshot | undefined,
-): boolean =>
-	after !== undefined &&
-	after.dev === before.dev &&
-	after.ino === before.ino &&
-	after.mtimeMs === before.mtimeMs &&
-	after.size === before.size &&
-	after.sha256 === before.sha256;
-
-const readRegularFileBytes = (
-	absPath: string,
-	maxBytes: number,
-): Uint8Array | undefined => readRegularFileSnapshot(absPath, maxBytes)?.bytes;
 
 const serverWorkspaceLocks = new Map<string, Promise<void>>();
 const heldServerWorkspaceLocks = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -409,20 +342,18 @@ const SyncedManifestState = z.object({
 	paths: z.array(ArtifactName),
 });
 
-const syncedManifestFile = (executionWs: ExecutionWorkspace) =>
-	join(executionWs.scratchDir, "synced-manifest.json");
-
 const readSyncedManifest = (
 	executionWs: ExecutionWorkspace,
 ): z.infer<typeof SyncedManifestState> | undefined => {
 	try {
-		const dirStat = lstatSync(resolve(executionWs.scratchDir));
-		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return undefined;
-		const file = syncedManifestFile(executionWs);
-		const fileStat = lstatSync(file);
-		if (fileStat.isSymbolicLink() || !fileStat.isFile()) return undefined;
+		const snapshot = readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.scratchDir,
+			relPath: "synced-manifest.json",
+		});
+		if (snapshot === undefined) return undefined;
 		const parsed = SyncedManifestState.safeParse(
-			JSON.parse(readFileSync(file, "utf8")),
+			JSON.parse(new TextDecoder().decode(snapshot.bytes)),
 		);
 		return parsed.success ? parsed.data : undefined;
 	} catch {
@@ -482,26 +413,66 @@ const writeFileWithinServerWorkspace = (
 	}
 };
 
+const readFileWithinServerWorkspace = (
+	executionWs: ExecutionWorkspace,
+	targetRoot: string,
+	relPath: ArtifactName,
+): RegularFileSnapshot | undefined => {
+	try {
+		return readWorkspaceFileSnapshot({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot,
+			relPath,
+			maxBytes: artifactLimits.maxBytes,
+		});
+	} catch (error) {
+		if (error instanceof WorkspaceMaterializationError) {
+			throw new WorkspaceUnsafeDestinationError(relPath);
+		}
+		throw error;
+	}
+};
+
+const deleteFileWithinServerWorkspaceIfUnchanged = (
+	executionWs: ExecutionWorkspace,
+	targetRoot: string,
+	relPath: ArtifactName,
+	expected: RegularFileSnapshot,
+): boolean => {
+	try {
+		return deleteWorkspaceFileIfUnchanged({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot,
+			relPath,
+			expected,
+			maxBytes: artifactLimits.maxBytes,
+		});
+	} catch (error) {
+		if (error instanceof WorkspaceMaterializationError) {
+			throw new WorkspaceUnsafeDestinationError(relPath);
+		}
+		throw error;
+	}
+};
+
 const applyExecutableBit = (
-	filePath: string,
+	executionWs: ExecutionWorkspace,
 	executable: boolean,
 	relPath: ArtifactName,
 ) => {
-	if (process.platform === "win32") return;
-	let fd: number;
 	try {
-		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch {
-		throw new WorkspaceUnsafeDestinationError(relPath);
-	}
-	try {
-		const stat = fstatSync(fd);
-		if (!stat.isFile()) {
+		setWorkspaceFileExecutable({
+			boundaryRoot: executionWs.rootPath,
+			targetRoot: executionWs.rootPath,
+			relPath,
+			executable,
+			modePolicy: "private",
+		});
+	} catch (error) {
+		if (error instanceof WorkspaceMaterializationError) {
 			throw new WorkspaceUnsafeDestinationError(relPath);
 		}
-		fchmodSync(fd, executable ? 0o700 : 0o600);
-	} finally {
-		closeSync(fd);
+		throw error;
 	}
 };
 
@@ -725,11 +696,7 @@ export const pullServerWorkspace = async ({
 				const wantExecutable = entry.executable === true;
 				if (existing !== undefined && existing.sha256 === entry.sha256) {
 					if (existing.executable !== wantExecutable) {
-						const dest = safePathWithin(executionWs.rootPath, entry.path);
-						if (dest === undefined) {
-							throw new WorkspaceUnsafeDestinationError(entry.path);
-						}
-						applyExecutableBit(dest, wantExecutable, entry.path);
+						applyExecutableBit(executionWs, wantExecutable, entry.path);
 					}
 					continue;
 				}
@@ -901,9 +868,10 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			const outboxFiles = scannedOutbox.files;
 			for (const file of outboxFiles) {
 				assertSyncNotAborted(signal);
-				const before = readRegularFileSnapshot(
-					file.absPath,
-					artifactLimits.maxBytes,
+				const before = readFileWithinServerWorkspace(
+					executionWs,
+					executionWs.outboxPath,
+					file.path,
 				);
 				if (before === undefined) continue;
 				const idempotencyKey =
@@ -931,14 +899,12 @@ export const publishOutboxAndPushServerWorkspace = async ({
 				});
 				published.push(artifact);
 				if (!signal?.aborted) {
-					const after = readRegularFileSnapshot(
-						file.absPath,
-						artifactLimits.maxBytes,
+					deleteFileWithinServerWorkspaceIfUnchanged(
+						executionWs,
+						executionWs.outboxPath,
+						file.path,
+						before,
 					);
-					if (sameFileSnapshot(before, after)) {
-						rmSync(file.absPath, { force: true });
-						pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
-					}
 				}
 			}
 		}
@@ -968,20 +934,21 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			for (const file of localFiles) {
 				assertSyncNotAborted(signal);
 				if (knownShas.has(file.sha256)) continue;
-				const bytes = readRegularFileBytes(
-					file.absPath,
-					artifactLimits.maxBytes,
+				const snapshot = readFileWithinServerWorkspace(
+					executionWs,
+					executionWs.rootPath,
+					file.path,
 				);
 				if (
-					bytes === undefined ||
-					bytes.byteLength !== file.bytes ||
-					sha256OfBytes(bytes) !== file.sha256
+					snapshot === undefined ||
+					snapshot.size !== file.bytes ||
+					snapshot.sha256 !== file.sha256
 				) {
 					throw new WorkspaceFileChangedError(file.path);
 				}
 				await objectStore.putObject(
 					objectStore.workspaceBlobKey(current.id, file.sha256),
-					bytes,
+					snapshot.bytes,
 					file.mediaType,
 				);
 				assertSyncNotAborted(signal);

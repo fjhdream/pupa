@@ -2512,3 +2512,170 @@ test("stageRoomArtifacts and pullRemoteDesk revalidate directories after awaited
 	);
 	assert.equal(readFileSync(victimPath, "utf8"), "untouched-external");
 });
+
+test("publishOutboxArtifacts and pushRemoteDesk revalidate parent directories after awaited uploads against symlink swaps", async () => {
+	const workspaceId = newId.workspace();
+	const base = tempDir();
+	const outsideDir = join(base, "outside");
+	mkdirSync(outsideDir, { recursive: true });
+	const secretPath = join(outsideDir, "secret.txt");
+	writeFileSync(secretPath, "top-secret-outside");
+
+	// Case 1: outbox/sub is swapped to outsideDir during upload of outbox/a.txt.
+	const ws1 = ensureExecutionWorkspace(
+		executionWorkspace({
+			id: workspaceId,
+			rootPath: join(base, "ws-outbox-1"),
+		}),
+	);
+	mkdirSync(join(ws1.outboxPath, "sub"), { recursive: true });
+	writeFileSync(join(ws1.outboxPath, "a.txt"), "first-artifact");
+	writeFileSync(join(ws1.outboxPath, "sub", "secret.txt"), "local-placeholder");
+
+	const uploadedNames: string[] = [];
+	const uploadedBodies: string[] = [];
+	await assert.rejects(
+		publishOutboxArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws1,
+			fetch: async (_input, init) => {
+				const headers = new Headers(init?.headers);
+				const name = decodeURIComponent(headers.get(artifactNameHeader) ?? "");
+				const body = Buffer.from(
+					init?.body instanceof Uint8Array
+						? init.body
+						: new Uint8Array(await new Response(init?.body).arrayBuffer()),
+				).toString("utf8");
+				uploadedNames.push(name);
+				uploadedBodies.push(body);
+				if (name === "a.txt") {
+					rmSync(join(ws1.outboxPath, "sub"), { recursive: true, force: true });
+					symlinkSync(outsideDir, join(ws1.outboxPath, "sub"));
+				}
+				return Response.json(
+					{
+						artifact: {
+							id: newId.artifact(),
+							lineageKey: name,
+							name,
+							version: 1,
+							parentArtifactId: null,
+							source: {
+								kind: "file",
+								mediaType: "text/plain",
+								bytes: Buffer.byteLength(body),
+								sha256: sha256(body),
+							},
+							createdBy: newId.member(),
+							runId: null,
+							workspaceId,
+						},
+					},
+					{ status: 201 },
+				);
+			},
+		}),
+		WorkspaceMaterializationError,
+	);
+	assert.deepEqual(uploadedNames, ["a.txt"]);
+	assert.deepEqual(uploadedBodies, ["first-artifact"]);
+	assert.equal(readFileSync(secretPath, "utf8"), "top-secret-outside");
+
+	// Case 2: outbox/sub is swapped to outsideDir during upload of sub/secret.txt itself
+	// (protecting post-upload cleanup from deleting outsideDir/secret.txt).
+	const ws2 = ensureExecutionWorkspace(
+		executionWorkspace({
+			id: workspaceId,
+			rootPath: join(base, "ws-outbox-2"),
+		}),
+	);
+	mkdirSync(join(ws2.outboxPath, "sub"), { recursive: true });
+	writeFileSync(
+		join(ws2.outboxPath, "sub", "secret.txt"),
+		"top-secret-outside",
+	);
+	await assert.rejects(
+		publishOutboxArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws2,
+			fetch: async (_input, init) => {
+				const headers = new Headers(init?.headers);
+				const name = decodeURIComponent(headers.get(artifactNameHeader) ?? "");
+				rmSync(join(ws2.outboxPath, "sub"), { recursive: true, force: true });
+				symlinkSync(outsideDir, join(ws2.outboxPath, "sub"));
+				return Response.json(
+					{
+						artifact: {
+							id: newId.artifact(),
+							lineageKey: name,
+							name,
+							version: 1,
+							parentArtifactId: null,
+							source: {
+								kind: "file",
+								mediaType: "text/plain",
+								bytes: 18,
+								sha256: sha256("top-secret-outside"),
+							},
+							createdBy: newId.member(),
+							runId: null,
+							workspaceId,
+						},
+					},
+					{ status: 201 },
+				);
+			},
+		}),
+		WorkspaceMaterializationError,
+	);
+	assert.equal(readFileSync(secretPath, "utf8"), "top-secret-outside");
+
+	// Case 3: desk parent dir sub/ is swapped to outsideDir during pushRemoteDesk blob upload.
+	const ws3 = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(base, "ws-desk-3") }),
+	);
+	mkdirSync(join(ws3.rootPath, "sub"), { recursive: true });
+	writeFileSync(join(ws3.rootPath, "a.txt"), "desk-first");
+	writeFileSync(join(ws3.rootPath, "sub", "secret.txt"), "top-secret-outside");
+	let blobUploads = 0;
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws3,
+			fetch: async (input, init) => {
+				const url = new URL(String(input));
+				const method = init?.method ?? "GET";
+				if (
+					url.pathname === machinePaths.workspaceManifest(workspaceId) &&
+					method === "GET"
+				) {
+					return Response.json({
+						workspaceId,
+						revision: 0,
+						files: [],
+						updatedAt: "2026-04-01T00:00:00.000Z",
+					} satisfies WorkspaceManifest);
+				}
+				if (method === "PUT") {
+					blobUploads += 1;
+					rmSync(join(ws3.rootPath, "sub"), { recursive: true, force: true });
+					symlinkSync(outsideDir, join(ws3.rootPath, "sub"));
+					return Response.json(
+						{ sha256: url.pathname.split("/").pop() ?? "", bytes: 10 },
+						{ status: 201 },
+					);
+				}
+				return new Response(null, { status: 404 });
+			},
+		}),
+		WorkspaceMaterializationError,
+	);
+	assert.equal(blobUploads, 1);
+	assert.equal(readFileSync(secretPath, "utf8"), "top-secret-outside");
+});
