@@ -282,6 +282,29 @@ test("the hook does not run a node placed in the agent scratch directory", () =>
 		});
 		assert.equal(selected.executable, realpathSync(join(outside, "node")));
 		assert.equal(selected.electron, false);
+
+		const customScratch = mkdtempSync(join(tmpdir(), "pupa-custom-scratch-"));
+		const customBin = join(customScratch, "bin");
+		mkdirSync(customBin, { recursive: true });
+		writeFileSync(join(customBin, "node"), "");
+		chmodSync(join(customBin, "node"), 0o755);
+		try {
+			const selectedCustom = selectHookExecutable({
+				execPath,
+				workspace,
+				scratchDir: customScratch,
+				env: { PATH: `${customBin}${delimiter}${outside}` },
+				runtimeDir: runtime,
+				electron: true,
+			});
+			assert.equal(
+				selectedCustom.executable,
+				realpathSync(join(outside, "node")),
+			);
+			assert.equal(selectedCustom.electron, false);
+		} finally {
+			rmSync(customScratch, { recursive: true, force: true });
+		}
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });

@@ -155,8 +155,7 @@ const copiedTables = [
 	},
 	{
 		name: "deliveries",
-		columns:
-			"id, title, brief, workspace_dir, owner_id, created_at, org_id, row_id",
+		columns: "id, title, brief, owner_id, created_at, org_id, row_id",
 		identity: true,
 	},
 	{
@@ -183,7 +182,7 @@ const copiedTables = [
 	{
 		name: "machines",
 		columns:
-			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry",
+			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id, connection_id, contract_version, programs_json, mounts_json, grace_until, intentional_stop, hurry",
 		identity: true,
 	},
 	{
@@ -224,6 +223,24 @@ const copiedTables = [
 		columns:
 			"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at, row_id",
 		identity: true,
+	},
+	{
+		name: "workspaces",
+		columns:
+			"id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name, sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at",
+		identity: false,
+	},
+	{
+		name: "workspace_syncs",
+		columns:
+			"id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at",
+		identity: false,
+	},
+	{
+		name: "room_artifacts",
+		columns:
+			"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at",
+		identity: false,
 	},
 ] as const;
 

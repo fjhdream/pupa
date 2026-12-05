@@ -37,7 +37,6 @@ import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken, type Passwords } from "../auth.ts";
 import type { Callers } from "../callers.ts";
 import {
-	deliveryAsSeenBy,
 	type InviteState,
 	inviteStateFor,
 	joinOrg,
@@ -171,12 +170,7 @@ export const orgRoutes = (
 			const deliveries = may("readEveryOrgDelivery", caller)
 				? await store.deliveriesInOrg(org.id)
 				: await store.deliveriesInOrgFor(org.id, user.id);
-			const seesWorkspaces = may("chooseServerWorkspace", caller);
-			return c.json({
-				deliveries: deliveries.map((delivery) =>
-					deliveryAsSeenBy(seesWorkspaces, delivery),
-				),
-			} satisfies z.infer<typeof DeliveryList>);
+			return c.json({ deliveries } satisfies z.infer<typeof DeliveryList>);
 		}),
 	);
 
@@ -186,14 +180,8 @@ export const orgRoutes = (
 		withBody(
 			inOrg("createOrgDelivery"),
 			CreateDeliveryRequest,
-			async (c, body, { user, org, caller }) =>
-				answerCreated(
-					c,
-					await rooms.create(user, body, {
-						id: org.id,
-						mayChooseWorkspace: may("chooseServerWorkspace", caller),
-					}),
-				),
+			async (c, body, { user, org }) =>
+				answerCreated(c, await rooms.create(user, body, { id: org.id })),
 		),
 	);
 

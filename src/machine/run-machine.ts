@@ -8,6 +8,8 @@ import {
 	type MachineConnectionId,
 	newId,
 	type RunId,
+	type WorkspaceId,
+	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import {
@@ -17,9 +19,9 @@ import {
 	MachinePullResponse,
 	type MachineResultRequest,
 	type MachineStepsRequest,
+	type MachineSyncTask,
 	type MachineToken,
 	machinePaths,
-	WorkspaceProbeWaitReply,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import { offersThinking } from "../../packages/contract/src/thinking.ts";
@@ -27,17 +29,35 @@ import {
 	contractHeader,
 	contractVersion,
 } from "../../packages/contract/src/version.ts";
+import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
 import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
 import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { stopRememberedChildren } from "../runtime/runners/command.ts";
+import { workspaceScrubber } from "../runtime/runners/scrub.ts";
 import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
-import { directoryReport } from "../runtime/workspace-path.ts";
+import {
+	ensureExecutionWorkspace,
+	parseSyncDirective,
+	scanWorkspaceFiles,
+} from "../runtime/workspace.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
+import {
+	type DeclaredMount,
+	executeSyncTask,
+	fetchLatestArtifacts,
+	publishOutboxArtifacts,
+	pullRemoteDesk,
+	pushRemoteDesk,
+	resolveExecutionWorkspace,
+	sameLocalFiles,
+	stageRoomArtifacts,
+	WorkspaceSyncHttpError,
+} from "./workspace-sync.ts";
 
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
@@ -54,7 +74,8 @@ const cutNotice = `\n\n[Cut here. A machine sends at most ${maxResultTextBytes /
 export type MachineOptions = {
 	serverUrl: string;
 	token: MachineToken;
-	workspaceDir: string;
+	workspacesRoot: string;
+	mounts?: readonly DeclaredMount[];
 	runners: Runners;
 	log: Logger;
 	signal: AbortSignal;
@@ -252,7 +273,8 @@ const createStepSender = (
 export const runMachine = async ({
 	serverUrl,
 	token,
-	workspaceDir,
+	workspacesRoot,
+	mounts = [],
 	runners,
 	log,
 	signal,
@@ -262,14 +284,23 @@ export const runMachine = async ({
 	maxJobs = defaultMaxJobs,
 	childrenDir,
 }: MachineOptions): Promise<void> => {
+	const wireMounts: MachineMount[] = mounts.map(({ name, label }) => ({
+		name,
+		label,
+	}));
 	const check =
 		probe ??
 		((stop: AbortSignal) =>
-			probePrograms(stop, runProbeCommand, { workspaceDir }));
+			probePrograms(stop, runProbeCommand, {
+				workspacesRoot,
+				blockedRoots: mounts.map((mount) => mount.rootPath),
+			}));
 	stopRememberedChildren(childrenDir);
 	const authorization = `Bearer ${token}`;
 	const versioned = { [contractHeader]: String(contractVersion.machine) };
 	const jobs = new Map<RunId, TrackedJob>();
+	const workspaceLocks = new Map<WorkspaceId, Promise<void>>();
+	const activeSyncs = new Set<WorkspaceSyncId>();
 	const settling = new Set<Promise<void>>();
 	const fatalStop = new AbortController();
 	if (signal.aborted) {
@@ -457,6 +488,54 @@ export const runMachine = async ({
 		}
 	};
 
+	const withWorkspaceLock = async <T>(
+		workspaceId: WorkspaceId,
+		work: () => Promise<T>,
+	): Promise<T> => {
+		const previous = workspaceLocks.get(workspaceId) ?? Promise.resolve();
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const tail = previous.then(() => gate);
+		workspaceLocks.set(workspaceId, tail);
+		await previous;
+		try {
+			return await work();
+		} finally {
+			release();
+			if (workspaceLocks.get(workspaceId) === tail) {
+				workspaceLocks.delete(workspaceId);
+			}
+		}
+	};
+
+	const isRetryableSyncError = (error: unknown): boolean => {
+		if (error instanceof WorkspaceSyncHttpError) return error.retryable;
+		return error instanceof TypeError;
+	};
+
+	const withSyncRetry = async <T>(
+		work: () => Promise<T>,
+		stop: AbortSignal,
+	): Promise<T> => {
+		for (const delayMs of [...retryDelaysMs, undefined]) {
+			try {
+				return await work();
+			} catch (error) {
+				if (
+					stop.aborted ||
+					delayMs === undefined ||
+					!isRetryableSyncError(error)
+				) {
+					throw error;
+				}
+				await sleep(delayMs, undefined, { signal: stop }).catch(() => {});
+			}
+		}
+		throw new Error("Workspace sync retry exhausted.");
+	};
+
 	const runJob = async (
 		job: MachineJob,
 		jobSignal: AbortSignal,
@@ -501,6 +580,32 @@ export const runMachine = async ({
 			);
 			return;
 		}
+		const resolved = resolveExecutionWorkspace({
+			workspaceId: job.workspace.id,
+			backing: job.workspace.backing,
+			workspacesRoot,
+			mounts,
+		});
+		if (!resolved.ok) {
+			log.error("machine.workspace_unavailable", {
+				runId: job.runId,
+				workspaceId: job.workspace.id,
+				detail: resolved.detail,
+			});
+			await settle(
+				job.runId,
+				job.epoch,
+				failure(resolved.detail, job.epoch),
+				dropConnection,
+				settleSignal,
+			);
+			return;
+		}
+		const executionWs = resolved.workspace;
+		const scrubWorkspace = workspaceScrubber([
+			executionWs.rootPath,
+			...executionWs.redactRoots,
+		]);
 		const images = job.images ?? [];
 		let stagedDir: string | undefined;
 		try {
@@ -532,36 +637,196 @@ export const runMachine = async ({
 				staged = stageImageFiles(files);
 				stagedDir = staged?.dir;
 			}
-			const result = await hidingWorkspace(runner)(
-				{
-					prompt: job.prompt,
-					systemPrompt: job.systemPrompt,
-					workspaceDir: job.workspaceDir,
-					model: job.agent.model,
-					permissions: runPermissions(job.agent),
-					...(offersThinking(job.agent.runner) &&
-					job.agent.thinking?.runner === job.agent.runner
-						? { thinking: job.agent.thinking }
-						: {}),
-					signal: jobSignal,
-					...(staged === undefined ? {} : { images: staged.images }),
+			const result = await withWorkspaceLock(
+				job.workspace.id,
+				async (): Promise<MachineResultRequest | undefined> => {
+					if (jobSignal.aborted) return undefined;
+					let beforeDesk: ReturnType<typeof scanWorkspaceFiles> | undefined;
+					try {
+						ensureExecutionWorkspace(executionWs);
+						if (job.workspace.pullBeforeRun) {
+							if (job.workspace.backing.kind === "remote-desk") {
+								await withSyncRetry(
+									() =>
+										pullRemoteDesk({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											executionWs,
+											signal: jobSignal,
+										}),
+									jobSignal,
+								);
+								beforeDesk = scanWorkspaceFiles(executionWs.rootPath);
+							}
+							await withSyncRetry(
+								() =>
+									stageRoomArtifacts({
+										serverUrl,
+										token,
+										workspaceId: job.workspace.id,
+										artifacts: job.workspace.artifacts,
+										executionWs,
+										signal: jobSignal,
+									}),
+								jobSignal,
+							);
+						}
+					} catch (error) {
+						if (jobSignal.aborted) return undefined;
+						const detail = scrubWorkspace(
+							error instanceof Error ? error.message : String(error),
+						);
+						log.error("machine.workspace_sync_failed", {
+							runId: job.runId,
+							workspaceId: job.workspace.id,
+							phase: "pre-run",
+							error: detail,
+						});
+						return failure(`工作区同步失败：${detail}`, job.epoch);
+					}
+					if (jobSignal.aborted) return undefined;
+					let runResult: MachineResultRequest = await hidingWorkspace(runner)(
+						{
+							prompt: job.prompt,
+							systemPrompt: job.systemPrompt,
+							workspace: executionWs,
+							model: job.agent.model,
+							permissions: runPermissions(job.agent),
+							...(offersThinking(job.agent.runner) &&
+							job.agent.thinking?.runner === job.agent.runner
+								? { thinking: job.agent.thinking }
+								: {}),
+							signal: jobSignal,
+							...(staged === undefined ? {} : { images: staged.images }),
+						},
+						(step) => {
+							if (!jobSignal.aborted) steps.push(step);
+						},
+					).then(
+						({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
+						(error: unknown): MachineResultRequest => ({
+							kind: "failed",
+							failure: runnerFailureOf(error),
+						}),
+					);
+					if (runResult.kind === "replied" && !jobSignal.aborted) {
+						const { directive } = parseSyncDirective(runResult.reply);
+						const doPublishOutbox =
+							directive?.publishOutbox ?? job.workspace.pushAfterRun;
+						const doPushDesk =
+							(directive?.pushDesk ?? job.workspace.pushAfterRun) &&
+							job.workspace.backing.kind === "remote-desk";
+						try {
+							if (doPublishOutbox) {
+								await withSyncRetry(
+									() =>
+										publishOutboxArtifacts({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											runId: job.runId,
+											executionWs,
+											signal: jobSignal,
+										}),
+									jobSignal,
+								);
+							}
+							if (doPushDesk) {
+								const deskChanged =
+									directive?.pushDesk === true ||
+									beforeDesk === undefined ||
+									!sameLocalFiles(
+										beforeDesk,
+										scanWorkspaceFiles(executionWs.rootPath),
+									);
+								if (deskChanged) {
+									await withSyncRetry(
+										() =>
+											pushRemoteDesk({
+												serverUrl,
+												token,
+												workspaceId: job.workspace.id,
+												executionWs,
+												expectedRevision: job.workspace.remoteRevision,
+												signal: jobSignal,
+											}),
+										jobSignal,
+									);
+								}
+							}
+							if (
+								directive?.pullDesk === true &&
+								job.workspace.backing.kind === "remote-desk"
+							) {
+								await withSyncRetry(
+									() =>
+										pullRemoteDesk({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											executionWs,
+											signal: jobSignal,
+										}),
+									jobSignal,
+								);
+							}
+							const pullArtifacts = directive?.pullArtifacts;
+							if (pullArtifacts !== undefined) {
+								const latest = await withSyncRetry(
+									() =>
+										fetchLatestArtifacts({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											signal: jobSignal,
+										}),
+									jobSignal,
+								);
+								const selected =
+									pullArtifacts === "latest"
+										? latest
+										: latest.filter((artifact) =>
+												pullArtifacts.includes(artifact.id),
+											);
+								await withSyncRetry(
+									() =>
+										stageRoomArtifacts({
+											serverUrl,
+											token,
+											workspaceId: job.workspace.id,
+											artifacts: selected,
+											executionWs,
+											signal: jobSignal,
+										}),
+									jobSignal,
+								);
+							}
+						} catch (error) {
+							if (!jobSignal.aborted) {
+								const detail = scrubWorkspace(
+									error instanceof Error ? error.message : String(error),
+								);
+								log.error("machine.workspace_sync_failed", {
+									runId: job.runId,
+									workspaceId: job.workspace.id,
+									phase: "post-run",
+									error: detail,
+								});
+								runResult = failure(`工作区同步失败：${detail}`, job.epoch);
+							}
+						}
+					}
+					return runResult;
 				},
-				(step) => {
-					if (!jobSignal.aborted) steps.push(step);
-				},
-			).then(
-				({ reply }): MachineResultRequest => ({ kind: "replied", reply }),
-				(error: unknown): MachineResultRequest => ({
-					kind: "failed",
-					failure: runnerFailureOf(error),
-				}),
 			);
 			await steps.drained();
 			log.info("machine.job_finished", {
 				runId: job.runId,
-				result: jobSignal.aborted ? "aborted" : result.kind,
+				result:
+					jobSignal.aborted || result === undefined ? "aborted" : result.kind,
 			});
-			if (jobSignal.aborted) return;
+			if (jobSignal.aborted || result === undefined) return;
 			exited.add(job.runId);
 			await settle(
 				job.runId,
@@ -578,6 +843,43 @@ export const runMachine = async ({
 	const track = (work: Promise<void>) => {
 		const done = work.finally(() => settling.delete(done));
 		settling.add(done);
+	};
+
+	const startSyncTask = (task: MachineSyncTask) => {
+		if (activeSyncs.has(task.syncId)) return;
+		activeSyncs.add(task.syncId);
+		track(
+			withWorkspaceLock(task.workspaceId, async () => {
+				if (fatalStop.signal.aborted) return;
+				const outcome = await executeSyncTask({
+					serverUrl,
+					token,
+					task,
+					workspacesRoot,
+					mounts,
+					signal: fatalStop.signal,
+				});
+				if (outcome.ok) {
+					log.info("machine.workspace_synced", {
+						syncId: task.syncId,
+						workspaceId: task.workspaceId,
+						direction: task.direction,
+						...(outcome.remoteRevision === undefined
+							? {}
+							: { remoteRevision: outcome.remoteRevision }),
+					});
+				} else if (!fatalStop.signal.aborted) {
+					log.error("machine.workspace_sync_failed", {
+						syncId: task.syncId,
+						workspaceId: task.workspaceId,
+						direction: task.direction,
+						error: outcome.error,
+					});
+				}
+			}).finally(() => {
+				activeSyncs.delete(task.syncId);
+			}),
+		);
 	};
 
 	const startLocalJob = (job: MachineJob) => {
@@ -628,6 +930,7 @@ export const runMachine = async ({
 					...(options.programs === undefined
 						? {}
 						: { programs: options.programs }),
+					mounts: wireMounts,
 					runs,
 				}),
 				redirect: "error",
@@ -705,7 +1008,11 @@ export const runMachine = async ({
 
 		clearLocalGrace();
 		sessionHealthy = true;
-		log.info("machine.connected", { serverUrl, workspaceDir });
+		log.info("machine.connected", {
+			serverUrl,
+			workspacesRoot,
+			mounts: wireMounts.map((mount) => mount.name),
+		});
 
 		let outcome: SessionOutcome = "opened";
 		const currentOutcome = (): SessionOutcome => outcome;
@@ -872,6 +1179,9 @@ export const runMachine = async ({
 				for (const pulledJob of parsed.data.jobs) {
 					startLocalJob(pulledJob);
 				}
+				for (const task of parsed.data.syncTasks) {
+					startSyncTask(task);
+				}
 				return "continue";
 			} catch (error) {
 				if (!stop.aborted) {
@@ -932,98 +1242,8 @@ export const runMachine = async ({
 			}
 		})();
 
-		const workspaceProbeLoop = async () => {
-			const stop = AbortSignal.any([signal, sessionSignal]);
-			while (!stop.aborted) {
-				try {
-					const response = await fetch(
-						new URL(machinePaths.workspaceProbes, serverUrl),
-						{
-							method: "POST",
-							headers: {
-								...versioned,
-								authorization,
-								"content-type": "application/json",
-							},
-							body: JSON.stringify({ waitMs: 4_000 }),
-							redirect: "error",
-							signal: AbortSignal.any([
-								stop,
-								AbortSignal.timeout(postTimeoutMs),
-							]),
-						},
-					);
-					if (response.status === 401) {
-						await response.body?.cancel();
-						if (!stop.aborted) sessionEnding.abort();
-						return;
-					}
-					if (response.status === 426) {
-						await response.body?.cancel();
-						endWith("outdated");
-						return;
-					}
-					if (response.status === 404) {
-						await response.body?.cancel();
-						await sleep(30_000, undefined, { signal: stop }).catch(() => {});
-						continue;
-					}
-					if (!response.ok) {
-						await response.body?.cancel();
-						await sleep(1_000, undefined, { signal: stop }).catch(() => {});
-						continue;
-					}
-					const parsed = WorkspaceProbeWaitReply.safeParse(
-						await readBoundedJson(response),
-					);
-					if (!parsed.success || parsed.data.probe === null) continue;
-					const answered = await fetch(
-						new URL(
-							machinePaths.workspaceProbeReport(parsed.data.probe.id),
-							serverUrl,
-						),
-						{
-							method: "POST",
-							headers: {
-								...versioned,
-								authorization,
-								"content-type": "application/json",
-							},
-							body: JSON.stringify(directoryReport(parsed.data.probe.path)),
-							redirect: "error",
-							signal: AbortSignal.any([
-								stop,
-								AbortSignal.timeout(postTimeoutMs),
-							]),
-						},
-					);
-					await answered.body?.cancel();
-					if (answered.status === 401) {
-						if (!stop.aborted) sessionEnding.abort();
-						return;
-					}
-					if (answered.status === 426) {
-						endWith("outdated");
-						return;
-					}
-				} catch (error) {
-					if (stop.aborted) return;
-					log.error("machine.workspace_probe_failed", {
-						error,
-						cause: causeOf(error),
-					});
-					await sleep(1_000, undefined, { signal: stop }).catch(() => {});
-				}
-			}
-		};
-
 		try {
-			await Promise.all([
-				probeAndReport,
-				heartbeatLoop,
-				pullLoop,
-				workspaceProbeLoop(),
-			]);
+			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
 		} finally {
 			sessionHealthy = false;
 			sessionEnding.abort();

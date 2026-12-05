@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { ContextPatch } from "./context.ts";
 import {
+	ArtifactId,
 	DeliveryId,
 	MachineId,
 	MemberId,
 	MessageId,
 	RunId,
 	UserId,
+	WorkspaceId,
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
 import {
@@ -26,6 +28,15 @@ import {
 	CursorThinking,
 	Thinking,
 } from "./thinking.ts";
+import {
+	AcceptanceStrategy,
+	AgentWorkspace,
+	ArtifactName,
+	MessageSyncOverride,
+	RoomArtifact,
+	SyncMode,
+	WorkspaceBacking,
+} from "./workspaces.ts";
 
 export const Handle = z
 	.string()
@@ -111,6 +122,7 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		host: AgentHost,
 		permissions: ClaudePermissions.default(claudePermissionsDefault),
 		thinking: ClaudeThinking.optional(),
+		workspace: AgentWorkspace.optional(),
 	}),
 	z.object({
 		runner: z.literal("codex"),
@@ -118,6 +130,7 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		host: machineHost,
 		permissions: CodexPermissions.default(codexPermissionsDefault),
 		thinking: CodexThinking.optional(),
+		workspace: AgentWorkspace.optional(),
 	}),
 	z.object({
 		runner: z.literal("cursor"),
@@ -125,6 +138,7 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		host: machineHost,
 		permissions: CursorPermissions.default(cursorPermissionsDefault),
 		thinking: CursorThinking.optional(),
+		workspace: AgentWorkspace.optional(),
 	}),
 	z.object({
 		runner: z.literal("antigravity"),
@@ -132,6 +146,7 @@ export const AgentConfig = z.discriminatedUnion("runner", [
 		host: machineHost,
 		permissions: AntigravityPermissions.default(antigravityPermissionsDefault),
 		thinking: AntigravityThinking.optional(),
+		workspace: AgentWorkspace.optional(),
 	}),
 ]);
 export type AgentConfig = z.infer<typeof AgentConfig>;
@@ -311,6 +326,7 @@ export const EventBody = z.discriminatedUnion("kind", [
 			// Concrete native values at send time. Absent on runs queued
 			// before this field existed.
 			thinking: Thinking.optional(),
+			sync: MessageSyncOverride.optional(),
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),
@@ -351,6 +367,27 @@ export const EventBody = z.discriminatedUnion("kind", [
 		machineName: z.string().min(1).max(60),
 		runIds: z.array(RunId).min(1).max(8),
 		cause: z.enum(["timeout", "revoked"]),
+	}),
+	z.object({
+		kind: z.literal("artifact.published"),
+		artifact: RoomArtifact,
+	}),
+	z.object({
+		kind: z.literal("artifact.accepted"),
+		artifactId: ArtifactId,
+		lineageKey: ArtifactName,
+		acceptedBy: MemberId,
+		strategy: AcceptanceStrategy,
+		note: z.string().trim().max(400).optional(),
+	}),
+	z.object({
+		kind: z.literal("workspace.updated"),
+		workspaceId: WorkspaceId,
+		memberId: MemberId,
+		backing: WorkspaceBacking.optional(),
+		syncMode: SyncMode,
+		remoteRevision: z.number().int().nonnegative().optional(),
+		lastSyncedAt: z.iso.datetime().nullable().optional(),
 	}),
 ]);
 export type EventBody = z.infer<typeof EventBody>;

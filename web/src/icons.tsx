@@ -334,4 +334,26 @@ export const ImageIcon = () => (
 	</Icon>
 );
 
+export const UploadIcon = () => (
+	<Icon>
+		<path d="M8 9.5v-7" />
+		<path d="m5 5.5 3-3 3 3" />
+		<path d="M3.5 13.25h9" />
+	</Icon>
+);
+
+export const FolderIcon = () => (
+	<Icon>
+		<path d="M2.25 4.25a1 1 0 0 1 1-1h3.1l1.4 1.5h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1z" />
+	</Icon>
+);
+
+export const LayersIcon = () => (
+	<Icon>
+		<path d="M8 2.5 13.5 5.5 8 8.5 2.5 5.5z" />
+		<path d="m2.5 8.5 5.5 3 5.5-3" />
+		<path d="m2.5 11.25 5.5 3 5.5-3" />
+	</Icon>
+);
+
 export const Spinner = () => <span className="spinner" aria-hidden="true" />;

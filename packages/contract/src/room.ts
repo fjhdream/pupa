@@ -7,8 +7,23 @@ import type {
 	RunStep,
 	TimelineEvent,
 } from "./events.ts";
-import type { MachineId, MemberId, MessageId, RunId, UserId } from "./ids.ts";
+import type {
+	ArtifactId,
+	MachineId,
+	MemberId,
+	MessageId,
+	RunId,
+	UserId,
+	WorkspaceId,
+} from "./ids.ts";
 import type { Thinking } from "./thinking.ts";
+import type {
+	AcceptanceStrategy,
+	AgentWorkspace,
+	ArtifactName,
+	MessageSyncOverride,
+	RoomArtifact,
+} from "./workspaces.ts";
 
 export type RunStatus =
 	| { kind: "queued" }
@@ -45,12 +60,34 @@ export type Run = {
 	nextBatch: number;
 	status: RunStatus;
 	thinking?: Thinking;
+	sync?: MessageSyncOverride;
+};
+
+export type RoomArtifactRecord = RoomArtifact & {
+	publishedAt: string;
+	seq: number;
+};
+
+export type AcceptedArtifact = {
+	artifactId: ArtifactId;
+	lineageKey: ArtifactName;
+	acceptedBy: MemberId;
+	acceptedAt: string;
+	strategy: AcceptanceStrategy;
+	note?: string;
+};
+
+export type RoomWorkspaceState = AgentWorkspace & {
+	memberId: MemberId;
+	remoteRevision: number;
+	lastSyncedAt: string | null;
 };
 
 export type TimelineItem =
 	| { kind: "joined"; seq: number; at: string; memberId: MemberId }
 	| { kind: "message"; seq: number; at: string; message: Message }
 	| { kind: "run"; seq: number; at: string; runId: RunId }
+	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
 	| {
 			kind: "recovery";
 			seq: number;
@@ -67,6 +104,9 @@ export type RoomState = {
 	items: readonly TimelineItem[];
 	runs: ReadonlyMap<RunId, Run>;
 	context: SharedContext;
+	artifacts: ReadonlyMap<ArtifactId, RoomArtifactRecord>;
+	acceptedArtifacts: ReadonlyMap<ArtifactName, AcceptedArtifact>;
+	workspaces: ReadonlyMap<WorkspaceId, RoomWorkspaceState>;
 };
 
 export const emptyRoom: RoomState = {
@@ -75,6 +115,9 @@ export const emptyRoom: RoomState = {
 	items: [],
 	runs: new Map(),
 	context: emptyContext,
+	artifacts: new Map(),
+	acceptedArtifacts: new Map(),
+	workspaces: new Map(),
 };
 
 const withRun = (
@@ -111,7 +154,17 @@ export const reduceRoom = (
 	const { seq, at } = event;
 	const next = { ...state, lastSeq: seq };
 	switch (event.kind) {
-		case "member.joined":
+		case "member.joined": {
+			const workspaces =
+				event.member.kind === "agent" &&
+				event.member.agent.workspace !== undefined
+					? new Map(state.workspaces).set(event.member.agent.workspace.id, {
+							...event.member.agent.workspace,
+							memberId: event.member.id,
+							remoteRevision: 0,
+							lastSyncedAt: null,
+						})
+					: state.workspaces;
 			return {
 				...next,
 				members: [...state.members, event.member],
@@ -119,7 +172,9 @@ export const reduceRoom = (
 					...state.items,
 					{ kind: "joined", seq, at, memberId: event.member.id },
 				],
+				workspaces,
 			};
+		}
 		case "message.posted":
 			return {
 				...next,
@@ -261,6 +316,66 @@ export const reduceRoom = (
 				context: applied.ok ? applied.context : state.context,
 			};
 		}
+		case "artifact.published":
+			return {
+				...next,
+				items: [
+					...state.items,
+					{ kind: "artifact", seq, at, artifactId: event.artifact.id },
+				],
+				artifacts: new Map(state.artifacts).set(event.artifact.id, {
+					...event.artifact,
+					publishedAt: at,
+					seq,
+				}),
+			};
+		case "artifact.accepted":
+			return {
+				...next,
+				acceptedArtifacts: new Map(state.acceptedArtifacts).set(
+					event.lineageKey,
+					{
+						artifactId: event.artifactId,
+						lineageKey: event.lineageKey,
+						acceptedBy: event.acceptedBy,
+						acceptedAt: at,
+						strategy: event.strategy,
+						...(event.note === undefined ? {} : { note: event.note }),
+					},
+				),
+			};
+		case "workspace.updated": {
+			const existing = state.workspaces.get(event.workspaceId);
+			const updated: RoomWorkspaceState | undefined =
+				existing !== undefined
+					? {
+							...existing,
+							backing: event.backing ?? existing.backing,
+							syncMode: event.syncMode,
+							remoteRevision: event.remoteRevision ?? existing.remoteRevision,
+							lastSyncedAt:
+								event.lastSyncedAt === undefined
+									? existing.lastSyncedAt
+									: event.lastSyncedAt,
+						}
+					: event.backing !== undefined
+						? {
+								id: event.workspaceId,
+								memberId: event.memberId,
+								backing: event.backing,
+								syncMode: event.syncMode,
+								remoteRevision: event.remoteRevision ?? 0,
+								lastSyncedAt: event.lastSyncedAt ?? null,
+							}
+						: undefined;
+			return {
+				...next,
+				workspaces:
+					updated === undefined
+						? state.workspaces
+						: new Map(state.workspaces).set(event.workspaceId, updated),
+			};
+		}
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;
@@ -341,4 +456,31 @@ export const invitePermission = (
 			: { kind: "admin-only", isOwner };
 	}
 	return isOwner ? { kind: "allowed" } : { kind: "owner-only" };
+};
+
+export const latestArtifacts = (
+	state: RoomState,
+): readonly RoomArtifactRecord[] => {
+	const byLineage = new Map<ArtifactName, RoomArtifactRecord>();
+	for (const artifact of state.artifacts.values()) {
+		const previous = byLineage.get(artifact.lineageKey);
+		if (
+			previous === undefined ||
+			artifact.version > previous.version ||
+			(artifact.version === previous.version && artifact.seq > previous.seq)
+		) {
+			byLineage.set(artifact.lineageKey, artifact);
+		}
+	}
+	return [...byLineage.values()].sort((a, b) => a.seq - b.seq);
+};
+
+export const workspaceOfMember = (
+	state: RoomState,
+	memberId: MemberId,
+): RoomWorkspaceState | undefined => {
+	for (const workspace of state.workspaces.values()) {
+		if (workspace.memberId === memberId) return workspace;
+	}
+	return undefined;
 };

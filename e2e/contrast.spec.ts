@@ -136,14 +136,16 @@ test("text in the three text colours is readable in both themes, at rest and on 
 		.getByRole("button", { name: "新建交付" })
 		.click();
 	const newDelivery = page.getByRole("dialog", { name: "新建交付" });
-	await newDelivery.getByLabel("标题").fill("目录不对");
-	await newDelivery.getByLabel("工作目录").fill("/definitely/not/a/real/dir");
-	await newDelivery.getByRole("button", { name: "创建交付" }).click();
-	await expect(newDelivery).toContainText("找不到这个目录");
-	await expectReadable(
-		page,
-		"the new delivery dialog with a rejected directory",
-	);
+	await newDelivery.getByLabel("标题").fill("检查新建交付对比度");
+	await newDelivery
+		.getByLabel("交付说明")
+		.fill("只需要标题和说明，无需工作目录。");
+	await expect(
+		newDelivery.getByText(
+			"检查新建交付对比度。只需要标题和说明，无需工作目录。",
+		),
+	).toBeVisible();
+	await expectReadable(page, "the new delivery dialog");
 	await page.keyboard.press("Escape");
 
 	await page

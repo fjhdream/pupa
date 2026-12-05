@@ -9,6 +9,10 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import { type AnyRoute, pathOf } from "../../packages/contract/src/route.ts";
 import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
 	CreatedOrgInvite,
 	InviteToken,
 	paths,
@@ -78,6 +82,11 @@ test("every route that needs a session answers 401 without a valid one", async (
 		uploadImage: { id },
 		image: { id, imageId: newId.image() },
 		deleteImage: { id, imageId: newId.image() },
+		uploadArtifact: { id },
+		downloadArtifact: { id, artifactId: newId.artifact() },
+		acceptArtifact: { id, artifactId: newId.artifact() },
+		updateWorkspacePolicy: { id, workspaceId: newId.workspace() },
+		syncWorkspace: { id, workspaceId: newId.workspace() },
 		patchContext: { id },
 		createInvite: { id },
 		cancelRun: { id, runId: newId.run() },
@@ -276,13 +285,21 @@ test("a request for the public URL's host is accepted", async (t) => {
 	});
 	const at = (path: string) => new URL(path, publicUrl).href;
 
-	assert.equal((await pupa.app.request(at(paths.session))).status, 200);
+	assert.equal(
+		(
+			await pupa.app.request(at(paths.session), {
+				headers: { [contractHeader]: contractVersion.web },
+			})
+		).status,
+		200,
+	);
 	const created = await pupa.app.request(at(paths.deliveries), {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
 			origin: publicUrl.origin,
 			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
 		},
 		body: JSON.stringify({ title: "From the public address" }),
 	});
@@ -311,6 +328,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 	const asMachine = (authorization: string | undefined) => {
 		const headers = {
 			"content-type": "application/json",
+			[contractHeader]: contractVersion.machine,
 			...(authorization === undefined ? {} : { authorization }),
 		};
 		return [
@@ -348,6 +366,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
+				[contractHeader]: contractVersion.machine,
 				authorization: `Bearer ${token}`,
 				origin: "https://evil.example",
 			},
@@ -366,6 +385,7 @@ test("the machine routes accept only a live machine token and skip the origin ru
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
+				[contractHeader]: contractVersion.machine,
 				authorization: `Bearer ${token}`,
 			},
 			body: JSON.stringify(steps),

@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SharedContext } from "../../packages/contract/src/context.ts";
 import type {
 	AgentMember,
@@ -7,15 +9,24 @@ import type {
 	RunStep,
 	TimelineEvent,
 } from "../../packages/contract/src/events.ts";
-import type {
-	MachineId,
-	MemberId,
-	RunId,
+import {
+	type MachineId,
+	type MemberId,
+	newId,
+	type RunId,
 } from "../../packages/contract/src/ids.ts";
 import { imagesOf } from "../../packages/contract/src/images.ts";
-import type { MachineJob } from "../../packages/contract/src/machine-api.ts";
+import type {
+	JobArtifactInput,
+	MachineJob,
+	MachineJobWorkspace,
+} from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
-import type { RoomState } from "../../packages/contract/src/room.ts";
+import {
+	latestArtifacts,
+	type RoomState,
+	workspaceOfMember,
+} from "../../packages/contract/src/room.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import { hidingWorkspace } from "../runtime/runner.ts";
@@ -27,6 +38,10 @@ import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
+import {
+	ensureExecutionWorkspace,
+	executionWorkspace,
+} from "../runtime/workspace.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import { readImage } from "./images.ts";
 import {
@@ -41,6 +56,7 @@ import {
 } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { EventBodies } from "./room.ts";
+import { serverWorkspaceRoot } from "./server-workspace.ts";
 import type { DeliveryRecord } from "./store.ts";
 
 export type RunTarget = {
@@ -256,11 +272,24 @@ export const createRunScheduler = ({
 							});
 						}
 						const staged = stageImageFiles(files);
+						const workspaceId =
+							workspaceOfMember(state, agent.id)?.id ??
+							config.workspace?.id ??
+							newId.workspace();
+						const executionWs = ensureExecutionWorkspace(
+							executionWorkspace({
+								id: workspaceId,
+								rootPath: serverWorkspaceRoot(
+									dataDir ?? join(tmpdir(), "pupa-workspaces"),
+									workspaceId,
+								),
+							}),
+						);
 						try {
 							return await hidingWorkspace(runners["claude-code"])(
 								{
 									...prompt,
-									workspaceDir: room.delivery.workspaceDir,
+									workspace: executionWs,
 									model: config.model,
 									signal,
 									permissions: runPermissions(config),
@@ -326,12 +355,36 @@ export const createRunScheduler = ({
 							return fresh;
 						},
 					};
+					const roomWs = workspaceOfMember(state, agent.id);
+					const configuredWs = config.workspace;
+					const syncMode = roomWs?.syncMode ?? configuredWs?.syncMode ?? "auto";
+					const artifacts: JobArtifactInput[] = latestArtifacts(state)
+						.slice(0, 200)
+						.map((artifact) => ({
+							id: artifact.id,
+							lineageKey: artifact.lineageKey,
+							name: artifact.name,
+							version: artifact.version,
+							mediaType: artifact.source.mediaType,
+							bytes: artifact.source.bytes,
+							sha256: artifact.source.sha256,
+						}));
+					const jobWorkspace: MachineJobWorkspace = {
+						id: roomWs?.id ?? configuredWs?.id ?? newId.workspace(),
+						backing: roomWs?.backing ??
+							configuredWs?.backing ?? { kind: "remote-desk" },
+						syncMode,
+						pullBeforeRun: run.sync?.pull ?? syncMode === "auto",
+						pushAfterRun: run.sync?.push ?? syncMode === "auto",
+						remoteRevision: roomWs?.remoteRevision ?? 0,
+						artifacts,
+					};
 					return machines.dispatch(
 						config.host,
 						{
 							runId: run.id,
 							...prompt,
-							workspaceDir: room.delivery.workspaceDir,
+							workspace: jobWorkspace,
 							agent: taskOf(config, run.thinking),
 							...(attached.length > 0 ? { images: [...attached] } : {}),
 						},

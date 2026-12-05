@@ -1,0 +1,345 @@
+import { createHash } from "node:crypto";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readSync,
+	statSync,
+} from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { newId, type WorkspaceId } from "../../packages/contract/src/ids.ts";
+import {
+	ArtifactName,
+	artifactLimits,
+	Sha256,
+	WorkspaceSyncDirective,
+} from "../../packages/contract/src/workspaces.ts";
+
+export type ExecutionWorkspace = {
+	id: WorkspaceId;
+	rootPath: string;
+	inboxPath: string;
+	outboxPath: string;
+	scratchDir: string;
+	redactRoots: readonly string[];
+};
+
+export const executionWorkspace = (input: {
+	id?: WorkspaceId;
+	rootPath: string;
+	scratchDir?: string;
+	redactRoots?: readonly string[];
+}): ExecutionWorkspace => {
+	const root = resolve(input.rootPath);
+	const seen = new Set<string>();
+	const redactRoots: string[] = [];
+	for (const candidate of [root, ...(input.redactRoots ?? [])]) {
+		if (candidate === "" || seen.has(candidate)) continue;
+		seen.add(candidate);
+		redactRoots.push(candidate);
+	}
+	return {
+		id: input.id ?? newId.workspace(),
+		rootPath: root,
+		inboxPath: join(root, "inbox"),
+		outboxPath: join(root, "outbox"),
+		scratchDir: resolve(input.scratchDir ?? join(root, ".pupa-scratch")),
+		redactRoots,
+	};
+};
+
+export const ensureExecutionWorkspace = (
+	ws: ExecutionWorkspace,
+): ExecutionWorkspace => {
+	mkdirSync(ws.rootPath, { recursive: true });
+	mkdirSync(ws.inboxPath, { recursive: true });
+	mkdirSync(ws.outboxPath, { recursive: true });
+	mkdirSync(ws.scratchDir, { recursive: true });
+	return ws;
+};
+
+const stripCr = (line: string) =>
+	line.endsWith("\r") ? line.slice(0, -1) : line;
+
+const openFence = (line: string) => {
+	const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(stripCr(line));
+	if (match === null) return undefined;
+	const marker = match[2] ?? "";
+	const info = match[3] ?? "";
+	if (marker.startsWith("`") && info.includes("`")) return undefined;
+	return marker;
+};
+
+const fenceInfo = (line: string, marker: string) => {
+	const plain = stripCr(line);
+	return plain.slice(plain.indexOf(marker) + marker.length).trim();
+};
+
+const closesFence = (line: string, marker: string) => {
+	const char = marker[0] ?? "";
+	return new RegExp(`^ {0,3}${char}{${marker.length},}[ \\t]*$`).test(
+		stripCr(line),
+	);
+};
+
+const readFence = (lines: readonly string[], start: number, marker: string) => {
+	let index = start + 1;
+	while (index < lines.length && !closesFence(lines[index] ?? "", marker)) {
+		index += 1;
+	}
+	const closed = index < lines.length;
+	return { closed, end: closed ? index + 1 : lines.length };
+};
+
+const isTrailingControl = (
+	lines: readonly string[],
+	start: number,
+): boolean => {
+	let index = start;
+	while (index < lines.length) {
+		const line = lines[index] ?? "";
+		if (line.trim() === "") {
+			index += 1;
+			continue;
+		}
+		const marker = openFence(line);
+		if (marker !== "```") return false;
+		const info = fenceInfo(line, marker);
+		if (!info.startsWith("pupa-context")) return false;
+		const block = readFence(lines, index, marker);
+		if (!block.closed) return false;
+		index = block.end;
+	}
+	return true;
+};
+
+const syncDirectiveKeys = new Set(Object.keys(WorkspaceSyncDirective.shape));
+
+const syncDirectiveOf = (json: string): WorkspaceSyncDirective | undefined => {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json.trim());
+	} catch {
+		return undefined;
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return undefined;
+	}
+	if (!Object.keys(parsed).every((key) => syncDirectiveKeys.has(key))) {
+		return undefined;
+	}
+	const result = WorkspaceSyncDirective.safeParse(parsed);
+	return result.success ? result.data : undefined;
+};
+
+export const parseSyncDirective = (
+	reply: string,
+): { text: string; directive: WorkspaceSyncDirective | null } => {
+	const lines = reply.split("\n");
+	const kept: string[] = [];
+	let directive: WorkspaceSyncDirective | null = null;
+	let removed = false;
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index] ?? "";
+		const marker = openFence(line);
+		if (marker === undefined) {
+			kept.push(line);
+			index += 1;
+			continue;
+		}
+		const block = readFence(lines, index, marker);
+		const info = fenceInfo(line, marker);
+		const found =
+			marker === "```" && info === "pupa-sync" && block.closed
+				? syncDirectiveOf(lines.slice(index + 1, block.end - 1).join("\n"))
+				: undefined;
+		if (found !== undefined && isTrailingControl(lines, block.end)) {
+			directive = found;
+			removed = true;
+			index = block.end;
+			if (
+				kept.at(-1)?.trim() === "" &&
+				index < lines.length &&
+				(lines[index] ?? "").trim() === ""
+			) {
+				index += 1;
+			}
+			continue;
+		}
+		kept.push(...lines.slice(index, block.end));
+		index = block.end;
+	}
+	return {
+		text: removed ? kept.join("\n").trim() : reply,
+		directive,
+	};
+};
+
+export type LocalWorkspaceFile = {
+	path: ArtifactName;
+	absPath: string;
+	bytes: number;
+	sha256: Sha256;
+	mediaType: string;
+};
+
+const mediaTypes: Readonly<Record<string, string>> = {
+	".pptx":
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".docx":
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".pdf": "application/pdf",
+	".txt": "text/plain",
+	".md": "text/markdown",
+	".csv": "text/csv",
+	".json": "application/json",
+	".html": "text/html",
+	".xml": "application/xml",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+	".svg": "image/svg+xml",
+	".mp3": "audio/mpeg",
+	".wav": "audio/wav",
+	".m4a": "audio/mp4",
+	".ogg": "audio/ogg",
+	".mp4": "video/mp4",
+	".mov": "video/quicktime",
+	".webm": "video/webm",
+	".zip": "application/zip",
+	".tar": "application/x-tar",
+	".gz": "application/gzip",
+	".ts": "text/typescript",
+	".tsx": "text/typescript",
+	".js": "text/javascript",
+	".jsx": "text/javascript",
+	".py": "text/x-python",
+	".go": "text/x-go",
+	".rs": "text/x-rust",
+	".sql": "application/sql",
+	".css": "text/css",
+};
+
+export const guessMediaType = (filePath: string): string =>
+	mediaTypes[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+
+const defaultIgnoreTopLevel = [
+	".git",
+	"node_modules",
+	".pupa-scratch",
+	"inbox",
+	"outbox",
+] as const;
+
+const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const hashRegularFile = (
+	absPath: string,
+	maxBytes: number,
+): { bytes: number; sha256: Sha256 } | undefined => {
+	let fd: number;
+	try {
+		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch {
+		return undefined;
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > maxBytes) return undefined;
+		const hash = createHash("sha256");
+		const chunk = Buffer.allocUnsafe(64 * 1024);
+		let bytes = 0;
+		for (;;) {
+			const read = readSync(fd, chunk, 0, chunk.length, null);
+			if (read === 0) break;
+			bytes += read;
+			if (bytes > maxBytes) return undefined;
+			hash.update(chunk.subarray(0, read));
+		}
+		return { bytes, sha256: Sha256.parse(hash.digest("hex")) };
+	} finally {
+		closeSync(fd);
+	}
+};
+
+export const scanWorkspaceFiles = (
+	rootPath: string,
+	options?: {
+		ignoreTopLevel?: readonly string[];
+		maxFiles?: number;
+		maxTotalBytes?: number;
+	},
+): LocalWorkspaceFile[] => {
+	const root = resolve(rootPath);
+	try {
+		if (!statSync(root).isDirectory()) return [];
+	} catch {
+		return [];
+	}
+	const ignored = new Set(options?.ignoreTopLevel ?? defaultIgnoreTopLevel);
+	const maxFiles = options?.maxFiles ?? artifactLimits.maxWorkspaceFiles;
+	const maxTotalBytes =
+		options?.maxTotalBytes ?? artifactLimits.maxWorkspaceTotalBytes;
+	const found: LocalWorkspaceFile[] = [];
+	let totalBytes = 0;
+
+	const walk = (dir: string, prefix: string) => {
+		let entries: string[];
+		try {
+			entries = readdirSync(dir).sort(compareStrings);
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (found.length >= maxFiles) return;
+			if (entry === ".DS_Store") continue;
+			if (prefix === "" && ignored.has(entry)) continue;
+			const absPath = join(dir, entry);
+			let stat: ReturnType<typeof lstatSync>;
+			try {
+				stat = lstatSync(absPath);
+			} catch {
+				continue;
+			}
+			if (stat.isSymbolicLink()) continue;
+			const relPath = prefix === "" ? entry : `${prefix}/${entry}`;
+			if (stat.isDirectory()) {
+				walk(absPath, relPath);
+				continue;
+			}
+			if (!stat.isFile()) continue;
+			if (stat.size > artifactLimits.maxBytes) continue;
+			if (totalBytes + stat.size > maxTotalBytes) continue;
+			const parsedName = ArtifactName.safeParse(relPath);
+			if (!parsedName.success || parsedName.data !== relPath) continue;
+			const remaining = Math.min(
+				artifactLimits.maxBytes,
+				maxTotalBytes - totalBytes,
+			);
+			const hashed = hashRegularFile(absPath, remaining);
+			if (hashed === undefined) continue;
+			totalBytes += hashed.bytes;
+			found.push({
+				path: parsedName.data,
+				absPath,
+				bytes: hashed.bytes,
+				sha256: hashed.sha256,
+				mediaType: guessMediaType(absPath),
+			});
+		}
+	};
+
+	walk(root, "");
+	return found.sort((a, b) => compareStrings(a.path, b.path));
+};
+
+export const scanOutboxFiles = (outboxPath: string): LocalWorkspaceFile[] =>
+	scanWorkspaceFiles(outboxPath, { ignoreTopLevel: [] });

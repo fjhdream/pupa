@@ -45,7 +45,6 @@ export const policy = {
 	inviteMemberOrAdmin: { on: "org", by: ["owner", "admin"] },
 	inviteOrgOwner: { on: "org", by: ["owner"] },
 	setOrgCapability: { on: "org", by: ["platform"] },
-	chooseServerWorkspace: { on: "org", by: ["platform"] },
 	runServerAgents: {
 		on: "org",
 		by: ["platform", "owner", "admin"],

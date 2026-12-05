@@ -31,7 +31,6 @@ const delivery = (title: string, orgId: OrgId | undefined): Delivery => ({
 	id: newId.delivery(),
 	title,
 	brief: "",
-	workspaceDir: null,
 	ownerId: newId.member(),
 	createdAt: "2026-12-05T10:00:00.000Z",
 	orgId,

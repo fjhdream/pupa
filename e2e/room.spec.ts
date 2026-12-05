@@ -1,9 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { z } from "zod";
-import { Delivery, paths } from "../packages/contract/src/web-api.ts";
+import { paths } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import {
 	clickStop,
@@ -202,22 +198,6 @@ test("dialogs explain what went wrong next to the field", async ({
 	await page.goto(`/d/${delivery.id}`);
 
 	await page
-		.getByRole("complementary")
-		.getByRole("button", { name: "新建交付" })
-		.click();
-	const newDelivery = page.getByRole("dialog", { name: "新建交付" });
-	await newDelivery.getByLabel("标题").fill("不存在的目录");
-	await newDelivery.getByLabel("工作目录").fill("/definitely/not/a/real/dir");
-	await newDelivery.getByRole("button", { name: "创建交付" }).click();
-	await expect(newDelivery.getByLabel("工作目录")).toHaveAttribute(
-		"aria-invalid",
-		"true",
-	);
-	await expect(newDelivery).toContainText("找不到这个目录");
-	await newDelivery.getByRole("button", { name: "取消" }).click();
-	await expect(newDelivery).toBeHidden();
-
-	await page
 		.locator(".room-header")
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
@@ -228,6 +208,12 @@ test("dialogs explain what went wrong next to the field", async ({
 		"true",
 	);
 	await expect(addAgent).toContainText("@claude 已经被这个交付的成员占用了");
+	await addAgent.getByLabel("提及名").fill("BAD HANDLE");
+	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
+		"aria-invalid",
+		"true",
+	);
+	await expect(addAgent).toContainText("提及名以小写字母或数字开头");
 	await addAgent.getByLabel("提及名").fill("claude-2");
 	await expect(addAgent.getByLabel("提及名")).toHaveAttribute(
 		"aria-invalid",
@@ -262,52 +248,32 @@ test("at a narrow width the closed delivery list is out of sight and out of the 
 	await expect(list).toBeHidden();
 });
 
-test("a shortened working directory still shows its last folder whole", async ({
+test("creating a delivery takes only title and optional brief, with no working directory field", async ({
 	page,
-	request,
 }) => {
-	const root = mkdtempSync(join(tmpdir(), "pupa-e2e-path-"));
-	const workspaceDir = join(
-		root,
-		"a-folder-with-a-long-name-so-the-front-is-cut",
-		"and-a-second-long-folder-to-be-sure-of-it",
-		"last-folder",
-	);
-	mkdirSync(workspaceDir, { recursive: true });
-	try {
-		const created = await request.post(paths.deliveries, {
-			data: { title: "很长的工作目录", workspaceDir },
-		});
-		expect(created.status()).toBe(201);
-		const delivery = Delivery.parse(await created.json());
-		await page.setViewportSize({ width: 900, height: 820 });
-		await page.goto(`/d/${delivery.id}`);
-		await expect(page.locator(".path")).toHaveAttribute(
-			"title",
-			realpathSync(workspaceDir),
-		);
-		await expect(page.locator(".path-tail")).toHaveText("/last-folder");
+	await page.goto("/");
+	await page
+		.getByRole("complementary")
+		.getByRole("button", { name: "新建交付" })
+		.click();
+	const newDelivery = page.getByRole("dialog", { name: "新建交付" });
+	await expect(newDelivery.getByLabel("标题")).toBeVisible();
+	await expect(newDelivery.getByLabel("交付说明")).toBeVisible();
+	await expect(newDelivery.getByLabel("工作目录")).toHaveCount(0);
 
-		const hidden = z
-			.object({ front: z.number(), lastFolder: z.number() })
-			.parse(
-				await page.evaluate(`(() => {
-				const widthHidden = (part) => {
-					const range = document.createRange();
-					range.selectNodeContents(part);
-					return range.getBoundingClientRect().width - part.getBoundingClientRect().width;
-				};
-				return {
-					front: widthHidden(document.querySelector(".path-head")),
-					lastFolder: widthHidden(document.querySelector(".path-tail")),
-				};
-			})()`),
-			);
-		expect(hidden.front).toBeGreaterThan(1);
-		expect(hidden.lastFolder).toBeLessThanOrEqual(0.01);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+	await newDelivery.getByLabel("标题").fill("无需目录的交付");
+	await newDelivery.getByLabel("交付说明").fill("只需要标题和说明就能开工。");
+	await expect(
+		newDelivery.getByText("无需目录的交付。只需要标题和说明就能开工。"),
+	).toBeVisible();
+	await newDelivery.getByRole("button", { name: "创建交付" }).click();
+	await expect(newDelivery).toBeHidden();
+
+	await expect(
+		page.getByRole("heading", { level: 1, name: "无需目录的交付" }),
+	).toBeVisible();
+	await expect(page.locator(".room-header .path")).toHaveCount(0);
+	await expect(page.getByRole("region", { name: "房间产物" })).toBeVisible();
 });
 
 test.describe("with motion on", () => {

@@ -38,7 +38,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 	const server = await listen(pupa.app);
 	const ana = await setUpAdmin(pupa.app);
 	const bindingDir = tempDir();
-	const workspaceDir = tempDir();
+	const workspacesRoot = tempDir();
 	const lines: string[] = [];
 	const log = createLogger((line) => {
 		lines.push(line);
@@ -57,7 +57,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 				runners: { "claude-code": createScriptedRunner() },
 				probe: async () => readyReport(),
 				retryDelaysMs: [5, 5],
-				childrenDir: workspaceDir,
+				childrenDir: workspacesRoot,
 			});
 			return "stopped";
 		} catch (error) {
@@ -72,7 +72,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 		serverUrl: server.url,
 		cookie: ana.client.cookie ?? "",
 		machineName: "Desk",
-		workspaceDir,
+		workspacesRoot,
 		bindingDir,
 		log,
 		signal: stopping.signal,
@@ -111,7 +111,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 		serverUrl: server.url,
 		cookie: ana.client.cookie ?? "",
 		machineName: "Desk",
-		workspaceDir,
+		workspacesRoot,
 		bindingDir,
 		log,
 		signal: again.signal,
@@ -128,7 +128,7 @@ test("after sign-in this computer connects with a machine token while DATABASE_U
 		serverUrl: server.url,
 		cookie: "",
 		machineName: "Desk",
-		workspaceDir,
+		workspacesRoot,
 		bindingDir,
 		log,
 		signal: AbortSignal.timeout(1000),
@@ -152,7 +152,7 @@ test("a session read that fails resolves stopped instead of rejecting", async ()
 		serverUrl: "http://127.0.0.1:9",
 		cookie: "pupa_session=pss_present",
 		machineName: "Desk",
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		bindingDir: tempDir(),
 		log: createLogger((line) => {
 			lines.push(line);
@@ -297,7 +297,7 @@ test("token rejected revokes the saved machine and posts no new machine until co
 	const server = await listen(pupa.app);
 	const ana = await setUpAdmin(pupa.app);
 	const bindingDir = tempDir();
-	const workspaceDir = tempDir();
+	const workspacesRoot = tempDir();
 	t.after(async () => {
 		server.close();
 		await pupa.close();
@@ -318,7 +318,7 @@ test("token rejected revokes the saved machine and posts no new machine until co
 			serverUrl: server.url,
 			cookie: ana.client.cookie ?? "",
 			machineName: "Desk",
-			workspaceDir,
+			workspacesRoot,
 			bindingDir,
 			log: createLogger(() => {}),
 			signal: new AbortController().signal,

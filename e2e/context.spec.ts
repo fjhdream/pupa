@@ -1,6 +1,3 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { DeliveryId } from "../packages/contract/src/ids.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
@@ -109,9 +106,13 @@ test("a room keeps the agreement on one compact row until it is opened", async (
 	await expect(card.getByRole("textbox")).toHaveCount(0);
 	await expect(card.getByRole("heading", { name: "我们要做" })).toHaveCount(0);
 	const rowBox = await boxOf(row);
+	const artifactBox = await boxOf(
+		page.getByRole("region", { name: "房间产物" }),
+	);
 	const briefBox = await boxOf(page.getByRole("region", { name: "交付说明" }));
 	expect(rowBox.height).toBeLessThan(52);
-	expect(briefBox.y - (rowBox.y + rowBox.height)).toBeLessThan(40);
+	expect(artifactBox.y - (rowBox.y + rowBox.height)).toBeLessThan(24);
+	expect(briefBox.y - (artifactBox.y + artifactBox.height)).toBeLessThan(40);
 
 	await toggle.click();
 	const editFocus = card.getByRole("button", { name: "修改眼前这一步" });
@@ -301,37 +302,31 @@ test("the compact row stays under the room title at a narrow width", async ({
 	expect(await fitsOnOneLine(row)).toBe(true);
 });
 
-test("creating a delivery shows the current step from the title, the brief, and the directory", async ({
+test("creating a delivery shows the current step from the title and the brief", async ({
 	page,
 }) => {
-	const workspace = realpathSync(mkdtempSync(join(tmpdir(), "pupa-opening-")));
 	const title = "给 pupa 增加日间夜间模式";
 	const brief = "默认随 system 切换，设置里可以改回手动。";
-	const step = `在 ${basename(workspace)}：${title}。${brief}`;
-	try {
-		await page.goto("/");
-		await page
-			.getByRole("complementary")
-			.getByRole("button", { name: "新建交付" })
-			.click();
-		const dialog = page.getByRole("dialog", { name: "新建交付" });
-		await dialog.getByLabel("标题").fill(title);
-		await expect(dialog.getByText(title, { exact: true })).toBeVisible();
-		await dialog.getByLabel("交付说明").fill(brief);
-		await dialog.getByLabel("工作目录").fill(workspace);
-		await expect(dialog.getByText(step)).toBeVisible();
-		await dialog.getByRole("button", { name: "创建交付" }).click();
-		await expect(dialog).toBeHidden();
-		await expect(
-			page.getByRole("heading", { level: 1, name: title }),
-		).toBeVisible();
-		const card = agreement(page);
-		await expect(card.getByText(step, { exact: true })).toBeVisible();
-		await expect(card.getByText(workspace)).toHaveCount(0);
-		await expect(card.getByText("还没写眼前这一步")).toHaveCount(0);
-	} finally {
-		rmSync(workspace, { recursive: true, force: true });
-	}
+	const step = `${title}。${brief}`;
+	await page.goto("/");
+	await page
+		.getByRole("complementary")
+		.getByRole("button", { name: "新建交付" })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "新建交付" });
+	await expect(dialog.getByLabel("工作目录")).toHaveCount(0);
+	await dialog.getByLabel("标题").fill(title);
+	await expect(dialog.getByText(title, { exact: true })).toBeVisible();
+	await dialog.getByLabel("交付说明").fill(brief);
+	await expect(dialog.getByText(step)).toBeVisible();
+	await dialog.getByRole("button", { name: "创建交付" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(
+		page.getByRole("heading", { level: 1, name: title }),
+	).toBeVisible();
+	const card = agreement(page);
+	await expect(card.getByText(step, { exact: true })).toBeVisible();
+	await expect(card.getByText("还没写眼前这一步")).toHaveCount(0);
 });
 
 test("a person can edit a field on the card, and another page sees the patch", async ({

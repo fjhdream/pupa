@@ -4,6 +4,7 @@ import { imageSentences } from "../../../packages/contract/src/images.ts";
 import { defaultAntigravityPermissions } from "../../../packages/contract/src/permissions.ts";
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
+import { executionWorkspace } from "../workspace.ts";
 import { createAntigravityRunner } from "./antigravity.ts";
 import type { CommandRun } from "./command.ts";
 import { taskText } from "./command.ts";
@@ -14,7 +15,7 @@ const request = (
 ): RunRequest => ({
 	prompt: "Ship the fix.",
 	systemPrompt: "You are the agent in this room.",
-	workspaceDir: "/work/app",
+	workspace: executionWorkspace({ rootPath: "/work/app" }),
 	model,
 	signal: new AbortController().signal,
 	permissions: { runner: "antigravity", ...defaultAntigravityPermissions },

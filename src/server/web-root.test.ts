@@ -2,13 +2,24 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
 import { paths } from "../../packages/contract/src/web-api.ts";
 import { startPupa, tempDir } from "./testing.ts";
 
 test("without a page to serve, the server answers only /api", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
-	assert.equal((await pupa.app.request(paths.session)).status, 200);
+	assert.equal(
+		(
+			await pupa.app.request(paths.session, {
+				headers: { [contractHeader]: contractVersion.web },
+			})
+		).status,
+		200,
+	);
 	assert.equal((await pupa.app.request("/")).status, 404);
 });
 
@@ -26,7 +37,14 @@ test("the server serves the page its host names, and a rebuilt page without a re
 	};
 	assert.equal(await page("/"), "<p>first build</p>");
 	assert.equal(await page("/d/dlv_whatever"), "<p>first build</p>");
-	assert.equal((await pupa.app.request(paths.session)).status, 200);
+	assert.equal(
+		(
+			await pupa.app.request(paths.session, {
+				headers: { [contractHeader]: contractVersion.web },
+			})
+		).status,
+		200,
+	);
 
 	writeFileSync(join(root, "index.html"), "<p>second build</p>");
 	assert.equal(await page("/"), "<p>second build</p>");

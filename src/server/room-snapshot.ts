@@ -11,18 +11,30 @@ import {
 	RunStep,
 } from "../../packages/contract/src/events.ts";
 import {
+	ArtifactId,
 	MachineId,
 	MemberId,
 	MessageId,
 	RunId,
+	WorkspaceId,
 } from "../../packages/contract/src/ids.ts";
 import type {
+	AcceptedArtifact,
+	RoomArtifactRecord,
 	RoomState,
+	RoomWorkspaceState,
 	Run,
 	RunStatus,
 	TimelineItem,
 } from "../../packages/contract/src/room.ts";
 import { Thinking } from "../../packages/contract/src/thinking.ts";
+import {
+	AcceptanceStrategy,
+	AgentWorkspace,
+	ArtifactName,
+	MessageSyncOverride,
+	RoomArtifact,
+} from "../../packages/contract/src/workspaces.ts";
 
 const SharedContextSnapshot = z.object({
 	goal: z.string(),
@@ -68,6 +80,7 @@ const RunSnapshot: z.ZodType<Run> = z.object({
 	nextBatch: z.number().int().nonnegative(),
 	status: RunStatusSnapshot,
 	thinking: Thinking.optional(),
+	sync: MessageSyncOverride.optional(),
 });
 
 const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
@@ -92,6 +105,12 @@ const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
 			runId: RunId,
 		}),
 		z.object({
+			kind: z.literal("artifact"),
+			seq: z.number().int().positive(),
+			at: z.string(),
+			artifactId: ArtifactId,
+		}),
+		z.object({
 			kind: z.literal("recovery"),
 			seq: z.number().int().positive(),
 			at: z.string(),
@@ -103,6 +122,28 @@ const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
 	],
 );
 
+const RoomArtifactRecordSnapshot: z.ZodType<RoomArtifactRecord> =
+	RoomArtifact.extend({
+		publishedAt: z.string(),
+		seq: z.number().int().positive(),
+	});
+
+const AcceptedArtifactSnapshot: z.ZodType<AcceptedArtifact> = z.object({
+	artifactId: ArtifactId,
+	lineageKey: ArtifactName,
+	acceptedBy: MemberId,
+	acceptedAt: z.string(),
+	strategy: AcceptanceStrategy,
+	note: z.string().trim().max(400).optional(),
+});
+
+const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =
+	AgentWorkspace.extend({
+		memberId: MemberId,
+		remoteRevision: z.number().int().nonnegative(),
+		lastSyncedAt: z.string().nullable(),
+	});
+
 const RoomSnapshotPayload = z.object({
 	version: z.literal(1),
 	lastSeq: z.number().int().nonnegative(),
@@ -110,6 +151,15 @@ const RoomSnapshotPayload = z.object({
 	items: z.array(TimelineItemSnapshot),
 	runs: z.array(z.tuple([RunId, RunSnapshot])),
 	context: SharedContextSnapshot.default(emptyContext),
+	artifacts: z
+		.array(z.tuple([ArtifactId, RoomArtifactRecordSnapshot]))
+		.default([]),
+	acceptedArtifacts: z
+		.array(z.tuple([ArtifactName, AcceptedArtifactSnapshot]))
+		.default([]),
+	workspaces: z
+		.array(z.tuple([WorkspaceId, RoomWorkspaceStateSnapshot]))
+		.default([]),
 });
 
 export const serializeContext = (context: SharedContext): string =>
@@ -126,6 +176,9 @@ export const serializeRoomState = (state: RoomState): string =>
 		items: state.items,
 		runs: [...state.runs.entries()],
 		context: state.context,
+		artifacts: [...state.artifacts.entries()],
+		acceptedArtifacts: [...state.acceptedArtifacts.entries()],
+		workspaces: [...state.workspaces.entries()],
 	});
 
 export const deserializeRoomState = (raw: string): RoomState => {
@@ -136,6 +189,9 @@ export const deserializeRoomState = (raw: string): RoomState => {
 		items: parsed.items,
 		runs: new Map(parsed.runs),
 		context: parsed.context,
+		artifacts: new Map(parsed.artifacts),
+		acceptedArtifacts: new Map(parsed.acceptedArtifacts),
+		workspaces: new Map(parsed.workspaces),
 	};
 };
 

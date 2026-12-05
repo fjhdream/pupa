@@ -51,3 +51,25 @@ test("both the given and the real spelling of the path are hidden", () => {
 
 	assert.equal(scrub(`${given}/a ${real}/b`), "./a ./b");
 });
+
+test("multiple roots and their realpaths are all scrubbed longest-first", () => {
+	const root = tempDir();
+	const mount = join(root, "mount");
+	const nested = join(mount, "workspace");
+	mkdirSync(nested, { recursive: true });
+	symlinkSync(nested, join(root, "link-work"));
+	const linked = join(root, "link-work");
+	const realNested = realpathSync(nested);
+	const realMount = realpathSync(mount);
+
+	const scrub = workspaceScrubber([mount, linked, "", "/srv/host-secret"]);
+
+	assert.equal(
+		scrub(
+			`read ${linked}/inbox/a.txt and ${realNested}/outbox/b.txt via ${realMount}/c.txt from /srv/host-secret/d`,
+		),
+		"read ./inbox/a.txt and ./outbox/b.txt via ./c.txt from ./d",
+	);
+	assert.equal(scrub("/srv/host-secret-2/keep"), "/srv/host-secret-2/keep");
+	assert.equal(workspaceScrubber([])("unchanged"), "unchanged");
+});

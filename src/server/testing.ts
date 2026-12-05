@@ -327,6 +327,7 @@ export const reportReadyPrograms = async (
 	app: Hono,
 	token: MachineToken,
 	connectionId: MachineConnectionId,
+	contract: string = contractVersion.machine,
 ) => {
 	await eventually(async () => {
 		const response = await app.request(machinePaths.programs, {
@@ -334,6 +335,7 @@ export const reportReadyPrograms = async (
 			headers: {
 				authorization: `Bearer ${token}`,
 				"content-type": "application/json",
+				...(contract === "" ? {} : { [contractHeader]: contract }),
 			},
 			body: JSON.stringify({ connectionId, programs: readyReport() }),
 		});
@@ -342,9 +344,17 @@ export const reportReadyPrograms = async (
 	}, "the machine reports its programs");
 };
 
-export const openReadyMachine = async (app: Hono, token: MachineToken) => {
+export const openReadyMachine = async (
+	app: Hono,
+	token: MachineToken,
+	options?: { contract?: string },
+) => {
+	const contract = options?.contract ?? contractVersion.machine;
 	const response = await app.request(machinePaths.jobs, {
-		headers: { authorization: `Bearer ${token}` },
+		headers: {
+			authorization: `Bearer ${token}`,
+			...(contract === "" ? {} : { [contractHeader]: contract }),
+		},
 	});
 	assert.equal(response.status, 200);
 	assert.ok(response.body);
@@ -358,7 +368,7 @@ export const openReadyMachine = async (app: Hono, token: MachineToken) => {
 			// Closing the reader ends the stream.
 		}
 	})();
-	await reportReadyPrograms(app, token, connectionIdOf(response));
+	await reportReadyPrograms(app, token, connectionIdOf(response), contract);
 	return async () => {
 		await reader.cancel().catch(() => {});
 		await reading;

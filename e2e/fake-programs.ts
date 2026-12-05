@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { e2e } from "./contract.ts";
 
@@ -103,6 +103,177 @@ export const fakePrograms = {
 const containsRun = (argv: readonly string[], run: readonly string[]) =>
 	argv.some((_, at) => run.every((word, offset) => argv[at + offset] === word));
 
+const codexLines = (
+	changes: readonly string[],
+	reply: string,
+	command = "ls",
+) => [
+	{ type: "thread.started", thread_id: "e2e-thread" },
+	{ type: "turn.started" },
+	{
+		type: "item.started",
+		item: {
+			id: "item_0",
+			type: "command_execution",
+			command,
+			status: "in_progress",
+		},
+	},
+	{
+		type: "item.completed",
+		item: {
+			id: "item_0",
+			type: "command_execution",
+			command,
+			status: "completed",
+			exit_code: 0,
+		},
+	},
+	...(changes.length === 0
+		? []
+		: [
+				{
+					type: "item.completed",
+					item: {
+						id: "item_1",
+						type: "file_change",
+						changes: changes.map((path) => ({ path, kind: "add" })),
+						status: "completed",
+					},
+				},
+			]),
+	{
+		type: "item.completed",
+		item: { id: "item_2", type: "agent_message", text: reply },
+	},
+	{ type: "turn.completed" },
+];
+
+const emitCodex = (events: readonly unknown[], code = 0) => {
+	process.stdout.write(
+		events.map((event) => `${JSON.stringify(event)}\n`).join(""),
+	);
+	process.exitCode = code;
+};
+
+const runDynamicCodex = (cwd: string, prompt: string): boolean => {
+	const requestText = prompt.split("Request to act on:").at(-1) ?? "";
+	if (requestText.includes(e2e.collabDraftTrigger)) {
+		const outboxDir = join(cwd, "outbox");
+		mkdirSync(outboxDir, { recursive: true });
+		if (requestText.includes(e2e.collabSelfSyncTrigger)) {
+			writeFileSync(
+				join(cwd, "self-sync-desk.txt"),
+				"Desk updated before autonomous sync\n",
+			);
+			writeFileSync(
+				join(outboxDir, e2e.collabSelfSyncNoteName),
+				e2e.collabSelfSyncNoteText,
+			);
+			const reply = [
+				`已写入 ${e2e.collabSelfSyncNoteName} 并触发自主同步。`,
+				"```pupa-sync",
+				JSON.stringify({ publishOutbox: true, pushDesk: true }),
+				"```",
+			].join("\n");
+			emitCodex(
+				codexLines(
+					["self-sync-desk.txt", `outbox/${e2e.collabSelfSyncNoteName}`],
+					reply,
+				),
+			);
+			return true;
+		}
+		writeFileSync(
+			join(cwd, e2e.collabPrivateDraftName),
+			e2e.collabPrivateDraftText,
+		);
+		writeFileSync(join(outboxDir, e2e.collabReportName), e2e.collabReportV1);
+		emitCodex(
+			codexLines(
+				[e2e.collabPrivateDraftName, `outbox/${e2e.collabReportName}`],
+				`已在工作区写好私有草稿 ${e2e.collabPrivateDraftName} 和待发布产物 outbox/${e2e.collabReportName}。`,
+			),
+		);
+		return true;
+	}
+
+	if (requestText.includes(e2e.collabReviewTrigger)) {
+		const inboxReport = join(cwd, "inbox", e2e.collabReportName);
+		const leakedRoot = join(cwd, e2e.collabPrivateDraftName);
+		const leakedInbox = join(cwd, "inbox", e2e.collabPrivateDraftName);
+		if (!existsSync(inboxReport)) {
+			emitCodex(
+				[
+					{
+						type: "turn.failed",
+						message: `Missing inbox/${e2e.collabReportName} on Machine 2.`,
+					},
+				],
+				1,
+			);
+			return true;
+		}
+		if (existsSync(leakedRoot) || existsSync(leakedInbox)) {
+			emitCodex(
+				[
+					{
+						type: "turn.failed",
+						message: `Private draft ${e2e.collabPrivateDraftName} leaked to Machine 2.`,
+					},
+				],
+				1,
+			);
+			return true;
+		}
+		const v1 = readFileSync(inboxReport, "utf8");
+		const outboxDir = join(cwd, "outbox");
+		mkdirSync(outboxDir, { recursive: true });
+		writeFileSync(
+			join(outboxDir, e2e.collabReportName),
+			`${v1}${e2e.collabReportV2Suffix}`,
+		);
+		emitCodex(
+			codexLines(
+				[`outbox/${e2e.collabReportName}`],
+				`已读取 inbox/${e2e.collabReportName}，确认未见私有草稿，已写入修订稿 outbox/${e2e.collabReportName}。`,
+			),
+		);
+		return true;
+	}
+
+	if (requestText.includes(e2e.collabMountTrigger)) {
+		const briefPath = join(cwd, e2e.collabMountBriefName);
+		if (!existsSync(briefPath)) {
+			emitCodex(
+				[
+					{
+						type: "turn.failed",
+						message: `Missing ${e2e.collabMountBriefName} in mounted directory.`,
+					},
+				],
+				1,
+			);
+			return true;
+		}
+		const brief = readFileSync(briefPath, "utf8").trim();
+		writeFileSync(
+			join(cwd, e2e.collabMountOutputName),
+			`Mounted output: ${brief}\n`,
+		);
+		emitCodex(
+			codexLines(
+				[e2e.collabMountOutputName],
+				`已读取 ${briefPath}（${brief}）并在挂载目录写入 ${e2e.collabMountOutputName}。`,
+				`cat ${briefPath}`,
+			),
+		);
+		return true;
+	}
+
+	return false;
+};
+
 if (import.meta.main) {
 	const [name = "", ...argv] = process.argv.slice(2);
 	const answers: readonly Answer[] =
@@ -113,6 +284,12 @@ if (import.meta.main) {
 			join(process.cwd(), "agy-invoked.txt"),
 			`${argv.join(" ")}\n`,
 		);
+	}
+	if (name === "codex" && containsRun(argv, ["exec", "--json"])) {
+		const stdin = readFileSync(0, "utf8");
+		if (runDynamicCodex(process.cwd(), stdin)) {
+			process.exit(process.exitCode ?? 0);
+		}
 	}
 	const answer = answers.find((candidate) => containsRun(argv, candidate.argv));
 	if (answer === undefined) {

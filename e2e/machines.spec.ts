@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { idPrefix } from "../packages/contract/src/ids.ts";
 import { openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
@@ -41,7 +42,7 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	);
 	await expect(command).not.toContainText(token);
 	await expect(dialog).toContainText(
-		"在那台电脑上运行下面的命令。Agent 在交付的工作目录里工作，这个目录要在那台电脑上。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
+		"在那台电脑上运行下面的命令。默认使用 Pupa 远程工作桌；如需授权本机目录，可附加 --mount 名称=路径 参数。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
 	);
 	await expect(dialog).toContainText(
 		"程序显示 Machine token 时，粘贴下面的令牌并按回车。",
@@ -92,7 +93,9 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
-	).toHaveAccessibleDescription(/可以正常使用.*在这个交付的工作目录里工作/);
+	).toHaveAccessibleDescription(
+		/可以正常使用.*在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录/,
+	);
 	await expect(addAgent).toContainText(
 		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Codex 额度。",
 	);
@@ -129,11 +132,15 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 		await expect(timeline(viewer)).toContainText(e2e.machineReply);
 	}
 	await shot(page, "machines-05-ana-sees-the-machine-run");
-	if (delivery.workspaceDir === null) {
-		throw new Error("The delivery has no workspace directory.");
-	}
+	const workspaceIds = readdirSync(machine.workspacesRoot).filter((entry) =>
+		entry.startsWith(`${idPrefix.workspace}_`),
+	);
+	expect(workspaceIds).toHaveLength(1);
 	expect(
-		readFileSync(join(delivery.workspaceDir, e2e.machineFile.name), "utf8"),
+		readFileSync(
+			join(machine.workspacesRoot, workspaceIds[0] ?? "", e2e.machineFile.name),
+			"utf8",
+		),
 	).toBe(e2e.machineFile.text);
 	expect(existsSync(join(machine.projectDir, e2e.machineFile.name))).toBe(
 		false,

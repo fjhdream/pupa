@@ -1032,7 +1032,7 @@ export const retry = async (common: Common, report: Report) => {
 		const running = runMachine({
 			serverUrl: proxy.url,
 			token: machine.token as MachineToken,
-			workspaceDir: mkdtempSync(join(tmpdir(), "pupa-load-retry-")),
+			workspacesRoot: mkdtempSync(join(tmpdir(), "pupa-load-retry-")),
 			runners: {
 				"claude-code": async (job, emit) => {
 					const asked = job.prompt.slice(

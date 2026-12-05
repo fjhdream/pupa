@@ -183,6 +183,7 @@ export const cursorArgs = (request: RunRequest): string[] => {
 	const permissions = cursorPermissionsOf(request.permissions);
 	return [
 		"--print",
+		"--trust",
 		"--output-format",
 		"stream-json",
 		"--sandbox",
@@ -207,14 +208,17 @@ export const createCursorRunner =
 		let outcome: CommandResult;
 		try {
 			const childEnv = env ?? process.env;
-			const base = pathBase ?? request.workspaceDir;
+			const base = pathBase ?? request.workspace.rootPath;
 			const resolved =
 				run === runCommand &&
 				(command === "agent" || command === "cursor-agent")
 					? lookupCursorCommand(
 							base,
 							childEnv,
-							blockedLaunchRoots(request.workspaceDir),
+							blockedLaunchRoots(
+								request.workspace.rootPath,
+								request.workspace.scratchDir,
+							),
 						)
 					: undefined;
 			if (resolved?.kind === "blocked") {
@@ -233,16 +237,17 @@ export const createCursorRunner =
 				run === runCommand
 					? launchOutsideWorkspace(
 							resolved?.kind === "found" ? resolved.path : command,
-							request.workspaceDir,
+							request.workspace.rootPath,
 							childEnv,
 							"Cursor",
 							pathBase,
+							request.workspace.scratchDir,
 						)
 					: undefined;
 			outcome = await run({
 				command: launch?.command ?? command,
 				args: cursorArgs(request),
-				cwd: request.workspaceDir,
+				cwd: request.workspace.rootPath,
 				input: taskText(request),
 				signal: request.signal,
 				env: launch?.env,

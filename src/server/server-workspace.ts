@@ -1,0 +1,400 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import type {
+	AgentMember,
+	EventBody,
+} from "../../packages/contract/src/events.ts";
+import {
+	type ArtifactId,
+	type DeliveryId,
+	type MemberId,
+	newId,
+	type RunId,
+	type WorkspaceId,
+} from "../../packages/contract/src/ids.ts";
+import type { JobArtifactInput } from "../../packages/contract/src/machine-api.ts";
+import {
+	ArtifactName,
+	cleanArtifactName,
+	type RoomArtifact,
+	Sha256,
+	type WorkspaceFileEntry,
+} from "../../packages/contract/src/workspaces.ts";
+import {
+	type ExecutionWorkspace,
+	ensureExecutionWorkspace,
+	scanOutboxFiles,
+	scanWorkspaceFiles,
+} from "../runtime/workspace.ts";
+import type { ObjectStore } from "./object-store.ts";
+import type { RoomArtifactRowRecord, Store, WorkspaceRecord } from "./store.ts";
+
+export const serverWorkspaceRoot = (
+	dataDir: string,
+	workspaceId: WorkspaceId,
+): string => join(dataDir, "workspaces", workspaceId);
+
+export const artifactRowToRoomArtifact = (
+	row: RoomArtifactRowRecord,
+): RoomArtifact => ({
+	id: row.id,
+	lineageKey: row.lineageKey,
+	name: row.name,
+	version: row.version,
+	parentArtifactId: row.parentArtifactId,
+	source: {
+		kind: "file",
+		mediaType: row.mediaType,
+		bytes: row.bytes,
+		sha256: row.sha256,
+	},
+	createdBy: row.createdBy,
+	runId: row.runId,
+	workspaceId: row.workspaceId,
+	...(row.summary === undefined ? {} : { summary: row.summary }),
+});
+
+export const artifactRowToJobInput = (
+	row: RoomArtifactRowRecord,
+): JobArtifactInput => ({
+	id: row.id,
+	lineageKey: row.lineageKey,
+	name: row.name,
+	version: row.version,
+	mediaType: row.mediaType,
+	bytes: row.bytes,
+	sha256: row.sha256,
+});
+
+export const ensureWorkspaceRecord = async ({
+	store,
+	deliveryId,
+	agent,
+	nowIso,
+}: {
+	store: Store;
+	deliveryId: DeliveryId;
+	agent: AgentMember;
+	nowIso: string;
+}): Promise<WorkspaceRecord> => {
+	const existing = await store.workspaceByMember(deliveryId, agent.id);
+	if (existing !== undefined) return existing;
+	const configured = agent.agent.workspace;
+	const host = agent.agent.host;
+	const record = {
+		id: configured?.id ?? newId.workspace(),
+		deliveryId,
+		memberId: agent.id,
+		hostKind: host.kind,
+		machineId: host.kind === "machine" ? host.machineId : null,
+		backing: configured?.backing ?? { kind: "remote-desk" as const },
+		syncMode: configured?.syncMode ?? ("auto" as const),
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	};
+	try {
+		return await store.insertWorkspace(record);
+	} catch (error) {
+		const raced = await store.workspaceByMember(deliveryId, agent.id);
+		if (raced !== undefined) return raced;
+		throw error;
+	}
+};
+
+const safePathWithin = (
+	rootDir: string,
+	relPath: ArtifactName,
+): string | undefined => {
+	const base = resolve(rootDir);
+	const target = resolve(base, relPath);
+	return target.startsWith(`${base}${sep}`) ? target : undefined;
+};
+
+const writeFileAtomic = (filePath: string, bytes: Uint8Array) => {
+	mkdirSync(dirname(filePath), { recursive: true });
+	const temp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
+	writeFileSync(temp, bytes, { mode: 0o600 });
+	renameSync(temp, filePath);
+};
+
+const pruneEmptyParents = (stopAt: string, startDir: string) => {
+	const boundary = resolve(stopAt);
+	let current = resolve(startDir);
+	while (current !== boundary && current.startsWith(`${boundary}${sep}`)) {
+		try {
+			if (readdirSync(current).length > 0) break;
+			rmdirSync(current);
+		} catch {
+			break;
+		}
+		current = dirname(current);
+	}
+};
+
+const manifestsEqual = (
+	left: readonly WorkspaceFileEntry[],
+	right: readonly WorkspaceFileEntry[],
+): boolean => {
+	if (left.length !== right.length) return false;
+	for (let i = 0; i < left.length; i += 1) {
+		const a = left[i];
+		const b = right[i];
+		if (
+			a === undefined ||
+			b === undefined ||
+			a.path !== b.path ||
+			a.sha256 !== b.sha256 ||
+			a.bytes !== b.bytes ||
+			a.mediaType !== b.mediaType
+		) {
+			return false;
+		}
+	}
+	return true;
+};
+
+export const publishRoomArtifact = async ({
+	store,
+	objectStore,
+	append,
+	deliveryId,
+	name,
+	mediaType,
+	bytes,
+	createdBy,
+	runId,
+	workspaceId,
+	summary,
+	nowIso,
+}: {
+	store: Store;
+	objectStore: ObjectStore;
+	append: (events: readonly EventBody[]) => Promise<unknown>;
+	deliveryId: DeliveryId;
+	name: string;
+	mediaType: string;
+	bytes: Uint8Array;
+	createdBy: MemberId;
+	runId: RunId | null;
+	workspaceId: WorkspaceId | null;
+	summary?: string;
+	nowIso: string;
+}): Promise<RoomArtifact> => {
+	const cleanName = ArtifactName.parse(cleanArtifactName(name));
+	const resolvedMediaType =
+		mediaType.trim() === "" ? "application/octet-stream" : mediaType.trim();
+	const sha256 = Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
+	const id = newId.artifact();
+	const objectKey = objectStore.artifactKey(deliveryId, id);
+	await objectStore.putObject(objectKey, bytes, resolvedMediaType);
+	let row: RoomArtifactRowRecord;
+	try {
+		row = await store.insertRoomArtifact({
+			id,
+			deliveryId,
+			lineageKey: cleanName,
+			name: cleanName,
+			mediaType: resolvedMediaType,
+			bytes: bytes.byteLength,
+			sha256,
+			objectKey,
+			createdBy,
+			runId,
+			workspaceId,
+			...(summary === undefined || summary.trim() === ""
+				? {}
+				: { summary: summary.trim() }),
+			createdAt: nowIso,
+		});
+	} catch (error) {
+		await objectStore.deleteObject(objectKey).catch(() => undefined);
+		throw error;
+	}
+	const artifact = artifactRowToRoomArtifact(row);
+	await append([{ kind: "artifact.published", artifact }]);
+	return artifact;
+};
+
+export const pullServerWorkspace = async ({
+	store,
+	objectStore,
+	workspace,
+	executionWs,
+	pullDesk = true,
+	pullArtifacts = "latest",
+}: {
+	store: Store;
+	objectStore: ObjectStore;
+	workspace: WorkspaceRecord;
+	executionWs: ExecutionWorkspace;
+	pullDesk?: boolean;
+	pullArtifacts?: "latest" | readonly ArtifactId[] | false;
+}): Promise<void> => {
+	ensureExecutionWorkspace(executionWs);
+
+	if (pullDesk) {
+		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
+		const localByPath = new Map(localFiles.map((file) => [file.path, file]));
+		const manifestPaths = new Set(
+			workspace.manifest.map((entry) => entry.path),
+		);
+
+		for (const file of localFiles) {
+			if (manifestPaths.has(file.path)) continue;
+			rmSync(file.absPath, { force: true });
+			pruneEmptyParents(executionWs.rootPath, dirname(file.absPath));
+		}
+
+		for (const entry of workspace.manifest) {
+			const existing = localByPath.get(entry.path);
+			if (existing !== undefined && existing.sha256 === entry.sha256) continue;
+			const dest = safePathWithin(executionWs.rootPath, entry.path);
+			if (dest === undefined) continue;
+			const blob = await objectStore.readObject(
+				objectStore.workspaceBlobKey(workspace.id, entry.sha256),
+			);
+			if (blob === undefined) continue;
+			writeFileAtomic(dest, blob);
+		}
+	}
+
+	if (pullArtifacts !== false) {
+		rmSync(executionWs.inboxPath, { recursive: true, force: true });
+		mkdirSync(executionWs.inboxPath, { recursive: true });
+
+		const rows: RoomArtifactRowRecord[] =
+			pullArtifacts === "latest"
+				? await store.latestRoomArtifacts(workspace.deliveryId)
+				: (
+						await Promise.all(
+							pullArtifacts.map((artifactId) =>
+								store.roomArtifact(workspace.deliveryId, artifactId),
+							),
+						)
+					).filter((row): row is RoomArtifactRowRecord => row !== undefined);
+
+		for (const row of rows) {
+			const dest = safePathWithin(executionWs.inboxPath, row.name);
+			if (dest === undefined) continue;
+			const bytes = await objectStore.readObject(row.objectKey);
+			if (bytes === undefined) continue;
+			writeFileAtomic(dest, bytes);
+		}
+	}
+};
+
+export const publishOutboxAndPushServerWorkspace = async ({
+	store,
+	objectStore,
+	append,
+	workspace,
+	executionWs,
+	agentId,
+	runId,
+	publishOutbox,
+	pushDesk,
+	forceCommit = false,
+	nowIso,
+}: {
+	store: Store;
+	objectStore: ObjectStore;
+	append: (events: readonly EventBody[]) => Promise<unknown>;
+	workspace: WorkspaceRecord;
+	executionWs: ExecutionWorkspace;
+	agentId: MemberId;
+	runId: RunId | null;
+	publishOutbox: boolean;
+	pushDesk: boolean;
+	forceCommit?: boolean;
+	nowIso: string;
+}): Promise<{ published: RoomArtifact[]; workspace: WorkspaceRecord }> => {
+	ensureExecutionWorkspace(executionWs);
+
+	const published: RoomArtifact[] = [];
+	if (publishOutbox) {
+		const outboxFiles = scanOutboxFiles(executionWs.outboxPath);
+		for (const file of outboxFiles) {
+			const bytes = readFileSync(file.absPath);
+			const artifact = await publishRoomArtifact({
+				store,
+				objectStore,
+				append,
+				deliveryId: workspace.deliveryId,
+				name: file.path,
+				mediaType: file.mediaType,
+				bytes,
+				createdBy: agentId,
+				runId,
+				workspaceId: workspace.id,
+				nowIso,
+			});
+			published.push(artifact);
+			rmSync(file.absPath, { force: true });
+			pruneEmptyParents(executionWs.outboxPath, dirname(file.absPath));
+		}
+	}
+
+	let current = workspace;
+	if (pushDesk) {
+		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
+		const files: WorkspaceFileEntry[] = localFiles.map(
+			({ path, bytes, sha256, mediaType }) => ({
+				path,
+				bytes,
+				sha256,
+				mediaType,
+			}),
+		);
+		const knownShas = new Set(current.manifest.map((entry) => entry.sha256));
+		for (const file of localFiles) {
+			if (knownShas.has(file.sha256)) continue;
+			const bytes = readFileSync(file.absPath);
+			await objectStore.putObject(
+				objectStore.workspaceBlobKey(current.id, file.sha256),
+				bytes,
+				file.mediaType,
+			);
+			knownShas.add(file.sha256);
+		}
+		if (forceCommit || !manifestsEqual(current.manifest, files)) {
+			for (let attempt = 0; attempt < 2; attempt += 1) {
+				const committed = await store.commitWorkspaceManifest({
+					id: current.id,
+					expectedRevision: current.remoteRevision,
+					files,
+					syncedAt: nowIso,
+				});
+				if (committed.ok) {
+					current = committed.workspace;
+					await append([
+						{
+							kind: "workspace.updated",
+							workspaceId: current.id,
+							memberId: current.memberId,
+							backing: current.backing,
+							syncMode: current.syncMode,
+							remoteRevision: current.remoteRevision,
+							lastSyncedAt: current.lastSyncedAt,
+						},
+					]);
+					break;
+				}
+				if (committed.kind !== "conflict") break;
+				const refreshed = await store.workspace(current.id);
+				if (refreshed === undefined) break;
+				current = refreshed;
+			}
+		}
+	}
+
+	return { published, workspace: current };
+};

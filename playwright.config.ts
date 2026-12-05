@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { e2e } from "./e2e/contract.ts";
 import {
+	contractHeader,
 	contractQuery,
 	contractVersion,
 } from "./packages/contract/src/version.ts";
@@ -43,6 +44,7 @@ export default defineConfig({
 	use: {
 		baseURL,
 		channel: "chrome",
+		extraHTTPHeaders: { [contractHeader]: String(contractVersion.web) },
 		headless: true,
 		locale: "zh-CN",
 		reducedMotion: "reduce",

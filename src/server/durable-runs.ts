@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import type { SharedContext } from "../../packages/contract/src/context.ts";
 import {
@@ -16,6 +18,7 @@ import {
 	MachineId,
 	MemberId,
 	MessageId,
+	newId,
 	RunId,
 } from "../../packages/contract/src/ids.ts";
 import {
@@ -28,11 +31,13 @@ import type {
 	MachineHeartbeatRequest,
 	MachineHeartbeatResponse,
 	MachineJob,
+	MachineJobWorkspace,
 	MachineProgramsReport,
 	MachinePullRequest,
 	MachinePullResponse,
 	MachineResultRequest,
 	MachineStepsRequest,
+	MachineSyncTask,
 } from "../../packages/contract/src/machine-api.ts";
 import { runPermissions } from "../../packages/contract/src/permissions.ts";
 import {
@@ -52,6 +57,7 @@ import {
 	versionOf,
 } from "../../packages/contract/src/version.ts";
 import type { MachinePrograms } from "../../packages/contract/src/web-api.ts";
+import { MessageSyncOverride } from "../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../runtime/log.ts";
 import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
 import {
@@ -62,12 +68,25 @@ import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
+import {
+	type ExecutionWorkspace,
+	ensureExecutionWorkspace,
+	executionWorkspace,
+	parseSyncDirective,
+} from "../runtime/workspace.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { ControlSignal, EventStream } from "./event-stream.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import type { ObjectStore } from "./object-store.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Rooms } from "./rooms.ts";
+import {
+	artifactRowToJobInput,
+	ensureWorkspaceRecord,
+	publishOutboxAndPushServerWorkspace,
+	pullServerWorkspace,
+	serverWorkspaceRoot,
+} from "./server-workspace.ts";
 import type {
 	DurableRunExpiryGuard,
 	DurableRunRecord,
@@ -90,6 +109,7 @@ const OutboxRunQueuedPayload = z.object({
 		agentId: MemberId,
 		triggerMessageId: MessageId,
 		thinking: Thinking.optional(),
+		sync: MessageSyncOverride.optional(),
 	}),
 	queuedSeq: z.number().int().nonnegative().optional(),
 	hostKind: z.enum(["server", "machine"]),
@@ -271,6 +291,7 @@ export const createDurableRunCoordinator = ({
 	objectStore,
 	runners,
 	log,
+	dataDir = join(tmpdir(), "pupa-workspaces"),
 	role = "all",
 	graceMs = disconnectGraceMs,
 	heartbeatMs = 25_000,
@@ -283,6 +304,7 @@ export const createDurableRunCoordinator = ({
 	objectStore: ObjectStore;
 	runners: Runners;
 	log: Logger;
+	dataDir?: string;
 	role?: CoordinatorRole;
 	graceMs?: number;
 	heartbeatMs?: number;
@@ -780,6 +802,72 @@ export const createDurableRunCoordinator = ({
 				return;
 			}
 
+			let preparedWorkspace:
+				| {
+						workspace: Awaited<ReturnType<typeof ensureWorkspaceRecord>>;
+						executionWs: ExecutionWorkspace;
+						pushAfterRun: boolean;
+				  }
+				| undefined;
+			let workspacePrepError: unknown;
+			const peek = await rooms.withRoom(claimed.deliveryId, async (room) => {
+				const state = room.state();
+				return {
+					found: participantsIn(
+						state,
+						claimed.agentId,
+						claimed.triggerMessageId,
+					),
+					runSync: state.runs.get(claimed.id)?.sync,
+				};
+			});
+			if (peek?.found !== undefined && !controller.signal.aborted) {
+				try {
+					const workspace = await ensureWorkspaceRecord({
+						store,
+						deliveryId: claimed.deliveryId,
+						agent: peek.found.agent,
+						nowIso: new Date(now()).toISOString(),
+					});
+					const executionWs = executionWorkspace({
+						id: workspace.id,
+						rootPath: serverWorkspaceRoot(dataDir, workspace.id),
+					});
+					const pullBeforeRun =
+						peek.runSync?.pull ?? workspace.syncMode === "auto";
+					const pushAfterRun =
+						peek.runSync?.push ?? workspace.syncMode === "auto";
+					if (pullBeforeRun) {
+						await pullServerWorkspace({
+							store,
+							objectStore,
+							workspace,
+							executionWs,
+						});
+					} else {
+						ensureExecutionWorkspace(executionWs);
+					}
+					preparedWorkspace = { workspace, executionWs, pushAfterRun };
+				} catch (error) {
+					workspacePrepError = error;
+				}
+			}
+			if (controller.signal.aborted) {
+				const latest = await store.durableRun(claimed.id);
+				if (
+					latest !== undefined &&
+					latest.status !== "finished" &&
+					latest.cancelRequested
+				) {
+					await settleRunOutcome(
+						latest,
+						{ kind: "aborted" },
+						claimed.leaseEpoch,
+					);
+				}
+				return;
+			}
+
 			let startedAt = new Date(now()).toISOString();
 			const prepared = await rooms.withRoom(claimed.deliveryId, (room) =>
 				room.transaction(async () => {
@@ -899,6 +987,41 @@ export const createDurableRunCoordinator = ({
 
 			const invokePromise = (async (): Promise<RunEnd> => {
 				try {
+					if (workspacePrepError !== undefined) throw workspacePrepError;
+					let workspace = preparedWorkspace?.workspace;
+					let executionWs = preparedWorkspace?.executionWs;
+					let pushAfterRun = preparedWorkspace?.pushAfterRun;
+					if (
+						workspace === undefined ||
+						executionWs === undefined ||
+						pushAfterRun === undefined
+					) {
+						const runSync = prepared.state.runs.get(claimed.id)?.sync;
+						workspace = await ensureWorkspaceRecord({
+							store,
+							deliveryId: claimed.deliveryId,
+							agent,
+							nowIso: startedAt,
+						});
+						executionWs = executionWorkspace({
+							id: workspace.id,
+							rootPath: serverWorkspaceRoot(dataDir, workspace.id),
+						});
+						const pullBeforeRun =
+							runSync?.pull ?? workspace.syncMode === "auto";
+						pushAfterRun = runSync?.push ?? workspace.syncMode === "auto";
+						if (pullBeforeRun) {
+							await pullServerWorkspace({
+								store,
+								objectStore,
+								workspace,
+								executionWs,
+							});
+						} else {
+							ensureExecutionWorkspace(executionWs);
+						}
+					}
+					if (controller.signal.aborted) return { kind: "aborted" };
 					let staged: ReturnType<typeof stageImageFiles>;
 					if (imagesOf(trigger).length > 0) {
 						const files = await readAttachmentFiles(
@@ -911,7 +1034,7 @@ export const createDurableRunCoordinator = ({
 					const { reply } = await hidingWorkspace(runners["claude-code"])(
 						{
 							...prompt,
-							workspaceDir: prepared.delivery.workspaceDir,
+							workspace: executionWs,
 							model:
 								agent.agent.runner === "claude-code"
 									? agent.agent.model
@@ -925,6 +1048,45 @@ export const createDurableRunCoordinator = ({
 						},
 						emit,
 					);
+					if (controller.signal.aborted) return { kind: "aborted" };
+					const { directive } = parseSyncDirective(reply);
+					const doPublish = directive?.publishOutbox ?? pushAfterRun;
+					const doPush = directive?.pushDesk ?? pushAfterRun;
+					if (doPublish || doPush) {
+						await publishOutboxAndPushServerWorkspace({
+							store,
+							objectStore,
+							append: (events) =>
+								rooms.withRoom(claimed.deliveryId, (room) =>
+									room.append(events),
+								),
+							workspace,
+							executionWs,
+							agentId: agent.id,
+							runId: claimed.id,
+							publishOutbox: doPublish,
+							pushDesk: doPush,
+							forceCommit: directive?.pushDesk === true,
+							nowIso: new Date(now()).toISOString(),
+						});
+					}
+					if (
+						directive?.pullDesk === true ||
+						directive?.pullArtifacts !== undefined
+					) {
+						const latestWs = (await store.workspace(workspace.id)) ?? workspace;
+						await pullServerWorkspace({
+							store,
+							objectStore,
+							workspace: latestWs,
+							executionWs,
+							pullDesk: directive.pullDesk === true,
+							pullArtifacts:
+								directive.pullArtifacts === undefined
+									? false
+									: directive.pullArtifacts,
+						});
+					}
 					return { kind: "replied", reply };
 				} catch (error) {
 					return { kind: "failed", failure: runnerFailureOf(error) };
@@ -1023,6 +1185,40 @@ export const createDurableRunCoordinator = ({
 
 	const maxPullBatchChars = 8 * 1024 * 1024 - 64 * 1024;
 
+	const buildMachineJobWorkspace = async (
+		deliveryId: DeliveryId,
+		state: RoomState,
+		agent: AgentMember,
+		runId: RunId,
+		nowIso: string,
+		readOnly = false,
+	): Promise<MachineJobWorkspace> => {
+		const workspace = readOnly
+			? await store.workspaceByMember(deliveryId, agent.id)
+			: await ensureWorkspaceRecord({
+					store,
+					deliveryId,
+					agent,
+					nowIso,
+				});
+		const configured = agent.agent.workspace;
+		const syncMode = workspace?.syncMode ?? configured?.syncMode ?? "auto";
+		const runSync = state.runs.get(runId)?.sync;
+		const artifacts = (await store.latestRoomArtifacts(deliveryId))
+			.slice(0, 200)
+			.map(artifactRowToJobInput);
+		return {
+			id: workspace?.id ?? configured?.id ?? newId.workspace(),
+			backing: workspace?.backing ??
+				configured?.backing ?? { kind: "remote-desk" },
+			syncMode,
+			pullBeforeRun: runSync?.pull ?? syncMode === "auto",
+			pushAfterRun: runSync?.push ?? syncMode === "auto",
+			remoteRevision: workspace?.remoteRevision ?? 0,
+			artifacts,
+		};
+	};
+
 	const previewMachineJobChars = async (
 		candidate: DurableRunRecord,
 		rerunning: boolean,
@@ -1049,6 +1245,14 @@ export const createDurableRunCoordinator = ({
 				agent: found.agent,
 				trigger: found.trigger,
 			});
+			const workspace = await buildMachineJobWorkspace(
+				candidate.deliveryId,
+				state,
+				found.agent,
+				candidate.id,
+				new Date(now()).toISOString(),
+				true,
+			);
 			const attached = imagesOf(found.trigger);
 			const imageUrls: Record<ImageId, string> = {};
 			if (objectStore.kind === "s3" && attached.length > 0) {
@@ -1069,7 +1273,7 @@ export const createDurableRunCoordinator = ({
 			const job: MachineJob = {
 				runId: candidate.id,
 				...prompt,
-				workspaceDir: room.delivery.workspaceDir,
+				workspace,
 				agent: taskOf(found.agent.agent, candidate.thinking),
 				epoch: nextEpoch,
 				...(attached.length > 0 ? { images: [...attached] } : {}),
@@ -1123,6 +1327,14 @@ export const createDurableRunCoordinator = ({
 					agent: found.agent,
 					trigger: found.trigger,
 				});
+				const startIso = new Date(now()).toISOString();
+				const workspace = await buildMachineJobWorkspace(
+					claimed.deliveryId,
+					state,
+					found.agent,
+					claimed.id,
+					startIso,
+				);
 				const imageUrls: Record<ImageId, string> = {};
 				if (objectStore.kind === "s3" && attached.length > 0) {
 					for (const image of attached) {
@@ -1142,13 +1354,12 @@ export const createDurableRunCoordinator = ({
 				const job: MachineJob = {
 					runId: claimed.id,
 					...prompt,
-					workspaceDir: room.delivery.workspaceDir,
+					workspace,
 					agent: taskOf(found.agent.agent, claimed.thinking),
 					epoch: claimed.leaseEpoch,
 					...(attached.length > 0 ? { images: [...attached] } : {}),
 					...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
 				};
-				const startIso = new Date(now()).toISOString();
 				const okStart = await store.updateDurableRunStart({
 					runId: claimed.id,
 					epoch: claimed.leaseEpoch,
@@ -2284,6 +2495,7 @@ export const createDurableRunCoordinator = ({
 				register: body.register,
 				contractVersion: body.contractVersion,
 				programs: body.programs,
+				mounts: body.mounts,
 				at: nowIso,
 			});
 			if (beat === null) return undefined;
@@ -2661,8 +2873,44 @@ export const createDurableRunCoordinator = ({
 		},
 		pullMachineJobs: async (machineId, machineName, body, options) => {
 			if (stopping || options?.serverClosing?.aborted) {
-				return { replaced: false, jobs: [], abortRunIds: [] };
+				return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 			}
+			const claimMachineSyncTasksOnce = async (
+				nowIso: string,
+			): Promise<MachineSyncTask[]> => {
+				const claimed = await store.claimPendingWorkspaceSyncs(
+					machineId,
+					nowIso,
+				);
+				if (claimed.length === 0) return [];
+				const tasks: MachineSyncTask[] = [];
+				for (const sync of claimed) {
+					const ws = await store.workspace(sync.workspaceId);
+					if (ws === undefined || ws.machineId !== machineId) {
+						await store.completeWorkspaceSync({
+							syncId: sync.id,
+							machineId,
+							ok: false,
+							error: "Workspace no longer belongs to this machine.",
+							updatedAt: nowIso,
+						});
+						continue;
+					}
+					const artifacts = (await store.latestRoomArtifacts(sync.deliveryId))
+						.slice(0, 200)
+						.map(artifactRowToJobInput);
+					tasks.push({
+						syncId: sync.id,
+						workspaceId: ws.id,
+						deliveryId: sync.deliveryId,
+						backing: ws.backing,
+						direction: sync.direction,
+						remoteRevision: ws.remoteRevision,
+						artifacts,
+					});
+				}
+				return tasks;
+			};
 			const signal = options?.signal;
 			const serverClosing = options?.serverClosing;
 			const trackDb = <T>(work: () => Promise<T>): Promise<T> => {
@@ -2785,7 +3033,7 @@ export const createDurableRunCoordinator = ({
 			try {
 				const first = await trackDb(async () => {
 					await drainOutboxOnce();
-					return claimReadyMachineJobsOnce(
+					const pulled = await claimReadyMachineJobsOnce(
 						machineId,
 						machineName,
 						body.connectionId,
@@ -2793,6 +3041,14 @@ export const createDurableRunCoordinator = ({
 						maxPullBatchChars,
 						signal,
 					);
+					if (pulled === null) return null;
+					if (pulled.replaced || signal?.aborted) {
+						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
+					}
+					const syncTasks = await claimMachineSyncTasksOnce(
+						new Date(now()).toISOString(),
+					);
+					return { ...pulled, syncTasks };
 				});
 				if (first === null) {
 					offEarly();
@@ -2811,11 +3067,12 @@ export const createDurableRunCoordinator = ({
 					) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [] };
+					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 				}
 				if (
 					first.jobs.length > 0 ||
 					first.abortRunIds.length > 0 ||
+					first.syncTasks.length > 0 ||
 					body.waitMs <= 0
 				) {
 					offEarly();
@@ -2831,13 +3088,13 @@ export const createDurableRunCoordinator = ({
 					);
 				}
 				if (stopping || serverClosing?.aborted) {
-					return { replaced: false, jobs: [], abortRunIds: [] };
+					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 				}
 				if (signal?.aborted) {
 					if ((activePulls.get(body.connectionId) ?? 0) === 0) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [] };
+					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 				}
 				if (!woke && body.freeSlots <= 0) {
 					return trackDb(async () => {
@@ -2847,23 +3104,42 @@ export const createDurableRunCoordinator = ({
 							postWait.connectionId !== null &&
 							postWait.connectionId !== body.connectionId
 						) {
-							return { replaced: true, jobs: [], abortRunIds: [] };
+							return {
+								replaced: true,
+								jobs: [],
+								abortRunIds: [],
+								syncTasks: [],
+							};
 						}
-						return { replaced: false, jobs: [], abortRunIds: [] };
+						const syncTasks = await claimMachineSyncTasksOnce(
+							new Date(now()).toISOString(),
+						);
+						return {
+							replaced: false,
+							jobs: [],
+							abortRunIds: [],
+							syncTasks,
+						};
 					});
 				}
 				const second = await trackDb(async () => {
 					await drainOutboxOnce();
-					return (
-						(await claimReadyMachineJobsOnce(
-							machineId,
-							machineName,
-							body.connectionId,
-							body.freeSlots,
-							maxPullBatchChars,
-							signal,
-						)) ?? undefined
+					const pulled = await claimReadyMachineJobsOnce(
+						machineId,
+						machineName,
+						body.connectionId,
+						body.freeSlots,
+						maxPullBatchChars,
+						signal,
 					);
+					if (pulled === null) return undefined;
+					if (pulled.replaced || signal?.aborted) {
+						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
+					}
+					const syncTasks = await claimMachineSyncTasksOnce(
+						new Date(now()).toISOString(),
+					);
+					return { ...pulled, syncTasks };
 				});
 				if (second === undefined || second.replaced) {
 					return second;
@@ -2872,7 +3148,7 @@ export const createDurableRunCoordinator = ({
 					if ((activePulls.get(body.connectionId) ?? 0) === 0) {
 						await trackDb(disconnectOnClientAbort);
 					}
-					return { replaced: false, jobs: [], abortRunIds: [] };
+					return { replaced: false, jobs: [], abortRunIds: [], syncTasks: [] };
 				}
 				return second;
 			} finally {

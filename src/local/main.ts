@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
 import { createAntigravityRunner } from "../runtime/runners/antigravity.ts";
@@ -53,7 +54,7 @@ const start = async () => {
 				cursor: createCursorRunner(),
 				antigravity: createAntigravityRunner(),
 			},
-			workspaceDir: process.cwd(),
+			workspacesRoot: join(dataDir, "machine-workspaces"),
 			...namesOfThisComputer(),
 			log,
 		});

@@ -1,0 +1,1029 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	realpathSync,
+	renameSync,
+	rmdirSync,
+	statSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+} from "node:path";
+import { z } from "zod";
+import type { RunId, WorkspaceId } from "../../packages/contract/src/ids.ts";
+import {
+	type CompleteWorkspaceSyncRequest,
+	type JobArtifactInput,
+	JobArtifactList,
+	type MachineSyncTask,
+	type MachineToken,
+	machinePaths,
+	PublishedWorkspaceArtifact,
+} from "../../packages/contract/src/machine-api.ts";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
+import {
+	ArtifactName,
+	artifactLimits,
+	artifactNameHeader,
+	artifactRunHeader,
+	MachineMount,
+	MountName,
+	type RoomArtifact,
+	Sha256,
+	type WorkspaceBacking,
+	type WorkspaceFileEntry,
+	WorkspaceManifest,
+} from "../../packages/contract/src/workspaces.ts";
+import {
+	type ExecutionWorkspace,
+	ensureExecutionWorkspace,
+	executionWorkspace,
+	type LocalWorkspaceFile,
+	scanOutboxFiles,
+	scanWorkspaceFiles,
+} from "../runtime/workspace.ts";
+
+export type DeclaredMount = {
+	name: MountName;
+	label: string;
+	rootPath: string;
+};
+
+export class WorkspaceSyncHttpError extends Error {
+	override name = "WorkspaceSyncHttpError";
+	readonly status: number;
+	readonly retryable: boolean;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.status = status;
+		this.retryable = status === 429 || status >= 500;
+	}
+}
+
+const maxDeclaredMounts = 32;
+const protectedDeskTopLevel = new Set([
+	".git",
+	"node_modules",
+	".pupa-scratch",
+	"inbox",
+	"outbox",
+]);
+
+const SyncedManifestState = z.object({
+	revision: z.number().int().nonnegative(),
+	paths: z.array(ArtifactName),
+});
+
+const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const expandHome = (raw: string): string =>
+	raw === "~"
+		? homedir()
+		: raw.startsWith("~/")
+			? join(homedir(), raw.slice(2))
+			: raw;
+
+const realExistingDirectory = (path: string): string | undefined => {
+	try {
+		const real = realpathSync.native(path);
+		return statSync(real).isDirectory() ? real : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+export const parseMountSpecs = (
+	specs: readonly string[],
+	cwd: string,
+): { ok: true; mounts: DeclaredMount[] } | { ok: false; error: string } => {
+	if (specs.length > maxDeclaredMounts) {
+		return {
+			ok: false,
+			error: `At most ${maxDeclaredMounts} --mount entries are allowed.`,
+		};
+	}
+	const mounts: DeclaredMount[] = [];
+	const seen = new Set<MountName>();
+	for (const rawSpec of specs) {
+		const eq = rawSpec.indexOf("=");
+		if (eq <= 0 || eq === rawSpec.length - 1) {
+			return {
+				ok: false,
+				error: `Invalid --mount "${rawSpec}". Use <name>=<directory> or <name>:<label>=<directory>.`,
+			};
+		}
+		const left = rawSpec.slice(0, eq);
+		const rawPath = rawSpec.slice(eq + 1).trim();
+		if (rawPath === "") {
+			return {
+				ok: false,
+				error: `Invalid --mount "${rawSpec}": directory path is empty.`,
+			};
+		}
+		const colon = left.indexOf(":");
+		const rawName = colon === -1 ? left : left.slice(0, colon);
+		const explicitLabel =
+			colon === -1 ? undefined : left.slice(colon + 1).trim();
+		if (explicitLabel !== undefined && explicitLabel === "") {
+			return {
+				ok: false,
+				error: `Invalid --mount "${rawSpec}": label after ":" cannot be empty.`,
+			};
+		}
+		const parsedName = MountName.safeParse(rawName);
+		if (!parsedName.success) {
+			return {
+				ok: false,
+				error: `Invalid mount name "${rawName}". Use lowercase letters, digits, "-" or "_", starting with a letter or digit (max 48 chars).`,
+			};
+		}
+		const name = parsedName.data;
+		if (seen.has(name)) {
+			return {
+				ok: false,
+				error: `Duplicate mount name "${name}". Each --mount name must be unique.`,
+			};
+		}
+		const candidate = resolve(cwd, expandHome(rawPath));
+		const rootPath = realExistingDirectory(candidate);
+		if (rootPath === undefined) {
+			return {
+				ok: false,
+				error: `Mount "${name}" path "${rawPath}" is not an existing directory.`,
+			};
+		}
+		const defaultLabel = basename(rootPath).trim().slice(0, 80) || name;
+		const parsedMount = MachineMount.safeParse({
+			name,
+			label: explicitLabel ?? defaultLabel,
+		});
+		if (!parsedMount.success) {
+			return {
+				ok: false,
+				error: `Invalid mount label for "${name}": must be 1 to 80 characters.`,
+			};
+		}
+		seen.add(name);
+		mounts.push({
+			name: parsedMount.data.name,
+			label: parsedMount.data.label,
+			rootPath,
+		});
+	}
+	return { ok: true, mounts };
+};
+
+export const resolveExecutionWorkspace = ({
+	workspaceId,
+	backing,
+	workspacesRoot,
+	mounts,
+}: {
+	workspaceId: WorkspaceId;
+	backing: WorkspaceBacking;
+	workspacesRoot: string;
+	mounts: readonly DeclaredMount[];
+}):
+	| { ok: true; workspace: ExecutionWorkspace }
+	| { ok: false; detail: string } => {
+	const rootBase = resolve(workspacesRoot);
+	if (backing.kind === "remote-desk") {
+		return {
+			ok: true,
+			workspace: executionWorkspace({
+				id: workspaceId,
+				rootPath: join(rootBase, workspaceId),
+				redactRoots: [rootBase],
+			}),
+		};
+	}
+	const mount = mounts.find(
+		(candidate) => candidate.name === backing.mountName,
+	);
+	if (
+		mount === undefined ||
+		realExistingDirectory(mount.rootPath) === undefined
+	) {
+		return {
+			ok: false,
+			detail: `本机挂载 ${backing.mountName} 不可用，请检查启动参数 --mount。`,
+		};
+	}
+	return {
+		ok: true,
+		workspace: executionWorkspace({
+			id: workspaceId,
+			rootPath: mount.rootPath,
+			redactRoots: [mount.rootPath, rootBase],
+		}),
+	};
+};
+
+const machineHeaders = (
+	token: MachineToken,
+	extra?: Record<string, string>,
+): Record<string, string> => ({
+	...versionHeaders("machine"),
+	authorization: `Bearer ${token}`,
+	...extra,
+});
+
+const sha256Of = (bytes: Uint8Array): Sha256 =>
+	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
+
+const withinStrict = (rootDir: string, candidate: string): boolean => {
+	const rel = relative(rootDir, candidate);
+	return (
+		rel !== "" &&
+		rel !== ".." &&
+		!rel.startsWith(`..${sep}`) &&
+		!isAbsolute(rel)
+	);
+};
+
+const isSafeDeskPath = (relPath: string): relPath is ArtifactName => {
+	const parsed = ArtifactName.safeParse(relPath);
+	if (!parsed.success || parsed.data !== relPath) return false;
+	const top = relPath.split("/")[0] ?? "";
+	return !protectedDeskTopLevel.has(top);
+};
+
+const safeTargetPath = (rootDir: string, relPath: string): string => {
+	const parsed = ArtifactName.safeParse(relPath);
+	if (!parsed.success || parsed.data !== relPath) {
+		throw new Error(`Unsafe workspace path: ${relPath}`);
+	}
+	const root = resolve(rootDir);
+	const target = resolve(root, relPath);
+	if (!withinStrict(root, target)) {
+		throw new Error(`Workspace path escapes root: ${relPath}`);
+	}
+	const segments = relPath.split("/");
+	let current = root;
+	for (let index = 0; index < segments.length; index += 1) {
+		const segment = segments[index] ?? "";
+		current = join(current, segment);
+		let stat: ReturnType<typeof lstatSync> | undefined;
+		try {
+			stat = lstatSync(current);
+		} catch (error) {
+			const code =
+				error instanceof Error && "code" in error ? error.code : undefined;
+			if (code === "ENOENT") continue;
+			throw error;
+		}
+		if (stat.isSymbolicLink()) {
+			throw new Error(
+				`Refusing to traverse symlink inside workspace: ${relPath}`,
+			);
+		}
+		const isLast = index === segments.length - 1;
+		if (!isLast && !stat.isDirectory()) {
+			throw new Error(`Expected directory along workspace path: ${relPath}`);
+		}
+		if (isLast && stat.isDirectory()) {
+			throw new Error(`Workspace target is a directory: ${relPath}`);
+		}
+	}
+	return target;
+};
+
+const writeFileAtomically = (targetPath: string, bytes: Uint8Array) => {
+	const dir = dirname(targetPath);
+	mkdirSync(dir, { recursive: true });
+	const temp = join(
+		dir,
+		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+	);
+	try {
+		writeFileSync(temp, bytes);
+		renameSync(temp, targetPath);
+	} catch (error) {
+		try {
+			unlinkSync(temp);
+		} catch {}
+		throw error;
+	}
+};
+
+const pruneEmptyParents = (filePath: string, stopAtDir: string) => {
+	const root = resolve(stopAtDir);
+	let current = dirname(resolve(filePath));
+	while (current !== root && withinStrict(root, current)) {
+		try {
+			rmdirSync(current);
+		} catch {
+			break;
+		}
+		current = dirname(current);
+	}
+};
+
+const readRegularFileBytes = (
+	absPath: string,
+	maxBytes: number,
+): Uint8Array | undefined => {
+	let fd: number;
+	try {
+		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch {
+		return undefined;
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > maxBytes) return undefined;
+		const chunks: Buffer[] = [];
+		const buf = Buffer.allocUnsafe(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const read = readSync(fd, buf, 0, buf.length, null);
+			if (read === 0) break;
+			total += read;
+			if (total > maxBytes) return undefined;
+			chunks.push(Buffer.from(buf.subarray(0, read)));
+		}
+		return Uint8Array.from(Buffer.concat(chunks, total));
+	} finally {
+		closeSync(fd);
+	}
+};
+
+const hashRegularFileIfPresent = (absPath: string): Sha256 | undefined => {
+	let fd: number;
+	try {
+		fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch {
+		return undefined;
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > artifactLimits.maxBytes) return undefined;
+		const hash = createHash("sha256");
+		const buf = Buffer.allocUnsafe(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const read = readSync(fd, buf, 0, buf.length, null);
+			if (read === 0) break;
+			total += read;
+			if (total > artifactLimits.maxBytes) return undefined;
+			hash.update(buf.subarray(0, read));
+		}
+		return Sha256.parse(hash.digest("hex"));
+	} finally {
+		closeSync(fd);
+	}
+};
+
+const syncedManifestPath = (executionWs: ExecutionWorkspace) =>
+	join(executionWs.scratchDir, "synced-manifest.json");
+
+const readSyncedManifest = (
+	executionWs: ExecutionWorkspace,
+): z.infer<typeof SyncedManifestState> | undefined => {
+	try {
+		const raw = readFileSync(syncedManifestPath(executionWs), "utf8");
+		const parsed = SyncedManifestState.safeParse(JSON.parse(raw));
+		return parsed.success ? parsed.data : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const writeSyncedManifest = (
+	executionWs: ExecutionWorkspace,
+	state: { revision: number; paths: readonly ArtifactName[] },
+) => {
+	mkdirSync(executionWs.scratchDir, { recursive: true });
+	const sorted = [...new Set(state.paths)].sort(compareStrings);
+	const payload = `${JSON.stringify({ revision: state.revision, paths: sorted })}\n`;
+	writeFileAtomically(
+		syncedManifestPath(executionWs),
+		new TextEncoder().encode(payload),
+	);
+};
+
+const toManifestEntries = (
+	files: readonly LocalWorkspaceFile[],
+): WorkspaceFileEntry[] =>
+	files
+		.map(({ path, bytes, sha256, mediaType }) => ({
+			path,
+			bytes,
+			sha256,
+			mediaType,
+		}))
+		.sort((a, b) => compareStrings(a.path, b.path));
+
+const manifestsEqual = (
+	left: readonly WorkspaceFileEntry[],
+	right: readonly WorkspaceFileEntry[],
+): boolean => {
+	if (left.length !== right.length) return false;
+	const sortedLeft = [...left].sort((a, b) => compareStrings(a.path, b.path));
+	const sortedRight = [...right].sort((a, b) => compareStrings(a.path, b.path));
+	for (let index = 0; index < sortedLeft.length; index += 1) {
+		const a = sortedLeft[index];
+		const b = sortedRight[index];
+		if (
+			a === undefined ||
+			b === undefined ||
+			a.path !== b.path ||
+			a.sha256 !== b.sha256 ||
+			a.bytes !== b.bytes ||
+			a.mediaType !== b.mediaType
+		) {
+			return false;
+		}
+	}
+	return true;
+};
+
+export const sameLocalFiles = (
+	left: readonly LocalWorkspaceFile[],
+	right: readonly LocalWorkspaceFile[],
+): boolean => manifestsEqual(toManifestEntries(left), toManifestEntries(right));
+
+const fetchManifest = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	signal,
+	fetchImpl,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	signal?: AbortSignal;
+	fetchImpl: typeof fetch;
+}): Promise<WorkspaceManifest> => {
+	const response = await fetchImpl(
+		new URL(machinePaths.workspaceManifest(workspaceId), serverUrl),
+		{
+			method: "GET",
+			headers: machineHeaders(token),
+			redirect: "error",
+			signal,
+		},
+	);
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new WorkspaceSyncHttpError(
+			`Failed to fetch workspace manifest (HTTP ${response.status}).`,
+			response.status,
+		);
+	}
+	return WorkspaceManifest.parse(await response.json());
+};
+
+export const pullRemoteDesk = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	executionWs,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	executionWs: ExecutionWorkspace;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<{ revision: number; downloaded: number }> => {
+	ensureExecutionWorkspace(executionWs);
+	const manifest = await fetchManifest({
+		serverUrl,
+		token,
+		workspaceId,
+		signal,
+		fetchImpl,
+	});
+	const localByPath = new Map(
+		scanWorkspaceFiles(executionWs.rootPath).map((file) => [
+			file.path,
+			file.sha256,
+		]),
+	);
+	const remotePaths = new Set<ArtifactName>();
+	let downloaded = 0;
+
+	for (const entry of manifest.files) {
+		if (!isSafeDeskPath(entry.path)) continue;
+		remotePaths.add(entry.path);
+		if (localByPath.get(entry.path) === entry.sha256) continue;
+		const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
+		const response = await fetchImpl(
+			new URL(
+				machinePaths.downloadWorkspaceBlob(workspaceId, entry.sha256),
+				serverUrl,
+			),
+			{
+				method: "GET",
+				headers: machineHeaders(token),
+				redirect: "error",
+				signal,
+			},
+		);
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new WorkspaceSyncHttpError(
+				`Failed to download workspace file "${entry.path}" (HTTP ${response.status}).`,
+				response.status,
+			);
+		}
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (sha256Of(bytes) !== entry.sha256) {
+			throw new Error(`SHA-256 mismatch while downloading "${entry.path}".`);
+		}
+		writeFileAtomically(targetPath, bytes);
+		downloaded += 1;
+	}
+
+	const previous = readSyncedManifest(executionWs);
+	if (previous !== undefined) {
+		for (const stalePath of previous.paths) {
+			if (remotePaths.has(stalePath) || !isSafeDeskPath(stalePath)) continue;
+			try {
+				const target = safeTargetPath(executionWs.rootPath, stalePath);
+				const stat = lstatSync(target);
+				if (stat.isFile()) {
+					unlinkSync(target);
+					pruneEmptyParents(target, executionWs.rootPath);
+				}
+			} catch {
+				// Already absent, symlinked, or inaccessible.
+			}
+		}
+	}
+
+	writeSyncedManifest(executionWs, {
+		revision: manifest.revision,
+		paths: [...remotePaths],
+	});
+
+	return { revision: manifest.revision, downloaded };
+};
+
+export const pushRemoteDesk = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	executionWs,
+	expectedRevision: _expectedRevision,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	executionWs: ExecutionWorkspace;
+	expectedRevision?: number;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<{ revision: number; uploaded: number }> => {
+	ensureExecutionWorkspace(executionWs);
+	const remote = await fetchManifest({
+		serverUrl,
+		token,
+		workspaceId,
+		signal,
+		fetchImpl,
+	});
+	const localFiles = scanWorkspaceFiles(executionWs.rootPath);
+	const files = toManifestEntries(localFiles);
+
+	if (manifestsEqual(files, remote.files)) {
+		writeSyncedManifest(executionWs, {
+			revision: remote.revision,
+			paths: files.map((file) => file.path),
+		});
+		return { revision: remote.revision, uploaded: 0 };
+	}
+
+	const knownShas = new Set<string>(remote.files.map((file) => file.sha256));
+	let uploaded = 0;
+
+	for (const file of localFiles) {
+		if (knownShas.has(file.sha256)) continue;
+		const bytes = readRegularFileBytes(file.absPath, artifactLimits.maxBytes);
+		if (bytes === undefined || sha256Of(bytes) !== file.sha256) {
+			throw new Error(`Workspace file "${file.path}" changed during push.`);
+		}
+		const response = await fetchImpl(
+			new URL(
+				machinePaths.uploadWorkspaceBlob(workspaceId, file.sha256),
+				serverUrl,
+			),
+			{
+				method: "PUT",
+				headers: machineHeaders(token, {
+					"content-type": "application/octet-stream",
+				}),
+				body: Uint8Array.from(bytes),
+				redirect: "error",
+				signal,
+			},
+		);
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new WorkspaceSyncHttpError(
+				`Failed to upload workspace file "${file.path}" (HTTP ${response.status}).`,
+				response.status,
+			);
+		}
+		await response.body?.cancel();
+		knownShas.add(file.sha256);
+		uploaded += 1;
+	}
+
+	const commitRes = await fetchImpl(
+		new URL(machinePaths.commitWorkspaceManifest(workspaceId), serverUrl),
+		{
+			method: "POST",
+			headers: machineHeaders(token, {
+				"content-type": "application/json",
+			}),
+			body: JSON.stringify({
+				expectedRevision: remote.revision,
+				files,
+			}),
+			redirect: "error",
+			signal,
+		},
+	);
+	if (!commitRes.ok) {
+		await commitRes.body?.cancel();
+		throw new WorkspaceSyncHttpError(
+			`Failed to commit workspace manifest (HTTP ${commitRes.status}).`,
+			commitRes.status,
+		);
+	}
+	const committed = WorkspaceManifest.parse(await commitRes.json());
+	writeSyncedManifest(executionWs, {
+		revision: committed.revision,
+		paths: committed.files.map((file) => file.path),
+	});
+	return { revision: committed.revision, uploaded };
+};
+
+const listRelativeFiles = (rootDir: string): string[] => {
+	const root = resolve(rootDir);
+	const found: string[] = [];
+	const walk = (dir: string, prefix: string) => {
+		let entries: string[];
+		try {
+			entries = readdirSync(dir).sort(compareStrings);
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (entry === ".DS_Store") continue;
+			const abs = join(dir, entry);
+			let stat: ReturnType<typeof lstatSync>;
+			try {
+				stat = lstatSync(abs);
+			} catch {
+				continue;
+			}
+			const rel = prefix === "" ? entry : `${prefix}/${entry}`;
+			if (stat.isDirectory() && !stat.isSymbolicLink()) {
+				walk(abs, rel);
+				continue;
+			}
+			if (stat.isFile() || stat.isSymbolicLink()) {
+				found.push(rel);
+			}
+		}
+	};
+	walk(root, "");
+	return found;
+};
+
+export const stageRoomArtifacts = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	artifacts,
+	executionWs,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	artifacts: readonly JobArtifactInput[];
+	executionWs: ExecutionWorkspace;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<{ staged: number; downloaded: number; removed: number }> => {
+	mkdirSync(executionWs.inboxPath, { recursive: true });
+	const serverOrigin = new URL(serverUrl).origin;
+	const desiredPaths = new Set<string>();
+	let downloaded = 0;
+
+	for (const artifact of artifacts) {
+		const targetPath = safeTargetPath(executionWs.inboxPath, artifact.name);
+		desiredPaths.add(artifact.name);
+		if (hashRegularFileIfPresent(targetPath) === artifact.sha256) continue;
+		const downloadTarget = new URL(
+			artifact.downloadUrl ??
+				machinePaths.downloadWorkspaceArtifact(workspaceId, artifact.id),
+			serverUrl,
+		);
+		const headers =
+			downloadTarget.origin === serverOrigin
+				? machineHeaders(token)
+				: undefined;
+		const response = await fetchImpl(downloadTarget, {
+			method: "GET",
+			...(headers === undefined ? {} : { headers }),
+			redirect: "error",
+			signal,
+		});
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new WorkspaceSyncHttpError(
+				`Failed to download artifact "${artifact.name}" (HTTP ${response.status}).`,
+				response.status,
+			);
+		}
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (sha256Of(bytes) !== artifact.sha256) {
+			throw new Error(
+				`SHA-256 mismatch while downloading artifact "${artifact.name}".`,
+			);
+		}
+		writeFileAtomically(targetPath, bytes);
+		downloaded += 1;
+	}
+
+	let removed = 0;
+	for (const existing of listRelativeFiles(executionWs.inboxPath)) {
+		if (desiredPaths.has(existing)) continue;
+		const abs = resolve(executionWs.inboxPath, existing);
+		if (!withinStrict(resolve(executionWs.inboxPath), abs)) continue;
+		try {
+			unlinkSync(abs);
+			pruneEmptyParents(abs, executionWs.inboxPath);
+			removed += 1;
+		} catch {
+			// Ignore if already removed.
+		}
+	}
+
+	return { staged: desiredPaths.size, downloaded, removed };
+};
+
+export const fetchLatestArtifacts = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<JobArtifactInput[]> => {
+	const response = await fetchImpl(
+		new URL(machinePaths.workspaceArtifacts(workspaceId), serverUrl),
+		{
+			method: "GET",
+			headers: machineHeaders(token),
+			redirect: "error",
+			signal,
+		},
+	);
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new WorkspaceSyncHttpError(
+			`Failed to fetch workspace artifacts (HTTP ${response.status}).`,
+			response.status,
+		);
+	}
+	return JobArtifactList.parse(await response.json()).artifacts;
+};
+
+export const publishOutboxArtifacts = async ({
+	serverUrl,
+	token,
+	workspaceId,
+	runId,
+	executionWs,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	workspaceId: WorkspaceId;
+	runId?: RunId;
+	executionWs: ExecutionWorkspace;
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<RoomArtifact[]> => {
+	const files = scanOutboxFiles(executionWs.outboxPath);
+	const published: RoomArtifact[] = [];
+
+	for (const file of files) {
+		const bytes = readRegularFileBytes(file.absPath, artifactLimits.maxBytes);
+		if (bytes === undefined) continue;
+		const response = await fetchImpl(
+			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
+			{
+				method: "POST",
+				headers: machineHeaders(token, {
+					"content-type": file.mediaType,
+					[artifactNameHeader]: encodeURIComponent(file.path),
+					...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
+				}),
+				body: Uint8Array.from(bytes),
+				redirect: "error",
+				signal,
+			},
+		);
+		if (response.status !== 201) {
+			await response.body?.cancel();
+			throw new WorkspaceSyncHttpError(
+				`Failed to publish outbox artifact "${file.path}" (HTTP ${response.status}).`,
+				response.status,
+			);
+		}
+		const parsed = PublishedWorkspaceArtifact.parse(await response.json());
+		published.push(parsed.artifact);
+		try {
+			unlinkSync(file.absPath);
+			pruneEmptyParents(file.absPath, executionWs.outboxPath);
+		} catch {
+			// Already gone.
+		}
+	}
+
+	return published;
+};
+
+const completeSync = async ({
+	serverUrl,
+	token,
+	task,
+	body,
+	signal,
+	fetchImpl,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	task: MachineSyncTask;
+	body: CompleteWorkspaceSyncRequest;
+	signal?: AbortSignal;
+	fetchImpl: typeof fetch;
+}) => {
+	const response = await fetchImpl(
+		new URL(machinePaths.completeWorkspaceSync(task.syncId), serverUrl),
+		{
+			method: "POST",
+			headers: machineHeaders(token, {
+				"content-type": "application/json",
+			}),
+			body: JSON.stringify(body),
+			redirect: "error",
+			signal,
+		},
+	);
+	await response.body?.cancel();
+	if (!response.ok) {
+		throw new WorkspaceSyncHttpError(
+			`Failed to complete workspace sync ${task.syncId} (HTTP ${response.status}).`,
+			response.status,
+		);
+	}
+};
+
+export const executeSyncTask = async ({
+	serverUrl,
+	token,
+	task,
+	workspacesRoot,
+	mounts,
+	signal,
+	fetch: fetchImpl = fetch,
+}: {
+	serverUrl: string;
+	token: MachineToken;
+	task: MachineSyncTask;
+	workspacesRoot: string;
+	mounts: readonly DeclaredMount[];
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+}): Promise<
+	{ ok: true; remoteRevision?: number } | { ok: false; error: string }
+> => {
+	try {
+		const resolved = resolveExecutionWorkspace({
+			workspaceId: task.workspaceId,
+			backing: task.backing,
+			workspacesRoot,
+			mounts,
+		});
+		if (!resolved.ok) {
+			throw new Error(resolved.detail);
+		}
+		const executionWs = ensureExecutionWorkspace(resolved.workspace);
+		let remoteRevision: number | undefined =
+			task.backing.kind === "remote-desk" ? task.remoteRevision : undefined;
+
+		if (task.direction === "pull" || task.direction === "both") {
+			if (task.backing.kind === "remote-desk") {
+				const pulled = await pullRemoteDesk({
+					serverUrl,
+					token,
+					workspaceId: task.workspaceId,
+					executionWs,
+					signal,
+					fetch: fetchImpl,
+				});
+				remoteRevision = pulled.revision;
+			}
+			await stageRoomArtifacts({
+				serverUrl,
+				token,
+				workspaceId: task.workspaceId,
+				artifacts: task.artifacts,
+				executionWs,
+				signal,
+				fetch: fetchImpl,
+			});
+		}
+
+		if (task.direction === "push" || task.direction === "both") {
+			await publishOutboxArtifacts({
+				serverUrl,
+				token,
+				workspaceId: task.workspaceId,
+				executionWs,
+				signal,
+				fetch: fetchImpl,
+			});
+			if (task.backing.kind === "remote-desk") {
+				const pushed = await pushRemoteDesk({
+					serverUrl,
+					token,
+					workspaceId: task.workspaceId,
+					executionWs,
+					expectedRevision: remoteRevision ?? task.remoteRevision,
+					signal,
+					fetch: fetchImpl,
+				});
+				remoteRevision = pushed.revision;
+			}
+		}
+
+		await completeSync({
+			serverUrl,
+			token,
+			task,
+			body: {
+				ok: true,
+				...(remoteRevision === undefined ? {} : { remoteRevision }),
+			},
+			signal,
+			fetchImpl,
+		});
+		return {
+			ok: true,
+			...(remoteRevision === undefined ? {} : { remoteRevision }),
+		};
+	} catch (error) {
+		const raw = error instanceof Error ? error.message : String(error);
+		const message = raw.trim().slice(0, 400) || "Workspace sync failed.";
+		if (!signal?.aborted) {
+			await completeSync({
+				serverUrl,
+				token,
+				task,
+				body: { ok: false, error: message },
+				signal,
+				fetchImpl,
+			}).catch(() => {});
+		}
+		return { ok: false, error: message };
+	}
+};

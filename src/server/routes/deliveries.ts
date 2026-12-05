@@ -51,13 +51,7 @@ import {
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
 import type { Callers } from "../callers.ts";
-import {
-	addAgent,
-	admit,
-	deliveryAsSeenBy,
-	patchContext,
-	postMessage,
-} from "../decisions.ts";
+import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
 import type { DurableRunCoordinator } from "../durable-runs.ts";
 import type { EventStream } from "../event-stream.ts";
 import {
@@ -165,17 +159,8 @@ export const seatedIn =
 			return response;
 		});
 
-export const answerCreated = (c: Context, created: CreatedDelivery) => {
-	if (created.ok) return c.json(created.delivery, 201);
-	return created.kind === "workspace_not_a_directory"
-		? fail(
-				c,
-				400,
-				"workspace_not_a_directory",
-				"workspaceDir must be the absolute path of a directory that exists. A relative path is rejected.",
-			)
-		: refuse(c, created.rejection);
-};
+export const answerCreated = (c: Context, created: CreatedDelivery) =>
+	created.ok ? c.json(created.delivery, 201) : refuse(c, created.rejection);
 
 export const deliveryRoutes = (
 	app: Hono,
@@ -340,30 +325,13 @@ export const deliveryRoutes = (
 		app,
 		webApi.deliveries,
 		sessions.required(async (c, user) => {
-			const [deliveries, orgs] = await timeSpan(
+			const deliveries = await timeSpan(
 				c.req.raw,
 				"db",
-				() =>
-					Promise.all([
-						store.deliveriesForUser(user.id),
-						store.orgsOf(user.id),
-					]),
-				([rows]) => `n=${rows.length}`,
+				() => store.deliveriesForUser(user.id),
+				(rows) => `n=${rows.length}`,
 			);
-			return c.json({
-				deliveries: deliveries.map((delivery) =>
-					deliveryAsSeenBy(
-						may(
-							"chooseServerWorkspace",
-							callers.of(
-								user,
-								orgs.find((org) => org.id === delivery.orgId),
-							),
-						),
-						delivery,
-					),
-				),
-			} satisfies z.infer<typeof DeliveryList>);
+			return c.json({ deliveries } satisfies z.infer<typeof DeliveryList>);
 		}),
 	);
 
@@ -378,13 +346,7 @@ export const deliveryRoutes = (
 					may("createOrgDelivery", callers.of(user, org)),
 				);
 				if (home === undefined) return refuse(c, { kind: "no_org" });
-				const created = await rooms.create(user, body, {
-					id: home.id,
-					mayChooseWorkspace: may(
-						"chooseServerWorkspace",
-						callers.of(user, home),
-					),
-				});
+				const created = await rooms.create(user, body, { id: home.id });
 				return answerCreated(c, created);
 			},
 		),
@@ -497,9 +459,33 @@ export const deliveryRoutes = (
 										offlinePrograms()[runner],
 										false,
 									),
+						(id) => (machineState?.id === id ? machineState.mounts : []),
 					);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);
+					const joinedEvent = decision.events.find(
+						(event) => event.kind === "member.joined",
+					);
+					if (
+						joinedEvent?.kind === "member.joined" &&
+						joinedEvent.member.kind === "agent" &&
+						joinedEvent.member.agent.workspace !== undefined
+					) {
+						const ws = joinedEvent.member.agent.workspace;
+						const host = joinedEvent.member.agent.host;
+						const nowIso = new Date().toISOString();
+						await store.insertWorkspace({
+							id: ws.id,
+							deliveryId: room.delivery.id,
+							memberId: joinedEvent.member.id,
+							hostKind: host.kind,
+							machineId: host.kind === "machine" ? host.machineId : null,
+							backing: ws.backing,
+							syncMode: ws.syncMode,
+							createdAt: nowIso,
+							updatedAt: nowIso,
+						});
+					}
 					if (body.host.kind === "server") {
 						await store.closeInvitesNotAllowedBy(
 							room.delivery.id,
@@ -969,6 +955,7 @@ export const deliveryRoutes = (
 							images,
 							request.thinking ?? [],
 							id,
+							request.sync,
 						);
 						if (!decision.ok) {
 							throw new PostRefused(
@@ -1139,6 +1126,7 @@ export const deliveryRoutes = (
 							run.thinking === undefined
 								? {}
 								: { thinking: run.thinking }),
+							...(run.sync === undefined ? {} : { sync: run.sync }),
 						},
 					},
 				];

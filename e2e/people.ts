@@ -1,6 +1,13 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -59,15 +66,32 @@ type People = {
 	join(delivery: Delivery, name: string): Promise<Person>;
 };
 
-type Machine = {
+export type MachineMountOption = {
+	name: string;
+	dir: string;
+	label?: string;
+};
+
+export type StartMachineOptions = {
+	workspacesRoot?: string;
+	mounts?: readonly MachineMountOption[];
+	env?: Record<string, string | undefined>;
+};
+
+export type Machine = {
 	projectDir: string;
+	workspacesRoot: string;
 	output(): string;
 	exited: Promise<number | null>;
 	stop(): Promise<void>;
 };
 
-type Machines = {
-	start(command: string, token: string): Promise<Machine>;
+export type Machines = {
+	start(
+		command: string,
+		token: string,
+		options?: StartMachineOptions,
+	): Promise<Machine>;
 };
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -172,25 +196,46 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 		const dirs = [fakeBin];
 		const started: { machine: Machine; token: string }[] = [];
 		await use({
-			start: async (command, token) => {
+			start: async (command, token, options = {}) => {
 				const projectDir = mkdtempSync(join(tmpdir(), "pupa-e2e-project-"));
 				dirs.push(projectDir);
-				const terminal = spawn(
-					"python3",
-					[
-						"-c",
-						inTerminal,
-						filledIn(command, { "<Pupa 的代码目录>": repoRoot }),
-					],
-					{
-						cwd: projectDir,
-						env: {
-							...process.env,
-							PATH: isolatedPath,
-						},
-						stdio: ["pipe", "pipe", "inherit"],
+				let workspacesRoot: string;
+				if (options.workspacesRoot !== undefined) {
+					mkdirSync(options.workspacesRoot, { recursive: true });
+					workspacesRoot = realpathSync(options.workspacesRoot);
+				} else {
+					const createdRoot = mkdtempSync(
+						join(tmpdir(), "pupa-e2e-workspaces-"),
+					);
+					dirs.push(createdRoot);
+					workspacesRoot = realpathSync(createdRoot);
+				}
+				const extraArgs = [
+					`--dir ${shellQuoted(workspacesRoot)}`,
+					...(options.mounts ?? []).map((mount) => {
+						const key =
+							mount.label === undefined
+								? mount.name
+								: `${mount.name}:${mount.label}`;
+						return `--mount ${shellQuoted(`${key}=${mount.dir}`)}`;
+					}),
+				];
+				const fullCommand = `${filledIn(command, {
+					"<Pupa 的代码目录>": repoRoot,
+				})} ${extraArgs.join(" ")}`;
+				const extraEnv: Record<string, string> = {};
+				for (const [key, value] of Object.entries(options.env ?? {})) {
+					if (value !== undefined) extraEnv[key] = value;
+				}
+				const terminal = spawn("python3", ["-c", inTerminal, fullCommand], {
+					cwd: projectDir,
+					env: {
+						...process.env,
+						...extraEnv,
+						PATH: isolatedPath,
 					},
-				);
+					stdio: ["pipe", "pipe", "inherit"],
+				});
 				let shown = "";
 				terminal.stdout.setEncoding("utf8");
 				terminal.stdout.on("data", (chunk: string) => {
@@ -201,6 +246,7 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 				);
 				const machine: Machine = {
 					projectDir,
+					workspacesRoot,
 					output: () => shown,
 					exited,
 					stop: () => stopMachine(terminal, exited),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -192,8 +192,6 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 	}
 
 	const dir = mkdtempSync(join(tmpdir(), "pupa-formal-fixes-"));
-	const workspaceDir = join(dir, "workspace");
-	mkdirSync(workspaceDir, { recursive: true });
 
 	const graceMs = 10_000;
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
@@ -266,9 +264,8 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 		{
 			title: "Formal verification regression",
 			brief: "",
-			workspaceDir,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	if (!created.ok) {
 		throw new Error("Failed to create test delivery");

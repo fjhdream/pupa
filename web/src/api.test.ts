@@ -3,7 +3,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
-import { api } from "./api.ts";
+import {
+	artifactNameHeader,
+	artifactSummaryHeader,
+} from "@pupa/contract/workspaces.ts";
+import { api, errorText } from "./api.ts";
 
 const tinyPng = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -196,4 +200,144 @@ test("api.uploadImage falls back to same-origin upload when cross-origin direct 
 	}
 	assert.equal(steps.includes("create"), true);
 	assert.equal(steps.includes("fallback"), true);
+});
+
+test("artifact and workspace client methods match the v2 web contract", async (t) => {
+	const deliveryId = newId.delivery();
+	const artifactId = newId.artifact();
+	const workspaceId = newId.workspace();
+	const syncId = newId.workspaceSync();
+	const memberId = newId.member();
+	const payloadBytes = Buffer.from("slide-deck-binary");
+	const observed: Record<string, unknown> = {};
+
+	const server = createServer(async (req, res) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of req) chunks.push(chunk as Buffer);
+		const body = Buffer.concat(chunks);
+		const path = req.url ?? "";
+
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/artifacts`
+		) {
+			observed.uploadContentType = req.headers["content-type"];
+			observed.uploadName = req.headers[artifactNameHeader];
+			observed.uploadSummary = req.headers[artifactSummaryHeader];
+			observed.uploadBytes = body;
+			res.writeHead(201, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					artifact: {
+						id: artifactId,
+						lineageKey: "方案.pptx",
+						name: "方案.pptx",
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "file",
+							mediaType: "application/octet-stream",
+							bytes: payloadBytes.byteLength,
+							sha256: "b".repeat(64),
+						},
+						createdBy: memberId,
+						runId: null,
+						workspaceId: null,
+						summary: "首版",
+					},
+				}),
+			);
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/artifacts/${artifactId}/accept`
+		) {
+			observed.acceptBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					artifactId,
+					lineageKey: "方案.pptx",
+					strategy: "manual",
+				}),
+			);
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/workspaces/${workspaceId}/policy`
+		) {
+			observed.policyBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ workspaceId, syncMode: "manual" }));
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/workspaces/${workspaceId}/sync`
+		) {
+			observed.syncBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({ syncId, status: "completed", remoteRevision: 3 }),
+			);
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (input, init) => {
+		const target =
+			typeof input === "string" && input.startsWith("/")
+				? `${baseUrl}${input}`
+				: input;
+		return realFetch(target, init);
+	};
+	t.after(async () => {
+		globalThis.fetch = realFetch;
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const file = new File([payloadBytes], "方案.pptx", { type: "" });
+	const uploaded = await api.uploadArtifact(deliveryId, file, "首版");
+	assert.equal(uploaded.ok, true);
+	if (uploaded.ok) assert.equal(uploaded.value.artifact.id, artifactId);
+	assert.equal(observed.uploadContentType, "application/octet-stream");
+	assert.equal(observed.uploadName, encodeURIComponent("方案.pptx"));
+	assert.equal(observed.uploadSummary, encodeURIComponent("首版"));
+	assert.deepEqual(observed.uploadBytes, payloadBytes);
+
+	assert.equal(
+		api.artifactUrl(deliveryId, artifactId),
+		`/api/deliveries/${deliveryId}/artifacts/${artifactId}`,
+	);
+
+	const accepted = await api.acceptArtifact(deliveryId, artifactId, {
+		note: "确认终稿",
+	});
+	assert.equal(accepted.ok, true);
+	assert.deepEqual(observed.acceptBody, { note: "确认终稿" });
+
+	const policy = await api.updateWorkspacePolicy(deliveryId, workspaceId, {
+		syncMode: "manual",
+	});
+	assert.equal(policy.ok, true);
+	assert.deepEqual(observed.policyBody, { syncMode: "manual" });
+
+	const synced = await api.syncWorkspace(deliveryId, workspaceId, {
+		direction: "pull",
+	});
+	assert.equal(synced.ok, true);
+	if (synced.ok) assert.equal(synced.value.remoteRevision, 3);
+	assert.deepEqual(observed.syncBody, { direction: "pull" });
+
+	assert.equal(
+		errorText({ kind: "api", code: "mount_unavailable", message: "raw" }),
+		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
+	);
 });

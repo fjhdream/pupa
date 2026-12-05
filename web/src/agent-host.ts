@@ -1,5 +1,6 @@
 import type { MachineId } from "@pupa/contract/ids.ts";
 import type { AgentPlacement, Machine } from "@pupa/contract/web-api.ts";
+import type { MountName, WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 import type { Offers } from "./mode.ts";
 
 export type HostKey = "server" | MachineId;
@@ -59,4 +60,16 @@ export const placementOf = (
 			return _exhaustive;
 		}
 	}
+};
+
+export const resolveWorkspaceBacking = (
+	host: Host,
+	selectedMount: MountName | null,
+): WorkspaceBacking => {
+	if (host.kind === "server" || selectedMount === null) {
+		return { kind: "remote-desk" };
+	}
+	return host.machine.mounts.some((mount) => mount.name === selectedMount)
+		? { kind: "host-mount", mountName: selectedMount }
+		: { kind: "remote-desk" };
 };

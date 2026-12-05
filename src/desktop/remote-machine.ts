@@ -172,7 +172,7 @@ export const connectRemoteMachine = async ({
 	serverUrl,
 	cookie,
 	machineName,
-	workspaceDir,
+	workspacesRoot,
 	bindingDir,
 	log,
 	signal,
@@ -183,7 +183,7 @@ export const connectRemoteMachine = async ({
 	serverUrl: string;
 	cookie: string;
 	machineName: string;
-	workspaceDir: string;
+	workspacesRoot: string;
 	bindingDir: string;
 	log: Logger;
 	signal: AbortSignal;
@@ -196,7 +196,7 @@ export const connectRemoteMachine = async ({
 		const userId = await signedInUser(serverUrl, cookie, fetchImpl);
 		if (userId === undefined || signal.aborted) return "signed-out";
 		const file = join(bindingDir, `${userId}.json`);
-		mkdirSync(workspaceDir, { recursive: true });
+		mkdirSync(workspacesRoot, { recursive: true });
 
 		const usable = async (): Promise<Credential | "revoked" | undefined> => {
 			const read = readCredential(file, userId);
@@ -220,7 +220,7 @@ export const connectRemoteMachine = async ({
 				end = await connect({
 					serverUrl,
 					token: credential.token,
-					workspaceDir,
+					workspacesRoot,
 					log,
 					signal,
 				});

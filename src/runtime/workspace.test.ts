@@ -1,0 +1,440 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, test } from "node:test";
+import { newId, WorkspaceId } from "../../packages/contract/src/ids.ts";
+import { hidingWorkspace, type RunRequest } from "./runner.ts";
+import { RunnerFailedError } from "./runner-failure.ts";
+import {
+	ensureExecutionWorkspace,
+	executionWorkspace,
+	guessMediaType,
+	parseSyncDirective,
+	scanOutboxFiles,
+	scanWorkspaceFiles,
+} from "./workspace.ts";
+
+const dirs: string[] = [];
+after(() => {
+	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-workspace-"));
+	dirs.push(dir);
+	return dir;
+};
+
+const sha256 = (data: string | Uint8Array) =>
+	createHash("sha256").update(data).digest("hex");
+
+test("executionWorkspace resolves paths, defaults scratchDir, and deduplicates redactRoots", () => {
+	const root = tempDir();
+	const unnormalized = join(root, "nested", "..", "work");
+	const expectedRoot = resolve(unnormalized);
+	const explicitId = newId.workspace();
+
+	const ws = executionWorkspace({
+		id: explicitId,
+		rootPath: unnormalized,
+		redactRoots: [expectedRoot, "/srv/mount", "/srv/mount", ""],
+	});
+
+	assert.equal(ws.id, explicitId);
+	assert.equal(ws.rootPath, expectedRoot);
+	assert.equal(ws.inboxPath, join(expectedRoot, "inbox"));
+	assert.equal(ws.outboxPath, join(expectedRoot, "outbox"));
+	assert.equal(ws.scratchDir, join(expectedRoot, ".pupa-scratch"));
+	assert.deepEqual(ws.redactRoots, [expectedRoot, "/srv/mount"]);
+
+	const customScratch = join(root, "custom", "..", "scratch");
+	const wsDefaultId = executionWorkspace({
+		rootPath: expectedRoot,
+		scratchDir: customScratch,
+	});
+	assert.equal(WorkspaceId.safeParse(wsDefaultId.id).success, true);
+	assert.equal(wsDefaultId.scratchDir, resolve(customScratch));
+	assert.deepEqual(wsDefaultId.redactRoots, [expectedRoot]);
+});
+
+test("ensureExecutionWorkspace creates root, inbox, outbox, and scratchDir idempotently", () => {
+	const base = tempDir();
+	const ws = executionWorkspace({
+		rootPath: join(base, "agent-work"),
+		scratchDir: join(base, "agent-scratch"),
+	});
+
+	assert.equal(ensureExecutionWorkspace(ws), ws);
+	assert.equal(existsSync(ws.rootPath), true);
+	assert.equal(existsSync(ws.inboxPath), true);
+	assert.equal(existsSync(ws.outboxPath), true);
+	assert.equal(existsSync(ws.scratchDir), true);
+
+	writeFileSync(join(ws.inboxPath, "brief.txt"), "keep");
+	assert.equal(ensureExecutionWorkspace(ws), ws);
+	assert.equal(existsSync(join(ws.inboxPath, "brief.txt")), true);
+});
+
+test("parseSyncDirective extracts valid terminal pupa-sync fence and strips it cleanly", () => {
+	const art1 = newId.artifact();
+	const reply = [
+		"我已经生成了新版 PPT 并放到 outbox。",
+		"",
+		"```pupa-sync",
+		JSON.stringify({
+			pullDesk: false,
+			pullArtifacts: [art1],
+			pushDesk: true,
+			publishOutbox: true,
+		}),
+		"```",
+	].join("\n");
+
+	const parsed = parseSyncDirective(reply);
+	assert.equal(parsed.text, "我已经生成了新版 PPT 并放到 outbox。");
+	assert.deepEqual(parsed.directive, {
+		pullDesk: false,
+		pullArtifacts: [art1],
+		pushDesk: true,
+		publishOutbox: true,
+	});
+
+	const onlyFence = parseSyncDirective(
+		'```pupa-sync\r\n{"pullDesk":true,"pullArtifacts":"latest"}\r\n```\r\n',
+	);
+	assert.equal(onlyFence.text, "");
+	assert.deepEqual(onlyFence.directive, {
+		pullDesk: true,
+		pullArtifacts: "latest",
+	});
+});
+
+test("parseSyncDirective ignores code samples, mid-reply fences, invalid JSON, and schema mismatches", () => {
+	const plain = "Done with no directive.";
+	assert.deepEqual(parseSyncDirective(plain), {
+		text: plain,
+		directive: null,
+	});
+
+	const insideFour = [
+		"Example:",
+		"````",
+		"```pupa-sync",
+		'{"publishOutbox":true}',
+		"```",
+		"````",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(insideFour), {
+		text: insideFour,
+		directive: null,
+	});
+
+	const insideTilde = [
+		"~~~",
+		"```pupa-sync",
+		'{"publishOutbox":true}',
+		"```",
+		"~~~",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(insideTilde), {
+		text: insideTilde,
+		directive: null,
+	});
+
+	const indented = [
+		"    ```pupa-sync",
+		'    {"publishOutbox":true}',
+		"    ```",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(indented), {
+		text: indented,
+		directive: null,
+	});
+
+	const followedByProse = [
+		"```pupa-sync",
+		'{"publishOutbox":true}',
+		"```",
+		"先别用这个示例。",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(followedByProse), {
+		text: followedByProse,
+		directive: null,
+	});
+
+	const exampleThenReal = [
+		followedByProse,
+		"```pupa-sync",
+		'{"pushDesk":true}',
+		"```",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(exampleThenReal), {
+		text: followedByProse,
+		directive: { pushDesk: true },
+	});
+
+	for (const bad of [
+		"Ok.\n```pupa-sync\n{not json\n```",
+		'Ok.\n```pupa-sync\n{"pullDesk":"yes"}\n```',
+		'Ok.\n```pupa-sync\n{"pullArtifacts":["not-an-id"]}\n```',
+		'Ok.\n```pupa-sync\n{"unknownKey":true}\n```',
+		'Ok.\n```pupa-sync\n{"pushDesk":true}',
+	]) {
+		assert.deepEqual(parseSyncDirective(bad), { text: bad, directive: null });
+	}
+});
+
+test("parseSyncDirective coexists with a trailing pupa-context fence in either order", () => {
+	const contextFence = [
+		"```pupa-context",
+		'{"patches":[{"op":"complete-focus"}]}',
+		"```",
+	].join("\n");
+
+	const syncFirst = [
+		"写好了。",
+		"",
+		"```pupa-sync",
+		'{"publishOutbox":true}',
+		"```",
+		"",
+		contextFence,
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(syncFirst), {
+		text: ["写好了。", "", contextFence].join("\n"),
+		directive: { publishOutbox: true },
+	});
+
+	const contextFirst = [
+		"写好了。",
+		"",
+		contextFence,
+		"",
+		"```pupa-sync",
+		'{"pushDesk":true}',
+		"```",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(contextFirst), {
+		text: ["写好了。", "", contextFence].join("\n"),
+		directive: { pushDesk: true },
+	});
+});
+
+test("guessMediaType maps common office, media, archive, and code extensions", () => {
+	const cases: readonly [string, string][] = [
+		[
+			"slides/deck.PPTX",
+			"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		],
+		[
+			"report.docx",
+			"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		],
+		[
+			"sheet.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		],
+		["spec.pdf", "application/pdf"],
+		["notes.txt", "text/plain"],
+		["README.md", "text/markdown"],
+		["table.csv", "text/csv"],
+		["data.json", "application/json"],
+		["index.html", "text/html"],
+		["feed.xml", "application/xml"],
+		["shot.png", "image/png"],
+		["a.jpg", "image/jpeg"],
+		["b.jpeg", "image/jpeg"],
+		["c.gif", "image/gif"],
+		["d.webp", "image/webp"],
+		["icon.svg", "image/svg+xml"],
+		["voice.mp3", "audio/mpeg"],
+		["voice.wav", "audio/wav"],
+		["voice.m4a", "audio/mp4"],
+		["voice.ogg", "audio/ogg"],
+		["clip.mp4", "video/mp4"],
+		["clip.mov", "video/quicktime"],
+		["clip.webm", "video/webm"],
+		["bundle.zip", "application/zip"],
+		["bundle.tar", "application/x-tar"],
+		["bundle.gz", "application/gzip"],
+		["app.ts", "text/typescript"],
+		["App.tsx", "text/typescript"],
+		["app.js", "text/javascript"],
+		["App.jsx", "text/javascript"],
+		["script.py", "text/x-python"],
+		["main.go", "text/x-go"],
+		["lib.rs", "text/x-rust"],
+		["schema.sql", "application/sql"],
+		["styles.css", "text/css"],
+		["Makefile", "application/octet-stream"],
+		["archive.unknownext", "application/octet-stream"],
+	];
+	for (const [filePath, expected] of cases) {
+		assert.equal(guessMediaType(filePath), expected, filePath);
+	}
+});
+
+test("scanWorkspaceFiles scans regular files deterministically, skips ignored dirs and symlinks, and enforces caps", () => {
+	const base = tempDir();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ rootPath: join(base, "work") }),
+	);
+	const outside = join(base, "outside");
+	mkdirSync(outside, { recursive: true });
+	writeFileSync(join(outside, "secret.txt"), "top-secret");
+
+	mkdirSync(join(ws.rootPath, ".git"), { recursive: true });
+	mkdirSync(join(ws.rootPath, "node_modules", "pkg"), { recursive: true });
+	mkdirSync(join(ws.rootPath, "src", "sub"), { recursive: true });
+
+	writeFileSync(join(ws.rootPath, ".git", "HEAD"), "ref");
+	writeFileSync(join(ws.rootPath, "node_modules", "pkg", "index.js"), "x");
+	writeFileSync(join(ws.rootPath, ".pupa-scratch", "gitconfig"), "git");
+	writeFileSync(join(ws.rootPath, "inbox", "in.txt"), "in");
+	writeFileSync(join(ws.rootPath, "outbox", "out.txt"), "out");
+	writeFileSync(join(ws.rootPath, ".DS_Store"), "junk");
+	writeFileSync(join(ws.rootPath, "src", ".DS_Store"), "junk");
+	writeFileSync(join(ws.rootPath, "b.md"), "# B\n");
+	writeFileSync(join(ws.rootPath, "src", "sub", "a.ts"), "export const x = 1;");
+	symlinkSync(
+		join(outside, "secret.txt"),
+		join(ws.rootPath, "escape-file.txt"),
+	);
+	symlinkSync(outside, join(ws.rootPath, "escape-dir"));
+	symlinkSync(join(outside, "missing.txt"), join(ws.rootPath, "dangling.txt"));
+
+	const scanned = scanWorkspaceFiles(ws.rootPath);
+	assert.deepEqual(
+		scanned.map((f) => ({
+			path: f.path,
+			bytes: f.bytes,
+			sha256: f.sha256,
+			mediaType: f.mediaType,
+		})),
+		[
+			{
+				path: "b.md",
+				bytes: 4,
+				sha256: sha256("# B\n"),
+				mediaType: "text/markdown",
+			},
+			{
+				path: "src/sub/a.ts",
+				bytes: 19,
+				sha256: sha256("export const x = 1;"),
+				mediaType: "text/typescript",
+			},
+		],
+	);
+	assert.equal(scanned[0]?.absPath, join(ws.rootPath, "b.md"));
+	assert.equal(scanned[1]?.absPath, join(ws.rootPath, "src", "sub", "a.ts"));
+
+	assert.equal(scanWorkspaceFiles(ws.rootPath, { maxFiles: 1 }).length, 1);
+	assert.deepEqual(
+		scanWorkspaceFiles(ws.rootPath, { maxTotalBytes: 10 }).map((f) => f.path),
+		["b.md"],
+	);
+	assert.deepEqual(scanWorkspaceFiles(join(base, "missing")), []);
+});
+
+test("scanOutboxFiles scans nested outbox files relative to outboxPath and skips symlinks and .DS_Store", () => {
+	const base = tempDir();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ rootPath: join(base, "work") }),
+	);
+	const secret = join(base, "secret.txt");
+	writeFileSync(secret, "secret");
+
+	mkdirSync(join(ws.outboxPath, "slides"), { recursive: true });
+	writeFileSync(join(ws.outboxPath, ".DS_Store"), "junk");
+	writeFileSync(join(ws.outboxPath, "slides", "deck.pptx"), "pptx-bytes");
+	writeFileSync(join(ws.outboxPath, "summary.md"), "summary");
+	symlinkSync(secret, join(ws.outboxPath, "leak.txt"));
+
+	const outbox = scanOutboxFiles(ws.outboxPath);
+	assert.deepEqual(
+		outbox.map((f) => ({
+			path: f.path,
+			bytes: f.bytes,
+			sha256: f.sha256,
+			mediaType: f.mediaType,
+		})),
+		[
+			{
+				path: "slides/deck.pptx",
+				bytes: 10,
+				sha256: sha256("pptx-bytes"),
+				mediaType:
+					"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			},
+			{
+				path: "summary.md",
+				bytes: 7,
+				sha256: sha256("summary"),
+				mediaType: "text/markdown",
+			},
+		],
+	);
+	assert.deepEqual(scanOutboxFiles(join(base, "no-such-outbox")), []);
+});
+
+test("hidingWorkspace scrubs rootPath and redactRoots from steps, reply, and failures", async () => {
+	const ws = executionWorkspace({
+		rootPath: "/srv/workspaces/wsp_1",
+		redactRoots: ["/Users/alice/PrivateMount"],
+	});
+	const req: RunRequest = {
+		prompt: "go",
+		systemPrompt: "",
+		workspace: ws,
+		model: "claude-sonnet-5-5",
+		signal: new AbortController().signal,
+	};
+	const steps: unknown[] = [];
+	const okRunner = hidingWorkspace(async (_request, emit) => {
+		emit({
+			kind: "note",
+			text: "Read /srv/workspaces/wsp_1/inbox/a.md and /Users/alice/PrivateMount/b.md",
+		});
+		emit({
+			kind: "tool",
+			callId: "c1",
+			tool: "Read",
+			summary: "/Users/alice/PrivateMount/b.md",
+		});
+		return {
+			reply: "Saved to /srv/workspaces/wsp_1/outbox/deck.pptx",
+		};
+	});
+
+	const result = await okRunner(req, (step) => steps.push(step));
+	assert.deepEqual(result, { reply: "Saved to ./outbox/deck.pptx" });
+	assert.deepEqual(steps, [
+		{ kind: "note", text: "Read ./inbox/a.md and ./b.md" },
+		{ kind: "tool", callId: "c1", tool: "Read", summary: "./b.md" },
+	]);
+
+	const failingRunner = hidingWorkspace(async () => {
+		throw new RunnerFailedError({
+			reason: "agent",
+			detail: "failed at /Users/alice/PrivateMount/secret.txt",
+		});
+	});
+	await assert.rejects(
+		failingRunner(req, () => {}),
+		(error: unknown) => {
+			assert.ok(error instanceof RunnerFailedError);
+			assert.equal(error.failure.detail, "failed at ./secret.txt");
+			return true;
+		},
+	);
+});

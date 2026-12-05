@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	JobArtifactList,
+	MachinePullResponse,
+	machinePaths,
+	PublishedWorkspaceArtifact,
+	UploadedWorkspaceBlob,
+} from "../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	AcceptedArtifactResponse,
+	AddAgentResponse,
+	MachineList,
+	paths,
+	UploadedArtifact,
+	WorkspacePolicyResponse,
+	WorkspaceSyncResponse,
+} from "../../packages/contract/src/web-api.ts";
+import {
+	artifactNameHeader,
+	artifactRunHeader,
+	artifactSummaryHeader,
+	MountName,
+	Sha256,
+	WorkspaceManifest,
+} from "../../packages/contract/src/workspaces.ts";
+import {
+	addAgent,
+	createDelivery,
+	createMachine,
+	expectError,
+	finishedRuns,
+	json,
+	readEvents,
+	say,
+	setUpAdmin,
+	startPupa,
+} from "./testing.ts";
+
+const sha256Of = (bytes: Uint8Array): Sha256 =>
+	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
+
+test("web artifact upload, versioning, download, and acceptance flow", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Quarterly Deck",
+	});
+
+	const v1Bytes = Buffer.from("slide-deck-v1", "utf8");
+	const upload1 = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "application/pdf",
+			[artifactNameHeader]: encodeURIComponent("decks/q4-review.pdf"),
+			[artifactSummaryHeader]: encodeURIComponent("First draft"),
+		},
+		body: v1Bytes,
+	});
+	assert.equal(upload1.status, 201);
+	const { artifact: a1 } = UploadedArtifact.parse(await json(upload1));
+	assert.equal(a1.name, "decks/q4-review.pdf");
+	assert.equal(a1.version, 1);
+	assert.equal(a1.parentArtifactId, null);
+	assert.equal(a1.source.bytes, v1Bytes.byteLength);
+	assert.equal(a1.source.sha256, sha256Of(v1Bytes));
+	assert.equal(a1.summary, "First draft");
+
+	const v2Bytes = Buffer.from("slide-deck-v2-final", "utf8");
+	const upload2 = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "application/pdf",
+			[artifactNameHeader]: encodeURIComponent("decks/q4-review.pdf"),
+		},
+		body: v2Bytes,
+	});
+	assert.equal(upload2.status, 201);
+	const { artifact: a2 } = UploadedArtifact.parse(await json(upload2));
+	assert.equal(a2.version, 2);
+	assert.equal(a2.parentArtifactId, a1.id);
+
+	const download = await ana.client.get(
+		paths.downloadArtifact(delivery.id, a2.id),
+	);
+	assert.equal(download.status, 200);
+	assert.equal(download.headers.get("content-type"), "application/pdf");
+	assert.equal(download.headers.get("x-content-type-options"), "nosniff");
+	assert.equal(download.headers.get("cache-control"), "private");
+	assert.match(
+		download.headers.get("content-disposition") ?? "",
+		/attachment; filename="q4-review\.pdf"/,
+	);
+	assert.deepEqual(Buffer.from(await download.arrayBuffer()), v2Bytes);
+
+	const acceptRes = await ana.client.post(
+		paths.acceptArtifact(delivery.id, a2.id),
+		{ note: "Approved for board meeting" },
+	);
+	assert.equal(acceptRes.status, 200);
+	assert.deepEqual(AcceptedArtifactResponse.parse(await json(acceptRes)), {
+		artifactId: a2.id,
+		lineageKey: "decks/q4-review.pdf",
+		strategy: "manual",
+	});
+
+	const events = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((event) => event.kind === "artifact.accepted"),
+	);
+	const state = events.reduce(reduceRoom, emptyRoom);
+	assert.equal(state.artifacts.size, 2);
+	assert.equal(state.acceptedArtifacts.get(a2.lineageKey)?.artifactId, a2.id);
+	assert.equal(
+		state.acceptedArtifacts.get(a2.lineageKey)?.note,
+		"Approved for board meeting",
+	);
+});
+
+test("server-hosted agent pulls inbox artifacts, publishes outbox, pushes remote desk, and honors manual sync + pupa-sync directive", async (t) => {
+	let turn = 0;
+	let sawInboxText = "";
+	let sawDraftInTurn2 = "";
+	const pupa = await startPupa({
+		runner: async ({ workspace, prompt }) => {
+			turn += 1;
+			if (turn === 1) {
+				assert.match(prompt, /brief\.md \(v1,/);
+				sawInboxText = readFileSync(
+					join(workspace.inboxPath, "brief.md"),
+					"utf8",
+				);
+				writeFileSync(join(workspace.rootPath, "notes.txt"), "private draft");
+				mkdirSync(join(workspace.outboxPath, "final"), { recursive: true });
+				writeFileSync(
+					join(workspace.outboxPath, "final", "summary.txt"),
+					"summary v1",
+				);
+				return { reply: "Drafted summary." };
+			}
+			sawDraftInTurn2 = readFileSync(
+				join(workspace.rootPath, "notes.txt"),
+				"utf8",
+			);
+			assert.equal(
+				existsSync(join(workspace.outboxPath, "final", "summary.txt")),
+				false,
+				"previously published outbox file was cleared",
+			);
+			mkdirSync(join(workspace.outboxPath, "final"), { recursive: true });
+			writeFileSync(
+				join(workspace.outboxPath, "final", "summary.txt"),
+				"summary v2 via directive",
+			);
+			return {
+				reply: [
+					"Published updated summary.",
+					"",
+					"```pupa-sync",
+					'{"publishOutbox": true, "pushDesk": false}',
+					"```",
+				].join("\n"),
+			};
+		},
+	});
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, { title: "Editorial" });
+	await addAgent(ana.client, delivery.id, "writer");
+
+	const uploadBrief = await pupa.app.request(
+		paths.uploadArtifact(delivery.id),
+		{
+			method: "POST",
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: contractVersion.web,
+				"content-type": "text/markdown",
+				[artifactNameHeader]: encodeURIComponent("brief.md"),
+			},
+			body: Buffer.from("# Launch brief\n", "utf8"),
+		},
+	);
+	assert.equal(uploadBrief.status, 201);
+
+	await say(ana.client, delivery.id, "@writer draft the summary");
+	const afterTurn1 = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	assert.equal(sawInboxText, "# Launch brief\n");
+
+	const state1 = afterTurn1.reduce(reduceRoom, emptyRoom);
+	const publishedV1 = [...state1.artifacts.values()].find(
+		(a) => a.name === "final/summary.txt",
+	);
+	assert.ok(publishedV1);
+	assert.equal(publishedV1.version, 1);
+
+	const ws = [...state1.workspaces.values()][0];
+	assert.ok(ws);
+	assert.equal(ws.remoteRevision, 1);
+
+	// Switch workspace to manual syncMode
+	const policyRes = await ana.client.post(
+		paths.updateWorkspacePolicy(delivery.id, ws.id),
+		{ syncMode: "manual" },
+	);
+	assert.equal(policyRes.status, 200);
+	assert.deepEqual(WorkspacePolicyResponse.parse(await json(policyRes)), {
+		workspaceId: ws.id,
+		syncMode: "manual",
+	});
+
+	// Turn 2: manual mode, agent uses pupa-sync directive to publish outbox only
+	await say(ana.client, delivery.id, "@writer publish v2");
+	const afterTurn2 = await readEvents(ana.client, delivery.id, finishedRuns(2));
+	assert.equal(sawDraftInTurn2, "private draft");
+
+	const state2 = afterTurn2.reduce(reduceRoom, emptyRoom);
+	const publishedV2 = [...state2.artifacts.values()].find(
+		(a) => a.name === "final/summary.txt" && a.version === 2,
+	);
+	assert.ok(publishedV2);
+	const messages = afterTurn2.flatMap((e) =>
+		e.kind === "message.posted" ? [e.message.body] : [],
+	);
+	assert.ok(messages.includes("Published updated summary."));
+	assert.equal(
+		messages.some((m) => m.includes("pupa-sync")),
+		false,
+		"pupa-sync fence must be stripped from visible room messages",
+	);
+
+	// Explicit server sync completes synchronously with HTTP 200
+	const syncRes = await ana.client.post(
+		paths.syncWorkspace(delivery.id, ws.id),
+		{ direction: "both" },
+	);
+	assert.equal(syncRes.status, 200);
+	const synced = WorkspaceSyncResponse.parse(await json(syncRes));
+	assert.equal(synced.status, "completed");
+	assert.equal(synced.remoteRevision, 2);
+});
+
+test("machine mounts, workspace policy, blob/manifest CAS, machine artifacts, and pull syncTasks round-trip", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Media Production",
+	});
+	const created = await createMachine(ana.client, "studio-mac");
+	const connectionId = newId.machineConnection();
+	const mountName = MountName.parse("footage");
+
+	const machineHeaders = (extra: Record<string, string> = {}) => ({
+		[contractHeader]: contractVersion.machine,
+		authorization: `Bearer ${created.token}`,
+		...extra,
+	});
+
+	// Heartbeat with programs + mounts
+	const hbRes = await pupa.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers: machineHeaders({ "content-type": "application/json" }),
+		body: JSON.stringify({
+			connectionId,
+			register: true,
+			contractVersion: contractVersion.machine,
+			programs: readyReport(),
+			mounts: [{ name: mountName, label: "Raw Footage" }],
+			runs: [],
+		}),
+	});
+	assert.equal(hbRes.status, 200);
+
+	// GET /api/machines exposes declared mounts
+	const listed = MachineList.parse(
+		await json(await ana.client.get(paths.machines)),
+	);
+	assert.deepEqual(listed.machines[0]?.mounts, [
+		{ name: mountName, label: "Raw Footage" },
+	]);
+
+	// Server agent cannot use host-mount
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "srv-mount",
+			displayName: "Bad Server",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			workspace: {
+				backing: { kind: "host-mount", mountName },
+				syncMode: "auto",
+			},
+		}),
+		400,
+		"invalid_request",
+	);
+
+	// Machine agent with undeclared mount is rejected with mount_unavailable
+	await expectError(
+		await ana.client.post(paths.agents(delivery.id), {
+			handle: "mch-missing",
+			displayName: "Bad Mount",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: {
+				kind: "machine",
+				machineId: created.machine.id,
+				acceptsRoomCommands: true,
+			},
+			workspace: {
+				backing: { kind: "host-mount", mountName: MountName.parse("missing") },
+				syncMode: "auto",
+			},
+		}),
+		409,
+		"mount_unavailable",
+	);
+
+	// Machine agent with declared mount succeeds
+	const addRes = await ana.client.post(paths.agents(delivery.id), {
+		handle: "editor",
+		displayName: "Video Editor",
+		runner: "claude-code",
+		model: "claude-haiku-5-5",
+		host: {
+			kind: "machine",
+			machineId: created.machine.id,
+			acceptsRoomCommands: true,
+		},
+		workspace: {
+			backing: { kind: "host-mount", mountName },
+			syncMode: "manual",
+		},
+	});
+	assert.equal(addRes.status, 201);
+	const { memberId } = AddAgentResponse.parse(await json(addRes));
+
+	const initialEvents = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((e) => e.kind === "member.joined" && e.member.id === memberId),
+	);
+	const joinedMember = initialEvents.find(
+		(e) => e.kind === "member.joined" && e.member.id === memberId,
+	);
+	assert.ok(
+		joinedMember?.kind === "member.joined" &&
+			joinedMember.member.kind === "agent" &&
+			joinedMember.member.agent.workspace !== undefined,
+	);
+	const workspaceId = joinedMember.member.agent.workspace.id;
+
+	// Upload blob: SHA mismatch rejected with 400
+	const blobBytes = Buffer.from("project-timeline-xml", "utf8");
+	const blobSha = sha256Of(blobBytes);
+	const wrongSha = Sha256.parse("0".repeat(64));
+	await expectError(
+		await pupa.app.request(
+			machinePaths.uploadWorkspaceBlob(workspaceId, wrongSha),
+			{
+				method: "PUT",
+				headers: machineHeaders({ "content-type": "application/octet-stream" }),
+				body: blobBytes,
+			},
+		),
+		400,
+		"invalid_request",
+	);
+
+	// Upload blob with matching SHA succeeds and downloads identically
+	const uploadBlob = await pupa.app.request(
+		machinePaths.uploadWorkspaceBlob(workspaceId, blobSha),
+		{
+			method: "PUT",
+			headers: machineHeaders({ "content-type": "application/octet-stream" }),
+			body: blobBytes,
+		},
+	);
+	assert.equal(uploadBlob.status, 200);
+	assert.deepEqual(UploadedWorkspaceBlob.parse(await json(uploadBlob)), {
+		sha256: blobSha,
+		bytes: blobBytes.byteLength,
+	});
+
+	const downloadBlob = await pupa.app.request(
+		machinePaths.downloadWorkspaceBlob(workspaceId, blobSha),
+		{ headers: machineHeaders() },
+	);
+	assert.equal(downloadBlob.status, 200);
+	assert.deepEqual(Buffer.from(await downloadBlob.arrayBuffer()), blobBytes);
+
+	// Manifest GET -> commit CAS conflict (409) -> commit success (200)
+	const getManifest = await pupa.app.request(
+		machinePaths.workspaceManifest(workspaceId),
+		{ headers: machineHeaders() },
+	);
+	assert.equal(getManifest.status, 200);
+	const manifest0 = WorkspaceManifest.parse(await json(getManifest));
+	assert.equal(manifest0.revision, 0);
+	assert.deepEqual(manifest0.files, []);
+
+	const files = [
+		{
+			path: "cut.xml",
+			bytes: blobBytes.byteLength,
+			sha256: blobSha,
+			mediaType: "application/xml",
+		},
+	];
+	const badCommit = await pupa.app.request(
+		machinePaths.commitWorkspaceManifest(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({ "content-type": "application/json" }),
+			body: JSON.stringify({ expectedRevision: 5, files }),
+		},
+	);
+	assert.equal(badCommit.status, 409);
+
+	const goodCommit = await pupa.app.request(
+		machinePaths.commitWorkspaceManifest(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({ "content-type": "application/json" }),
+			body: JSON.stringify({ expectedRevision: 0, files }),
+		},
+	);
+	assert.equal(goodCommit.status, 200);
+	const manifest1 = WorkspaceManifest.parse(await json(goodCommit));
+	assert.equal(manifest1.revision, 1);
+	assert.deepEqual(manifest1.files, files);
+
+	// Machine publishes artifact, lists it, and downloads it
+	const clipBytes = Buffer.from("rendered-audio-track", "utf8");
+	const fakeRunId = newId.run();
+	const pubArtifact = await pupa.app.request(
+		machinePaths.publishWorkspaceArtifact(workspaceId),
+		{
+			method: "POST",
+			headers: machineHeaders({
+				"content-type": "audio/mpeg",
+				[artifactNameHeader]: encodeURIComponent("audio/mix.mp3"),
+				[artifactRunHeader]: fakeRunId,
+			}),
+			body: clipBytes,
+		},
+	);
+	assert.equal(pubArtifact.status, 201);
+	const { artifact: published } = PublishedWorkspaceArtifact.parse(
+		await json(pubArtifact),
+	);
+	assert.equal(published.name, "audio/mix.mp3");
+	assert.equal(published.runId, fakeRunId);
+	assert.equal(published.workspaceId, workspaceId);
+
+	const listedArtifacts = await pupa.app.request(
+		machinePaths.workspaceArtifacts(workspaceId),
+		{ headers: machineHeaders() },
+	);
+	assert.equal(listedArtifacts.status, 200);
+	assert.equal(
+		JobArtifactList.parse(await json(listedArtifacts)).artifacts.length,
+		1,
+	);
+
+	const dlArtifact = await pupa.app.request(
+		machinePaths.downloadWorkspaceArtifact(workspaceId, published.id),
+		{ headers: machineHeaders() },
+	);
+	assert.equal(dlArtifact.status, 200);
+	assert.deepEqual(Buffer.from(await dlArtifact.arrayBuffer()), clipBytes);
+
+	// Queue machine workspace sync -> pull receives syncTasks even when freeSlots === 0 -> complete sync
+	const queueSync = await ana.client.post(
+		paths.syncWorkspace(delivery.id, workspaceId),
+		{ direction: "both" },
+	);
+	assert.equal(queueSync.status, 202);
+	const queued = WorkspaceSyncResponse.parse(await json(queueSync));
+	assert.equal(queued.status, "queued");
+
+	const pullRes = await pupa.app.request(machinePaths.pull, {
+		method: "POST",
+		headers: machineHeaders({ "content-type": "application/json" }),
+		body: JSON.stringify({ connectionId, freeSlots: 0, waitMs: 5_000 }),
+	});
+	assert.equal(pullRes.status, 200);
+	const pulled = MachinePullResponse.parse(await json(pullRes));
+	assert.equal(pulled.syncTasks.length, 1);
+	assert.equal(pulled.syncTasks[0]?.syncId, queued.syncId);
+	assert.equal(pulled.syncTasks[0]?.workspaceId, workspaceId);
+	assert.equal(pulled.syncTasks[0]?.direction, "both");
+	assert.equal(pulled.syncTasks[0]?.remoteRevision, 1);
+	assert.equal(pulled.syncTasks[0]?.artifacts.length, 1);
+
+	const completeRes = await pupa.app.request(
+		machinePaths.completeWorkspaceSync(queued.syncId),
+		{
+			method: "POST",
+			headers: machineHeaders({ "content-type": "application/json" }),
+			body: JSON.stringify({ ok: true, remoteRevision: 1 }),
+		},
+	);
+	assert.equal(completeRes.status, 204);
+
+	const finalEvents = await readEvents(ana.client, delivery.id, (list) =>
+		list.some(
+			(e) =>
+				e.kind === "workspace.updated" &&
+				e.workspaceId === workspaceId &&
+				e.lastSyncedAt !== null &&
+				e.lastSyncedAt !== undefined,
+		),
+	);
+	const finalState = finalEvents.reduce(reduceRoom, emptyRoom);
+	assert.ok(finalState.workspaces.get(workspaceId)?.lastSyncedAt !== null);
+});

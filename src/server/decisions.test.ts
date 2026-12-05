@@ -20,7 +20,13 @@ import {
 } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import {
+	ArtifactName,
+	MountName,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
+import {
 	abandonUnfinishedRuns,
+	acceptArtifact,
 	acceptInvite,
 	addAgent,
 	finishRun,
@@ -31,6 +37,7 @@ import {
 	patchContext,
 	planRecovery,
 	postMessage,
+	updateWorkspacePolicy,
 } from "./decisions.ts";
 import type { Invite } from "./store.ts";
 
@@ -67,11 +74,7 @@ const user = (
 const anaUser = user("ana@example.com", "Ana");
 
 const founded = () => {
-	const decision = foundDelivery(
-		anaUser,
-		{ title: "Beta", brief: "", workspaceDir: null },
-		false,
-	);
+	const decision = foundDelivery(anaUser);
 	assert.ok(decision.ok);
 	const state = apply(emptyRoom, decision.events);
 	const ana = state.members[0];
@@ -119,19 +122,6 @@ test("founding a delivery joins its creator as the owner", () => {
 		userId: anaUser.id,
 		role: "owner",
 	});
-});
-
-test("only someone who may choose a server workspace names a directory", () => {
-	const request = { title: "x", brief: "", workspaceDir: "/srv/repo" };
-
-	assert.deepEqual(foundDelivery(anaUser, request, false), {
-		ok: false,
-		rejection: {
-			kind: "admin_only",
-			action: "choose a workspace directory on the server",
-		},
-	});
-	assert.ok(foundDelivery(anaUser, request, true).ok);
 });
 
 test("a joining human's handle comes from the name, else the email, else member", () => {
@@ -189,6 +179,10 @@ test("adding an agent emits its member.joined with its host", () => {
 	);
 
 	assert.ok(decision.ok);
+	const joined = decision.events[0];
+	assert.ok(joined?.kind === "member.joined" && joined.member.kind === "agent");
+	const workspace = joined.member.agent.workspace;
+	assert.ok(workspace);
 	assert.deepEqual(decision.events, [
 		{
 			kind: "member.joined",
@@ -210,6 +204,11 @@ test("adding an agent emits its member.joined with its host", () => {
 						runner: "claude-code",
 						effort: "medium",
 						ultracode: false,
+					},
+					workspace: {
+						id: workspace.id,
+						backing: { kind: "remote-desk" },
+						syncMode: "auto",
 					},
 				},
 			},
@@ -241,6 +240,10 @@ test("a codex agent is placed on the caller's machine", () => {
 		(id) => (id === machine.id ? machine : undefined),
 	);
 	assert.ok(decision.ok);
+	const joined = decision.events[0];
+	assert.ok(joined?.kind === "member.joined" && joined.member.kind === "agent");
+	const workspace = joined.member.agent.workspace;
+	assert.ok(workspace);
 	assert.deepEqual(decision.events, [
 		{
 			kind: "member.joined",
@@ -262,6 +265,11 @@ test("a codex agent is placed on the caller's machine", () => {
 						runner: "codex",
 						modelReasoningEffort: null,
 						serviceTier: null,
+					},
+					workspace: {
+						id: workspace.id,
+						backing: { kind: "remote-desk" },
+						syncMode: "auto",
 					},
 				},
 			},
@@ -1329,6 +1337,8 @@ test("cursor add and mention do not store thinking", () => {
 	if (joined?.kind !== "member.joined" || joined.member.kind !== "agent") {
 		return;
 	}
+	const cursorWorkspace = joined.member.agent.workspace;
+	assert.ok(cursorWorkspace);
 	assert.deepEqual(joined.member.agent, {
 		runner: "cursor",
 		model: "grok-4.7",
@@ -1338,6 +1348,11 @@ test("cursor add and mention do not store thinking", () => {
 			machineName: "laptop",
 		},
 		permissions: defaultCursorPermissions,
+		workspace: {
+			id: cursorWorkspace.id,
+			backing: { kind: "remote-desk" },
+			syncMode: "auto",
+		},
 	});
 	assert.equal(joined.member.agent.thinking, undefined);
 	const state = apply(room, added.events);
@@ -1418,4 +1433,264 @@ test("nine mentioned agents still queue, and one override stays off the agent", 
 	const saved = after.members.find((member) => member.id === firstId);
 	assert.ok(saved?.kind === "agent" && saved.agent.runner === "claude-code");
 	assert.equal(saved.agent.thinking?.effort, "medium");
+});
+
+test("addAgent restricts server agents to remote-desk and validates machine host-mounts", () => {
+	const mountName = MountName.parse("project-a");
+	const missingMount = MountName.parse("unknown-mount");
+	const machine = {
+		id: newId.machine(),
+		ownerId: anaUser.id,
+		name: "studio",
+		createdAt: new Date().toISOString(),
+	};
+
+	const serverHostMount = addAgent(
+		room,
+		{ member: ana, mayRunServerAgents: true },
+		{
+			handle: Handle.parse("srv-bad"),
+			displayName: "Server Bad",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: { kind: "server" },
+			workspace: {
+				backing: { kind: "host-mount", mountName },
+				syncMode: "auto",
+			},
+		},
+		() => undefined,
+	);
+	assert.deepEqual(serverHostMount, {
+		ok: false,
+		rejection: { kind: "server_mount_forbidden" },
+	});
+
+	const missingMachineMount = addAgent(
+		room,
+		{ member: ana, mayRunServerAgents: false },
+		{
+			handle: Handle.parse("mch-bad"),
+			displayName: "Machine Bad",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: {
+				kind: "machine",
+				machineId: machine.id,
+				acceptsRoomCommands: true,
+			},
+			workspace: {
+				backing: { kind: "host-mount", mountName: missingMount },
+				syncMode: "manual",
+			},
+		},
+		(id) => (id === machine.id ? machine : undefined),
+		() => ({ kind: "ready" }),
+		(id) =>
+			id === machine.id ? [{ name: mountName, label: "Project A" }] : [],
+	);
+	assert.deepEqual(missingMachineMount, {
+		ok: false,
+		rejection: { kind: "mount_unavailable", mountName: missingMount },
+	});
+
+	const validMachineMount = addAgent(
+		room,
+		{ member: ana, mayRunServerAgents: false },
+		{
+			handle: Handle.parse("mch-ok"),
+			displayName: "Machine OK",
+			runner: "claude-code",
+			model: "claude-haiku-5-5",
+			host: {
+				kind: "machine",
+				machineId: machine.id,
+				acceptsRoomCommands: true,
+			},
+			workspace: {
+				backing: { kind: "host-mount", mountName },
+				syncMode: "manual",
+			},
+		},
+		(id) => (id === machine.id ? machine : undefined),
+		() => ({ kind: "ready" }),
+		(id) =>
+			id === machine.id ? [{ name: mountName, label: "Project A" }] : [],
+	);
+	assert.ok(validMachineMount.ok);
+	const joined = validMachineMount.events[0];
+	assert.ok(joined?.kind === "member.joined" && joined.member.kind === "agent");
+	assert.deepEqual(joined.member.agent.workspace?.backing, {
+		kind: "host-mount",
+		mountName,
+	});
+	assert.equal(joined.member.agent.workspace?.syncMode, "manual");
+});
+
+test("acceptArtifact enforces human-only (4.4 A), lead-agent (4.4 B), and tiered (4.4 C) policies", () => {
+	const { state: withLead, id: leadId } = joinAgent(room, "lead");
+	const { state: withHelper, id: helperId } = joinAgent(withLead, "helper");
+	const lead = withHelper.members.find((m) => m.id === leadId);
+	const helper = withHelper.members.find((m) => m.id === helperId);
+	assert.ok(lead && helper);
+
+	const artifactId = newId.artifact();
+	const name = ArtifactName.parse("report.pdf");
+	const state = apply(withHelper, [
+		{
+			kind: "artifact.published",
+			artifact: {
+				id: artifactId,
+				lineageKey: name,
+				name,
+				version: 1,
+				parentArtifactId: null,
+				source: {
+					kind: "file",
+					mediaType: "application/pdf",
+					bytes: 512,
+					sha256: Sha256.parse("b".repeat(64)),
+				},
+				createdBy: helperId,
+				runId: null,
+				workspaceId: null,
+			},
+		},
+	]);
+
+	assert.deepEqual(acceptArtifact(state, ana, newId.artifact()), {
+		ok: false,
+		rejection: { kind: "artifact_not_found" },
+	});
+
+	// Default policy: human-only (4.4 A)
+	assert.deepEqual(acceptArtifact(state, lead, artifactId), {
+		ok: false,
+		rejection: { kind: "acceptance_forbidden", policy: "human-only" },
+	});
+	const humanAccepted = acceptArtifact(state, ana, artifactId, "Looks great");
+	assert.ok(humanAccepted.ok);
+	assert.deepEqual(humanAccepted.events, [
+		{
+			kind: "artifact.accepted",
+			artifactId,
+			lineageKey: name,
+			acceptedBy: ana.id,
+			strategy: "manual",
+			note: "Looks great",
+		},
+	]);
+
+	// lead-agent policy (4.4 B)
+	assert.deepEqual(
+		acceptArtifact(state, helper, artifactId, undefined, {
+			kind: "lead-agent",
+			leadMemberId: leadId,
+		}),
+		{
+			ok: false,
+			rejection: { kind: "acceptance_forbidden", policy: "lead-agent" },
+		},
+	);
+	const leadAccepted = acceptArtifact(state, lead, artifactId, undefined, {
+		kind: "lead-agent",
+		leadMemberId: leadId,
+	});
+	assert.ok(leadAccepted.ok);
+	assert.deepEqual(leadAccepted.events, [
+		{
+			kind: "artifact.accepted",
+			artifactId,
+			lineageKey: name,
+			acceptedBy: leadId,
+			strategy: "lead-agent",
+		},
+	]);
+
+	// tiered policy (4.4 C)
+	const tieredAccepted = acceptArtifact(state, helper, artifactId, undefined, {
+		kind: "tiered",
+	});
+	assert.ok(tieredAccepted.ok);
+	assert.deepEqual(tieredAccepted.events, [
+		{
+			kind: "artifact.accepted",
+			artifactId,
+			lineageKey: name,
+			acceptedBy: helperId,
+			strategy: "auto-merge",
+		},
+	]);
+});
+
+test("updateWorkspacePolicy updates syncMode and rejects unknown workspaces", () => {
+	const { state, id: agentId } = joinAgent(room, "writer");
+	const agent = state.members.find((m) => m.id === agentId);
+	assert.ok(agent?.kind === "agent" && agent.agent.workspace);
+	const wsId = agent.agent.workspace.id;
+
+	assert.deepEqual(updateWorkspacePolicy(state, newId.workspace(), "manual"), {
+		ok: false,
+		rejection: { kind: "workspace_not_found" },
+	});
+	const decision = updateWorkspacePolicy(state, wsId, "manual");
+	assert.ok(decision.ok);
+	assert.deepEqual(decision.events, [
+		{
+			kind: "workspace.updated",
+			workspaceId: wsId,
+			memberId: agentId,
+			backing: { kind: "remote-desk" },
+			syncMode: "manual",
+		},
+	]);
+});
+
+test("postMessage attaches sync override to queued runs and finishRun strips pupa-sync fences", () => {
+	const { state, id: agentId } = joinAgent(room, "editor");
+	const msgDecision = postMessage(
+		state,
+		ana,
+		"@editor revise the deck",
+		[],
+		[],
+		newId.message(),
+		{ pull: true, push: false },
+	);
+	assert.ok(msgDecision.ok);
+	const queued = msgDecision.events.find((e) => e.kind === "run.queued");
+	assert.ok(queued?.kind === "run.queued");
+	assert.deepEqual(queued.run.sync, { pull: true, push: false });
+
+	const run = { id: queued.run.id, agentId };
+	const onlySync = finishRun(state, run, {
+		kind: "replied",
+		reply: [
+			"Finished drafting the deck.",
+			"",
+			"```pupa-sync",
+			'{"publishOutbox": true, "pushDesk": true}',
+			"```",
+		].join("\n"),
+	});
+	const postedOnlySync = onlySync.find((e) => e.kind === "message.posted");
+	assert.ok(postedOnlySync?.kind === "message.posted");
+	assert.equal(postedOnlySync.message.body, "Finished drafting the deck.");
+
+	const bothFences = finishRun(state, run, {
+		kind: "replied",
+		reply: [
+			"Updated deck and agreement.",
+			"```pupa-sync",
+			'{"publishOutbox": true}',
+			"```",
+			"```pupa-context",
+			'{"patches":[{"op":"set","field":"goal","value":"Launch keynote"}]}',
+			"```",
+		].join("\n"),
+	});
+	const postedBoth = bothFences.find((e) => e.kind === "message.posted");
+	assert.ok(postedBoth?.kind === "message.posted");
+	assert.equal(postedBoth.message.body, "Updated deck and agreement.");
+	assert.ok(bothFences.some((e) => e.kind === "context.patched"));
 });

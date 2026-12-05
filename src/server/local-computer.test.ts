@@ -39,7 +39,7 @@ const LogEntry = z.looseObject({ event: z.string() });
 
 const computer = (root: string): LocalComputerConfig => ({
 	bindingDir: join(root, "machine"),
-	workspaceDir: join(root, "Pupa"),
+	workspacesRoot: join(root, "Pupa"),
 	machineName: "这台电脑",
 	connect: linkLocalMachine({
 		runners: { "claude-code": createScriptedRunner() },

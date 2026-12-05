@@ -99,10 +99,16 @@ test("only the owner invites people, and only an administrator places agents on 
 	await ben.page.keyboard.press("Escape");
 
 	await page.goto(`/d/${delivery.id}`);
-	await expect(page.locator(".room-header .path")).toHaveAttribute(
-		"title",
-		delivery.workspaceDir ?? "",
-	);
+	await expect(page.locator(".room-header .path")).toHaveCount(0);
+	await page
+		.getByRole("complementary")
+		.getByRole("button", { name: "新建交付" })
+		.click();
+	const anaNewDelivery = page.getByRole("dialog", { name: "新建交付" });
+	await expect(anaNewDelivery.getByLabel("标题")).toBeVisible();
+	await expect(anaNewDelivery.getByLabel("工作目录")).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await expect(anaNewDelivery).toBeHidden();
 	await expect(page.getByRole("button", { name: "邀请成员" })).toBeVisible();
 	await page
 		.locator(".room-header")

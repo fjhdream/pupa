@@ -46,7 +46,6 @@ const createTarget = (): Target => {
 		id: newId.delivery(),
 		title: "Ship the beta",
 		brief: "",
-		workspaceDir: "/work/beta",
 		ownerId,
 		createdAt: "2026-01-01T00:00:00.000Z",
 		orgId: defaultOrgId,
@@ -156,9 +155,9 @@ const schedulerFor = (runner: AgentRunner) =>
 test("a server run receives the workspace and records the reply", async (t) => {
 	const target = createTarget();
 	const messageId = seed(target);
-	let seen = { workspaceDir: "", prompt: "" };
+	let seen = { rootPath: "", prompt: "" };
 	const scheduler = schedulerFor(async (request, emit) => {
-		seen = { workspaceDir: request.workspaceDir, prompt: request.prompt };
+		seen = { rootPath: request.workspace.rootPath, prompt: request.prompt };
 		emit({ kind: "note", text: "Working." });
 		return { reply: "Shipped." };
 	});
@@ -168,7 +167,7 @@ test("a server run receives the workspace and records the reply", async (t) => {
 	scheduler.enqueue(target, run);
 	await until(() => outcomeOf(target.events, run.id) !== undefined);
 
-	assert.equal(seen.workspaceDir, target.delivery.workspaceDir);
+	assert.ok(seen.rootPath.includes("workspaces"));
 	assert.match(seen.prompt, /@claude please ship/);
 	const reply = target.events.find(
 		(event) =>

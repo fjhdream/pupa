@@ -817,12 +817,9 @@ const runColdScenario = async (options: {
 			);
 			writeDataChoice(profileDir, { data: "this-computer" });
 			const dataDir = join(profileDir, "data");
-			const workspaceDir = join(profileDir, "workspace");
 			mkdirSync(dataDir, { recursive: true });
-			mkdirSync(workspaceDir, { recursive: true });
 			await seedSqliteFile(join(dataDir, "pupa.sqlite"), {
 				profile: options.profile,
-				workspaceDir,
 			});
 		} else {
 			if (options.remoteTemplateDir === undefined) {
@@ -1045,8 +1042,6 @@ const runStreamScenario = async (options: {
 	const profileDir = mkdtempSync(
 		join(tmpdir(), `pupa-bench-desktop-${options.mode}-stream-`),
 	);
-	const workspaceDir = join(profileDir, "workspace");
-	mkdirSync(workspaceDir, { recursive: true });
 
 	let remoteServer: RemoteServerHandle | undefined;
 	let app: ElectronApplication | undefined;
@@ -1062,14 +1057,12 @@ const runStreamScenario = async (options: {
 			mkdirSync(dataDir, { recursive: true });
 			dataset = await seedSqliteFile(join(dataDir, "pupa.sqlite"), {
 				profile: options.profile,
-				workspaceDir,
 			});
 		} else {
 			options.onPostgresStarted();
 			const dbUrl = await createTestDatabase();
 			dataset = await seedPostgresDatabase(dbUrl, {
 				profile: options.profile,
-				workspaceDir,
 			});
 			remoteServer = await startRemoteBenchServer({
 				databaseUrl: dbUrl,
@@ -1457,7 +1450,6 @@ export const runDesktopBench = async (
 	let startedPostgres = false;
 	let remoteColdServer: RemoteServerHandle | undefined;
 	let remoteColdTemplateDir: string | undefined;
-	let remoteColdWorkspaceDir: string | undefined;
 
 	const measuredRounds: ScenarioRoundResult[] = [];
 	const allArtifacts: Array<{ kind: string; scenario: string; path: string }> =
@@ -1473,12 +1465,8 @@ export const runDesktopBench = async (
 			);
 			startedPostgres = true;
 			const coldDbUrl = await createTestDatabase();
-			remoteColdWorkspaceDir = mkdtempSync(
-				join(tmpdir(), "pupa-bench-desktop-remote-cold-ws-"),
-			);
 			const coldDataset = await seedPostgresDatabase(coldDbUrl, {
 				profile,
-				workspaceDir: remoteColdWorkspaceDir,
 			});
 			remoteColdServer = await startRemoteBenchServer({
 				databaseUrl: coldDbUrl,
@@ -1600,9 +1588,6 @@ export const runDesktopBench = async (
 		}
 		if (remoteColdTemplateDir !== undefined) {
 			safeRmDir(remoteColdTemplateDir);
-		}
-		if (remoteColdWorkspaceDir !== undefined) {
-			safeRmDir(remoteColdWorkspaceDir);
 		}
 		if (startedPostgres && managePostgres) {
 			await stopTestPostgres();

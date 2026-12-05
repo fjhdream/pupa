@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { versionHeaders } from "../../packages/contract/src/version.ts";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { openSqliteStore } from "../server/store-sqlite.ts";
 
@@ -95,7 +96,9 @@ test("pnpm local's entry starts with no DATABASE_URL and logs a link that signs 
 	assert.match(cookie, /^pupa_session=pss_/);
 	const session = Session.parse(
 		await (
-			await fetch(new URL(paths.session, link), { headers: { cookie } })
+			await fetch(new URL(paths.session, link), {
+				headers: { ...versionHeaders("web"), cookie },
+			})
 		).json(),
 	);
 	assert.ok(session.state === "signed-in");

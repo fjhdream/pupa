@@ -16,6 +16,7 @@ import {
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import {
+	ArtifactId,
 	type ClientMessageId,
 	DeliveryId,
 	ImageId,
@@ -26,7 +27,8 @@ import {
 	OrgId,
 	RunId,
 	UserId,
-	WorkspaceProbeId,
+	WorkspaceId,
+	WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
@@ -52,6 +54,16 @@ import {
 	type User,
 } from "../../packages/contract/src/web-api.ts";
 import {
+	ArtifactName,
+	MachineMount,
+	MountName,
+	Sha256,
+	SyncDirection,
+	SyncMode,
+	type WorkspaceBacking,
+	WorkspaceFileEntry,
+} from "../../packages/contract/src/workspaces.ts";
+import {
 	deserializeContext,
 	deserializeRoomState,
 	serializeContext,
@@ -73,7 +85,6 @@ export type Invite = {
 };
 
 export const DeliveryRecord = Delivery.extend({
-	workspaceDir: z.string().min(1),
 	orgId: OrgId,
 });
 export type DeliveryRecord = z.infer<typeof DeliveryRecord>;
@@ -128,9 +139,56 @@ export type MachineStateRecord = MachineRecord & {
 	connectionId: MachineConnectionId | null;
 	contractVersion: string | null;
 	programs: MachineProgramsReport["programs"] | null;
+	mounts: readonly MachineMount[];
 	graceUntil: string | null;
 	intentionalStop: boolean;
 	hurry: boolean;
+};
+
+export type WorkspaceRecord = {
+	id: WorkspaceId;
+	deliveryId: DeliveryId;
+	memberId: MemberId;
+	hostKind: "server" | "machine";
+	machineId: MachineId | null;
+	backing: WorkspaceBacking;
+	syncMode: SyncMode;
+	remoteRevision: number;
+	manifest: readonly WorkspaceFileEntry[];
+	lastSyncedAt: string | null;
+	createdAt: string;
+	updatedAt: string;
+};
+
+export type WorkspaceSyncRecord = {
+	id: WorkspaceSyncId;
+	workspaceId: WorkspaceId;
+	deliveryId: DeliveryId;
+	machineId: MachineId | null;
+	direction: SyncDirection;
+	status: "pending" | "running" | "completed" | "failed";
+	errorText: string | null;
+	requestedBy: MemberId | null;
+	createdAt: string;
+	updatedAt: string;
+};
+
+export type RoomArtifactRowRecord = {
+	id: ArtifactId;
+	deliveryId: DeliveryId;
+	lineageKey: ArtifactName;
+	name: ArtifactName;
+	version: number;
+	parentArtifactId: ArtifactId | null;
+	mediaType: string;
+	bytes: number;
+	sha256: Sha256;
+	objectKey: string;
+	createdBy: MemberId;
+	runId: RunId | null;
+	workspaceId: WorkspaceId | null;
+	summary?: string;
+	createdAt: string;
 };
 
 export type ImageClaimStatus = "pending" | "staged" | "committed";
@@ -255,6 +313,14 @@ const SqlBoolean = z
 
 const parseJson = (text: string): unknown => JSON.parse(text);
 
+const safeParseJson = (text: string): unknown => {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+};
+
 const newOutboxId = () => `obx_${randomBytes(12).toString("hex")}`;
 
 const UserRow = z
@@ -282,7 +348,6 @@ const DeliveryRow = z
 		id: z.string(),
 		title: z.string(),
 		brief: z.string(),
-		workspace_dir: z.string(),
 		owner_id: z.string(),
 		created_at: z.string(),
 		org_id: z.string(),
@@ -292,7 +357,6 @@ const DeliveryRow = z
 			id: row.id,
 			title: row.title,
 			brief: row.brief,
-			workspaceDir: row.workspace_dir,
 			ownerId: row.owner_id,
 			createdAt: row.created_at,
 			orgId: row.org_id,
@@ -416,6 +480,14 @@ const MachineRow = z
 	);
 
 const ProgramsPayload = MachineProgramsReport.shape.programs;
+const MountsPayload = z.array(MachineMount);
+const WorkspaceManifestFiles = z.array(WorkspaceFileEntry);
+const WorkspaceSyncStatus = z.enum([
+	"pending",
+	"running",
+	"completed",
+	"failed",
+]);
 
 const MachineStateRow = z
 	.object({
@@ -427,6 +499,7 @@ const MachineStateRow = z
 		connection_id: z.string().nullable(),
 		contract_version: z.string().nullable(),
 		programs_json: z.string().nullable(),
+		mounts_json: z.string().nullable(),
 		grace_until: z.string().nullable(),
 		intentional_stop: SqlBoolean,
 		hurry: SqlBoolean,
@@ -448,9 +521,124 @@ const MachineStateRow = z
 					? null
 					: (ProgramsPayload.safeParse(parseJson(row.programs_json)).data ??
 						null),
+			mounts:
+				row.mounts_json === null
+					? []
+					: (MountsPayload.safeParse(safeParseJson(row.mounts_json)).data ??
+						[]),
 			graceUntil: row.grace_until,
 			intentionalStop: row.intentional_stop,
 			hurry: row.hurry,
+		}),
+	);
+
+const WorkspaceRow = z
+	.object({
+		id: WorkspaceId,
+		delivery_id: DeliveryId,
+		member_id: MemberId,
+		host_kind: z.enum(["server", "machine"]),
+		machine_id: z.string().nullable(),
+		backing_kind: z.enum(["remote-desk", "host-mount"]),
+		mount_name: z.string().nullable(),
+		sync_mode: SyncMode,
+		remote_revision: z.number().int().nonnegative(),
+		manifest_json: z.string(),
+		last_synced_at: z.string().nullable(),
+		created_at: z.string(),
+		updated_at: z.string(),
+	})
+	.transform((row): WorkspaceRecord => {
+		const backing: WorkspaceBacking =
+			row.backing_kind === "host-mount"
+				? { kind: "host-mount", mountName: MountName.parse(row.mount_name) }
+				: { kind: "remote-desk" };
+		return {
+			id: row.id,
+			deliveryId: row.delivery_id,
+			memberId: row.member_id,
+			hostKind: row.host_kind,
+			machineId:
+				row.machine_id === null ? null : MachineId.parse(row.machine_id),
+			backing,
+			syncMode: row.sync_mode,
+			remoteRevision: row.remote_revision,
+			manifest: WorkspaceManifestFiles.parse(parseJson(row.manifest_json)),
+			lastSyncedAt: row.last_synced_at,
+			createdAt: row.created_at,
+			updatedAt: row.updated_at,
+		};
+	});
+
+const WorkspaceSyncRow = z
+	.object({
+		id: WorkspaceSyncId,
+		workspace_id: WorkspaceId,
+		delivery_id: DeliveryId,
+		machine_id: z.string().nullable(),
+		direction: SyncDirection,
+		status: WorkspaceSyncStatus,
+		error_text: z.string().nullable(),
+		requested_by: z.string().nullable(),
+		created_at: z.string(),
+		updated_at: z.string(),
+	})
+	.transform(
+		(row): WorkspaceSyncRecord => ({
+			id: row.id,
+			workspaceId: row.workspace_id,
+			deliveryId: row.delivery_id,
+			machineId:
+				row.machine_id === null ? null : MachineId.parse(row.machine_id),
+			direction: row.direction,
+			status: row.status,
+			errorText: row.error_text,
+			requestedBy:
+				row.requested_by === null ? null : MemberId.parse(row.requested_by),
+			createdAt: row.created_at,
+			updatedAt: row.updated_at,
+		}),
+	);
+
+const RoomArtifactRow = z
+	.object({
+		id: ArtifactId,
+		delivery_id: DeliveryId,
+		lineage_key: ArtifactName,
+		name: ArtifactName,
+		version: z.number().int().positive(),
+		parent_artifact_id: z.string().nullable(),
+		media_type: z.string(),
+		bytes: z.number().int().nonnegative(),
+		sha256: Sha256,
+		object_key: z.string(),
+		created_by: MemberId,
+		run_id: z.string().nullable(),
+		workspace_id: z.string().nullable(),
+		summary: z.string().nullable(),
+		created_at: z.string(),
+	})
+	.transform(
+		(row): RoomArtifactRowRecord => ({
+			id: row.id,
+			deliveryId: row.delivery_id,
+			lineageKey: row.lineage_key,
+			name: row.name,
+			version: row.version,
+			parentArtifactId:
+				row.parent_artifact_id === null
+					? null
+					: ArtifactId.parse(row.parent_artifact_id),
+			mediaType: row.media_type,
+			bytes: row.bytes,
+			sha256: row.sha256,
+			objectKey: row.object_key,
+			createdBy: row.created_by,
+			runId: row.run_id === null ? null : RunId.parse(row.run_id),
+			workspaceId:
+				row.workspace_id === null ? null : WorkspaceId.parse(row.workspace_id),
+			...(row.summary === null ? {} : { summary: row.summary }),
+			createdAt: row.created_at,
 		}),
 	);
 
@@ -1050,6 +1238,7 @@ export type Store = {
 		register?: boolean;
 		contractVersion?: string;
 		programs?: MachineProgramsReport["programs"];
+		mounts?: readonly MachineMount[];
 		at: string;
 	}): Promise<{
 		replaced: boolean;
@@ -1066,35 +1255,76 @@ export type Store = {
 		nowIso: string,
 	): Promise<void>;
 	clearMachineGrace(id: MachineId, connectionId?: string): Promise<void>;
-	deleteExpiredWorkspaceProbes(beforeIso: string): Promise<void>;
-	insertWorkspaceProbe(probe: {
-		id: WorkspaceProbeId;
-		ownerId: UserId;
-		requested: string;
-		createdAt: string;
-	}): Promise<void>;
-	workspaceProbe(id: WorkspaceProbeId): Promise<
-		| {
-				id: WorkspaceProbeId;
-				ownerId: UserId;
-				requested: string;
-				realPath: string | null;
-		  }
-		| undefined
+	insertWorkspace(
+		record: Omit<
+			WorkspaceRecord,
+			"remoteRevision" | "manifest" | "lastSyncedAt"
+		> & {
+			remoteRevision?: number;
+			manifest?: readonly WorkspaceFileEntry[];
+			lastSyncedAt?: string | null;
+		},
+	): Promise<WorkspaceRecord>;
+	workspace(id: WorkspaceId): Promise<WorkspaceRecord | undefined>;
+	workspaceByMember(
+		deliveryId: DeliveryId,
+		memberId: MemberId,
+	): Promise<WorkspaceRecord | undefined>;
+	workspacesOfDelivery(deliveryId: DeliveryId): Promise<WorkspaceRecord[]>;
+	updateWorkspacePolicy(input: {
+		id: WorkspaceId;
+		syncMode: SyncMode;
+		updatedAt: string;
+	}): Promise<WorkspaceRecord | undefined>;
+	commitWorkspaceManifest(input: {
+		id: WorkspaceId;
+		expectedRevision: number;
+		files: readonly WorkspaceFileEntry[];
+		syncedAt: string;
+	}): Promise<
+		| { ok: true; workspace: WorkspaceRecord }
+		| { ok: false; kind: "not-found" | "conflict"; currentRevision?: number }
 	>;
-	nextWorkspaceProbe(
-		ownerId: UserId,
+	enqueueWorkspaceSync(input: {
+		id: WorkspaceSyncId;
+		workspaceId: WorkspaceId;
+		deliveryId: DeliveryId;
+		machineId: MachineId | null;
+		direction: SyncDirection;
+		requestedBy: MemberId | null;
+		createdAt: string;
+	}): Promise<WorkspaceSyncRecord>;
+	claimPendingWorkspaceSyncs(
 		machineId: MachineId,
-	): Promise<{ id: WorkspaceProbeId; requested: string } | undefined>;
-	workspaceProbeReports(
-		id: WorkspaceProbeId,
-	): Promise<{ machineId: MachineId }[]>;
-	answerWorkspaceProbe(input: {
-		probeId: WorkspaceProbeId;
+		updatedAt: string,
+	): Promise<WorkspaceSyncRecord[]>;
+	completeWorkspaceSync(input: {
+		syncId: WorkspaceSyncId;
 		machineId: MachineId;
-		realPath: string | null;
-	}): Promise<void>;
-	deleteWorkspaceProbe(id: WorkspaceProbeId): Promise<void>;
+		ok: boolean;
+		error?: string;
+		updatedAt: string;
+	}): Promise<WorkspaceSyncRecord | undefined>;
+	insertRoomArtifact(input: {
+		id: ArtifactId;
+		deliveryId: DeliveryId;
+		lineageKey: ArtifactName;
+		name: ArtifactName;
+		mediaType: string;
+		bytes: number;
+		sha256: Sha256;
+		objectKey: string;
+		createdBy: MemberId;
+		runId: RunId | null;
+		workspaceId: WorkspaceId | null;
+		summary?: string;
+		createdAt: string;
+	}): Promise<RoomArtifactRowRecord>;
+	roomArtifact(
+		deliveryId: DeliveryId,
+		artifactId: ArtifactId,
+	): Promise<RoomArtifactRowRecord | undefined>;
+	latestRoomArtifacts(deliveryId: DeliveryId): Promise<RoomArtifactRowRecord[]>;
 	close(): Promise<void>;
 };
 
@@ -1102,10 +1332,19 @@ const userColumns =
 	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
 
 const deliveryColumns =
-	"d.id, d.title, d.brief, d.workspace_dir, d.owner_id, d.created_at, d.org_id";
+	"d.id, d.title, d.brief, d.owner_id, d.created_at, d.org_id";
 
 const machineStateColumns =
-	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, grace_until, intentional_stop, hurry";
+	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, intentional_stop, hurry";
+
+const workspaceColumns =
+	"id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name, sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at";
+
+const workspaceSyncColumns =
+	"id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at";
+
+const roomArtifactColumns =
+	"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at";
 
 const durableRunColumns =
 	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
@@ -1558,12 +1797,11 @@ export const storeOver = (database: Database): Store => {
 			),
 		insertDelivery: async (delivery) => {
 			await query(
-				"INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at, org_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+				"INSERT INTO deliveries (id, title, brief, owner_id, created_at, org_id) VALUES ($1, $2, $3, $4, $5, $6)",
 				[
 					delivery.id,
 					delivery.title,
 					delivery.brief,
-					delivery.workspaceDir,
 					delivery.ownerId,
 					delivery.createdAt,
 					delivery.orgId,
@@ -3167,6 +3405,7 @@ export const storeOver = (database: Database): Store => {
 			register = false,
 			contractVersion,
 			programs,
+			mounts,
 			at,
 		}) =>
 			transaction("machines", async () => {
@@ -3213,13 +3452,14 @@ export const storeOver = (database: Database): Store => {
 						programs === undefined ? null : JSON.stringify(programs),
 						at,
 						false,
+						mounts === undefined ? null : JSON.stringify(mounts),
 					];
 					const whereClause =
 						current.connectionId === null
 							? "WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL"
 							: register
-								? "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9"
-								: "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $9 AND intentional_stop = $8";
+								? "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $10"
+								: "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $10 AND intentional_stop = $8";
 					const updated = await changed(
 						`UPDATE machines
 						SET connection_id = $2,
@@ -3228,6 +3468,7 @@ export const storeOver = (database: Database): Store => {
 								WHEN $4 = $5 THEN NULL
 								ELSE COALESCE($6, programs_json)
 							END,
+							mounts_json = COALESCE($9, mounts_json),
 							last_seen_at = $7,
 							intentional_stop = $8
 						${whereClause}`,
@@ -3302,84 +3543,261 @@ export const storeOver = (database: Database): Store => {
 				connectionId === undefined ? [id] : [id, connectionId],
 			);
 		},
-		deleteExpiredWorkspaceProbes: async (beforeIso) => {
-			await query("DELETE FROM workspace_probes WHERE created_at < $1", [
-				beforeIso,
-			]);
-		},
-		insertWorkspaceProbe: async (probe) => {
-			await query(
-				"INSERT INTO workspace_probes (id, owner_id, requested, created_at) VALUES ($1, $2, $3, $4)",
-				[probe.id, probe.ownerId, probe.requested, probe.createdAt],
+		insertWorkspace: async (record) => {
+			const inserted = await one(
+				`INSERT INTO workspaces (
+					id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name,
+					sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+				RETURNING ${workspaceColumns}`,
+				[
+					record.id,
+					record.deliveryId,
+					record.memberId,
+					record.hostKind,
+					record.machineId,
+					record.backing.kind,
+					record.backing.kind === "host-mount"
+						? record.backing.mountName
+						: null,
+					record.syncMode,
+					record.remoteRevision ?? 0,
+					JSON.stringify(record.manifest ?? []),
+					record.lastSyncedAt ?? null,
+					record.createdAt,
+					record.updatedAt,
+				],
+				(row) => WorkspaceRow.parse(row),
 			);
+			if (inserted === undefined) {
+				throw new Error(`Failed to insert workspace ${record.id}.`);
+			}
+			return inserted;
 		},
-		workspaceProbe: (id) =>
+		workspace: (id) =>
 			one(
-				"SELECT id, owner_id, requested, real_path FROM workspace_probes WHERE id = $1",
+				`SELECT ${workspaceColumns} FROM workspaces WHERE id = $1`,
 				[id],
-				(row) => {
-					const parsed = z
-						.object({
-							id: WorkspaceProbeId,
-							owner_id: UserId,
-							requested: z.string(),
-							real_path: z.string().nullable(),
-						})
-						.parse(row);
-					return {
-						id: parsed.id,
-						ownerId: parsed.owner_id,
-						requested: parsed.requested,
-						realPath: parsed.real_path,
-					};
-				},
+				(row) => WorkspaceRow.parse(row),
 			),
-		nextWorkspaceProbe: (ownerId, machineId) =>
+		workspaceByMember: (deliveryId, memberId) =>
 			one(
-				`SELECT id, requested FROM workspace_probes
-				WHERE owner_id = $1 AND real_path IS NULL
-				AND NOT EXISTS (
-					SELECT 1 FROM workspace_probe_reports
-					WHERE probe_id = workspace_probes.id AND machine_id = $2
-				)
-				ORDER BY created_at
-				LIMIT 1`,
-				[ownerId, machineId],
-				(row) =>
-					z.object({ id: WorkspaceProbeId, requested: z.string() }).parse(row),
+				`SELECT ${workspaceColumns} FROM workspaces WHERE delivery_id = $1 AND member_id = $2`,
+				[deliveryId, memberId],
+				(row) => WorkspaceRow.parse(row),
 			),
-		workspaceProbeReports: (id) =>
+		workspacesOfDelivery: (deliveryId) =>
 			many(
-				"SELECT machine_id FROM workspace_probe_reports WHERE probe_id = $1",
-				[id],
-				(row) => {
-					const parsed = z.object({ machine_id: MachineId }).parse(row);
-					return { machineId: parsed.machine_id };
-				},
+				`SELECT ${workspaceColumns} FROM workspaces WHERE delivery_id = $1 ORDER BY created_at ASC, id ASC`,
+				[deliveryId],
+				(row) => WorkspaceRow.parse(row),
 			),
-		answerWorkspaceProbe: (input) =>
-			transaction("machines", async () => {
-				await query(
-					`INSERT INTO workspace_probe_reports (probe_id, machine_id, found, real_path)
-					VALUES ($1, $2, $3, $4)
-					ON CONFLICT (probe_id, machine_id) DO NOTHING`,
-					[
-						input.probeId,
-						input.machineId,
-						input.realPath !== null,
-						input.realPath,
-					],
-				);
-				if (input.realPath !== null) {
-					await query(
-						"UPDATE workspace_probes SET real_path = $1 WHERE id = $2 AND real_path IS NULL",
-						[input.realPath, input.probeId],
-					);
-				}
-			}),
-		deleteWorkspaceProbe: async (id) => {
-			await query("DELETE FROM workspace_probes WHERE id = $1", [id]);
+		updateWorkspacePolicy: ({ id, syncMode, updatedAt }) =>
+			one(
+				`UPDATE workspaces
+				SET sync_mode = $2, updated_at = $3
+				WHERE id = $1
+				RETURNING ${workspaceColumns}`,
+				[id, syncMode, updatedAt],
+				(row) => WorkspaceRow.parse(row),
+			),
+		commitWorkspaceManifest: async ({
+			id,
+			expectedRevision,
+			files,
+			syncedAt,
+		}) => {
+			const updated = await one(
+				`UPDATE workspaces
+				SET remote_revision = remote_revision + 1,
+					manifest_json = $3,
+					last_synced_at = $4,
+					updated_at = $4
+				WHERE id = $1 AND remote_revision = $2
+				RETURNING ${workspaceColumns}`,
+				[id, expectedRevision, JSON.stringify(files), syncedAt],
+				(row) => WorkspaceRow.parse(row),
+			);
+			if (updated !== undefined) {
+				return { ok: true as const, workspace: updated };
+			}
+			const current = await one(
+				"SELECT remote_revision FROM workspaces WHERE id = $1",
+				[id],
+				(row) =>
+					z
+						.object({ remote_revision: z.number().int().nonnegative() })
+						.parse(row).remote_revision,
+			);
+			if (current === undefined) {
+				return { ok: false as const, kind: "not-found" as const };
+			}
+			return {
+				ok: false as const,
+				kind: "conflict" as const,
+				currentRevision: current,
+			};
 		},
+		enqueueWorkspaceSync: async ({
+			id,
+			workspaceId,
+			deliveryId,
+			machineId,
+			direction,
+			requestedBy,
+			createdAt,
+		}) => {
+			const inserted = await one(
+				`INSERT INTO workspace_syncs (
+					id, workspace_id, delivery_id, machine_id, direction, status, error_text, requested_by, created_at, updated_at
+				) VALUES ($1, $2, $3, $4, $5, 'pending', NULL, $6, $7, $7)
+				RETURNING ${workspaceSyncColumns}`,
+				[
+					id,
+					workspaceId,
+					deliveryId,
+					machineId,
+					direction,
+					requestedBy,
+					createdAt,
+				],
+				(row) => WorkspaceSyncRow.parse(row),
+			);
+			if (inserted === undefined) {
+				throw new Error(`Failed to enqueue workspace sync ${id}.`);
+			}
+			return inserted;
+		},
+		claimPendingWorkspaceSyncs: (machineId, updatedAt) => {
+			const claim = async () => {
+				const pending = await many(
+					`SELECT id FROM workspace_syncs
+					WHERE machine_id = $1 AND status = 'pending'
+					ORDER BY created_at ASC, id ASC`,
+					[machineId],
+					(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+				);
+				const claimed: WorkspaceSyncRecord[] = [];
+				for (const id of pending) {
+					const row = await one(
+						`UPDATE workspace_syncs
+						SET status = 'running', updated_at = $2
+						WHERE id = $1 AND machine_id = $3 AND status = 'pending'
+						RETURNING ${workspaceSyncColumns}`,
+						[id, updatedAt, machineId],
+						(item) => WorkspaceSyncRow.parse(item),
+					);
+					if (row !== undefined) claimed.push(row);
+				}
+				return claimed;
+			};
+			return tx.getStore() !== undefined
+				? claim()
+				: transaction("machines", claim);
+		},
+		completeWorkspaceSync: ({ syncId, machineId, ok, error, updatedAt }) =>
+			one(
+				`UPDATE workspace_syncs
+				SET status = $3,
+					error_text = $4,
+					updated_at = $5
+				WHERE id = $1 AND machine_id = $2 AND status IN ('pending', 'running')
+				RETURNING ${workspaceSyncColumns}`,
+				[
+					syncId,
+					machineId,
+					ok ? "completed" : "failed",
+					ok ? null : (error ?? null),
+					updatedAt,
+				],
+				(row) => WorkspaceSyncRow.parse(row),
+			),
+		insertRoomArtifact: async (input) => {
+			for (let attempt = 0; attempt < 5; attempt += 1) {
+				try {
+					return await transaction(input.deliveryId, async () => {
+						const previous = await one(
+							`SELECT id, version
+							FROM room_artifacts
+							WHERE delivery_id = $1 AND lineage_key = $2
+							ORDER BY version DESC
+							LIMIT 1`,
+							[input.deliveryId, input.lineageKey],
+							(row) =>
+								z
+									.object({
+										id: ArtifactId,
+										version: z.number().int().positive(),
+									})
+									.parse(row),
+						);
+						const version = (previous?.version ?? 0) + 1;
+						const parentArtifactId = previous?.id ?? null;
+						const inserted = await one(
+							`INSERT INTO room_artifacts (
+								id, delivery_id, lineage_key, name, version, parent_artifact_id,
+								media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at
+							) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+							RETURNING ${roomArtifactColumns}`,
+							[
+								input.id,
+								input.deliveryId,
+								input.lineageKey,
+								input.name,
+								version,
+								parentArtifactId,
+								input.mediaType,
+								input.bytes,
+								input.sha256,
+								input.objectKey,
+								input.createdBy,
+								input.runId,
+								input.workspaceId,
+								input.summary ?? null,
+								input.createdAt,
+							],
+							(row) => RoomArtifactRow.parse(row),
+						);
+						if (inserted === undefined) {
+							throw new Error(`Failed to insert room artifact ${input.id}.`);
+						}
+						return inserted;
+					});
+				} catch (error) {
+					const pgConflict =
+						error instanceof Error &&
+						"code" in error &&
+						error.code === "23505" &&
+						(!("constraint" in error) ||
+							error.constraint !== "room_artifacts_pkey");
+					if (!pgConflict || attempt === 4) throw error;
+				}
+			}
+			throw new Error(`Failed to insert room artifact ${input.id}.`);
+		},
+		roomArtifact: (deliveryId, artifactId) =>
+			one(
+				`SELECT ${roomArtifactColumns}
+				FROM room_artifacts
+				WHERE delivery_id = $1 AND id = $2`,
+				[deliveryId, artifactId],
+				(row) => RoomArtifactRow.parse(row),
+			),
+		latestRoomArtifacts: (deliveryId) =>
+			many(
+				`SELECT a.id, a.delivery_id, a.lineage_key, a.name, a.version, a.parent_artifact_id,
+					a.media_type, a.bytes, a.sha256, a.object_key, a.created_by, a.run_id, a.workspace_id, a.summary, a.created_at
+				FROM room_artifacts a
+				WHERE a.delivery_id = $1
+				  AND a.version = (
+					SELECT MAX(latest.version)
+					FROM room_artifacts latest
+					WHERE latest.delivery_id = a.delivery_id AND latest.lineage_key = a.lineage_key
+				  )
+				ORDER BY a.created_at ASC, a.id ASC`,
+				[deliveryId],
+				(row) => RoomArtifactRow.parse(row),
+			),
 		close: async () => {
 			if (closed) return;
 			closed = true;

@@ -52,24 +52,35 @@ test("a page or machine from a major the server no longer serves is told it is o
 	await expectError(await asMachine("3.0.0"), 401, "unauthenticated");
 });
 
-test("today's clients and unversioned ones are both served by default", async (t) => {
+test("today's v2+ clients are served by default and pre-v2 or unversioned ones are outdated", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	for (const headers of [
-		{},
 		{ [contractHeader]: `${contractVersion.web}` },
-		{ [contractHeader]: "1.99.0" },
 		{ [contractHeader]: "2.0.0" },
+		{ [contractHeader]: "2.99.0" },
+		{ [contractHeader]: "3.0.0" },
 	]) {
 		assert.equal(
 			(await pupa.app.request(paths.session, { headers })).status,
 			200,
 		);
 	}
+	for (const headers of [{}, { [contractHeader]: "1.99.0" }]) {
+		await expectError(
+			await pupa.app.request(paths.session, { headers }),
+			426,
+			"client_outdated",
+		);
+	}
 
-	await pupa.app.request(machinePaths.jobs, {
-		headers: { authorization: `Bearer ${forgedToken}` },
-	});
+	await expectError(
+		await pupa.app.request(machinePaths.jobs, {
+			headers: { authorization: `Bearer ${forgedToken}` },
+		}),
+		426,
+		"client_outdated",
+	);
 	assert.ok(
 		pupa.logged.some((entry) => entry.event === "machine.contract_missing"),
 	);

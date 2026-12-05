@@ -1,7 +1,4 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { openingFocus } from "../../packages/contract/src/context.ts";
 import type { DeliveryId, OrgId } from "../../packages/contract/src/ids.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
@@ -11,9 +8,7 @@ import type {
 	User,
 } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
-import { lookUpDirectory } from "../runtime/workspace-path.ts";
 import {
-	deliveryAsSeenBy,
 	foundDelivery,
 	planRecovery,
 	type RecoveredRun,
@@ -31,8 +26,7 @@ import {
 
 export type CreatedDelivery =
 	| { ok: true; delivery: Delivery }
-	| { ok: false; kind: "rejected"; rejection: Rejection }
-	| { ok: false; kind: "workspace_not_a_directory" };
+	| { ok: false; kind: "rejected"; rejection: Rejection };
 
 export type Rooms = {
 	activate(id: DeliveryId): Promise<Room | undefined>;
@@ -46,7 +40,7 @@ export type Rooms = {
 	create(
 		user: User,
 		request: CreateDeliveryRequest,
-		org: { id: OrgId; mayChooseWorkspace: boolean },
+		org: { id: OrgId },
 	): Promise<CreatedDelivery>;
 	recoveries: { room: Room; run: RecoveredRun }[];
 	graces: RecoveryPlan["grace"];
@@ -54,7 +48,6 @@ export type Rooms = {
 };
 
 export const openRooms = async ({
-	dataDir,
 	store,
 	log,
 	eventStream,
@@ -67,9 +60,8 @@ export const openRooms = async ({
 	evictSweepMs = 15_000,
 	reconcileStartup = true,
 	now = () => Date.now(),
-	resolveElsewhere,
 }: {
-	dataDir: string;
+	dataDir?: string;
 	store: Store;
 	log: Logger;
 	eventStream?: EventStream;
@@ -82,12 +74,6 @@ export const openRooms = async ({
 	evictSweepMs?: number;
 	reconcileStartup?: boolean | "untracked";
 	now?: () => number;
-	// A path this process cannot see may still be a directory on a computer
-	// the person has connected. Absent means only this process is asked.
-	resolveElsewhere?: (
-		user: User,
-		requested: string,
-	) => Promise<string | undefined>;
 }): Promise<Rooms> => {
 	const active = new Map<DeliveryId, Room>();
 	const activating = new Map<DeliveryId, Promise<Room | undefined>>();
@@ -230,30 +216,6 @@ export const openRooms = async ({
 		}
 	}
 
-	const workspaceFor = async (
-		id: DeliveryId,
-		requested: string | null,
-		user: User,
-	) => {
-		if (requested === null) {
-			const dir = join(dataDir, "workspaces", id);
-			mkdirSync(dir, { recursive: true });
-			const started = spawnSync("git", ["init", "--quiet"], { cwd: dir });
-			if (started.status !== 0) {
-				log.info("workspace.not_a_repository", { deliveryId: id });
-			}
-			return dir;
-		}
-		const looked = lookUpDirectory(requested);
-		if (looked.kind === "directory") return looked.path;
-		// A file, or a path that is not absolute, is refused here. Only a path
-		// this process cannot see is taken to a connected computer.
-		if (looked.kind !== "missing" || resolveElsewhere === undefined) {
-			return undefined;
-		}
-		return resolveElsewhere(user, requested);
-	};
-
 	return {
 		recoveries,
 		graces,
@@ -263,20 +225,12 @@ export const openRooms = async ({
 		activeCount: () => active.size,
 		evictIdle,
 		create: async (user, request, org) => {
-			const decision = foundDelivery(user, request, org.mayChooseWorkspace);
-			if (!decision.ok) {
-				return { ok: false, kind: "rejected", rejection: decision.rejection };
-			}
+			const decision = foundDelivery(user);
 			const id = newId.delivery();
-			const workspaceDir = await workspaceFor(id, request.workspaceDir, user);
-			if (workspaceDir === undefined) {
-				return { ok: false, kind: "workspace_not_a_directory" };
-			}
 			const delivery: DeliveryRecord = {
 				id,
 				title: request.title,
 				brief: request.brief,
-				workspaceDir,
 				ownerId: decision.id,
 				createdAt: new Date(now()).toISOString(),
 				orgId: org.id,
@@ -307,8 +261,6 @@ export const openRooms = async ({
 							value: openingFocus({
 								title: request.title,
 								brief: request.brief,
-								workspaceDir:
-									request.workspaceDir === null ? null : workspaceDir,
 							}),
 						},
 					],
@@ -317,11 +269,10 @@ export const openRooms = async ({
 			log.info("delivery.created", {
 				deliveryId: id,
 				userId: user.id,
-				workspaceDir,
 			});
 			return {
 				ok: true,
-				delivery: deliveryAsSeenBy(org.mayChooseWorkspace, delivery),
+				delivery,
 			};
 		},
 		close: async () => {

@@ -20,11 +20,21 @@ import {
 	type RunSink,
 } from "./machines.ts";
 
+const jobWorkspace = () => ({
+	id: newId.workspace(),
+	backing: { kind: "remote-desk" as const },
+	syncMode: "auto" as const,
+	pullBeforeRun: true,
+	pushAfterRun: true,
+	remoteRevision: 0,
+	artifacts: [],
+});
+
 const claudeJob = () => ({
 	runId: newId.run(),
 	prompt: "hello",
 	systemPrompt: "",
-	workspaceDir: "/work/delivery",
+	workspace: jobWorkspace(),
 	agent: {
 		runner: "claude-code" as const,
 		model: "claude-haiku-5-5" as const,
@@ -36,7 +46,7 @@ const codexJob = () => ({
 	runId: newId.run(),
 	prompt: "hello",
 	systemPrompt: "",
-	workspaceDir: "/work/delivery",
+	workspace: jobWorkspace(),
 	agent: {
 		runner: "codex" as const,
 		model: "gpt-6.2-sol" as const,

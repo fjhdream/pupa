@@ -50,14 +50,14 @@ const loggedError = (error: unknown) => {
 export type LocalMachineLink = (link: {
 	serverUrl: string;
 	token: MachineToken;
-	workspaceDir: string;
+	workspacesRoot: string;
 	log: Logger;
 	signal: AbortSignal;
 }) => Promise<"stopped" | "token-rejected" | "replaced">;
 
 export type LocalComputerConfig = {
 	bindingDir: string;
-	workspaceDir: string;
+	workspacesRoot: string;
 	machineName: string;
 	connect: LocalMachineLink;
 	onStop?: (machineId: MachineId) => void;
@@ -86,7 +86,7 @@ export const createLocalComputer = ({
 	log,
 	owner,
 	bindingDir,
-	workspaceDir,
+	workspacesRoot,
 	machineName,
 	connect,
 	onStop,
@@ -193,11 +193,11 @@ export const createLocalComputer = ({
 		const { machineId } = credential;
 		let end: Awaited<ReturnType<LocalMachineLink>>;
 		try {
-			mkdirSync(workspaceDir, { recursive: true });
+			mkdirSync(workspacesRoot, { recursive: true });
 			end = await connect({
 				serverUrl: serverUrl ?? "",
 				token: credential.token,
-				workspaceDir,
+				workspacesRoot,
 				log,
 				signal: abort.signal,
 			});

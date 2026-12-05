@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MountName } from "@pupa/contract/workspaces.ts";
 import {
 	blockedText,
 	failureSentence,
 	modelLabel,
 	problemText,
 	programProblemText,
+	syncModeLabels,
+	workspaceBackingLabel,
 } from "./labels.ts";
 
 test("the page words a blocked agent from the facts the server sends", () => {
@@ -131,4 +134,16 @@ test("a run that failed on a machine is worded from its facts when it has them",
 		failureSentence({ ...failure, state: "checking" }),
 		"正在检查「笔记本」上的 Claude Code，请稍等几秒再试。",
 	);
+});
+
+test("labels workspace backings and sync modes clearly", () => {
+	assert.equal(workspaceBackingLabel({ kind: "remote-desk" }), "远程工作桌");
+	assert.equal(
+		workspaceBackingLabel({
+			kind: "host-mount",
+			mountName: MountName.parse("docs"),
+		}),
+		"本机挂载:docs",
+	);
+	assert.deepEqual(syncModeLabels, { auto: "自动", manual: "手动" });
 });

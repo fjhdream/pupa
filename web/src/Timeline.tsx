@@ -3,6 +3,7 @@ import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArtifactTimelineCard } from "./ArtifactPanel.tsx";
 import { api, errorText } from "./api.ts";
 import {
 	ArrowDownIcon,
@@ -126,6 +127,7 @@ export const Timeline = ({
 	delivery,
 	state,
 	memberById,
+	canAccept,
 	followSignal,
 	onAddAgent,
 	blocked,
@@ -133,6 +135,7 @@ export const Timeline = ({
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
+	canAccept: boolean;
 	followSignal: number;
 	onAddAgent: () => void;
 	blocked: BlockedAgents;
@@ -283,6 +286,20 @@ export const Timeline = ({
 										blocked={blocked}
 									/>
 								);
+							case "artifact": {
+								const artifact = state.artifacts.get(entry.artifactId);
+								return artifact === undefined ? null : (
+									<ArtifactTimelineCard
+										key={entry.seq}
+										deliveryId={delivery.id}
+										artifact={artifact}
+										at={entry.at}
+										memberById={memberById}
+										accepted={state.acceptedArtifacts.get(artifact.lineageKey)}
+										canAccept={canAccept}
+									/>
+								);
+							}
 							case "recovery": {
 								const hint = state.members.flatMap((member) => {
 									if (

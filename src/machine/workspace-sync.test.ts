@@ -1,0 +1,1404 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { newId } from "../../packages/contract/src/ids.ts";
+import {
+	type JobArtifactInput,
+	type MachineHeartbeatRequest,
+	type MachineJob,
+	type MachineResultRequest,
+	type MachineSyncTask,
+	MachineToken,
+	machinePaths,
+} from "../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
+	artifactNameHeader,
+	artifactRunHeader,
+	MountName,
+	type RoomArtifact,
+	Sha256,
+	type WorkspaceFileEntry,
+	type WorkspaceManifest,
+} from "../../packages/contract/src/workspaces.ts";
+import { createLogger } from "../runtime/log.ts";
+import {
+	ensureExecutionWorkspace,
+	executionWorkspace,
+} from "../runtime/workspace.ts";
+import { runMachine } from "./run-machine.ts";
+import {
+	executeSyncTask,
+	fetchLatestArtifacts,
+	parseMountSpecs,
+	publishOutboxArtifacts,
+	pullRemoteDesk,
+	pushRemoteDesk,
+	resolveExecutionWorkspace,
+	stageRoomArtifacts,
+} from "./workspace-sync.ts";
+
+const dirs: string[] = [];
+after(() => {
+	for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const tempDir = () => {
+	const dir = mkdtempSync(join(realpathSync(tmpdir()), "pupa-ws-sync-"));
+	dirs.push(dir);
+	return dir;
+};
+
+const sha256 = (content: string | Uint8Array): Sha256 =>
+	Sha256.parse(createHash("sha256").update(content).digest("hex"));
+
+const token = MachineToken.parse(`pmt_${"a".repeat(43)}`);
+const serverUrl = "http://127.0.0.1:8787";
+
+test("parseMountSpecs parses name, optional label, resolves relative paths, and rejects duplicates and bad paths", () => {
+	const base = tempDir();
+	const projectDir = join(base, "my-slides");
+	const docsDir = join(base, "docs");
+	const regularFile = join(base, "file.txt");
+	mkdirSync(projectDir);
+	mkdirSync(docsDir);
+	writeFileSync(regularFile, "not a dir");
+
+	const ok = parseMountSpecs(
+		["slides=./my-slides", `DesignDocs:设计文档=${docsDir}`],
+		base,
+	);
+	assert.equal(ok.ok, true);
+	if (ok.ok) {
+		assert.deepEqual(ok.mounts, [
+			{
+				name: MountName.parse("slides"),
+				label: "my-slides",
+				rootPath: realpathSync.native(projectDir),
+			},
+			{
+				name: MountName.parse("designdocs"),
+				label: "设计文档",
+				rootPath: realpathSync.native(docsDir),
+			},
+		]);
+	}
+
+	const dup = parseMountSpecs(
+		[`Slides=${projectDir}`, `slides=${docsDir}`],
+		base,
+	);
+	assert.equal(dup.ok, false);
+	if (!dup.ok) assert.match(dup.error, /Duplicate mount name/);
+
+	const missing = parseMountSpecs(
+		[`gone=${join(base, "does-not-exist")}`],
+		base,
+	);
+	assert.equal(missing.ok, false);
+
+	const notDir = parseMountSpecs([`file=${regularFile}`], base);
+	assert.equal(notDir.ok, false);
+
+	const badName = parseMountSpecs([`-bad=${projectDir}`], base);
+	assert.equal(badName.ok, false);
+
+	const emptyLabel = parseMountSpecs([`slides:=${projectDir}`], base);
+	assert.equal(emptyLabel.ok, false);
+
+	const noEquals = parseMountSpecs(["slides"], base);
+	assert.equal(noEquals.ok, false);
+});
+
+test("resolveExecutionWorkspace resolves remote-desk and host-mount, and reports unavailable mounts", () => {
+	const root = tempDir();
+	const mountDir = tempDir();
+	const workspaceId = newId.workspace();
+	const mounts = [
+		{
+			name: MountName.parse("slides"),
+			label: "Slides",
+			rootPath: mountDir,
+		},
+	];
+
+	const remote = resolveExecutionWorkspace({
+		workspaceId,
+		backing: { kind: "remote-desk" },
+		workspacesRoot: root,
+		mounts,
+	});
+	assert.equal(remote.ok, true);
+	if (remote.ok) {
+		assert.equal(remote.workspace.id, workspaceId);
+		assert.equal(remote.workspace.rootPath, join(root, workspaceId));
+		assert.deepEqual(remote.workspace.redactRoots, [
+			join(root, workspaceId),
+			root,
+		]);
+	}
+
+	const mounted = resolveExecutionWorkspace({
+		workspaceId,
+		backing: { kind: "host-mount", mountName: MountName.parse("slides") },
+		workspacesRoot: root,
+		mounts,
+	});
+	assert.equal(mounted.ok, true);
+	if (mounted.ok) {
+		assert.equal(mounted.workspace.rootPath, mountDir);
+		assert.deepEqual(mounted.workspace.redactRoots, [mountDir, root]);
+	}
+
+	const missingMount = resolveExecutionWorkspace({
+		workspaceId,
+		backing: { kind: "host-mount", mountName: MountName.parse("other") },
+		workspacesRoot: root,
+		mounts,
+	});
+	assert.deepEqual(missingMount, {
+		ok: false,
+		detail: "本机挂载 other 不可用，请检查启动参数 --mount。",
+	});
+
+	rmSync(mountDir, { recursive: true, force: true });
+	const goneOnDisk = resolveExecutionWorkspace({
+		workspaceId,
+		backing: { kind: "host-mount", mountName: MountName.parse("slides") },
+		workspacesRoot: root,
+		mounts,
+	});
+	assert.deepEqual(goneOnDisk, {
+		ok: false,
+		detail: "本机挂载 slides 不可用，请检查启动参数 --mount。",
+	});
+});
+
+test("pullRemoteDesk downloads only missing or changed files, verifies SHA-256, and cleans only previously tracked stale files", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	writeFileSync(join(ws.rootPath, "local-untracked.txt"), "keep-me");
+	writeFileSync(join(ws.inboxPath, "brief.md"), "inbox-keep");
+	writeFileSync(join(ws.outboxPath, "draft.md"), "outbox-keep");
+
+	const v1A = new TextEncoder().encode("hello v1");
+	const v1B = new TextEncoder().encode("nested v1");
+	const v2A = new TextEncoder().encode("hello v2");
+
+	const blobs = new Map<string, Uint8Array>([
+		[sha256(v1A), v1A],
+		[sha256(v1B), v1B],
+		[sha256(v2A), v2A],
+	]);
+
+	let manifest: WorkspaceManifest = {
+		workspaceId,
+		revision: 1,
+		updatedAt: "2026-12-05T10:00:00.000Z",
+		files: [
+			{
+				path: "a.txt",
+				bytes: v1A.byteLength,
+				sha256: sha256(v1A),
+				mediaType: "text/plain",
+			},
+			{
+				path: "nested/b.txt",
+				bytes: v1B.byteLength,
+				sha256: sha256(v1B),
+				mediaType: "text/plain",
+			},
+		],
+	};
+
+	const downloadedBlobs: string[] = [];
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const headers = new Headers(init?.headers);
+		assert.equal(headers.get("authorization"), `Bearer ${token}`);
+		assert.equal(headers.get(contractHeader), contractVersion.machine);
+		if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
+			return Response.json(manifest);
+		}
+		for (const [hash, bytes] of blobs) {
+			if (
+				url.pathname ===
+				machinePaths.downloadWorkspaceBlob(workspaceId, Sha256.parse(hash))
+			) {
+				downloadedBlobs.push(hash);
+				return new Response(Uint8Array.from(bytes), { status: 200 });
+			}
+		}
+		return new Response(null, { status: 404 });
+	};
+
+	const first = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(first, { revision: 1, downloaded: 2 });
+	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v1");
+	assert.equal(
+		readFileSync(join(ws.rootPath, "nested/b.txt"), "utf8"),
+		"nested v1",
+	);
+
+	// Pulling again with no changes downloads nothing.
+	const second = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(second, { revision: 1, downloaded: 0 });
+	assert.equal(downloadedBlobs.length, 2);
+
+	// Revision 2 updates a.txt and deletes nested/b.txt.
+	manifest = {
+		workspaceId,
+		revision: 2,
+		updatedAt: "2026-12-05T10:05:00.000Z",
+		files: [
+			{
+				path: "a.txt",
+				bytes: v2A.byteLength,
+				sha256: sha256(v2A),
+				mediaType: "text/plain",
+			},
+		],
+	};
+	const third = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(third, { revision: 2, downloaded: 1 });
+	assert.equal(readFileSync(join(ws.rootPath, "a.txt"), "utf8"), "hello v2");
+	assert.equal(existsSync(join(ws.rootPath, "nested/b.txt")), false);
+	assert.equal(existsSync(join(ws.rootPath, "nested")), false);
+	// Untracked local file, inbox, outbox, and scratch marker stay intact.
+	assert.equal(
+		readFileSync(join(ws.rootPath, "local-untracked.txt"), "utf8"),
+		"keep-me",
+	);
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "brief.md"), "utf8"),
+		"inbox-keep",
+	);
+	assert.equal(
+		readFileSync(join(ws.outboxPath, "draft.md"), "utf8"),
+		"outbox-keep",
+	);
+	const marker = JSON.parse(
+		readFileSync(join(ws.scratchDir, "synced-manifest.json"), "utf8"),
+	) as { revision: number; paths: string[] };
+	assert.deepEqual(marker, { revision: 2, paths: ["a.txt"] });
+
+	// Corrupt blob response fails SHA-256 verification.
+	manifest = {
+		workspaceId,
+		revision: 3,
+		updatedAt: "2026-12-05T10:06:00.000Z",
+		files: [
+			{
+				path: "corrupt.txt",
+				bytes: 5,
+				sha256: sha256("expected"),
+				mediaType: "text/plain",
+			},
+		],
+	};
+	await assert.rejects(
+		pullRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: ws,
+			fetch: async (input) => {
+				const url = new URL(String(input));
+				if (url.pathname === machinePaths.workspaceManifest(workspaceId)) {
+					return Response.json(manifest);
+				}
+				return new Response("tampered-bytes", { status: 200 });
+			},
+		}),
+		/SHA-256 mismatch/,
+	);
+	assert.equal(existsSync(join(ws.rootPath, "corrupt.txt")), false);
+});
+
+test("pushRemoteDesk uploads only missing blobs, commits updated manifest, and is idempotent when unchanged", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	const unchangedBytes = new TextEncoder().encode("already-remote");
+	const newBytes = new TextEncoder().encode("brand-new-content");
+	writeFileSync(join(ws.rootPath, "keep.txt"), unchangedBytes);
+	writeFileSync(join(ws.rootPath, "new-a.txt"), newBytes);
+	writeFileSync(join(ws.rootPath, "new-b.txt"), newBytes);
+
+	let remoteRevision = 4;
+	let remoteFiles: WorkspaceFileEntry[] = [
+		{
+			path: "keep.txt",
+			bytes: unchangedBytes.byteLength,
+			sha256: sha256(unchangedBytes),
+			mediaType: "text/plain",
+		},
+	];
+	const uploadedShas: string[] = [];
+	let commitCount = 0;
+
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		if (
+			method === "GET" &&
+			url.pathname === machinePaths.workspaceManifest(workspaceId)
+		) {
+			return Response.json({
+				workspaceId,
+				revision: remoteRevision,
+				files: remoteFiles,
+				updatedAt: "2026-12-05T10:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			method === "PUT" &&
+			url.pathname.startsWith(`/api/machine/workspaces/${workspaceId}/blobs/`)
+		) {
+			const hash = url.pathname.split("/").pop() ?? "";
+			const bodyBytes = new Uint8Array(
+				await new Response(init?.body).arrayBuffer(),
+			);
+			assert.equal(sha256(bodyBytes), hash);
+			uploadedShas.push(hash);
+			return Response.json(
+				{ sha256: hash, bytes: bodyBytes.byteLength },
+				{ status: 201 },
+			);
+		}
+		if (
+			method === "POST" &&
+			url.pathname === machinePaths.commitWorkspaceManifest(workspaceId)
+		) {
+			commitCount += 1;
+			const body = JSON.parse(String(init?.body)) as {
+				expectedRevision: number;
+				files: WorkspaceFileEntry[];
+			};
+			assert.equal(body.expectedRevision, remoteRevision);
+			remoteRevision += 1;
+			remoteFiles = body.files;
+			return Response.json({
+				workspaceId,
+				revision: remoteRevision,
+				files: remoteFiles,
+				updatedAt: "2026-12-05T10:01:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		return new Response(null, { status: 404 });
+	};
+
+	const pushed = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		expectedRevision: 0,
+		fetch: mockFetch,
+	});
+	// Duplicate content across new-a.txt & new-b.txt uploads the blob once, and keep.txt is skipped.
+	assert.deepEqual(pushed, { revision: 5, uploaded: 1 });
+	assert.deepEqual(uploadedShas, [sha256(newBytes)]);
+	assert.equal(commitCount, 1);
+
+	// Pushing again with no changes performs zero uploads and zero commits.
+	const noop = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(noop, { revision: 5, uploaded: 0 });
+	assert.equal(commitCount, 1);
+
+	// Deleting a local file commits with zero blob uploads.
+	rmSync(join(ws.rootPath, "new-b.txt"));
+	const deleted = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(deleted, { revision: 6, uploaded: 0 });
+	assert.equal(commitCount, 2);
+	assert.deepEqual(
+		remoteFiles.map((f) => f.path),
+		["keep.txt", "new-a.txt"],
+	);
+});
+
+test("stageRoomArtifacts skips matching files, guards auth headers by origin, cleans stale inbox files, and blocks symlink escapes", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	const serverContent = new TextEncoder().encode("server-artifact-bytes");
+	const externalContent = new TextEncoder().encode("presigned-s3-bytes");
+	const art1: JobArtifactInput = {
+		id: newId.artifact(),
+		lineageKey: "brief.md",
+		name: "brief.md",
+		version: 1,
+		mediaType: "text/markdown",
+		bytes: serverContent.byteLength,
+		sha256: sha256(serverContent),
+	};
+	const art2: JobArtifactInput = {
+		id: newId.artifact(),
+		lineageKey: "slides/deck.pptx",
+		name: "slides/deck.pptx",
+		version: 2,
+		mediaType:
+			"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		bytes: externalContent.byteLength,
+		sha256: sha256(externalContent),
+		downloadUrl: "https://storage.example.test/bucket/deck.pptx?sig=1",
+	};
+
+	writeFileSync(join(ws.inboxPath, "stale.txt"), "old");
+	const seenAuth: Record<string, string | null> = {};
+	let downloads = 0;
+
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const headers = new Headers(init?.headers);
+		seenAuth[url.origin] = headers.get("authorization");
+		downloads += 1;
+		if (
+			url.pathname ===
+			machinePaths.downloadWorkspaceArtifact(workspaceId, art1.id)
+		) {
+			return new Response(Uint8Array.from(serverContent), { status: 200 });
+		}
+		if (url.href === art2.downloadUrl) {
+			return new Response(Uint8Array.from(externalContent), { status: 200 });
+		}
+		return new Response(null, { status: 404 });
+	};
+
+	const first = await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [art1, art2],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(first, { staged: 2, downloaded: 2, removed: 1 });
+	assert.equal(seenAuth[new URL(serverUrl).origin], `Bearer ${token}`);
+	assert.equal(seenAuth["https://storage.example.test"], null);
+	assert.equal(existsSync(join(ws.inboxPath, "stale.txt")), false);
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "brief.md"), "utf8"),
+		"server-artifact-bytes",
+	);
+	assert.equal(
+		readFileSync(join(ws.inboxPath, "slides/deck.pptx"), "utf8"),
+		"presigned-s3-bytes",
+	);
+
+	// Second call with identical artifacts skips all downloads.
+	const second = await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [art1, art2],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.deepEqual(second, { staged: 2, downloaded: 0, removed: 0 });
+	assert.equal(downloads, 2);
+
+	// Pre-planted symlink inside inbox is rejected.
+	const outside = join(root, "outside");
+	mkdirSync(outside);
+	symlinkSync(outside, join(ws.inboxPath, "escape"));
+	await assert.rejects(
+		stageRoomArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			artifacts: [
+				{
+					...art1,
+					name: "escape/pwn.txt",
+					lineageKey: "escape/pwn.txt",
+				},
+			],
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+		/symlink/,
+	);
+});
+
+test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and remove published outbox files only on 201", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const runId = newId.run();
+	const memberId = newId.member();
+	const ws = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	mkdirSync(join(ws.outboxPath, "reports"), { recursive: true });
+	writeFileSync(join(ws.outboxPath, "reports", "方案 v1.md"), "# 方案");
+
+	const captured: {
+		nameHeader: string | null;
+		runHeader: string | null;
+		contentType: string | null;
+		body: string;
+	}[] = [];
+
+	const publishedArtifact: RoomArtifact = {
+		id: newId.artifact(),
+		lineageKey: "reports/方案 v1.md",
+		name: "reports/方案 v1.md",
+		version: 1,
+		parentArtifactId: null,
+		source: {
+			kind: "file",
+			mediaType: "text/markdown",
+			bytes: Buffer.byteLength("# 方案"),
+			sha256: sha256("# 方案"),
+		},
+		createdBy: memberId,
+		runId,
+		workspaceId,
+	};
+
+	// Non-201 leaves outbox file intact.
+	await assert.rejects(
+		publishOutboxArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			runId,
+			executionWs: ws,
+			fetch: async () => new Response(null, { status: 500 }),
+		}),
+		/HTTP 500/,
+	);
+	assert.equal(existsSync(join(ws.outboxPath, "reports", "方案 v1.md")), true);
+
+	// HTTP 201 removes the published file and prunes empty outbox subdir.
+	const published = await publishOutboxArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		runId,
+		executionWs: ws,
+		fetch: async (input, init) => {
+			const url = new URL(String(input));
+			assert.equal(
+				url.pathname,
+				machinePaths.publishWorkspaceArtifact(workspaceId),
+			);
+			const headers = new Headers(init?.headers);
+			captured.push({
+				nameHeader: headers.get(artifactNameHeader),
+				runHeader: headers.get(artifactRunHeader),
+				contentType: headers.get("content-type"),
+				body: new TextDecoder().decode(
+					await new Response(init?.body).arrayBuffer(),
+				),
+			});
+			return Response.json({ artifact: publishedArtifact }, { status: 201 });
+		},
+	});
+	assert.deepEqual(published, [publishedArtifact]);
+	assert.deepEqual(captured, [
+		{
+			nameHeader: encodeURIComponent("reports/方案 v1.md"),
+			runHeader: runId,
+			contentType: "text/markdown",
+			body: "# 方案",
+		},
+	]);
+	assert.equal(existsSync(join(ws.outboxPath, "reports")), false);
+	assert.equal(existsSync(ws.outboxPath), true);
+
+	const fetched = await fetchLatestArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		fetch: async (input) => {
+			const url = new URL(String(input));
+			assert.equal(url.pathname, machinePaths.workspaceArtifacts(workspaceId));
+			return Response.json({
+				artifacts: [
+					{
+						id: publishedArtifact.id,
+						lineageKey: publishedArtifact.lineageKey,
+						name: publishedArtifact.name,
+						version: publishedArtifact.version,
+						mediaType: publishedArtifact.source.mediaType,
+						bytes: publishedArtifact.source.bytes,
+						sha256: publishedArtifact.source.sha256,
+					},
+				],
+			});
+		},
+	});
+	assert.equal(fetched.length, 1);
+	assert.equal(fetched[0]?.id, publishedArtifact.id);
+});
+
+test("executeSyncTask runs remote-desk pull/push, skips desk sync on host-mount, and reports failures to completeWorkspaceSync", async () => {
+	const workspacesRoot = tempDir();
+	const hostMountDir = tempDir();
+	writeFileSync(join(hostMountDir, "untracked-host-file.txt"), "hands-off");
+	mkdirSync(join(hostMountDir, "outbox"), { recursive: true });
+	writeFileSync(join(hostMountDir, "outbox", "deliverable.txt"), "ready");
+
+	const workspaceId = newId.workspace();
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const mountName = MountName.parse("studio");
+	const mounts = [{ name: mountName, label: "Studio", rootPath: hostMountDir }];
+
+	const completed: unknown[] = [];
+	let manifestCalls = 0;
+
+	const hostTask: MachineSyncTask = {
+		syncId: newId.workspaceSync(),
+		workspaceId,
+		deliveryId,
+		backing: { kind: "host-mount", mountName },
+		direction: "both",
+		remoteRevision: 0,
+		artifacts: [],
+	};
+
+	const hostResult = await executeSyncTask({
+		serverUrl,
+		token,
+		task: hostTask,
+		workspacesRoot,
+		mounts,
+		fetch: async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname.includes("/manifest")) {
+				manifestCalls += 1;
+				return new Response(null, { status: 500 });
+			}
+			if (url.pathname === machinePaths.publishWorkspaceArtifact(workspaceId)) {
+				return Response.json(
+					{
+						artifact: {
+							id: newId.artifact(),
+							lineageKey: "deliverable.txt",
+							name: "deliverable.txt",
+							version: 1,
+							parentArtifactId: null,
+							source: {
+								kind: "file",
+								mediaType: "text/plain",
+								bytes: 5,
+								sha256: sha256("ready"),
+							},
+							createdBy: memberId,
+							runId: null,
+							workspaceId,
+						} satisfies RoomArtifact,
+					},
+					{ status: 201 },
+				);
+			}
+			if (
+				url.pathname === machinePaths.completeWorkspaceSync(hostTask.syncId)
+			) {
+				completed.push(JSON.parse(String(init?.body)));
+				return new Response(null, { status: 204 });
+			}
+			return new Response(null, { status: 404 });
+		},
+	});
+	assert.deepEqual(hostResult, { ok: true });
+	assert.equal(manifestCalls, 0);
+	assert.equal(
+		readFileSync(join(hostMountDir, "untracked-host-file.txt"), "utf8"),
+		"hands-off",
+	);
+	assert.equal(
+		existsSync(join(hostMountDir, "outbox", "deliverable.txt")),
+		false,
+	);
+	assert.deepEqual(completed, [{ ok: true }]);
+
+	// Missing mount reports failure to completeWorkspaceSync.
+	const missingTask: MachineSyncTask = {
+		syncId: newId.workspaceSync(),
+		workspaceId,
+		deliveryId,
+		backing: { kind: "host-mount", mountName: MountName.parse("missing") },
+		direction: "pull",
+		remoteRevision: 0,
+		artifacts: [],
+	};
+	const failed = await executeSyncTask({
+		serverUrl,
+		token,
+		task: missingTask,
+		workspacesRoot,
+		mounts,
+		fetch: async (input, init) => {
+			const url = new URL(String(input));
+			if (
+				url.pathname === machinePaths.completeWorkspaceSync(missingTask.syncId)
+			) {
+				completed.push(JSON.parse(String(init?.body)));
+				return new Response(null, { status: 204 });
+			}
+			return new Response(null, { status: 404 });
+		},
+	});
+	assert.equal(failed.ok, false);
+	assert.deepEqual(completed[1], {
+		ok: false,
+		error: "本机挂载 missing 不可用，请检查启动参数 --mount。",
+	});
+
+	// remote-desk with direction "both" pulls desk, stages inbox, publishes outbox, pushes local additions, and reports updated remoteRevision.
+	const deskWorkspaceId = newId.workspace();
+	const deskDir = join(workspacesRoot, deskWorkspaceId);
+	mkdirSync(deskDir, { recursive: true });
+	writeFileSync(join(deskDir, "local-note.txt"), "from-machine");
+	const remoteSeed = new TextEncoder().encode("from-server");
+	const inboxSeed = new TextEncoder().encode("room-artifact");
+	const inboxArtId = newId.artifact();
+	const deskSyncId = newId.workspaceSync();
+	let deskRev = 1;
+	let deskFiles: WorkspaceFileEntry[] = [
+		{
+			path: "seed.txt",
+			bytes: remoteSeed.byteLength,
+			sha256: sha256(remoteSeed),
+			mediaType: "text/plain",
+		},
+	];
+	const deskTask: MachineSyncTask = {
+		syncId: deskSyncId,
+		workspaceId: deskWorkspaceId,
+		deliveryId,
+		backing: { kind: "remote-desk" },
+		direction: "both",
+		remoteRevision: 1,
+		artifacts: [
+			{
+				id: inboxArtId,
+				lineageKey: "brief.txt",
+				name: "brief.txt",
+				version: 1,
+				mediaType: "text/plain",
+				bytes: inboxSeed.byteLength,
+				sha256: sha256(inboxSeed),
+			},
+		],
+	};
+	const deskCompleted: unknown[] = [];
+	const deskResult = await executeSyncTask({
+		serverUrl,
+		token,
+		task: deskTask,
+		workspacesRoot,
+		mounts: [],
+		fetch: async (input, init) => {
+			const url = new URL(String(input));
+			const method = init?.method ?? "GET";
+			if (
+				method === "GET" &&
+				url.pathname === machinePaths.workspaceManifest(deskWorkspaceId)
+			) {
+				return Response.json({
+					workspaceId: deskWorkspaceId,
+					revision: deskRev,
+					files: deskFiles,
+					updatedAt: "2026-12-05T10:00:00.000Z",
+				} satisfies WorkspaceManifest);
+			}
+			if (
+				method === "GET" &&
+				url.pathname ===
+					machinePaths.downloadWorkspaceBlob(
+						deskWorkspaceId,
+						sha256(remoteSeed),
+					)
+			) {
+				return new Response(Uint8Array.from(remoteSeed), { status: 200 });
+			}
+			if (
+				method === "GET" &&
+				url.pathname ===
+					machinePaths.downloadWorkspaceArtifact(deskWorkspaceId, inboxArtId)
+			) {
+				return new Response(Uint8Array.from(inboxSeed), { status: 200 });
+			}
+			if (
+				method === "PUT" &&
+				url.pathname ===
+					machinePaths.uploadWorkspaceBlob(
+						deskWorkspaceId,
+						sha256("from-machine"),
+					)
+			) {
+				return Response.json(
+					{ sha256: sha256("from-machine"), bytes: 12 },
+					{ status: 201 },
+				);
+			}
+			if (
+				method === "POST" &&
+				url.pathname === machinePaths.commitWorkspaceManifest(deskWorkspaceId)
+			) {
+				const body = JSON.parse(String(init?.body)) as {
+					expectedRevision: number;
+					files: WorkspaceFileEntry[];
+				};
+				assert.equal(body.expectedRevision, deskRev);
+				deskRev += 1;
+				deskFiles = body.files;
+				return Response.json({
+					workspaceId: deskWorkspaceId,
+					revision: deskRev,
+					files: deskFiles,
+					updatedAt: "2026-12-05T10:01:00.000Z",
+				} satisfies WorkspaceManifest);
+			}
+			if (
+				method === "POST" &&
+				url.pathname === machinePaths.completeWorkspaceSync(deskSyncId)
+			) {
+				deskCompleted.push(JSON.parse(String(init?.body)));
+				return new Response(null, { status: 204 });
+			}
+			return new Response(null, { status: 404 });
+		},
+	});
+	assert.deepEqual(deskResult, { ok: true, remoteRevision: 2 });
+	assert.deepEqual(deskCompleted, [{ ok: true, remoteRevision: 2 }]);
+	assert.equal(readFileSync(join(deskDir, "seed.txt"), "utf8"), "from-server");
+	assert.equal(
+		readFileSync(join(deskDir, "inbox", "brief.txt"), "utf8"),
+		"room-artifact",
+	);
+	assert.deepEqual(
+		deskFiles.map((f) => f.path),
+		["local-note.txt", "seed.txt"],
+	);
+});
+
+const startMockServer = async (app: Hono) => {
+	const ready = Promise.withResolvers<number>();
+	const server = serve(
+		{ fetch: app.fetch, hostname: "127.0.0.1", port: 0 },
+		(info) => ready.resolve(info.port),
+	);
+	const port = await ready.promise;
+	return {
+		url: `http://127.0.0.1:${port}`,
+		close: async () => {
+			await new Promise<void>((resolve) => {
+				server.close(() => resolve());
+				if ("closeAllConnections" in server) server.closeAllConnections();
+			});
+		},
+	};
+};
+
+test("runMachine sends declared mounts on heartbeat, runs pre/post workspace sync around jobs, and enforces per-workspace locking while keeping distinct workspaces parallel", async (t) => {
+	const workspacesRoot = tempDir();
+	const mountDir = tempDir();
+	const mountName = MountName.parse("studio");
+	const mounts = [{ name: mountName, label: "Studio", rootPath: mountDir }];
+
+	const wsRemote = newId.workspace();
+	const wsParallelA = newId.workspace();
+	const wsParallelB = newId.workspace();
+	const wsMissingMount = newId.workspace();
+	const wsValidMount = newId.workspace();
+	const runRemote = newId.run();
+	const runParallelA = newId.run();
+	const runParallelB = newId.run();
+	const runMissingMount = newId.run();
+	const runValidMount = newId.run();
+	const syncOnRemote = newId.workspaceSync();
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+
+	const initialDeskBytes = new TextEncoder().encode("initial-desk");
+	const initialInboxBytes = new TextEncoder().encode("initial-inbox");
+	const extraArtifactBytes = new TextEncoder().encode("extra-artifact");
+	const initialArtId = newId.artifact();
+	const extraArtId = newId.artifact();
+
+	const blobs = new Map<string, Uint8Array>([
+		[sha256(initialDeskBytes), initialDeskBytes],
+	]);
+	let remoteRev = 1;
+	let remoteFiles: WorkspaceFileEntry[] = [
+		{
+			path: "doc.txt",
+			bytes: initialDeskBytes.byteLength,
+			sha256: sha256(initialDeskBytes),
+			mediaType: "text/plain",
+		},
+	];
+	const eventsLog: string[] = [];
+	const heartbeats: MachineHeartbeatRequest[] = [];
+	const results = new Map<string, MachineResultRequest>();
+	const completedSyncs: { syncId: string; body: unknown }[] = [];
+
+	let pullIndex = 0;
+	const queuedJobs: MachineJob[] = [
+		{
+			runId: runRemote,
+			prompt: "edit desk and publish",
+			systemPrompt: "",
+			workspace: {
+				id: wsRemote,
+				backing: { kind: "remote-desk" },
+				syncMode: "auto",
+				pullBeforeRun: true,
+				pushAfterRun: true,
+				remoteRevision: 1,
+				artifacts: [
+					{
+						id: initialArtId,
+						lineageKey: "brief.txt",
+						name: "brief.txt",
+						version: 1,
+						mediaType: "text/plain",
+						bytes: initialInboxBytes.byteLength,
+						sha256: sha256(initialInboxBytes),
+					},
+				],
+			},
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				permissions: defaultClaudePermissions,
+			},
+			epoch: 1,
+		},
+		{
+			runId: runMissingMount,
+			prompt: "missing mount",
+			systemPrompt: "",
+			workspace: {
+				id: wsMissingMount,
+				backing: { kind: "host-mount", mountName: MountName.parse("absent") },
+				syncMode: "auto",
+				pullBeforeRun: false,
+				pushAfterRun: false,
+				remoteRevision: 0,
+				artifacts: [],
+			},
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				permissions: defaultClaudePermissions,
+			},
+			epoch: 1,
+		},
+		{
+			runId: runValidMount,
+			prompt: "valid mount",
+			systemPrompt: "",
+			workspace: {
+				id: wsValidMount,
+				backing: { kind: "host-mount", mountName },
+				syncMode: "auto",
+				pullBeforeRun: false,
+				pushAfterRun: false,
+				remoteRevision: 0,
+				artifacts: [],
+			},
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				permissions: defaultClaudePermissions,
+			},
+			epoch: 1,
+		},
+		{
+			runId: runParallelA,
+			prompt: "parallel-a",
+			systemPrompt: "",
+			workspace: {
+				id: wsParallelA,
+				backing: { kind: "remote-desk" },
+				syncMode: "manual",
+				pullBeforeRun: false,
+				pushAfterRun: false,
+				remoteRevision: 0,
+				artifacts: [],
+			},
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				permissions: defaultClaudePermissions,
+			},
+			epoch: 1,
+		},
+		{
+			runId: runParallelB,
+			prompt: "parallel-b",
+			systemPrompt: "",
+			workspace: {
+				id: wsParallelB,
+				backing: { kind: "remote-desk" },
+				syncMode: "manual",
+				pullBeforeRun: false,
+				pushAfterRun: false,
+				remoteRevision: 0,
+				artifacts: [],
+			},
+			agent: {
+				runner: "claude-code",
+				model: "claude-haiku-5-5",
+				permissions: defaultClaudePermissions,
+			},
+			epoch: 1,
+		},
+	];
+	const queuedSyncTasks: MachineSyncTask[] = [
+		{
+			syncId: syncOnRemote,
+			workspaceId: wsRemote,
+			deliveryId,
+			backing: { kind: "remote-desk" },
+			direction: "pull",
+			remoteRevision: 2,
+			artifacts: [],
+		},
+	];
+
+	const app = new Hono();
+	app.post(machinePaths.heartbeat, async (c) => {
+		const body = (await c.req.json()) as MachineHeartbeatRequest;
+		heartbeats.push(body);
+		return c.json({
+			replaced: false,
+			hurry: false,
+			leaseTtlMs: 10_000,
+			keepRunIds: body.runs.map((r) => r.runId),
+			abortRunIds: [],
+		});
+	});
+	app.post(machinePaths.pull, async (c) => {
+		pullIndex += 1;
+		if (pullIndex === 1) {
+			return c.json({
+				replaced: false,
+				jobs: queuedJobs,
+				abortRunIds: [],
+				syncTasks: queuedSyncTasks,
+			});
+		}
+		await new Promise((resolve) => setTimeout(resolve, 40));
+		return c.json({
+			replaced: false,
+			jobs: [],
+			abortRunIds: [],
+			syncTasks: [],
+		});
+	});
+	app.get("/api/machine/workspaces/:workspaceId/manifest", (c) => {
+		const id = c.req.param("workspaceId");
+		if (id !== wsRemote) return c.body(null, 404);
+		eventsLog.push(`manifest:get:rev${remoteRev}`);
+		return c.json({
+			workspaceId: wsRemote,
+			revision: remoteRev,
+			files: remoteFiles,
+			updatedAt: "2026-12-05T10:00:00.000Z",
+		} satisfies WorkspaceManifest);
+	});
+	app.get("/api/machine/workspaces/:workspaceId/blobs/:hash", (c) => {
+		const bytes = blobs.get(c.req.param("hash"));
+		if (bytes === undefined) return c.body(null, 404);
+		return new Response(Uint8Array.from(bytes), { status: 200 });
+	});
+	app.put("/api/machine/workspaces/:workspaceId/blobs/:hash", async (c) => {
+		const hash = c.req.param("hash");
+		const bytes = new Uint8Array(await c.req.arrayBuffer());
+		blobs.set(hash, bytes);
+		return c.json({ sha256: hash, bytes: bytes.byteLength }, 201);
+	});
+	app.post("/api/machine/workspaces/:workspaceId/manifest", async (c) => {
+		const body = (await c.req.json()) as {
+			expectedRevision: number;
+			files: WorkspaceFileEntry[];
+		};
+		assert.equal(body.expectedRevision, remoteRev);
+		remoteRev += 1;
+		remoteFiles = body.files;
+		eventsLog.push(`manifest:commit:rev${remoteRev}`);
+		return c.json({
+			workspaceId: wsRemote,
+			revision: remoteRev,
+			files: remoteFiles,
+			updatedAt: "2026-12-05T10:01:00.000Z",
+		} satisfies WorkspaceManifest);
+	});
+	app.get("/api/machine/workspaces/:workspaceId/artifacts", (c) => {
+		return c.json({
+			artifacts: [
+				{
+					id: extraArtId,
+					lineageKey: "extra.txt",
+					name: "extra.txt",
+					version: 1,
+					mediaType: "text/plain",
+					bytes: extraArtifactBytes.byteLength,
+					sha256: sha256(extraArtifactBytes),
+				},
+			],
+		});
+	});
+	app.get("/api/machine/workspaces/:workspaceId/artifacts/:artifactId", (c) => {
+		const artifactId = c.req.param("artifactId");
+		eventsLog.push(`artifact:download:${artifactId}`);
+		if (artifactId === initialArtId) {
+			return new Response(Uint8Array.from(initialInboxBytes), { status: 200 });
+		}
+		if (artifactId === extraArtId) {
+			return new Response(Uint8Array.from(extraArtifactBytes), { status: 200 });
+		}
+		return c.body(null, 404);
+	});
+	app.post("/api/machine/workspaces/:workspaceId/artifacts", async (c) => {
+		const name = decodeURIComponent(c.req.header(artifactNameHeader) ?? "");
+		const runHeader = c.req.header(artifactRunHeader) ?? null;
+		const bodyBytes = new Uint8Array(await c.req.arrayBuffer());
+		eventsLog.push(`artifact:publish:${name}`);
+		return c.json(
+			{
+				artifact: {
+					id: newId.artifact(),
+					lineageKey: name,
+					name,
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType:
+							c.req.header("content-type") ?? "application/octet-stream",
+						bytes: bodyBytes.byteLength,
+						sha256: sha256(bodyBytes),
+					},
+					createdBy: memberId,
+					runId: runHeader as typeof runRemote | null,
+					workspaceId: wsRemote,
+				} satisfies RoomArtifact,
+			},
+			201,
+		);
+	});
+	app.post("/api/machine/workspace-syncs/:syncId/complete", async (c) => {
+		const syncId = c.req.param("syncId");
+		const body = await c.req.json();
+		eventsLog.push(`sync:complete:${syncId}`);
+		completedSyncs.push({ syncId, body });
+		return c.body(null, 204);
+	});
+	app.post("/api/machine/jobs/:runId/result", async (c) => {
+		const runId = c.req.param("runId");
+		const body = (await c.req.json()) as MachineResultRequest;
+		eventsLog.push(`job:result:${runId}`);
+		results.set(runId, body);
+		return c.body(null, 204);
+	});
+
+	const server = await startMockServer(app);
+	t.after(() => server.close());
+
+	let parallelActive = 0;
+	let parallelPeak = 0;
+	let bothParallelArrived = () => {};
+	const parallelBarrier = new Promise<void>((resolve) => {
+		bothParallelArrived = resolve;
+	});
+
+	const stopping = new AbortController();
+	const machineDone = runMachine({
+		serverUrl: server.url,
+		token,
+		workspacesRoot,
+		mounts,
+		probe: async () => readyReport(),
+		retryDelaysMs: [5, 5],
+		childrenDir: workspacesRoot,
+		log: createLogger(() => {}),
+		signal: stopping.signal,
+		runners: {
+			"claude-code": async (request) => {
+				if (request.prompt === "edit desk and publish") {
+					eventsLog.push("runner:start:remote");
+					assert.equal(
+						readFileSync(join(request.workspace.rootPath, "doc.txt"), "utf8"),
+						"initial-desk",
+					);
+					assert.equal(
+						readFileSync(
+							join(request.workspace.inboxPath, "brief.txt"),
+							"utf8",
+						),
+						"initial-inbox",
+					);
+					await new Promise((resolve) => setTimeout(resolve, 40));
+					writeFileSync(
+						join(request.workspace.rootPath, "doc.txt"),
+						"updated-desk",
+					);
+					writeFileSync(
+						join(request.workspace.outboxPath, "result.txt"),
+						"deliverable",
+					);
+					eventsLog.push("runner:end:remote");
+					return {
+						reply:
+							'Done.\n\n```pupa-sync\n{"pullArtifacts":["' +
+							extraArtId +
+							'"]}\n```',
+					};
+				}
+				if (request.prompt === "valid mount") {
+					assert.equal(request.workspace.rootPath, mountDir);
+					return { reply: `Ran in ${request.workspace.rootPath}/file.txt` };
+				}
+				if (
+					request.prompt === "parallel-a" ||
+					request.prompt === "parallel-b"
+				) {
+					parallelActive += 1;
+					parallelPeak = Math.max(parallelPeak, parallelActive);
+					if (parallelActive === 2) bothParallelArrived();
+					await parallelBarrier;
+					parallelActive -= 1;
+					return { reply: request.prompt };
+				}
+				return { reply: "ok" };
+			},
+		},
+	});
+	t.after(async () => {
+		stopping.abort();
+		await machineDone.catch(() => {});
+	});
+
+	const deadline = Date.now() + 5_000;
+	while (results.size < 5 || completedSyncs.length < 1) {
+		assert.ok(Date.now() < deadline, "timed out waiting for jobs and sync");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	stopping.abort();
+	await machineDone;
+
+	// Heartbeat declared mounts without exposing host paths.
+	assert.ok(heartbeats.length > 0);
+	assert.deepEqual(heartbeats[0]?.mounts, [
+		{ name: mountName, label: "Studio" },
+	]);
+	assert.equal(JSON.stringify(heartbeats).includes(mountDir), false);
+
+	// Parallel jobs on distinct workspaces ran concurrently.
+	assert.equal(parallelPeak, 2);
+
+	// Missing mount failed with the localized unavailable message.
+	assert.deepEqual(results.get(runMissingMount), {
+		kind: "failed",
+		failure: {
+			reason: "agent",
+			detail: "本机挂载 absent 不可用，请检查启动参数 --mount。",
+		},
+		epoch: 1,
+	});
+
+	// Valid mount scrubbed host path from reply.
+	assert.deepEqual(results.get(runValidMount), {
+		kind: "replied",
+		reply: "Ran in ./file.txt",
+		epoch: 1,
+	});
+
+	// Post-run outbox publish and desk commit happened BEFORE job result and BEFORE the queued standalone sync on wsRemote.
+	const publishIdx = eventsLog.indexOf("artifact:publish:result.txt");
+	const commitIdx = eventsLog.indexOf("manifest:commit:rev2");
+	const resultIdx = eventsLog.indexOf(`job:result:${runRemote}`);
+	const syncCompleteIdx = eventsLog.indexOf(`sync:complete:${syncOnRemote}`);
+	assert.ok(
+		publishIdx !== -1 &&
+			commitIdx !== -1 &&
+			resultIdx !== -1 &&
+			syncCompleteIdx !== -1,
+	);
+	assert.ok(publishIdx < resultIdx, "outbox published before reply result");
+	assert.ok(commitIdx < resultIdx, "desk committed before reply result");
+	assert.ok(
+		commitIdx < syncCompleteIdx,
+		"standalone sync serialized after job post-run sync",
+	);
+	assert.deepEqual(completedSyncs, [
+		{ syncId: syncOnRemote, body: { ok: true, remoteRevision: 2 } },
+	]);
+	// Outbox was cleared after publish and remote desk updated on server.
+	assert.equal(
+		existsSync(join(workspacesRoot, wsRemote, "outbox", "result.txt")),
+		false,
+	);
+	assert.equal(remoteRev, 2);
+	assert.equal(
+		readFileSync(join(workspacesRoot, wsRemote, "doc.txt"), "utf8"),
+		"updated-desk",
+	);
+	// Post-run pupa-sync pullArtifacts ran and downloaded extra.txt before reporting result.
+	const extraDownloadIdx = eventsLog.indexOf(`artifact:download:${extraArtId}`);
+	assert.ok(extraDownloadIdx !== -1 && extraDownloadIdx < resultIdx);
+});

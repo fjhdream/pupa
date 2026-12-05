@@ -15,8 +15,17 @@ import {
 	type OrgId,
 } from "../../packages/contract/src/ids.ts";
 import { policy } from "../../packages/contract/src/orgs.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
+import {
+	ArtifactName,
+	MachineMount,
+	MountName,
+	Sha256,
+	type WorkspaceFileEntry,
+} from "../../packages/contract/src/workspaces.ts";
+import { deserializeRoomState, serializeRoomState } from "./room-snapshot.ts";
 import {
 	DatabaseInUseError,
 	defaultOrgId,
@@ -26,7 +35,17 @@ import {
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
-import { eventually } from "./testing.ts";
+
+const eventually = async (
+	check: () => boolean | Promise<boolean>,
+	what: string,
+) => {
+	const deadline = Date.now() + 5000;
+	while (!(await check())) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await delay(10);
+	}
+};
 
 const tempDirs: string[] = [];
 after(() => {
@@ -92,7 +111,6 @@ const delivery = (
 	id: newId.delivery(),
 	title,
 	brief: "",
-	workspaceDir: `/work/${title}`,
 	ownerId: newId.member(),
 	createdAt,
 	orgId,
@@ -1277,6 +1295,392 @@ for (const { name, connections, open } of stores) {
 				updatedAt: at(9),
 			});
 			assert.ok(settled !== "fenced" && settled.status === "finished");
+		});
+
+		test("stores machine mounts on heartbeat, preserves them when omitted, and updates workspaces, syncs, and versioned room artifacts", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const room = delivery("universal-workspace", at(1));
+			await store.insertDelivery(room);
+			const machineId = newId.machine();
+			await store.insertMachine(
+				{
+					id: machineId,
+					ownerId: ana.user.id,
+					name: "Workstation",
+					createdAt: at(1),
+				},
+				"tok-mounts",
+			);
+
+			assert.deepEqual((await store.machineState(machineId))?.mounts, []);
+			const conn = newId.machineConnection();
+			const mounts = [
+				MachineMount.parse({ name: "repo", label: "Main Repo" }),
+				MachineMount.parse({ name: "assets", label: "Design Assets" }),
+			];
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				register: true,
+				contractVersion: "2.0.0",
+				mounts,
+				at: at(2),
+			});
+			assert.deepEqual((await store.machineState(machineId))?.mounts, mounts);
+
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				at: at(3),
+			});
+			assert.deepEqual((await store.machineState(machineId))?.mounts, mounts);
+
+			const updatedMounts = [
+				MachineMount.parse({ name: "docs", label: "Docs" }),
+			];
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				mounts: updatedMounts,
+				at: at(4),
+			});
+			assert.deepEqual(
+				(await store.machineState(machineId))?.mounts,
+				updatedMounts,
+			);
+
+			const member1 = newId.member();
+			const member2 = newId.member();
+			const ws1Id = newId.workspace();
+			const ws2Id = newId.workspace();
+			const ws1 = await store.insertWorkspace({
+				id: ws1Id,
+				deliveryId: room.id,
+				memberId: member1,
+				hostKind: "server",
+				machineId: null,
+				backing: { kind: "remote-desk" },
+				syncMode: "auto",
+				createdAt: at(5),
+				updatedAt: at(5),
+			});
+			assert.equal(ws1.remoteRevision, 0);
+			assert.deepEqual(ws1.manifest, []);
+			assert.equal(ws1.lastSyncedAt, null);
+
+			const ws2 = await store.insertWorkspace({
+				id: ws2Id,
+				deliveryId: room.id,
+				memberId: member2,
+				hostKind: "machine",
+				machineId,
+				backing: {
+					kind: "host-mount",
+					mountName: MountName.parse("docs"),
+				},
+				syncMode: "manual",
+				createdAt: at(6),
+				updatedAt: at(6),
+			});
+			assert.deepEqual(await store.workspace(ws1Id), ws1);
+			assert.deepEqual(await store.workspaceByMember(room.id, member2), ws2);
+			assert.deepEqual(await store.workspacesOfDelivery(room.id), [ws1, ws2]);
+
+			const switched = await store.updateWorkspacePolicy({
+				id: ws2Id,
+				syncMode: "auto",
+				updatedAt: at(7),
+			});
+			assert.equal(switched?.syncMode, "auto");
+			assert.equal(switched?.updatedAt, at(7));
+
+			const sha1 = Sha256.parse("a".repeat(64));
+			const sha2 = Sha256.parse("b".repeat(64));
+			const files1: readonly WorkspaceFileEntry[] = [
+				{
+					path: ArtifactName.parse("slides/deck.pptx"),
+					bytes: 2048,
+					sha256: sha1,
+					mediaType:
+						"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				},
+			];
+			const committed1 = await store.commitWorkspaceManifest({
+				id: ws1Id,
+				expectedRevision: 0,
+				files: files1,
+				syncedAt: at(8),
+			});
+			assert.equal(committed1.ok, true);
+			if (committed1.ok) {
+				assert.equal(committed1.workspace.remoteRevision, 1);
+				assert.deepEqual(committed1.workspace.manifest, files1);
+				assert.equal(committed1.workspace.lastSyncedAt, at(8));
+			}
+
+			assert.deepEqual(
+				await store.commitWorkspaceManifest({
+					id: ws1Id,
+					expectedRevision: 0,
+					files: [],
+					syncedAt: at(9),
+				}),
+				{ ok: false, kind: "conflict", currentRevision: 1 },
+			);
+			assert.deepEqual(
+				await store.commitWorkspaceManifest({
+					id: newId.workspace(),
+					expectedRevision: 0,
+					files: [],
+					syncedAt: at(9),
+				}),
+				{ ok: false, kind: "not-found" },
+			);
+
+			const sync1 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId: ws2Id,
+				deliveryId: room.id,
+				machineId,
+				direction: "pull",
+				requestedBy: member1,
+				createdAt: at(10),
+			});
+			const sync2 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId: ws2Id,
+				deliveryId: room.id,
+				machineId,
+				direction: "push",
+				requestedBy: null,
+				createdAt: at(11),
+			});
+			assert.equal(sync1.status, "pending");
+			assert.equal(sync2.status, "pending");
+
+			const claimed = await store.claimPendingWorkspaceSyncs(machineId, at(12));
+			assert.deepEqual(
+				claimed.map((item) => [item.id, item.status]),
+				[
+					[sync1.id, "running"],
+					[sync2.id, "running"],
+				],
+			);
+			assert.deepEqual(
+				await store.claimPendingWorkspaceSyncs(machineId, at(13)),
+				[],
+			);
+
+			assert.equal(
+				await store.completeWorkspaceSync({
+					syncId: sync1.id,
+					machineId: newId.machine(),
+					ok: true,
+					updatedAt: at(14),
+				}),
+				undefined,
+			);
+			const completed1 = await store.completeWorkspaceSync({
+				syncId: sync1.id,
+				machineId,
+				ok: true,
+				updatedAt: at(14),
+			});
+			assert.equal(completed1?.status, "completed");
+			assert.equal(completed1?.errorText, null);
+
+			const failed2 = await store.completeWorkspaceSync({
+				syncId: sync2.id,
+				machineId,
+				ok: false,
+				error: "disk full",
+				updatedAt: at(15),
+			});
+			assert.equal(failed2?.status, "failed");
+			assert.equal(failed2?.errorText, "disk full");
+			assert.equal(
+				await store.completeWorkspaceSync({
+					syncId: sync2.id,
+					machineId,
+					ok: true,
+					updatedAt: at(16),
+				}),
+				undefined,
+			);
+
+			const deckLineage = ArtifactName.parse("deck.pptx");
+			const notesLineage = ArtifactName.parse("notes.md");
+			const art1Id = newId.artifact();
+			const art2Id = newId.artifact();
+			const art3Id = newId.artifact();
+			const art1 = await store.insertRoomArtifact({
+				id: art1Id,
+				deliveryId: room.id,
+				lineageKey: deckLineage,
+				name: deckLineage,
+				mediaType:
+					"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				bytes: 100,
+				sha256: sha1,
+				objectKey: `artifacts/${room.id}/${art1Id}`,
+				createdBy: member1,
+				runId: null,
+				workspaceId: ws1Id,
+				summary: "initial draft",
+				createdAt: at(17),
+			});
+			assert.equal(art1.version, 1);
+			assert.equal(art1.parentArtifactId, null);
+			assert.equal(art1.summary, "initial draft");
+
+			const art2 = await store.insertRoomArtifact({
+				id: art2Id,
+				deliveryId: room.id,
+				lineageKey: notesLineage,
+				name: notesLineage,
+				mediaType: "text/markdown",
+				bytes: 50,
+				sha256: sha2,
+				objectKey: `artifacts/${room.id}/${art2Id}`,
+				createdBy: member2,
+				runId: newId.run(),
+				workspaceId: ws2Id,
+				createdAt: at(18),
+			});
+			assert.equal(art2.version, 1);
+			assert.equal(art2.parentArtifactId, null);
+			assert.equal("summary" in art2, false);
+
+			const art3 = await store.insertRoomArtifact({
+				id: art3Id,
+				deliveryId: room.id,
+				lineageKey: deckLineage,
+				name: deckLineage,
+				mediaType:
+					"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				bytes: 200,
+				sha256: sha2,
+				objectKey: `artifacts/${room.id}/${art3Id}`,
+				createdBy: member1,
+				runId: null,
+				workspaceId: ws1Id,
+				summary: "v2 polish",
+				createdAt: at(19),
+			});
+			assert.equal(art3.version, 2);
+			assert.equal(art3.parentArtifactId, art1Id);
+
+			assert.deepEqual(await store.roomArtifact(room.id, art3Id), art3);
+			assert.equal(
+				await store.roomArtifact(newId.delivery(), art3Id),
+				undefined,
+			);
+			assert.deepEqual(await store.latestRoomArtifacts(room.id), [art2, art3]);
+		});
+
+		test("serializes and deserializes room snapshots with artifacts and workspaces, and loads legacy v1 snapshots without them", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("snapshot-room", at(1));
+			await store.insertDelivery(room);
+			const deliveryId = room.id;
+			const memberId = newId.member();
+			const agentId = newId.member();
+			const workspaceId = newId.workspace();
+			const artifactId = newId.artifact();
+			const sha = Sha256.parse("c".repeat(64));
+			const events: TimelineEvent[] = [
+				{
+					deliveryId,
+					seq: 1,
+					at: at(1),
+					kind: "member.joined",
+					member: {
+						id: agentId,
+						kind: "agent",
+						handle: Handle.parse("writer"),
+						displayName: "Writer",
+						agent: {
+							runner: "claude-code",
+							model: "claude-opus-5-5",
+							host: { kind: "server" },
+							permissions: defaultClaudePermissions,
+							workspace: {
+								id: workspaceId,
+								backing: { kind: "remote-desk" },
+								syncMode: "auto",
+							},
+						},
+					},
+				},
+				{
+					deliveryId,
+					seq: 2,
+					at: at(2),
+					kind: "artifact.published",
+					artifact: {
+						id: artifactId,
+						lineageKey: ArtifactName.parse("report.pdf"),
+						name: ArtifactName.parse("report.pdf"),
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "file",
+							mediaType: "application/pdf",
+							bytes: 1234,
+							sha256: sha,
+						},
+						createdBy: agentId,
+						runId: null,
+						workspaceId,
+						summary: "Q4 summary",
+					},
+				},
+				{
+					deliveryId,
+					seq: 3,
+					at: at(3),
+					kind: "artifact.accepted",
+					artifactId,
+					lineageKey: ArtifactName.parse("report.pdf"),
+					acceptedBy: memberId,
+					strategy: "manual",
+					note: "looks good",
+				},
+				{
+					deliveryId,
+					seq: 4,
+					at: at(4),
+					kind: "workspace.updated",
+					workspaceId,
+					memberId: agentId,
+					syncMode: "manual",
+					remoteRevision: 3,
+					lastSyncedAt: at(4),
+				},
+			];
+			const state = events.reduce(reduceRoom, emptyRoom);
+			const roundTripped = deserializeRoomState(serializeRoomState(state));
+			assert.deepEqual(roundTripped, state);
+
+			await store.saveRoomSnapshot(deliveryId, 4, state, at(4));
+			assert.deepEqual(await store.roomSnapshot(deliveryId), {
+				seq: 4,
+				state,
+			});
+
+			const legacyPayload = JSON.stringify({
+				version: 1,
+				lastSeq: 0,
+				members: [],
+				items: [],
+				runs: [],
+			});
+			const legacyState = deserializeRoomState(legacyPayload);
+			assert.deepEqual(legacyState, emptyRoom);
 		});
 	});
 }

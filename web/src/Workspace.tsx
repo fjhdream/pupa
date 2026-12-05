@@ -409,10 +409,6 @@ export const Workspace = ({
 			{creatingIn !== null && (
 				<NewDeliveryDialog
 					orgId={creatingIn.id}
-					canChooseWorkspace={may(
-						"chooseServerWorkspace",
-						callerOf(creatingIn),
-					)}
 					onClose={() => setCreatingIn(null)}
 					onCreated={async (delivery) => {
 						await reload();

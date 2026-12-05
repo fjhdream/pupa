@@ -111,6 +111,30 @@ test("requires a JSON content type on API writes", () => {
 		}),
 		null,
 	);
+	assert.equal(
+		codeOf({
+			method: "POST",
+			path: "/api/deliveries/dlv_abc/artifacts",
+			contentType: "application/pdf",
+		}),
+		null,
+	);
+	assert.equal(
+		codeOf({
+			method: "POST",
+			path: "/api/machine/workspaces/wsp_abc/artifacts",
+			contentType: "application/octet-stream",
+		}),
+		null,
+	);
+	assert.equal(
+		codeOf({
+			method: "PUT",
+			path: "/api/machine/workspaces/wsp_abc/blobs/0123456789abcdef",
+			contentType: "application/octet-stream",
+		}),
+		null,
+	);
 });
 
 test("refuses HEAD on the API, which would open a stream nobody reads", () => {

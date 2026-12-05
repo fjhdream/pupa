@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Http2Bindings, HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
@@ -22,6 +24,7 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	contractVersion,
+	versionHeaders,
 } from "../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
@@ -118,7 +121,7 @@ const setUp = async (
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
 	const created = await createMachine(ana.client, "Ana's laptop");
-	const workspaceDir = tempDir();
+	const workspacesRoot = tempDir();
 	const connect = (
 		runner: AgentRunner,
 		{
@@ -139,14 +142,14 @@ const setUp = async (
 		const running = runMachine({
 			serverUrl: server.url,
 			token,
-			workspaceDir,
+			workspacesRoot,
 			runners: runners ?? { "claude-code": runner },
 			log,
 			signal: stopping.signal,
 			retryDelaysMs: [5, 5],
 			probe,
 			graceMs,
-			childrenDir: workspaceDir,
+			childrenDir: workspacesRoot,
 		});
 		running.catch(() => {});
 		const stop = async () => {
@@ -179,7 +182,7 @@ const setUp = async (
 		delivery,
 		machine: created.machine,
 		token: created.token,
-		workspaceDir,
+		workspacesRoot,
 		connect,
 		online,
 		machineAgent,
@@ -250,8 +253,15 @@ test("a machine the server no longer serves stops and says to update its code", 
 });
 
 test("a mention of a machine agent runs on the machine and posts its reply", async (t) => {
-	const { ana, delivery, machine, connect, online, machineAgent } =
-		await setUp(t);
+	const {
+		ana,
+		delivery,
+		machine,
+		workspacesRoot,
+		connect,
+		online,
+		machineAgent,
+	} = await setUp(t);
 	const steps: RunStep[] = [
 		{ kind: "note", text: "Looking at the machine's files." },
 		{ kind: "tool", callId: "m-1", tool: "Bash", summary: "ls" },
@@ -302,7 +312,11 @@ test("a mention of a machine agent runs on the machine and posts its reply", asy
 		{ author: agentId, body: "Done on the laptop." },
 	);
 	assert.equal(requests.length, 1);
-	assert.equal(requests[0]?.workspaceDir, delivery.workspaceDir);
+	assert.ok(requests[0]?.workspace.id);
+	assert.equal(
+		requests[0]?.workspace.rootPath,
+		join(workspacesRoot, requests[0].workspace.id),
+	);
 	assert.equal(requests[0]?.model, "claude-haiku-5-5");
 	assert.deepEqual(
 		requests[0]?.permissions,
@@ -405,7 +419,8 @@ test("a run still queued when its machine stops fails with the machine's name", 
 });
 
 test("a codex job on a machine is dispatched to the codex runner", async (t) => {
-	const { ana, delivery, machine, connect, online } = await setUp(t);
+	const { ana, delivery, machine, workspacesRoot, connect, online } =
+		await setUp(t);
 	let seen: RunRequest | undefined;
 	connect(refuseOnServer, {
 		runners: {
@@ -443,7 +458,11 @@ test("a codex job on a machine is dispatched to the codex runner", async (t) => 
 		seen?.permissions,
 		runPermissions({ runner: "codex", permissions: defaultCodexPermissions }),
 	);
-	assert.equal(seen?.workspaceDir, delivery.workspaceDir);
+	assert.ok(seen?.workspace.id);
+	assert.equal(
+		seen?.workspace.rootPath,
+		join(workspacesRoot, seen.workspace.id),
+	);
 	assert.match(seen?.prompt ?? "", /@codex ship the fix/);
 	assert.ok(
 		events.some(
@@ -462,28 +481,24 @@ test("a codex job on a machine is dispatched to the codex runner", async (t) => 
 	);
 });
 
-test("a machine agent starts in the delivery directory when the machine process started elsewhere", async (t) => {
-	const {
-		ana,
-		machine,
-		workspaceDir: machineDir,
-		connect,
-		online,
-	} = await setUp(t);
+test("a machine agent starts in its workspace root inside workspacesRoot", async (t) => {
+	const { ana, machine, workspacesRoot, connect, online } = await setUp(t);
 	const delivery = await createDelivery(ana.client, {
 		title: "Pupa",
-		workspaceDir: tempDir(),
 	});
-	const roomDir = delivery.workspaceDir;
-	assert.ok(roomDir);
-	assert.notEqual(roomDir, machineDir);
 
 	const started: string[] = [];
+	let seenRoot: string | undefined;
 	connect(async (request) => {
+		seenRoot = request.workspace.rootPath;
+		assert.equal(
+			request.workspace.rootPath,
+			join(workspacesRoot, request.workspace.id),
+		);
 		const printed = spawnSync(
 			process.execPath,
 			["-e", "process.stdout.write(process.cwd())"],
-			{ cwd: request.workspaceDir, encoding: "utf8" },
+			{ cwd: request.workspace.rootPath, encoding: "utf8" },
 		);
 		assert.equal(printed.status, 0);
 		started.push(printed.stdout);
@@ -500,7 +515,8 @@ test("a machine agent starts in the delivery directory when the machine process 
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(1));
 
 	assert.equal(outcomeOf(events, queuedRunIds(events)[0])?.kind, "succeeded");
-	assert.deepEqual(started, [roomDir]);
+	assert.ok(seenRoot !== undefined);
+	assert.deepEqual(started, [realpathSync(seenRoot)]);
 });
 
 test("an agent that fails on the machine reports what it said", async (t) => {
@@ -688,15 +704,15 @@ test("a machine warns when it talks to a server over plain http beyond this comp
 	const lines: string[] = [];
 	const stopped = AbortSignal.abort();
 	const start = (serverUrl: string) => {
-		const workspaceDir = tempDir();
+		const workspacesRoot = tempDir();
 		return runMachine({
 			serverUrl,
 			token: MachineToken.parse(`pmt_${"d".repeat(43)}`),
-			workspaceDir,
+			workspacesRoot,
 			runners: { "claude-code": createScriptedRunner() },
 			log: createLogger((line) => lines.push(line)),
 			signal: stopped,
-			childrenDir: workspaceDir,
+			childrenDir: workspacesRoot,
 		});
 	};
 
@@ -712,14 +728,18 @@ test("a machine warns when it talks to a server over plain http beyond this comp
 });
 
 test("the machine's working directory leaves it as . in steps, replies, and failures", async (t) => {
-	const { ana, delivery, workspaceDir, connect, online, machineAgent } =
+	const { ana, delivery, workspacesRoot, connect, online, machineAgent } =
 		await setUp(t);
 	let calls = 0;
 	connect(async (request, emit) => {
 		calls += 1;
-		emit({ kind: "note", text: `Working in \`${request.workspaceDir}\`.` });
-		if (calls > 1) throw new Error(`${request.workspaceDir}/build failed`);
-		return { reply: `Saved ${request.workspaceDir}/out.txt` };
+		emit({
+			kind: "note",
+			text: `Working in \`${request.workspace.rootPath}\`.`,
+		});
+		if (calls > 1)
+			throw new Error(`${request.workspace.rootPath}/build failed`);
+		return { reply: `Saved ${request.workspace.rootPath}/out.txt` };
 	});
 	await online(true);
 	await machineAgent();
@@ -728,7 +748,7 @@ test("the machine's working directory leaves it as . in steps, replies, and fail
 	await say(ana.client, delivery.id, "@claude build");
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
 
-	assert.ok(!JSON.stringify(events).includes(workspaceDir));
+	assert.ok(!JSON.stringify(events).includes(workspacesRoot));
 	assert.deepEqual(
 		events.flatMap((event) =>
 			event.kind === "run.progress" ? [event.step] : [],
@@ -1221,7 +1241,7 @@ test("a machine executes an unsplit multi-job pull response whose combined promp
 	let sentBatch = false;
 	let executed = 0;
 	const largePrompt = "P".repeat(1_250_000);
-	const { workspaceDir, connect, online } = await setUp(t, async (request) => {
+	const { connect, online } = await setUp(t, async (request) => {
 		if ((await readHeartbeat(request))?.register === true) streams += 1;
 		if (new URL(request.url).pathname !== machinePaths.pull) return undefined;
 		if (sentBatch) return undefined;
@@ -1230,7 +1250,15 @@ test("a machine executes an unsplit multi-job pull response whose combined promp
 			runId: newId.run(),
 			prompt: `${largePrompt}-${index}`,
 			systemPrompt: "sys",
-			workspaceDir,
+			workspace: {
+				id: newId.workspace(),
+				backing: { kind: "remote-desk" as const },
+				syncMode: "manual" as const,
+				pullBeforeRun: false,
+				pushAfterRun: false,
+				remoteRevision: 0,
+				artifacts: [],
+			},
 			agent: {
 				runner: "claude-code" as const,
 				model: "claude-haiku-5-5" as const,
@@ -1342,7 +1370,15 @@ test("a machine reports zero free slots at capacity and caps concurrent jobs at 
 							runId: newId.run(),
 							prompt: "Overflow job.",
 							systemPrompt: "",
-							workspaceDir: "/work/delivery",
+							workspace: {
+								id: newId.workspace(),
+								backing: { kind: "remote-desk" as const },
+								syncMode: "manual" as const,
+								pullBeforeRun: false,
+								pushAfterRun: false,
+								remoteRevision: 0,
+								artifacts: [],
+							},
 							agent: {
 								runner: "claude-code",
 								model: "claude-haiku-5-5",
@@ -1476,6 +1512,7 @@ test("a session revoked while its request is in flight adds no machine", async (
 	const creating = pupa.app.request(paths.machines, {
 		method: "POST",
 		headers: {
+			...versionHeaders("web"),
 			cookie: ana.client.cookie ?? "",
 			"content-type": "application/json",
 			"content-length": String(body.length),

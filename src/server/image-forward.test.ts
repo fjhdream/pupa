@@ -110,7 +110,7 @@ test("a machine runner downloads the original bytes before it starts", async (t)
 	const running = runMachine({
 		serverUrl: server.url,
 		token: created.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		runners: { "claude-code": runner },
 		log: quietLog,
 		signal: stopping.signal,

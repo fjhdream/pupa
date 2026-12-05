@@ -19,11 +19,17 @@ import {
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
-import type { DeliveryId, ImageId } from "../../packages/contract/src/ids.ts";
+import type {
+	ArtifactId,
+	DeliveryId,
+	ImageId,
+	WorkspaceId,
+} from "../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
 	type MessageImage,
 } from "../../packages/contract/src/images.ts";
+import type { Sha256 } from "../../packages/contract/src/workspaces.ts";
 import { contentDispositionInline, imageFile } from "./images.ts";
 
 export type PresignedUpload = {
@@ -61,6 +67,8 @@ export type ObjectStore = {
 	readonly kind: "s3" | "directory";
 	stagingKey(deliveryId: DeliveryId, imageId: ImageId): string;
 	committedKey(deliveryId: DeliveryId, imageId: ImageId): string;
+	artifactKey(deliveryId: DeliveryId, artifactId: ArtifactId): string;
+	workspaceBlobKey(workspaceId: WorkspaceId, sha256: Sha256): string;
 	presignUpload(input: {
 		objectKey: string;
 		mediaType: ImageMediaType;
@@ -77,7 +85,7 @@ export type ObjectStore = {
 	putObject(
 		objectKey: string,
 		bytes: Uint8Array,
-		mediaType: ImageMediaType,
+		mediaType: string,
 	): Promise<void>;
 	inspectObject(
 		objectKey: string,
@@ -121,7 +129,8 @@ const TransferTicketSchema = z.discriminatedUnion("action", [
 export const objectTransferPrefix = "/object-transfer";
 
 const safeObjectKey = (key: string): boolean =>
-	/^(staging|committed)\/[a-z0-9_]+\/[a-z0-9_]+$/i.test(key);
+	/^(staging|committed|artifacts)\/[a-z0-9_]+\/[a-z0-9_]+$/i.test(key) ||
+	/^workspaces\/[a-z0-9_]+\/blobs\/[0-9a-f]{64}$/.test(key);
 
 const loadOrCreateTransferSecret = (objectsRoot: string): Uint8Array => {
 	const secretPath = join(objectsRoot, ".transfer-secret");
@@ -281,6 +290,10 @@ export const createDirectoryObjectStore = ({
 		kind: "directory",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
+		artifactKey: (deliveryId, artifactId) =>
+			`artifacts/${deliveryId}/${artifactId}`,
+		workspaceBlobKey: (workspaceId, sha256) =>
+			`workspaces/${workspaceId}/blobs/${sha256}`,
 		presignUpload: async ({
 			objectKey,
 			mediaType,
@@ -848,6 +861,10 @@ export const createS3ObjectStore = async ({
 		kind: "s3",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
+		artifactKey: (deliveryId, artifactId) =>
+			`artifacts/${deliveryId}/${artifactId}`,
+		workspaceBlobKey: (workspaceId, sha256) =>
+			`workspaces/${workspaceId}/blobs/${sha256}`,
 		presignUpload: async ({
 			objectKey,
 			mediaType,
@@ -925,6 +942,11 @@ export const createS3ObjectStore = async ({
 			if (response.status === 404) {
 				await response.body?.cancel();
 				return undefined;
+			}
+			if (response.status === 416) {
+				const totalBytes = parseTotalBytes(response, 0);
+				await response.body?.cancel();
+				return { bytes: totalBytes, headerBytes: new Uint8Array(0) };
 			}
 			if (!response.ok) {
 				await response.body?.cancel();

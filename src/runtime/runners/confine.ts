@@ -170,20 +170,28 @@ const runtimeRoots = () => {
 const inConfineRuntime = (path: string) =>
 	runtimeRoots().some((root) => withinDir(root, path));
 
-export const scratchDirFor = (workspaceDir: string) =>
+export const scratchDirFor = (rootPath: string) =>
 	join(
 		realOrSelf(tmpdir()),
 		"pupa-agent",
-		createHash("sha256").update(workspaceDir).digest("hex").slice(0, 16),
+		createHash("sha256").update(rootPath).digest("hex").slice(0, 16),
 	);
 
 // The sandbox lets the agent write the scratch directory, so a later launch
 // must not treat programs placed there as trusted.
-export const blockedLaunchRoots = (workspaceDir: string) => [
-	workspaceDir,
-	scratchDirFor(workspaceDir),
-	confineRuntimeDir(),
-];
+export const blockedLaunchRoots = (rootPath: string, scratchDir?: string) => {
+	const defaultScratch = scratchDirFor(rootPath);
+	const roots = [rootPath, defaultScratch];
+	if (
+		scratchDir !== undefined &&
+		scratchDir !== "" &&
+		!roots.includes(scratchDir)
+	) {
+		roots.push(scratchDir);
+	}
+	roots.push(confineRuntimeDir());
+	return roots;
+};
 
 const expandStoredPath = (path: string) =>
 	path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
@@ -232,7 +240,8 @@ const agentReadPaths = (
 };
 
 export const sandboxFor = ({
-	workspaceDir,
+	rootPath,
+	scratchDir = scratchDirFor(rootPath),
 	home,
 	isolation,
 	env,
@@ -242,7 +251,8 @@ export const sandboxFor = ({
 	protectedRead = [],
 	enabled = true,
 }: {
-	workspaceDir: string;
+	rootPath: string;
+	scratchDir?: string;
 	home: string;
 	isolation: Isolation;
 	env: Record<string, string | undefined>;
@@ -251,44 +261,54 @@ export const sandboxFor = ({
 	agentAllowEnv?: readonly string[];
 	protectedRead?: readonly string[];
 	enabled?: boolean;
-}): SandboxSettings => ({
-	enabled,
-	failIfUnavailable: enabled,
-	autoAllowBashIfSandboxed: true,
-	allowUnsandboxedCommands: !enabled,
-	filesystem: {
-		denyRead: [home, ...isolation.denyRead.map(realOrSelf)],
-		allowRead: [
-			workspaceDir,
-			...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
-			...isolation.allowRead.map(realOrSelf),
-			...agentReadPaths(
-				agentAllowRead,
-				home,
-				isolation.denyRead,
-				protectedRead,
-			),
-		],
-		allowWrite: [scratchDirFor(workspaceDir)],
-	},
-	network: {
-		allowedDomains: [
-			...agentDomains,
-			...isolation.allowDomains,
-			...agentAllowDomains,
-		],
-		strictAllowlist: true,
-	},
-	credentials: {
-		envVars: hiddenFromCommands(env, [
-			...isolation.allowEnv,
-			...agentAllowEnv,
-		]).map((name) => ({
-			name,
-			mode: "deny",
-		})),
-	},
-});
+}): SandboxSettings => {
+	const denyRead = [home, ...isolation.denyRead.map(realOrSelf)];
+	const needsScratchRead =
+		!withinDir(rootPath, scratchDir) &&
+		denyRead.some(
+			(denied) => scratchDir !== denied && withinDir(denied, scratchDir),
+		) &&
+		!denyRead.some((denied) => withinDir(scratchDir, denied));
+	return {
+		enabled,
+		failIfUnavailable: enabled,
+		autoAllowBashIfSandboxed: true,
+		allowUnsandboxedCommands: !enabled,
+		filesystem: {
+			denyRead,
+			allowRead: [
+				rootPath,
+				...(needsScratchRead ? [scratchDir] : []),
+				...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
+				...isolation.allowRead.map(realOrSelf),
+				...agentReadPaths(
+					agentAllowRead,
+					home,
+					isolation.denyRead,
+					protectedRead,
+				),
+			],
+			allowWrite: [scratchDir],
+		},
+		network: {
+			allowedDomains: [
+				...agentDomains,
+				...isolation.allowDomains,
+				...agentAllowDomains,
+			],
+			strictAllowlist: true,
+		},
+		credentials: {
+			envVars: hiddenFromCommands(env, [
+				...isolation.allowEnv,
+				...agentAllowEnv,
+			]).map((name) => ({
+				name,
+				mode: "deny",
+			})),
+		},
+	};
+};
 
 const proxyVariables = new Set([
 	"http_proxy",
@@ -325,6 +345,17 @@ const createIfMissing = (path: string, content: string) => {
 };
 
 export const prepareScratchDir = (scratchDir: string) => {
+	try {
+		if (lstatSync(scratchDir).isSymbolicLink()) {
+			throw new Error(`Scratch directory cannot be a symlink: ${scratchDir}`);
+		}
+	} catch (error) {
+		if (
+			!(error instanceof Error && "code" in error && error.code === "ENOENT")
+		) {
+			throw error;
+		}
+	}
 	mkdirSync(scratchDir, { recursive: true });
 	const settings = toolSettings(scratchDir);
 	createIfMissing(settings.GIT_CONFIG_GLOBAL, gitIdentity);

@@ -25,6 +25,7 @@ import {
 	test,
 } from "@playwright/test";
 import { z } from "zod";
+import { versionHeaders } from "../packages/contract/src/version.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import { updateMenuId } from "../src/desktop/menu-template.ts";
@@ -641,7 +642,7 @@ test("closing the window keeps the app serving, and activating it opens the wind
 	const cookie = value === undefined ? "" : `pupa_session=${value}`;
 	await closeWindow();
 	const deliveries = await fetch(new URL(paths.deliveries, origin), {
-		headers: { cookie },
+		headers: { ...versionHeaders("web"), cookie },
 	});
 	expect(deliveries.status).toBe(200);
 
@@ -1019,7 +1020,10 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	});
 	const created = await fetch(new URL(paths.setup, server.url), {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: {
+			...versionHeaders("web"),
+			"content-type": "application/json",
+		},
 		body: JSON.stringify({ ...admin, password: e2e.password }),
 	});
 	expect(created.status).toBe(201);
@@ -1061,7 +1065,7 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 		await expect
 			.poll(async () => {
 				const response = await fetch(new URL(paths.machines, server.url), {
-					headers: { cookie: adminCookie },
+					headers: { ...versionHeaders("web"), cookie: adminCookie },
 				});
 				const body = (await response.json()) as {
 					machines: { name: string; online: boolean }[];
@@ -1253,14 +1257,21 @@ test.describe("a service address", () => {
 		closeServer = server.close;
 		const created = await fetch(new URL(paths.setup, server.url), {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				...versionHeaders("web"),
+				"content-type": "application/json",
+			},
 			body: JSON.stringify({ ...admin, password: e2e.password }),
 		});
 		expect(created.status).toBe(201);
 		const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
 		const delivery = await fetch(new URL(paths.deliveries, server.url), {
 			method: "POST",
-			headers: { "content-type": "application/json", cookie },
+			headers: {
+				...versionHeaders("web"),
+				"content-type": "application/json",
+				cookie,
+			},
 			body: JSON.stringify({ title: earlierTitle }),
 		});
 		expect(delivery.status).toBe(201);
@@ -1308,7 +1319,7 @@ test.describe("a service address", () => {
 		const cookie = value === undefined ? "" : `pupa_session=${value}`;
 		const api = await request.newContext({
 			baseURL: pageOrigin,
-			extraHTTPHeaders: { cookie },
+			extraHTTPHeaders: { ...versionHeaders("web"), cookie },
 		});
 		const room = await createRoomWithAgent(api, "桌面里的交付");
 		await api.dispose();

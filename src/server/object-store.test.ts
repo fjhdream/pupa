@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { newId } from "../../packages/contract/src/ids.ts";
 import { MessageImage } from "../../packages/contract/src/images.ts";
+import { Sha256 } from "../../packages/contract/src/workspaces.ts";
 import { magicMatches } from "./images.ts";
 import {
 	createDirectoryObjectStore,
@@ -150,5 +152,100 @@ test("directory object store verifies transfer tickets, promotes claims, and rec
 	assert.deepEqual(
 		Buffer.from((await store.readObject(keptCommitted)) ?? []),
 		png,
+	);
+});
+
+test("directory and S3 object stores store, inspect, read, and delete artifacts and workspace blobs with arbitrary media types", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-obj-ws-"));
+	tempDirs.push(dir);
+	const s3 = await startFakeS3Server();
+	const stores = [
+		createDirectoryObjectStore({ dataDir: dir, sweepIntervalMs: 0 }),
+		await createS3ObjectStore({
+			endpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
+		}),
+	];
+	t.after(async () => {
+		for (const store of stores) await store.close();
+		await s3.close();
+	});
+
+	const deliveryId = newId.delivery();
+	const artifactId = newId.artifact();
+	const workspaceId = newId.workspace();
+	const pptxBytes = Buffer.from("PK\x03\x04fake-pptx-payload");
+	const pdfBytes = Buffer.from("%PDF-1.7\nworkspace-blob");
+	const blobSha = Sha256.parse(
+		createHash("sha256").update(pdfBytes).digest("hex"),
+	);
+	const emptySha = Sha256.parse(
+		createHash("sha256").update(Buffer.alloc(0)).digest("hex"),
+	);
+
+	for (const store of stores) {
+		const artifactKey = store.artifactKey(deliveryId, artifactId);
+		assert.equal(artifactKey, `artifacts/${deliveryId}/${artifactId}`);
+		await store.putObject(
+			artifactKey,
+			pptxBytes,
+			"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		);
+		const artifactHead = await store.inspectObject(artifactKey, 8);
+		assert.equal(artifactHead?.bytes, pptxBytes.byteLength);
+		assert.deepEqual(
+			Buffer.from(artifactHead?.headerBytes ?? []),
+			pptxBytes.subarray(0, 8),
+		);
+		assert.deepEqual(
+			Buffer.from((await store.readObject(artifactKey)) ?? []),
+			pptxBytes,
+		);
+		await store.deleteObject(artifactKey);
+		assert.equal(await store.readObject(artifactKey), undefined);
+		assert.equal(await store.inspectObject(artifactKey), undefined);
+
+		const blobKey = store.workspaceBlobKey(workspaceId, blobSha);
+		assert.equal(blobKey, `workspaces/${workspaceId}/blobs/${blobSha}`);
+		await store.putObject(blobKey, pdfBytes, "application/pdf");
+		const blobHead = await store.inspectObject(blobKey, 8);
+		assert.equal(blobHead?.bytes, pdfBytes.byteLength);
+		assert.deepEqual(
+			Buffer.from(blobHead?.headerBytes ?? []),
+			pdfBytes.subarray(0, 8),
+		);
+		assert.deepEqual(
+			Buffer.from((await store.readObject(blobKey)) ?? []),
+			pdfBytes,
+		);
+		await store.deleteObject(blobKey);
+		assert.equal(await store.readObject(blobKey), undefined);
+
+		const emptyKey = store.workspaceBlobKey(workspaceId, emptySha);
+		await store.putObject(emptyKey, new Uint8Array(0), "text/plain");
+		const emptyHead = await store.inspectObject(emptyKey);
+		assert.equal(emptyHead?.bytes, 0);
+		assert.equal((await store.readObject(emptyKey))?.byteLength, 0);
+		await store.deleteObject(emptyKey);
+	}
+
+	const dirStore = stores[0];
+	assert.ok(dirStore !== undefined);
+	await assert.rejects(
+		dirStore.putObject(
+			`workspaces/${workspaceId}/blobs/not-a-sha256`,
+			pdfBytes,
+			"application/pdf",
+		),
+	);
+	await assert.rejects(
+		dirStore.putObject(
+			"artifacts/../escape/file",
+			pptxBytes,
+			"application/octet-stream",
+		),
 	);
 });

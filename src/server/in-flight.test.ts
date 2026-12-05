@@ -3,6 +3,10 @@ import { test } from "node:test";
 import type { Hono } from "hono";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
 import { DeliveryList, paths } from "../../packages/contract/src/web-api.ts";
 import {
 	clientFor,
@@ -28,6 +32,7 @@ const slowPost = (app: Hono, path: string, cookie: string, value: unknown) => {
 			cookie,
 			"content-type": "application/json",
 			"content-length": String(body.length),
+			[contractHeader]: contractVersion.web,
 		},
 		body: new ReadableStream<Uint8Array>(
 			{

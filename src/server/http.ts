@@ -212,6 +212,35 @@ export const refuse = (c: Context, rejection: Rejection) => {
 					? "This invite has already been used."
 					: "This invite has expired. Ask the team's owner or an admin for a new one.",
 			);
+		case "mount_unavailable":
+			return fail(
+				c,
+				409,
+				"mount_unavailable",
+				`Mount "${rejection.mountName}" is not available on that machine.`,
+			);
+		case "server_mount_forbidden":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Server-hosted agents can only use Pupa remote-desk workspaces.",
+			);
+		case "artifact_not_found":
+			return notFound(c);
+		case "workspace_not_found":
+			return notFound(c);
+		case "acceptance_forbidden":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				rejection.policy === "human-only"
+					? "Only human members can accept artifacts as final."
+					: rejection.policy === "lead-agent"
+						? "Only human members or the designated lead agent can accept artifacts as final."
+						: "You are not allowed to accept this artifact.",
+			);
 		default: {
 			const _exhaustive: never = rejection;
 			return _exhaustive;

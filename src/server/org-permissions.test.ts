@@ -30,7 +30,6 @@ import {
 	signUp,
 	startPupa,
 	type TestMode,
-	tempDir,
 } from "./testing.ts";
 
 const standings = [
@@ -210,20 +209,6 @@ const createOrgDelivery: Act = (caller, { org }) =>
 		.then(outcome);
 const createDelivery: Act = (caller) =>
 	caller.post(paths.deliveries, { title: fresh("Matrix") }).then(outcome);
-const chooseWorkspaceInOrg: Act = (caller, { org }) =>
-	caller
-		.post(paths.orgDeliveries(org), {
-			title: fresh("Workspace"),
-			workspaceDir: tempDir(),
-		})
-		.then(outcome);
-const chooseWorkspace: Act = (caller) =>
-	caller
-		.post(paths.deliveries, {
-			title: fresh("Workspace"),
-			workspaceDir: tempDir(),
-		})
-		.then(outcome);
 const inviteToOrgAs =
 	(role: OrgRole): Act =>
 	(caller, { org }) =>
@@ -286,9 +271,6 @@ const beforeGrant: readonly Row[] = [
 	["create a delivery in the org", "own", createOrgDelivery,   [hidden, made, made, made, hidden, hidden]],
 	["create a delivery in the org", "other", createOrgDelivery, nowhere],
 	["create a delivery in my first org", "none", createDelivery, [made,   made,    made,    made,    made,    made]],
-	["choose a workspace dir in the org", "own", chooseWorkspaceInOrg,   [hidden, refused, refused, refused, hidden, hidden]],
-	["choose a workspace dir in the org", "other", chooseWorkspaceInOrg, nowhere],
-	["choose a workspace dir in my first org", "none", chooseWorkspace,  [made,   refused, refused, refused, refused, refused]],
 	["invite to the org as member", "own", inviteToOrgAs("member"),   [hidden, made,    made,    refused, hidden,  hidden]],
 	["invite to the org as member", "other", inviteToOrgAs("member"), nowhere],
 	["invite to the org as admin", "own", inviteToOrgAs("admin"),     [hidden, made,    made,    refused, hidden,  hidden]],

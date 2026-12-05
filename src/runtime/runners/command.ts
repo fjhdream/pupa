@@ -76,12 +76,13 @@ export type CliRunnerOptions = {
 // resolve inside the delivery directory are still skipped.
 export const launchOutsideWorkspace = (
 	command: string,
-	workspaceDir: string,
+	rootPath: string,
 	env: NodeJS.ProcessEnv,
 	program: string,
-	pathBase = workspaceDir,
+	pathBase = rootPath,
+	scratchDir?: string,
 ): { command: string; env: NodeJS.ProcessEnv; blocked: readonly string[] } => {
-	const blocked = blockedLaunchRoots(workspaceDir);
+	const blocked = blockedLaunchRoots(rootPath, scratchDir);
 	const looked = lookupCommand(command, pathBase, env, blocked);
 	if (looked.kind === "blocked") {
 		throw new RunnerFailedError({
@@ -96,7 +97,7 @@ export const launchOutsideWorkspace = (
 	}
 	return {
 		command: looked.path,
-		env: envWithSafePath(env, workspaceDir, blocked),
+		env: envWithSafePath(env, rootPath, blocked),
 		blocked,
 	};
 };
@@ -401,12 +402,14 @@ export const trustedCommand = (
 export const selectHookExecutable = ({
 	execPath,
 	workspace,
+	scratchDir,
 	env,
 	runtimeDir,
 	electron,
 }: {
 	execPath: string;
 	workspace: string;
+	scratchDir?: string;
 	env: NodeJS.ProcessEnv;
 	runtimeDir: string;
 	electron: boolean;
@@ -417,7 +420,12 @@ export const selectHookExecutable = ({
 	} catch {
 		own = execPath;
 	}
-	const roots = [workspace, scratchDirFor(workspace), runtimeDir];
+	const roots = [
+		workspace,
+		scratchDirFor(workspace),
+		...(scratchDir === undefined ? [] : [scratchDir]),
+		runtimeDir,
+	];
 	const inside = (path: string) =>
 		roots.some((root) => {
 			let base = root;

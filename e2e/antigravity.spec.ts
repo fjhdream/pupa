@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { openMachinesDialog } from "./account.ts";
 import { expect, test } from "./people.ts";
@@ -86,8 +86,9 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, and r
 			.locator("pre")
 			.textContent()) ?? "";
 	process.env.PUPA_E2E_AGY_READY = "1";
+	let machine: Awaited<ReturnType<typeof machines.start>>;
 	try {
-		await machines.start(command, token);
+		machine = await machines.start(command, token);
 	} finally {
 		delete process.env.PUPA_E2E_AGY_READY;
 	}
@@ -200,7 +201,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, and r
 		`Antigravity 加入了交付 · Gemini 4 Hydrogen · 在「${machineName}」上运行`,
 	);
 
-	await page.locator('input[type="file"]').setInputFiles({
+	await page.locator('form.composer input[type="file"]').setInputFiles({
 		name: "dot.png",
 		mimeType: "image/png",
 		buffer: png,
@@ -211,9 +212,12 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, and r
 	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
 	await composer(page).press("Enter");
 	await expect(timeline(page)).not.toContainText("@antigravity 看这张图");
-	if (delivery.workspaceDir !== null) {
-		expect(existsSync(join(delivery.workspaceDir, "agy-invoked.txt"))).toBe(
-			false,
+	const hasAgyMarker = (dir: string): boolean => {
+		if (!existsSync(dir)) return false;
+		if (existsSync(join(dir, "agy-invoked.txt"))) return true;
+		return readdirSync(dir, { withFileTypes: true }).some(
+			(entry) => entry.isDirectory() && hasAgyMarker(join(dir, entry.name)),
 		);
-	}
+	};
+	expect(hasAgyMarker(machine.workspacesRoot)).toBe(false);
 });

@@ -4,16 +4,45 @@ import type {
 	HumanMember,
 	Member,
 } from "@pupa/contract/events.ts";
-import type { MemberId } from "@pupa/contract/ids.ts";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import {
+	type RoomState,
+	type RoomWorkspaceState,
+	workspaceOfMember,
+} from "@pupa/contract/room.ts";
+import type { SyncDirection, SyncMode } from "@pupa/contract/workspaces.ts";
+import {
+	useEffect,
+	useId,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { Avatar } from "./Avatar.tsx";
-import { LaptopIcon, ServerIcon } from "./icons.tsx";
-import { agentBlockLabels, hostLabel, modelLabel } from "./labels.ts";
+import { api, errorText } from "./api.ts";
+import { fullTimestamp } from "./format.ts";
+import {
+	DownloadIcon,
+	FolderIcon,
+	LaptopIcon,
+	LayersIcon,
+	ServerIcon,
+	Spinner,
+	UploadIcon,
+} from "./icons.tsx";
+import {
+	agentBlockLabels,
+	hostLabel,
+	modelLabel,
+	syncModeLabels,
+	workspaceBackingLabel,
+} from "./labels.ts";
 import type { AgentBlock, BlockedAgents } from "./readiness.ts";
 import { ThinkingMark } from "./ThinkingControls.tsx";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";
+const feedbackTimeoutMs = 3500;
 
 const subscribeToRail = (onChange: () => void) => {
 	const media = window.matchMedia(memberRailQuery);
@@ -24,7 +53,8 @@ const subscribeToRail = (onChange: () => void) => {
 const railMatches = () => window.matchMedia(memberRailQuery).matches;
 
 type MemberRosterProps = {
-	members: readonly Member[];
+	deliveryId: DeliveryId;
+	state: RoomState;
 	blocked: BlockedAgents;
 	selfId: MemberId | undefined;
 	inviteNote: string | null;
@@ -47,6 +77,147 @@ const HostIcon = ({ host }: { host: AgentHost }) => {
 			return _exhaustive;
 		}
 	}
+};
+
+type WorkspaceFeedback = {
+	tone: "ok" | "error";
+	text: string;
+};
+
+const AgentWorkspaceControls = ({
+	deliveryId,
+	workspace,
+}: {
+	deliveryId: DeliveryId;
+	workspace: RoomWorkspaceState;
+}) => {
+	const [savingMode, setSavingMode] = useState(false);
+	const [syncing, setSyncing] = useState<"pull" | "push" | null>(null);
+	const [feedback, setFeedback] = useState<WorkspaceFeedback | null>(null);
+	const clearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+		undefined,
+	);
+
+	useEffect(() => {
+		return () => clearTimeout(clearTimer.current);
+	}, []);
+
+	const showStatus = (next: WorkspaceFeedback) => {
+		clearTimeout(clearTimer.current);
+		setFeedback(next);
+		if (next.tone === "ok") {
+			clearTimer.current = setTimeout(
+				() => setFeedback(null),
+				feedbackTimeoutMs,
+			);
+		}
+	};
+
+	const setMode = async (syncMode: SyncMode) => {
+		if (savingMode || workspace.syncMode === syncMode) return;
+		setSavingMode(true);
+		setFeedback(null);
+		const result = await api.updateWorkspacePolicy(deliveryId, workspace.id, {
+			syncMode,
+		});
+		setSavingMode(false);
+		if (!result.ok) {
+			showStatus({ tone: "error", text: errorText(result.error) });
+		}
+	};
+
+	const sync = async (direction: Extract<SyncDirection, "pull" | "push">) => {
+		if (syncing !== null) return;
+		setSyncing(direction);
+		setFeedback(null);
+		const result = await api.syncWorkspace(deliveryId, workspace.id, {
+			direction,
+		});
+		setSyncing(null);
+		if (!result.ok) {
+			showStatus({ tone: "error", text: errorText(result.error) });
+			return;
+		}
+		const verb = direction === "pull" ? "拉取" : "推送";
+		const rev =
+			result.value.remoteRevision === undefined
+				? ""
+				: ` · r${result.value.remoteRevision}`;
+		showStatus({
+			tone: "ok",
+			text:
+				result.value.status === "completed"
+					? `已${verb}${rev}`
+					: `已请求${verb}`,
+		});
+	};
+
+	const syncedTitle =
+		workspace.lastSyncedAt === null
+			? "尚未同步"
+			: `上次同步：${fullTimestamp(workspace.lastSyncedAt)}`;
+
+	return (
+		<div className="agent-workspace" title={syncedTitle}>
+			<div className="agent-workspace-info">
+				<span className="workspace-backing-badge">
+					{workspace.backing.kind === "remote-desk" ? (
+						<LayersIcon />
+					) : (
+						<FolderIcon />
+					)}
+					<span>{workspaceBackingLabel(workspace.backing)}</span>
+				</span>
+				{workspace.backing.kind === "remote-desk" && (
+					<span className="workspace-rev">r{workspace.remoteRevision}</span>
+				)}
+			</div>
+			<div className="agent-workspace-controls">
+				<fieldset className="workspace-mode-toggle">
+					<legend className="sr-only">同步模式</legend>
+					{(["auto", "manual"] as const).map((mode) => (
+						<button
+							key={mode}
+							type="button"
+							className="workspace-mode-btn"
+							aria-pressed={workspace.syncMode === mode}
+							disabled={savingMode}
+							onClick={() => void setMode(mode)}
+						>
+							{syncModeLabels[mode]}
+						</button>
+					))}
+				</fieldset>
+				<button
+					type="button"
+					className="workspace-sync-btn"
+					disabled={syncing !== null}
+					onClick={() => void sync("pull")}
+				>
+					{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
+					拉取
+				</button>
+				<button
+					type="button"
+					className="workspace-sync-btn"
+					disabled={syncing !== null}
+					onClick={() => void sync("push")}
+				>
+					{syncing === "push" ? <Spinner /> : <UploadIcon />}
+					推送
+				</button>
+			</div>
+			{feedback !== null && (
+				<p
+					className="workspace-feedback"
+					data-tone={feedback.tone}
+					role={feedback.tone === "error" ? "alert" : "status"}
+				>
+					{feedback.text}
+				</p>
+			)}
+		</div>
+	);
 };
 
 const PersonRow = ({
@@ -72,54 +243,64 @@ const PersonRow = ({
 );
 
 const AgentRow = ({
+	deliveryId,
 	agent,
+	workspace,
 	block,
 }: {
+	deliveryId: DeliveryId;
 	agent: AgentMember;
+	workspace: RoomWorkspaceState | undefined;
 	block: AgentBlock | undefined;
 }) => (
-	<li className="member-row">
-		<Avatar member={agent} />
-		<span className="member-row-text">
-			<span className="member-row-name">{agent.displayName}</span>
-			<span className="member-row-detail">
-				<span>@{agent.handle}</span>
-				<span className="member-row-host">
-					<HostIcon host={agent.agent.host} />
-					<span className="sr-only">运行位置：</span>
-					{hostLabel(agent.agent.host)}
+	<li className="member-row member-row-agent">
+		<div className="member-row-main">
+			<Avatar member={agent} />
+			<span className="member-row-text">
+				<span className="member-row-name">{agent.displayName}</span>
+				<span className="member-row-detail">
+					<span>@{agent.handle}</span>
+					<span className="member-row-host">
+						<HostIcon host={agent.agent.host} />
+						<span className="sr-only">运行位置：</span>
+						{hostLabel(agent.agent.host)}
+					</span>
+					<span>{modelLabel(agent.agent.runner, agent.agent.model)}</span>
+					<ThinkingMark
+						runner={agent.agent.runner}
+						model={agent.agent.model}
+						thinking={agent.agent.thinking}
+					/>
 				</span>
-				<span>{modelLabel(agent.agent.runner, agent.agent.model)}</span>
-				<ThinkingMark
-					runner={agent.agent.runner}
-					model={agent.agent.model}
-					thinking={agent.agent.thinking}
-				/>
 			</span>
-		</span>
-		{block !== undefined && (
-			<>
-				<span
-					className="badge badge-blocked"
-					data-state={block.state}
-					title={block.hint}
-				>
-					{agentBlockLabels[block.state]}
-				</span>
-				<span className="sr-only">{block.hint}</span>
-			</>
+			{block !== undefined && (
+				<>
+					<span
+						className="badge badge-blocked"
+						data-state={block.state}
+						title={block.hint}
+					>
+						{agentBlockLabels[block.state]}
+					</span>
+					<span className="sr-only">{block.hint}</span>
+				</>
+			)}
+		</div>
+		{workspace !== undefined && (
+			<AgentWorkspaceControls deliveryId={deliveryId} workspace={workspace} />
 		)}
 	</li>
 );
 
 const MemberRoster = ({
-	members,
+	deliveryId,
+	state,
 	blocked,
 	selfId,
 	inviteNote,
 }: MemberRosterProps) => {
-	const people = members.filter(isHuman);
-	const agents = members.filter(isAgent);
+	const people = state.members.filter(isHuman);
+	const agents = state.members.filter(isAgent);
 	return (
 		<>
 			<h2 className="member-group-title">人 · {people.length}</h2>
@@ -141,7 +322,9 @@ const MemberRoster = ({
 					{agents.map((agent) => (
 						<AgentRow
 							key={agent.id}
+							deliveryId={deliveryId}
 							agent={agent}
+							workspace={workspaceOfMember(state, agent.id)}
 							block={blocked.get(agent.id)}
 						/>
 					))}
@@ -182,7 +365,8 @@ export const useMemberRail = () => {
 };
 
 export const MemberPanel = ({
-	members,
+	deliveryId,
+	state,
 	blocked,
 	selfId,
 	inviteNote,
@@ -197,7 +381,7 @@ export const MemberPanel = ({
 	onToggle: () => void;
 }) => {
 	const panelId = useId();
-	if (members.length === 0) return null;
+	if (state.members.length === 0) return null;
 	return (
 		<>
 			<button
@@ -206,16 +390,16 @@ export const MemberPanel = ({
 				popoverTarget={wide ? undefined : panelId}
 				aria-expanded={wide ? open : undefined}
 				aria-controls={wide && open ? railId : undefined}
-				aria-label={`成员（${members.length}）`}
+				aria-label={`成员（${state.members.length}）`}
 				onClick={wide ? onToggle : undefined}
 			>
 				<span className="member-stack" aria-hidden="true">
-					{members.slice(0, stackSize).map((member) => (
+					{state.members.slice(0, stackSize).map((member) => (
 						<Avatar key={member.id} member={member} />
 					))}
 				</span>
 				<span className="member-count" aria-hidden="true">
-					{members.length}
+					{state.members.length}
 				</span>
 			</button>
 			{!wide && (
@@ -227,7 +411,8 @@ export const MemberPanel = ({
 					aria-label="成员"
 				>
 					<MemberRoster
-						members={members}
+						deliveryId={deliveryId}
+						state={state}
 						blocked={blocked}
 						selfId={selfId}
 						inviteNote={inviteNote}
@@ -240,18 +425,20 @@ export const MemberPanel = ({
 
 export const MemberRail = ({
 	id,
-	members,
+	deliveryId,
+	state,
 	blocked,
 	selfId,
 	inviteNote,
 }: MemberRosterProps & { id: string }) => {
-	if (members.length === 0) return null;
+	if (state.members.length === 0) return null;
 	return (
 		<aside id={id} className="member-rail" role="dialog" aria-label="成员">
 			<div className="member-rail-drag" aria-hidden="true" />
 			<div className="member-roster">
 				<MemberRoster
-					members={members}
+					deliveryId={deliveryId}
+					state={state}
 					blocked={blocked}
 					selfId={selfId}
 					inviteNote={inviteNote}

@@ -1,0 +1,672 @@
+import { createHash } from "node:crypto";
+import { basename } from "node:path";
+import type { Context, Hono } from "hono";
+import {
+	ArtifactId,
+	newId,
+	RunId,
+	WorkspaceId,
+	WorkspaceSyncId,
+} from "../../../packages/contract/src/ids.ts";
+import {
+	CommitWorkspaceManifestRequest,
+	CompleteWorkspaceSyncRequest,
+	type JobArtifactList,
+	MachineToken,
+	machineApi,
+	type PublishedWorkspaceArtifact,
+	type UploadedWorkspaceBlob,
+} from "../../../packages/contract/src/machine-api.ts";
+import {
+	AcceptArtifactRequest,
+	type AcceptedArtifactResponse,
+	RequestWorkspaceSyncRequest,
+	UpdateWorkspacePolicyRequest,
+	type UploadedArtifact,
+	type WorkspacePolicyResponse,
+	type WorkspaceSyncResponse,
+	webApi,
+} from "../../../packages/contract/src/web-api.ts";
+import {
+	ArtifactName,
+	artifactLimits,
+	artifactNameFromHeader,
+	artifactNameHeader,
+	artifactRunHeader,
+	artifactSummaryHeader,
+	cleanArtifactName,
+	Sha256,
+	type WorkspaceManifest,
+} from "../../../packages/contract/src/workspaces.ts";
+import { executionWorkspace } from "../../runtime/workspace.ts";
+import { hashToken } from "../auth.ts";
+import { acceptArtifact, updateWorkspacePolicy } from "../decisions.ts";
+import type { EventStream } from "../event-stream.ts";
+import {
+	fail,
+	mount,
+	notFound,
+	parseBody,
+	refuse,
+	unauthenticated,
+	withBody,
+} from "../http.ts";
+import type { ObjectStore } from "../object-store.ts";
+import type { Rooms } from "../rooms.ts";
+import {
+	artifactRowToJobInput,
+	publishOutboxAndPushServerWorkspace,
+	publishRoomArtifact,
+	pullServerWorkspace,
+	serverWorkspaceRoot,
+} from "../server-workspace.ts";
+import type { Sessions } from "../sessions.ts";
+import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
+import { readSeatedIn, seatedIn } from "./deliveries.ts";
+
+const bearer = /^Bearer\s+(\S+)$/i;
+
+const mediaTypeFromHeader = (header: string | undefined): string => {
+	const raw = header?.split(";")[0]?.trim().toLowerCase();
+	if (raw === undefined || raw.length === 0 || raw.length > 160) {
+		return "application/octet-stream";
+	}
+	return raw;
+};
+
+const summaryFromHeader = (header: string | undefined): string | undefined => {
+	if (header === undefined) return undefined;
+	let decoded = header;
+	try {
+		decoded = decodeURIComponent(header);
+	} catch {}
+	const trimmed = decoded.trim();
+	if (trimmed === "") return undefined;
+	return [...trimmed].slice(0, 400).join("");
+};
+
+const contentDispositionAttachment = (name: string): string => {
+	const base = basename(cleanArtifactName(name)) || "artifact.bin";
+	const ascii = base.replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "");
+	return `attachment; filename="${ascii === "" ? "artifact.bin" : ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`;
+};
+
+const artifactResponseHeaders = (name: string, mediaType: string) => ({
+	"content-type": mediaType,
+	"content-disposition": contentDispositionAttachment(name),
+	"x-content-type-options": "nosniff",
+	"cache-control": "private",
+});
+
+export const workspaceRoutes = (
+	app: Hono,
+	{
+		store,
+		rooms,
+		sessions,
+		eventStream,
+		objectStore,
+		dataDir,
+	}: {
+		store: Store;
+		rooms: Rooms;
+		sessions: Sessions;
+		eventStream: EventStream;
+		objectStore: ObjectStore;
+		dataDir: string;
+	},
+) => {
+	const readSeated = readSeatedIn({ store, sessions });
+	const seated = seatedIn({ rooms, sessions });
+
+	const authenticatedMachine =
+		(
+			handler: (
+				c: Context,
+				machine: MachineRecord,
+			) => Response | Promise<Response>,
+		) =>
+		async (c: Context) => {
+			const token = MachineToken.safeParse(
+				c.req.header("authorization")?.match(bearer)?.[1],
+			);
+			const machine = token.success
+				? await store.machineByToken(hashToken(token.data))
+				: undefined;
+			return machine === undefined ? unauthenticated(c) : handler(c, machine);
+		};
+
+	const ownedWorkspace = (
+		handler: (
+			c: Context,
+			machine: MachineRecord,
+			workspace: WorkspaceRecord,
+		) => Response | Promise<Response>,
+	) =>
+		authenticatedMachine(async (c, machine) => {
+			const workspaceId = WorkspaceId.safeParse(c.req.param("workspaceId"));
+			if (!workspaceId.success) return notFound(c);
+			const workspace = await store.workspace(workspaceId.data);
+			if (
+				workspace === undefined ||
+				workspace.hostKind !== "machine" ||
+				workspace.machineId !== machine.id
+			) {
+				return notFound(c);
+			}
+			return handler(c, machine, workspace);
+		});
+
+	// --- Web artifact & workspace routes ---
+
+	mount(
+		app,
+		webApi.uploadArtifact,
+		seated(async (c, { room, member }) => {
+			const name = ArtifactName.parse(
+				artifactNameFromHeader(c.req.header(artifactNameHeader)),
+			);
+			const mediaType = mediaTypeFromHeader(c.req.header("content-type"));
+			const summary = summaryFromHeader(c.req.header(artifactSummaryHeader));
+			const bytes = new Uint8Array(await c.req.arrayBuffer());
+			if (bytes.byteLength > artifactLimits.maxBytes) {
+				return fail(
+					c,
+					413,
+					"invalid_request",
+					"Artifact exceeds the 100 MB size limit.",
+				);
+			}
+			const artifact = await publishRoomArtifact({
+				store,
+				objectStore,
+				append: (events) => room.append(events),
+				deliveryId: room.delivery.id,
+				name,
+				mediaType,
+				bytes,
+				createdBy: member.id,
+				runId: null,
+				workspaceId: null,
+				summary,
+				nowIso: new Date().toISOString(),
+			});
+			return c.json({ artifact } satisfies UploadedArtifact, 201);
+		}),
+	);
+
+	mount(
+		app,
+		webApi.downloadArtifact,
+		readSeated(async (c, { delivery }) => {
+			const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
+			if (!artifactId.success) return notFound(c);
+			const row = await store.roomArtifact(delivery.id, artifactId.data);
+			if (row === undefined) return notFound(c);
+			const bytes = await objectStore.readObject(row.objectKey);
+			if (bytes === undefined) return notFound(c);
+			return new Response(Uint8Array.from(bytes), {
+				status: 200,
+				headers: artifactResponseHeaders(row.name, row.mediaType),
+			});
+		}),
+	);
+
+	mount(
+		app,
+		webApi.acceptArtifact,
+		withBody(
+			seated,
+			AcceptArtifactRequest,
+			async (c, body, { room, member }) => {
+				const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
+				if (!artifactId.success) return notFound(c);
+				const outcome = await room.transaction(async () => {
+					const decision = acceptArtifact(
+						room.state(),
+						member,
+						artifactId.data,
+						body.note,
+					);
+					if (!decision.ok) return decision;
+					await room.append(decision.events);
+					const accepted = decision.events[0];
+					if (accepted?.kind !== "artifact.accepted") {
+						return {
+							ok: false as const,
+							rejection: { kind: "artifact_not_found" as const },
+						};
+					}
+					return {
+						ok: true as const,
+						artifactId: accepted.artifactId,
+						lineageKey: accepted.lineageKey,
+						strategy: accepted.strategy,
+					};
+				});
+				if (!outcome.ok) return refuse(c, outcome.rejection);
+				return c.json(
+					{
+						artifactId: outcome.artifactId,
+						lineageKey: outcome.lineageKey,
+						strategy: outcome.strategy,
+					} satisfies AcceptedArtifactResponse,
+					200,
+				);
+			},
+		),
+	);
+
+	mount(
+		app,
+		webApi.updateWorkspacePolicy,
+		withBody(
+			seated,
+			UpdateWorkspacePolicyRequest,
+			async (c, body, { room }) => {
+				const workspaceId = WorkspaceId.safeParse(c.req.param("workspaceId"));
+				if (!workspaceId.success) return notFound(c);
+				const outcome = await room.transaction(async () => {
+					const existing = await store.workspace(workspaceId.data);
+					if (
+						existing === undefined ||
+						existing.deliveryId !== room.delivery.id
+					) {
+						return {
+							ok: false as const,
+							rejection: { kind: "workspace_not_found" as const },
+						};
+					}
+					const updated = await store.updateWorkspacePolicy({
+						id: existing.id,
+						syncMode: body.syncMode,
+						updatedAt: new Date().toISOString(),
+					});
+					if (updated === undefined) {
+						return {
+							ok: false as const,
+							rejection: { kind: "workspace_not_found" as const },
+						};
+					}
+					if (room.state().workspaces.has(existing.id)) {
+						const decision = updateWorkspacePolicy(
+							room.state(),
+							existing.id,
+							body.syncMode,
+						);
+						if (!decision.ok) return decision;
+						await room.append(decision.events);
+					} else {
+						await room.append([
+							{
+								kind: "workspace.updated",
+								workspaceId: updated.id,
+								memberId: updated.memberId,
+								backing: updated.backing,
+								syncMode: updated.syncMode,
+								remoteRevision: updated.remoteRevision,
+								lastSyncedAt: updated.lastSyncedAt,
+							},
+						]);
+					}
+					return {
+						ok: true as const,
+						workspaceId: updated.id,
+						syncMode: updated.syncMode,
+					};
+				});
+				if (!outcome.ok) return refuse(c, outcome.rejection);
+				return c.json(
+					{
+						workspaceId: outcome.workspaceId,
+						syncMode: outcome.syncMode,
+					} satisfies WorkspacePolicyResponse,
+					200,
+				);
+			},
+		),
+	);
+
+	mount(
+		app,
+		webApi.syncWorkspace,
+		withBody(
+			seated,
+			RequestWorkspaceSyncRequest,
+			async (c, body, { room, member }) => {
+				const workspaceId = WorkspaceId.safeParse(c.req.param("workspaceId"));
+				if (!workspaceId.success) return notFound(c);
+				const workspace = await store.workspace(workspaceId.data);
+				if (
+					workspace === undefined ||
+					workspace.deliveryId !== room.delivery.id
+				) {
+					return notFound(c);
+				}
+				const syncId = newId.workspaceSync();
+				const nowIso = new Date().toISOString();
+				if (workspace.hostKind === "server") {
+					const executionWs = executionWorkspace({
+						id: workspace.id,
+						rootPath: serverWorkspaceRoot(dataDir, workspace.id),
+					});
+					let current = workspace;
+					if (body.direction === "pull" || body.direction === "both") {
+						await pullServerWorkspace({
+							store,
+							objectStore,
+							workspace: current,
+							executionWs,
+						});
+					}
+					if (body.direction === "push" || body.direction === "both") {
+						const pushed = await publishOutboxAndPushServerWorkspace({
+							store,
+							objectStore,
+							append: (events) => room.append(events),
+							workspace: current,
+							executionWs,
+							agentId: current.memberId,
+							runId: null,
+							publishOutbox: true,
+							pushDesk: true,
+							forceCommit: true,
+							nowIso,
+						});
+						current = pushed.workspace;
+					} else {
+						await room.append([
+							{
+								kind: "workspace.updated",
+								workspaceId: current.id,
+								memberId: current.memberId,
+								backing: current.backing,
+								syncMode: current.syncMode,
+								remoteRevision: current.remoteRevision,
+								lastSyncedAt: nowIso,
+							},
+						]);
+					}
+					return c.json(
+						{
+							syncId,
+							status: "completed",
+							remoteRevision: current.remoteRevision,
+						} satisfies WorkspaceSyncResponse,
+						200,
+					);
+				}
+				if (workspace.machineId === null) return notFound(c);
+				await store.enqueueWorkspaceSync({
+					id: syncId,
+					workspaceId: workspace.id,
+					deliveryId: room.delivery.id,
+					machineId: workspace.machineId,
+					direction: body.direction,
+					requestedBy: member.id,
+					createdAt: nowIso,
+				});
+				await eventStream.publishControl({
+					kind: "run.wakeup",
+					hostKind: "machine",
+					machineId: workspace.machineId,
+				});
+				return c.json(
+					{
+						syncId,
+						status: "queued",
+					} satisfies WorkspaceSyncResponse,
+					202,
+				);
+			},
+		),
+	);
+
+	// --- Machine workspace & artifact routes ---
+
+	mount(
+		app,
+		machineApi.workspaceManifest,
+		ownedWorkspace(async (c, _machine, workspace) =>
+			c.json({
+				workspaceId: workspace.id,
+				revision: workspace.remoteRevision,
+				files: [...workspace.manifest],
+				updatedAt: workspace.updatedAt,
+			} satisfies WorkspaceManifest),
+		),
+	);
+
+	mount(
+		app,
+		machineApi.commitWorkspaceManifest,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const body = await parseBody(c, CommitWorkspaceManifestRequest);
+			if (!body.ok) return body.response;
+			const totalBytes = body.value.files.reduce(
+				(sum, file) => sum + file.bytes,
+				0,
+			);
+			if (totalBytes > artifactLimits.maxWorkspaceTotalBytes) {
+				return fail(
+					c,
+					413,
+					"invalid_request",
+					"Workspace total size exceeds limit.",
+				);
+			}
+			const committed = await store.commitWorkspaceManifest({
+				id: workspace.id,
+				expectedRevision: body.value.expectedRevision,
+				files: body.value.files,
+				syncedAt: new Date().toISOString(),
+			});
+			if (!committed.ok) {
+				if (committed.kind === "not-found") return notFound(c);
+				return fail(
+					c,
+					409,
+					"invalid_request",
+					`Workspace manifest conflict: expected revision ${body.value.expectedRevision}, current revision is ${committed.currentRevision ?? 0}.`,
+				);
+			}
+			const updated = committed.workspace;
+			await rooms.withRoom(updated.deliveryId, (room) =>
+				room.append([
+					{
+						kind: "workspace.updated",
+						workspaceId: updated.id,
+						memberId: updated.memberId,
+						backing: updated.backing,
+						syncMode: updated.syncMode,
+						remoteRevision: updated.remoteRevision,
+						lastSyncedAt: updated.lastSyncedAt,
+					},
+				]),
+			);
+			return c.json({
+				workspaceId: updated.id,
+				revision: updated.remoteRevision,
+				files: [...updated.manifest],
+				updatedAt: updated.updatedAt,
+			} satisfies WorkspaceManifest);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.downloadWorkspaceBlob,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const sha256 = Sha256.safeParse(c.req.param("sha256"));
+			if (!sha256.success) return notFound(c);
+			const bytes = await objectStore.readObject(
+				objectStore.workspaceBlobKey(workspace.id, sha256.data),
+			);
+			if (bytes === undefined) return notFound(c);
+			return new Response(Uint8Array.from(bytes), {
+				status: 200,
+				headers: {
+					"content-type": "application/octet-stream",
+					"x-content-type-options": "nosniff",
+					"cache-control": "private",
+				},
+			});
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.uploadWorkspaceBlob,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const sha256 = Sha256.safeParse(c.req.param("sha256"));
+			if (!sha256.success) return notFound(c);
+			const bytes = new Uint8Array(await c.req.arrayBuffer());
+			if (bytes.byteLength > artifactLimits.maxBytes) {
+				return fail(
+					c,
+					413,
+					"invalid_request",
+					"Workspace blob exceeds the 100 MB size limit.",
+				);
+			}
+			const actual = createHash("sha256").update(bytes).digest("hex");
+			if (actual !== sha256.data) {
+				return fail(
+					c,
+					400,
+					"invalid_request",
+					"Uploaded blob SHA-256 does not match the path parameter.",
+				);
+			}
+			await objectStore.putObject(
+				objectStore.workspaceBlobKey(workspace.id, sha256.data),
+				bytes,
+				"application/octet-stream",
+			);
+			return c.json(
+				{
+					sha256: sha256.data,
+					bytes: bytes.byteLength,
+				} satisfies UploadedWorkspaceBlob,
+				200,
+			);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.workspaceArtifacts,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const rows = await store.latestRoomArtifacts(workspace.deliveryId);
+			return c.json({
+				artifacts: rows.map(artifactRowToJobInput),
+			} satisfies JobArtifactList);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.downloadWorkspaceArtifact,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
+			if (!artifactId.success) return notFound(c);
+			const row = await store.roomArtifact(
+				workspace.deliveryId,
+				artifactId.data,
+			);
+			if (row === undefined) return notFound(c);
+			const bytes = await objectStore.readObject(row.objectKey);
+			if (bytes === undefined) return notFound(c);
+			return new Response(Uint8Array.from(bytes), {
+				status: 200,
+				headers: artifactResponseHeaders(row.name, row.mediaType),
+			});
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.publishWorkspaceArtifact,
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const rawRun = c.req.header(artifactRunHeader);
+			let runId: RunId | null = null;
+			if (rawRun !== undefined && rawRun.trim() !== "") {
+				const parsedRun = RunId.safeParse(rawRun.trim());
+				if (!parsedRun.success) {
+					return fail(c, 400, "invalid_request", "Invalid run id header.");
+				}
+				runId = parsedRun.data;
+			}
+			const name = ArtifactName.parse(
+				artifactNameFromHeader(c.req.header(artifactNameHeader)),
+			);
+			const mediaType = mediaTypeFromHeader(c.req.header("content-type"));
+			const summary = summaryFromHeader(c.req.header(artifactSummaryHeader));
+			const bytes = new Uint8Array(await c.req.arrayBuffer());
+			if (bytes.byteLength > artifactLimits.maxBytes) {
+				return fail(
+					c,
+					413,
+					"invalid_request",
+					"Artifact exceeds the 100 MB size limit.",
+				);
+			}
+			const artifact = await publishRoomArtifact({
+				store,
+				objectStore,
+				append: (events) =>
+					rooms.withRoom(workspace.deliveryId, (room) => room.append(events)),
+				deliveryId: workspace.deliveryId,
+				name,
+				mediaType,
+				bytes,
+				createdBy: workspace.memberId,
+				runId,
+				workspaceId: workspace.id,
+				summary,
+				nowIso: new Date().toISOString(),
+			});
+			return c.json({ artifact } satisfies PublishedWorkspaceArtifact, 201);
+		}),
+	);
+
+	mount(
+		app,
+		machineApi.completeWorkspaceSync,
+		authenticatedMachine(async (c, machine) => {
+			const syncId = WorkspaceSyncId.safeParse(c.req.param("syncId"));
+			if (!syncId.success) return notFound(c);
+			const body = await parseBody(c, CompleteWorkspaceSyncRequest);
+			if (!body.ok) return body.response;
+			const nowIso = new Date().toISOString();
+			const completed = await store.completeWorkspaceSync({
+				syncId: syncId.data,
+				machineId: machine.id,
+				ok: body.value.ok,
+				error: body.value.ok ? undefined : body.value.error,
+				updatedAt: nowIso,
+			});
+			if (completed === undefined) return notFound(c);
+			if (body.value.ok) {
+				const reportedRevision = body.value.remoteRevision;
+				const workspace = await store.workspace(completed.workspaceId);
+				if (workspace !== undefined) {
+					await rooms.withRoom(workspace.deliveryId, (room) =>
+						room.append([
+							{
+								kind: "workspace.updated",
+								workspaceId: workspace.id,
+								memberId: workspace.memberId,
+								backing: workspace.backing,
+								syncMode: workspace.syncMode,
+								remoteRevision: reportedRevision ?? workspace.remoteRevision,
+								lastSyncedAt: nowIso,
+							},
+						]),
+					);
+				}
+			}
+			return c.body(null, 204);
+		}),
+	);
+};
