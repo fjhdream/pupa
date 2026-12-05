@@ -1,11 +1,13 @@
 import { ApiError, type ApiErrorCode } from "@pupa/contract/errors.ts";
 import type {
+	ArtifactId,
 	DeliveryId,
 	ImageId,
 	MachineId,
 	OrgId,
 	RunId,
 	UserId,
+	WorkspaceId,
 } from "@pupa/contract/ids.ts";
 import {
 	ImageMediaType,
@@ -22,6 +24,12 @@ import {
 } from "@pupa/contract/route.ts";
 import { contractHeader, contractVersion } from "@pupa/contract/version.ts";
 import { type InviteToken, webApi } from "@pupa/contract/web-api.ts";
+import {
+	artifactNameHeader,
+	artifactSummaryHeader,
+	type SyncDirection,
+	type SyncMode,
+} from "@pupa/contract/workspaces.ts";
 import { z } from "zod";
 
 const UnknownApiError = z.object({
@@ -87,7 +95,7 @@ const announceOutdated = () => {
 const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
-	write?: { method: "POST" | "DELETE"; body?: unknown },
+	write?: { method: "POST" | "PUT" | "DELETE"; body?: unknown },
 ): Promise<Result<T>> => {
 	let response: Response;
 	try {
@@ -363,6 +371,54 @@ const uploadImage = async (
 	return { ok: false, error: { kind: "api", ...failure.data.error } };
 };
 
+const uploadArtifact = async (
+	id: DeliveryId,
+	file: File,
+	summary?: string,
+	signal?: AbortSignal,
+): Promise<Result<ReplyOf<typeof webApi.uploadArtifact>>> => {
+	const headers: Record<string, string> = {
+		...versioned,
+		"content-type": file.type || "application/octet-stream",
+		[artifactNameHeader]: encodeURIComponent(file.name),
+	};
+	const trimmedSummary = summary?.trim();
+	if (trimmedSummary !== undefined && trimmedSummary !== "") {
+		headers[artifactSummaryHeader] = encodeURIComponent(trimmedSummary);
+	}
+	let response: Response;
+	try {
+		response = await fetch(fillPattern(webApi.uploadArtifact.pattern, { id }), {
+			method: "POST",
+			headers,
+			body: file,
+			signal,
+		});
+	} catch {
+		return { ok: false, error: { kind: "network" } };
+	}
+	const payload = await readBody(response).catch(() => undefined);
+	if (response.ok) {
+		const parsed = webApi.uploadArtifact.reply.safeParse(payload);
+		return parsed.success
+			? { ok: true, value: parsed.data }
+			: { ok: false, error: { kind: "unexpected", status: response.status } };
+	}
+	const failure = ApiError.safeParse(payload);
+	if (!failure.success) {
+		const other = UnknownApiError.safeParse(payload);
+		return {
+			ok: false,
+			error: other.success
+				? { kind: "unrecognized", message: other.data.error.message }
+				: { kind: "unexpected", status: response.status },
+		};
+	}
+	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+	if (failure.data.error.code === "client_outdated") announceOutdated();
+	return { ok: false, error: { kind: "api", ...failure.data.error } };
+};
+
 export const api = {
 	session: () => call(webApi.session),
 	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
@@ -398,6 +454,34 @@ export const api = {
 		uploadImage(id, file, signal),
 	deleteImage: (id: DeliveryId, imageId: ImageId) =>
 		call(webApi.deleteImage, { params: { id, imageId } }),
+	uploadArtifact: (
+		id: DeliveryId,
+		file: File,
+		summary?: string,
+		signal?: AbortSignal,
+	) => uploadArtifact(id, file, summary, signal),
+	artifactUrl: (id: DeliveryId, artifactId: ArtifactId) =>
+		fillPattern(webApi.downloadArtifact.pattern, { id, artifactId }),
+	acceptArtifact: (
+		id: DeliveryId,
+		artifactId: ArtifactId,
+		body?: { note?: string },
+	) =>
+		call(webApi.acceptArtifact, {
+			params: { id, artifactId },
+			body: body ?? {},
+		}),
+	updateWorkspacePolicy: (
+		id: DeliveryId,
+		workspaceId: WorkspaceId,
+		body: { syncMode: SyncMode },
+	) =>
+		call(webApi.updateWorkspacePolicy, { params: { id, workspaceId }, body }),
+	syncWorkspace: (
+		id: DeliveryId,
+		workspaceId: WorkspaceId,
+		body: { direction: SyncDirection },
+	) => call(webApi.syncWorkspace, { params: { id, workspaceId }, body }),
 	patchContext: (id: DeliveryId, body: BodyOf<typeof webApi.patchContext>) =>
 		call(webApi.patchContext, { params: { id }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
@@ -454,8 +538,8 @@ const apiErrorText = {
 	handle_taken: "这个提及名已被本交付的成员占用。",
 	invite_not_usable: "这个邀请已经不能用了。",
 	program_not_ready: "这台机器上的程序还不能用。",
-	workspace_not_a_directory:
-		"找不到这个目录。请填写一个已存在目录的绝对路径，或留空。",
+	mount_unavailable:
+		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
 	forbidden_origin:
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
 	stale_context:

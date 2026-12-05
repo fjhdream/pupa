@@ -651,6 +651,12 @@ const summarize = (event: TimelineEvent) => {
 			return `${event.machineName} ${event.cause} ${event.runIds.length}`;
 		case "context.patched":
 			return `${event.patches.length} field patch(es) by ${event.authorId}`;
+		case "artifact.published":
+			return `${event.artifact.id} ${event.artifact.name} v${event.artifact.version}`;
+		case "artifact.accepted":
+			return `${event.artifactId} ${event.lineageKey} (${event.strategy})`;
+		case "workspace.updated":
+			return `${event.workspaceId} ${event.syncMode}`;
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;

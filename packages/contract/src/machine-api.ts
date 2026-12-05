@@ -9,10 +9,14 @@ import {
 	RunStep,
 } from "./events.ts";
 import {
+	ArtifactId,
+	DeliveryId,
 	ImageId,
 	MachineConnectionId,
+	MachineToken,
 	RunId,
-	WorkspaceProbeId,
+	WorkspaceId,
+	WorkspaceSyncId,
 } from "./ids.ts";
 import { imageLimits, MessageImage } from "./images.ts";
 import {
@@ -25,6 +29,7 @@ import {
 	codexPermissionsDefault,
 	cursorPermissionsDefault,
 } from "./permissions.ts";
+import { antigravityNotInstalled } from "./programs.ts";
 import { pathOf, route } from "./route.ts";
 import {
 	AntigravityThinking,
@@ -32,19 +37,20 @@ import {
 	CodexThinking,
 	CursorThinking,
 } from "./thinking.ts";
+import {
+	ArtifactName,
+	artifactLimits,
+	MachineMount,
+	RoomArtifact,
+	Sha256,
+	SyncDirection,
+	SyncMode,
+	WorkspaceBacking,
+	WorkspaceFileEntry,
+	WorkspaceManifest,
+} from "./workspaces.ts";
 
-export const antigravityNotInstalled = (): ProgramProbe => ({
-	installed: false,
-	loggedIn: false,
-	problem: "missing",
-	hint: "没有安装 Antigravity CLI。请先安装 Antigravity CLI（命令 agy），然后重新连接这台机器。",
-});
-
-export const MachineToken = z
-	.string()
-	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
-	.brand<"MachineToken">();
-export type MachineToken = z.infer<typeof MachineToken>;
+export { antigravityNotInstalled, MachineToken };
 
 export const ProgramProbe = z
 	.object({
@@ -62,6 +68,8 @@ export const ProgramProbe = z
 export type ProgramProbe = z.infer<typeof ProgramProbe>;
 
 export const machineConnectionHeader = "x-pupa-connection";
+export const machineRunEpochHeader = "x-pupa-run-epoch";
+export const machineIdempotencyKeyHeader = "x-pupa-idempotency-key";
 
 export const MachineProgramsReport = z.object({
 	connectionId: MachineConnectionId,
@@ -75,11 +83,41 @@ export const MachineProgramsReport = z.object({
 });
 export type MachineProgramsReport = z.infer<typeof MachineProgramsReport>;
 
+export const JobArtifactInput = z.object({
+	id: ArtifactId,
+	lineageKey: ArtifactName,
+	name: ArtifactName,
+	version: z.number().int().positive(),
+	mediaType: z.string().trim().min(1).max(160),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	sha256: Sha256,
+	downloadUrl: z.string().min(1).optional(),
+});
+export type JobArtifactInput = z.infer<typeof JobArtifactInput>;
+
+export const JobArtifactList = z.object({
+	artifacts: z.array(JobArtifactInput),
+});
+export type JobArtifactList = z.infer<typeof JobArtifactList>;
+
+export const inlineJobArtifactsLimit = 200;
+
+export const MachineJobWorkspace = z.object({
+	id: WorkspaceId,
+	backing: WorkspaceBacking,
+	syncMode: SyncMode,
+	pullBeforeRun: z.boolean(),
+	pushAfterRun: z.boolean(),
+	remoteRevision: z.number().int().nonnegative(),
+	artifacts: z.array(JobArtifactInput).max(inlineJobArtifactsLimit).default([]),
+});
+export type MachineJobWorkspace = z.infer<typeof MachineJobWorkspace>;
+
 export const MachineJob = z.object({
 	runId: RunId,
 	prompt: z.string(),
 	systemPrompt: z.string(),
-	workspaceDir: z.string().min(1),
+	workspace: MachineJobWorkspace,
 	agent: z.discriminatedUnion("runner", [
 		z.object({
 			runner: z.literal("claude-code"),
@@ -175,6 +213,7 @@ export const MachineHeartbeatRequest = z.object({
 	register: z.boolean().optional(),
 	contractVersion: z.string().min(1).optional(),
 	programs: MachineProgramsReport.shape.programs.optional(),
+	mounts: z.array(MachineMount).max(32).optional(),
 	runs: z.array(MachineRunReport).max(64).default([]),
 });
 export type MachineHeartbeatRequest = z.infer<typeof MachineHeartbeatRequest>;
@@ -195,39 +234,57 @@ export const MachinePullRequest = z.object({
 });
 export type MachinePullRequest = z.infer<typeof MachinePullRequest>;
 
-// Since machine contract 1.11.0. The server asks a connected computer
-// whether an absolute path is a directory there.
-export const WorkspaceProbeOffer = z.object({
-	id: WorkspaceProbeId,
-	path: z.string().min(1).max(4096),
+export const MachineSyncTask = z.object({
+	syncId: WorkspaceSyncId,
+	workspaceId: WorkspaceId,
+	deliveryId: DeliveryId,
+	backing: WorkspaceBacking,
+	direction: SyncDirection,
+	remoteRevision: z.number().int().nonnegative(),
+	artifacts: z.array(JobArtifactInput).max(inlineJobArtifactsLimit).default([]),
 });
-export type WorkspaceProbeOffer = z.infer<typeof WorkspaceProbeOffer>;
+export type MachineSyncTask = z.infer<typeof MachineSyncTask>;
 
-export const WorkspaceProbeWait = z.object({
-	waitMs: z.int().min(0).max(30_000).default(0),
+export const CommitWorkspaceManifestRequest = z.object({
+	expectedRevision: z.number().int().nonnegative(),
+	files: z.array(WorkspaceFileEntry).max(artifactLimits.maxWorkspaceFiles),
 });
-export type WorkspaceProbeWait = z.infer<typeof WorkspaceProbeWait>;
+export type CommitWorkspaceManifestRequest = z.infer<
+	typeof CommitWorkspaceManifestRequest
+>;
 
-export const WorkspaceProbeWaitReply = z.object({
-	probe: WorkspaceProbeOffer.nullable(),
+export const CompleteWorkspaceSyncRequest = z.discriminatedUnion("ok", [
+	z.object({
+		ok: z.literal(true),
+		remoteRevision: z.number().int().nonnegative().optional(),
+	}),
+	z.object({
+		ok: z.literal(false),
+		error: z.string().trim().min(1).max(400),
+	}),
+]);
+export type CompleteWorkspaceSyncRequest = z.infer<
+	typeof CompleteWorkspaceSyncRequest
+>;
+
+export const PublishedWorkspaceArtifact = z.object({
+	artifact: RoomArtifact,
 });
-export type WorkspaceProbeWaitReply = z.infer<typeof WorkspaceProbeWaitReply>;
+export type PublishedWorkspaceArtifact = z.infer<
+	typeof PublishedWorkspaceArtifact
+>;
 
-export const WorkspaceProbeReport = z
-	.object({
-		found: z.boolean(),
-		path: z.string().min(1).max(4096).nullable(),
-	})
-	.refine(
-		(report) => report.found === (report.path !== null),
-		"found is true only together with the directory's real path",
-	);
-export type WorkspaceProbeReport = z.infer<typeof WorkspaceProbeReport>;
+export const UploadedWorkspaceBlob = z.object({
+	sha256: Sha256,
+	bytes: z.number().int().nonnegative(),
+});
+export type UploadedWorkspaceBlob = z.infer<typeof UploadedWorkspaceBlob>;
 
 export const MachinePullResponse = z.object({
 	replaced: z.boolean(),
 	jobs: z.array(MachineJob),
 	abortRunIds: z.array(RunId),
+	syncTasks: z.array(MachineSyncTask).default([]),
 });
 export type MachinePullResponse = z.infer<typeof MachinePullResponse>;
 
@@ -294,19 +351,60 @@ export const machineApi = {
 		access: "machine",
 		params: z.object({ runId: RunId, imageId: ImageId }),
 	}),
-	workspaceProbes: route({
-		method: "POST",
-		pattern: "/api/machine/workspace-probes",
+	workspaceManifest: route({
+		method: "GET",
+		pattern: "/api/machine/workspaces/:workspaceId/manifest",
 		access: "machine",
-		body: WorkspaceProbeWait,
-		reply: WorkspaceProbeWaitReply,
+		params: z.object({ workspaceId: WorkspaceId }),
+		reply: WorkspaceManifest,
 	}),
-	workspaceProbeReport: route({
+	commitWorkspaceManifest: route({
 		method: "POST",
-		pattern: "/api/machine/workspace-probes/:id",
+		pattern: "/api/machine/workspaces/:workspaceId/manifest",
 		access: "machine",
-		params: z.object({ id: WorkspaceProbeId }),
-		body: WorkspaceProbeReport,
+		params: z.object({ workspaceId: WorkspaceId }),
+		body: CommitWorkspaceManifestRequest,
+		reply: WorkspaceManifest,
+	}),
+	downloadWorkspaceBlob: route({
+		method: "GET",
+		pattern: "/api/machine/workspaces/:workspaceId/blobs/:sha256",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, sha256: Sha256 }),
+	}),
+	uploadWorkspaceBlob: route({
+		method: "PUT",
+		pattern: "/api/machine/workspaces/:workspaceId/blobs/:sha256",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, sha256: Sha256 }),
+		reply: UploadedWorkspaceBlob,
+	}),
+	workspaceArtifacts: route({
+		method: "GET",
+		pattern: "/api/machine/workspaces/:workspaceId/artifacts",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId }),
+		reply: JobArtifactList,
+	}),
+	downloadWorkspaceArtifact: route({
+		method: "GET",
+		pattern: "/api/machine/workspaces/:workspaceId/artifacts/:artifactId",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, artifactId: ArtifactId }),
+	}),
+	publishWorkspaceArtifact: route({
+		method: "POST",
+		pattern: "/api/machine/workspaces/:workspaceId/artifacts",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId }),
+		reply: PublishedWorkspaceArtifact,
+	}),
+	completeWorkspaceSync: route({
+		method: "POST",
+		pattern: "/api/machine/workspace-syncs/:syncId/complete",
+		access: "machine",
+		params: z.object({ syncId: WorkspaceSyncId }),
+		body: CompleteWorkspaceSyncRequest,
 	}),
 } as const;
 
@@ -322,7 +420,23 @@ export const machinePaths = {
 	result: (runId: RunId) => pathOf(machineApi.result, { runId }),
 	jobImage: (runId: RunId, imageId: ImageId) =>
 		pathOf(machineApi.jobImage, { runId, imageId }),
-	workspaceProbes: pathOf(machineApi.workspaceProbes),
-	workspaceProbeReport: (id: WorkspaceProbeId) =>
-		pathOf(machineApi.workspaceProbeReport, { id }),
+	workspaceManifest: (workspaceId: WorkspaceId) =>
+		pathOf(machineApi.workspaceManifest, { workspaceId }),
+	commitWorkspaceManifest: (workspaceId: WorkspaceId) =>
+		pathOf(machineApi.commitWorkspaceManifest, { workspaceId }),
+	downloadWorkspaceBlob: (workspaceId: WorkspaceId, sha256: Sha256) =>
+		pathOf(machineApi.downloadWorkspaceBlob, { workspaceId, sha256 }),
+	uploadWorkspaceBlob: (workspaceId: WorkspaceId, sha256: Sha256) =>
+		pathOf(machineApi.uploadWorkspaceBlob, { workspaceId, sha256 }),
+	workspaceArtifacts: (workspaceId: WorkspaceId) =>
+		pathOf(machineApi.workspaceArtifacts, { workspaceId }),
+	downloadWorkspaceArtifact: (
+		workspaceId: WorkspaceId,
+		artifactId: ArtifactId,
+	) =>
+		pathOf(machineApi.downloadWorkspaceArtifact, { workspaceId, artifactId }),
+	publishWorkspaceArtifact: (workspaceId: WorkspaceId) =>
+		pathOf(machineApi.publishWorkspaceArtifact, { workspaceId }),
+	completeWorkspaceSync: (syncId: WorkspaceSyncId) =>
+		pathOf(machineApi.completeWorkspaceSync, { syncId }),
 } as const;

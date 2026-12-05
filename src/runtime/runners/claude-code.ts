@@ -1,5 +1,6 @@
 import {
 	cpSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
@@ -41,7 +42,6 @@ import {
 	type Isolation,
 	prepareScratchDir,
 	sandboxFor,
-	scratchDirFor,
 } from "./confine.ts";
 import { projectNotes } from "./project-notes.ts";
 
@@ -217,6 +217,7 @@ const childEnvironment = (
 const sessionSettings = (
 	sandbox: ReturnType<typeof sandboxFor>,
 	workspace: string,
+	scratchDir: string,
 	privateDir: string | undefined,
 	env: NodeJS.ProcessEnv,
 	allowOutside: boolean,
@@ -225,6 +226,7 @@ const sessionSettings = (
 	const interpreter = selectHookExecutable({
 		execPath: process.execPath,
 		workspace,
+		scratchDir,
 		env,
 		runtimeDir: confineRuntimeDir(),
 		electron: process.versions.electron !== undefined,
@@ -259,7 +261,7 @@ const sessionSettings = (
 								workspace,
 								electron: interpreter.electron,
 								env,
-								blocked: blockedLaunchRoots(workspace),
+								blocked: blockedLaunchRoots(workspace, scratchDir),
 								allowOutside,
 							}),
 							onFailure: "block",
@@ -327,14 +329,60 @@ const claudeArgs = (
 		: ["--append-system-prompt-file", appendFile]),
 ];
 
+const resolveWorkspaceScratch = (
+	workspace: string,
+	rawRoot: string,
+	rawScratch: string,
+): string => {
+	const withinRoot =
+		rawScratch === rawRoot ||
+		rawScratch.startsWith(rawRoot.endsWith(sep) ? rawRoot : `${rawRoot}${sep}`);
+	if (!withinRoot) {
+		prepareScratchDir(rawScratch);
+		return realpathSync.native(rawScratch);
+	}
+	const rel = relative(rawRoot, rawScratch);
+	const segments = rel === "" ? [] : rel.split(sep);
+	let current = workspace;
+	for (const segment of segments) {
+		current = join(current, segment);
+		try {
+			if (lstatSync(current).isSymbolicLink()) {
+				throw new Error(`Scratch directory cannot be a symlink: ${current}`);
+			}
+		} catch (error) {
+			if (
+				!(error instanceof Error && "code" in error && error.code === "ENOENT")
+			) {
+				throw error;
+			}
+		}
+	}
+	prepareScratchDir(current);
+	const realScratch = realpathSync.native(current);
+	if (
+		realScratch !== workspace &&
+		!realScratch.startsWith(
+			workspace.endsWith(sep) ? workspace : `${workspace}${sep}`,
+		)
+	) {
+		throw new Error("Scratch directory escaped the workspace root.");
+	}
+	return realScratch;
+};
+
 const prepareLaunch = (
 	request: RunRequest,
 	isolation: Isolation,
 	env: NodeJS.ProcessEnv,
 ) => {
-	const workspace = realpathSync.native(request.workspaceDir);
-	const scratchDir = scratchDirFor(workspace);
-	prepareScratchDir(scratchDir);
+	const rawRoot = resolve(request.workspace.rootPath);
+	const workspace = realpathSync.native(rawRoot);
+	const scratchDir = resolveWorkspaceScratch(
+		workspace,
+		rawRoot,
+		resolve(request.workspace.scratchDir),
+	);
 	const append = [request.systemPrompt, projectNotes(workspace)]
 		.filter((part) => part !== undefined && part !== "")
 		.join("\n\n");
@@ -359,7 +407,8 @@ const prepareLaunch = (
 			request.thinking?.runner === "claude-code" ? request.thinking : undefined;
 		const bypass = permissions.permissionMode === "bypassPermissions";
 		const sandbox = sandboxFor({
-			workspaceDir: workspace,
+			rootPath: workspace,
+			scratchDir,
 			home,
 			isolation,
 			env: agentEnvironment(env, scratchDir),
@@ -376,6 +425,7 @@ const prepareLaunch = (
 				sessionSettings(
 					sandbox,
 					workspace,
+					scratchDir,
 					privateDir,
 					env,
 					bypass,
@@ -395,6 +445,7 @@ const prepareLaunch = (
 				thinking?.effort ?? undefined,
 			),
 			cwd: workspace,
+			scratchDir,
 			input:
 				images.length === 0
 					? request.prompt
@@ -514,10 +565,12 @@ export async function* openAgentSession({
 						launch.env,
 						"Claude Code",
 						pathBase,
+						launch.scratchDir,
 					)
 				: undefined;
 		const executable = resolved?.command ?? command;
-		const blocked = resolved?.blocked ?? blockedLaunchRoots(launch.cwd);
+		const blocked =
+			resolved?.blocked ?? blockedLaunchRoots(launch.cwd, launch.scratchDir);
 		const childEnv =
 			resolved === undefined ? launch.env : withoutNodeStartup(resolved.env);
 		if (run === runCommand) {

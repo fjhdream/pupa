@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { hostname, networkInterfaces, userInfo } from "node:os";
 import { expect, type Page } from "@playwright/test";
 import type { DeliveryId } from "../packages/contract/src/ids.ts";
+import { versionHeaders } from "../packages/contract/src/version.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import { roomTitle, send, timeline } from "./room.ts";
@@ -63,7 +64,7 @@ export const statusUnderHost = (url: string, host: string) =>
 				hostname: target.hostname,
 				port: target.port,
 				path: paths.session,
-				headers: { host },
+				headers: { ...versionHeaders("web"), host },
 			},
 			(response) => {
 				response.resume();
@@ -107,19 +108,22 @@ export const statusFromPage = (
 	{ method, path, data }: { method: string; path: string; data?: object },
 ) =>
 	page.evaluate(
-		async ({ method, path, body }) =>
+		async ({ method, path, body, headers }) =>
 			(
 				await fetch(path, {
 					method,
-					...(body === undefined
-						? {}
-						: { body, headers: { "content-type": "application/json" } }),
+					headers,
+					...(body === undefined ? {} : { body }),
 				})
 			).status,
 		{
 			method,
 			path,
 			body: data === undefined ? undefined : JSON.stringify(data),
+			headers: {
+				...versionHeaders("web"),
+				...(data === undefined ? {} : { "content-type": "application/json" }),
+			},
 		},
 	);
 

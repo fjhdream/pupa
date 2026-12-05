@@ -11,8 +11,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { test } from "node:test";
+import { basename, delimiter, join } from "node:path";
+import { after, test } from "node:test";
 import { scratchDirFor } from "../runtime/runners/confine.ts";
 import {
 	ProbeAbortedError,
@@ -36,7 +36,7 @@ const scripted = (
 ): { run: ProbeCommand; calls: string[] } => {
 	const calls: string[] = [];
 	const run: ProbeCommand = async ({ command, args }) => {
-		const key = [command, ...args].join(" ");
+		const key = [basename(command), ...args].join(" ");
 		calls.push(key);
 		const outcome = answers[key];
 		if (outcome === undefined) {
@@ -46,6 +46,18 @@ const scripted = (
 	};
 	return { run, calls };
 };
+
+// Scripted tests exercise version/auth parsing hermetically while cursor
+// unconditionally resolves through lookupCursorCommand.
+const fakeCursorDir = mkdtempSync(join(tmp, "pupa-probe-cursor-"));
+const fakeAgentBin = join(fakeCursorDir, "agent");
+writeFileSync(fakeAgentBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+chmodSync(fakeAgentBin, 0o755);
+after(() => {
+	rmSync(fakeCursorDir, { recursive: true, force: true });
+});
+const cursorEnv = { env: { PATH: fakeCursorDir } };
+const emptyPathEnv = { env: { PATH: "" } };
 
 test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are reported separately", async () => {
 	const { run, calls } = scripted({
@@ -60,7 +72,11 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 		"agy --version": { kind: "missing" },
 	});
 
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 
 	assert.deepEqual(programs["claude-code"], {
 		installed: true,
@@ -92,7 +108,11 @@ test("login text is not enough when the status JSON says logged out", async () =
 		"agy --version": { kind: "missing" },
 	});
 
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 
 	assert.equal(programs["claude-code"].loggedIn, false);
 	assert.match(programs["claude-code"].hint ?? "", /还没登录/);
@@ -112,7 +132,11 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 		"agy --version": { kind: "missing" },
 	});
 
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 
 	assert.equal(programs["claude-code"].installed, true);
 	assert.equal(programs["claude-code"].loggedIn, false);
@@ -135,7 +159,11 @@ test("Cursor is ready when agent status says it is logged in", async () => {
 		"agy --version": { kind: "missing" },
 	});
 
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 
 	assert.deepEqual(
 		calls.filter((call) => call.startsWith("agent ")),
@@ -159,6 +187,7 @@ test("a Cursor status timeout stays not ready and does not ask to reconnect the 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		loggedOut.run,
+		cursorEnv,
 	);
 	assert.equal(programs.cursor.installed, true);
 	assert.equal(programs.cursor.loggedIn, false);
@@ -179,6 +208,7 @@ test("a Cursor status timeout stays not ready and does not ask to reconnect the 
 	const missed = await probePrograms(
 		new AbortController().signal,
 		versionHung.run,
+		cursorEnv,
 	);
 	assert.equal(missed.cursor.installed, false);
 	assert.equal(missed.cursor.problem, "timeout");
@@ -199,7 +229,11 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 		"agy --version": { kind: "missing" },
 	});
 
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 
 	assert.equal(programs["claude-code"].installed, false);
 	assert.match(programs["claude-code"].hint ?? "", /超时/);
@@ -244,7 +278,7 @@ test("the probe runs the claude outside the workspace, not one placed inside it"
 	};
 	try {
 		const programs = await probePrograms(new AbortController().signal, run, {
-			workspaceDir: workspace,
+			workspacesRoot: workspace,
 			env: { PATH: `${insideBin}${delimiter}${outside}` },
 		});
 		assert.equal(programs["claude-code"].loggedIn, true);
@@ -293,7 +327,7 @@ test("the probe skips a claude placed in the agent scratch directory", async () 
 	};
 	try {
 		const programs = await probePrograms(new AbortController().signal, run, {
-			workspaceDir: workspace,
+			workspacesRoot: workspace,
 			env: { PATH: `${scratchBin}${delimiter}${outside}` },
 		});
 		assert.equal(programs["claude-code"].loggedIn, true);
@@ -316,7 +350,11 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(0, "gemini-4-hydrogen\tGemini 4 Hydrogen\n"),
 	});
-	const programs = await probePrograms(new AbortController().signal, ready.run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		ready.run,
+		emptyPathEnv,
+	);
 	assert.deepEqual(programs.antigravity, {
 		installed: true,
 		loggedIn: true,
@@ -341,6 +379,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const loggedOut = await probePrograms(
 		new AbortController().signal,
 		signedOut.run,
+		emptyPathEnv,
 	);
 	assert.equal(loggedOut.antigravity.installed, true);
 	assert.equal(loggedOut.antigravity.loggedIn, false);
@@ -359,7 +398,11 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(1, "", "GEMINI_API_KEY is not set"),
 	});
-	const key = await probePrograms(new AbortController().signal, unsetKey.run);
+	const key = await probePrograms(
+		new AbortController().signal,
+		unsetKey.run,
+		emptyPathEnv,
+	);
 	assert.equal(key.antigravity.problem, "logged-out");
 	assert.equal((key.antigravity.hint ?? "").includes("GEMINI_API_KEY"), false);
 
@@ -370,7 +413,11 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(0, "no models here\n"),
 	});
-	const unknown = await probePrograms(new AbortController().signal, empty.run);
+	const unknown = await probePrograms(
+		new AbortController().signal,
+		empty.run,
+		emptyPathEnv,
+	);
 	assert.equal(unknown.antigravity.installed, true);
 	assert.equal(unknown.antigravity.loggedIn, false);
 	assert.equal(unknown.antigravity.problem, "login-unknown");
@@ -381,7 +428,11 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		"agent --version": { kind: "missing" },
 		"agy --version": { kind: "missing" },
 	});
-	const absent = await probePrograms(new AbortController().signal, missing.run);
+	const absent = await probePrograms(
+		new AbortController().signal,
+		missing.run,
+		emptyPathEnv,
+	);
 	assert.equal(absent.antigravity.installed, false);
 	assert.equal(absent.antigravity.problem, "missing");
 	assert.equal(absent.codex.problem, "missing");
@@ -401,7 +452,11 @@ test("Please sign in stays unknown for Codex and logs Antigravity out", async ()
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(1, "", "Please sign in to view available models"),
 	});
-	const programs = await probePrograms(new AbortController().signal, run);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		run,
+		cursorEnv,
+	);
 	assert.equal(programs.codex.problem, "login-unknown");
 	assert.equal(programs.antigravity.problem, "logged-out");
 });
@@ -440,7 +495,7 @@ exit 0`;
 			new AbortController().signal,
 			undefined,
 			{
-				workspaceDir: workspace,
+				workspacesRoot: workspace,
 				env: { PATH: `${grokBin}${delimiter}${localBin}` },
 			},
 		);
@@ -470,7 +525,7 @@ exit 0`,
 			new AbortController().signal,
 			undefined,
 			{
-				workspaceDir: workspace,
+				workspacesRoot: workspace,
 				env: { PATH: grokBin },
 			},
 		);
@@ -502,7 +557,7 @@ exit 0`,
 			new AbortController().signal,
 			undefined,
 			{
-				workspaceDir: workspace,
+				workspacesRoot: workspace,
 				env: { PATH: grokBin },
 			},
 		);
@@ -537,7 +592,7 @@ test("a logged-out cursor-agent tells the user to run cursor-agent login", async
 	};
 	try {
 		const programs = await probePrograms(new AbortController().signal, run, {
-			workspaceDir: workspace,
+			workspacesRoot: workspace,
 			env: { PATH: `${grokBin}${delimiter}${localBin}` },
 		});
 		assert.equal(programs.cursor.installed, true);
@@ -578,7 +633,7 @@ test("a cursor-agent status timeout names cursor-agent, not Grok's agent", async
 	};
 	try {
 		const programs = await probePrograms(new AbortController().signal, run, {
-			workspaceDir: workspace,
+			workspacesRoot: workspace,
 			env: { PATH: `${grokBin}${delimiter}${localBin}` },
 		});
 		assert.equal(programs.cursor.installed, true);
@@ -613,7 +668,7 @@ exit 0`,
 			new AbortController().signal,
 			undefined,
 			{
-				workspaceDir: workspace,
+				workspacesRoot: workspace,
 				env: { PATH: localBin },
 			},
 		);
@@ -621,6 +676,32 @@ exit 0`,
 		assert.equal(programs.cursor.hint, null);
 		assert.match(readLog(cursorLog), /status/);
 		assert.equal(readLog(cursorLog).includes(".grok"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Cursor skips Grok's agent even when workspacesRoot is omitted", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-no-root-"));
+	const grokBin = join(root, ".grok", "bin");
+	const grokLog = join(root, "grok.log");
+	shell(
+		join(grokBin, "agent"),
+		`printf '%s\\n' "$*" >> '${grokLog}'
+printf '%s\\n' 'Logged in as grok'
+exit 0`,
+	);
+	try {
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				env: { PATH: grokBin },
+			},
+		);
+		assert.equal(programs.cursor.installed, false);
+		assert.equal(programs.cursor.problem, "missing");
+		assert.equal(readLog(grokLog), "");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

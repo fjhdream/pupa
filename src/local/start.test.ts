@@ -45,7 +45,7 @@ const options = (dataDir: string) => ({
 		cursor: createScriptedRunner(),
 	},
 	probe: async () => readyReport(),
-	workspaceDir: join(dataDir, "Pupa"),
+	workspacesRoot: join(dataDir, "machine-workspaces"),
 	machineName: "这台电脑",
 	personName: "Ana",
 	log: createLogger(() => {}),

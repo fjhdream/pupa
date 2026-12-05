@@ -72,13 +72,19 @@ export const createGuard = (publicUrl: URL | undefined) => {
 			};
 		}
 		const mediaType = request.contentType?.split(";")[0]?.trim().toLowerCase();
-		const rawImage =
-			request.method === "POST" &&
-			/^\/api\/deliveries\/[^/]+\/images$/.test(request.path);
+		const rawBinaryWrite =
+			(request.method === "POST" &&
+				(/^\/api\/deliveries\/[^/]+\/images$/.test(request.path) ||
+					/^\/api\/deliveries\/[^/]+\/artifacts$/.test(request.path) ||
+					/^\/api\/machine\/workspaces\/[^/]+\/artifacts$/.test(
+						request.path,
+					))) ||
+			(request.method === "PUT" &&
+				/^\/api\/machine\/workspaces\/[^/]+\/blobs\/[^/]+$/.test(request.path));
 		if (
 			isApi &&
 			request.method !== "GET" &&
-			!rawImage &&
+			!rawBinaryWrite &&
 			mediaType !== "application/json"
 		) {
 			return {

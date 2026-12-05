@@ -9,11 +9,15 @@ import {
 // the machine program's ways of stopping into the outcomes the server's
 // local-computer link expects, so the server never imports this program.
 export const linkLocalMachine =
-	({ runners, probe }: Pick<MachineOptions, "runners" | "probe">) =>
+	({
+		runners,
+		probe,
+		mounts,
+	}: Pick<MachineOptions, "runners" | "probe" | "mounts">) =>
 	async (
 		link: Pick<
 			MachineOptions,
-			"serverUrl" | "token" | "workspaceDir" | "log" | "signal"
+			"serverUrl" | "token" | "workspacesRoot" | "log" | "signal"
 		>,
 	): Promise<"stopped" | "token-rejected" | "replaced"> => {
 		try {
@@ -21,6 +25,7 @@ export const linkLocalMachine =
 				...link,
 				runners,
 				...(probe === undefined ? {} : { probe }),
+				...(mounts === undefined ? {} : { mounts }),
 			});
 			return "stopped";
 		} catch (error) {

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
@@ -37,7 +36,7 @@ const local = (entryKey: EntryKey): ServerMode => {
 		entryKey,
 		computer: {
 			bindingDir: join(root, "machine"),
-			workspaceDir: join(root, "Pupa"),
+			workspacesRoot: join(root, "Pupa"),
 			machineName: "这台电脑",
 			connect: async () => "stopped",
 		},
@@ -57,6 +56,11 @@ const servedLocally = new Set<keyof typeof webApi>([
 	"completeImageUpload",
 	"image",
 	"deleteImage",
+	"uploadArtifact",
+	"downloadArtifact",
+	"acceptArtifact",
+	"updateWorkspacePolicy",
+	"syncWorkspace",
 	"patchContext",
 	"cancelRun",
 	"retryRun",
@@ -156,12 +160,9 @@ test("a local server answers 404 to every route only a shared server has", async
 	t.after(() => pupa.close());
 	const person = clientFor(pupa.app, sessionCookieOf(await enter(pupa, key)));
 	const user = await signedInUser(pupa, person.cookie ?? "");
-	const workspaceDir = tempDir();
 	const delivery = await createDelivery(person, {
 		title: "Ship the beta",
-		workspaceDir,
 	});
-	assert.equal(delivery.workspaceDir, realpathSync(workspaceDir));
 
 	const values = [delivery.id, user.id, defaultOrgId, `inv_${"a".repeat(43)}`];
 	const pathTo = (route: AnyRoute) =>
@@ -186,11 +187,12 @@ test("a local server answers 404 to every route only a shared server has", async
 	const answers: string[] = [];
 	for (const [name, route] of sharedOnly) {
 		const path = pathTo(route);
-		const response = await {
-			GET: () => person.get(path),
-			POST: () => person.post(path),
-			DELETE: () => person.delete(path),
-		}[route.method]();
+		const response =
+			route.method === "GET"
+				? await person.get(path)
+				: route.method === "DELETE"
+					? await person.delete(path)
+					: await person.post(path);
 		const reply = ApiError.safeParse(await response.json().catch(() => null));
 		answers.push(`${name} ${response.status} ${reply.data?.error.code}`);
 	}

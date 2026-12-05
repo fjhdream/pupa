@@ -1,5 +1,6 @@
 import type { Message, RunFailure } from "@pupa/contract/events.ts";
 import type {
+	ArtifactId,
 	MachineId,
 	MemberId,
 	MessageId,
@@ -41,6 +42,7 @@ export type FeedEntry =
 			continued: boolean;
 	  }
 	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] }
+	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
 	| {
 			kind: "recovery";
 			seq: number;
@@ -373,6 +375,15 @@ export const feedEntries = (
 					machineName: item.machineName,
 					runIds: item.runIds,
 					cause: item.cause,
+				});
+				previous = null;
+				break;
+			case "artifact":
+				entries.push({
+					kind: "artifact",
+					seq: item.seq,
+					at: item.at,
+					artifactId: item.artifactId,
 				});
 				previous = null;
 				break;

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -236,6 +242,19 @@ test("the confine hook denies a file tool outside the working directory and allo
 		});
 		assert.equal(allowed.status, 0);
 		assert.equal(allowed.stdout, "");
+
+		const inbox = join(workspace, "inbox");
+		mkdirSync(inbox, { recursive: true });
+		const inboxFile = join(inbox, "brief.md");
+		writeFileSync(inboxFile, "artifact");
+		const allowedInbox = runHook(workspace, {
+			hook_event_name: "PreToolUse",
+			tool_name: "Read",
+			tool_input: { file_path: inboxFile },
+			tool_use_id: "toolu_02b",
+		});
+		assert.equal(allowedInbox.status, 0);
+		assert.equal(allowedInbox.stdout, "");
 
 		const bash = runHook(workspace, {
 			hook_event_name: "PreToolUse",

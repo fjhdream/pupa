@@ -12,6 +12,7 @@ import {
 import {
 	contractHeader,
 	contractVersion,
+	version,
 } from "../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
@@ -221,7 +222,12 @@ test("a non-member and an unbound id cannot read an image, and delete follows th
 });
 
 test("images are refused for an old machine, a model without vision, and a machine that just disconnected", async (t) => {
-	const pupa = await startPupa({ limits: { disconnectGraceMs: 400 } });
+	const pupa = await startPupa({
+		limits: { disconnectGraceMs: 400 },
+		contract: {
+			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
+		},
+	});
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client);
@@ -252,7 +258,9 @@ test("images are refused for an old machine, a model without vision, and a machi
 	};
 
 	const old = await createMachine(ana.client, "旧电脑");
-	const closeOld = await openReadyMachine(pupa.app, old.token);
+	const closeOld = await openReadyMachine(pupa.app, old.token, {
+		contract: "1.5.0",
+	});
 	t.after(closeOld);
 	await addAgent(
 		ana.client,

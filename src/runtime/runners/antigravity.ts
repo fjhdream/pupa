@@ -191,16 +191,17 @@ export const createAntigravityRunner =
 				run === runCommand
 					? launchOutsideWorkspace(
 							command,
-							request.workspaceDir,
+							request.workspace.rootPath,
 							env ?? process.env,
 							"Antigravity CLI",
 							pathBase,
+							request.workspace.scratchDir,
 						)
 					: undefined;
 			outcome = await run({
 				command: launch?.command ?? command,
 				args: antigravityArgs(request),
-				cwd: request.workspaceDir,
+				cwd: request.workspace.rootPath,
 				input: taskText(request),
 				signal: request.signal,
 				env: launch?.env,

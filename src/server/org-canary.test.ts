@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
+	type ArtifactId,
 	type DeliveryId,
 	type ImageId,
 	type MachineId,
@@ -13,11 +14,13 @@ import {
 	type OrgId,
 	type RunId,
 	type UserId,
+	type WorkspaceId,
 } from "../../packages/contract/src/ids.ts";
 import { imageNameHeader } from "../../packages/contract/src/images.ts";
 import {
 	type MachineToken,
 	machineApi,
+	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import type { OrgRole } from "../../packages/contract/src/orgs.ts";
 import { readyReport } from "../../packages/contract/src/programs.ts";
@@ -37,10 +40,15 @@ import {
 	paths,
 	Session,
 	SignedUp,
+	UploadedArtifact,
 	UploadedImage,
 	User,
 	webApi,
 } from "../../packages/contract/src/web-api.ts";
+import {
+	artifactNameHeader,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { hashToken, newToken } from "./auth.ts";
@@ -81,6 +89,9 @@ const markerKinds = [
 	"machineName",
 	"imageName",
 	"imageBytes",
+	"artifactName",
+	"artifactBytes",
+	"workspaceBlob",
 	"freshEvent",
 ] as const;
 type MarkerKind = (typeof markerKinds)[number];
@@ -127,6 +138,9 @@ type Target = {
 	memberId: UserId;
 	machineId: MachineId;
 	imageId: ImageId;
+	artifactId: ArtifactId;
+	workspaceId: WorkspaceId;
+	blobSha: Sha256;
 	runIds: RunId[];
 };
 
@@ -159,7 +173,7 @@ type WebShot<R extends AnyRoute> = ParamsField<R> &
 	BodyField<R> & { freshSession?: true; raw?: Raw };
 
 type MachineShot<R extends AnyRoute> = ParamsField<R> &
-	BodyField<R> & { token: MachineToken };
+	BodyField<R> & { token: MachineToken; raw?: Raw };
 
 type WebName = keyof typeof webApi;
 type MachineName = keyof typeof machineApi;
@@ -179,6 +193,29 @@ const pngUpload = (): Raw => ({
 		[imageNameHeader]: encodeURIComponent(`${ink}.png`),
 	},
 });
+
+const inkBytes = Buffer.from(ink, "utf8");
+const inkSha = Sha256.parse(
+	createHash("sha256").update(inkBytes).digest("hex"),
+);
+
+const artifactUpload = (): Raw => ({
+	bytes: inkBytes,
+	headers: {
+		"content-type": "text/plain",
+		[artifactNameHeader]: encodeURIComponent(`${ink}.txt`),
+	},
+});
+
+const eachArtifact = (s: Sweep) =>
+	bothDeliveries(s).map((id) => ({
+		params: { id, artifactId: s.b.artifactId },
+	}));
+
+const eachWorkspace = (s: Sweep) =>
+	bothDeliveries(s).map((id) => ({
+		params: { id, workspaceId: s.b.workspaceId },
+	}));
 
 const webRecipes: {
 	[K in WebName]: (s: Sweep) => WebShot<(typeof webApi)[K]>[];
@@ -240,6 +277,22 @@ const webRecipes: {
 	completeImageUpload: eachImage,
 	image: eachImage,
 	deleteImage: eachImage,
+	uploadArtifact: (s) => [
+		{ params: { id: s.b.deliveryId }, raw: artifactUpload() },
+	],
+	downloadArtifact: eachArtifact,
+	acceptArtifact: (s) =>
+		eachArtifact(s).map(({ params }) => ({ params, body: { note: ink } })),
+	updateWorkspacePolicy: (s) =>
+		eachWorkspace(s).map(({ params }) => ({
+			params,
+			body: { syncMode: "auto" as const },
+		})),
+	syncWorkspace: (s) =>
+		eachWorkspace(s).map(({ params }) => ({
+			params,
+			body: { direction: "pull" as const },
+		})),
 	patchContext: (s) => [
 		{
 			params: { id: s.b.deliveryId },
@@ -368,13 +421,52 @@ const machineRecipes: {
 				params: { runId, imageId: s.b.imageId },
 			})),
 		),
-	workspaceProbes: (s) =>
-		s.machineTokens.map((token) => ({ token, body: { waitMs: 0 } })),
-	workspaceProbeReport: (s) =>
+	workspaceManifest: (s) =>
 		s.machineTokens.map((token) => ({
 			token,
-			params: { id: newId.workspaceProbe() },
-			body: { found: false, path: null },
+			params: { workspaceId: s.b.workspaceId },
+		})),
+	commitWorkspaceManifest: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId },
+			body: { expectedRevision: 999, files: [] },
+		})),
+	downloadWorkspaceBlob: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId, sha256: s.b.blobSha },
+		})),
+	uploadWorkspaceBlob: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId, sha256: inkSha },
+			raw: {
+				bytes: inkBytes,
+				headers: { "content-type": "application/octet-stream" },
+			},
+		})),
+	workspaceArtifacts: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId },
+		})),
+	downloadWorkspaceArtifact: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId, artifactId: s.b.artifactId },
+		})),
+	publishWorkspaceArtifact: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { workspaceId: s.b.workspaceId },
+			raw: artifactUpload(),
+		})),
+	completeWorkspaceSync: (s) =>
+		s.machineTokens.map((token) => ({
+			token,
+			params: { syncId: newId.workspaceSync() },
+			body: { ok: true as const },
 		})),
 };
 
@@ -790,7 +882,7 @@ for (const driver of drivers) {
 				displayName: plant("agentName"),
 			},
 		);
-		await addAgent(
+		const bMachineAgentId = await addAgent(
 			bClient,
 			bDelivery,
 			"bmachine",
@@ -801,6 +893,46 @@ for (const driver of drivers) {
 			},
 			{ displayName: plant("agentName") },
 		);
+		const bWorkspace = await store.workspaceByMember(
+			bDelivery,
+			bMachineAgentId,
+		);
+		assert.ok(bWorkspace);
+		const bBlobBytes = Buffer.from(plant("workspaceBlob"), "utf8");
+		const bBlobSha = Sha256.parse(
+			createHash("sha256").update(bBlobBytes).digest("hex"),
+		);
+		const putBlob = await app.request(
+			machinePaths.uploadWorkspaceBlob(bWorkspace.id, bBlobSha),
+			{
+				method: "PUT",
+				headers: {
+					[contractHeader]: contractVersion.machine,
+					authorization: `Bearer ${bMachine.token}`,
+					"content-type": "application/octet-stream",
+				},
+				body: bBlobBytes,
+			},
+		);
+		assert.equal(putBlob.status, 200);
+		const uploadedArtifact = await app.request(
+			paths.uploadArtifact(bDelivery),
+			{
+				method: "POST",
+				headers: {
+					cookie: bOwner.cookie,
+					[contractHeader]: contractVersion.web,
+					"content-type": "text/plain",
+					[artifactNameHeader]: encodeURIComponent(
+						`${plant("artifactName")}.txt`,
+					),
+				},
+				body: Buffer.from(plant("artifactBytes"), "utf8"),
+			},
+		);
+		assert.equal(uploadedArtifact.status, 201);
+		const bArtifactId = UploadedArtifact.parse(await json(uploadedArtifact))
+			.artifact.id;
 		const imageId = await uploadPng(
 			app,
 			bOwner,
@@ -851,6 +983,9 @@ for (const driver of drivers) {
 			memberId: bMember.user.id,
 			machineId: bMachine.machine.id,
 			imageId,
+			artifactId: bArtifactId,
+			workspaceId: bWorkspace.id,
+			blobSha: bBlobSha,
 			runIds,
 		};
 

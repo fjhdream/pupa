@@ -666,3 +666,62 @@ test("a succeeded follow-up means the failed run was already followed up", () =>
 	otherAsk.agentId = agentId;
 	assert.equal(followedUp([failed, again], otherAsk), false);
 });
+
+test("artifact.published emits a timeline artifact entry and breaks message continuation", () => {
+	const firstId = newId.message();
+	const secondId = newId.message();
+	const artifactId = newId.artifact();
+	const state = fold([
+		{ kind: "member.joined", member: owner },
+		{
+			kind: "message.posted",
+			message: {
+				id: firstId,
+				authorId: owner.id,
+				body: "先发个说明",
+				mentions: [],
+			},
+		},
+		{
+			kind: "artifact.published",
+			artifact: {
+				id: artifactId,
+				lineageKey: "Q3汇报.pptx",
+				name: "Q3汇报.pptx",
+				version: 1,
+				parentArtifactId: null,
+				source: {
+					kind: "file",
+					mediaType:
+						"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+					bytes: 4096,
+					sha256: "a".repeat(64),
+				},
+				createdBy: owner.id,
+				runId: null,
+				workspaceId: null,
+				summary: "初稿",
+			},
+		},
+		{
+			kind: "message.posted",
+			message: {
+				id: secondId,
+				authorId: owner.id,
+				body: "请查收上面的 PPT",
+				mentions: [],
+			},
+		},
+	]);
+	const entries = feedEntries(state.items, state.runs);
+	assert.deepEqual(
+		entries.map((entry) => entry.kind),
+		["joined", "message", "artifact", "message"],
+	);
+	const artifactEntry = entries[2];
+	assert.ok(artifactEntry?.kind === "artifact");
+	assert.equal(artifactEntry.artifactId, artifactId);
+	const followMessage = entries[3];
+	assert.ok(followMessage?.kind === "message");
+	assert.equal(followMessage.continued, false);
+});

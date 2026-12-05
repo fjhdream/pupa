@@ -17,7 +17,7 @@ const pupa = await startLocal({
 	port: 0,
 	runners: localRunners,
 	probe: async () => readyReport(),
-	workspaceDir: join(dataDir, "Pupa"),
+	workspacesRoot: join(dataDir, "machine-workspaces"),
 	...namesOfThisComputer(),
 	log: createLogger(),
 }).catch((error: unknown) => {

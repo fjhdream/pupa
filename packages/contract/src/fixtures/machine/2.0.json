@@ -1,0 +1,268 @@
+{
+	"requests": {
+		"heartbeat": [
+			{
+				"connectionId": "mcn_ludiozt3730a4ta4",
+				"register": true,
+				"contractVersion": "2.0.0",
+				"runs": []
+			},
+			{
+				"connectionId": "mcn_dpydh8kwun6uawr4",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				},
+				"mounts": [
+					{
+						"name": "repo",
+						"label": "主仓库"
+					}
+				],
+				"runs": [
+					{
+						"runId": "run_y7gt0ryzcoq1y570",
+						"epoch": 1,
+						"phase": "alive"
+					}
+				]
+			}
+		],
+		"pull": [
+			{
+				"connectionId": "mcn_m162dejp6vhb3mm6",
+				"freeSlots": 8,
+				"waitMs": 4000
+			}
+		],
+		"programs": [
+			{
+				"connectionId": "mcn_h0m8n6xorl4mh57z",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			},
+			{
+				"connectionId": "mcn_jhio66nxm679prpr",
+				"programs": {
+					"claude-code": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"codex": {
+						"installed": false,
+						"loggedIn": false,
+						"problem": "missing",
+						"hint": "没有安装 Codex。请先安装 Codex CLI，然后重新连接这台机器。"
+					},
+					"cursor": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					},
+					"antigravity": {
+						"installed": true,
+						"loggedIn": true,
+						"hint": null
+					}
+				}
+			}
+		],
+		"steps": [
+			{
+				"batch": 0,
+				"steps": [
+					{
+						"kind": "note",
+						"text": "Reading the request."
+					},
+					{
+						"kind": "tool",
+						"callId": "scripted-1",
+						"tool": "Bash",
+						"summary": "List the workspace"
+					},
+					{
+						"kind": "tool-result",
+						"callId": "scripted-1",
+						"ok": true
+					},
+					{
+						"kind": "note",
+						"text": "从头再看一遍工作目录"
+					}
+				],
+				"epoch": 1
+			}
+		],
+		"held": [
+			{
+				"connectionId": "mcn_hn5zumck0btsq08r",
+				"runs": [
+					{
+						"runId": "run_y7gt0ryzcoq1y570",
+						"phase": "alive"
+					}
+				]
+			}
+		],
+		"hurry": [{}],
+		"result": [
+			{
+				"kind": "replied",
+				"reply": "工作目录里有 README.md 和 src/。",
+				"epoch": 1
+			},
+			{
+				"kind": "failed",
+				"failure": {
+					"reason": "agent",
+					"detail": "claude exited with code 1"
+				},
+				"epoch": 1
+			}
+		],
+		"commitWorkspaceManifest": [
+			{
+				"expectedRevision": 0,
+				"files": [
+					{
+						"path": "README.md",
+						"bytes": 46,
+						"sha256": "914bfe0522aff17c13760c6db49fc44034412a3f84cc81e2955bf3edec9d92bc",
+						"mediaType": "text/markdown"
+					}
+				]
+			}
+		],
+		"completeWorkspaceSync": [
+			{
+				"ok": true,
+				"remoteRevision": 1
+			},
+			{
+				"ok": false,
+				"error": "Workspace sync failed: disk full"
+			}
+		]
+	},
+	"frames": [
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_y7gt0ryzcoq1y570",
+				"prompt": "@claude 看一下工作目录",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspace": {
+					"id": "wsp_81lm7o50ma7uuy2w",
+					"backing": {
+						"kind": "remote-desk"
+					},
+					"syncMode": "auto",
+					"pullBeforeRun": true,
+					"pushAfterRun": true,
+					"remoteRevision": 0,
+					"artifacts": [
+						{
+							"id": "art_bl6q5b9s9rkuszt5",
+							"lineageKey": "方案.md",
+							"name": "方案.md",
+							"version": 1,
+							"mediaType": "text/markdown",
+							"bytes": 46,
+							"sha256": "914bfe0522aff17c13760c6db49fc44034412a3f84cc81e2955bf3edec9d92bc"
+						}
+					]
+				},
+				"agent": {
+					"runner": "claude-code",
+					"model": "claude-haiku-5-5",
+					"permissions": {
+						"permissionMode": "auto",
+						"permissionPrompts": "none",
+						"allowRead": [],
+						"allowDomains": [],
+						"allowEnv": []
+					}
+				},
+				"images": [
+					{
+						"id": "img_p2jgv41j35dubbkv",
+						"name": "点.png",
+						"mediaType": "image/png",
+						"bytes": 70
+					}
+				]
+			}
+		},
+		{
+			"kind": "job",
+			"job": {
+				"runId": "run_g45ymj4q65ci7p12",
+				"prompt": "@laptop-codex 检查仓库状态",
+				"systemPrompt": "You are an agent in a Pupa delivery room.",
+				"workspace": {
+					"id": "wsp_4i9l3f67efejykvb",
+					"backing": {
+						"kind": "host-mount",
+						"mountName": "repo"
+					},
+					"syncMode": "manual",
+					"pullBeforeRun": false,
+					"pushAfterRun": false,
+					"remoteRevision": 0,
+					"artifacts": []
+				},
+				"agent": {
+					"runner": "codex",
+					"model": "gpt-6.2-sol"
+				}
+			}
+		},
+		{
+			"kind": "cancel",
+			"runId": "run_y7gt0ryzcoq1y570"
+		},
+		{
+			"kind": "replaced"
+		}
+	]
+}

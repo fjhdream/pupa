@@ -7,6 +7,7 @@ import type { RunPermissions } from "../../packages/contract/src/permissions.ts"
 import type { Thinking } from "../../packages/contract/src/thinking.ts";
 import { RunnerFailedError, runnerFailureOf } from "./runner-failure.ts";
 import { workspaceScrubber } from "./runners/scrub.ts";
+import type { ExecutionWorkspace } from "./workspace.ts";
 
 // What runs one agent turn, on the server or on a member's machine.
 export type RunImage = {
@@ -18,7 +19,7 @@ export type RunImage = {
 export type RunRequest = {
 	prompt: string;
 	systemPrompt: string;
-	workspaceDir: string;
+	workspace: ExecutionWorkspace;
 	model: AgentModel;
 	signal: AbortSignal;
 	permissions?: RunPermissions;
@@ -54,7 +55,10 @@ const scrubStep = (step: RunStep, scrub: (text: string) => string): RunStep => {
 export const hidingWorkspace =
 	(runner: AgentRunner): AgentRunner =>
 	async (request, emit) => {
-		const scrub = workspaceScrubber(request.workspaceDir);
+		const scrub = workspaceScrubber([
+			request.workspace.rootPath,
+			...request.workspace.redactRoots,
+		]);
 		try {
 			const { reply } = await runner(request, (step) =>
 				emit(scrubStep(step, scrub)),

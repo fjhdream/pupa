@@ -16,6 +16,11 @@ import {
 	reduceRoom,
 } from "../../packages/contract/src/room.ts";
 import type { Delivery } from "../../packages/contract/src/web-api.ts";
+import {
+	ArtifactName,
+	MountName,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
 import { buildRunPrompt, digestNoteLimit, digestStepLimit } from "./prompt.ts";
 
 const ana: HumanMember = {
@@ -42,7 +47,6 @@ const delivery: Delivery = {
 	id: newId.delivery(),
 	title: "Beta launch",
 	brief: "Ship the beta by Friday.",
-	workspaceDir: "/tmp/beta",
 	ownerId: ana.id,
 	createdAt: new Date().toISOString(),
 };
@@ -90,8 +94,8 @@ test("the system prompt names the agent, the room, and how replies are posted", 
 	assert.match(systemPrompt, /language of the message that mentioned you/);
 });
 
-test("a Claude prompt keeps file tools in the workspace and says where shell commands can read", () => {
-	const trigger = message(ana, "@claude 改一下源码");
+test("a Claude prompt describes the isolated universal workspace, inbox/outbox, pupa-sync, and file-tool limits", () => {
+	const trigger = message(ana, "@claude 改一下文稿");
 
 	const { systemPrompt } = buildRunPrompt({
 		delivery,
@@ -100,6 +104,11 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 		trigger,
 	});
 
+	assert.match(systemPrompt, /isolated workspace \(Pupa remote-desk\)/);
+	assert.match(systemPrompt, /inbox\//);
+	assert.match(systemPrompt, /outbox\//);
+	assert.match(systemPrompt, /pupa-sync/);
+	assert.match(systemPrompt, /sync mode is auto/);
 	assert.match(
 		systemPrompt,
 		/File tools stay inside that directory for this permission mode/,
@@ -113,16 +122,10 @@ test("a Claude prompt keeps file tools in the workspace and says where shell com
 		/They can read paths outside the home directory and the data directory, and paths opened with --allow-read/,
 	);
 	assert.doesNotMatch(systemPrompt, /cannot write outside/);
-	assert.match(
+	assert.doesNotMatch(
 		systemPrompt,
 		/Only an administrator can set the workspace when creating a delivery/,
 	);
-	assert.match(
-		systemPrompt,
-		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
-	);
-	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
-	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
 	assert.doesNotMatch(systemPrompt, /sandbox stay inside/);
 	assert.doesNotMatch(systemPrompt, /Pupa's sandbox is off/);
 });
@@ -179,7 +182,7 @@ test("a bypassPermissions prompt says the sandbox is off and file tools may leav
 	);
 });
 
-test("a Codex prompt asks for a new delivery and does not claim Claude's file-tool limit", () => {
+test("a Codex prompt names its host-mount workspace and manual sync mode without Claude file-tool limits", () => {
 	const codex: AgentMember = {
 		id: newId.member(),
 		kind: "agent",
@@ -197,29 +200,169 @@ test("a Codex prompt asks for a new delivery and does not claim Claude's file-to
 				askForApproval: "never",
 				sandbox: "danger-full-access",
 			},
+			workspace: {
+				id: newId.workspace(),
+				backing: {
+					kind: "host-mount",
+					mountName: MountName.parse("deck-assets"),
+				},
+				syncMode: "manual",
+			},
 		},
 	};
-	const trigger = message(ana, "@codex 改一下源码");
+	const trigger = message(ana, "@codex 更新幻灯片");
 
 	const { systemPrompt } = buildRunPrompt({
 		delivery,
-		state: roomWith([trigger]),
+		state: fold([ana, codex], [{ kind: "message.posted", message: trigger }]),
 		agent: codex,
 		trigger,
 	});
 
-	assert.match(
-		systemPrompt,
-		/Only an administrator can set the workspace when creating a delivery/,
-	);
-	assert.match(
-		systemPrompt,
-		/Ask the human to have an administrator create a new delivery whose workspace is that repository/,
-	);
-	assert.match(systemPrompt, /This delivery's workspace cannot be changed/);
-	assert.match(systemPrompt, /Do not ask them to paste a path for you to open/);
+	assert.match(systemPrompt, /host-mount:deck-assets/);
+	assert.match(systemPrompt, /sync mode is manual/);
+	assert.match(systemPrompt, /pupa-sync/);
 	assert.doesNotMatch(systemPrompt, /bypassPermissions/);
 	assert.doesNotMatch(systemPrompt, /File tools stay inside/);
+});
+
+test("the prompt lists latest published Room Artifacts with version, inbox path, and acceptance state", () => {
+	const trigger = message(ana, "@claude 审阅最新文稿");
+	const v1Id = newId.artifact();
+	const v2Id = newId.artifact();
+	const name = ArtifactName.parse("decks/launch.pptx");
+	const sha = Sha256.parse("a".repeat(64));
+	const state = fold(
+		[ana, claude],
+		[
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: v1Id,
+					lineageKey: name,
+					name,
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType:
+							"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+						bytes: 1024,
+						sha256: sha,
+					},
+					createdBy: ana.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: v2Id,
+					lineageKey: name,
+					name,
+					version: 2,
+					parentArtifactId: v1Id,
+					source: {
+						kind: "file",
+						mediaType:
+							"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+						bytes: 2048,
+						sha256: sha,
+					},
+					createdBy: claude.id,
+					runId: null,
+					workspaceId: null,
+					summary: "Updated hero slides",
+				},
+			},
+			{
+				kind: "artifact.accepted",
+				artifactId: v2Id,
+				lineageKey: name,
+				acceptedBy: ana.id,
+				strategy: "manual",
+			},
+			{ kind: "message.posted", message: trigger },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, /Room Artifacts/);
+	assert.match(
+		prompt,
+		/decks\/launch\.pptx \(v2, application\/vnd\.openxmlformats-officedocument\.presentationml\.presentation, 2048 bytes, accepted as final\) -> inbox\/decks\/launch\.pptx — Updated hero slides/,
+	);
+	assert.doesNotMatch(prompt, /\(v1,/);
+	assert.ok(prompt.endsWith("Request to act on:\n@ana: @claude 审阅最新文稿"));
+});
+
+test("the prompt advertises disambiguated inbox staging paths for conflicting and oversized artifact names", () => {
+	const trigger = message(ana, "@claude read inputs");
+	const fooId = newId.artifact();
+	const fooBarId = newId.artifact();
+	const sha = Sha256.parse("b".repeat(64));
+	const state = fold(
+		[ana, claude],
+		[
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: fooId,
+					lineageKey: ArtifactName.parse("foo"),
+					name: ArtifactName.parse("foo"),
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType: "text/plain",
+						bytes: 10,
+						sha256: sha,
+					},
+					createdBy: ana.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: fooBarId,
+					lineageKey: ArtifactName.parse("foo/bar"),
+					name: ArtifactName.parse("foo/bar"),
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType: "text/plain",
+						bytes: 12,
+						sha256: sha,
+					},
+					createdBy: ana.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{ kind: "message.posted", message: trigger },
+		],
+	);
+
+	const { prompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(prompt, new RegExp(`-> inbox/foo__v1_${fooId}`));
+	assert.match(prompt, /-> inbox\/foo\/bar/);
+	assert.doesNotMatch(prompt, /-> inbox\/foo\b(?![/_])/);
 });
 
 test("the prompt holds the brief, the roster, the last 40 messages, and the trigger", () => {

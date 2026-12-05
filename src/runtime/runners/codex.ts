@@ -208,7 +208,7 @@ export const codexArgs = (request: RunRequest): string[] => {
 		"--skip-git-repo-check",
 		"--ephemeral",
 		"--cd",
-		request.workspaceDir,
+		request.workspace.rootPath,
 		"--model",
 		request.model,
 		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
@@ -233,16 +233,17 @@ export const createCodexRunner =
 				run === runCommand
 					? launchOutsideWorkspace(
 							command,
-							request.workspaceDir,
+							request.workspace.rootPath,
 							env ?? process.env,
 							"Codex",
 							pathBase,
+							request.workspace.scratchDir,
 						)
 					: undefined;
 			outcome = await run({
 				command: launch?.command ?? command,
 				args: codexArgs(request),
-				cwd: request.workspaceDir,
+				cwd: request.workspace.rootPath,
 				input: taskText(request),
 				signal: request.signal,
 				env: launch?.env,

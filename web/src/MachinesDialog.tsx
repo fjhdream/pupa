@@ -15,6 +15,7 @@ import {
 	CheckIcon,
 	DotIcon,
 	DownloadIcon,
+	FolderIcon,
 	InfoIcon,
 	LaptopIcon,
 	RefreshIcon,
@@ -170,6 +171,22 @@ const MachineRow = ({
 				)}
 			</div>
 			<ProgramStatusList machine={machine} />
+			{machine.mounts.length > 0 && (
+				<div className="machine-mounts">
+					<span className="machine-mounts-label">挂载目录</span>
+					<ul className="mount-badges" aria-label="已授权的本机挂载目录">
+						{machine.mounts.map((mount) => (
+							<li key={mount.name} className="mount-badge" title={mount.label}>
+								<FolderIcon />
+								<span>{mount.label}</span>
+								{mount.label !== mount.name && (
+									<code className="mount-badge-name">{mount.name}</code>
+								)}
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
 			{confirming && (
 				<div className="machine-confirm">
 					<p>
@@ -308,10 +325,10 @@ const NewMachine = ({
 	<section className="new-machine" aria-label="新机器的令牌">
 		<h3 className="new-machine-title">「{created.machine.name}」已添加</h3>
 		<p className="field-hint">
-			在那台电脑上运行下面的命令。Agent
-			在交付的工作目录里工作，这个目录要在那台电脑上。先把 &lt;Pupa
-			的代码目录&gt; 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm
-			install。
+			在那台电脑上运行下面的命令。默认使用 Pupa
+			远程工作桌；如需授权本机目录，可附加 <code>--mount 名称=路径</code>{" "}
+			参数。先把 &lt;Pupa 的代码目录&gt; 换成那台电脑上 Pupa
+			代码所在的目录，那里要先运行过 pnpm install。
 		</p>
 		<CopyBlock
 			label="启动命令"

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { EventBody } from "../../packages/contract/src/events.ts";
 import { MachineId } from "../../packages/contract/src/ids.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
+import { executionWorkspace } from "../../src/runtime/workspace.ts";
 import { hashToken } from "../../src/server/auth.ts";
 import { openSqliteStore } from "../../src/server/store-sqlite.ts";
 import {
@@ -55,7 +56,6 @@ test("seedSqliteFile seeds deterministic rooms, valid events, room members, and 
 		});
 		const dataset = await seedSqliteFile(sqlitePath, {
 			profile,
-			workspaceDir: dir,
 			machineId,
 			machineName: "Test Mac",
 		});
@@ -145,7 +145,6 @@ test("seedStore in shared mode creates server-hosted agents and a valid session 
 			const dataset = await seedStore(store, {
 				profile,
 				mode: "shared",
-				workspaceDir: dir,
 			});
 
 			assert.equal(dataset.email, "bench@pupa.example");
@@ -183,7 +182,7 @@ test("createBenchRunner parses prompt overrides, emits paired tool steps, and re
 			prompt:
 				"Earlier text steps=99\nRequest to act on:\n@bench1 steps=9 every=0",
 			systemPrompt: "bench",
-			workspaceDir: "/tmp",
+			workspace: executionWorkspace({ rootPath: "/tmp" }),
 			model: "claude-opus-5-5",
 			signal: controller.signal,
 		},
@@ -211,7 +210,7 @@ test("createBenchRunner parses prompt overrides, emits paired tool steps, and re
 				{
 					prompt: "Request to act on:\n@bench1 steps=5 interval=10",
 					systemPrompt: "bench",
-					workspaceDir: "/tmp",
+					workspace: executionWorkspace({ rootPath: "/tmp" }),
 					model: "claude-opus-5-5",
 					signal: aborted.signal,
 				},
@@ -229,7 +228,6 @@ test("seedSqliteFile handles multi-batch heavy preset cleanly", async () => {
 		const profile = resolveFixtureProfile("heavy", { rooms: 1 });
 		const dataset = await seedSqliteFile(sqlitePath, {
 			profile,
-			workspaceDir: dir,
 		});
 
 		assert.equal(dataset.eventCountPerRoom, 1545);

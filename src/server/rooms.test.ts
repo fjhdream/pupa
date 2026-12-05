@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
-import {
-	mkdirSync,
-	mkdtempSync,
-	realpathSync,
-	rmSync,
-	statSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Handle } from "../../packages/contract/src/events.ts";
@@ -50,8 +42,8 @@ const open = async () => {
 	return { dataDir, store, rooms };
 };
 
-test("a delivery without a chosen directory is created there and registered", async (t) => {
-	const { dataDir, store, rooms } = await open();
+test("creating a delivery registers the room and its owner", async (t) => {
+	const { store, rooms } = await open();
 	t.after(async () => {
 		await rooms.close();
 		await store.close();
@@ -63,19 +55,14 @@ test("a delivery without a chosen directory is created there and registered", as
 		{
 			title: "Ship the beta",
 			brief: "notes",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
-	const workspace = join(dataDir, "workspaces", created.delivery.id);
-	assert.equal(created.delivery.workspaceDir, null);
 	assert.equal(created.delivery.brief, "notes");
-	assert.equal(statSync(join(workspace, ".git")).isDirectory(), true);
 	const room = await rooms.activate(created.delivery.id);
-	assert.equal(room?.delivery.workspaceDir, workspace);
 	const [owner] = room?.state().members ?? [];
 	assert.equal(owner?.kind, "human");
 	assert.equal(owner?.kind === "human" ? owner.userId : undefined, ana.id);
@@ -85,45 +72,13 @@ test("a delivery without a chosen directory is created there and registered", as
 	);
 });
 
-test("an administrator's workspace is the directory the path really points at", async (t) => {
+test("creating a delivery writes the current step from the title and brief", async (t) => {
 	const { store, rooms } = await open();
 	t.after(async () => {
 		await rooms.close();
 		await store.close();
 	});
-	const root = tempDir();
-	mkdirSync(join(root, "repo", "nested"), { recursive: true });
-	mkdirSync(join(root, "repo", "project"));
-	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
-
-	const created = await rooms.create(
-		person("ana", true),
-		{
-			title: "Through a link",
-			brief: "",
-			workspaceDir: `${root}/link/../project`,
-		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
-	);
-
-	assert.equal(created.ok, true);
-	if (!created.ok) return;
-	const place = realpathSync(join(root, "repo", "project"));
-	assert.equal(created.delivery.workspaceDir, place);
-	assert.equal(
-		(await rooms.activate(created.delivery.id))?.state().context.focus,
-		`在 ${basename(place)}：Through a link`,
-	);
-});
-
-test("creating a delivery writes the current step from the title, the brief, and the directory", async (t) => {
-	const { dataDir, store, rooms } = await open();
-	t.after(async () => {
-		await rooms.close();
-		await store.close();
-	});
 	const admin = person("ana", true);
-	const project = realpathSync(tempDir());
 	const title = "给 pupa 增加日间夜间模式";
 	const brief = "默认随 system 切换，设置里可以改回手动。";
 
@@ -132,19 +87,14 @@ test("creating a delivery writes the current step from the title, the brief, and
 		{
 			title,
 			brief,
-			workspaceDir: project,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
 	const room = await rooms.activate(created.delivery.id);
 	assert.ok(room);
-	assert.equal(
-		room.state().context.focus,
-		`在 ${basename(project)}：${title}。${brief}`,
-	);
-	assert.equal(room.state().context.focus.includes(project), false);
+	assert.equal(room.state().context.focus, `${title}。${brief}`);
 	assert.equal(room.state().context.goal, "");
 	assert.deepEqual(room.state().context.decisions, []);
 
@@ -153,87 +103,13 @@ test("creating a delivery writes the current step from the title, the brief, and
 		{
 			title: "只有标题",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 	assert.equal(plain.ok, true);
 	if (!plain.ok) return;
 	const plainRoom = await rooms.activate(plain.delivery.id);
 	assert.equal(plainRoom?.state().context.focus, "只有标题");
-	assert.equal(plainRoom?.state().context.focus.includes(dataDir), false);
-
-	const titled = await rooms.create(
-		admin,
-		{
-			title: "只有标题和目录",
-			brief: "",
-			workspaceDir: project,
-		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
-	);
-	assert.equal(titled.ok, true);
-	if (!titled.ok) return;
-	assert.equal(
-		(await rooms.activate(titled.delivery.id))?.state().context.focus,
-		`在 ${basename(project)}：只有标题和目录`,
-	);
-});
-
-test("a workspace that is not a directory is refused and stores nothing", async (t) => {
-	const { store, rooms } = await open();
-	t.after(async () => {
-		await rooms.close();
-		await store.close();
-	});
-	const admin = person("ana", true);
-	const file = join(tempDir(), "notes.txt");
-	writeFileSync(file, "x");
-
-	assert.deepEqual(
-		await rooms.create(
-			admin,
-			{ title: "File", brief: "", workspaceDir: file },
-			{ id: defaultOrgId, mayChooseWorkspace: true },
-		),
-		{ ok: false, kind: "workspace_not_a_directory" },
-	);
-	assert.deepEqual(
-		await rooms.create(
-			admin,
-			{
-				title: "Relative",
-				brief: "",
-				workspaceDir: "relative/dir",
-			},
-			{ id: defaultOrgId, mayChooseWorkspace: true },
-		),
-		{ ok: false, kind: "workspace_not_a_directory" },
-	);
-	assert.deepEqual(await store.deliveries(), []);
-});
-
-test("someone who is not an administrator cannot choose a server directory", async (t) => {
-	const { store, rooms } = await open();
-	t.after(async () => {
-		await rooms.close();
-		await store.close();
-	});
-
-	const created = await rooms.create(
-		person("bo", false),
-		{
-			title: "Elsewhere",
-			brief: "",
-			workspaceDir: tempDir(),
-		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
-	);
-
-	assert.equal(created.ok, false);
-	if (created.ok || created.kind !== "rejected") return;
-	assert.equal(created.rejection.kind, "admin_only");
-	assert.deepEqual(await store.deliveries(), []);
 });
 
 test("an agent patch is rebuilt inside the append transaction", async (t) => {
@@ -247,9 +123,8 @@ test("an agent patch is rebuilt inside the append transaction", async (t) => {
 		{
 			title: "Agreement",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -322,18 +197,16 @@ test("a transaction held open in one room does not hold up an append in another 
 		{
 			title: "First",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 	const second = await rooms.create(
 		ana,
 		{
 			title: "Second",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 	assert.equal(first.ok && second.ok, true);
 	if (!first.ok || !second.ok) return;
@@ -378,9 +251,8 @@ test("reopening the database fails runs the previous process left unfinished, on
 		{
 			title: "Ship",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -470,9 +342,8 @@ test("a second restart keeps a machine run until the deadline from its last hear
 		{
 			title: "Ship",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -634,9 +505,8 @@ test("virtual actors boot with zero active rooms, snapshot history, evict when i
 		{
 			title: "Virtual Actor",
 			brief: "snapshotting",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: false },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;

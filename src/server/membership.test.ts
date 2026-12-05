@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { Hono } from "hono";
 import pg from "pg";
@@ -372,69 +370,6 @@ test("a delivery is invisible to anyone who is not its member", async (t) => {
 	);
 });
 
-test("only an administrator receives a delivery's workspace path", async (t) => {
-	const pupa = await startPupa();
-	t.after(() => pupa.close());
-	const ana = await setUpAdmin(pupa.app);
-	const shared = await createDelivery(ana.client, { title: "Shared" });
-	const bo = await inviteToJoin(pupa.app, ana.client, shared.id, {
-		email: "bo@example.com",
-		displayName: "Bo",
-	});
-	const bos = await createDelivery(bo.client, { title: "Bo's" });
-	const { token } = await invite(bo.client, bos.id, "ana@example.com");
-	assert.equal((await ana.client.post(paths.acceptInvite(token))).status, 200);
-	const workspaces = async (client: Client) =>
-		Object.fromEntries(
-			DeliveryList.parse(
-				await json(await client.get(paths.deliveries)),
-			).deliveries.map((delivery) => [delivery.title, delivery.workspaceDir]),
-		);
-
-	assert.equal(bos.workspaceDir, null);
-	assert.match(shared.workspaceDir ?? "", /workspaces\/dlv_/);
-	assert.deepEqual(await workspaces(bo.client), {
-		Shared: null,
-		"Bo's": null,
-	});
-	assert.deepEqual(await workspaces(ana.client), {
-		Shared: shared.workspaceDir,
-		"Bo's": shared.workspaceDir?.replace(shared.id, bos.id),
-	});
-});
-
-test("a chosen directory's server path stays out of the shared step", async (t) => {
-	const pupa = await startPupa();
-	t.after(() => pupa.close());
-	const ana = await setUpAdmin(pupa.app);
-	const root = tempDir();
-	const project = join(root, "night-mode");
-	mkdirSync(project);
-	const delivery = await createDelivery(ana.client, {
-		title: "日间夜间模式",
-		brief: "",
-		workspaceDir: project,
-	});
-	const bo = await inviteToJoin(pupa.app, ana.client, delivery.id, {
-		email: "bo@example.com",
-		displayName: "Bo",
-	});
-
-	const events = await readEvents(bo.client, delivery.id, (timeline) =>
-		timeline.some((event) => event.kind === "context.patched"),
-	);
-	const room = events.reduce(reduceRoom, emptyRoom);
-	const real = realpathSync(project);
-	assert.equal(room.context.focus, "在 night-mode：日间夜间模式");
-	assert.equal(JSON.stringify(events).includes(dirname(real)), false);
-	assert.equal(JSON.stringify(events).includes(root), false);
-	assert.equal(
-		DeliveryList.parse(await json(await bo.client.get(paths.deliveries)))
-			.deliveries[0]?.workspaceDir,
-		null,
-	);
-});
-
 test("signup through an invite joins the room, which both people then share live", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
@@ -737,11 +672,6 @@ test("who may act in a delivery", async (t) => {
 			people[who].client.post(
 				paths.cancelRun(delivery.id, await runIdFor(who)),
 			),
-		"name a workspace directory": (who) =>
-			people[who].client.post(paths.deliveries, {
-				title: `Workspace for ${who}`,
-				workspaceDir: tempDir(),
-			}),
 	};
 	const observed: Record<string, Record<Who, number>> = {};
 	for (const [rule, act] of Object.entries(rules)) {
@@ -777,7 +707,6 @@ test("who may act in a delivery", async (t) => {
 		"invite someone": { owner: 201, member: 403, outsider: 404 },
 		"mention an agent": { owner: 201, member: 201, outsider: 404 },
 		"cancel a run": { owner: 202, member: 202, outsider: 404 },
-		"name a workspace directory": { owner: 201, member: 403, outsider: 403 },
 	});
 	const events = await readEvents(ana.client, delivery.id, finishedRuns(2));
 	const cancelled = queuedRunIds(events).filter(

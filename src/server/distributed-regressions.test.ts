@@ -20,6 +20,7 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	contractVersion,
+	version,
 } from "../../packages/contract/src/version.ts";
 import {
 	CreatedImageUpload,
@@ -44,6 +45,7 @@ import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { sessionRoutes } from "./routes/session.ts";
+import { workspaceRoutes } from "./routes/workspaces.ts";
 import { createSessions } from "./sessions.ts";
 import {
 	type Database,
@@ -291,7 +293,7 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 	const loop = runMachine({
 		serverUrl: serverA.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		retryDelaysMs: [10, 20],
 		probe: async () => readyReport(),
@@ -396,9 +398,8 @@ test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback an
 		{
 			title: "Lease serialization",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -486,7 +487,6 @@ test("4. PostgresEventStream.subscribe catches up events notified during initial
 		id: deliveryId,
 		title: "Gapless",
 		brief: "",
-		workspaceDir: "/tmp/gapless",
 		ownerId: memberId,
 		createdAt: nowIso,
 		orgId: defaultOrgId,
@@ -811,6 +811,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 	accountRoutes(appA, servicesA);
 	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	workspaceRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	addMachineRoutes(appA, servicesA);
 
 	const serverA = await listen(appA);
@@ -876,7 +877,7 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 	const machineLoop = runMachine({
 		serverUrl: `http://127.0.0.1:${proxyAddr.port}`,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		maxJobs: 2,
 		retryDelaysMs: [10, 20],
@@ -1069,6 +1070,9 @@ test("9. legacy SSE machine clients stay online past machineLeaseTtlMs and exite
 	const pupa = await startPupa({
 		databaseUrl,
 		limits: { disconnectGraceMs: 600, heartbeatMs: 2_000 },
+		contract: {
+			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
+		},
 	});
 	const store = await openPostgresStore(databaseUrl);
 	t.after(async () => {
@@ -1419,7 +1423,7 @@ test("12. local SQLite restart does not execute queued server runs already faile
 			person: { displayName: "Local" },
 			computer: {
 				bindingDir: localDir,
-				workspaceDir: localDir,
+				workspacesRoot: localDir,
 				machineName: "Mac",
 				connect: async () => "stopped",
 			},
@@ -1456,7 +1460,7 @@ test("12. local SQLite restart does not execute queued server runs already faile
 			person: { displayName: "Local" },
 			computer: {
 				bindingDir: localDir,
-				workspaceDir: localDir,
+				workspacesRoot: localDir,
 				machineName: "Mac",
 				connect: async () => "stopped",
 			},
@@ -1482,7 +1486,7 @@ test("12. local SQLite restart does not execute queued server runs already faile
 	const loop1 = runMachine({
 		serverUrl: sharedServer.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		retryDelaysMs: [10, 20],
 		probe: async () => readyReport(),
@@ -1523,7 +1527,7 @@ test("12. local SQLite restart does not execute queued server runs already faile
 	const loop2 = runMachine({
 		serverUrl: sharedServer.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		retryDelaysMs: [10, 20],
 		probe: async () => readyReport(),
@@ -1597,7 +1601,15 @@ test("13. runMachine exits promptly with MachineReplacedError when an exited job
 									epoch: 1,
 									prompt: "hi",
 									systemPrompt: "sys",
-									workspaceDir: "/tmp",
+									workspace: {
+										id: newId.workspace(),
+										backing: { kind: "remote-desk" },
+										syncMode: "manual",
+										pullBeforeRun: false,
+										pushAfterRun: false,
+										remoteRevision: 0,
+										artifacts: [],
+									},
 									agent: {
 										runner: "claude-code",
 										model: "claude-sonnet-5-5",
@@ -1650,7 +1662,7 @@ test("13. runMachine exits promptly with MachineReplacedError when an exited job
 	const machinePromise = runMachine({
 		serverUrl: `http://127.0.0.1:${port}`,
 		token: newToken.machine(),
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		retryDelaysMs: [20, 20],
 		probe: async () => readyReport(),
@@ -1929,7 +1941,10 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 	const redirectRes = await fetch(
 		new URL(paths.image(delivery.id, claim.image.id), server.url),
 		{
-			headers: { cookie: ana.client.cookie },
+			headers: {
+				cookie: ana.client.cookie,
+				[contractHeader]: contractVersion.web,
+			},
 			redirect: "manual",
 		},
 	);
@@ -2014,7 +2029,15 @@ test("16. runMachine serializes sidecar quick pulls with the main pull loop so c
 												epoch: 1,
 												prompt: nextId,
 												systemPrompt: "sys",
-												workspaceDir: "/tmp",
+												workspace: {
+													id: newId.workspace(),
+													backing: { kind: "remote-desk" },
+													syncMode: "manual",
+													pullBeforeRun: false,
+													pushAfterRun: false,
+													remoteRevision: 0,
+													artifacts: [],
+												},
 												agent: {
 													runner: "claude-code",
 													model: "claude-sonnet-5-5",
@@ -2056,7 +2079,7 @@ test("16. runMachine serializes sidecar quick pulls with the main pull loop so c
 	const loop = runMachine({
 		serverUrl: `http://127.0.0.1:${port}`,
 		token: newToken.machine(),
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		maxJobs: 1,
 		retryDelaysMs: [10, 20],
@@ -2209,6 +2232,9 @@ test("18. legacy pre-1.10 machine clients receive 200 image bytes instead of 307
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
+		contract: {
+			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
+		},
 		mode: {
 			kind: "shared",
 			host: "127.0.0.1",
@@ -2658,7 +2684,10 @@ test("22. concurrent setup requests across gateways create only one administrato
 	const [resA, resB] = await Promise.all([
 		gatewayA.app.request(paths.setup, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				[contractHeader]: contractVersion.web,
+			},
 			body: JSON.stringify({
 				...(code === undefined ? {} : { code }),
 				email: "admin-a@example.com",
@@ -2668,7 +2697,10 @@ test("22. concurrent setup requests across gateways create only one administrato
 		}),
 		gatewayB.app.request(paths.setup, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
+			headers: {
+				"content-type": "application/json",
+				[contractHeader]: contractVersion.web,
+			},
 			body: JSON.stringify({
 				...(code === undefined ? {} : { code }),
 				email: "admin-b@example.com",
@@ -2727,9 +2759,8 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 		{
 			title: "Grace",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -2901,7 +2932,6 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 		id: newId.delivery(),
 		title: "Offline race",
 		brief: "",
-		workspaceDir: "/work/offline",
 		ownerId: newId.member(),
 		createdAt: new Date(0).toISOString(),
 		orgId: defaultOrgId,
@@ -3067,7 +3097,10 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 	await tmpStore.close();
 	const setupRes = await gateway.app.request(paths.setup, {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers: {
+			"content-type": "application/json",
+			[contractHeader]: contractVersion.web,
+		},
 		body: JSON.stringify({
 			code: codes[0],
 			email: "ana@example.com",
@@ -3084,11 +3117,11 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 		headers: {
 			cookie,
 			"content-type": "application/json",
+			[contractHeader]: contractVersion.web,
 		},
 		body: JSON.stringify({
 			title: "CORS upload",
 			brief: "",
-			workspaceDir: null,
 		}),
 	});
 	assert.equal(createDelRes.status, 201);
@@ -3101,6 +3134,7 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 			headers: {
 				cookie,
 				"content-type": "application/json",
+				[contractHeader]: contractVersion.web,
 			},
 			body: JSON.stringify({
 				name: "preflight.png",
@@ -3281,7 +3315,7 @@ test("26. large multi-job machine pulls stay below maxFrameChars per batch and e
 	machineLoop = runMachine({
 		serverUrl: server.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		runners: {
 			"claude-code": async ({ prompt }) => {
 				assert.ok(prompt.length > 1_150_000);
@@ -3639,6 +3673,7 @@ test("29. stale setup codes left by crashed gateways expire while live gateways 
 		headers: {
 			origin: "https://pupa.example.com",
 			"content-type": "application/json",
+			[contractHeader]: contractVersion.web,
 		},
 		body: JSON.stringify({
 			email: "intruder@example.com",
@@ -3654,6 +3689,7 @@ test("29. stale setup codes left by crashed gateways expire while live gateways 
 		headers: {
 			origin: "https://pupa.example.com",
 			"content-type": "application/json",
+			[contractHeader]: contractVersion.web,
 		},
 		body: JSON.stringify({
 			email: "admin@example.com",
@@ -3760,6 +3796,7 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 	deliveryRoutes(appB, { ...servicesB, dataDir: sharedDir });
 	addMachineRoutes(appB, servicesB);
 	machineRoutes(appB, { ...servicesB, dataDir: sharedDir });
+	workspaceRoutes(appB, { ...servicesB, dataDir: sharedDir });
 	const serverB = await listen(appB);
 
 	t.after(async () => {
@@ -4110,6 +4147,7 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	addMachineRoutes(appA, servicesA);
 	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
+	workspaceRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	const serverA = await listen(appA);
 	const clientA = clientAt(serverA.url, ana.client.cookie);
 
@@ -4335,7 +4373,6 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 
 test("34. appendRoomEvents locks room_leases through commit so a stalled gateway cannot collide on sequence numbers with a new epoch holder", async (t) => {
 	const databaseUrl = await createTestDatabase();
-	const sharedDir = tempDir();
 
 	const storeA = await openPostgresStore(databaseUrl);
 	const storeB = await openPostgresStore(databaseUrl);
@@ -4360,7 +4397,6 @@ test("34. appendRoomEvents locks room_leases through commit so a stalled gateway
 		id: deliveryId,
 		title: "Atomic lease append",
 		brief: "",
-		workspaceDir: sharedDir,
 		ownerId: memberId,
 		createdAt: "2026-09-01T00:00:00.000Z",
 		orgId: defaultOrgId,
@@ -4762,9 +4798,8 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 		{
 			title: "Grace expiry race",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -5018,7 +5053,7 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 	const machineLoop = runMachine({
 		serverUrl: s3Server.url,
 		token: createdMachine.token,
-		workspaceDir: machineWorkspace,
+		workspacesRoot: machineWorkspace,
 		childrenDir: machineWorkspace,
 		runners: {
 			"claude-code": async (req) => {
@@ -5220,9 +5255,8 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 		{
 			title: "Stale heartbeat renewal race",
 			brief: "",
-			workspaceDir: null,
 		},
-		{ id: defaultOrgId, mayChooseWorkspace: true },
+		{ id: defaultOrgId },
 	);
 	assert.equal(created.ok, true);
 	if (!created.ok) return;
@@ -5334,6 +5368,9 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
+		contract: {
+			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
+		},
 		mode: {
 			kind: "shared",
 			host: "127.0.0.1",
@@ -5345,6 +5382,9 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 4_000, heartbeatMs: 25_000 },
+		contract: {
+			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
+		},
 		mode: {
 			kind: "shared",
 			host: "127.0.0.1",

@@ -204,7 +204,14 @@ test("an agent saved before permissions existed still runs with today's flags", 
 		runId: newId.run(),
 		prompt: "hello",
 		systemPrompt: "",
-		workspaceDir: "/work",
+		workspace: {
+			id: newId.workspace(),
+			backing: { kind: "remote-desk" },
+			syncMode: "auto",
+			pullBeforeRun: true,
+			pushAfterRun: true,
+			remoteRevision: 0,
+		},
 		agent: { runner: "claude-code", model: "claude-haiku-5-5" },
 	});
 	assert.equal(job.agent.runner, "claude-code");

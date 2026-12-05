@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { idPrefix } from "../packages/contract/src/ids.ts";
 import {
 	composer,
 	expandRunGroup,
@@ -144,9 +145,19 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await capture(page, "11-finished-narrow");
 
 	if (live) {
-		const workspace = await page.locator(".path").getAttribute("title");
-		expect(workspace).not.toBeNull();
-		const written = readFileSync(join(workspace ?? "", fileName), "utf8");
+		const dataDir = process.env.PUPA_E2E_DATA_DIR;
+		expect(dataDir).toBeDefined();
+		const workspacesDir = join(dataDir ?? "", "workspaces");
+		const dirs = existsSync(workspacesDir)
+			? readdirSync(workspacesDir).filter((entry) =>
+					entry.startsWith(`${idPrefix.workspace}_`),
+				)
+			: [];
+		const target = dirs
+			.map((entry) => join(workspacesDir, entry, fileName))
+			.find((candidate) => existsSync(candidate));
+		expect(target).toBeDefined();
+		const written = readFileSync(target ?? "", "utf8");
 		expect(written.trim()).toBe(fileContent);
 	}
 });

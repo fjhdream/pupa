@@ -15,6 +15,7 @@ import { after, test } from "node:test";
 import {
 	agentDomains,
 	agentEnvironment,
+	blockedLaunchRoots,
 	confineRuntimeDir,
 	fileToolVerdict,
 	hiddenFromCommands,
@@ -177,6 +178,13 @@ test("the scratch folder gets git and npm settings once, and never writes throug
 	symlinkSync(planted, join(second, "npmrc"));
 	prepareScratchDir(second);
 	assert.equal(existsSync(planted), false);
+
+	const linkedScratch = join(root, "linked-scratch");
+	const outsideDir = join(root, "outside-dir");
+	mkdirSync(outsideDir);
+	symlinkSync(outsideDir, linkedScratch);
+	assert.throws(() => prepareScratchDir(linkedScratch), /symlink/);
+	assert.equal(existsSync(join(outsideDir, "gitconfig")), false);
 });
 
 test("a file tool call whose path cannot be read is refused, and other tools are left to the sandbox", () => {
@@ -279,7 +287,7 @@ test("the sandbox hides the home and data directories, reopens the working direc
 	mkdirSync(workspace, { recursive: true });
 
 	const sandbox = sandboxFor({
-		workspaceDir: workspace,
+		rootPath: workspace,
 		home,
 		isolation: {
 			denyRead: [dataDir],
@@ -352,7 +360,7 @@ test("commands see the variables that find tools and the ones the operator names
 	);
 	assert.deepEqual(
 		sandboxFor({
-			workspaceDir: "/work",
+			rootPath: "/work",
 			home: "/home/a",
 			isolation: {
 				denyRead: [],
@@ -438,7 +446,7 @@ test("an agent read path cannot reopen a denied directory, even through a symlin
 	symlinkSync(other, join(workspace, "gate"));
 
 	const sandbox = sandboxFor({
-		workspaceDir: workspace,
+		rootPath: workspace,
 		home,
 		isolation: {
 			denyRead: [dataDir],
@@ -481,4 +489,53 @@ test("an agent read path cannot reopen a denied directory, even through a symlin
 	]) {
 		assert.equal(allowed.includes(blocked), false, blocked);
 	}
+});
+
+test("inbox reads and outbox writes are allowed inside workspace root, and custom scratchDir is confined", () => {
+	const root = realpathSync(tempDir());
+	const home = join(root, "home");
+	const dataDir = join(root, "data");
+	const workspace = join(dataDir, "workspaces", "wsp_1");
+	const customScratch = join(dataDir, "scratch", "wsp_1");
+	mkdirSync(join(workspace, "inbox"), { recursive: true });
+	mkdirSync(join(workspace, "outbox"), { recursive: true });
+	mkdirSync(customScratch, { recursive: true });
+	mkdirSync(home, { recursive: true });
+	writeFileSync(join(workspace, "inbox", "brief.md"), "hello");
+
+	assert.equal(
+		fileToolVerdict({
+			tool: "Read",
+			input: { file_path: join(workspace, "inbox", "brief.md") },
+			workspace,
+		}).allowed,
+		true,
+	);
+	assert.equal(
+		fileToolVerdict({
+			tool: "Write",
+			input: { file_path: join(workspace, "outbox", "deck.pptx") },
+			workspace,
+		}).allowed,
+		true,
+	);
+
+	const sandbox = sandboxFor({
+		rootPath: workspace,
+		scratchDir: customScratch,
+		home,
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: [],
+			allowDomains: [],
+			allowEnv: [],
+		},
+		env: {},
+	});
+	assert.deepEqual(sandbox.filesystem.allowWrite, [customScratch]);
+	assert.ok(sandbox.filesystem.allowRead.includes(workspace));
+	assert.ok(sandbox.filesystem.allowRead.includes(customScratch));
+	assert.ok(
+		blockedLaunchRoots(workspace, customScratch).includes(customScratch),
+	);
 });

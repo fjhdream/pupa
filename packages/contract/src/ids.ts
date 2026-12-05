@@ -33,11 +33,23 @@ export type MachineId = z.infer<typeof MachineId>;
 export const MachineConnectionId = prefixed<"MachineConnectionId">("mcn");
 export type MachineConnectionId = z.infer<typeof MachineConnectionId>;
 
-export const WorkspaceProbeId = prefixed<"WorkspaceProbeId">("wsp");
-export type WorkspaceProbeId = z.infer<typeof WorkspaceProbeId>;
+export const WorkspaceId = prefixed<"WorkspaceId">("wsp");
+export type WorkspaceId = z.infer<typeof WorkspaceId>;
+
+export const ArtifactId = prefixed<"ArtifactId">("art");
+export type ArtifactId = z.infer<typeof ArtifactId>;
+
+export const WorkspaceSyncId = prefixed<"WorkspaceSyncId">("wsy");
+export type WorkspaceSyncId = z.infer<typeof WorkspaceSyncId>;
 
 export const OrgId = prefixed<"OrgId">("org");
 export type OrgId = z.infer<typeof OrgId>;
+
+export const MachineToken = z
+	.string()
+	.regex(/^pmt_[A-Za-z0-9_-]{43}$/)
+	.brand<"MachineToken">();
+export type MachineToken = z.infer<typeof MachineToken>;
 
 export const idPrefix = {
 	delivery: "dlv",
@@ -49,7 +61,9 @@ export const idPrefix = {
 	user: "usr",
 	machine: "mch",
 	machineConnection: "mcn",
-	workspaceProbe: "wsp",
+	workspace: "wsp",
+	artifact: "art",
+	workspaceSync: "wsy",
 	org: "org",
 } as const;
 
@@ -72,7 +86,9 @@ export const newId = {
 		MachineConnectionId.parse(
 			`${idPrefix.machineConnection}_${randomSuffix()}`,
 		),
-	workspaceProbe: () =>
-		WorkspaceProbeId.parse(`${idPrefix.workspaceProbe}_${randomSuffix()}`),
+	workspace: () => WorkspaceId.parse(`${idPrefix.workspace}_${randomSuffix()}`),
+	artifact: () => ArtifactId.parse(`${idPrefix.artifact}_${randomSuffix()}`),
+	workspaceSync: () =>
+		WorkspaceSyncId.parse(`${idPrefix.workspaceSync}_${randomSuffix()}`),
 	org: () => OrgId.parse(`${idPrefix.org}_${randomSuffix()}`),
 };

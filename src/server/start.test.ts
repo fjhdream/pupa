@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { z } from "zod";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
 import { paths, Session } from "../../packages/contract/src/web-api.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
@@ -47,7 +51,9 @@ const start = async (
 	});
 
 const sessionAt = async (url: string) => {
-	const response = await fetch(`${url}${paths.session}`);
+	const response = await fetch(`${url}${paths.session}`, {
+		headers: { [contractHeader]: contractVersion.web },
+	});
 	assert.equal(response.status, 200);
 	return Session.parse(await response.json());
 };

@@ -3,9 +3,9 @@ import { humanOf, invitePermission } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AddAgentDialog } from "./AddAgentDialog.tsx";
+import { ArtifactPanel } from "./ArtifactPanel.tsx";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
-import { splitPath } from "./format.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "./icons.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
@@ -14,16 +14,6 @@ import { mark, perfNow, recordPhase, resetRoomPerf } from "./perf.ts";
 import { useBlockedAgents } from "./readiness.ts";
 import { type Connection, useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
-
-const WorkspacePath = ({ path }: { path: string }) => {
-	const { head, tail } = splitPath(path);
-	return (
-		<code className="path" title={path}>
-			<span className="path-head">{head}</span>
-			<span className="path-tail">{tail}</span>
-		</code>
-	);
-};
 
 const connectionNotice = (connection: Connection) => {
 	switch (connection) {
@@ -111,12 +101,10 @@ export const RoomView = ({
 						</button>
 						<div className="room-heading">
 							<h1 className="room-title">{delivery.title}</h1>
-							{delivery.workspaceDir !== null && (
-								<WorkspacePath path={delivery.workspaceDir} />
-							)}
 						</div>
 						<MemberPanel
-							members={state.members}
+							deliveryId={delivery.id}
+							state={state}
 							blocked={blocked}
 							selfId={self?.id}
 							inviteNote={inviteNote}
@@ -162,11 +150,19 @@ export const RoomView = ({
 						deliveryId={delivery.id}
 						context={state.context}
 					/>
+					<ArtifactPanel
+						key={`artifacts-${delivery.id}`}
+						deliveryId={delivery.id}
+						state={state}
+						memberById={memberById}
+						canAccept={self !== undefined}
+					/>
 				</div>
 				<Timeline
 					delivery={delivery}
 					state={state}
 					memberById={memberById}
+					canAccept={self !== undefined}
 					followSignal={followSignal}
 					onAddAgent={() => setDialog("add-agent")}
 					blocked={blocked}
@@ -182,7 +178,8 @@ export const RoomView = ({
 			{showRail && (
 				<MemberRail
 					id={rail.railId}
-					members={state.members}
+					deliveryId={delivery.id}
+					state={state}
 					blocked={blocked}
 					selfId={self?.id}
 					inviteNote={inviteNote}

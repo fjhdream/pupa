@@ -6,7 +6,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { TimelineEvent } from "../packages/contract/src/events.ts";
-import type { DeliveryId, MemberId } from "../packages/contract/src/ids.ts";
+import type {
+	DeliveryId,
+	MemberId,
+	WorkspaceId,
+} from "../packages/contract/src/ids.ts";
+import { versionHeaders } from "../packages/contract/src/version.ts";
 import {
 	type AddAgentRequest,
 	AddAgentResponse,
@@ -18,6 +23,7 @@ import {
 } from "../packages/contract/src/web-api.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
+import { serverWorkspaceRoot } from "../src/server/server-workspace.ts";
 import { startServer } from "../src/server/start.ts";
 import { DeliveryRecord } from "../src/server/store.ts";
 
@@ -65,6 +71,12 @@ const summarize = (event: TimelineEvent): string => {
 			return `${event.machineName} ${event.cause} ${event.runIds.length}`;
 		case "context.patched":
 			return `${event.patches.length} field patch(es)`;
+		case "artifact.published":
+			return `${event.artifact.name} v${event.artifact.version} (${event.artifact.source.bytes} B)`;
+		case "artifact.accepted":
+			return `${event.lineageKey} (${event.strategy})`;
+		case "workspace.updated":
+			return `${event.workspaceId} sync=${event.syncMode}${event.remoteRevision === undefined ? "" : ` rev=${event.remoteRevision}`}`;
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;
@@ -82,6 +94,9 @@ if (!/^postgres(ql)?:\/\//i.test(databaseUrl)) {
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const dataDir = mkdtempSync(join(tmpdir(), "pupa-smoke-"));
 const machineDir = mkdtempSync(join(tmpdir(), "pupa-smoke-machine-"));
+const machineWorkspacesDir = mkdtempSync(
+	join(tmpdir(), "pupa-smoke-workspaces-"),
+);
 const server = await startServer({
 	dataDir,
 	mode: {
@@ -111,7 +126,11 @@ const call = async (
 ): Promise<unknown> => {
 	const response = await fetch(`${base}${path}`, {
 		method,
-		headers: { "content-type": "application/json", cookie },
+		headers: {
+			...versionHeaders("web"),
+			"content-type": "application/json",
+			cookie,
+		},
 		body: body === undefined ? undefined : JSON.stringify(body),
 		signal: deadline,
 	});
@@ -129,7 +148,7 @@ const send = (path: string, body: unknown) => call("POST", path, body);
 
 const readUntilFinished = async (deliveryId: DeliveryId) => {
 	const response = await fetch(`${base}${paths.events(deliveryId)}`, {
-		headers: { cookie },
+		headers: { ...versionHeaders("web"), cookie },
 		signal: deadline,
 	});
 	if (response.body === null) throw new Error("The event stream has no body.");
@@ -176,7 +195,7 @@ const runAgent = async ({
 	handle: string;
 	host: AddAgentRequest["host"];
 	fileName: string;
-	workingDir: (delivery: DeliveryRecord) => string;
+	workingDir: (workspaceId: WorkspaceId) => string;
 }) => {
 	print(`--- ${title}`);
 	const delivery = DeliveryRecord.parse(
@@ -206,9 +225,24 @@ const runAgent = async ({
 	const reply = events.find(
 		(event) => event.kind === "message.posted" && event.message.id === replyId,
 	);
-	const filePath = join(workingDir(delivery), fileName);
-	const content = readText(filePath);
-	print(`file ${filePath}: ${JSON.stringify(content)}`);
+	const joined = events.find(
+		(event) =>
+			event.kind === "member.joined" &&
+			event.member.kind === "agent" &&
+			event.member.id === memberId,
+	);
+	const workspaceId =
+		joined?.kind === "member.joined" && joined.member.kind === "agent"
+			? joined.member.agent.workspace?.id
+			: undefined;
+	const filePath =
+		workspaceId === undefined
+			? undefined
+			: join(workingDir(workspaceId), fileName);
+	const content = filePath === undefined ? null : readText(filePath);
+	print(
+		`file ${filePath ?? "<missing workspace>"}: ${JSON.stringify(content)}`,
+	);
 
 	return {
 		delivery,
@@ -265,16 +299,28 @@ try {
 		handle: "claude",
 		host: { kind: "server" },
 		fileName: "smoke.txt",
-		workingDir: (delivery) => delivery.workspaceDir,
+		workingDir: (workspaceId) => serverWorkspaceRoot(dataDir, workspaceId),
 	});
 
 	const created = CreatedMachine.parse(
 		await send(paths.machines, { name: "smoke machine" }),
 	);
-	const program = spawn("pnpm", ["-C", repoRoot, "machine", "--server", base], {
-		cwd: machineDir,
-		stdio: ["pipe", "inherit", "inherit"],
-	});
+	const program = spawn(
+		"pnpm",
+		[
+			"-C",
+			repoRoot,
+			"machine",
+			"--server",
+			base,
+			"--dir",
+			machineWorkspacesDir,
+		],
+		{
+			cwd: machineDir,
+			stdio: ["pipe", "inherit", "inherit"],
+		},
+	);
 	const exited = once(program, "exit");
 	program.stdin.end(`${created.token}\n`);
 	stopMachine = async () => {
@@ -293,7 +339,7 @@ try {
 			acceptsRoomCommands: true,
 		},
 		fileName,
-		workingDir: (delivery) => delivery.workspaceDir,
+		workingDir: (workspaceId) => join(machineWorkspacesDir, workspaceId),
 	});
 	const ranOnMachine = check(
 		"Smoke test on a machine: the file is not in the directory where the machine started",
@@ -308,6 +354,7 @@ try {
 	await server.close();
 	rmSync(dataDir, { recursive: true, force: true });
 	rmSync(machineDir, { recursive: true, force: true });
+	rmSync(machineWorkspacesDir, { recursive: true, force: true });
 }
 
 print(passed ? "smoke passed" : "smoke failed");

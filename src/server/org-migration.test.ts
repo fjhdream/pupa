@@ -579,7 +579,7 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 8);
+					assert.equal(await highestMigration(raw), 9);
 				} finally {
 					await raw.close();
 				}

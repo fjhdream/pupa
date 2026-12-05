@@ -1,20 +1,10 @@
 import assert from "node:assert/strict";
-import {
-	mkdirSync,
-	realpathSync,
-	statSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { newId } from "../../packages/contract/src/ids.ts";
-import {
-	Delivery,
-	DeliveryList,
-	paths,
-} from "../../packages/contract/src/web-api.ts";
+import { DeliveryList, paths } from "../../packages/contract/src/web-api.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import {
@@ -124,6 +114,10 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 		role: "owner",
 	});
 	assert.ok(agent?.kind === "member.joined");
+	assert.equal(agent.member.kind, "agent");
+	if (agent.member.kind !== "agent") return;
+	const workspace = agent.member.agent.workspace;
+	assert.ok(workspace);
 	assert.deepEqual(agent.member, {
 		id: agentId,
 		kind: "agent",
@@ -144,6 +138,11 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 				runner: "claude-code",
 				effort: "medium",
 				ultracode: false,
+			},
+			workspace: {
+				id: workspace.id,
+				backing: { kind: "remote-desk" },
+				syncMode: "auto",
 			},
 		},
 	});
@@ -184,11 +183,11 @@ test("a mention runs the agent and posts its reply in the room's stream", async 
 	});
 });
 
-test("a server agent runs in the delivery's workspace on the agent's model", async (t) => {
-	const requests: Array<{ workspaceDir: string; model: string }> = [];
+test("a server agent runs in its own isolated workspace on the agent's model", async (t) => {
+	const requests: Array<{ rootPath: string; model: string }> = [];
 	const { pupa, client, delivery } = await started(
-		async ({ workspaceDir, model }) => {
-			requests.push({ workspaceDir, model });
+		async ({ workspace, model }) => {
+			requests.push({ rootPath: workspace.rootPath, model });
 			return { reply: "Seen." };
 		},
 	);
@@ -196,11 +195,28 @@ test("a server agent runs in the delivery's workspace on the agent's model", asy
 	await addAgent(client, delivery.id, "claude");
 
 	await say(client, delivery.id, "@claude where are you?");
-	await readEvents(client, delivery.id, finishedRuns(1));
+	const events = await readEvents(client, delivery.id, finishedRuns(1));
+	const joinedAgent = events.find(
+		(event) => event.kind === "member.joined" && event.member.kind === "agent",
+	);
+	assert.ok(
+		joinedAgent?.kind === "member.joined" &&
+			joinedAgent.member.kind === "agent" &&
+			joinedAgent.member.agent.workspace !== undefined,
+	);
+	const workspaceId = joinedAgent.member.agent.workspace.id;
 
-	assert.deepEqual(requests, [
-		{ workspaceDir: delivery.workspaceDir, model: "claude-haiku-5-5" },
-	]);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0]?.model, "claude-haiku-5-5");
+	assert.ok(requests[0]?.rootPath.endsWith(join("workspaces", workspaceId)));
+	assert.equal(
+		statSync(join(requests[0].rootPath, "inbox")).isDirectory(),
+		true,
+	);
+	assert.equal(
+		statSync(join(requests[0].rootPath, "outbox")).isDirectory(),
+		true,
+	);
 });
 
 test("a runner that throws ends the run as failed", async (t) => {
@@ -407,7 +423,7 @@ test("a second shared server starts alongside the first without disturbing activ
 		entryKey: newToken.entry(),
 		computer: {
 			bindingDir: join(localRoot, "machine"),
-			workspaceDir: join(localRoot, "work"),
+			workspacesRoot: join(localRoot, "work"),
 			machineName: "laptop",
 			connect: async () => "stopped" as const,
 		},
@@ -512,46 +528,16 @@ test("lists deliveries newest first", async (t) => {
 	]);
 });
 
-test("a delivery's workspace is the directory its path really points at", async (t) => {
-	const pupa = await startPupa();
-	t.after(() => pupa.close());
-	const { client } = await setUpAdmin(pupa.app);
-	const root = tempDir();
-	mkdirSync(join(root, "repo", "nested"), { recursive: true });
-	mkdirSync(join(root, "repo", "project"));
-	symlinkSync(join(root, "repo", "nested"), join(root, "link"));
-
-	const response = await client.post(paths.deliveries, {
-		title: "Through a link",
-		workspaceDir: `${root}/link/../project`,
-	});
-
-	assert.equal(response.status, 201);
-	assert.equal(
-		Delivery.parse(await json(response)).workspaceDir,
-		realpathSync(join(root, "repo", "project")),
-	);
-});
-
 test("rejects requests that break the API contract", async (t) => {
 	const { pupa, client, delivery } = await started();
 	t.after(() => pupa.close());
 	await addAgent(client, delivery.id, "claude");
-	const file = join(tempDir(), "file.txt");
-	writeFileSync(file, "");
 
 	await expectError(
 		await client.post(paths.deliveries, { title: "" }),
 		400,
 		"invalid_request",
 	);
-	for (const workspaceDir of ["relative/dir", file, join(file, "missing")]) {
-		await expectError(
-			await client.post(paths.deliveries, { title: "x", workspaceDir }),
-			400,
-			"workspace_not_a_directory",
-		);
-	}
 	await expectError(
 		await client.get(paths.events(newId.delivery())),
 		404,
@@ -577,18 +563,18 @@ test("rejects requests that break the API contract", async (t) => {
 });
 
 test("the workspace's path leaves the server as . in steps, replies, and failures", async (t) => {
-	let workspace = "";
+	let workspaceRoot = "";
 	const { pupa, client, delivery } = await started(
-		async ({ workspaceDir }, emit) => {
-			workspace = workspaceDir;
-			emit({ kind: "note", text: `Looking in \`${workspaceDir}\`.` });
+		async ({ workspace }, emit) => {
+			workspaceRoot = workspace.rootPath;
+			emit({ kind: "note", text: `Looking in \`${workspaceRoot}\`.` });
 			emit({
 				kind: "tool",
 				callId: "t-1",
 				tool: "Read",
-				summary: `${workspaceDir}/package.json`,
+				summary: `${workspaceRoot}/package.json`,
 			});
-			throw new Error(`Cannot write ${workspaceDir}/dist/out.js`);
+			throw new Error(`Cannot write ${workspaceRoot}/dist/out.js`);
 		},
 	);
 	t.after(() => pupa.close());
@@ -597,8 +583,8 @@ test("the workspace's path leaves the server as . in steps, replies, and failure
 	await say(client, delivery.id, "@claude look");
 	const events = await readEvents(client, delivery.id, finishedRuns(1));
 
-	assert.ok(workspace.length > 0);
-	assert.ok(!JSON.stringify(events).includes(workspace));
+	assert.ok(workspaceRoot.length > 0);
+	assert.ok(!JSON.stringify(events).includes(workspaceRoot));
 	assert.deepEqual(
 		events.flatMap((event) =>
 			event.kind === "run.progress" ? [event.step] : [],
@@ -615,11 +601,9 @@ test("the workspace's path leaves the server as . in steps, replies, and failure
 });
 
 test("a reply that names the workspace's path names . instead", async (t) => {
-	const { pupa, client, delivery } = await started(
-		async ({ workspaceDir }) => ({
-			reply: `Wrote ${workspaceDir}/notes.md.`,
-		}),
-	);
+	const { pupa, client, delivery } = await started(async ({ workspace }) => ({
+		reply: `Wrote ${workspace.rootPath}/notes.md.`,
+	}));
 	t.after(() => pupa.close());
 	await addAgent(client, delivery.id, "claude");
 
@@ -652,18 +636,4 @@ test("a server agent whose sandbox cannot start fails the run for that reason", 
 			detail: "bubblewrap is missing.",
 		},
 	});
-});
-
-test("a delivery without a named directory gets a fresh git repository to work in", async (t) => {
-	const pupa = await startPupa();
-	t.after(() => pupa.close());
-	const admin = await setUpAdmin(pupa.app);
-
-	const delivery = await createDelivery(admin.client);
-
-	assert.ok(delivery.workspaceDir);
-	assert.equal(
-		statSync(join(delivery.workspaceDir, ".git")).isDirectory(),
-		true,
-	);
 });

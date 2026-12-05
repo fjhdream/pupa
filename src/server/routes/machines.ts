@@ -59,6 +59,7 @@ const viewStateIn =
 			name: machine.name,
 			online: status.online,
 			programs: status.programs,
+			mounts: [...machine.mounts],
 			createdAt: machine.createdAt,
 		};
 	};
@@ -98,6 +99,7 @@ export const addMachineRoutes = (
 							name: machine.name,
 							online: false,
 							programs: offlinePrograms(),
+							mounts: [],
 							createdAt: machine.createdAt,
 						},
 						token,

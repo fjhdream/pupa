@@ -1484,9 +1484,7 @@ export const runWebBench = async (
 			emit(`[web] ${label}: preparing ephemeral PostgreSQL fixture`);
 
 			const tempDir = mkdtempSync(join(tmpdir(), "pupa-bench-web-"));
-			const workspaceDir = join(tempDir, "workspace");
 			const serverDataDir = join(tempDir, "server-data");
-			mkdirSync(workspaceDir, { recursive: true });
 			mkdirSync(serverDataDir, { recursive: true });
 
 			let server: BenchServerHandle | undefined;
@@ -1514,7 +1512,6 @@ export const runWebBench = async (
 				const dbUrl = await createTestDatabase();
 				const seeded = await seedPostgresDatabase(dbUrl, {
 					profile: options.profile,
-					workspaceDir,
 				});
 				server = await spawnBenchServer({
 					databaseUrl: dbUrl,

@@ -97,7 +97,6 @@ export type SeededDataset = {
 export type SeedStoreOptions = {
 	profile: FixtureProfile;
 	mode: "local" | "shared";
-	workspaceDir: string;
 	machineId?: MachineId;
 	machineName?: string;
 };
@@ -301,7 +300,6 @@ export const seedStore = async (
 					? `Benchmark Room 1 (${profile.name})`
 					: `Benchmark Room ${roomIndex + 1} (${profile.name})`,
 			brief: `Deterministic ${profile.name} benchmark fixture room ${roomIndex + 1}.`,
-			workspaceDir: options.workspaceDir,
 			ownerId: humanMemId,
 			createdAt: roomCreatedAt,
 			orgId: defaultOrgId,

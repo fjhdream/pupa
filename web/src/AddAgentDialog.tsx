@@ -20,6 +20,7 @@ import {
 	type Thinking,
 } from "@pupa/contract/thinking.ts";
 import type { Machine } from "@pupa/contract/web-api.ts";
+import type { MountName, SyncMode } from "@pupa/contract/workspaces.ts";
 import {
 	type FormEvent,
 	type ReactNode,
@@ -36,10 +37,17 @@ import {
 	type HostKey,
 	hostKey,
 	placementOf,
+	resolveWorkspaceBacking,
 } from "./agent-host.ts";
 import { api, type ClientError, errorText, isApiError } from "./api.ts";
 import { Dialog } from "./Dialog.tsx";
-import { LaptopIcon, ServerIcon, TerminalIcon } from "./icons.tsx";
+import {
+	FolderIcon,
+	LaptopIcon,
+	LayersIcon,
+	ServerIcon,
+	TerminalIcon,
+} from "./icons.tsx";
 import {
 	blockedText,
 	defaultNames,
@@ -215,6 +223,8 @@ export const AddAgentDialog = ({
 	const [thinkingOpen, setThinkingOpen] = useState<string | null>(null);
 	const [thinkingNotice, setThinkingNotice] = useState<string | null>(null);
 	const [picked, setPicked] = useState<HostKey | null>(null);
+	const [selectedMount, setSelectedMount] = useState<MountName | null>(null);
+	const [syncMode, setSyncMode] = useState<SyncMode>("auto");
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
@@ -238,6 +248,13 @@ export const AddAgentDialog = ({
 		machines: myMachines,
 	});
 	const chosenKey = host === null ? null : hostKey(host);
+	const [trackedHost, setTrackedHost] = useState<HostKey | null>(chosenKey);
+	if (chosenKey !== trackedHost) {
+		setTrackedHost(chosenKey);
+		setSelectedMount(null);
+	}
+	const backing =
+		host === null ? null : resolveWorkspaceBacking(host, selectedMount);
 	const placement =
 		host === null ? null : placementOf(host, offers, consentedTo);
 	const admission =
@@ -265,6 +282,7 @@ export const AddAgentDialog = ({
 	const requestBody = () => {
 		if (
 			placement === null ||
+			backing === null ||
 			permissions.blocked ||
 			permissions.permissions === null ||
 			permissions.runner !== runner
@@ -272,6 +290,7 @@ export const AddAgentDialog = ({
 			return null;
 		}
 		const displayName = name;
+		const workspace = { backing, syncMode };
 		const acceptsRisk = permissions.acceptsRisk
 			? ({ acceptsRisk: true } as const)
 			: {};
@@ -284,6 +303,7 @@ export const AddAgentDialog = ({
 						runner,
 						model: chosen.data,
 						host: placement,
+						workspace,
 						permissions: permissions.permissions,
 						...(thinking.runner === "claude-code" ? { thinking } : {}),
 						...acceptsRisk,
@@ -300,6 +320,7 @@ export const AddAgentDialog = ({
 						runner,
 						model: chosen.data,
 						host: placement,
+						workspace,
 						permissions: permissions.permissions,
 						...(thinking.runner === "codex" ? { thinking } : {}),
 						...acceptsRisk,
@@ -315,6 +336,7 @@ export const AddAgentDialog = ({
 						runner,
 						model: chosen.data,
 						host: placement,
+						workspace,
 						permissions: permissions.permissions,
 						...acceptsRisk,
 					}
@@ -331,6 +353,7 @@ export const AddAgentDialog = ({
 					runner,
 					model: chosen.data,
 					host: placement,
+					workspace,
 					permissions: permissions.permissions,
 					...(thinking.runner === "antigravity" ? { thinking } : {}),
 					...acceptsRisk,
@@ -464,10 +487,13 @@ export const AddAgentDialog = ({
 						<Choice
 							name={`${id}-host`}
 							checked={chosenKey === "server"}
-							onChoose={() => setPicked("server")}
+							onChoose={() => {
+								setPicked("server");
+								setSelectedMount(null);
+							}}
 							icon={<ServerIcon />}
 							title="服务器"
-							detail="在这个交付的工作目录里工作"
+							detail="使用 Pupa 远程工作桌，文件与房间产物隔离存放"
 						/>
 					)}
 					{canUseServer && !serverAllowed && (
@@ -481,14 +507,19 @@ export const AddAgentDialog = ({
 							key={machine.id}
 							name={`${id}-host`}
 							checked={chosenKey === machine.id}
-							onChoose={() => setPicked(machine.id)}
+							onChoose={() => {
+								setPicked(machine.id);
+								setSelectedMount(null);
+							}}
 							icon={<LaptopIcon />}
 							title={machine.name}
 							detail={
 								<>
 									<Presence online={machine.online} />
 									<ProgramMarks status={machine.programs[runner]} />
-									<span>你的机器，在这个交付的工作目录里工作</span>
+									<span>
+										在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录
+									</span>
 								</>
 							}
 						/>
@@ -505,6 +536,93 @@ export const AddAgentDialog = ({
 						</button>
 					)}
 				</fieldset>
+				{host !== null && backing !== null && (
+					<fieldset className="field choices">
+						<legend className="field-label">工作区与同步</legend>
+						{host.kind === "server" ? (
+							<div className="workspace-fixed">
+								<span className="choice-icon" aria-hidden="true">
+									<LayersIcon />
+								</span>
+								<span className="choice-text">
+									<span className="choice-title">Pupa 远程工作桌</span>
+									<span className="choice-detail">
+										服务器上的 Agent 固定使用隔离的远程工作桌，并与房间产物同步
+									</span>
+								</span>
+							</div>
+						) : (
+							<>
+								<Choice
+									name={`${id}-backing`}
+									checked={backing.kind === "remote-desk"}
+									onChoose={() => setSelectedMount(null)}
+									icon={<LayersIcon />}
+									title="Pupa 远程工作桌"
+									detail="默认隔离工作区，与 Pupa 远程工作桌及房间产物同步，可自主控制同步时机"
+								/>
+								{host.machine.mounts.map((mount) => (
+									<Choice
+										key={mount.name}
+										name={`${id}-backing`}
+										checked={
+											backing.kind === "host-mount" &&
+											backing.mountName === mount.name
+										}
+										onChoose={() => setSelectedMount(mount.name)}
+										icon={<FolderIcon />}
+										title={mount.label}
+										detail={
+											<span>
+												本机挂载目录 · <code>{mount.name}</code>
+											</span>
+										}
+									/>
+								))}
+								{host.machine.mounts.length === 0 && (
+									<p className="field-hint">
+										这台机器尚未声明本机挂载目录。如需授权本机目录，请在启动机器时添加{" "}
+										<code>--mount 名称=目录</code>。
+									</p>
+								)}
+							</>
+						)}
+						<div
+							className="sync-mode-group"
+							role="radiogroup"
+							aria-label="同步方式"
+						>
+							<label className="sync-mode-option">
+								<input
+									type="radio"
+									name={`${id}-sync-mode`}
+									checked={syncMode === "auto"}
+									onChange={() => setSyncMode("auto")}
+								/>
+								<span className="sync-mode-text">
+									<span className="sync-mode-title">自动同步</span>
+									<span className="sync-mode-detail">
+										每轮自动同步工作桌与产物
+									</span>
+								</span>
+							</label>
+							<label className="sync-mode-option">
+								<input
+									type="radio"
+									name={`${id}-sync-mode`}
+									checked={syncMode === "manual"}
+									onChange={() => setSyncMode("manual")}
+								/>
+								<span className="sync-mode-text">
+									<span className="sync-mode-title">手动按需同步</span>
+									<span className="sync-mode-detail">
+										手动按需同步，或由 Agent 自主触发
+									</span>
+								</span>
+							</label>
+						</div>
+					</fieldset>
+				)}
 				{programHint !== null && (
 					<p
 						className={

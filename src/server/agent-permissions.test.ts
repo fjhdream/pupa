@@ -45,7 +45,9 @@ test("adding an agent stores today's flags when permissions are omitted", async 
 				event.kind === "member.joined" && event.member.kind === "agent",
 		),
 	);
-	assert.deepEqual(agentOf(events, "claude"), {
+	const claude = agentOf(events, "claude");
+	assert.ok(claude?.workspace);
+	assert.deepEqual(claude, {
 		runner: "claude-code",
 		model: "claude-haiku-5-5",
 		host: { kind: "server" },
@@ -54,6 +56,11 @@ test("adding an agent stores today's flags when permissions are omitted", async 
 			runner: "claude-code",
 			effort: "medium",
 			ultracode: false,
+		},
+		workspace: {
+			id: claude.workspace.id,
+			backing: { kind: "remote-desk" },
+			syncMode: "auto",
 		},
 	});
 });

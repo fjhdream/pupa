@@ -8,6 +8,7 @@ import type {
 } from "@pupa/contract/events.ts";
 import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
+import type { SyncMode, WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {
@@ -88,6 +89,24 @@ const hostText = (host: AgentHost) => {
 export const hostLabel = (host: AgentHost) => hostText(host).label;
 
 export const runsWhere = (host: AgentHost) => hostText(host).runs;
+
+export const workspaceBackingLabel = (backing: WorkspaceBacking): string => {
+	switch (backing.kind) {
+		case "remote-desk":
+			return "远程工作桌";
+		case "host-mount":
+			return `本机挂载:${backing.mountName}`;
+		default: {
+			const _exhaustive: never = backing;
+			return _exhaustive;
+		}
+	}
+};
+
+export const syncModeLabels = {
+	auto: "自动",
+	manual: "手动",
+} as const satisfies Record<SyncMode, string>;
 
 export const agentBlockLabels = {
 	revoked: "已撤销",

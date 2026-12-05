@@ -247,7 +247,7 @@ const fakeAgent = createFakeAgent({
 
 const startMachines = async (tokens: readonly string[], perSecond: number) => {
 	const childrenDir = mkdtempSync(join(tmpdir(), "pupa-load-children-"));
-	const workspaceDir = mkdtempSync(join(tmpdir(), "pupa-load-workspace-"));
+	const workspacesRoot = mkdtempSync(join(tmpdir(), "pupa-load-workspace-"));
 	const readyAll: Promise<void>[] = [];
 	await paced(tokens.length, perSecond, async (index) => {
 		const token = tokens[index] as MachineToken;
@@ -271,7 +271,7 @@ const startMachines = async (tokens: readonly string[], perSecond: number) => {
 		void runMachine({
 			serverUrl: `http://127.0.0.1:${port}`,
 			token,
-			workspaceDir,
+			workspacesRoot,
 			runners: { "claude-code": fakeAgent },
 			log,
 			signal: controller.signal,

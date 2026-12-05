@@ -316,7 +316,7 @@ const startDesktop = async (
 		} catch {}
 	};
 	const agents = runners(local.isolation);
-	const workspaceDir = join(app.getPath("documents"), "Pupa");
+	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
 	const names = namesOfThisComputer();
 	const probed = probe === undefined ? {} : { probe };
 	let keptServerUrl = remembered?.serverUrl;
@@ -442,7 +442,7 @@ const startDesktop = async (
 					port: local.port,
 					runners: agents,
 					...probed,
-					workspaceDir,
+					workspacesRoot,
 					...names,
 					log,
 				});
@@ -470,7 +470,7 @@ const startDesktop = async (
 							serverUrl: origin,
 							cookie,
 							machineName: names.machineName,
-							workspaceDir,
+							workspacesRoot,
 							bindingDir: join(
 								userData,
 								"server-machines",

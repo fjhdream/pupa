@@ -525,7 +525,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 	const machineLoop = runMachine({
 		serverUrl: proxy.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		maxJobs: 2,
 		retryDelaysMs: [10, 20],
@@ -722,7 +722,7 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 	const machineLoop = runMachine({
 		serverUrl: server.url,
 		token: createdMachine.token,
-		workspaceDir: tempDir(),
+		workspacesRoot: tempDir(),
 		childrenDir: tempDir(),
 		retryDelaysMs: [10, 20],
 		probe: async () => readyReport(),
@@ -859,7 +859,7 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 			person: { displayName: "Local User" },
 			computer: {
 				bindingDir: localDir,
-				workspaceDir: localDir,
+				workspacesRoot: localDir,
 				machineName: "This Mac",
 				connect: async () => "stopped",
 			},

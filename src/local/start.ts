@@ -36,7 +36,7 @@ export const startLocal = async ({
 	port,
 	runners,
 	probe,
-	workspaceDir,
+	workspacesRoot,
 	machineName,
 	personName,
 	log,
@@ -46,7 +46,7 @@ export const startLocal = async ({
 	port: number;
 	runners: Runners;
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
-	workspaceDir: string;
+	workspacesRoot: string;
 	machineName: string;
 	personName: string;
 	log: Logger;
@@ -64,7 +64,7 @@ export const startLocal = async ({
 			entryKey,
 			computer: {
 				bindingDir: join(dataDir, "machine"),
-				workspaceDir,
+				workspacesRoot,
 				machineName,
 				connect: linkLocalMachine({
 					runners,

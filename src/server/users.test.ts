@@ -14,6 +14,10 @@ import {
 	machinePaths,
 } from "../../packages/contract/src/machine-api.ts";
 import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
 	AgentReadinessList,
 	MachineList,
 	PasswordReset,
@@ -331,6 +335,7 @@ const revokeMachinesOf = async (admin: Client, id: UserId) => {
 
 const asMachine = (token: MachineToken) => ({
 	authorization: `Bearer ${token}`,
+	[contractHeader]: contractVersion.machine,
 });
 
 const machineAuthenticates = async (app: App, token: MachineToken) => {

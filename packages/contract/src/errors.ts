@@ -12,7 +12,7 @@ export const ApiErrorCode = z.enum([
 	"handle_taken",
 	"invite_not_usable",
 	"program_not_ready",
-	"workspace_not_a_directory",
+	"mount_unavailable",
 	"forbidden_origin",
 	"stale_context",
 	"internal",

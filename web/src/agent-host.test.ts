@@ -2,10 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
 import type { Machine } from "@pupa/contract/web-api.ts";
-import { chooseHost, placementOf } from "./agent-host.ts";
+import { MountName } from "@pupa/contract/workspaces.ts";
+import {
+	chooseHost,
+	placementOf,
+	resolveWorkspaceBacking,
+} from "./agent-host.ts";
 import { offersByMode } from "./mode.ts";
 
-const machine = (name: string, online: boolean): Machine => {
+const machine = (
+	name: string,
+	online: boolean,
+	mounts: Machine["mounts"] = [],
+): Machine => {
 	const offline = { state: "offline" } as const;
 	return {
 		id: newId.machine(),
@@ -17,6 +26,7 @@ const machine = (name: string, online: boolean): Machine => {
 			cursor: offline,
 			antigravity: offline,
 		},
+		mounts,
 		createdAt: "2026-11-28T00:00:00.000Z",
 	};
 };
@@ -64,4 +74,25 @@ test("without the server an agent goes on the picked machine, else the first one
 	assert.deepEqual(chooseHost({ picked: null, canUseServer: true, machines }), {
 		kind: "server",
 	});
+});
+
+test("resolves workspace backing safely across server and machine mounts", () => {
+	const docs = MountName.parse("docs");
+	const repo = MountName.parse("repo");
+	const laptop = machine("laptop", true, [{ name: docs, label: "产品文档" }]);
+	assert.deepEqual(resolveWorkspaceBacking({ kind: "server" }, docs), {
+		kind: "remote-desk",
+	});
+	assert.deepEqual(
+		resolveWorkspaceBacking({ kind: "machine", machine: laptop }, null),
+		{ kind: "remote-desk" },
+	);
+	assert.deepEqual(
+		resolveWorkspaceBacking({ kind: "machine", machine: laptop }, docs),
+		{ kind: "host-mount", mountName: docs },
+	);
+	assert.deepEqual(
+		resolveWorkspaceBacking({ kind: "machine", machine: laptop }, repo),
+		{ kind: "remote-desk" },
+	);
 });

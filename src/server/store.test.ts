@@ -15,8 +15,17 @@ import {
 	type OrgId,
 } from "../../packages/contract/src/ids.ts";
 import { policy } from "../../packages/contract/src/orgs.ts";
+import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
+import {
+	ArtifactName,
+	MachineMount,
+	MountName,
+	Sha256,
+	type WorkspaceFileEntry,
+} from "../../packages/contract/src/workspaces.ts";
+import { deserializeRoomState, serializeRoomState } from "./room-snapshot.ts";
 import {
 	DatabaseInUseError,
 	defaultOrgId,
@@ -26,7 +35,17 @@ import {
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
-import { eventually } from "./testing.ts";
+
+const eventually = async (
+	check: () => boolean | Promise<boolean>,
+	what: string,
+) => {
+	const deadline = Date.now() + 5000;
+	while (!(await check())) {
+		assert.ok(Date.now() < deadline, `timed out waiting until ${what}`);
+		await delay(10);
+	}
+};
 
 const tempDirs: string[] = [];
 after(() => {
@@ -92,7 +111,6 @@ const delivery = (
 	id: newId.delivery(),
 	title,
 	brief: "",
-	workspaceDir: `/work/${title}`,
 	ownerId: newId.member(),
 	createdAt,
 	orgId,
@@ -1278,6 +1296,725 @@ for (const { name, connections, open } of stores) {
 			});
 			assert.ok(settled !== "fenced" && settled.status === "finished");
 		});
+
+		test("stores machine mounts on heartbeat, preserves them when omitted, and updates workspaces, syncs, and versioned room artifacts", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana", true);
+			await store.createInitialAdmin(ana, at(1));
+			const room = delivery("universal-workspace", at(1));
+			await store.insertDelivery(room);
+			const machineId = newId.machine();
+			await store.insertMachine(
+				{
+					id: machineId,
+					ownerId: ana.user.id,
+					name: "Workstation",
+					createdAt: at(1),
+				},
+				"tok-mounts",
+			);
+
+			assert.deepEqual((await store.machineState(machineId))?.mounts, []);
+			const conn = newId.machineConnection();
+			const mounts = [
+				MachineMount.parse({ name: "repo", label: "Main Repo" }),
+				MachineMount.parse({ name: "assets", label: "Design Assets" }),
+			];
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				register: true,
+				contractVersion: "2.0.0",
+				mounts,
+				at: at(2),
+			});
+			assert.deepEqual((await store.machineState(machineId))?.mounts, mounts);
+
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				at: at(3),
+			});
+			assert.deepEqual((await store.machineState(machineId))?.mounts, mounts);
+
+			const updatedMounts = [
+				MachineMount.parse({ name: "docs", label: "Docs" }),
+			];
+			await store.heartbeatMachine({
+				id: machineId,
+				connectionId: conn,
+				mounts: updatedMounts,
+				at: at(4),
+			});
+			assert.deepEqual(
+				(await store.machineState(machineId))?.mounts,
+				updatedMounts,
+			);
+
+			const member1 = newId.member();
+			const member2 = newId.member();
+			const ws1Id = newId.workspace();
+			const ws2Id = newId.workspace();
+			const ws1 = await store.insertWorkspace({
+				id: ws1Id,
+				deliveryId: room.id,
+				memberId: member1,
+				hostKind: "server",
+				machineId: null,
+				backing: { kind: "remote-desk" },
+				syncMode: "auto",
+				createdAt: at(5),
+				updatedAt: at(5),
+			});
+			assert.equal(ws1.remoteRevision, 0);
+			assert.deepEqual(ws1.manifest, []);
+			assert.equal(ws1.lastSyncedAt, null);
+
+			const ws2 = await store.insertWorkspace({
+				id: ws2Id,
+				deliveryId: room.id,
+				memberId: member2,
+				hostKind: "machine",
+				machineId,
+				backing: {
+					kind: "host-mount",
+					mountName: MountName.parse("docs"),
+				},
+				syncMode: "manual",
+				createdAt: at(6),
+				updatedAt: at(6),
+			});
+			assert.deepEqual(await store.workspace(ws1Id), ws1);
+			assert.deepEqual(await store.workspaceByMember(room.id, member2), ws2);
+			assert.deepEqual(await store.workspacesOfDelivery(room.id), [ws1, ws2]);
+
+			const switched = await store.updateWorkspacePolicy({
+				id: ws2Id,
+				syncMode: "auto",
+				updatedAt: at(7),
+			});
+			assert.equal(switched?.syncMode, "auto");
+			assert.equal(switched?.updatedAt, at(7));
+
+			const sha1 = Sha256.parse("a".repeat(64));
+			const sha2 = Sha256.parse("b".repeat(64));
+			const files1: readonly WorkspaceFileEntry[] = [
+				{
+					path: ArtifactName.parse("slides/deck.pptx"),
+					bytes: 2048,
+					sha256: sha1,
+					mediaType:
+						"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				},
+			];
+			const committed1 = await store.commitWorkspaceManifest({
+				id: ws1Id,
+				expectedRevision: 0,
+				files: files1,
+				syncedAt: at(8),
+			});
+			assert.equal(committed1.ok, true);
+			if (committed1.ok) {
+				assert.equal(committed1.workspace.remoteRevision, 1);
+				assert.deepEqual(committed1.workspace.manifest, files1);
+				assert.equal(committed1.workspace.lastSyncedAt, at(8));
+			}
+
+			assert.deepEqual(
+				await store.commitWorkspaceManifest({
+					id: ws1Id,
+					expectedRevision: 0,
+					files: [],
+					syncedAt: at(9),
+				}),
+				{ ok: false, kind: "conflict", currentRevision: 1 },
+			);
+			assert.deepEqual(
+				await store.commitWorkspaceManifest({
+					id: newId.workspace(),
+					expectedRevision: 0,
+					files: [],
+					syncedAt: at(9),
+				}),
+				{ ok: false, kind: "not-found" },
+			);
+
+			const sync1 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId: ws2Id,
+				deliveryId: room.id,
+				machineId,
+				direction: "pull",
+				requestedBy: member1,
+				createdAt: at(10),
+			});
+			const sync2 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId: ws2Id,
+				deliveryId: room.id,
+				machineId,
+				direction: "push",
+				requestedBy: null,
+				createdAt: at(11),
+			});
+			assert.equal(sync1.status, "pending");
+			assert.equal(sync2.status, "pending");
+
+			const claimed = await store.claimPendingWorkspaceSyncs(machineId, at(12));
+			assert.deepEqual(
+				claimed.map((item) => [item.id, item.status]),
+				[
+					[sync1.id, "running"],
+					[sync2.id, "running"],
+				],
+			);
+			assert.deepEqual(
+				await store.claimPendingWorkspaceSyncs(machineId, at(13)),
+				[],
+			);
+
+			assert.equal(
+				await store.completeWorkspaceSync({
+					syncId: sync1.id,
+					machineId: newId.machine(),
+					ok: true,
+					updatedAt: at(14),
+				}),
+				undefined,
+			);
+			const completed1 = await store.completeWorkspaceSync({
+				syncId: sync1.id,
+				machineId,
+				ok: true,
+				updatedAt: at(14),
+			});
+			assert.equal(completed1?.status, "completed");
+			assert.equal(completed1?.errorText, null);
+
+			const failed2 = await store.completeWorkspaceSync({
+				syncId: sync2.id,
+				machineId,
+				ok: false,
+				error: "disk full",
+				updatedAt: at(15),
+			});
+			assert.equal(failed2?.status, "failed");
+			assert.equal(failed2?.errorText, "disk full");
+			assert.equal(
+				await store.completeWorkspaceSync({
+					syncId: sync2.id,
+					machineId,
+					ok: true,
+					updatedAt: at(16),
+				}),
+				undefined,
+			);
+
+			const deckLineage = ArtifactName.parse("deck.pptx");
+			const notesLineage = ArtifactName.parse("notes.md");
+			const art1Id = newId.artifact();
+			const art2Id = newId.artifact();
+			const art3Id = newId.artifact();
+			const art1 = await store.insertRoomArtifact({
+				id: art1Id,
+				deliveryId: room.id,
+				lineageKey: deckLineage,
+				name: deckLineage,
+				mediaType:
+					"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				bytes: 100,
+				sha256: sha1,
+				objectKey: `artifacts/${room.id}/${art1Id}`,
+				createdBy: member1,
+				runId: null,
+				workspaceId: ws1Id,
+				summary: "initial draft",
+				createdAt: at(17),
+			});
+			assert.equal(art1.version, 1);
+			assert.equal(art1.parentArtifactId, null);
+			assert.equal(art1.summary, "initial draft");
+
+			const art2 = await store.insertRoomArtifact({
+				id: art2Id,
+				deliveryId: room.id,
+				lineageKey: notesLineage,
+				name: notesLineage,
+				mediaType: "text/markdown",
+				bytes: 50,
+				sha256: sha2,
+				objectKey: `artifacts/${room.id}/${art2Id}`,
+				createdBy: member2,
+				runId: newId.run(),
+				workspaceId: ws2Id,
+				createdAt: at(18),
+			});
+			assert.equal(art2.version, 1);
+			assert.equal(art2.parentArtifactId, null);
+			assert.equal("summary" in art2, false);
+
+			const art3 = await store.insertRoomArtifact({
+				id: art3Id,
+				deliveryId: room.id,
+				lineageKey: deckLineage,
+				name: deckLineage,
+				mediaType:
+					"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				bytes: 200,
+				sha256: sha2,
+				objectKey: `artifacts/${room.id}/${art3Id}`,
+				createdBy: member1,
+				runId: null,
+				workspaceId: ws1Id,
+				summary: "v2 polish",
+				createdAt: at(19),
+			});
+			assert.equal(art3.version, 2);
+			assert.equal(art3.parentArtifactId, art1Id);
+
+			assert.deepEqual(await store.roomArtifact(room.id, art3Id), art3);
+			assert.equal(
+				await store.roomArtifact(newId.delivery(), art3Id),
+				undefined,
+			);
+			assert.deepEqual(await store.latestRoomArtifacts(room.id), [art2, art3]);
+		});
+
+		test("serializes and deserializes room snapshots with artifacts and workspaces, and loads legacy v1 snapshots without them", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("snapshot-room", at(1));
+			await store.insertDelivery(room);
+			const deliveryId = room.id;
+			const memberId = newId.member();
+			const agentId = newId.member();
+			const workspaceId = newId.workspace();
+			const artifactId = newId.artifact();
+			const sha = Sha256.parse("c".repeat(64));
+			const events: TimelineEvent[] = [
+				{
+					deliveryId,
+					seq: 1,
+					at: at(1),
+					kind: "member.joined",
+					member: {
+						id: agentId,
+						kind: "agent",
+						handle: Handle.parse("writer"),
+						displayName: "Writer",
+						agent: {
+							runner: "claude-code",
+							model: "claude-opus-5-5",
+							host: { kind: "server" },
+							permissions: defaultClaudePermissions,
+							workspace: {
+								id: workspaceId,
+								backing: { kind: "remote-desk" },
+								syncMode: "auto",
+							},
+						},
+					},
+				},
+				{
+					deliveryId,
+					seq: 2,
+					at: at(2),
+					kind: "artifact.published",
+					artifact: {
+						id: artifactId,
+						lineageKey: ArtifactName.parse("report.pdf"),
+						name: ArtifactName.parse("report.pdf"),
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "file",
+							mediaType: "application/pdf",
+							bytes: 1234,
+							sha256: sha,
+						},
+						createdBy: agentId,
+						runId: null,
+						workspaceId,
+						summary: "Q4 summary",
+					},
+				},
+				{
+					deliveryId,
+					seq: 3,
+					at: at(3),
+					kind: "artifact.accepted",
+					artifactId,
+					lineageKey: ArtifactName.parse("report.pdf"),
+					acceptedBy: memberId,
+					strategy: "manual",
+					note: "looks good",
+				},
+				{
+					deliveryId,
+					seq: 4,
+					at: at(4),
+					kind: "workspace.updated",
+					workspaceId,
+					memberId: agentId,
+					syncMode: "manual",
+					remoteRevision: 3,
+					lastSyncedAt: at(4),
+				},
+			];
+			const state = events.reduce(reduceRoom, emptyRoom);
+			const roundTripped = deserializeRoomState(serializeRoomState(state));
+			assert.deepEqual(roundTripped, state);
+
+			await store.saveRoomSnapshot(deliveryId, 4, state, at(4));
+			assert.deepEqual(await store.roomSnapshot(deliveryId), {
+				seq: 4,
+				state,
+			});
+
+			const legacyPayload = JSON.stringify({
+				version: 1,
+				lastSeq: 0,
+				members: [],
+				items: [],
+				runs: [],
+			});
+			const legacyState = deserializeRoomState(legacyPayload);
+			assert.deepEqual(legacyState, emptyRoom);
+		});
+
+		test("tracks claim ownership, epochs, renewal, reclamation, and workspace exclusion for server workspace syncs", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const room = delivery("server-sync-claims", at(1));
+			await store.insertDelivery(room);
+			const memberId = newId.member();
+			const workspaceId = newId.workspace();
+			await store.insertWorkspace({
+				id: workspaceId,
+				deliveryId: room.id,
+				memberId,
+				hostKind: "server",
+				machineId: null,
+				backing: { kind: "remote-desk" },
+				syncMode: "manual",
+				createdAt: at(1),
+				updatedAt: at(1),
+			});
+
+			const sync1 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				machineId: null,
+				direction: "push",
+				requestedBy: memberId,
+				createdAt: at(2),
+			});
+			const sync2 = await store.enqueueWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				machineId: null,
+				direction: "both",
+				requestedBy: memberId,
+				createdAt: at(3),
+			});
+			assert.equal(sync1.claimOwner, null);
+			assert.equal(sync1.claimEpoch, 0);
+
+			// Claiming must pick at most one sync per workspace and bump epoch 0 -> 1.
+			const claimed1 = await store.claimPendingServerWorkspaceSyncs(
+				"worker-a",
+				at(4),
+				at(0),
+			);
+			assert.equal(claimed1.length, 1);
+			assert.equal(claimed1[0]?.id, sync1.id);
+			assert.equal(claimed1[0]?.claimOwner, "worker-a");
+			assert.equal(claimed1[0]?.claimEpoch, 1);
+
+			// While sync1 is fresh, another worker cannot reclaim sync1 or claim sync2 on the same workspace.
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs("worker-b", at(5), at(3)),
+				[],
+			);
+
+			// Renewing with mismatched owner or epoch fails; matching claim advances updatedAt.
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-b",
+					claimEpoch: 1,
+					updatedAt: at(6),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 2,
+					updatedAt: at(6),
+				}),
+				undefined,
+			);
+			const renewed = await store.renewServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-a",
+				claimEpoch: 1,
+				updatedAt: at(6),
+			});
+			assert.equal(renewed?.updatedAt, at(6));
+			assert.equal(renewed?.claimEpoch, 1);
+
+			// Because updatedAt was renewed to at(6), staleBeforeIso=at(5) does NOT reclaim sync1.
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs("worker-b", at(7), at(5)),
+				[],
+			);
+
+			// Once stale (updatedAt <= staleBeforeIso), worker-b reclaims sync1 with epoch 2.
+			const reclaimed = await store.claimPendingServerWorkspaceSyncs(
+				"worker-b",
+				at(10),
+				at(6),
+			);
+			assert.equal(reclaimed.length, 1);
+			assert.equal(reclaimed[0]?.id, sync1.id);
+			assert.equal(reclaimed[0]?.claimOwner, "worker-b");
+			assert.equal(reclaimed[0]?.claimEpoch, 2);
+
+			// Stale worker-a (epoch 1) is fenced from renewing, releasing, or completing sync1.
+			assert.equal(
+				await store.renewServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.releaseServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			assert.equal(
+				await store.completeServerWorkspaceSync({
+					syncId: sync1.id,
+					claimOwner: "worker-a",
+					claimEpoch: 1,
+					ok: false,
+					error: "stale failure",
+					updatedAt: at(11),
+				}),
+				undefined,
+			);
+			const stillWorkerB = await store.workspaceSync(sync1.id);
+			assert.equal(stillWorkerB?.status, "running");
+			assert.equal(stillWorkerB?.claimOwner, "worker-b");
+			assert.equal(stillWorkerB?.claimEpoch, 2);
+
+			// Graceful release returns sync1 to pending without resetting claimEpoch, so the next claim bumps to 3.
+			const released = await store.releaseServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-b",
+				claimEpoch: 2,
+				updatedAt: at(12),
+			});
+			assert.equal(released?.status, "pending");
+			assert.equal(released?.claimOwner, null);
+			assert.equal(released?.claimEpoch, 2);
+
+			const reclaimedAgain = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(13),
+				at(10),
+			);
+			assert.equal(reclaimedAgain.length, 1);
+			assert.equal(reclaimedAgain[0]?.id, sync1.id);
+			assert.equal(reclaimedAgain[0]?.claimOwner, "worker-c");
+			assert.equal(reclaimedAgain[0]?.claimEpoch, 3);
+
+			const done1 = await store.completeServerWorkspaceSync({
+				syncId: sync1.id,
+				claimOwner: "worker-c",
+				claimEpoch: 3,
+				ok: true,
+				updatedAt: at(14),
+			});
+			assert.equal(done1?.status, "completed");
+
+			// An active leased server run on the same workspace blocks sync2 from being claimed
+			// until the run lease expires or settles.
+			const runId = newId.run();
+			await store.insertDurableRun({
+				id: runId,
+				deliveryId: room.id,
+				agentId: memberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 1,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(14),
+			});
+			const leased = await store.claimServerRun("worker-run", at(15), at(20));
+			assert.equal(leased?.id, runId);
+			assert.deepEqual(
+				await store.claimPendingServerWorkspaceSyncs(
+					"worker-c",
+					at(16),
+					at(12),
+				),
+				[],
+			);
+			await store.settleDurableRun({
+				runId,
+				epoch: leased?.leaseEpoch,
+				updatedAt: at(17),
+			});
+
+			const claimed2 = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(18),
+				at(12),
+			);
+			assert.equal(claimed2.length, 1);
+			assert.equal(claimed2[0]?.id, sync2.id);
+			assert.equal(claimed2[0]?.claimEpoch, 1);
+
+			// Reciprocal check: while sync2 is running on memberId's workspace,
+			// claimServerRun skips memberId's queued run without blocking another
+			// agent's run, and claims memberId's run once sync2 finishes.
+			const blockedRunId = newId.run();
+			const otherMemberId = newId.member();
+			const otherRunId = newId.run();
+			await store.insertDurableRun({
+				id: blockedRunId,
+				deliveryId: room.id,
+				agentId: memberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 2,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(19),
+			});
+			await store.insertDurableRun({
+				id: otherRunId,
+				deliveryId: room.id,
+				agentId: otherMemberId,
+				triggerMessageId: newId.message(),
+				queuedSeq: 3,
+				hostKind: "server",
+				machineId: null,
+				machineName: null,
+				runner: "claude-code",
+				createdAt: at(19),
+			});
+
+			const claimedOther = await store.claimServerRun(
+				"worker-run",
+				at(20),
+				at(25),
+			);
+			assert.equal(claimedOther?.id, otherRunId);
+			assert.equal(
+				await store.claimServerRun("worker-run", at(20), at(25)),
+				undefined,
+			);
+
+			await store.completeServerWorkspaceSync({
+				syncId: sync2.id,
+				claimOwner: "worker-c",
+				claimEpoch: 1,
+				ok: true,
+				updatedAt: at(21),
+			});
+			const unblockedRun = await store.claimServerRun(
+				"worker-run",
+				at(22),
+				at(27),
+			);
+			assert.equal(unblockedRun?.id, blockedRunId);
+
+			// enqueueOrClaimServerWorkspaceSync queues while a run is leased, then claims immediately once idle.
+			const queuedBehindRun = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node-1",
+				createdAt: at(23),
+				claimImmediately: true,
+			});
+			assert.equal(queuedBehindRun.kind, "queued");
+			assert.equal(queuedBehindRun.sync.status, "pending");
+
+			await store.settleDurableRun({
+				runId: blockedRunId,
+				epoch: unblockedRun?.leaseEpoch,
+				updatedAt: at(24),
+			});
+			// Drain the queued sync before testing immediate claim on an idle workspace.
+			const [drained] = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(25),
+				at(12),
+			);
+			assert.equal(drained?.id, queuedBehindRun.sync.id);
+			await store.completeServerWorkspaceSync({
+				syncId: queuedBehindRun.sync.id,
+				claimOwner: "worker-c",
+				claimEpoch: drained?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(26),
+			});
+
+			const immediate = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node-1",
+				createdAt: at(27),
+				claimImmediately: true,
+			});
+			assert.equal(immediate.kind, "claimed");
+			assert.equal(immediate.sync.status, "running");
+			assert.equal(immediate.sync.claimOwner, "http-node-1");
+			assert.equal(immediate.sync.claimEpoch, 1);
+
+			// While the inline HTTP claim is running, another inline claim queues and claimServerRun is blocked.
+			const queuedBehindInline = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "push",
+				requestedBy: memberId,
+				claimOwner: "http-node-2",
+				createdAt: at(28),
+				claimImmediately: true,
+			});
+			assert.equal(queuedBehindInline.kind, "queued");
+			await store.completeServerWorkspaceSync({
+				syncId: immediate.sync.id,
+				claimOwner: "http-node-1",
+				claimEpoch: 1,
+				ok: true,
+				updatedAt: at(29),
+			});
+		});
 	});
 }
 
@@ -1354,4 +2091,191 @@ test("two overlapping PostgreSQL transactions that claim one client ID store one
 		},
 		{ answers: [answers[0], answers[0]], messages: [answers[0]], mappings: 1 },
 	);
+});
+
+test("simultaneous PostgreSQL claimServerRun and claimPendingServerWorkspaceSyncs are strictly mutually exclusive on the same workspace", async (t) => {
+	const url = await createTestDatabase();
+	const first = await openPostgresStore(url);
+	t.after(() => first.close());
+	const second = await openPostgresStore(url);
+	t.after(() => second.close());
+
+	const room = delivery("pg-mutex-room", at(1));
+	await first.insertDelivery(room);
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	await first.insertWorkspace({
+		id: workspaceId,
+		deliveryId: room.id,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "manual",
+		createdAt: at(1),
+		updatedAt: at(1),
+	});
+
+	for (let round = 0; round < 12; round += 1) {
+		const baseSec = 10 + round * 10;
+		const runId = newId.run();
+		await first.insertDurableRun({
+			id: runId,
+			deliveryId: room.id,
+			agentId: memberId,
+			triggerMessageId: newId.message(),
+			queuedSeq: round + 1,
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: at(baseSec),
+		});
+		const sync = await first.enqueueWorkspaceSync({
+			id: newId.workspaceSync(),
+			workspaceId,
+			deliveryId: room.id,
+			machineId: null,
+			direction: "push",
+			requestedBy: memberId,
+			createdAt: at(baseSec),
+		});
+
+		const [claimedRun, claimedSyncs] = await Promise.all([
+			first.claimServerRun("worker-run", at(baseSec + 1), at(baseSec + 8)),
+			second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 1),
+				at(baseSec - 5),
+			),
+		]);
+
+		// Exactly one of the two claims must win — never both.
+		assert.notEqual(
+			claimedRun !== undefined,
+			claimedSyncs.length === 1,
+			`round ${round}: run=${claimedRun?.id ?? "none"}, syncs=${claimedSyncs.length}`,
+		);
+
+		if (claimedRun !== undefined) {
+			assert.equal(claimedRun.id, runId);
+			await first.settleDurableRun({
+				runId: claimedRun.id,
+				epoch: claimedRun.leaseEpoch,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterRunSyncs = await second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 3),
+				at(baseSec - 5),
+			);
+			assert.equal(afterRunSyncs.length, 1);
+			assert.equal(afterRunSyncs[0]?.id, sync.id);
+			await second.completeServerWorkspaceSync({
+				syncId: sync.id,
+				claimOwner: "worker-sync",
+				claimEpoch: afterRunSyncs[0]?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 4),
+			});
+		} else {
+			assert.equal(claimedSyncs[0]?.id, sync.id);
+			await second.completeServerWorkspaceSync({
+				syncId: sync.id,
+				claimOwner: "worker-sync",
+				claimEpoch: claimedSyncs[0]?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterSyncRun = await first.claimServerRun(
+				"worker-run",
+				at(baseSec + 3),
+				at(baseSec + 9),
+			);
+			assert.equal(afterSyncRun?.id, runId);
+			await first.settleDurableRun({
+				runId,
+				epoch: afterSyncRun?.leaseEpoch,
+				updatedAt: at(baseSec + 4),
+			});
+		}
+	}
+
+	// Also verify inline HTTP sync immediate claims serialize atomically against claimServerRun.
+	for (let round = 0; round < 6; round += 1) {
+		const baseSec = 200 + round * 10;
+		const runId = newId.run();
+		await first.insertDurableRun({
+			id: runId,
+			deliveryId: room.id,
+			agentId: memberId,
+			triggerMessageId: newId.message(),
+			queuedSeq: 100 + round,
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: at(baseSec),
+		});
+		const inlineId = newId.workspaceSync();
+		const [claimedRun, inlineResult] = await Promise.all([
+			first.claimServerRun("worker-run", at(baseSec + 1), at(baseSec + 8)),
+			second.enqueueOrClaimServerWorkspaceSync({
+				id: inlineId,
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node",
+				createdAt: at(baseSec + 1),
+				claimImmediately: true,
+			}),
+		]);
+		assert.notEqual(inlineResult.kind, "not_found");
+		assert.notEqual(
+			claimedRun !== undefined,
+			inlineResult.kind === "claimed",
+			`inline round ${round}: run=${claimedRun?.id ?? "none"}, inline=${inlineResult.kind}`,
+		);
+		if (claimedRun !== undefined) {
+			await first.settleDurableRun({
+				runId: claimedRun.id,
+				epoch: claimedRun.leaseEpoch,
+				updatedAt: at(baseSec + 2),
+			});
+			const [drained] = await second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 3),
+				at(baseSec - 5),
+			);
+			assert.equal(drained?.id, inlineId);
+			await second.completeServerWorkspaceSync({
+				syncId: inlineId,
+				claimOwner: "worker-sync",
+				claimEpoch: drained?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 4),
+			});
+		} else {
+			assert.equal(inlineResult.kind, "claimed");
+			await second.completeServerWorkspaceSync({
+				syncId: inlineId,
+				claimOwner: "http-node",
+				claimEpoch: inlineResult.sync.claimEpoch,
+				ok: true,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterInlineRun = await first.claimServerRun(
+				"worker-run",
+				at(baseSec + 3),
+				at(baseSec + 9),
+			);
+			assert.equal(afterInlineRun?.id, runId);
+			await first.settleDurableRun({
+				runId,
+				epoch: afterInlineRun?.leaseEpoch,
+				updatedAt: at(baseSec + 4),
+			});
+		}
+	}
 });

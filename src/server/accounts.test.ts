@@ -5,6 +5,10 @@ import pg from "pg";
 import { z } from "zod";
 import { ApiError } from "../../packages/contract/src/errors.ts";
 import {
+	contractHeader,
+	contractVersion,
+} from "../../packages/contract/src/version.ts";
+import {
 	paths,
 	Session,
 	SignedIn,
@@ -110,6 +114,7 @@ test("the session cookie is Secure when the public URL is https", async (t) => {
 			headers: {
 				"content-type": "application/json",
 				origin: "https://pupa.example.com",
+				[contractHeader]: contractVersion.web,
 			},
 			body: JSON.stringify({
 				email: "ana@example.com",
@@ -439,7 +444,6 @@ test("the database keeps hashes, never a password or a token", async (t) => {
 		UNION ALL SELECT token_hash FROM sessions
 		UNION ALL SELECT title FROM deliveries
 		UNION ALL SELECT brief FROM deliveries
-		UNION ALL SELECT workspace_dir FROM deliveries
 		UNION ALL SELECT payload FROM events
 		UNION ALL SELECT token_hash FROM invites
 		UNION ALL SELECT email FROM invites

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RunRequest } from "../runner.ts";
+import { executionWorkspace } from "../workspace.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { codexArgs } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
@@ -20,7 +21,7 @@ const isolation: Isolation = {
 const base = (model: RunRequest["model"]): RunRequest => ({
 	prompt: "Ship the fix.",
 	systemPrompt: "You are the agent in this room.",
-	workspaceDir: "/work/app",
+	workspace: executionWorkspace({ rootPath: "/work/app" }),
 	model,
 	signal: new AbortController().signal,
 });
@@ -121,7 +122,7 @@ test("claude passes --effort and writes ultracode into the session settings", as
 		await createClaudeCodeRunner(isolation, { run })(
 			{
 				...base("claude-opus-5-5"),
-				workspaceDir: root,
+				workspace: executionWorkspace({ rootPath: root }),
 				thinking: {
 					runner: "claude-code",
 					effort: "xhigh",

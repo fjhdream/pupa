@@ -22,6 +22,7 @@ import {
 } from "../../../packages/contract/src/permissions.ts";
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
+import { executionWorkspace } from "../workspace.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
@@ -36,10 +37,12 @@ test.after(() => {
 	rmSync(childrenDir, { recursive: true, force: true });
 });
 
+const ws = (rootPath: string) => executionWorkspace({ rootPath });
+
 const request = (model: RunRequest["model"]): RunRequest => ({
 	prompt: "Ship the fix.",
 	systemPrompt: "You are the agent in this room.",
-	workspaceDir: "/work/app",
+	workspace: ws("/work/app"),
 	model,
 	signal: new AbortController().signal,
 });
@@ -184,7 +187,7 @@ test("codex runs the installed command when PATH starts with a relative entry", 
 		const reply = await createCodexRunner({
 			env: { PATH: `.${delimiter}${bin}` },
 			childrenDir,
-		})({ ...request("gpt-6.2-sol"), workspaceDir: workspace }, () => {});
+		})({ ...request("gpt-6.2-sol"), workspace: ws(workspace) }, () => {});
 		assert.equal(reply.reply, "from the installed codex");
 		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
 	} finally {
@@ -214,7 +217,7 @@ test("codex resolves a relative PATH entry from the machine startup directory", 
 			env: { PATH: `.${delimiter}${join("..", "tools", "bin")}` },
 			pathBase,
 			childrenDir,
-		})({ ...request("gpt-6.2-sol"), workspaceDir: delivery }, () => {});
+		})({ ...request("gpt-6.2-sol"), workspace: ws(delivery) }, () => {});
 		assert.equal(reply.reply, "from the machine path");
 		assert.equal(existsSync(join(delivery, "hijacked.txt")), false);
 	} finally {
@@ -231,7 +234,7 @@ test("codex refuses a command that exists only inside the delivery directory", a
 	try {
 		await assert.rejects(
 			createCodexRunner({ env: { PATH: "." }, childrenDir })(
-				{ ...request("gpt-6.2-sol"), workspaceDir: workspace },
+				{ ...request("gpt-6.2-sol"), workspace: ws(workspace) },
 				() => {},
 			),
 			(error: unknown) => {
@@ -265,7 +268,7 @@ test("cursor runs cursor-agent when Grok's agent is earlier on PATH", async () =
 		const reply = await createCursorRunner({
 			env: { PATH: `${grokBin}${delimiter}${localBin}` },
 			childrenDir,
-		})({ ...request("grok-4.7"), workspaceDir: workspace }, () => {});
+		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
 		assert.equal(reply.reply, "from cursor-agent");
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
@@ -288,7 +291,7 @@ test("cursor runs the installed command when PATH starts with a relative entry",
 		const reply = await createCursorRunner({
 			env: { PATH: `.${delimiter}${bin}` },
 			childrenDir,
-		})({ ...request("grok-4.7"), workspaceDir: workspace }, () => {});
+		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
 		assert.equal(reply.reply, "from the installed agent");
 		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
 	} finally {
@@ -383,6 +386,7 @@ test("cursor maps tool calls and the final result, without forcing every action"
 		false,
 	);
 	assert.ok(cursor.seen.args.includes("--print"));
+	assert.ok(cursor.seen.args.includes("--trust"));
 	assert.ok(cursor.seen.args.includes("stream-json"));
 	assert.ok(cursor.seen.args.includes("--sandbox"));
 	assert.ok(cursor.seen.args.includes("enabled"));
@@ -462,7 +466,7 @@ test("claude maps tool progress and the reply from the CLI on PATH", async () =>
 		const reply = await createClaudeCodeRunner(isolation, { run })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "You are the agent in this room.",
 			},
 			(step) => steps.push(step),
@@ -578,7 +582,7 @@ test("a large claude settings list stays in a file and off the command line", as
 		await createClaudeCodeRunner({ ...isolation, allowRead }, { run })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -605,7 +609,7 @@ test("a long claude prompt stays on stdin and off the command line", async () =>
 	]);
 	try {
 		await createClaudeCodeRunner(isolation, { run: claude.run })(
-			{ ...request("claude-haiku-5-5"), workspaceDir: root, prompt },
+			{ ...request("claude-haiku-5-5"), workspace: ws(root), prompt },
 			() => {},
 		);
 		assert.equal(claude.seen.input, prompt);
@@ -632,7 +636,7 @@ test("a result that says the sandbox could not start fails the run", async () =>
 	try {
 		await assert.rejects(
 			createClaudeCodeRunner(isolation, { run: claude.run })(
-				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				{ ...request("claude-haiku-5-5"), workspace: ws(root) },
 				() => {},
 			),
 			(error: unknown) => {
@@ -675,7 +679,7 @@ test("an error result closes the session, removes its prompt file, and stops the
 	try {
 		await assert.rejects(
 			createClaudeCodeRunner(isolation, { run })(
-				{ ...request("claude-haiku-5-5"), workspaceDir: root },
+				{ ...request("claude-haiku-5-5"), workspace: ws(root) },
 				() => {},
 			),
 			(error: unknown) => {
@@ -700,7 +704,7 @@ test("a missing claude command fails the run and names Claude Code", async () =>
 			createClaudeCodeRunner(isolation, {
 				command: "pupa-missing-claude",
 				childrenDir,
-			})({ ...request("claude-haiku-5-5"), workspaceDir: root }, () => {}),
+			})({ ...request("claude-haiku-5-5"), workspace: ws(root) }, () => {}),
 			(error: unknown) => {
 				assert.ok(error instanceof RunnerFailedError);
 				assert.equal(error.failure.reason, "agent");
@@ -749,7 +753,7 @@ test("the claude command on PATH is what runs, and replacing it changes the run"
 		})(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "Room rules.",
 			},
 			() => {},
@@ -798,7 +802,7 @@ test("a claude executable inside the workspace is not launched", async () => {
 		const reply = await createClaudeCodeRunner(isolation, { env, childrenDir })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -814,7 +818,7 @@ test("a claude executable inside the workspace is not launched", async () => {
 			})(
 				{
 					...request("claude-haiku-5-5"),
-					workspaceDir: root,
+					workspace: ws(root),
 					systemPrompt: "",
 				},
 				() => {},
@@ -863,7 +867,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 		})(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -875,6 +879,62 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
 		rmSync(scratch, { recursive: true, force: true });
+	}
+});
+
+test("claude rejects a symlinked .pupa-scratch and blocks executables in a custom workspace scratchDir", async () => {
+	const root = workspace();
+	const outside = mkdtempSync(join(tmp, "pupa-claude-bin-"));
+	const customScratch = mkdtempSync(join(tmp, "pupa-claude-custom-scratch-"));
+	const customBin = join(customScratch, "bin");
+	mkdirSync(customBin, { recursive: true });
+	writeClaude(customBin, "custom-scratch-claude");
+	writeClaude(outside, "outside-claude");
+	try {
+		const reply = await createClaudeCodeRunner(isolation, {
+			childrenDir,
+			env: {
+				...process.env,
+				PATH: `${customBin}${delimiter}${outside}${delimiter}${process.env.PATH ?? ""}`,
+			},
+		})(
+			{
+				...request("claude-haiku-5-5"),
+				workspace: executionWorkspace({
+					rootPath: root,
+					scratchDir: customScratch,
+				}),
+				systemPrompt: "",
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "outside-claude" });
+		assert.equal(existsSync(join(customBin, "command")), false);
+
+		const escapeTarget = mkdtempSync(join(tmp, "pupa-scratch-escape-"));
+		try {
+			symlinkSync(escapeTarget, join(root, ".pupa-scratch"));
+			await assert.rejects(
+				createClaudeCodeRunner(isolation, {
+					run: scripted([finished]).run,
+				})(
+					{
+						...request("claude-haiku-5-5"),
+						workspace: ws(root),
+						systemPrompt: "",
+					},
+					() => {},
+				),
+				/symlink/,
+			);
+			assert.equal(existsSync(join(escapeTarget, "gitconfig")), false);
+		} finally {
+			rmSync(escapeTarget, { recursive: true, force: true });
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
+		rmSync(customScratch, { recursive: true, force: true });
 	}
 });
 
@@ -919,7 +979,7 @@ printf '%s\\n' ${shellQuote(result)}
 		})(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -972,7 +1032,7 @@ printf '%s\\n' ${shellQuote(result)}
 		})(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -1013,7 +1073,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 		})(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -1054,7 +1114,7 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 			})(
 				{
 					...request("claude-haiku-5-5"),
-					workspaceDir: root,
+					workspace: ws(root),
 					systemPrompt: "",
 				},
 				() => {},
@@ -1117,13 +1177,13 @@ test("stored default permissions launch each program with today's arguments", as
 	const cursor = scripted([finished]);
 	try {
 		await createClaudeCodeRunner(isolation, { run: claude.run })(
-			{ ...request("claude-haiku-5-5"), workspaceDir: root, systemPrompt: "" },
+			{ ...request("claude-haiku-5-5"), workspace: ws(root), systemPrompt: "" },
 			() => {},
 		);
 		await createClaudeCodeRunner(isolation, { run: claudeStored.run })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 				permissions: runPermissions({
 					runner: "claude-code",
@@ -1197,6 +1257,7 @@ test("stored default permissions launch each program with today's arguments", as
 		);
 		assert.deepEqual(cursor.seen.args, [
 			"--print",
+			"--trust",
 			"--output-format",
 			"stream-json",
 			"--sandbox",
@@ -1228,7 +1289,7 @@ test("Claude's child environment has no DATABASE_URL in either permission mode",
 			})(
 				{
 					...request("claude-haiku-5-5"),
-					workspaceDir: root,
+					workspace: ws(root),
 					systemPrompt: "",
 					permissions: runPermissions({
 						runner: "claude-code",
@@ -1264,7 +1325,7 @@ test("a rewritten confine runtime is not what the next launch runs", async () =>
 		createClaudeCodeRunner(isolation, { run })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 			},
 			() => {},
@@ -1306,7 +1367,7 @@ test("bypassPermissions turns the sandbox off and lets file tools leave the work
 		await createClaudeCodeRunner(isolation, { run: readSettings })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 				permissions: runPermissions({
 					runner: "claude-code",
@@ -1369,7 +1430,7 @@ test("a stored permission replaces only that program's flag", async () => {
 		)(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 				permissions: runPermissions({
 					runner: "claude-code",
@@ -1449,6 +1510,7 @@ test("a stored permission replaces only that program's flag", async () => {
 		);
 		assert.deepEqual(cursor.seen.args, [
 			"--print",
+			"--trust",
 			"--output-format",
 			"stream-json",
 			"--sandbox",
@@ -1484,7 +1546,7 @@ test("images are passed as original bytes, and a text-only run keeps its argumen
 		await createClaudeCodeRunner(isolation, { run: claude.run })(
 			{
 				...request("claude-haiku-5-5"),
-				workspaceDir: root,
+				workspace: ws(root),
 				systemPrompt: "",
 				images,
 			},
@@ -1508,7 +1570,7 @@ test("images are passed as original bytes, and a text-only run keeps its argumen
 			true,
 		);
 		await createClaudeCodeRunner(isolation, { run: plain.run })(
-			{ ...request("claude-haiku-5-5"), workspaceDir: root, systemPrompt: "" },
+			{ ...request("claude-haiku-5-5"), workspace: ws(root), systemPrompt: "" },
 			() => {},
 		);
 		assert.equal(plain.seen.args.includes("--input-format"), false);

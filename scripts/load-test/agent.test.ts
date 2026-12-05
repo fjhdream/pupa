@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RunStep } from "../../packages/contract/src/events.ts";
+import { executionWorkspace } from "../../src/runtime/workspace.ts";
 import { createFakeAgent } from "./agent.ts";
 
 const run = async (prompt: string) => {
@@ -19,7 +20,7 @@ const run = async (prompt: string) => {
 		{
 			prompt,
 			systemPrompt: "",
-			workspaceDir: "/tmp",
+			workspace: executionWorkspace({ rootPath: "/tmp" }),
 			model: "claude-haiku-5-5",
 			signal: new AbortController().signal,
 		},

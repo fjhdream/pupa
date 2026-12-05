@@ -28,6 +28,7 @@ import {
 	versionOf,
 } from "../../packages/contract/src/version.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
+import { artifactLimits } from "../../packages/contract/src/workspaces.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import {
@@ -75,7 +76,7 @@ import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";
-import { workspaceProbeRoutes } from "./routes/workspace-probes.ts";
+import { workspaceRoutes } from "./routes/workspaces.ts";
 import { createSessions, type Sessions } from "./sessions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
@@ -86,7 +87,6 @@ import {
 	isServerTimingEnabled,
 	recordTiming,
 } from "./timing.ts";
-import { resolveWorkspaceElsewhere } from "./workspace-probes.ts";
 
 export type Limits = {
 	hashing: { concurrency: number; queue: number };
@@ -409,9 +409,6 @@ const build = async (
 	const role =
 		options.mode.kind === "shared" ? (options.mode.role ?? "all") : "all";
 	let coordinatorRef: DurableRunCoordinator | undefined;
-	const elsewhere: {
-		resolve: (user: User, requested: string) => Promise<string | undefined>;
-	} = { resolve: async () => undefined };
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
 		store,
@@ -424,7 +421,6 @@ const build = async (
 		idleEvictMs: limits.roomIdleEvictMs,
 		evictSweepMs: Math.min(15_000, Math.max(25, limits.roomIdleEvictMs)),
 		reconcileStartup: options.mode.kind === "shared" ? "untracked" : true,
-		resolveElsewhere: (user, requested) => elsewhere.resolve(user, requested),
 	});
 	const coordinator = createDurableRunCoordinator({
 		store,
@@ -433,6 +429,7 @@ const build = async (
 		objectStore,
 		runners: options.runners,
 		log,
+		dataDir: options.dataDir,
 		role,
 		graceMs: limits.disconnectGraceMs,
 		heartbeatMs: limits.heartbeatMs,
@@ -446,14 +443,6 @@ const build = async (
 		});
 	};
 	const closing = new AbortController();
-	elsewhere.resolve = (user, requested) =>
-		resolveWorkspaceElsewhere({
-			store,
-			coordinator,
-			ownerId: user.id,
-			requested,
-			signal: closing.signal,
-		});
 	const guard = createGuard(served.listen.publicUrl);
 	const sessions = createSessions({
 		store,
@@ -528,15 +517,15 @@ const build = async (
 		}
 	});
 
-	const imageBytes =
-		/^\/api\/(?:deliveries\/[^/]+\/images\/[^/]+|machine\/jobs\/[^/]+\/images\/[^/]+)$/;
+	const privateBytes =
+		/^\/api\/(?:deliveries\/[^/]+\/(?:images|artifacts)\/[^/]+|machine\/(?:jobs\/[^/]+\/images\/[^/]+|workspaces\/[^/]+\/(?:artifacts|blobs)\/[^/]+))$/;
 	app.use("/api/*", async (c, next) => {
 		await next();
 		c.header(
 			"Cache-Control",
 			c.req.method === "GET" &&
 				c.res.status === 200 &&
-				imageBytes.test(c.req.path)
+				privateBytes.test(c.req.path)
 				? "private"
 				: "no-store",
 		);
@@ -585,7 +574,12 @@ const build = async (
 	});
 
 	const imageUpload = /^\/api\/deliveries\/[^/]+\/images$/;
+	const artifactUpload =
+		/^\/api\/(?:deliveries\/[^/]+\/artifacts|machine\/workspaces\/[^/]+\/artifacts)$/;
+	const blobUpload = /^\/api\/machine\/workspaces\/[^/]+\/blobs\/[^/]+$/;
+	const manifestCommit = /^\/api\/machine\/workspaces\/[^/]+\/manifest$/;
 	const imageBodyAllowance = 8 * 1024;
+	const manifestMaxBytes = 2 * 1024 * 1024;
 	app.use(`${objectTransferPrefix}/*`, (c, next) =>
 		bodyLimit({
 			maxSize: imageLimits.maxBytes + imageBodyAllowance,
@@ -601,29 +595,56 @@ const build = async (
 		})(c, next),
 	);
 	app.use("/api/*", async (c, next) => {
-		if (c.req.method !== "POST" || !imageUpload.test(c.req.path)) {
+		if (c.req.method === "POST" && imageUpload.test(c.req.path)) {
+			const name = imageNameFromHeader(c.req.header(imageNameHeader));
 			return bodyLimit({
-				maxSize: maxBodyBytes,
+				maxSize: imageLimits.maxBytes + imageBodyAllowance,
+				onError: () => {
+					const declared = ImageMediaType.safeParse(
+						c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
+					);
+					return declared.success
+						? fail(c, 413, "invalid_request", imageSentences.size(name))
+						: fail(c, 400, "invalid_request", imageSentences.type(name));
+				},
+			})(c, next);
+		}
+		if (
+			(c.req.method === "POST" && artifactUpload.test(c.req.path)) ||
+			(c.req.method === "PUT" && blobUpload.test(c.req.path))
+		) {
+			return bodyLimit({
+				maxSize: artifactLimits.maxBytes + imageBodyAllowance,
 				onError: (c) =>
 					fail(
 						c,
 						413,
 						"invalid_request",
-						"The request body is larger than 256 kB.",
+						"The upload exceeds the 100 MB limit.",
 					),
 			})(c, next);
 		}
-		const name = imageNameFromHeader(c.req.header(imageNameHeader));
+		if (c.req.method === "POST" && manifestCommit.test(c.req.path)) {
+			return bodyLimit({
+				maxSize: manifestMaxBytes,
+				onError: (c) =>
+					fail(
+						c,
+						413,
+						"invalid_request",
+						"The workspace manifest is larger than 2 MB.",
+					),
+			})(c, next);
+		}
 		return bodyLimit({
-			maxSize: imageLimits.maxBytes + imageBodyAllowance,
-			onError: () => {
-				const declared = ImageMediaType.safeParse(
-					c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
-				);
-				return declared.success
-					? fail(c, 413, "invalid_request", imageSentences.size(name))
-					: fail(c, 400, "invalid_request", imageSentences.type(name));
-			},
+			maxSize: maxBodyBytes,
+			onError: (c) =>
+				fail(
+					c,
+					413,
+					"invalid_request",
+					"The request body is larger than 256 kB.",
+				),
 		})(c, next);
 	});
 
@@ -633,9 +654,13 @@ const build = async (
 		signIns: served.signIns,
 	});
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
+	workspaceRoutes(app, {
+		...services,
+		dataDir: options.dataDir,
+		runsServerWorkspaces: role === "all" || role === "worker",
+	});
 	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
-	workspaceProbeRoutes(app, { store, closing: closing.signal });
 	served.routes(app, services);
 	app.all("/api/*", notFound);
 

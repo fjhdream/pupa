@@ -5,6 +5,7 @@
 //   pnpm contract:record
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,12 @@ import {
 	version,
 } from "../packages/contract/src/version.ts";
 import { paths, webApi } from "../packages/contract/src/web-api.ts";
+import {
+	artifactNameHeader,
+	artifactSummaryHeader,
+	MountName,
+	Sha256,
+} from "../packages/contract/src/workspaces.ts";
 import { newToken } from "../src/server/auth.ts";
 import { entryUrl } from "../src/server/routes/session.ts";
 import {
@@ -76,7 +83,7 @@ const recordLocalSessions = async () => {
 			entryKey,
 			computer: {
 				bindingDir: join(root, "machine"),
-				workspaceDir: join(root, "Pupa"),
+				workspacesRoot: join(root, "Pupa"),
 				machineName: "laptop",
 				connect: async () => "stopped",
 			},
@@ -153,6 +160,10 @@ try {
 			model: "claude-sonnet-5-5",
 			host: { kind: "server" },
 			permissions: defaultClaudePermissions,
+			workspace: {
+				backing: { kind: "remote-desk" as const },
+				syncMode: "auto" as const,
+			},
 		},
 	]) {
 		await recorded(
@@ -229,13 +240,92 @@ try {
 		body: "看这张图",
 		images: [uploaded.image.id],
 		clientMessageId: newId.clientMessage(),
+		sync: { pull: true, push: false },
 	};
 	await recorded(
 		"postMessage",
 		ana.post(paths.messages(delivery.id), withImage),
 		withImage,
 	);
-	await collect(await openEvents(ana, delivery.id), finishedRuns(1));
+	const initialEvents = await collect(
+		await openEvents(ana, delivery.id),
+		finishedRuns(1),
+	);
+	const claudeJoined = initialEvents.find(
+		(event) =>
+			event.kind === "member.joined" &&
+			event.member.kind === "agent" &&
+			event.member.handle === "claude",
+	);
+	assert.ok(
+		claudeJoined?.kind === "member.joined" &&
+			claudeJoined.member.kind === "agent" &&
+			claudeJoined.member.agent.workspace !== undefined,
+		"claude agent joined with a workspace",
+	);
+	const serverWorkspaceId = claudeJoined.member.agent.workspace.id;
+
+	const artifactBytes = Buffer.from(
+		"# 内测发布清单\n\n- 验证工作区同步\n",
+		"utf8",
+	);
+	const uploadedArtifact = webApi.uploadArtifact.reply.parse(
+		await json(
+			await recorded(
+				"uploadArtifact",
+				Promise.resolve(
+					app.request(paths.uploadArtifact(delivery.id), {
+						method: "POST",
+						headers: {
+							cookie: ana.cookie ?? "",
+							[contractHeader]: contractVersion.web,
+							"content-type": "text/markdown",
+							[artifactNameHeader]: encodeURIComponent("方案.md"),
+							[artifactSummaryHeader]: encodeURIComponent("内测发布清单"),
+						},
+						body: artifactBytes,
+					}),
+				),
+			),
+		),
+	);
+	const downloadedArtifact = await ana.get(
+		paths.downloadArtifact(delivery.id, uploadedArtifact.artifact.id),
+	);
+	assert.ok(
+		downloadedArtifact.ok,
+		`downloadArtifact answered ${downloadedArtifact.status}`,
+	);
+	assert.equal(await downloadedArtifact.text(), artifactBytes.toString("utf8"));
+
+	const acceptRequest = { note: "确认作为正式版本" };
+	await recorded(
+		"acceptArtifact",
+		ana.post(
+			paths.acceptArtifact(delivery.id, uploadedArtifact.artifact.id),
+			acceptRequest,
+		),
+		acceptRequest,
+	);
+
+	const policyRequest = { syncMode: "manual" as const };
+	await recorded(
+		"updateWorkspacePolicy",
+		ana.post(
+			paths.updateWorkspacePolicy(delivery.id, serverWorkspaceId),
+			policyRequest,
+		),
+		policyRequest,
+	);
+	const syncServerRequest = { direction: "both" as const };
+	await recorded(
+		"syncWorkspace",
+		ana.post(
+			paths.syncWorkspace(delivery.id, serverWorkspaceId),
+			syncServerRequest,
+		),
+		syncServerRequest,
+	);
 
 	const patch = {
 		patches: [
@@ -365,6 +455,38 @@ try {
 		ana.post(paths.agents(delivery.id), onLaptop),
 		onLaptop,
 	);
+	const laptopEvents = await collect(
+		await openEvents(ana, delivery.id),
+		(events) =>
+			events.some(
+				(event) =>
+					event.kind === "member.joined" &&
+					event.member.kind === "agent" &&
+					event.member.handle === "laptop-codex",
+			),
+	);
+	const laptopJoined = laptopEvents.find(
+		(event) =>
+			event.kind === "member.joined" &&
+			event.member.kind === "agent" &&
+			event.member.handle === "laptop-codex",
+	);
+	assert.ok(
+		laptopJoined?.kind === "member.joined" &&
+			laptopJoined.member.kind === "agent" &&
+			laptopJoined.member.agent.workspace !== undefined,
+		"laptop-codex agent joined with a workspace",
+	);
+	const machineWorkspaceId = laptopJoined.member.agent.workspace.id;
+	const syncMachineRequest = { direction: "pull" as const };
+	await recorded(
+		"syncWorkspace",
+		ana.post(
+			paths.syncWorkspace(delivery.id, machineWorkspaceId),
+			syncMachineRequest,
+		),
+		syncMachineRequest,
+	);
 	await disconnect();
 	await eventually(async () => {
 		const readiness = webApi.agentReadiness.reply.parse(
@@ -398,7 +520,10 @@ try {
 			events.some(
 				(event) =>
 					event.kind === "member.joined" && event.member.displayName === "Bo",
-			),
+			) &&
+			events.some((event) => event.kind === "artifact.published") &&
+			events.some((event) => event.kind === "artifact.accepted") &&
+			events.some((event) => event.kind === "workspace.updated"),
 	);
 
 	const deliveryId = lived[0]?.deliveryId ?? delivery.id;
@@ -458,6 +583,7 @@ try {
 				{
 					connectionId: newId.machineConnection(),
 					programs: readyReport(),
+					mounts: [{ name: MountName.parse("repo"), label: "主仓库" }],
 					runs: [{ runId, epoch: 1, phase: "alive" }],
 				},
 			],
@@ -503,6 +629,25 @@ try {
 					epoch: 1,
 				},
 			],
+			commitWorkspaceManifest: [
+				{
+					expectedRevision: 0,
+					files: [
+						{
+							path: "README.md",
+							bytes: artifactBytes.byteLength,
+							sha256: Sha256.parse(
+								createHash("sha256").update(artifactBytes).digest("hex"),
+							),
+							mediaType: "text/markdown",
+						},
+					],
+				},
+			],
+			completeWorkspaceSync: [
+				{ ok: true, remoteRevision: 1 },
+				{ ok: false, error: "Workspace sync failed: disk full" },
+			],
 		},
 		frames: [
 			{
@@ -511,13 +656,55 @@ try {
 					runId,
 					prompt: "@claude 看一下工作目录",
 					systemPrompt: "You are an agent in a Pupa delivery room.",
-					workspaceDir: "/Users/ana/work/beta",
+					workspace: {
+						id: serverWorkspaceId,
+						backing: { kind: "remote-desk" as const },
+						syncMode: "auto" as const,
+						pullBeforeRun: true,
+						pushAfterRun: true,
+						remoteRevision: 0,
+						artifacts: [
+							{
+								id: uploadedArtifact.artifact.id,
+								lineageKey: uploadedArtifact.artifact.lineageKey,
+								name: uploadedArtifact.artifact.name,
+								version: uploadedArtifact.artifact.version,
+								mediaType: uploadedArtifact.artifact.source.mediaType,
+								bytes: uploadedArtifact.artifact.source.bytes,
+								sha256: uploadedArtifact.artifact.source.sha256,
+							},
+						],
+					},
 					agent: {
 						runner: "claude-code",
 						model: "claude-haiku-5-5",
 						permissions: defaultClaudePermissions,
 					},
 					images: [uploaded.image],
+				},
+			},
+			{
+				kind: "job",
+				job: {
+					runId: newId.run(),
+					prompt: "@laptop-codex 检查仓库状态",
+					systemPrompt: "You are an agent in a Pupa delivery room.",
+					workspace: {
+						id: machineWorkspaceId,
+						backing: {
+							kind: "host-mount" as const,
+							mountName: MountName.parse("repo"),
+						},
+						syncMode: "manual" as const,
+						pullBeforeRun: false,
+						pushAfterRun: false,
+						remoteRevision: 0,
+						artifacts: [],
+					},
+					agent: {
+						runner: "codex",
+						model: "gpt-6.2-sol",
+					},
 				},
 			},
 			{ kind: "cancel", runId },

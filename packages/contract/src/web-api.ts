@@ -12,18 +12,21 @@ import {
 	TimelineEvent,
 } from "./events.ts";
 import {
+	ArtifactId,
 	ClientMessageId,
 	DeliveryId,
 	ImageId,
 	MachineId,
+	MachineToken,
 	MemberId,
 	MessageId,
 	OrgId,
 	RunId,
 	UserId,
+	WorkspaceId,
+	WorkspaceSyncId,
 } from "./ids.ts";
 import { ImageMediaType, imageLimits, MessageImage } from "./images.ts";
-import { antigravityNotInstalled, MachineToken } from "./machine-api.ts";
 import { Capability, OrgName, OrgRole } from "./orgs.ts";
 import {
 	AntigravityPermissions,
@@ -31,6 +34,7 @@ import {
 	CodexPermissions,
 	CursorPermissions,
 } from "./permissions.ts";
+import { antigravityNotInstalled } from "./programs.ts";
 import { pathOf, route } from "./route.ts";
 import {
 	AntigravityThinking,
@@ -39,6 +43,16 @@ import {
 	CursorThinking,
 	Thinking,
 } from "./thinking.ts";
+import {
+	AcceptanceStrategy,
+	AddAgentWorkspace,
+	ArtifactName,
+	MachineMount,
+	MessageSyncOverride,
+	RoomArtifact,
+	SyncDirection,
+	SyncMode,
+} from "./workspaces.ts";
 
 export const Email = z
 	.string()
@@ -125,10 +139,9 @@ export const Delivery = z.object({
 	id: DeliveryId,
 	title: z.string().min(1),
 	brief: z.string(),
-	workspaceDir: z.string().min(1).nullable(),
 	ownerId: MemberId,
 	createdAt: z.iso.datetime(),
-	// Since web contract 1.13.0. Every delivery belongs to one org.
+	// Every delivery belongs to one org.
 	orgId: OrgId.optional(),
 });
 export type Delivery = z.infer<typeof Delivery>;
@@ -136,7 +149,6 @@ export type Delivery = z.infer<typeof Delivery>;
 export const CreateDeliveryRequest = z.object({
 	title: z.string().trim().min(1).max(120),
 	brief: z.string().trim().max(4000).default(""),
-	workspaceDir: z.string().trim().min(1).nullable().default(null),
 });
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
 
@@ -204,6 +216,7 @@ const addAgentFields = {
 	handle: Handle,
 	displayName: DisplayName,
 	acceptsRisk: z.literal(true).optional(),
+	workspace: AddAgentWorkspace.optional(),
 };
 
 export const AddAgentRequest = z.union([
@@ -271,6 +284,7 @@ export const PostMessageRequest = z
 		// it again with each retry. The server stores one message per author and
 		// ID in a room, and answers a repeat with the first post's message.
 		clientMessageId: ClientMessageId.optional(),
+		sync: MessageSyncOverride.optional(),
 	})
 	.refine(
 		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
@@ -279,6 +293,48 @@ export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 export const PostMessageResponse = z.object({ messageId: MessageId });
 export const UploadedImage = z.object({ image: MessageImage });
 export type UploadedImage = z.infer<typeof UploadedImage>;
+
+export const UploadedArtifact = z.object({ artifact: RoomArtifact });
+export type UploadedArtifact = z.infer<typeof UploadedArtifact>;
+
+export const AcceptArtifactRequest = z.object({
+	note: z.string().trim().max(400).optional(),
+});
+export type AcceptArtifactRequest = z.infer<typeof AcceptArtifactRequest>;
+
+export const AcceptedArtifactResponse = z.object({
+	artifactId: ArtifactId,
+	lineageKey: ArtifactName,
+	strategy: AcceptanceStrategy,
+});
+export type AcceptedArtifactResponse = z.infer<typeof AcceptedArtifactResponse>;
+
+export const UpdateWorkspacePolicyRequest = z.object({
+	syncMode: SyncMode,
+});
+export type UpdateWorkspacePolicyRequest = z.infer<
+	typeof UpdateWorkspacePolicyRequest
+>;
+
+export const WorkspacePolicyResponse = z.object({
+	workspaceId: WorkspaceId,
+	syncMode: SyncMode,
+});
+export type WorkspacePolicyResponse = z.infer<typeof WorkspacePolicyResponse>;
+
+export const RequestWorkspaceSyncRequest = z.object({
+	direction: SyncDirection,
+});
+export type RequestWorkspaceSyncRequest = z.infer<
+	typeof RequestWorkspaceSyncRequest
+>;
+
+export const WorkspaceSyncResponse = z.object({
+	syncId: WorkspaceSyncId,
+	status: z.enum(["queued", "completed"]),
+	remoteRevision: z.number().int().nonnegative().optional(),
+});
+export type WorkspaceSyncResponse = z.infer<typeof WorkspaceSyncResponse>;
 
 export const CreateImageUploadRequest = z.object({
 	name: z.string().min(1).max(200),
@@ -430,6 +486,7 @@ export const Machine = z.object({
 	name: z.string().min(1).max(60),
 	online: z.boolean(),
 	programs: MachinePrograms,
+	mounts: z.array(MachineMount).default([]),
 	createdAt: z.iso.datetime(),
 });
 export type Machine = z.infer<typeof Machine>;
@@ -596,6 +653,43 @@ export const webApi = {
 		pattern: "/api/deliveries/:id/images/:imageId",
 		access: "session",
 		params: z.object({ id: DeliveryId, imageId: ImageId }),
+	}),
+	uploadArtifact: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/artifacts",
+		access: "session",
+		params: inDelivery,
+		reply: UploadedArtifact,
+	}),
+	downloadArtifact: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/artifacts/:artifactId",
+		access: "session",
+		params: z.object({ id: DeliveryId, artifactId: ArtifactId }),
+	}),
+	acceptArtifact: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/artifacts/:artifactId/accept",
+		access: "session",
+		params: z.object({ id: DeliveryId, artifactId: ArtifactId }),
+		body: AcceptArtifactRequest,
+		reply: AcceptedArtifactResponse,
+	}),
+	updateWorkspacePolicy: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/workspaces/:workspaceId/policy",
+		access: "session",
+		params: z.object({ id: DeliveryId, workspaceId: WorkspaceId }),
+		body: UpdateWorkspacePolicyRequest,
+		reply: WorkspacePolicyResponse,
+	}),
+	syncWorkspace: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/workspaces/:workspaceId/sync",
+		access: "session",
+		params: z.object({ id: DeliveryId, workspaceId: WorkspaceId }),
+		body: RequestWorkspaceSyncRequest,
+		reply: WorkspaceSyncResponse,
 	}),
 	patchContext: route({
 		method: "POST",
@@ -787,6 +881,15 @@ export const paths = {
 		pathOf(webApi.image, { id, imageId }),
 	deleteImage: (id: DeliveryId, imageId: ImageId) =>
 		pathOf(webApi.deleteImage, { id, imageId }),
+	uploadArtifact: (id: DeliveryId) => pathOf(webApi.uploadArtifact, { id }),
+	downloadArtifact: (id: DeliveryId, artifactId: ArtifactId) =>
+		pathOf(webApi.downloadArtifact, { id, artifactId }),
+	acceptArtifact: (id: DeliveryId, artifactId: ArtifactId) =>
+		pathOf(webApi.acceptArtifact, { id, artifactId }),
+	updateWorkspacePolicy: (id: DeliveryId, workspaceId: WorkspaceId) =>
+		pathOf(webApi.updateWorkspacePolicy, { id, workspaceId }),
+	syncWorkspace: (id: DeliveryId, workspaceId: WorkspaceId) =>
+		pathOf(webApi.syncWorkspace, { id, workspaceId }),
 	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>

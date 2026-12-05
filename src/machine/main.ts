@@ -1,5 +1,6 @@
-import { realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { MachineToken } from "../../packages/contract/src/machine-api.ts";
@@ -15,6 +16,7 @@ import {
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
 import { runMachine } from "./run-machine.ts";
+import { parseMountSpecs } from "./workspace-sync.ts";
 
 const log = createLogger();
 
@@ -27,30 +29,82 @@ const existingDirectory = (path: string) => {
 	}
 };
 
-const Settings = z.object({
+const envMountSpecs = (raw: string | undefined): string[] =>
+	(raw ?? "")
+		.split(/[,\n]/)
+		.map((entry) => entry.trim())
+		.filter((entry) => entry !== "");
+
+const resolveWorkspacesRoot = ({
+	explicitDir,
+	startedIn,
+	createDefault,
+}: {
+	explicitDir: string | undefined;
+	startedIn: string;
+	createDefault: boolean;
+}): { ok: true; path: string } | { ok: false; error: string } => {
+	if (explicitDir !== undefined && explicitDir !== "") {
+		const resolved = existingDirectory(resolve(startedIn, explicitDir));
+		return resolved === undefined
+			? { ok: false, error: "--dir must be an existing directory." }
+			: { ok: true, path: resolved };
+	}
+	const fallback = join(homedir(), ".pupa", "machine-workspaces");
+	if (createDefault) {
+		try {
+			mkdirSync(fallback, { recursive: true });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return {
+				ok: false,
+				error: `Could not create default workspaces directory ${fallback}: ${message}`,
+			};
+		}
+		const resolved = existingDirectory(fallback);
+		return resolved === undefined
+			? {
+					ok: false,
+					error: `Default workspaces path ${fallback} is not a directory.`,
+				}
+			: { ok: true, path: resolved };
+	}
+	if (existsSync(fallback)) {
+		const resolved = existingDirectory(fallback);
+		return resolved === undefined
+			? {
+					ok: false,
+					error: `Default workspaces path ${fallback} is not a directory.`,
+				}
+			: { ok: true, path: resolved };
+	}
+	return { ok: true, path: fallback };
+};
+
+const BaseSettings = z.object({
 	server: z.url({ protocol: /^https?$/ }),
-	token: MachineToken,
-	dir: z
-		.string()
-		.transform(existingDirectory)
-		.pipe(z.string({ error: "--dir must be an existing directory." })),
 	allowRead: z.array(ReadablePath),
 	allowDomains: z.array(AllowedDomain),
 	allowEnv: z.array(VariableName),
 });
 
-const machineHelp = `pnpm machine --server <url> [--dir <project directory>] [--allow-read <path>] [--allow-domain <host>] [--allow-env <name>]
+const Settings = BaseSettings.extend({
+	token: MachineToken,
+});
 
-Connect this computer to one Pupa server and run agents in the project directory.
+const machineHelp = `pnpm machine --server <url> [--dir <workspaces directory>] [--mount <name>=<directory>] [--allow-read <path>] [--allow-domain <host>] [--allow-env <name>]
+
+Connect this computer to one Pupa server and run agents in synced workspaces or declared local mounts.
 The token is not a flag. Paste it when asked, pipe it on standard input, or set PUPA_MACHINE_TOKEN.
 
---server <url>       Pupa's address. PUPA_SERVER replaces this flag.
---dir <directory>    Where agents work. A relative path starts from the directory you started in. PUPA_MACHINE_DIR replaces this flag.
---allow-read <path>  An extra path shell commands may read. Absolute, or starting with ~/. Repeat the flag for another path.
---allow-domain <host> An extra host shell commands may connect to. Repeat the flag for another host.
---allow-env <name>   An extra environment variable shell commands may read. Repeat the flag for another name.
---dry-run            Check the flags, print one JSON object, and do not connect. The token is not read.
---help               Print this text and do nothing else.
+--server <url>             Pupa's address. PUPA_SERVER replaces this flag.
+--dir <directory>          Root directory for synced remote-desk workspaces. Defaults to ~/.pupa/machine-workspaces. PUPA_MACHINE_DIR replaces this flag.
+--mount <name>=<directory> Authorize one local directory as a named host mount (or <name>:<label>=<directory>). Repeat for more mounts. PUPA_MACHINE_MOUNTS accepts comma- or newline-separated specs.
+--allow-read <path>        An extra path shell commands may read. Absolute, or starting with ~/. Repeat the flag for another path.
+--allow-domain <host>      An extra host shell commands may connect to. Repeat the flag for another host.
+--allow-env <name>         An extra environment variable shell commands may read. Repeat the flag for another name.
+--dry-run                  Check the flags, print one JSON object, and do not connect. The token is not read.
+--help                     Print this text and do nothing else.
 
 If this fails, read the hint on standard error.
 machine.token_on_command_line means you passed --token. Start again without it, then paste the token, pipe it, or set PUPA_MACHINE_TOKEN.
@@ -60,6 +114,7 @@ let values: {
 	server?: string;
 	token?: string;
 	dir?: string;
+	mount: string[];
 	"allow-read": string[];
 	"allow-domain": string[];
 	"allow-env": string[];
@@ -72,6 +127,7 @@ try {
 			server: { type: "string" },
 			token: { type: "string" },
 			dir: { type: "string" },
+			mount: { type: "string", multiple: true, default: [] },
 			"allow-read": { type: "string", multiple: true, default: [] },
 			"allow-domain": { type: "string", multiple: true, default: [] },
 			"allow-env": { type: "string", multiple: true, default: [] },
@@ -98,35 +154,35 @@ if (values.help) {
 }
 
 const startedIn = process.env.INIT_CWD ?? process.cwd();
+const explicitDir = values.dir ?? process.env.PUPA_MACHINE_DIR;
+const mountSpecs = [
+	...envMountSpecs(process.env.PUPA_MACHINE_MOUNTS),
+	...values.mount,
+];
 
 if (values["dry-run"]) {
 	const server = values.server ?? process.env.PUPA_SERVER;
-	const dir = resolve(
+	const checked = BaseSettings.safeParse({
+		server,
+		allowRead: values["allow-read"],
+		allowDomains: values["allow-domain"],
+		allowEnv: values["allow-env"],
+	});
+	const resolvedRoot = resolveWorkspacesRoot({
+		explicitDir,
 		startedIn,
-		values.dir ?? process.env.PUPA_MACHINE_DIR ?? ".",
-	);
-	const checked = z
-		.object({
-			server: z.url({ protocol: /^https?$/ }),
-			dir: z
-				.string()
-				.transform(existingDirectory)
-				.pipe(z.string({ error: "--dir must be an existing directory." })),
-			allowRead: z.array(ReadablePath),
-			allowDomains: z.array(AllowedDomain),
-			allowEnv: z.array(VariableName),
-		})
-		.safeParse({
-			server,
-			dir,
-			allowRead: values["allow-read"],
-			allowDomains: values["allow-domain"],
-			allowEnv: values["allow-env"],
-		});
-	if (!checked.success) {
+		createDefault: false,
+	});
+	const parsedMounts = parseMountSpecs(mountSpecs, startedIn);
+	if (!checked.success || !resolvedRoot.ok || !parsedMounts.ok) {
+		const issues = [
+			...(checked.success ? [] : [z.prettifyError(checked.error)]),
+			...(resolvedRoot.ok ? [] : [resolvedRoot.error]),
+			...(parsedMounts.ok ? [] : [parsedMounts.error]),
+		].join("\n");
 		log.error("machine.invalid_settings", {
-			hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <project directory> or set PUPA_MACHINE_DIR when the start directory is wrong. A relative path counts from where you started. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable. All three repeat. --dry-run does not read a token and does not connect.",
-			issues: z.prettifyError(checked.error),
+			hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <directory> or set PUPA_MACHINE_DIR to override ~/.pupa/machine-workspaces. Pass --mount <name>=<directory> (or <name>:<label>=<directory>) for local mounts. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable. --dry-run does not read a token and does not connect.",
+			issues,
 		});
 		process.exit(1);
 	}
@@ -136,12 +192,13 @@ if (values["dry-run"]) {
 			dryRun: true,
 			changed: false,
 			server: checked.data.server,
-			dir: checked.data.dir,
+			workspacesRoot: resolvedRoot.path,
+			mounts: parsedMounts.mounts,
 			allowRead: checked.data.allowRead,
 			allowDomains: checked.data.allowDomains,
 			allowEnv: checked.data.allowEnv,
 			would:
-				"Connect to the server and run agents in that directory. No token was read.",
+				"Connect to the server and run agents in their synced workspaces or declared mounts. No token was read.",
 		},
 		null,
 		2,
@@ -166,15 +223,25 @@ const tokenOf = async () => {
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,
 	token: await tokenOf(),
-	dir: resolve(startedIn, values.dir ?? process.env.PUPA_MACHINE_DIR ?? "."),
 	allowRead: values["allow-read"],
 	allowDomains: values["allow-domain"],
 	allowEnv: values["allow-env"],
 });
-if (!settings.success) {
+const resolvedRoot = resolveWorkspacesRoot({
+	explicitDir,
+	startedIn,
+	createDefault: true,
+});
+const parsedMounts = parseMountSpecs(mountSpecs, startedIn);
+if (!settings.success || !resolvedRoot.ok || !parsedMounts.ok) {
+	const issues = [
+		...(settings.success ? [] : [z.prettifyError(settings.error)]),
+		...(resolvedRoot.ok ? [] : [resolvedRoot.error]),
+		...(parsedMounts.ok ? [] : [parsedMounts.error]),
+	].join("\n");
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> or set PUPA_SERVER. The agent works in the delivery's directory on this computer. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name and --allow-env the name of an environment variable; all three repeat.",
-		issues: z.prettifyError(settings.error),
+		hint: "Pass --server <url> or set PUPA_SERVER. Paste the pmt_... token when asked, pipe it on stdin, or set PUPA_MACHINE_TOKEN. Pass --dir <directory> or set PUPA_MACHINE_DIR to override ~/.pupa/machine-workspaces, and --mount <name>=<directory> for local mounts.",
+		issues,
 	});
 	process.exit(1);
 }
@@ -192,7 +259,8 @@ try {
 	await runMachine({
 		serverUrl: settings.data.server,
 		token: settings.data.token,
-		workspaceDir: settings.data.dir,
+		workspacesRoot: resolvedRoot.path,
+		mounts: parsedMounts.mounts,
 		runners: {
 			"claude-code": createClaudeCodeRunner(
 				{
@@ -201,11 +269,11 @@ try {
 					allowDomains: settings.data.allowDomains,
 					allowEnv: settings.data.allowEnv,
 				},
-				{ pathBase: settings.data.dir },
+				{ pathBase: resolvedRoot.path },
 			),
-			codex: createCodexRunner({ pathBase: settings.data.dir }),
-			cursor: createCursorRunner({ pathBase: settings.data.dir }),
-			antigravity: createAntigravityRunner({ pathBase: settings.data.dir }),
+			codex: createCodexRunner({ pathBase: resolvedRoot.path }),
+			cursor: createCursorRunner({ pathBase: resolvedRoot.path }),
+			antigravity: createAntigravityRunner({ pathBase: resolvedRoot.path }),
 		},
 		log,
 		signal: stopping.signal,

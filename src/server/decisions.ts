@@ -10,15 +10,18 @@ import {
 	Handle,
 	type HumanMember,
 	handleFromName,
+	type Member,
 	type Role,
 	type RunFailure,
 } from "../../packages/contract/src/events.ts";
 import {
+	type ArtifactId,
 	type MachineId,
 	type MemberId,
 	type MessageId,
 	newId,
 	type UserId,
+	type WorkspaceId,
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
 import { parseMentions } from "../../packages/contract/src/mentions.ts";
@@ -42,18 +45,23 @@ import {
 import type {
 	AddAgentRequest,
 	ContextBase,
-	CreateDeliveryRequest,
-	Delivery,
 	Email,
 	User,
 } from "../../packages/contract/src/web-api.ts";
+import {
+	type AcceptancePolicy,
+	type AcceptanceStrategy,
+	type AgentWorkspace,
+	defaultAcceptancePolicy,
+	type MachineMount,
+	type MessageSyncOverride,
+	type MountName,
+	type SyncMode,
+	type WorkspaceBacking,
+} from "../../packages/contract/src/workspaces.ts";
+import { parseSyncDirective } from "../runtime/workspace.ts";
 import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
-import type {
-	DeliveryRecord,
-	Invite,
-	MachineRecord,
-	OrgInvite,
-} from "./store.ts";
+import type { Invite, MachineRecord, OrgInvite } from "./store.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -74,7 +82,12 @@ export type Rejection =
 	| { kind: "signup_closed" }
 	| { kind: "account_exists" }
 	| { kind: "already_in_org"; email: Email }
-	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> };
+	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> }
+	| { kind: "mount_unavailable"; mountName: MountName }
+	| { kind: "server_mount_forbidden" }
+	| { kind: "artifact_not_found" }
+	| { kind: "workspace_not_found" }
+	| { kind: "acceptance_forbidden"; policy: AcceptancePolicy["kind"] };
 
 export type Rejected = { ok: false; rejection: Rejection };
 
@@ -138,25 +151,8 @@ export const admit = (
 		: { ok: true, member };
 };
 
-export const foundDelivery = (
-	user: User,
-	request: CreateDeliveryRequest,
-	mayChooseWorkspace: boolean,
-): Decision<MemberId> =>
-	request.workspaceDir !== null && !mayChooseWorkspace
-		? reject({
-				kind: "admin_only",
-				action: "choose a workspace directory on the server",
-			})
-		: joined(emptyRoom, user, "owner");
-
-export const deliveryAsSeenBy = (
-	mayChooseWorkspace: boolean,
-	delivery: DeliveryRecord,
-): Delivery => ({
-	...delivery,
-	workspaceDir: mayChooseWorkspace ? delivery.workspaceDir : null,
-});
+export const foundDelivery = (user: User): Accepted<MemberId> =>
+	joined(emptyRoom, user, "owner");
 
 export const join = (state: RoomState, user: User): Accepted<MemberId> => {
 	const member = humanOf(state, user.id);
@@ -327,12 +323,34 @@ export const addAgent = (
 		id: MachineId,
 		runner: AddAgentRequest["runner"],
 	) => Admission = () => ({ kind: "ready" }),
+	mountsOf: (id: MachineId) => readonly MachineMount[] = () => [],
 ): Decision<MemberId> => {
 	const placed = hostFor(by, request, machineOf, programOf);
 	if (!placed.ok) return placed;
+	const backing: WorkspaceBacking = request.workspace?.backing ?? {
+		kind: "remote-desk",
+	};
+	const syncMode: SyncMode = request.workspace?.syncMode ?? "auto";
+	if (placed.host.kind === "server" && backing.kind !== "remote-desk") {
+		return reject({ kind: "server_mount_forbidden" });
+	}
+	if (
+		placed.host.kind === "machine" &&
+		backing.kind === "host-mount" &&
+		!mountsOf(placed.host.machineId).some(
+			(mount) => mount.name === backing.mountName,
+		)
+	) {
+		return reject({ kind: "mount_unavailable", mountName: backing.mountName });
+	}
 	if (state.members.some((member) => member.handle === request.handle)) {
 		return reject({ kind: "handle_taken", handle: request.handle });
 	}
+	const workspace: AgentWorkspace = {
+		id: newId.workspace(),
+		backing,
+		syncMode,
+	};
 	if (request.runner === "cursor") {
 		const resolved = runPermissions({
 			runner: "cursor",
@@ -347,6 +365,7 @@ export const addAgent = (
 				sandbox: resolved.sandbox,
 				force: resolved.force,
 			},
+			workspace,
 		});
 		if (!agent.success) {
 			return reject({
@@ -404,6 +423,7 @@ export const addAgent = (
 							allowEnv: resolved.allowEnv,
 						},
 						thinking,
+						workspace,
 					},
 				};
 			}
@@ -426,6 +446,7 @@ export const addAgent = (
 							sandbox: resolved.sandbox,
 						},
 						thinking,
+						workspace,
 					},
 				};
 			}
@@ -448,6 +469,7 @@ export const addAgent = (
 							dangerouslySkipPermissions: resolved.dangerouslySkipPermissions,
 						},
 						thinking,
+						workspace,
 					},
 				};
 			}
@@ -520,6 +542,7 @@ export const postMessage = (
 	images: readonly MessageImage[] = [],
 	thinking: readonly { agentId: MemberId; thinking: Thinking }[] = [],
 	id: MessageId = newId.message(),
+	sync?: MessageSyncOverride,
 ):
 	| { ok: true; id: MessageId; events: EventBody[] }
 	| { ok: false; reason: "context" | "thinking" } => {
@@ -550,6 +573,7 @@ export const postMessage = (
 								id: newId.run(),
 								agentId,
 								triggerMessageId: id,
+								...(sync === undefined ? {} : { sync }),
 							},
 						};
 					}
@@ -563,6 +587,7 @@ export const postMessage = (
 									agentId,
 									triggerMessageId: id,
 									thinking: snapshot,
+									...(sync === undefined ? {} : { sync }),
 								},
 							};
 				});
@@ -675,7 +700,8 @@ export const finishRun = (
 		case "failed":
 			return [failed(run, end.failure)];
 		case "replied": {
-			const extracted = readContextReply(end.reply);
+			const syncParsed = parseSyncDirective(end.reply);
+			const extracted = readContextReply(syncParsed.text);
 			const drifted = driftedFrom(seen, state.context, extracted.patches);
 			const applied =
 				drifted || extracted.patches.length === 0
@@ -688,7 +714,7 @@ export const finishRun = (
 				? contextEvent(state, run.agentId, extracted.patches)
 				: [];
 			const stripped = extracted.patches.length > 0;
-			let body = (stripped ? extracted.body : end.reply).trim();
+			let body = (stripped ? extracted.body : syncParsed.text).trim();
 			if (body === "" && changed) body = "我更新了房间里的约定。";
 			if (drifted || rejected) {
 				const notice = "这次没有改约定。";
@@ -722,6 +748,81 @@ export const finishRun = (
 			return _exhaustive;
 		}
 	}
+};
+
+export const acceptArtifact = (
+	state: RoomState,
+	actor: Member,
+	artifactId: ArtifactId,
+	note?: string,
+	policy: AcceptancePolicy = defaultAcceptancePolicy,
+): Decision<ArtifactId> => {
+	const artifact = state.artifacts.get(artifactId);
+	if (artifact === undefined) {
+		return reject({ kind: "artifact_not_found" });
+	}
+	let strategy: AcceptanceStrategy | undefined;
+	switch (policy.kind) {
+		case "human-only":
+			if (actor.kind === "human") strategy = "manual";
+			break;
+		case "lead-agent":
+			if (actor.kind === "human") strategy = "manual";
+			else if (actor.id === policy.leadMemberId) strategy = "lead-agent";
+			break;
+		case "tiered":
+			if (actor.kind === "human") strategy = "manual";
+			else if (actor.kind === "agent") strategy = "auto-merge";
+			break;
+		default: {
+			const _exhaustive: never = policy;
+			return _exhaustive;
+		}
+	}
+	if (strategy === undefined) {
+		return reject({ kind: "acceptance_forbidden", policy: policy.kind });
+	}
+	const trimmedNote = note?.trim();
+	return {
+		ok: true,
+		id: artifact.id,
+		events: [
+			{
+				kind: "artifact.accepted",
+				artifactId: artifact.id,
+				lineageKey: artifact.lineageKey,
+				acceptedBy: actor.id,
+				strategy,
+				...(trimmedNote === undefined || trimmedNote === ""
+					? {}
+					: { note: trimmedNote }),
+			},
+		],
+	};
+};
+
+export const updateWorkspacePolicy = (
+	state: RoomState,
+	workspaceId: WorkspaceId,
+	syncMode: SyncMode,
+): Decision<WorkspaceId> => {
+	const workspace = state.workspaces.get(workspaceId);
+	if (workspace === undefined) {
+		return reject({ kind: "workspace_not_found" });
+	}
+	return {
+		ok: true,
+		id: workspace.id,
+		events: [
+			{
+				kind: "workspace.updated",
+				workspaceId: workspace.id,
+				memberId: workspace.memberId,
+				backing: workspace.backing,
+				syncMode,
+			},
+		],
+	};
 };
 
 export const abandonUnfinishedRuns = (state: RoomState): EventBody[] =>

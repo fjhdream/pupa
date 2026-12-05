@@ -399,17 +399,33 @@ const runChecked = async (
 	return outcome;
 };
 
+const blockedRootsOf = (
+	workspacesRoot: string | undefined,
+	blockedRoots: readonly string[] | undefined,
+): readonly string[] => {
+	const roots = new Set<string>([confineRuntimeDir()]);
+	if (workspacesRoot !== undefined && workspacesRoot !== "") {
+		for (const root of blockedLaunchRoots(workspacesRoot)) {
+			roots.add(root);
+		}
+	}
+	for (const root of blockedRoots ?? []) {
+		if (root === "") continue;
+		for (const item of blockedLaunchRoots(root)) {
+			roots.add(item);
+		}
+	}
+	return [...roots];
+};
+
 const claudeCommand = (
-	workspaceDir: string | undefined,
+	cwd: string,
+	blocked: readonly string[],
+	hasBlockedRoots: boolean,
 	env: NodeJS.ProcessEnv,
 ): { command: string } | ProgramProbe => {
-	if (workspaceDir === undefined) return { command: "claude" };
-	const looked = lookupCommand(
-		"claude",
-		workspaceDir,
-		env,
-		blockedLaunchRoots(workspaceDir),
-	);
+	if (!hasBlockedRoots) return { command: "claude" };
+	const looked = lookupCommand("claude", cwd, env, blocked);
 	if (looked.kind === "found") return { command: looked.path };
 	return looked.kind === "blocked"
 		? insideWorkspace()
@@ -420,28 +436,28 @@ const probeOne = async (
 	runner: RunnerKind,
 	run: ProbeCommand,
 	signal: AbortSignal,
-	workspaceDir: string | undefined,
+	workspacesRoot: string | undefined,
+	blockedRoots: readonly string[] | undefined,
 	env: NodeJS.ProcessEnv,
 ): Promise<ProgramProbe> => {
+	if (signal.aborted) throw new ProbeAbortedError();
 	const spec = specs[runner];
 	let command: string = spec.command;
 	let spawnEnv: NodeJS.ProcessEnv | undefined;
-	const blocked =
-		workspaceDir === undefined
-			? [confineRuntimeDir()]
-			: blockedLaunchRoots(workspaceDir);
-	const cwd = workspaceDir ?? process.cwd();
+	const hasBlockedRoots =
+		(workspacesRoot !== undefined && workspacesRoot !== "") ||
+		(blockedRoots?.some((root) => root !== "") ?? false);
+	const blocked = blockedRootsOf(workspacesRoot, blockedRoots);
+	const cwd = workspacesRoot ?? process.cwd();
 	if (runner === "claude-code") {
-		const resolved = claudeCommand(workspaceDir, env);
+		const resolved = claudeCommand(cwd, blocked, hasBlockedRoots, env);
 		if (!("command" in resolved)) return resolved;
 		command = resolved.command;
 		spawnEnv = withoutNodeStartup(
-			workspaceDir === undefined
-				? env
-				: envWithSafePath(env, workspaceDir, blocked),
+			hasBlockedRoots ? envWithSafePath(env, cwd, blocked) : env,
 		);
 	}
-	if (runner === "cursor" && workspaceDir !== undefined) {
+	if (runner === "cursor") {
 		const looked = lookupCursorCommand(cwd, env, blocked);
 		if (looked.kind !== "found") {
 			return looked.kind === "blocked"
@@ -449,7 +465,7 @@ const probeOne = async (
 				: missingProbe("cursor");
 		}
 		command = looked.path;
-		spawnEnv = envWithSafePath(env, workspaceDir, blocked);
+		spawnEnv = envWithSafePath(env, cwd, blocked);
 	}
 	const version = await runChecked(
 		run,
@@ -517,7 +533,11 @@ const probeOne = async (
 export const probePrograms = async (
 	signal: AbortSignal,
 	run: ProbeCommand = runProbeCommand,
-	options?: { workspaceDir?: string; env?: NodeJS.ProcessEnv },
+	options?: {
+		workspacesRoot?: string;
+		blockedRoots?: readonly string[];
+		env?: NodeJS.ProcessEnv;
+	},
 ): Promise<MachineProgramsReport["programs"]> => {
 	const programs: MachineProgramsReport["programs"] = {
 		"claude-code": missingProbe("claude-code"),
@@ -532,7 +552,8 @@ export const probePrograms = async (
 				runner,
 				run,
 				signal,
-				options?.workspaceDir,
+				options?.workspacesRoot,
+				options?.blockedRoots,
 				env,
 			);
 		}),
