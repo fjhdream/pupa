@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	closeSync,
 	constants,
 	existsSync,
+	fchmodSync,
 	fstatSync,
 	lstatSync,
 	mkdirSync,
@@ -370,7 +372,11 @@ const safeTargetPath = (rootDir: string, relPath: string): string => {
 	return target;
 };
 
-const writeFileAtomically = (targetPath: string, bytes: Uint8Array) => {
+const writeFileAtomically = (
+	targetPath: string,
+	bytes: Uint8Array,
+	executable = false,
+) => {
 	const dir = dirname(targetPath);
 	mkdirSync(dir, { recursive: true });
 	const temp = join(
@@ -378,13 +384,45 @@ const writeFileAtomically = (targetPath: string, bytes: Uint8Array) => {
 		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
 	);
 	try {
-		writeFileSync(temp, bytes);
+		writeFileSync(temp, bytes, { mode: executable ? 0o755 : 0o644 });
+		if (process.platform !== "win32") {
+			const mode = lstatSync(temp).mode & 0o777;
+			const nextMode = executable
+				? mode | ((mode & 0o444) >> 2) | 0o100
+				: mode & ~0o111;
+			if (nextMode !== mode) {
+				chmodSync(temp, nextMode);
+			}
+		}
 		renameSync(temp, targetPath);
 	} catch (error) {
 		try {
 			unlinkSync(temp);
 		} catch {}
 		throw error;
+	}
+};
+
+const applyExecutableBit = (targetPath: string, executable: boolean) => {
+	if (process.platform === "win32") return;
+	const fd = openSync(
+		targetPath,
+		constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+	);
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile()) {
+			throw new Error(`Workspace target is not a regular file: ${targetPath}`);
+		}
+		const mode = stat.mode & 0o777;
+		const nextMode = executable
+			? mode | ((mode & 0o444) >> 2) | 0o100
+			: mode & ~0o111;
+		if (nextMode !== mode) {
+			fchmodSync(fd, nextMode);
+		}
+	} finally {
+		closeSync(fd);
 	}
 };
 
@@ -526,11 +564,12 @@ const toManifestEntries = (
 	files: readonly LocalWorkspaceFile[],
 ): WorkspaceFileEntry[] =>
 	files
-		.map(({ path, bytes, sha256, mediaType }) => ({
+		.map(({ path, bytes, sha256, mediaType, executable }) => ({
 			path,
 			bytes,
 			sha256,
 			mediaType,
+			...(executable ? { executable: true } : {}),
 		}))
 		.sort((a, b) => compareStrings(a.path, b.path));
 
@@ -550,7 +589,8 @@ const manifestsEqual = (
 			a.path !== b.path ||
 			a.sha256 !== b.sha256 ||
 			a.bytes !== b.bytes ||
-			a.mediaType !== b.mediaType
+			a.mediaType !== b.mediaType ||
+			(a.executable === true) !== (b.executable === true)
 		) {
 			return false;
 		}
@@ -647,15 +687,20 @@ export const pullRemoteDesk = async ({
 	}
 
 	const localByPath = new Map(
-		scanWorkspaceFiles(executionWs.rootPath).map((file) => [
-			file.path,
-			file.sha256,
-		]),
+		scanWorkspaceFiles(executionWs.rootPath).map((file) => [file.path, file]),
 	);
 	let downloaded = 0;
 
 	for (const entry of remoteEntries) {
-		if (localByPath.get(entry.path) === entry.sha256) continue;
+		const existing = localByPath.get(entry.path);
+		const wantExecutable = entry.executable === true;
+		if (existing !== undefined && existing.sha256 === entry.sha256) {
+			if (existing.executable !== wantExecutable) {
+				const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
+				applyExecutableBit(targetPath, wantExecutable);
+			}
+			continue;
+		}
 		const targetPath = safeTargetPath(executionWs.rootPath, entry.path);
 		const response = await fetchImpl(
 			new URL(
@@ -680,7 +725,7 @@ export const pullRemoteDesk = async ({
 		if (sha256Of(bytes) !== entry.sha256) {
 			throw new Error(`SHA-256 mismatch while downloading "${entry.path}".`);
 		}
-		writeFileAtomically(targetPath, bytes);
+		writeFileAtomically(targetPath, bytes, wantExecutable);
 		downloaded += 1;
 	}
 

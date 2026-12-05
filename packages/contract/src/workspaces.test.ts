@@ -14,6 +14,7 @@ import {
 	artifactNameFromHeader,
 	cleanArtifactName,
 	MountName,
+	WorkspaceFileEntry,
 	WorkspaceSyncDirective,
 } from "./workspaces.ts";
 
@@ -174,4 +175,21 @@ test("workspace and room artifact events fold cleanly into RoomState", () => {
 		publishOutbox: true,
 	});
 	assert.equal(directive.publishOutbox, true);
+
+	const regularEntry = WorkspaceFileEntry.parse({
+		path: "notes.md",
+		bytes: 12,
+		sha256: sha("c"),
+		mediaType: "text/markdown",
+	});
+	assert.equal(regularEntry.executable, undefined);
+
+	const execEntry = WorkspaceFileEntry.parse({
+		path: "build.sh",
+		bytes: 32,
+		sha256: sha("d"),
+		mediaType: "application/octet-stream",
+		executable: true,
+	});
+	assert.equal(execEntry.executable, true);
 });

@@ -198,6 +198,7 @@ export type LocalWorkspaceFile = {
 	bytes: number;
 	sha256: Sha256;
 	mediaType: string;
+	executable: boolean;
 };
 
 export type WorkspaceScanTruncation = {
@@ -283,7 +284,7 @@ const defaultIgnoreTopLevel = [
 const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 type HashRegularFileResult =
-	| { kind: "ok"; bytes: number; sha256: Sha256 }
+	| { kind: "ok"; bytes: number; sha256: Sha256; executable: boolean }
 	| { kind: "skip" }
 	| { kind: "too-large" }
 	| { kind: "unreadable" };
@@ -307,6 +308,8 @@ const hashRegularFile = (
 		const stat = fstatSync(fd);
 		if (!stat.isFile()) return { kind: "skip" };
 		if (stat.size > maxBytes) return { kind: "too-large" };
+		const executable =
+			process.platform !== "win32" && (stat.mode & 0o111) !== 0;
 		const hash = createHash("sha256");
 		const chunk = Buffer.allocUnsafe(64 * 1024);
 		let bytes = 0;
@@ -317,7 +320,12 @@ const hashRegularFile = (
 			if (bytes > maxBytes) return { kind: "too-large" };
 			hash.update(chunk.subarray(0, read));
 		}
-		return { kind: "ok", bytes, sha256: Sha256.parse(hash.digest("hex")) };
+		return {
+			kind: "ok",
+			bytes,
+			sha256: Sha256.parse(hash.digest("hex")),
+			executable,
+		};
 	} catch {
 		return { kind: "unreadable" };
 	} finally {
@@ -416,6 +424,7 @@ export const scanWorkspaceFilesChecked = (
 				bytes: hashed.bytes,
 				sha256: hashed.sha256,
 				mediaType: guessMediaType(absPath),
+				executable: hashed.executable,
 			});
 		}
 	};

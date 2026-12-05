@@ -151,6 +151,7 @@ export const WorkspaceFileEntry = z.object({
 	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
 	sha256: Sha256,
 	mediaType: z.string().trim().min(1).max(160),
+	executable: z.boolean().optional(),
 });
 export type WorkspaceFileEntry = z.infer<typeof WorkspaceFileEntry>;
 

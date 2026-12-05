@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	closeSync,
 	constants,
 	existsSync,
+	fchmodSync,
 	fstatSync,
 	lstatSync,
 	mkdirSync,
@@ -455,21 +457,52 @@ const writeSyncedManifest = (
 	);
 };
 
-const writeFileAtomic = (filePath: string, bytes: Uint8Array) => {
+const writeFileAtomic = (
+	filePath: string,
+	bytes: Uint8Array,
+	executable = false,
+) => {
 	const dir = dirname(filePath);
 	mkdirSync(dir, { recursive: true });
 	const temp = join(
 		dir,
 		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
 	);
+	const mode = executable ? 0o700 : 0o600;
 	try {
-		writeFileSync(temp, bytes, { mode: 0o600 });
+		writeFileSync(temp, bytes, { mode });
+		if (process.platform !== "win32") {
+			chmodSync(temp, mode);
+		}
 		renameSync(temp, filePath);
 	} catch (error) {
 		try {
 			unlinkSync(temp);
 		} catch {}
 		throw error;
+	}
+};
+
+const applyExecutableBit = (
+	filePath: string,
+	executable: boolean,
+	relPath: ArtifactName,
+) => {
+	if (process.platform === "win32") return;
+	let fd: number;
+	try {
+		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch {
+		throw new WorkspaceUnsafeDestinationError(relPath);
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile()) {
+			throw new WorkspaceUnsafeDestinationError(relPath);
+		}
+		fchmodSync(fd, executable ? 0o700 : 0o600);
+	} finally {
+		closeSync(fd);
 	}
 };
 
@@ -501,7 +534,8 @@ const manifestsEqual = (
 			a.path !== b.path ||
 			a.sha256 !== b.sha256 ||
 			a.bytes !== b.bytes ||
-			a.mediaType !== b.mediaType
+			a.mediaType !== b.mediaType ||
+			(a.executable === true) !== (b.executable === true)
 		) {
 			return false;
 		}
@@ -689,8 +723,17 @@ export const pullServerWorkspace = async ({
 			for (const entry of remoteEntries) {
 				assertSyncNotAborted(signal);
 				const existing = localByPath.get(entry.path);
-				if (existing !== undefined && existing.sha256 === entry.sha256)
+				const wantExecutable = entry.executable === true;
+				if (existing !== undefined && existing.sha256 === entry.sha256) {
+					if (existing.executable !== wantExecutable) {
+						const dest = safePathWithin(executionWs.rootPath, entry.path);
+						if (dest === undefined) {
+							throw new WorkspaceUnsafeDestinationError(entry.path);
+						}
+						applyExecutableBit(dest, wantExecutable, entry.path);
+					}
 					continue;
+				}
 				const dest = safePathWithin(executionWs.rootPath, entry.path);
 				if (dest === undefined) {
 					throw new WorkspaceUnsafeDestinationError(entry.path);
@@ -705,7 +748,7 @@ export const pullServerWorkspace = async ({
 				if (sha256OfBytes(blob) !== entry.sha256) {
 					throw new WorkspaceBlobUnavailableError(entry.path, "corrupted");
 				}
-				writeFileAtomic(dest, blob);
+				writeFileAtomic(dest, blob, wantExecutable);
 			}
 
 			assertSyncNotAborted(signal);
@@ -875,11 +918,12 @@ export const publishOutboxAndPushServerWorkspace = async ({
 			}
 			const localFiles = scanned.files;
 			const files: WorkspaceFileEntry[] = localFiles.map(
-				({ path, bytes, sha256, mediaType }) => ({
+				({ path, bytes, sha256, mediaType, executable }) => ({
 					path,
 					bytes,
 					sha256,
 					mediaType,
+					...(executable ? { executable: true } : {}),
 				}),
 			);
 			const knownShas = new Set(current.manifest.map((entry) => entry.sha256));

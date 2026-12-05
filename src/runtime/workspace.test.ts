@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -308,6 +309,10 @@ test("scanWorkspaceFiles scans regular files deterministically, skips ignored di
 	writeFileSync(join(ws.rootPath, "src", ".DS_Store"), "junk");
 	writeFileSync(join(ws.rootPath, "b.md"), "# B\n");
 	writeFileSync(join(ws.rootPath, "src", "sub", "a.ts"), "export const x = 1;");
+	if (process.platform !== "win32") {
+		chmodSync(join(ws.rootPath, "b.md"), 0o644);
+		chmodSync(join(ws.rootPath, "src", "sub", "a.ts"), 0o755);
+	}
 	symlinkSync(
 		join(outside, "secret.txt"),
 		join(ws.rootPath, "escape-file.txt"),
@@ -340,6 +345,10 @@ test("scanWorkspaceFiles scans regular files deterministically, skips ignored di
 	);
 	assert.equal(scanned[0]?.absPath, join(ws.rootPath, "b.md"));
 	assert.equal(scanned[1]?.absPath, join(ws.rootPath, "src", "sub", "a.ts"));
+	if (process.platform !== "win32") {
+		assert.equal(scanned[0]?.executable, false);
+		assert.equal(scanned[1]?.executable, true);
+	}
 
 	assert.equal(scanWorkspaceFiles(ws.rootPath, { maxFiles: 1 }).length, 1);
 	assert.deepEqual(

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -2230,5 +2232,184 @@ test("publishOutboxArtifacts sends stable idempotency key and run epoch across r
 			fetch: mockFetch,
 		}),
 		WorkspaceScanLimitError,
+	);
+});
+
+test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh caches and mode-only toggles", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX executable bits are not supported on win32");
+		return;
+	}
+	const workspaceId = newId.workspace();
+	const sourceWs = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(tempDir(), "src") }),
+	);
+	const targetWs = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: join(tempDir(), "dst") }),
+	);
+
+	const scriptPath = join(sourceWs.rootPath, "build.sh");
+	const readmePath = join(sourceWs.rootPath, "README.md");
+	writeFileSync(scriptPath, "#!/bin/sh\necho ok\n", { mode: 0o755 });
+	chmodSync(scriptPath, 0o755);
+	writeFileSync(readmePath, "# Readme\n", { mode: 0o644 });
+	chmodSync(readmePath, 0o644);
+
+	let revision = 0;
+	let remoteFiles: WorkspaceFileEntry[] = [];
+	const blobs = new Map<string, Uint8Array>();
+	let blobDownloads = 0;
+
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		if (
+			url.pathname === machinePaths.workspaceManifest(workspaceId) &&
+			method === "GET"
+		) {
+			return Response.json({
+				workspaceId,
+				revision,
+				files: remoteFiles,
+				updatedAt: "2026-04-01T00:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			url.pathname === machinePaths.workspaceManifest(workspaceId) &&
+			method === "POST"
+		) {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				expectedRevision: number;
+				files: WorkspaceFileEntry[];
+			};
+			assert.equal(body.expectedRevision, revision);
+			revision += 1;
+			remoteFiles = body.files;
+			return Response.json({
+				workspaceId,
+				revision,
+				files: remoteFiles,
+				updatedAt: "2026-04-01T00:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			url.pathname.startsWith(
+				`/api/machine/workspaces/${workspaceId}/blobs/`,
+			) &&
+			method === "PUT"
+		) {
+			const hash = url.pathname.split("/").pop() ?? "";
+			const body = init?.body;
+			const bytes =
+				body instanceof Uint8Array
+					? Uint8Array.from(body)
+					: new Uint8Array(await new Response(body).arrayBuffer());
+			assert.equal(sha256(bytes), hash);
+			blobs.set(hash, bytes);
+			return Response.json(
+				{ sha256: hash, bytes: bytes.byteLength },
+				{ status: 201 },
+			);
+		}
+		if (
+			url.pathname.startsWith(
+				`/api/machine/workspaces/${workspaceId}/blobs/`,
+			) &&
+			method === "GET"
+		) {
+			blobDownloads += 1;
+			const hash = url.pathname.split("/").pop() ?? "";
+			const data = blobs.get(hash);
+			if (data !== undefined) {
+				return new Response(Uint8Array.from(data), { status: 200 });
+			}
+		}
+		return new Response(null, { status: 404 });
+	};
+
+	// Push initial desk with executable build.sh and regular README.md.
+	const pushed1 = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: sourceWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pushed1.revision, 1);
+	assert.equal(
+		remoteFiles.find((f) => f.path === "build.sh")?.executable,
+		true,
+	);
+	assert.equal(
+		remoteFiles.find((f) => f.path === "README.md")?.executable,
+		undefined,
+	);
+
+	// Pull into a fresh cache restores the executable bit on build.sh and keeps README.md non-executable.
+	const pulled1 = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: targetWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pulled1.downloaded, 2);
+	assert.notEqual(
+		statSync(join(targetWs.rootPath, "build.sh")).mode & 0o100,
+		0,
+	);
+	assert.equal(statSync(join(targetWs.rootPath, "README.md")).mode & 0o111, 0);
+
+	// Mode-only toggle (chmod -x build.sh) commits a new revision without re-uploading blobs
+	// and clears the execute bit on pull without re-downloading blobs.
+	chmodSync(scriptPath, 0o644);
+	const pushed2 = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: sourceWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pushed2.revision, 2);
+	assert.equal(pushed2.uploaded, 0);
+	assert.equal(
+		remoteFiles.find((f) => f.path === "build.sh")?.executable,
+		undefined,
+	);
+
+	const downloadsBeforeToggle = blobDownloads;
+	const pulled2 = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: targetWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pulled2.downloaded, 0);
+	assert.equal(blobDownloads, downloadsBeforeToggle);
+	assert.equal(statSync(join(targetWs.rootPath, "build.sh")).mode & 0o111, 0);
+
+	// Toggle back (+x) restores executable bit in place without re-downloading.
+	chmodSync(scriptPath, 0o755);
+	const pushed3 = await pushRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: sourceWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pushed3.revision, 3);
+	const pulled3 = await pullRemoteDesk({
+		serverUrl,
+		token,
+		workspaceId,
+		executionWs: targetWs,
+		fetch: mockFetch,
+	});
+	assert.equal(pulled3.downloaded, 0);
+	assert.equal(blobDownloads, downloadsBeforeToggle);
+	assert.notEqual(
+		statSync(join(targetWs.rootPath, "build.sh")).mode & 0o100,
+		0,
 	);
 });

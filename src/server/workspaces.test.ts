@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -1951,4 +1953,156 @@ test("server workspace sync renews long-running claims, fences stale workers, an
 	assert.ok(longArt);
 	assert.equal(longArt.version, 1);
 	assert.equal(putCount, 1);
+});
+
+test("server workspace push and pull preserve executable bits across fresh workers and mode-only toggles", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX executable bits are not supported on win32");
+		return;
+	}
+	const dir = tempDir();
+	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	t.after(() => store.close());
+	const objectStore = createDirectoryObjectStore({ dataDir: dir });
+
+	const deliveryId = newId.delivery();
+	const memberId = newId.member();
+	const workspaceId = newId.workspace();
+	const nowIso = "2026-04-01T00:00:00.000Z";
+	await store.insertDelivery({
+		id: deliveryId,
+		orgId: defaultOrgId,
+		title: "Executable Desk Snapshot",
+		brief: "Verify executable bit round-trip on server workers",
+		ownerId: memberId,
+		createdAt: nowIso,
+	});
+	const initialWs = await store.insertWorkspace({
+		id: workspaceId,
+		deliveryId,
+		memberId,
+		hostKind: "server",
+		machineId: null,
+		backing: { kind: "remote-desk" },
+		syncMode: "auto",
+		createdAt: nowIso,
+		updatedAt: nowIso,
+	});
+
+	const worker1Ws = executionWorkspace({
+		id: workspaceId,
+		rootPath: join(dir, "worker-1", workspaceId),
+	});
+	const worker2Ws = executionWorkspace({
+		id: workspaceId,
+		rootPath: join(dir, "worker-2", workspaceId),
+	});
+	mkdirSync(worker1Ws.rootPath, { recursive: true });
+	const script1 = join(worker1Ws.rootPath, "build.sh");
+	const doc1 = join(worker1Ws.rootPath, "notes.txt");
+	writeFileSync(script1, "#!/bin/sh\necho build\n", { mode: 0o755 });
+	chmodSync(script1, 0o755);
+	writeFileSync(doc1, "plain text\n", { mode: 0o644 });
+	chmodSync(doc1, 0o644);
+
+	const pushed1 = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {},
+		workspace: initialWs,
+		executionWs: worker1Ws,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: false,
+		pushDesk: true,
+		nowIso,
+	});
+	assert.equal(pushed1.workspace.remoteRevision, 1);
+	assert.equal(
+		pushed1.workspace.manifest.find((f) => f.path === "build.sh")?.executable,
+		true,
+	);
+	assert.equal(
+		pushed1.workspace.manifest.find((f) => f.path === "notes.txt")?.executable,
+		undefined,
+	);
+
+	// Cold worker 2 pulls snapshot -> build.sh is 0o700 (executable), notes.txt is 0o600.
+	await pullServerWorkspace({
+		store,
+		objectStore,
+		workspace: pushed1.workspace,
+		executionWs: worker2Ws,
+		pullDesk: true,
+		pullArtifacts: false,
+	});
+	assert.equal(
+		statSync(join(worker2Ws.rootPath, "build.sh")).mode & 0o777,
+		0o700,
+	);
+	assert.equal(
+		statSync(join(worker2Ws.rootPath, "notes.txt")).mode & 0o777,
+		0o600,
+	);
+
+	// Mode-only chmod -x on worker 1 commits rev 2 and clears execute bit on worker 2.
+	chmodSync(script1, 0o644);
+	const pushed2 = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {},
+		workspace: pushed1.workspace,
+		executionWs: worker1Ws,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: false,
+		pushDesk: true,
+		nowIso: "2026-04-01T00:01:00.000Z",
+	});
+	assert.equal(pushed2.workspace.remoteRevision, 2);
+	assert.equal(
+		pushed2.workspace.manifest.find((f) => f.path === "build.sh")?.executable,
+		undefined,
+	);
+
+	await pullServerWorkspace({
+		store,
+		objectStore,
+		workspace: pushed2.workspace,
+		executionWs: worker2Ws,
+		pullDesk: true,
+		pullArtifacts: false,
+	});
+	assert.equal(
+		statSync(join(worker2Ws.rootPath, "build.sh")).mode & 0o777,
+		0o600,
+	);
+
+	// Mode-only chmod +x on worker 1 commits rev 3 and restores 0o700 on worker 2.
+	chmodSync(script1, 0o755);
+	const pushed3 = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {},
+		workspace: pushed2.workspace,
+		executionWs: worker1Ws,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: false,
+		pushDesk: true,
+		nowIso: "2026-04-01T00:02:00.000Z",
+	});
+	assert.equal(pushed3.workspace.remoteRevision, 3);
+	await pullServerWorkspace({
+		store,
+		objectStore,
+		workspace: pushed3.workspace,
+		executionWs: worker2Ws,
+		pullDesk: true,
+		pullArtifacts: false,
+	});
+	assert.equal(
+		statSync(join(worker2Ws.rootPath, "build.sh")).mode & 0o777,
+		0o700,
+	);
 });
