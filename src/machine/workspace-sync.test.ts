@@ -57,6 +57,7 @@ import {
 	pushRemoteDesk,
 	resolveExecutionWorkspace,
 	stageRoomArtifacts,
+	WorkspaceDeskNotInitializedError,
 } from "./workspace-sync.ts";
 
 const dirs: string[] = [];
@@ -362,6 +363,10 @@ test("pushRemoteDesk uploads only missing blobs, commits updated manifest, and i
 	const workspaceId = newId.workspace();
 	const ws = ensureExecutionWorkspace(
 		executionWorkspace({ id: workspaceId, rootPath: join(root, workspaceId) }),
+	);
+	writeFileSync(
+		join(ws.scratchDir, "synced-manifest.json"),
+		JSON.stringify({ revision: 4, paths: ["keep.txt"] }),
 	);
 	const unchangedBytes = new TextEncoder().encode("already-remote");
 	const newBytes = new TextEncoder().encode("brand-new-content");
@@ -1789,4 +1794,91 @@ test("executeSyncTask fetches the full artifact list when inline artifacts hit t
 		readFileSync(join(root, workspaceId, "inbox", lastArtifact.name), "utf8"),
 		`artifact-body-${inlineJobArtifactsLimit + 5}`,
 	);
+});
+
+test("pushRemoteDesk and executeSyncTask(push) reject uninitialized local remote-desk when remoteRevision > 0", async () => {
+	const root = tempDir();
+	const workspaceId = newId.workspace();
+	const deliveryId = newId.delivery();
+	const syncId = newId.workspaceSync();
+	let commitAttempts = 0;
+	let completedBody: unknown;
+	const remoteSeed = Buffer.from("existing-remote-work", "utf8");
+	const mockFetch: typeof fetch = async (input, init) => {
+		const url = new URL(String(input));
+		const method = init?.method ?? "GET";
+		if (
+			method === "GET" &&
+			url.pathname === machinePaths.workspaceManifest(workspaceId)
+		) {
+			return Response.json({
+				workspaceId,
+				revision: 3,
+				files: [
+					{
+						path: "important.txt",
+						bytes: remoteSeed.byteLength,
+						sha256: sha256(remoteSeed),
+						mediaType: "text/plain",
+					},
+				],
+				updatedAt: "2026-12-05T12:00:00.000Z",
+			} satisfies WorkspaceManifest);
+		}
+		if (
+			method === "POST" &&
+			url.pathname === machinePaths.commitWorkspaceManifest(workspaceId)
+		) {
+			commitAttempts += 1;
+			return Response.json({ ok: true });
+		}
+		if (
+			method === "POST" &&
+			url.pathname === machinePaths.completeWorkspaceSync(syncId)
+		) {
+			completedBody = JSON.parse(String(init?.body));
+			return Response.json({ ok: true });
+		}
+		return new Response("not found", { status: 404 });
+	};
+
+	const coldRoot = join(root, workspaceId);
+	const syncResult = await executeSyncTask({
+		serverUrl,
+		token,
+		task: {
+			syncId,
+			workspaceId,
+			deliveryId,
+			backing: { kind: "remote-desk" },
+			direction: "push",
+			remoteRevision: 3,
+			artifacts: [],
+		},
+		workspacesRoot: root,
+		mounts: [],
+		fetch: mockFetch,
+	});
+	assert.equal(syncResult.ok, false);
+	assert.equal(existsSync(coldRoot), false);
+	assert.equal(commitAttempts, 0);
+	assert.equal((completedBody as { ok?: boolean } | undefined)?.ok, false);
+
+	// Even if a directory exists without synced-manifest.json (e.g. created by a
+	// manual run before pulling), pushRemoteDesk must refuse until pulled.
+	const unpulledWs = ensureExecutionWorkspace(
+		executionWorkspace({ id: workspaceId, rootPath: coldRoot }),
+	);
+	writeFileSync(join(unpulledWs.rootPath, "draft.txt"), "local-draft");
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: unpulledWs,
+			fetch: mockFetch,
+		}),
+		WorkspaceDeskNotInitializedError,
+	);
+	assert.equal(commitAttempts, 0);
 });

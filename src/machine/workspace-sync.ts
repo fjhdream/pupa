@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
 	closeSync,
 	constants,
+	existsSync,
 	fstatSync,
 	lstatSync,
 	mkdirSync,
@@ -628,6 +629,16 @@ export const pullRemoteDesk = async ({
 	return { revision: manifest.revision, downloaded };
 };
 
+export class WorkspaceDeskNotInitializedError extends Error {
+	override name = "WorkspaceDeskNotInitializedError";
+
+	constructor(workspaceId: WorkspaceId) {
+		super(
+			`Workspace "${workspaceId}" has not been pulled onto this machine yet; pull before pushing.`,
+		);
+	}
+}
+
 export const pushRemoteDesk = async ({
 	serverUrl,
 	token,
@@ -647,13 +658,22 @@ export const pushRemoteDesk = async ({
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; uploaded: number }> => {
-	ensureExecutionWorkspace(executionWs);
-	assertSafeDirectory(executionWs.rootPath);
-	const scanned = scanWorkspaceFilesChecked(executionWs.rootPath, scanOptions);
-	if (scanned.truncated !== null) {
-		throw new WorkspaceScanLimitError(scanned.truncated);
+	const hadLocalRoot = existsSync(executionWs.rootPath);
+	const previousSynced = hadLocalRoot
+		? readSyncedManifest(executionWs)
+		: undefined;
+	let localFiles: LocalWorkspaceFile[] | undefined;
+	if (hadLocalRoot) {
+		assertSafeDirectory(executionWs.rootPath);
+		const scanned = scanWorkspaceFilesChecked(
+			executionWs.rootPath,
+			scanOptions,
+		);
+		if (scanned.truncated !== null) {
+			throw new WorkspaceScanLimitError(scanned.truncated);
+		}
+		localFiles = scanned.files;
 	}
-	const localFiles = scanned.files;
 	const remote = await fetchManifest({
 		serverUrl,
 		token,
@@ -661,6 +681,21 @@ export const pushRemoteDesk = async ({
 		signal,
 		fetchImpl,
 	});
+	if (remote.revision > 0 && (!hadLocalRoot || previousSynced === undefined)) {
+		throw new WorkspaceDeskNotInitializedError(workspaceId);
+	}
+	ensureExecutionWorkspace(executionWs);
+	assertSafeDirectory(executionWs.rootPath);
+	if (localFiles === undefined) {
+		const scanned = scanWorkspaceFilesChecked(
+			executionWs.rootPath,
+			scanOptions,
+		);
+		if (scanned.truncated !== null) {
+			throw new WorkspaceScanLimitError(scanned.truncated);
+		}
+		localFiles = scanned.files;
+	}
 	const files = toManifestEntries(localFiles);
 
 	if (manifestsEqual(files, remote.files)) {
@@ -1022,7 +1057,14 @@ export const executeSyncTask = async ({
 		if (!resolved.ok) {
 			throw new Error(resolved.detail);
 		}
-		const executionWs = ensureExecutionWorkspace(resolved.workspace);
+		const executionWs = resolved.workspace;
+		if (
+			task.direction === "pull" ||
+			task.direction === "both" ||
+			task.backing.kind === "host-mount"
+		) {
+			ensureExecutionWorkspace(executionWs);
+		}
 		let remoteRevision: number | undefined =
 			task.backing.kind === "remote-desk" ? task.remoteRevision : undefined;
 

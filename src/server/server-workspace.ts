@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import {
 	closeSync,
@@ -13,6 +14,7 @@ import {
 	renameSync,
 	rmdirSync,
 	rmSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -104,12 +106,17 @@ const readRegularFileBytes = (
 };
 
 const serverWorkspaceLocks = new Map<string, Promise<void>>();
+const heldServerWorkspaceLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 
-const withServerWorkspaceLock = async <T>(
+export const withServerWorkspaceLock = async <T>(
 	rootPath: string,
 	work: () => Promise<T>,
 ): Promise<T> => {
 	const key = resolve(rootPath);
+	const held = heldServerWorkspaceLocks.getStore();
+	if (held?.has(key)) {
+		return await work();
+	}
 	const previous = serverWorkspaceLocks.get(key) ?? Promise.resolve();
 	let release!: () => void;
 	const gate = new Promise<void>((resolveGate) => {
@@ -118,11 +125,45 @@ const withServerWorkspaceLock = async <T>(
 	const tail = previous.then(() => gate);
 	serverWorkspaceLocks.set(key, tail);
 	await previous;
+	const nextHeld = new Set(held);
+	nextHeld.add(key);
 	try {
-		return await work();
+		return await heldServerWorkspaceLocks.run(nextHeld, work);
 	} finally {
 		release();
 		if (serverWorkspaceLocks.get(key) === tail) {
+			serverWorkspaceLocks.delete(key);
+		}
+	}
+};
+
+export const tryWithServerWorkspaceLock = async <T>(
+	rootPath: string,
+	work: () => Promise<T>,
+): Promise<{ acquired: true; value: T } | { acquired: false }> => {
+	const key = resolve(rootPath);
+	const held = heldServerWorkspaceLocks.getStore();
+	if (held?.has(key)) {
+		return { acquired: true, value: await work() };
+	}
+	if (serverWorkspaceLocks.has(key)) {
+		return { acquired: false };
+	}
+	let release!: () => void;
+	const gate = new Promise<void>((resolveGate) => {
+		release = resolveGate;
+	});
+	serverWorkspaceLocks.set(key, gate);
+	const nextHeld = new Set(held);
+	nextHeld.add(key);
+	try {
+		return {
+			acquired: true,
+			value: await heldServerWorkspaceLocks.run(nextHeld, work),
+		};
+	} finally {
+		release();
+		if (serverWorkspaceLocks.get(key) === gate) {
 			serverWorkspaceLocks.delete(key);
 		}
 	}
@@ -302,10 +343,21 @@ const writeSyncedManifest = (
 };
 
 const writeFileAtomic = (filePath: string, bytes: Uint8Array) => {
-	mkdirSync(dirname(filePath), { recursive: true });
-	const temp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
-	writeFileSync(temp, bytes, { mode: 0o600 });
-	renameSync(temp, filePath);
+	const dir = dirname(filePath);
+	mkdirSync(dir, { recursive: true });
+	const temp = join(
+		dir,
+		`.pupa-sync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+	);
+	try {
+		writeFileSync(temp, bytes, { mode: 0o600 });
+		renameSync(temp, filePath);
+	} catch (error) {
+		try {
+			unlinkSync(temp);
+		} catch {}
+		throw error;
+	}
 };
 
 const pruneEmptyParents = (stopAt: string, startDir: string) => {
@@ -528,12 +580,19 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	nowIso: string;
 }): Promise<{ published: RoomArtifact[]; workspace: WorkspaceRecord }> =>
 	withServerWorkspaceLock(executionWs.rootPath, async () => {
-		// Guard against pushing an empty manifest from a worker whose local
-		// workspace directory has never been materialized when remote desk content
-		// already exists — and refuse BEFORE creating an empty root directory so a
-		// repeated push cannot bypass the guard.
+		// Guard against pushing an empty or uninitialized desk from a worker that
+		// has never pulled or pushed when remote desk content already exists — and
+		// refuse BEFORE creating an empty root directory so repeated pushes cannot
+		// bypass the guard.
 		const hadLocalRoot = existsSync(executionWs.rootPath);
-		if (!hadLocalRoot && workspace.remoteRevision > 0 && pushDesk) {
+		const previousSynced = hadLocalRoot
+			? readSyncedManifest(executionWs)
+			: undefined;
+		if (
+			workspace.remoteRevision > 0 &&
+			pushDesk &&
+			(!hadLocalRoot || previousSynced === undefined)
+		) {
 			throw new WorkspaceNotInitializedError(workspace.id);
 		}
 		if (!hadLocalRoot && !pushDesk) {

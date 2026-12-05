@@ -48,6 +48,7 @@ import {
 import { createDirectoryObjectStore } from "./object-store.ts";
 import {
 	publishOutboxAndPushServerWorkspace,
+	pullServerWorkspace,
 	WorkspaceFileChangedError,
 	WorkspaceNotInitializedError,
 } from "./server-workspace.ts";
@@ -997,10 +998,14 @@ test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitiali
 	// Warm worker whose scan hits limits must throw WorkspaceScanLimitError and
 	// leave the remote manifest untouched.
 	const warmRoot = join(dir, "warm-worker", workspaceId);
-	mkdirSync(warmRoot, { recursive: true });
-	writeFileSync(join(warmRoot, "keep.txt"), "keep-me");
-	writeFileSync(join(warmRoot, "extra.txt"), "extra-file");
 	const warmWs = executionWorkspace({ id: workspaceId, rootPath: warmRoot });
+	await pullServerWorkspace({
+		store,
+		objectStore,
+		workspace: committed.workspace,
+		executionWs: warmWs,
+	});
+	writeFileSync(join(warmRoot, "extra.txt"), "extra-file");
 	await assert.rejects(
 		publishOutboxAndPushServerWorkspace({
 			store,
@@ -1028,14 +1033,19 @@ test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitiali
 	// Mutating a file between scan and blob upload must abort before writing
 	// mismatched bytes under the old SHA-256 key.
 	const racingRoot = join(dir, "racing-worker", workspaceId);
-	mkdirSync(racingRoot, { recursive: true });
-	writeFileSync(join(racingRoot, "a.txt"), "first-file");
-	writeFileSync(join(racingRoot, "b.txt"), "second-before-mutation");
-	const originalBSha = sha256Of(Buffer.from("second-before-mutation", "utf8"));
 	const racingWs = executionWorkspace({
 		id: workspaceId,
 		rootPath: racingRoot,
 	});
+	await pullServerWorkspace({
+		store,
+		objectStore,
+		workspace: committed.workspace,
+		executionWs: racingWs,
+	});
+	writeFileSync(join(racingRoot, "a.txt"), "first-file");
+	writeFileSync(join(racingRoot, "b.txt"), "second-before-mutation");
+	const originalBSha = sha256Of(Buffer.from("second-before-mutation", "utf8"));
 	const racingObjectStore = {
 		...objectStore,
 		putObject: async (key: string, bytes: Uint8Array, contentType: string) => {
@@ -1076,4 +1086,113 @@ test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitiali
 		"mutated bytes must never be stored under the stale SHA-256 key",
 	);
 	assert.equal((await store.workspace(workspaceId))?.remoteRevision, 1);
+});
+
+test("server manual pull during an active run queues behind the run and stages 244-byte CJK artifact names", async (t) => {
+	let enteredTurn2!: () => void;
+	const turn2Entered = new Promise<void>((resolve) => {
+		enteredTurn2 = resolve;
+	});
+	let releaseTurn2!: () => void;
+	const turn2Release = new Promise<void>((resolve) => {
+		releaseTurn2 = resolve;
+	});
+
+	let turn = 0;
+	let sawInProgressAfterPullRequest = "";
+	let sawLongChineseArtifact = "";
+	const longChineseName = `${"中".repeat(80)}.pdf`;
+	assert.equal(Buffer.byteLength(longChineseName, "utf8"), 244);
+
+	const pupa = await startPupa({
+		runner: async (request) => {
+			turn += 1;
+			if (turn === 1) {
+				writeFileSync(join(request.workspace.rootPath, "draft.txt"), "v1-seed");
+				return { reply: "Seeded v1." };
+			}
+			sawLongChineseArtifact = readFileSync(
+				join(request.workspace.inboxPath, longChineseName),
+				"utf8",
+			);
+			writeFileSync(
+				join(request.workspace.rootPath, "draft.txt"),
+				"v2-in-progress-edit",
+			);
+			enteredTurn2();
+			await turn2Release;
+			sawInProgressAfterPullRequest = readFileSync(
+				join(request.workspace.rootPath, "draft.txt"),
+				"utf8",
+			);
+			return { reply: "Finished v2." };
+		},
+	});
+	t.after(() => pupa.close());
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Serialized pull + CJK filename",
+	});
+	await addAgent(ana.client, delivery.id, "claude", { kind: "server" });
+
+	// Upload a 244-byte UTF-8 CJK filename artifact (would ENAMETOOLONG if temp file appends suffix to full basename).
+	const uploadRes = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+		method: "POST",
+		headers: {
+			cookie: ana.client.cookie ?? "",
+			[contractHeader]: contractVersion.web,
+			"content-type": "application/pdf",
+			[artifactNameHeader]: encodeURIComponent(longChineseName),
+		},
+		body: Buffer.from("cjk-pdf-payload", "utf8"),
+	});
+	assert.equal(uploadRes.status, 201);
+
+	// Turn 1 establishes remoteRevision = 1 ("v1-seed").
+	await say(ana.client, delivery.id, "@claude seed v1");
+	const afterTurn1 = await readEvents(ana.client, delivery.id, finishedRuns(1));
+	const ws = [
+		...afterTurn1.reduce(reduceRoom, emptyRoom).workspaces.values(),
+	][0];
+	assert.ok(ws);
+	assert.equal(ws.remoteRevision, 1);
+
+	// Turn 2 starts editing draft.txt to "v2-in-progress-edit" and pauses.
+	await say(ana.client, delivery.id, "@claude edit v2");
+	await turn2Entered;
+
+	// Clicking Pull while Turn 2 is active must queue (202) instead of overwriting draft.txt back to "v1-seed".
+	const pullRes = await ana.client.post(
+		paths.syncWorkspace(delivery.id, ws.id),
+		{ direction: "pull" },
+	);
+	assert.equal(pullRes.status, 202);
+	const pullBody = WorkspaceSyncResponse.parse(await json(pullRes));
+	assert.equal(pullBody.status, "queued");
+
+	// Give the worker loop a tick to verify it does NOT clobber draft.txt while Turn 2 is active.
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	releaseTurn2();
+
+	// Wait for Turn 2 to finish (revision 2) AND for the queued pull to emit workspace.updated at revision 2.
+	const finalEvents = await readEvents(
+		ana.client,
+		delivery.id,
+		(list) =>
+			finishedRuns(2)(list) &&
+			list.filter(
+				(e) =>
+					e.kind === "workspace.updated" &&
+					e.workspaceId === ws.id &&
+					e.remoteRevision === 2,
+			).length >= 2,
+	);
+	assert.equal(sawLongChineseArtifact, "cjk-pdf-payload");
+	assert.equal(sawInProgressAfterPullRequest, "v2-in-progress-edit");
+	assert.equal(
+		finalEvents.reduce(reduceRoom, emptyRoom).workspaces.get(ws.id)
+			?.remoteRevision,
+		2,
+	);
 });

@@ -1311,6 +1311,7 @@ export type Store = {
 	claimPendingServerWorkspaceSyncs(
 		updatedAt: string,
 		staleBeforeIso?: string,
+		excludeWorkspaceIds?: readonly WorkspaceId[],
 	): Promise<WorkspaceSyncRecord[]>;
 	completeServerWorkspaceSync(input: {
 		syncId: WorkspaceSyncId;
@@ -3768,27 +3769,45 @@ export const storeOver = (database: Database): Store => {
 			);
 			return rows.length;
 		},
-		claimPendingServerWorkspaceSyncs: (updatedAt, staleBeforeIso) => {
+		claimPendingServerWorkspaceSyncs: (
+			updatedAt,
+			staleBeforeIso,
+			excludeWorkspaceIds,
+		) => {
+			const excluded = new Set(excludeWorkspaceIds ?? []);
 			const claim = async () => {
-				const candidateIds =
+				const candidates =
 					staleBeforeIso === undefined
 						? await many(
-								`SELECT id FROM workspace_syncs
+								`SELECT id, workspace_id FROM workspace_syncs
 								WHERE machine_id IS NULL AND status = 'pending'
 								ORDER BY created_at ASC, id ASC`,
 								[],
-								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+								(row) =>
+									z
+										.object({
+											id: WorkspaceSyncId,
+											workspace_id: WorkspaceId,
+										})
+										.parse(row),
 							)
 						: await many(
-								`SELECT id FROM workspace_syncs
+								`SELECT id, workspace_id FROM workspace_syncs
 								WHERE machine_id IS NULL
 									AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
 								ORDER BY created_at ASC, id ASC`,
 								[staleBeforeIso],
-								(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
+								(row) =>
+									z
+										.object({
+											id: WorkspaceSyncId,
+											workspace_id: WorkspaceId,
+										})
+										.parse(row),
 							);
 				const claimed: WorkspaceSyncRecord[] = [];
-				for (const id of candidateIds) {
+				for (const { id, workspace_id: workspaceId } of candidates) {
+					if (excluded.has(workspaceId)) continue;
 					const row =
 						staleBeforeIso === undefined
 							? await one(

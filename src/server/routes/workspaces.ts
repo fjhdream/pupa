@@ -62,6 +62,7 @@ import {
 	publishRoomArtifact,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
+	tryWithServerWorkspaceLock,
 	WorkspaceFileChangedError,
 	WorkspaceNotInitializedError,
 } from "../server-workspace.ts";
@@ -353,7 +354,7 @@ export const workspaceRoutes = (
 				const syncId = newId.workspaceSync();
 				const nowIso = new Date().toISOString();
 				if (workspace.hostKind === "server") {
-					if (!runsServerWorkspaces) {
+					const enqueueServerSync = async () => {
 						await store.enqueueWorkspaceSync({
 							id: syncId,
 							workspaceId: workspace.id,
@@ -375,69 +376,88 @@ export const workspaceRoutes = (
 							} satisfies WorkspaceSyncResponse,
 							202,
 						);
+					};
+					if (!runsServerWorkspaces) {
+						return await enqueueServerSync();
 					}
 					const executionWs = executionWorkspace({
 						id: workspace.id,
 						rootPath: serverWorkspaceRoot(dataDir, workspace.id),
 					});
-					let current = workspace;
-					if (body.direction === "pull" || body.direction === "both") {
-						await pullServerWorkspace({
-							store,
-							objectStore,
-							workspace: current,
-							executionWs,
-						});
-					}
-					if (body.direction === "push" || body.direction === "both") {
-						try {
-							const pushed = await publishOutboxAndPushServerWorkspace({
-								store,
-								objectStore,
-								append: (events) => room.append(events),
-								workspace: current,
-								executionWs,
-								agentId: current.memberId,
-								runId: null,
-								publishOutbox: true,
-								pushDesk: true,
-								forceCommit: true,
-								nowIso,
-							});
-							current = pushed.workspace;
-						} catch (error) {
-							if (error instanceof WorkspaceScanLimitError) {
-								return fail(c, 413, "invalid_request", error.message);
-							}
+					const locked = await tryWithServerWorkspaceLock(
+						executionWs.rootPath,
+						async (): Promise<Response> => {
+							const latest = await store.workspace(workspace.id);
 							if (
-								error instanceof WorkspaceNotInitializedError ||
-								error instanceof WorkspaceFileChangedError
+								latest === undefined ||
+								latest.deliveryId !== room.delivery.id
 							) {
-								return fail(c, 409, "invalid_request", error.message);
+								return notFound(c);
 							}
-							throw error;
-						}
-					} else {
-						await room.append([
-							{
-								kind: "workspace.updated",
-								workspaceId: current.id,
-								memberId: current.memberId,
-								backing: current.backing,
-								syncMode: current.syncMode,
-								remoteRevision: current.remoteRevision,
-								lastSyncedAt: nowIso,
-							},
-						]);
-					}
-					return c.json(
-						{
-							syncId,
-							status: "completed",
-							remoteRevision: current.remoteRevision,
-						} satisfies WorkspaceSyncResponse,
-						200,
+							let current = latest;
+							if (body.direction === "pull" || body.direction === "both") {
+								await pullServerWorkspace({
+									store,
+									objectStore,
+									workspace: current,
+									executionWs,
+								});
+							}
+							if (body.direction === "push" || body.direction === "both") {
+								try {
+									const pushed = await publishOutboxAndPushServerWorkspace({
+										store,
+										objectStore,
+										append: (events) => room.append(events),
+										workspace: current,
+										executionWs,
+										agentId: current.memberId,
+										runId: null,
+										publishOutbox: true,
+										pushDesk: true,
+										forceCommit: true,
+										nowIso,
+									});
+									current = pushed.workspace;
+								} catch (error) {
+									if (error instanceof WorkspaceScanLimitError) {
+										return fail(c, 413, "invalid_request", error.message);
+									}
+									if (
+										error instanceof WorkspaceNotInitializedError ||
+										error instanceof WorkspaceFileChangedError
+									) {
+										return fail(c, 409, "invalid_request", error.message);
+									}
+									throw error;
+								}
+							} else {
+								await room.append([
+									{
+										kind: "workspace.updated",
+										workspaceId: current.id,
+										memberId: current.memberId,
+										backing: current.backing,
+										syncMode: current.syncMode,
+										remoteRevision: current.remoteRevision,
+										lastSyncedAt: nowIso,
+									},
+								]);
+							}
+							return c.json(
+								{
+									syncId,
+									status: "completed",
+									remoteRevision: current.remoteRevision,
+								} satisfies WorkspaceSyncResponse,
+								200,
+							);
+						},
 					);
+					if (!locked.acquired) {
+						return await enqueueServerSync();
+					}
+					return locked.value;
 				}
 				if (workspace.machineId === null) return notFound(c);
 				await store.enqueueWorkspaceSync({
