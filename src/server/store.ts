@@ -1317,6 +1317,20 @@ export type Store = {
 	workspaceSync(
 		syncId: WorkspaceSyncId,
 	): Promise<WorkspaceSyncRecord | undefined>;
+	enqueueOrClaimServerWorkspaceSync(input: {
+		id: WorkspaceSyncId;
+		workspaceId: WorkspaceId;
+		deliveryId: DeliveryId;
+		direction: SyncDirection;
+		requestedBy: MemberId | null;
+		claimOwner: string;
+		createdAt: string;
+		claimImmediately: boolean;
+	}): Promise<
+		| { kind: "not_found" }
+		| { kind: "claimed"; sync: WorkspaceSyncRecord }
+		| { kind: "queued"; sync: WorkspaceSyncRecord }
+	>;
 	claimPendingServerWorkspaceSyncs(
 		owner: string,
 		updatedAt: string,
@@ -3844,6 +3858,97 @@ export const storeOver = (database: Database): Store => {
 				[syncId],
 				(row) => WorkspaceSyncRow.parse(row),
 			),
+		enqueueOrClaimServerWorkspaceSync: async ({
+			id,
+			workspaceId,
+			deliveryId,
+			direction,
+			requestedBy,
+			claimOwner,
+			createdAt,
+			claimImmediately,
+		}) => {
+			const run = async () => {
+				// Lock the workspace row first (global lock order:
+				// workspaces -> workspace_syncs -> durable_runs) so inline HTTP
+				// server syncs serialize atomically with worker run & sync claims.
+				const locked = await one(
+					`UPDATE workspaces
+					SET updated_at = updated_at
+					WHERE id = $1 AND delivery_id = $2 AND host_kind = 'server'
+					RETURNING id`,
+					[workspaceId, deliveryId],
+					(row) => z.object({ id: WorkspaceId }).parse(row).id,
+				);
+				if (locked === undefined) {
+					return { kind: "not_found" as const };
+				}
+				if (claimImmediately) {
+					const busySync = await one(
+						`SELECT id FROM workspace_syncs
+						WHERE workspace_id = $1
+							AND machine_id IS NULL
+							AND status IN ('pending', 'running')
+						LIMIT 1`,
+						[workspaceId],
+						(row) => IdRow.parse(row).id,
+					);
+					const busyRun =
+						busySync !== undefined
+							? undefined
+							: await one(
+									`SELECT r.id FROM workspaces w
+									JOIN durable_runs r
+										ON r.delivery_id = w.delivery_id
+										AND r.agent_id = w.member_id
+									WHERE w.id = $1
+										AND w.host_kind = 'server'
+										AND r.host_kind = 'server'
+										AND r.status IN ('leased', 'settling')
+									LIMIT 1`,
+									[workspaceId],
+									(row) => IdRow.parse(row).id,
+								);
+					if (busySync === undefined && busyRun === undefined) {
+						const claimed = await one(
+							`INSERT INTO workspace_syncs (
+								id, workspace_id, delivery_id, machine_id, direction, status,
+								claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
+							) VALUES ($1, $2, $3, NULL, $4, 'running', $5, 1, NULL, $6, $7, $7)
+							RETURNING ${workspaceSyncColumns}`,
+							[
+								id,
+								workspaceId,
+								deliveryId,
+								direction,
+								claimOwner,
+								requestedBy,
+								createdAt,
+							],
+							(row) => WorkspaceSyncRow.parse(row),
+						);
+						if (claimed === undefined) {
+							throw new Error(`Failed to claim workspace sync ${id}.`);
+						}
+						return { kind: "claimed" as const, sync: claimed };
+					}
+				}
+				const queued = await one(
+					`INSERT INTO workspace_syncs (
+						id, workspace_id, delivery_id, machine_id, direction, status,
+						claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at
+					) VALUES ($1, $2, $3, NULL, $4, 'pending', NULL, 0, NULL, $5, $6, $6)
+					RETURNING ${workspaceSyncColumns}`,
+					[id, workspaceId, deliveryId, direction, requestedBy, createdAt],
+					(row) => WorkspaceSyncRow.parse(row),
+				);
+				if (queued === undefined) {
+					throw new Error(`Failed to enqueue workspace sync ${id}.`);
+				}
+				return { kind: "queued" as const, sync: queued };
+			};
+			return tx.getStore() !== undefined ? run() : transaction("runs", run);
+		},
 		claimPendingServerWorkspaceSyncs: async (
 			owner,
 			updatedAt,

@@ -363,21 +363,28 @@ export const workspaceRoutes = (
 				const syncId = newId.workspaceSync();
 				const nowIso = new Date().toISOString();
 				if (workspace.hostKind === "server") {
+					const publishWakeup = async () => {
+						await eventStream
+							.publishControl({
+								kind: "run.wakeup",
+								hostKind: "server",
+								machineId: null,
+							})
+							.catch(() => undefined);
+					};
 					const enqueueServerSync = async () => {
-						await store.enqueueWorkspaceSync({
+						const enqueued = await store.enqueueOrClaimServerWorkspaceSync({
 							id: syncId,
 							workspaceId: workspace.id,
 							deliveryId: room.delivery.id,
-							machineId: null,
 							direction: body.direction,
 							requestedBy: member.id,
+							claimOwner: eventStream.nodeId,
 							createdAt: nowIso,
+							claimImmediately: false,
 						});
-						await eventStream.publishControl({
-							kind: "run.wakeup",
-							hostKind: "server",
-							machineId: null,
-						});
+						if (enqueued.kind === "not_found") return notFound(c);
+						await publishWakeup();
 						return c.json(
 							{
 								syncId,
@@ -396,34 +403,98 @@ export const workspaceRoutes = (
 					const locked = await tryWithServerWorkspaceLock(
 						executionWs.rootPath,
 						async (): Promise<Response> => {
-							const latest = await store.workspace(workspace.id);
-							if (
-								latest === undefined ||
-								latest.deliveryId !== room.delivery.id
-							) {
-								return notFound(c);
+							const admission = await store.enqueueOrClaimServerWorkspaceSync({
+								id: syncId,
+								workspaceId: workspace.id,
+								deliveryId: room.delivery.id,
+								direction: body.direction,
+								requestedBy: member.id,
+								claimOwner: eventStream.nodeId,
+								createdAt: nowIso,
+								claimImmediately: true,
+							});
+							if (admission.kind === "not_found") return notFound(c);
+							if (admission.kind === "queued") {
+								await publishWakeup();
+								return c.json(
+									{
+										syncId,
+										status: "queued",
+									} satisfies WorkspaceSyncResponse,
+									202,
+								);
 							}
-							let current = latest;
-							if (body.direction === "pull" || body.direction === "both") {
-								try {
+							const sync = admission.sync;
+							const syncController = new AbortController();
+							const assertSyncClaimActive = async () => {
+								if (syncController.signal.aborted) {
+									throw new WorkspaceSyncAbortedError();
+								}
+								const renewed = await store.renewServerWorkspaceSync({
+									syncId: sync.id,
+									claimOwner: eventStream.nodeId,
+									claimEpoch: sync.claimEpoch,
+									updatedAt: new Date().toISOString(),
+								});
+								if (renewed === undefined) {
+									syncController.abort();
+									throw new WorkspaceSyncAbortedError();
+								}
+							};
+							const settleInlineSync = async (ok: boolean, error?: string) => {
+								const settled = await store
+									.completeServerWorkspaceSync({
+										syncId: sync.id,
+										claimOwner: eventStream.nodeId,
+										claimEpoch: sync.claimEpoch,
+										ok,
+										...(error === undefined ? {} : { error }),
+										updatedAt: new Date().toISOString(),
+									})
+									.catch(() => undefined);
+								if (settled !== undefined) {
+									await publishWakeup();
+								}
+							};
+							const renewTimer = setInterval(() => {
+								void store
+									.renewServerWorkspaceSync({
+										syncId: sync.id,
+										claimOwner: eventStream.nodeId,
+										claimEpoch: sync.claimEpoch,
+										updatedAt: new Date().toISOString(),
+									})
+									.then((renewed) => {
+										if (renewed === undefined) {
+											syncController.abort();
+										}
+									})
+									.catch(() => undefined);
+							}, 5_000);
+							renewTimer.unref();
+							try {
+								await assertSyncClaimActive();
+								const latest = await store.workspace(workspace.id);
+								if (
+									latest === undefined ||
+									latest.deliveryId !== room.delivery.id
+								) {
+									await settleInlineSync(false, "Server workspace not found.");
+									return notFound(c);
+								}
+								let current = latest;
+								if (body.direction === "pull" || body.direction === "both") {
 									await pullServerWorkspace({
 										store,
 										objectStore,
 										workspace: current,
 										executionWs,
+										signal: syncController.signal,
+										assertActive: assertSyncClaimActive,
 									});
-								} catch (error) {
-									if (error instanceof WorkspaceBlobUnavailableError) {
-										return fail(c, 503, "internal", error.message);
-									}
-									if (error instanceof WorkspaceUnsafeDestinationError) {
-										return fail(c, 409, "invalid_request", error.message);
-									}
-									throw error;
 								}
-							}
-							if (body.direction === "push" || body.direction === "both") {
-								try {
+								const syncIso = new Date().toISOString();
+								if (body.direction === "push" || body.direction === "both") {
 									const pushed = await publishOutboxAndPushServerWorkspace({
 										store,
 										objectStore,
@@ -432,6 +503,9 @@ export const workspaceRoutes = (
 											room.transaction(() =>
 												work((events) => room.append(events)),
 											),
+										signal: syncController.signal,
+										assertActive: assertSyncClaimActive,
+										syncId: sync.id,
 										workspace: current,
 										executionWs,
 										agentId: current.memberId,
@@ -439,43 +513,69 @@ export const workspaceRoutes = (
 										publishOutbox: true,
 										pushDesk: true,
 										forceCommit: true,
-										nowIso,
+										nowIso: syncIso,
 									});
 									current = pushed.workspace;
-								} catch (error) {
-									if (error instanceof WorkspaceScanLimitError) {
-										return fail(c, 413, "invalid_request", error.message);
-									}
-									if (
-										error instanceof WorkspaceNotInitializedError ||
-										error instanceof WorkspaceFileChangedError ||
-										error instanceof WorkspaceManifestConflictError
-									) {
-										return fail(c, 409, "invalid_request", error.message);
-									}
-									throw error;
+								} else {
+									await room.transaction(async () => {
+										await assertSyncClaimActive();
+										await room.append([
+											{
+												kind: "workspace.updated",
+												workspaceId: current.id,
+												memberId: current.memberId,
+												backing: current.backing,
+												syncMode: current.syncMode,
+												remoteRevision: current.remoteRevision,
+												lastSyncedAt: syncIso,
+											},
+										]);
+									});
 								}
-							} else {
-								await room.append([
+								await settleInlineSync(true);
+								return c.json(
 									{
-										kind: "workspace.updated",
-										workspaceId: current.id,
-										memberId: current.memberId,
-										backing: current.backing,
-										syncMode: current.syncMode,
+										syncId,
+										status: "completed",
 										remoteRevision: current.remoteRevision,
-										lastSyncedAt: nowIso,
-									},
-								]);
+									} satisfies WorkspaceSyncResponse,
+									200,
+								);
+							} catch (error) {
+								if (
+									error instanceof WorkspaceSyncAbortedError ||
+									syncController.signal.aborted
+								) {
+									return fail(
+										c,
+										409,
+										"invalid_request",
+										"Workspace sync was superseded; please retry.",
+									);
+								}
+								const message =
+									error instanceof Error
+										? error.message.slice(0, 400)
+										: String(error);
+								await settleInlineSync(false, message);
+								if (error instanceof WorkspaceBlobUnavailableError) {
+									return fail(c, 503, "internal", error.message);
+								}
+								if (error instanceof WorkspaceScanLimitError) {
+									return fail(c, 413, "invalid_request", error.message);
+								}
+								if (
+									error instanceof WorkspaceUnsafeDestinationError ||
+									error instanceof WorkspaceNotInitializedError ||
+									error instanceof WorkspaceFileChangedError ||
+									error instanceof WorkspaceManifestConflictError
+								) {
+									return fail(c, 409, "invalid_request", error.message);
+								}
+								throw error;
+							} finally {
+								clearInterval(renewTimer);
 							}
-							return c.json(
-								{
-									syncId,
-									status: "completed",
-									remoteRevision: current.remoteRevision,
-								} satisfies WorkspaceSyncResponse,
-								200,
-							);
 						},
 					);
 					if (!locked.acquired) {

@@ -835,20 +835,25 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	withServerWorkspaceLock(executionWs.rootPath, async () => {
 		assertSyncNotAborted(signal);
 		await assertActive?.();
-		// Guard against pushing an empty or uninitialized desk from a worker that
-		// has never pulled or pushed when remote desk content already exists — and
-		// refuse BEFORE creating an empty root directory so repeated pushes cannot
-		// bypass the guard.
+		// Guard against pushing an empty, uninitialized, or stale desk cache from
+		// a worker that has not pulled the current remote revision — and refuse
+		// BEFORE creating an empty root directory or publishing outbox artifacts
+		// so stale workers cannot clobber newer revisions.
 		const hadLocalRoot = existsSync(executionWs.rootPath);
 		const previousSynced = hadLocalRoot
 			? readSyncedManifest(executionWs)
 			: undefined;
-		if (
-			workspace.remoteRevision > 0 &&
-			pushDesk &&
-			(!hadLocalRoot || previousSynced === undefined)
-		) {
-			throw new WorkspaceNotInitializedError(workspace.id);
+		if (workspace.remoteRevision > 0 && pushDesk) {
+			if (!hadLocalRoot || previousSynced === undefined) {
+				throw new WorkspaceNotInitializedError(workspace.id);
+			}
+			if (previousSynced.revision !== workspace.remoteRevision) {
+				throw new WorkspaceManifestConflictError(
+					workspace.id,
+					previousSynced.revision,
+					workspace.remoteRevision,
+				);
+			}
 		}
 		if (!hadLocalRoot && !pushDesk) {
 			return { published: [], workspace };

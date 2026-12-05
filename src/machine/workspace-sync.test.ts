@@ -62,6 +62,7 @@ import {
 	resolveExecutionWorkspace,
 	stageRoomArtifacts,
 	WorkspaceDeskNotInitializedError,
+	WorkspaceDeskStaleError,
 	workspaceLockKey,
 } from "./workspace-sync.ts";
 
@@ -2412,4 +2413,20 @@ test("pushRemoteDesk and pullRemoteDesk preserve executable bits across fresh ca
 		statSync(join(targetWs.rootPath, "build.sh")).mode & 0o100,
 		0,
 	);
+
+	// Stale local cache (synced-manifest.json behind remote revision) must be
+	// rejected before uploading blobs or clobbering the newer remote manifest.
+	revision = 4;
+	const remoteRev4 = [...remoteFiles];
+	await assert.rejects(
+		pushRemoteDesk({
+			serverUrl,
+			token,
+			workspaceId,
+			executionWs: targetWs,
+			fetch: mockFetch,
+		}),
+		WorkspaceDeskStaleError,
+	);
+	assert.deepEqual(remoteFiles, remoteRev4);
 });

@@ -2105,4 +2105,168 @@ test("server workspace push and pull preserve executable bits across fresh worke
 		statSync(join(worker2Ws.rootPath, "build.sh")).mode & 0o777,
 		0o700,
 	);
+
+	// Stale cache push guard: worker 1 advances remote to rev 4 (adding newer.txt)
+	// while worker 2 remains at rev 3 with a pending outbox artifact. Pushing from
+	// worker 2 using the latest workspace record (rev 4) must reject BEFORE
+	// publishing outbox artifacts or overwriting worker 1's rev 4 manifest.
+	writeFileSync(join(worker1Ws.rootPath, "newer.txt"), "rev4-content");
+	const pushed4 = await publishOutboxAndPushServerWorkspace({
+		store,
+		objectStore,
+		append: async () => {},
+		workspace: pushed3.workspace,
+		executionWs: worker1Ws,
+		agentId: memberId,
+		runId: null,
+		publishOutbox: false,
+		pushDesk: true,
+		nowIso: "2026-04-01T00:03:00.000Z",
+	});
+	assert.equal(pushed4.workspace.remoteRevision, 4);
+
+	mkdirSync(worker2Ws.outboxPath, { recursive: true });
+	writeFileSync(join(worker2Ws.outboxPath, "stale-draft.txt"), "stale");
+	await assert.rejects(
+		publishOutboxAndPushServerWorkspace({
+			store,
+			objectStore,
+			append: async () => {},
+			workspace: pushed4.workspace,
+			executionWs: worker2Ws,
+			agentId: memberId,
+			runId: null,
+			publishOutbox: true,
+			pushDesk: true,
+			forceCommit: true,
+			nowIso: "2026-04-01T00:04:00.000Z",
+		}),
+		WorkspaceManifestConflictError,
+	);
+	assert.equal((await store.latestRoomArtifacts(deliveryId)).length, 0);
+	assert.equal(existsSync(join(worker2Ws.outboxPath, "stale-draft.txt")), true);
+	const latestAfterStale = await store.workspace(workspaceId);
+	assert.equal(latestAfterStale?.remoteRevision, 4);
+	assert.ok(
+		latestAfterStale?.manifest.some((entry) => entry.path === "newer.txt"),
+	);
+});
+
+test("inline HTTP server sync enqueues behind a remotely leased server run and rejects stale local cache pushes with 409", async (t) => {
+	const dataDir = tempDir();
+	const store = await openSqliteStore(join(dataDir, "store.sqlite"));
+	const pupa = await startPupa({ dataDir, sharedStore: store });
+	t.after(async () => {
+		await pupa.close();
+		await store.close();
+	});
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Inline Sync Distributed Claim",
+	});
+	const addRes = await ana.client.post(paths.agents(delivery.id), {
+		handle: "sync-bot",
+		displayName: "Sync Bot",
+		runner: "claude-code",
+		model: "claude-sonnet-5-5",
+		host: { kind: "server" },
+		workspace: { backing: { kind: "remote-desk" }, syncMode: "manual" },
+	});
+	assert.equal(addRes.status, 201);
+	const { memberId } = AddAgentResponse.parse(await json(addRes));
+	const ws = await store.workspaceByMember(delivery.id, memberId);
+	assert.ok(ws);
+
+	// Seed revision 1 via an initial push, then simulate another worker advancing
+	// the remote manifest to revision 2 while this node's cache stays at rev 1.
+	const wsRoot = serverWorkspaceRoot(dataDir, ws.id);
+	mkdirSync(wsRoot, { recursive: true });
+	writeFileSync(join(wsRoot, "v1.txt"), "from-node-a");
+	const push1 = await ana.client.post(paths.syncWorkspace(delivery.id, ws.id), {
+		direction: "push",
+	});
+	assert.equal(push1.status, 200);
+	assert.equal(
+		WorkspaceSyncResponse.parse(await json(push1)).remoteRevision,
+		1,
+	);
+
+	const v2Bytes = Buffer.from("from-node-b", "utf8");
+	const v2Sha = sha256Of(v2Bytes);
+	await pupa.objectStore.putObject(
+		pupa.objectStore.workspaceBlobKey(ws.id, v2Sha),
+		v2Bytes,
+		"text/plain",
+	);
+	const rev2 = await store.commitWorkspaceManifest({
+		id: ws.id,
+		expectedRevision: 1,
+		files: [
+			{
+				path: "v2.txt",
+				bytes: v2Bytes.byteLength,
+				sha256: v2Sha,
+				mediaType: "text/plain",
+			},
+		],
+		syncedAt: new Date().toISOString(),
+	});
+	assert.equal(rev2.ok, true);
+
+	// Push from node A's stale rev-1 cache must fail with 409 instead of overwriting rev 2.
+	const stalePush = await ana.client.post(
+		paths.syncWorkspace(delivery.id, ws.id),
+		{ direction: "push" },
+	);
+	assert.equal(stalePush.status, 409);
+	assert.deepEqual(
+		(await store.workspace(ws.id))?.manifest.map((f) => f.path),
+		["v2.txt"],
+	);
+
+	// Simulate another worker holding a leased server run in the DB (without holding
+	// this process's local tryWithServerWorkspaceLock). Inline HTTP pull must enqueue
+	// (202 queued) rather than writing to the shared workspace directory immediately.
+	const remoteRunId = newId.run();
+	const nowMs = Date.now();
+	await store.insertDurableRun({
+		id: remoteRunId,
+		deliveryId: delivery.id,
+		agentId: memberId,
+		triggerMessageId: newId.message(),
+		queuedSeq: 99,
+		hostKind: "server",
+		machineId: null,
+		machineName: null,
+		runner: "claude-code",
+		createdAt: new Date(nowMs).toISOString(),
+	});
+	const leased = await store.claimServerRun(
+		"remote-worker-node",
+		new Date(nowMs).toISOString(),
+		new Date(nowMs + 30_000).toISOString(),
+	);
+	assert.equal(leased?.id, remoteRunId);
+
+	const pullWhileRemoteRun = await ana.client.post(
+		paths.syncWorkspace(delivery.id, ws.id),
+		{ direction: "pull" },
+	);
+	assert.equal(pullWhileRemoteRun.status, 202);
+	const queued = WorkspaceSyncResponse.parse(await json(pullWhileRemoteRun));
+	assert.equal(queued.status, "queued");
+	assert.equal(existsSync(join(wsRoot, "v2.txt")), false);
+
+	// Once the remote worker settles its run, the queued pull executes cleanly and
+	// materializes v2.txt on disk.
+	await store.settleDurableRun({
+		runId: remoteRunId,
+		epoch: leased?.leaseEpoch,
+		updatedAt: new Date(nowMs + 100).toISOString(),
+	});
+	await eventually(async () => {
+		const row = await store.workspaceSync(queued.syncId);
+		return row?.status === "completed";
+	}, "queued pull completes after remote run settles");
+	assert.equal(readFileSync(join(wsRoot, "v2.txt"), "utf8"), "from-node-b");
 });

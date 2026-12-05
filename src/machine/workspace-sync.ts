@@ -747,6 +747,24 @@ export class WorkspaceDeskNotInitializedError extends Error {
 	}
 }
 
+export class WorkspaceDeskStaleError extends Error {
+	override name = "WorkspaceDeskStaleError";
+	readonly localRevision: number;
+	readonly remoteRevision: number;
+
+	constructor(
+		workspaceId: WorkspaceId,
+		localRevision: number,
+		remoteRevision: number,
+	) {
+		super(
+			`Workspace "${workspaceId}" local cache is at revision ${localRevision}, behind remote revision ${remoteRevision}; pull before pushing.`,
+		);
+		this.localRevision = localRevision;
+		this.remoteRevision = remoteRevision;
+	}
+}
+
 export const pushRemoteDesk = async ({
 	serverUrl,
 	token,
@@ -793,8 +811,17 @@ export const pushRemoteDesk = async ({
 		signal,
 		fetchImpl,
 	});
-	if (remote.revision > 0 && (!hadLocalRoot || previousSynced === undefined)) {
-		throw new WorkspaceDeskNotInitializedError(workspaceId);
+	if (remote.revision > 0) {
+		if (!hadLocalRoot || previousSynced === undefined) {
+			throw new WorkspaceDeskNotInitializedError(workspaceId);
+		}
+		if (previousSynced.revision !== remote.revision) {
+			throw new WorkspaceDeskStaleError(
+				workspaceId,
+				previousSynced.revision,
+				remote.revision,
+			);
+		}
 	}
 	ensureExecutionWorkspace(executionWs);
 	assertSafeDirectory(executionWs.rootPath);

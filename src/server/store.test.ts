@@ -1945,6 +1945,75 @@ for (const { name, connections, open } of stores) {
 				at(27),
 			);
 			assert.equal(unblockedRun?.id, blockedRunId);
+
+			// enqueueOrClaimServerWorkspaceSync queues while a run is leased, then claims immediately once idle.
+			const queuedBehindRun = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node-1",
+				createdAt: at(23),
+				claimImmediately: true,
+			});
+			assert.equal(queuedBehindRun.kind, "queued");
+			assert.equal(queuedBehindRun.sync.status, "pending");
+
+			await store.settleDurableRun({
+				runId: blockedRunId,
+				epoch: unblockedRun?.leaseEpoch,
+				updatedAt: at(24),
+			});
+			// Drain the queued sync before testing immediate claim on an idle workspace.
+			const [drained] = await store.claimPendingServerWorkspaceSyncs(
+				"worker-c",
+				at(25),
+				at(12),
+			);
+			assert.equal(drained?.id, queuedBehindRun.sync.id);
+			await store.completeServerWorkspaceSync({
+				syncId: queuedBehindRun.sync.id,
+				claimOwner: "worker-c",
+				claimEpoch: drained?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(26),
+			});
+
+			const immediate = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node-1",
+				createdAt: at(27),
+				claimImmediately: true,
+			});
+			assert.equal(immediate.kind, "claimed");
+			assert.equal(immediate.sync.status, "running");
+			assert.equal(immediate.sync.claimOwner, "http-node-1");
+			assert.equal(immediate.sync.claimEpoch, 1);
+
+			// While the inline HTTP claim is running, another inline claim queues and claimServerRun is blocked.
+			const queuedBehindInline = await store.enqueueOrClaimServerWorkspaceSync({
+				id: newId.workspaceSync(),
+				workspaceId,
+				deliveryId: room.id,
+				direction: "push",
+				requestedBy: memberId,
+				claimOwner: "http-node-2",
+				createdAt: at(28),
+				claimImmediately: true,
+			});
+			assert.equal(queuedBehindInline.kind, "queued");
+			await store.completeServerWorkspaceSync({
+				syncId: immediate.sync.id,
+				claimOwner: "http-node-1",
+				claimEpoch: 1,
+				ok: true,
+				updatedAt: at(29),
+			});
 		});
 	});
 }
@@ -2127,6 +2196,84 @@ test("simultaneous PostgreSQL claimServerRun and claimPendingServerWorkspaceSync
 			await first.settleDurableRun({
 				runId,
 				epoch: afterSyncRun?.leaseEpoch,
+				updatedAt: at(baseSec + 4),
+			});
+		}
+	}
+
+	// Also verify inline HTTP sync immediate claims serialize atomically against claimServerRun.
+	for (let round = 0; round < 6; round += 1) {
+		const baseSec = 200 + round * 10;
+		const runId = newId.run();
+		await first.insertDurableRun({
+			id: runId,
+			deliveryId: room.id,
+			agentId: memberId,
+			triggerMessageId: newId.message(),
+			queuedSeq: 100 + round,
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: at(baseSec),
+		});
+		const inlineId = newId.workspaceSync();
+		const [claimedRun, inlineResult] = await Promise.all([
+			first.claimServerRun("worker-run", at(baseSec + 1), at(baseSec + 8)),
+			second.enqueueOrClaimServerWorkspaceSync({
+				id: inlineId,
+				workspaceId,
+				deliveryId: room.id,
+				direction: "pull",
+				requestedBy: memberId,
+				claimOwner: "http-node",
+				createdAt: at(baseSec + 1),
+				claimImmediately: true,
+			}),
+		]);
+		assert.notEqual(inlineResult.kind, "not_found");
+		assert.notEqual(
+			claimedRun !== undefined,
+			inlineResult.kind === "claimed",
+			`inline round ${round}: run=${claimedRun?.id ?? "none"}, inline=${inlineResult.kind}`,
+		);
+		if (claimedRun !== undefined) {
+			await first.settleDurableRun({
+				runId: claimedRun.id,
+				epoch: claimedRun.leaseEpoch,
+				updatedAt: at(baseSec + 2),
+			});
+			const [drained] = await second.claimPendingServerWorkspaceSyncs(
+				"worker-sync",
+				at(baseSec + 3),
+				at(baseSec - 5),
+			);
+			assert.equal(drained?.id, inlineId);
+			await second.completeServerWorkspaceSync({
+				syncId: inlineId,
+				claimOwner: "worker-sync",
+				claimEpoch: drained?.claimEpoch ?? 0,
+				ok: true,
+				updatedAt: at(baseSec + 4),
+			});
+		} else {
+			assert.equal(inlineResult.kind, "claimed");
+			await second.completeServerWorkspaceSync({
+				syncId: inlineId,
+				claimOwner: "http-node",
+				claimEpoch: inlineResult.sync.claimEpoch,
+				ok: true,
+				updatedAt: at(baseSec + 2),
+			});
+			const afterInlineRun = await first.claimServerRun(
+				"worker-run",
+				at(baseSec + 3),
+				at(baseSec + 9),
+			);
+			assert.equal(afterInlineRun?.id, runId);
+			await first.settleDurableRun({
+				runId,
+				epoch: afterInlineRun?.leaseEpoch,
 				updatedAt: at(baseSec + 4),
 			});
 		}
