@@ -605,6 +605,47 @@ test("server workspace pull rejects symlinked ancestor directories planted by an
 	);
 });
 
+test("automatic server pre-run pull preserves untracked drafts created with pushDesk: false", async (t) => {
+	const dataDir = tempDir();
+	let turn = 0;
+	let sawDraftOnTurn2: string | null = null;
+	const pupa = await startPupa({
+		dataDir,
+		runner: async (request) => {
+			turn += 1;
+			if (turn === 1) {
+				writeFileSync(
+					join(request.workspace.rootPath, "draft-only.txt"),
+					"unpushed-local-draft",
+				);
+				return {
+					reply: 'Kept draft local.\n```pupa-sync\n{"pushDesk": false}\n```',
+				};
+			}
+			const draftPath = join(request.workspace.rootPath, "draft-only.txt");
+			sawDraftOnTurn2 = existsSync(draftPath)
+				? readFileSync(draftPath, "utf8")
+				: null;
+			return { reply: "Checked draft." };
+		},
+	});
+	t.after(() => pupa.close());
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "Preserve server drafts",
+	});
+	await addAgent(ana.client, delivery.id, "claude", { kind: "server" });
+
+	await say(ana.client, delivery.id, "@claude write draft without push");
+	await readEvents(ana.client, delivery.id, finishedRuns(1));
+
+	await say(ana.client, delivery.id, "@claude check draft after auto pull");
+	await readEvents(ana.client, delivery.id, finishedRuns(2));
+
+	assert.equal(sawDraftOnTurn2, "unpushed-local-draft");
+});
+
 test("interrupted machine workspace syncs are recovered on reconnect and after stale lease", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());

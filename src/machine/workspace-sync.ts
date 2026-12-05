@@ -271,12 +271,38 @@ const isSafeDeskPath = (relPath: string): relPath is ArtifactName => {
 	return !protectedDeskTopLevel.has(top);
 };
 
+const assertSafeDirectory = (dirPath: string): void => {
+	const resolved = resolve(dirPath);
+	try {
+		const stat = lstatSync(resolved);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) {
+			throw new Error(`Refusing to traverse symlinked directory: ${resolved}`);
+		}
+		return;
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		if (code !== "ENOENT") throw error;
+	}
+	mkdirSync(resolved, { recursive: true });
+};
+
 const safeTargetPath = (rootDir: string, relPath: string): string => {
 	const parsed = ArtifactName.safeParse(relPath);
 	if (!parsed.success || parsed.data !== relPath) {
 		throw new Error(`Unsafe workspace path: ${relPath}`);
 	}
 	const root = resolve(rootDir);
+	try {
+		const rootStat = lstatSync(root);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+			throw new Error(`Refusing to traverse symlinked root: ${root}`);
+		}
+	} catch (error) {
+		const code =
+			error instanceof Error && "code" in error ? error.code : undefined;
+		if (code !== "ENOENT") throw error;
+	}
 	const target = resolve(root, relPath);
 	if (!withinStrict(root, target)) {
 		throw new Error(`Workspace path escapes root: ${relPath}`);
@@ -404,7 +430,12 @@ const readSyncedManifest = (
 	executionWs: ExecutionWorkspace,
 ): z.infer<typeof SyncedManifestState> | undefined => {
 	try {
-		const raw = readFileSync(syncedManifestPath(executionWs), "utf8");
+		const dirStat = lstatSync(resolve(executionWs.scratchDir));
+		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return undefined;
+		const manifestFile = syncedManifestPath(executionWs);
+		const fileStat = lstatSync(manifestFile);
+		if (fileStat.isSymbolicLink() || !fileStat.isFile()) return undefined;
+		const raw = readFileSync(manifestFile, "utf8");
 		const parsed = SyncedManifestState.safeParse(JSON.parse(raw));
 		return parsed.success ? parsed.data : undefined;
 	} catch {
@@ -416,13 +447,11 @@ const writeSyncedManifest = (
 	executionWs: ExecutionWorkspace,
 	state: { revision: number; paths: readonly ArtifactName[] },
 ) => {
-	mkdirSync(executionWs.scratchDir, { recursive: true });
+	assertSafeDirectory(executionWs.scratchDir);
+	const target = safeTargetPath(executionWs.scratchDir, "synced-manifest.json");
 	const sorted = [...new Set(state.paths)].sort(compareStrings);
 	const payload = `${JSON.stringify({ revision: state.revision, paths: sorted })}\n`;
-	writeFileAtomically(
-		syncedManifestPath(executionWs),
-		new TextEncoder().encode(payload),
-	);
+	writeFileAtomically(target, new TextEncoder().encode(payload));
 };
 
 const toManifestEntries = (
@@ -514,6 +543,7 @@ export const pullRemoteDesk = async ({
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; downloaded: number }> => {
 	ensureExecutionWorkspace(executionWs);
+	assertSafeDirectory(executionWs.rootPath);
 	const manifest = await fetchManifest({
 		serverUrl,
 		token,
@@ -698,6 +728,12 @@ export const pushRemoteDesk = async ({
 
 const listRelativeFiles = (rootDir: string): string[] => {
 	const root = resolve(rootDir);
+	try {
+		const rootStat = lstatSync(root);
+		if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+	} catch {
+		return [];
+	}
 	const found: string[] = [];
 	const walk = (dir: string, prefix: string) => {
 		let entries: string[];
@@ -746,7 +782,8 @@ export const stageRoomArtifacts = async ({
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ staged: number; downloaded: number; removed: number }> => {
-	mkdirSync(executionWs.inboxPath, { recursive: true });
+	assertSafeDirectory(executionWs.rootPath);
+	assertSafeDirectory(executionWs.inboxPath);
 	const serverOrigin = new URL(serverUrl).origin;
 	const stagedPlan = resolveArtifactStagingPaths(artifacts);
 	const desiredPaths = new Set<string>(

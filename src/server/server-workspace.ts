@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { z } from "zod";
 import type {
 	AgentMember,
 	EventBody,
@@ -162,6 +163,57 @@ const safePathWithin = (
 	return target;
 };
 
+const SyncedManifestState = z.object({
+	revision: z.number().int().nonnegative(),
+	paths: z.array(ArtifactName),
+});
+
+const syncedManifestFile = (executionWs: ExecutionWorkspace) =>
+	join(executionWs.scratchDir, "synced-manifest.json");
+
+const readSyncedManifest = (
+	executionWs: ExecutionWorkspace,
+): z.infer<typeof SyncedManifestState> | undefined => {
+	try {
+		const dirStat = lstatSync(resolve(executionWs.scratchDir));
+		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return undefined;
+		const file = syncedManifestFile(executionWs);
+		const fileStat = lstatSync(file);
+		if (fileStat.isSymbolicLink() || !fileStat.isFile()) return undefined;
+		const parsed = SyncedManifestState.safeParse(
+			JSON.parse(readFileSync(file, "utf8")),
+		);
+		return parsed.success ? parsed.data : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+const writeSyncedManifest = (
+	executionWs: ExecutionWorkspace,
+	state: { revision: number; paths: readonly ArtifactName[] },
+) => {
+	const scratchRoot = resolve(executionWs.scratchDir);
+	try {
+		const stat = lstatSync(scratchRoot);
+		if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+	} catch {
+		mkdirSync(scratchRoot, { recursive: true });
+	}
+	const dest = safePathWithin(
+		scratchRoot,
+		ArtifactName.parse("synced-manifest.json"),
+	);
+	if (dest === undefined) return;
+	const uniquePaths = [...new Set(state.paths)].sort();
+	writeFileAtomic(
+		dest,
+		new TextEncoder().encode(
+			`${JSON.stringify({ revision: state.revision, paths: uniquePaths })}\n`,
+		),
+	);
+};
+
 const writeFileAtomic = (filePath: string, bytes: Uint8Array) => {
 	mkdirSync(dirname(filePath), { recursive: true });
 	const temp = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
@@ -285,20 +337,36 @@ export const pullServerWorkspace = async ({
 	ensureExecutionWorkspace(executionWs);
 
 	if (pullDesk) {
-		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
-		const localByPath = new Map(localFiles.map((file) => [file.path, file]));
-		const manifestPaths = new Set(
-			workspace.manifest.map((entry) => entry.path),
+		const remoteEntries = workspace.manifest.filter((entry) =>
+			isSafeDeskPath(entry.path),
 		);
+		const manifestPaths = new Set(remoteEntries.map((entry) => entry.path));
 
-		for (const file of localFiles) {
-			if (manifestPaths.has(file.path)) continue;
-			rmSync(file.absPath, { force: true });
-			pruneEmptyParents(executionWs.rootPath, dirname(file.absPath));
+		// Remove only obsolete previously synced paths (preserving untracked
+		// local drafts from pushDesk: false, cancelled, or failed runs) before
+		// materializing replacements.
+		const previous = readSyncedManifest(executionWs);
+		if (previous !== undefined) {
+			for (const stalePath of previous.paths) {
+				if (manifestPaths.has(stalePath) || !isSafeDeskPath(stalePath)) {
+					continue;
+				}
+				const target = safePathWithin(executionWs.rootPath, stalePath);
+				if (target === undefined) continue;
+				try {
+					const stat = lstatSync(target);
+					if (stat.isFile()) {
+						rmSync(target, { force: true });
+						pruneEmptyParents(executionWs.rootPath, dirname(target));
+					}
+				} catch {}
+			}
 		}
 
-		for (const entry of workspace.manifest) {
-			if (!isSafeDeskPath(entry.path)) continue;
+		const localFiles = scanWorkspaceFiles(executionWs.rootPath);
+		const localByPath = new Map(localFiles.map((file) => [file.path, file]));
+
+		for (const entry of remoteEntries) {
 			const existing = localByPath.get(entry.path);
 			if (existing !== undefined && existing.sha256 === entry.sha256) continue;
 			const dest = safePathWithin(executionWs.rootPath, entry.path);
@@ -309,6 +377,11 @@ export const pullServerWorkspace = async ({
 			if (blob === undefined) continue;
 			writeFileAtomic(dest, blob);
 		}
+
+		writeSyncedManifest(executionWs, {
+			revision: workspace.remoteRevision,
+			paths: [...manifestPaths],
+		});
 	}
 
 	if (pullArtifacts !== false) {
@@ -440,6 +513,10 @@ export const publishOutboxAndPushServerWorkspace = async ({
 				current = refreshed;
 			}
 		}
+		writeSyncedManifest(executionWs, {
+			revision: current.remoteRevision,
+			paths: current.manifest.map((entry) => entry.path),
+		});
 	}
 
 	return { published, workspace: current };

@@ -1605,4 +1605,32 @@ test("pullRemoteDesk and stageRoomArtifacts handle file-to-directory and directo
 	assert.deepEqual(published, []);
 	assert.equal(publishCalls, 0);
 	assert.equal(readFileSync(externalFile, "utf8"), "untouched-secret");
+
+	// Symlinked inbox root is rejected before any cleanup or download.
+	rmSync(ws.inboxPath, { recursive: true, force: true });
+	symlinkSync(externalDir, ws.inboxPath);
+	await assert.rejects(
+		stageRoomArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			artifacts: [],
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+		/symlink/,
+	);
+	assert.equal(readFileSync(externalFile, "utf8"), "untouched-secret");
+	await assert.rejects(
+		stageRoomArtifacts({
+			serverUrl,
+			token,
+			workspaceId,
+			artifacts: [artFile],
+			executionWs: ws,
+			fetch: mockFetch,
+		}),
+		/symlink/,
+	);
+	assert.equal(readFileSync(externalFile, "utf8"), "untouched-secret");
 });
