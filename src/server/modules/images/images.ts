@@ -7,14 +7,17 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { DeliveryId, ImageId } from "../../packages/contract/src/ids.ts";
+import type {
+	DeliveryId,
+	ImageId,
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	cleanImageName,
 	type ImageMediaType,
 	imagesOf,
 	MessageImage,
-} from "../../packages/contract/src/images.ts";
-import type { RoomState } from "../../packages/contract/src/room.ts";
+} from "../../../../packages/contract/src/images.ts";
+import type { RoomState } from "../../../../packages/contract/src/room.ts";
 
 const sidecarOf = (file: string) => `${file}.json`;
 

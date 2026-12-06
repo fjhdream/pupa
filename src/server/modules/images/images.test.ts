@@ -1,24 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Hono } from "hono";
-import { ApiError } from "../../packages/contract/src/errors.ts";
-import type { DeliveryId } from "../../packages/contract/src/ids.ts";
+import { ApiError } from "../../../../packages/contract/src/errors.ts";
+import type { DeliveryId } from "../../../../packages/contract/src/ids.ts";
 import {
 	imageLimits,
 	imageNameHeader,
 	imageSentences,
 	type MessageImage,
-} from "../../packages/contract/src/images.ts";
+} from "../../../../packages/contract/src/images.ts";
 import {
 	contractHeader,
 	contractVersion,
 	version,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
 	paths,
 	UploadedImage,
-} from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
 	type Client,
@@ -32,7 +32,7 @@ import {
 	say,
 	setUpAdmin,
 	startPupa,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",

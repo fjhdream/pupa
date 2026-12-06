@@ -24,12 +24,12 @@ import type {
 	DeliveryId,
 	ImageId,
 	WorkspaceId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
 	type MessageImage,
-} from "../../packages/contract/src/images.ts";
-import type { Sha256 } from "../../packages/contract/src/workspaces.ts";
+} from "../../../../packages/contract/src/images.ts";
+import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
 import { contentDispositionInline, imageFile } from "./images.ts";
 
 export type PresignedUpload = {

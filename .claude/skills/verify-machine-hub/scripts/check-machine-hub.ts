@@ -32,7 +32,7 @@ import {
 	type DurableRunCoordinator,
 } from "../../../../src/server/durable-runs.ts";
 import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
-import { createDirectoryObjectStore } from "../../../../src/server/object-store.ts";
+import { createDirectoryObjectStore } from "../../../../src/server/modules/images/object-store.ts";
 import { openRooms, type Rooms } from "../../../../src/server/rooms.ts";
 import { defaultOrgId, type Store } from "../../../../src/server/store.ts";
 import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";

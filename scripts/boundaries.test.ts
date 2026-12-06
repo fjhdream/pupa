@@ -133,7 +133,7 @@ const longFiles: Record<string, number> = {
 	"src/server/durable-runs.ts": 3983,
 	"src/server/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
-	"src/server/object-store.ts": 1028,
+	"src/server/modules/images/object-store.ts": 1028,
 	"src/server/org-canary.test.ts": 1038,
 	"src/server/routes/deliveries.ts": 1061,
 	"src/server/routes/workspaces.ts": 929,

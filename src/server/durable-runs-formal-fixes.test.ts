@@ -31,7 +31,7 @@ import {
 } from "./durable-runs.ts";
 import { createLocalEventStream } from "./event-stream.ts";
 import type { MachineConnection } from "./machines.ts";
-import { createDirectoryObjectStore } from "./object-store.ts";
+import { createDirectoryObjectStore } from "./modules/images/object-store.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { defaultOrgId, type Store } from "./store.ts";
 import { openSqliteStore } from "./store-sqlite.ts";

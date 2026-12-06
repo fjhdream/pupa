@@ -4,15 +4,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { newId } from "../../packages/contract/src/ids.ts";
-import { MessageImage } from "../../packages/contract/src/images.ts";
-import { Sha256 } from "../../packages/contract/src/workspaces.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
+import { MessageImage } from "../../../../packages/contract/src/images.ts";
+import { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
+import { startFakeS3Server } from "../../test-s3.ts";
 import { magicMatches } from "./images.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
 } from "./object-store.ts";
-import { startFakeS3Server } from "./test-s3.ts";
 
 const tempDirs: string[] = [];
 after(() => {

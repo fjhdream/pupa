@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { imageNameHeader } from "../../packages/contract/src/images.ts";
-import { readyReport } from "../../packages/contract/src/programs.ts";
+import { imageNameHeader } from "../../../../packages/contract/src/images.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	contractVersion,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 import {
 	MachineList,
 	paths,
 	UploadedImage,
-} from "../../packages/contract/src/web-api.ts";
-import { runMachine } from "../machine/run-machine.ts";
-import type { AgentRunner, RunRequest } from "../runtime/runner.ts";
+} from "../../../../packages/contract/src/web-api.ts";
+import { runMachine } from "../../../machine/run-machine.ts";
+import type { AgentRunner, RunRequest } from "../../../runtime/runner.ts";
 import {
 	addAgent,
 	createDelivery,
@@ -26,7 +26,7 @@ import {
 	setUpAdmin,
 	startPupa,
 	tempDir,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",

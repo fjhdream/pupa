@@ -64,15 +64,16 @@ import {
 	streamFrames,
 	withBody,
 } from "../http.ts";
+import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import {
 	imageResponseHeaders,
 	magicMatches,
+	type ObjectStore,
+	objectTransferPrefix,
 	readImage,
 	referencedImageIds,
 	removeImage,
-} from "../images.ts";
-import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
-import { type ObjectStore, objectTransferPrefix } from "../object-store.ts";
+} from "../modules/images/index.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";

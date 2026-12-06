@@ -42,9 +42,9 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
-import { imageResponseHeaders, readImage } from "../images.ts";
 import type { LocalComputer } from "../local-computer.ts";
-import type { ObjectStore } from "../object-store.ts";
+import type { ObjectStore } from "../modules/images/index.ts";
+import { imageResponseHeaders, readImage } from "../modules/images/index.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, MachineStateRecord, Store } from "../store.ts";
 

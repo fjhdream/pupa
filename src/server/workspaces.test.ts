@@ -54,7 +54,7 @@ import { createLocalEventStream } from "./event-stream.ts";
 import {
 	createDirectoryObjectStore,
 	type ObjectStore,
-} from "./object-store.ts";
+} from "./modules/images/object-store.ts";
 import { openRooms } from "./rooms.ts";
 import {
 	publishOutboxAndPushServerWorkspace,

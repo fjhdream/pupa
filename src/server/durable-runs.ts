@@ -79,7 +79,7 @@ import {
 import { finishRun, type RunEnd } from "./decisions.ts";
 import type { ControlSignal, EventStream } from "./event-stream.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
-import type { ObjectStore } from "./object-store.ts";
+import type { ObjectStore } from "./modules/images/index.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { Rooms } from "./rooms.ts";
 import {

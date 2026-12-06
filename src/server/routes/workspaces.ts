@@ -56,7 +56,7 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
-import type { ObjectStore } from "../object-store.ts";
+import type { ObjectStore } from "../modules/images/index.ts";
 import type { Rooms } from "../rooms.ts";
 import {
 	artifactRowToJobInput,

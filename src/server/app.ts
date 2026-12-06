@@ -67,7 +67,7 @@ import {
 	createS3ObjectStore,
 	type ObjectStore,
 	objectTransferPrefix,
-} from "./object-store.ts";
+} from "./modules/images/index.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";

@@ -44,7 +44,6 @@ import {
 	executionWorkspace,
 } from "../runtime/workspace.ts";
 import { finishRun, type RunEnd } from "./decisions.ts";
-import { readImage } from "./images.ts";
 import {
 	type Adopted,
 	MachineDisconnectedError,
@@ -55,6 +54,7 @@ import {
 	type RunRecovery,
 	type RunSink,
 } from "./machines.ts";
+import { readImage } from "./modules/images/index.ts";
 import { buildRunPrompt } from "./prompt.ts";
 import type { EventBodies } from "./room.ts";
 import { serverWorkspaceRoot } from "./server-workspace.ts";

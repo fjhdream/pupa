@@ -35,11 +35,11 @@ import { createPasswords, createThrottle, newToken } from "./auth.ts";
 import { callersOver } from "./callers.ts";
 import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
-import { writeImage } from "./images.ts";
+import { writeImage } from "./modules/images/images.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
-} from "./object-store.ts";
+} from "./modules/images/object-store.ts";
 import { openRooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
