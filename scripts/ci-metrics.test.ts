@@ -87,6 +87,25 @@ test("CI timing includes queues, preserves skipped checks, and counts concurrent
 	);
 });
 
+test("CI timing retains the boundary when matrix jobs have no scope prerequisite", () => {
+	const matrixJobs = { jobs: jobs.jobs.filter((job) => job.name !== "scope") };
+	const sample = measureRun(run, matrixJobs);
+	assert.equal(sample.pipelineSeconds, 110);
+	assert.equal(sample.criticalJob, "server");
+	assert.equal(sample.queueAndSchedulingSeconds, 25);
+	assert.deepEqual(sample.runnerSecondsByOS, {
+		"ubuntu-latest": 90,
+		"macos-latest": 59,
+	});
+	const retry = measureRun(
+		{ ...run, run_attempt: 2, run_started_at: at(5) },
+		matrixJobs,
+	);
+	assert.equal(retry.pipelineSeconds, 110);
+	assert.equal(retry.attemptSeconds, 105);
+	assert.equal(retry.queueAndSchedulingSeconds, 20);
+});
+
 test("summaries do not count fast failures or delayed reruns as latency improvements", () => {
 	const success = measureRun(run, jobs);
 	const failed = {
