@@ -2,7 +2,7 @@ import {
 	applyContext,
 	type ContextPatch,
 	type SharedContext,
-} from "../../packages/contract/src/context.ts";
+} from "../../../../packages/contract/src/context.ts";
 import {
 	AgentConfig,
 	type AgentHost,
@@ -13,7 +13,7 @@ import {
 	type Member,
 	type Role,
 	type RunFailure,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import {
 	type ArtifactId,
 	type MachineId,
@@ -22,32 +22,32 @@ import {
 	newId,
 	type UserId,
 	type WorkspaceId,
-} from "../../packages/contract/src/ids.ts";
-import type { MessageImage } from "../../packages/contract/src/images.ts";
-import { parseMentions } from "../../packages/contract/src/mentions.ts";
+} from "../../../../packages/contract/src/ids.ts";
+import type { MessageImage } from "../../../../packages/contract/src/images.ts";
+import { parseMentions } from "../../../../packages/contract/src/mentions.ts";
 import {
 	loosensAccess,
 	runPermissions,
-} from "../../packages/contract/src/permissions.ts";
-import type { Admission } from "../../packages/contract/src/programs.ts";
+} from "../../../../packages/contract/src/permissions.ts";
+import type { Admission } from "../../../../packages/contract/src/programs.ts";
 import {
 	emptyRoom,
 	humanOf,
 	invitePermission,
 	type RoomState,
 	type Run,
-} from "../../packages/contract/src/room.ts";
+} from "../../../../packages/contract/src/room.ts";
 import {
 	concreteThinking,
 	offersThinking,
 	type Thinking,
-} from "../../packages/contract/src/thinking.ts";
+} from "../../../../packages/contract/src/thinking.ts";
 import type {
 	AddAgentRequest,
 	ContextBase,
 	Email,
 	User,
-} from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	type AcceptancePolicy,
 	type AcceptanceStrategy,
@@ -58,10 +58,10 @@ import {
 	type MountName,
 	type SyncMode,
 	type WorkspaceBacking,
-} from "../../packages/contract/src/workspaces.ts";
-import { parseSyncDirective } from "../runtime/workspace.ts";
+} from "../../../../packages/contract/src/workspaces.ts";
+import { parseSyncDirective } from "../../../runtime/workspace.ts";
+import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
 import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
-import type { Invite, MachineRecord, OrgInvite } from "./store.ts";
 
 export type Rejection =
 	| { kind: "not_member" }

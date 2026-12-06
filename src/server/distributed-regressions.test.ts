@@ -39,14 +39,14 @@ import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
 } from "./modules/images/object-store.ts";
+import { openRooms } from "./modules/rooms/rooms.ts";
+import { deliveryRoutes } from "./modules/rooms/routes/deliveries.ts";
 import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
 import {
 	addMachineRoutes,
 	machineRoutes,
 } from "./modules/runs/routes/machines.ts";
-import { openRooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
-import { deliveryRoutes } from "./routes/deliveries.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 import { createSessions } from "./sessions.ts";

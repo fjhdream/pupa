@@ -1,29 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextLimits } from "../../packages/contract/src/context.ts";
+import { contextLimits } from "../../../../packages/contract/src/context.ts";
 import {
 	type EventBody,
 	Handle,
 	type HumanMember,
 	type RunFailure,
-} from "../../packages/contract/src/events.ts";
-import { type MemberId, newId } from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/events.ts";
+import { type MemberId, newId } from "../../../../packages/contract/src/ids.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
 	defaultCursorPermissions,
-} from "../../packages/contract/src/permissions.ts";
+} from "../../../../packages/contract/src/permissions.ts";
 import {
 	emptyRoom,
 	type RoomState,
 	reduceRoom,
-} from "../../packages/contract/src/room.ts";
-import { Email, type User } from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/room.ts";
+import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import {
 	ArtifactName,
 	MountName,
 	Sha256,
-} from "../../packages/contract/src/workspaces.ts";
+} from "../../../../packages/contract/src/workspaces.ts";
+import type { Invite } from "../../store.ts";
 import {
 	abandonUnfinishedRuns,
 	acceptArtifact,
@@ -39,7 +40,6 @@ import {
 	postMessage,
 	updateWorkspacePolicy,
 } from "./decisions.ts";
-import type { Invite } from "./store.ts";
 
 const deliveryId = newId.delivery();
 

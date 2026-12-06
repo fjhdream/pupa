@@ -54,8 +54,8 @@ import {
 	createDirectoryObjectStore,
 	type ObjectStore,
 } from "./modules/images/object-store.ts";
+import { openRooms } from "./modules/rooms/rooms.ts";
 import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
-import { openRooms } from "./rooms.ts";
 import {
 	publishOutboxAndPushServerWorkspace,
 	publishRoomArtifact,

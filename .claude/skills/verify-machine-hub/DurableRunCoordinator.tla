@@ -29,7 +29,7 @@ VARIABLES
   rStarted,
   rDispatched,
   rReranPending,
-  \* Room timeline projection (src/server/room.ts, packages/contract/src/room.ts)
+  \* Room timeline projection (src/server/modules/rooms/room.ts, packages/contract/src/room.ts)
   roomStatus,
   roomOutcome,
   \* Multi-gateway in-flight RPC continuation slots (await gaps in src/server/modules/runs/durable-runs.ts)

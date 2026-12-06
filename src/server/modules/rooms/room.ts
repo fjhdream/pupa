@@ -3,19 +3,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	EventBody,
 	TimelineEvent,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import {
 	emptyRoom,
 	type RoomState,
 	reduceRoom,
-} from "../../packages/contract/src/room.ts";
-import type { EventStream } from "./event-stream.ts";
+} from "../../../../packages/contract/src/room.ts";
+import type { EventStream } from "../../event-stream.ts";
 import {
 	type DeliveryRecord,
 	type OutboxInsert,
 	StaleRoomLeaseError,
 	type Store,
-} from "./store.ts";
+} from "../../store.ts";
 
 const detached = new AsyncResource("pupa-room-notify");
 

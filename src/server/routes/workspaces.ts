@@ -45,7 +45,6 @@ import {
 	WorkspaceScanLimitError,
 } from "../../runtime/workspace.ts";
 import { hashToken } from "../auth.ts";
-import { acceptArtifact, updateWorkspacePolicy } from "../decisions.ts";
 import type { EventStream } from "../event-stream.ts";
 import {
 	fail,
@@ -57,7 +56,13 @@ import {
 	withBody,
 } from "../http.ts";
 import type { ObjectStore } from "../modules/images/index.ts";
-import type { Rooms } from "../rooms.ts";
+import type { Rooms } from "../modules/rooms/index.ts";
+import {
+	acceptArtifact,
+	readSeatedIn,
+	seatedIn,
+	updateWorkspacePolicy,
+} from "../modules/rooms/index.ts";
 import {
 	artifactRowToJobInput,
 	publishOutboxAndPushServerWorkspace,
@@ -75,7 +80,6 @@ import {
 } from "../server-workspace.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
-import { readSeatedIn, seatedIn } from "./deliveries.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 

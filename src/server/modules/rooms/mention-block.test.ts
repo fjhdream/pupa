@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Handle, type Member } from "../../packages/contract/src/events.ts";
-import { newId } from "../../packages/contract/src/ids.ts";
-import { imageSentences } from "../../packages/contract/src/images.ts";
+import {
+	Handle,
+	type Member,
+} from "../../../../packages/contract/src/events.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
+import { imageSentences } from "../../../../packages/contract/src/images.ts";
 import {
 	defaultAntigravityPermissions,
 	defaultClaudePermissions,
-} from "../../packages/contract/src/permissions.ts";
-import type { Admission } from "../../packages/contract/src/programs.ts";
-import { version } from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/permissions.ts";
+import type { Admission } from "../../../../packages/contract/src/programs.ts";
+import { version } from "../../../../packages/contract/src/version.ts";
 import { imageMentionBlock, mentionBlock } from "./mention-block.ts";
 
 const human = (handle: string): Member => ({

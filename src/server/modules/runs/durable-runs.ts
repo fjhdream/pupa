@@ -76,9 +76,7 @@ import {
 	executionWorkspace,
 	parseSyncDirective,
 } from "../../../runtime/workspace.ts";
-import { finishRun, type RunEnd } from "../../decisions.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
-import type { Rooms } from "../../rooms.ts";
 import {
 	artifactRowToJobInput,
 	ensureWorkspaceRecord,
@@ -96,6 +94,8 @@ import type {
 	WorkspaceSyncRecord,
 } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
+import type { Rooms } from "../rooms/index.ts";
+import { finishRun, type RunEnd } from "../rooms/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 

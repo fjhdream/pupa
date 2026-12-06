@@ -4,8 +4,8 @@ import {
 	newId,
 	type OrgId,
 	type UserId,
-} from "../../../packages/contract/src/ids.ts";
-import { may, OrgRole } from "../../../packages/contract/src/orgs.ts";
+} from "../../../../../packages/contract/src/ids.ts";
+import { may, OrgRole } from "../../../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedInvite,
 	type CreatedInvite,
@@ -16,10 +16,13 @@ import {
 	SignupWithInviteRequest,
 	type User,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
-import type { Logger } from "../../runtime/log.ts";
-import { hashToken, newToken, type Passwords } from "../auth.ts";
-import type { Callers } from "../callers.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../../../runtime/log.ts";
+import { hashToken, newToken, type Passwords } from "../../../auth.ts";
+import type { Callers } from "../../../callers.ts";
+import { mount, notFound, parseBody, refuse, withBody } from "../../../http.ts";
+import type { Sessions } from "../../../sessions.ts";
+import type { Invite, Store } from "../../../store.ts";
 import {
 	acceptInvite,
 	type Inviter,
@@ -29,11 +32,8 @@ import {
 	type Rejection,
 	usableInvite,
 } from "../decisions.ts";
-import { mount, notFound, parseBody, refuse, withBody } from "../http.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
-import type { Sessions } from "../sessions.ts";
-import type { Invite, Store } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
 export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;

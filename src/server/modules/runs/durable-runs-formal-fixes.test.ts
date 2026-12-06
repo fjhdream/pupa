@@ -26,10 +26,10 @@ import {
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
-import { openRooms, type Rooms } from "../../rooms.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
 import { openSqliteStore } from "../../store-sqlite.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
+import { openRooms, type Rooms } from "../rooms/rooms.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,

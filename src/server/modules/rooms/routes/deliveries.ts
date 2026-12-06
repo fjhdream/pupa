@@ -5,7 +5,7 @@ import type {
 	HumanMember,
 	Member,
 	TimelineEvent,
-} from "../../../packages/contract/src/events.ts";
+} from "../../../../../packages/contract/src/events.ts";
 import {
 	DeliveryId,
 	ImageId,
@@ -14,7 +14,7 @@ import {
 	type MessageId,
 	newId,
 	RunId,
-} from "../../../packages/contract/src/ids.ts";
+} from "../../../../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
 	imageLimits,
@@ -22,19 +22,19 @@ import {
 	imageNameHeader,
 	imageSentences,
 	MessageImage,
-} from "../../../packages/contract/src/images.ts";
-import { may, policy } from "../../../packages/contract/src/orgs.ts";
+} from "../../../../../packages/contract/src/images.ts";
+import { may, policy } from "../../../../../packages/contract/src/orgs.ts";
 import {
 	type Admission,
 	admissionOf,
 	blocksMention,
 	offlinePrograms,
-} from "../../../packages/contract/src/programs.ts";
-import { offersThinking } from "../../../packages/contract/src/thinking.ts";
+} from "../../../../../packages/contract/src/programs.ts";
+import { offersThinking } from "../../../../../packages/contract/src/thinking.ts";
 import {
 	type Version,
 	versionOf,
-} from "../../../packages/contract/src/version.ts";
+} from "../../../../../packages/contract/src/version.ts";
 import {
 	AddAgentRequest,
 	type AddAgentResponse,
@@ -49,10 +49,9 @@ import {
 	type UploadedImage,
 	type User,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
-import type { Callers } from "../callers.ts";
-import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
-import type { EventStream } from "../event-stream.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
+import type { Callers } from "../../../callers.ts";
+import type { EventStream } from "../../../event-stream.ts";
 import {
 	createStreamSlots,
 	fail,
@@ -62,8 +61,14 @@ import {
 	refuse,
 	streamFrames,
 	withBody,
-} from "../http.ts";
-import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
+} from "../../../http.ts";
+import type { SessionKey, Sessions } from "../../../sessions.ts";
+import type {
+	DeliveryRecord,
+	MachineStateRecord,
+	Store,
+} from "../../../store.ts";
+import { recordTiming, timeSpan, timeSync } from "../../../timing.ts";
 import {
 	imageResponseHeaders,
 	magicMatches,
@@ -72,13 +77,12 @@ import {
 	readImage,
 	referencedImageIds,
 	removeImage,
-} from "../modules/images/index.ts";
-import type { DurableRunCoordinator } from "../modules/runs/index.ts";
+} from "../../images/index.ts";
+import type { DurableRunCoordinator } from "../../runs/index.ts";
+import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
+import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
-import type { SessionKey, Sessions } from "../sessions.ts";
-import type { DeliveryRecord, MachineStateRecord, Store } from "../store.ts";
-import { recordTiming, timeSpan, timeSync } from "../timing.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const maxStreamsPerSession = 16;

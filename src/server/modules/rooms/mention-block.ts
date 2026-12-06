@@ -1,21 +1,21 @@
-import type { Member } from "../../packages/contract/src/events.ts";
-import type { MachineId } from "../../packages/contract/src/ids.ts";
+import type { Member } from "../../../../packages/contract/src/events.ts";
+import type { MachineId } from "../../../../packages/contract/src/ids.ts";
 import {
 	imageSentences,
 	imagesSince,
 	seesImages,
-} from "../../packages/contract/src/images.ts";
-import { parseMentions } from "../../packages/contract/src/mentions.ts";
+} from "../../../../packages/contract/src/images.ts";
+import { parseMentions } from "../../../../packages/contract/src/mentions.ts";
 import {
 	type Admission,
 	blocksImageMention,
 	blocksMention,
-} from "../../packages/contract/src/programs.ts";
+} from "../../../../packages/contract/src/programs.ts";
 import {
 	compareVersions,
 	type Version,
 	version,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 
 const imagesAt = version(imagesSince);
 

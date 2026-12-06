@@ -30,10 +30,13 @@ import type { Logger } from "../../../../src/runtime/log.ts";
 import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
 import { createDirectoryObjectStore } from "../../../../src/server/modules/images/object-store.ts";
 import {
+	openRooms,
+	type Rooms,
+} from "../../../../src/server/modules/rooms/rooms.ts";
+import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 } from "../../../../src/server/modules/runs/durable-runs.ts";
-import { openRooms, type Rooms } from "../../../../src/server/rooms.ts";
 import { defaultOrgId, type Store } from "../../../../src/server/store.ts";
 import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";
 
@@ -48,11 +51,11 @@ export const syncCommit = "7b611b652a5fc54da9bad8b917e7027455ba7015";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/store.ts",
-	"src/server/room.ts",
-	"src/server/rooms.ts",
+	"src/server/modules/rooms/room.ts",
+	"src/server/modules/rooms/rooms.ts",
 	"src/server/app.ts",
 	"src/server/modules/runs/routes/machines.ts",
-	"src/server/routes/deliveries.ts",
+	"src/server/modules/rooms/routes/deliveries.ts",
 ] as const;
 
 const tlcTool =

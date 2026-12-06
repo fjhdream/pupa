@@ -125,8 +125,8 @@ const maxModuleBytes = 160 * 1024;
 // Files that were already too long when the limit came in. Each may shrink
 // but not grow. Delete the entry once the file is under the limit.
 const longFiles: Record<string, number> = {
-	"src/server/decisions.test.ts": 1654,
-	"src/server/decisions.ts": 852,
+	"src/server/modules/rooms/decisions.test.ts": 1654,
+	"src/server/modules/rooms/decisions.ts": 852,
 	"src/server/distributed-regressions.test.ts": 5433,
 	"src/server/distributed.test.ts": 872,
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 1333,
@@ -135,7 +135,7 @@ const longFiles: Record<string, number> = {
 	"src/server/membership.test.ts": 948,
 	"src/server/modules/images/object-store.ts": 1028,
 	"src/server/org-canary.test.ts": 1038,
-	"src/server/routes/deliveries.ts": 1061,
+	"src/server/modules/rooms/routes/deliveries.ts": 1061,
 	"src/server/routes/workspaces.ts": 929,
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/server-workspace.ts": 994,

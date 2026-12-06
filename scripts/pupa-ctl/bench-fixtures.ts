@@ -164,7 +164,7 @@ const messageTemplates = [
 		].join("\n"),
 	(roomIdx: number, msgIdx: number) =>
 		[
-			`1. Inspect [room.ts](src/server/room.ts) snapshot loading in room ${roomIdx + 1}.`,
+			`1. Inspect [room.ts](src/server/modules/rooms/room.ts) snapshot loading in room ${roomIdx + 1}.`,
 			`2. Compare **SQLite** and **PostgreSQL** query timing on message \`#${msgIdx + 1}\`.`,
 			"3. Confirm zero leaked credentials in trace output.",
 		].join("\n"),

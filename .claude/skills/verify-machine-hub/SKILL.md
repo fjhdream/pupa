@@ -1,7 +1,7 @@
 ---
 
 name: verify-machine-hub
-description: Formally verify Pupa's distributed remote-machine run lifecycle, SQL lease/epoch fencing, and reconnect state machine (createDurableRunCoordinator in src/server/modules/runs/durable-runs.ts and SQL CAS in src/server/store.ts) with TLA+/TLC and live-code trace replay. Use whenever editing src/server/modules/runs/durable-runs.ts, machine/run CAS methods in src/server/store.ts, boot adoption in src/server/rooms.ts, room run projection in src/server/room.ts, local-machine stop wiring in src/server/app.ts, machine routes in src/server/modules/runs/routes/machines.ts, or mention/presence routing in src/server/routes/deliveries.ts.
+description: Formally verify Pupa's distributed remote-machine run lifecycle, SQL lease/epoch fencing, and reconnect state machine (createDurableRunCoordinator in src/server/modules/runs/durable-runs.ts and SQL CAS in src/server/store.ts) with TLA+/TLC and live-code trace replay. Use whenever editing src/server/modules/runs/durable-runs.ts, machine/run CAS methods in src/server/store.ts, boot adoption in src/server/modules/rooms/rooms.ts, room run projection in src/server/modules/rooms/room.ts, local-machine stop wiring in src/server/app.ts, machine routes in src/server/modules/runs/routes/machines.ts, or mention/presence routing in src/server/modules/rooms/routes/deliveries.ts.
 ---
 
 # Verify DurableRunCoordinator (Machine Run Lifecycle)
@@ -16,13 +16,13 @@ This skill checks reachable multi-gateway interleavings of those steps with **TL
 - **Covered files and functions:**
   - `src/server/modules/runs/durable-runs.ts`: `createDurableRunCoordinator` (`drainOutboxOnce`, `handleClaimedMachineRun`, `claimReadyMachineJobsOnce`, `reconcileOnce`, `adoptRunningMachineRun`, `cancelRun`, `heartbeatMachine`, `disconnectOnClientAbort`, `pullMachineJobs`, `recordMachineSteps`, `finishMachineRun`, `revokeMachine`, `markMachineStopped`, `connectLegacyStream`, `claimLegacyHeld`, `reportLegacyPrograms`)
   - `src/server/store.ts`: `insertDurableRun`, `claimMachineRuns`, `updateDurableRunStart`, `markMachineRunsDispatched`, `renewDurableRunLease`, `releaseDroppedMachineRun`, `recordMachineStep`, `settleDurableRun`, `requestDurableRunCancel`, `disconnectMachineSession`, `heartbeatMachine`, `markMachineStopped`, `revokeMachine`
-  - `src/server/rooms.ts`: boot adoption loop calling `adoptRunningMachineRun`
-  - `src/server/room.ts`: room event projection (`run.started`, `run.recovering`, `run.resumed`, `run.finished`, `recovery.failed`)
+  - `src/server/modules/rooms/rooms.ts`: boot adoption loop calling `adoptRunningMachineRun`
+  - `src/server/modules/rooms/room.ts`: room event projection (`run.started`, `run.recovering`, `run.resumed`, `run.finished`, `recovery.failed`)
   - `src/server/app.ts`: coordinator startup and `bridge.cancel` wiring to `markMachineStopped`
   - `src/server/modules/runs/routes/machines.ts`: `/api/machine/heartbeat`, `/api/machine/jobs/pull`, `/api/machine/jobs`, `/api/machine/held`, `/api/machine/programs`, `/api/machine/jobs/:runId/steps`, `/api/machine/jobs/:runId/result`, `DELETE /api/machines/:id`
-  - `src/server/routes/deliveries.ts`: `presenceOf` and outbox enqueue gating on machine presence/grace/revocation
+  - `src/server/modules/rooms/routes/deliveries.ts`: `presenceOf` and outbox enqueue gating on machine presence/grace/revocation
 
-Run `git diff 7b611b652a5fc54da9bad8b917e7027455ba7015 -- src/server/modules/runs/durable-runs.ts src/server/store.ts src/server/room.ts src/server/rooms.ts src/server/app.ts src/server/modules/runs/routes/machines.ts src/server/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
+Run `git diff 7b611b652a5fc54da9bad8b917e7027455ba7015 -- src/server/modules/runs/durable-runs.ts src/server/store.ts src/server/modules/rooms/room.ts src/server/modules/rooms/rooms.ts src/server/app.ts src/server/modules/runs/routes/machines.ts src/server/modules/rooms/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
 
 ## Run the check
 
@@ -82,4 +82,4 @@ Each TLA+ action maps to one atomic SQL CAS turn or synchronous continuation bet
 
 - **Bounds:** `1` machine, `1` machine run, `MaxConn = 2` sequential connections, `MaxEpoch = 2`, `MaxInflight = 2` concurrent cross-gateway RPCs, and both `"pull"` (`>= 1.10.0`) and `"legacy"` (`< 1.10.0`) protocol modes (`800,875` distinct reachable states explored exhaustively in TLC).
 - **Assumptions:** SQLite/PostgreSQL single-statement CAS operations in `src/server/store.ts` execute atomically; revoked machine tokens fail `store.machineByToken` in `src/server/modules/runs/routes/machines.ts`; legacy `< 1.10.0` clients do not transmit `connectionId` or `epoch` on `/steps` or `/result`, so fresh requests arriving after replacement cannot be distinguished on the wire (protocol limitation).
-- **Not covered:** Multi-run per-agent FIFO chaining across `outbox` + `durable_runs` (2+ concurrent queued runs), server-hosted worker execution (`claimServerRun` / `runOneServerJob`), virtual room actor lease acquisition/handoff/rollback (`src/server/room.ts` / `src/server/rooms.ts`), S3 Claim-Check image upload/bind/GC races (`src/server/routes/deliveries.ts` / `src/server/modules/images/object-store.ts`), PostgreSQL `LISTEN/NOTIFY` event-stream catch-up (`src/server/event-stream.ts`), PostgreSQL vs SQLite lock/isolation differences under concurrent transactions, and client-side `runMachine` retry/quick-pull loops (`src/machine/run-machine.ts`).
+- **Not covered:** Multi-run per-agent FIFO chaining across `outbox` + `durable_runs` (2+ concurrent queued runs), server-hosted worker execution (`claimServerRun` / `runOneServerJob`), virtual room actor lease acquisition/handoff/rollback (`src/server/modules/rooms/room.ts` / `src/server/modules/rooms/rooms.ts`), S3 Claim-Check image upload/bind/GC races (`src/server/modules/rooms/routes/deliveries.ts` / `src/server/modules/images/object-store.ts`), PostgreSQL `LISTEN/NOTIFY` event-stream catch-up (`src/server/event-stream.ts`), PostgreSQL vs SQLite lock/isolation differences under concurrent transactions, and client-side `runMachine` retry/quick-pull loops (`src/machine/run-machine.ts`).

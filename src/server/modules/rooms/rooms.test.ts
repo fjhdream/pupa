@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Handle } from "../../packages/contract/src/events.ts";
-import { newId } from "../../packages/contract/src/ids.ts";
-import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
-import { Email, type User } from "../../packages/contract/src/web-api.ts";
-import { createLogger } from "../runtime/log.ts";
+import { Handle } from "../../../../packages/contract/src/events.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
+import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
+import { createLogger } from "../../../runtime/log.ts";
+import { defaultOrgId, StaleRoomLeaseError } from "../../store.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import { finishRun } from "./decisions.ts";
 import { openRooms } from "./rooms.ts";
-import { defaultOrgId, StaleRoomLeaseError } from "./store.ts";
-import { openPostgresStore } from "./store-postgres.ts";
-import { createTestDatabase } from "./test-postgres.ts";
 
 const dirs: string[] = [];
 after(() => {

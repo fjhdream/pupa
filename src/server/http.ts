@@ -7,7 +7,7 @@ import type {
 	ApiErrorCode,
 } from "../../packages/contract/src/errors.ts";
 import type { AnyRoute } from "../../packages/contract/src/route.ts";
-import type { Rejection } from "./decisions.ts";
+import type { Rejection } from "./modules/rooms/index.ts";
 
 export const fail = (
 	c: Context,

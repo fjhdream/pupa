@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
 	ContextPatch,
 	contextLimits,
-} from "../../packages/contract/src/context.ts";
+} from "../../../../packages/contract/src/context.ts";
 
 const fencePayload = z.object({
 	patches: z.array(ContextPatch).min(1).max(contextLimits.patches),

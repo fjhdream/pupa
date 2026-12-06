@@ -37,12 +37,6 @@ import type { Logger } from "../../runtime/log.ts";
 import { hashToken, newToken, type Passwords } from "../auth.ts";
 import type { Callers } from "../callers.ts";
 import {
-	type InviteState,
-	inviteStateFor,
-	joinOrg,
-	type Rejection,
-} from "../decisions.ts";
-import {
 	type Gate,
 	mount,
 	notFound,
@@ -50,11 +44,17 @@ import {
 	refuse,
 	withBody,
 } from "../http.ts";
-import type { Rooms } from "../rooms.ts";
+import type { Rooms } from "../modules/rooms/index.ts";
+import {
+	answerCreated,
+	type InviteState,
+	inviteLifetimeMs,
+	inviteStateFor,
+	joinOrg,
+	type Rejection,
+} from "../modules/rooms/index.ts";
 import type { Sessions } from "../sessions.ts";
 import type { OrgInvite, OrgStanding, Store } from "../store.ts";
-import { answerCreated } from "./deliveries.ts";
-import { inviteLifetimeMs } from "./invites.ts";
 
 type OrgSeat = { user: User; org: OrgStanding; caller: Caller };
 

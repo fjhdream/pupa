@@ -65,15 +65,18 @@ import {
 	objectTransferPrefix,
 } from "./modules/images/index.ts";
 import {
+	deliveryRoutes,
+	inviteRoutes,
+	openRooms,
+	type Rooms,
+} from "./modules/rooms/index.ts";
+import {
 	addMachineRoutes,
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 	machineRoutes,
 } from "./modules/runs/index.ts";
-import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
-import { deliveryRoutes } from "./routes/deliveries.ts";
-import { inviteRoutes } from "./routes/invites.ts";
 import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";

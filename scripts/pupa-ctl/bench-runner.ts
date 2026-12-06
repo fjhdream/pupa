@@ -17,7 +17,7 @@ const defaultRunnerConfig: BenchRunnerDefaults = {
 
 const noteTemplates = [
 	(step: number) =>
-		`Inspecting **room projection** at step ${step} in \`src/server/room.ts\` ([snapshot loader](src/server/room.ts#L120)).`,
+		`Inspecting **room projection** at step ${step} in \`src/server/modules/rooms/room.ts\` ([snapshot loader](src/server/modules/rooms/room.ts#L120)).`,
 	(step: number) =>
 		`Checking **timeline batching** at step ${step} for \`reduceRoom\` and verifying \`lastSeq\` ordering.`,
 	(step: number) =>
@@ -27,7 +27,7 @@ const noteTemplates = [
 ] as const;
 
 const toolTemplates = [
-	{ tool: "Read", summary: "src/server/room.ts:1-140" },
+	{ tool: "Read", summary: "src/server/modules/rooms/room.ts:1-140" },
 	{ tool: "Bash", summary: "pnpm exec tsc -p tsconfig.ctl.json" },
 	{ tool: "Edit", summary: "web/src/room/Timeline.tsx (+14 -6)" },
 	{ tool: "Read", summary: "packages/contract/src/room.ts:105-240" },
@@ -46,7 +46,7 @@ export const buildBenchStep = (
 	if (phase === 1 && index + 1 < totalSteps) {
 		const spec = toolTemplates[callIndex % toolTemplates.length] ?? {
 			tool: "Read",
-			summary: "src/server/room.ts",
+			summary: "src/server/modules/rooms/room.ts",
 		};
 		return {
 			kind: "tool",
