@@ -38,37 +38,47 @@ jobs:
           - name: server-1
             os: ubuntu-latest
             side: server
-            shard: 1/7
+            shard: 1/9
             run: pnpm test:server
           - name: server-2
             os: ubuntu-latest
             side: server
-            shard: 2/7
+            shard: 2/9
             run: pnpm check:server
           - name: server-3
             os: ubuntu-latest
             side: server
-            shard: 3/7
+            shard: 3/9
             run: pnpm test:server
           - name: server-4
             os: ubuntu-latest
             side: server
-            shard: 4/7
+            shard: 4/9
             run: pnpm test:server
           - name: server-5
             os: ubuntu-latest
             side: server
-            shard: 5/7
+            shard: 5/9
             run: pnpm test:server
           - name: server-6
             os: ubuntu-latest
             side: server
-            shard: 6/7
+            shard: 6/9
             run: pnpm test:server
           - name: server-7
             os: ubuntu-latest
             side: server
-            shard: 7/7
+            shard: 7/9
+            run: pnpm test:server
+          - name: server-8
+            os: ubuntu-latest
+            side: server
+            shard: 8/9
+            run: pnpm test:server
+          - name: server-9
+            os: ubuntu-latest
+            side: server
+            shard: 9/9
             run: pnpm test:server
           - name: e2e-1
             os: ubuntu-latest
