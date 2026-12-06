@@ -16,6 +16,7 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import type { DeliveryList } from "./features/orgs/index.ts";
 import { listDate } from "./format.ts";
 import {
 	CheckIcon,
@@ -31,7 +32,6 @@ import {
 	UsersIcon,
 } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
-import type { DeliveryList } from "./org-page.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";

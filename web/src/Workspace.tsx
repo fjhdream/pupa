@@ -21,22 +21,23 @@ import {
 	useDocumentTitle,
 } from "./features/accounts/index.ts";
 import { MachinesDialog } from "./features/machines/index.ts";
-import { MenuIcon, PlusIcon } from "./icons.tsx";
-import { readLastOrg, rememberOrg } from "./last-org.ts";
-import { useOffers } from "./mode.ts";
-import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
-import { NewOrgDialog } from "./NewOrgDialog.tsx";
-import { OrgMembersDialog } from "./OrgMembersDialog.tsx";
 import {
 	callerIn,
 	currentOrg,
 	type DeliveryList,
 	type Directory,
 	isMember,
+	NewOrgDialog,
+	OrgMembersDialog,
 	type OrgPage,
 	orgOf,
 	orgPage,
-} from "./org-page.ts";
+	readLastOrg,
+	rememberOrg,
+} from "./features/orgs/index.ts";
+import { MenuIcon, PlusIcon } from "./icons.tsx";
+import { useOffers } from "./mode.ts";
+import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { mark, measure } from "./perf.ts";
 import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";

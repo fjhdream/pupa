@@ -1,8 +1,8 @@
 import { OrgName } from "@pupa/contract/orgs.ts";
 import type { Org } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
-import { api, type ClientError, errorText } from "./api.ts";
-import { Dialog } from "./Dialog.tsx";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { Dialog } from "../../Dialog.tsx";
 
 export const NewOrgDialog = ({
 	onClose,

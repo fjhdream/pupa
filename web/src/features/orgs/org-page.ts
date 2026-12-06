@@ -1,7 +1,7 @@
 import type { OrgId } from "@pupa/contract/ids.ts";
 import type { Caller } from "@pupa/contract/orgs.ts";
 import type { Delivery, Org, User } from "@pupa/contract/web-api.ts";
-import type { WorkspaceRoute } from "./route.ts";
+import type { WorkspaceRoute } from "../../route.ts";
 
 export type DeliveryList =
 	| { kind: "loading" }

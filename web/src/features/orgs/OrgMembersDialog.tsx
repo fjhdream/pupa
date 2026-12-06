@@ -15,13 +15,13 @@ import {
 	type User,
 } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
-import { Avatar } from "./Avatar.tsx";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { CopyField } from "./CopyField.tsx";
-import { Dialog } from "./Dialog.tsx";
-import { listDate } from "./format.ts";
-import { MailOffIcon, UserPlusIcon } from "./icons.tsx";
-import { orgRoleLabels } from "./labels.ts";
+import { Avatar } from "../../Avatar.tsx";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { CopyField } from "../../CopyField.tsx";
+import { Dialog } from "../../Dialog.tsx";
+import { listDate } from "../../format.ts";
+import { MailOffIcon, UserPlusIcon } from "../../icons.tsx";
+import { orgRoleLabels } from "../../labels.ts";
 
 type MembersLoad =
 	| { kind: "loading" }
