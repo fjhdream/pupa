@@ -20,7 +20,7 @@ import {
 import type { Logger } from "../../../../runtime/log.ts";
 import type { Callers } from "../../../callers.ts";
 import { mount, notFound, parseBody, refuse, withBody } from "../../../http.ts";
-import type { Invite, Store } from "../../../store.ts";
+import type { Invite } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken, type Passwords } from "../../accounts/index.ts";
 import {
@@ -34,6 +34,7 @@ import {
 } from "../decisions.ts";
 import type { Room } from "../room.ts";
 import type { Rooms } from "../rooms.ts";
+import type { RoomsStore } from "../store.ts";
 import { seatedIn } from "./deliveries.ts";
 
 export const inviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
@@ -57,7 +58,7 @@ export const inviteRoutes = (
 		deliveryInvitesAdmitGuests,
 		deliveryInviteSignupJoinsOrg,
 	}: {
-		store: Store;
+		store: RoomsStore;
 		rooms: Rooms;
 		sessions: Sessions;
 		passwords: Passwords;

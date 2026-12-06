@@ -62,11 +62,7 @@ import {
 	streamFrames,
 	withBody,
 } from "../../../http.ts";
-import type {
-	DeliveryRecord,
-	MachineStateRecord,
-	Store,
-} from "../../../store.ts";
+import type { DeliveryRecord, MachineStateRecord } from "../../../store.ts";
 import { recordTiming, timeSpan, timeSync } from "../../../timing.ts";
 import type { SessionKey, Sessions } from "../../accounts/index.ts";
 import {
@@ -83,6 +79,7 @@ import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
+import type { RoomsStore } from "../store.ts";
 
 const Cursor = z.coerce.number().int().nonnegative().default(0);
 const maxStreamsPerSession = 16;
@@ -119,7 +116,7 @@ export const readSeatedIn =
 		store,
 		sessions,
 	}: {
-		store: Store;
+		store: RoomsStore;
 		sessions: Sessions;
 	}): Gate<[ReadSeat]> =>
 	(handler) =>
@@ -181,7 +178,7 @@ export const deliveryRoutes = (
 		dataDir,
 		callers,
 	}: {
-		store: Store;
+		store: RoomsStore;
 		rooms: Rooms;
 		sessions: Sessions;
 		callers: Callers;

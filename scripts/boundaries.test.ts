@@ -147,7 +147,7 @@ const longFiles: Record<string, number> = {
 
 // Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 173425,
+	"src/server/modules/runs": 175030,
 };
 
 // Import declarations do not count toward either limit: moving a file

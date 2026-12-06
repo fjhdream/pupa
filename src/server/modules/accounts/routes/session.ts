@@ -9,9 +9,9 @@ import type { Callers } from "../../../callers.ts";
 import { mount } from "../../../http.ts";
 import type { SignIns } from "../../../local-computer.ts";
 import type { ServerMode } from "../../../mode.ts";
-import type { Store } from "../../../store.ts";
 import { type EntryKey, isEntryKey } from "../auth.ts";
 import type { Sessions } from "../sessions.ts";
+import type { AccountsStore } from "../store.ts";
 
 export const sessionRoutes = (
 	app: Hono,
@@ -23,7 +23,7 @@ export const sessionRoutes = (
 		signIns,
 		callers,
 	}: {
-		store: Store;
+		store: AccountsStore;
 		sessions: Sessions;
 		setupCode: string | undefined;
 		mode: ServerMode["kind"];

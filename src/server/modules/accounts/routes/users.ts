@@ -19,10 +19,11 @@ import {
 	notFound,
 	refuse,
 } from "../../../http.ts";
-import type { MachineRecord, Store } from "../../../store.ts";
+import type { MachineRecord } from "../../../store.ts";
 import type { DurableRunCoordinator } from "../../runs/index.ts";
 import type { Passwords } from "../auth.ts";
 import type { Sessions } from "../sessions.ts";
+import type { AccountsStore } from "../store.ts";
 
 type Reset = {
 	userId: UserId;
@@ -40,7 +41,7 @@ export const userRoutes = (
 		callers,
 		log,
 	}: {
-		store: Store;
+		store: AccountsStore;
 		sessions: Sessions;
 		callers: Callers;
 		passwords: Passwords;

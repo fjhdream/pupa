@@ -48,12 +48,9 @@ import {
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
 } from "../../../runtime/workspace.ts";
-import type {
-	RoomArtifactRowRecord,
-	Store,
-	WorkspaceRecord,
-} from "../../store.ts";
+import type { RoomArtifactRowRecord, WorkspaceRecord } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
+import type { WorkspacesStore } from "./store.ts";
 
 export class WorkspaceNotInitializedError extends Error {
 	override name = "WorkspaceNotInitializedError";
@@ -262,7 +259,7 @@ export const ensureWorkspaceRecord = async ({
 	agent,
 	nowIso,
 }: {
-	store: Store;
+	store: WorkspacesStore;
 	deliveryId: DeliveryId;
 	agent: AgentMember;
 	nowIso: string;
@@ -541,7 +538,7 @@ export const publishRoomArtifact = async ({
 	summary,
 	nowIso,
 }: {
-	store: Store;
+	store: WorkspacesStore;
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
 	inTransaction?: RoomTransactionRunner;
@@ -649,7 +646,7 @@ export const pullServerWorkspace = async ({
 	signal,
 	assertActive,
 }: {
-	store: Store;
+	store: WorkspacesStore;
 	objectStore: ObjectStore;
 	workspace: WorkspaceRecord;
 	executionWs: ExecutionWorkspace;
@@ -818,7 +815,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 	scanOptions,
 	nowIso,
 }: {
-	store: Store;
+	store: WorkspacesStore;
 	objectStore: ObjectStore;
 	append: (events: readonly EventBody[]) => Promise<unknown>;
 	inTransaction?: RoomTransactionRunner;

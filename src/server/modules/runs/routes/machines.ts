@@ -41,16 +41,13 @@ import {
 	withBody,
 } from "../../../http.ts";
 import type { LocalComputer } from "../../../local-computer.ts";
-import type {
-	MachineRecord,
-	MachineStateRecord,
-	Store,
-} from "../../../store.ts";
+import type { MachineRecord, MachineStateRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
 import { imageResponseHeaders, readImage } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../durable-runs.ts";
+import type { RunsStore } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
@@ -75,7 +72,7 @@ export const addMachineRoutes = (
 		sessions,
 		log,
 	}: {
-		store: Store;
+		store: RunsStore;
 		sessions: Sessions;
 		log: Logger;
 	},
@@ -128,7 +125,7 @@ export const machineRoutes = (
 		closing,
 		dataDir,
 	}: {
-		store: Store;
+		store: RunsStore;
 		sessions: Sessions;
 		coordinator: DurableRunCoordinator;
 		objectStore: ObjectStore;

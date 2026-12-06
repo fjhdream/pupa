@@ -12,11 +12,7 @@ import type {
 } from "../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import type { EventStream } from "../../event-stream.ts";
-import {
-	type DeliveryRecord,
-	StaleRoomLeaseError,
-	type Store,
-} from "../../store.ts";
+import { type DeliveryRecord, StaleRoomLeaseError } from "../../store.ts";
 import { disconnectGraceMs } from "../runs/index.ts";
 import {
 	foundDelivery,
@@ -26,6 +22,7 @@ import {
 	type Rejection,
 } from "./decisions.ts";
 import { openRoom, type Room } from "./room.ts";
+import type { RoomsStore } from "./store.ts";
 
 export type CreatedDelivery =
 	| { ok: true; delivery: Delivery }
@@ -65,7 +62,7 @@ export const openRooms = async ({
 	now = () => Date.now(),
 }: {
 	dataDir?: string;
-	store: Store;
+	store: RoomsStore;
 	log: Logger;
 	eventStream?: EventStream;
 	onOutboxCommitted?: () => void;

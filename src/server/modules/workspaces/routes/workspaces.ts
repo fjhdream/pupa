@@ -54,7 +54,7 @@ import {
 	unauthenticated,
 	withBody,
 } from "../../../http.ts";
-import type { MachineRecord, Store, WorkspaceRecord } from "../../../store.ts";
+import type { MachineRecord, WorkspaceRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
@@ -80,6 +80,7 @@ import {
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
 } from "../server-workspace.ts";
+import type { WorkspacesStore } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
@@ -126,7 +127,7 @@ export const workspaceRoutes = (
 		dataDir,
 		runsServerWorkspaces = true,
 	}: {
-		store: Store;
+		store: WorkspacesStore;
 		rooms: Rooms;
 		sessions: Sessions;
 		eventStream: EventStream;

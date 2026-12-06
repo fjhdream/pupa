@@ -8,3 +8,4 @@ export {
 	WorkspaceSyncAbortedError,
 	withServerWorkspaceLock,
 } from "./server-workspace.ts";
+export type { WorkspacesStore } from "./store.ts";

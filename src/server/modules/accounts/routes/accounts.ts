@@ -12,9 +12,9 @@ import {
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
 import { fail, mount, parseBody, unauthenticated } from "../../../http.ts";
-import type { Store } from "../../../store.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
 import type { Sessions } from "../sessions.ts";
+import type { AccountsStore } from "../store.ts";
 
 const setupDone = (c: Context) =>
 	fail(
@@ -38,7 +38,7 @@ export const accountRoutes = (
 		setupCodeTtlMs,
 		log,
 	}: {
-		store: Store;
+		store: AccountsStore;
 		sessions: Sessions;
 		passwords: Passwords;
 		throttle: Throttle;
@@ -106,7 +106,7 @@ export const accountRoutes = (
 		const body = await parseBody(c, LoginRequest);
 		if (!body.ok) return body.response;
 		const { email, password } = body.value;
-		let account: Awaited<ReturnType<Store["accountByEmail"]>>;
+		let account: Awaited<ReturnType<AccountsStore["accountByEmail"]>>;
 		const valid = await throttle.attempt(email, async () => {
 			account = await store.accountByEmail(email);
 			const matches = await passwords.verify(

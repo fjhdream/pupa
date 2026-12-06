@@ -81,7 +81,6 @@ import type {
 	DurableRunExpiryGuard,
 	DurableRunRecord,
 	MachineStateRecord,
-	Store,
 	WorkspaceSyncRecord,
 } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
@@ -98,6 +97,7 @@ import {
 } from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
+import type { RunsStore } from "./store.ts";
 
 const maxStepsPerRun = 2000;
 
@@ -304,7 +304,7 @@ export const createDurableRunCoordinator = ({
 	maxServerConcurrency = 8,
 	now = () => Date.now(),
 }: {
-	store: Store;
+	store: RunsStore;
 	rooms: Rooms;
 	eventStream: EventStream;
 	objectStore: ObjectStore;

@@ -16,3 +16,4 @@ export {
 	seatedIn,
 } from "./routes/deliveries.ts";
 export { inviteLifetimeMs, inviteRoutes } from "./routes/invites.ts";
+export type { RoomsStore } from "./store.ts";

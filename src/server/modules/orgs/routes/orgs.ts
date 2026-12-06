@@ -43,7 +43,7 @@ import {
 	refuse,
 	withBody,
 } from "../../../http.ts";
-import type { OrgInvite, OrgStanding, Store } from "../../../store.ts";
+import type { OrgInvite, OrgStanding } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken, type Passwords } from "../../accounts/index.ts";
 import type { Rooms } from "../../rooms/index.ts";
@@ -55,6 +55,7 @@ import {
 	joinOrg,
 	type Rejection,
 } from "../../rooms/index.ts";
+import type { OrgsStore } from "../store.ts";
 
 type OrgSeat = { user: User; org: OrgStanding; caller: Caller };
 
@@ -74,7 +75,7 @@ const orgGate = ({
 	sessions,
 	callers,
 }: {
-	store: Store;
+	store: OrgsStore;
 	sessions: Sessions;
 	callers: Callers;
 }) => {
@@ -107,13 +108,13 @@ const orgGate = ({
 	return { inOrg, refusal };
 };
 
-const isMember = async (store: Store, orgId: OrgId, userId: UserId) =>
+const isMember = async (store: OrgsStore, orgId: OrgId, userId: UserId) =>
 	((await store.orgStanding(orgId, userId))?.role ?? null) !== null;
 
 export const orgRoutes = (
 	app: Hono,
 	services: {
-		store: Store;
+		store: OrgsStore;
 		rooms: Rooms;
 		sessions: Sessions;
 		callers: Callers;
@@ -236,7 +237,7 @@ type Match = { invite: OrgInvite; state: InviteState; tokenHash: string };
 export const orgInviteRoutes = (
 	app: Hono,
 	services: {
-		store: Store;
+		store: OrgsStore;
 		sessions: Sessions;
 		passwords: Passwords;
 		callers: Callers;

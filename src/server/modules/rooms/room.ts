@@ -14,8 +14,8 @@ import {
 	type DeliveryRecord,
 	type OutboxInsert,
 	StaleRoomLeaseError,
-	type Store,
 } from "../../store.ts";
+import type { RoomsStore } from "./store.ts";
 
 const detached = new AsyncResource("pupa-room-notify");
 
@@ -47,7 +47,7 @@ type TurnContext = {
 };
 
 export type RoomActorOptions = {
-	store: Store;
+	store: RoomsStore;
 	delivery: DeliveryRecord;
 	holderId: string;
 	eventStream?: EventStream;
