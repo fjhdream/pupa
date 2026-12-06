@@ -93,27 +93,43 @@ jobs:
           - name: e2e-1
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=1/6
+            e2eShard: 1/8
+            run: pnpm e2e
           - name: e2e-2
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=2/6
+            e2eShard: 2/8
+            run: pnpm e2e
           - name: e2e-3
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=3/6
+            e2eShard: 3/8
+            run: pnpm e2e
           - name: e2e-4
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=4/6
+            e2eShard: 4/8
+            run: pnpm e2e
           - name: e2e-5
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=5/6
+            e2eShard: 5/8
+            run: pnpm e2e
           - name: e2e-6
             os: ubuntu-latest
             side: always
-            run: pnpm e2e --shard=6/6
+            e2eShard: 6/8
+            run: pnpm e2e
+          - name: e2e-7
+            os: ubuntu-latest
+            side: always
+            e2eShard: 7/8
+            run: pnpm e2e
+          - name: e2e-8
+            os: ubuntu-latest
+            side: always
+            e2eShard: 8/8
+            run: pnpm e2e
           # The previous release's page and its skew spec against this server.
           - name: skew
             os: ubuntu-latest
@@ -157,6 +173,7 @@ jobs:
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
           PUPA_TEST_SHARD: ${{ matrix.shard }}
+          PUPA_E2E_SHARD: ${{ matrix.e2eShard }}
           SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
       - if: failure()
         uses: actions/upload-artifact@v7

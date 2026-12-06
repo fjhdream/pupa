@@ -1,6 +1,6 @@
-import { mkdtempSync } from "node:fs";
+import { globSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { e2e } from "./e2e/contract.ts";
 import {
@@ -9,8 +9,21 @@ import {
 	contractVersion,
 } from "./packages/contract/src/version.ts";
 import { paths } from "./packages/contract/src/web-api.ts";
+import { balancedShard, ciTestDurations } from "./scripts/ci-shards.ts";
 
 const live = process.env.PUPA_E2E === "live";
+const shard = process.env.PUPA_E2E_SHARD;
+if (shard && (live || process.env.PUPA_E2E_SPECS)) {
+	throw new Error("PUPA_E2E_SHARD applies only to the current scripted suite.");
+}
+if (shard && process.argv.some((arg) => /^--shard(?:=|$)/.test(arg))) {
+	throw new Error("Use PUPA_E2E_SHARD without Playwright --shard.");
+}
+const scriptedFiles = shard
+	? balancedShard(globSync("e2e/**/*.spec.ts"), ciTestDurations.e2e, shard).map(
+			(file) => new RegExp(`^${RegExp.escape(resolve(file))}$`),
+		)
+	: "*.spec.ts";
 const port =
 	process.env.PUPA_E2E_PORT ?? String(live ? e2e.livePort : e2e.scriptedPort);
 const baseURL = `http://127.0.0.1:${port}`;
@@ -55,7 +68,7 @@ export default defineConfig({
 		{ name: "first-run", testMatch: "first-run.setup.ts" },
 		{
 			name: live ? "live" : "scripted",
-			testMatch: live ? "acceptance.spec.ts" : "*.spec.ts",
+			testMatch: live ? "acceptance.spec.ts" : scriptedFiles,
 			dependencies: ["first-run"],
 			use: { storageState: e2e.anaState },
 		},
