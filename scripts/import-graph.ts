@@ -32,6 +32,19 @@ export const sourceFilesUnder = (dir: string): string[] =>
 		)
 		.map((entry) => join(entry.parentPath, entry.name));
 
+// A module is one folder under a module root. Code outside the module
+// reaches it only through the module's index file.
+export const moduleRoots = ["src/server/modules", "web/src/features"];
+
+export const moduleOf = (path: string) => {
+	for (const root of moduleRoots) {
+		if (!path.startsWith(`${root}/`)) continue;
+		const [name, ...rest] = path.slice(root.length + 1).split("/");
+		if (rest.length > 0) return `${root}/${name}`;
+	}
+	return undefined;
+};
+
 export const closureOf = (entry: string): Set<string> => {
 	const reached = new Set<string>();
 	const pending = [entry];

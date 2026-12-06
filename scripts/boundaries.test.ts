@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+	moduleOf,
+	moduleRoots,
 	relativeImportsOf,
 	repo,
 	sourceFilesUnder,
@@ -84,19 +86,6 @@ test("src folders import only the folders their rule allows", () => {
 		"These imports cross a boundary. Import through packages/contract or src/runtime, or move the code so the rule allows it.",
 	);
 });
-
-// A module is one folder under a module root. Code outside the module
-// reaches it only through the module's index file.
-const moduleRoots = ["src/server/modules", "web/src/features"];
-
-const moduleOf = (path: string) => {
-	for (const root of moduleRoots) {
-		if (!path.startsWith(`${root}/`)) continue;
-		const [name, ...rest] = path.slice(root.length + 1).split("/");
-		if (rest.length > 0) return `${root}/${name}`;
-	}
-	return undefined;
-};
 
 const entryBypasses = () => {
 	const found: string[] = [];
