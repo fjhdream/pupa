@@ -261,6 +261,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
 	if (desktop !== undefined) await close(desktop);
 	if (shared !== undefined) await removeProfile(shared);
+	await stopTestPostgres();
 });
 
 test("the first window opens straight into Pupa as this computer's user, with no account, sign-in or setup code", async () => {
@@ -1139,11 +1140,13 @@ test("closing 选择模式 without a choice stays on this computer and asks agai
 			const next = await again.app.firstWindow();
 			await expect(next.getByRole("button", { name: "本地" })).toBeVisible();
 			await expect(next.getByRole("button", { name: "联网" })).toBeVisible();
+			const exited = once(again.child, "exit");
 			await again.app
 				.evaluate(({ app }) => {
 					app.quit();
 				})
 				.catch(() => {});
+			expect(await exited).toEqual([0, null]);
 		} finally {
 			if (again.child.exitCode === null) again.child.kill("SIGKILL");
 		}
@@ -1286,7 +1289,6 @@ test.describe("a service address", () => {
 		for (const started of launched) await close(started);
 		await closeServer?.();
 		if (profile !== undefined) await removeProfile(profile);
-		await stopTestPostgres();
 	});
 
 	test("a saved service address opens that service, not a database in this app", async () => {

@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skew-base:
+        description: Baseline ref for repeatable skew comparison
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -50,24 +55,69 @@ jobs:
             os: ubuntu-latest
             side: web
             run: pnpm check:web
-          - name: server
+          - name: server-1
             os: ubuntu-latest
             side: server
+            shard: 1/5
             run: pnpm check:server
-          - name: e2e
+          - name: server-2
+            os: ubuntu-latest
+            side: server
+            shard: 2/5
+            run: pnpm test:server
+          - name: server-3
+            os: ubuntu-latest
+            side: server
+            shard: 3/5
+            run: pnpm test:server
+          - name: server-4
+            os: ubuntu-latest
+            side: server
+            shard: 4/5
+            run: pnpm test:server
+          - name: server-5
+            os: ubuntu-latest
+            side: server
+            shard: 5/5
+            run: pnpm test:server
+          - name: e2e-1
             os: ubuntu-latest
             side: always
-            run: pnpm e2e
+            run: pnpm e2e --shard=1/6
+          - name: e2e-2
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=2/6
+          - name: e2e-3
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=3/6
+          - name: e2e-4
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=4/6
+          - name: e2e-5
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=5/6
+          - name: e2e-6
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=6/6
           # The previous release's page and its skew spec against this server.
           - name: skew
             os: ubuntu-latest
             side: always
-            run: pnpm e2e:skew --base ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
-          # Linux skips this spec; macOS bills 10x, so only it runs here.
-          - name: desktop
+            run: pnpm e2e:skew --base "$SKEW_BASE"
+          # Linux skips this spec; desktop tests run on macOS.
+          - name: desktop-1
             os: macos-latest
             side: always
-            run: pnpm build && pnpm exec playwright test e2e/desktop.spec.ts
+            run: pnpm build && pnpm exec playwright test e2e/desktop.spec.ts --fully-parallel --workers=1 --shard=1/2
+          - name: desktop-2
+            os: macos-latest
+            side: always
+            run: pnpm build && pnpm exec playwright test e2e/desktop.spec.ts --fully-parallel --workers=1 --shard=2/2
     steps:
       - id: needed
         run: echo "run=${{ matrix.side == 'always' || needs.scope.outputs[matrix.side] == 'true' }}" >> "$GITHUB_OUTPUT"
@@ -88,8 +138,16 @@ jobs:
           cache: true
       - if: steps.needed.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.needed.outputs.run == 'true'
-        run: ${{ matrix.run }}
+      - name: Check
+        if: steps.needed.outputs.run == 'true'
+        run: |
+          time {
+            ${{ matrix.run }}
+          }
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          PUPA_TEST_SHARD: ${{ matrix.shard }}
+          SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
