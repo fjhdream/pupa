@@ -125,29 +125,33 @@ const maxModuleBytes = 160 * 1024;
 // Files that were already too long when the limit came in. Each may shrink
 // but not grow. Delete the entry once the file is under the limit.
 const longFiles: Record<string, number> = {
-	"src/server/decisions.test.ts": 1421,
-	"src/server/decisions.ts": 815,
-	"src/server/distributed-regressions.test.ts": 5473,
-	"src/server/distributed.test.ts": 923,
-	"src/server/durable-runs-formal-fixes.test.ts": 1373,
-	"src/server/durable-runs.ts": 3447,
-	"src/server/machines.test.ts": 1100,
-	"src/server/machines.ts": 832,
-	"src/server/membership.test.ts": 1063,
-	"src/server/object-store.ts": 1039,
-	"src/server/org-canary.test.ts": 978,
-	"src/server/routes/deliveries.ts": 1153,
-	"src/server/run-scheduler.test.ts": 853,
-	"src/server/store.test.ts": 1357,
-	"src/server/store.ts": 3389,
-	"web/src/AddAgentPermissions.tsx": 1152,
+	"src/server/decisions.test.ts": 1386,
+	"src/server/distributed-regressions.test.ts": 5395,
+	"src/server/distributed.test.ts": 872,
+	"src/server/durable-runs-formal-fixes.test.ts": 1336,
+	"src/server/durable-runs.ts": 3371,
+	"src/server/machines.test.ts": 1079,
+	"src/server/membership.test.ts": 1017,
+	"src/server/object-store.ts": 1012,
+	"src/server/org-canary.test.ts": 911,
+	"src/server/routes/deliveries.ts": 1067,
+	"src/server/run-scheduler.test.ts": 827,
+	"src/server/store.test.ts": 1328,
+	"src/server/store.ts": 3329,
+	"web/src/AddAgentPermissions.tsx": 1124,
 };
 
 // Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {};
 
+// Import declarations do not count: moving a file lengthens its paths and
+// the formatter wraps them, which should not push a file over its limit.
+const importDeclaration =
+	/^(import|export)\s[^;]*?\bfrom\s*["'][^"']+["'];?[ \t]*\r?\n/gm;
+
 const linesOf = (file: string) =>
-	readFileSync(file, "utf8").split("\n").length - 1;
+	readFileSync(file, "utf8").replace(importDeclaration, "").split("\n").length -
+	1;
 
 test("files stay short enough for an agent to read whole", () => {
 	const found: string[] = [];
