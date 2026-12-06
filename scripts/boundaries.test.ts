@@ -87,6 +87,13 @@ test("src folders import only the folders their rule allows", () => {
 	);
 });
 
+// store.ts builds the one Store from each module's store.ts and names the
+// records in each module's rows.ts, so it alone may import those files
+// instead of the index. A module's store may also parse the rows of another
+// module's table that it joins (see foreignTables below).
+const storeComposer = "src/server/store.ts";
+const storeFile = /^src\/server\/modules\/[^/]+\/(store|rows)\.ts$/;
+
 const entryBypasses = () => {
 	const found: string[] = [];
 	const roots = ["src", "web/src", "scripts", "e2e"];
@@ -100,7 +107,13 @@ const entryBypasses = () => {
 			const to = toRepoPath(target);
 			const module = moduleOf(to);
 			if (module === undefined || moduleOf(from) === module) continue;
-			if (to !== `${module}/index.ts` && to !== `${module}/index.tsx`) {
+			const entry =
+				to === `${module}/index.ts` ||
+				to === `${module}/index.tsx` ||
+				(from === storeComposer &&
+					(to === `${module}/store.ts` || to === `${module}/rows.ts`)) ||
+				(storeFile.test(from) && to === `${module}/rows.ts`);
+			if (!entry) {
 				found.push(`${from} -> ${to}`);
 			}
 		}
@@ -208,5 +221,82 @@ test("modules stay small enough for an agent to hold whole", () => {
 		found.sort(),
 		[],
 		`Split a module that outgrew its limit. Delete the largeModules entry of a module that is gone or under ${maxModuleBytes} bytes.`,
+	);
+});
+
+// Each module owns the tables it writes. The outbox carries work between
+// modules, so every module may use it.
+const tablesOf: Record<string, readonly string[]> = {
+	"src/server/modules/accounts": ["users", "sessions", "cluster_setup"],
+	"src/server/modules/orgs": [
+		"orgs",
+		"org_members",
+		"org_invites",
+		"org_capabilities",
+	],
+	"src/server/modules/rooms": [
+		"deliveries",
+		"events",
+		"room_members",
+		"room_snapshots",
+		"room_leases",
+		"invites",
+		"client_message_ids",
+	],
+	"src/server/modules/runs": ["durable_runs", "machines"],
+	"src/server/modules/workspaces": [
+		"workspaces",
+		"workspace_syncs",
+		"room_artifacts",
+	],
+	"src/server/modules/images": ["image_claims", "room_image_refs"],
+};
+
+// Another module's tables that a module's SQL still names. Most are reads
+// joined for a name or an access check. Two are writes kept in one
+// transaction: accounts adds a new user to the default team, and rooms binds
+// an image to the message whose event it appends. May shrink, not grow.
+const foreignTables: Record<string, readonly string[]> = {
+	"src/server/modules/orgs": ["users"],
+};
+
+const sqlIn = (source: string) =>
+	[
+		...source.matchAll(
+			/(["`])((?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[\s\S]*?)\1/g,
+		),
+	]
+		.map((match) => match[2] ?? "")
+		.join("\n");
+
+test("a module's SQL names only its own tables", () => {
+	const owner = new Map(
+		Object.entries(tablesOf).flatMap(([module, tables]) =>
+			tables.map((table) => [table, module] as const),
+		),
+	);
+	const found: string[] = [];
+	for (const module of Object.keys(tablesOf)) {
+		const file = join(repo, module, "store.ts");
+		const sql = existsSync(file) ? sqlIn(readFileSync(file, "utf8")) : "";
+		const named = new Set(
+			[...owner.keys()].filter((table) =>
+				new RegExp(`\\b${table}\\b`).test(sql),
+			),
+		);
+		const allowed = foreignTables[module] ?? [];
+		for (const table of named) {
+			if (owner.get(table) !== module && !allowed.includes(table)) {
+				found.push(`${module} names ${table}, which ${owner.get(table)} owns`);
+			}
+		}
+		for (const table of allowed) {
+			if (!named.has(table)) found.push(`${module} no longer names ${table}`);
+		}
+	}
+	assert.deepEqual(
+		found.sort(),
+		[],
+		"Ask the owning module for the data instead of reading its table. Delete a foreignTables entry the module no longer needs.",
 	);
 });

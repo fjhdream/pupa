@@ -41,7 +41,6 @@ import {
 } from "../../packages/contract/src/machine-api.ts";
 import {
 	Capability,
-	newOrgCapabilities,
 	OrgRole,
 	type Standing,
 } from "../../packages/contract/src/orgs.ts";
@@ -63,6 +62,7 @@ import {
 	type WorkspaceBacking,
 	WorkspaceFileEntry,
 } from "../../packages/contract/src/workspaces.ts";
+import { orgsStoreOver } from "./modules/orgs/store.ts";
 import {
 	deserializeContext,
 	deserializeRoomState,
@@ -365,16 +365,16 @@ const DeliveryRow = z
 		}),
 	);
 
-const OrgRow = z.object({
+export const OrgRow = z.object({
 	id: OrgId,
 	name: z.string(),
 	role: OrgRole,
 	capability: z.string().nullable(),
 });
 
-const StandingRow = OrgRow.extend({ role: OrgRole.nullable() });
+export const StandingRow = OrgRow.extend({ role: OrgRole.nullable() });
 
-const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
+export const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
 	rows: readonly Row[],
 ) => {
 	const orgs = new Map<
@@ -391,13 +391,13 @@ const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
 	return [...orgs.values()];
 };
 
-const knownCapabilities = (rows: readonly unknown[]) =>
+export const knownCapabilities = (rows: readonly unknown[]) =>
 	rows.flatMap((row) => {
 		const known = z.object({ capability: Capability }).safeParse(row);
 		return known.success ? [known.data.capability] : [];
 	});
 
-const OrgMemberRow = z
+export const OrgMemberRow = z
 	.object({
 		id: UserId,
 		display_name: DisplayName,
@@ -413,7 +413,7 @@ const OrgMemberRow = z
 		}),
 	);
 
-const OrgInviteRow = z
+export const OrgInviteRow = z
 	.object({
 		token_hash: z.string(),
 		org_id: OrgId,
@@ -1441,6 +1441,26 @@ export type Sql = {
 	script(sql: string): Promise<void>;
 };
 
+// The query helpers storeOver hands to each module's store.
+export type StoreSql = {
+	query: (sql: string, params?: readonly unknown[]) => ReturnType<Sql["query"]>;
+	one: <T>(
+		sql: string,
+		params: readonly unknown[],
+		parse: (row: unknown) => T,
+	) => Promise<T | undefined>;
+	many: <T>(
+		sql: string,
+		params: readonly unknown[],
+		parse: (row: unknown) => T,
+	) => Promise<T[]>;
+	changed: (sql: string, params: readonly unknown[]) => Promise<boolean>;
+	transaction: Store["transaction"];
+	// Set while a transaction runs, so a method can join it instead of
+	// opening one.
+	tx: AsyncLocalStorage<Transaction>;
+};
+
 export type Database = Sql & {
 	hold<T>(work: (sql: Sql) => Promise<T>): Promise<T>;
 	close(): Promise<void>;
@@ -1671,6 +1691,8 @@ export const storeOver = (database: Database): Store => {
 			);
 		}
 	};
+
+	const sql: StoreSql = { query, one, many, changed, transaction, tx };
 
 	return {
 		transaction,
@@ -3236,116 +3258,7 @@ export const storeOver = (database: Database): Store => {
 				params,
 			);
 		},
-		orgsOf: async (userId) =>
-			orgsFrom(
-				await many(
-					`SELECT o.id, o.name, m.role, c.capability
-					FROM org_members m
-					JOIN orgs o ON o.id = m.org_id
-					LEFT JOIN org_capabilities c ON c.org_id = o.id
-					WHERE m.user_id = $1
-					ORDER BY m.created_at, o.id, c.capability`,
-					[userId],
-					(row) => OrgRow.parse(row),
-				),
-			),
-		orgStanding: async (orgId, userId) =>
-			orgsFrom(
-				await many(
-					`SELECT o.id, o.name, m.role, c.capability
-					FROM orgs o
-					LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = $2
-					LEFT JOIN org_capabilities c ON c.org_id = o.id
-					WHERE o.id = $1
-					ORDER BY c.capability`,
-					[orgId, userId],
-					(row) => StandingRow.parse(row),
-				),
-			)[0],
-		createOrg: (org, ownerId) =>
-			transaction("accounts", async () => {
-				await query(
-					"INSERT INTO orgs (id, name, created_at) VALUES ($1, $2, $3)",
-					[org.id, org.name, org.createdAt],
-				);
-				await query(
-					"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)",
-					[org.id, ownerId, OrgRole.enum.owner, org.createdAt],
-				);
-				for (const capability of newOrgCapabilities) {
-					await query(
-						"INSERT INTO org_capabilities (org_id, capability, granted_at) VALUES ($1, $2, $3)",
-						[org.id, capability, org.createdAt],
-					);
-				}
-			}),
-		addOrgMember: (orgId, userId, role, at) =>
-			transaction("accounts", () =>
-				changed(
-					"INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, user_id) DO NOTHING",
-					[orgId, userId, role, at],
-				),
-			),
-		orgMembers: (orgId) =>
-			many(
-				`SELECT users.id, users.display_name, users.email, m.role
-				FROM org_members m
-				JOIN users ON users.id = m.user_id
-				WHERE m.org_id = $1
-				ORDER BY m.created_at, users.row_id`,
-				[orgId],
-				(row) => OrgMemberRow.parse(row),
-			),
-		setOrgCapability: (orgId, capability, granted, at) =>
-			transaction("accounts", async () => {
-				await query(
-					granted
-						? "INSERT INTO org_capabilities (org_id, capability, granted_at) VALUES ($1, $2, $3) ON CONFLICT (org_id, capability) DO NOTHING"
-						: "DELETE FROM org_capabilities WHERE org_id = $1 AND capability = $2",
-					granted ? [orgId, capability, at] : [orgId, capability],
-				);
-				return knownCapabilities(
-					(
-						await query(
-							"SELECT capability FROM org_capabilities WHERE org_id = $1 ORDER BY capability",
-							[orgId],
-						)
-					).rows,
-				);
-			}),
-		insertOrgInvite: (invite) =>
-			transaction("accounts", async () => {
-				await query(
-					"INSERT INTO org_invites (token_hash, org_id, email, role, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-					[
-						invite.tokenHash,
-						invite.orgId,
-						invite.email,
-						invite.role,
-						invite.createdBy,
-						invite.createdAt,
-						invite.expiresAt,
-					],
-				);
-			}),
-		orgInvite: (tokenHash) =>
-			one(
-				`SELECT i.token_hash, i.org_id, orgs.name AS org_name, i.email, i.role,
-					i.created_by, users.display_name AS inviter_name, i.created_at, i.expires_at, i.accepted_at
-				FROM org_invites i
-				JOIN orgs ON orgs.id = i.org_id
-				JOIN users ON users.id = i.created_by
-				WHERE i.token_hash = $1`,
-				[tokenHash],
-				(row) => OrgInviteRow.parse(row),
-			),
-		acceptOrgInvite: (tokenHash, at) =>
-			transaction("accounts", () =>
-				changed(
-					"UPDATE org_invites SET accepted_at = $1 WHERE token_hash = $2 AND accepted_at IS NULL",
-					[at, tokenHash],
-				),
-			),
+		...orgsStoreOver(sql),
 		insertMachine: async (machine, tokenHash) => {
 			await query(
 				"INSERT INTO machines (id, owner_id, name, token_hash, created_at) VALUES ($1, $2, $3, $4, $5)",
