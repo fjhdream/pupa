@@ -6,12 +6,10 @@ import {
 } from "../../../../packages/contract/src/ids.ts";
 import { imagesOf } from "../../../../packages/contract/src/images.ts";
 import { serializeRoomState } from "../../room-snapshot.ts";
-import type {
-	ClientMessageKey,
-	OutboxInsert,
-	Store,
-	StoreSql,
-} from "../../store.ts";
+import type { OutboxInsert, Store, StoreSql } from "../../store.ts";
+import { StaleRoomLeaseError } from "../../store.ts";
+import { UserRow, userColumns } from "../accounts/rows.ts";
+import type { ClientMessageKey } from "./rows.ts";
 import {
 	DeliveryRow,
 	deliveryColumns,
@@ -22,10 +20,7 @@ import {
 	OutboxRunMetadata,
 	RoomMemberRow,
 	SnapshotRow,
-	StaleRoomLeaseError,
-	UserRow,
-	userColumns,
-} from "../../store.ts";
+} from "./rows.ts";
 
 // The store methods the rooms module calls.
 export type RoomsStore = Pick<

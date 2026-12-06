@@ -154,14 +154,14 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
-	"src/server/store.ts": 1581,
+	"src/server/store.ts": 851,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
 
 // Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 208400,
+	"src/server/modules/runs": 213905,
 };
 
 // Import declarations do not count toward either limit: moving a file

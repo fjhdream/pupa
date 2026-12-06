@@ -10,7 +10,7 @@ import {
 	OrgRow,
 	orgsFrom,
 	StandingRow,
-} from "../../store.ts";
+} from "./rows.ts";
 
 // The store methods the orgs module calls.
 export type OrgsStore = Pick<

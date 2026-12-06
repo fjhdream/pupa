@@ -2,12 +2,8 @@ import { z } from "zod";
 import { ImageId, MessageId } from "../../../../packages/contract/src/ids.ts";
 import { MessageImage } from "../../../../packages/contract/src/images.ts";
 import type { Store, StoreSql } from "../../store.ts";
-import {
-	completingLeaseExpired,
-	DurableRunRow,
-	durableRunColumns,
-	ImageClaimRow,
-} from "../../store.ts";
+import { DurableRunRow, durableRunColumns } from "../runs/rows.ts";
+import { completingLeaseExpired, ImageClaimRow } from "./rows.ts";
 
 export const imagesStoreOver = ({
 	query,

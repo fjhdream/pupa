@@ -4,17 +4,17 @@ import {
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "../../../../packages/contract/src/ids.ts";
+import { IdRow } from "../../sql-values.ts";
 import type { Store, StoreSql, WorkspaceSyncRecord } from "../../store.ts";
+import type { RoomsStore } from "../rooms/index.ts";
 import {
-	IdRow,
 	RoomArtifactRow,
 	roomArtifactColumns,
 	WorkspaceRow,
 	WorkspaceSyncRow,
 	workspaceColumns,
 	workspaceSyncColumns,
-} from "../../store.ts";
-import type { RoomsStore } from "../rooms/index.ts";
+} from "./rows.ts";
 
 // The store methods the workspaces module calls, and the rooms port, since
 // workspaces hands its store to the rooms module.

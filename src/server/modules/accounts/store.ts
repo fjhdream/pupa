@@ -1,13 +1,8 @@
 import { z } from "zod";
 import { OrgRole } from "../../../../packages/contract/src/orgs.ts";
 import type { Store, StoreSql } from "../../store.ts";
-import {
-	CountRow,
-	defaultOrgId,
-	TokenHashRow,
-	UserRow,
-	userColumns,
-} from "../../store.ts";
+import { defaultOrgId } from "../../store.ts";
+import { CountRow, TokenHashRow, UserRow, userColumns } from "./rows.ts";
 
 // The store methods the accounts module calls.
 export type AccountsStore = Pick<

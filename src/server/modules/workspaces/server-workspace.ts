@@ -48,8 +48,8 @@ import {
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
 } from "../../../runtime/workspace.ts";
-import type { RoomArtifactRowRecord, WorkspaceRecord } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
+import type { RoomArtifactRowRecord, WorkspaceRecord } from "./rows.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export class WorkspaceNotInitializedError extends Error {

@@ -54,7 +54,7 @@ import {
 	unauthenticated,
 	withBody,
 } from "../../../http.ts";
-import type { MachineRecord, WorkspaceRecord } from "../../../store.ts";
+import type { MachineRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
@@ -65,6 +65,7 @@ import {
 	seatedIn,
 	updateWorkspacePolicy,
 } from "../../rooms/index.ts";
+import type { WorkspaceRecord } from "../rows.ts";
 import {
 	artifactRowToJobInput,
 	publishOutboxAndPushServerWorkspace,

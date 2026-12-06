@@ -1,76 +1,82 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { SharedContext } from "../../packages/contract/src/context.ts";
-import {
-	AgentConfig,
-	EventEnvelope,
-	Handle,
-	type HumanMember,
-	type Member,
-	Role,
-	type RunnerKind,
-	runnerOrder,
-	type TimelineEvent,
+import type {
+	HumanMember,
+	Member,
+	RunnerKind,
+	TimelineEvent,
 } from "../../packages/contract/src/events.ts";
 import {
-	ArtifactId,
-	type ClientMessageId,
+	type ArtifactId,
 	DeliveryId,
-	ImageId,
-	MachineConnectionId,
-	MachineId,
+	type ImageId,
+	type MachineConnectionId,
+	type MachineId,
 	MemberId,
-	MessageId,
+	type MessageId,
 	OrgId,
 	RunId,
-	UserId,
-	WorkspaceId,
-	WorkspaceSyncId,
+	type UserId,
+	type WorkspaceId,
+	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
-import {
-	ImageMediaType,
-	type MessageImage,
-} from "../../packages/contract/src/images.ts";
-import {
+import type { MessageImage } from "../../packages/contract/src/images.ts";
+import type {
 	MachineJob,
 	MachineProgramsReport,
 } from "../../packages/contract/src/machine-api.ts";
-import {
-	Capability,
-	OrgRole,
-	type Standing,
-} from "../../packages/contract/src/orgs.ts";
+import type { Capability, OrgRole } from "../../packages/contract/src/orgs.ts";
 import type { RoomState } from "../../packages/contract/src/room.ts";
-import { Thinking } from "../../packages/contract/src/thinking.ts";
 import {
 	Delivery,
-	DisplayName,
-	Email,
+	type Email,
 	type User,
 } from "../../packages/contract/src/web-api.ts";
-import {
+import type {
 	ArtifactName,
 	MachineMount,
-	MountName,
 	Sha256,
 	SyncDirection,
 	SyncMode,
-	type WorkspaceBacking,
 	WorkspaceFileEntry,
 } from "../../packages/contract/src/workspaces.ts";
+import type { Account } from "./modules/accounts/rows.ts";
 import { accountsStoreOver } from "./modules/accounts/store.ts";
+import type {
+	ImageClaimInsert,
+	ImageClaimRecord,
+} from "./modules/images/rows.ts";
 import { imagesStoreOver } from "./modules/images/store.ts";
+import type {
+	OrgInviteInsert,
+	OrgMemberRecord,
+	OrgMembership,
+	OrgRecord,
+} from "./modules/orgs/rows.ts";
 import { orgsStoreOver } from "./modules/orgs/store.ts";
+import type {
+	ClientMessageKey,
+	InviteInsert,
+	RoomLease,
+	StoredRule,
+} from "./modules/rooms/rows.ts";
 import { roomsStoreOver } from "./modules/rooms/store.ts";
+import type {
+	DurableRunExpiryGuard,
+	DurableRunInsert,
+	DurableRunRecord,
+	DurableRunStatus,
+} from "./modules/runs/rows.ts";
 import { runsStoreOver } from "./modules/runs/store.ts";
+import type {
+	RoomArtifactRowRecord,
+	WorkspaceRecord,
+} from "./modules/workspaces/rows.ts";
 import { workspacesStoreOver } from "./modules/workspaces/store.ts";
-import { deserializeContext, deserializeRoomState } from "./room-snapshot.ts";
-import { readStoredEvent } from "./stored-event.ts";
-
-export type Account = { user: User; passwordHash: string };
+import { IdRow, parseJson } from "./sql-values.ts";
 
 export type Invite = {
 	tokenHash: string;
@@ -90,22 +96,11 @@ export type DeliveryRecord = z.infer<typeof DeliveryRecord>;
 
 export const defaultOrgId = OrgId.parse("org_0000000000000000");
 
-export type OrgRecord = { id: OrgId; name: string; createdAt: string };
-
 export type OrgStanding = {
 	id: OrgId;
 	name: string;
 	role: OrgRole | null;
 	capabilities: Capability[];
-};
-
-export type OrgMembership = OrgStanding & { role: OrgRole };
-
-export type OrgMemberRecord = {
-	id: UserId;
-	displayName: string;
-	email: Email;
-	role: OrgRole;
 };
 
 export type OrgInvite = {
@@ -119,11 +114,6 @@ export type OrgInvite = {
 	createdAt: string;
 	expiresAt: string;
 	acceptedAt: string | null;
-};
-
-export type StoredRule = {
-	readonly by: readonly Exclude<Standing, "self-serve">[];
-	readonly rolesNeed?: Capability;
 };
 
 export type MachineRecord = {
@@ -144,21 +134,6 @@ export type MachineStateRecord = MachineRecord & {
 	hurry: boolean;
 };
 
-export type WorkspaceRecord = {
-	id: WorkspaceId;
-	deliveryId: DeliveryId;
-	memberId: MemberId;
-	hostKind: "server" | "machine";
-	machineId: MachineId | null;
-	backing: WorkspaceBacking;
-	syncMode: SyncMode;
-	remoteRevision: number;
-	manifest: readonly WorkspaceFileEntry[];
-	lastSyncedAt: string | null;
-	createdAt: string;
-	updatedAt: string;
-};
-
 export type WorkspaceSyncRecord = {
 	id: WorkspaceSyncId;
 	workspaceId: WorkspaceId;
@@ -172,59 +147,6 @@ export type WorkspaceSyncRecord = {
 	requestedBy: MemberId | null;
 	createdAt: string;
 	updatedAt: string;
-};
-
-export type RoomArtifactRowRecord = {
-	id: ArtifactId;
-	deliveryId: DeliveryId;
-	lineageKey: ArtifactName;
-	name: ArtifactName;
-	version: number;
-	parentArtifactId: ArtifactId | null;
-	mediaType: string;
-	bytes: number;
-	sha256: Sha256;
-	objectKey: string;
-	createdBy: MemberId;
-	runId: RunId | null;
-	workspaceId: WorkspaceId | null;
-	summary?: string;
-	createdAt: string;
-};
-
-export type ImageClaimStatus = "pending" | "staged" | "committed";
-
-export type ImageClaimRecord = {
-	id: ImageId;
-	deliveryId: DeliveryId;
-	uploaderId: MemberId;
-	name: string;
-	mediaType: ImageMediaType;
-	bytes: number;
-	objectKey: string;
-	status: ImageClaimStatus;
-	createdAt: string;
-	expiresAt: string | null;
-	messageId: MessageId | null;
-};
-
-export type ImageClaimInsert = {
-	id: ImageId;
-	deliveryId: DeliveryId;
-	uploaderId: MemberId;
-	name: string;
-	mediaType: ImageMediaType;
-	bytes: number;
-	objectKey: string;
-	status: ImageClaimStatus;
-	createdAt: string;
-	expiresAt: string | null;
-};
-
-export type RoomLease = {
-	holderId: string;
-	epoch: number;
-	expiresAt: string;
 };
 
 export type OutboxTopic = "room.events" | "run.queued";
@@ -250,487 +172,6 @@ export type OutboxRecord = {
 	payload: unknown;
 	createdAt: string;
 };
-
-export type DurableRunStatus =
-	| "queued"
-	| "leased"
-	| "waiting"
-	| "settling"
-	| "finished";
-
-export type DurableRunExpiryGuard =
-	| { kind: "lease"; at: string }
-	| { kind: "grace"; at: string }
-	| { kind: "settling"; at: string };
-
-export type DurableRunInsert = {
-	id: RunId;
-	deliveryId: DeliveryId;
-	agentId: MemberId;
-	triggerMessageId: MessageId;
-	queuedSeq?: number;
-	hostKind: "server" | "machine";
-	machineId: MachineId | null;
-	machineName: string | null;
-	runner: RunnerKind;
-	thinking?: Thinking;
-	nextBatch?: number;
-	stepCount?: number;
-	createdAt: string;
-};
-
-export type DurableRunRecord = {
-	id: RunId;
-	deliveryId: DeliveryId;
-	agentId: MemberId;
-	triggerMessageId: MessageId;
-	queuedSeq: number;
-	hostKind: "server" | "machine";
-	machineId: MachineId | null;
-	machineName: string | null;
-	runner: RunnerKind;
-	thinking: Thinking | undefined;
-	status: DurableRunStatus;
-	leaseHolder: string | null;
-	leaseEpoch: number;
-	leaseExpiresAt: string | null;
-	graceSince: string | null;
-	graceDeadline: string | null;
-	cancelRequested: boolean;
-	startedAt: string | null;
-	dispatchedAt: string | null;
-	reranPending: boolean;
-	seenContext: SharedContext | undefined;
-	job: MachineJob | undefined;
-	nextBatch: number;
-	stepCount: number;
-	createdAt: string;
-	updatedAt: string;
-};
-
-const SqlBoolean = z
-	.union([z.boolean(), z.literal(0), z.literal(1)])
-	.transform(Boolean);
-
-const parseJson = (text: string): unknown => JSON.parse(text);
-
-const safeParseJson = (text: string): unknown => {
-	try {
-		return JSON.parse(text);
-	} catch {
-		return undefined;
-	}
-};
-
-export const newOutboxId = () => `obx_${randomBytes(12).toString("hex")}`;
-
-export const UserRow = z
-	.object({
-		id: UserId,
-		email: Email,
-		display_name: DisplayName,
-		password_hash: z.string(),
-		is_admin: SqlBoolean,
-	})
-	.transform(
-		(row): Account => ({
-			user: {
-				id: row.id,
-				email: row.email,
-				displayName: row.display_name,
-				isAdmin: row.is_admin,
-			},
-			passwordHash: row.password_hash,
-		}),
-	);
-
-export const DeliveryRow = z
-	.object({
-		id: z.string(),
-		title: z.string(),
-		brief: z.string(),
-		owner_id: z.string(),
-		created_at: z.string(),
-		org_id: z.string(),
-	})
-	.transform((row) =>
-		DeliveryRecord.parse({
-			id: row.id,
-			title: row.title,
-			brief: row.brief,
-			ownerId: row.owner_id,
-			createdAt: row.created_at,
-			orgId: row.org_id,
-		}),
-	);
-
-export const OrgRow = z.object({
-	id: OrgId,
-	name: z.string(),
-	role: OrgRole,
-	capability: z.string().nullable(),
-});
-
-export const StandingRow = OrgRow.extend({ role: OrgRole.nullable() });
-
-export const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
-	rows: readonly Row[],
-) => {
-	const orgs = new Map<
-		OrgId,
-		Omit<Row, "capability"> & { capabilities: Capability[] }
-	>();
-	for (const row of rows) {
-		const { capability, ...org } = row;
-		const gathered = orgs.get(row.id) ?? { ...org, capabilities: [] };
-		orgs.set(row.id, gathered);
-		const known = Capability.safeParse(capability);
-		if (known.success) gathered.capabilities.push(known.data);
-	}
-	return [...orgs.values()];
-};
-
-export const knownCapabilities = (rows: readonly unknown[]) =>
-	rows.flatMap((row) => {
-		const known = z.object({ capability: Capability }).safeParse(row);
-		return known.success ? [known.data.capability] : [];
-	});
-
-export const OrgMemberRow = z
-	.object({
-		id: UserId,
-		display_name: DisplayName,
-		email: Email,
-		role: OrgRole,
-	})
-	.transform(
-		(row): OrgMemberRecord => ({
-			id: row.id,
-			displayName: row.display_name,
-			email: row.email,
-			role: row.role,
-		}),
-	);
-
-export const OrgInviteRow = z
-	.object({
-		token_hash: z.string(),
-		org_id: OrgId,
-		org_name: z.string(),
-		email: Email,
-		role: OrgRole,
-		created_by: UserId,
-		inviter_name: z.string(),
-		created_at: z.string(),
-		expires_at: z.string(),
-		accepted_at: z.string().nullable(),
-	})
-	.transform(
-		(row): OrgInvite => ({
-			tokenHash: row.token_hash,
-			orgId: row.org_id,
-			orgName: row.org_name,
-			email: row.email,
-			role: row.role,
-			createdBy: row.created_by,
-			inviterName: row.inviter_name,
-			createdAt: row.created_at,
-			expiresAt: row.expires_at,
-			acceptedAt: row.accepted_at,
-		}),
-	);
-
-export const InviteRow = z
-	.object({
-		token_hash: z.string(),
-		delivery_id: DeliveryId,
-		delivery_title: z.string(),
-		email: Email,
-		inviter_name: z.string(),
-		created_at: z.string(),
-		expires_at: z.string(),
-		accepted_at: z.string().nullable(),
-	})
-	.transform(
-		(row): Invite => ({
-			tokenHash: row.token_hash,
-			deliveryId: row.delivery_id,
-			deliveryTitle: row.delivery_title,
-			email: row.email,
-			inviterName: row.inviter_name,
-			createdAt: row.created_at,
-			expiresAt: row.expires_at,
-			acceptedAt: row.accepted_at,
-		}),
-	);
-
-export const MachineRow = z
-	.object({
-		id: MachineId,
-		owner_id: UserId,
-		name: z.string(),
-		created_at: z.string(),
-	})
-	.transform(
-		(row): MachineRecord => ({
-			id: row.id,
-			ownerId: row.owner_id,
-			name: row.name,
-			createdAt: row.created_at,
-		}),
-	);
-
-const ProgramsPayload = MachineProgramsReport.shape.programs;
-const MountsPayload = z.array(MachineMount);
-const WorkspaceManifestFiles = z.array(WorkspaceFileEntry);
-const WorkspaceSyncStatus = z.enum([
-	"pending",
-	"running",
-	"completed",
-	"failed",
-]);
-
-export const MachineStateRow = z
-	.object({
-		id: MachineId,
-		owner_id: UserId,
-		name: z.string(),
-		created_at: z.string(),
-		last_seen_at: z.string().nullable(),
-		connection_id: z.string().nullable(),
-		contract_version: z.string().nullable(),
-		programs_json: z.string().nullable(),
-		mounts_json: z.string().nullable(),
-		grace_until: z.string().nullable(),
-		intentional_stop: SqlBoolean,
-		hurry: SqlBoolean,
-	})
-	.transform(
-		(row): MachineStateRecord => ({
-			id: row.id,
-			ownerId: row.owner_id,
-			name: row.name,
-			createdAt: row.created_at,
-			lastSeenAt: row.last_seen_at,
-			connectionId:
-				row.connection_id === null
-					? null
-					: (MachineConnectionId.safeParse(row.connection_id).data ?? null),
-			contractVersion: row.contract_version,
-			programs:
-				row.programs_json === null
-					? null
-					: (ProgramsPayload.safeParse(parseJson(row.programs_json)).data ??
-						null),
-			mounts:
-				row.mounts_json === null
-					? []
-					: (MountsPayload.safeParse(safeParseJson(row.mounts_json)).data ??
-						[]),
-			graceUntil: row.grace_until,
-			intentionalStop: row.intentional_stop,
-			hurry: row.hurry,
-		}),
-	);
-
-export const WorkspaceRow = z
-	.object({
-		id: WorkspaceId,
-		delivery_id: DeliveryId,
-		member_id: MemberId,
-		host_kind: z.enum(["server", "machine"]),
-		machine_id: z.string().nullable(),
-		backing_kind: z.enum(["remote-desk", "host-mount"]),
-		mount_name: z.string().nullable(),
-		sync_mode: SyncMode,
-		remote_revision: z.number().int().nonnegative(),
-		manifest_json: z.string(),
-		last_synced_at: z.string().nullable(),
-		created_at: z.string(),
-		updated_at: z.string(),
-	})
-	.transform((row): WorkspaceRecord => {
-		const backing: WorkspaceBacking =
-			row.backing_kind === "host-mount"
-				? { kind: "host-mount", mountName: MountName.parse(row.mount_name) }
-				: { kind: "remote-desk" };
-		return {
-			id: row.id,
-			deliveryId: row.delivery_id,
-			memberId: row.member_id,
-			hostKind: row.host_kind,
-			machineId:
-				row.machine_id === null ? null : MachineId.parse(row.machine_id),
-			backing,
-			syncMode: row.sync_mode,
-			remoteRevision: row.remote_revision,
-			manifest: WorkspaceManifestFiles.parse(parseJson(row.manifest_json)),
-			lastSyncedAt: row.last_synced_at,
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		};
-	});
-
-export const WorkspaceSyncRow = z
-	.object({
-		id: WorkspaceSyncId,
-		workspace_id: WorkspaceId,
-		delivery_id: DeliveryId,
-		machine_id: z.string().nullable(),
-		direction: SyncDirection,
-		status: WorkspaceSyncStatus,
-		claim_owner: z.string().nullable(),
-		claim_epoch: z.number().int().nonnegative(),
-		error_text: z.string().nullable(),
-		requested_by: z.string().nullable(),
-		created_at: z.string(),
-		updated_at: z.string(),
-	})
-	.transform(
-		(row): WorkspaceSyncRecord => ({
-			id: row.id,
-			workspaceId: row.workspace_id,
-			deliveryId: row.delivery_id,
-			machineId:
-				row.machine_id === null ? null : MachineId.parse(row.machine_id),
-			direction: row.direction,
-			status: row.status,
-			claimOwner: row.claim_owner,
-			claimEpoch: row.claim_epoch,
-			errorText: row.error_text,
-			requestedBy:
-				row.requested_by === null ? null : MemberId.parse(row.requested_by),
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		}),
-	);
-
-export const RoomArtifactRow = z
-	.object({
-		id: ArtifactId,
-		delivery_id: DeliveryId,
-		lineage_key: ArtifactName,
-		name: ArtifactName,
-		version: z.number().int().positive(),
-		parent_artifact_id: z.string().nullable(),
-		media_type: z.string(),
-		bytes: z.number().int().nonnegative(),
-		sha256: Sha256,
-		object_key: z.string(),
-		created_by: MemberId,
-		run_id: z.string().nullable(),
-		workspace_id: z.string().nullable(),
-		summary: z.string().nullable(),
-		created_at: z.string(),
-	})
-	.transform(
-		(row): RoomArtifactRowRecord => ({
-			id: row.id,
-			deliveryId: row.delivery_id,
-			lineageKey: row.lineage_key,
-			name: row.name,
-			version: row.version,
-			parentArtifactId:
-				row.parent_artifact_id === null
-					? null
-					: ArtifactId.parse(row.parent_artifact_id),
-			mediaType: row.media_type,
-			bytes: row.bytes,
-			sha256: row.sha256,
-			objectKey: row.object_key,
-			createdBy: row.created_by,
-			runId: row.run_id === null ? null : RunId.parse(row.run_id),
-			workspaceId:
-				row.workspace_id === null ? null : WorkspaceId.parse(row.workspace_id),
-			...(row.summary === null ? {} : { summary: row.summary }),
-			createdAt: row.created_at,
-		}),
-	);
-
-export const RoomMemberRow = z
-	.object({
-		member_id: MemberId,
-		kind: z.enum(["human", "agent"]),
-		user_id: z.string().nullable(),
-		handle: Handle,
-		display_name: z.string(),
-		role: z.string().nullable(),
-		agent_json: z.string().nullable(),
-	})
-	.transform((row): Member => {
-		if (row.kind === "human") {
-			return {
-				id: row.member_id,
-				kind: "human",
-				userId: UserId.parse(row.user_id),
-				handle: row.handle,
-				displayName: row.display_name,
-				role: Role.parse(row.role),
-			};
-		}
-		return {
-			id: row.member_id,
-			kind: "agent",
-			handle: row.handle,
-			displayName: row.display_name,
-			agent: AgentConfig.parse(parseJson(row.agent_json ?? "null")),
-		};
-	});
-
-export const ImageClaimRow = z
-	.object({
-		id: ImageId,
-		delivery_id: DeliveryId,
-		uploader_id: MemberId,
-		name: z.string(),
-		media_type: ImageMediaType,
-		bytes: z.number(),
-		object_key: z.string(),
-		status: z.enum(["pending", "staged", "committed"]),
-		created_at: z.string(),
-		expires_at: z.string().nullable(),
-		message_id: z.string().nullable(),
-	})
-	.transform(
-		(row): ImageClaimRecord => ({
-			id: row.id,
-			deliveryId: row.delivery_id,
-			uploaderId: row.uploader_id,
-			name: row.name,
-			mediaType: row.media_type,
-			bytes: row.bytes,
-			objectKey: row.object_key,
-			status: row.status,
-			createdAt: row.created_at,
-			expiresAt: row.expires_at,
-			messageId:
-				row.message_id === null ? null : MessageId.parse(row.message_id),
-		}),
-	);
-
-export const LeaseRow = z
-	.object({
-		holder_id: z.string(),
-		epoch: z.number(),
-		expires_at: z.string(),
-	})
-	.transform(
-		(row): RoomLease => ({
-			holderId: row.holder_id,
-			epoch: row.epoch,
-			expiresAt: row.expires_at,
-		}),
-	);
-
-export const SnapshotRow = z
-	.object({
-		seq: z.number(),
-		state_json: z.string(),
-	})
-	.transform((row) => ({
-		seq: row.seq,
-		state: deserializeRoomState(row.state_json),
-	}));
 
 const OutboxRow = z
 	.object({
@@ -762,98 +203,6 @@ const OutboxRow = z
 		}),
 	);
 
-export const DurableRunRow = z
-	.object({
-		id: RunId,
-		delivery_id: DeliveryId,
-		agent_id: MemberId,
-		trigger_message_id: MessageId,
-		queued_seq: z.number(),
-		host_kind: z.enum(["server", "machine"]),
-		machine_id: z.string().nullable(),
-		machine_name: z.string().nullable(),
-		runner: z.enum(runnerOrder),
-		thinking_json: z.string().nullable(),
-		status: z.enum(["queued", "leased", "waiting", "settling", "finished"]),
-		lease_holder: z.string().nullable(),
-		lease_epoch: z.number(),
-		lease_expires_at: z.string().nullable(),
-		grace_since: z.string().nullable(),
-		grace_deadline: z.string().nullable(),
-		cancel_requested: SqlBoolean,
-		started_at: z.string().nullable(),
-		dispatched_at: z.string().nullable(),
-		reran_pending: SqlBoolean,
-		seen_context_json: z.string().nullable(),
-		job_json: z.string().nullable(),
-		next_batch: z.number(),
-		step_count: z.number(),
-		created_at: z.string(),
-		updated_at: z.string(),
-	})
-	.transform(
-		(row): DurableRunRecord => ({
-			id: row.id,
-			deliveryId: row.delivery_id,
-			agentId: row.agent_id,
-			triggerMessageId: row.trigger_message_id,
-			queuedSeq: row.queued_seq,
-			hostKind: row.host_kind,
-			machineId:
-				row.machine_id === null ? null : MachineId.parse(row.machine_id),
-			machineName: row.machine_name,
-			runner: row.runner,
-			thinking:
-				row.thinking_json === null
-					? undefined
-					: Thinking.parse(parseJson(row.thinking_json)),
-			status: row.status,
-			leaseHolder: row.lease_holder,
-			leaseEpoch: row.lease_epoch,
-			leaseExpiresAt: row.lease_expires_at,
-			graceSince: row.grace_since,
-			graceDeadline: row.grace_deadline,
-			cancelRequested: row.cancel_requested,
-			startedAt: row.started_at,
-			dispatchedAt: row.dispatched_at,
-			reranPending: row.reran_pending,
-			seenContext:
-				row.seen_context_json === null
-					? undefined
-					: deserializeContext(row.seen_context_json),
-			job:
-				row.job_json === null
-					? undefined
-					: MachineJob.parse(parseJson(row.job_json)),
-			nextBatch: row.next_batch,
-			stepCount: row.step_count,
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		}),
-	);
-
-export const EventRow = z
-	.object({
-		delivery_id: z.string(),
-		seq: z.number(),
-		at: z.string(),
-		payload: z.string(),
-	})
-	.transform(
-		(row): TimelineEvent => ({
-			...EventEnvelope.parse({
-				deliveryId: row.delivery_id,
-				seq: row.seq,
-				at: row.at,
-			}),
-			...readStoredEvent(parseJson(row.payload)),
-		}),
-	);
-
-export const TokenHashRow = z.object({ token_hash: z.string() });
-export const CountRow = z.object({ count: z.number() });
-export const IdRow = z.object({ id: z.string() });
-
 export class DatabaseInUseError extends Error {
 	override name = "DatabaseInUseError";
 	readonly database: string;
@@ -881,31 +230,6 @@ export class StaleRoomLeaseError extends Error {
 type Session = {
 	tokenHash: string;
 	userId: UserId;
-	createdAt: string;
-	expiresAt: string;
-};
-
-export type ClientMessageKey = {
-	deliveryId: DeliveryId;
-	authorId: MemberId;
-	clientMessageId: ClientMessageId;
-};
-
-type InviteInsert = {
-	tokenHash: string;
-	deliveryId: DeliveryId;
-	email: Email;
-	createdBy: UserId;
-	createdAt: string;
-	expiresAt: string;
-};
-
-type OrgInviteInsert = {
-	tokenHash: string;
-	orgId: OrgId;
-	email: Email;
-	role: OrgRole;
-	createdBy: UserId;
 	createdAt: string;
 	expiresAt: string;
 };
@@ -1385,52 +709,6 @@ export type Store = {
 	latestRoomArtifacts(deliveryId: DeliveryId): Promise<RoomArtifactRowRecord[]>;
 	close(): Promise<void>;
 };
-
-export const userColumns =
-	"users.id, users.email, users.display_name, users.password_hash, users.is_admin";
-
-export const deliveryColumns =
-	"d.id, d.title, d.brief, d.owner_id, d.created_at, d.org_id";
-
-export const machineStateColumns =
-	"id, owner_id, name, created_at, last_seen_at, connection_id, contract_version, programs_json, mounts_json, grace_until, intentional_stop, hurry";
-
-export const workspaceColumns =
-	"id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name, sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at";
-
-export const workspaceSyncColumns =
-	"id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at";
-
-export const roomArtifactColumns =
-	"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at";
-
-export const durableRunColumns =
-	"id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name, runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at, grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, seen_context_json, job_json, next_batch, step_count, created_at, updated_at";
-
-export const completingLeaseExpired = (
-	objectKey: string,
-	deliveryId: DeliveryId,
-	imageId: ImageId,
-	nowMs: number,
-): boolean => {
-	const prefix = `staging/${deliveryId}/completing_`;
-	if (!objectKey.startsWith(prefix)) return false;
-	const rest = objectKey.slice(prefix.length);
-	if (rest === imageId) return true;
-	const sepIdx = rest.indexOf("_");
-	if (sepIdx <= 0) return false;
-	const untilMs = Number(rest.slice(0, sepIdx));
-	const suffixId = rest.slice(sepIdx + 1);
-	return suffixId === imageId && Number.isFinite(untilMs) && untilMs <= nowMs;
-};
-
-export const OutboxRunMetadata = z.object({
-	run: z.object({
-		id: RunId,
-		agentId: MemberId,
-	}),
-	queuedSeq: z.number().int().nonnegative().optional(),
-});
 
 export type Sql = {
 	query(

@@ -77,12 +77,7 @@ import {
 	parseSyncDirective,
 } from "../../../runtime/workspace.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
-import type {
-	DurableRunExpiryGuard,
-	DurableRunRecord,
-	MachineStateRecord,
-	WorkspaceSyncRecord,
-} from "../../store.ts";
+import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
 import { finishRun, type RunEnd } from "../rooms/index.ts";
@@ -97,6 +92,7 @@ import {
 } from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
+import type { DurableRunExpiryGuard, DurableRunRecord } from "./rows.ts";
 import type { RunsStore } from "./store.ts";
 
 const maxStepsPerRun = 2000;

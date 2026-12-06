@@ -11,15 +11,16 @@ import {
 	RunId,
 } from "../../../../packages/contract/src/ids.ts";
 import { serializeContext } from "../../room-snapshot.ts";
-import type { DurableRunRecord, Store, StoreSql } from "../../store.ts";
+import type { Store, StoreSql } from "../../store.ts";
+import type { WorkspacesStore } from "../workspaces/index.ts";
+import type { DurableRunRecord } from "./rows.ts";
 import {
 	DurableRunRow,
 	durableRunColumns,
 	MachineRow,
 	MachineStateRow,
 	machineStateColumns,
-} from "../../store.ts";
-import type { WorkspacesStore } from "../workspaces/index.ts";
+} from "./rows.ts";
 
 // The store methods the runs module calls, and the workspaces port, since
 // runs hands its store to the workspaces module.
