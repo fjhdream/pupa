@@ -8,7 +8,13 @@
 // every tracked text file are replaced. Run it again after it has run and it
 // changes nothing. Format afterwards with `pnpm format`.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { join, posix } from "node:path";
 import { moduleOf } from "./import-graph.ts";
 
@@ -103,9 +109,15 @@ export const moveFiles = (
 		else if (!existsSync(join(root, to)))
 			problems.push(`${from}: no such file`);
 	}
+	// Symlinks stay as they are; the files they point at are tracked too.
 	const tracked = git(root, "ls-files")
 		.split("\n")
-		.filter((path) => path !== "" && existsSync(join(root, path)));
+		.filter(
+			(path) =>
+				path !== "" &&
+				existsSync(join(root, path)) &&
+				lstatSync(join(root, path)).isFile(),
+		);
 	const files = new Set(tracked);
 	const dirs = new Set(
 		tracked.flatMap((path) =>
