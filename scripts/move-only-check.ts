@@ -63,7 +63,11 @@ const shapeOf = (
 			: `<${next}>`;
 	};
 	const bindings: string[] = [];
-	const js = file.endsWith(".ts") ? stripTypeScriptTypes(source) : source;
+	// Comments on lines of their own do not run. Comments after code stay,
+	// since telling them from `//` inside a string needs a parser.
+	const js = (
+		file.endsWith(".ts") ? stripTypeScriptTypes(source) : source
+	).replace(/^[ \t]*(\/\/[^\n]*|\/\*[\s\S]*?\*\/)[ \t]*$/gm, "");
 	const rest = js
 		.replace(
 			wholeStatement,

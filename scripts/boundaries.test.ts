@@ -144,8 +144,9 @@ const longFiles: Record<string, number> = {
 // Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {};
 
-// Import declarations do not count: moving a file lengthens its paths and
-// the formatter wraps them, which should not push a file over its limit.
+// Import declarations do not count toward either limit: moving a file
+// lengthens its paths and the formatter wraps them, which should not push a
+// file or a module over its limit.
 const importDeclaration =
 	/^(import|export)\s[^;]*?\bfrom\s*["'][^"']+["'];?[ \t]*\r?\n/gm;
 
@@ -184,7 +185,8 @@ test("modules stay small enough for an agent to hold whole", () => {
 		const path = toRepoPath(file);
 		const module = moduleOf(path);
 		if (module === undefined || /\.test\.tsx?$/.test(path)) continue;
-		bytes.set(module, (bytes.get(module) ?? 0) + readFileSync(file).length);
+		const code = readFileSync(file, "utf8").replace(importDeclaration, "");
+		bytes.set(module, (bytes.get(module) ?? 0) + Buffer.byteLength(code));
 	}
 	const found: string[] = [];
 	for (const [module, size] of bytes) {
