@@ -38,42 +38,47 @@ jobs:
           - name: server-1
             os: ubuntu-latest
             side: server
-            shard: 1/8
+            shard: 1/9
             run: pnpm test:server
           - name: server-2
             os: ubuntu-latest
             side: server
-            shard: 2/8
+            shard: 2/9
             run: pnpm check:server
           - name: server-3
             os: ubuntu-latest
             side: server
-            shard: 3/8
+            shard: 3/9
             run: pnpm test:server
           - name: server-4
             os: ubuntu-latest
             side: server
-            shard: 4/8
+            shard: 4/9
             run: pnpm test:server
           - name: server-5
             os: ubuntu-latest
             side: server
-            shard: 5/8
+            shard: 5/9
             run: pnpm test:server
           - name: server-6
             os: ubuntu-latest
             side: server
-            shard: 6/8
+            shard: 6/9
             run: pnpm test:server
           - name: server-7
             os: ubuntu-latest
             side: server
-            shard: 7/8
+            shard: 7/9
             run: pnpm test:server
           - name: server-8
             os: ubuntu-latest
             side: server
-            shard: 8/8
+            shard: 8/9
+            run: pnpm test:server
+          - name: server-9
+            os: ubuntu-latest
+            side: server
+            shard: 9/9
             run: pnpm test:server
           - name: e2e-1
             os: ubuntu-latest
@@ -152,12 +157,7 @@ jobs:
       - id: pnpm
         if: steps.needed.outputs.run == 'true'
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            /opt/google/chrome/chrome --version &
-            ci_chrome_prefetch_pid=$!
-          fi
           npm install --global --prefix "$RUNNER_TEMP/pupa-pnpm" pnpm@10.30.2 --no-audit --no-fund
-          if [ -n "${ci_chrome_prefetch_pid:-}" ]; then wait "$ci_chrome_prefetch_pid"; fi
           export PATH="$RUNNER_TEMP/pupa-pnpm/bin:$PATH"
           export PNPM_HOME="$HOME/setup-pnpm/node_modules/.bin"
           echo "$RUNNER_TEMP/pupa-pnpm/bin" >> "$GITHUB_PATH"
@@ -181,7 +181,6 @@ jobs:
           }
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-          DEBUG: ${{ startsWith(matrix.name, 'e2e-') && 'pw:browser,pw:test' || '' }}
           PUPA_TEST_SHARD: ${{ matrix.shard }}
           PUPA_E2E_SHARD: ${{ matrix.e2eShard }}
           SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
