@@ -51,6 +51,7 @@ export const syncCommit = "7b611b652a5fc54da9bad8b917e7027455ba7015";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/store.ts",
+	"src/server/modules/runs/store.ts",
 	"src/server/modules/rooms/room.ts",
 	"src/server/modules/rooms/rooms.ts",
 	"src/server/app.ts",
@@ -177,7 +178,7 @@ type TraceStep = {
 const usage = `Usage: node .claude/skills/verify-machine-hub/scripts/check-machine-hub.ts [--only <Invariant>] [--json] [--help]
 
 Checks Pupa's DurableRunCoordinator remote-machine concurrency invariants
-(src/server/modules/runs/durable-runs.ts + src/server/store.ts):
+(src/server/modules/runs/durable-runs.ts + src/server/modules/runs/store.ts):
   1. Checks git diff from sync commit ${syncCommit.slice(0, 7)} on covered files.
   2. Model-checks DurableRunCoordinator.tla with pinned TLC 1.7.4 across all 6 invariants.
   3. Replays every TLC counterexample and curated regression traces directly against
@@ -2254,7 +2255,7 @@ const main = async () => {
 			report.classification === "pass"
 				? "PASS"
 				: report.classification === "real_bug"
-					? "FAIL [REAL BUG - reproduced on src/server/modules/runs/durable-runs.ts + src/server/store.ts]"
+					? "FAIL [REAL BUG - reproduced on src/server/modules/runs/durable-runs.ts + src/server/modules/runs/store.ts]"
 					: report.classification === "model_drift"
 						? "FAIL [MODEL DRIFT - TLC failed, real code passed; update DurableRunCoordinator.tla]"
 						: "FAIL [CODE REGRESSION - real code failed, DurableRunCoordinator.tla not yet updated]";

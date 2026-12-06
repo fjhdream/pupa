@@ -143,6 +143,7 @@ const longFiles: Record<string, number> = {
 	"src/server/distributed-regressions.test.ts": 5433,
 	"src/server/distributed.test.ts": 872,
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 1333,
+	"src/server/modules/runs/store.ts": 1183,
 	"src/server/modules/runs/durable-runs.ts": 3983,
 	"src/server/modules/runs/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
@@ -153,14 +154,14 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
-	"src/server/store.ts": 4172,
+	"src/server/store.ts": 1992,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
 
 // Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 175030,
+	"src/server/modules/runs": 208400,
 };
 
 // Import declarations do not count toward either limit: moving a file
@@ -260,6 +261,7 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/accounts": ["org_members"],
 	"src/server/modules/images": ["durable_runs"],
 	"src/server/modules/orgs": ["users"],
+	"src/server/modules/runs": ["workspace_syncs", "workspaces"],
 	"src/server/modules/workspaces": ["durable_runs"],
 };
 
