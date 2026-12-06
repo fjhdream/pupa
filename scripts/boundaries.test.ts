@@ -154,7 +154,7 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
-	"src/server/store.ts": 1992,
+	"src/server/store.ts": 1581,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
@@ -261,6 +261,12 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/accounts": ["org_members"],
 	"src/server/modules/images": ["durable_runs"],
 	"src/server/modules/orgs": ["users"],
+	"src/server/modules/rooms": [
+		"durable_runs",
+		"image_claims",
+		"room_image_refs",
+		"users",
+	],
 	"src/server/modules/runs": ["workspace_syncs", "workspaces"],
 	"src/server/modules/workspaces": ["durable_runs"],
 };
