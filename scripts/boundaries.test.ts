@@ -260,6 +260,7 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/accounts": ["org_members"],
 	"src/server/modules/images": ["durable_runs"],
 	"src/server/modules/orgs": ["users"],
+	"src/server/modules/workspaces": ["durable_runs"],
 };
 
 const sqlIn = (source: string) =>
