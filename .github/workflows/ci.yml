@@ -38,37 +38,42 @@ jobs:
           - name: server-1
             os: ubuntu-latest
             side: server
-            shard: 1/7
+            shard: 1/8
             run: pnpm test:server
           - name: server-2
             os: ubuntu-latest
             side: server
-            shard: 2/7
+            shard: 2/8
             run: pnpm check:server
           - name: server-3
             os: ubuntu-latest
             side: server
-            shard: 3/7
+            shard: 3/8
             run: pnpm test:server
           - name: server-4
             os: ubuntu-latest
             side: server
-            shard: 4/7
+            shard: 4/8
             run: pnpm test:server
           - name: server-5
             os: ubuntu-latest
             side: server
-            shard: 5/7
+            shard: 5/8
             run: pnpm test:server
           - name: server-6
             os: ubuntu-latest
             side: server
-            shard: 6/7
+            shard: 6/8
             run: pnpm test:server
           - name: server-7
             os: ubuntu-latest
             side: server
-            shard: 7/7
+            shard: 7/8
+            run: pnpm test:server
+          - name: server-8
+            os: ubuntu-latest
+            side: server
+            shard: 8/8
             run: pnpm test:server
           - name: e2e-1
             os: ubuntu-latest
@@ -171,7 +176,6 @@ jobs:
           }
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-          DEBUG: ${{ startsWith(matrix.name, 'e2e-') && 'pw:browser,pw:test' || '' }}
           PUPA_TEST_SHARD: ${{ matrix.shard }}
           PUPA_E2E_SHARD: ${{ matrix.e2eShard }}
           SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
