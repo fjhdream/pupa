@@ -53,8 +53,8 @@ import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { type AppOptions, createApp, type Limits } from "./app.ts";
-import { createPasswords, type Passwords } from "./auth.ts";
 import type { ServerMode } from "./mode.ts";
+import { createPasswords, type Passwords } from "./modules/accounts/index.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];

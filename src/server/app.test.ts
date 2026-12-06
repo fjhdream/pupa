@@ -11,7 +11,7 @@ import {
 	createScriptedRunner,
 	defaultScript,
 } from "../runtime/runners/scripted.ts";
-import { newToken } from "./auth.ts";
+import { newToken } from "./modules/accounts/auth.ts";
 import { DatabaseInUseError } from "./store.ts";
 import { cloneDatabase, createTestDatabase } from "./test-postgres.ts";
 import {

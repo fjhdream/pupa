@@ -1,5 +1,5 @@
 // One page's room feed, read the way Chrome's EventSource and
-// web/src/room-feed.ts read it. A dropped stream reconnects after the
+// web/src/features/rooms/room-feed.ts read it. A dropped stream reconnects after the
 // browser's reconnection time and sends Last-Event-ID. A refused stream
 // (an HTTP error) closes, and the page opens a new one after 0.5 s, 1 s,
 // 2 s … 8 s with ?after=<last seq>.

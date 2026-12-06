@@ -13,32 +13,34 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useDocumentTitle } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
-import { MenuIcon, PlusIcon } from "./icons.tsx";
-import { readLastOrg, rememberOrg } from "./last-org.ts";
-import { MachinesDialog } from "./MachinesDialog.tsx";
-import { useOffers } from "./mode.ts";
-import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
-import { NewOrgDialog } from "./NewOrgDialog.tsx";
-import { OrgMembersDialog } from "./OrgMembersDialog.tsx";
+import {
+	PasswordDialog,
+	UsersDialog,
+	useDocumentTitle,
+} from "./features/accounts/index.ts";
+import { MachinesDialog } from "./features/machines/index.ts";
 import {
 	callerIn,
 	currentOrg,
 	type DeliveryList,
 	type Directory,
 	isMember,
+	NewOrgDialog,
+	OrgMembersDialog,
 	type OrgPage,
 	orgOf,
 	orgPage,
-} from "./org-page.ts";
-import { PasswordDialog } from "./PasswordDialog.tsx";
+	readLastOrg,
+	rememberOrg,
+} from "./features/orgs/index.ts";
+import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
+import { MenuIcon, PlusIcon } from "./icons.tsx";
+import { useOffers } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
-import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
 import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
-import { UsersDialog } from "./UsersDialog.tsx";
 
 type MainView =
 	| { kind: "loading" }

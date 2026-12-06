@@ -13,8 +13,8 @@ import { MachineId, newId, UserId } from "../../packages/contract/src/ids.ts";
 import { MachineToken } from "../../packages/contract/src/machine-api.ts";
 import type { User } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
-import { hashToken, newToken } from "./auth.ts";
-import type { SessionKey } from "./sessions.ts";
+import type { SessionKey } from "./modules/accounts/index.ts";
+import { hashToken, newToken } from "./modules/accounts/index.ts";
 import type { MachineRecord, Store } from "./store.ts";
 
 const CredentialFile = z.object({

@@ -23,7 +23,7 @@ import {
 } from "../packages/contract/src/web-api.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
-import { serverWorkspaceRoot } from "../src/server/server-workspace.ts";
+import { serverWorkspaceRoot } from "../src/server/modules/workspaces/index.ts";
 import { startServer } from "../src/server/start.ts";
 import { DeliveryRecord } from "../src/server/store.ts";
 

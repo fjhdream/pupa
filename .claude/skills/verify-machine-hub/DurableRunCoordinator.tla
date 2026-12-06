@@ -29,10 +29,10 @@ VARIABLES
   rStarted,
   rDispatched,
   rReranPending,
-  \* Room timeline projection (src/server/room.ts, packages/contract/src/room.ts)
+  \* Room timeline projection (src/server/modules/rooms/room.ts, packages/contract/src/room.ts)
   roomStatus,
   roomOutcome,
-  \* Multi-gateway in-flight RPC continuation slots (await gaps in src/server/durable-runs.ts)
+  \* Multi-gateway in-flight RPC continuation slots (await gaps in src/server/modules/runs/durable-runs.ts)
   pullPhase,
   pullConn,
   pullEpoch,
@@ -128,7 +128,7 @@ ApplySettle(targetOutcome, epochArg, ifExpiredArg, reqUncancelled, reqNotReran, 
     /\ violation' = extraViol
     /\ UNCHANGED <<rStatus, rLeaseSet, rLeaseExpired, roomStatus, roomOutcome>>
 
-\* settleFailureOrAbort (src/server/durable-runs.ts:448-467):
+\* settleFailureOrAbort (src/server/modules/runs/durable-runs.ts:448-467):
 \* requires cancel_requested = false; if fenced by a concurrent cancel, settles as aborted.
 ApplyFailureOrAbort(targetOutcome, epochArg, ifExpiredArg) ==
   IF SettleEligible(epochArg, ifExpiredArg, TRUE, FALSE) THEN

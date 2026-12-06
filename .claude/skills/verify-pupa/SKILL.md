@@ -26,7 +26,7 @@ The server listens on `127.0.0.1` only. `launch`, `drive`, and `machine` drop ev
 Pick the mode by the claim you need to prove:
 
 - **scripted** runs `e2e/serve.ts`, answers every mention with the same four steps and the same reply, enables self-serve team sign-up (`orgSignup: true`), and shortens the machine disconnect grace window to 4 seconds. It spends no credits. Use it for the client, the timeline, people, teams, and run states.
-- **live** runs `src/server/main.ts` with real Claude Code in the delivery's workspace, keeps team sign-up closed (`orgSignup: false`), uses the 2-minute disconnect grace window, and spends the operator's credits. Use it when the change touches `src/runtime/runners/claude-code.ts` or `src/server/prompt.ts`, or when the claim is about what a real agent does. Choose `Haiku 5.5` in the add-agent dialog.
+- **live** runs `src/server/main.ts` with real Claude Code in the delivery's workspace, keeps team sign-up closed (`orgSignup: false`), uses the 2-minute disconnect grace window, and spends the operator's credits. Use it when the change touches `src/runtime/runners/claude-code.ts` or `src/server/modules/runs/prompt.ts`, or when the claim is about what a real agent does. Choose `Haiku 5.5` in the add-agent dialog.
 
 Each launch is a separate instance with its own port and data. When several run, pass `--run <id>` to every other command.
 

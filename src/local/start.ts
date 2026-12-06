@@ -5,8 +5,7 @@ import { DisplayName } from "../../packages/contract/src/web-api.ts";
 import { linkLocalMachine } from "../machine/link.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
-import { newToken } from "../server/auth.ts";
-import { entryUrl } from "../server/routes/session.ts";
+import { entryUrl, newToken } from "../server/modules/accounts/index.ts";
 import { startServer } from "../server/start.ts";
 
 export type LocalPupa = {

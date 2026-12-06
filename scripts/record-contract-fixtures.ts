@@ -28,8 +28,7 @@ import {
 	MountName,
 	Sha256,
 } from "../packages/contract/src/workspaces.ts";
-import { newToken } from "../src/server/auth.ts";
-import { entryUrl } from "../src/server/routes/session.ts";
+import { entryUrl, newToken } from "../src/server/modules/accounts/index.ts";
 import {
 	clientFor,
 	collect,

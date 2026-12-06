@@ -51,7 +51,7 @@ import {
 } from "../../packages/contract/src/workspaces.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
-import { hashToken, newToken } from "./auth.ts";
+import { hashToken, newToken } from "./modules/accounts/auth.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";

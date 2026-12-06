@@ -1,7 +1,7 @@
-import type { EntryKey } from "./auth.ts";
-import type { CoordinatorRole } from "./durable-runs.ts";
 import type { LocalComputerConfig } from "./local-computer.ts";
-import type { S3ObjectStoreOptions } from "./object-store.ts";
+import type { EntryKey } from "./modules/accounts/index.ts";
+import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
+import type { CoordinatorRole } from "./modules/runs/index.ts";
 
 export type ServerMode =
 	| {
