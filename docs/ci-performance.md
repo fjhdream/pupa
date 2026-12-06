@@ -1,6 +1,6 @@
 # CI 反馈延迟测量
 
-最新的 machine 独立进程组复测见 [后续报告](ci-machine-process-groups.md)。本页保留第一阶段的固定版本对照。
+最新复测见[均衡分片与准备阶段报告](ci-balanced-preparation.md)。[Machine 独立进程组报告](ci-machine-process-groups.md)保留第二阶段结果，本页保留第一阶段的固定版本对照。
 
 目标是在保留测试范围和结果可信度的前提下，将完整流水线 P50 降至基线的 20%。加速比按基线 P50 除以候选 P50 计算。
 
