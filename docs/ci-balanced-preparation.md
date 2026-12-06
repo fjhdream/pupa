@@ -10,28 +10,28 @@
 
 每侧五次，严格按基线、候选交替执行。同一时间只运行一条实验 CI。以下统计只使用冻结版本的首次尝试。失败不替换为额外成功样本，全部尝试的 runner 消耗均保留。
 
-| 指标 | 基线 | 候选 |
-| --- | --- | --- |
-| 成功数 / 首次尝试数 | 5 / 5 | 5 / 5 |
-| P50 / P95，秒 | 360 / 412 | 76 / 83 |
-| 最小 / 最大，秒 | 344 / 412 | 74 / 83 |
-| Linux runner 每次平均秒数 | 681.8 | 1046.2 |
+| 指标                            | 基线      | 候选        |
+| ------------------------------- | --------- | ----------- |
+| 成功数 / 首次尝试数             | 5 / 5     | 5 / 5       |
+| P50 / P95，秒                   | 360 / 412 | 76 / 83     |
+| 最小 / 最大，秒                 | 344 / 412 | 74 / 83     |
+| Linux runner 每次平均秒数       | 681.8     | 1046.2      |
 | Linux runner 每次 P50 / P95，秒 | 669 / 730 | 1050 / 1074 |
-| Linux runner 五次总秒数 | 3409 | 5231 |
-| macOS runner 每次平均秒数 | 86.6 | 121.6 |
-| macOS runner 每次 P50 / P95，秒 | 86 / 93 | 125 / 130 |
-| macOS runner 五次总秒数 | 433 | 608 |
-| 首次失败数 / 发生率 | 0 / 0% | 0 / 0% |
+| Linux runner 五次总秒数         | 3409      | 5231        |
+| macOS runner 每次平均秒数       | 86.6      | 121.6       |
+| macOS runner 每次 P50 / P95，秒 | 86 / 93   | 125 / 130   |
+| macOS runner 五次总秒数         | 433       | 608         |
+| 首次失败数 / 发生率             | 0 / 0%    | 0 / 0%      |
 
 P50 加速比按 `360 / 76` 计算。Linux 和 macOS 每次平均 runner 消耗分别增加 53.4% 和 40.4%；延迟下降来自更多并行任务，资源成本没有随之下降。
 
-| 组 | 基线链接、秒 | 候选链接、秒 |
-| --- | --- | --- |
-| 1 | [47654847314](https://github.com/H-AI-data/pupa/actions/runs/47654847314)、348 | [47655442827](https://github.com/H-AI-data/pupa/actions/runs/47655442827)、76 |
-| 2 | [47655615415](https://github.com/H-AI-data/pupa/actions/runs/47655615415)、360 | [47656237631](https://github.com/H-AI-data/pupa/actions/runs/47656237631)、74 |
-| 3 | [47656409936](https://github.com/H-AI-data/pupa/actions/runs/47656409936)、344 | [47656985457](https://github.com/H-AI-data/pupa/actions/runs/47656985457)、76 |
-| 4 | [47657162562](https://github.com/H-AI-data/pupa/actions/runs/47657162562)、412 | [47657857482](https://github.com/H-AI-data/pupa/actions/runs/47657857482)、78 |
-| 5 | [47658019975](https://github.com/H-AI-data/pupa/actions/runs/47658019975)、365 | [47658659606](https://github.com/H-AI-data/pupa/actions/runs/47658659606)、83 |
+| 组  | 基线链接、秒                                                                   | 候选链接、秒                                                                  |
+| --- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| 1   | [47654847314](https://github.com/H-AI-data/pupa/actions/runs/47654847314)、348 | [47655442827](https://github.com/H-AI-data/pupa/actions/runs/47655442827)、76 |
+| 2   | [47655615415](https://github.com/H-AI-data/pupa/actions/runs/47655615415)、360 | [47656237631](https://github.com/H-AI-data/pupa/actions/runs/47656237631)、74 |
+| 3   | [47656409936](https://github.com/H-AI-data/pupa/actions/runs/47656409936)、344 | [47656985457](https://github.com/H-AI-data/pupa/actions/runs/47656985457)、76 |
+| 4   | [47657162562](https://github.com/H-AI-data/pupa/actions/runs/47657162562)、412 | [47657857482](https://github.com/H-AI-data/pupa/actions/runs/47657857482)、78 |
+| 5   | [47658019975](https://github.com/H-AI-data/pupa/actions/runs/47658019975)、365 | [47658659606](https://github.com/H-AI-data/pupa/actions/runs/47658659606)、83 |
 
 P50 和 P95 使用最近秩法。每侧只有五个成功样本，P95 等于最大观测值，不能估计长期尾部。正式运行没有失败、超时或重跑；诊断失败另列于下文，没有从可靠性记录中删除。
 
@@ -49,16 +49,16 @@ runner 消耗是所有 job 的墙钟秒数之和，按操作系统分列，不�
 
 以下各列取一条真实 P50 代表运行，各阶段相加等于总时间。
 
-| 阶段，秒 | 基线代表运行 | 候选代表运行 |
-| --- | --- | --- |
+| 阶段，秒                | 基线代表运行         | 候选代表运行        |
+| ----------------------- | -------------------- | ------------------- |
 | 代表运行 / 最后完成 job | 47655615415 / server | 47655442827 / e2e-5 |
-| 排队与调度 | 6 | 5 |
-| 前置 scope | 8 | 0 |
-| 关键 job 准备 | 16 | 19 |
-| 关键 job Check | 325 | 44 |
-| 关键 job 收尾 | 2 | 4 |
-| done | 3 | 4 |
-| 整条流水线 | 360 | 76 |
+| 排队与调度              | 6                    | 5                   |
+| 前置 scope              | 8                    | 0                   |
+| 关键 job 准备           | 16                   | 19                  |
+| 关键 job Check          | 325                  | 44                  |
+| 关键 job 收尾           | 2                    | 4                   |
+| done                    | 3                    | 4                   |
+| 整条流水线              | 360                  | 76                  |
 
 ## 保留的改动
 
@@ -74,11 +74,11 @@ server 使用九个分片，E2E 使用八个分片，desktop 保持两个分片�
 
 `07e0e2d` 与冻结候选 `10b9673` 的唯一差异是失败时附加已有 local 子进程日志，并过滤包含 `entryUrl` 的启动凭证行。两者采用相同的执行配置，可靠性记录必须合并保留。
 
-| 同执行配置的远端记录 | 次数 | 失败数 |
-| --- | --- | --- |
-| 诊断 [47653506652](https://github.com/H-AI-data/pupa/actions/runs/47653506652) 和 [47654551921](https://github.com/H-AI-data/pupa/actions/runs/47654551921) | 2 | 1 |
-| 本轮正式候选 | 5 | 0 |
-| 合计 | 7 | 1 |
+| 同执行配置的远端记录                                                                                                                                        | 次数 | 失败数 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------ |
+| 诊断 [47653506652](https://github.com/H-AI-data/pupa/actions/runs/47653506652) 和 [47654551921](https://github.com/H-AI-data/pupa/actions/runs/47654551921) | 2    | 1      |
+| 本轮正式候选                                                                                                                                                | 5    | 0      |
+| 合计                                                                                                                                                        | 7    | 1      |
 
 正式候选的观测失败率为 0/5，同执行配置合计仍为 1/7，即 14.3%。这是少量样本中的未归因失败频率，不能认定为长期不稳定失败率，也不能据 0/5 宣称没有回归。
 
@@ -90,16 +90,16 @@ server 使用九个分片，E2E 使用八个分片，desktop 保持两个分片�
 
 以下八次试跑不并入正式延迟分布。不同版本和单次波动不能证明每一步的独立收益。所有原始运行均保留，包括失败和已撤回的预热实验。
 
-| 运行 | 配置或目的 | CI 秒数 | 结论 |
-| --- | --- | ---: | --- |
-| [47651420794](https://github.com/H-AI-data/pupa/actions/runs/47651420794) | 七个 server、八个 E2E，按时长分配 | 91 | 原有验证保留 |
-| [47651708509](https://github.com/H-AI-data/pupa/actions/runs/47651708509) | 并行 scope 判定和 pnpm 准备 | 82 | 原有验证保留 |
-| [47652064358](https://github.com/H-AI-data/pupa/actions/runs/47652064358) | Chrome 启动诊断 | 80 | 带 DEBUG，仅作诊断 |
-| [47652358385](https://github.com/H-AI-data/pupa/actions/runs/47652358385) | 八个 server | 78 | 原有验证保留 |
-| [47652662947](https://github.com/H-AI-data/pupa/actions/runs/47652662947) | 安装 pnpm 时预读完整 Chrome 文件 | 85 | 准备成本抵消收益，撤回 |
-| [47653151718](https://github.com/H-AI-data/pupa/actions/runs/47653151718) | 用 Chrome 版本命令预热 | 77 | 相对 78 秒未越过波动，撤回 |
-| [47653506652](https://github.com/H-AI-data/pupa/actions/runs/47653506652) | 九个 server | 91 | local 聊天失败，原因未明 |
-| [47654551921](https://github.com/H-AI-data/pupa/actions/runs/47654551921) | 增加失败日志附件 | 82 | 通过，未证明旧失败已解决 |
+| 运行                                                                      | 配置或目的                        | CI 秒数 | 结论                       |
+| ------------------------------------------------------------------------- | --------------------------------- | ------: | -------------------------- |
+| [47651420794](https://github.com/H-AI-data/pupa/actions/runs/47651420794) | 七个 server、八个 E2E，按时长分配 |      91 | 原有验证保留               |
+| [47651708509](https://github.com/H-AI-data/pupa/actions/runs/47651708509) | 并行 scope 判定和 pnpm 准备       |      82 | 原有验证保留               |
+| [47652064358](https://github.com/H-AI-data/pupa/actions/runs/47652064358) | Chrome 启动诊断                   |      80 | 带 DEBUG，仅作诊断         |
+| [47652358385](https://github.com/H-AI-data/pupa/actions/runs/47652358385) | 八个 server                       |      78 | 原有验证保留               |
+| [47652662947](https://github.com/H-AI-data/pupa/actions/runs/47652662947) | 安装 pnpm 时预读完整 Chrome 文件  |      85 | 准备成本抵消收益，撤回     |
+| [47653151718](https://github.com/H-AI-data/pupa/actions/runs/47653151718) | 用 Chrome 版本命令预热            |      77 | 相对 78 秒未越过波动，撤回 |
+| [47653506652](https://github.com/H-AI-data/pupa/actions/runs/47653506652) | 九个 server                       |      91 | local 聊天失败，原因未明   |
+| [47654551921](https://github.com/H-AI-data/pupa/actions/runs/47654551921) | 增加失败日志附件                  |      82 | 通过，未证明旧失败已解决   |
 
 八次诊断额外消耗 Linux 8257 runner 秒和 macOS 971 runner 秒。这是本轮实验成本，与正式表中的每次 CI 成本分开。
 
@@ -114,6 +114,8 @@ server 使用九个分片，E2E 使用八个分片，desktop 保持两个分片�
 下一步需要验证更稳定的预热 runner，或把浏览器准备与现有准备工作重叠，同时保留隔离、错误传播和完整计时。继续加 server 不能解决首次浏览器启动。desktop 若成为关键路径，再评估第三片的收益及额外 macOS 准备成本。上述资源和结构变化尚未测量，现有证据不支持某个硬件倍数即可保证 5×。
 
 ## 复现与历史
+
+PR 首轮验收 [47659157250](https://github.com/H-AI-data/pupa/actions/runs/47659157250) 因本文表格不符合 Biome 格式而失败，其余矩阵任务和独立 Perf 通过。修正仅涉及文档排版。该确定性格式失败单列于 PR 验收，不并入上述冻结版本的正式延迟或未归因测试失败率。
 
 原始日志、检查证明和失败 trace 位于本地 `.verify/ci-perf/balanced-preparation/`；分析 JSON 和 Python 辅助脚本是本地忽略产物。GitHub 运行链接提供远端证据。仓库内的测量脚本可以下载 API 记录并离线重算，逐用例验证范围可从对应运行日志核对。PR 只转移最终采用的改动，除报告外的文件与冻结候选逐文件一致。
 
