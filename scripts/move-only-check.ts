@@ -98,6 +98,11 @@ const shapeOf = (
 	};
 };
 
+// A longer path widens a Markdown table, and the formatter re-pads every
+// row of it, so padding and the width of a separator row do not count.
+const padless = (text: string) =>
+	text.replace(/[ \t]+/g, " ").replace(/-{3,}/g, "---");
+
 const firstDifference = (a: string, b: string) => {
 	let i = 0;
 	while (i < a.length && a[i] === b[i]) i += 1;
@@ -214,9 +219,10 @@ export const checkMoveOnly = (root: string, base: string) => {
 			const is = now.read(path);
 			if (was.includes("\0")) continue;
 			if (!isCode(path)) {
-				if (renamePaths(was, renames) !== is) {
+				const expected = padless(renamePaths(was, renames));
+				if (expected !== padless(is)) {
 					problems.push(
-						`${path}: changed beyond its renamed paths\n    ${firstDifference(renamePaths(was, renames), is)}`,
+						`${path}: changed beyond its renamed paths\n    ${firstDifference(expected, padless(is))}`,
 					);
 				}
 				continue;

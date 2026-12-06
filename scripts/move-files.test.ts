@@ -114,6 +114,21 @@ test("moving a file that already imports a module's index leaves the index alone
 	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
 });
 
+test("the move-only check accepts a Markdown table re-padded around a longer path", () => {
+	write(
+		"docs/table.md",
+		"| file | note |\n| ---- | ---- |\n| src/server/pictures.ts | x |\n",
+	);
+	run("add", "-A");
+	run("commit", "-qm", "table");
+	moveFiles(root, [[pictures, moved]]);
+	write(
+		"docs/table.md",
+		`| file${" ".repeat(35)} | note |\n| ${"-".repeat(39)} | ---- |\n| ${moved} | x    |\n`,
+	);
+	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
+});
+
 test("the move-only check accepts a change to types alone", () => {
 	write(
 		"src/server/app.ts",
