@@ -7,7 +7,7 @@ import {
 	RunId,
 	WorkspaceId,
 	WorkspaceSyncId,
-} from "../../../packages/contract/src/ids.ts";
+} from "../../../../../packages/contract/src/ids.ts";
 import {
 	CommitWorkspaceManifestRequest,
 	CompleteWorkspaceSyncRequest,
@@ -18,7 +18,7 @@ import {
 	machineRunEpochHeader,
 	type PublishedWorkspaceArtifact,
 	type UploadedWorkspaceBlob,
-} from "../../../packages/contract/src/machine-api.ts";
+} from "../../../../../packages/contract/src/machine-api.ts";
 import {
 	AcceptArtifactRequest,
 	type AcceptedArtifactResponse,
@@ -28,7 +28,7 @@ import {
 	type WorkspacePolicyResponse,
 	type WorkspaceSyncResponse,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
 import {
 	ArtifactName,
 	artifactLimits,
@@ -39,12 +39,12 @@ import {
 	cleanArtifactName,
 	Sha256,
 	type WorkspaceManifest,
-} from "../../../packages/contract/src/workspaces.ts";
+} from "../../../../../packages/contract/src/workspaces.ts";
 import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
-} from "../../runtime/workspace.ts";
-import type { EventStream } from "../event-stream.ts";
+} from "../../../../runtime/workspace.ts";
+import type { EventStream } from "../../../event-stream.ts";
 import {
 	fail,
 	mount,
@@ -53,17 +53,18 @@ import {
 	refuse,
 	unauthenticated,
 	withBody,
-} from "../http.ts";
-import type { Sessions } from "../modules/accounts/index.ts";
-import { hashToken } from "../modules/accounts/index.ts";
-import type { ObjectStore } from "../modules/images/index.ts";
-import type { Rooms } from "../modules/rooms/index.ts";
+} from "../../../http.ts";
+import type { MachineRecord, Store, WorkspaceRecord } from "../../../store.ts";
+import type { Sessions } from "../../accounts/index.ts";
+import { hashToken } from "../../accounts/index.ts";
+import type { ObjectStore } from "../../images/index.ts";
+import type { Rooms } from "../../rooms/index.ts";
 import {
 	acceptArtifact,
 	readSeatedIn,
 	seatedIn,
 	updateWorkspacePolicy,
-} from "../modules/rooms/index.ts";
+} from "../../rooms/index.ts";
 import {
 	artifactRowToJobInput,
 	publishOutboxAndPushServerWorkspace,
@@ -79,7 +80,6 @@ import {
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
 } from "../server-workspace.ts";
-import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 

@@ -53,7 +53,7 @@ import {
 	addMachineRoutes,
 	machineRoutes,
 } from "./modules/runs/routes/machines.ts";
-import { workspaceRoutes } from "./routes/workspaces.ts";
+import { workspaceRoutes } from "./modules/workspaces/routes/workspaces.ts";
 import {
 	type Database,
 	defaultOrgId,

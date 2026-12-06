@@ -77,15 +77,6 @@ import {
 	parseSyncDirective,
 } from "../../../runtime/workspace.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
-import {
-	artifactRowToJobInput,
-	ensureWorkspaceRecord,
-	publishOutboxAndPushServerWorkspace,
-	pullServerWorkspace,
-	serverWorkspaceRoot,
-	WorkspaceSyncAbortedError,
-	withServerWorkspaceLock,
-} from "../../server-workspace.ts";
 import type {
 	DurableRunExpiryGuard,
 	DurableRunRecord,
@@ -96,6 +87,15 @@ import type {
 import type { ObjectStore } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
 import { finishRun, type RunEnd } from "../rooms/index.ts";
+import {
+	artifactRowToJobInput,
+	ensureWorkspaceRecord,
+	publishOutboxAndPushServerWorkspace,
+	pullServerWorkspace,
+	serverWorkspaceRoot,
+	WorkspaceSyncAbortedError,
+	withServerWorkspaceLock,
+} from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
 

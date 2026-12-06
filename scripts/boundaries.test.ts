@@ -136,12 +136,12 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/images/object-store.ts": 1028,
 	"src/server/org-canary.test.ts": 1038,
 	"src/server/modules/rooms/routes/deliveries.ts": 1061,
-	"src/server/routes/workspaces.ts": 929,
+	"src/server/modules/workspaces/routes/workspaces.ts": 929,
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
-	"src/server/server-workspace.ts": 994,
+	"src/server/modules/workspaces/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 4172,
-	"src/server/workspaces.test.ts": 2395,
+	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 	"web/src/AddAgentPermissions.tsx": 1124,
 };
 

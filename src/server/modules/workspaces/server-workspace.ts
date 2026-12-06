@@ -13,7 +13,7 @@ import { z } from "zod";
 import type {
 	AgentMember,
 	EventBody,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import {
 	ArtifactId,
 	type DeliveryId,
@@ -22,8 +22,8 @@ import {
 	type RunId,
 	type WorkspaceId,
 	type WorkspaceSyncId,
-} from "../../packages/contract/src/ids.ts";
-import type { JobArtifactInput } from "../../packages/contract/src/machine-api.ts";
+} from "../../../../packages/contract/src/ids.ts";
+import type { JobArtifactInput } from "../../../../packages/contract/src/machine-api.ts";
 import {
 	ArtifactName,
 	artifactLimits,
@@ -31,7 +31,7 @@ import {
 	type RoomArtifact,
 	Sha256,
 	type WorkspaceFileEntry,
-} from "../../packages/contract/src/workspaces.ts";
+} from "../../../../packages/contract/src/workspaces.ts";
 import {
 	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
@@ -47,9 +47,13 @@ import {
 	WorkspaceMaterializationError,
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
-} from "../runtime/workspace.ts";
-import type { ObjectStore } from "./modules/images/index.ts";
-import type { RoomArtifactRowRecord, Store, WorkspaceRecord } from "./store.ts";
+} from "../../../runtime/workspace.ts";
+import type {
+	RoomArtifactRowRecord,
+	Store,
+	WorkspaceRecord,
+} from "../../store.ts";
+import type { ObjectStore } from "../images/index.ts";
 
 export class WorkspaceNotInitializedError extends Error {
 	override name = "WorkspaceNotInitializedError";

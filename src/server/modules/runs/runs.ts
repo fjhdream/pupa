@@ -43,11 +43,11 @@ import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
 } from "../../../runtime/workspace.ts";
-import { serverWorkspaceRoot } from "../../server-workspace.ts";
 import type { DeliveryRecord } from "../../store.ts";
 import { readImage } from "../images/index.ts";
 import type { EventBodies } from "../rooms/index.ts";
 import { finishRun, type RunEnd } from "../rooms/index.ts";
+import { serverWorkspaceRoot } from "../workspaces/index.ts";
 import {
 	type Adopted,
 	MachineDisconnectedError,

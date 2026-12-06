@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { newId } from "../../packages/contract/src/ids.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
 import {
 	JobArtifactList,
 	MachinePullResponse,
@@ -21,13 +21,16 @@ import {
 	machineRunEpochHeader,
 	PublishedWorkspaceArtifact,
 	UploadedWorkspaceBlob,
-} from "../../packages/contract/src/machine-api.ts";
-import { readyReport } from "../../packages/contract/src/programs.ts";
-import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
+import {
+	emptyRoom,
+	reduceRoom,
+} from "../../../../packages/contract/src/room.ts";
 import {
 	contractHeader,
 	contractVersion,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 import {
 	AcceptedArtifactResponse,
 	AddAgentResponse,
@@ -36,7 +39,7 @@ import {
 	UploadedArtifact,
 	WorkspacePolicyResponse,
 	WorkspaceSyncResponse,
-} from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	artifactNameHeader,
 	artifactRunHeader,
@@ -44,33 +47,15 @@ import {
 	MountName,
 	Sha256,
 	WorkspaceManifest,
-} from "../../packages/contract/src/workspaces.ts";
+} from "../../../../packages/contract/src/workspaces.ts";
 import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
-} from "../runtime/workspace.ts";
-import { createLocalEventStream } from "./event-stream.ts";
-import {
-	createDirectoryObjectStore,
-	type ObjectStore,
-} from "./modules/images/object-store.ts";
-import { openRooms } from "./modules/rooms/rooms.ts";
-import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
-import {
-	publishOutboxAndPushServerWorkspace,
-	publishRoomArtifact,
-	pullServerWorkspace,
-	serverWorkspaceRoot,
-	WorkspaceBlobUnavailableError,
-	WorkspaceFileChangedError,
-	WorkspaceManifestConflictError,
-	WorkspaceNotInitializedError,
-	WorkspaceSyncAbortedError,
-	WorkspaceUnsafeDestinationError,
-} from "./server-workspace.ts";
-import { defaultOrgId } from "./store.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
-import { createTestDatabase } from "./test-postgres.ts";
+} from "../../../runtime/workspace.ts";
+import { createLocalEventStream } from "../../event-stream.ts";
+import { defaultOrgId } from "../../store.ts";
+import { openSqliteStore } from "../../store-sqlite.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import {
 	addAgent,
 	createDelivery,
@@ -85,7 +70,25 @@ import {
 	setUpAdmin,
 	startPupa,
 	tempDir,
-} from "./testing.ts";
+} from "../../testing.ts";
+import {
+	createDirectoryObjectStore,
+	type ObjectStore,
+} from "../images/object-store.ts";
+import { openRooms } from "../rooms/rooms.ts";
+import { createDurableRunCoordinator } from "../runs/durable-runs.ts";
+import {
+	publishOutboxAndPushServerWorkspace,
+	publishRoomArtifact,
+	pullServerWorkspace,
+	serverWorkspaceRoot,
+	WorkspaceBlobUnavailableError,
+	WorkspaceFileChangedError,
+	WorkspaceManifestConflictError,
+	WorkspaceNotInitializedError,
+	WorkspaceSyncAbortedError,
+	WorkspaceUnsafeDestinationError,
+} from "./server-workspace.ts";
 
 const sha256Of = (bytes: Uint8Array): Sha256 =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));

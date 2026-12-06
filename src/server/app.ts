@@ -83,7 +83,7 @@ import {
 	type DurableRunCoordinator,
 	machineRoutes,
 } from "./modules/runs/index.ts";
-import { workspaceRoutes } from "./routes/workspaces.ts";
+import { workspaceRoutes } from "./modules/workspaces/index.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
