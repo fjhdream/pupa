@@ -129,15 +129,15 @@ const longFiles: Record<string, number> = {
 	"src/server/decisions.ts": 852,
 	"src/server/distributed-regressions.test.ts": 5433,
 	"src/server/distributed.test.ts": 872,
-	"src/server/durable-runs-formal-fixes.test.ts": 1333,
-	"src/server/durable-runs.ts": 3983,
-	"src/server/machines.test.ts": 1089,
+	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 1333,
+	"src/server/modules/runs/durable-runs.ts": 3983,
+	"src/server/modules/runs/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
 	"src/server/modules/images/object-store.ts": 1028,
 	"src/server/org-canary.test.ts": 1038,
 	"src/server/routes/deliveries.ts": 1061,
 	"src/server/routes/workspaces.ts": 929,
-	"src/server/run-scheduler.test.ts": 826,
+	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 4172,
@@ -146,7 +146,9 @@ const longFiles: Record<string, number> = {
 };
 
 // Modules that were already too large when they moved in, same rule.
-const largeModules: Record<string, number> = {};
+const largeModules: Record<string, number> = {
+	"src/server/modules/runs": 173425,
+};
 
 // Import declarations do not count toward either limit: moving a file
 // lengthens its paths and the formatter wraps them, which should not push a

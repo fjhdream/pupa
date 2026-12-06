@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import type { SharedContext } from "../../packages/contract/src/context.ts";
+import type { SharedContext } from "../../../../packages/contract/src/context.ts";
 import {
 	type AgentMember,
 	type EventBody,
@@ -10,7 +10,7 @@ import {
 	type RunnerKind,
 	type RunStep,
 	runnerOrder,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
 	type ImageId,
@@ -21,12 +21,12 @@ import {
 	newId,
 	RunId,
 	type WorkspaceId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	imageSentences,
 	imagesOf,
 	imagesSince,
-} from "../../packages/contract/src/images.ts";
+} from "../../../../packages/contract/src/images.ts";
 import {
 	inlineJobArtifactsLimit,
 	type MachineEvent,
@@ -40,48 +40,45 @@ import {
 	type MachineResultRequest,
 	type MachineStepsRequest,
 	type MachineSyncTask,
-} from "../../packages/contract/src/machine-api.ts";
-import { runPermissions } from "../../packages/contract/src/permissions.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../../../packages/contract/src/permissions.ts";
 import {
 	type Admission,
 	admissionOf,
 	checkingPrograms,
 	offlinePrograms,
 	programsFromReport,
-} from "../../packages/contract/src/programs.ts";
-import type { RoomState } from "../../packages/contract/src/room.ts";
-import { Thinking } from "../../packages/contract/src/thinking.ts";
+} from "../../../../packages/contract/src/programs.ts";
+import type { RoomState } from "../../../../packages/contract/src/room.ts";
+import { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import {
 	compareVersions,
 	unversioned,
 	type Version,
 	version,
 	versionOf,
-} from "../../packages/contract/src/version.ts";
-import type { MachinePrograms } from "../../packages/contract/src/web-api.ts";
-import { MessageSyncOverride } from "../../packages/contract/src/workspaces.ts";
-import type { Logger } from "../runtime/log.ts";
-import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
+} from "../../../../packages/contract/src/version.ts";
+import type { MachinePrograms } from "../../../../packages/contract/src/web-api.ts";
+import { MessageSyncOverride } from "../../../../packages/contract/src/workspaces.ts";
+import type { Logger } from "../../../runtime/log.ts";
+import { hidingWorkspace, type Runners } from "../../../runtime/runner.ts";
 import {
 	RunnerFailedError,
 	runnerFailureOf,
-} from "../runtime/runner-failure.ts";
+} from "../../../runtime/runner-failure.ts";
 import {
 	removeStagedImages,
 	stageImageFiles,
-} from "../runtime/staged-images.ts";
+} from "../../../runtime/staged-images.ts";
 import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
 	executionWorkspace,
 	parseSyncDirective,
-} from "../runtime/workspace.ts";
-import { finishRun, type RunEnd } from "./decisions.ts";
-import type { ControlSignal, EventStream } from "./event-stream.ts";
-import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
-import type { ObjectStore } from "./modules/images/index.ts";
-import { buildRunPrompt } from "./prompt.ts";
-import type { Rooms } from "./rooms.ts";
+} from "../../../runtime/workspace.ts";
+import { finishRun, type RunEnd } from "../../decisions.ts";
+import type { ControlSignal, EventStream } from "../../event-stream.ts";
+import type { Rooms } from "../../rooms.ts";
 import {
 	artifactRowToJobInput,
 	ensureWorkspaceRecord,
@@ -90,14 +87,17 @@ import {
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
 	withServerWorkspaceLock,
-} from "./server-workspace.ts";
+} from "../../server-workspace.ts";
 import type {
 	DurableRunExpiryGuard,
 	DurableRunRecord,
 	MachineStateRecord,
 	Store,
 	WorkspaceSyncRecord,
-} from "./store.ts";
+} from "../../store.ts";
+import type { ObjectStore } from "../images/index.ts";
+import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
+import { buildRunPrompt } from "./prompt.ts";
 
 const maxStepsPerRun = 2000;
 

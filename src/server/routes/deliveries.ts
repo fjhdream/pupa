@@ -52,7 +52,6 @@ import {
 } from "../../../packages/contract/src/web-api.ts";
 import type { Callers } from "../callers.ts";
 import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
-import type { DurableRunCoordinator } from "../durable-runs.ts";
 import type { EventStream } from "../event-stream.ts";
 import {
 	createStreamSlots,
@@ -74,6 +73,7 @@ import {
 	referencedImageIds,
 	removeImage,
 } from "../modules/images/index.ts";
+import type { DurableRunCoordinator } from "../modules/runs/index.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { SessionKey, Sessions } from "../sessions.ts";

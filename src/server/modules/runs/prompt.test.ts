@@ -6,21 +6,21 @@ import {
 	Handle,
 	type HumanMember,
 	type Message,
-} from "../../packages/contract/src/events.ts";
-import type { RunId } from "../../packages/contract/src/ids.ts";
-import { newId } from "../../packages/contract/src/ids.ts";
-import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
+} from "../../../../packages/contract/src/events.ts";
+import type { RunId } from "../../../../packages/contract/src/ids.ts";
+import { newId } from "../../../../packages/contract/src/ids.ts";
+import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
 import {
 	emptyRoom,
 	type RoomState,
 	reduceRoom,
-} from "../../packages/contract/src/room.ts";
-import type { Delivery } from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/room.ts";
+import type { Delivery } from "../../../../packages/contract/src/web-api.ts";
 import {
 	ArtifactName,
 	MountName,
 	Sha256,
-} from "../../packages/contract/src/workspaces.ts";
+} from "../../../../packages/contract/src/workspaces.ts";
 import { buildRunPrompt, digestNoteLimit, digestStepLimit } from "./prompt.ts";
 
 const ana: HumanMember = {

@@ -5,7 +5,7 @@ import {
 	MachineId,
 	newId,
 	RunId,
-} from "../../../packages/contract/src/ids.ts";
+} from "../../../../../packages/contract/src/ids.ts";
 import {
 	MachineHeartbeatRequest,
 	type MachineHeldClaim,
@@ -17,12 +17,12 @@ import {
 	MachineToken,
 	machineApi,
 	machineConnectionHeader,
-} from "../../../packages/contract/src/machine-api.ts";
-import { offlinePrograms } from "../../../packages/contract/src/programs.ts";
+} from "../../../../../packages/contract/src/machine-api.ts";
+import { offlinePrograms } from "../../../../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	versionOf,
-} from "../../../packages/contract/src/version.ts";
+} from "../../../../../packages/contract/src/version.ts";
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
@@ -30,10 +30,9 @@ import {
 	type Machine,
 	type MachineList,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
-import type { Logger } from "../../runtime/log.ts";
-import { hashToken, newToken } from "../auth.ts";
-import type { DurableRunCoordinator } from "../durable-runs.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../../../runtime/log.ts";
+import { hashToken, newToken } from "../../../auth.ts";
 import {
 	mount,
 	notFound,
@@ -41,12 +40,17 @@ import {
 	streamFrames,
 	unauthenticated,
 	withBody,
-} from "../http.ts";
-import type { LocalComputer } from "../local-computer.ts";
-import type { ObjectStore } from "../modules/images/index.ts";
-import { imageResponseHeaders, readImage } from "../modules/images/index.ts";
-import type { Sessions } from "../sessions.ts";
-import type { MachineRecord, MachineStateRecord, Store } from "../store.ts";
+} from "../../../http.ts";
+import type { LocalComputer } from "../../../local-computer.ts";
+import type { Sessions } from "../../../sessions.ts";
+import type {
+	MachineRecord,
+	MachineStateRecord,
+	Store,
+} from "../../../store.ts";
+import type { ObjectStore } from "../../images/index.ts";
+import { imageResponseHeaders, readImage } from "../../images/index.ts";
+import type { DurableRunCoordinator } from "../durable-runs.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 

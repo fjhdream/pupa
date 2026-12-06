@@ -1,19 +1,22 @@
-import type { SharedContext } from "../../packages/contract/src/context.ts";
+import type { SharedContext } from "../../../../packages/contract/src/context.ts";
 import type {
 	AgentMember,
 	Message,
 	RunStep,
-} from "../../packages/contract/src/events.ts";
-import type { MemberId, MessageId } from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/events.ts";
+import type {
+	MemberId,
+	MessageId,
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	latestArtifacts,
 	type RoomState,
 	type Run,
 	runsReadBy,
 	workspaceOfMember,
-} from "../../packages/contract/src/room.ts";
-import type { Delivery } from "../../packages/contract/src/web-api.ts";
-import { resolveArtifactStagingPaths } from "../runtime/workspace.ts";
+} from "../../../../packages/contract/src/room.ts";
+import type { Delivery } from "../../../../packages/contract/src/web-api.ts";
+import { resolveArtifactStagingPaths } from "../../../runtime/workspace.ts";
 
 const transcriptLength = 40;
 export const digestStepLimit = 30;

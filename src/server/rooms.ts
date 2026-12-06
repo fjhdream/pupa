@@ -16,7 +16,7 @@ import {
 	type Rejection,
 } from "./decisions.ts";
 import type { EventStream } from "./event-stream.ts";
-import { disconnectGraceMs } from "./machines.ts";
+import { disconnectGraceMs } from "./modules/runs/index.ts";
 import { openRoom, type Room } from "./room.ts";
 import {
 	type DeliveryRecord,

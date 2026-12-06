@@ -5,25 +5,28 @@ import type {
 	AgentMember,
 	HumanMember,
 	TimelineEvent,
-} from "../../packages/contract/src/events.ts";
-import { Handle } from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
+import { Handle } from "../../../../packages/contract/src/events.ts";
 import {
 	type MemberId,
 	newId,
 	type RunId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import type {
 	MachineEvent,
 	MachineJob,
-} from "../../packages/contract/src/machine-api.ts";
-import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
-import { readyReport } from "../../packages/contract/src/programs.ts";
-import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
-import { createLogger } from "../runtime/log.ts";
-import type { AgentRunner } from "../runtime/runner.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
+import {
+	emptyRoom,
+	reduceRoom,
+} from "../../../../packages/contract/src/room.ts";
+import { createLogger } from "../../../runtime/log.ts";
+import type { AgentRunner } from "../../../runtime/runner.ts";
+import { type DeliveryRecord, defaultOrgId } from "../../store.ts";
 import { createMachineHub, MachineDisconnectedError } from "./machines.ts";
 import { createRunScheduler, type RunTarget } from "./runs.ts";
-import { type DeliveryRecord, defaultOrgId } from "./store.ts";
 
 const log = createLogger(() => {});
 const noMachine = {

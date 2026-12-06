@@ -13,8 +13,8 @@ import {
 import type { Logger } from "../../runtime/log.ts";
 import type { Passwords } from "../auth.ts";
 import type { Callers } from "../callers.ts";
-import type { DurableRunCoordinator } from "../durable-runs.ts";
 import { type Gate, gateAgainAfter, mount, notFound, refuse } from "../http.ts";
+import type { DurableRunCoordinator } from "../modules/runs/index.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store } from "../store.ts";
 

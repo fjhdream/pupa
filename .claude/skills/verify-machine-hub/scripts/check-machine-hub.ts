@@ -27,12 +27,12 @@ import {
 } from "../../../../packages/contract/src/version.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../src/runtime/log.ts";
+import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
+import { createDirectoryObjectStore } from "../../../../src/server/modules/images/object-store.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
-} from "../../../../src/server/durable-runs.ts";
-import { createLocalEventStream } from "../../../../src/server/event-stream.ts";
-import { createDirectoryObjectStore } from "../../../../src/server/modules/images/object-store.ts";
+} from "../../../../src/server/modules/runs/durable-runs.ts";
 import { openRooms, type Rooms } from "../../../../src/server/rooms.ts";
 import { defaultOrgId, type Store } from "../../../../src/server/store.ts";
 import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";
@@ -46,12 +46,12 @@ const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
 export const syncCommit = "7b611b652a5fc54da9bad8b917e7027455ba7015";
 export const coveredPaths = [
-	"src/server/durable-runs.ts",
+	"src/server/modules/runs/durable-runs.ts",
 	"src/server/store.ts",
 	"src/server/room.ts",
 	"src/server/rooms.ts",
 	"src/server/app.ts",
-	"src/server/routes/machines.ts",
+	"src/server/modules/runs/routes/machines.ts",
 	"src/server/routes/deliveries.ts",
 ] as const;
 
@@ -174,7 +174,7 @@ type TraceStep = {
 const usage = `Usage: node .claude/skills/verify-machine-hub/scripts/check-machine-hub.ts [--only <Invariant>] [--json] [--help]
 
 Checks Pupa's DurableRunCoordinator remote-machine concurrency invariants
-(src/server/durable-runs.ts + src/server/store.ts):
+(src/server/modules/runs/durable-runs.ts + src/server/store.ts):
   1. Checks git diff from sync commit ${syncCommit.slice(0, 7)} on covered files.
   2. Model-checks DurableRunCoordinator.tla with pinned TLC 1.7.4 across all 6 invariants.
   3. Replays every TLC counterexample and curated regression traces directly against
@@ -2251,7 +2251,7 @@ const main = async () => {
 			report.classification === "pass"
 				? "PASS"
 				: report.classification === "real_bug"
-					? "FAIL [REAL BUG - reproduced on src/server/durable-runs.ts + src/server/store.ts]"
+					? "FAIL [REAL BUG - reproduced on src/server/modules/runs/durable-runs.ts + src/server/store.ts]"
 					: report.classification === "model_drift"
 						? "FAIL [MODEL DRIFT - TLC failed, real code passed; update DurableRunCoordinator.tla]"
 						: "FAIL [CODE REGRESSION - real code failed, DurableRunCoordinator.tla not yet updated]";

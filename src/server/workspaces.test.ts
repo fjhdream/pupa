@@ -49,12 +49,12 @@ import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
 } from "../runtime/workspace.ts";
-import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createLocalEventStream } from "./event-stream.ts";
 import {
 	createDirectoryObjectStore,
 	type ObjectStore,
 } from "./modules/images/object-store.ts";
+import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
 import { openRooms } from "./rooms.ts";
 import {
 	publishOutboxAndPushServerWorkspace,

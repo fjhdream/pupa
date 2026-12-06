@@ -41,10 +41,6 @@ import {
 } from "./auth.ts";
 import { type Callers, callersOver } from "./callers.ts";
 import {
-	createDurableRunCoordinator,
-	type DurableRunCoordinator,
-} from "./durable-runs.ts";
-import {
 	createLocalEventStream,
 	createPostgresEventStream,
 	type EventStream,
@@ -68,11 +64,16 @@ import {
 	type ObjectStore,
 	objectTransferPrefix,
 } from "./modules/images/index.ts";
+import {
+	addMachineRoutes,
+	createDurableRunCoordinator,
+	type DurableRunCoordinator,
+	machineRoutes,
+} from "./modules/runs/index.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { inviteRoutes } from "./routes/invites.ts";
-import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { entryRoutes, sessionRoutes } from "./routes/session.ts";
 import { userRoutes } from "./routes/users.ts";

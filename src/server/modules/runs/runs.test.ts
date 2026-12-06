@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RunStep } from "../../packages/contract/src/events.ts";
+import type { RunStep } from "../../../../packages/contract/src/events.ts";
 import {
 	addAgent,
 	createDelivery,
@@ -11,7 +11,7 @@ import {
 	say,
 	setUpAdmin,
 	startPupa,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 test("a run stores its first 2000 steps on the server, then one note, and still replies", async (t) => {
 	const steps = Array.from(

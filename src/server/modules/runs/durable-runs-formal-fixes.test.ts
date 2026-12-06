@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { Handle } from "../../packages/contract/src/events.ts";
+import { Handle } from "../../../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
 	type MachineId,
@@ -12,29 +12,29 @@ import {
 	type MessageId,
 	newId,
 	type RunId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import type {
 	MachineEvent,
 	MachineJob,
-} from "../../packages/contract/src/machine-api.ts";
-import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
-import { readyReport } from "../../packages/contract/src/programs.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
+import { defaultClaudePermissions } from "../../../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
 	contractVersion,
 	version,
-} from "../../packages/contract/src/version.ts";
-import { Email, type User } from "../../packages/contract/src/web-api.ts";
-import { createLogger } from "../runtime/log.ts";
+} from "../../../../packages/contract/src/version.ts";
+import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
+import { createLogger } from "../../../runtime/log.ts";
+import { createLocalEventStream } from "../../event-stream.ts";
+import { openRooms, type Rooms } from "../../rooms.ts";
+import { defaultOrgId, type Store } from "../../store.ts";
+import { openSqliteStore } from "../../store-sqlite.ts";
+import { createDirectoryObjectStore } from "../images/object-store.ts";
 import {
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 } from "./durable-runs.ts";
-import { createLocalEventStream } from "./event-stream.ts";
 import type { MachineConnection } from "./machines.ts";
-import { createDirectoryObjectStore } from "./modules/images/object-store.ts";
-import { openRooms, type Rooms } from "./rooms.ts";
-import { defaultOrgId, type Store } from "./store.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 
 const silentLog = createLogger(() => {});
 const pullContract = String(contractVersion.machine);

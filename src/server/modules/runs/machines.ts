@@ -2,23 +2,23 @@ import type {
 	AgentHost,
 	RunnerKind,
 	RunStep,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import type {
 	MachineConnectionId,
 	MachineId,
 	RunId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	imageSentences,
 	imagesSince,
-} from "../../packages/contract/src/images.ts";
+} from "../../../../packages/contract/src/images.ts";
 import type {
 	MachineEvent,
 	MachineJob,
 	MachineProgramsReport,
 	MachineResultRequest,
 	MachineStepsRequest,
-} from "../../packages/contract/src/machine-api.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -26,14 +26,14 @@ import {
 	checkingPrograms,
 	offlinePrograms,
 	programsFromReport,
-} from "../../packages/contract/src/programs.ts";
+} from "../../../../packages/contract/src/programs.ts";
 import {
 	compareVersions,
 	unversioned,
 	type Version,
 	version,
-} from "../../packages/contract/src/version.ts";
-import { RunnerFailedError } from "../runtime/runner-failure.ts";
+} from "../../../../packages/contract/src/version.ts";
+import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 

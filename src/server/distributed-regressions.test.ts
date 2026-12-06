@@ -33,17 +33,20 @@ import { MachineReplacedError, runMachine } from "../machine/run-machine.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createPasswords, createThrottle, newToken } from "./auth.ts";
 import { callersOver } from "./callers.ts";
-import { createDurableRunCoordinator } from "./durable-runs.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
 import { writeImage } from "./modules/images/images.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
 } from "./modules/images/object-store.ts";
+import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
+import {
+	addMachineRoutes,
+	machineRoutes,
+} from "./modules/runs/routes/machines.ts";
 import { openRooms } from "./rooms.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
-import { addMachineRoutes, machineRoutes } from "./routes/machines.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 import { createSessions } from "./sessions.ts";

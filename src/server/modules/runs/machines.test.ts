@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
-import { imageSentences } from "../../packages/contract/src/images.ts";
-import type { MachineEvent } from "../../packages/contract/src/machine-api.ts";
+import {
+	type MachineId,
+	newId,
+} from "../../../../packages/contract/src/ids.ts";
+import { imageSentences } from "../../../../packages/contract/src/images.ts";
+import type { MachineEvent } from "../../../../packages/contract/src/machine-api.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
-} from "../../packages/contract/src/permissions.ts";
-import { readyReport } from "../../packages/contract/src/programs.ts";
-import { version } from "../../packages/contract/src/version.ts";
-import { RunnerFailedError } from "../runtime/runner-failure.ts";
+} from "../../../../packages/contract/src/permissions.ts";
+import { readyReport } from "../../../../packages/contract/src/programs.ts";
+import { version } from "../../../../packages/contract/src/version.ts";
+import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
 import {
 	createMachineHub,
 	MachineDisconnectedError,

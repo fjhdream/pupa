@@ -7,8 +7,8 @@ import {
 	ReadablePath,
 	VariableName,
 } from "../runtime/runners/confine.ts";
-import type { CoordinatorRole } from "./durable-runs.ts";
 import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
+import type { CoordinatorRole } from "./modules/runs/index.ts";
 
 const commaList = z
 	.string()

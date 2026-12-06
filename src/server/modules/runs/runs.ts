@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SharedContext } from "../../packages/contract/src/context.ts";
+import type { SharedContext } from "../../../../packages/contract/src/context.ts";
 import type {
 	AgentMember,
 	EventBody,
@@ -8,42 +8,46 @@ import type {
 	RunFailure,
 	RunStep,
 	TimelineEvent,
-} from "../../packages/contract/src/events.ts";
+} from "../../../../packages/contract/src/events.ts";
 import {
 	type MachineId,
 	type MemberId,
 	newId,
 	type RunId,
-} from "../../packages/contract/src/ids.ts";
-import { imagesOf } from "../../packages/contract/src/images.ts";
+} from "../../../../packages/contract/src/ids.ts";
+import { imagesOf } from "../../../../packages/contract/src/images.ts";
 import {
 	inlineJobArtifactsLimit,
 	type JobArtifactInput,
 	type MachineJob,
 	type MachineJobWorkspace,
-} from "../../packages/contract/src/machine-api.ts";
-import { runPermissions } from "../../packages/contract/src/permissions.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
+import { runPermissions } from "../../../../packages/contract/src/permissions.ts";
 import {
 	latestArtifacts,
 	type RoomState,
 	workspaceOfMember,
-} from "../../packages/contract/src/room.ts";
-import type { Logger } from "../runtime/log.ts";
-import type { Runners } from "../runtime/runner.ts";
-import { hidingWorkspace } from "../runtime/runner.ts";
+} from "../../../../packages/contract/src/room.ts";
+import type { Logger } from "../../../runtime/log.ts";
+import type { Runners } from "../../../runtime/runner.ts";
+import { hidingWorkspace } from "../../../runtime/runner.ts";
 import {
 	RunnerFailedError,
 	runnerFailureOf,
-} from "../runtime/runner-failure.ts";
+} from "../../../runtime/runner-failure.ts";
 import {
 	removeStagedImages,
 	stageImageFiles,
-} from "../runtime/staged-images.ts";
+} from "../../../runtime/staged-images.ts";
 import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
-} from "../runtime/workspace.ts";
-import { finishRun, type RunEnd } from "./decisions.ts";
+} from "../../../runtime/workspace.ts";
+import { finishRun, type RunEnd } from "../../decisions.ts";
+import type { EventBodies } from "../../room.ts";
+import { serverWorkspaceRoot } from "../../server-workspace.ts";
+import type { DeliveryRecord } from "../../store.ts";
+import { readImage } from "../images/index.ts";
 import {
 	type Adopted,
 	MachineDisconnectedError,
@@ -54,11 +58,7 @@ import {
 	type RunRecovery,
 	type RunSink,
 } from "./machines.ts";
-import { readImage } from "./modules/images/index.ts";
 import { buildRunPrompt } from "./prompt.ts";
-import type { EventBodies } from "./room.ts";
-import { serverWorkspaceRoot } from "./server-workspace.ts";
-import type { DeliveryRecord } from "./store.ts";
 
 export type RunTarget = {
 	readonly delivery: DeliveryRecord;

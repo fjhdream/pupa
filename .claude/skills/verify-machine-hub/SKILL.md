@@ -1,12 +1,12 @@
 ---
 
 name: verify-machine-hub
-description: Formally verify Pupa's distributed remote-machine run lifecycle, SQL lease/epoch fencing, and reconnect state machine (createDurableRunCoordinator in src/server/durable-runs.ts and SQL CAS in src/server/store.ts) with TLA+/TLC and live-code trace replay. Use whenever editing src/server/durable-runs.ts, machine/run CAS methods in src/server/store.ts, boot adoption in src/server/rooms.ts, room run projection in src/server/room.ts, local-machine stop wiring in src/server/app.ts, machine routes in src/server/routes/machines.ts, or mention/presence routing in src/server/routes/deliveries.ts.
+description: Formally verify Pupa's distributed remote-machine run lifecycle, SQL lease/epoch fencing, and reconnect state machine (createDurableRunCoordinator in src/server/modules/runs/durable-runs.ts and SQL CAS in src/server/store.ts) with TLA+/TLC and live-code trace replay. Use whenever editing src/server/modules/runs/durable-runs.ts, machine/run CAS methods in src/server/store.ts, boot adoption in src/server/rooms.ts, room run projection in src/server/room.ts, local-machine stop wiring in src/server/app.ts, machine routes in src/server/modules/runs/routes/machines.ts, or mention/presence routing in src/server/routes/deliveries.ts.
 ---
 
 # Verify DurableRunCoordinator (Machine Run Lifecycle)
 
-`createDurableRunCoordinator` in `src/server/durable-runs.ts` backed by the SQL CAS/lease tables in `src/server/store.ts` (`durable_runs`, `machines`, `outbox`) coordinates every agent run that executes on a member's computer across stateless gateway replicas, pull-consumer long polls (`>= 1.10.0`), legacy SSE streams (`< 1.10.0`), monotonic `lease_epoch` fencing, disconnect grace windows, surviving-process reattachment, rerun recovery, user stops, local sign-out, and token revocation. (It replaced the legacy in-memory `createMachineHub` in `src/server/machines.ts` in PR #67.)
+`createDurableRunCoordinator` in `src/server/modules/runs/durable-runs.ts` backed by the SQL CAS/lease tables in `src/server/store.ts` (`durable_runs`, `machines`, `outbox`) coordinates every agent run that executes on a member's computer across stateless gateway replicas, pull-consumer long polls (`>= 1.10.0`), legacy SSE streams (`< 1.10.0`), monotonic `lease_epoch` fencing, disconnect grace windows, surviving-process reattachment, rerun recovery, user stops, local sign-out, and token revocation. (It replaced the legacy in-memory `createMachineHub` in `src/server/modules/runs/machines.ts` in PR #67.)
 
 This skill checks reachable multi-gateway interleavings of those steps with **TLA+ / TLC 1.7.4** and replays every counterexample (plus curated concurrency scenarios) directly against the live `createDurableRunCoordinator` + `openSqliteStore` + `openRooms` implementation.
 
@@ -14,15 +14,15 @@ This skill checks reachable multi-gateway interleavings of those steps with **TL
 
 - **Sync commit:** `7b611b652a5fc54da9bad8b917e7027455ba7015`
 - **Covered files and functions:**
-  - `src/server/durable-runs.ts`: `createDurableRunCoordinator` (`drainOutboxOnce`, `handleClaimedMachineRun`, `claimReadyMachineJobsOnce`, `reconcileOnce`, `adoptRunningMachineRun`, `cancelRun`, `heartbeatMachine`, `disconnectOnClientAbort`, `pullMachineJobs`, `recordMachineSteps`, `finishMachineRun`, `revokeMachine`, `markMachineStopped`, `connectLegacyStream`, `claimLegacyHeld`, `reportLegacyPrograms`)
+  - `src/server/modules/runs/durable-runs.ts`: `createDurableRunCoordinator` (`drainOutboxOnce`, `handleClaimedMachineRun`, `claimReadyMachineJobsOnce`, `reconcileOnce`, `adoptRunningMachineRun`, `cancelRun`, `heartbeatMachine`, `disconnectOnClientAbort`, `pullMachineJobs`, `recordMachineSteps`, `finishMachineRun`, `revokeMachine`, `markMachineStopped`, `connectLegacyStream`, `claimLegacyHeld`, `reportLegacyPrograms`)
   - `src/server/store.ts`: `insertDurableRun`, `claimMachineRuns`, `updateDurableRunStart`, `markMachineRunsDispatched`, `renewDurableRunLease`, `releaseDroppedMachineRun`, `recordMachineStep`, `settleDurableRun`, `requestDurableRunCancel`, `disconnectMachineSession`, `heartbeatMachine`, `markMachineStopped`, `revokeMachine`
   - `src/server/rooms.ts`: boot adoption loop calling `adoptRunningMachineRun`
   - `src/server/room.ts`: room event projection (`run.started`, `run.recovering`, `run.resumed`, `run.finished`, `recovery.failed`)
   - `src/server/app.ts`: coordinator startup and `bridge.cancel` wiring to `markMachineStopped`
-  - `src/server/routes/machines.ts`: `/api/machine/heartbeat`, `/api/machine/jobs/pull`, `/api/machine/jobs`, `/api/machine/held`, `/api/machine/programs`, `/api/machine/jobs/:runId/steps`, `/api/machine/jobs/:runId/result`, `DELETE /api/machines/:id`
+  - `src/server/modules/runs/routes/machines.ts`: `/api/machine/heartbeat`, `/api/machine/jobs/pull`, `/api/machine/jobs`, `/api/machine/held`, `/api/machine/programs`, `/api/machine/jobs/:runId/steps`, `/api/machine/jobs/:runId/result`, `DELETE /api/machines/:id`
   - `src/server/routes/deliveries.ts`: `presenceOf` and outbox enqueue gating on machine presence/grace/revocation
 
-Run `git diff 7b611b652a5fc54da9bad8b917e7027455ba7015 -- src/server/durable-runs.ts src/server/store.ts src/server/room.ts src/server/rooms.ts src/server/app.ts src/server/routes/machines.ts src/server/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
+Run `git diff 7b611b652a5fc54da9bad8b917e7027455ba7015 -- src/server/modules/runs/durable-runs.ts src/server/store.ts src/server/room.ts src/server/rooms.ts src/server/app.ts src/server/modules/runs/routes/machines.ts src/server/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
 
 ## Run the check
 
@@ -51,11 +51,11 @@ Also inspect every TLA+ result with the `/statechart` skill on `.claude/skills/v
 
 `check-machine-hub.ts` automatically replays every TLC counterexample plus curated concurrency interleavings against the real `createDurableRunCoordinator` + `openSqliteStore` + `openRooms` using `AsyncLocalStorage`-scoped `Proxy` pause gates and deterministic mocked timers, printing one of three labels:
 
-- **`FAIL [REAL BUG]`** — Both `DurableRunCoordinator.tla` and `src/server/durable-runs.ts` + `src/server/store.ts` violate the invariant on the printed action trace. Do not weaken the invariant or `DurableRunCoordinator.tla` to hide it.
+- **`FAIL [REAL BUG]`** — Both `DurableRunCoordinator.tla` and `src/server/modules/runs/durable-runs.ts` + `src/server/store.ts` violate the invariant on the printed action trace. Do not weaken the invariant or `DurableRunCoordinator.tla` to hide it.
 - **`FAIL [MODEL DRIFT]`** — TLC violated the invariant on `DurableRunCoordinator.tla`, but replaying the same steps on the live code passed. Update `DurableRunCoordinator.tla` from the code.
-- **`FAIL [CODE REGRESSION]`** — The live-code sweep caught a failure in `src/server/durable-runs.ts` + `src/server/store.ts` that `DurableRunCoordinator.tla` did not fail on. Update `DurableRunCoordinator.tla` if an action changed, and treat the live failure as a real bug.
+- **`FAIL [CODE REGRESSION]`** — The live-code sweep caught a failure in `src/server/modules/runs/durable-runs.ts` + `src/server/store.ts` that `DurableRunCoordinator.tla` did not fail on. Update `DurableRunCoordinator.tla` if an action changed, and treat the live failure as a real bug.
 
-Each TLA+ action maps to one atomic SQL CAS turn or synchronous continuation between `await` points in `src/server/durable-runs.ts` and `src/server/store.ts`:
+Each TLA+ action maps to one atomic SQL CAS turn or synchronous continuation between `await` points in `src/server/modules/runs/durable-runs.ts` and `src/server/store.ts`:
 
 - `EnqueueRun` -> `deliveries.ts:825-918` (`presenceOf` + outbox insert)
 - `OutboxDrainBegin` / `OutboxDrainFinish` -> `durable-runs.ts:524-612` (`drainOutboxOnce`, split at `insertDurableRun` -> `settleRunOutcome` / `renewDurableRunLease`)
@@ -72,14 +72,14 @@ Each TLA+ action maps to one atomic SQL CAS turn or synchronous continuation bet
 
 ## Updating the verification when code changes
 
-1. Read the diff in `src/server/durable-runs.ts`, `src/server/store.ts`, and the callers listed above, then update the matching action in `DurableRunCoordinator.tla` and `replayTraceOnRealCode` in `scripts/check-machine-hub.ts` so every `await` boundary that crosses an external SQL/room commit stays explicitly modeled.
+1. Read the diff in `src/server/modules/runs/durable-runs.ts`, `src/server/store.ts`, and the callers listed above, then update the matching action in `DurableRunCoordinator.tla` and `replayTraceOnRealCode` in `scripts/check-machine-hub.ts` so every `await` boundary that crosses an external SQL/room commit stays explicitly modeled.
 2. Change an invariant in `DurableRunCoordinator.tla` only when the product promise itself intentionally changed, citing the commit or test that changed it.
 3. Run `node .claude/skills/verify-machine-hub/scripts/check-machine-hub.ts` and inspect the model with `/statechart`.
-4. Confirm each passing invariant (or passing mode) can still fail by making a temporary break in `src/server/durable-runs.ts` or `src/server/store.ts` (and its matching line in `DurableRunCoordinator.tla`), observing the `FAIL`, and reverting the temporary break.
+4. Confirm each passing invariant (or passing mode) can still fail by making a temporary break in `src/server/modules/runs/durable-runs.ts` or `src/server/store.ts` (and its matching line in `DurableRunCoordinator.tla`), observing the `FAIL`, and reverting the temporary break.
 5. Only then update `syncCommit` in both `SKILL.md` and `scripts/check-machine-hub.ts`.
 
 ## Scope, bounds, and exclusions
 
 - **Bounds:** `1` machine, `1` machine run, `MaxConn = 2` sequential connections, `MaxEpoch = 2`, `MaxInflight = 2` concurrent cross-gateway RPCs, and both `"pull"` (`>= 1.10.0`) and `"legacy"` (`< 1.10.0`) protocol modes (`800,875` distinct reachable states explored exhaustively in TLC).
-- **Assumptions:** SQLite/PostgreSQL single-statement CAS operations in `src/server/store.ts` execute atomically; revoked machine tokens fail `store.machineByToken` in `src/server/routes/machines.ts`; legacy `< 1.10.0` clients do not transmit `connectionId` or `epoch` on `/steps` or `/result`, so fresh requests arriving after replacement cannot be distinguished on the wire (protocol limitation).
+- **Assumptions:** SQLite/PostgreSQL single-statement CAS operations in `src/server/store.ts` execute atomically; revoked machine tokens fail `store.machineByToken` in `src/server/modules/runs/routes/machines.ts`; legacy `< 1.10.0` clients do not transmit `connectionId` or `epoch` on `/steps` or `/result`, so fresh requests arriving after replacement cannot be distinguished on the wire (protocol limitation).
 - **Not covered:** Multi-run per-agent FIFO chaining across `outbox` + `durable_runs` (2+ concurrent queued runs), server-hosted worker execution (`claimServerRun` / `runOneServerJob`), virtual room actor lease acquisition/handoff/rollback (`src/server/room.ts` / `src/server/rooms.ts`), S3 Claim-Check image upload/bind/GC races (`src/server/routes/deliveries.ts` / `src/server/modules/images/object-store.ts`), PostgreSQL `LISTEN/NOTIFY` event-stream catch-up (`src/server/event-stream.ts`), PostgreSQL vs SQLite lock/isolation differences under concurrent transactions, and client-side `runMachine` retry/quick-pull loops (`src/machine/run-machine.ts`).
