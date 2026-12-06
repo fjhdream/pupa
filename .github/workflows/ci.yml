@@ -171,6 +171,7 @@ jobs:
           }
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          DEBUG: ${{ startsWith(matrix.name, 'e2e-') && 'pw:browser,pw:test' || '' }}
           PUPA_TEST_SHARD: ${{ matrix.shard }}
           PUPA_E2E_SHARD: ${{ matrix.e2eShard }}
           SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
