@@ -156,6 +156,7 @@ export const moveFiles = (
 				if (
 					module !== undefined &&
 					moduleOf(moved) !== module &&
+					next !== `${module}/index.ts` &&
 					!pinsInternals(moved)
 				) {
 					const clause = clauses.get(offset);

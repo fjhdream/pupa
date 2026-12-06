@@ -102,6 +102,18 @@ test("a second move into a module adds its names to the existing index", () => {
 	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
 });
 
+test("moving a file that already imports a module's index leaves the index alone", () => {
+	moveFiles(root, [[pictures, moved]]);
+	run("add", "-A");
+	run("commit", "-qm", "pictures moved");
+	const index = read("src/server/modules/pictures/index.ts");
+	const app = "src/server/modules/app/app.ts";
+	assert.deepEqual(moveFiles(root, [["src/server/app.ts", app]]).problems, []);
+	assert.match(read(app), /from "\.\.\/pictures\/index\.ts"/);
+	assert.equal(read("src/server/modules/pictures/index.ts"), index);
+	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
+});
+
 test("the move-only check accepts a change to types alone", () => {
 	write(
 		"src/server/app.ts",
