@@ -30,7 +30,6 @@ const dirsOf = (files: Iterable<string>) =>
 	);
 
 const wholeStatement = new RegExp(`${statement.source}\\s*;?`, "g");
-const standaloneCommentLine = /^[ \t]*(\/\/[^\n]*|\/\*[\s\S]*?\*\/)[ \t]*$/gm;
 
 type Shape = { bindings: string[]; rest: string };
 
@@ -52,9 +51,9 @@ const shapeOf = (
 			: `<${next}>`;
 	};
 	const bindings: string[] = [];
-	const js = (
-		file.endsWith(".ts") ? stripTypeScriptTypes(source) : source
-	).replace(standaloneCommentLine, "");
+	const js = stripComments(
+		file.endsWith(".ts") ? stripTypeScriptTypes(source) : source,
+	);
 	const rest = js
 		.replace(
 			wholeStatement,
@@ -89,12 +88,239 @@ const shapeOf = (
 	};
 };
 
-const layoutless = (code: string) =>
-	code
-		.replace(/\s+/g, " ")
-		.replace(/ ?([^\w$ ]) ?/g, "$1")
-		.replace(/,([)\]}])/g, "$1")
-		.trim();
+const regexPrecedingKeywords = new Set([
+	"await",
+	"case",
+	"default",
+	"delete",
+	"do",
+	"else",
+	"export",
+	"in",
+	"instanceof",
+	"new",
+	"of",
+	"return",
+	"throw",
+	"typeof",
+	"void",
+	"yield",
+]);
+
+const isWordChar = (ch: string | undefined) =>
+	ch !== undefined && /[\w$]/.test(ch);
+
+const canStartRegex = (prev: string | undefined) => {
+	if (prev === undefined) return true;
+	if (prev === "<") return false;
+	if (prev === ")" || prev === "]" || prev === "++" || prev === "--") {
+		return false;
+	}
+	if (isWordChar(prev[0])) return regexPrecedingKeywords.has(prev);
+	if (prev[0] === '"' || prev[0] === "'" || prev[0] === "`") return false;
+	return true;
+};
+
+type Token = { kind: "literal" | "code" | "space" | "comment"; value: string };
+
+const scanQuoted = (code: string, start: number, quote: string) => {
+	let i = start + 1;
+	while (i < code.length) {
+		const ch = code[i];
+		if (ch === "\\") {
+			i += 2;
+			continue;
+		}
+		if (ch === quote) return i + 1;
+		if (ch === "\n") return i;
+		i += 1;
+	}
+	return i;
+};
+
+const scanRegex = (code: string, start: number) => {
+	let i = start + 1;
+	let inClass = false;
+	while (i < code.length) {
+		const ch = code[i];
+		if (ch === "\n") return undefined;
+		if (ch === "\\") {
+			i += 2;
+			continue;
+		}
+		if (ch === "[") inClass = true;
+		else if (ch === "]") inClass = false;
+		else if (ch === "/" && !inClass) {
+			i += 1;
+			while (i < code.length && /[a-zA-Z]/.test(code[i] ?? "")) i += 1;
+			return i;
+		}
+		i += 1;
+	}
+	return undefined;
+};
+
+const scanTemplateChunk = (code: string, start: number) => {
+	let i = start + 1;
+	while (i < code.length) {
+		const ch = code[i];
+		if (ch === "\\") {
+			i += 2;
+			continue;
+		}
+		if (ch === "`") return { end: i + 1, opensExpr: false };
+		if (ch === "$" && code[i + 1] === "{") {
+			return { end: i + 2, opensExpr: true };
+		}
+		i += 1;
+	}
+	return { end: i, opensExpr: false };
+};
+
+const tokenize = (code: string): Token[] => {
+	const tokens: Token[] = [];
+	const templateDepths: number[] = [];
+	let braceDepth = 0;
+	let prev: string | undefined;
+	let i = 0;
+
+	const push = (kind: Token["kind"], value: string) => {
+		tokens.push({ kind, value });
+		if (kind === "code" || kind === "literal") prev = value;
+	};
+
+	while (i < code.length) {
+		const ch = code[i] ?? "";
+		const next = code[i + 1];
+
+		if (/\s/.test(ch)) {
+			let end = i + 1;
+			while (end < code.length && /\s/.test(code[end] ?? "")) end += 1;
+			push("space", code.slice(i, end));
+			i = end;
+			continue;
+		}
+		if (ch === "/" && next === "/") {
+			const nl = code.indexOf("\n", i + 2);
+			const end = nl === -1 ? code.length : nl;
+			push("comment", code.slice(i, end));
+			i = end;
+			continue;
+		}
+		if (ch === "/" && next === "*") {
+			const close = code.indexOf("*/", i + 2);
+			const end = close === -1 ? code.length : close + 2;
+			push("comment", code.slice(i, end));
+			i = end;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const end = scanQuoted(code, i, ch);
+			push("literal", code.slice(i, end));
+			i = end;
+			continue;
+		}
+		if (ch === "`") {
+			const { end, opensExpr } = scanTemplateChunk(code, i);
+			push("literal", code.slice(i, end));
+			if (opensExpr) {
+				braceDepth += 1;
+				templateDepths.push(braceDepth);
+			}
+			i = end;
+			continue;
+		}
+		if (ch === "/" && canStartRegex(prev)) {
+			const end = scanRegex(code, i);
+			if (end !== undefined) {
+				push("literal", code.slice(i, end));
+				i = end;
+				continue;
+			}
+		}
+		if (ch === "{") {
+			braceDepth += 1;
+			push("code", ch);
+			i += 1;
+			continue;
+		}
+		if (ch === "}") {
+			if (templateDepths.at(-1) === braceDepth) {
+				templateDepths.pop();
+				braceDepth -= 1;
+				const { end, opensExpr } = scanTemplateChunk(code, i);
+				push("literal", code.slice(i, end));
+				if (opensExpr) {
+					braceDepth += 1;
+					templateDepths.push(braceDepth);
+				}
+				i = end;
+				continue;
+			}
+			braceDepth = Math.max(0, braceDepth - 1);
+			push("code", ch);
+			i += 1;
+			continue;
+		}
+		if (isWordChar(ch)) {
+			let end = i + 1;
+			while (end < code.length && isWordChar(code[end])) end += 1;
+			push("code", code.slice(i, end));
+			i = end;
+			continue;
+		}
+		if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+			push("code", ch + next);
+			i += 2;
+			continue;
+		}
+		push("code", ch);
+		i += 1;
+	}
+	return tokens;
+};
+
+const stripComments = (code: string) =>
+	tokenize(code)
+		.map((token) =>
+			token.kind === "comment"
+				? token.value.replace(/[^\n]/g, " ")
+				: token.value,
+		)
+		.join("");
+
+const layoutless = (code: string) => {
+	const tokens = tokenize(code).filter(
+		(token) => token.kind === "code" || token.kind === "literal",
+	);
+	let out = "";
+	let lastChar = "";
+	for (let i = 0; i < tokens.length; i += 1) {
+		const token = tokens[i];
+		const next = tokens[i + 1];
+		if (token === undefined) continue;
+		if (
+			token.kind === "code" &&
+			token.value === "," &&
+			next?.kind === "code" &&
+			(next.value === ")" || next.value === "]" || next.value === "}")
+		) {
+			continue;
+		}
+		const firstChar = token.value[0] ?? "";
+		if (
+			out.length > 0 &&
+			((isWordChar(lastChar) && isWordChar(firstChar)) ||
+				(lastChar === "+" && firstChar === "+") ||
+				(lastChar === "-" && firstChar === "-"))
+		) {
+			out += " ";
+		}
+		out += token.value;
+		lastChar = token.value.at(-1) ?? "";
+	}
+	return out;
+};
 
 const padless = (text: string) =>
 	text.replace(/[ \t]+/g, " ").replace(/-{3,}/g, "---");

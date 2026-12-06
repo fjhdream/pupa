@@ -162,6 +162,42 @@ test("the move-only check accepts a change to types alone", () => {
 	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
 });
 
+test("the move-only check catches whitespace changes inside strings, templates, and regexes", () => {
+	write(
+		"src/server/literals.ts",
+		[
+			'export const message = "hello world !";',
+			"export const single = 'a  b';",
+			`export const tpl = \`line 1\n  line 2 \${String(1)}\`;`,
+			"export const pattern = /a  b/g;",
+			"",
+		].join("\n"),
+	);
+	run("add", "src/server/literals.ts");
+	run("commit", "-qm", "literals");
+
+	write(
+		"src/server/literals.ts",
+		read("src/server/literals.ts").replace("String(1)", "String(\n\t1,\n)"),
+	);
+	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
+
+	for (const [from, to] of [
+		['"hello world !"', '"hello world!"'],
+		["'a  b'", "'a b'"],
+		["  line 2", " line 2"],
+		["/a  b/g", "/a b/g"],
+	] as const) {
+		run("checkout", "--", "src/server/literals.ts");
+		write(
+			"src/server/literals.ts",
+			read("src/server/literals.ts").replace(from, to),
+		);
+		const [problem] = checkMoveOnly(root, "HEAD").problems;
+		assert.match(problem ?? "", /src\/server\/literals\.ts: code changed/);
+	}
+});
+
 test("the move-only check catches a changed line of code", () => {
 	moveFiles(root, [[pictures, moved]]);
 	write(moved, read(moved).replace("a = 1", "a = 2"));
