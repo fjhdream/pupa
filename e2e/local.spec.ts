@@ -127,6 +127,19 @@ test.afterAll(async () => {
 	if (pupa !== undefined) await stop(pupa);
 });
 
+test.afterEach(async () => {
+	const info = test.info();
+	if (pupa === undefined || info.status === info.expectedStatus) return;
+	await info.attach("local-process.log", {
+		body: pupa
+			.output()
+			.split("\n")
+			.filter((line) => !line.includes('"entryUrl"'))
+			.join("\n"),
+		contentType: "text/plain",
+	});
+});
+
 test("the entry link opens Pupa signed in as this computer's user, with no account or setup", async ({
 	page,
 }) => {
