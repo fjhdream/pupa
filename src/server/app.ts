@@ -70,6 +70,7 @@ import {
 	type ObjectStore,
 	objectTransferPrefix,
 } from "./modules/images/index.ts";
+import { orgInviteRoutes, orgRoutes } from "./modules/orgs/index.ts";
 import {
 	deliveryRoutes,
 	inviteRoutes,
@@ -82,7 +83,6 @@ import {
 	type DurableRunCoordinator,
 	machineRoutes,
 } from "./modules/runs/index.ts";
-import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";

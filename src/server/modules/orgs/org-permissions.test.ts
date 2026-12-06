@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import type { Hono } from "hono";
-import { ApiError } from "../../packages/contract/src/errors.ts";
+import { ApiError } from "../../../../packages/contract/src/errors.ts";
 import type {
 	DeliveryId,
 	OrgId,
 	UserId,
-} from "../../packages/contract/src/ids.ts";
-import type { OrgRole } from "../../packages/contract/src/orgs.ts";
+} from "../../../../packages/contract/src/ids.ts";
+import type { OrgRole } from "../../../../packages/contract/src/orgs.ts";
 import {
 	CreatedOrgInvite,
 	Delivery,
@@ -17,8 +17,8 @@ import {
 	SignedUp,
 	SignedUpWithOrgInvite,
 	type User,
-} from "../../packages/contract/src/web-api.ts";
-import { defaultOrgId } from "./store.ts";
+} from "../../../../packages/contract/src/web-api.ts";
+import { defaultOrgId } from "../../store.ts";
 import {
 	type Client,
 	clientFor,
@@ -30,7 +30,7 @@ import {
 	signUp,
 	startPupa,
 	type TestMode,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 const standings = [
 	"platform",

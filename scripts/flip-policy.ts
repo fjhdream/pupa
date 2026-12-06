@@ -36,7 +36,7 @@ if (!Number.isInteger(jobs) || jobs < 1) {
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const orgsFile = "packages/contract/src/orgs.ts";
-const matrixTest = "src/server/org-permissions.test.ts";
+const matrixTest = "src/server/modules/orgs/org-permissions.test.ts";
 const runLimitMs = 180_000;
 
 type Mutant = {

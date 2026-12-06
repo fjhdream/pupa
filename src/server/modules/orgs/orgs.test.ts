@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { newId, type OrgId } from "../../packages/contract/src/ids.ts";
-import type { OrgRole } from "../../packages/contract/src/orgs.ts";
+import { newId, type OrgId } from "../../../../packages/contract/src/ids.ts";
+import type { OrgRole } from "../../../../packages/contract/src/orgs.ts";
 import {
 	CreatedOrgInvite,
 	Delivery,
@@ -17,10 +17,9 @@ import {
 	SignedIn,
 	SignedUp,
 	SignedUpWithOrgInvite,
-} from "../../packages/contract/src/web-api.ts";
-import { createPasswords } from "./modules/accounts/auth.ts";
-import { defaultOrgId } from "./store.ts";
-import { openPostgresStore } from "./store-postgres.ts";
+} from "../../../../packages/contract/src/web-api.ts";
+import { defaultOrgId } from "../../store.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
 import {
 	type Client,
 	clientFor,
@@ -35,7 +34,8 @@ import {
 	signUp,
 	startPupa,
 	type TestMode,
-} from "./testing.ts";
+} from "../../testing.ts";
+import { createPasswords } from "../accounts/auth.ts";
 
 const signupOpen: TestMode = {
 	kind: "shared",

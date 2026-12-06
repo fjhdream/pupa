@@ -4,14 +4,14 @@ import {
 	newId,
 	OrgId,
 	type UserId,
-} from "../../../packages/contract/src/ids.ts";
+} from "../../../../../packages/contract/src/ids.ts";
 import {
 	type Action,
 	type Caller,
 	inviteAction,
 	may,
 	newOrgCapabilities,
-} from "../../../packages/contract/src/orgs.ts";
+} from "../../../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedOrgInvite,
 	CreateDeliveryRequest,
@@ -32,9 +32,9 @@ import {
 	SignupWithInviteRequest,
 	type User,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
-import type { Logger } from "../../runtime/log.ts";
-import type { Callers } from "../callers.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../../../runtime/log.ts";
+import type { Callers } from "../../../callers.ts";
 import {
 	type Gate,
 	mount,
@@ -42,14 +42,11 @@ import {
 	parseBody,
 	refuse,
 	withBody,
-} from "../http.ts";
-import type { Sessions } from "../modules/accounts/index.ts";
-import {
-	hashToken,
-	newToken,
-	type Passwords,
-} from "../modules/accounts/index.ts";
-import type { Rooms } from "../modules/rooms/index.ts";
+} from "../../../http.ts";
+import type { OrgInvite, OrgStanding, Store } from "../../../store.ts";
+import type { Sessions } from "../../accounts/index.ts";
+import { hashToken, newToken, type Passwords } from "../../accounts/index.ts";
+import type { Rooms } from "../../rooms/index.ts";
 import {
 	answerCreated,
 	type InviteState,
@@ -57,8 +54,7 @@ import {
 	inviteStateFor,
 	joinOrg,
 	type Rejection,
-} from "../modules/rooms/index.ts";
-import type { OrgInvite, OrgStanding, Store } from "../store.ts";
+} from "../../rooms/index.ts";
 
 type OrgSeat = { user: User; org: OrgStanding; caller: Caller };
 
