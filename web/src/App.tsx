@@ -11,12 +11,6 @@ import {
 	useSyncExternalStore,
 } from "react";
 import {
-	AuthPage,
-	OpenLinkScreen,
-	SetupScreen,
-	SignInScreen,
-} from "./AuthScreens.tsx";
-import {
 	api,
 	type ClientError,
 	confirmAccount,
@@ -25,7 +19,13 @@ import {
 	onOutdated,
 	onSessionChanged,
 } from "./api.ts";
-import { InvitePage } from "./InvitePage.tsx";
+import {
+	AuthPage,
+	InvitePage,
+	OpenLinkScreen,
+	SetupScreen,
+	SignInScreen,
+} from "./features/accounts/index.ts";
 import { OffersContext, offersByMode } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import { currentAccount, switchAccount } from "./room-feed.ts";

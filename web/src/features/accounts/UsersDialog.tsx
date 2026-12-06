@@ -1,9 +1,9 @@
 import type { User } from "@pupa/contract/web-api.ts";
 import { useCallback, useEffect, useState } from "react";
-import { Avatar } from "./Avatar.tsx";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { CopyField } from "./CopyField.tsx";
-import { Dialog } from "./Dialog.tsx";
+import { Avatar } from "../../Avatar.tsx";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { CopyField } from "../../CopyField.tsx";
+import { Dialog } from "../../Dialog.tsx";
 
 type UsersLoad =
 	| { kind: "loading" }

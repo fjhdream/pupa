@@ -1,12 +1,12 @@
 import { type FormEvent, useState } from "react";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { Dialog } from "../../Dialog.tsx";
 import {
 	FormError,
 	passwordProblem,
 	TextField,
 	useSlow,
 } from "./AuthScreens.tsx";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { Dialog } from "./Dialog.tsx";
 
 const changeErrorText = (error: ClientError) =>
 	isApiError(error, "invalid_credentials")

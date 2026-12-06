@@ -13,17 +13,17 @@ import {
 	useEffect,
 	useState,
 } from "react";
-import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import {
 	api,
 	type ClientError,
 	errorText,
 	isApiError,
 	type Result,
-} from "./api.ts";
+} from "../../api.ts";
+import { orgRoleLabels } from "../../labels.ts";
+import { deliveryHref, type InviteRoute } from "../../route.ts";
+import { AccountForm, AuthPage, SignInForm } from "./AuthScreens.tsx";
 import { type ClosedView, inviteStep, type OpenView } from "./invite-step.ts";
-import { orgRoleLabels } from "./labels.ts";
-import { deliveryHref, type InviteRoute } from "./route.ts";
 
 type Joined = { user: User; landing: string };
 

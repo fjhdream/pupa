@@ -14,8 +14,8 @@ import {
 	useId,
 	useState,
 } from "react";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { BrandMark } from "./BrandMark.tsx";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { BrandMark } from "../../BrandMark.tsx";
 
 export const useDocumentTitle = (title: string) => {
 	useEffect(() => {
