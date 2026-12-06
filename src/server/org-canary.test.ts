@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -817,297 +817,310 @@ const drivers: ReadonlyArray<{
 	},
 ];
 
-for (const driver of drivers) {
-	test(`no standing in org A sees org B's data through any route (${driver.name})`, {
-		timeout: 600_000,
-	}, async (t) => {
-		const markers: Marker[] = [];
-		const plant = (kind: MarkerKind) => {
-			const value = `cnry${unique()}`;
-			markers.push({ kind, value });
-			return value;
-		};
-		const runner = createScriptedRunner({
-			steps: [{ kind: "note", text: plant("agentStep") }],
-			reply: plant("agentReply"),
-		});
-		const { pupa, store, close } = await driver.start(runner);
-		const closers: Array<() => Promise<void>> = [close];
-		t.after(async () => {
-			for (const closing of closers.reverse()) await closing();
-		});
-		const { app } = pupa;
-
-		const root = await setUpAdmin(app, {
-			email: "root@example.com",
-			displayName: "Root",
-		});
-		const bOwner = await signUpTeam(
-			app,
-			plant("accountName"),
-			plant("orgName"),
-		);
-		const bClient = clientFor(app, bOwner.cookie);
-		assert.equal(
-			(
-				await root.client.post(paths.orgCapabilities(bOwner.orgId), {
-					capability: "server_agents",
-					granted: true,
-				})
-			).status,
-			200,
-		);
-		await joinOrg(app, bOwner, bOwner.orgId, plant("accountName"), "admin");
-		const bMember = await joinOrg(
-			app,
-			bOwner,
-			bOwner.orgId,
-			plant("accountName"),
-			"member",
-		);
-		const created = await bClient.post(paths.orgDeliveries(bOwner.orgId), {
-			title: plant("deliveryTitle"),
-			brief: plant("deliveryBrief"),
-		});
-		assert.equal(created.status, 201);
-		const bDelivery = Delivery.parse(await json(created)).id;
-		const bMachine = await createMachine(bClient, plant("machineName"));
-		closers.push(await openReadyMachine(app, bMachine.token));
-		await addAgent(
-			bClient,
-			bDelivery,
-			"bserver",
-			{ kind: "server" },
-			{
-				displayName: plant("agentName"),
-			},
-		);
-		const bMachineAgentId = await addAgent(
-			bClient,
-			bDelivery,
-			"bmachine",
-			{
-				kind: "machine",
-				machineId: bMachine.machine.id,
-				acceptsRoomCommands: true,
-			},
-			{ displayName: plant("agentName") },
-		);
-		const bWorkspace = await store.workspaceByMember(
-			bDelivery,
-			bMachineAgentId,
-		);
-		assert.ok(bWorkspace);
-		const bBlobBytes = Buffer.from(plant("workspaceBlob"), "utf8");
-		const bBlobSha = Sha256.parse(
-			createHash("sha256").update(bBlobBytes).digest("hex"),
-		);
-		const putBlob = await app.request(
-			machinePaths.uploadWorkspaceBlob(bWorkspace.id, bBlobSha),
-			{
-				method: "PUT",
-				headers: {
-					[contractHeader]: contractVersion.machine,
-					authorization: `Bearer ${bMachine.token}`,
-					"content-type": "application/octet-stream",
-				},
-				body: bBlobBytes,
-			},
-		);
-		assert.equal(putBlob.status, 200);
-		const uploadedArtifact = await app.request(
-			paths.uploadArtifact(bDelivery),
-			{
-				method: "POST",
-				headers: {
-					cookie: bOwner.cookie,
-					[contractHeader]: contractVersion.web,
-					"content-type": "text/plain",
-					[artifactNameHeader]: encodeURIComponent(
-						`${plant("artifactName")}.txt`,
-					),
-				},
-				body: Buffer.from(plant("artifactBytes"), "utf8"),
-			},
-		);
-		assert.equal(uploadedArtifact.status, 201);
-		const bArtifactId = UploadedArtifact.parse(await json(uploadedArtifact))
-			.artifact.id;
-		const imageId = await uploadPng(
-			app,
-			bOwner,
-			bDelivery,
-			`${plant("imageName")}.png`,
-			Buffer.concat([png, Buffer.from(plant("imageBytes"))]),
-		);
-		assert.equal(
-			(
-				await bClient.post(paths.context(bDelivery), {
-					patches: [{ op: "set", field: "goal", value: plant("agreement") }],
-					base: { goal: "" },
-				})
-			).status,
-			204,
-		);
-		const posted = await bClient.post(paths.messages(bDelivery), {
-			body: `@bserver ${plant("humanMessage")}`,
-			images: [imageId],
-		});
-		assert.equal(posted.status, 201);
-		await say(bClient, bDelivery, `@bmachine ${plant("humanMessage")}`);
-		const runIds = queuedRunIds(
-			await readEvents(
-				bClient,
-				bDelivery,
-				(events) =>
-					queuedRunIds(events).length >= 2 &&
-					events.some((event) => event.kind === "run.finished"),
-			),
-		);
-		const bOrgInvite = await orgInviteFrom(
-			app,
-			bOwner,
-			bOwner.orgId,
-			`${plant("orgInviteEmail")}@example.com`,
-		);
-		const bInvite = (
-			await invite(
-				bClient,
-				bDelivery,
-				`${plant("deliveryInviteEmail")}@example.com`,
-			)
-		).token;
-		const b: Target = {
-			orgId: bOwner.orgId,
-			deliveryId: bDelivery,
-			memberId: bMember.user.id,
-			machineId: bMachine.machine.id,
-			imageId,
-			artifactId: bArtifactId,
-			workspaceId: bWorkspace.id,
-			blobSha: bBlobSha,
-			runIds,
-		};
-
-		const freshEvent = async () => {
-			const fresh = plant("freshEvent");
-			await say(bClient, bDelivery, `@bserver ${fresh}`);
-			return fresh;
-		};
-
-		const aOwner = await signUpTeam(app, "A owner", "Acme");
-		const aRoom = await createDelivery(clientFor(app, aOwner.cookie), {
-			title: "A room",
-		});
-		const aAdmin = await joinOrg(app, aOwner, aOwner.orgId, "A admin", "admin");
-		const aMember = await joinOrg(
-			app,
-			aOwner,
-			aOwner.orgId,
-			"A member",
-			"member",
-		);
-		const guest = await signUpTeam(app, "Guest", "Initech");
-		for (const person of [aAdmin, aMember, guest]) {
-			await seat(app, aOwner, aRoom.id, person);
-		}
-		const rootPerson = { cookie: root.client.cookie ?? "", user: root.user };
-		const rootRoom = await createDelivery(root.client, { title: "Root room" });
-		const rootOrg = rootRoom.orgId;
-		assert.ok(rootOrg);
-		const standings: Standing[] = [];
-		for (const [name, person] of [
-			["A owner", aOwner],
-			["A admin", aAdmin],
-			["A member", aMember],
-			["guest of A", guest],
-		] as const) {
-			standings.push({
-				name,
-				...person,
-				deliveryId: aRoom.id,
-				machineToken: await machineOf(app, person),
-				inviteTokens: await ownInvites(app, aOwner, aOwner.orgId, aRoom.id),
+describe("organization isolation", { concurrency: 2 }, () => {
+	for (const driver of drivers) {
+		test(`no standing in org A sees org B's data through any route (${driver.name})`, {
+			timeout: 600_000,
+		}, async (t) => {
+			const markers: Marker[] = [];
+			const plant = (kind: MarkerKind) => {
+				const value = `cnry${unique()}`;
+				markers.push({ kind, value });
+				return value;
+			};
+			const runner = createScriptedRunner({
+				steps: [{ kind: "note", text: plant("agentStep") }],
+				reply: plant("agentReply"),
 			});
-		}
-		standings.push({
-			name: "platform admin",
-			...rootPerson,
-			deliveryId: rootRoom.id,
-			machineToken: await machineOf(app, rootPerson),
-			inviteTokens: await ownInvites(app, rootPerson, rootOrg, rootRoom.id),
-		});
+			const { pupa, store, close } = await driver.start(runner);
+			const closers: Array<() => Promise<void>> = [close];
+			t.after(async () => {
+				for (const closing of closers.reverse()) await closing();
+			});
+			const { app } = pupa;
 
-		const snapshot = async () => ({
-			deliveries: await store.deliveriesInOrg(b.orgId),
-			members: await store.orgMembers(b.orgId),
-			room: await store.roomMembers(b.deliveryId),
-			orgInvite: await store.orgInvite(hashToken(bOrgInvite)),
-			invite: await store.invite(hashToken(bInvite)),
-			machines: await store.machinesOf(bOwner.user.id),
-			standing: await store.orgStanding(b.orgId, bOwner.user.id),
-			image: await store.imageClaim(b.deliveryId, b.imageId),
-			runs: await Promise.all(
-				b.runIds.map(async (id) => {
-					const run = await store.durableRun(id);
-					return [run?.status, run?.cancelRequested, run?.stepCount];
-				}),
-			),
-		});
-		const before = await snapshot();
-		assert.equal(before.orgInvite?.acceptedAt, null);
-		assert.equal(before.invite?.acceptedAt, null);
-
-		for (const me of standings) {
-			const seen = await sweep(app, me, b, freshEvent);
-			const sightings = sightingsIn(seen, markers);
-			const mine = allowed[me.name] ?? {};
-			const leaks = sightings.filter(
-				(sighting) => !mine[sighting.route]?.includes(sighting.kind),
+			const root = await setUpAdmin(app, {
+				email: "root@example.com",
+				displayName: "Root",
+			});
+			const bOwner = await signUpTeam(
+				app,
+				plant("accountName"),
+				plant("orgName"),
 			);
-			assert.deepEqual(leaks, [], `${me.name} saw org B's markers`);
-			for (const [route, kinds] of Object.entries(mine)) {
-				for (const kind of kinds ?? []) {
-					assert.ok(
-						sightings.some(
-							(sighting) => sighting.route === route && sighting.kind === kind,
+			const bClient = clientFor(app, bOwner.cookie);
+			assert.equal(
+				(
+					await root.client.post(paths.orgCapabilities(bOwner.orgId), {
+						capability: "server_agents",
+						granted: true,
+					})
+				).status,
+				200,
+			);
+			await joinOrg(app, bOwner, bOwner.orgId, plant("accountName"), "admin");
+			const bMember = await joinOrg(
+				app,
+				bOwner,
+				bOwner.orgId,
+				plant("accountName"),
+				"member",
+			);
+			const created = await bClient.post(paths.orgDeliveries(bOwner.orgId), {
+				title: plant("deliveryTitle"),
+				brief: plant("deliveryBrief"),
+			});
+			assert.equal(created.status, 201);
+			const bDelivery = Delivery.parse(await json(created)).id;
+			const bMachine = await createMachine(bClient, plant("machineName"));
+			closers.push(await openReadyMachine(app, bMachine.token));
+			await addAgent(
+				bClient,
+				bDelivery,
+				"bserver",
+				{ kind: "server" },
+				{
+					displayName: plant("agentName"),
+				},
+			);
+			const bMachineAgentId = await addAgent(
+				bClient,
+				bDelivery,
+				"bmachine",
+				{
+					kind: "machine",
+					machineId: bMachine.machine.id,
+					acceptsRoomCommands: true,
+				},
+				{ displayName: plant("agentName") },
+			);
+			const bWorkspace = await store.workspaceByMember(
+				bDelivery,
+				bMachineAgentId,
+			);
+			assert.ok(bWorkspace);
+			const bBlobBytes = Buffer.from(plant("workspaceBlob"), "utf8");
+			const bBlobSha = Sha256.parse(
+				createHash("sha256").update(bBlobBytes).digest("hex"),
+			);
+			const putBlob = await app.request(
+				machinePaths.uploadWorkspaceBlob(bWorkspace.id, bBlobSha),
+				{
+					method: "PUT",
+					headers: {
+						[contractHeader]: contractVersion.machine,
+						authorization: `Bearer ${bMachine.token}`,
+						"content-type": "application/octet-stream",
+					},
+					body: bBlobBytes,
+				},
+			);
+			assert.equal(putBlob.status, 200);
+			const uploadedArtifact = await app.request(
+				paths.uploadArtifact(bDelivery),
+				{
+					method: "POST",
+					headers: {
+						cookie: bOwner.cookie,
+						[contractHeader]: contractVersion.web,
+						"content-type": "text/plain",
+						[artifactNameHeader]: encodeURIComponent(
+							`${plant("artifactName")}.txt`,
 						),
-						`${me.name}'s allowance for ${kind} on ${route} is still used`,
-					);
+					},
+					body: Buffer.from(plant("artifactBytes"), "utf8"),
+				},
+			);
+			assert.equal(uploadedArtifact.status, 201);
+			const bArtifactId = UploadedArtifact.parse(await json(uploadedArtifact))
+				.artifact.id;
+			const imageId = await uploadPng(
+				app,
+				bOwner,
+				bDelivery,
+				`${plant("imageName")}.png`,
+				Buffer.concat([png, Buffer.from(plant("imageBytes"))]),
+			);
+			assert.equal(
+				(
+					await bClient.post(paths.context(bDelivery), {
+						patches: [{ op: "set", field: "goal", value: plant("agreement") }],
+						base: { goal: "" },
+					})
+				).status,
+				204,
+			);
+			const posted = await bClient.post(paths.messages(bDelivery), {
+				body: `@bserver ${plant("humanMessage")}`,
+				images: [imageId],
+			});
+			assert.equal(posted.status, 201);
+			await say(bClient, bDelivery, `@bmachine ${plant("humanMessage")}`);
+			const runIds = queuedRunIds(
+				await readEvents(
+					bClient,
+					bDelivery,
+					(events) =>
+						queuedRunIds(events).length >= 2 &&
+						events.some((event) => event.kind === "run.finished"),
+				),
+			);
+			const bOrgInvite = await orgInviteFrom(
+				app,
+				bOwner,
+				bOwner.orgId,
+				`${plant("orgInviteEmail")}@example.com`,
+			);
+			const bInvite = (
+				await invite(
+					bClient,
+					bDelivery,
+					`${plant("deliveryInviteEmail")}@example.com`,
+				)
+			).token;
+			const b: Target = {
+				orgId: bOwner.orgId,
+				deliveryId: bDelivery,
+				memberId: bMember.user.id,
+				machineId: bMachine.machine.id,
+				imageId,
+				artifactId: bArtifactId,
+				workspaceId: bWorkspace.id,
+				blobSha: bBlobSha,
+				runIds,
+			};
+
+			const freshEvent = async () => {
+				const fresh = plant("freshEvent");
+				await say(bClient, bDelivery, `@bserver ${fresh}`);
+				return fresh;
+			};
+
+			const aOwner = await signUpTeam(app, "A owner", "Acme");
+			const aRoom = await createDelivery(clientFor(app, aOwner.cookie), {
+				title: "A room",
+			});
+			const aAdmin = await joinOrg(
+				app,
+				aOwner,
+				aOwner.orgId,
+				"A admin",
+				"admin",
+			);
+			const aMember = await joinOrg(
+				app,
+				aOwner,
+				aOwner.orgId,
+				"A member",
+				"member",
+			);
+			const guest = await signUpTeam(app, "Guest", "Initech");
+			for (const person of [aAdmin, aMember, guest]) {
+				await seat(app, aOwner, aRoom.id, person);
+			}
+			const rootPerson = { cookie: root.client.cookie ?? "", user: root.user };
+			const rootRoom = await createDelivery(root.client, {
+				title: "Root room",
+			});
+			const rootOrg = rootRoom.orgId;
+			assert.ok(rootOrg);
+			const standings: Standing[] = [];
+			for (const [name, person] of [
+				["A owner", aOwner],
+				["A admin", aAdmin],
+				["A member", aMember],
+				["guest of A", guest],
+			] as const) {
+				standings.push({
+					name,
+					...person,
+					deliveryId: aRoom.id,
+					machineToken: await machineOf(app, person),
+					inviteTokens: await ownInvites(app, aOwner, aOwner.orgId, aRoom.id),
+				});
+			}
+			standings.push({
+				name: "platform admin",
+				...rootPerson,
+				deliveryId: rootRoom.id,
+				machineToken: await machineOf(app, rootPerson),
+				inviteTokens: await ownInvites(app, rootPerson, rootOrg, rootRoom.id),
+			});
+
+			const snapshot = async () => ({
+				deliveries: await store.deliveriesInOrg(b.orgId),
+				members: await store.orgMembers(b.orgId),
+				room: await store.roomMembers(b.deliveryId),
+				orgInvite: await store.orgInvite(hashToken(bOrgInvite)),
+				invite: await store.invite(hashToken(bInvite)),
+				machines: await store.machinesOf(bOwner.user.id),
+				standing: await store.orgStanding(b.orgId, bOwner.user.id),
+				image: await store.imageClaim(b.deliveryId, b.imageId),
+				runs: await Promise.all(
+					b.runIds.map(async (id) => {
+						const run = await store.durableRun(id);
+						return [run?.status, run?.cancelRequested, run?.stepCount];
+					}),
+				),
+			});
+			const before = await snapshot();
+			assert.equal(before.orgInvite?.acceptedAt, null);
+			assert.equal(before.invite?.acceptedAt, null);
+
+			for (const me of standings) {
+				const seen = await sweep(app, me, b, freshEvent);
+				const sightings = sightingsIn(seen, markers);
+				const mine = allowed[me.name] ?? {};
+				const leaks = sightings.filter(
+					(sighting) => !mine[sighting.route]?.includes(sighting.kind),
+				);
+				assert.deepEqual(leaks, [], `${me.name} saw org B's markers`);
+				for (const [route, kinds] of Object.entries(mine)) {
+					for (const kind of kinds ?? []) {
+						assert.ok(
+							sightings.some(
+								(sighting) =>
+									sighting.route === route && sighting.kind === kind,
+							),
+							`${me.name}'s allowance for ${kind} on ${route} is still used`,
+						);
+					}
 				}
 			}
-		}
 
-		assert.deepEqual(await snapshot(), before, "org B is unchanged");
-		assert.ok(
-			!JSON.stringify(await store.eventsAfter(b.deliveryId, 0)).includes(ink),
-			"nothing org A wrote reached org B's timeline",
-		);
-
-		const bSeen = await sweep(
-			app,
-			{
-				name: "B owner",
-				...bOwner,
-				deliveryId: bDelivery,
-				machineToken: bMachine.token,
-				inviteTokens: [bOrgInvite, bInvite],
-			},
-			b,
-			freshEvent,
-		);
-		assert.deepEqual(
-			[...new Set(sightingsIn(bSeen, markers).map(({ kind }) => kind))].sort(),
-			[...markerKinds].sort(),
-			"org B's owner sees every kind of marker",
-		);
-		const streams = bSeen.filter((answer) => answer.route === "events");
-		assert.ok(streams.length > 0);
-		for (const answer of streams) {
+			assert.deepEqual(await snapshot(), before, "org B is unchanged");
 			assert.ok(
-				answer.fresh !== undefined && answer.text.includes(answer.fresh),
-				`${answer.call} carried the event made while it was open`,
+				!JSON.stringify(await store.eventsAfter(b.deliveryId, 0)).includes(ink),
+				"nothing org A wrote reached org B's timeline",
 			);
-		}
-	});
-}
+
+			const bSeen = await sweep(
+				app,
+				{
+					name: "B owner",
+					...bOwner,
+					deliveryId: bDelivery,
+					machineToken: bMachine.token,
+					inviteTokens: [bOrgInvite, bInvite],
+				},
+				b,
+				freshEvent,
+			);
+			assert.deepEqual(
+				[
+					...new Set(sightingsIn(bSeen, markers).map(({ kind }) => kind)),
+				].sort(),
+				[...markerKinds].sort(),
+				"org B's owner sees every kind of marker",
+			);
+			const streams = bSeen.filter((answer) => answer.route === "events");
+			assert.ok(streams.length > 0);
+			for (const answer of streams) {
+				assert.ok(
+					answer.fresh !== undefined && answer.text.includes(answer.fresh),
+					`${answer.call} carried the event made while it was open`,
+				);
+			}
+		});
+	}
+});

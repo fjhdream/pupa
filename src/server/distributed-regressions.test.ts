@@ -1220,56 +1220,63 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 		new Date(nowMs + 5_000).toISOString(),
 	);
 	assert.ok(lease);
-	await directStore.appendRoomEvents({
-		deliveryId: delivery.id,
-		holderId: "stalled-node",
-		epoch: lease.epoch,
-		events: [
-			{
-				deliveryId: delivery.id,
-				seq: prev + 1,
-				at: nowIso,
-				kind: "message.posted",
-				message: {
-					id: msgId,
-					authorId,
-					body: "@claude cancel me",
-					mentions: [agentId],
+	const claimed = await directStore.transaction(delivery.id, async () => {
+		await directStore.appendRoomEvents({
+			deliveryId: delivery.id,
+			holderId: "stalled-node",
+			epoch: lease.epoch,
+			events: [
+				{
+					deliveryId: delivery.id,
+					seq: prev + 1,
+					at: nowIso,
+					kind: "message.posted",
+					message: {
+						id: msgId,
+						authorId,
+						body: "@claude cancel me",
+						mentions: [agentId],
+					},
 				},
-			},
-			{
-				deliveryId: delivery.id,
-				seq: prev + 2,
-				at: nowIso,
-				kind: "run.queued",
-				run: { id: runId, agentId, triggerMessageId: msgId },
-			},
-		],
-		outboxItems: [
-			{
-				id: `obx_run_${runId}`,
-				topic: "run.queued",
-				deliveryId: delivery.id,
-				payload: {
+				{
+					deliveryId: delivery.id,
+					seq: prev + 2,
+					at: nowIso,
+					kind: "run.queued",
 					run: { id: runId, agentId, triggerMessageId: msgId },
-					hostKind: "server",
-					machineId: null,
-					machineName: null,
-					runner: "claude-code",
 				},
-				createdAt: nowIso,
-			},
-		],
-	});
-	await directStore.releaseRoomLease(delivery.id, "stalled-node", lease.epoch);
+			],
+			outboxItems: [
+				{
+					id: `obx_run_${runId}`,
+					topic: "run.queued",
+					deliveryId: delivery.id,
+					payload: {
+						run: { id: runId, agentId, triggerMessageId: msgId },
+						hostKind: "server",
+						machineId: null,
+						machineName: null,
+						runner: "claude-code",
+					},
+					createdAt: nowIso,
+				},
+			],
+		});
+		await directStore.releaseRoomLease(
+			delivery.id,
+			"stalled-node",
+			lease.epoch,
+		);
 
-	const claimed = await directStore.claimOutbox(
-		"stalled-worker",
-		nowIso,
-		new Date(nowMs + 300).toISOString(),
-		10,
-	);
-	assert.equal(claimed.length > 0, true);
+		const claimedAt = Date.now();
+		return directStore.claimOutbox(
+			"stalled-worker",
+			new Date(claimedAt).toISOString(),
+			new Date(claimedAt + 300).toISOString(),
+			10,
+		);
+	});
+	assert.ok(claimed.some((item) => item.id === `obx_run_${runId}`));
 
 	const cancelRes = await ana.client.post(paths.cancelRun(delivery.id, runId));
 	assert.equal(cancelRes.status, 202);

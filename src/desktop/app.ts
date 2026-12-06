@@ -501,11 +501,14 @@ const startDesktop = async (
 
 	let running!: Awaited<ReturnType<typeof open>>;
 	let sessionReady = false;
-	app.on("will-quit", (event) => {
+	// Closing the startup picker can open another window before will-quit.
+	app.on("before-quit", () => {
 		if (!sessionReady) {
 			updater?.stop();
-			process.exit(0);
+			return app.exit(0);
 		}
+	});
+	app.on("will-quit", (event) => {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
