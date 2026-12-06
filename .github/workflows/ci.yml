@@ -75,10 +75,30 @@ jobs:
             side: server
             shard: 4/4
             run: pnpm check:server
-          - name: e2e
+          - name: e2e-1
             os: ubuntu-latest
             side: always
-            run: pnpm e2e
+            run: pnpm e2e --shard=1/6
+          - name: e2e-2
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=2/6
+          - name: e2e-3
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=3/6
+          - name: e2e-4
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=4/6
+          - name: e2e-5
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=5/6
+          - name: e2e-6
+            os: ubuntu-latest
+            side: always
+            run: pnpm e2e --shard=6/6
           # The previous release's page and its skew spec against this server.
           - name: skew
             os: ubuntu-latest
