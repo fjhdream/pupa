@@ -58,7 +58,7 @@ jobs:
           - name: server
             os: ubuntu-latest
             side: server
-            run: pnpm check:server --test-concurrency=4
+            run: pnpm check:server
           - name: e2e
             os: ubuntu-latest
             side: always
