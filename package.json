@@ -21,7 +21,7 @@
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"check:contract": "node --test \"packages/contract/src/**/*.test.ts\"",
 		"check:web": "pnpm --filter @pupa/web check",
-		"check:server": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && node scripts/with-test-postgres.ts -- --test --test-concurrency=4 \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"src/local/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+		"check:server": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && node scripts/with-test-postgres.ts -- --test \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"src/local/**/*.test.ts\" \"scripts/**/*.test.ts\"",
 		"smoke": "node scripts/smoke.ts",
 		"contract:record": "node scripts/with-test-postgres.ts -- scripts/record-contract-fixtures.ts",
 		"isolation-check": "node scripts/isolation-check.ts",

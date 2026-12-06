@@ -55,9 +55,25 @@ jobs:
             os: ubuntu-latest
             side: web
             run: pnpm check:web
-          - name: server
+          - name: server-1
             os: ubuntu-latest
             side: server
+            shard: 1/4
+            run: pnpm check:server
+          - name: server-2
+            os: ubuntu-latest
+            side: server
+            shard: 2/4
+            run: pnpm check:server
+          - name: server-3
+            os: ubuntu-latest
+            side: server
+            shard: 3/4
+            run: pnpm check:server
+          - name: server-4
+            os: ubuntu-latest
+            side: server
+            shard: 4/4
             run: pnpm check:server
           - name: e2e
             os: ubuntu-latest
@@ -93,9 +109,14 @@ jobs:
           cache: true
       - if: steps.needed.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.needed.outputs.run == 'true'
-        run: ${{ matrix.run }}
+      - name: Check
+        if: steps.needed.outputs.run == 'true'
+        run: |
+          time {
+            ${{ matrix.run }}
+          }
         env:
+          PUPA_TEST_SHARD: ${{ matrix.shard }}
           SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
       - if: failure()
         uses: actions/upload-artifact@v7
