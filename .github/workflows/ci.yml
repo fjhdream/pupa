@@ -59,7 +59,7 @@ jobs:
             os: ubuntu-latest
             side: server
             shard: 1/5
-            run: pnpm check:server
+            run: pnpm test:server
           - name: server-2
             os: ubuntu-latest
             side: server
@@ -69,7 +69,7 @@ jobs:
             os: ubuntu-latest
             side: server
             shard: 3/5
-            run: pnpm test:server
+            run: pnpm check:server
           - name: server-4
             os: ubuntu-latest
             side: server
