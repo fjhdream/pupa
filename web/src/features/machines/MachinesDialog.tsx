@@ -6,10 +6,10 @@ import type {
 	ProgramStatus,
 } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { CopyBlock, CopyField } from "./CopyField.tsx";
-import { Dialog } from "./Dialog.tsx";
-import { listDate } from "./format.ts";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { CopyBlock, CopyField } from "../../CopyField.tsx";
+import { Dialog } from "../../Dialog.tsx";
+import { listDate } from "../../format.ts";
 import {
 	AlertIcon,
 	CheckIcon,
@@ -21,7 +21,7 @@ import {
 	RefreshIcon,
 	Spinner,
 	UserCheckIcon,
-} from "./icons.tsx";
+} from "../../icons.tsx";
 import {
 	onlineLabel,
 	type ProgramFact,
@@ -30,9 +30,9 @@ import {
 	programStateLabel,
 	programStateShort,
 	runnerLabels,
-} from "./labels.ts";
+} from "../../labels.ts";
+import { useOffers } from "../../mode.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
-import { useOffers } from "./mode.ts";
 
 const pollMs = 2000;
 

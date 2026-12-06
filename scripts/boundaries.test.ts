@@ -142,7 +142,7 @@ const longFiles: Record<string, number> = {
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 4172,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
-	"web/src/AddAgentPermissions.tsx": 1124,
+	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
 
 // Modules that were already too large when they moved in, same rule.

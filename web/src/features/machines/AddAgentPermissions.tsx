@@ -24,8 +24,8 @@ import {
 	VariableName,
 } from "@pupa/contract/permissions.ts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { ArrowDownIcon } from "./icons.tsx";
-import { useOffers } from "./mode.ts";
+import { ArrowDownIcon } from "../../icons.tsx";
+import { useOffers } from "../../mode.ts";
 
 export type PermissionGate =
 	| {

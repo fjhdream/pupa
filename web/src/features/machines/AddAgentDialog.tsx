@@ -28,6 +28,24 @@ import {
 	useId,
 	useState,
 } from "react";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { Dialog } from "../../Dialog.tsx";
+import {
+	FolderIcon,
+	LaptopIcon,
+	LayersIcon,
+	ServerIcon,
+	TerminalIcon,
+} from "../../icons.tsx";
+import {
+	blockedText,
+	defaultNames,
+	modelLabel,
+	quotaLabels,
+	runnerLabels,
+} from "../../labels.ts";
+import { useOffers } from "../../mode.ts";
+import { ThinkingControls } from "../../ThinkingControls.tsx";
 import {
 	AddAgentPermissions,
 	type PermissionGate,
@@ -39,26 +57,8 @@ import {
 	placementOf,
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { Dialog } from "./Dialog.tsx";
-import {
-	FolderIcon,
-	LaptopIcon,
-	LayersIcon,
-	ServerIcon,
-	TerminalIcon,
-} from "./icons.tsx";
-import {
-	blockedText,
-	defaultNames,
-	modelLabel,
-	quotaLabels,
-	runnerLabels,
-} from "./labels.ts";
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
-import { useOffers } from "./mode.ts";
-import { ThinkingControls } from "./ThinkingControls.tsx";
 
 const runnerIcon = {
 	"claude-code": <TerminalIcon />,

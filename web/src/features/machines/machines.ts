@@ -1,6 +1,6 @@
 import type { Machine } from "@pupa/contract/web-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type ClientError } from "./api.ts";
+import { api, type ClientError } from "../../api.ts";
 
 export type MachinesState =
 	| { kind: "loading" }

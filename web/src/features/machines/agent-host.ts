@@ -1,7 +1,7 @@
 import type { MachineId } from "@pupa/contract/ids.ts";
 import type { AgentPlacement, Machine } from "@pupa/contract/web-api.ts";
 import type { MountName, WorkspaceBacking } from "@pupa/contract/workspaces.ts";
-import type { Offers } from "./mode.ts";
+import type { Offers } from "../../mode.ts";
 
 export type HostKey = "server" | MachineId;
 

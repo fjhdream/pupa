@@ -16,9 +16,9 @@ import {
 import { useDocumentTitle } from "./AuthScreens.tsx";
 import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import { MachinesDialog } from "./features/machines/index.ts";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { readLastOrg, rememberOrg } from "./last-org.ts";
-import { MachinesDialog } from "./MachinesDialog.tsx";
 import { useOffers } from "./mode.ts";
 import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { NewOrgDialog } from "./NewOrgDialog.tsx";

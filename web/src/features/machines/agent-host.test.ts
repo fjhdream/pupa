@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
 import type { Machine } from "@pupa/contract/web-api.ts";
 import { MountName } from "@pupa/contract/workspaces.ts";
+import { offersByMode } from "../../mode.ts";
 import {
 	chooseHost,
 	placementOf,
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
-import { offersByMode } from "./mode.ts";
 
 const machine = (
 	name: string,
