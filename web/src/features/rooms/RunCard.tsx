@@ -7,8 +7,8 @@ import type {
 } from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
-import { api, type ClientError, errorText } from "./api.ts";
-import { duration } from "./format.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { duration } from "../../format.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
@@ -18,8 +18,8 @@ import {
 	RepeatIcon,
 	Spinner,
 	StopIcon,
-} from "./icons.tsx";
-import { failureSentence } from "./labels.ts";
+} from "../../icons.tsx";
+import { failureSentence } from "../../labels.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import {

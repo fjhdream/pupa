@@ -13,9 +13,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { api, errorText } from "./api.ts";
-import { saveListEdit, saveTextEdit } from "./context-edit.ts";
-import { agreementSections, type SectionId } from "./context-view.ts";
+import { api, errorText } from "../../api.ts";
 import {
 	BanIcon,
 	ChatIcon,
@@ -26,7 +24,9 @@ import {
 	LockIcon,
 	PencilIcon,
 	TargetIcon,
-} from "./icons.tsx";
+} from "../../icons.tsx";
+import { saveListEdit, saveTextEdit } from "./context-edit.ts";
+import { agreementSections, type SectionId } from "./context-view.ts";
 
 type Row = { id: string; value: string };
 

@@ -5,10 +5,10 @@ import {
 	invitePagePath,
 } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useId, useState } from "react";
-import { api, type ClientError, errorText, isApiError } from "./api.ts";
-import { CopyField } from "./CopyField.tsx";
-import { Dialog } from "./Dialog.tsx";
-import { MailOffIcon } from "./icons.tsx";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
+import { CopyField } from "../../CopyField.tsx";
+import { Dialog } from "../../Dialog.tsx";
+import { MailOffIcon } from "../../icons.tsx";
 
 const inviteErrorText = (error: ClientError, email: string) => {
 	if (isApiError(error, "invite_not_usable")) {

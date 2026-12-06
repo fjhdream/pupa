@@ -2,7 +2,7 @@ import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
 import { paths } from "@pupa/contract/web-api.ts";
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronIcon, CrossIcon } from "./icons.tsx";
+import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 
 export const MessageImages = ({
 	deliveryId,

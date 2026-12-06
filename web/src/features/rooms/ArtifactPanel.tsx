@@ -8,8 +8,8 @@ import {
 } from "@pupa/contract/room.ts";
 import { artifactLimits } from "@pupa/contract/workspaces.ts";
 import { type ChangeEvent, useId, useRef, useState } from "react";
-import { api, errorText } from "./api.ts";
-import { formatBytes } from "./format.ts";
+import { api, errorText } from "../../api.ts";
+import { formatBytes } from "../../format.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
@@ -17,7 +17,7 @@ import {
 	DownloadIcon,
 	Spinner,
 	UploadIcon,
-} from "./icons.tsx";
+} from "../../icons.tsx";
 import { Time } from "./MessageRow.tsx";
 
 const acceptedTitle = (

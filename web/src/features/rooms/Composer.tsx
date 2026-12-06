@@ -31,16 +31,18 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Avatar } from "./Avatar.tsx";
-import { api, type ClientError, errorText } from "./api.ts";
-import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
+import { Avatar } from "../../Avatar.tsx";
+import { api, type ClientError, errorText } from "../../api.ts";
 import {
 	AlertIcon,
 	CrossIcon,
 	ImageIcon,
 	RetryIcon,
 	SendIcon,
-} from "./icons.tsx";
+} from "../../icons.tsx";
+import type { BlockedAgents } from "../../readiness.ts";
+import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
+import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
 import {
 	firstMentionBlock,
 	previewImageMentionBlock,
@@ -52,8 +54,6 @@ import {
 	stillDismissed,
 	suggestMembers,
 } from "./mention-query.ts";
-import type { BlockedAgents } from "./readiness.ts";
-import { ThinkingControls, ThinkingMark } from "./ThinkingControls.tsx";
 
 const safariCompositionKeyCode = 229;
 

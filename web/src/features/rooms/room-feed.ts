@@ -5,9 +5,9 @@ import { pathOf } from "@pupa/contract/route.ts";
 import { contractQuery, contractVersion } from "@pupa/contract/version.ts";
 import { webApi } from "@pupa/contract/web-api.ts";
 import { useEffect, useSyncExternalStore } from "react";
-import { confirmAccount } from "./api.ts";
+import { confirmAccount } from "../../api.ts";
+import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
 import { readFeedFrame } from "./feed-frame.ts";
-import { mark, measure, perfNow, recordPhase } from "./perf.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "broken";
 // stale: the feed skipped at least one event it could not read, so the

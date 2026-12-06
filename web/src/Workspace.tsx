@@ -35,11 +35,10 @@ import {
 	readLastOrg,
 	rememberOrg,
 } from "./features/orgs/index.ts";
+import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
-import { NewDeliveryDialog } from "./NewDeliveryDialog.tsx";
 import { mark, measure } from "./perf.ts";
-import { RoomView } from "./RoomView.tsx";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
 import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
 

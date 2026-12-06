@@ -130,7 +130,7 @@
 | `startup --events …`                         | 把历史直接写进 PostgreSQL，看服务启动要多久、占多少内存。                                                                                                        |
 | `retry`                                      | 第一次已经存进库、但回复丢了的消息、步骤和结果，再发一次后库里有几份。                                                                                           |
 
-- 页面的连接按 Chrome 的 EventSource 和 `web/src/room-feed.ts` 的做法重连：断开 3 秒后带着 `Last-Event-ID` 重连，被拒绝时按 0.5 秒到 8 秒退避，带着 `?after=` 重开。
+- 页面的连接按 Chrome 的 EventSource 和 `web/src/features/rooms/room-feed.ts` 的做法重连：断开 3 秒后带着 `Last-Event-ID` 重连，被拒绝时按 0.5 秒到 8 秒退避，带着 `?after=` 重开。
 - 机器用的是真实的机器程序 `src/machine/run-machine.ts`，换了一个假的运行器。它按触发消息里写的 `steps=` 和 `every=` 交回步骤，再回复。
 - 一个本机地址只有大约 16000 个临时端口。要开更多连接时加 `--addresses 127.0.0.1,127.0.0.2`，第二个地址要先加在 `lo0` 上。
 - `--db-delay-ms` 在服务和 PostgreSQL 之间每个方向加一段延迟，模拟云上不在同一台机器上的数据库。

@@ -18,9 +18,9 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import { Avatar } from "./Avatar.tsx";
-import { api, errorText } from "./api.ts";
-import { fullTimestamp } from "./format.ts";
+import { Avatar } from "../../Avatar.tsx";
+import { api, errorText } from "../../api.ts";
+import { fullTimestamp } from "../../format.ts";
 import {
 	DownloadIcon,
 	FolderIcon,
@@ -29,16 +29,16 @@ import {
 	ServerIcon,
 	Spinner,
 	UploadIcon,
-} from "./icons.tsx";
+} from "../../icons.tsx";
 import {
 	agentBlockLabels,
 	hostLabel,
 	modelLabel,
 	syncModeLabels,
 	workspaceBackingLabel,
-} from "./labels.ts";
-import type { AgentBlock, BlockedAgents } from "./readiness.ts";
-import { ThinkingMark } from "./ThinkingControls.tsx";
+} from "../../labels.ts";
+import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
+import { ThinkingMark } from "../../ThinkingControls.tsx";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";

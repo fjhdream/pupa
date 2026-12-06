@@ -2,8 +2,8 @@ import { openingFocus } from "@pupa/contract/context.ts";
 import type { OrgId } from "@pupa/contract/ids.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
-import { api, type ClientError, errorText } from "./api.ts";
-import { Dialog } from "./Dialog.tsx";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { Dialog } from "../../Dialog.tsx";
 
 export const NewDeliveryDialog = ({
 	orgId,

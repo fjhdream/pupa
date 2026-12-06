@@ -26,9 +26,9 @@ import {
 	SetupScreen,
 	SignInScreen,
 } from "./features/accounts/index.ts";
+import { currentAccount, switchAccount } from "./features/rooms/index.ts";
 import { OffersContext, offersByMode } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
-import { currentAccount, switchAccount } from "./room-feed.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
 

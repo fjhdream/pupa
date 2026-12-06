@@ -3,21 +3,21 @@ import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArtifactTimelineCard } from "./ArtifactPanel.tsx";
-import { api, errorText } from "./api.ts";
+import { api, errorText } from "../../api.ts";
 import {
 	ArrowDownIcon,
 	BotIcon,
 	PlusIcon,
 	RefreshIcon,
 	RepeatIcon,
-} from "./icons.tsx";
-import { modelLabel, runsWhere } from "./labels.ts";
+} from "../../icons.tsx";
+import { modelLabel, runsWhere } from "../../labels.ts";
+import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
+import type { BlockedAgents } from "../../readiness.ts";
+import { ArtifactTimelineCard } from "./ArtifactPanel.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
-import { mark, measure, perfNow, recordPhase } from "./perf.ts";
 import { RunGroup } from "./RunCard.tsx";
-import type { BlockedAgents } from "./readiness.ts";
 import {
 	type FeedEntry,
 	feedEntries,
