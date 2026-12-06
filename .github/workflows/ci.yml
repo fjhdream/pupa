@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skew-base:
+        description: Baseline ref for repeatable skew comparison
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,7 +58,7 @@ jobs:
           - name: server
             os: ubuntu-latest
             side: server
-            run: pnpm check:server
+            run: pnpm check:server --test-concurrency=4
           - name: e2e
             os: ubuntu-latest
             side: always
@@ -62,7 +67,7 @@ jobs:
           - name: skew
             os: ubuntu-latest
             side: always
-            run: pnpm e2e:skew --base ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
+            run: pnpm e2e:skew --base "$SKEW_BASE"
           # Linux skips this spec; macOS bills 10x, so only it runs here.
           - name: desktop
             os: macos-latest
@@ -90,6 +95,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: steps.needed.outputs.run == 'true'
         run: ${{ matrix.run }}
+        env:
+          SKEW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event_name == 'workflow_dispatch' && inputs.skew-base || 'HEAD^' }}
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
