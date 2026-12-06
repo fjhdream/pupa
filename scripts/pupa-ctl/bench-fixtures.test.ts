@@ -7,7 +7,7 @@ import { EventBody } from "../../packages/contract/src/events.ts";
 import { MachineId } from "../../packages/contract/src/ids.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { executionWorkspace } from "../../src/runtime/workspace.ts";
-import { hashToken } from "../../src/server/auth.ts";
+import { hashToken } from "../../src/server/modules/accounts/auth.ts";
 import { openSqliteStore } from "../../src/server/store-sqlite.ts";
 import {
 	fixturePresets,

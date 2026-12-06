@@ -34,7 +34,6 @@ import {
 	webApi,
 } from "../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../runtime/log.ts";
-import { hashToken, newToken, type Passwords } from "../auth.ts";
 import type { Callers } from "../callers.ts";
 import {
 	type Gate,
@@ -44,6 +43,12 @@ import {
 	refuse,
 	withBody,
 } from "../http.ts";
+import type { Sessions } from "../modules/accounts/index.ts";
+import {
+	hashToken,
+	newToken,
+	type Passwords,
+} from "../modules/accounts/index.ts";
 import type { Rooms } from "../modules/rooms/index.ts";
 import {
 	answerCreated,
@@ -53,7 +58,6 @@ import {
 	joinOrg,
 	type Rejection,
 } from "../modules/rooms/index.ts";
-import type { Sessions } from "../sessions.ts";
 import type { OrgInvite, OrgStanding, Store } from "../store.ts";
 
 type OrgSeat = { user: User; org: OrgStanding; caller: Caller };

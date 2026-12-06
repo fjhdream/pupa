@@ -3,17 +3,17 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import pg from "pg";
 import { z } from "zod";
-import { ApiError } from "../../packages/contract/src/errors.ts";
+import { ApiError } from "../../../../packages/contract/src/errors.ts";
 import {
 	contractHeader,
 	contractVersion,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 import {
 	paths,
 	Session,
 	SignedIn,
-} from "../../packages/contract/src/web-api.ts";
-import { createTestDatabase } from "./test-postgres.ts";
+} from "../../../../packages/contract/src/web-api.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -30,7 +30,7 @@ import {
 	setupCodesIn,
 	startPupa,
 	tempDir,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 const sessionOf = async (response: Response) =>
 	Session.parse(await json(response));

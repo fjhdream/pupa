@@ -31,14 +31,6 @@ import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { artifactLimits } from "../../packages/contract/src/workspaces.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
-import {
-	BusyError,
-	createPasswords,
-	createThrottle,
-	newSetupCode,
-	type Passwords,
-	type Throttle,
-} from "./auth.ts";
 import { type Callers, callersOver } from "./callers.ts";
 import {
 	createLocalEventStream,
@@ -59,6 +51,20 @@ import {
 } from "./local-computer.ts";
 import type { ServerMode } from "./mode.ts";
 import {
+	accountRoutes,
+	BusyError,
+	createPasswords,
+	createSessions,
+	createThrottle,
+	entryRoutes,
+	newSetupCode,
+	type Passwords,
+	type Sessions,
+	sessionRoutes,
+	type Throttle,
+	userRoutes,
+} from "./modules/accounts/index.ts";
+import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
 	type ObjectStore,
@@ -76,12 +82,8 @@ import {
 	type DurableRunCoordinator,
 	machineRoutes,
 } from "./modules/runs/index.ts";
-import { accountRoutes } from "./routes/accounts.ts";
 import { orgInviteRoutes, orgRoutes } from "./routes/orgs.ts";
-import { entryRoutes, sessionRoutes } from "./routes/session.ts";
-import { userRoutes } from "./routes/users.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
-import { createSessions, type Sessions } from "./sessions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";

@@ -17,12 +17,12 @@ import {
 import { linkLocalMachine } from "../machine/link.ts";
 import { createLogger } from "../runtime/log.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
-import { newToken } from "./auth.ts";
 import {
 	createLocalComputer,
 	type LocalComputerConfig,
 } from "./local-computer.ts";
-import { entryUrl } from "./routes/session.ts";
+import { newToken } from "./modules/accounts/auth.ts";
+import { entryUrl } from "./modules/accounts/routes/session.ts";
 import { startServer } from "./start.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import {

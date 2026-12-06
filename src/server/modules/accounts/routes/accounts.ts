@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
-import { newId } from "../../../packages/contract/src/ids.ts";
+import { newId } from "../../../../../packages/contract/src/ids.ts";
 import {
 	ChangePasswordRequest,
 	LoginRequest,
@@ -9,12 +9,12 @@ import {
 	type SignedIn,
 	type User,
 	webApi,
-} from "../../../packages/contract/src/web-api.ts";
-import type { Logger } from "../../runtime/log.ts";
+} from "../../../../../packages/contract/src/web-api.ts";
+import type { Logger } from "../../../../runtime/log.ts";
+import { fail, mount, parseBody, unauthenticated } from "../../../http.ts";
+import type { Store } from "../../../store.ts";
 import { isSetupCode, type Passwords, type Throttle } from "../auth.ts";
-import { fail, mount, parseBody, unauthenticated } from "../http.ts";
 import type { Sessions } from "../sessions.ts";
-import type { Store } from "../store.ts";
 
 const setupDone = (c: Context) =>
 	fail(

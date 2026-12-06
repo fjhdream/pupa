@@ -18,11 +18,11 @@ import {
 	webApi,
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
-import { hashToken, newToken, type Passwords } from "../../../auth.ts";
 import type { Callers } from "../../../callers.ts";
 import { mount, notFound, parseBody, refuse, withBody } from "../../../http.ts";
-import type { Sessions } from "../../../sessions.ts";
 import type { Invite, Store } from "../../../store.ts";
+import type { Sessions } from "../../accounts/index.ts";
+import { hashToken, newToken, type Passwords } from "../../accounts/index.ts";
 import {
 	acceptInvite,
 	type Inviter,

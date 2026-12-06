@@ -1,14 +1,14 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { CookieOptions } from "hono/utils/cookie";
-import type { UserId } from "../../packages/contract/src/ids.ts";
-import type { User } from "../../packages/contract/src/web-api.ts";
+import type { UserId } from "../../../../packages/contract/src/ids.ts";
+import type { User } from "../../../../packages/contract/src/web-api.ts";
+import type { EventStream } from "../../event-stream.ts";
+import { unauthenticated } from "../../http.ts";
+import type { SignIns } from "../../local-computer.ts";
+import type { Store } from "../../store.ts";
+import { timeSpan } from "../../timing.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
-import type { EventStream } from "./event-stream.ts";
-import { unauthenticated } from "./http.ts";
-import type { SignIns } from "./local-computer.ts";
-import type { Store } from "./store.ts";
-import { timeSpan } from "./timing.ts";
 
 export const sessionCookie = "pupa_session";
 const maxAgeSeconds = 30 * 24 * 60 * 60;

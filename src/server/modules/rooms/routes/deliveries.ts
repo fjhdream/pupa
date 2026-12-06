@@ -62,13 +62,13 @@ import {
 	streamFrames,
 	withBody,
 } from "../../../http.ts";
-import type { SessionKey, Sessions } from "../../../sessions.ts";
 import type {
 	DeliveryRecord,
 	MachineStateRecord,
 	Store,
 } from "../../../store.ts";
 import { recordTiming, timeSpan, timeSync } from "../../../timing.ts";
+import type { SessionKey, Sessions } from "../../accounts/index.ts";
 import {
 	imageResponseHeaders,
 	magicMatches,

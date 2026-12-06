@@ -31,9 +31,16 @@ import {
 } from "../../packages/contract/src/web-api.ts";
 import { MachineReplacedError, runMachine } from "../machine/run-machine.ts";
 import { createLogger } from "../runtime/log.ts";
-import { createPasswords, createThrottle, newToken } from "./auth.ts";
 import { callersOver } from "./callers.ts";
 import { createPostgresEventStream } from "./event-stream.ts";
+import {
+	createPasswords,
+	createThrottle,
+	newToken,
+} from "./modules/accounts/auth.ts";
+import { accountRoutes } from "./modules/accounts/routes/accounts.ts";
+import { sessionRoutes } from "./modules/accounts/routes/session.ts";
+import { createSessions } from "./modules/accounts/sessions.ts";
 import { writeImage } from "./modules/images/images.ts";
 import {
 	createDirectoryObjectStore,
@@ -46,10 +53,7 @@ import {
 	addMachineRoutes,
 	machineRoutes,
 } from "./modules/runs/routes/machines.ts";
-import { accountRoutes } from "./routes/accounts.ts";
-import { sessionRoutes } from "./routes/session.ts";
 import { workspaceRoutes } from "./routes/workspaces.ts";
-import { createSessions } from "./sessions.ts";
 import {
 	type Database,
 	defaultOrgId,

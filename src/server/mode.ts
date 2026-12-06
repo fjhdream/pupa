@@ -1,5 +1,5 @@
-import type { EntryKey } from "./auth.ts";
 import type { LocalComputerConfig } from "./local-computer.ts";
+import type { EntryKey } from "./modules/accounts/index.ts";
 import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
 import type { CoordinatorRole } from "./modules/runs/index.ts";
 

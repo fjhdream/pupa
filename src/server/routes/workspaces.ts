@@ -44,7 +44,6 @@ import {
 	executionWorkspace,
 	WorkspaceScanLimitError,
 } from "../../runtime/workspace.ts";
-import { hashToken } from "../auth.ts";
 import type { EventStream } from "../event-stream.ts";
 import {
 	fail,
@@ -55,6 +54,8 @@ import {
 	unauthenticated,
 	withBody,
 } from "../http.ts";
+import type { Sessions } from "../modules/accounts/index.ts";
+import { hashToken } from "../modules/accounts/index.ts";
 import type { ObjectStore } from "../modules/images/index.ts";
 import type { Rooms } from "../modules/rooms/index.ts";
 import {
@@ -78,7 +79,6 @@ import {
 	WorkspaceSyncAbortedError,
 	WorkspaceUnsafeDestinationError,
 } from "../server-workspace.ts";
-import type { Sessions } from "../sessions.ts";
 import type { MachineRecord, Store, WorkspaceRecord } from "../store.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;

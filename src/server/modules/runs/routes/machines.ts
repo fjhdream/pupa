@@ -32,7 +32,6 @@ import {
 	webApi,
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
-import { hashToken, newToken } from "../../../auth.ts";
 import {
 	mount,
 	notFound,
@@ -42,12 +41,13 @@ import {
 	withBody,
 } from "../../../http.ts";
 import type { LocalComputer } from "../../../local-computer.ts";
-import type { Sessions } from "../../../sessions.ts";
 import type {
 	MachineRecord,
 	MachineStateRecord,
 	Store,
 } from "../../../store.ts";
+import type { Sessions } from "../../accounts/index.ts";
+import { hashToken, newToken } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
 import { imageResponseHeaders, readImage } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../durable-runs.ts";

@@ -7,16 +7,16 @@ import {
 	type MachineId,
 	newId,
 	type UserId,
-} from "../../packages/contract/src/ids.ts";
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	MachineEvent,
 	type MachineToken,
 	machinePaths,
-} from "../../packages/contract/src/machine-api.ts";
+} from "../../../../packages/contract/src/machine-api.ts";
 import {
 	contractHeader,
 	contractVersion,
-} from "../../packages/contract/src/version.ts";
+} from "../../../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
 	MachineList,
@@ -24,7 +24,7 @@ import {
 	paths,
 	RevokedMachines,
 	UserList,
-} from "../../packages/contract/src/web-api.ts";
+} from "../../../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
 	type Client,
@@ -50,7 +50,7 @@ import {
 	setUpAdmin,
 	startedRuns,
 	startPupa,
-} from "./testing.ts";
+} from "../../testing.ts";
 
 const signIn = async (
 	app: Parameters<typeof clientFor>[0],

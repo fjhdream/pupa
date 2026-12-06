@@ -13,9 +13,9 @@ import {
 	type User,
 	webApi,
 } from "../../packages/contract/src/web-api.ts";
-import { type EntryKey, newToken } from "./auth.ts";
 import type { ServerMode } from "./mode.ts";
-import { entryUrl } from "./routes/session.ts";
+import { type EntryKey, newToken } from "./modules/accounts/auth.ts";
+import { entryUrl } from "./modules/accounts/routes/session.ts";
 import { defaultOrgId } from "./store.ts";
 import {
 	clientFor,

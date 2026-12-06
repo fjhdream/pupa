@@ -21,7 +21,7 @@ import {
 } from "../../packages/contract/src/web-api.ts";
 import { runMachine } from "../machine/run-machine.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
-import { newToken } from "./auth.ts";
+import { newToken } from "./modules/accounts/auth.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { startFakeS3Server } from "./test-s3.ts";

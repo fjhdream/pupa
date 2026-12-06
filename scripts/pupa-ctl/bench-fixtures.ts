@@ -19,7 +19,10 @@ import {
 import { claudePermissionsDefault } from "../../packages/contract/src/permissions.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
-import { hashToken, newToken } from "../../src/server/auth.ts";
+import {
+	hashToken,
+	newToken,
+} from "../../src/server/modules/accounts/index.ts";
 import { defaultOrgId, type Store } from "../../src/server/store.ts";
 import { openPostgresStore } from "../../src/server/store-postgres.ts";
 import { openSqliteStore } from "../../src/server/store-sqlite.ts";

@@ -18,7 +18,7 @@ import {
 	SignedUp,
 	SignedUpWithOrgInvite,
 } from "../../packages/contract/src/web-api.ts";
-import { createPasswords } from "./auth.ts";
+import { createPasswords } from "./modules/accounts/auth.ts";
 import { defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import {
