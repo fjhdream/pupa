@@ -81,10 +81,11 @@ export const measureRun = (runJson: unknown, jobsJson: unknown) => {
 	const elapsedSeconds =
 		run.run_attempt === 1 ? pipelineSeconds : attemptSeconds;
 	const queueAndSchedulingSeconds =
-		scope && done && critical && elapsedSeconds !== null
+		done && critical && elapsedSeconds !== null
 			? elapsedSeconds -
 				[scope, critical, done].reduce(
-					(sum, job) => sum + seconds(job.started_at, job.completed_at),
+					(sum, job) =>
+						sum + (job ? seconds(job.started_at, job.completed_at) : 0),
 					0,
 				)
 			: null;
@@ -233,7 +234,7 @@ if (import.meta.main) {
 		notes: [
 			"Pipeline seconds measure created_at to done.completed_at. Reruns are excluded from latency distributions.",
 			"Check seconds include compilation, build, fixture setup, tests and teardown inside the check command.",
-			"Queue/scheduling assumes Pupa's scope -> matrix -> done DAG. Initial attempts include creation-to-start queue; reruns start at run_started_at.",
+			"Queue/scheduling assumes Pupa's optional scope -> matrix -> done DAG. Initial attempts include creation-to-start queue; reruns start at run_started_at.",
 			"Percentiles use nearest rank. With fewer than 20 samples, P95 is the maximum and is not a stable tail estimate.",
 			"Runner seconds are raw job durations, including failures; they are not billed minutes or CPU time.",
 			"Failure statistics count failure and timed_out across all attempts at the same SHA/event, even when setup prevents checks; cancellations remain separate conclusions. Successful latency is separated by executed check jobs. Inspect candidate nondeterministic failures for changed scope, flakes, infrastructure and external changes.",
