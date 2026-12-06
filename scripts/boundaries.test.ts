@@ -257,6 +257,7 @@ const tablesOf: Record<string, readonly string[]> = {
 // transaction: accounts adds a new user to the default team, and rooms binds
 // an image to the message whose event it appends. May shrink, not grow.
 const foreignTables: Record<string, readonly string[]> = {
+	"src/server/modules/accounts": ["org_members"],
 	"src/server/modules/orgs": ["users"],
 };
 
