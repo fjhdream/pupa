@@ -268,7 +268,9 @@ export const checkMoveOnly = (root: string, base: string) => {
 			const outside = bindings.filter(
 				(binding) => !binding.startsWith(`export <${module}/`),
 			);
-			if (!isIndex(path) || rest !== "" || outside.length > 0) {
+			// A file of types alone strips to nothing and cannot change behavior.
+			const typesOnly = bindings.length === 0 && rest === "";
+			if (!typesOnly && (!isIndex(path) || rest !== "" || outside.length > 0)) {
 				problems.push(
 					`${path}: added; only a module index of export-from statements may be added`,
 				);

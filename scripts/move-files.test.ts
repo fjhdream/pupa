@@ -137,6 +137,23 @@ test("the move-only check accepts a call the formatter wrapped after a move", ()
 	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
 });
 
+test("the move-only check accepts an added file of types alone", () => {
+	write(
+		"src/server/port.ts",
+		'import type { T } from "./pictures.ts";\n\nexport type Port = Pick<{ t: T }, "t">;\n',
+	);
+	run("add", "src/server/port.ts");
+	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
+	write(
+		"src/server/port.ts",
+		`${read("src/server/port.ts")}export const x = 1;\n`,
+	);
+	assert.match(
+		checkMoveOnly(root, "HEAD").problems.join("\n"),
+		/port\.ts: added/,
+	);
+});
+
 test("the move-only check accepts a change to types alone", () => {
 	write(
 		"src/server/app.ts",
