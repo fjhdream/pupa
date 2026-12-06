@@ -152,8 +152,8 @@ jobs:
       - id: pnpm
         if: steps.needed.outputs.run == 'true'
         run: |
-          if [ "$RUNNER_OS" = Linux ] && [ -n "$PUPA_E2E_SHARD" ]; then
-            cat /opt/google/chrome/chrome > /dev/null &
+          if [ "$RUNNER_OS" = Linux ]; then
+            /opt/google/chrome/chrome --version &
             ci_chrome_prefetch_pid=$!
           fi
           npm install --global --prefix "$RUNNER_TEMP/pupa-pnpm" pnpm@10.30.2 --no-audit --no-fund
@@ -165,8 +165,6 @@ jobs:
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
           echo "arch=$(node -p process.arch)" >> "$GITHUB_OUTPUT"
           pnpm --version
-        env:
-          PUPA_E2E_SHARD: ${{ matrix.e2eShard }}
       - if: steps.needed.outputs.run == 'true'
         uses: actions/cache@v5
         with:
