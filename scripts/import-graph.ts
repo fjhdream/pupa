@@ -32,8 +32,6 @@ export const sourceFilesUnder = (dir: string): string[] =>
 		)
 		.map((entry) => join(entry.parentPath, entry.name));
 
-// A module is one folder under a module root. Code outside the module
-// reaches it only through the module's index file.
 export const moduleRoots = ["src/server/modules", "web/src/features"];
 
 export const moduleOf = (path: string) => {

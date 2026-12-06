@@ -1,12 +1,3 @@
-// Moves files and rewrites every reference to them, so a move changes no
-// behavior.
-//   node scripts/move-files.ts <from>=<to> ...
-// Paths are relative to the repository root. Every relative specifier in a
-// tracked .ts or .tsx file is recomputed. Code outside a module that imported
-// a file now inside it is pointed at the module's index.ts, which re-exports
-// the names it used. Tests keep importing the file itself. Repository paths in
-// every tracked text file are replaced. Run it again after it has run and it
-// changes nothing. Format afterwards with `pnpm format`.
 import { execFileSync } from "node:child_process";
 import {
 	existsSync,
@@ -23,12 +14,11 @@ export const git = (root: string, ...args: string[]) =>
 
 export const isTest = (path: string) => /\.test\.tsx?$/.test(path);
 export const isCode = (path: string) => /\.tsx?$/.test(path);
-// Tests and verification harnesses pin a module's internals, so they keep
-// importing the file itself instead of the module's index.
+export const isVerificationHarness = (path: string) =>
+	path.startsWith(".claude/");
 export const pinsInternals = (path: string) =>
-	isTest(path) || path.startsWith(".claude/");
+	isTest(path) || isVerificationHarness(path);
 
-// `import … from "x"`, `export … from "x"` and `import "x"`.
 export const statement =
 	/\b(import|export)(\s+[\w*{}\s,$]*?\s*from\s*|\s*)(["'])([^"'\n]+)\3/g;
 export const relativeLiteral = /(["'])(\.{1,2}\/[^"'\n]*)\1/g;
@@ -45,8 +35,6 @@ export const specifierFor = (file: string, target: string) => {
 
 export type Binding = { name: string; local: string; type: boolean };
 
-// The names a named import or export clause brings in, or undefined for a
-// default or namespace import, which a module index cannot re-export by name.
 export const namesIn = (clause: string): Binding[] | undefined => {
 	const braces = clause.match(/^\s*(type\s+)?\{([^}]*)\}\s*from\s*$/);
 	if (braces === null) return undefined;
@@ -109,7 +97,6 @@ export const moveFiles = (
 		else if (!existsSync(join(root, to)))
 			problems.push(`${from}: no such file`);
 	}
-	// Symlinks stay as they are; the files they point at are tracked too.
 	const tracked = git(root, "ls-files")
 		.split("\n")
 		.filter(

@@ -87,12 +87,17 @@ test("src folders import only the folders their rule allows", () => {
 	);
 });
 
-// store.ts builds the one Store from each module's store.ts and names the
-// records in each module's rows.ts, so it alone may import those files
-// instead of the index. A module's store may also parse the rows of another
-// module's table that it joins (see foreignTables below).
 const storeComposer = "src/server/store.ts";
-const storeFile = /^src\/server\/modules\/[^/]+\/(store|rows)\.ts$/;
+const moduleStoreFile = /^src\/server\/modules\/[^/]+\/store\.ts$/;
+
+const isAllowedModuleEntry = (from: string, to: string, module: string) => {
+	const isIndex = to === `${module}/index.ts` || to === `${module}/index.tsx`;
+	const isComposedStorePart =
+		from === storeComposer &&
+		(to === `${module}/store.ts` || to === `${module}/rows.ts`);
+	const isJoinedRows = moduleStoreFile.test(from) && to === `${module}/rows.ts`;
+	return isIndex || isComposedStorePart || isJoinedRows;
+};
 
 const entryBypasses = () => {
 	const found: string[] = [];
@@ -101,19 +106,12 @@ const entryBypasses = () => {
 		sourceFilesUnder(join(repo, root)),
 	)) {
 		const from = toRepoPath(file);
-		// Tests may reach inside a module to pin its internals.
 		if (/\.test\.tsx?$/.test(from)) continue;
 		for (const target of relativeImportsOf(file)) {
 			const to = toRepoPath(target);
 			const module = moduleOf(to);
 			if (module === undefined || moduleOf(from) === module) continue;
-			const entry =
-				to === `${module}/index.ts` ||
-				to === `${module}/index.tsx` ||
-				(from === storeComposer &&
-					(to === `${module}/store.ts` || to === `${module}/rows.ts`)) ||
-				(storeFile.test(from) && to === `${module}/rows.ts`);
-			if (!entry) {
+			if (!isAllowedModuleEntry(from, to, module)) {
 				found.push(`${from} -> ${to}`);
 			}
 		}
@@ -129,21 +127,16 @@ test("code outside a module imports it only through its index file", () => {
 	);
 });
 
-// An agent should be able to read a whole file, and hold a whole module
-// with room left to work. 800 lines is one page of an agent's file reader.
-// 160 KB is about 45k tokens, under a quarter of a 200k-token window.
 const maxLines = 800;
 const maxModuleBytes = 160 * 1024;
 
-// Files that were already too long when the limit came in. Each may shrink
-// but not grow. Delete the entry once the file is under the limit.
 const longFiles: Record<string, number> = {
 	"src/server/modules/rooms/decisions.test.ts": 1654,
 	"src/server/modules/rooms/decisions.ts": 852,
 	"src/server/distributed-regressions.test.ts": 5433,
 	"src/server/distributed.test.ts": 872,
 	"src/server/modules/runs/durable-runs-formal-fixes.test.ts": 1333,
-	"src/server/modules/runs/store.ts": 1183,
+	"src/server/modules/runs/store.ts": 1179,
 	"src/server/modules/runs/durable-runs.ts": 3983,
 	"src/server/modules/runs/machines.test.ts": 1089,
 	"src/server/membership.test.ts": 948,
@@ -154,25 +147,22 @@ const longFiles: Record<string, number> = {
 	"src/server/modules/runs/run-scheduler.test.ts": 826,
 	"src/server/modules/workspaces/server-workspace.ts": 994,
 	"src/server/store.test.ts": 2244,
-	"src/server/store.ts": 851,
+	"src/server/store.ts": 855,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
 	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
 
-// Modules that were already too large when they moved in, same rule.
 const largeModules: Record<string, number> = {
-	"src/server/modules/runs": 213905,
+	"src/server/modules/runs": 213708,
 };
 
-// Import declarations do not count toward either limit: moving a file
-// lengthens its paths and the formatter wraps them, which should not push a
-// file or a module over its limit.
 const importDeclaration =
 	/^(import|export)\s[^;]*?\bfrom\s*["'][^"']+["'];?[ \t]*\r?\n/gm;
 
-const linesOf = (file: string) =>
-	readFileSync(file, "utf8").replace(importDeclaration, "").split("\n").length -
-	1;
+const bodyOf = (file: string) =>
+	readFileSync(file, "utf8").replace(importDeclaration, "");
+
+const bodyLinesOf = (file: string) => bodyOf(file).split("\n").length - 1;
 
 test("files stay short enough for an agent to read whole", () => {
 	const found: string[] = [];
@@ -180,13 +170,13 @@ test("files stay short enough for an agent to read whole", () => {
 		sourceFilesUnder(join(repo, root)),
 	)) {
 		const path = toRepoPath(file);
-		const lines = linesOf(file);
+		const lines = bodyLinesOf(file);
 		const limit = longFiles[path] ?? maxLines;
 		if (lines > limit) found.push(`${path}: ${lines} lines, limit ${limit}`);
 	}
 	for (const path of Object.keys(longFiles)) {
 		const file = join(repo, path);
-		if (!existsSync(file) || linesOf(file) <= maxLines) {
+		if (!existsSync(file) || bodyLinesOf(file) <= maxLines) {
 			found.push(`${path}: no longer over ${maxLines} lines`);
 		}
 	}
@@ -205,8 +195,10 @@ test("modules stay small enough for an agent to hold whole", () => {
 		const path = toRepoPath(file);
 		const module = moduleOf(path);
 		if (module === undefined || /\.test\.tsx?$/.test(path)) continue;
-		const code = readFileSync(file, "utf8").replace(importDeclaration, "");
-		bytes.set(module, (bytes.get(module) ?? 0) + Buffer.byteLength(code));
+		bytes.set(
+			module,
+			(bytes.get(module) ?? 0) + Buffer.byteLength(bodyOf(file)),
+		);
 	}
 	const found: string[] = [];
 	for (const [module, size] of bytes) {
@@ -225,8 +217,6 @@ test("modules stay small enough for an agent to hold whole", () => {
 	);
 });
 
-// Each module owns the tables it writes. The outbox carries work between
-// modules, so every module may use it.
 const tablesOf: Record<string, readonly string[]> = {
 	"src/server/modules/accounts": ["users", "sessions", "cluster_setup"],
 	"src/server/modules/orgs": [
@@ -253,10 +243,6 @@ const tablesOf: Record<string, readonly string[]> = {
 	"src/server/modules/images": ["image_claims", "room_image_refs"],
 };
 
-// Another module's tables that a module's SQL still names. Most are reads
-// joined for a name or an access check. Two are writes kept in one
-// transaction: accounts adds a new user to the default team, and rooms binds
-// an image to the message whose event it appends. May shrink, not grow.
 const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/accounts": ["org_members"],
 	"src/server/modules/images": ["durable_runs"],

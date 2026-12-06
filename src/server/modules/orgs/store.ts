@@ -12,7 +12,6 @@ import {
 	StandingRow,
 } from "./rows.ts";
 
-// The store methods the orgs module calls.
 export type OrgsStore = Pick<
 	Store,
 	| "acceptOrgInvite"
@@ -26,7 +25,6 @@ export type OrgsStore = Pick<
 	| "orgsOf"
 	| "setOrgCapability"
 	| "transaction"
-	// These read or write tables another module owns.
 	| "accountByEmail"
 	| "accountById"
 	| "deliveriesInOrg"

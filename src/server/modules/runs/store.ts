@@ -22,8 +22,6 @@ import {
 	machineStateColumns,
 } from "./rows.ts";
 
-// The store methods the runs module calls, and the workspaces port, since
-// runs hands its store to the workspaces module.
 export type RunsStore = WorkspacesStore &
 	Pick<
 		Store,
@@ -64,7 +62,6 @@ export type RunsStore = WorkspacesStore &
 		| "touchMachine"
 		| "unfinishedDurableRuns"
 		| "updateDurableRunStart"
-		// These read or write tables another module owns.
 		| "claimPendingWorkspaceSyncs"
 		| "completeServerWorkspaceSync"
 		| "completeWorkspaceSync"
@@ -88,7 +85,7 @@ export const runsStoreOver = ({
 	many,
 	changed,
 	transaction,
-	tx,
+	inTransaction,
 }: StoreSql): Pick<
 	Store,
 	| "insertDurableRun"
@@ -357,10 +354,9 @@ export const runsStoreOver = ({
 					(row) => DurableRunRow.parse(row),
 				);
 			};
-			const claimed =
-				tx.getStore() !== undefined
-					? await tryClaim()
-					: await transaction("runs", tryClaim);
+			const claimed = inTransaction()
+				? await tryClaim()
+				: await transaction("runs", tryClaim);
 			if (claimed !== undefined) return claimed;
 		}
 		return undefined;
@@ -839,7 +835,7 @@ export const runsStoreOver = ({
 			}
 			return { kind: "ok" as const, acceptCount, addCutNote };
 		};
-		return tx.getStore() !== undefined ? write() : transaction("runs", write);
+		return inTransaction() ? write() : transaction("runs", write);
 	},
 	settleDurableRun: async ({
 		runId,

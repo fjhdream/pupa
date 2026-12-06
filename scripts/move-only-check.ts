@@ -1,13 +1,3 @@
-// Proves that the change from a base commit to the working tree only moved
-// files.
-//   node scripts/move-only-check.ts <base>
-// A renamed or edited .ts or .tsx file must equal its base version once
-// types are stripped, whitespace is collapsed, imports are compared as a set
-// of bindings, and every relative specifier is resolved to the path it names,
-// followed through the renames, and to the module when it enters a module
-// from outside. Any other renamed or edited text file must equal its base
-// version with the renamed paths replaced. The only file that may be added is
-// a module index made of export-from statements.
 import { existsSync, readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
@@ -40,18 +30,17 @@ const dirsOf = (files: Iterable<string>) =>
 	);
 
 const wholeStatement = new RegExp(`${statement.source}\\s*;?`, "g");
+const standaloneCommentLine = /^[ \t]*(\/\/[^\n]*|\/\*[\s\S]*?\*\/)[ \t]*$/gm;
 
 type Shape = { bindings: string[]; rest: string };
 
-// `file` is where the source sits in its own tree. `importer` is where it
-// sits after the move, which decides whether an import enters a module.
 const shapeOf = (
 	source: string,
 	file: string,
-	importer: string,
 	tree: Tree,
 	renames: ReadonlyMap<string, string>,
 ): Shape => {
+	const importer = tree.follow(file);
 	const key = (specifier: string) => {
 		if (!specifier.startsWith(".")) return specifier;
 		const target = resolveFrom(file, specifier);
@@ -63,11 +52,9 @@ const shapeOf = (
 			: `<${next}>`;
 	};
 	const bindings: string[] = [];
-	// Comments on lines of their own do not run. Comments after code stay,
-	// since telling them from `//` inside a string needs a parser.
 	const js = (
 		file.endsWith(".ts") ? stripTypeScriptTypes(source) : source
-	).replace(/^[ \t]*(\/\/[^\n]*|\/\*[\s\S]*?\*\/)[ \t]*$/gm, "");
+	).replace(standaloneCommentLine, "");
 	const rest = js
 		.replace(
 			wholeStatement,
@@ -102,8 +89,6 @@ const shapeOf = (
 	};
 };
 
-// A longer path can make the formatter wrap a call, which moves line breaks
-// and adds a trailing comma. Neither changes what the code does.
 const layoutless = (code: string) =>
 	code
 		.replace(/\s+/g, " ")
@@ -111,8 +96,6 @@ const layoutless = (code: string) =>
 		.replace(/,([)\]}])/g, "$1")
 		.trim();
 
-// A longer path widens a Markdown table, and the formatter re-pads every
-// row of it, so padding and the width of a separator row do not count.
 const padless = (text: string) =>
 	text.replace(/[ \t]+/g, " ").replace(/-{3,}/g, "---");
 
@@ -240,16 +223,15 @@ export const checkMoveOnly = (root: string, base: string) => {
 				}
 				continue;
 			}
-			const a = shapeOf(was, old, path, before, renames);
-			const b = shapeOf(is, path, path, now, new Map());
-			// An index may re-export more or fewer of its own module's names.
-			const counts = (binding: string) =>
-				!isIndex(path) || !binding.startsWith(`export <${moduleOf(path)}/`);
+			const a = shapeOf(was, old, before, renames);
+			const b = shapeOf(is, path, now, new Map());
+			const isOwnModuleReexport = (binding: string) =>
+				isIndex(path) && binding.startsWith(`export <${moduleOf(path)}/`);
 			const lost = a.bindings.filter(
-				(x) => counts(x) && !b.bindings.includes(x),
+				(x) => !isOwnModuleReexport(x) && !b.bindings.includes(x),
 			);
 			const gained = b.bindings.filter(
-				(x) => counts(x) && !a.bindings.includes(x),
+				(x) => !isOwnModuleReexport(x) && !a.bindings.includes(x),
 			);
 			if (lost.length > 0 || gained.length > 0) {
 				problems.push(
@@ -262,17 +244,10 @@ export const checkMoveOnly = (root: string, base: string) => {
 			}
 		} else if (status === "A" && path) {
 			const module = moduleOf(path);
-			const { bindings, rest } = shapeOf(
-				now.read(path),
-				path,
-				path,
-				now,
-				new Map(),
-			);
+			const { bindings, rest } = shapeOf(now.read(path), path, now, new Map());
 			const outside = bindings.filter(
 				(binding) => !binding.startsWith(`export <${module}/`),
 			);
-			// A file of types alone strips to nothing and cannot change behavior.
 			const typesOnly = bindings.length === 0 && rest === "";
 			if (!typesOnly && (!isIndex(path) || rest !== "" || outside.length > 0)) {
 				problems.push(

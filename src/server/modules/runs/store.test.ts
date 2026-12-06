@@ -45,14 +45,11 @@ test("steps from a lease that another gateway reclaims between the read and the 
 		1,
 	);
 
-	// Another gateway takes the lease and holds the row until it commits.
 	await gateway.query("BEGIN");
 	await gateway.query(
 		"UPDATE durable_runs SET lease_epoch = 2, lease_holder = 'worker-2' WHERE id = $1",
 		[runId],
 	);
-	// The step write reads epoch 1, which is still committed, then waits on
-	// the row.
 	const recorded = store.recordDurableRunSteps({
 		runId,
 		epoch: 1,

@@ -60,14 +60,14 @@ Each TLA+ action maps to one atomic SQL CAS turn or synchronous continuation bet
 - `EnqueueRun` -> `deliveries.ts:825-918` (`presenceOf` + outbox insert)
 - `OutboxDrainBegin` / `OutboxDrainFinish` -> `durable-runs.ts:524-612` (`drainOutboxOnce`, split at `insertDurableRun` -> `settleRunOutcome` / `renewDurableRunLease`)
 - `AdoptStarted` -> `modules/rooms/rooms.ts:167-210` + `durable-runs.ts:1994-2068` (`adoptRunningMachineRun`)
-- `PullRegisterBegin` / `PullHeartbeatBegin` / `HeartbeatApply` / `HeartbeatAppendResumed` -> `durable-runs.ts:2201-2506` (`heartbeatMachine`) + `modules/runs/store.ts:1062-1145` (`heartbeatMachine`), split at `store.heartbeatMachine` -> `renewDurableRunLease` / `releaseDroppedMachineRun` / `settleRunOutcome` -> `room.append([run.recovering, run.resumed])`
+- `PullRegisterBegin` / `PullHeartbeatBegin` / `HeartbeatApply` / `HeartbeatAppendResumed` -> `durable-runs.ts:2201-2506` (`heartbeatMachine`) + `modules/runs/store.ts:1059-1142` (`heartbeatMachine`), split at `store.heartbeatMachine` -> `renewDurableRunLease` / `releaseDroppedMachineRun` / `settleRunOutcome` -> `room.append([run.recovering, run.resumed])`
 - `LegacyConnect` / `LegacyClaimBegin` / `LegacyReportProgramsBegin` / `LegacyTouch` -> `durable-runs.ts:2845-3168` (`connectLegacyStream`, `claimLegacyHeld`, `reportLegacyPrograms`)
-- `ClosePull` / `PullClaim` / `PullBuildStart` / `PullDispatch` / `PullAbortBeforeDispatch` -> `durable-runs.ts:1053-1557, 2588-2703` (`pullMachineJobs`, `claimReadyMachineJobsOnce`, `handleClaimedMachineRun`) + `modules/runs/store.ts:413-663` (`claimMachineRuns`, `updateDurableRunStart`, `markMachineRunsDispatched`)
-- `DisconnectBegin` / `DisconnectApply` -> `durable-runs.ts:2518-2587, 2873-2941` (`disconnectOnClientAbort`, legacy SSE detach) + `modules/runs/store.ts:1013-1054` (`disconnectMachineSession`)
-- `JobExitsOnMachine` / `RecordSteps` / `FinishBegin` / `FinishApply` -> `durable-runs.ts:2704-2805` (`recordMachineSteps`, `finishMachineRun`) + `modules/runs/store.ts:761-891` (`recordDurableRunSteps`, `settleDurableRun`)
+- `ClosePull` / `PullClaim` / `PullBuildStart` / `PullDispatch` / `PullAbortBeforeDispatch` -> `durable-runs.ts:1053-1557, 2588-2703` (`pullMachineJobs`, `claimReadyMachineJobsOnce`, `handleClaimedMachineRun`) + `modules/runs/store.ts:410-660` (`claimMachineRuns`, `updateDurableRunStart`, `markMachineRunsDispatched`)
+- `DisconnectBegin` / `DisconnectApply` -> `durable-runs.ts:2518-2587, 2873-2941` (`disconnectOnClientAbort`, legacy SSE detach) + `modules/runs/store.ts:1010-1051` (`disconnectMachineSession`)
+- `JobExitsOnMachine` / `RecordSteps` / `FinishBegin` / `FinishApply` -> `durable-runs.ts:2704-2805` (`recordMachineSteps`, `finishMachineRun`) + `modules/runs/store.ts:758-888` (`recordDurableRunSteps`, `settleDurableRun`)
 - `TickLeaseTtl` / `TickGrace` / `ReconcileBegin` / `ReconcileApply` -> `durable-runs.ts:1561-1848` (`reconcileOnce`, split between snapshot/decision and SQL renew/settle)
-- `CancelRunBegin` / `CancelRunSettle` -> `durable-runs.ts:2087-2166` (`cancelRun`) + `modules/runs/store.ts:752-760` (`requestDurableRunCancel`)
-- `StopLocalMachine` -> `app.ts:446-450` + `durable-runs.ts:2824-2844` (`markMachineStopped`) + `modules/runs/store.ts:1157-1187`
+- `CancelRunBegin` / `CancelRunSettle` -> `durable-runs.ts:2087-2166` (`cancelRun`) + `modules/runs/store.ts:749-757` (`requestDurableRunCancel`)
+- `StopLocalMachine` -> `app.ts:446-450` + `durable-runs.ts:2824-2844` (`markMachineStopped`) + `modules/runs/store.ts:1154-1184`
 - `RevokeMachine` -> `modules/runs/routes/machines.ts:180-184` + `durable-runs.ts:2806-2823` (`revokeMachine`)
 
 ## Updating the verification when code changes

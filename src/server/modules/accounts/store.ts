@@ -4,7 +4,6 @@ import type { Store, StoreSql } from "../../store.ts";
 import { defaultOrgId } from "../../store.ts";
 import { CountRow, TokenHashRow, UserRow, userColumns } from "./rows.ts";
 
-// The store methods the accounts module calls.
 export type AccountsStore = Pick<
 	Store,
 	| "accountByEmail"
@@ -20,7 +19,6 @@ export type AccountsStore = Pick<
 	| "transaction"
 	| "userBySession"
 	| "users"
-	// These read or write tables another module owns.
 	| "machinesOf"
 	| "revokeMachine"
 >;

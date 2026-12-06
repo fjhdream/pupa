@@ -718,7 +718,6 @@ export type Sql = {
 	script(sql: string): Promise<void>;
 };
 
-// The query helpers storeOver hands to each module's store.
 export type StoreSql = {
 	query: (sql: string, params?: readonly unknown[]) => ReturnType<Sql["query"]>;
 	one: <T>(
@@ -733,9 +732,7 @@ export type StoreSql = {
 	) => Promise<T[]>;
 	changed: (sql: string, params: readonly unknown[]) => Promise<boolean>;
 	transaction: Store["transaction"];
-	// Set while a transaction runs, so a method can join it instead of
-	// opening one.
-	tx: AsyncLocalStorage<Transaction>;
+	inTransaction: () => boolean;
 };
 
 export type Database = Sql & {
@@ -865,7 +862,14 @@ export const storeOver = (database: Database): Store => {
 		return run;
 	};
 
-	const sql: StoreSql = { query, one, many, changed, transaction, tx };
+	const sql: StoreSql = {
+		query,
+		one,
+		many,
+		changed,
+		transaction,
+		inTransaction: () => tx.getStore() !== undefined,
+	};
 
 	return {
 		transaction,

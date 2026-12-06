@@ -22,7 +22,6 @@ import {
 	SnapshotRow,
 } from "./rows.ts";
 
-// The store methods the rooms module calls.
 export type RoomsStore = Pick<
 	Store,
 	| "acceptInvite"
@@ -48,7 +47,6 @@ export type RoomsStore = Pick<
 	| "roomSnapshot"
 	| "saveRoomSnapshot"
 	| "transaction"
-	// These read or write tables another module owns.
 	| "accountByEmail"
 	| "bindImageClaimToMessage"
 	| "claimPendingImageCompletion"
@@ -76,7 +74,7 @@ export const roomsStoreOver = ({
 	many,
 	changed,
 	transaction,
-	tx,
+	inTransaction,
 }: StoreSql): Pick<
 	Store,
 	| "backfillReadModels"
@@ -438,14 +436,12 @@ export const roomsStoreOver = ({
 					);
 				}
 			};
-			return tx.getStore() !== undefined
-				? write()
-				: transaction(deliveryId, write);
+			return inTransaction() ? write() : transaction(deliveryId, write);
 		},
 		insertEvents: (events) => {
 			const write = () => writeEventsAndProjections(events, []);
 			const [first] = events;
-			return tx.getStore() !== undefined || first === undefined
+			return inTransaction() || first === undefined
 				? write()
 				: transaction(first.deliveryId, write);
 		},

@@ -16,8 +16,6 @@ import {
 	workspaceSyncColumns,
 } from "./rows.ts";
 
-// The store methods the workspaces module calls, and the rooms port, since
-// workspaces hands its store to the rooms module.
 export type WorkspacesStore = RoomsStore &
 	Pick<
 		Store,
@@ -35,7 +33,6 @@ export type WorkspacesStore = RoomsStore &
 		| "updateWorkspacePolicy"
 		| "workspace"
 		| "workspaceByMember"
-		// These read or write tables another module owns.
 		| "durableRun"
 		| "machineByToken"
 	>;
@@ -45,7 +42,7 @@ export const workspacesStoreOver = ({
 	one,
 	many,
 	transaction,
-	tx,
+	inTransaction,
 }: StoreSql): Pick<
 	Store,
 	| "insertWorkspace"
@@ -235,9 +232,7 @@ export const workspacesStoreOver = ({
 			}
 			return claimed;
 		};
-		return tx.getStore() !== undefined
-			? claim()
-			: transaction("machines", claim);
+		return inTransaction() ? claim() : transaction("machines", claim);
 	},
 	releaseWorkspaceSyncs: (machineId, syncIds, updatedAt) => {
 		if (syncIds.length === 0) return Promise.resolve(0);
@@ -256,9 +251,7 @@ export const workspacesStoreOver = ({
 			}
 			return released;
 		};
-		return tx.getStore() !== undefined
-			? release()
-			: transaction("machines", release);
+		return inTransaction() ? release() : transaction("machines", release);
 	},
 	requeueRunningWorkspaceSyncs: async (machineId, updatedAt) => {
 		const rows = await many(
@@ -368,7 +361,7 @@ export const workspacesStoreOver = ({
 			}
 			return { kind: "queued" as const, sync: queued };
 		};
-		return tx.getStore() !== undefined ? run() : transaction("runs", run);
+		return inTransaction() ? run() : transaction("runs", run);
 	},
 	claimPendingServerWorkspaceSyncs: async (
 		owner,
@@ -483,10 +476,9 @@ export const workspacesStoreOver = ({
 							(item) => WorkspaceSyncRow.parse(item),
 						);
 			};
-			const row =
-				tx.getStore() !== undefined
-					? await tryClaim()
-					: await transaction("runs", tryClaim);
+			const row = inTransaction()
+				? await tryClaim()
+				: await transaction("runs", tryClaim);
 			if (row !== undefined) claimed.push(row);
 		}
 		return claimed;
