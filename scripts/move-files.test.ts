@@ -129,6 +129,14 @@ test("the move-only check accepts a Markdown table re-padded around a longer pat
 	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
 });
 
+test("the move-only check accepts a call the formatter wrapped after a move", () => {
+	write(
+		"src/server/app.ts",
+		read("src/server/app.ts").replace("String(a)", "String(\n\ta,\n)"),
+	);
+	assert.deepEqual(checkMoveOnly(root, "HEAD").problems, []);
+});
+
 test("the move-only check accepts a change to types alone", () => {
 	write(
 		"src/server/app.ts",

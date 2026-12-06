@@ -94,9 +94,18 @@ const shapeOf = (
 		});
 	return {
 		bindings: bindings.sort(),
-		rest: renamePaths(rest, renames).replace(/\s+/g, " ").trim(),
+		rest: layoutless(renamePaths(rest, renames)),
 	};
 };
+
+// A longer path can make the formatter wrap a call, which moves line breaks
+// and adds a trailing comma. Neither changes what the code does.
+const layoutless = (code: string) =>
+	code
+		.replace(/\s+/g, " ")
+		.replace(/ ?([^\w$ ]) ?/g, "$1")
+		.replace(/,([)\]}])/g, "$1")
+		.trim();
 
 // A longer path widens a Markdown table, and the formatter re-pads every
 // row of it, so padding and the width of a separator row do not count.
