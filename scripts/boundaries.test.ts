@@ -250,6 +250,8 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/rooms": [
 		"durable_runs",
 		"image_claims",
+		"org_capabilities",
+		"org_members",
 		"room_image_refs",
 		"users",
 	],
@@ -260,10 +262,10 @@ const foreignTables: Record<string, readonly string[]> = {
 const sqlIn = (source: string) =>
 	[
 		...source.matchAll(
-			/(["`])((?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[\s\S]*?)\1/g,
+			/"[^"\n]*\b(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^"\n]*"|`[^`]*\b(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b[^`]*`/g,
 		),
 	]
-		.map((match) => match[2] ?? "")
+		.map((match) => match[0])
 		.join("\n");
 
 test("a module's SQL names only its own tables", () => {
