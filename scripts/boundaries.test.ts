@@ -64,7 +64,8 @@ const crossings = () => {
 			const toArea = areaOf(to);
 			const allowed: readonly string[] = [
 				...mayImport[fromArea],
-				...(from.endsWith(".test.ts")
+				...(from.endsWith(".test.ts") ||
+				from === "src/machine/machine-test-helpers.ts"
 					? (testsMayAlsoImport[fromArea] ?? [])
 					: []),
 			];
