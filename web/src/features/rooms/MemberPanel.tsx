@@ -26,6 +26,8 @@ import {
 	FolderIcon,
 	LaptopIcon,
 	LayersIcon,
+	PencilIcon,
+	RefreshIcon,
 	ServerIcon,
 	Spinner,
 	UploadIcon,
@@ -34,7 +36,6 @@ import {
 	agentBlockLabels,
 	hostLabel,
 	modelLabel,
-	syncModeLabels,
 	workspaceBackingLabel,
 } from "../../labels.ts";
 import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
@@ -175,36 +176,43 @@ const AgentWorkspaceControls = ({
 			<div className="agent-workspace-controls">
 				<fieldset className="workspace-mode-toggle">
 					<legend className="sr-only">同步模式</legend>
-					{(["auto", "manual"] as const).map((mode) => (
-						<button
-							key={mode}
-							type="button"
-							className="workspace-mode-btn"
-							aria-pressed={workspace.syncMode === mode}
-							disabled={savingMode}
-							onClick={() => void setMode(mode)}
-						>
-							{syncModeLabels[mode]}
-						</button>
-					))}
+					{(["auto", "manual"] as const).map((mode) => {
+						const label = mode === "auto" ? "自动同步" : "手动同步";
+						return (
+							<button
+								key={mode}
+								type="button"
+								className="workspace-mode-btn"
+								aria-pressed={workspace.syncMode === mode}
+								aria-label={label}
+								title={label}
+								disabled={savingMode}
+								onClick={() => void setMode(mode)}
+							>
+								{mode === "auto" ? <RefreshIcon /> : <PencilIcon />}
+							</button>
+						);
+					})}
 				</fieldset>
 				<button
 					type="button"
 					className="workspace-sync-btn"
+					aria-label="拉取"
+					title="拉取"
 					disabled={syncing !== null}
 					onClick={() => void sync("pull")}
 				>
 					{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
-					拉取
 				</button>
 				<button
 					type="button"
 					className="workspace-sync-btn"
+					aria-label="推送"
+					title="推送"
 					disabled={syncing !== null}
 					onClick={() => void sync("push")}
 				>
 					{syncing === "push" ? <Spinner /> : <UploadIcon />}
-					推送
 				</button>
 			</div>
 			{feedback !== null && (

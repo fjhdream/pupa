@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
+import {
+	composerDraftKey,
+	draftCanSend,
+	readComposerDraft,
+	sameRetry,
+	unsentDrafts,
+	writeComposerDraft,
+} from "./composer-draft.ts";
 
 const open = {
 	text: "看这张",
@@ -24,6 +31,50 @@ test("a finished send drops only the attachments it included", () => {
 		new Set(["sent"]),
 	);
 	assert.deepEqual(kept, [{ key: "added-while-sending" }]);
+});
+
+const memory = () => {
+	const values = new Map<string, string>();
+	return {
+		getItem: (key: string) => values.get(key) ?? null,
+		setItem: (key: string, value: string) => {
+			values.set(key, value);
+		},
+		removeItem: (key: string) => {
+			values.delete(key);
+		},
+	};
+};
+
+test("composer text is kept for its delivery and dropped when empty", () => {
+	const storage = memory();
+	const deliveryId = "dlv_abcdefghijklmnop";
+	const key = "pupa:composer-draft:dlv_abcdefghijklmnop";
+	assert.equal(composerDraftKey(deliveryId), key);
+	assert.equal(readComposerDraft(storage, deliveryId), "");
+	writeComposerDraft(storage, deliveryId, "还没发出去");
+	assert.equal(storage.getItem(key), "还没发出去");
+	assert.equal(readComposerDraft(storage, deliveryId), "还没发出去");
+	writeComposerDraft(storage, deliveryId, "");
+	assert.equal(storage.getItem(key), null);
+	assert.equal(readComposerDraft(storage, deliveryId), "");
+});
+
+test("a storage that throws reads as an empty draft", () => {
+	const storage = {
+		getItem() {
+			throw new Error("blocked");
+		},
+		setItem() {
+			throw new Error("blocked");
+		},
+		removeItem() {
+			throw new Error("blocked");
+		},
+	};
+	assert.equal(readComposerDraft(storage, "dlv_abcdefghijklmnop"), "");
+	writeComposerDraft(storage, "dlv_abcdefghijklmnop", "还没发出去");
+	writeComposerDraft(storage, "dlv_abcdefghijklmnop", "");
 });
 
 test("a retry with a different this-send effort is a new message", () => {

@@ -3,6 +3,7 @@ import { paths } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import {
 	clickStop,
+	composer,
 	createDelivery,
 	createRoomWithAgent,
 	expandRunGroup,
@@ -72,7 +73,7 @@ test("a runner failure shows its error without a click", async ({
 
 	const group = runGroup(page);
 	await expect(group).toHaveAttribute("data-state", "failed");
-	await expect(group).toHaveAttribute("data-expanded", "false");
+	await expect(group).toHaveAttribute("data-expanded", "true");
 	const conclusion = timeline(page).locator(".run-conclusion");
 	await expect(conclusion).toBeVisible();
 	await expect(conclusion).toContainText("Claude 运行失败");
@@ -80,13 +81,11 @@ test("a runner failure shows its error without a click", async ({
 		"Agent 运行出错，下面是它报告的原因。",
 	);
 	await expect(conclusion).toContainText(e2e.failureText);
-	await expect(runCard(page)).toHaveCount(0);
 	await page.screenshot({
 		path: "e2e/screenshots/scripted-13-runner-failure.png",
 		fullPage: true,
 	});
 
-	await expandRunGroup(group);
 	const run = runCard(page);
 	await expect(run).toHaveAttribute("data-state", "failed");
 	await expect(run.locator(".step")).toHaveCount(0);
@@ -112,10 +111,10 @@ test("a finished run with a failed step says so without a click", async ({
 
 	const group = runGroup(page);
 	await expect(group).toHaveAttribute("data-state", "succeeded");
-	await expect(group).toHaveAttribute("data-expanded", "false");
+	await expect(group).toHaveAttribute("data-expanded", "true");
 	await expect(group).toContainText("1 步失败");
 	await expect(messageFrom(page, e2e.deniedReply)).toBeVisible();
-	await expect(runCard(page)).toHaveCount(0);
+	await expect(runCard(page)).toBeVisible();
 	await page.screenshot({
 		path: "e2e/screenshots/scripted-12-failed-step.png",
 		fullPage: true,
@@ -274,6 +273,44 @@ test("creating a delivery takes only title and optional brief, with no working d
 	).toBeVisible();
 	await expect(page.locator(".room-header .path")).toHaveCount(0);
 	await expect(page.getByRole("region", { name: "房间产物" })).toBeVisible();
+});
+
+test("an unsent draft comes back after a reload and leaves after it is sent", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "草稿还在");
+	await page.goto(`/d/${delivery.id}`);
+	const field = composer(page);
+	await field.fill("还没发出去");
+	await page.reload();
+	await expect(composer(page)).toHaveValue("还没发出去");
+
+	await composer(page).press("Enter");
+	await expect(composer(page)).toHaveValue("");
+	await expect(timeline(page).getByText("还没发出去")).toBeVisible();
+	await page.reload();
+	await expect(composer(page)).toHaveValue("");
+});
+
+test("the room says the network is down, then drops that when it returns", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "网络断了");
+	await page.goto(`/d/${delivery.id}`);
+	await expect(composer(page)).toBeVisible();
+	try {
+		await page.context().setOffline(true);
+		await page.evaluate(`window.dispatchEvent(new Event("offline"))`);
+		await expect(page.locator(".banner")).toHaveText(
+			"网络已断开，发送会失败。",
+		);
+		await page.context().setOffline(false);
+		await expect(page.getByText("网络已断开，发送会失败。")).toHaveCount(0);
+	} finally {
+		await page.context().setOffline(false);
+	}
 });
 
 test.describe("with motion on", () => {

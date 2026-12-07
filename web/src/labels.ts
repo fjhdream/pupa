@@ -8,7 +8,7 @@ import type {
 } from "@pupa/contract/events.ts";
 import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
-import type { SyncMode, WorkspaceBacking } from "@pupa/contract/workspaces.ts";
+import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
 import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {
@@ -102,11 +102,6 @@ export const workspaceBackingLabel = (backing: WorkspaceBacking): string => {
 		}
 	}
 };
-
-export const syncModeLabels = {
-	auto: "自动",
-	manual: "手动",
-} as const satisfies Record<SyncMode, string>;
 
 export const agentBlockLabels = {
 	revoked: "已撤销",

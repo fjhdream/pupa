@@ -258,7 +258,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await expect(benCodexRow).toContainText("远程工作桌");
 		await expect(benCodexRow.locator(".workspace-rev")).toHaveText("r0");
 		await expect(
-			benCodexRow.getByRole("button", { name: "手动", exact: true }),
+			benCodexRow.getByRole("button", { name: "手动同步", exact: true }),
 		).toHaveAttribute("aria-pressed", "true");
 		await benCodexRow.getByRole("button", { name: "推送" }).click();
 

@@ -7,7 +7,6 @@ import {
 	modelLabel,
 	problemText,
 	programProblemText,
-	syncModeLabels,
 	workspaceBackingLabel,
 } from "./labels.ts";
 
@@ -136,7 +135,7 @@ test("a run that failed on a machine is worded from its facts when it has them",
 	);
 });
 
-test("labels workspace backings and sync modes clearly", () => {
+test("labels workspace backings clearly", () => {
 	assert.equal(workspaceBackingLabel({ kind: "remote-desk" }), "远程工作桌");
 	assert.equal(
 		workspaceBackingLabel({
@@ -145,5 +144,4 @@ test("labels workspace backings and sync modes clearly", () => {
 		}),
 		"本机挂载:docs",
 	);
-	assert.deepEqual(syncModeLabels, { auto: "自动", manual: "手动" });
 });

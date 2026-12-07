@@ -28,6 +28,7 @@ import {
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
+	groupHasFailedSteps,
 	groupIsActive,
 	groupSummary,
 	latestStepCount,
@@ -553,7 +554,11 @@ export const RunGroup = memo(
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
 		const [override, setOverride] = useState<boolean | null>(null);
-		const expanded = groupExpanded(active, override);
+		const expanded = groupExpanded(
+			active,
+			groupHasFailedSteps(plain),
+			override,
+		);
 		const summary = groupSummary(plain);
 		const appearance = groupAppearance(plain);
 		const outside = conclusionPlacement(active) === "before-summary";

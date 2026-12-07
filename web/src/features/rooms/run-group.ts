@@ -94,9 +94,11 @@ export const followedUp = (runs: readonly Run[], run: Run): boolean =>
 				other.status.outcome.kind === "succeeded"),
 	);
 
-/** A live group stays open. A finished group collapses its steps unless the reader opened or closed it. */
-export const groupExpanded = (active: boolean, override: boolean | null) =>
-	override ?? active;
+export const groupExpanded = (
+	active: boolean,
+	hasFailedSteps: boolean,
+	override: boolean | null,
+) => override ?? (active || hasFailedSteps);
 
 export type RunConclusion =
 	| { kind: "reply"; message: MessageItem }
@@ -153,11 +155,20 @@ export const groupAppearance = (
 	return { state: "cancelled", icon: "cancelled" };
 };
 
+const succeededStepCount = (runs: readonly Run[]): number =>
+	runs.reduce((total, run) => {
+		if (runState(run.status) !== "succeeded") return total;
+		return total + pairSteps(run.steps, true).length;
+	}, 0);
+
 const failedStepsIn = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (run.status.kind !== "finished") return total;
 		return total + failedToolCount(pairSteps(run.steps, true));
 	}, 0);
+
+export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
+	failedStepsIn(runs) > 0;
 
 export const groupSummary = (runs: readonly Run[]): string => {
 	let live = 0;
@@ -195,7 +206,11 @@ export const groupSummary = (runs: readonly Run[]): string => {
 	const bits = [`${runs.length} 个 Agent`];
 	if (live > 0) bits.push(`${live} 个还在进行`);
 	if (queued > 0) bits.push(`${queued} 个排队中`);
-	if (live === 0 && queued === 0 && done > 0) bits.push(`${done} 完成`);
+	if (live === 0 && queued === 0 && done > 0) {
+		bits.push(`${done} 完成`);
+		const steps = succeededStepCount(runs);
+		if (steps > 0) bits.push(`${steps} 步`);
+	}
 	if (failed > 0) bits.push(`${failed} 失败`);
 	if (cancelled > 0) bits.push(`${cancelled} 已停止`);
 	const stepsFailed = failedStepsIn(runs);

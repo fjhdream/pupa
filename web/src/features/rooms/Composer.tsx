@@ -39,10 +39,17 @@ import {
 	ImageIcon,
 	RetryIcon,
 	SendIcon,
+	Spinner,
 } from "../../icons.tsx";
 import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
-import { draftCanSend, sameRetry, unsentDrafts } from "./composer-draft.ts";
+import {
+	draftCanSend,
+	readComposerDraft,
+	sameRetry,
+	unsentDrafts,
+	writeComposerDraft,
+} from "./composer-draft.ts";
 import {
 	firstMentionBlock,
 	previewImageMentionBlock,
@@ -127,7 +134,9 @@ export const Composer = ({
 	const pendingCaret = useRef<number | null>(null);
 	const drafts = useRef<DraftImage[]>([]);
 	const dragDepth = useRef(0);
-	const [text, setText] = useState("");
+	const [text, setText] = useState(() =>
+		readComposerDraft(sessionStorage, deliveryId),
+	);
 	const [caret, setCaret] = useState(0);
 	const [focused, setFocused] = useState(false);
 	const [dismissed, setDismissed] = useState<Dismissal | null>(null);
@@ -218,6 +227,10 @@ export const Composer = ({
 	useEffect(() => {
 		field.current?.focus();
 	}, []);
+
+	useEffect(() => {
+		writeComposerDraft(sessionStorage, deliveryId, text);
+	}, [deliveryId, text]);
 
 	useLayoutEffect(() => {
 		const element = field.current;
@@ -665,9 +678,11 @@ export const Composer = ({
 							type="submit"
 							className="send"
 							aria-label="发送"
+							title="发送"
+							aria-busy={sending}
 							disabled={!canSend}
 						>
-							<SendIcon />
+							{sending ? <Spinner /> : <SendIcon />}
 						</button>
 					</div>
 					<div

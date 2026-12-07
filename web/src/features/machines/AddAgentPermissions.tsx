@@ -24,8 +24,14 @@ import {
 	VariableName,
 } from "@pupa/contract/permissions.ts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { ArrowDownIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
+import {
+	type Choice,
+	FlagRow,
+	Options,
+	RowValue,
+	Tag,
+} from "./permission-row.tsx";
 
 export type PermissionGate =
 	| {
@@ -52,15 +58,6 @@ export type PermissionGate =
 			acceptsRisk: boolean;
 			permissions: AntigravityPermissions | null;
 	  };
-
-type Tone = "ok" | "danger" | "new";
-
-type Choice = {
-	value: string;
-	label: string;
-	badge?: string;
-	tone?: Tone;
-};
 
 type ClaudeDraft = {
 	permissionMode: ClaudePermissionMode;
@@ -213,90 +210,6 @@ const envError = (value: string) => {
 		(item) => `「${item}」不是可用的环境变量名。`,
 	);
 };
-
-const Tag = ({ label, tone }: { label: string; tone: Tone }) => (
-	<span className={`perm-tag perm-tag-${tone}`}>{label}</span>
-);
-
-const RowValue = ({
-	badge,
-	tone,
-	text,
-}: {
-	badge?: string;
-	tone?: Tone;
-	text: string;
-}) => (
-	<span className="perm-row-value">
-		{badge !== undefined && tone !== undefined ? (
-			<Tag label={badge} tone={tone} />
-		) : null}
-		<span>{text}</span>
-	</span>
-);
-
-const FlagRow = ({
-	name,
-	value,
-	open,
-	onToggle,
-	children,
-}: {
-	name: string;
-	value: ReactNode;
-	open: boolean;
-	onToggle: () => void;
-	children: ReactNode;
-}) => (
-	<>
-		<button
-			type="button"
-			className="perm-row"
-			aria-expanded={open}
-			onClick={onToggle}
-		>
-			<span className="perm-row-name">
-				<code>{name}</code>
-			</span>
-			{value}
-			<ArrowDownIcon />
-		</button>
-		{open ? <div className="perm-row-panel">{children}</div> : null}
-	</>
-);
-
-const Options = ({
-	legend,
-	name,
-	options,
-	value,
-	onChange,
-}: {
-	legend: string;
-	name: string;
-	options: readonly Choice[];
-	value: string;
-	onChange: (value: string) => void;
-}) => (
-	<fieldset className="perm-options">
-		<legend className="sr-only">{legend}</legend>
-		{options.map((option) => (
-			<label key={option.value} className="perm-option" data-tone={option.tone}>
-				<input
-					type="radio"
-					name={name}
-					value={option.value}
-					checked={value === option.value}
-					onChange={() => onChange(option.value)}
-				/>
-				<span>{option.label}</span>
-				{option.badge !== undefined && option.tone !== undefined ? (
-					<Tag label={option.badge} tone={option.tone} />
-				) : null}
-			</label>
-		))}
-	</fieldset>
-);
 
 const FieldError = ({ id, message }: { id: string; message: string | null }) =>
 	message === null ? null : (
@@ -532,6 +445,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--permission-mode"
+								title="权限模式"
 								open={claude.open.mode}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -572,6 +486,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--permission-prompts"
+								title="权限询问"
 								open={claude.open.prompts}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -606,6 +521,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--allow-read / --allow-domain / --allow-env"
+								title="额外放宽路径、域名和变量"
 								open={claude.open.widen}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -748,6 +664,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--ask-for-approval"
+								title="何时要求批准"
 								open={codex.open.approval}
 								onToggle={() =>
 									setCodex((current) => ({
@@ -782,6 +699,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--sandbox"
+								title="沙箱范围"
 								open={codex.open.sandbox}
 								onToggle={() =>
 									setCodex((current) => ({
@@ -873,6 +791,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--sandbox"
+								title="是否启用沙箱"
 								open={cursor.open.sandbox}
 								onToggle={() =>
 									setCursor((current) => ({
@@ -912,6 +831,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--force"
+								title="是否跳过确认"
 								open={cursor.open.force}
 								onToggle={() =>
 									setCursor((current) => ({
@@ -983,6 +903,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--mode"
+								title="运行模式"
 								open={antigravity.open.mode}
 								onToggle={() =>
 									setAntigravity((current) => ({
@@ -1015,6 +936,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--dangerously-skip-permissions"
+								title="是否跳过权限检查"
 								open={antigravity.open.skip}
 								onToggle={() =>
 									setAntigravity((current) => ({

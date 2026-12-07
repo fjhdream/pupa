@@ -21,6 +21,7 @@ import { listDate } from "./format.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
+	CrossIcon,
 	KeyIcon,
 	LaptopIcon,
 	MonitorIcon,
@@ -425,6 +426,7 @@ export const Sidebar = ({
 	onSelect,
 	onSwitchOrg,
 	onOpen,
+	onCloseNav,
 	onSignOut,
 }: {
 	me: User;
@@ -437,12 +439,22 @@ export const Sidebar = ({
 	onSelect: (id: DeliveryId) => void;
 	onSwitchOrg: (id: OrgId) => void;
 	onOpen: (dialog: AccountDialog | OrgDialog) => void;
+	onCloseNav: () => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => (
 	<aside className="sidebar">
 		<div className="brand">
 			<BrandMark />
 			Pupa
+			<button
+				type="button"
+				className="icon-button nav-close"
+				aria-label="关闭交付列表"
+				title="关闭交付列表"
+				onClick={onCloseNav}
+			>
+				<CrossIcon />
+			</button>
 		</div>
 		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
 		{onNew !== null && (
