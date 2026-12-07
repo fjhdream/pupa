@@ -3068,13 +3068,9 @@ textarea.input {
 		display: none;
 	}
 
-	.nav-toggle,
 	.room-action {
 		width: 40px;
 		height: 40px;
-	}
-
-	.room-action {
 		padding: 0;
 	}
 

@@ -1,4 +1,4 @@
-type Connection = "connecting" | "live" | "reconnecting" | "broken";
+import type { Connection } from "./room-feed.ts";
 
 export const reconnectingBanner = "连接已断开，正在重新连接…";
 
@@ -10,8 +10,9 @@ export const roomBanner = (
 	connection: Connection,
 	stale: boolean,
 	offline: boolean,
+	local = false,
 ): string | null => {
-	if (offline) return offlineBanner;
+	if (offline && !local) return offlineBanner;
 	switch (connection) {
 		case "connecting":
 		case "live":

@@ -497,6 +497,39 @@ const setContentWidth = (width: number) =>
 		BrowserWindow.getAllWindows()[0]?.setContentSize(width, 820);
 	}, width);
 
+test("a narrow window closes the delivery list from the button in the title bar", async () => {
+	await window.goto(origin);
+	await createDeliveryHere(window, "窄抽屉");
+	await setContentWidth(600);
+	try {
+		const list = window.locator(".sidebar");
+		await window.getByRole("button", { name: "打开交付列表" }).click();
+		await expect(list).toBeVisible();
+		const close = list.getByRole("button", { name: "关闭交付列表" });
+		await expect(close).toBeVisible();
+		const bar = await readTitleBar(window);
+		expect(bar.covered.join("\n")).not.toContain("nav-close");
+		await close.click();
+		await expect(list).toBeHidden();
+		await expect(window.locator(".app")).toHaveAttribute("data-nav", "closed");
+	} finally {
+		await setContentWidth(1280);
+	}
+});
+
+test("this computer still sends when the browser reports it is offline", async () => {
+	await window.goto(origin);
+	await createDeliveryHere(window, "离线仍能发出");
+	await window.evaluate(() => window.dispatchEvent(new Event("offline")));
+	await expect(window.getByText("网络已断开，发送会失败。")).toHaveCount(0);
+	const field = window.getByRole("textbox", { name: "消息" });
+	await field.fill("本机离线也能发出");
+	await field.press("Enter");
+	await expect(timeline(window).getByText("本机离线也能发出")).toBeVisible();
+	await expect(field).toHaveValue("");
+	await window.evaluate(() => window.dispatchEvent(new Event("online")));
+});
+
 test("the brand sits beside the window controls and nothing hides under them", async () => {
 	await window.goto(origin);
 	const bar = await readTitleBar(window);

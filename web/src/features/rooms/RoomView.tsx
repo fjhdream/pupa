@@ -72,7 +72,7 @@ export const RoomView = ({
 		id: me.id,
 		mayRunServerAgents,
 	});
-	const notice = roomBanner(connection, stale, offline);
+	const notice = roomBanner(connection, stale, offline, !offers.otherComputers);
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
