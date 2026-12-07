@@ -1902,7 +1902,7 @@ button.run-toggle:hover {
 
 .lightbox-prev,
 .lightbox-next {
-	top: 50%;
+	top: max(50%, 48px);
 	transform: translateY(-50%);
 }
 
