@@ -1,4 +1,4 @@
-import type { Connection } from "./room-feed.ts";
+import type { Connection } from "./connection.ts";
 
 export const reconnectingBanner = "连接已断开，正在重新连接…";
 

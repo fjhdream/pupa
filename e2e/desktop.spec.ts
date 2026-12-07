@@ -520,14 +520,14 @@ test("a narrow window closes the delivery list from the button in the title bar"
 test("this computer still sends when the browser reports it is offline", async () => {
 	await window.goto(origin);
 	await createDeliveryHere(window, "离线仍能发出");
-	await window.evaluate(() => window.dispatchEvent(new Event("offline")));
+	await window.evaluate(`window.dispatchEvent(new Event("offline"))`);
 	await expect(window.getByText("网络已断开，发送会失败。")).toHaveCount(0);
 	const field = window.getByRole("textbox", { name: "消息" });
 	await field.fill("本机离线也能发出");
 	await field.press("Enter");
 	await expect(timeline(window).getByText("本机离线也能发出")).toBeVisible();
 	await expect(field).toHaveValue("");
-	await window.evaluate(() => window.dispatchEvent(new Event("online")));
+	await window.evaluate(`window.dispatchEvent(new Event("online"))`);
 });
 
 test("the brand sits beside the window controls and nothing hides under them", async () => {

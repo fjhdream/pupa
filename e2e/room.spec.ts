@@ -299,8 +299,10 @@ test("the room says the network is down, then drops that when it returns", async
 }) => {
 	const delivery = await createDelivery(request, "网络断了");
 	await page.goto(`/d/${delivery.id}`);
+	await expect(composer(page)).toBeVisible();
 	try {
 		await page.context().setOffline(true);
+		await page.evaluate(`window.dispatchEvent(new Event("offline"))`);
 		await expect(page.locator(".banner")).toHaveText(
 			"网络已断开，发送会失败。",
 		);
