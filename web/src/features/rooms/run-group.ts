@@ -94,7 +94,6 @@ export const followedUp = (runs: readonly Run[], run: Run): boolean =>
 				other.status.outcome.kind === "succeeded"),
 	);
 
-/** A live group, or one with a failed step, stays open unless the reader opened or closed it. */
 export const groupExpanded = (
 	active: boolean,
 	hasFailedSteps: boolean,
