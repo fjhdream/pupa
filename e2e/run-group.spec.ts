@@ -52,7 +52,7 @@ test("one message groups every agent it mentions, and a finished group collapses
 	await expect(group).toHaveAttribute("data-expanded", "false", {
 		timeout: 15_000,
 	});
-	await expect(group).toContainText("3 个 Agent · 2 完成 · 1 已停止");
+	await expect(group).toContainText("3 个 Agent · 2 完成 · 8 步 · 1 已停止");
 	await expect(claude).toHaveCount(0);
 	const replies = timeline(page).locator('article[data-author="agent"]');
 	await expect(replies).toHaveCount(2);

@@ -20,6 +20,7 @@ import {
 	followedUp,
 	groupAppearance,
 	groupExpanded,
+	groupHasFailedSteps,
 	groupIsActive,
 	groupSummary,
 	memberHandleKey,
@@ -397,10 +398,10 @@ test("a live or mixed group stays expanded and a finished group collapses", () =
 	assert.equal(groupIsActive(done), false);
 	assert.equal(groupIsActive([failed, cancelled, succeeded()]), false);
 
-	assert.equal(groupExpanded(true, null), true);
-	assert.equal(groupExpanded(false, null), false);
-	assert.equal(groupExpanded(false, true), true);
-	assert.equal(groupExpanded(true, false), false);
+	assert.equal(groupExpanded(true, false, null), true);
+	assert.equal(groupExpanded(false, false, null), false);
+	assert.equal(groupExpanded(false, false, true), true);
+	assert.equal(groupExpanded(true, false, false), false);
 });
 
 test("已恢复 stays until the next step", () => {
@@ -437,7 +438,7 @@ test("已恢复 stays until the next step", () => {
 test("summarizes a mixed group by who is still going and who failed", () => {
 	const summary = groupSummary([
 		bare({ kind: "running", startedAt: at(1) }),
-		succeeded(),
+		succeeded([{ kind: "note", text: "还在写" }]),
 		bare(
 			finished({
 				kind: "failed",
@@ -456,7 +457,7 @@ test("summarizes a mixed group by who is still going and who failed", () => {
 test("summarizes a finished group with completions, stops, and failed steps", () => {
 	assert.equal(
 		groupSummary([succeeded(), succeeded(failedTool), succeeded()]),
-		"3 个 Agent · 3 完成 · 1 步失败",
+		"3 个 Agent · 3 完成 · 1 步 · 1 步失败",
 	);
 	assert.equal(
 		groupSummary([
@@ -483,6 +484,28 @@ test("summarizes a finished group with completions, stops, and failed steps", ()
 		groupAppearance([bare({ kind: "queued" }), bare({ kind: "queued" })]).icon,
 		"queued",
 	);
+});
+
+test("a settled succeeded run counts its paired steps", () => {
+	assert.equal(
+		groupSummary([
+			succeeded([
+				{ kind: "note", text: "先看登录页" },
+				{ kind: "note", text: "空密码改成了提示" },
+			]),
+		]),
+		"1 个 Agent · 1 完成 · 2 步",
+	);
+});
+
+test("a settled group with a failed step stays open until the reader closes it", () => {
+	assert.equal(groupExpanded(false, true, null), true);
+	assert.equal(groupExpanded(false, true, false), false);
+	assert.equal(
+		groupHasFailedSteps([succeeded(), succeeded(failedTool), succeeded()]),
+		true,
+	);
+	assert.equal(groupHasFailedSteps([succeeded(), succeeded()]), false);
 });
 
 test("a running row keeps the latest steps and a finished row hides them until expanded", () => {
