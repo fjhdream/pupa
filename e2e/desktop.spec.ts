@@ -530,6 +530,20 @@ test("this computer still sends when the browser reports it is offline", async (
 	await window.evaluate(`window.dispatchEvent(new Event("online"))`);
 });
 
+test("an unsent draft comes back after a reload and leaves after it is sent", async () => {
+	await window.goto(origin);
+	await createDeliveryHere(window, "草稿还在");
+	const field = window.getByRole("textbox", { name: "消息" });
+	await field.fill("还没发出去");
+	await window.reload();
+	await expect(field).toHaveValue("还没发出去");
+	await field.press("Enter");
+	await expect(timeline(window).getByText("还没发出去")).toBeVisible();
+	await expect(field).toHaveValue("");
+	await window.reload();
+	await expect(field).toHaveValue("");
+});
+
 test("the brand sits beside the window controls and nothing hides under them", async () => {
 	await window.goto(origin);
 	const bar = await readTitleBar(window);

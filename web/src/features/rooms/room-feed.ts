@@ -9,8 +9,6 @@ import { confirmAccount } from "../../api.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
 import type { Connection } from "./connection.ts";
 import { readFeedFrame } from "./feed-frame.ts";
-
-export type { Connection };
 // stale: the feed skipped at least one event it could not read, so the
 // room may be missing something until the page is refreshed.
 export type RoomFeed = {
