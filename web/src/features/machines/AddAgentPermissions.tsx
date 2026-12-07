@@ -24,8 +24,14 @@ import {
 	VariableName,
 } from "@pupa/contract/permissions.ts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { ArrowDownIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
+import {
+	type Choice,
+	FlagRow,
+	Options,
+	RowValue,
+	Tag,
+} from "./permission-row.tsx";
 
 export type PermissionGate =
 	| {
@@ -52,15 +58,6 @@ export type PermissionGate =
 			acceptsRisk: boolean;
 			permissions: AntigravityPermissions | null;
 	  };
-
-type Tone = "ok" | "danger" | "new";
-
-type Choice = {
-	value: string;
-	label: string;
-	badge?: string;
-	tone?: Tone;
-};
 
 type ClaudeDraft = {
 	permissionMode: ClaudePermissionMode;
@@ -213,93 +210,6 @@ const envError = (value: string) => {
 		(item) => `「${item}」不是可用的环境变量名。`,
 	);
 };
-
-const Tag = ({ label, tone }: { label: string; tone: Tone }) => (
-	<span className={`perm-tag perm-tag-${tone}`}>{label}</span>
-);
-
-const RowValue = ({
-	badge,
-	tone,
-	text,
-}: {
-	badge?: string;
-	tone?: Tone;
-	text: string;
-}) => (
-	<span className="perm-row-value">
-		{badge !== undefined && tone !== undefined ? (
-			<Tag label={badge} tone={tone} />
-		) : null}
-		<span>{text}</span>
-	</span>
-);
-
-const FlagRow = ({
-	name,
-	title,
-	value,
-	open,
-	onToggle,
-	children,
-}: {
-	name: string;
-	title: string;
-	value: ReactNode;
-	open: boolean;
-	onToggle: () => void;
-	children: ReactNode;
-}) => (
-	<>
-		<button
-			type="button"
-			className="perm-row"
-			aria-expanded={open}
-			title={title}
-			onClick={onToggle}
-		>
-			<span className="perm-row-name">
-				<code>{name}</code>
-			</span>
-			{value}
-			<ArrowDownIcon />
-		</button>
-		{open ? <div className="perm-row-panel">{children}</div> : null}
-	</>
-);
-
-const Options = ({
-	legend,
-	name,
-	options,
-	value,
-	onChange,
-}: {
-	legend: string;
-	name: string;
-	options: readonly Choice[];
-	value: string;
-	onChange: (value: string) => void;
-}) => (
-	<fieldset className="perm-options">
-		<legend className="sr-only">{legend}</legend>
-		{options.map((option) => (
-			<label key={option.value} className="perm-option" data-tone={option.tone}>
-				<input
-					type="radio"
-					name={name}
-					value={option.value}
-					checked={value === option.value}
-					onChange={() => onChange(option.value)}
-				/>
-				<span>{option.label}</span>
-				{option.badge !== undefined && option.tone !== undefined ? (
-					<Tag label={option.badge} tone={option.tone} />
-				) : null}
-			</label>
-		))}
-	</fieldset>
-);
 
 const FieldError = ({ id, message }: { id: string; message: string | null }) =>
 	message === null ? null : (
