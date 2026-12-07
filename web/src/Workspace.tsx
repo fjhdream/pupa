@@ -175,6 +175,7 @@ const Notice = ({
 				type="button"
 				className="icon-button nav-toggle"
 				aria-label="打开交付列表"
+				title="打开交付列表"
 				onClick={onOpenNav}
 			>
 				<MenuIcon />
@@ -398,6 +399,7 @@ export const Workspace = ({
 					go(orgPagePath(id));
 				}}
 				onOpen={openDialog}
+				onCloseNav={() => setNavOpen(false)}
 				onSignOut={onSignOut}
 			/>
 			<button

@@ -237,12 +237,14 @@ const RowValue = ({
 
 const FlagRow = ({
 	name,
+	title,
 	value,
 	open,
 	onToggle,
 	children,
 }: {
 	name: string;
+	title: string;
 	value: ReactNode;
 	open: boolean;
 	onToggle: () => void;
@@ -253,6 +255,7 @@ const FlagRow = ({
 			type="button"
 			className="perm-row"
 			aria-expanded={open}
+			title={title}
 			onClick={onToggle}
 		>
 			<span className="perm-row-name">
@@ -532,6 +535,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--permission-mode"
+								title="权限模式"
 								open={claude.open.mode}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -572,6 +576,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--permission-prompts"
+								title="权限询问"
 								open={claude.open.prompts}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -606,6 +611,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--allow-read / --allow-domain / --allow-env"
+								title="额外放宽路径、域名和变量"
 								open={claude.open.widen}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -748,6 +754,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--ask-for-approval"
+								title="何时要求批准"
 								open={codex.open.approval}
 								onToggle={() =>
 									setCodex((current) => ({
@@ -782,6 +789,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--sandbox"
+								title="沙箱范围"
 								open={codex.open.sandbox}
 								onToggle={() =>
 									setCodex((current) => ({
@@ -873,6 +881,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--sandbox"
+								title="是否启用沙箱"
 								open={cursor.open.sandbox}
 								onToggle={() =>
 									setCursor((current) => ({
@@ -912,6 +921,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--force"
+								title="是否跳过确认"
 								open={cursor.open.force}
 								onToggle={() =>
 									setCursor((current) => ({
@@ -983,6 +993,7 @@ export const AddAgentPermissions = ({
 						<div className="perm-rows">
 							<FlagRow
 								name="--mode"
+								title="运行模式"
 								open={antigravity.open.mode}
 								onToggle={() =>
 									setAntigravity((current) => ({
@@ -1015,6 +1026,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--dangerously-skip-permissions"
+								title="是否跳过权限检查"
 								open={antigravity.open.skip}
 								onToggle={() =>
 									setAntigravity((current) => ({

@@ -1,7 +1,7 @@
 import { type Caller, may } from "@pupa/contract/orgs.ts";
 import { humanOf, invitePermission } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
@@ -12,24 +12,9 @@ import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
-import { type Connection, useRoomFeed } from "./room-feed.ts";
+import { reconnectingBanner, roomBanner } from "./room-banner.ts";
+import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
-
-const connectionNotice = (connection: Connection) => {
-	switch (connection) {
-		case "connecting":
-		case "live":
-			return null;
-		case "reconnecting":
-			return "连接已断开，正在重新连接…";
-		case "broken":
-			return "收到了无法识别的更新，实时同步已停止。请刷新页面。";
-		default: {
-			const _exhaustive: never = connection;
-			return _exhaustive;
-		}
-	}
-};
 
 type RoomDialog = "none" | "add-agent" | "invite";
 
@@ -65,6 +50,17 @@ export const RoomView = ({
 	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
+	const [offline, setOffline] = useState(() => navigator.onLine === false);
+	useEffect(() => {
+		const onOffline = () => setOffline(true);
+		const onOnline = () => setOffline(false);
+		window.addEventListener("offline", onOffline);
+		window.addEventListener("online", onOnline);
+		return () => {
+			window.removeEventListener("offline", onOffline);
+			window.removeEventListener("online", onOnline);
+		};
+	}, []);
 	const rail = useMemberRail();
 	const memberById = useMemo(
 		() => new Map(state.members.map((member) => [member.id, member])),
@@ -76,9 +72,7 @@ export const RoomView = ({
 		id: me.id,
 		mayRunServerAgents,
 	});
-	const notice =
-		connectionNotice(connection) ??
-		(stale ? "Pupa 已更新，刷新页面后才能看到全部内容。" : null);
+	const notice = roomBanner(connection, stale, offline);
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
@@ -95,6 +89,7 @@ export const RoomView = ({
 							type="button"
 							className="icon-button nav-toggle"
 							aria-label="打开交付列表"
+							title="打开交付列表"
 							onClick={onOpenNav}
 						>
 							<MenuIcon />
@@ -117,6 +112,8 @@ export const RoomView = ({
 							<button
 								type="button"
 								className="button room-action"
+								aria-label="邀请成员"
+								title="邀请成员"
 								onClick={() => setDialog("invite")}
 							>
 								<UserPlusIcon />
@@ -126,6 +123,8 @@ export const RoomView = ({
 						<button
 							type="button"
 							className="button room-action"
+							aria-label="添加 Agent"
+							title="添加 Agent"
 							onClick={() => setDialog("add-agent")}
 						>
 							<PlusIcon />
@@ -140,7 +139,7 @@ export const RoomView = ({
 						data-connection={connection}
 						data-stale={stale}
 					>
-						{connection === "reconnecting" && <Spinner />}
+						{notice === reconnectingBanner && <Spinner />}
 						{notice}
 					</div>
 				)}

@@ -375,279 +375,285 @@ export const AddAgentDialog = ({
 
 	return (
 		<Dialog title="添加 Agent" onClose={onClose}>
-			<form className="form" onSubmit={submit}>
-				<div className="field-row">
-					<label className="field">
-						<span className="field-label">名称</span>
-						<input
-							className="input"
-							value={name}
-							maxLength={60}
-							required
-							onChange={(event) => {
-								setName(event.target.value);
-								setNameEdited(true);
-							}}
-						/>
-					</label>
-					<label className="field">
-						<span className="field-label">提及名</span>
-						<span className="input-affix">
-							<span className="input-prefix" aria-hidden="true">
-								@
-							</span>
+			<form className="form add-agent-form" onSubmit={submit}>
+				<div className="add-agent-scroll">
+					<div className="field-row">
+						<label className="field">
+							<span className="field-label">名称</span>
 							<input
-								className="input input-mono"
-								value={handle}
-								maxLength={32}
+								className="input"
+								value={name}
+								maxLength={60}
 								required
-								spellCheck={false}
-								autoCapitalize="off"
-								autoComplete="off"
-								aria-invalid={handleProblem !== null}
-								aria-describedby={`${id}-handle`}
 								onChange={(event) => {
-									setTypedHandle(event.target.value.toLowerCase());
-									setError(null);
+									setName(event.target.value);
+									setNameEdited(true);
 								}}
 							/>
-						</span>
-					</label>
-				</div>
-				<p
-					id={`${id}-handle`}
-					className={handleProblem === null ? "field-hint" : "field-error"}
-				>
-					{handleProblem ?? `消息里写 @${handle || "提及名"} 即可交办`}
-				</p>
-				<fieldset className="field choices">
-					<legend className="field-label">程序</legend>
-					{runnerOrder.map((option) => (
-						<Choice
-							key={option}
-							name={`${id}-runner`}
-							checked={runner === option}
-							onChoose={() => {
-								const nextModel = defaultModel[option];
-								setRunner(option);
-								setModel(nextModel);
-								setThinking(initialThinking(option, nextModel));
-								setThinkingOpen(null);
-								setThinkingNotice(null);
-								if (!nameEdited) setName(defaultNames[option]);
-								if (option !== "claude-code" && picked === "server") {
-									setPicked(null);
-								}
-							}}
-							icon={runnerIcon[option]}
-							title={runnerLabels[option]}
-							detail={offers.serverAgents ? runnerDetail[option] : undefined}
-						/>
-					))}
-				</fieldset>
-				<label className="field">
-					<span className="field-label">模型</span>
-					<select
-						className="input"
-						value={model}
-						onChange={(event) => {
-							const chosen = modelsFor(runner).find(
-								(option) => option === event.target.value,
-							);
-							if (chosen === undefined) return;
-							const next = retargetThinking(thinking, model, chosen);
-							setModel(chosen);
-							setThinking(next.thinking);
-							setThinkingNotice(next.notice);
-						}}
+						</label>
+						<label className="field">
+							<span className="field-label">提及名</span>
+							<span className="input-affix">
+								<span className="input-prefix" aria-hidden="true">
+									@
+								</span>
+								<input
+									className="input input-mono"
+									value={handle}
+									maxLength={32}
+									required
+									spellCheck={false}
+									autoCapitalize="off"
+									autoComplete="off"
+									aria-invalid={handleProblem !== null}
+									aria-describedby={`${id}-handle`}
+									onChange={(event) => {
+										setTypedHandle(event.target.value.toLowerCase());
+										setError(null);
+									}}
+								/>
+							</span>
+						</label>
+					</div>
+					<p
+						id={`${id}-handle`}
+						className={handleProblem === null ? "field-hint" : "field-error"}
 					>
-						{modelsFor(runner).map((option) => (
-							<option key={option} value={option}>
-								{option === defaultModel[runner]
-									? `${modelLabel(runner, option)}（默认）`
-									: modelLabel(runner, option)}
-							</option>
+						{handleProblem ?? `消息里写 @${handle || "提及名"} 即可交办`}
+					</p>
+					<fieldset className="field choices">
+						<legend className="field-label">程序</legend>
+						{runnerOrder.map((option) => (
+							<Choice
+								key={option}
+								name={`${id}-runner`}
+								checked={runner === option}
+								onChoose={() => {
+									const nextModel = defaultModel[option];
+									setRunner(option);
+									setModel(nextModel);
+									setThinking(initialThinking(option, nextModel));
+									setThinkingOpen(null);
+									setThinkingNotice(null);
+									if (!nameEdited) setName(defaultNames[option]);
+									if (option !== "claude-code" && picked === "server") {
+										setPicked(null);
+									}
+								}}
+								icon={runnerIcon[option]}
+								title={runnerLabels[option]}
+								detail={offers.serverAgents ? runnerDetail[option] : undefined}
+							/>
 						))}
-					</select>
-				</label>
-				<ThinkingControls
-					model={model}
-					thinking={thinking}
-					notice={thinkingNotice}
-					open={thinkingOpen}
-					onOpen={setThinkingOpen}
-					onChange={(next) => {
-						setThinking(next);
-						setThinkingNotice(null);
-					}}
-				/>
-				<fieldset className="field choices">
-					<legend className="field-label">运行位置</legend>
-					{serverAllowed && (
-						<Choice
-							name={`${id}-host`}
-							checked={chosenKey === "server"}
-							onChoose={() => {
-								setPicked("server");
-								setSelectedMount(null);
+					</fieldset>
+					<label className="field">
+						<span className="field-label">模型</span>
+						<select
+							className="input"
+							value={model}
+							onChange={(event) => {
+								const chosen = modelsFor(runner).find(
+									(option) => option === event.target.value,
+								);
+								if (chosen === undefined) return;
+								const next = retargetThinking(thinking, model, chosen);
+								setModel(chosen);
+								setThinking(next.thinking);
+								setThinkingNotice(next.notice);
 							}}
-							icon={<ServerIcon />}
-							title="服务器"
-							detail="使用 Pupa 远程工作桌，文件与房间产物隔离存放"
-						/>
+						>
+							{modelsFor(runner).map((option) => (
+								<option key={option} value={option}>
+									{option === defaultModel[runner]
+										? `${modelLabel(runner, option)}（默认）`
+										: modelLabel(runner, option)}
+								</option>
+							))}
+						</select>
+					</label>
+					<ThinkingControls
+						model={model}
+						thinking={thinking}
+						notice={thinkingNotice}
+						open={thinkingOpen}
+						onOpen={setThinkingOpen}
+						onChange={(next) => {
+							setThinking(next);
+							setThinkingNotice(null);
+						}}
+					/>
+					<fieldset className="field choices">
+						<legend className="field-label">运行位置</legend>
+						{serverAllowed && (
+							<Choice
+								name={`${id}-host`}
+								checked={chosenKey === "server"}
+								onChoose={() => {
+									setPicked("server");
+									setSelectedMount(null);
+								}}
+								icon={<ServerIcon />}
+								title="服务器"
+								detail="使用 Pupa 远程工作桌，文件与房间产物隔离存放"
+							/>
+						)}
+						{canUseServer && !serverAllowed && (
+							<p className="field-hint">
+								Codex、Cursor 和 Antigravity CLI
+								只能放在你自己的机器上，不能放在服务器上。
+							</p>
+						)}
+						{myMachines.map((machine) => (
+							<Choice
+								key={machine.id}
+								name={`${id}-host`}
+								checked={chosenKey === machine.id}
+								onChoose={() => {
+									setPicked(machine.id);
+									setSelectedMount(null);
+								}}
+								icon={<LaptopIcon />}
+								title={machine.name}
+								detail={
+									<>
+										<Presence online={machine.online} />
+										<ProgramMarks status={machine.programs[runner]} />
+										<span>
+											在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录
+										</span>
+									</>
+								}
+							/>
+						))}
+						{host === null ? (
+							<NoPlacement
+								machines={machines}
+								onOpenMachines={onOpenMachines}
+							/>
+						) : (
+							<button
+								type="button"
+								className="link-button"
+								onClick={onOpenMachines}
+							>
+								管理我的机器
+							</button>
+						)}
+					</fieldset>
+					<AddAgentPermissions
+						runner={runner}
+						onServer={host?.kind === "server"}
+						onChange={onPermissions}
+					/>
+					{host !== null && backing !== null && (
+						<fieldset className="field choices">
+							<legend className="field-label">工作区与同步</legend>
+							{host.kind === "server" ? (
+								<div className="workspace-fixed">
+									<span className="choice-icon" aria-hidden="true">
+										<LayersIcon />
+									</span>
+									<span className="choice-text">
+										<span className="choice-title">Pupa 远程工作桌</span>
+										<span className="choice-detail">
+											服务器上的 Agent
+											固定使用隔离的远程工作桌，并与房间产物同步
+										</span>
+									</span>
+								</div>
+							) : (
+								<>
+									<Choice
+										name={`${id}-backing`}
+										checked={backing.kind === "remote-desk"}
+										onChoose={() => setSelectedMount(null)}
+										icon={<LayersIcon />}
+										title="Pupa 远程工作桌"
+										detail="默认隔离工作区，与 Pupa 远程工作桌及房间产物同步，可自主控制同步时机"
+									/>
+									{host.machine.mounts.map((mount) => (
+										<Choice
+											key={mount.name}
+											name={`${id}-backing`}
+											checked={
+												backing.kind === "host-mount" &&
+												backing.mountName === mount.name
+											}
+											onChoose={() => setSelectedMount(mount.name)}
+											icon={<FolderIcon />}
+											title={mount.label}
+											detail={
+												<span>
+													本机挂载目录 · <code>{mount.name}</code>
+												</span>
+											}
+										/>
+									))}
+									{host.machine.mounts.length === 0 && (
+										<p className="field-hint">
+											这台机器尚未声明本机挂载目录。如需授权本机目录，请在启动机器时添加{" "}
+											<code>--mount 名称=目录</code>。
+										</p>
+									)}
+								</>
+							)}
+							<div
+								className="sync-mode-group"
+								role="radiogroup"
+								aria-label="同步方式"
+							>
+								<label className="sync-mode-option">
+									<input
+										type="radio"
+										name={`${id}-sync-mode`}
+										checked={syncMode === "auto"}
+										onChange={() => setSyncMode("auto")}
+									/>
+									<span className="sync-mode-text">
+										<span className="sync-mode-title">自动同步</span>
+										<span className="sync-mode-detail">
+											每轮自动同步工作桌与产物
+										</span>
+									</span>
+								</label>
+								<label className="sync-mode-option">
+									<input
+										type="radio"
+										name={`${id}-sync-mode`}
+										checked={syncMode === "manual"}
+										onChange={() => setSyncMode("manual")}
+									/>
+									<span className="sync-mode-text">
+										<span className="sync-mode-title">手动按需同步</span>
+										<span className="sync-mode-detail">
+											手动按需同步，或由 Agent 自主触发
+										</span>
+									</span>
+								</label>
+							</div>
+						</fieldset>
 					)}
-					{canUseServer && !serverAllowed && (
-						<p className="field-hint">
-							Codex、Cursor 和 Antigravity CLI
-							只能放在你自己的机器上，不能放在服务器上。
+					{programHint !== null && (
+						<p
+							className={
+								admission?.kind === "checking" ? "field-hint" : "field-error"
+							}
+							role="status"
+						>
+							{programHint}
 						</p>
 					)}
-					{myMachines.map((machine) => (
-						<Choice
-							key={machine.id}
-							name={`${id}-host`}
-							checked={chosenKey === machine.id}
-							onChoose={() => {
-								setPicked(machine.id);
-								setSelectedMount(null);
-							}}
-							icon={<LaptopIcon />}
-							title={machine.name}
-							detail={
-								<>
-									<Presence online={machine.online} />
-									<ProgramMarks status={machine.programs[runner]} />
-									<span>
-										在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录
-									</span>
-								</>
+					{offers.otherPeople && host?.kind === "machine" && (
+						<MachineConsent
+							machine={host.machine}
+							quota={quotaLabels[runner]}
+							consented={consentedTo === host.machine.id}
+							onConsent={(consented) =>
+								setConsentedTo(consented ? host.machine.id : null)
 							}
 						/>
-					))}
-					{host === null ? (
-						<NoPlacement machines={machines} onOpenMachines={onOpenMachines} />
-					) : (
-						<button
-							type="button"
-							className="link-button"
-							onClick={onOpenMachines}
-						>
-							管理我的机器
-						</button>
 					)}
-				</fieldset>
-				{host !== null && backing !== null && (
-					<fieldset className="field choices">
-						<legend className="field-label">工作区与同步</legend>
-						{host.kind === "server" ? (
-							<div className="workspace-fixed">
-								<span className="choice-icon" aria-hidden="true">
-									<LayersIcon />
-								</span>
-								<span className="choice-text">
-									<span className="choice-title">Pupa 远程工作桌</span>
-									<span className="choice-detail">
-										服务器上的 Agent 固定使用隔离的远程工作桌，并与房间产物同步
-									</span>
-								</span>
-							</div>
-						) : (
-							<>
-								<Choice
-									name={`${id}-backing`}
-									checked={backing.kind === "remote-desk"}
-									onChoose={() => setSelectedMount(null)}
-									icon={<LayersIcon />}
-									title="Pupa 远程工作桌"
-									detail="默认隔离工作区，与 Pupa 远程工作桌及房间产物同步，可自主控制同步时机"
-								/>
-								{host.machine.mounts.map((mount) => (
-									<Choice
-										key={mount.name}
-										name={`${id}-backing`}
-										checked={
-											backing.kind === "host-mount" &&
-											backing.mountName === mount.name
-										}
-										onChoose={() => setSelectedMount(mount.name)}
-										icon={<FolderIcon />}
-										title={mount.label}
-										detail={
-											<span>
-												本机挂载目录 · <code>{mount.name}</code>
-											</span>
-										}
-									/>
-								))}
-								{host.machine.mounts.length === 0 && (
-									<p className="field-hint">
-										这台机器尚未声明本机挂载目录。如需授权本机目录，请在启动机器时添加{" "}
-										<code>--mount 名称=目录</code>。
-									</p>
-								)}
-							</>
-						)}
-						<div
-							className="sync-mode-group"
-							role="radiogroup"
-							aria-label="同步方式"
-						>
-							<label className="sync-mode-option">
-								<input
-									type="radio"
-									name={`${id}-sync-mode`}
-									checked={syncMode === "auto"}
-									onChange={() => setSyncMode("auto")}
-								/>
-								<span className="sync-mode-text">
-									<span className="sync-mode-title">自动同步</span>
-									<span className="sync-mode-detail">
-										每轮自动同步工作桌与产物
-									</span>
-								</span>
-							</label>
-							<label className="sync-mode-option">
-								<input
-									type="radio"
-									name={`${id}-sync-mode`}
-									checked={syncMode === "manual"}
-									onChange={() => setSyncMode("manual")}
-								/>
-								<span className="sync-mode-text">
-									<span className="sync-mode-title">手动按需同步</span>
-									<span className="sync-mode-detail">
-										手动按需同步，或由 Agent 自主触发
-									</span>
-								</span>
-							</label>
-						</div>
-					</fieldset>
-				)}
-				{programHint !== null && (
-					<p
-						className={
-							admission?.kind === "checking" ? "field-hint" : "field-error"
-						}
-						role="status"
-					>
-						{programHint}
-					</p>
-				)}
-				{offers.otherPeople && host?.kind === "machine" && (
-					<MachineConsent
-						machine={host.machine}
-						quota={quotaLabels[runner]}
-						consented={consentedTo === host.machine.id}
-						onConsent={(consented) =>
-							setConsentedTo(consented ? host.machine.id : null)
-						}
-					/>
-				)}
-				<AddAgentPermissions
-					runner={runner}
-					onServer={host?.kind === "server"}
-					onChange={onPermissions}
-				/>
+				</div>
 				{error !== null && !handleTaken && (
 					<p className="form-error" role="alert">
 						{addErrorText(error)}
