@@ -235,13 +235,19 @@ test("PBT (b0b18ee): opaque Markdown never chips mentions and plain paragraphs a
 		fc.property(
 			arbSpecs,
 			fc.boolean(),
-			fc.constantFrom(
-				(h: string) => `\\~~~ @${h}`,
-				(h: string) => `\\\`\`\` @${h}`,
-				(h: string) => `\\\`@${h}\``,
-				(h: string) => `\`foo\\\` @${h}\``,
+			fc.constantFrom<[boolean, (h: string) => string]>(
+				[true, (h) => `\\~~~ @${h}`],
+				[true, (h) => `\\\`\`\` @${h}`],
+				[true, (h) => `\\\`@${h}\``],
+				[true, (h) => `\`foo\\\` @${h}\``],
+				[false, (h) => `    @${h}`],
+				[true, (h) => `hello\n    @${h}`],
+				[false, (h) => `hello\n01. \`\`\`\n\n    @${h}\n    \`\`\``],
+				[true, (h) => `hello\n01. ~~~\n    @${h}\n    ~~~`],
+				[true, (h) => `- item\n\t  ~~~\n  @${h}`],
+				[false, (h) => `- item\n\t~~~\n  @${h}\n  ~~~`],
 			),
-			(specs, typed, makeBody) => {
+			(specs, typed, [expectedHit, makeBody]) => {
 				const members = toMembers(specs);
 				const target = members[0];
 				ok(target !== undefined);
@@ -251,18 +257,18 @@ test("PBT (b0b18ee): opaque Markdown never chips mentions and plain paragraphs a
 					`${m.member.displayName} · @${m.member.handle}`,
 					`@${m.member.handle}`,
 				]);
-				deq(want, [
-					[
-						target.kind,
-						`${target.displayName} · @${target.handle}`,
-						`@${target.handle}`,
-					],
-				]);
+				eq(want.length, expectedHit ? 1 : 0);
 				deq(chipsOf(md(body, members, typed)), want);
 			},
 		),
-		opt("markdown/escaped-fences-and-ticks-agree", 80, [
-			[exClaude, false, (h: string) => `\\~~~ @${h}`],
+		opt("markdown/escaped-fences-and-ticks-agree", 120, [
+			[exClaude, false, [true, (h) => `\\~~~ @${h}`]],
+			[
+				exClaude,
+				false,
+				[false, (h) => `hello\n01. \`\`\`\n\n    @${h}\n    \`\`\``],
+			],
+			[exClaude, false, [true, (h) => `hello\n01. ~~~\n    @${h}\n    ~~~`]],
 		]),
 	);
 });

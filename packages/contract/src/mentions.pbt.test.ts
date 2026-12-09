@@ -736,6 +736,35 @@ test("PBT (b0b18ee): CommonMark paragraph-interruption rules govern list-contain
 					),
 					[other.id],
 				);
+
+				// Indented code blocks (4+ spaces when not continuing a paragraph) mask mentions,
+				// matching micromark/react-markdown (including after non-interrupting `01.` + blank line).
+				assert.deepEqual(parseMentions(`    @${target.handle}`, members), []);
+				assert.deepEqual(
+					parseMentions(
+						`hello\n    @${target.handle}\n\n    @${other.handle}`,
+						members,
+					),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(`-     @${target.handle}\n  @${other.handle}`, members),
+					[other.id],
+				);
+				assert.deepEqual(
+					parseMentions(
+						`hello\n01. \`\`\`\n\n    @${target.handle}\n    \`\`\`\n\n@${other.handle}`,
+						members,
+					),
+					[other.id],
+				);
+				assert.deepEqual(
+					parseMentions(
+						`hello\n01. ~~~\n    @${target.handle}\n    ~~~\n\n@${other.handle}`,
+						members,
+					),
+					[target.id, other.id],
+				);
 			},
 		),
 		pbtOptions<

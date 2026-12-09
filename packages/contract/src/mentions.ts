@@ -153,6 +153,8 @@ const blankFencedCode = (
 				inParagraph = false;
 			} else if (inParagraph || !/^ {4}/.test(rest)) {
 				inParagraph = true;
+			} else {
+				isFencedLine = true;
 			}
 		}
 		out.push(isFencedLine ? rawLine.replace(/[^\r\n]/g, " ") : rawLine);
