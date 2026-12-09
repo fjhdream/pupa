@@ -22,7 +22,9 @@
 		"check:contract": "node --test \"packages/contract/src/**/*.test.ts\"",
 		"check:web": "pnpm --filter @pupa/web check",
 		"check:server": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && pnpm test:server",
-		"test:server": "node scripts/with-test-postgres.ts -- --test \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"src/local/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+		"test:server": "node scripts/with-test-postgres.ts -- --test \"src/runtime/**/*.test.ts\" \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"src/local/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+		"test:pbt": "node scripts/with-test-postgres.ts -- --test \"src/**/*.pbt.test.ts\" \"packages/*/src/**/*.pbt.test.ts\" \"web/src/**/*.pbt.test.ts\"",
+		"test:pbt:deep": "PUPA_PBT_SEED=random PUPA_PBT_SCALE=8 pnpm test:pbt",
 		"smoke": "node scripts/smoke.ts",
 		"contract:record": "node scripts/with-test-postgres.ts -- scripts/record-contract-fixtures.ts",
 		"isolation-check": "node scripts/isolation-check.ts",
@@ -49,6 +51,7 @@
 		"@types/pg": "^8.23.1",
 		"electron": "45.4.1",
 		"embedded-postgres": "19.0.0-beta.20",
+		"fast-check": "^4.11.0",
 		"typescript": "^7.0.2"
 	}
 }
