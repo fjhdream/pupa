@@ -246,6 +246,9 @@ test("PBT (b0b18ee): opaque Markdown never chips mentions and plain paragraphs a
 				[true, (h) => `hello\n01. ~~~\n    @${h}\n    ~~~`],
 				[true, (h) => `- item\n\t  ~~~\n  @${h}`],
 				[false, (h) => `- item\n\t~~~\n  @${h}\n  ~~~`],
+				[true, (h) => `<!--\n~~~\n-->\n\n@${h}`],
+				[true, (h) => `<div>\n~~~\n</div>\n\n@${h}`],
+				[true, (h) => `[def]: https://ex.test\n"~~~\n"\n\n@${h}`],
 			),
 			(specs, typed, [expectedHit, makeBody]) => {
 				const members = toMembers(specs);

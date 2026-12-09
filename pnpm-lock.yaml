@@ -48,6 +48,9 @@ importers:
 
   packages/contract:
     dependencies:
+      mdast-util-from-markdown:
+        specifier: ^2.1.0
+        version: 2.1.0
       zod:
         specifier: ^4.6.7
         version: 4.6.7

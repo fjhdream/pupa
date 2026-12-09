@@ -765,6 +765,35 @@ test("PBT (b0b18ee): CommonMark paragraph-interruption rules govern list-contain
 					),
 					[target.id, other.id],
 				);
+
+				// Fence-like lines inside CommonMark HTML blocks or link definitions, and backticks
+				// inside autolinks or inline HTML tags, never open a code block/span and swallow mentions.
+				assert.deepEqual(
+					parseMentions(`<!--\n${fence}\n-->\n\n@${target.handle}`, members),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(
+						`<div>\n${fence}\n</div>\n\n@${target.handle}`,
+						members,
+					),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(
+						`[def]: https://ex.test\n"${fence}\n"\n\n@${target.handle}`,
+						members,
+					),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(`<https://ex.test/\`> @${target.handle} \``, members),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(`<span data-x="\`"> @${target.handle} \``, members),
+					[target.id],
+				);
 			},
 		),
 		pbtOptions<

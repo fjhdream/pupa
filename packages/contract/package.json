@@ -7,6 +7,7 @@
 		"./*": "./src/*"
 	},
 	"dependencies": {
+		"mdast-util-from-markdown": "^2.1.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
