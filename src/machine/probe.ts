@@ -187,6 +187,13 @@ const cursorInside = (): ProgramProbe => ({
 	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
 });
 
+const antigravityInside = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "inside-workspace",
+	hint: "PATH 上先找到的 agy 在工作目录或 Agent 的临时目录里。请把 Antigravity CLI 装到这些目录以外，然后重新连接。",
+});
+
 const loginHint = (runner: RunnerKind, invoked?: string) => {
 	if (runner === "cursor" && invoked !== undefined && invoked !== "agent") {
 		return `Cursor 还没登录。请在这台电脑上运行 ${invoked} login，然后再重新连接。`;
@@ -466,6 +473,16 @@ const probeOne = async (
 		}
 		command = looked.path;
 		spawnEnv = envWithSafePath(env, cwd, blocked);
+	}
+	if (runner === "antigravity") {
+		const looked = lookupCommand(command, cwd, env, [confineRuntimeDir()]);
+		if (looked.kind !== "found") {
+			return looked.kind === "blocked"
+				? antigravityInside()
+				: missingProbe(runner);
+		}
+		command = looked.path;
+		spawnEnv = env;
 	}
 	const version = await runChecked(
 		run,

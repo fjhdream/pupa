@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
-import { createAntigravityRunner } from "../runtime/runners/antigravity.ts";
-import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
-import { createCodexRunner } from "../runtime/runners/codex.ts";
-import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { ConfigError, loadConfig } from "../server/config.ts";
 import { DatabaseInUseError } from "../server/store.ts";
+import { runnersForThisComputer } from "./runners.ts";
 import { namesOfThisComputer, startLocal } from "./start.ts";
 
 const log = createLogger();
@@ -44,17 +41,13 @@ const isPortInUse = (error: unknown) =>
 
 const start = async () => {
 	try {
+		const workspacesRoot = join(dataDir, "machine-workspaces");
 		return await startLocal({
 			dataDir,
 			webDir,
 			port,
-			runners: {
-				"claude-code": createClaudeCodeRunner(isolation),
-				codex: createCodexRunner(),
-				cursor: createCursorRunner(),
-				antigravity: createAntigravityRunner(),
-			},
-			workspacesRoot: join(dataDir, "machine-workspaces"),
+			runners: runnersForThisComputer(isolation, workspacesRoot),
+			workspacesRoot,
 			...namesOfThisComputer(),
 			log,
 		});
