@@ -554,25 +554,35 @@ test("PBT (b0b18ee): closed CommonMark fenced code blocks (backtick fences with 
 	);
 });
 
-test("PBT (b0b18ee): fenced code blocks inside list items and blockquotes mask inner handles without swallowing trailing mentions", () => {
+test("PBT (b0b18ee): fenced code blocks inside arbitrary nested lists and blockquotes mask inner handles without swallowing trailing mentions", () => {
+	type FrameKind = "ul" | "ol1" | "ol10" | "bq";
 	type ContainerCase = {
-		container: "ul" | "ol" | "ol-continued" | "bq" | "bq-ul";
+		frames: FrameKind[];
 		fenceChar: "`" | "~";
 		fenceLen: number;
 		closed: boolean;
+		continued: boolean;
 	};
 
+	const openPrefixOf = (k: FrameKind) =>
+		k === "ul" ? "- " : k === "ol1" ? "1. " : k === "ol10" ? "10. " : "> ";
+	const contPrefixOf = (k: FrameKind) =>
+		k === "ul" ? "  " : k === "ol1" ? "   " : k === "ol10" ? "    " : "> ";
+
 	const arbContainerCase: fc.Arbitrary<ContainerCase> = fc.record({
-		container: fc.constantFrom(
-			"ul" as const,
-			"ol" as const,
-			"ol-continued" as const,
-			"bq" as const,
-			"bq-ul" as const,
+		frames: fc.array(
+			fc.constantFrom(
+				"ul" as const,
+				"ol1" as const,
+				"ol10" as const,
+				"bq" as const,
+			),
+			{ minLength: 1, maxLength: 3 },
 		),
 		fenceChar: fc.constantFrom("`" as const, "~" as const),
 		fenceLen: fc.integer({ min: 3, max: 4 }),
 		closed: fc.boolean(),
+		continued: fc.boolean(),
 	});
 
 	fc.assert(
@@ -585,28 +595,27 @@ test("PBT (b0b18ee): fenced code blocks inside list items and blockquotes mask i
 				const outer = members[1];
 				assert.ok(inner !== undefined && outer !== undefined);
 				const fence = c.fenceChar.repeat(c.fenceLen);
-				let body: string;
-				if (c.container === "ul") {
-					body = c.closed
-						? `- ${fence}\n  @${inner.handle}\n  ${fence}\n\n@${outer.handle}`
-						: `- ${fence}\n  @${inner.handle}\n@${outer.handle}`;
-				} else if (c.container === "ol") {
-					body = c.closed
-						? `1. ${fence}\n   @${inner.handle}\n   ${fence}\n\n@${outer.handle}`
-						: `1. ${fence}\n   @${inner.handle}\n@${outer.handle}`;
-				} else if (c.container === "ol-continued") {
-					body = c.closed
-						? `10. item\n\n    ${fence}\n    @${inner.handle}\n    ${fence}\n\n@${outer.handle}`
-						: `10. item\n\n    ${fence}\n    @${inner.handle}\n@${outer.handle}`;
-				} else if (c.container === "bq") {
-					body = c.closed
-						? `> ${fence}\n> @${inner.handle}\n> ${fence}\n@${outer.handle}`
-						: `> ${fence}\n> @${inner.handle}\n@${outer.handle}`;
-				} else {
-					body = c.closed
-						? `> - ${fence}\n>   @${inner.handle}\n>   ${fence}\n> @${outer.handle}`
-						: `> - ${fence}\n>   @${inner.handle}\n@${outer.handle}`;
-				}
+				const openPrefix = c.frames.map(openPrefixOf).join("");
+				const contPrefix = c.frames.map(contPrefixOf).join("");
+				const outerPrefix = c.frames.slice(0, -1).map(contPrefixOf).join("");
+				const lines = c.continued
+					? [
+							`${openPrefix}item`,
+							`${contPrefix}`,
+							`${contPrefix}${fence}`,
+							`${contPrefix}@${inner.handle}`,
+							...(c.closed
+								? [`${contPrefix}${fence}`, "", `@${outer.handle}`]
+								: [`${outerPrefix}@${outer.handle}`]),
+						]
+					: [
+							`${openPrefix}${fence}`,
+							`${contPrefix}@${inner.handle}`,
+							...(c.closed
+								? [`${contPrefix}${fence}`, "", `@${outer.handle}`]
+								: [`${outerPrefix}@${outer.handle}`]),
+						];
+				const body = lines.join("\n");
 
 				assert.deepEqual(
 					parseMentions(body, members),
@@ -620,11 +629,33 @@ test("PBT (b0b18ee): fenced code blocks inside list items and blockquotes mask i
 			examples: [
 				[
 					[...sampleHandles],
-					{ container: "ul", fenceChar: "`", fenceLen: 3, closed: true },
+					{
+						frames: ["ul"],
+						fenceChar: "`",
+						fenceLen: 3,
+						closed: true,
+						continued: false,
+					},
 				],
 				[
 					[...sampleHandles],
-					{ container: "bq-ul", fenceChar: "`", fenceLen: 3, closed: true },
+					{
+						frames: ["ol10", "bq"],
+						fenceChar: "`",
+						fenceLen: 3,
+						closed: true,
+						continued: false,
+					},
+				],
+				[
+					[...sampleHandles],
+					{
+						frames: ["bq", "ul", "bq"],
+						fenceChar: "`",
+						fenceLen: 3,
+						closed: false,
+						continued: false,
+					},
 				],
 			],
 		}),

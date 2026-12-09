@@ -3,9 +3,11 @@ import type { MemberId } from "./ids.ts";
 
 const mentionPattern = /(?<![A-Za-z0-9_.+-])@([a-z0-9][a-z0-9_-]*)/gi;
 const bqMarker = /^ {0,3}> ?/;
-const listMarker = /^( {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$))/;
+const listMarker = /^( {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$))/;
 const openFenceRe = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const closeFenceRe = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+type ContainerFrame = { kind: "bq" } | { kind: "list"; indent: number };
 
 const colWidth = (text: string, startCol = 0) => {
 	let col = startCol;
@@ -26,44 +28,43 @@ const dropCols = (text: string, maxCols: number) => {
 	return { rest: text.slice(i), cols: col };
 };
 
-const stripBlockquotes = (line: string, limit: number) => {
-	let bq = 0;
-	let rest = line;
-	while (bq < limit) {
-		const m = bqMarker.exec(rest);
-		if (m === null) break;
-		rest = rest.slice(m[0].length);
-		bq += 1;
-	}
-	return { bq, rest };
-};
-
 const blankFencedCode = (
 	text: string,
 ): { masked: string; fenced: boolean[] } => {
 	const out: string[] = [];
 	const fenced: boolean[] = [];
-	let open:
-		| { char: string; len: number; bq: number; indent: number }
-		| undefined;
-	let listBq = 0;
-	let listIndent = 0;
+	const containers: ContainerFrame[] = [];
+	let open: { char: string; len: number; depth: number } | undefined;
 	let pos = 0;
 	while (pos < text.length) {
 		const nl = text.indexOf("\n", pos);
 		const lineEnd = nl === -1 ? text.length : nl + 1;
 		const rawLine = text.slice(pos, lineEnd);
 		const line = rawLine.replace(/\r?\n$/, "");
+		let rest = line;
+		let matched = 0;
+		while (matched < containers.length) {
+			const frame = containers[matched];
+			if (frame === undefined) break;
+			if (frame.kind === "bq") {
+				const m = bqMarker.exec(rest);
+				if (m === null) break;
+				rest = rest.slice(m[0].length);
+			} else if (rest.trim() !== "") {
+				const dropped = dropCols(rest, frame.indent);
+				if (dropped.cols < frame.indent) break;
+				rest = dropped.rest;
+			}
+			matched += 1;
+		}
+		containers.length = matched;
 		let isFencedLine = false;
 		if (open !== undefined) {
-			const { bq, rest } = stripBlockquotes(line, open.bq);
-			const blank = rest.trim() === "";
-			const dropped = dropCols(rest, open.indent);
-			if (bq < open.bq || (!blank && dropped.cols < open.indent)) {
+			if (matched < open.depth) {
 				open = undefined;
 			} else {
 				isFencedLine = true;
-				const close = closeFenceRe.exec(dropped.rest);
+				const close = closeFenceRe.exec(rest);
 				const marker = close?.[1];
 				if (
 					marker !== undefined &&
@@ -75,54 +76,33 @@ const blankFencedCode = (
 			}
 		}
 		if (!isFencedLine) {
-			let bq = 0;
-			let indent = 0;
-			let rest = line;
-			let sawList = false;
 			for (;;) {
 				const bqm = bqMarker.exec(rest);
 				if (bqm !== null) {
 					rest = rest.slice(bqm[0].length);
-					bq += 1;
-					indent = 0;
+					containers.push({ kind: "bq" });
 					continue;
 				}
 				const lm = listMarker.exec(rest);
 				if (lm !== null) {
 					const marker = lm[1] ?? "";
 					rest = rest.slice(marker.length);
-					indent += colWidth(marker, indent);
-					sawList = true;
+					const width = colWidth(marker);
+					const indent =
+						marker.endsWith(" ") || marker.endsWith("\t") ? width : width + 1;
+					containers.push({ kind: "list", indent });
 					continue;
 				}
 				break;
 			}
-			let candidate = rest;
-			if (sawList) {
-				listBq = bq;
-				listIndent = indent;
-			} else if (rest.trim() !== "") {
-				if (bq === listBq && listIndent > 0) {
-					const dropped = dropCols(rest, listIndent);
-					if (dropped.cols >= listIndent) {
-						indent = listIndent;
-						candidate = dropped.rest;
-					} else {
-						listIndent = 0;
-					}
-				} else {
-					listIndent = 0;
-				}
-			}
-			const m = openFenceRe.exec(candidate);
+			const m = openFenceRe.exec(rest);
 			const marker = m?.[1];
 			const info = m?.[2] ?? "";
 			if (marker !== undefined && (marker[0] === "~" || !info.includes("`"))) {
 				open = {
 					char: marker[0] ?? "`",
 					len: marker.length,
-					bq,
-					indent,
+					depth: containers.length,
 				};
 				isFencedLine = true;
 			}
