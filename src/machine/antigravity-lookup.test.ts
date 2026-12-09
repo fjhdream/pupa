@@ -12,10 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultAntigravityPermissions } from "../../packages/contract/src/permissions.ts";
-import { runnersForThisComputer } from "../local/runners.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { RunnerFailedError } from "../runtime/runner-failure.ts";
 import { createAntigravityRunner } from "../runtime/runners/antigravity.ts";
+import { runnersForThisComputer } from "../runtime/runners/this-computer.ts";
 import { executionWorkspace } from "../runtime/workspace.ts";
 import { probePrograms } from "./probe.ts";
 

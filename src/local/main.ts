@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
+import { runnersForThisComputer } from "../runtime/runners/this-computer.ts";
 import { ConfigError, loadConfig } from "../server/config.ts";
 import { DatabaseInUseError } from "../server/store.ts";
-import { runnersForThisComputer } from "./runners.ts";
 import { namesOfThisComputer, startLocal } from "./start.ts";
 
 const log = createLogger();

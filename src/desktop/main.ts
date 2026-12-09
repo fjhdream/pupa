@@ -1,4 +1,4 @@
-import { runnersForThisComputer } from "../local/runners.ts";
+import { runnersForThisComputer } from "../runtime/runners/this-computer.ts";
 import { runDesktop } from "./app.ts";
 
 void runDesktop({
