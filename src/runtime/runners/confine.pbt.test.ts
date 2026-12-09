@@ -1084,6 +1084,73 @@ test("PBT: bypassPermissions matches OS symlink+.. resolution and never lets tra
 	);
 });
 
+test("PBT: POSIX symlinks with literal backslash characters in their names cannot escape confinement or protected-file checks", () => {
+	if (process.platform === "win32") return;
+	const nameArb = fc
+		.tuple(
+			fc.constantFrom("a", "dir", "link"),
+			fc.constantFrom("b", "x", "target"),
+		)
+		.map(([left, right]) => `${left}\\${right}`);
+
+	fc.assert(
+		fc.property(
+			nameArb,
+			protectedSymlinkNameArb,
+			writeToolArb,
+			fc.boolean(),
+			(linkName, protectedFile, writeTool, useAbsolute) => {
+				withTempRoot((root) => {
+					const workspace = join(root, "work");
+					const outside = join(root, "outside");
+					mkdirSync(workspace, { recursive: true });
+					mkdirSync(outside, { recursive: true });
+
+					const secret = join(outside, "secret.txt");
+					writeFileSync(secret, "outside\n");
+					writeFileSync(join(workspace, protectedFile), "protected\n");
+
+					const escapeLink = join(workspace, `esc-${linkName}`);
+					const protLink = join(workspace, `prot-${linkName}`);
+					symlinkSync(secret, escapeLink);
+					symlinkSync(join(workspace, protectedFile), protLink);
+
+					const escInput = useAbsolute ? escapeLink : `esc-${linkName}`;
+					const protInput = useAbsolute ? protLink : `prot-${linkName}`;
+
+					const confined = fileToolVerdict({
+						tool: "Read",
+						input: { file_path: escInput },
+						workspace,
+						allowOutside: false,
+					});
+					assert.equal(
+						confined.allowed,
+						false,
+						`confined Read allowed outside backslash-named symlink ${escInput}`,
+					);
+
+					const bypassProt = fileToolVerdict({
+						tool: writeTool,
+						input: toolInputFor(writeTool, protInput),
+						workspace,
+						allowOutside: true,
+					});
+					assert.equal(
+						bypassProt.allowed,
+						false,
+						`bypass ${writeTool} allowed protected target via backslash-named symlink ${protInput}`,
+					);
+				});
+			},
+		),
+		pbtOptions("confine/posix-backslash-symlink-names", {
+			runs: 40,
+			examples: [["a\\b", ".bashrc", "Write", false]],
+		}),
+	);
+});
+
 test("PBT: sandboxFor agentAllowRead never reopens home, denyRead, protectedRead, or confine-runtime (including via symlinks and dangling links)", () => {
 	const scenarioArb = fc.record({
 		safeSubdir: fc.constantFrom("datasets", "shared/assets", "docs"),

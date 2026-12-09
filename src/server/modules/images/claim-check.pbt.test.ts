@@ -74,6 +74,7 @@ type SlotModel = {
 	uploadHeaders: Record<string, string>;
 	status: "pending" | "staged" | "bound" | "deleted";
 	stagingUploaded: "none" | "valid" | "bad-magic";
+	uploadExpiresAtMs: number;
 	expiresAtMs: number | null;
 	messageId: MessageId | null;
 	committedBytes: Buffer | null;
@@ -419,6 +420,7 @@ const createClaimCmd = (
 			uploadHeaders: created.upload.headers,
 			status: "pending",
 			stagingUploaded: "none",
+			uploadExpiresAtMs: m.clockMs + 900_000,
 			expiresAtMs: m.clockMs + claimCheckTtlMs,
 			messageId: null,
 			committedBytes: null,
@@ -443,10 +445,15 @@ const uploadStagingCmd = (
 	run: async (m, r) => {
 		const s = m.slots.get(slotIdx);
 		assert.ok(s !== undefined);
+		const ticketExpired =
+			r.mode === "directory" && m.clockMs > s.uploadExpiresAtMs;
 		if (kind === "malicious-overwrite") {
 			const evil = evilSameLengthBytes(s.validBytes.byteLength, m.nextTag++);
 			const putRes = await r.putTransfer(s.uploadUrl, s.uploadHeaders, evil);
-			assert.equal(putRes.status, r.mode === "directory" ? 409 : 200);
+			assert.equal(
+				putRes.status,
+				ticketExpired ? 404 : r.mode === "directory" ? 409 : 200,
+			);
 			await r.rawObjects.putObject(
 				r.rawObjects.stagingKey(r.deliveryId, s.imageId),
 				evil,
@@ -462,11 +469,13 @@ const uploadStagingCmd = (
 				kind === "valid"
 					? s.validBytes
 					: evilSameLengthBytes(s.validBytes.byteLength, m.nextTag++);
-			assert.equal(
-				(await r.putTransfer(s.uploadUrl, s.uploadHeaders, bytes)).status,
-				200,
-			);
-			s.stagingUploaded = kind;
+			const putRes = await r.putTransfer(s.uploadUrl, s.uploadHeaders, bytes);
+			if (ticketExpired) {
+				assert.equal(putRes.status, 404);
+			} else {
+				assert.equal(putRes.status, 200);
+				s.stagingUploaded = kind;
+			}
 		}
 		await r.assertInvariants(m);
 	},

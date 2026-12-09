@@ -146,7 +146,9 @@ const realOf = (path: string, links = 0): string | undefined => {
 const realOrSelf = (path: string) => realpathOf(path) ?? path;
 
 const splitPathSegments = (input: string) =>
-	input.split(/[\\/]+/).filter((part) => part !== "");
+	(sep === "\\" ? input.split(/[\\/]+/) : input.split("/")).filter(
+		(part) => part !== "",
+	);
 
 const walkPosixPath = (
 	rawPath: string,

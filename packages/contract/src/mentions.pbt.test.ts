@@ -553,3 +553,80 @@ test("PBT (b0b18ee): closed CommonMark fenced code blocks (backtick fences with 
 		),
 	);
 });
+
+test("PBT (b0b18ee): fenced code blocks inside list items and blockquotes mask inner handles without swallowing trailing mentions", () => {
+	type ContainerCase = {
+		container: "ul" | "ol" | "ol-continued" | "bq" | "bq-ul";
+		fenceChar: "`" | "~";
+		fenceLen: number;
+		closed: boolean;
+	};
+
+	const arbContainerCase: fc.Arbitrary<ContainerCase> = fc.record({
+		container: fc.constantFrom(
+			"ul" as const,
+			"ol" as const,
+			"ol-continued" as const,
+			"bq" as const,
+			"bq-ul" as const,
+		),
+		fenceChar: fc.constantFrom("`" as const, "~" as const),
+		fenceLen: fc.integer({ min: 3, max: 4 }),
+		closed: fc.boolean(),
+	});
+
+	fc.assert(
+		fc.property(
+			arbHandles.filter((h) => h.length >= 2),
+			arbContainerCase,
+			(handles, c) => {
+				const members = membersFromHandles(handles);
+				const inner = members[0];
+				const outer = members[1];
+				assert.ok(inner !== undefined && outer !== undefined);
+				const fence = c.fenceChar.repeat(c.fenceLen);
+				let body: string;
+				if (c.container === "ul") {
+					body = c.closed
+						? `- ${fence}\n  @${inner.handle}\n  ${fence}\n\n@${outer.handle}`
+						: `- ${fence}\n  @${inner.handle}\n@${outer.handle}`;
+				} else if (c.container === "ol") {
+					body = c.closed
+						? `1. ${fence}\n   @${inner.handle}\n   ${fence}\n\n@${outer.handle}`
+						: `1. ${fence}\n   @${inner.handle}\n@${outer.handle}`;
+				} else if (c.container === "ol-continued") {
+					body = c.closed
+						? `10. item\n\n    ${fence}\n    @${inner.handle}\n    ${fence}\n\n@${outer.handle}`
+						: `10. item\n\n    ${fence}\n    @${inner.handle}\n@${outer.handle}`;
+				} else if (c.container === "bq") {
+					body = c.closed
+						? `> ${fence}\n> @${inner.handle}\n> ${fence}\n@${outer.handle}`
+						: `> ${fence}\n> @${inner.handle}\n@${outer.handle}`;
+				} else {
+					body = c.closed
+						? `> - ${fence}\n>   @${inner.handle}\n>   ${fence}\n> @${outer.handle}`
+						: `> - ${fence}\n>   @${inner.handle}\n@${outer.handle}`;
+				}
+
+				assert.deepEqual(
+					parseMentions(body, members),
+					[outer.id],
+					`Container fence mismatch for ${JSON.stringify(body)}`,
+				);
+			},
+		),
+		pbtOptions<[string[], ContainerCase]>("mentions/container-fenced-blocks", {
+			runs: 150,
+			examples: [
+				[
+					[...sampleHandles],
+					{ container: "ul", fenceChar: "`", fenceLen: 3, closed: true },
+				],
+				[
+					[...sampleHandles],
+					{ container: "bq-ul", fenceChar: "`", fenceLen: 3, closed: true },
+				],
+			],
+		}),
+	);
+});
