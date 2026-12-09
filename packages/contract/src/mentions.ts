@@ -3,7 +3,11 @@ import type { MemberId } from "./ids.ts";
 
 const mentionPattern = /(?<![A-Za-z0-9_.+-])@([a-z0-9][a-z0-9_-]*)/gi;
 const bqMarker = /^ {0,3}> ?/;
-const listMarker = /^( {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$))/;
+const listMarker = /^( {0,3}([-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$))/;
+const thematicBreakRe =
+	/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const setextRe = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const atxRe = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const openFenceRe = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const closeFenceRe = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
@@ -35,15 +39,17 @@ const blankFencedCode = (
 	const fenced: boolean[] = [];
 	const containers: ContainerFrame[] = [];
 	let open: { char: string; len: number; depth: number } | undefined;
+	let inParagraph = false;
 	let pos = 0;
 	while (pos < text.length) {
 		const nl = text.indexOf("\n", pos);
 		const lineEnd = nl === -1 ? text.length : nl + 1;
 		const rawLine = text.slice(pos, lineEnd);
 		const line = rawLine.replace(/\r?\n$/, "");
+		const prevDepth = containers.length;
 		let rest = line;
 		let matched = 0;
-		while (matched < containers.length) {
+		while (matched < prevDepth) {
 			const frame = containers[matched];
 			if (frame === undefined) break;
 			if (frame.kind === "bq") {
@@ -58,12 +64,14 @@ const blankFencedCode = (
 			matched += 1;
 		}
 		containers.length = matched;
+		if (matched < prevDepth) inParagraph = false;
 		let isFencedLine = false;
 		if (open !== undefined) {
 			if (matched < open.depth) {
 				open = undefined;
 			} else {
 				isFencedLine = true;
+				inParagraph = false;
 				const close = closeFenceRe.exec(rest);
 				const marker = close?.[1];
 				if (
@@ -81,16 +89,37 @@ const blankFencedCode = (
 				if (bqm !== null) {
 					rest = rest.slice(bqm[0].length);
 					containers.push({ kind: "bq" });
+					inParagraph = false;
 					continue;
+				}
+				if (
+					thematicBreakRe.test(rest) ||
+					(inParagraph && setextRe.test(rest))
+				) {
+					break;
 				}
 				const lm = listMarker.exec(rest);
 				if (lm !== null) {
 					const marker = lm[1] ?? "";
-					rest = rest.slice(marker.length);
+					const token = lm[2] ?? "";
+					const after = rest.slice(marker.length);
+					if (
+						inParagraph &&
+						(after.trim() === "" ||
+							(token !== "-" &&
+								token !== "+" &&
+								token !== "*" &&
+								token !== "1." &&
+								token !== "1)"))
+					) {
+						break;
+					}
+					rest = after;
 					const width = colWidth(marker);
 					const indent =
 						marker.endsWith(" ") || marker.endsWith("\t") ? width : width + 1;
 					containers.push({ kind: "list", indent });
+					inParagraph = false;
 					continue;
 				}
 				break;
@@ -105,6 +134,16 @@ const blankFencedCode = (
 					depth: containers.length,
 				};
 				isFencedLine = true;
+				inParagraph = false;
+			} else if (
+				rest.trim() === "" ||
+				thematicBreakRe.test(rest) ||
+				atxRe.test(rest) ||
+				(inParagraph && setextRe.test(rest))
+			) {
+				inParagraph = false;
+			} else {
+				inParagraph = true;
 			}
 		}
 		out.push(isFencedLine ? rawLine.replace(/[^\r\n]/g, " ") : rawLine);

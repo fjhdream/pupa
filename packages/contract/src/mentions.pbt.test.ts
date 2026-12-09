@@ -661,3 +661,51 @@ test("PBT (b0b18ee): fenced code blocks inside arbitrary nested lists and blockq
 		}),
 	);
 });
+
+test("PBT (b0b18ee): CommonMark paragraph-interruption rules govern list-contained fences", () => {
+	fc.assert(
+		fc.property(
+			arbHandles.filter((h) => h.length >= 2),
+			fc.constantFrom("`" as const, "~" as const),
+			fc.integer({ min: 3, max: 4 }),
+			fc.constantFrom("2.", "01.", "10.", "2)", "99)"),
+			(handles, fenceChar, fenceLen, nonInterruptingMarker) => {
+				const members = membersFromHandles(handles);
+				const target = members[0];
+				const other = members[1];
+				assert.ok(target !== undefined && other !== undefined);
+				const fence = fenceChar.repeat(fenceLen);
+				const pad = " ".repeat(nonInterruptingMarker.length + 1);
+
+				// Non-1 ordered marker after paragraph without blank line does NOT start a list or fence.
+				const paraBody = `hello\n${nonInterruptingMarker} ${fence}\n${pad}@${target.handle}`;
+				assert.deepEqual(
+					parseMentions(paraBody, members),
+					[target.id],
+					`Non-interrupting marker masked paragraph mention: ${JSON.stringify(paraBody)}`,
+				);
+
+				// Same inside an existing list item's paragraph.
+				const nestedPara = `1. item\n   ${nonInterruptingMarker} ${fence}\n   ${pad}@${target.handle}`;
+				assert.deepEqual(parseMentions(nestedPara, members), [target.id]);
+
+				// Starting with 1. or - with non-empty fence DOES interrupt the paragraph and masks target.
+				const interrupting1 = `hello\n1. ${fence}\n   @${target.handle}\n   ${fence}\n@${other.handle}`;
+				assert.deepEqual(parseMentions(interrupting1, members), [other.id]);
+
+				const interruptingUl = `hello\n- ${fence}\n  @${target.handle}\n  ${fence}\n@${other.handle}`;
+				assert.deepEqual(parseMentions(interruptingUl, members), [other.id]);
+
+				// Sibling item after exiting an earlier list item IS allowed to start with 2..
+				const siblingItem = `1. item\n${nonInterruptingMarker} ${fence}\n${pad}@${target.handle}\n${pad}${fence}\n@${other.handle}`;
+				assert.deepEqual(parseMentions(siblingItem, members), [other.id]);
+			},
+		),
+		pbtOptions<
+			[string[], "`" | "~", number, "2." | "01." | "10." | "2)" | "99)"]
+		>("mentions/paragraph-interruption-list-fences", {
+			runs: 100,
+			examples: [[[...sampleHandles], "~", 3, "2."]],
+		}),
+	);
+});
