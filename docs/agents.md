@@ -16,12 +16,12 @@
 
 机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex、Cursor 和 Antigravity CLI。检查用的就是之后会执行的命令。Claude Code、Codex 和 Antigravity CLI 从 PATH 解析。Cursor 先从 PATH 解析，PATH 上没有 Cursor 自己的命令时，再用 `~/.local/share/cursor-agent/versions/` 里的 `cursor-agent`。换掉 PATH 上的 `claude`、`codex`、`agent` 或 `agy`，下一次检查和下一次运行都会换成新的程序。
 
-| 程序            | 有没有安装                                                                                     | 登没登录              |
-| --------------- | ---------------------------------------------------------------------------------------------- | --------------------- |
-| Claude Code     | `claude --version`                                                                             | `claude auth status`  |
-| Codex           | `codex --version`                                                                              | `codex login status`  |
+| 程序            | 有没有安装                                                                                                                                                                      | 登没登录                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Claude Code     | `claude --version`                                                                                                                                                              | `claude auth status`                                         |
+| Codex           | `codex --version`                                                                                                                                                               | `codex login status`                                         |
 | Cursor          | `cursor-agent --version`。没有可用的 `cursor-agent` 时，用 PATH 上的 `agent --version`，跳过 `.grok/` 下的，也跳过版本行以 `grok` 开头的。还没有时用安装目录里的 `cursor-agent` | 同一个命令的 `status`。`status` 在终端里跑，进程退出就算结束 |
-| Antigravity CLI | `agy --version`                                                                                | `agy models`          |
+| Antigravity CLI | `agy --version`                                                                                                                                                                 | `agy models`                                                 |
 
 检查和运行用的是同一个文件。Claude Code、Codex、Antigravity CLI 的命令是 `claude`、`codex`、`agy`。Cursor 优先用 `cursor-agent`。没有它时用 PATH 上的 `agent`，路径在 `.grok/` 下的不算，`--version` 第一行以 `grok` 开头的也不算。这两处都没有时，用 `~/.local/share/cursor-agent/versions/` 里最新的 `cursor-agent`。PATH 上只剩 Grok 的 `agent`，安装目录里也没有 Cursor 时，Cursor 算没安装。`status` 分到一个终端，并且在它自己的进程退出时结束。后面还有进程占着输出，不算还在跑。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
 
