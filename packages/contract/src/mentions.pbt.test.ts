@@ -699,6 +699,43 @@ test("PBT (b0b18ee): CommonMark paragraph-interruption rules govern list-contain
 				// Sibling item after exiting an earlier list item IS allowed to start with 2..
 				const siblingItem = `1. item\n${nonInterruptingMarker} ${fence}\n${pad}@${target.handle}\n${pad}${fence}\n@${other.handle}`;
 				assert.deepEqual(parseMentions(siblingItem, members), [other.id]);
+
+				// Excess tab columns after stripping list indent (2 cols from 4-col tab + 2 spaces = 4 spaces) cannot open a fence.
+				const tabExcess = `- item\n\t  ${fence}\n  @${target.handle}`;
+				assert.deepEqual(parseMentions(tabExcess, members), [target.id]);
+
+				// 5+ space columns after a list marker start an indented code block, not a fence.
+				assert.deepEqual(
+					parseMentions(`-\t  ${fence}\n  @${target.handle}`, members),
+					[target.id],
+				);
+				assert.deepEqual(
+					parseMentions(`-     ${fence}\n  @${target.handle}`, members),
+					[target.id],
+				);
+				// Two blank lines close an empty list item before an indented fence-like line.
+				assert.deepEqual(
+					parseMentions(`-\n\n    ${fence}\n  @${target.handle}`, members),
+					[target.id],
+				);
+
+				// Tabs leaving <= 3 excess spaces after stripping list/blockquote indent DO open a fence.
+				const tabFence = `- item\n\t${fence}\n  @${target.handle}\n  ${fence}\n@${other.handle}`;
+				assert.deepEqual(parseMentions(tabFence, members), [other.id]);
+				assert.deepEqual(
+					parseMentions(
+						`- item\n  \t${fence}\n  @${target.handle}\n  ${fence}\n@${other.handle}`,
+						members,
+					),
+					[other.id],
+				);
+				assert.deepEqual(
+					parseMentions(
+						`> \t${fence}\n> @${target.handle}\n> ${fence}\n@${other.handle}`,
+						members,
+					),
+					[other.id],
+				);
 			},
 		),
 		pbtOptions<

@@ -3,33 +3,32 @@ import type { MemberId } from "./ids.ts";
 
 const mentionPattern = /(?<![A-Za-z0-9_.+-])@([a-z0-9][a-z0-9_-]*)/gi;
 const bqMarker = /^ {0,3}> ?/;
-const listMarker = /^( {0,3}([-+*]|\d{1,9}[.)])(?:[ \t]{1,4}|$))/;
-const thematicBreakRe =
-	/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const setextRe = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const atxRe = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const listMarker = /^( {0,3}([-+*]|\d{1,9}[.)]))( *)(.*)$/;
+const thematicBreakRe = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/;
+const setextRe = /^ {0,3}(?:=+|-+) *$/;
+const atxRe = /^ {0,3}#{1,6}(?: |$)/;
 const openFenceRe = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const closeFenceRe = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const closeFenceRe = /^ {0,3}(`{3,}|~{3,}) *$/;
 
-type ContainerFrame = { kind: "bq" } | { kind: "list"; indent: number };
+type ContainerFrame =
+	| { kind: "bq" }
+	| { kind: "list"; indent: number; empty: boolean };
 
-const colWidth = (text: string, startCol = 0) => {
-	let col = startCol;
-	for (const ch of text) col += ch === "\t" ? 4 - (col % 4) : 1;
-	return col - startCol;
-};
-
-const dropCols = (text: string, maxCols: number) => {
-	let i = 0;
+const expandTabs = (line: string) => {
+	if (!line.includes("\t")) return line;
+	let out = "";
 	let col = 0;
-	while (i < text.length && col < maxCols) {
-		const ch = text[i];
-		if (ch === " ") col += 1;
-		else if (ch === "\t") col += 4 - (col % 4);
-		else break;
-		i += 1;
+	for (const ch of line) {
+		if (ch === "\t") {
+			const n = 4 - (col % 4);
+			out += " ".repeat(n);
+			col += n;
+		} else {
+			out += ch;
+			col += 1;
+		}
 	}
-	return { rest: text.slice(i), cols: col };
+	return out;
 };
 
 const blankFencedCode = (
@@ -45,7 +44,7 @@ const blankFencedCode = (
 		const nl = text.indexOf("\n", pos);
 		const lineEnd = nl === -1 ? text.length : nl + 1;
 		const rawLine = text.slice(pos, lineEnd);
-		const line = rawLine.replace(/\r?\n$/, "");
+		const line = expandTabs(rawLine.replace(/\r?\n$/, ""));
 		const prevDepth = containers.length;
 		let rest = line;
 		let matched = 0;
@@ -56,10 +55,12 @@ const blankFencedCode = (
 				const m = bqMarker.exec(rest);
 				if (m === null) break;
 				rest = rest.slice(m[0].length);
-			} else if (rest.trim() !== "") {
-				const dropped = dropCols(rest, frame.indent);
-				if (dropped.cols < frame.indent) break;
-				rest = dropped.rest;
+			} else if (rest.trim() === "") {
+				if (frame.empty) break;
+			} else {
+				if (!rest.startsWith(" ".repeat(frame.indent))) break;
+				rest = rest.slice(frame.indent);
+				frame.empty = false;
 			}
 			matched += 1;
 		}
@@ -85,9 +86,9 @@ const blankFencedCode = (
 		}
 		if (!isFencedLine) {
 			for (;;) {
-				const bqm = bqMarker.exec(rest);
-				if (bqm !== null) {
-					rest = rest.slice(bqm[0].length);
+				const bq = bqMarker.exec(rest);
+				if (bq !== null) {
+					rest = rest.slice(bq[0].length);
 					containers.push({ kind: "bq" });
 					inParagraph = false;
 					continue;
@@ -100,12 +101,14 @@ const blankFencedCode = (
 				}
 				const lm = listMarker.exec(rest);
 				if (lm !== null) {
-					const marker = lm[1] ?? "";
+					const prefix = lm[1] ?? "";
 					const token = lm[2] ?? "";
-					const after = rest.slice(marker.length);
+					const spaces = lm[3] ?? "";
+					const after = lm[4] ?? "";
+					if (spaces.length === 0 && after !== "") break;
 					if (
 						inParagraph &&
-						(after.trim() === "" ||
+						(after === "" ||
 							(token !== "-" &&
 								token !== "+" &&
 								token !== "*" &&
@@ -114,11 +117,17 @@ const blankFencedCode = (
 					) {
 						break;
 					}
-					rest = after;
-					const width = colWidth(marker);
 					const indent =
-						marker.endsWith(" ") || marker.endsWith("\t") ? width : width + 1;
-					containers.push({ kind: "list", indent });
+						after === "" || spaces.length >= 5
+							? prefix.length + 1
+							: prefix.length + spaces.length;
+					rest =
+						after === ""
+							? ""
+							: spaces.length >= 5
+								? spaces.slice(1) + after
+								: after;
+					containers.push({ kind: "list", indent, empty: after === "" });
 					inParagraph = false;
 					continue;
 				}
@@ -142,7 +151,7 @@ const blankFencedCode = (
 				(inParagraph && setextRe.test(rest))
 			) {
 				inParagraph = false;
-			} else {
+			} else if (inParagraph || !/^ {4}/.test(rest)) {
 				inParagraph = true;
 			}
 		}

@@ -414,6 +414,34 @@ export const workspacesStoreOver = ({
 					WHERE id = $1`,
 					[workspaceId],
 				);
+				if (staleBeforeIso !== undefined) {
+					// Fence and demote other stale running server syncs (or this stale
+					// row if a fresher running sync already exists) under the workspace
+					// row lock so pre-existing duplicate claims cannot deadlock recovery.
+					await query(
+						`UPDATE workspace_syncs
+						SET status = 'pending',
+							claim_owner = NULL,
+							claim_epoch = claim_epoch + 1,
+							updated_at = $4
+						WHERE workspace_id = $1
+							AND machine_id IS NULL
+							AND status = 'running'
+							AND updated_at <= $3
+							AND (
+								id != $2
+								OR EXISTS (
+									SELECT 1 FROM workspace_syncs fresh
+									WHERE fresh.workspace_id = $1
+										AND fresh.machine_id IS NULL
+										AND fresh.status = 'running'
+										AND fresh.id != workspace_syncs.id
+										AND fresh.updated_at > $3
+								)
+							)`,
+						[workspaceId, id, staleBeforeIso, updatedAt],
+					);
+				}
 				return staleBeforeIso === undefined
 					? await one(
 							`UPDATE workspace_syncs
