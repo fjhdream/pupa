@@ -13,6 +13,7 @@ import {
 	dirname,
 	isAbsolute,
 	join,
+	parse,
 	relative,
 	resolve,
 	sep,
@@ -144,15 +145,55 @@ const realOf = (path: string, links = 0): string | undefined => {
 
 const realOrSelf = (path: string) => realpathOf(path) ?? path;
 
-const namesAlong = (path: string): string[] => {
-	const names = [path];
-	for (let links = 0; links < maxLinks; links += 1) {
-		const from = names.at(-1) ?? path;
-		const target = linkTargetOf(from);
-		if (target === undefined) break;
-		names.push(resolve(dirname(from), target));
+const splitPathSegments = (input: string) =>
+	(sep === "\\" ? input.split(/[\\/]+/) : input.split("/")).filter(
+		(part) => part !== "",
+	);
+
+const walkPosixPath = (
+	rawPath: string,
+	workspace: string,
+): { real: string; visited: string[] } | undefined => {
+	const visited: string[] = [];
+	let current: string;
+	let rest: string[];
+	if (isAbsolute(rawPath)) {
+		const root = parse(rawPath).root;
+		current = root;
+		rest = splitPathSegments(rawPath.slice(root.length));
+	} else {
+		const realWorkspace = realOf(workspace);
+		if (realWorkspace === undefined) return undefined;
+		current = realWorkspace;
+		rest = splitPathSegments(rawPath);
 	}
-	return names;
+	let links = 0;
+	while (rest.length > 0) {
+		const seg = rest.shift();
+		if (seg === undefined || seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			current = dirname(current);
+			continue;
+		}
+		const next = join(current, seg);
+		const target = linkTargetOf(next);
+		if (target !== undefined) {
+			visited.push(next);
+			links += 1;
+			if (links > maxLinks) return undefined;
+			if (isAbsolute(target)) {
+				const targetRoot = parse(target).root;
+				current = targetRoot;
+				rest = [...splitPathSegments(target.slice(targetRoot.length)), ...rest];
+			} else {
+				rest = [...splitPathSegments(target), ...rest];
+			}
+			continue;
+		}
+		current = next;
+	}
+	visited.push(current);
+	return { real: current, visited };
 };
 
 export const confineRuntimeDir = () =>
@@ -553,9 +594,8 @@ const verdictFor = (
 ): ToolVerdict => {
 	if (!allowOutside && (path.startsWith("~") || climbs(path))) return outside;
 	const expanded = allowOutside ? homePath(path) : path;
-	const named = isAbsolute(expanded) ? expanded : join(workspace, expanded);
-	const real = realOf(named);
-	if (real === undefined) {
+	const walked = walkPosixPath(expanded, workspace);
+	if (walked === undefined) {
 		return allowOutside
 			? {
 					allowed: false,
@@ -564,30 +604,45 @@ const verdictFor = (
 				}
 			: outside;
 	}
-	if ([real, ...namesAlong(named)].some((name) => inConfineRuntime(name))) {
+	const { real, visited } = walked;
+	if (visited.some((name) => inConfineRuntime(name))) {
 		return {
 			allowed: false,
 			reason:
 				"Pupa does not let the agent change the program that checks its file tools.",
 		};
 	}
-	const left = (name: string) => {
-		const within = relative(workspace, name);
+	const realWorkspace = realOf(workspace);
+	const workspaceRoots =
+		realWorkspace !== undefined && realWorkspace !== workspace
+			? [workspace, realWorkspace]
+			: [workspace];
+	const outsideOf = (root: string, name: string) => {
+		const within = relative(root, name);
 		return (
 			within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)
 		);
 	};
-	if (left(real) && !allowOutside) return outside;
+	if (workspaceRoots.every((root) => outsideOf(root, real)) && !allowOutside) {
+		return outside;
+	}
 	if (write) {
-		const blocked = [named, real, ...namesAlong(named)]
-			.map((name) => relative(workspace, name))
-			.find(
-				(within) =>
+		let blocked: string | undefined;
+		for (const root of workspaceRoots) {
+			for (const name of visited) {
+				const within = relative(root, name);
+				if (
 					within !== ".." &&
 					!within.startsWith(`..${sep}`) &&
 					!isAbsolute(within) &&
-					isProtected(within),
-			);
+					isProtected(within)
+				) {
+					blocked = within;
+					break;
+				}
+			}
+			if (blocked !== undefined) break;
+		}
 		if (blocked !== undefined) {
 			return {
 				allowed: false,

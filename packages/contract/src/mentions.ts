@@ -1,29 +1,69 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Member } from "./events.ts";
 import type { MemberId } from "./ids.ts";
 
 const mentionPattern = /(?<![A-Za-z0-9_.+-])@([a-z0-9][a-z0-9_-]*)/gi;
-const codePattern = /(`+)[\s\S]*?\1(?!`)/g;
 
-const blankCode = (text: string) =>
-	text.replace(codePattern, (code) => " ".repeat(code.length));
+type MdNode = {
+	type: string;
+	children?: readonly unknown[];
+	position?: { start?: { offset?: number }; end?: { offset?: number } };
+};
+
+const blankCode = (text: string): string => {
+	if (!/[`~ \t]/.test(text)) return text;
+	const chars = text.split("");
+	const walk = (node: MdNode): void => {
+		if (node.type === "code" || node.type === "inlineCode") {
+			const start = node.position?.start?.offset;
+			const end = node.position?.end?.offset;
+			if (start !== undefined && end !== undefined) {
+				for (let i = start; i < end && i < chars.length; i += 1) {
+					if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+				}
+			}
+			return;
+		}
+		if (Array.isArray(node.children)) {
+			for (const child of node.children) {
+				if (typeof child === "object" && child !== null && "type" in child) {
+					walk(child as MdNode);
+				}
+			}
+		}
+	};
+	walk(fromMarkdown(text));
+	return chars.join("");
+};
 
 export type Mention = { start: number; end: number; member: Member };
 
-export const findMentions = (
+export const findMentionsInText = (
 	text: string,
 	members: readonly Member[],
 ): Mention[] => {
 	const byHandle = new Map<string, Member>(
 		members.map((member) => [member.handle, member]),
 	);
-	return [...blankCode(text).matchAll(mentionPattern)].flatMap((match) => {
+	return [...text.matchAll(mentionPattern)].flatMap((match) => {
 		const [written, handle = ""] = match;
 		const member = byHandle.get(handle.toLowerCase());
 		return member === undefined
 			? []
-			: [{ start: match.index, end: match.index + written.length, member }];
+			: [
+					{
+						start: match.index,
+						end: match.index + written.length,
+						member,
+					},
+				];
 	});
 };
+
+export const findMentions = (
+	text: string,
+	members: readonly Member[],
+): Mention[] => findMentionsInText(blankCode(text), members);
 
 export const parseMentions = (
 	body: string,

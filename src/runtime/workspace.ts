@@ -69,19 +69,20 @@ export const executionWorkspace = (input: {
 	};
 };
 
-const ensureSafeDir = (dirPath: string) => {
+const ensureSafeDir = (dirPath: string): boolean => {
 	try {
 		const stat = lstatSync(dirPath);
-		if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+		return !stat.isSymbolicLink() && stat.isDirectory();
 	} catch {
 		mkdirSync(dirPath, { recursive: true });
+		return true;
 	}
 };
 
 export const ensureExecutionWorkspace = (
 	ws: ExecutionWorkspace,
 ): ExecutionWorkspace => {
-	ensureSafeDir(ws.rootPath);
+	if (!ensureSafeDir(ws.rootPath)) return ws;
 	ensureSafeDir(ws.inboxPath);
 	ensureSafeDir(ws.outboxPath);
 	ensureSafeDir(ws.scratchDir);
