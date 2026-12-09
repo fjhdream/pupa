@@ -707,6 +707,212 @@ exit 0`,
 	}
 });
 
+const nodeProgram = (path: string, body: string) => {
+	mkdirSync(join(path, ".."), { recursive: true });
+	writeFileSync(path, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+	chmodSync(path, 0o755);
+};
+
+const hangOnOpenStdout = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const arg = process.argv[2];
+if (arg === "--version") {
+	process.stdout.write("2026.12.01-2cce722\\n");
+	process.exit(0);
+}
+if (arg === "status") {
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+		stdio: "inherit",
+		detached: true,
+	});
+	child.unref();
+	if (process.env.HOLD_PID) writeFileSync(process.env.HOLD_PID, String(child.pid));
+	process.stdout.write("Logged in as person@example.com\\n");
+	process.exit(0);
+}
+process.exit(1);
+`;
+
+const hangWithoutTerminal = `
+const arg = process.argv[2];
+if (arg === "--version") {
+	process.stdout.write("2026.12.01-2cce722\\n");
+	process.exit(0);
+}
+if (arg === "status") {
+	if (!process.stdin.isTTY) {
+		setInterval(() => {}, 1000);
+		return;
+	}
+	process.stdout.write("Logged in as person@example.com\\n");
+	process.exit(0);
+}
+process.exit(1);
+`;
+
+const grokOutside = `
+const { appendFileSync } = require("node:fs");
+const arg = process.argv[2];
+if (process.env.GROK_LOG) appendFileSync(process.env.GROK_LOG, arg + "\\n");
+if (arg === "--version") {
+	process.stdout.write("grok 1.0.70 (f50904eaee6c) [stable]\\n");
+	process.exit(0);
+}
+if (arg === "status") {
+	setInterval(() => {}, 1000);
+	return;
+}
+process.exit(1);
+`;
+
+const cursorStatus = `
+const { appendFileSync } = require("node:fs");
+const arg = process.argv[2];
+if (process.env.CURSOR_LOG) appendFileSync(process.env.CURSOR_LOG, arg + "\\n");
+if (arg === "--version") {
+	process.stdout.write("2026.12.01-2cce722\\n");
+	process.exit(0);
+}
+if (arg === "status") {
+	process.stdout.write("Logged in as person@example.com\\n");
+	process.exit(0);
+}
+process.exit(1);
+`;
+
+const readyCursor = async (
+	label: string,
+	arrange: (root: string) => {
+		env: NodeJS.ProcessEnv;
+		cleanup?: () => void;
+	},
+) => {
+	const root = mkdtempSync(join(tmp, `pupa-cursor-${label}-`));
+	const workspace = join(root, "work");
+	mkdirSync(workspace);
+	const arranged = arrange(root);
+	const started = Date.now();
+	try {
+		const programs = await probePrograms(new AbortController().signal, undefined, {
+			workspacesRoot: workspace,
+			env: arranged.env,
+		});
+		assert.equal(programs.cursor.loggedIn, true);
+		assert.equal(programs.cursor.hint, null);
+		assert.equal(programs.cursor.problem, undefined);
+		assert.ok(Date.now() - started < 6_000);
+	} finally {
+		arranged.cleanup?.();
+		rmSync(root, { recursive: true, force: true });
+	}
+};
+
+test("Cursor status is ready when the process exits and a child keeps stdout open", async () => {
+	const pidFile = join(tmp, `pupa-hold-${process.pid}.pid`);
+	rmSync(pidFile, { force: true });
+	try {
+		await readyCursor("hold-stdout", (root) => {
+			const bin = join(root, "bin");
+			nodeProgram(join(bin, "agent"), hangOnOpenStdout);
+			return { env: { PATH: bin, HOLD_PID: pidFile } };
+		});
+	} finally {
+		if (existsSync(pidFile)) {
+			const pid = Number(readFileSync(pidFile, "utf8"));
+			if (Number.isInteger(pid)) {
+				try {
+					process.kill(pid, "SIGKILL");
+				} catch {
+					// already gone
+				}
+			}
+			rmSync(pidFile, { force: true });
+		}
+	}
+});
+
+test("Cursor status is ready when it exits on a terminal and hangs otherwise", async () => {
+	await readyCursor("tty-status", (root) => {
+		const bin = join(root, "bin");
+		nodeProgram(join(bin, "agent"), hangWithoutTerminal);
+		return { env: { PATH: bin } };
+	});
+});
+
+test("Cursor uses a later agent when the first agent outside .grok is Grok", async () => {
+	await readyCursor("grok-outside", (root) => {
+		const grokBin = join(root, "grok-bin");
+		const cursorBin = join(root, "cursor-bin");
+		const grokLog = join(root, "grok.log");
+		const cursorLog = join(root, "cursor.log");
+		nodeProgram(join(grokBin, "agent"), grokOutside);
+		nodeProgram(join(cursorBin, "agent"), cursorStatus);
+		return {
+			env: {
+				PATH: `${grokBin}${delimiter}${cursorBin}`,
+				GROK_LOG: grokLog,
+				CURSOR_LOG: cursorLog,
+			},
+			cleanup: () => {
+				assert.equal(readLog(grokLog).includes("status"), false);
+				assert.match(readLog(cursorLog), /status/);
+			},
+		};
+	});
+});
+
+test("Cursor is missing when the only agent outside .grok is Grok", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-cursor-only-grok-"));
+	const workspace = join(root, "work");
+	const grokBin = join(root, "grok-bin");
+	const grokLog = join(root, "grok.log");
+	mkdirSync(workspace);
+	nodeProgram(join(grokBin, "agent"), grokOutside);
+	try {
+		const programs = await probePrograms(new AbortController().signal, undefined, {
+			workspacesRoot: workspace,
+			env: { PATH: grokBin, GROK_LOG: grokLog },
+		});
+		assert.equal(programs.cursor.installed, false);
+		assert.equal(programs.cursor.problem, "missing");
+		assert.equal(readLog(grokLog).includes("status"), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Cursor uses the installed cursor-agent when PATH has no cursor-agent and only Grok's agent", async () => {
+	await readyCursor("install-dir", (root) => {
+		const grokBin = join(root, "grok-bin");
+		const grokLog = join(root, "grok.log");
+		const cursorLog = join(root, "cursor.log");
+		const installed = join(
+			root,
+			".local",
+			"share",
+			"cursor-agent",
+			"versions",
+			"2026.12.01-2cce722",
+			"cursor-agent",
+		);
+		nodeProgram(join(grokBin, "agent"), grokOutside);
+		nodeProgram(installed, cursorStatus);
+		return {
+			env: {
+				PATH: grokBin,
+				HOME: root,
+				GROK_LOG: grokLog,
+				CURSOR_LOG: cursorLog,
+			},
+			cleanup: () => {
+				assert.equal(readLog(grokLog).includes("status"), false);
+				assert.match(readLog(cursorLog), /status/);
+			},
+		};
+	});
+});
+
 test("an aborted probe does not report a guess", async () => {
 	const signal = AbortSignal.abort();
 	await assert.rejects(

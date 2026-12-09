@@ -249,6 +249,39 @@ test("codex refuses a command that exists only inside the delivery directory", a
 	}
 });
 
+test("cursor runs the later agent when an earlier agent outside .grok is Grok", async () => {
+	const workspace = mkdtempSync(join(tmp, "pupa-cursor-grok-out-work-"));
+	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-out-root-"));
+	const grokBin = join(root, "grok-bin");
+	const cursorBin = join(root, "cursor-bin");
+	mkdirSync(grokBin, { recursive: true });
+	mkdirSync(cursorBin, { recursive: true });
+	executable(
+		join(grokBin, "agent"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.70 (f50904eaee6c) [stable]'; exit 0; fi
+printf '%s\\n' '{"type":"result","subtype":"success","result":"from grok"}'
+`,
+	);
+	executable(
+		join(cursorBin, "agent"),
+		`#!/bin/sh
+if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01-2cce722'; exit 0; fi
+printf '%s\\n' '{"type":"result","subtype":"success","result":"from cursor"}'
+`,
+	);
+	try {
+		const reply = await createCursorRunner({
+			env: { PATH: `${grokBin}${delimiter}${cursorBin}` },
+			childrenDir,
+		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
+		assert.equal(reply.reply, "from cursor");
+	} finally {
+		rmSync(workspace, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("cursor runs cursor-agent when Grok's agent is earlier on PATH", async () => {
 	const workspace = mkdtempSync(join(tmp, "pupa-cursor-grok-work-"));
 	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-root-"));
