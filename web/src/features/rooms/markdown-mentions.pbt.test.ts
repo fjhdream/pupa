@@ -231,6 +231,40 @@ test("PBT (b0b18ee): opaque Markdown never chips mentions and plain paragraphs a
 			[exTwo, true, p2],
 		]),
 	);
+	fc.assert(
+		fc.property(
+			arbSpecs,
+			fc.boolean(),
+			fc.constantFrom(
+				(h: string) => `\\~~~ @${h}`,
+				(h: string) => `\\\`\`\` @${h}`,
+				(h: string) => `\\\`@${h}\``,
+				(h: string) => `\`foo\\\` @${h}\``,
+			),
+			(specs, typed, makeBody) => {
+				const members = toMembers(specs);
+				const target = members[0];
+				ok(target !== undefined);
+				const body = makeBody(target.handle);
+				const want = findMentions(body, members).map((m) => [
+					m.member.kind,
+					`${m.member.displayName} · @${m.member.handle}`,
+					`@${m.member.handle}`,
+				]);
+				deq(want, [
+					[
+						target.kind,
+						`${target.displayName} · @${target.handle}`,
+						`@${target.handle}`,
+					],
+				]);
+				deq(chipsOf(md(body, members, typed)), want);
+			},
+		),
+		opt("markdown/escaped-fences-and-ticks-agree", 80, [
+			[exClaude, false, (h: string) => `\\~~~ @${h}`],
+		]),
+	);
 });
 
 const imgAt = (

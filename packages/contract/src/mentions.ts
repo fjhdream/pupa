@@ -134,12 +134,18 @@ const blankFencedCode = (
 	return { masked: out.join(""), fenced };
 };
 
+const isEscaped = (text: string, index: number) => {
+	let slashes = 0;
+	for (let k = index - 1; k >= 0 && text[k] === "\\"; k -= 1) slashes += 1;
+	return slashes % 2 === 1;
+};
+
 const blankCode = (text: string): string => {
 	const { masked, fenced } = blankFencedCode(text);
 	const chars = masked.split("");
 	let i = 0;
 	while (i < masked.length) {
-		if (fenced[i] || masked[i] !== "`") {
+		if (fenced[i] || masked[i] !== "`" || isEscaped(masked, i)) {
 			i += 1;
 			continue;
 		}
@@ -189,14 +195,14 @@ const blankCode = (text: string): string => {
 
 export type Mention = { start: number; end: number; member: Member };
 
-export const findMentions = (
+export const findMentionsInText = (
 	text: string,
 	members: readonly Member[],
 ): Mention[] => {
 	const byHandle = new Map<string, Member>(
 		members.map((member) => [member.handle, member]),
 	);
-	return [...blankCode(text).matchAll(mentionPattern)].flatMap((match) => {
+	return [...text.matchAll(mentionPattern)].flatMap((match) => {
 		const [written, handle = ""] = match;
 		const member = byHandle.get(handle.toLowerCase());
 		return member === undefined
@@ -204,6 +210,11 @@ export const findMentions = (
 			: [{ start: match.index, end: match.index + written.length, member }];
 	});
 };
+
+export const findMentions = (
+	text: string,
+	members: readonly Member[],
+): Mention[] => findMentionsInText(blankCode(text), members);
 
 export const parseMentions = (
 	body: string,

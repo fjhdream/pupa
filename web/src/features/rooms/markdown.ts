@@ -1,5 +1,5 @@
 import type { Member } from "@pupa/contract/events.ts";
-import { findMentions } from "@pupa/contract/mentions.ts";
+import { findMentionsInText } from "@pupa/contract/mentions.ts";
 import { createElement } from "react";
 import type { Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -30,7 +30,7 @@ const splitText = (
 	text: string,
 	members: readonly Member[],
 ): TreeNode[] => {
-	const mentions = findMentions(text, members);
+	const mentions = findMentionsInText(text, members);
 	if (mentions.length === 0) return [node];
 	const pieces: TreeNode[] = [];
 	let cursor = 0;
