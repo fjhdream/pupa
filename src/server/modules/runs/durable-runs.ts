@@ -2686,67 +2686,58 @@ export const createDurableRunCoordinator = ({
 			const nowIso = new Date(now()).toISOString();
 			const updated = await store.requestDurableRunCancel(runId, nowIso);
 			if (updated === undefined) {
-				await drainOutboxOnce();
-				const afterOutbox = await store.requestDurableRunCancel(runId, nowIso);
-				if (afterOutbox === undefined) {
-					let cancelMachineId: MachineId | null = null;
-					await rooms.withRoom(deliveryId, (room) =>
-						room.transaction(async () => {
-							const state = room.state();
-							const r = state.runs.get(runId);
-							if (r === undefined) return;
-							const member = state.members.find((m) => m.id === r.agentId);
-							const agent = member?.kind === "agent" ? member.agent : undefined;
-							const hostKind = agent?.host.kind ?? "server";
-							const machineId =
-								agent?.host.kind === "machine" ? agent.host.machineId : null;
-							const machineName =
-								agent?.host.kind === "machine" ? agent.host.machineName : null;
-							cancelMachineId = machineId;
-							await store.tombstoneDurableRunCancel(
-								{
-									id: r.id,
-									deliveryId,
-									agentId: r.agentId,
-									triggerMessageId: r.triggerMessageId,
-									hostKind,
-									machineId,
-									machineName,
-									runner: agent?.runner ?? "claude-code",
-									thinking: r.thinking,
-									nextBatch: r.nextBatch,
-									stepCount: r.steps.length,
-									createdAt: r.queuedAt,
-								},
-								nowIso,
-							);
-							if (r.status.kind !== "finished") {
+				const existing = await store.durableRun(runId);
+				if (existing?.status === "finished") return;
+				let cancelMachineId: MachineId | null = null;
+				let shouldPublishCancel = false;
+				await rooms.withRoom(deliveryId, (room) =>
+					room.transaction(async () => {
+						const state = room.state();
+						const r = state.runs.get(runId);
+						if (r === undefined || r.status.kind === "finished") return;
+						const member = state.members.find((m) => m.id === r.agentId);
+						const agent = member?.kind === "agent" ? member.agent : undefined;
+						const hostKind = agent?.host.kind ?? "server";
+						const machineId =
+							agent?.host.kind === "machine" ? agent.host.machineId : null;
+						const machineName =
+							agent?.host.kind === "machine" ? agent.host.machineName : null;
+						cancelMachineId = machineId;
+						await store.tombstoneDurableRunCancel(
+							{
+								id: r.id,
+								deliveryId,
+								agentId: r.agentId,
+								triggerMessageId: r.triggerMessageId,
+								hostKind,
+								machineId,
+								machineName,
+								runner: agent?.runner ?? "claude-code",
+								thinking: r.thinking,
+								nextBatch: r.nextBatch,
+								stepCount: r.steps.length,
+								createdAt: r.queuedAt,
+							},
+							nowIso,
+						);
+						const after = await store.durableRun(runId);
+						if (after?.cancelRequested) {
+							shouldPublishCancel = true;
+							if (after.status === "finished") {
 								await room.append(finishRun(state, r, { kind: "aborted" }));
 							}
-						}),
-					);
+						}
+					}),
+				);
+				if (shouldPublishCancel) {
 					activeServerControllers.get(runId)?.abort();
 					await eventStream.publishControl({
 						kind: "run.cancel",
 						runId,
 						machineId: cancelMachineId,
 					});
-					return;
 				}
-				return void (await (async () => {
-					if (
-						afterOutbox.status === "queued" ||
-						afterOutbox.status === "waiting" ||
-						afterOutbox.status === "settling"
-					) {
-						await settleRunOutcome(afterOutbox, { kind: "aborted" });
-					}
-					await eventStream.publishControl({
-						kind: "run.cancel",
-						runId,
-						machineId: afterOutbox.machineId,
-					});
-				})());
+				return;
 			}
 			if (
 				updated.status === "queued" ||

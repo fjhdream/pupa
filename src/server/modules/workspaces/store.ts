@@ -389,7 +389,7 @@ export const workspacesStoreOver = ({
 						`SELECT id, workspace_id FROM workspace_syncs
 						WHERE machine_id IS NULL
 							AND (status = 'pending' OR (status = 'running' AND updated_at <= $1))
-						ORDER BY created_at ASC, id ASC`,
+						ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END ASC, created_at ASC, id ASC`,
 						[staleBeforeIso],
 						(row) =>
 							z
@@ -459,7 +459,6 @@ export const workspacesStoreOver = ({
 										AND active.machine_id IS NULL
 										AND active.status = 'running'
 										AND active.id != workspace_syncs.id
-										AND active.updated_at > $4
 								)
 								AND NOT EXISTS (
 									SELECT 1 FROM workspaces w

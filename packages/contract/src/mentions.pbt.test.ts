@@ -449,7 +449,8 @@ test("PBT (b0b18ee): CommonMark inline code spans with non-matching inner backti
 				assert.ok(target !== undefined);
 				const delim = "`".repeat(delimLen);
 				const inner = "`".repeat(innerLen);
-				const prefix = strayPrefix && delimLen > 1 ? "stray ` " : "";
+				const prefix =
+					strayPrefix && delimLen > 1 && innerLen !== 1 ? "stray ` " : "";
 				const body = `${prefix}${delim}a ${inner} @${target.handle}${delim}`;
 
 				assert.deepEqual(

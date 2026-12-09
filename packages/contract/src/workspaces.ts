@@ -78,15 +78,20 @@ export const ArtifactName = z
 	);
 export type ArtifactName = z.infer<typeof ArtifactName>;
 
-export const cleanArtifactName = (raw: string | undefined): string => {
-	const cleaned = (raw ?? "")
+const sanitizeArtifactPath = (raw: string): string =>
+	raw
 		.replace(/[\r\n\0]/g, "")
 		.replaceAll("\\", "/")
 		.split("/")
 		.map((seg) => seg.trim())
 		.filter((seg) => seg !== "" && seg !== "." && seg !== "..")
 		.join("/");
-	const limited = [...cleaned].slice(0, artifactLimits.maxNameChars).join("");
+
+export const cleanArtifactName = (raw: string | undefined): string => {
+	const cleaned = sanitizeArtifactPath(raw ?? "");
+	const limited = sanitizeArtifactPath(
+		[...cleaned].slice(0, artifactLimits.maxNameChars).join(""),
+	);
 	return limited === "" ? "artifact.bin" : limited;
 };
 
