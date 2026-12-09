@@ -153,6 +153,19 @@ if (ownPackage) {
 		join(tree, "web", "node_modules", "@pupa", "contract"),
 	);
 }
+// Contract's own dependencies (such as mdast-util-from-markdown) live in
+// packages/contract/node_modules under pnpm's strict isolation, not in web/.
+const contractModules = join(repo, "packages", "contract", "node_modules");
+if (
+	existsSync(join(tree, "packages", "contract")) &&
+	existsSync(contractModules) &&
+	!existsSync(join(tree, "packages", "contract", "node_modules"))
+) {
+	symlinkSync(
+		contractModules,
+		join(tree, "packages", "contract", "node_modules"),
+	);
+}
 const vite = join(repo, "web", "node_modules", "vite", "bin", "vite.js");
 execFileSync(process.execPath, [vite, "build", "--logLevel", "warn"], {
 	cwd: ownPackage ? join(tree, "web") : tree,
