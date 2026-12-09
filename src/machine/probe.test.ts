@@ -48,7 +48,7 @@ const scripted = (
 };
 
 // Scripted tests exercise version/auth parsing hermetically while cursor
-// unconditionally resolves through lookupCursorCommand.
+// resolves through resolveCursorCommand.
 const fakeCursorDir = mkdtempSync(join(tmp, "pupa-probe-cursor-"));
 const fakeAgentBin = join(fakeCursorDir, "agent");
 writeFileSync(fakeAgentBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -794,10 +794,14 @@ const readyCursor = async (
 	const arranged = arrange(root);
 	const started = Date.now();
 	try {
-		const programs = await probePrograms(new AbortController().signal, undefined, {
-			workspacesRoot: workspace,
-			env: arranged.env,
-		});
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: arranged.env,
+			},
+		);
 		assert.equal(programs.cursor.loggedIn, true);
 		assert.equal(programs.cursor.hint, null);
 		assert.equal(programs.cursor.problem, undefined);
@@ -870,10 +874,14 @@ test("Cursor is missing when the only agent outside .grok is Grok", async () => 
 	mkdirSync(workspace);
 	nodeProgram(join(grokBin, "agent"), grokOutside);
 	try {
-		const programs = await probePrograms(new AbortController().signal, undefined, {
-			workspacesRoot: workspace,
-			env: { PATH: grokBin, GROK_LOG: grokLog },
-		});
+		const programs = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: { PATH: grokBin, GROK_LOG: grokLog },
+			},
+		);
 		assert.equal(programs.cursor.installed, false);
 		assert.equal(programs.cursor.problem, "missing");
 		assert.equal(readLog(grokLog).includes("status"), false);

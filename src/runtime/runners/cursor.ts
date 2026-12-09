@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { cursorPermissionsOf } from "../../../packages/contract/src/permissions.ts";
@@ -10,7 +11,8 @@ import {
 	finishCli,
 	isMissingCommand,
 	launchOutsideWorkspace,
-	lookupCursorCommand,
+	readCommandText,
+	resolveCursorCommand,
 	runCommand,
 	taskText,
 } from "./command.ts";
@@ -209,16 +211,15 @@ export const createCursorRunner =
 		try {
 			const childEnv = env ?? process.env;
 			const base = pathBase ?? request.workspace.rootPath;
+			const blocked = blockedLaunchRoots(
+				request.workspace.rootPath,
+				request.workspace.scratchDir,
+			);
 			const resolved =
 				run === runCommand &&
 				(command === "agent" || command === "cursor-agent")
-					? lookupCursorCommand(
-							base,
-							childEnv,
-							blockedLaunchRoots(
-								request.workspace.rootPath,
-								request.workspace.scratchDir,
-							),
+					? await resolveCursorCommand(base, childEnv, blocked, (path) =>
+							readCommandText(path, ["--version"], base, childEnv, 8_000),
 						)
 					: undefined;
 			if (resolved?.kind === "blocked") {
@@ -232,6 +233,12 @@ export const createCursorRunner =
 				const missing = new Error(`spawn ${command} ENOENT`);
 				(missing as NodeJS.ErrnoException).code = "ENOENT";
 				throw missing;
+			}
+			if (resolved?.kind === "timeout") {
+				throw new RunnerFailedError({
+					reason: "agent",
+					detail: `检查 Cursor 超时了。${basename(resolved.path)} --version 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`,
+				});
 			}
 			const launch =
 				run === runCommand
