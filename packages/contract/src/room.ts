@@ -198,10 +198,14 @@ export const reduceRoom = (
 		case "run.started":
 			return {
 				...next,
-				runs: withRun(state.runs, event.runId, (run) => ({
-					...run,
-					status: { kind: "running", startedAt: at },
-				})),
+				runs: withRun(state.runs, event.runId, (run) =>
+					run.status.kind === "finished"
+						? run
+						: {
+								...run,
+								status: { kind: "running", startedAt: at },
+							},
+				),
 			};
 		case "run.waiting":
 			return {
@@ -283,15 +287,19 @@ export const reduceRoom = (
 		case "run.finished":
 			return {
 				...next,
-				runs: withRun(state.runs, event.runId, (run) => ({
-					...run,
-					status: {
-						kind: "finished",
-						startedAt: startedAtOf(run.status),
-						finishedAt: at,
-						outcome: event.outcome,
-					},
-				})),
+				runs: withRun(state.runs, event.runId, (run) =>
+					run.status.kind === "finished"
+						? run
+						: {
+								...run,
+								status: {
+									kind: "finished",
+									startedAt: startedAtOf(run.status),
+									finishedAt: at,
+									outcome: event.outcome,
+								},
+							},
+				),
 			};
 		case "recovery.failed":
 			return {

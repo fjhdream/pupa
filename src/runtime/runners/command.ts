@@ -4,9 +4,11 @@ import {
 	chmodSync,
 	constants,
 	cpSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	readlinkSync,
 	realpathSync,
 	renameSync,
 	statSync,
@@ -14,6 +16,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import {
+	basename,
 	delimiter,
 	dirname,
 	extname,
@@ -21,6 +24,7 @@ import {
 	join,
 	relative,
 	resolve,
+	sep,
 } from "node:path";
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
@@ -135,7 +139,40 @@ export const isMissingCommand = (error: unknown) =>
 
 const within = (root: string, path: string) => {
 	const from = relative(root, path);
-	return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+	return (
+		from === "" ||
+		(from !== ".." &&
+			!from.startsWith(`..${sep}`) &&
+			!from.startsWith("../") &&
+			!isAbsolute(from))
+	);
+};
+
+const maxLinkHops = 40;
+
+const resolveWithLinks = (path: string, links = 0): string | undefined => {
+	if (links > maxLinkHops) return undefined;
+	try {
+		return realpathSync.native(path);
+	} catch {
+		// Fall through to inspect dangling symlinks or nonexistent leaves.
+	}
+	try {
+		if (lstatSync(path).isSymbolicLink()) {
+			return resolveWithLinks(
+				resolve(dirname(path), readlinkSync(path)),
+				links + 1,
+			);
+		}
+	} catch {
+		// Path itself does not exist; resolve parent and re-attach leaf.
+	}
+	const parent = dirname(path);
+	if (parent === path) return path;
+	const resolvedParent = resolveWithLinks(parent, links);
+	return resolvedParent === undefined
+		? undefined
+		: join(resolvedParent, basename(path));
 };
 
 const executableFile = (path: string) => {
@@ -203,13 +240,11 @@ export const pathOutside = (
 	for (const dir of pathValue(env).split(delimiter)) {
 		if (dir === "") continue;
 		const absolute = isAbsolute(dir) ? dir : resolve(cwd, dir);
-		let real = absolute;
-		try {
-			real = realpathSync.native(absolute);
-		} catch {
-			real = absolute;
-		}
-		if (roots.some((root) => within(root, real) || within(root, absolute))) {
+		const real = resolveWithLinks(absolute);
+		if (
+			real === undefined ||
+			roots.some((root) => within(root, real) || within(root, absolute))
+		) {
 			continue;
 		}
 		// `#!/usr/bin/env node` runs whatever `node` this directory holds.
@@ -220,6 +255,14 @@ export const pathOutside = (
 	return kept.join(delimiter);
 };
 
+const isSymlink = (path: string) => {
+	try {
+		return lstatSync(path).isSymbolicLink();
+	} catch {
+		return false;
+	}
+};
+
 const nodeResolvesInside = (
 	dir: string,
 	env: NodeJS.ProcessEnv,
@@ -227,13 +270,9 @@ const nodeResolvesInside = (
 ) =>
 	commandNames("node", env).some((name) => {
 		const candidate = join(dir, name);
-		if (!executableFile(candidate)) return false;
-		try {
-			const real = realpathSync.native(candidate);
-			return roots.some((root) => within(root, real));
-		} catch {
-			return true;
-		}
+		if (!executableFile(candidate) && !isSymlink(candidate)) return false;
+		const real = resolveWithLinks(candidate);
+		return real === undefined || roots.some((root) => within(root, real));
 	});
 
 export const withoutNodeStartup = (
@@ -490,18 +529,9 @@ const shimReachesBlocked = (shimPath: string, roots: readonly string[]) => {
 	const dir = dirname(shimPath);
 	const inside = (path: string) => roots.some((root) => within(root, path));
 	const reaches = (candidate: string) => {
-		let current = candidate;
-		for (let hop = 0; hop < 64; hop += 1) {
-			if (inside(current)) return true;
-			try {
-				return inside(realpathSync.native(current));
-			} catch {
-				const parent = dirname(current);
-				if (parent === current) return false;
-				current = parent;
-			}
-		}
-		return true;
+		if (inside(candidate)) return true;
+		const resolved = resolveWithLinks(candidate);
+		return resolved === undefined || inside(resolved);
 	};
 	for (const match of text.matchAll(/%dp0%\\([^"%\r\n]*)/gi)) {
 		const parts = (match[1] ?? "")
