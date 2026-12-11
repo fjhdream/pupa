@@ -535,8 +535,9 @@ export const runsStoreOver = ({
 		updatedAt,
 	}) =>
 		changed(
-			preserveGrace === true
-				? `UPDATE durable_runs
+			`${
+				preserveGrace === true
+					? `UPDATE durable_runs
 					SET started_at = COALESCE(started_at, $3),
 						seen_context_json = CASE
 							WHEN $9 = $10 OR reran_pending = $7 THEN $4
@@ -545,25 +546,7 @@ export const runsStoreOver = ({
 						job_json = COALESCE($5, job_json),
 						reran_pending = $6,
 						next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-						updated_at = $8
-					WHERE id = $1 AND lease_epoch = $2 AND status != 'finished'`
-				: connectionId === undefined
-					? `UPDATE durable_runs
-						SET started_at = COALESCE(started_at, $3),
-							seen_context_json = CASE
-								WHEN $9 = $10 OR reran_pending = $7 THEN $4
-								ELSE COALESCE(seen_context_json, $4)
-							END,
-							job_json = COALESCE($5, job_json),
-							reran_pending = $6,
-							grace_since = NULL,
-							grace_deadline = NULL,
-							next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-							updated_at = $8
-						WHERE id = $1
-						  AND lease_epoch = $2
-						  AND status = 'leased'
-						  AND cancel_requested = $6`
+						updated_at = $8`
 					: `UPDATE durable_runs
 						SET started_at = COALESCE(started_at, $3),
 							seen_context_json = CASE
@@ -575,20 +558,29 @@ export const runsStoreOver = ({
 							grace_since = NULL,
 							grace_deadline = NULL,
 							next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-							updated_at = $8
-						WHERE id = $1
-						  AND lease_epoch = $2
-						  AND status = 'leased'
-						  AND cancel_requested = $6
-						  AND lease_holder = $11
-						  AND EXISTS (
+							updated_at = $8`
+			}
+					WHERE id = $1
+					  AND lease_epoch = $2
+					  AND status ${preserveGrace === true && connectionId === undefined ? "!= 'finished'" : "= 'leased'"}
+					  ${
+							preserveGrace === true && connectionId === undefined
+								? ""
+								: `AND cancel_requested = $6
+					  ${
+							connectionId === undefined
+								? ""
+								: `AND lease_holder = $11
+					  AND EXISTS (
 							SELECT 1 FROM machines current_machine
 							WHERE current_machine.id = durable_runs.machine_id
 							  AND current_machine.revoked_at IS NULL
 							  AND current_machine.intentional_stop = $6
 							  AND current_machine.connection_id = $11
-						  )`,
-			connectionId === undefined || preserveGrace === true
+						  )`
+						}`
+						}`,
+			connectionId === undefined
 				? [
 						runId,
 						epoch,
