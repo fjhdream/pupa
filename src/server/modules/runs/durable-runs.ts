@@ -419,6 +419,7 @@ export const createDurableRunCoordinator = ({
 		options?: {
 			requireUncancelled?: boolean;
 			requireNotReranPending?: boolean;
+			recoveryCard?: boolean;
 		},
 	): Promise<boolean> => {
 		const nowIso = new Date(now()).toISOString();
@@ -468,7 +469,7 @@ export const createDurableRunCoordinator = ({
 							end.failure.reason === "machine-offline"
 						? "timeout"
 						: undefined;
-			if (cause !== undefined) {
+			if (cause !== undefined && options?.recoveryCard !== false) {
 				scheduleRecoveryCard(
 					settled.deliveryId,
 					settled.machineId,
@@ -496,9 +497,11 @@ export const createDurableRunCoordinator = ({
 		end: Extract<RunEnd, { kind: "failed" }>,
 		epoch?: number,
 		ifExpired?: DurableRunExpiryGuard,
+		recoveryCard?: boolean,
 	): Promise<boolean> => {
 		const ok = await settleRunOutcome(run, end, epoch, ifExpired, {
 			requireUncancelled: true,
+			...(recoveryCard === undefined ? {} : { recoveryCard }),
 		});
 		if (ok) return true;
 		const latest = await store.durableRun(run.id);
@@ -511,6 +514,26 @@ export const createDurableRunCoordinator = ({
 		}
 		return false;
 	};
+
+	const rerunAlreadySpent = (run: {
+		startedAt: string | null;
+		leaseEpoch: number;
+	}) => run.startedAt !== null && run.leaseEpoch >= 2;
+
+	const stopRepeatedRerun = (run: DurableRunRecord) =>
+		settleFailureOrAbort(
+			run,
+			{
+				kind: "failed",
+				failure: {
+					reason: "machine-disconnected",
+					machineName: run.machineName ?? "这台机器",
+				},
+			},
+			run.leaseEpoch,
+			undefined,
+			false,
+		);
 
 	const pullerAt = version("1.10.0");
 
@@ -1682,6 +1705,7 @@ export const createDurableRunCoordinator = ({
 					startedAt: startIso,
 					seenContext: seen,
 					overwriteSeenContext: rerunning,
+					preserveGrace: rerunning,
 					job,
 					updatedAt: startIso,
 				});
@@ -1791,6 +1815,8 @@ export const createDurableRunCoordinator = ({
 						connectionId,
 						updatedAt: releaseIso,
 					});
+				} else if (rerunAlreadySpent(claimed)) {
+					await stopRepeatedRerun(claimed);
 				} else {
 					await store.renewDurableRunLease({
 						runId: claimed.id,
@@ -1986,6 +2012,8 @@ export const createDurableRunCoordinator = ({
 						connectionId,
 						updatedAt: atIso,
 					});
+				} else if (rerunAlreadySpent(latest)) {
+					await stopRepeatedRerun(latest);
 				} else if (latest.startedAt !== null) {
 					await store.renewDurableRunLease({
 						runId: latest.id,
@@ -2263,6 +2291,10 @@ export const createDurableRunCoordinator = ({
 				const deadlineIso = new Date(deadlineMs).toISOString();
 				const undeliveredPull =
 					isPullConsumer && run.leaseEpoch > 0 && run.dispatchedAt === null;
+				if (undeliveredPull && rerunAlreadySpent(run)) {
+					await stopRepeatedRerun(run);
+					continue;
+				}
 				const updated = await store.renewDurableRunLease({
 					runId: run.id,
 					epoch: run.leaseEpoch,
@@ -3013,12 +3045,16 @@ export const createDurableRunCoordinator = ({
 					) {
 						continue;
 					}
-					await store.releaseDroppedMachineRun({
-						runId: run.id,
-						epoch: run.leaseEpoch,
-						connectionId: body.connectionId,
-						updatedAt: nowIso,
-					});
+					if (rerunAlreadySpent(run)) {
+						await stopRepeatedRerun(run);
+					} else {
+						await store.releaseDroppedMachineRun({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							connectionId: body.connectionId,
+							updatedAt: nowIso,
+						});
+					}
 				}
 			}
 
@@ -3088,6 +3124,10 @@ export const createDurableRunCoordinator = ({
 						run.leaseHolder !== body.connectionId &&
 						run.status !== "settling"
 					) {
+						if (rerunAlreadySpent(run)) {
+							await stopRepeatedRerun(run);
+							continue;
+						}
 						const sinceIso =
 							run.graceSince ?? new Date(previousSeenMs).toISOString();
 						const deadlineIso =
@@ -3984,6 +4024,10 @@ export const createDurableRunCoordinator = ({
 					run.leaseHolder !== connectionId &&
 					run.status !== "settling"
 				) {
+					if (rerunAlreadySpent(run)) {
+						await stopRepeatedRerun(run);
+						continue;
+					}
 					const sinceIso = run.graceSince ?? nowIso;
 					const deadlineIso =
 						run.graceDeadline ?? new Date(nowMs + graceMs).toISOString();
