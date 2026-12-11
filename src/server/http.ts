@@ -8,6 +8,7 @@ import type {
 } from "../../packages/contract/src/errors.ts";
 import type { AnyRoute } from "../../packages/contract/src/route.ts";
 import {
+	fenceReasonHeader,
 	requestIdHeader,
 	traceIdHeader,
 } from "../../packages/contract/src/version.ts";
@@ -42,6 +43,15 @@ export const fail = (
 
 export const notFound = (c: Context) =>
 	fail(c, 404, "not_found", `Nothing is at ${c.req.method} ${c.req.path}.`);
+
+export const fenced = (
+	c: Context,
+	status: 404 | 409,
+	reason: string,
+): Response => {
+	c.header(fenceReasonHeader, reason);
+	return status === 409 ? c.body(null, 409) : notFound(c);
+};
 
 export const unauthenticated = (c: Context) =>
 	fail(c, 401, "unauthenticated", "Sign in first.");

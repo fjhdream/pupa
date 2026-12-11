@@ -20,6 +20,7 @@ export const contractQuery = "contract";
 export const traceIdHeader = "x-pupa-trace-id";
 export const requestIdHeader = "x-pupa-request-id";
 export const traceIdQuery = "trace";
+export const fenceReasonHeader = "x-pupa-fence-reason";
 
 export type Version = { major: number; minor: number; patch: number };
 

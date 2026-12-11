@@ -11,6 +11,7 @@ import type { Skew } from "../version.ts";
 
 export { RequestId, TraceId } from "../ids.ts";
 export {
+	fenceReasonHeader,
 	requestIdHeader,
 	traceIdHeader,
 	traceIdQuery,

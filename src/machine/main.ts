@@ -15,6 +15,7 @@ import {
 } from "../runtime/runners/confine.ts";
 import { createCursorRunner } from "../runtime/runners/cursor.ts";
 import { askForToken, TokenPromptCancelledError } from "./ask-token.ts";
+import { createMachineDiagnostics } from "./diagnostics.ts";
 import { runMachine } from "./run-machine.ts";
 import { parseMountSpecs } from "./workspace-sync.ts";
 
@@ -255,6 +256,14 @@ const stop = (signal: NodeJS.Signals) => {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
+const diagnostics = createMachineDiagnostics({
+	mountCount: parsedMounts.mounts.length,
+	workspaceRoots: [
+		resolvedRoot.path,
+		...parsedMounts.mounts.map((mount) => mount.rootPath),
+	],
+});
+
 try {
 	await runMachine({
 		serverUrl: settings.data.server,
@@ -276,6 +285,7 @@ try {
 			antigravity: createAntigravityRunner({ pathBase: resolvedRoot.path }),
 		},
 		log,
+		diagnostics,
 		signal: stopping.signal,
 	});
 	process.exit(0);

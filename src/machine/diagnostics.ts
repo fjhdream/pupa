@@ -1,0 +1,288 @@
+import { readFileSync } from "node:fs";
+import {
+	createDiagnosticHub,
+	type DiagnosticHub,
+} from "../../packages/contract/src/diagnostics/index.ts";
+import {
+	type MachineConnectionId,
+	type RunId,
+	TraceId,
+	type WorkspaceId,
+	type WorkspaceSyncId,
+} from "../../packages/contract/src/ids.ts";
+import {
+	contractVersion,
+	traceIdHeader,
+} from "../../packages/contract/src/version.ts";
+import {
+	type DiagnosticIdentityMode,
+	diagnosticIdentityModeFromEnv,
+} from "../runtime/diagnostics/index.ts";
+
+export type MachineFenceKind =
+	| "session_expired"
+	| "steps_fenced"
+	| "result_fenced"
+	| "other";
+
+export type MachineDiagnosticsOptions = Readonly<{
+	appVersion?: string;
+	mode?: "local" | "shared";
+	mountCount?: number;
+	identityMode?: DiagnosticIdentityMode;
+	env?: NodeJS.ProcessEnv;
+	workspaceRoots?: readonly string[];
+}>;
+
+export type MachineDiagnostics = Readonly<{
+	hub: DiagnosticHub;
+	setMountCount: (count: number) => void;
+	setHeldRunCount: (count: number) => void;
+	setSessionState: (update: {
+		connectionId?: MachineConnectionId | null;
+		online?: boolean;
+	}) => void;
+	recordTrace: (traceId: TraceId) => void;
+	recordHeartbeat: (update: { status: number; traceId?: TraceId }) => void;
+	recordFence: (update: {
+		kind: MachineFenceKind;
+		status: number;
+		reason: string;
+		traceId?: TraceId;
+		runId?: RunId;
+		path?: string;
+	}) => void;
+	recordReconnect: (update: { inMs: number; reason?: string }) => void;
+	recordWorkspaceSync: (update: {
+		workspaceId: WorkspaceId;
+		syncId?: WorkspaceSyncId;
+		status: "ok" | "failed";
+		httpStatus?: number;
+		errorCode?: string;
+		traceId?: TraceId;
+		phase?: string;
+	}) => void;
+}>;
+
+const SAFE_CODE_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+const safeCode = (raw: string | undefined): string | null =>
+	raw === undefined ? null : SAFE_CODE_RE.test(raw) ? raw : "sync_failed";
+
+const readPackageVersion = (): string => {
+	try {
+		const raw = readFileSync(
+			new URL("../../package.json", import.meta.url),
+			"utf8",
+		);
+		const parsed: unknown = JSON.parse(raw);
+		if (
+			parsed !== null &&
+			typeof parsed === "object" &&
+			"version" in parsed &&
+			typeof parsed.version === "string" &&
+			parsed.version.length > 0
+		) {
+			return parsed.version;
+		}
+	} catch {}
+	return process.env.npm_package_version ?? "0.0.0";
+};
+
+const defaultAppVersion = readPackageVersion();
+
+export const responseTraceId = (
+	response: Response,
+	fallback: TraceId,
+): TraceId => {
+	const parsed = TraceId.safeParse(response.headers.get(traceIdHeader));
+	return parsed.success ? parsed.data : fallback;
+};
+
+export const createMachineDiagnostics = (
+	options: MachineDiagnosticsOptions = {},
+): MachineDiagnostics => {
+	const appVersion = options.appVersion ?? defaultAppVersion;
+	const mode = options.mode ?? "shared";
+	const identityMode =
+		options.identityMode ?? diagnosticIdentityModeFromEnv(options.env);
+
+	let connectionId: MachineConnectionId | null = null;
+	let online = false;
+	let heldRunCount = 0;
+	let lastHeartbeatStatus: number | null = null;
+	let lastFenceReason: string | null = null;
+	let lastTraceId: TraceId | null = null;
+	let reconnectCount = 0;
+	let sessionExpiredCount = 0;
+	let fencedStepsCount = 0;
+	let fencedResultCount = 0;
+
+	let mountCount = options.mountCount ?? 0;
+	let lastSyncId: WorkspaceSyncId | null = null;
+	let lastWorkspaceId: WorkspaceId | null = null;
+	let lastSyncStatus: "ok" | "failed" | null = null;
+	let lastSyncError: string | null = null;
+	let lastSyncTraceId: TraceId | null = null;
+	let failedSyncCount = 0;
+
+	const hub = createDiagnosticHub({
+		surface: "machine",
+		runtime: () => ({
+			appVersion,
+			contractWeb: contractVersion.web,
+			contractMachine: contractVersion.machine,
+			os: `${process.platform}-${process.arch}`,
+			engine: `node ${process.version}`,
+			mode,
+		}),
+		defaultPolicy: {
+			identityMode,
+			...(options.workspaceRoots === undefined
+				? {}
+				: { workspaceRoots: options.workspaceRoots }),
+		},
+	});
+
+	hub.registerContributor({
+		id: "machine_runs",
+		priority: 90,
+		collectSync: () => ({
+			connectionId,
+			online,
+			heldRunCount,
+			lastHeartbeatStatus,
+			lastFenceReason,
+			lastTraceId,
+			reconnectCount,
+			sessionExpiredCount,
+			fencedStepsCount,
+			fencedResultCount,
+		}),
+	});
+
+	hub.registerContributor({
+		id: "workspaces",
+		priority: 80,
+		collectSync: () => ({
+			mountCount,
+			lastSyncId,
+			lastWorkspaceId,
+			lastSyncStatus,
+			lastSyncError,
+			lastSyncTraceId,
+			failedSyncCount,
+		}),
+	});
+
+	return {
+		hub,
+		setMountCount(count) {
+			mountCount = Math.max(0, Math.floor(count));
+		},
+		setHeldRunCount(count) {
+			heldRunCount = Math.max(0, Math.floor(count));
+		},
+		setSessionState(update) {
+			if (update.connectionId !== undefined) {
+				connectionId = update.connectionId;
+			}
+			if (update.online !== undefined) {
+				online = update.online;
+			}
+		},
+		recordTrace(traceId) {
+			lastTraceId = traceId;
+		},
+		recordHeartbeat({ status, traceId }) {
+			lastHeartbeatStatus = status;
+			if (traceId !== undefined) lastTraceId = traceId;
+		},
+		recordFence({ kind, status, reason, traceId, runId, path }) {
+			const cleanReason = safeCode(reason) ?? kind;
+			lastFenceReason = cleanReason;
+			if (traceId !== undefined) lastTraceId = traceId;
+			if (kind === "session_expired") sessionExpiredCount += 1;
+			else if (kind === "steps_fenced") fencedStepsCount += 1;
+			else if (kind === "result_fenced") fencedResultCount += 1;
+			hub.recordEvent({
+				level: "warn",
+				domain: "machine_runs",
+				event:
+					kind === "session_expired"
+						? "machine.session_expired"
+						: "machine.fenced",
+				...(traceId === undefined ? {} : { traceId }),
+				fields: {
+					kind,
+					reason: cleanReason,
+					status,
+					...(runId === undefined ? {} : { runId }),
+					...(path === undefined ? {} : { path }),
+				},
+			});
+		},
+		recordReconnect({ inMs, reason }) {
+			reconnectCount += 1;
+			hub.recordEvent({
+				level: "warn",
+				domain: "machine_runs",
+				event: "machine.reconnecting",
+				...(lastTraceId === null ? {} : { traceId: lastTraceId }),
+				fields: {
+					inMs,
+					reconnectCount,
+					...(reason === undefined ? {} : { reason }),
+				},
+			});
+		},
+		recordWorkspaceSync({
+			workspaceId,
+			syncId,
+			status,
+			httpStatus,
+			errorCode,
+			traceId,
+			phase,
+		}) {
+			lastWorkspaceId = workspaceId;
+			if (syncId !== undefined) lastSyncId = syncId;
+			lastSyncStatus = status;
+			if (traceId !== undefined) {
+				lastSyncTraceId = traceId;
+				lastTraceId = traceId;
+			}
+			if (status === "ok") {
+				lastSyncError = null;
+				hub.recordEvent({
+					level: "info",
+					domain: "workspaces",
+					event: "machine.workspace_synced",
+					...(traceId === undefined ? {} : { traceId }),
+					fields: {
+						workspaceId,
+						...(syncId === undefined ? {} : { syncId }),
+						...(phase === undefined ? {} : { phase }),
+					},
+				});
+			} else {
+				const cleanError = safeCode(errorCode) ?? "sync_failed";
+				lastSyncError = cleanError;
+				failedSyncCount += 1;
+				hub.recordEvent({
+					level: "error",
+					domain: "workspaces",
+					event: "machine.workspace_sync_failed",
+					...(traceId === undefined ? {} : { traceId }),
+					fields: {
+						workspaceId,
+						...(syncId === undefined ? {} : { syncId }),
+						...(phase === undefined ? {} : { phase }),
+						...(httpStatus === undefined ? {} : { httpStatus }),
+						errorCode: cleanError,
+					},
+				});
+			}
+		},
+	};
+};

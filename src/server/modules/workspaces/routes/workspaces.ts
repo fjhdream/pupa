@@ -40,10 +40,8 @@ import {
 	Sha256,
 	type WorkspaceManifest,
 } from "../../../../../packages/contract/src/workspaces.ts";
-import {
-	executionWorkspace,
-	WorkspaceScanLimitError,
-} from "../../../../runtime/workspace.ts";
+import type { Logger } from "../../../../runtime/log.ts";
+import { executionWorkspace } from "../../../../runtime/workspace.ts";
 import type { EventStream } from "../../../event-stream.ts";
 import {
 	fail,
@@ -73,15 +71,13 @@ import {
 	pullServerWorkspace,
 	serverWorkspaceRoot,
 	tryWithServerWorkspaceLock,
-	WorkspaceBlobUnavailableError,
-	WorkspaceFileChangedError,
-	WorkspaceIdempotencyConflictError,
-	WorkspaceManifestConflictError,
-	WorkspaceNotInitializedError,
 	WorkspaceSyncAbortedError,
-	WorkspaceUnsafeDestinationError,
 } from "../server-workspace.ts";
 import type { WorkspacesStore } from "../store.ts";
+import {
+	createWorkspaceSyncErrorResponder,
+	type WorkspaceSyncFailureRecord,
+} from "../sync-errors.ts";
 
 const bearer = /^Bearer\s+(\S+)$/i;
 
@@ -126,6 +122,8 @@ export const workspaceRoutes = (
 		eventStream,
 		objectStore,
 		dataDir,
+		log,
+		onSyncFailure,
 		runsServerWorkspaces = true,
 	}: {
 		store: WorkspacesStore;
@@ -134,9 +132,12 @@ export const workspaceRoutes = (
 		eventStream: EventStream;
 		objectStore: ObjectStore;
 		dataDir: string;
+		log?: Logger;
+		onSyncFailure?: (record: WorkspaceSyncFailureRecord) => void;
 		runsServerWorkspaces?: boolean;
 	},
 ) => {
+	const syncErrors = createWorkspaceSyncErrorResponder({ log, onSyncFailure });
 	const readSeated = readSeatedIn({ store, sessions });
 	const seated = seatedIn({ rooms, sessions });
 
@@ -548,37 +549,14 @@ export const workspaceRoutes = (
 									200,
 								);
 							} catch (error) {
-								if (
-									error instanceof WorkspaceSyncAbortedError ||
-									syncController.signal.aborted
-								) {
-									return fail(
-										c,
-										409,
-										"invalid_request",
-										"Workspace sync was superseded; please retry.",
-									);
-								}
-								const message =
-									error instanceof Error
-										? error.message.slice(0, 400)
-										: String(error);
-								await settleInlineSync(false, message);
-								if (error instanceof WorkspaceBlobUnavailableError) {
-									return fail(c, 503, "internal", error.message);
-								}
-								if (error instanceof WorkspaceScanLimitError) {
-									return fail(c, 413, "invalid_request", error.message);
-								}
-								if (
-									error instanceof WorkspaceUnsafeDestinationError ||
-									error instanceof WorkspaceNotInitializedError ||
-									error instanceof WorkspaceFileChangedError ||
-									error instanceof WorkspaceManifestConflictError
-								) {
-									return fail(c, 409, "invalid_request", error.message);
-								}
-								throw error;
+								return await syncErrors.handleInline(
+									c,
+									error,
+									workspace.id,
+									sync.id,
+									syncController.signal.aborted,
+									(message) => settleInlineSync(false, message),
+								);
 							} finally {
 								clearInterval(renewTimer);
 							}
@@ -699,8 +677,10 @@ export const workspaceRoutes = (
 				0,
 			);
 			if (totalBytes > artifactLimits.maxWorkspaceTotalBytes) {
-				return fail(
+				return syncErrors.fail(
 					c,
+					workspace.id,
+					"scan_limit",
 					413,
 					"invalid_request",
 					"Workspace total size exceeds limit.",
@@ -742,8 +722,10 @@ export const workspaceRoutes = (
 				if (outcome === undefined) return notFound(c);
 				if (!outcome.ok) {
 					if (outcome.kind === "not-found") return notFound(c);
-					return fail(
+					return syncErrors.fail(
 						c,
+						workspace.id,
+						"manifest_conflict",
 						409,
 						"invalid_request",
 						`Workspace manifest conflict: expected revision ${body.value.expectedRevision}, current revision is ${outcome.currentRevision ?? 0}.`,
@@ -757,10 +739,7 @@ export const workspaceRoutes = (
 					updatedAt: updated.updatedAt,
 				} satisfies WorkspaceManifest);
 			} catch (error) {
-				if (error instanceof WorkspaceSyncAbortedError) {
-					return fail(c, 409, "invalid_request", error.message);
-				}
-				throw error;
+				return syncErrors.handleConflict(c, error, workspace.id);
 			}
 		}),
 	);
@@ -960,13 +939,7 @@ export const workspaceRoutes = (
 				});
 				return c.json({ artifact } satisfies PublishedWorkspaceArtifact, 201);
 			} catch (error) {
-				if (
-					error instanceof WorkspaceSyncAbortedError ||
-					error instanceof WorkspaceIdempotencyConflictError
-				) {
-					return fail(c, 409, "invalid_request", error.message);
-				}
-				throw error;
+				return syncErrors.handleConflict(c, error, workspace.id);
 			}
 		}),
 	);

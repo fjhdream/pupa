@@ -4,9 +4,29 @@ import {
 	type DiagnosticFault,
 	findLeakedSecrets,
 } from "../../../../packages/contract/src/diagnostics/index.ts";
-import { TraceId } from "../../../../packages/contract/src/ids.ts";
+import { ApiError } from "../../../../packages/contract/src/errors.ts";
+import { newId, TraceId } from "../../../../packages/contract/src/ids.ts";
+import { machinePaths } from "../../../../packages/contract/src/machine-api.ts";
+import { offlinePrograms } from "../../../../packages/contract/src/programs.ts";
+import {
+	fenceReasonHeader,
+	traceIdHeader,
+	versionHeaders,
+} from "../../../../packages/contract/src/version.ts";
 import { runWithRequestTrace } from "../../../runtime/diagnostics/index.ts";
 import { createLogger } from "../../../runtime/log.ts";
+import { WorkspaceScanLimitError } from "../../../runtime/workspace.ts";
+import { createMachine, setUpAdmin, startPupa } from "../../testing.ts";
+import type { DurableRunCoordinator } from "../runs/index.ts";
+import {
+	WorkspaceBlobUnavailableError,
+	WorkspaceFileChangedError,
+	WorkspaceManifestConflictError,
+	WorkspaceNotInitializedError,
+	WorkspaceSyncAbortedError,
+	WorkspaceUnsafeDestinationError,
+} from "../workspaces/server-workspace.ts";
+import { classifyWorkspaceSyncError } from "../workspaces/sync-errors.ts";
 import { createServerDiagnostics } from "./index.ts";
 
 const quietLog = createLogger(() => {});
@@ -157,6 +177,8 @@ test("shared mode enforces multi-tenant isolation while local mode allows local 
 	assert.equal("local_rooms" in sharedCapture.redacted.slices, false);
 	assert.deepEqual(Object.keys(sharedCapture.redacted.slices), [
 		"server_runtime",
+		"machine_runs",
+		"workspaces",
 	]);
 
 	assert.deepEqual(localCapture.redacted.slices.local_rooms, {
@@ -164,4 +186,380 @@ test("shared mode enforces multi-tenant isolation while local mode allows local 
 		pendingRecoveries: 0,
 		pendingGraces: 0,
 	});
+});
+
+test("machine_runs and workspaces contributors enforce local vs shared tenant isolation", async () => {
+	const onlineMachineId = newId.machine();
+	const offlineMachineId = newId.machine();
+	const userId = newId.user();
+	const fakeCoordinator = {
+		machineLeaseTtlMs: 30_000,
+		graceWindowMs: 120_000,
+		machineView: (machine: { id: string }) => ({
+			online: machine.id === onlineMachineId,
+			programs: offlinePrograms(),
+		}),
+	} as unknown as DurableRunCoordinator;
+	const fakeStore = {
+		users: async () => [
+			{
+				id: userId,
+				email: "alice@example.com",
+				displayName: "Alice",
+				isAdmin: true,
+			},
+		],
+		machineStatesOf: async () => [
+			{
+				id: onlineMachineId,
+				ownerId: userId,
+				name: "Alice Secret Laptop",
+				mounts: [],
+				createdAt: "2026-12-01T00:00:00.000Z",
+				revokedAt: null,
+				connectionId: newId.machineConnection(),
+				connectedAt: "2026-12-01T00:00:00.000Z",
+				lastSeenAt: "2026-12-01T00:00:00.000Z",
+				disconnectedAt: null,
+				stoppedAt: null,
+				leaseExpiresAt: null,
+				contractVersion: "2.0.0",
+				programs: null,
+				reconnectRequestedAt: null,
+			},
+			{
+				id: offlineMachineId,
+				ownerId: userId,
+				name: "Bob Private Workstation",
+				mounts: [],
+				createdAt: "2026-12-01T00:00:00.000Z",
+				revokedAt: null,
+				connectionId: null,
+				connectedAt: null,
+				lastSeenAt: null,
+				disconnectedAt: null,
+				stoppedAt: null,
+				leaseExpiresAt: null,
+				contractVersion: null,
+				programs: null,
+				reconnectRequestedAt: null,
+			},
+		],
+	} as unknown as NonNullable<
+		Parameters<typeof createServerDiagnostics>[0]["store"]
+	>;
+
+	const shared = createServerDiagnostics({
+		mode: "shared",
+		nodeId: "node_shared_iso",
+		log: quietLog,
+		coordinator: fakeCoordinator,
+		store: fakeStore,
+		env: {},
+	});
+	const local = createServerDiagnostics({
+		mode: "local",
+		nodeId: "node_local_iso",
+		log: quietLog,
+		coordinator: fakeCoordinator,
+		store: fakeStore,
+		env: {},
+	});
+
+	const fenceTrace = TraceId.parse("trc_fence_trace_0001");
+	const syncTrace = TraceId.parse("trc_sync_trace_0002");
+	const workspaceId = newId.workspace();
+	const syncId = newId.workspaceSync();
+
+	for (const diag of [shared, local]) {
+		diag.recordMachineFence({
+			reason: "session_expired",
+			status: 409,
+			traceId: fenceTrace,
+		});
+		diag.recordMachineFence({
+			reason: "steps_fenced",
+			status: 404,
+			traceId: fenceTrace,
+		});
+		diag.recordMachineFence({
+			reason: "result_fenced",
+			status: 404,
+			traceId: fenceTrace,
+		});
+		diag.recordWorkspaceSyncFailure({
+			workspaceId,
+			syncId,
+			reason: "manifest_conflict",
+			status: 409,
+			traceId: syncTrace,
+		});
+		diag.recordWorkspaceSyncFailure({
+			workspaceId,
+			reason: "scan_limit",
+			status: 413,
+			traceId: syncTrace,
+		});
+		diag.recordWorkspaceSyncFailure({
+			workspaceId,
+			syncId,
+			reason: "blob_unavailable",
+			status: 503,
+			traceId: syncTrace,
+		});
+	}
+
+	const sharedBundle = (
+		await shared.hub.capture({
+			fault: sampleFault,
+			causal: { traceId: TraceId.parse("trc_caller_own_0001") },
+		})
+	).redacted;
+	assert.deepEqual(sharedBundle.slices.machine_runs, {
+		leaseTtlMs: 30_000,
+		graceWindowMs: 120_000,
+		totalFences: 3,
+		sessionExpiredCount: 1,
+		fencedStepsCount: 1,
+		fencedResultCount: 1,
+	});
+	assert.deepEqual(sharedBundle.slices.workspaces, {
+		failedSyncCount: 3,
+		failureReasonCounts: {
+			manifest_conflict: 1,
+			scan_limit: 1,
+			blob_unavailable: 1,
+		},
+	});
+	assert.equal(sharedBundle.events.length, 0);
+	const sharedText = JSON.stringify(sharedBundle);
+	assert.equal(sharedText.includes(workspaceId), false);
+	assert.equal(sharedText.includes(syncId), false);
+	assert.equal(sharedText.includes(fenceTrace), false);
+	assert.equal(sharedText.includes(syncTrace), false);
+	assert.equal(sharedText.includes("Alice Secret Laptop"), false);
+	assert.equal(sharedText.includes("Bob Private Workstation"), false);
+
+	const localBundle = (await local.hub.capture({ fault: sampleFault }))
+		.redacted;
+	const localRuns = localBundle.slices.machine_runs;
+	assert.ok(localRuns !== undefined);
+	assert.equal(localRuns.totalFences, 3);
+	assert.equal(localRuns.sessionExpiredCount, 1);
+	assert.equal(localRuns.fencedStepsCount, 1);
+	assert.equal(localRuns.fencedResultCount, 1);
+	assert.equal(localRuns.lastFenceReason, "result_fenced");
+	assert.equal(localRuns.lastFenceStatus, 404);
+	assert.equal(localRuns.lastFenceTraceId, fenceTrace);
+	assert.equal(localRuns.registeredMachineCount, 2);
+	assert.equal(localRuns.onlineMachineCount, 1);
+
+	const localWs = localBundle.slices.workspaces;
+	assert.ok(localWs !== undefined);
+	assert.equal(localWs.failedSyncCount, 3);
+	assert.deepEqual(localWs.failureReasonCounts, {
+		manifest_conflict: 1,
+		scan_limit: 1,
+		blob_unavailable: 1,
+	});
+	assert.equal(localWs.lastFailureReason, "blob_unavailable");
+	assert.equal(localWs.lastFailureStatus, 503);
+	assert.equal(localWs.lastFailureWorkspaceId, workspaceId);
+	assert.equal(localWs.lastFailureSyncId, syncId);
+	assert.equal(localWs.lastFailureTraceId, syncTrace);
+	assert.equal(localBundle.ringStats.totalRecorded, 6);
+	assert.equal(localBundle.ringStats.collapsedByRateLimit, 4);
+	assert.equal(localBundle.events.length, 2);
+	assert.ok(
+		localBundle.events.some(
+			(e) => e.event === "machine.fenced" && e.repeatCount === 3,
+		),
+	);
+	assert.ok(
+		localBundle.events.some(
+			(e) => e.event === "workspace.sync_failed" && e.repeatCount === 3,
+		),
+	);
+	const localText = JSON.stringify(localBundle);
+	assert.equal(localText.includes("Alice Secret Laptop"), false);
+	assert.equal(localText.includes("Bob Private Workstation"), false);
+});
+
+test("classifyWorkspaceSyncError preserves exact HTTP status, code, and message for every sync failure", () => {
+	const workspaceId = newId.workspace();
+	const cases = [
+		{
+			error: new WorkspaceSyncAbortedError(),
+			signalAborted: false,
+			expected: {
+				reason: "sync_superseded",
+				status: 409,
+				code: "invalid_request",
+				message: "Workspace sync was superseded; please retry.",
+				superseded: true,
+			},
+		},
+		{
+			error: new Error("aborted"),
+			signalAborted: true,
+			expected: {
+				reason: "sync_superseded",
+				status: 409,
+				code: "invalid_request",
+				message: "Workspace sync was superseded; please retry.",
+				superseded: true,
+			},
+		},
+		{
+			error: new WorkspaceBlobUnavailableError("notes.md", "missing"),
+			signalAborted: false,
+			expected: {
+				reason: "blob_unavailable",
+				status: 503,
+				code: "internal",
+				message:
+					'Workspace file "notes.md" could not be restored from storage.',
+				superseded: false,
+			},
+		},
+		{
+			error: new WorkspaceScanLimitError({
+				reason: "too-many-files",
+				path: "extra.txt",
+			}),
+			signalAborted: false,
+			expected: {
+				reason: "scan_limit",
+				status: 413,
+				code: "invalid_request",
+				superseded: false,
+			},
+		},
+		{
+			error: new WorkspaceUnsafeDestinationError("escape.txt"),
+			signalAborted: false,
+			expected: {
+				reason: "unsafe_destination",
+				status: 409,
+				code: "invalid_request",
+				superseded: false,
+			},
+		},
+		{
+			error: new WorkspaceNotInitializedError(workspaceId),
+			signalAborted: false,
+			expected: {
+				reason: "not_initialized",
+				status: 409,
+				code: "invalid_request",
+				superseded: false,
+			},
+		},
+		{
+			error: new WorkspaceFileChangedError("draft.txt"),
+			signalAborted: false,
+			expected: {
+				reason: "file_changed",
+				status: 409,
+				code: "invalid_request",
+				superseded: false,
+			},
+		},
+		{
+			error: new WorkspaceManifestConflictError(workspaceId, 1, 2),
+			signalAborted: false,
+			expected: {
+				reason: "manifest_conflict",
+				status: 409,
+				code: "invalid_request",
+				superseded: false,
+			},
+		},
+	];
+
+	for (const c of cases) {
+		const got = classifyWorkspaceSyncError(c.error, c.signalAborted);
+		assert.ok(got !== undefined);
+		assert.equal(got.reason, c.expected.reason);
+		assert.equal(got.status, c.expected.status);
+		assert.equal(got.code, c.expected.code);
+		assert.equal(got.superseded, c.expected.superseded);
+		if ("message" in c.expected && c.expected.message !== undefined) {
+			assert.equal(got.message, c.expected.message);
+		}
+	}
+	assert.equal(classifyWorkspaceSyncError(new Error("boom"), false), undefined);
+});
+
+test("server machine routes emit x-pupa-fence-reason headers and record into server diagnostics", async (t) => {
+	const pupa = await startPupa({
+		runner: async () => ({ reply: "ok" }),
+	});
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const created = await createMachine(ana.client, "Fence Test Machine");
+	const authHeaders = (traceId: TraceId) => ({
+		...versionHeaders("machine"),
+		authorization: `Bearer ${created.token}`,
+		[traceIdHeader]: traceId,
+		"content-type": "application/json",
+	});
+
+	const hbTrace = newId.trace();
+	const hbRes = await pupa.app.request(machinePaths.heartbeat, {
+		method: "POST",
+		headers: authHeaders(hbTrace),
+		body: JSON.stringify({
+			connectionId: newId.machineConnection(),
+			register: false,
+			contractVersion: "2.0.0",
+			mounts: [],
+			runs: [],
+		}),
+	});
+	assert.equal(hbRes.status, 409);
+	assert.equal(await hbRes.text(), "");
+	assert.equal(hbRes.headers.get(fenceReasonHeader), "session_expired");
+	assert.equal(hbRes.headers.get(traceIdHeader), hbTrace);
+
+	const runId = newId.run();
+	const stepsTrace = newId.trace();
+	const stepsRes = await pupa.app.request(machinePaths.steps(runId), {
+		method: "POST",
+		headers: authHeaders(stepsTrace),
+		body: JSON.stringify({
+			batch: 0,
+			steps: [{ kind: "note", text: "stale" }],
+			epoch: 1,
+		}),
+	});
+	assert.equal(stepsRes.status, 404);
+	assert.equal(stepsRes.headers.get(fenceReasonHeader), "steps_fenced");
+	assert.equal(stepsRes.headers.get(traceIdHeader), stepsTrace);
+	const stepsBody = ApiError.parse(await stepsRes.json());
+	assert.equal(stepsBody.error.code, "not_found");
+	assert.equal(stepsBody.error.traceId, stepsTrace);
+
+	const resultTrace = newId.trace();
+	const resultRes = await pupa.app.request(machinePaths.result(runId), {
+		method: "POST",
+		headers: authHeaders(resultTrace),
+		body: JSON.stringify({
+			kind: "replied",
+			reply: "stale reply",
+			epoch: 1,
+		}),
+	});
+	assert.equal(resultRes.status, 404);
+	assert.equal(resultRes.headers.get(fenceReasonHeader), "result_fenced");
+	assert.equal(resultRes.headers.get(traceIdHeader), resultTrace);
+	const resultBody = ApiError.parse(await resultRes.json());
+	assert.equal(resultBody.error.code, "not_found");
+	assert.equal(resultBody.error.traceId, resultTrace);
+
+	const snapshot = pupa.diagnostics.captureServerFault({ fault: sampleFault });
+	assert.equal(snapshot.redacted.slices.machine_runs?.totalFences, 3);
+	assert.equal(snapshot.redacted.slices.machine_runs?.sessionExpiredCount, 1);
+	assert.equal(snapshot.redacted.slices.machine_runs?.fencedStepsCount, 1);
+	assert.equal(snapshot.redacted.slices.machine_runs?.fencedResultCount, 1);
 });

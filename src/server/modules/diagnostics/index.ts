@@ -1,5 +1,6 @@
 export {
 	createServerDiagnostics,
+	type MachineFenceRecord,
 	type ServerDiagnostics,
 	type ServerDiagnosticsOptions,
 	type ServerDiagnosticsScope,

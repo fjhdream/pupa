@@ -33,6 +33,7 @@ export {
 	type DiagnosticSurface,
 	type FaultClass,
 	type FaultVisibility,
+	fenceReasonHeader,
 	type Redacted,
 	type RedactionPolicy,
 	RequestId,

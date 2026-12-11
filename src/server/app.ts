@@ -24,6 +24,7 @@ import {
 	contractHeader,
 	contractQuery,
 	defaultWindows,
+	fenceReasonHeader,
 	requestIdHeader,
 	skewOf,
 	traceIdHeader,
@@ -502,6 +503,7 @@ const build = async (
 		log,
 		rooms,
 		coordinator,
+		store,
 		eventStream,
 	});
 
@@ -567,6 +569,19 @@ const build = async (
 				c.header(requestIdHeader, trace.requestId);
 				try {
 					await next();
+					const fenceReason = c.res.headers.get(fenceReasonHeader);
+					if (fenceReason !== null) {
+						log.warn("machine.fenced", {
+							reason: fenceReason,
+							status: c.res.status,
+							path: withoutSecrets(c.req.path),
+						});
+						diagnostics.recordMachineFence({
+							reason: fenceReason,
+							status: c.res.status,
+							traceId: trace.traceId,
+						});
+					}
 				} finally {
 					c.header(traceIdHeader, trace.traceId);
 					c.header(requestIdHeader, trace.requestId);
@@ -731,6 +746,7 @@ const build = async (
 		...services,
 		dataDir: options.dataDir,
 		runsServerWorkspaces: role === "all" || role === "worker",
+		onSyncFailure: (record) => diagnostics.recordWorkspaceSyncFailure(record),
 	});
 	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
