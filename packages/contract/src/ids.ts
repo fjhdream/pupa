@@ -51,6 +51,18 @@ export const MachineToken = z
 	.brand<"MachineToken">();
 export type MachineToken = z.infer<typeof MachineToken>;
 
+export const TraceId = z
+	.string()
+	.regex(/^trc_[0-9A-Za-z_-]{12,32}$/)
+	.brand<"TraceId">();
+export type TraceId = z.infer<typeof TraceId>;
+
+export const RequestId = z
+	.string()
+	.regex(/^req_[0-9A-Za-z_-]{10,32}$/)
+	.brand<"RequestId">();
+export type RequestId = z.infer<typeof RequestId>;
+
 export const idPrefix = {
 	delivery: "dlv",
 	member: "mem",
@@ -65,6 +77,8 @@ export const idPrefix = {
 	artifact: "art",
 	workspaceSync: "wsy",
 	org: "org",
+	trace: "trc",
+	request: "req",
 } as const;
 
 const randomSuffix = () =>
@@ -91,4 +105,6 @@ export const newId = {
 	workspaceSync: () =>
 		WorkspaceSyncId.parse(`${idPrefix.workspaceSync}_${randomSuffix()}`),
 	org: () => OrgId.parse(`${idPrefix.org}_${randomSuffix()}`),
+	trace: () => TraceId.parse(`${idPrefix.trace}_${randomSuffix()}`),
+	request: () => RequestId.parse(`${idPrefix.request}_${randomSuffix()}`),
 };

@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fc from "fast-check";
+import { newId } from "../ids.ts";
+import { pbtOptions } from "../pbt.ts";
+import { encodeCanonicalJson } from "./encode-json.ts";
+import { encodeClipboardMarkdownKv16KB } from "./encode-text.ts";
+import {
+	findLeakedSecrets,
+	formatTextUtf8Bytes,
+	redactDiagnosticBundle,
+	redactValue,
+	scrubText,
+} from "./redact.ts";
+import type { DiagnosticBundle, DiagnosticEventRecord } from "./types.ts";
+
+const utf8Encoder = new TextEncoder();
+
+const toBase64 = (input: string): string => {
+	const bytes = utf8Encoder.encode(input);
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 1) {
+		binary += String.fromCharCode(bytes[i] ?? 0);
+	}
+	return btoa(binary);
+};
+
+const toBase64Url = (input: string): string =>
+	toBase64(input).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const tokenChars = fc.stringMatching(/^[A-Za-z0-9_-]{43}$/);
+const shortSecretChars = fc.stringMatching(/^[A-Za-z0-9_-]{16,32}$/);
+const safeUserSegment = fc.stringMatching(/^[a-z][a-z0-9._-]{3,18}$/);
+
+const secretArb = fc.oneof(
+	fc
+		.tuple(fc.constantFrom("pss", "pek", "pmt", "inv"), tokenChars)
+		.map(([p, body]) => ({
+			kind: `pupa_${p}`,
+			raw: `${p}_${body}`,
+			needle: body.slice(0, 16),
+		})),
+	shortSecretChars.map((s) => ({
+		kind: "pupa_session_cookie",
+		raw: `pupa_session=${s}`,
+		needle: s,
+	})),
+	fc.tuple(safeUserSegment, shortSecretChars).map(([u, p]) => ({
+		kind: "postgres_url",
+		raw: `postgres://${u}:${p}@db.internal:5432/pupa`,
+		needle: p,
+	})),
+	shortSecretChars.map((s) => ({
+		kind: "github_pat",
+		raw: `ghp_${s}`,
+		needle: s,
+	})),
+	shortSecretChars.map((s) => ({
+		kind: "anthropic_key",
+		raw: `sk-ant-${s}`,
+		needle: s,
+	})),
+	fc.stringMatching(/^[0-9A-Z]{16}$/).map((s) => ({
+		kind: "aws_akia",
+		raw: `AKIA${s}`,
+		needle: `AKIA${s}`,
+	})),
+	fc
+		.tuple(
+			fc.constantFrom("Bearer", "Basic", "Digest", "Token"),
+			shortSecretChars,
+		)
+		.map(([scheme, s]) => ({
+			kind: `auth_${scheme.toLowerCase()}`,
+			raw: `${scheme} ${s}`,
+			needle: s,
+		})),
+	fc
+		.tuple(shortSecretChars, shortSecretChars, shortSecretChars)
+		.map(([a, b, c]) => ({
+			kind: "jwt",
+			raw: `eyJ${a}.eyJ${b}.${c}`,
+			needle: b,
+		})),
+	shortSecretChars.map((s) => ({
+		kind: "pem_key",
+		raw: `-----BEGIN PRIVATE KEY-----\nMIIE${s}\n-----END PRIVATE KEY-----`,
+		needle: s,
+	})),
+	fc.stringMatching(/^[0-9a-f]{32}$/).map((sig) => ({
+		kind: "s3_presigned_sig",
+		raw: `https://s3.example/bucket/k?X-Amz-Signature=${sig}`,
+		needle: sig,
+	})),
+	fc.stringMatching(/^[0-9a-f]{32}$/).map((sig) => ({
+		kind: "aws4_auth",
+		raw: `AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261211/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=${sig}`,
+		needle: sig,
+	})),
+	tokenChars.map((k) => ({
+		kind: "pupa_entry_path",
+		raw: `http://127.0.0.1:4123/entry/${k}`,
+		needle: k.slice(0, 16),
+	})),
+);
+
+test("P1: zero leak across 12 secret families x 13 encodings/wrappings x nested depths", () => {
+	fc.assert(
+		fc.property(
+			secretArb,
+			fc.constantFrom(
+				"raw",
+				"url",
+				"double-url",
+				"json",
+				"double-json",
+				"base64",
+				"base64url",
+				"base64-of-url",
+				"http-header",
+				"query",
+				"header-obj",
+				"header-tuple",
+				"error-custom-props",
+			),
+			fc.integer({ min: 0, max: 6 }),
+			(secret, encoding, nestDepth) => {
+				let payload: unknown;
+				switch (encoding) {
+					case "raw":
+						payload = `Request failed: ${secret.raw} at step 4`;
+						break;
+					case "url":
+						payload = `https://pupa.example/api?next=${encodeURIComponent(secret.raw)}`;
+						break;
+					case "double-url":
+						payload = `https://pupa.example/api?next=${encodeURIComponent(encodeURIComponent(secret.raw))}`;
+						break;
+					case "json":
+						payload = JSON.stringify({
+							error: secret.raw,
+							nested: { authorization: secret.raw },
+						});
+						break;
+					case "double-json":
+						payload = JSON.stringify({
+							inner: JSON.stringify({ token: secret.raw, keep: "ok" }),
+						});
+						break;
+					case "base64":
+						payload = `blob=${toBase64(secret.raw)}`;
+						break;
+					case "base64url":
+						payload = `blob=${toBase64Url(secret.raw)}`;
+						break;
+					case "base64-of-url":
+						payload = `blob=${toBase64(encodeURIComponent(secret.raw))}`;
+						break;
+					case "http-header":
+						payload = `GET /api/session HTTP/1.1\r\nHost: pupa.local\r\nAuthorization: ${secret.raw}\r\nCookie: pupa_session=${secret.needle}\r\n`;
+						break;
+					case "query":
+						payload = `/object-transfer/abc?key=${secret.needle}&X-Amz-Signature=${secret.needle}`;
+						break;
+					case "header-obj":
+						payload = { name: "AuThOrIzAtIoN", value: secret.raw };
+						break;
+					case "header-tuple":
+						payload = ["Set-Cookie", `pupa_session=${secret.needle}; HttpOnly`];
+						break;
+					case "error-custom-props": {
+						const err = new Error(`upstream 503 with ${secret.raw}`);
+						Object.assign(err, {
+							status: 503,
+							authToken: secret.raw,
+							rawDetail: secret.raw,
+						});
+						payload = err;
+						break;
+					}
+				}
+
+				let wrapped: unknown = payload;
+				for (let i = 0; i < nestDepth; i += 1) {
+					wrapped =
+						i % 2 === 0
+							? { level: i, child: wrapped }
+							: [wrapped, { ok: true }];
+				}
+
+				const redacted = redactValue(wrapped, { identityMode: "strict" });
+				const serialized = JSON.stringify(redacted);
+				assert.ok(!serialized.includes(secret.needle));
+				assert.ok(!serialized.includes(secret.raw));
+				const b64 = toBase64(secret.raw);
+				if (b64.length >= 24) assert.ok(!serialized.includes(b64));
+				assert.deepEqual(findLeakedSecrets(serialized), []);
+			},
+		),
+		pbtOptions("diagnostics/redact/p1-zero-leak", { runs: 250 }),
+	);
+});
+
+test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal identity modes", () => {
+	fc.assert(
+		fc.property(
+			safeUserSegment,
+			fc.constantFrom("mac", "linux", "win", "win-json"),
+			fc.stringMatching(/^[a-z0-9_-]{3,12}$/),
+			(user, osKind, repoName) => {
+				if (
+					"redacted".includes(user) ||
+					"workspace".includes(user) ||
+					"identity".includes(user)
+				) {
+					return;
+				}
+				const wsRoot = `/srv/pupa/ws_${repoName}`;
+				let text: string;
+				switch (osKind) {
+					case "mac":
+						text = `ENOENT: open '/Users/${user}/Documents/${repoName}/secret.ts'`;
+						break;
+					case "linux":
+						text = `Error at /home/${user}/projects/${repoName}/index.ts:12:4`;
+						break;
+					case "win":
+						text = `Error at C:\\Users\\${user}\\Code\\${repoName}\\main.ts:9`;
+						break;
+					case "win-json":
+						text = JSON.stringify({
+							file: `C:\\Users\\${user}\\Code\\${repoName}\\main.ts`,
+						});
+						break;
+				}
+
+				const input = {
+					msg: text,
+					ws: `${wsRoot}/outbox/report.md`,
+					email: `${user}@corp.example.com`,
+					displayName: `User ${user}`,
+					hostname: `${user}-laptop.local`,
+					userId: "usr_0123456789abcdef",
+				};
+
+				const strictOut = JSON.stringify(
+					redactValue(input, {
+						identityMode: "strict",
+						workspaceRoots: [wsRoot],
+					}),
+				);
+				assert.ok(!strictOut.includes(user));
+				assert.ok(!strictOut.includes(wsRoot));
+				assert.ok(strictOut.includes("usr_0123456789abcdef"));
+
+				const internalOut = redactValue(input, {
+					identityMode: "internal-team",
+					workspaceRoots: [wsRoot],
+				}) as Record<string, unknown>;
+				assert.equal(internalOut.displayName, `User ${user}`);
+				assert.equal(internalOut.hostname, "[REDACTED_IDENTITY]");
+				assert.equal(internalOut.email, "<email-redacted>@corp.example.com");
+				assert.equal(internalOut.userId, "usr_0123456789abcdef");
+			},
+		),
+		pbtOptions("diagnostics/redact/p2-paths-and-identity", { runs: 250 }),
+	);
+});
+
+test("P3: zero crash and zero leak on hostile JS graphs, cycles, throwing getters, and DAG bombs", () => {
+	fc.assert(
+		fc.property(
+			fc.anything({
+				maxDepth: 5,
+				withBigInt: true,
+				withBoxedValues: true,
+				withDate: true,
+				withMap: true,
+				withSet: true,
+				withObjectString: true,
+			}),
+			fc.integer({ min: 1, max: 30 }),
+			(arbitrary, extraDepth) => {
+				const root: Record<string, unknown> = {
+					data: arbitrary,
+					boxedSecret: new String(`pmt_${"D".repeat(43)}`),
+					binary: new Uint8Array([1, 2, 3, 4]),
+					url: new URL(
+						"https://alice:topsecret@db.example/path?key=pek_1234567890abcdef",
+					),
+					pattern: /pmt_1234567890abcdef/,
+				};
+				root.self = root;
+
+				const a: Record<string, unknown> = {};
+				const b: Record<string, unknown> = { back: a };
+				a.next = b;
+				root.mutual = a;
+
+				const e1 = new Error(`outer pmt_${"A".repeat(43)}`);
+				const e2 = new Error("inner");
+				(e1 as unknown as { cause: unknown }).cause = e2;
+				(e2 as unknown as { cause: unknown }).cause = e1;
+				root.cyclicError = e1;
+
+				Object.defineProperty(root, "exploding", {
+					enumerable: true,
+					get() {
+						throw new Error("getter exploded");
+					},
+				});
+
+				let deep: Record<string, unknown> = { leaf: `pmt_${"B".repeat(43)}` };
+				for (let i = 0; i < extraDepth; i += 1) deep = { child: deep };
+				root.deep = deep;
+
+				let dag: Record<string, unknown> = { token: `pss_${"C".repeat(43)}` };
+				for (let i = 0; i < 20; i += 1) dag = { left: dag, right: dag };
+				root.dagBomb = dag;
+
+				const redacted = redactValue(root, { identityMode: "strict" });
+				const json = JSON.stringify(redacted);
+				assert.equal(typeof json, "string");
+				assert.ok(!json.includes("A".repeat(43)));
+				assert.ok(!json.includes("B".repeat(43)));
+				assert.ok(!json.includes("C".repeat(43)));
+				assert.ok(!json.includes("D".repeat(43)));
+				assert.ok(!json.includes("topsecret"));
+				assert.deepEqual(findLeakedSecrets(json), []);
+			},
+		),
+		pbtOptions("diagnostics/redact/p3-hostile-graphs", { runs: 200 }),
+	);
+});
+
+test("P4: idempotence for redactValue and redactDiagnosticBundle", () => {
+	fc.assert(
+		fc.property(secretArb, safeUserSegment, (secret, user) => {
+			const input = {
+				err: new Error(`fail ${secret.raw} at /Users/${user}/app`),
+				headers: {
+					Authorization: secret.raw,
+					"Set-Cookie": [`pupa_session=${secret.needle}; HttpOnly`],
+					"X-Trace-Id": "trc_1234567890abcdef",
+				},
+				token: "inv_1234567890abcdef",
+				email: `${user}@example.org`,
+				displayName: user,
+			};
+			const once = redactValue(input, { identityMode: "strict" });
+			const twice = redactValue(once, { identityMode: "strict" });
+			assert.equal(JSON.stringify(once), JSON.stringify(twice));
+		}),
+		pbtOptions("diagnostics/redact/p4-idempotence", { runs: 250 }),
+	);
+});
+
+test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each", () => {
+	const vectors = [
+		`Bearer ${"A".repeat(65_536)}!`,
+		`{"authorization":"${"\\".repeat(32_768)}`,
+		`-----BEGIN PRIVATE KEY-----${"X".repeat(65_536)}`,
+		`postgres://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
+		`/Users/${"u".repeat(65_536)}`,
+		`?key=${"k".repeat(65_536)}&a=1`,
+		"%20".repeat(20_000),
+	];
+
+	for (let i = 0; i < vectors.length; i += 1) {
+		const vector = vectors[i] ?? "";
+		const t0 = performance.now();
+		const out = scrubText(vector, { identityMode: "strict" });
+		const elapsedMs = performance.now() - t0;
+		assert.equal(typeof out, "string");
+		assert.ok(
+			elapsedMs < 10,
+			`ReDoS vector #${i} (${vector.length} chars) took ${elapsedMs.toFixed(2)}ms`,
+		);
+	}
+});
+
+test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {
+	fc.assert(
+		fc.property(secretArb, (secret) => {
+			let dagBomb: Record<string, unknown> = { secret: secret.raw };
+			for (let i = 0; i < 18; i += 1) {
+				dagBomb = { left: dagBomb, right: dagBomb };
+			}
+
+			const cyclicErr = new Error(`boom ${secret.raw}`);
+			(cyclicErr as unknown as { cause: unknown }).cause = cyclicErr;
+
+			const events: DiagnosticEventRecord[] = Array.from(
+				{ length: 256 },
+				(_, idx) => ({
+					at: "2026-12-11T08:00:00.000Z",
+					monoMs: 1_000 + idx,
+					level: idx % 64 === 0 ? "error" : "info",
+					domain: "http",
+					event: idx % 64 === 0 ? "api.failed" : "api.tick",
+					fields: {
+						idx,
+						secret: idx % 17 === 0 ? secret.raw : "safe",
+						nested: { a: { b: { c: idx } } },
+					},
+				}),
+			);
+
+			const raw: DiagnosticBundle = {
+				schemaVersion: "1.0",
+				generatedAt: "2026-12-11T08:05:00.000Z",
+				redactionVersion: "pupa.redacted.v1",
+				surface: "web",
+				runtime: {
+					appVersion: "0.1.6",
+					contractWeb: "2.1.0",
+					contractMachine: "2.0.0",
+					os: "macOS 15.2",
+					engine: "Chrome 158",
+					mode: "shared",
+				},
+				causal: {
+					traceId: newId.trace(),
+					requestId: newId.request(),
+				},
+				fault: {
+					kind: "http",
+					visibility: "ui-visible",
+					faultClass: "system",
+					route: "/api/sync",
+					method: "POST",
+					httpStatus: 503,
+					code: "internal",
+					surfaceMessage: `failed ${secret.raw}`,
+					primarySlice: "http",
+					error: cyclicErr,
+				},
+				slices: {
+					hostile_bomb: { bomb: dagBomb },
+					http: { status: 503, detail: secret.raw },
+				},
+				ringStats: {
+					alertCapacity: 64,
+					routineCapacity: 192,
+					totalRecorded: 256,
+					droppedByOverflow: 0,
+					collapsedByRateLimit: 0,
+				},
+				events,
+			};
+
+			const redacted = redactDiagnosticBundle(raw, { identityMode: "strict" });
+			assert.equal(Array.isArray(redacted.events), true);
+			assert.equal(redacted.events.length, 256);
+			assert.equal(typeof redacted.slices, "object");
+			assert.equal(Array.isArray(redacted.slices), false);
+			assert.equal(typeof redacted.slices.hostile_bomb, "object");
+			assert.equal(typeof redacted.slices.http, "object");
+			assert.equal(redacted.fault.kind, "http");
+			assert.equal(redacted.causal.traceId, raw.causal.traceId);
+
+			const twice = redactDiagnosticBundle(redacted, {
+				identityMode: "strict",
+			});
+			assert.equal(JSON.stringify(redacted), JSON.stringify(twice));
+
+			const json = encodeCanonicalJson(redacted);
+			assert.ok(!json.includes(secret.needle));
+			assert.deepEqual(findLeakedSecrets(json), []);
+
+			const text = encodeClipboardMarkdownKv16KB(redacted);
+			assert.ok(formatTextUtf8Bytes(text) <= 16_384);
+			assert.ok(!text.includes(secret.needle));
+			assert.deepEqual(findLeakedSecrets(text), []);
+		}),
+		pbtOptions("diagnostics/redact/p6-bundle-structure-preserving", {
+			runs: 40,
+		}),
+	);
+});
