@@ -58,6 +58,13 @@ after(() => {
 });
 const cursorEnv = { env: { PATH: fakeCursorDir } };
 const emptyPathEnv = { env: { PATH: "" } };
+const fakeAgyDir = mkdtempSync(join(tmp, "pupa-probe-agy-"));
+writeFileSync(join(fakeAgyDir, "agy"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+chmodSync(join(fakeAgyDir, "agy"), 0o755);
+after(() => {
+	rmSync(fakeAgyDir, { recursive: true, force: true });
+});
+const agyEnv = { env: { PATH: fakeAgyDir } };
 
 test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are reported separately", async () => {
 	const { run, calls } = scripted({
@@ -353,7 +360,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		ready.run,
-		emptyPathEnv,
+		agyEnv,
 	);
 	assert.deepEqual(programs.antigravity, {
 		installed: true,
@@ -379,7 +386,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const loggedOut = await probePrograms(
 		new AbortController().signal,
 		signedOut.run,
-		emptyPathEnv,
+		agyEnv,
 	);
 	assert.equal(loggedOut.antigravity.installed, true);
 	assert.equal(loggedOut.antigravity.loggedIn, false);
@@ -401,7 +408,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const key = await probePrograms(
 		new AbortController().signal,
 		unsetKey.run,
-		emptyPathEnv,
+		agyEnv,
 	);
 	assert.equal(key.antigravity.problem, "logged-out");
 	assert.equal((key.antigravity.hint ?? "").includes("GEMINI_API_KEY"), false);
@@ -416,7 +423,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const unknown = await probePrograms(
 		new AbortController().signal,
 		empty.run,
-		emptyPathEnv,
+		agyEnv,
 	);
 	assert.equal(unknown.antigravity.installed, true);
 	assert.equal(unknown.antigravity.loggedIn, false);
@@ -455,7 +462,7 @@ test("Please sign in stays unknown for Codex and logs Antigravity out", async ()
 	const programs = await probePrograms(
 		new AbortController().signal,
 		run,
-		cursorEnv,
+		agyEnv,
 	);
 	assert.equal(programs.codex.problem, "login-unknown");
 	assert.equal(programs.antigravity.problem, "logged-out");
