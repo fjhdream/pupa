@@ -1,7 +1,6 @@
 import type {
 	DiagnosticBundle,
 	DiagnosticEventRecord,
-	DiagnosticFault,
 	Redacted,
 	RedactionPolicy,
 } from "./types.ts";
@@ -10,40 +9,21 @@ export { formatTextUtf8Bytes, truncateUtf8 } from "./utf8.ts";
 
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
 const defaultPolicy: RedactionPolicy = { identityMode: "strict" };
+const freeze = Object.freeze;
 
-const FORBIDDEN_KEYS = /* @__PURE__ */ new Set([
-	"__proto__",
-	"constructor",
-	"prototype",
-]);
-const SENSITIVE_KEY_RE =
-	/(?:^|[_-])(?:(?:proxy[_-]?)?authorization|(?:set[_-]?)?cookie|pass(?:word|wd)?|pwd|(?:client[_-]?)?secret|(?:(?:access|refresh|id|x[_-]?pupa[_-]?ctl|x[_-]?amz[_-]?security|aws[_-]?session)[_-]?)?token|(?:api|private)[_-]?key|apikey|(?:setup|entry)[_-]?(?:code|key)|database[_-]?url|connection[_-]?string|credentials?|x[_-]?api[_-]?key|x[_-]?amz[_-]?(?:signature|credential)|aws[_-]?secret[_-]?access[_-]?key)$/i;
-const STRICT_ID_KEYS = /* @__PURE__ */ new Set([
-	"displayname",
-	"username",
-	"hostname",
-]);
-const ALLOW_META_KEYS = /* @__PURE__ */ new Set([
-	"tokencount",
-	"maxtokens",
-	"hastoken",
-	"tokenrejected",
-	"sessionstate",
-	"sessionmode",
-	"sessionexpired",
-	"secretscount",
-]);
-const HEADER_NAMES = /* @__PURE__ */ new Set([
-	"authorization",
-	"proxy-authorization",
-	"cookie",
-	"set-cookie",
-	"x-api-key",
-	"x-pupa-ctl-token",
-	"x-amz-security-token",
-	"x-amz-signature",
-	"x-amz-credential",
-]);
+const isForbidden = (k: string): boolean =>
+	k === "__proto__" || k === "constructor" || k === "prototype";
+
+const HDR_P =
+	"(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential))";
+const FLD_P = `${HDR_P}|pass(?:word|wd)|secret|(?:(?:access|refresh)_)?token|api_?key|(?:setup|entry)_?(?:code|key)|database_?url|aws_secret_access_key`;
+const HDR_EXACT_RE = new RegExp(`^(?:${HDR_P})$`, "i");
+const SENSITIVE_KEY_RE = new RegExp(
+	`(?:^|[_-])(?:${`${FLD_P}|pass|pwd|client_secret|(?:id|aws_session)_token|private_key|connection_string|credentials?`.replace(/[-_]\??/g, "[_-]?")})$`,
+	"i",
+);
+const ALLOW_META_RE =
+	/^(?:(?:token|secrets)count|maxtokens|hastoken|tokenrejected|session(?:state|mode|expired))$/;
 
 const PUPA_TOKEN_EXACT_RE = /^(?:pss|pek|pmt|inv)_[A-Za-z0-9_-]{8,}$/;
 const PUPA_TOKEN_RE =
@@ -58,16 +38,22 @@ const AUTH_SCHEME_RE =
 	/\b(Bearer|Basic|Digest|Token)(?:[ \t]+|%20)([A-Za-z0-9._~+/=-]{6,})/gi;
 const AWS4_RE =
 	/\bAWS4-HMAC-SHA256\s+Credential=[^,\r\n]+,\s*SignedHeaders=[^,\r\n]+,\s*Signature=[0-9a-fA-F]{16,}/gi;
-const HEADER_LINE_RE =
-	/((?:^|[\r\n])[ \t]*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential))))[ \t]*:[ \t]*[^\r\n]*/gi;
-const JSON_FIELD_RE =
-	/((?<!\\)"(?:(?:proxy-)?authorization|(?:set-)?cookie|pass(?:word|wd)|secret|(?:(?:access|refresh)_)?token|api_?key|setup_?code|entry_?key|database_?url|x-(?:pupa-ctl-token|api-key|amz-(?:security-token|signature|credential))|aws_secret_access_key)"[ \t]*:[ \t]*")([^"\\]{0,512}(?:\\.[^"\\]{0,512}){0,16})(")/gi;
-const JSON_ESC_FIELD_RE =
-	/(\\"(?:(?:proxy-)?authorization|(?:set-)?cookie|pass(?:word|wd)|secret|(?:(?:access|refresh)_)?token|api_?key|setup_?code|entry_?key|database_?url|x-(?:pupa-ctl-token|api-key|amz-(?:security-token|signature|credential))|aws_secret_access_key)\\"[ \t]*:[ \t]*\\")([^"\\]{0,512}(?:\\[^"][^"\\]{0,512}){0,16})(\\")/gi;
-const JSON_HDR_ENTRY_RE =
-	/((?<!\\)"name"[ \t]*:[ \t]*"(?:(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential)))"[ \t]*,[ \t]*"value"[ \t]*:[ \t]*")([^"\\]{0,512}(?:\\.[^"\\]{0,512}){0,16})(")/gi;
-const JSON_ESC_HDR_ENTRY_RE =
-	/(\\"name\\"[ \t]*:[ \t]*\\"(?:(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential)))\\"[ \t]*,[ \t]*\\"value\\"[ \t]*:[ \t]*\\")([^"\\]{0,512}(?:\\[^"][^"\\]{0,512}){0,16})(\\")/gi;
+const HEADER_LINE_RE = new RegExp(
+	`((?:^|[\\r\\n])[ \\t]*(?:${HDR_P}))[ \\t]*:[ \\t]*[^\\r\\n]*`,
+	"gi",
+);
+const JSON_SCRUB_RES = ["", "\\\\"].flatMap((e) => {
+	const q = `${e || "(?<!\\\\)"}"`;
+	const qe = `${e}"`;
+	const v = `([^"\\\\]{0,512}(?:\\\\${e ? '[^"]' : "."}[^"\\\\]{0,512}){0,16})`;
+	return [
+		new RegExp(
+			`(${q}name${qe}[ \\t]*:[ \\t]*${qe}(?:${HDR_P})${qe}[ \\t]*,[ \\t]*${qe}value${qe}[ \\t]*:[ \\t]*${qe})${v}(${qe})`,
+			"gi",
+		),
+		new RegExp(`(${q}(?:${FLD_P})${qe}[ \\t]*:[ \\t]*${qe})${v}(${qe})`, "gi"),
+	];
+});
 const GH_PAT_RE =
 	/(?<![A-Za-z0-9_-])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g;
 const PROVIDER_KEY_RE =
@@ -98,14 +84,37 @@ const isPlaceholder = (raw: string): boolean => {
 	return u === "[REDACTED]" || u.startsWith("[REDACTED_") || raw === "…";
 };
 
-const decodeBase64Utf8 = (b64: string): string => {
-	const std = b64.replace(/-/g, "+").replace(/_/g, "/");
-	const bin = atob(
-		std.length % 4 === 0 ? std : std + "=".repeat(4 - (std.length % 4)),
+const SECRET_RULES: readonly (readonly [RegExp, string])[] = [
+	[PEM_RE, "[REDACTED_PRIVATE_KEY]"],
+	[PEM_HEAD_RE, "[REDACTED_PRIVATE_KEY]"],
+	[AWS4_RE, "AWS4-HMAC-SHA256 [REDACTED]"],
+	[HEADER_LINE_RE, "$1: [REDACTED]"],
+	...JSON_SCRUB_RES.map((re): readonly [RegExp, string] => [
+		re,
+		"$1[REDACTED]$3",
+	]),
+	[URL_CRED_RE, "$1[REDACTED]:[REDACTED]@"],
+	[QUERY_SECRET_RE, "$1[REDACTED]"],
+	[PUPA_SESSION_RE, "$1[REDACTED]"],
+	[PUPA_ENTRY_RE, "$1[REDACTED]"],
+];
+
+const TOKEN_RULES: readonly (readonly [RegExp, string])[] = [
+	[PUPA_TOKEN_RE, "[REDACTED_TOKEN]"],
+	[GH_PAT_RE, "[REDACTED_GH_TOKEN]"],
+	[PROVIDER_KEY_RE, "[REDACTED_API_KEY]"],
+	[AWS_KEY_RE, "[REDACTED_AWS_KEY]"],
+	[JWT_RE, "[REDACTED_JWT]"],
+];
+
+const scrubSecretPatterns = (input: string): string => {
+	let out = input;
+	for (const [re, rep] of SECRET_RULES) out = out.replace(re, rep);
+	out = out.replace(AUTH_SCHEME_RE, (full, scheme: string, token: string) =>
+		isLikelyAuth(scheme, token) ? `${scheme} [REDACTED]` : full,
 	);
-	const bytes = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-	return textDecoder.decode(bytes);
+	for (const [re, rep] of TOKEN_RULES) out = out.replace(re, rep);
+	return out;
 };
 
 export const findLeakedSecrets = (text: string): string[] => {
@@ -143,51 +152,31 @@ export const findLeakedSecrets = (text: string): string[] => {
 	return leaks;
 };
 
-const hasDecodedSecret = (decoded: string): boolean => {
-	if (decoded.length < 8) return false;
-	if (findLeakedSecrets(decoded).length > 0) return true;
-	for (const m of decoded.matchAll(JSON_FIELD_RE)) {
-		if (!isPlaceholder(m[2] ?? "")) return true;
-	}
-	return false;
+const hasDecodedSecret = (decoded: string): boolean =>
+	decoded.length >= 8 && scrubSecretPatterns(decoded) !== decoded;
+
+const decodeBase64Utf8 = (b64: string): string => {
+	const std = b64.replace(/-/g, "+").replace(/_/g, "/");
+	const bin = atob(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
+	return textDecoder.decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
 
 const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 	let out = input;
-
 	if (policy.extraLiteralSecrets !== undefined) {
-		for (const secret of policy.extraLiteralSecrets) {
-			if (secret.length >= 4) out = out.split(secret).join("[REDACTED_SECRET]");
+		for (const s of policy.extraLiteralSecrets) {
+			if (s.length >= 4) out = out.replaceAll(s, "[REDACTED_SECRET]");
 		}
 	}
-	if (policy.workspaceRoots !== undefined && policy.workspaceRoots.length > 0) {
-		const sorted = [...policy.workspaceRoots]
+	if (policy.workspaceRoots?.length) {
+		for (const root of [...policy.workspaceRoots]
 			.filter((r) => r.length > 1)
-			.sort((a, b) => b.length - a.length);
-		for (const root of sorted) out = out.split(root).join("<workspace>");
+			.sort((a, b) => b.length - a.length)) {
+			out = out.replaceAll(root, "<workspace>");
+		}
 	}
 
-	out = out
-		.replace(PEM_RE, "[REDACTED_PRIVATE_KEY]")
-		.replace(PEM_HEAD_RE, "[REDACTED_PRIVATE_KEY]")
-		.replace(AWS4_RE, "AWS4-HMAC-SHA256 [REDACTED]")
-		.replace(HEADER_LINE_RE, "$1: [REDACTED]")
-		.replace(JSON_HDR_ENTRY_RE, "$1[REDACTED]$3")
-		.replace(JSON_ESC_HDR_ENTRY_RE, "$1[REDACTED]$3")
-		.replace(JSON_FIELD_RE, "$1[REDACTED]$3")
-		.replace(JSON_ESC_FIELD_RE, "$1[REDACTED]$3")
-		.replace(URL_CRED_RE, "$1[REDACTED]:[REDACTED]@")
-		.replace(QUERY_SECRET_RE, "$1[REDACTED]")
-		.replace(PUPA_SESSION_RE, "$1[REDACTED]")
-		.replace(PUPA_ENTRY_RE, "$1[REDACTED]")
-		.replace(AUTH_SCHEME_RE, (full, scheme: string, token: string) =>
-			isLikelyAuth(scheme, token) ? `${scheme} [REDACTED]` : full,
-		)
-		.replace(PUPA_TOKEN_RE, "[REDACTED_TOKEN]")
-		.replace(GH_PAT_RE, "[REDACTED_GH_TOKEN]")
-		.replace(PROVIDER_KEY_RE, "[REDACTED_API_KEY]")
-		.replace(AWS_KEY_RE, "[REDACTED_AWS_KEY]")
-		.replace(JWT_RE, "[REDACTED_JWT]");
+	out = scrubSecretPatterns(out);
 
 	if (out.includes("%")) {
 		out = out.replace(PCT_SPAN_RE, (span) => {
@@ -195,8 +184,7 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 				span.length <= 2048
 					? span
 					: `${span.slice(0, 1024)} ${span.slice(-1024)}`;
-			for (let pass = 0; pass < 2; pass += 1) {
-				if (!cur.includes("%")) break;
+			for (let pass = 0; pass < 2 && cur.includes("%"); pass += 1) {
 				let next: string;
 				try {
 					next = decodeURIComponent(cur);
@@ -218,12 +206,11 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 		try {
 			const decoded = decodeBase64Utf8(span);
 			if (hasDecodedSecret(decoded)) return "[REDACTED_BASE64_SECRET]";
-			if (decoded.includes("%")) {
-				try {
-					if (hasDecodedSecret(decodeURIComponent(decoded))) {
-						return "[REDACTED_BASE64_SECRET]";
-					}
-				} catch {}
+			if (
+				decoded.includes("%") &&
+				hasDecodedSecret(decodeURIComponent(decoded))
+			) {
+				return "[REDACTED_BASE64_SECRET]";
 			}
 		} catch {}
 		return span;
@@ -239,65 +226,34 @@ export const scrubText = (
 	input: string,
 	policy: RedactionPolicy = defaultPolicy,
 ): string => {
-	const maxChars = policy.maxStringChars ?? 8192;
-	if (!Number.isFinite(maxChars)) return scrubStringCore(input, policy);
-	if (input.length <= maxChars * 4) {
+	const max = policy.maxStringChars ?? 8192;
+	if (!Number.isFinite(max)) return scrubStringCore(input, policy);
+	const head = Math.floor(max * 0.7);
+	if (input.length <= max * 4) {
 		const s = scrubStringCore(input, policy);
-		if (s.length <= maxChars) return s;
-		const head = Math.floor(maxChars * 0.7);
-		const tail = Math.max(0, maxChars - head - 32);
-		return `${s.slice(0, head)}...[TRUNCATED ${s.length - maxChars} chars]...${s.slice(-tail)}`;
+		if (s.length <= max) return s;
+		const tail = Math.max(0, max - head - 32);
+		return `${s.slice(0, head)}...[TRUNCATED ${s.length - max} chars]...${tail > 0 ? s.slice(-tail) : ""}`;
 	}
-	const sliceLen = maxChars * 2;
-	const headS = scrubStringCore(input.slice(0, sliceLen), policy);
-	const tailS = scrubStringCore(input.slice(-sliceLen), policy);
-	const head = Math.floor(maxChars * 0.7);
-	const tail = Math.max(0, maxChars - head - 40);
-	return `${headS.slice(0, head)}...[TRUNCATED_OVERSIZE ${input.length} chars]...${tailS.slice(-tail)}`;
+	const h = scrubStringCore(input.slice(0, max * 2), policy);
+	const t = scrubStringCore(input.slice(-max * 2), policy);
+	const tail = Math.max(0, max - head - 40);
+	return `${h.slice(0, head)}...[TRUNCATED_OVERSIZE ${input.length} chars]...${tail > 0 ? t.slice(-tail) : ""}`;
 };
 
 const normKey = (key: string): string =>
 	key.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const isSensitiveKey = (key: string): boolean =>
-	!ALLOW_META_KEYS.has(normKey(key)) && SENSITIVE_KEY_RE.test(key);
+	!ALLOW_META_RE.test(normKey(key)) && SENSITIVE_KEY_RE.test(key);
 
 const isIdentityKey = (key: string, policy: RedactionPolicy): boolean => {
 	const norm = normKey(key);
-	return policy.identityMode === "strict"
-		? STRICT_ID_KEYS.has(norm)
-		: norm === "hostname";
-};
-
-const redactSensitiveLeaf = (
-	value: unknown,
-	walk: (v: unknown, depth: number) => unknown,
-	depth: number,
-): unknown => {
-	if (typeof value === "string") {
-		if (value === "[REDACTED]" || value === "[REDACTED_TOKEN]") return value;
-		return PUPA_TOKEN_EXACT_RE.test(value) ? "[REDACTED_TOKEN]" : "[REDACTED]";
-	}
-	if (!Array.isArray(value)) return "[REDACTED]";
-	const limit = Math.min(value.length, 64);
-	const out: unknown[] = [];
-	for (let i = 0; i < limit; i += 1) {
-		let entry: unknown;
-		try {
-			entry = value[i];
-		} catch {
-			out.push("[UnreadableItem]");
-			continue;
-		}
-		out.push(
-			typeof entry === "string"
-				? redactSensitiveLeaf(entry, walk, depth + 1)
-				: walk(entry, depth + 1),
-		);
-	}
-	if (value.length > limit)
-		out.push(`[TRUNCATED ${value.length - limit} items]`);
-	return Object.freeze(out);
+	return (
+		norm === "hostname" ||
+		(policy.identityMode === "strict" &&
+			(norm === "displayname" || norm === "username"))
+	);
 };
 
 const redactWithBudget = (
@@ -309,29 +265,82 @@ const redactWithBudget = (
 	let nodes = 0;
 	const ancestors = new Set<object>();
 
+	const walkArray = (
+		arr: unknown[],
+		limit: number,
+		mapItem: (item: unknown) => unknown,
+	): readonly unknown[] => {
+		const cap = Math.min(arr.length, limit);
+		const out: unknown[] = [];
+		for (let i = 0; i < cap; i += 1) {
+			try {
+				out.push(mapItem(arr[i]));
+			} catch {
+				out.push("[UnreadableItem]");
+			}
+		}
+		if (arr.length > cap) out.push(`[TRUNCATED ${arr.length - cap} items]`);
+		return freeze(out);
+	};
+
+	const redactLeaf = (v: unknown, depth: number): unknown => {
+		if (typeof v === "string") {
+			return v === "[REDACTED]" || v === "[REDACTED_TOKEN]"
+				? v
+				: PUPA_TOKEN_EXACT_RE.test(v)
+					? "[REDACTED_TOKEN]"
+					: "[REDACTED]";
+		}
+		return Array.isArray(v)
+			? walkArray(v, 64, (e) =>
+					typeof e === "string" ? redactLeaf(e, depth + 1) : walk(e, depth + 1),
+				)
+			: "[REDACTED]";
+	};
+
 	const walkProp = (
 		key: string,
 		val: unknown,
 		depth: number,
 		forceSensitive: boolean,
-	): unknown => {
-		if (forceSensitive || isSensitiveKey(key)) {
-			return redactSensitiveLeaf(val, walk, depth + 1);
+	): unknown =>
+		forceSensitive || isSensitiveKey(key)
+			? redactLeaf(val, depth + 1)
+			: isIdentityKey(key, policy)
+				? "[REDACTED_IDENTITY]"
+				: walk(val, depth + 1);
+
+	const copyProps = (
+		src: Record<string, unknown>,
+		out: Record<string, unknown>,
+		keys: string[],
+		depth: number,
+		headerSens: boolean,
+		limit: number,
+	) => {
+		for (let i = 0; i < limit; i += 1) {
+			const k = keys[i];
+			if (k === undefined || Object.hasOwn(out, k) || isForbidden(k)) continue;
+			try {
+				out[k] = walkProp(
+					k,
+					src[k],
+					depth,
+					headerSens && k.toLowerCase() === "value",
+				);
+			} catch {
+				out[k] = "[UnreadableProperty]";
+			}
 		}
-		if (isIdentityKey(key, policy)) return "[REDACTED_IDENTITY]";
-		return walk(val, depth + 1);
 	};
 
 	const walk = (value: unknown, depth: number): unknown => {
-		nodes += 1;
-		if (nodes > maxNodes) return "[TRUNCATED_NODE_BUDGET]";
-		if (value === null || value === undefined) return value ?? null;
+		if (++nodes > maxNodes) return "[TRUNCATED_NODE_BUDGET]";
+		if (value === null || value === undefined) return null;
 		const t = typeof value;
 		if (t === "string") return scrubText(value as string, policy);
 		if (t === "boolean") return value;
-		if (t === "number") {
-			return Number.isFinite(value as number) ? value : String(value);
-		}
+		if (t === "number") return Number.isFinite(value) ? value : String(value);
 		if (t === "bigint") return `${String(value)}n`;
 		if (t === "symbol") return String(value);
 		if (t === "function") return "[Function]";
@@ -339,17 +348,18 @@ const redactWithBudget = (
 
 		const obj = value as object;
 		if (ancestors.has(obj)) return "[Circular]";
-		if (obj instanceof String) return scrubText(obj.valueOf(), policy);
-		if (obj instanceof Number) {
-			const n = obj.valueOf();
-			return Number.isFinite(n) ? n : String(n);
+		if (
+			obj instanceof String ||
+			obj instanceof Number ||
+			obj instanceof Boolean
+		) {
+			return walk(obj.valueOf(), depth);
 		}
-		if (obj instanceof Boolean) return obj.valueOf();
 		if (obj instanceof Date) {
 			return Number.isNaN(obj.getTime()) ? "[InvalidDate]" : obj.toISOString();
 		}
 		if (obj instanceof URL) return scrubText(obj.href, policy);
-		if (obj instanceof RegExp) return scrubText(obj.toString(), policy);
+		if (obj instanceof RegExp) return scrubText(String(obj), policy);
 		if (ArrayBuffer.isView(obj) || obj instanceof ArrayBuffer) {
 			return `[Binary ${obj.byteLength} bytes]`;
 		}
@@ -357,10 +367,11 @@ const redactWithBudget = (
 		ancestors.add(obj);
 		try {
 			if (obj instanceof Error) {
-				const out: Record<string, unknown> = Object.create(null);
 				const rec = obj as unknown as Record<string, unknown>;
-				out.name = scrubText(String(obj.name ?? "Error"), policy);
-				out.message = scrubText(String(obj.message ?? ""), policy);
+				const out: Record<string, unknown> = {
+					name: scrubText(String(obj.name ?? "Error"), policy),
+					message: scrubText(String(obj.message ?? ""), policy),
+				};
 				if (typeof obj.stack === "string") {
 					out.stack = scrubText(obj.stack, policy);
 				}
@@ -368,74 +379,53 @@ const redactWithBudget = (
 				if ("cause" in obj && rec.cause !== undefined) {
 					out.cause = walk(rec.cause, depth + 1);
 				}
-				let keys: string[] = [];
 				try {
-					keys = Object.keys(obj);
-				} catch {
-					return Object.freeze({ ...out });
-				}
-				for (const key of keys) {
-					if (key in out || FORBIDDEN_KEYS.has(key)) continue;
-					try {
-						out[key] = walkProp(key, rec[key], depth, false);
-					} catch {
-						out[key] = "[UnreadableProperty]";
-					}
-				}
-				return Object.freeze({ ...out });
+					const keys = Object.keys(obj);
+					copyProps(rec, out, keys, depth, false, keys.length);
+				} catch {}
+				return freeze(out);
 			}
 
 			if (Array.isArray(obj)) {
 				if (
 					obj.length === 2 &&
 					typeof obj[0] === "string" &&
-					HEADER_NAMES.has(obj[0].toLowerCase())
+					HDR_EXACT_RE.test(obj[0])
 				) {
-					return Object.freeze([obj[0], "[REDACTED]"]);
+					return freeze([obj[0], "[REDACTED]"]);
 				}
-				const out: unknown[] = [];
-				const limit = Math.min(obj.length, 256);
-				for (let i = 0; i < limit; i += 1) {
-					try {
-						out.push(walk(obj[i], depth + 1));
-					} catch {
-						out.push("[UnreadableItem]");
-					}
-				}
-				if (obj.length > limit) {
-					out.push(`[TRUNCATED ${obj.length - limit} items]`);
-				}
-				return Object.freeze(out);
+				return walkArray(obj, 256, (e) => walk(e, depth + 1));
 			}
 
 			if (obj instanceof Map) {
 				const out: Record<string, unknown> = {};
-				let count = 0;
-				for (const [k, v] of obj.entries()) {
-					if (count >= 128) {
-						out.__truncated__ = `[TRUNCATED ${obj.size - count} entries]`;
+				let n = 0;
+				for (const [k, v] of obj) {
+					if (n >= 128) {
+						out.__truncated__ = `[TRUNCATED ${obj.size - n} entries]`;
 						break;
 					}
-					const keyStr = scrubText(String(k), policy);
-					if (FORBIDDEN_KEYS.has(keyStr)) continue;
-					out[keyStr] = walkProp(keyStr, v, depth, false);
-					count += 1;
+					const ks = scrubText(String(k), policy);
+					if (!isForbidden(ks)) {
+						out[ks] = walkProp(ks, v, depth, false);
+						n += 1;
+					}
 				}
-				return Object.freeze(out);
+				return freeze(out);
 			}
 
 			if (obj instanceof Set) {
 				const out: unknown[] = [];
-				let count = 0;
-				for (const v of obj.values()) {
-					if (count >= 128) {
-						out.push(`[TRUNCATED ${obj.size - count} items]`);
+				let n = 0;
+				for (const v of obj) {
+					if (n >= 128) {
+						out.push(`[TRUNCATED ${obj.size - n} items]`);
 						break;
 					}
 					out.push(walk(v, depth + 1));
-					count += 1;
+					n += 1;
 				}
-				return Object.freeze(out);
+				return freeze(out);
 			}
 
 			let keys: string[];
@@ -444,36 +434,17 @@ const redactWithBudget = (
 			} catch {
 				return "[UnreadableObject]";
 			}
-
-			let headerSensitive = false;
+			const rec = obj as Record<string, unknown>;
+			let headerSens = false;
 			try {
-				const maybeName = (obj as Record<string, unknown>).name;
-				if (
-					typeof maybeName === "string" &&
-					HEADER_NAMES.has(maybeName.toLowerCase())
-				) {
-					headerSensitive = true;
-				}
+				headerSens =
+					typeof rec.name === "string" && HDR_EXACT_RE.test(rec.name);
 			} catch {}
-
 			const out: Record<string, unknown> = {};
 			const limit = Math.min(keys.length, 256);
-			for (let i = 0; i < limit; i += 1) {
-				const key = keys[i];
-				if (key === undefined || FORBIDDEN_KEYS.has(key)) continue;
-				try {
-					out[key] = walkProp(
-						key,
-						(obj as Record<string, unknown>)[key],
-						depth,
-						headerSensitive && key.toLowerCase() === "value",
-					);
-				} catch {
-					out[key] = "[UnreadableProperty]";
-				}
-			}
+			copyProps(rec, out, keys, depth, headerSens, limit);
 			if (keys.length > limit) out.__truncated_keys__ = keys.length - limit;
-			return Object.freeze(out);
+			return freeze(out);
 		} finally {
 			ancestors.delete(obj);
 		}
@@ -492,119 +463,74 @@ const redactRecordSection = (
 	policy: RedactionPolicy,
 	nodeCap: number,
 ): Readonly<Record<string, unknown>> => {
-	const redacted = redactWithBudget(record, policy, nodeCap);
-	if (
-		redacted !== null &&
-		typeof redacted === "object" &&
-		!Array.isArray(redacted)
-	) {
-		return redacted as Readonly<Record<string, unknown>>;
-	}
-	return Object.freeze({ value: redacted });
+	const r = redactWithBudget(record, policy, nodeCap);
+	return r !== null && typeof r === "object" && !Array.isArray(r)
+		? (r as Readonly<Record<string, unknown>>)
+		: freeze({ value: r });
 };
 
 const scrubFlat = <T extends Record<string, unknown>>(
 	obj: T,
 	policy: RedactionPolicy,
+	errorCap?: number,
 ): T => {
 	const out: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(obj)) {
-		if (v === undefined || FORBIDDEN_KEYS.has(k)) continue;
-		if (typeof v === "string") out[k] = scrubText(v, policy);
-		else if (typeof v === "number") {
-			if (Number.isFinite(v)) out[k] = v;
-		} else out[k] = v;
+		if (v === undefined || isForbidden(k)) continue;
+		if (errorCap !== undefined && k === "error") {
+			out[k] = redactWithBudget(v, policy, errorCap);
+		} else if (typeof v === "string") {
+			out[k] = scrubText(v, policy);
+		} else if (typeof v !== "number" || Number.isFinite(v)) {
+			out[k] = v;
+		}
 	}
-	return Object.freeze(out) as T;
+	return freeze(out) as T;
 };
-
-const redactFault = (
-	fault: DiagnosticFault,
-	policy: RedactionPolicy,
-	errorNodeCap: number,
-): DiagnosticFault => {
-	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(fault)) {
-		if (v === undefined || FORBIDDEN_KEYS.has(k)) continue;
-		if (k === "error") out[k] = redactWithBudget(v, policy, errorNodeCap);
-		else if (typeof v === "string") out[k] = scrubText(v, policy);
-		else if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
-	}
-	return Object.freeze(out) as DiagnosticFault;
-};
-
-const redactEvent = (
-	ev: DiagnosticEventRecord,
-	policy: RedactionPolicy,
-	eventNodeCap: number,
-): DiagnosticEventRecord =>
-	Object.freeze({
-		at: scrubText(ev.at, policy),
-		monoMs: Number.isFinite(ev.monoMs) ? ev.monoMs : 0,
-		level: ev.level,
-		domain: scrubText(ev.domain, policy),
-		event: scrubText(ev.event, policy),
-		...(ev.traceId !== undefined
-			? {
-					traceId: scrubText(
-						ev.traceId,
-						policy,
-					) as DiagnosticEventRecord["traceId"],
-				}
-			: {}),
-		...(ev.repeatCount !== undefined && Number.isFinite(ev.repeatCount)
-			? { repeatCount: ev.repeatCount }
-			: {}),
-		fields: redactRecordSection(ev.fields, policy, eventNodeCap),
-	});
 
 export const redactDiagnosticBundle = (
 	raw: DiagnosticBundle,
 	policy: RedactionPolicy = defaultPolicy,
 ): Redacted<DiagnosticBundle> => {
-	const sliceNodeCap = Math.min(policy.maxNodes ?? 512, 512);
-	const eventNodeCap = Math.min(policy.maxNodes ?? 128, 128);
-	const errorNodeCap = Math.min(policy.maxNodes ?? 512, 512);
+	const cap = (n: number) => Math.min(policy.maxNodes ?? n, n);
+	const sliceCap = cap(512);
+	const eventCap = cap(128);
 
 	const slices: Record<string, Readonly<Record<string, unknown>>> = {};
-	const entries = Object.entries(raw.slices);
-	const sliceLimit = Math.min(entries.length, 64);
-	for (let i = 0; i < sliceLimit; i += 1) {
-		const pair = entries[i];
-		if (pair === undefined) continue;
-		const [name, data] = pair;
-		if (FORBIDDEN_KEYS.has(name)) continue;
+	for (const [name, data] of Object.entries(raw.slices).slice(0, 64)) {
+		if (isForbidden(name)) continue;
 		const safeName = scrubText(name, policy);
-		if (FORBIDDEN_KEYS.has(safeName)) continue;
-		slices[safeName] = redactRecordSection(data, policy, sliceNodeCap);
+		if (!isForbidden(safeName)) {
+			slices[safeName] = redactRecordSection(data, policy, sliceCap);
+		}
 	}
 
-	const redacted: DiagnosticBundle = {
-		schemaVersion: "1.0",
+	return freeze({
+		schemaVersion: "1.0" as const,
 		generatedAt: scrubText(raw.generatedAt, policy),
-		redactionVersion: "pupa.redacted.v1",
+		redactionVersion: "pupa.redacted.v1" as const,
 		surface: raw.surface,
 		runtime: scrubFlat(raw.runtime, policy),
 		causal: scrubFlat(raw.causal, policy),
-		fault: redactFault(raw.fault, policy, errorNodeCap),
-		slices: Object.freeze(slices),
-		ringStats: Object.freeze({ ...raw.ringStats }),
-		events: Object.freeze(
-			raw.events.map((ev) => redactEvent(ev, policy, eventNodeCap)),
+		fault: scrubFlat(raw.fault, policy, sliceCap),
+		slices: freeze(slices),
+		ringStats: freeze({ ...raw.ringStats }),
+		events: freeze(
+			raw.events.map(
+				(ev): DiagnosticEventRecord =>
+					freeze({
+						...scrubFlat(ev, policy),
+						monoMs: Number.isFinite(ev.monoMs) ? ev.monoMs : 0,
+						fields: redactRecordSection(ev.fields, policy, eventCap),
+					}),
+			),
 		),
 		...(raw.contributorErrors !== undefined
 			? {
-					contributorErrors: Object.freeze(
-						raw.contributorErrors.map((err) =>
-							Object.freeze({
-								id: scrubText(err.id, policy),
-								reason: scrubText(err.reason, policy),
-							}),
-						),
+					contributorErrors: freeze(
+						raw.contributorErrors.map((err) => scrubFlat(err, policy)),
 					),
 				}
 			: {}),
-	};
-
-	return Object.freeze(redacted) as Redacted<DiagnosticBundle>;
+	}) as Redacted<DiagnosticBundle>;
 };
