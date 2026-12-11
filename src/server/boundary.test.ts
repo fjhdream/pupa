@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { z } from "zod";
-import { newId } from "../../packages/contract/src/ids.ts";
+import { ApiError } from "../../packages/contract/src/errors.ts";
+import { newId, RequestId, TraceId } from "../../packages/contract/src/ids.ts";
 import {
 	MachineToken,
 	machineApi,
@@ -11,6 +12,9 @@ import { type AnyRoute, pathOf } from "../../packages/contract/src/route.ts";
 import {
 	contractHeader,
 	contractVersion,
+	requestIdHeader,
+	traceIdHeader,
+	traceIdQuery,
 } from "../../packages/contract/src/version.ts";
 import {
 	CreatedOrgInvite,
@@ -473,5 +477,86 @@ test("the log of an unhandled error names the path without its token", async (t)
 	);
 	assert.equal(unhandled.length, 1);
 	assert.equal(unhandled[0]?.path, "/api/invites/inv_…");
+	assert.equal(TraceId.safeParse(unhandled[0]?.traceId).success, true);
+	assert.equal(RequestId.safeParse(unhandled[0]?.requestId).success, true);
 	assert.ok(!JSON.stringify(pupa.logged).includes(token));
+});
+
+test("every API response carries trace and request headers, rejects invalid trace input, and correlates unhandled errors", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+
+	const validTrace = TraceId.parse("trc_boundary_ok_001");
+	const sseTrace = TraceId.parse("trc_boundary_sse_02");
+	const okRes = await ana.client.get(paths.deliveries, {
+		[traceIdHeader]: validTrace,
+	});
+	assert.equal(okRes.status, 200);
+	assert.equal(okRes.headers.get(traceIdHeader), validTrace);
+	assert.equal(
+		RequestId.safeParse(okRes.headers.get(requestIdHeader)).success,
+		true,
+	);
+
+	const sseRes = await ana.client.get(
+		`${paths.events(delivery.id)}?${traceIdQuery}=${sseTrace}`,
+	);
+	t.after(() => sseRes.body?.cancel());
+	assert.equal(sseRes.status, 200);
+	assert.equal(sseRes.headers.get(traceIdHeader), sseTrace);
+	assert.equal(
+		RequestId.safeParse(sseRes.headers.get(requestIdHeader)).success,
+		true,
+	);
+
+	const badHeaderRes = await ana.client.get(paths.deliveries, {
+		[traceIdHeader]: "bad trace value!",
+	});
+	assert.equal(badHeaderRes.status, 200);
+	const replacedTrace = badHeaderRes.headers.get(traceIdHeader);
+	assert.equal(TraceId.safeParse(replacedTrace).success, true);
+	assert.notEqual(replacedTrace, "bad trace value!");
+
+	const guardRejected = await ana.client.get(paths.deliveries, {
+		origin: "https://evil.example",
+		[traceIdHeader]: validTrace,
+	});
+	assert.equal(guardRejected.status, 403);
+	assert.equal(guardRejected.headers.get(traceIdHeader), validTrace);
+	const guardBody = ApiError.parse(await json(guardRejected));
+	assert.equal(guardBody.error.code, "forbidden_origin");
+	assert.equal(guardBody.error.traceId, validTrace);
+	assert.equal(
+		guardBody.error.requestId,
+		guardRejected.headers.get(requestIdHeader),
+	);
+
+	const outdated = await pupa.app.request(paths.session, {
+		headers: { [traceIdHeader]: validTrace },
+	});
+	assert.equal(outdated.status, 426);
+	assert.equal(outdated.headers.get(traceIdHeader), validTrace);
+	const outdatedBody = ApiError.parse(await json(outdated));
+	assert.equal(outdatedBody.error.traceId, validTrace);
+
+	await pupa.close();
+	const boomTrace = TraceId.parse("trc_boundary_err_03");
+	const boomRes = await ana.client.get(paths.deliveries, {
+		[traceIdHeader]: boomTrace,
+	});
+	assert.equal(boomRes.status, 500);
+	assert.equal(boomRes.headers.get(traceIdHeader), boomTrace);
+	const boomReqId = boomRes.headers.get(requestIdHeader);
+	assert.equal(RequestId.safeParse(boomReqId).success, true);
+	const boomBody = ApiError.parse(await json(boomRes));
+	assert.equal(boomBody.error.traceId, boomTrace);
+	assert.equal(boomBody.error.requestId, boomReqId);
+
+	const unhandled = pupa.logged.find(
+		(entry) => entry.event === "http.unhandled" && entry.traceId === boomTrace,
+	);
+	assert.ok(unhandled !== undefined);
+	assert.equal(unhandled.requestId, boomReqId);
 });

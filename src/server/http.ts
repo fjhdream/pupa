@@ -7,6 +7,12 @@ import type {
 	ApiErrorCode,
 } from "../../packages/contract/src/errors.ts";
 import type { AnyRoute } from "../../packages/contract/src/route.ts";
+import {
+	requestIdHeader,
+	traceIdHeader,
+} from "../../packages/contract/src/version.ts";
+import { currentTraceContext } from "../runtime/diagnostics/index.ts";
+import type { Logger } from "../runtime/log.ts";
 import type { Rejection } from "./modules/rooms/index.ts";
 
 export const fail = (
@@ -14,7 +20,25 @@ export const fail = (
 	status: ContentfulStatusCode,
 	code: ApiErrorCode,
 	message: string,
-) => c.json({ error: { code, message } } satisfies ApiError, status);
+) => {
+	const trace = currentTraceContext(c.req.raw);
+	if (trace !== undefined) {
+		c.header(traceIdHeader, trace.traceId);
+		c.header(requestIdHeader, trace.requestId);
+	}
+	return c.json(
+		{
+			error: {
+				code,
+				message,
+				...(trace === undefined
+					? {}
+					: { traceId: trace.traceId, requestId: trace.requestId }),
+			},
+		} satisfies ApiError,
+		status,
+	);
+};
 
 export const notFound = (c: Context) =>
 	fail(c, 404, "not_found", `Nothing is at ${c.req.method} ${c.req.path}.`);
@@ -303,6 +327,8 @@ export const createStreamSlots = <Holder extends string>({
 	};
 };
 
+export type StreamAbortReason = "backpressure" | "heartbeat" | "closing";
+
 export const streamFrames = async (
 	c: Context,
 	{
@@ -310,11 +336,15 @@ export const streamFrames = async (
 		heartbeatMs,
 		alive,
 		release = () => {},
+		onAbortReason,
+		log,
 	}: {
 		closing: AbortSignal;
 		heartbeatMs: number;
 		alive: () => boolean | Promise<boolean>;
 		release?: () => void;
+		onAbortReason?: (reason: StreamAbortReason) => void;
+		log?: Logger;
 	},
 	open: (control: StreamControl) => Feed | Promise<Feed>,
 ) => {
@@ -322,21 +352,36 @@ export const streamFrames = async (
 	let behind = 0;
 	let ending = false;
 	let aborted = closing.aborted;
+	let abortReported = false;
 	let wake = () => {};
 	let abortStream: (() => void) | undefined;
+	const reportAbort = (reason: StreamAbortReason) => {
+		if (abortReported) return;
+		abortReported = true;
+		onAbortReason?.(reason);
+		if (log !== undefined) {
+			const level = reason === "backpressure" ? "warn" : "info";
+			log[level]("stream.aborted", { reason, behind });
+		}
+	};
 	const abort = () => {
 		aborted = true;
 		abortStream?.();
 		wake();
 	};
-	closing.addEventListener("abort", abort, { once: true });
+	const abortWith = (reason: StreamAbortReason) => {
+		reportAbort(reason);
+		abort();
+	};
+	const onClosingAbort = () => abortWith("closing");
+	closing.addEventListener("abort", onClosingAbort, { once: true });
 	let feed: Feed;
 	try {
 		feed = await open({
 			push: (frame) => {
 				queue.push(frame);
 				behind += 1;
-				if (behind > maxFramesBehind) abort();
+				if (behind > maxFramesBehind) abortWith("backpressure");
 				else wake();
 			},
 			end: () => {
@@ -346,14 +391,17 @@ export const streamFrames = async (
 			abort,
 		});
 	} catch (error) {
-		closing.removeEventListener("abort", abort);
+		closing.removeEventListener("abort", onClosingAbort);
 		release();
 		throw error;
 	}
 	return streamSSE(c, async (stream) => {
 		abortStream = () => stream.abort();
 		stream.onAbort(() => wake());
-		if (aborted || closing.aborted) stream.abort();
+		if (aborted || closing.aborted) {
+			if (closing.aborted) reportAbort("closing");
+			stream.abort();
+		}
 		const heartbeat = stream.aborted
 			? undefined
 			: setInterval(() => {
@@ -361,9 +409,9 @@ export const streamFrames = async (
 						.then(alive)
 						.then((beating) => {
 							if (beating) void stream.write(": heartbeat\n\n");
-							else abort();
+							else abortWith("heartbeat");
 						})
-						.catch(() => abort());
+						.catch(() => abortWith("heartbeat"));
 				}, heartbeatMs);
 		try {
 			for (const frame of feed.replay) {
@@ -388,7 +436,7 @@ export const streamFrames = async (
 			}
 		} finally {
 			clearInterval(heartbeat);
-			closing.removeEventListener("abort", abort);
+			closing.removeEventListener("abort", onClosingAbort);
 			release();
 			await feed.detach();
 		}

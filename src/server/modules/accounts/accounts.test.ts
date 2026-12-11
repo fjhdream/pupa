@@ -234,7 +234,12 @@ test("a wrong password and an unknown email look the same", async (t) => {
 	assert.deepEqual(
 		new Set(
 			[...wrongPassword, ...unknownEmail].map(({ error }) =>
-				JSON.stringify(error),
+				JSON.stringify({
+					code: error.code,
+					message: error.message,
+					hasTraceId: error.traceId !== undefined,
+					hasRequestId: error.requestId !== undefined,
+				}),
 			),
 		).size,
 		1,
