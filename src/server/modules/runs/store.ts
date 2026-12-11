@@ -188,15 +188,10 @@ export const runsStoreOver = ({
 			)
 			ON CONFLICT (id) DO UPDATE SET
 				cancel_requested = $10,
-				status = CASE
-					WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN 'finished'
-					ELSE durable_runs.status
-				END,
-				lease_expires_at = CASE
-					WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN NULL
-					ELSE durable_runs.lease_expires_at
-				END,
-				updated_at = $15`,
+				status = CASE WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN 'finished' ELSE durable_runs.status END,
+				lease_expires_at = CASE WHEN durable_runs.status IN ('queued', 'waiting', 'settling') THEN NULL ELSE durable_runs.lease_expires_at END,
+				updated_at = $15
+			WHERE durable_runs.status != 'finished'`,
 			[
 				run.id,
 				run.deliveryId,

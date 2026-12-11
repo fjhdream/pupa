@@ -2,28 +2,28 @@
 
 本文说明 Agent 在哪里运行、连上时怎么确认程序可用、一次运行怎么执行，以及它能碰到哪些路径、域名和环境变量。
 
-操作步骤见[在自己的电脑上运行 Agent](../README.md#在自己的电脑上运行-agent)。权限表见[谁能做什么](reference.md#谁能做什么)。
+操作步骤见[在自己的电脑上运行 Agent](how-to.md#在自己的电脑上运行-agent)。入门教程见[README](../README.md)。权限表见[谁能做什么](reference.md#谁能做什么)。
 
 ## Agent 在哪里运行
 
 添加 Agent 时先选程序，再选这个程序能用的模型，最后选「运行位置」。运行位置决定它在哪台电脑上工作，用谁的登录。
 
-- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器 PATH 上的 `claude` 和服务器上的登录，在交付的工作目录里工作。平台管理员能选「服务器」。交付所在的团队开通了服务器 Agent 时，这个团队的所有者和管理员也能选。选的人都要是这个交付里的人。
+- Claude Code 可以选「服务器」或你的一台机器。选「服务器」时，它用服务器 PATH 上的 `claude` 和服务器上的登录，在它自己隔离的 Pupa 远程工作桌里工作。平台管理员能选「服务器」。交付所在的团队开通了服务器 Agent 时，这个团队的所有者和管理员也能选。选的人都要是这个交付里的人。
 - Codex、Cursor 和 Antigravity CLI 只能选你的一台机器，不能放在服务器上。它们用那台电脑 PATH 上已经登录的 `codex`、`agent` 和 `agy`。
-- 选你的一台机器时，Agent 在这个交付的工作目录里工作，这个目录要在那台电脑上。每个人只能选自己添加的机器。这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](#连接门禁)。还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
+- 选你的一台机器时，Agent 在自己独立的工作区里工作，默认是 Pupa 远程工作桌，也可以选这台机器启动时通过 `--mount` 授权的本机挂载目录。每个人只能选自己添加的机器。这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](#连接门禁)。在共享服务里还要勾选同意框。同意框表示交付里的所有人可以让它在这台机器上运行命令。
 
 ## 连接门禁
 
-机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex、Cursor 和 Antigravity CLI。检查用的就是之后会执行的命令，都从 PATH 解析。换掉 PATH 上的 `claude`、`codex`、`agent` 或 `agy`，下一次检查和下一次运行都会换成新的程序。
+机器程序连上后，立刻在那台电脑上检查 Claude Code、Codex、Cursor 和 Antigravity CLI。检查用的就是之后会执行的命令。Claude Code、Codex 和 Antigravity CLI 从 PATH 解析。Cursor 先从 PATH 解析，PATH 上没有 Cursor 自己的命令时，再用 `~/.local/share/cursor-agent/versions/` 里的 `cursor-agent`。换掉 PATH 上的 `claude`、`codex`、`agent` 或 `agy`，下一次检查和下一次运行都会换成新的程序。
 
-| 程序            | 有没有安装                                                                                     | 登没登录              |
-| --------------- | ---------------------------------------------------------------------------------------------- | --------------------- |
-| Claude Code     | `claude --version`                                                                             | `claude auth status`  |
-| Codex           | `codex --version`                                                                              | `codex login status`  |
-| Cursor          | `cursor-agent --version`，没有 `cursor-agent` 时用 PATH 上不在 `.grok/` 里的 `agent --version` | 同一个命令的 `status` |
-| Antigravity CLI | `agy --version`                                                                                | `agy models`          |
+| 程序            | 有没有安装                                                                                                                                                                      | 登没登录                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Claude Code     | `claude --version`                                                                                                                                                              | `claude auth status`                                         |
+| Codex           | `codex --version`                                                                                                                                                               | `codex login status`                                         |
+| Cursor          | `cursor-agent --version`。没有可用的 `cursor-agent` 时，用 PATH 上的 `agent --version`，跳过 `.grok/` 下的，也跳过版本行以 `grok` 开头的。还没有时用安装目录里的 `cursor-agent` | 同一个命令的 `status`。`status` 在终端里跑，进程退出就算结束 |
+| Antigravity CLI | `agy --version`                                                                                                                                                                 | `agy models`                                                 |
 
-检查和运行用的是同一个文件。Claude Code、Codex、Antigravity CLI 的命令是 `claude`、`codex`、`agy`。Cursor 优先用 `cursor-agent`；没有它时用 PATH 上不在 `.grok/` 里的 `agent`。PATH 上只剩 Grok 的 `agent` 时，Cursor 算没安装。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
+检查和运行用的是同一个文件。Claude Code、Codex、Antigravity CLI 的命令是 `claude`、`codex`、`agy`。Cursor 优先用 `cursor-agent`。没有它时用 PATH 上的 `agent`，路径在 `.grok/` 下的不算，`--version` 第一行以 `grok` 开头的也不算。这两处都没有时，用 `~/.local/share/cursor-agent/versions/` 里最新的 `cursor-agent`。PATH 上只剩 Grok 的 `agent`，安装目录里也没有 Cursor 时，Cursor 算没安装。`status` 分到一个终端，并且在它自己的进程退出时结束。后面还有进程占着输出，不算还在跑。Antigravity CLI 没有 `agy auth status`。`agy models` 退出码是 0 还不够，标准输出里要有一行模型编号、制表符和名称，才算可用。没有这样一行时算没能确认登录。`Please sign in to view available models` 算还没登录。`modelProvider` 为 `gemini` 但没有设置 `GEMINI_API_KEY`，也算还没登录。`AGY_ADC_AUTH=true` 而没有凭证时，同样是这条登录错误。登录留在这台电脑上，可以是系统钥匙串、留在本机的 `GEMINI_API_KEY`，或 `AGY_ADC_AUTH`。Pupa 不收集这些密钥，也不把命令输出写进日志或提示。非空的 API key 会让 `agy models` 列出模型，即使后来真正运行时密钥被拒绝。这一版不为此再开一次对话。
 
 PATH 上的相对路径从启动机器程序的目录算起，检查和运行用的是同一份。工作目录里的 `claude`、`codex`、`agent` 和 `agy` 不算，Agent 能写入的临时目录里的也不算，Pupa 用这两个目录以外的那一个。传给它的 PATH 会拿掉这两个目录里的条目，也会拿掉 `node` 指向它们的条目，所以 `#!/usr/bin/env node` 不会跑到那里的 `node`。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD`、`DYLD_INSERT_LIBRARIES` 和带版本号的 `DYLD_VERSIONED_LIBRARY_PATH` 也不会传给 Claude 或路径检查钩子，也不能写进 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env`。写了这些名字，服务器或机器程序会拒绝启动。Windows 上 `.cmd` 要执行的程序如果落在工作目录或临时目录里，这份 `.cmd` 也不会被启动。钩子用的解释器如果在工作目录里，会改用目录外的 Node，或者用启动时复制到 `.pupa/confine-runtime` 的那一份。在 Windows 上，查找按 PATHEXT 进行，不用旁边那个没有扩展名的脚本。取消运行用的 `taskkill` 和启动 `.cmd` 用的 `cmd.exe` 也要在工作目录以外。
 
@@ -45,11 +45,11 @@ PATH 上的相对路径从启动机器程序的目录算起，检查和运行用
 
 - Claude Code 是一次 `claude --print`。Codex 是一次 `codex exec`。Cursor 是一次 `agent --print`。Antigravity CLI 是一次新的 `agy` 进程，任务从标准输入读入。四个都用那台电脑 PATH 上已经登录的命令。Codex、Cursor 和 Antigravity CLI 只用在成员自己的电脑上，用那台电脑上已经登录的账号。服务器不会替它们执行。
 - 个人机器上的程序在连上时就检查过，见[连接门禁](#连接门禁)。还不能用的程序不会先派任务再失败。
-- Agent 的当前目录是这个交付的工作目录。服务器上和机器上的 Agent 都在这个目录里。机器上的这个目录要在那台电脑上。
-- Pupa 只把该目录根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作目录里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个目录里之后每一次 Claude Code 运行。每台机器可以跑多个交付，每次运行用的是那一次交付的工作目录。
+- Agent 的当前目录是它自己独立的工作区。未发布的草稿文件只留在这个工作区里，不直接与其他 Agent 共享。房间里已发布的产物以只读快照放在 `inbox/` 下。Agent 写进 `outbox/` 的文件会发布为带版本号的房间产物。在默认的自动同步模式下，Pupa 在每次运行前拉取工作区和 `inbox/` 产物，运行后发布 `outbox/` 并推送工作区改动。手动模式下只在人工点击拉取或推送，或 Agent 回复末尾附带 `pupa-sync` 围栏时同步。
+- Pupa 只把该工作区根上的 `CLAUDE.md` 交给 Claude Code，最多读 64 KB，不读链接。这份说明是工作区里的普通文件。能让 Agent 写文件的人都能改它。改了以后，它影响这个工作区里之后每一次 Claude Code 运行。每台机器可以跑多个交付里的多个 Agent，每次运行用的是对应 Agent 自己的工作区目录。
 - Claude Code 不加载 `.claude/` 里的项目设置。那里的钩子、权限规则、技能和子代理都不生效。
 - 添加 Agent 时可以改这个程序自己的运行权限，改动记在这个 Agent 上，之后每次启动都用这一份。不改的话仍是下面这一组。Claude Code 以 `auto` 权限模式运行，`--permission-prompts` 是 `none`。它的 shell 命令都在沙箱里运行，不需要批准。群里没有审批入口，所以需要人工批准的操作一律被拒绝，`--permission-prompts host` 和 Codex 的 `--ask-for-approval on-request` 现在不能选。Codex 默认是 `--ask-for-approval never` 和 `--sandbox workspace-write`。Cursor 默认是 `--sandbox enabled`，不传 `--force`。Antigravity CLI 默认是 `--mode auto` 并带 `--sandbox`，不传 `--dangerously-skip-permissions`，也还没选 `--effort` 时不传它。Codex、Cursor 和 Antigravity CLI 同样不会停下来等人批准。有步骤被拒绝或失败时，运行卡片上会标出「N 步失败」。
-- 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及工作目录里的文件。别的 agent 这时还在跑的话，提示里还有它已经写入房间的最近 30 步。单条说明超过 500 字会截断。这不是最终回复，也不用等它跑完。还没交回房间的步骤不在里面。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
+- 每次运行都是新会话。启动时，同一个房间里的 Agent 读到同一份约定：目标、约束、已定事项、未决问题、当前焦点。这些字段是唯一真相。另外还有群里最近 40 条消息，以及自己工作区和 `inbox/` 里的文件。别的 agent 这时还在跑的话，提示里还有它已经写入房间的最近 30 步。单条说明超过 500 字会截断。这不是最终回复，也不用等它跑完。还没交回房间的步骤不在里面。要改约定，回复末尾用 `pupa-context` 围栏写字段补丁。散文里的建议不会改约定。当前步骤完成或转到下一步时用 `advance-focus`，旧焦点留在已定事项里。摘要只用于展示，和字段冲突时以字段为准。
 - 提问方的运行卡片在标题下写「在看 @对方」。聚焦这行时能读到「读取 @对方 进行中的步骤，不打断它」。对方结束后，这行改成「@对方 的这次运行已经结束，读到的是结束前记下的步骤。」刷新之后还在。
 - 同一个 agent 的任务按顺序执行。不同 agent 的任务同时执行。一台机器同时最多跑 8 个任务。多出来的直接失败，运行卡片上写着这台机器已经在跑 8 个任务。
 - 服务不停地发来任务、已有 32 个这样的失败还没交回时，机器程序断开重连，不再交这些失败。对应的运行标记为机器在运行结束前断开了连接。
@@ -71,7 +71,7 @@ Claude Code 在服务器上和机器上用同一套限制。它的 shell 命令�
 - shell 命令能写的是工作目录、Pupa 给这个工作目录的临时目录，以及 Claude Code 自己的临时目录。往主目录和其他交付的工作目录里写会被沙箱挡住。
 - git 和 npm 的用户设置，以及 npm、pnpm、Yarn 和 pip 的缓存，都放在这个临时目录里，不用你主目录里的配置。仓库没有设置署名时，Agent 的 git 提交署名是 `Pupa Agent <agent@pupa.invalid>`。
 - shell 命令读不到运行服务或机器程序的用户的主目录。例外是工作目录本身、主目录里已经装好的工具（`~/.nvm`、`~/.volta`、`~/.bun`、`~/.deno`、`~/.cargo`、`~/.rustup`、`~/.local`、`~/.pyenv`、`~/.rbenv`、`~/.asdf`、`~/Library/pnpm`），以及你允许读的路径。
-- 在服务器上，shell 命令也读不到数据目录，所以读不到其他交付自动新建的工作目录。数据库不在数据目录里。
+- 在服务器上，shell 命令也读不到数据目录，所以读不到其他 Agent 的远程工作桌。数据库不在数据目录里。
 - `DATABASE_URL` 不能放行。它是服务自己的数据库地址。添加 Agent 时写上它、在 `--allow-env` 里写上它，或在 `PUPA_AGENT_ALLOW_ENV` 里写上它，都会被拒绝。已经点过风险确认的也不行。已经存进交付的旧名单在读取时会去掉这个名字，shell 命令也读不到它。
 - shell 命令只能连软件包仓库和 GitHub 的一组域名。完整列表是 `src/runtime/runners/confine.ts` 里的 `agentDomains`。
 - 会话只有固定的一组工具：Bash、Read、Edit、Write、NotebookEdit、Glob、Grep、Task、WebSearch 和 Skill。它不加载 MCP 服务器，也不用 claude.ai 的连接器。
