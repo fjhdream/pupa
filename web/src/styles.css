@@ -4137,3 +4137,77 @@ fieldset.field > legend {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+.diag-copy-btn {
+	flex: none;
+	gap: 5px;
+}
+
+.diag-copy-btn[data-state="copied"] {
+	color: var(--success);
+}
+
+.diag-copy-banner {
+	height: 24px;
+	padding: 0 8px;
+	background: var(--surface);
+	color: var(--text);
+	font-size: 12px;
+}
+
+.diag-banner-row {
+	flex-wrap: wrap;
+	gap: 8px 10px;
+}
+
+.diag-menu-btn {
+	justify-content: flex-start;
+}
+
+.diag-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	margin-left: auto;
+	border-radius: 50%;
+	background: var(--warning);
+}
+
+.diag-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+
+.diag-auth-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.diag-inline-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 6px;
+}
+
+.diag-error-fallback {
+	border-color: var(--border-strong);
+}
+
+.diag-manual-area {
+	width: 100%;
+	min-height: 220px;
+	padding: 10px 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface-sunken);
+	color: var(--text);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.5;
+	resize: vertical;
+}

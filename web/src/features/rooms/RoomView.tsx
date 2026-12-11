@@ -2,6 +2,7 @@ import { type Caller, may } from "@pupa/contract/orgs.ts";
 import { humanOf, invitePermission } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
@@ -46,11 +47,32 @@ export const RoomView = ({
 		}
 	});
 	const offers = useOffers();
-	const { state, connection, stale } = useRoomFeed(delivery.id);
+	const {
+		state,
+		connection,
+		stale,
+		consecutiveFailures,
+		stalledSinceMs,
+		lastTraceId,
+	} = useRoomFeed(delivery.id);
 	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
 	const [offline, setOffline] = useState(() => navigator.onLine === false);
+	const [stalledLong, setStalledLong] = useState(false);
+	useEffect(() => {
+		if (connection !== "reconnecting" || stalledSinceMs === null) {
+			setStalledLong(false);
+			return;
+		}
+		const remaining = 15_000 - (Date.now() - stalledSinceMs);
+		if (remaining <= 0) {
+			setStalledLong(true);
+			return;
+		}
+		const timer = setTimeout(() => setStalledLong(true), remaining);
+		return () => clearTimeout(timer);
+	}, [connection, stalledSinceMs]);
 	useEffect(() => {
 		const onOffline = () => setOffline(true);
 		const onOnline = () => setOffline(false);
@@ -73,6 +95,10 @@ export const RoomView = ({
 		mayRunServerAgents,
 	});
 	const notice = roomBanner(connection, stale, offline, !offers.otherComputers);
+	const showBannerDiag =
+		connection === "broken" ||
+		(notice === reconnectingBanner &&
+			(consecutiveFailures >= 3 || stalledLong));
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
@@ -134,13 +160,41 @@ export const RoomView = ({
 				</header>
 				{notice !== null && (
 					<div
-						className="banner"
+						className={showBannerDiag ? "banner diag-banner-row" : "banner"}
 						role="status"
 						data-connection={connection}
 						data-stale={stale}
 					>
 						{notice === reconnectingBanner && <Spinner />}
 						{notice}
+						{showBannerDiag && (
+							<CopyDiagnosticsAction
+								variant="banner"
+								fault={{
+									kind: "sse",
+									visibility: connection === "broken" ? "ui-visible" : "silent",
+									faultClass: "system",
+									code:
+										connection === "broken"
+											? "malformed_frame"
+											: "reconnect_stalled",
+									lastSeq: state.lastSeq,
+									uiMessageShown: notice,
+									surfaceMessage:
+										connection === "broken"
+											? "Malformed SSE frame halted room feed"
+											: `SSE reconnecting (failures=${consecutiveFailures})`,
+									primarySlice: "sse",
+								}}
+								causal={{
+									deliveryId: delivery.id,
+									lastSeq: state.lastSeq,
+									...(lastTraceId !== undefined
+										? { traceId: lastTraceId }
+										: {}),
+								}}
+							/>
+						)}
 					</div>
 				)}
 				<div className="column context-slot">

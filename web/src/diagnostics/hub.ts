@@ -1,0 +1,374 @@
+import { createDiagnosticHub } from "@pupa/contract/diagnostics/hub.ts";
+import type {
+	CausalContext,
+	DiagnosticEventRecord,
+	DiagnosticFault,
+	DiagnosticHub,
+	DiagnosticRuntime,
+	SinkEmitResult,
+} from "@pupa/contract/diagnostics/types.ts";
+import { contractVersion } from "@pupa/contract/version.ts";
+import { useSyncExternalStore } from "react";
+import {
+	captureCopyParent,
+	createWebClipboardSink,
+	type DomElementLike,
+	getDesktopDiagBridge,
+	webGlobals,
+} from "./clipboard-sink.ts";
+
+export const SILENT_ALERT_WINDOW_MS = 300_000;
+
+let runtimeMode: "local" | "shared" = "shared";
+let acknowledgedMonoMs = -1;
+let manualCopyText: string | null = null;
+let silentExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+const silentListeners = new Set<() => void>();
+const manualListeners = new Set<() => void>();
+
+const nowMono = () =>
+	typeof performance !== "undefined" ? performance.now() : Date.now();
+const notify = (set: Set<() => void>) => {
+	for (const fn of set) fn();
+};
+
+export const scrubRoutePath = (pathname: string): string =>
+	pathname.replace(/\/(invite|join|entry)\/[^/?#]+/gi, "/$1/[REDACTED]");
+
+export const setDiagnosticRuntimeMode = (mode: "local" | "shared"): void => {
+	runtimeMode = mode;
+};
+
+const summarizePerf = (): Record<string, unknown> | undefined => {
+	try {
+		const snap = webGlobals.__pupaPerf?.snapshot?.();
+		if (!snap) return undefined;
+		const phases = snap.phases as
+			| Record<string, { count: number; p95Ms: number; maxMs: number }>
+			| undefined;
+		const active: Record<string, string> = {};
+		if (phases && typeof phases === "object") {
+			for (const [k, s] of Object.entries(phases)) {
+				if (s.count > 0) {
+					active[k] =
+						`n=${s.count} p95=${s.p95Ms.toFixed(1)}ms max=${s.maxMs.toFixed(1)}ms`;
+				}
+			}
+		}
+		return {
+			measures: snap.measures,
+			...(Object.keys(active).length ? { phases: active } : {}),
+		};
+	} catch {
+		return undefined;
+	}
+};
+
+const baseHub = createDiagnosticHub({
+	surface: getDesktopDiagBridge() ? "desktop-local" : "web",
+	defaultAsyncTimeoutMs: 750,
+	runtime: (): DiagnosticRuntime => ({
+		appVersion: "web",
+		contractWeb: contractVersion.web,
+		contractMachine: contractVersion.machine,
+		os: webGlobals.navigator?.platform || "unknown",
+		engine: webGlobals.navigator?.userAgent || "browser",
+		mode: runtimeMode,
+	}),
+});
+
+baseHub.registerContributor({
+	id: "ui_runtime",
+	priority: 60,
+	collectSync: () => {
+		const perf = summarizePerf();
+		return {
+			route: scrubRoutePath(webGlobals.location?.pathname || "/"),
+			online: webGlobals.navigator?.onLine !== false,
+			isSecureContext: Boolean(webGlobals.window?.isSecureContext),
+			visibilityState: webGlobals.document?.visibilityState || "unknown",
+			...(perf ? { perf } : {}),
+		};
+	},
+});
+
+baseHub.registerContributor({
+	id: "desktop",
+	priority: 70,
+	timeoutMs: 750,
+	collectAsync: async () => getDesktopDiagBridge()?.getDesktopDiagnostics?.(),
+});
+
+const clearSilentTimer = () => {
+	if (silentExpiryTimer !== undefined) {
+		clearTimeout(silentExpiryTimer);
+		silentExpiryTimer = undefined;
+	}
+};
+
+const scheduleSilentExpiry = (latest: DiagnosticEventRecord | undefined) => {
+	clearSilentTimer();
+	if (!silentListeners.size || !latest || latest.monoMs <= acknowledgedMonoMs) {
+		return;
+	}
+	silentExpiryTimer = setTimeout(
+		() => {
+			silentExpiryTimer = undefined;
+			notify(silentListeners);
+		},
+		Math.max(1, SILENT_ALERT_WINDOW_MS - (nowMono() - latest.monoMs) + 50),
+	);
+};
+
+export const hasUnacknowledgedSilentAlert = (): boolean => {
+	const latest = baseHub.latestSilentAlert(SILENT_ALERT_WINDOW_MS);
+	return latest !== undefined && latest.monoMs > acknowledgedMonoMs;
+};
+
+export const acknowledgeSilentAlerts = (): void => {
+	const latest = baseHub.latestSilentAlert(SILENT_ALERT_WINDOW_MS);
+	const next = Math.max(acknowledgedMonoMs, latest?.monoMs ?? nowMono());
+	if (next === acknowledgedMonoMs) return;
+	acknowledgedMonoMs = next;
+	clearSilentTimer();
+	notify(silentListeners);
+};
+
+export const useHasSilentAlert = (): boolean =>
+	useSyncExternalStore(
+		(fn) => {
+			silentListeners.add(fn);
+			scheduleSilentExpiry(baseHub.latestSilentAlert(SILENT_ALERT_WINDOW_MS));
+			return () => {
+				silentListeners.delete(fn);
+				if (!silentListeners.size) clearSilentTimer();
+			};
+		},
+		hasUnacknowledgedSilentAlert,
+		() => false,
+	);
+
+export const webDiagnostics: DiagnosticHub = {
+	...baseHub,
+	recordEvent(input) {
+		baseHub.recordEvent(input);
+		if (input.level !== "info" && input.fields?.visibility !== "ui-visible") {
+			scheduleSilentExpiry(baseHub.latestSilentAlert(SILENT_ALERT_WINDOW_MS));
+			notify(silentListeners);
+		}
+	},
+	clearEvents() {
+		baseHub.clearEvents();
+		acknowledgedMonoMs = -1;
+		clearSilentTimer();
+		notify(silentListeners);
+	},
+};
+
+export const openManualCopy = (text: string): void => {
+	manualCopyText = text;
+	notify(manualListeners);
+};
+
+export const closeManualCopy = (): void => {
+	if (manualCopyText === null) return;
+	manualCopyText = null;
+	notify(manualListeners);
+};
+
+export const useManualCopyText = (): string | null =>
+	useSyncExternalStore(
+		(fn) => {
+			manualListeners.add(fn);
+			return () => {
+				manualListeners.delete(fn);
+			};
+		},
+		() => manualCopyText,
+		() => null,
+	);
+
+export const shouldShowCopyDiagnostics = (
+	fault: DiagnosticFault,
+	variant: "inline" | "banner" | "menu" = "inline",
+): boolean => variant === "menu" || fault.faultClass !== "expected-validation";
+
+export const deriveRenderCrashFault = (
+	error: unknown,
+	componentStack?: string,
+): DiagnosticFault => ({
+	kind: "render_crash",
+	visibility: "ui-visible",
+	faultClass: "system",
+	code: "react_error_boundary",
+	...(componentStack ? { componentStack } : {}),
+	uiMessageShown: "页面出现异常",
+	surfaceMessage:
+		error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+	primarySlice: "ui_render",
+	error,
+});
+
+export const recordRenderCrash = (
+	error: unknown,
+	componentStack?: string,
+): void =>
+	webDiagnostics.recordEvent({
+		level: "error",
+		domain: "ui_render",
+		event: "react_error_boundary",
+		fields: {
+			visibility: "ui-visible",
+			...(componentStack ? { componentStack } : {}),
+			error,
+		},
+	});
+
+export const buildManualDiagnosticFault = (): {
+	fault: DiagnosticFault;
+	causal?: Partial<CausalContext>;
+} => {
+	const a = webDiagnostics.latestSilentAlert(SILENT_ALERT_WINDOW_MS);
+	if (!a) {
+		return {
+			fault: {
+				kind: "domain",
+				domain: "manual",
+				visibility: "manual-capture",
+				faultClass: "system",
+				code: "manual_snapshot",
+				surfaceMessage: "Manual diagnostic snapshot",
+				primarySlice: "ui_runtime",
+			},
+		};
+	}
+	const base = {
+		visibility: "silent" as const,
+		faultClass: "system" as const,
+		surfaceMessage: `${a.domain}:${a.event}`,
+	};
+	const causal = a.traceId ? { traceId: a.traceId } : undefined;
+	if (a.domain === "sse") {
+		const { lastSeq, seq } = a.fields;
+		return {
+			fault: {
+				...base,
+				kind: "sse",
+				code:
+					a.event === "feed.frame_malformed"
+						? "malformed_frame"
+						: a.event === "feed.frame_unrecognized"
+							? "unrecognized_frame"
+							: "reconnect_stalled",
+				lastSeq:
+					typeof lastSeq === "number"
+						? lastSeq
+						: typeof seq === "number"
+							? seq
+							: 0,
+				primarySlice: "sse",
+			},
+			causal,
+		};
+	}
+	return {
+		fault: {
+			...base,
+			kind: "domain",
+			domain: a.domain,
+			code: a.event,
+			primarySlice: a.domain,
+		},
+		causal,
+	};
+};
+
+const webClipboardSink = createWebClipboardSink();
+
+export type CopyDiagnosticsOptions = {
+	causal?: Partial<CausalContext>;
+	anchorElement?: DomElementLike | null;
+	includeAsync?: boolean;
+	asyncTimeoutMs?: number;
+	extraSlices?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+};
+
+export const copyDiagnostics = async (
+	fault: DiagnosticFault,
+	options: CopyDiagnosticsOptions = {},
+): Promise<SinkEmitResult> => {
+	const copyParent = captureCopyParent(options.anchorElement);
+	acknowledgeSilentAlerts();
+	const result = await webDiagnostics.emit(
+		webClipboardSink,
+		{
+			fault,
+			causal: options.causal,
+			includeAsync: options.includeAsync,
+			asyncTimeoutMs: options.asyncTimeoutMs,
+			extraSlices: options.extraSlices,
+		},
+		{ anchorElement: options.anchorElement, copyParent },
+	);
+	if (!result.ok && result.fallbackText !== undefined) {
+		openManualCopy(result.fallbackText);
+	}
+	return result;
+};
+
+type EventTargetLike = {
+	addEventListener: (
+		type: string,
+		listener: (event: Record<string, unknown>) => void,
+	) => void;
+	removeEventListener: (
+		type: string,
+		listener: (event: Record<string, unknown>) => void,
+	) => void;
+};
+
+let uninstallGlobalHooks: (() => void) | null = null;
+
+export const installGlobalErrorHooks = (
+	target?: EventTargetLike,
+): (() => void) => {
+	if (!target && uninstallGlobalHooks) return uninstallGlobalHooks;
+	const host = target ?? webGlobals.window;
+	if (typeof host?.addEventListener !== "function") return () => {};
+	const et = host as EventTargetLike;
+	const onError = (e: Record<string, unknown>) => {
+		const msg =
+			typeof e.message === "string" && e.message ? e.message : undefined;
+		if (msg?.startsWith("ResizeObserver loop")) return;
+		webDiagnostics.recordEvent({
+			level: "error",
+			domain: "ui_render",
+			event: "window_error",
+			fields: {
+				message: msg,
+				filename:
+					typeof e.filename === "string" && e.filename ? e.filename : undefined,
+				lineno: typeof e.lineno === "number" ? e.lineno : undefined,
+				colno: typeof e.colno === "number" ? e.colno : undefined,
+				error: e.error,
+			},
+		});
+	};
+	const onRej = (e: Record<string, unknown>) =>
+		webDiagnostics.recordEvent({
+			level: "error",
+			domain: "ui_render",
+			event: "unhandled_rejection",
+			fields: { reason: e.reason },
+		});
+	et.addEventListener("error", onError);
+	et.addEventListener("unhandledrejection", onRej);
+	const cleanup = () => {
+		et.removeEventListener("error", onError);
+		et.removeEventListener("unhandledrejection", onRej);
+		if (!target) uninstallGlobalHooks = null;
+	};
+	if (!target) uninstallGlobalHooks = cleanup;
+	return cleanup;
+};

@@ -1,11 +1,17 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import {
+	installGlobalErrorHooks,
+	ManualCopyDialogHost,
+	RootErrorBoundary,
+} from "./diagnostics/index.ts";
 import { installPerfHandle, mark } from "./perf.ts";
 import "./styles.css";
 import { startTheme } from "./theme.ts";
 
 installPerfHandle();
+installGlobalErrorHooks();
 mark("pupa:boot");
 startTheme();
 
@@ -14,6 +20,9 @@ if (root === null) throw new Error("index.html has no #root element.");
 
 createRoot(root).render(
 	<StrictMode>
-		<App />
+		<RootErrorBoundary>
+			<App />
+		</RootErrorBoundary>
+		<ManualCopyDialogHost />
 	</StrictMode>,
 );

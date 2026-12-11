@@ -16,6 +16,10 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import {
+	CopyDiagnosticsAction,
+	useHasSilentAlert,
+} from "./diagnostics/index.ts";
 import type { DeliveryList } from "./features/orgs/index.ts";
 import { listDate } from "./format.ts";
 import {
@@ -148,6 +152,7 @@ const Account = ({
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
 	const offers = useOffers();
+	const hasSilentAlert = useHasSilentAlert();
 	const menuId = useId();
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [signingOut, setSigningOut] = useState(false);
@@ -221,6 +226,7 @@ const Account = ({
 				)}
 				<hr className="account-menu-rule" />
 				<ThemePicker />
+				<CopyDiagnosticsAction variant="menu" showDot={hasSilentAlert} />
 				{offers.accounts && (
 					<>
 						<hr className="account-menu-rule" />

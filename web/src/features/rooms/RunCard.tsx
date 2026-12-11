@@ -1,3 +1,4 @@
+import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
 import type { Member, RunFailure } from "@pupa/contract/events.ts";
 import type {
 	DeliveryId,
@@ -7,7 +8,14 @@ import type {
 } from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
-import { api, type ClientError, errorText } from "../../api.ts";
+import {
+	api,
+	type ClientError,
+	causalFromClientError,
+	errorText,
+	faultFromClientError,
+} from "../../api.ts";
+import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { duration } from "../../format.ts";
 import {
 	CheckIcon,
@@ -146,6 +154,49 @@ const StatusIcon = ({ state }: { state: RunState }) => {
 	}
 };
 
+const faultFromRunFailure = (failure: RunFailure): DiagnosticFault => {
+	const uiMessageShown = failureSentence(failure);
+	if (failure.reason === "machine-not-ready") {
+		return {
+			kind: "machine_lease",
+			visibility: "ui-visible",
+			faultClass: "system",
+			code: "program_not_ready",
+			uiMessageShown,
+			surfaceMessage: failure.hint || failure.reason,
+			primarySlice: "machine_runs",
+		};
+	}
+	if (
+		failure.reason === "machine-disconnected" ||
+		failure.reason === "machine-offline" ||
+		failure.reason === "machine-revoked"
+	) {
+		return {
+			kind: "machine_lease",
+			visibility: "ui-visible",
+			faultClass: "system",
+			code:
+				failure.reason === "machine-revoked"
+					? "machine_replaced"
+					: "grace_elapsed",
+			uiMessageShown,
+			surfaceMessage: `${failure.reason}: ${failure.machineName}`,
+			primarySlice: "machine_runs",
+		};
+	}
+	return {
+		kind: "domain",
+		domain: "run",
+		visibility: "ui-visible",
+		faultClass: "system",
+		code: failure.reason,
+		uiMessageShown,
+		surfaceMessage: "detail" in failure ? failure.detail : failure.reason,
+		primarySlice: "run",
+	};
+};
+
 const FailureCopy = ({ failure }: { failure: RunFailure }) => (
 	<>
 		<p>{failureSentence(failure)}</p>
@@ -155,16 +206,43 @@ const FailureCopy = ({ failure }: { failure: RunFailure }) => (
 	</>
 );
 
-const FailureNote = ({ failure }: { failure: RunFailure }) => (
+const FailureNote = ({
+	deliveryId,
+	runId,
+	machineId,
+	failure,
+}: {
+	deliveryId: DeliveryId;
+	runId: RunId;
+	machineId: MachineId | null;
+	failure: RunFailure;
+}) => (
 	<div className="run-error">
 		<FailureCopy failure={failure} />
+		<div className="diag-inline-row">
+			<CopyDiagnosticsAction
+				variant="inline"
+				fault={faultFromRunFailure(failure)}
+				causal={{
+					deliveryId,
+					runId,
+					...(machineId !== null ? { machineId } : {}),
+				}}
+			/>
+		</div>
 	</div>
 );
 
 const FailureConclusion = ({
+	deliveryId,
+	runId,
+	machineId,
 	agentName,
 	failure,
 }: {
+	deliveryId: DeliveryId;
+	runId: RunId;
+	machineId: MachineId | null;
 	agentName: string;
 	failure: RunFailure;
 }) => (
@@ -179,6 +257,17 @@ const FailureConclusion = ({
 			</span>
 		</p>
 		<FailureCopy failure={failure} />
+		<div className="diag-inline-row">
+			<CopyDiagnosticsAction
+				variant="inline"
+				fault={faultFromRunFailure(failure)}
+				causal={{
+					deliveryId,
+					runId,
+					...(machineId !== null ? { machineId } : {}),
+				}}
+			/>
+		</div>
 	</div>
 );
 
@@ -239,17 +328,17 @@ const RecoveryActions = ({
 			? agent.agent.host.machineName
 			: "";
 	const revoked = failure?.reason === "machine-revoked";
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<ClientError | null>(null);
 	if (failure === null || machineId === null || followedUp) return null;
 	const retry = async () => {
 		setError(null);
 		const result = await api.retryRun(deliveryId, run.id);
-		if (!result.ok) setError(errorText(result.error));
+		if (!result.ok) setError(result.error);
 	};
 	const reconnect = async () => {
 		setError(null);
 		const result = await api.reconnectMachine(machineId);
-		if (!result.ok) setError(errorText(result.error));
+		if (!result.ok) setError(result.error);
 	};
 	const revokedSentence = `「${machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
 	const notes = [
@@ -263,7 +352,17 @@ const RecoveryActions = ({
 		<span className="run-recovery">
 			{error !== null && (
 				<span className="run-stop-error" role="alert">
-					{error}
+					{errorText(error)}
+					<CopyDiagnosticsAction
+						variant="inline"
+						fault={faultFromClientError(error)}
+						causal={{
+							...causalFromClientError(error),
+							deliveryId,
+							runId: run.id,
+							machineId,
+						}}
+					/>
 				</span>
 			)}
 			{!revoked && (
@@ -324,6 +423,15 @@ const StopButton = ({
 			{error !== null && (
 				<span className="run-stop-error" role="alert">
 					{errorText(error)}
+					<CopyDiagnosticsAction
+						variant="inline"
+						fault={faultFromClientError(error)}
+						causal={{
+							...causalFromClientError(error),
+							deliveryId,
+							runId: run.id,
+						}}
+					/>
 				</span>
 			)}
 			<button
@@ -477,7 +585,12 @@ const RunRow = memo(
 				{nestOutcome &&
 					run.status.kind === "finished" &&
 					run.status.outcome.kind === "failed" && (
-						<FailureNote failure={run.status.outcome.failure} />
+						<FailureNote
+							deliveryId={deliveryId}
+							runId={run.id}
+							machineId={machineIdOf(run, memberById)}
+							failure={run.status.outcome.failure}
+						/>
 					)}
 				{visibleSteps.length > 0 && (
 					<ol id={stepsId} className="steps">
@@ -507,10 +620,16 @@ const RunRow = memo(
 RunRow.displayName = "RunRow";
 
 const RunConclusionView = ({
+	deliveryId,
+	runId,
+	machineId,
 	conclusion,
 	agentName,
 	memberById,
 }: {
+	deliveryId: DeliveryId;
+	runId: RunId;
+	machineId: MachineId | null;
 	conclusion: RunConclusion;
 	agentName: string;
 	memberById: ReadonlyMap<MemberId, Member>;
@@ -526,7 +645,13 @@ const RunConclusionView = ({
 			);
 		case "failure":
 			return (
-				<FailureConclusion agentName={agentName} failure={conclusion.failure} />
+				<FailureConclusion
+					deliveryId={deliveryId}
+					runId={runId}
+					machineId={machineId}
+					agentName={agentName}
+					failure={conclusion.failure}
+				/>
 			);
 		default: {
 			const _exhaustive: never = conclusion;
@@ -576,6 +701,9 @@ export const RunGroup = memo(
 				{conclusions.map(({ row, conclusion }) => (
 					<RunConclusionView
 						key={row.run.id}
+						deliveryId={deliveryId}
+						runId={row.run.id}
+						machineId={machineIdOf(row.run, memberById)}
 						conclusion={conclusion}
 						agentName={agentName(row)}
 						memberById={memberById}
