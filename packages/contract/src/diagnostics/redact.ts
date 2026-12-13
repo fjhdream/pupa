@@ -44,7 +44,7 @@ const URL_CRED_RE =
 const AUTH_SCHEME_RE =
 	/\b(Bearer|Basic|Digest|Token)(?:[ \t]+|%20)([A-Za-z0-9._~+/=-]{6,})/gi;
 const AWS4_RE =
-	/\bAWS4-HMAC-SHA256\s+Credential=[^,\r\n]+,\s*SignedHeaders=[^,\r\n]+,\s*Signature=[0-9a-fA-F]{16,}/gi;
+	/\bAWS4-HMAC-SHA256[ \t]+Credential=[^,\r\n]+,[ \t]*SignedHeaders=[^,\r\n]+,[ \t]*Signature=[0-9a-fA-F]{16,}/gi;
 const HEADER_LINE_RE = new RegExp(
 	`((?:^|[\\r\\n])[ \\t]*(?:${HDR_P}))[ \\t]*:[ \\t]*[^\\r\\n]*`,
 	"gi",
@@ -245,17 +245,46 @@ const PROVIDER_KEY_RE =
 const AWS_KEY_RE = /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g;
 const JWT_RE =
 	/\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
-const PEM_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
+const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\r\n\\ ]*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
 const HOME_POSIX_RE = /(\/(?:Users|home)\/)[^/\s"'<>:,;)]+/g;
 const HOME_WIN_RE = /([A-Za-z]:\\{1,2}Users\\{1,2})[^\\\s"'<>:,;)]+/g;
 const EMAIL_RE =
-	/\b[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24})\b/g;
+	/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24})\b/g;
 const B64_SPAN_RE =
 	/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{20,1024}={0,2}(?![A-Za-z0-9+/_-])/g;
-const PCT_SPAN_RE = /(?:[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*)/g;
+const PCT_HEX_RE = /%[0-9A-Fa-f]{2}/;
+const NON_WS_SPAN_RE = /[^\s"'<>]+/g;
+
+const scrubPemKeys = (input: string): string => {
+	if (!input.includes("-----BEGIN ")) return input;
+	let out = input;
+	if (out.includes("-----END ")) {
+		PEM_BEGIN_RE.lastIndex = 0;
+		PEM_END_RE.lastIndex = 0;
+		let res = "";
+		let cursor = 0;
+		let em = PEM_END_RE.exec(out);
+		for (;;) {
+			const bm = PEM_BEGIN_RE.exec(out);
+			if (bm === null) break;
+			const bEnd = PEM_BEGIN_RE.lastIndex;
+			while (em !== null && em.index < bEnd) em = PEM_END_RE.exec(out);
+			if (em === null) break;
+			if (em.index - bEnd > 8192) continue;
+			res += out.slice(cursor, bm.index);
+			res += "[REDACTED_PRIVATE_KEY]";
+			cursor = PEM_END_RE.lastIndex;
+			PEM_BEGIN_RE.lastIndex = cursor;
+		}
+		if (cursor > 0) out = res + out.slice(cursor);
+	}
+	return out.includes("-----BEGIN ")
+		? out.replace(PEM_HEAD_RE, "[REDACTED_PRIVATE_KEY]")
+		: out;
+};
 
 const isLikelyAuth = (scheme: string, token: string): boolean =>
 	scheme.toLowerCase() === "bearer" ||
@@ -269,8 +298,6 @@ const isPlaceholder = (raw: string): boolean => {
 };
 
 const PRE_JSON_SECRET_RULES: readonly (readonly [RegExp, string])[] = [
-	[PEM_RE, "[REDACTED_PRIVATE_KEY]"],
-	[PEM_HEAD_RE, "[REDACTED_PRIVATE_KEY]"],
 	[AWS4_RE, "AWS4-HMAC-SHA256 [REDACTED]"],
 	[HEADER_LINE_RE, "$1: [REDACTED]"],
 ];
@@ -291,7 +318,7 @@ const TOKEN_RULES: readonly (readonly [RegExp, string])[] = [
 ];
 
 const scrubSecretPatterns = (input: string): string => {
-	let out = input;
+	let out = scrubPemKeys(input);
 	for (const [re, rep] of PRE_JSON_SECRET_RULES) out = out.replace(re, rep);
 	out = scrubJsonSensitiveStrings(out);
 	for (const [re, rep] of POST_JSON_SECRET_RULES) out = out.replace(re, rep);
@@ -363,8 +390,9 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 
 	out = scrubSecretPatterns(out);
 
-	if (out.includes("%")) {
-		out = out.replace(PCT_SPAN_RE, (span) => {
+	if (out.includes("%") && PCT_HEX_RE.test(out)) {
+		out = out.replace(NON_WS_SPAN_RE, (span) => {
+			if (!span.includes("%") || !PCT_HEX_RE.test(span)) return span;
 			let cur =
 				span.length <= 2048
 					? span
@@ -401,10 +429,10 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 		return span;
 	});
 
-	return out
+	out = out
 		.replace(HOME_POSIX_RE, "$1<redacted>")
-		.replace(HOME_WIN_RE, "$1<redacted>")
-		.replace(EMAIL_RE, "<email-redacted>@$1");
+		.replace(HOME_WIN_RE, "$1<redacted>");
+	return out.includes("@") ? out.replace(EMAIL_RE, "<email-redacted>@$1") : out;
 };
 
 export const scrubText = (

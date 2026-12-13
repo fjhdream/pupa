@@ -355,7 +355,7 @@ test("P4: idempotence for redactValue and redactDiagnosticBundle", () => {
 	);
 });
 
-test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each", () => {
+test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under default and unbounded policies", () => {
 	const vectors = [
 		`Bearer ${"A".repeat(65_536)}!`,
 		`{"authorization":"${"\\".repeat(32_768)}`,
@@ -365,22 +365,31 @@ test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each",
 		`\\"cookie\\"${"\\n ".repeat(10_000)}:\\"secret\\"`,
 		`{"set-cookie":${"[".repeat(32_768)}`,
 		`-----BEGIN PRIVATE KEY-----${"X".repeat(65_536)}`,
+		`${"-----BEGIN PRIVATE KEY-----".repeat(3_000)}-----END PRIVATE KEY-----`,
 		`postgres://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
 		`/Users/${"u".repeat(65_536)}`,
 		`?key=${"k".repeat(65_536)}&a=1`,
 		"%20".repeat(20_000),
+		`${"x".repeat(100_000)}%zz`,
+		`${"x".repeat(100_000)}%zz a%20b`,
+		`${"a.".repeat(50_000)}@x`,
 	];
 
-	for (let i = 0; i < vectors.length; i += 1) {
-		const vector = vectors[i] ?? "";
-		const t0 = performance.now();
-		const out = scrubText(vector, { identityMode: "strict" });
-		const elapsedMs = performance.now() - t0;
-		assert.equal(typeof out, "string");
-		assert.ok(
-			elapsedMs < 10,
-			`ReDoS vector #${i} (${vector.length} chars) took ${elapsedMs.toFixed(2)}ms`,
-		);
+	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
+		for (let i = 0; i < vectors.length; i += 1) {
+			const vector = vectors[i] ?? "";
+			const t0 = performance.now();
+			const out = scrubText(vector, {
+				identityMode: "strict",
+				maxStringChars,
+			});
+			const elapsedMs = performance.now() - t0;
+			assert.equal(typeof out, "string");
+			assert.ok(
+				elapsedMs < 100,
+				`ReDoS vector #${i} (${vector.length} chars, max=${maxStringChars}) took ${elapsedMs.toFixed(2)}ms`,
+			);
+		}
 	}
 });
 
