@@ -22,8 +22,8 @@ import {
 	grokAgentPath,
 	launchOutsideWorkspace,
 	lookupCommand,
-	lookupCursorCommand,
 	pathOutside,
+	resolveCursorCommand,
 	selectHookExecutable,
 	spawnTarget,
 	trustedCommand,
@@ -327,11 +327,12 @@ test("PBT: lookupCommand and launchOutsideWorkspace never return executables ins
 	);
 });
 
-test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys (including symlinks into or out of .grok)", () => {
+test("PBT: resolveCursorCommand never returns workspace, scratch, or .grok decoys (including symlinks into or out of .grok)", async () => {
 	const scenarioArb = fc.record({
 		hasGrokDirect: fc.boolean(),
 		hasGrokSymlinkOut: fc.boolean(),
 		hasOutsideSymlinkIntoGrok: fc.boolean(),
+		hasOutsideGrokVersion: fc.boolean(),
 		hasWsAgentDecoy: fc.boolean(),
 		hasWsCursorAgentDecoy: fc.boolean(),
 		hasScratchAgentDecoy: fc.boolean(),
@@ -341,9 +342,11 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 		orderSeed: fc.integer({ min: 0, max: 5 }),
 	});
 
-	fc.assert(
-		fc.property(scenarioArb, (scenario) => {
-			withTempRoot((root) => {
+	await fc.assert(
+		fc.asyncProperty(scenarioArb, async (scenario) => {
+			const raw = mkdtempSync(join(tmpdir(), "pupa-pbt-cmd-"));
+			const root = realpathSync.native(raw);
+			try {
 				const workspace = join(root, "work");
 				const scratch = join(root, "scratch");
 				const homeDir = join(root, "home");
@@ -369,6 +372,8 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 				const outsideToGrokLink = join(outsideToGrokDir, "agent");
 				const safeAgentExec = join(safeAgentDir, "agent");
 				const safeCursorExec = join(safeCursorDir, "cursor-agent");
+				const grokVersionDir = join(root, "grok-version");
+				const grokVersionExec = join(grokVersionDir, "agent");
 
 				if (scenario.hasGrokDirect || scenario.hasOutsideSymlinkIntoGrok) {
 					writeExec(grokDirectExec);
@@ -387,6 +392,7 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 				if (scenario.hasScratchAgentDecoy) writeExec(join(scratch, "agent"));
 				if (scenario.hasSafeAgent) writeExec(safeAgentExec);
 				if (scenario.hasSafeCursorAgent) writeExec(safeCursorExec);
+				if (scenario.hasOutsideGrokVersion) writeExec(grokVersionExec);
 
 				const entries: string[] = [
 					workspace,
@@ -398,6 +404,7 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 						? [scenario.useRelativeGrokPath ? ".grok/shims" : grokSymDir]
 						: []),
 					...(scenario.hasOutsideSymlinkIntoGrok ? [outsideToGrokDir] : []),
+					...(scenario.hasOutsideGrokVersion ? [grokVersionDir] : []),
 					...(scenario.hasSafeAgent ? [safeAgentDir] : []),
 					...(scenario.hasSafeCursorAgent ? [safeCursorDir] : []),
 				];
@@ -406,10 +413,25 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 				const ordered = [...entries.slice(shift), ...entries.slice(0, shift)];
 
 				const blocked = blockedLaunchRoots(workspace, scratch);
-				const looked = lookupCursorCommand(
+				const looked = await resolveCursorCommand(
 					homeDir,
 					{ PATH: ordered.join(delimiter) },
 					blocked,
+					async (path) =>
+						scenario.hasOutsideGrokVersion &&
+						path === realpathSync.native(grokVersionExec)
+							? {
+									kind: "exited",
+									code: 0,
+									stdout: "grok 1.0.70 (f50904eaee6c) [stable]\n",
+									stderr: "",
+								}
+							: {
+									kind: "exited",
+									code: 0,
+									stdout: "2026.12.01-2cce722\n",
+									stderr: "",
+								},
 				);
 
 				if (looked.kind === "found") {
@@ -417,13 +439,13 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 					assert.equal(
 						isInAnyRoot(blocked, looked.path),
 						false,
-						`lookupCursorCommand returned blocked executable: ${looked.path}`,
+						`resolveCursorCommand returned blocked executable: ${looked.path}`,
 					);
 					// Never under .grok
 					assert.equal(
 						grokAgentPath(looked.path),
 						false,
-						`lookupCursorCommand returned .grok path: ${looked.path}`,
+						`resolveCursorCommand returned .grok path: ${looked.path}`,
 					);
 					// 5c9800b: Never the outside target reached ONLY via a .grok symlink
 					assert.notEqual(
@@ -431,9 +453,16 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 						realpathSync.native(grokExternalTargetDir) +
 							sep +
 							"real-grok-agent",
-						"lookupCursorCommand followed a .grok symlink to an outside executable",
+						"resolveCursorCommand followed a .grok symlink to an outside executable",
 					);
 					// Must prefer cursor-agent whenever a safe cursor-agent exists
+					if (scenario.hasOutsideGrokVersion) {
+						assert.notEqual(
+							looked.path,
+							realpathSync.native(grokVersionExec),
+							"resolveCursorCommand accepted an agent whose version starts with grok",
+						);
+					}
 					if (scenario.hasSafeCursorAgent) {
 						assert.equal(looked.path, realpathSync.native(safeCursorExec));
 					} else {
@@ -441,7 +470,7 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 					}
 				} else if (scenario.hasSafeCursorAgent || scenario.hasSafeAgent) {
 					assert.fail(
-						`expected lookupCursorCommand to find safe Cursor executable, got ${looked.kind}`,
+						`expected resolveCursorCommand to find safe Cursor executable, got ${looked.kind}`,
 					);
 				} else if (
 					scenario.hasWsAgentDecoy ||
@@ -450,10 +479,12 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 				) {
 					assert.equal(looked.kind, "blocked");
 				} else {
-					// 923c14c & 5c9800b: only .grok entries present => missing
+					// Only .grok entries, or an agent whose version starts with grok.
 					assert.equal(looked.kind, "missing");
 				}
-			});
+			} finally {
+				rmSync(raw, { recursive: true, force: true });
+			}
 		}),
 		pbtOptions("command/cursor-lookup-skips-grok-and-blocked", {
 			runs: 50,
@@ -464,6 +495,7 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 						hasGrokDirect: true,
 						hasGrokSymlinkOut: false,
 						hasOutsideSymlinkIntoGrok: false,
+						hasOutsideGrokVersion: false,
 						hasWsAgentDecoy: false,
 						hasWsCursorAgentDecoy: false,
 						hasScratchAgentDecoy: false,
@@ -479,6 +511,7 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 						hasGrokDirect: false,
 						hasGrokSymlinkOut: true,
 						hasOutsideSymlinkIntoGrok: false,
+						hasOutsideGrokVersion: false,
 						hasWsAgentDecoy: false,
 						hasWsCursorAgentDecoy: false,
 						hasScratchAgentDecoy: false,
@@ -494,12 +527,29 @@ test("PBT: lookupCursorCommand never returns workspace, scratch, or .grok decoys
 						hasGrokDirect: false,
 						hasGrokSymlinkOut: true,
 						hasOutsideSymlinkIntoGrok: true,
+						hasOutsideGrokVersion: false,
 						hasWsAgentDecoy: true,
 						hasWsCursorAgentDecoy: false,
 						hasScratchAgentDecoy: true,
 						hasSafeAgent: true,
 						hasSafeCursorAgent: false,
 						useRelativeGrokPath: true,
+						orderSeed: 0,
+					},
+				],
+				// An agent outside .grok whose version starts with grok is not Cursor.
+				[
+					{
+						hasGrokDirect: false,
+						hasGrokSymlinkOut: false,
+						hasOutsideSymlinkIntoGrok: false,
+						hasOutsideGrokVersion: true,
+						hasWsAgentDecoy: false,
+						hasWsCursorAgentDecoy: false,
+						hasScratchAgentDecoy: false,
+						hasSafeAgent: false,
+						hasSafeCursorAgent: true,
+						useRelativeGrokPath: false,
 						orderSeed: 0,
 					},
 				],

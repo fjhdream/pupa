@@ -305,7 +305,7 @@ const openWindow = (
 
 export type DesktopOptions = {
 	// Run agents on this computer, for the server and for its machine.
-	runners: (isolation: Isolation) => Runners;
+	runners: (isolation: Isolation, workspacesRoot: string) => Runners;
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
 	update?: DesktopUpdateOptions | false;
@@ -408,8 +408,8 @@ const startDesktop = async (
 			unlinkSync(askAgainFile);
 		} catch {}
 	};
-	const agents = runners(local.isolation);
 	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
+	const agents = runners(local.isolation, workspacesRoot);
 	const names = namesOfThisComputer();
 	const probed = probe === undefined ? {} : { probe };
 	let keptServerUrl = remembered?.serverUrl;

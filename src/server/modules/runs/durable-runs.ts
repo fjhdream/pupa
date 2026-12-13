@@ -77,6 +77,11 @@ import {
 	parseSyncDirective,
 } from "../../../runtime/workspace.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
+import {
+	noteDispatchedRestarts,
+	repeatedFullRestart,
+	stopRepeatedRestart,
+} from "../../full-restart.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import type { ObjectStore } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
@@ -419,6 +424,7 @@ export const createDurableRunCoordinator = ({
 		options?: {
 			requireUncancelled?: boolean;
 			requireNotReranPending?: boolean;
+			recoveryCard?: boolean;
 		},
 	): Promise<boolean> => {
 		const nowIso = new Date(now()).toISOString();
@@ -468,7 +474,7 @@ export const createDurableRunCoordinator = ({
 							end.failure.reason === "machine-offline"
 						? "timeout"
 						: undefined;
-			if (cause !== undefined) {
+			if (cause !== undefined && options?.recoveryCard !== false) {
 				scheduleRecoveryCard(
 					settled.deliveryId,
 					settled.machineId,
@@ -496,9 +502,11 @@ export const createDurableRunCoordinator = ({
 		end: Extract<RunEnd, { kind: "failed" }>,
 		epoch?: number,
 		ifExpired?: DurableRunExpiryGuard,
+		recoveryCard?: boolean,
 	): Promise<boolean> => {
 		const ok = await settleRunOutcome(run, end, epoch, ifExpired, {
 			requireUncancelled: true,
+			...(recoveryCard === undefined ? {} : { recoveryCard }),
 		});
 		if (ok) return true;
 		const latest = await store.durableRun(run.id);
@@ -1610,6 +1618,7 @@ export const createDurableRunCoordinator = ({
 		| "already_finished"
 		| "unsupported_images"
 		| "fenced"
+		| "restarted"
 	> => {
 		const built = await rooms.withRoom(claimed.deliveryId, (room) =>
 			room.transaction(async () => {
@@ -1682,6 +1691,7 @@ export const createDurableRunCoordinator = ({
 					startedAt: startIso,
 					seenContext: seen,
 					overwriteSeenContext: rerunning,
+					preserveGrace: rerunning,
 					job,
 					updatedAt: startIso,
 				});
@@ -1704,20 +1714,11 @@ export const createDurableRunCoordinator = ({
 					} else {
 						await room.append([{ kind: "run.started", runId: claimed.id }]);
 					}
-				} else if (rerunning) {
-					const sinceMs =
-						claimed.graceSince === null
-							? now()
-							: Date.parse(claimed.graceSince);
-					await room.append([
-						{ kind: "run.recovering", runId: claimed.id },
-						{
-							kind: "run.resumed",
-							runId: claimed.id,
-							interruptedMs: Math.max(0, now() - sinceMs),
-							reran: true,
-						},
-					]);
+				} else if (
+					rerunning &&
+					repeatedFullRestart(state.runs.get(claimed.id)?.steps)
+				) {
+					return "restarted" as const;
 				}
 				return { job, seen };
 			}),
@@ -1738,7 +1739,9 @@ export const createDurableRunCoordinator = ({
 			connectionId,
 			contract,
 		);
-		if (built === "already_finished") return undefined;
+		if (built === "restarted")
+			await stopRepeatedRestart(settleFailureOrAbort, claimed, machineName);
+		if (built === "already_finished" || built === "restarted") return undefined;
 		if (built === "missing") {
 			await settleFailureOrAbort(
 				claimed,
@@ -1933,6 +1936,7 @@ export const createDurableRunCoordinator = ({
 		);
 		const ttlMs = leaseTtlForState(mState);
 		const jobs: MachineJob[] = [];
+		const restarting = new Set<RunId>();
 		let usedChars = JSON.stringify({
 			replaced: false,
 			jobs: [],
@@ -2026,6 +2030,7 @@ export const createDurableRunCoordinator = ({
 					);
 					if (startedJob !== undefined) {
 						jobs.push(startedJob);
+						if (claimed.startedAt !== null) restarting.add(claimed.id);
 					} else {
 						inFlightClaims.delete(claimed.id);
 					}
@@ -2084,6 +2089,7 @@ export const createDurableRunCoordinator = ({
 						contract,
 					);
 					if (startedJob !== undefined) {
+						if (claimed.startedAt !== null) restarting.add(claimed.id);
 						const jobChars = JSON.stringify(startedJob).length;
 						usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
 						jobs.push(startedJob);
@@ -2156,6 +2162,14 @@ export const createDurableRunCoordinator = ({
 			await store.clearMachineGrace(machineId, connectionId);
 		}
 
+		await noteDispatchedRestarts(
+			jobs,
+			restarting,
+			(runId) => store.durableRun(runId),
+			(deliveryId, events) =>
+				rooms.withRoom(deliveryId, (room) => room.append(events)),
+			now,
+		);
 		return { replaced: false, jobs, abortRunIds };
 	};
 

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { accessSync, constants } from "node:fs";
 import {
 	type ProbeProblem,
 	type RunnerKind,
@@ -12,7 +13,7 @@ import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
 	lookupCommand,
-	lookupCursorCommand,
+	resolveCursorCommand,
 	spawnTarget,
 	stopChild,
 	withoutNodeStartup,
@@ -44,6 +45,7 @@ export type ProbeCommand = (options: {
 	env?: NodeJS.ProcessEnv;
 	cwd?: string;
 	blocked?: readonly string[];
+	stdin?: "ignore" | "tty";
 }) => Promise<ProbeOutcome>;
 
 type Spec = {
@@ -187,6 +189,13 @@ const cursorInside = (): ProgramProbe => ({
 	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
 });
 
+const antigravityInside = (): ProgramProbe => ({
+	installed: false,
+	loggedIn: false,
+	problem: "inside-workspace",
+	hint: "PATH 上先找到的 agy 在工作目录或 Agent 的临时目录里。请把 Antigravity CLI 装到这些目录以外，然后重新连接。",
+});
+
 const loginHint = (runner: RunnerKind, invoked?: string) => {
 	if (runner === "cursor" && invoked !== undefined && invoked !== "agent") {
 		return `Cursor 还没登录。请在这台电脑上运行 ${invoked} login，然后再重新连接。`;
@@ -290,6 +299,31 @@ const antigravitySignal = (
 	return "unknown";
 };
 
+const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+// `script` gives the child a terminal. Linux takes the command as a shell
+// string. macOS takes it as argv. Both return when that process exits.
+const terminalLaunch = (
+	command: string,
+	args: readonly string[],
+): { command: string; args: string[] } | undefined => {
+	if (process.platform === "win32") return undefined;
+	const script = "/usr/bin/script";
+	try {
+		accessSync(script, constants.X_OK);
+	} catch {
+		return undefined;
+	}
+	if (process.platform === "darwin") {
+		return {
+			command: script,
+			args: ["-q", "-e", "/dev/null", command, ...args],
+		};
+	}
+	const line = [command, ...args].map(quoteSh).join(" ");
+	return { command: script, args: ["-q", "-e", "-c", line, "/dev/null"] };
+};
+
 const looksInstalled = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) => {
 	if (outcome.code === 0) return true;
 	const text = textOf(outcome);
@@ -307,6 +341,7 @@ export const runProbeCommand: ProbeCommand = ({
 	env,
 	cwd = process.cwd(),
 	blocked = [cwd],
+	stdin = "ignore",
 }) =>
 	new Promise((resolve) => {
 		if (signal.aborted) {
@@ -319,14 +354,20 @@ export const runProbeCommand: ProbeCommand = ({
 			env: childEnv,
 			blocked,
 		});
-		const child = spawn(target.command, target.args, {
-			stdio: ["ignore", "pipe", "pipe"],
-			cwd,
-			env: childEnv,
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			windowsVerbatimArguments: target.verbatim,
-		});
+		const terminal =
+			stdin === "tty" ? terminalLaunch(target.command, target.args) : undefined;
+		const child = spawn(
+			terminal?.command ?? target.command,
+			terminal?.args ?? target.args,
+			{
+				stdio: ["ignore", "pipe", "pipe"],
+				cwd,
+				env: childEnv,
+				detached: process.platform !== "win32",
+				windowsHide: true,
+				windowsVerbatimArguments: terminal === undefined && target.verbatim,
+			},
+		);
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
@@ -335,6 +376,8 @@ export const runProbeCommand: ProbeCommand = ({
 			settled = true;
 			clearTimeout(timer);
 			signal.removeEventListener("abort", onAbort);
+			child.stdout.destroy();
+			child.stderr.destroy();
 			resolve(outcome);
 		};
 		const stop = () => stopChild(child, { cwd, env: childEnv, blocked });
@@ -364,13 +407,13 @@ export const runProbeCommand: ProbeCommand = ({
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
-			stdout = (stdout + chunk).slice(-outputLimit);
+			stdout = (stdout + chunk.replaceAll("\r", "")).slice(-outputLimit);
 		});
 		child.stderr.on("data", (chunk: string) => {
-			stderr = (stderr + chunk).slice(-outputLimit);
+			stderr = (stderr + chunk.replaceAll("\r", "")).slice(-outputLimit);
 		});
-		child.once("close", (code) => {
-			finish({ kind: "exited", code, stdout, stderr });
+		child.once("exit", (code) => {
+			setImmediate(() => finish({ kind: "exited", code, stdout, stderr }));
 		});
 	});
 
@@ -383,6 +426,7 @@ const runChecked = async (
 	env: NodeJS.ProcessEnv | undefined,
 	cwd: string,
 	blocked: readonly string[],
+	stdin: "ignore" | "tty" = "ignore",
 ): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
 	if (signal.aborted) throw new ProbeAbortedError();
 	const outcome = await run({
@@ -393,6 +437,7 @@ const runChecked = async (
 		env,
 		cwd,
 		blocked,
+		stdin,
 	});
 	if (outcome.kind === "aborted") throw new ProbeAbortedError();
 	if (signal.aborted) throw new ProbeAbortedError();
@@ -444,6 +489,7 @@ const probeOne = async (
 	const spec = specs[runner];
 	let command: string = spec.command;
 	let spawnEnv: NodeJS.ProcessEnv | undefined;
+	let version: Exclude<ProbeOutcome, { kind: "aborted" }> | undefined;
 	const hasBlockedRoots =
 		(workspacesRoot !== undefined && workspacesRoot !== "") ||
 		(blockedRoots?.some((root) => root !== "") ?? false);
@@ -458,25 +504,49 @@ const probeOne = async (
 		);
 	}
 	if (runner === "cursor") {
-		const looked = lookupCursorCommand(cwd, env, blocked);
-		if (looked.kind !== "found") {
-			return looked.kind === "blocked"
-				? cursorInside()
-				: missingProbe("cursor");
+		const looked = await resolveCursorCommand(cwd, env, blocked, (path) =>
+			runChecked(
+				run,
+				path,
+				spec.versionArgs,
+				versionTimeoutMs,
+				signal,
+				envWithSafePath(env, cwd, blocked),
+				cwd,
+				blocked,
+			),
+		);
+		if (looked.kind === "blocked") return cursorInside();
+		if (looked.kind === "missing") return missingProbe("cursor");
+		if (looked.kind === "timeout") {
+			return notReady("cursor", false, "timeout", baseName(looked.path));
 		}
 		command = looked.path;
 		spawnEnv = envWithSafePath(env, cwd, blocked);
+		version = looked.version;
 	}
-	const version = await runChecked(
-		run,
-		command,
-		spec.versionArgs,
-		versionTimeoutMs,
-		signal,
-		spawnEnv,
-		cwd,
-		blocked,
-	);
+	if (runner === "antigravity") {
+		const looked = lookupCommand(command, cwd, env, [confineRuntimeDir()]);
+		if (looked.kind !== "found") {
+			return looked.kind === "blocked"
+				? antigravityInside()
+				: missingProbe(runner);
+		}
+		command = looked.path;
+		spawnEnv = env;
+	}
+	if (version === undefined) {
+		version = await runChecked(
+			run,
+			command,
+			spec.versionArgs,
+			versionTimeoutMs,
+			signal,
+			spawnEnv,
+			cwd,
+			blocked,
+		);
+	}
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") {
 		return notReady(
@@ -504,6 +574,7 @@ const probeOne = async (
 		spawnEnv,
 		cwd,
 		blocked,
+		runner === "cursor" ? "tty" : "ignore",
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") {

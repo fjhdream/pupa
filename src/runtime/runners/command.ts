@@ -6,6 +6,7 @@ import {
 	cpSync,
 	lstatSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	readlinkSync,
 	realpathSync,
@@ -298,14 +299,15 @@ export const envWithSafePath = (
 export const grokAgentPath = (path: string) =>
 	path.split(/[\\/]/).includes(".grok");
 
-export const lookupCommand = (
+const searchCommand = (
 	command: string,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],
-	platform = process.platform,
-	skip: (realPath: string) => boolean = () => false,
-): CommandLookup => {
+	platform: NodeJS.Platform,
+	skip: (realPath: string) => boolean,
+	all: boolean,
+): { paths: string[]; blocked: boolean } => {
 	const roots = blockedRoots(blocked);
 	const blockedAt = (path: string) => roots.some((root) => within(root, path));
 	const consider = (candidate: string): CommandLookup | undefined => {
@@ -320,55 +322,196 @@ export const lookupCommand = (
 			? { kind: "blocked" }
 			: { kind: "found", path: real };
 	};
+	const paths: string[] = [];
+	let sawBlocked = false;
+	const take = (found: CommandLookup | undefined, candidate: string) => {
+		if (found?.kind === "found") {
+			if (skip(candidate) || skip(found.path)) return false;
+			paths.push(found.path);
+			return !all;
+		}
+		if (found?.kind === "blocked") sawBlocked = true;
+		return false;
+	};
 	if (command.includes("/") || command.includes("\\")) {
 		const candidate = isAbsolute(command) ? command : resolve(cwd, command);
-		const found = consider(candidate);
-		if (found?.kind === "found" && (skip(candidate) || skip(found.path))) {
-			return { kind: "missing" };
-		}
-		return found ?? { kind: "missing" };
+		take(consider(candidate), candidate);
+		return { paths, blocked: sawBlocked };
 	}
-	let sawBlocked = false;
 	for (const dir of pathValue(env).split(delimiter)) {
 		if (dir === "") continue;
+		let stop = false;
 		for (const name of commandNames(command, env, platform)) {
 			const candidate = isAbsolute(dir)
 				? join(dir, name)
 				: resolve(cwd, dir, name);
-			const found = consider(candidate);
-			if (found?.kind === "found") {
-				if (skip(candidate) || skip(found.path)) continue;
-				return found;
+			if (take(consider(candidate), candidate)) {
+				stop = true;
+				break;
 			}
-			if (found?.kind === "blocked") sawBlocked = true;
 		}
+		if (stop) break;
 	}
-	return sawBlocked ? { kind: "blocked" } : { kind: "missing" };
+	return { paths, blocked: sawBlocked };
 };
 
-// Cursor's installer provides `cursor-agent` and `agent`. Prefer
-// `cursor-agent`. An `agent` PATH entry under `.grok/` is Grok, not Cursor,
-// including when that entry is a symlink to a file outside `.grok/`.
-export const lookupCursorCommand = (
+export const lookupCommand = (
+	command: string,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
 	blocked: readonly string[],
 	platform = process.platform,
+	skip: (realPath: string) => boolean = () => false,
 ): CommandLookup => {
-	const named = lookupCommand("cursor-agent", cwd, env, blocked, platform);
-	if (named.kind === "found") return named;
-	const agent = lookupCommand(
+	const found = searchCommand(
+		command,
+		cwd,
+		env,
+		blocked,
+		platform,
+		skip,
+		false,
+	);
+	const path = found.paths[0];
+	if (path !== undefined) return { kind: "found", path };
+	return found.blocked ? { kind: "blocked" } : { kind: "missing" };
+};
+
+// Cursor prints `2026.12.01-2cce722`. Grok prints `grok 1.0.70 (…) [stable]`.
+export const grokVersionText = (stdout: string, stderr: string) => {
+	const line = `${stdout}\n${stderr}`
+		.split(/\r?\n/)
+		.map((item) => item.trim())
+		.find((item) => item !== "");
+	return line !== undefined && /^grok\b/i.test(line);
+};
+
+const outputLooksInstalled = (output: {
+	code: number | null;
+	stdout: string;
+	stderr: string;
+}) => {
+	if (output.code === 0) return true;
+	const text = `${output.stdout}\n${output.stderr}`;
+	if (/not found|enoent|no such file/i.test(text) || output.code === 127) {
+		return false;
+	}
+	return /\d+\.\d+/.test(text);
+};
+
+const cursorInstallPaths = (
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+): string[] => {
+	const home = env.HOME ?? env.USERPROFILE;
+	if (home === undefined || home === "") return [];
+	const root = join(home, ".local", "share", "cursor-agent", "versions");
+	let names: string[];
+	try {
+		names = readdirSync(root);
+	} catch {
+		return [];
+	}
+	const roots = blockedRoots(blocked);
+	const blockedAt = (path: string) => roots.some((item) => within(item, path));
+	const found: { path: string; mtime: number }[] = [];
+	for (const name of names) {
+		const candidate = join(root, name, "cursor-agent");
+		if (!executableFile(candidate)) continue;
+		let real: string;
+		try {
+			real = realpathSync.native(candidate);
+		} catch {
+			continue;
+		}
+		if (grokAgentPath(candidate) || grokAgentPath(real)) continue;
+		if (
+			blockedAt(real) ||
+			blockedAt(candidate) ||
+			shimReachesBlocked(real, roots)
+		) {
+			continue;
+		}
+		let mtime = 0;
+		try {
+			mtime = statSync(real).mtimeMs;
+		} catch {
+			mtime = 0;
+		}
+		found.push({ path: real, mtime });
+	}
+	found.sort((left, right) => right.mtime - left.mtime);
+	return found.map((item) => item.path);
+};
+
+export type CommandOutput =
+	| { kind: "exited"; code: number | null; stdout: string; stderr: string }
+	| { kind: "timeout" }
+	| { kind: "missing" };
+
+// Prefer `cursor-agent`, then an `agent` that is not Grok, then the installer's
+// `~/.local/share/cursor-agent/versions/<version>/cursor-agent`. Grok is a path
+// under `.grok/` (including a symlink whose target is outside it) or a version
+// line that starts with `grok`.
+export const resolveCursorCommand = async (
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	blocked: readonly string[],
+	readVersion: (path: string) => Promise<CommandOutput>,
+	platform = process.platform,
+): Promise<
+	| {
+			kind: "found";
+			path: string;
+			version: Extract<CommandOutput, { kind: "exited" }>;
+	  }
+	| { kind: "missing" }
+	| { kind: "blocked" }
+	| { kind: "timeout"; path: string }
+> => {
+	const named = searchCommand(
+		"cursor-agent",
+		cwd,
+		env,
+		blocked,
+		platform,
+		grokAgentPath,
+		true,
+	);
+	const agent = searchCommand(
 		"agent",
 		cwd,
 		env,
 		blocked,
 		platform,
 		grokAgentPath,
+		true,
 	);
-	if (agent.kind === "found") return agent;
-	if (named.kind === "blocked" || agent.kind === "blocked") {
-		return { kind: "blocked" };
+	const paths: string[] = [];
+	const seen = new Set<string>();
+	for (const path of [
+		...named.paths,
+		...agent.paths,
+		...cursorInstallPaths(env, blocked),
+	]) {
+		if (seen.has(path)) continue;
+		seen.add(path);
+		paths.push(path);
 	}
+	let timeoutPath: string | undefined;
+	for (const path of paths) {
+		const version = await readVersion(path);
+		if (version.kind === "timeout") {
+			timeoutPath ??= path;
+			continue;
+		}
+		if (version.kind !== "exited") continue;
+		if (grokVersionText(version.stdout, version.stderr)) continue;
+		if (!outputLooksInstalled(version)) continue;
+		return { kind: "found", path, version };
+	}
+	if (timeoutPath !== undefined) return { kind: "timeout", path: timeoutPath };
+	if (named.blocked || agent.blocked) return { kind: "blocked" };
 	return { kind: "missing" };
 };
 
@@ -709,6 +852,58 @@ export const stopChild = (
 		child.kill("SIGTERM");
 	}
 };
+
+export const readCommandText = (
+	command: string,
+	args: readonly string[],
+	cwd: string,
+	env: NodeJS.ProcessEnv,
+	timeoutMs: number,
+): Promise<CommandOutput> =>
+	new Promise((resolve) => {
+		const child = spawn(command, args, {
+			cwd,
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+			detached: process.platform !== "win32",
+			windowsHide: true,
+		});
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const finish = (output: CommandOutput) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.stdout.destroy();
+			child.stderr.destroy();
+			resolve(output);
+		};
+		const timer = setTimeout(() => {
+			stopChild(child, { cwd, env });
+			finish({ kind: "timeout" });
+		}, timeoutMs);
+		child.once("error", (error) => {
+			const missing =
+				"code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
+			finish(
+				missing
+					? { kind: "missing" }
+					: { kind: "exited", code: null, stdout: "", stderr: error.message },
+			);
+		});
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			stdout = (stdout + chunk).slice(-8_000);
+		});
+		child.stderr.on("data", (chunk: string) => {
+			stderr = (stderr + chunk).slice(-8_000);
+		});
+		child.once("exit", (code) => {
+			setImmediate(() => finish({ kind: "exited", code, stdout, stderr }));
+		});
+	});
 
 const quoteCmd = (value: string) =>
 	`"${value.replace(/%/g, "%%").replace(/"/g, '""')}"`;
