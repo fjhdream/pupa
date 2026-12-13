@@ -378,6 +378,8 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 		'{"value":"x",'.repeat(5_000),
 		"A".repeat(100_000),
 		"%20".repeat(33_333),
+		`redis://:${"p".repeat(65_536)}`,
+		`https://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
 	];
 
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
@@ -894,6 +896,25 @@ test("oversized percent-encoded and base64-encoded spans scrub secrets hidden in
 		`prefix%zz ${encodeURIComponent("Bearer SUPERSECRET_B64PCT_99")}`,
 	);
 	assert.equal(scrubText(b64MalformedPct), "[REDACTED_BASE64_SECRET]");
+
+	const urlCases = [
+		"redis://:SUPERSECRET@localhost:6379/0",
+		"rediss://:SUPERSECRET@redis.corp.example.com:6379/0",
+		"amqps://:SUPERSECRET@rabbit.internal:5671/vhost",
+		`https://x-access-token:${"S".repeat(300)}@github.com/org/repo.git`,
+	];
+	for (const rawUrl of urlCases) {
+		assert.ok(findLeakedSecrets(rawUrl).includes("url_credentials_…"));
+		const cleaned = scrubText(rawUrl);
+		assert.ok(!cleaned.includes("SUPERSECRET"));
+		assert.ok(!cleaned.includes("S".repeat(20)));
+		assert.deepEqual(findLeakedSecrets(cleaned), []);
+		assert.equal(scrubText(cleaned), cleaned);
+	}
+	assert.equal(
+		scrubText("https://localhost:3000/path/user@example.com"),
+		"https://localhost:3000/path/<email-redacted>@example.com",
+	);
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {

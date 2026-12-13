@@ -43,9 +43,9 @@ const PUPA_TOKEN_RE =
 const PUPA_SESSION_RE = /(pupa_session(?:=|%3[Dd]))([^;&\s"'\\<>]+)/gi;
 const PUPA_ENTRY_RE = /(\/entry(?:\/|%2[Ff]))([A-Za-z0-9_-]{8,})/gi;
 const QUERY_SECRET_RE =
-	/([?&](?:key|token|secret|pass(?:word|wd)|sig(?:nature)?|(?:access|refresh)_token|x-amz-(?:signature|credential|security-token))(?:=|%3[Dd]))([^&#\s"'\\<>]+)/gi;
+	/([?&](?:key|api_?key|token|(?:access|refresh|id|auth)_?token|secret|client_secret|pass(?:word|wd)|pwd|sig(?:nature)?|x-amz-(?:signature|credential|security-token))(?:=|%3[Dd]))([^&#\s"'\\<>]+)/gi;
 const URL_CRED_RE =
-	/((?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?|amqp|https?):\/\/)([^:@/\s"'<>]{1,128}):([^@/\s"'<>]{1,256})@/gi;
+	/([A-Za-z][A-Za-z0-9+.-]{1,20}:\/\/)([^:@/\s"'<>]*):([^@/\s"'<>]+)@/gi;
 const AUTH_SCHEME_RE =
 	/\b(Bearer|Basic|Digest|Token)(?:[ \t]+|%20)([A-Za-z0-9._~+/=-]{6,})/gi;
 const AWS4_RE =
