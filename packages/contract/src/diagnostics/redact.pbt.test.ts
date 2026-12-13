@@ -739,6 +739,18 @@ test("JSON structural scrubber redacts HAR/CDP headers regardless of property or
 			["Set-Cookie", "Authorization", "Host"],
 		],
 		[
+			String.raw`{"coo\u006bie":"sessionid=SUPERSECRET"}`,
+			{ cookie: "[REDACTED]" },
+		],
+		[
+			String.raw`{"val\u0075e":"sessionid=SUPERSECRET","na\u006de":"Set\u002dCookie"}`,
+			{ value: "[REDACTED]", name: "Set-Cookie" },
+		],
+		[
+			String.raw`["Set\u002dCookie","pupa_session=SUPERSECRET"]`,
+			["Set-Cookie", "[REDACTED]"],
+		],
+		[
 			JSON.stringify({
 				authToken: "SUPERSECRET_CAMEL",
 				dbPassword: "SUPERSECRET_DB",

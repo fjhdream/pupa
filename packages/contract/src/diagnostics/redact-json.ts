@@ -98,6 +98,18 @@ const isStrOpen = (input: string, idx: number, escaped: boolean): boolean =>
 			input.charCodeAt(idx + 1) === 34
 		: input.charCodeAt(idx) === 34;
 
+const decodeJsonStr = (raw: string, escaped: boolean): string => {
+	if (!raw.includes("\\") || raw.length > 512) return raw;
+	let out = raw;
+	try {
+		out = JSON.parse(`"${raw}"`) as string;
+		if (escaped && out.includes("\\")) {
+			out = JSON.parse(`"${out}"`) as string;
+		}
+	} catch {}
+	return out;
+};
+
 const skipJsonStringEnd = (
 	input: string,
 	openIdx: number,
@@ -392,7 +404,7 @@ const scrubJsonPass = (
 			}
 
 			if (after < len && input.charCodeAt(after) === 58) {
-				const key = input.slice(bodyStart, s.keepStart);
+				const key = decodeJsonStr(input.slice(bodyStart, s.keepStart), escaped);
 				const valStart = skipWs(input, after + 1, escaped);
 				if (valStart >= len) break;
 
@@ -411,7 +423,10 @@ const scrubJsonPass = (
 						if (vs.kind === "closed") {
 							if (
 								isSensitiveHeaderName(
-									input.slice(valStart + qLen, vs.keepStart),
+									decodeJsonStr(
+										input.slice(valStart + qLen, vs.keepStart),
+										escaped,
+									),
 								)
 							) {
 								inObj.headerSens = true;
@@ -440,7 +455,10 @@ const scrubJsonPass = (
 			}
 
 			if (top?.kind === "arr") {
-				const rawVal = input.slice(bodyStart, s.keepStart);
+				const rawVal = decodeJsonStr(
+					input.slice(bodyStart, s.keepStart),
+					escaped,
+				);
 				if (top.elemCount === 0 && isSensitiveHeaderName(rawVal)) {
 					top.hdrTuple = true;
 				} else if (top.elemCount === 1 && top.hdrTuple) {
