@@ -18,6 +18,10 @@ import {
 	stringFlags,
 } from "./pupa-ctl/catalog.ts";
 import {
+	type DoctorCheck,
+	emitDoctorBundle,
+} from "./pupa-ctl/doctor-bundle.ts";
+import {
 	type Call,
 	codeHash,
 	commandOf,
@@ -234,10 +238,7 @@ const call = (record: SessionRecord, body: Call) =>
 		outgoing.end(JSON.stringify(body));
 	});
 
-const sayChecks = (
-	json: boolean,
-	checks: { name: string; ok: boolean; detail: string }[],
-) => {
+const sayChecks = (json: boolean, checks: readonly DoctorCheck[]) => {
 	const ok = checks.every((check) => check.ok);
 	if (json) say(JSON.stringify({ ok, checks }, null, 2));
 	else {
@@ -248,18 +249,86 @@ const sayChecks = (
 	return ok ? 0 : 1;
 };
 
-const doctor = async (name: string, json: boolean) => {
+type DoctorOptions = Readonly<{
+	json: boolean;
+	bundle: boolean;
+	out?: string;
+}>;
+
+const emitDoctorReport = async (
+	name: string,
+	checks: readonly DoctorCheck[],
+	hasSessionRecord: boolean,
+	leftoverProcesses: number,
+	options: DoctorOptions,
+) => {
+	const { allOk, result } = await emitDoctorBundle({
+		session: name,
+		checks,
+		hasSessionRecord,
+		leftoverProcesses,
+		serverLogPath: join(sessionDir(name), "app.log"),
+		daemonLogPath: daemonLog(name),
+		...(options.out === undefined ? {} : { outPath: options.out }),
+		format: "json",
+	});
+	if (!result.ok) {
+		if (
+			result.reason === "out_path_is_symlink" ||
+			result.reason === "tmp_path_is_symlink"
+		) {
+			throw new Refusal(
+				`Refused to write diagnostic bundle to symbolic link: ${options.out ?? ""}.`,
+			);
+		}
+		throw new Refusal(`Failed to emit diagnostic bundle: ${result.reason}`);
+	}
+	if (options.out !== undefined && result.method === "file") {
+		if (options.json) {
+			say(
+				JSON.stringify(
+					{
+						ok: allOk,
+						method: result.method,
+						location: result.location,
+						bytes: result.bytes,
+					},
+					null,
+					2,
+				),
+			);
+		} else {
+			say(
+				`wrote diagnostic bundle (${result.bytes} bytes) to ${result.location}`,
+			);
+		}
+	}
+	return allOk ? 0 : 1;
+};
+
+const doctor = async (name: string, options: DoctorOptions) => {
+	if (options.out !== undefined && !options.bundle) {
+		throw new Refusal("--out requires --bundle on doctor.");
+	}
 	const record = readRecord(name);
 	if (record === null) {
 		const left = sessionProcesses(name, ["daemon", "server", "vite"]).length;
 		if (left === 0) {
 			const detail = `No session named ${name} is running. Any command starts one.`;
-			if (json) return sayChecks(true, [{ name: "session", ok: true, detail }]);
+			const checks: DoctorCheck[] = [{ name: "session", ok: true, detail }];
+			if (options.bundle) {
+				return emitDoctorReport(name, checks, false, 0, options);
+			}
+			if (options.json) return sayChecks(true, checks);
 			say(detail);
 			return 0;
 		}
 		const detail = `${left} processes of session ${name} are left with no session record. Run \`pupa-ctl cleanup\`.`;
-		if (json) return sayChecks(true, [{ name: "session", ok: false, detail }]);
+		const checks: DoctorCheck[] = [{ name: "session", ok: false, detail }];
+		if (options.bundle) {
+			return emitDoctorReport(name, checks, false, left, options);
+		}
+		if (options.json) return sayChecks(true, checks);
 		say(`FAIL session: ${detail}`);
 		return 1;
 	}
@@ -327,14 +396,15 @@ const doctor = async (name: string, json: boolean) => {
 				][])
 			: []),
 	];
-	return sayChecks(
-		json,
-		checks.map(([label, passed, detail]) => ({
-			name: label,
-			ok: passed,
-			detail,
-		})),
-	);
+	const checkList: DoctorCheck[] = checks.map(([label, passed, detail]) => ({
+		name: label,
+		ok: passed,
+		detail,
+	}));
+	if (options.bundle) {
+		return emitDoctorReport(name, checkList, true, 0, options);
+	}
+	return sayChecks(options.json, checkList);
 };
 
 const cleanupPlan = (name: string) => {
@@ -537,7 +607,11 @@ const main = async () => {
 		return;
 	}
 	if (command === "doctor") {
-		process.exitCode = await doctor(name, values.json === true);
+		process.exitCode = await doctor(name, {
+			json: values.json === true,
+			bundle: values.bundle === true,
+			...(typeof values.out === "string" ? { out: values.out } : {}),
+		});
 		return;
 	}
 	if (command === "cleanup") {
