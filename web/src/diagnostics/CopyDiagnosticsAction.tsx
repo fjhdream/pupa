@@ -5,6 +5,11 @@ import type {
 import { type MouseEvent, useEffect, useState } from "react";
 import { CheckIcon, CopyIcon } from "../icons.tsx";
 import {
+	buildHttpFault,
+	type ClientError,
+	causalFromClientError,
+} from "./http.ts";
+import {
 	buildManualDiagnosticFault,
 	copyDiagnostics,
 	shouldShowCopyDiagnostics,
@@ -12,6 +17,9 @@ import {
 
 export type CopyDiagnosticsActionProps = {
 	fault?: DiagnosticFault;
+	clientError?: ClientError | null;
+	primarySlice?: "http" | "workspaces" | "images";
+	uiMessageShown?: string;
 	causal?: Partial<CausalContext>;
 	variant?: "inline" | "banner" | "menu";
 	label?: string;
@@ -21,6 +29,9 @@ export type CopyDiagnosticsActionProps = {
 
 export const CopyDiagnosticsAction = ({
 	fault,
+	clientError,
+	primarySlice,
+	uiMessageShown,
 	causal,
 	variant = "inline",
 	label,
@@ -34,7 +45,17 @@ export const CopyDiagnosticsAction = ({
 		return () => clearTimeout(t);
 	}, [state]);
 
-	if (fault && !shouldShowCopyDiagnostics(fault, variant)) return null;
+	const resolvedFault =
+		fault ??
+		(clientError != null
+			? buildHttpFault(clientError, { primarySlice, uiMessageShown })
+			: undefined);
+	if (
+		variant !== "menu" &&
+		(!resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant))
+	) {
+		return null;
+	}
 
 	const shown =
 		state === "copied"
@@ -44,11 +65,22 @@ export const CopyDiagnosticsAction = ({
 				: (label ?? (variant === "menu" ? "复制诊断信息" : "复制诊断"));
 
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {
-		const anchorElement = e.currentTarget;
-		const r = fault ? { fault, causal } : buildManualDiagnosticFault();
+		const r = resolvedFault
+			? { fault: resolvedFault }
+			: buildManualDiagnosticFault();
+		const merged =
+			clientError != null || causal || r.causal
+				? {
+						...r.causal,
+						...(clientError != null
+							? causalFromClientError(clientError)
+							: undefined),
+						...causal,
+					}
+				: undefined;
 		const res = await copyDiagnostics(r.fault, {
-			causal: causal ? { ...r.causal, ...causal } : r.causal,
-			anchorElement,
+			causal: merged,
+			anchorElement: e.currentTarget,
 		});
 		setState(res.ok ? "copied" : "manual");
 	};

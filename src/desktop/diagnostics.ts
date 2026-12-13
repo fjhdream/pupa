@@ -478,7 +478,7 @@ export const createDesktopDiagnostics = (
 	};
 
 	const baseHub = createDiagnosticHub({
-		surface: "desktop-local",
+		surface: () => (mode === "server" ? "desktop-remote" : "desktop-local"),
 		runtime: () => ({
 			appVersion,
 			contractWeb: contractVersion.web,
@@ -710,15 +710,61 @@ export const createDesktopDiagnostics = (
 				copied = true;
 			} catch {}
 		}
+		const suffix =
+			copied && crashFilePath !== undefined
+				? "\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。"
+				: copied
+					? "\n\n脱敏诊断报告已写入剪贴板。"
+					: crashFilePath !== undefined
+						? "\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。"
+						: "";
 		try {
-			dialog.showErrorBox(
-				title,
-				`${detail}\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。`,
-			);
+			dialog.showErrorBox(title, `${detail}${suffix}`);
 		} catch {}
 		return {
 			report,
 			copied,
+			...(crashFilePath !== undefined ? { crashFilePath } : {}),
+		};
+	};
+
+	const recordUncaughtException = (
+		error: unknown,
+		clipboard?: DiagClipboardLike,
+	): Readonly<{ report: string; crashFilePath?: string }> => {
+		hub.recordEvent({
+			level: "error",
+			domain: "desktop",
+			event: "desktop.uncaught_exception",
+			fields: {
+				faultKind: "desktop_boot_sandbox",
+				code: "boot_failed",
+				error,
+			},
+		});
+		const surfaceMessage =
+			error instanceof Error
+				? error.message
+					? `${error.name}: ${error.message}`
+					: error.name
+				: String(error);
+		const report = captureDesktopReportText({
+			kind: "desktop_boot_sandbox",
+			visibility: "silent",
+			faultClass: "system",
+			code: "boot_failed",
+			surfaceMessage,
+			primarySlice: "desktop",
+			error,
+		});
+		if (clipboard !== undefined) {
+			try {
+				clipboard.writeText(report);
+			} catch {}
+		}
+		const crashFilePath = writeLastCrashFile(report);
+		return {
+			report,
 			...(crashFilePath !== undefined ? { crashFilePath } : {}),
 		};
 	};
@@ -767,6 +813,7 @@ export const createDesktopDiagnostics = (
 		copyDiagnosticsNow,
 		registerDesktopDiagIpc,
 		reportBootFailure,
+		recordUncaughtException,
 	};
 };
 

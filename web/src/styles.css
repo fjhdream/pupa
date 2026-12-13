@@ -4141,10 +4141,20 @@ fieldset.field > legend {
 .diag-copy-btn {
 	flex: none;
 	gap: 5px;
+	color: var(--text);
 }
 
 .diag-copy-btn[data-state="copied"] {
 	color: var(--success);
+}
+
+.workspace-feedback:has(.diag-copy-btn),
+.composer-error:has(.diag-copy-btn),
+.form-error:has(.diag-copy-btn) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
 }
 
 .diag-copy-banner {

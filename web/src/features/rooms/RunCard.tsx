@@ -8,13 +8,7 @@ import type {
 } from "@pupa/contract/ids.ts";
 import type { Run } from "@pupa/contract/room.ts";
 import { memo, useEffect, useId, useState } from "react";
-import {
-	api,
-	type ClientError,
-	causalFromClientError,
-	errorText,
-	faultFromClientError,
-} from "../../api.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { duration } from "../../format.ts";
 import {
@@ -155,14 +149,16 @@ const StatusIcon = ({ state }: { state: RunState }) => {
 };
 
 const faultFromRunFailure = (failure: RunFailure): DiagnosticFault => {
-	const uiMessageShown = failureSentence(failure);
+	const base = {
+		visibility: "ui-visible" as const,
+		faultClass: "system" as const,
+		uiMessageShown: failureSentence(failure),
+	};
 	if (failure.reason === "machine-not-ready") {
 		return {
+			...base,
 			kind: "machine_lease",
-			visibility: "ui-visible",
-			faultClass: "system",
 			code: "program_not_ready",
-			uiMessageShown,
 			surfaceMessage: failure.hint || failure.reason,
 			primarySlice: "machine_runs",
 		};
@@ -173,40 +169,27 @@ const faultFromRunFailure = (failure: RunFailure): DiagnosticFault => {
 		failure.reason === "machine-revoked"
 	) {
 		return {
+			...base,
 			kind: "machine_lease",
-			visibility: "ui-visible",
-			faultClass: "system",
 			code:
 				failure.reason === "machine-revoked"
 					? "machine_replaced"
 					: "grace_elapsed",
-			uiMessageShown,
 			surfaceMessage: `${failure.reason}: ${failure.machineName}`,
 			primarySlice: "machine_runs",
 		};
 	}
 	return {
+		...base,
 		kind: "domain",
 		domain: "run",
-		visibility: "ui-visible",
-		faultClass: "system",
 		code: failure.reason,
-		uiMessageShown,
 		surfaceMessage: "detail" in failure ? failure.detail : failure.reason,
 		primarySlice: "run",
 	};
 };
 
-const FailureCopy = ({ failure }: { failure: RunFailure }) => (
-	<>
-		<p>{failureSentence(failure)}</p>
-		{"detail" in failure && (
-			<p className="run-error-detail">{failure.detail}</p>
-		)}
-	</>
-);
-
-const FailureNote = ({
+const FailureCopy = ({
 	deliveryId,
 	runId,
 	machineId,
@@ -217,11 +200,13 @@ const FailureNote = ({
 	machineId: MachineId | null;
 	failure: RunFailure;
 }) => (
-	<div className="run-error">
-		<FailureCopy failure={failure} />
+	<>
+		<p>{failureSentence(failure)}</p>
+		{"detail" in failure && (
+			<p className="run-error-detail">{failure.detail}</p>
+		)}
 		<div className="diag-inline-row">
 			<CopyDiagnosticsAction
-				variant="inline"
 				fault={faultFromRunFailure(failure)}
 				causal={{
 					deliveryId,
@@ -230,15 +215,23 @@ const FailureNote = ({
 				}}
 			/>
 		</div>
+	</>
+);
+
+const FailureNote = (props: {
+	deliveryId: DeliveryId;
+	runId: RunId;
+	machineId: MachineId | null;
+	failure: RunFailure;
+}) => (
+	<div className="run-error">
+		<FailureCopy {...props} />
 	</div>
 );
 
 const FailureConclusion = ({
-	deliveryId,
-	runId,
-	machineId,
 	agentName,
-	failure,
+	...props
 }: {
 	deliveryId: DeliveryId;
 	runId: RunId;
@@ -256,18 +249,7 @@ const FailureConclusion = ({
 				<span className="run-conclusion-state">{headline.failed}</span>
 			</span>
 		</p>
-		<FailureCopy failure={failure} />
-		<div className="diag-inline-row">
-			<CopyDiagnosticsAction
-				variant="inline"
-				fault={faultFromRunFailure(failure)}
-				causal={{
-					deliveryId,
-					runId,
-					...(machineId !== null ? { machineId } : {}),
-				}}
-			/>
-		</div>
+		<FailureCopy {...props} />
 	</div>
 );
 
@@ -354,14 +336,8 @@ const RecoveryActions = ({
 				<span className="run-stop-error" role="alert">
 					{errorText(error)}
 					<CopyDiagnosticsAction
-						variant="inline"
-						fault={faultFromClientError(error)}
-						causal={{
-							...causalFromClientError(error),
-							deliveryId,
-							runId: run.id,
-							machineId,
-						}}
+						clientError={error}
+						causal={{ deliveryId, runId: run.id, machineId }}
 					/>
 				</span>
 			)}
@@ -424,13 +400,8 @@ const StopButton = ({
 				<span className="run-stop-error" role="alert">
 					{errorText(error)}
 					<CopyDiagnosticsAction
-						variant="inline"
-						fault={faultFromClientError(error)}
-						causal={{
-							...causalFromClientError(error),
-							deliveryId,
-							runId: run.id,
-						}}
+						clientError={error}
+						causal={{ deliveryId, runId: run.id }}
 					/>
 				</span>
 			)}

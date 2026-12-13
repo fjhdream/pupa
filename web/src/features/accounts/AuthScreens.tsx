@@ -16,6 +16,7 @@ import {
 } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { BrandMark } from "../../BrandMark.tsx";
+import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 
 export const useDocumentTitle = (title: string) => {
 	useEffect(() => {
@@ -54,10 +55,17 @@ export const AuthPage = ({
 	);
 };
 
-export const FormError = ({ text }: { text: string | null }) =>
+export const FormError = ({
+	text,
+	error,
+}: {
+	text: string | null;
+	error?: ClientError | null;
+}) =>
 	text === null ? null : (
-		<p className="form-error" role="alert">
-			{text}
+		<p className="form-error">
+			<span role="alert">{text}</span>
+			<CopyDiagnosticsAction clientError={error} uiMessageShown={text} />
 		</p>
 	);
 
@@ -154,17 +162,23 @@ export const SignInForm = ({
 	const [password, setPassword] = useState("");
 	const [pending, setPending] = useState(false);
 	const slow = useSlow(pending);
-	const [problem, setProblem] = useState<string | null>(null);
+	const [problem, setProblem] = useState<{
+		text: string;
+		error?: ClientError;
+	} | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const invalid = emailProblem(email);
-		setProblem(invalid);
-		if (invalid !== null) return;
+		if (invalid !== null) {
+			setProblem({ text: invalid });
+			return;
+		}
+		setProblem(null);
 		setPending(true);
 		const error = await onSubmit({ email, password });
 		setPending(false);
-		setProblem(error === null ? null : errorText(error));
+		setProblem(error === null ? null : { text: errorText(error), error });
 	};
 
 	return (
@@ -181,7 +195,7 @@ export const SignInForm = ({
 				autoComplete="current-password"
 				onValue={setPassword}
 			/>
-			<FormError text={problem} />
+			<FormError text={problem?.text ?? null} error={problem?.error} />
 			{slow && (
 				<p className="form-status" role="status">
 					Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。
@@ -240,18 +254,24 @@ export const AccountForm = ({
 	const [code, setCode] = useState("");
 	const [orgName, setOrgName] = useState("");
 	const [pending, setPending] = useState(false);
-	const [problem, setProblem] = useState<string | null>(null);
+	const [problem, setProblem] = useState<{
+		text: string;
+		error?: ClientError;
+	} | null>(null);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const account = { email, displayName, password, code, orgName };
 		const invalid = accountProblem(account, needsOrgName);
-		setProblem(invalid);
-		if (invalid !== null) return;
+		if (invalid !== null) {
+			setProblem({ text: invalid });
+			return;
+		}
+		setProblem(null);
 		setPending(true);
 		const error = await onSubmit(account);
 		setPending(false);
-		setProblem(error === null ? null : describeError(error));
+		setProblem(error === null ? null : { text: describeError(error), error });
 	};
 
 	return (
@@ -302,7 +322,7 @@ export const AccountForm = ({
 				hint="至少 8 个字符。"
 				onValue={setPassword}
 			/>
-			<FormError text={problem} />
+			<FormError text={problem?.text ?? null} error={problem?.error} />
 			<button
 				type="submit"
 				className="button button-primary button-block button-large"

@@ -13,13 +13,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import {
-	api,
-	type ClientError,
-	causalFromClientError,
-	errorText,
-	faultFromClientError,
-} from "./api.ts";
+import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { CopyDiagnosticsAction } from "./diagnostics/index.ts";
 import {
@@ -328,14 +322,10 @@ export const Workspace = ({
 							>
 								重试
 							</button>
-							{view.error !== undefined && (
-								<CopyDiagnosticsAction
-									fault={faultFromClientError(view.error, {
-										uiMessageShown: view.message,
-									})}
-									causal={causalFromClientError(view.error)}
-								/>
-							)}
+							<CopyDiagnosticsAction
+								clientError={view.error}
+								uiMessageShown={view.message}
+							/>
 						</div>
 					</Notice>
 				);

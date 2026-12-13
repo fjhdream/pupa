@@ -13,10 +13,8 @@ import {
 import {
 	api,
 	type ClientError,
-	causalFromClientError,
 	confirmAccount,
 	errorText,
-	faultFromClientError,
 	isOutdated,
 	onOutdated,
 	onSessionChanged,
@@ -177,10 +175,8 @@ export const App = () => {
 						重试
 					</button>
 					<CopyDiagnosticsAction
-						fault={faultFromClientError(session.error, {
-							uiMessageShown: shown,
-						})}
-						causal={causalFromClientError(session.error)}
+						clientError={session.error}
+						uiMessageShown={shown}
 						label="复制诊断信息"
 						className="button-block button-large"
 					/>

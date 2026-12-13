@@ -98,26 +98,22 @@ export const buildHttpFault = (
 			: ("system" as const);
 	const httpStatus =
 		error.kind === "unexpected" ? error.status : error.httpStatus;
-	const code =
+	const [code, surfaceMessage] =
 		error.kind === "api"
-			? error.code
+			? [error.code, error.message || error.code]
 			: error.kind === "network"
-				? "network_error"
+				? [
+						"network_error",
+						error.stage
+							? `Network failure during ${error.stage}`
+							: "Network request failed",
+					]
 				: error.kind === "unrecognized"
-					? (error.rawCode ?? "unrecognized_api_error")
-					: error.stage
-						? `unexpected_${error.stage}`
-						: "unexpected_response";
-	const surfaceMessage =
-		error.kind === "api"
-			? error.message || error.code
-			: error.kind === "network"
-				? error.stage
-					? `Network failure during ${error.stage}`
-					: "Network request failed"
-				: error.kind === "unrecognized"
-					? error.message
-					: `Unexpected HTTP ${error.status} response`;
+					? [error.rawCode ?? "unrecognized_api_error", error.message]
+					: [
+							error.stage ? `unexpected_${error.stage}` : "unexpected_response",
+							`Unexpected HTTP ${error.status} response`,
+						];
 	return {
 		kind: "http",
 		visibility: "ui-visible",

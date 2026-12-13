@@ -16,7 +16,7 @@ import type {
 } from "./types.ts";
 
 export type DiagnosticHubOptions = Readonly<{
-	surface: DiagnosticSurface;
+	surface: DiagnosticSurface | (() => DiagnosticSurface);
 	runtime: DiagnosticRuntime | (() => DiagnosticRuntime);
 	defaultPolicy?: RedactionPolicy;
 	ringBuffer?: DiagnosticRingBuffer | DiagnosticRingBufferOptions;
@@ -103,6 +103,9 @@ export const createDiagnosticHub = (
 		return { contributors, slices, errors };
 	};
 
+	const resolve = <T>(v: T | (() => T)): T =>
+		typeof v === "function" ? (v as () => T)() : v;
+
 	const assemble = (
 		input: Omit<DiagnosticCaptureInput, "includeAsync" | "asyncTimeoutMs">,
 		slices: Record<string, Readonly<Record<string, unknown>>>,
@@ -112,11 +115,8 @@ export const createDiagnosticHub = (
 			schemaVersion: "1.0" as const,
 			generatedAt: clock(),
 			redactionVersion: "pupa.redacted.v1" as const,
-			surface: options.surface,
-			runtime:
-				typeof options.runtime === "function"
-					? options.runtime()
-					: options.runtime,
+			surface: resolve(options.surface),
+			runtime: resolve(options.runtime),
 			causal: {
 				...input.causal,
 				traceId: input.causal?.traceId ?? newId.trace(),

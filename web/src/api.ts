@@ -214,6 +214,26 @@ const parseResponse = async <T>(
 	return { ok: false, error };
 };
 
+const networkFailure = (
+	cause: unknown,
+	traceId: TraceId,
+	route: string,
+	method: string,
+	stage?: string,
+	signal?: AbortSignal,
+): Result<never> => {
+	const error: ClientError = {
+		kind: "network",
+		cause,
+		traceId,
+		route,
+		method,
+		...(stage !== undefined ? { stage } : {}),
+	};
+	if (!signal?.aborted) recordClientError(error);
+	return { ok: false, error };
+};
+
 const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
@@ -237,15 +257,7 @@ const request = async <T>(
 					},
 		);
 	} catch (cause) {
-		const error: ClientError = {
-			kind: "network",
-			cause,
-			traceId,
-			route: path,
-			method,
-		};
-		recordClientError(error);
-		return { ok: false, error };
+		return networkFailure(cause, traceId, path, method);
 	}
 	return parseResponse(response, schema, path, method, traceId);
 };
@@ -289,16 +301,14 @@ const legacyUploadImage = async (
 			signal,
 		});
 	} catch (cause) {
-		const error: ClientError = {
-			kind: "network",
+		return networkFailure(
 			cause,
 			traceId,
 			route,
-			method: "POST",
-			stage: "legacy_upload",
-		};
-		if (!signal?.aborted) recordClientError(error);
-		return { ok: false, error };
+			"POST",
+			"legacy_upload",
+			signal,
+		);
 	}
 	return parseResponse(
 		response,
@@ -319,35 +329,19 @@ const uploadImage = async (
 	const mediaType = ImageMediaType.safeParse(
 		file.type.split(";")[0]?.trim().toLowerCase(),
 	);
-	if (!mediaType.success) {
+	const badImage =
+		!mediaType.success || file.size <= 0
+			? imageSentences.type(name)
+			: file.size > imageLimits.maxBytes
+				? imageSentences.size(name)
+				: undefined;
+	if (badImage !== undefined) {
 		return {
 			ok: false,
 			error: {
 				kind: "api",
 				code: "invalid_request",
-				message: imageSentences.type(name),
-				httpStatus: 400,
-			},
-		};
-	}
-	if (file.size > imageLimits.maxBytes) {
-		return {
-			ok: false,
-			error: {
-				kind: "api",
-				code: "invalid_request",
-				message: imageSentences.size(name),
-				httpStatus: 400,
-			},
-		};
-	}
-	if (file.size <= 0) {
-		return {
-			ok: false,
-			error: {
-				kind: "api",
-				code: "invalid_request",
-				message: imageSentences.type(name),
+				message: badImage,
 				httpStatus: 400,
 			},
 		};
@@ -368,16 +362,14 @@ const uploadImage = async (
 			signal,
 		});
 	} catch (cause) {
-		const error: ClientError = {
-			kind: "network",
+		return networkFailure(
 			cause,
 			traceId,
-			route: createRoute,
-			method: "POST",
-			stage: "claim_create",
-		};
-		if (!signal?.aborted) recordClientError(error);
-		return { ok: false, error };
+			createRoute,
+			"POST",
+			"claim_create",
+			signal,
+		);
 	}
 
 	if (createResponse.status === 404) {
@@ -467,16 +459,14 @@ const uploadImage = async (
 			});
 			return legacyUploadImage(id, file, signal, claimTraceId);
 		}
-		const error: ClientError = {
-			kind: "network",
+		return networkFailure(
 			cause,
-			traceId: claimTraceId,
-			route: "direct-upload",
-			method: created.value.upload.method,
-			stage: "direct_put",
-		};
-		if (!signal?.aborted) recordClientError(error);
-		return { ok: false, error };
+			claimTraceId,
+			"direct-upload",
+			created.value.upload.method,
+			"direct_put",
+			signal,
+		);
 	}
 	if (!transferResponse.ok) {
 		const amzRequestId =
@@ -512,16 +502,14 @@ const uploadImage = async (
 			signal,
 		});
 	} catch (cause) {
-		const error: ClientError = {
-			kind: "network",
+		return networkFailure(
 			cause,
-			traceId: claimTraceId,
-			route: completeRoute,
-			method: "POST",
-			stage: "claim_complete",
-		};
-		if (!signal?.aborted) recordClientError(error);
-		return { ok: false, error };
+			claimTraceId,
+			completeRoute,
+			"POST",
+			"claim_complete",
+			signal,
+		);
 	}
 	return parseResponse(
 		completeResponse,
@@ -558,15 +546,7 @@ const uploadArtifact = async (
 			signal,
 		});
 	} catch (cause) {
-		const error: ClientError = {
-			kind: "network",
-			cause,
-			traceId,
-			route,
-			method: "POST",
-		};
-		if (!signal?.aborted) recordClientError(error);
-		return { ok: false, error };
+		return networkFailure(cause, traceId, route, "POST", undefined, signal);
 	}
 	return parseResponse(
 		response,

@@ -20,6 +20,7 @@ import {
 	installGlobalErrorHooks,
 	recordRenderCrash,
 	scrubRoutePath,
+	setDiagnosticRuntimeMode,
 	shouldShowCopyDiagnostics,
 	webDiagnostics,
 } from "./hub.ts";
@@ -486,4 +487,41 @@ test("desktop async contributor collects diagnostics from preload bridge and res
 			);
 		},
 	);
+});
+
+test("webDiagnostics resolves surface as desktop-remote in shared mode, desktop-local in local mode, and web without preload", async () => {
+	try {
+		await withGlobals({ window: { isSecureContext: true } }, () => {
+			setDiagnosticRuntimeMode("shared");
+			assert.equal(
+				webDiagnostics.captureSync({ fault: makeSystemFault() }).redacted
+					.surface,
+				"web",
+			);
+		});
+
+		await withGlobals(
+			{
+				window: {
+					isSecureContext: true,
+					pupaDesktopDiag: {
+						writeClipboardText: async () => ({ ok: true }),
+					},
+				},
+			},
+			() => {
+				setDiagnosticRuntimeMode("shared");
+				const remote = webDiagnostics.captureSync({ fault: makeSystemFault() });
+				assert.equal(remote.redacted.surface, "desktop-remote");
+				assert.equal(remote.redacted.runtime.mode, "shared");
+
+				setDiagnosticRuntimeMode("local");
+				const local = webDiagnostics.captureSync({ fault: makeSystemFault() });
+				assert.equal(local.redacted.surface, "desktop-local");
+				assert.equal(local.redacted.runtime.mode, "local");
+			},
+		);
+	} finally {
+		setDiagnosticRuntimeMode("shared");
+	}
 });

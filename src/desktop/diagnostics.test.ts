@@ -477,3 +477,163 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		);
 	});
 });
+
+test("reportBootFailure pre-ready showErrorBox text reflects clipboard and crash-file outcomes", async () => {
+	await withTempDir(async (dir) => {
+		const diag = createDesktopDiagnostics({
+			userData: dir,
+			mode: "this-computer",
+		});
+		const errorBoxes: Array<{ title: string; content: string }> = [];
+		const mockDialog = {
+			showErrorBox(title: string, content: string) {
+				errorBoxes.push({ title, content });
+			},
+			async showMessageBox() {
+				return { response: 1 };
+			},
+		};
+		const workingClipboard = { writeText() {} };
+		const failingClipboard = {
+			writeText() {
+				throw new Error("clipboard denied");
+			},
+		};
+
+		const both = await diag.reportBootFailure({
+			title: "启动失败",
+			detail: "详情 A",
+			appReady: false,
+			dialog: mockDialog,
+			clipboard: workingClipboard,
+			writeLastCrash: true,
+		});
+		assert.equal(both.copied, true);
+		assert.ok(both.crashFilePath !== undefined);
+		assert.equal(
+			errorBoxes.at(-1)?.content,
+			"详情 A\n\n脱敏诊断报告已写入剪贴板与 logs/last-boot-crash.txt。",
+		);
+
+		const clipboardOnly = await diag.reportBootFailure({
+			title: "启动失败",
+			detail: "详情 B",
+			appReady: false,
+			dialog: mockDialog,
+			clipboard: workingClipboard,
+			writeLastCrash: false,
+		});
+		assert.equal(clipboardOnly.copied, true);
+		assert.equal(clipboardOnly.crashFilePath, undefined);
+		assert.equal(
+			errorBoxes.at(-1)?.content,
+			"详情 B\n\n脱敏诊断报告已写入剪贴板。",
+		);
+
+		const fileOnly = await diag.reportBootFailure({
+			title: "启动失败",
+			detail: "详情 C",
+			appReady: false,
+			dialog: mockDialog,
+			clipboard: failingClipboard,
+			writeLastCrash: true,
+		});
+		assert.equal(fileOnly.copied, false);
+		assert.ok(fileOnly.crashFilePath !== undefined);
+		assert.equal(
+			errorBoxes.at(-1)?.content,
+			"详情 C\n\n脱敏诊断报告已写入 logs/last-boot-crash.txt。",
+		);
+
+		const neither = await diag.reportBootFailure({
+			title: "启动失败",
+			detail: "详情 D",
+			appReady: false,
+			dialog: mockDialog,
+			clipboard: failingClipboard,
+			writeLastCrash: false,
+		});
+		assert.equal(neither.copied, false);
+		assert.equal(neither.crashFilePath, undefined);
+		assert.equal(errorBoxes.at(-1)?.content, "详情 D");
+	});
+});
+
+test("recordUncaughtException synchronously records boot_failed alert, writes redacted crash file, and tolerates failures", async () => {
+	await withTempDir((dir) => {
+		const logPath = join(dir, "logs", "pupa.log");
+		const logger = createRotatingFileLogger(logPath);
+		logger.error("desktop.uncaught_exception", {
+			token: "pmt_uncaughtSecretToken123456",
+		});
+
+		const diag = createDesktopDiagnostics({
+			userData: dir,
+			logPath,
+			mode: "this-computer",
+		});
+
+		const copied: string[] = [];
+		const err = new Error(
+			"Crash in /Users/dave/project with Bearer secret_uncaught_99999",
+		);
+		const res = diag.recordUncaughtException(err, {
+			writeText: (text) => copied.push(text),
+		});
+
+		assert.ok(res.crashFilePath !== undefined);
+		assert.equal(existsSync(res.crashFilePath), true);
+		const saved = readFileSync(res.crashFilePath, "utf8");
+		assert.equal(saved.trim(), res.report.trim());
+		assert.equal(copied.length, 1);
+		assert.equal(copied[0], res.report);
+		assert.match(res.report, /=== PUPA DIAGNOSTIC REPORT v1 ===/);
+		assert.match(res.report, /code=boot_failed/);
+		assert.match(res.report, /desktop\.uncaught_exception/);
+		assert.match(res.report, /logTailIncluded: true/);
+		assert.ok(Buffer.byteLength(res.report, "utf8") <= 16_384);
+		assert.deepEqual(findLeakedSecrets(res.report), []);
+		assert.doesNotMatch(res.report, /\/Users\/dave\//);
+		assert.doesNotMatch(res.report, /secret_uncaught_99999/);
+		assert.doesNotMatch(res.report, /pmt_uncaughtSecretToken123456/);
+
+		const noUserDataDiag = createDesktopDiagnostics({ mode: "server" });
+		const resNoFile = noUserDataDiag.recordUncaughtException("plain crash", {
+			writeText: () => {
+				throw new Error("denied");
+			},
+		});
+		assert.equal(resNoFile.crashFilePath, undefined);
+		assert.match(resNoFile.report, /surface: desktop-remote/);
+	});
+});
+
+test("desktop diagnostics surface resolves desktop-remote in server mode and desktop-local in local mode", () => {
+	const diag = createDesktopDiagnostics({ mode: "this-computer" });
+	const fault: DiagnosticFault = {
+		kind: "domain",
+		domain: "desktop",
+		visibility: "manual-capture",
+		faultClass: "system",
+		code: "manual_snapshot",
+		surfaceMessage: "Check surface",
+		primarySlice: "desktop",
+	};
+
+	const localSnap = diag.hub.captureSync({ fault });
+	assert.equal(localSnap.redacted.surface, "desktop-local");
+	assert.equal(localSnap.redacted.runtime.mode, "local");
+	assert.match(diag.captureDesktopReportText(fault), /surface: desktop-local/);
+
+	diag.setMode("server");
+	const remoteSnap = diag.hub.captureSync({ fault });
+	assert.equal(remoteSnap.redacted.surface, "desktop-remote");
+	assert.equal(remoteSnap.redacted.runtime.mode, "shared");
+	assert.match(diag.captureDesktopReportText(fault), /surface: desktop-remote/);
+
+	diag.setMode("this-computer");
+	assert.equal(
+		diag.hub.captureSync({ fault }).redacted.surface,
+		"desktop-local",
+	);
+});

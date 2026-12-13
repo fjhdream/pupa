@@ -154,3 +154,27 @@ test("DiagnosticHub isolates failing/slow contributors, unsubscribes cleanly, an
 		0,
 	);
 });
+
+test("createDiagnosticHub resolves dynamic surface getter per capture", () => {
+	let currentSurface: "desktop-local" | "desktop-remote" = "desktop-local";
+	const hub = createDiagnosticHub({
+		surface: () => currentSurface,
+		runtime: {
+			appVersion: "1.0.0",
+			contractWeb: "1",
+			contractMachine: "1",
+			os: "darwin",
+			engine: "electron",
+			mode: "local",
+		},
+	});
+	assert.equal(
+		hub.captureSync({ fault: sampleFault }).redacted.surface,
+		"desktop-local",
+	);
+	currentSurface = "desktop-remote";
+	assert.equal(
+		hub.captureSync({ fault: sampleFault }).redacted.surface,
+		"desktop-remote",
+	);
+});

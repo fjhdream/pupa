@@ -19,7 +19,8 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
-import { api, errorText } from "../../api.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
+import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
 import {
 	DownloadIcon,
@@ -83,6 +84,7 @@ const HostIcon = ({ host }: { host: AgentHost }) => {
 type WorkspaceFeedback = {
 	tone: "ok" | "error";
 	text: string;
+	error?: ClientError;
 };
 
 const AgentWorkspaceControls = ({
@@ -114,6 +116,9 @@ const AgentWorkspaceControls = ({
 		}
 	};
 
+	const showError = (error: ClientError) =>
+		showStatus({ tone: "error", text: errorText(error), error });
+
 	const setMode = async (syncMode: SyncMode) => {
 		if (savingMode || workspace.syncMode === syncMode) return;
 		setSavingMode(true);
@@ -122,9 +127,7 @@ const AgentWorkspaceControls = ({
 			syncMode,
 		});
 		setSavingMode(false);
-		if (!result.ok) {
-			showStatus({ tone: "error", text: errorText(result.error) });
-		}
+		if (!result.ok) showError(result.error);
 	};
 
 	const sync = async (direction: Extract<SyncDirection, "pull" | "push">) => {
@@ -136,7 +139,7 @@ const AgentWorkspaceControls = ({
 		});
 		setSyncing(null);
 		if (!result.ok) {
-			showStatus({ tone: "error", text: errorText(result.error) });
+			showError(result.error);
 			return;
 		}
 		const verb = direction === "pull" ? "拉取" : "推送";
@@ -216,12 +219,16 @@ const AgentWorkspaceControls = ({
 				</button>
 			</div>
 			{feedback !== null && (
-				<p
-					className="workspace-feedback"
-					data-tone={feedback.tone}
-					role={feedback.tone === "error" ? "alert" : "status"}
-				>
-					{feedback.text}
+				<p className="workspace-feedback" data-tone={feedback.tone}>
+					<span role={feedback.tone === "error" ? "alert" : "status"}>
+						{feedback.text}
+					</span>
+					<CopyDiagnosticsAction
+						clientError={feedback.error}
+						primarySlice="workspaces"
+						uiMessageShown={feedback.text}
+						causal={{ deliveryId, workspaceId: workspace.id }}
+					/>
 				</p>
 			)}
 		</div>

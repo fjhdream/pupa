@@ -77,6 +77,27 @@ webDiagnostics.registerContributor({
 	},
 });
 
+webDiagnostics.registerContributor({
+	id: "workspaces",
+	priority: 75,
+	collectSync: () => {
+		const ws = activeDeliveryId
+			? [...feedOf(activeDeliveryId).state.workspaces.values()]
+			: [];
+		return ws.length
+			? {
+					deliveryId: activeDeliveryId,
+					workspaces: ws.map(({ id, backing, syncMode, remoteRevision }) => ({
+						id,
+						backing: backing.kind,
+						syncMode,
+						rev: remoteRevision,
+					})),
+				}
+			: undefined;
+	},
+});
+
 const notify = () => {
 	for (const listener of listeners) listener();
 };

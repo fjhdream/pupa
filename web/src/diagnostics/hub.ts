@@ -44,12 +44,15 @@ const summarizePerf = (): Record<string, unknown> | undefined => {
 	try {
 		const snap = webGlobals.__pupaPerf?.snapshot?.();
 		if (!snap) return undefined;
-		const phases = snap.phases as
-			| Record<string, { count: number; p95Ms: number; maxMs: number }>
-			| undefined;
 		const active: Record<string, string> = {};
+		const phases = snap.phases;
 		if (phases && typeof phases === "object") {
-			for (const [k, s] of Object.entries(phases)) {
+			for (const [k, s] of Object.entries(
+				phases as Record<
+					string,
+					{ count: number; p95Ms: number; maxMs: number }
+				>,
+			)) {
 				if (s.count > 0) {
 					active[k] =
 						`n=${s.count} p95=${s.p95Ms.toFixed(1)}ms max=${s.maxMs.toFixed(1)}ms`;
@@ -66,7 +69,12 @@ const summarizePerf = (): Record<string, unknown> | undefined => {
 };
 
 const baseHub = createDiagnosticHub({
-	surface: getDesktopDiagBridge() ? "desktop-local" : "web",
+	surface: () =>
+		getDesktopDiagBridge()
+			? runtimeMode === "shared"
+				? "desktop-remote"
+				: "desktop-local"
+			: "web",
 	defaultAsyncTimeoutMs: 750,
 	runtime: (): DiagnosticRuntime => ({
 		appVersion: "web",
@@ -296,20 +304,14 @@ export type CopyDiagnosticsOptions = {
 
 export const copyDiagnostics = async (
 	fault: DiagnosticFault,
-	options: CopyDiagnosticsOptions = {},
+	{ anchorElement, ...rest }: CopyDiagnosticsOptions = {},
 ): Promise<SinkEmitResult> => {
-	const copyParent = captureCopyParent(options.anchorElement);
+	const copyParent = captureCopyParent(anchorElement);
 	acknowledgeSilentAlerts();
 	const result = await webDiagnostics.emit(
 		webClipboardSink,
-		{
-			fault,
-			causal: options.causal,
-			includeAsync: options.includeAsync,
-			asyncTimeoutMs: options.asyncTimeoutMs,
-			extraSlices: options.extraSlices,
-		},
-		{ anchorElement: options.anchorElement, copyParent },
+		{ fault, ...rest },
+		{ anchorElement, copyParent },
 	);
 	if (!result.ok && result.fallbackText !== undefined) {
 		openManualCopy(result.fallbackText);

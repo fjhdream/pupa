@@ -373,6 +373,18 @@ const startDesktop = async (
 			error: reason,
 		});
 	});
+	let handlingUncaughtException = false;
+	process.on("uncaughtException", (error) => {
+		if (handlingUncaughtException) return;
+		handlingUncaughtException = true;
+		try {
+			log.error("desktop.uncaught_exception", { error });
+		} catch {}
+		try {
+			desktopDiag.recordUncaughtException(error);
+		} catch {}
+		app.exit(1);
+	});
 	let activeOrigin = (): string | undefined => undefined;
 	desktopDiag.registerDesktopDiagIpc(ipcMain, clipboard, () => activeOrigin());
 	startupPerf.mark("shell_env_start");

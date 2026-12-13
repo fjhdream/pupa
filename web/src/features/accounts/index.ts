@@ -1,5 +1,6 @@
 export {
 	AuthPage,
+	FormError,
 	OpenLinkScreen,
 	SetupScreen,
 	SignInScreen,

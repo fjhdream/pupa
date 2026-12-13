@@ -167,3 +167,54 @@ test("failed run conclusion renders inline copy diagnostics with deliveryId and 
 	expect(copied).toContain(`deliveryId=${delivery.id}`);
 	expect(copied).toMatch(/runId=run_[0-9a-z]{16}/);
 });
+
+test("F4 workspace sync failure shows inline copy diagnostics with workspaces primary slice and echoed traceId", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "工作区同步诊断");
+	const wsTrace = "trc_e2eworkspace4091";
+	await page.route(
+		`**/api/deliveries/${delivery.id}/workspaces/*/sync`,
+		async (route) => {
+			await route.fulfill({
+				status: 409,
+				contentType: "application/json",
+				headers: { [traceIdHeader]: wsTrace },
+				body: JSON.stringify({
+					error: {
+						code: "invalid_request",
+						message: "Workspace manifest conflict",
+					},
+				}),
+			});
+		},
+	);
+
+	await page.goto(`/d/${delivery.id}`);
+	const membersDialog = page.getByRole("dialog", { name: "成员" });
+	if (!(await membersDialog.isVisible())) {
+		await page.getByRole("button", { name: /^成员（/ }).click();
+		await expect(membersDialog).toBeVisible();
+	}
+
+	const agentRow = membersDialog
+		.getByRole("list", { name: "Agent" })
+		.getByRole("listitem")
+		.filter({ hasText: "@claude" });
+	await agentRow.getByRole("button", { name: "推送" }).click();
+
+	const feedback = agentRow.locator('.workspace-feedback[data-tone="error"]');
+	await expect(feedback).toBeVisible();
+	const copyBtn = feedback.locator('button[data-diag-copy="inline"]');
+	await expect(copyBtn).toBeVisible();
+	await copyBtn.click();
+	await expect(copyBtn).toHaveText("已复制");
+
+	const copied = await readClipboard(page);
+	assertValidReport(copied);
+	expect(copied).toContain("[slice:workspaces PRIMARY]");
+	expect(copied).toContain(wsTrace);
+	expect(copied).toContain("http=409");
+	expect(copied).toContain(`deliveryId=${delivery.id}`);
+});
