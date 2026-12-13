@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { payloadFolders, withoutImporter } from "./desktop-payload.ts";
@@ -28,4 +28,13 @@ test("the payload's lockfile keeps the server's packages and drops the page's", 
 	assert.match(pruned, /^ {2}\.:$/m);
 	assert.match(pruned, /^ {2}packages\/contract:$/m);
 	assert.match(pruned, /^packages:$/m);
+});
+
+test("the packed app carries the sandbox preload script inside payloadFolders", () => {
+	const preloadPath = "src/desktop/preload.cjs";
+	assert.equal(existsSync(join(repo, preloadPath)), true);
+	assert.equal(
+		payloadFolders.some((folder) => preloadPath.startsWith(`${folder}/`)),
+		true,
+	);
 });

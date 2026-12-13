@@ -25,10 +25,14 @@ import {
 	test,
 } from "@playwright/test";
 import { z } from "zod";
+import { findLeakedSecrets } from "../packages/contract/src/diagnostics/redact.ts";
 import { versionHeaders } from "../packages/contract/src/version.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
-import { updateMenuId } from "../src/desktop/menu-template.ts";
+import {
+	copyDiagnosticsMenuId,
+	updateMenuId,
+} from "../src/desktop/menu-template.ts";
 import {
 	ReleaseArch,
 	type ReleaseManifest,
@@ -1596,4 +1600,160 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 		await removeProfile(profile);
 		await rm(dir, { recursive: true, force: true, maxRetries: 25 });
 	}
+});
+
+test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and copies redacted diagnostics from Account and Pupa menus", async () => {
+	await window.goto(origin);
+	await expectSignedInHere(window);
+
+	const sandboxCheck = z
+		.object({
+			hasProcess: z.boolean(),
+			hasRequire: z.boolean(),
+			hasWriteClipboard: z.boolean(),
+			hasGetDesktopDiag: z.boolean(),
+			browserClipboardRejected: z.boolean(),
+		})
+		.parse(
+			await window.evaluate(`(async () => {
+				const bridge = window.pupaDesktopDiag;
+				let browserClipboardRejected = false;
+				try {
+					await navigator.clipboard.writeText("denied-by-sandbox");
+				} catch {
+					browserClipboardRejected = true;
+				}
+				return {
+					hasProcess: window.process !== undefined,
+					hasRequire: window.require !== undefined,
+					hasWriteClipboard: typeof bridge?.writeClipboardText === "function",
+					hasGetDesktopDiag:
+						typeof bridge?.getDesktopDiagnostics === "function",
+					browserClipboardRejected,
+				};
+			})()`),
+		);
+	expect(sandboxCheck).toEqual({
+		hasProcess: false,
+		hasRequire: false,
+		hasWriteClipboard: true,
+		hasGetDesktopDiag: true,
+		browserClipboardRejected: true,
+	});
+
+	const clearClipboard = () =>
+		desktop.app.evaluate(({ clipboard }) => {
+			clipboard.writeText("");
+		});
+	const readClipboard = () =>
+		desktop.app.evaluate(({ clipboard }) => clipboard.readText());
+
+	// Build an exact 16,384-byte multiline UTF-8 payload with CJK + newlines.
+	const head = "=== PUPA DIAGNOSTIC REPORT v1 ===\n中文沙箱多行剪贴板校验\n";
+	const row = "event=desktop.e2e 详情=多行UTF8 0123456789\n";
+	let payload16k = head;
+	while (
+		Buffer.byteLength(payload16k, "utf8") + Buffer.byteLength(row, "utf8") <=
+		16_384
+	) {
+		payload16k += row;
+	}
+	payload16k += "z".repeat(16_384 - Buffer.byteLength(payload16k, "utf8"));
+	expect(Buffer.byteLength(payload16k, "utf8")).toBe(16_384);
+	const expectedSha256 = createHash("sha256").update(payload16k).digest("hex");
+
+	await clearClipboard();
+	const writeOk = await window.evaluate(async (text) => {
+		const bridge = (
+			window as unknown as {
+				pupaDesktopDiag: {
+					writeClipboardText: (
+						value: string,
+					) => Promise<{ ok: boolean; bytes?: number; reason?: string }>;
+				};
+			}
+		).pupaDesktopDiag;
+		return bridge.writeClipboardText(text);
+	}, payload16k);
+	expect(writeOk).toEqual({ ok: true, bytes: 16_384 });
+	const roundTripped = await readClipboard();
+	expect(Buffer.byteLength(roundTripped, "utf8")).toBe(16_384);
+	expect(createHash("sha256").update(roundTripped).digest("hex")).toBe(
+		expectedSha256,
+	);
+
+	// Oversized (> 65,536 B) payload must be rejected without mutating clipboard.
+	const oversizedResult = await window.evaluate(async () => {
+		const bridge = (
+			window as unknown as {
+				pupaDesktopDiag: {
+					writeClipboardText: (
+						value: string,
+					) => Promise<{ ok: boolean; bytes?: number; reason?: string }>;
+				};
+			}
+		).pupaDesktopDiag;
+		return bridge.writeClipboardText("x".repeat(65_537));
+	});
+	expect(oversizedResult).toEqual({ ok: false, reason: "payload_too_large" });
+	expect(await readClipboard()).toBe(payload16k);
+
+	// Preload IPC also writes exact 16 KB payload while a modal <dialog> is open.
+	const machinesDialog = await openMachinesDialog(window);
+	await clearClipboard();
+	const dialogWriteOk = await window.evaluate(async (text) => {
+		const bridge = (
+			window as unknown as {
+				pupaDesktopDiag: {
+					writeClipboardText: (
+						value: string,
+					) => Promise<{ ok: boolean; bytes?: number; reason?: string }>;
+				};
+			}
+		).pupaDesktopDiag;
+		return bridge.writeClipboardText(text);
+	}, payload16k);
+	expect(dialogWriteOk).toEqual({ ok: true, bytes: 16_384 });
+	expect(
+		createHash("sha256")
+			.update(await readClipboard())
+			.digest("hex"),
+	).toBe(expectedSha256);
+	await machinesDialog.getByRole("button", { name: "完成" }).click();
+	await expect(machinesDialog).toBeHidden();
+
+	// Account menu "复制诊断信息" copies redacted Format C with desktop slice.
+	await clearClipboard();
+	await openAccountMenu(window);
+	const copyBtn = accountMenu(window).locator('button[data-diag-copy="menu"]');
+	await expect(copyBtn).toBeVisible();
+	await copyBtn.click();
+	await expect(copyBtn).toHaveText("已复制");
+	await window.keyboard.press("Escape");
+
+	const accountReport = await readClipboard();
+	expect(accountReport).toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
+	expect(Buffer.byteLength(accountReport, "utf8")).toBeLessThanOrEqual(16_384);
+	expect(findLeakedSecrets(accountReport)).toEqual([]);
+	expect(accountReport).toContain("[slice:desktop]");
+	expect(accountReport).toContain("shellEnvMode:");
+	expect(accountReport).toContain("pathEntries:");
+
+	// Native application menu Pupa -> "复制诊断信息" writes redacted desktop report.
+	await clearClipboard();
+	expect(await menuItem(desktop, copyDiagnosticsMenuId)).toEqual({
+		checked: false,
+		enabled: true,
+	});
+	await choose(desktop, copyDiagnosticsMenuId);
+	await expect
+		.poll(readClipboard)
+		.toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
+	const menuReport = await readClipboard();
+	expect(Buffer.byteLength(menuReport, "utf8")).toBeLessThanOrEqual(16_384);
+	expect(findLeakedSecrets(menuReport)).toEqual([]);
+	expect(menuReport).toContain("surface: desktop-local");
+	expect(menuReport).toContain("[slice:desktop PRIMARY]");
+	expect(menuReport).toContain("shellEnvMode:");
+	expect(menuReport).toContain("pathEntries:");
 });

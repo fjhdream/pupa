@@ -15,6 +15,7 @@ export type DataMenu = {
 	changeServer(): void;
 	reconnect(): void;
 	update?: UpdateMenu;
+	copyDiagnostics?: () => void;
 };
 
 export const dataMenuIds = {
@@ -27,6 +28,8 @@ export const changeServerMenuId = "data-server-change";
 export const reconnectMenuId = "data-server-reconnect";
 
 export const updateMenuId = "app-update";
+
+export const copyDiagnosticsMenuId = "app-copy-diagnostics";
 
 export type UpdateMenuEntry = {
 	readonly id: string;
@@ -82,12 +85,22 @@ export const applicationMenuTemplate = ({
 	changeServer,
 	reconnect,
 	update,
+	copyDiagnostics,
 }: DataMenu): MenuItemConstructorOptions[] => [
 	{
 		label: "Pupa",
 		submenu: [
 			{ role: "about", label: "关于 Pupa" },
 			...(update === undefined ? [] : [updateMenuItem(update)]),
+			...(copyDiagnostics === undefined
+				? []
+				: [
+						{
+							id: copyDiagnosticsMenuId,
+							label: "复制诊断信息",
+							click: () => copyDiagnostics(),
+						},
+					]),
 			{ type: "separator" },
 			{ role: "hide", label: "隐藏 Pupa" },
 			{ type: "separator" },
