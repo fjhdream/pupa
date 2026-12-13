@@ -198,6 +198,8 @@ export const closeManualCopy = (): void => {
 	notify(manualListeners);
 };
 
+export const getManualCopyText = (): string | null => manualCopyText;
+
 export const getDiagnosticAccountEpoch = (): number => accountEpoch;
 
 export const resetAccountDiagnostics = (): void => {
@@ -327,13 +329,18 @@ export const copyDiagnostics = async (
 	fault: DiagnosticFault,
 	{ anchorElement, ...rest }: CopyDiagnosticsOptions = {},
 ): Promise<SinkEmitResult> => {
+	const epoch = accountEpoch;
+	const isCancelled = () => epoch !== accountEpoch;
 	const copyParent = captureCopyParent(anchorElement);
 	acknowledgeSilentAlerts();
-	const result = await webDiagnostics.emit(
-		webClipboardSink,
-		{ fault, ...rest },
-		{ anchorElement, copyParent },
-	);
+	const { redacted } = await webDiagnostics.capture({ fault, ...rest });
+	if (isCancelled()) return { ok: false, reason: "account_changed" };
+	const result = await webClipboardSink.emit(redacted, {
+		anchorElement,
+		copyParent,
+		isCancelled,
+	});
+	if (isCancelled()) return { ok: false, reason: "account_changed" };
 	if (!result.ok && result.fallbackText !== undefined) {
 		openManualCopy(result.fallbackText);
 	}

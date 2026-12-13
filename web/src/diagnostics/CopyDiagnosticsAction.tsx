@@ -82,7 +82,9 @@ export const CopyDiagnosticsAction = ({
 			causal: merged,
 			anchorElement: e.currentTarget,
 		});
-		setState(res.ok ? "copied" : "manual");
+		setState(
+			res.ok ? "copied" : res.fallbackText !== undefined ? "manual" : "idle",
+		);
 	};
 
 	const base =

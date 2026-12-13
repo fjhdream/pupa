@@ -18,6 +18,7 @@ import {
 	copyDiagnostics,
 	deriveRenderCrashFault,
 	getDiagnosticAccountEpoch,
+	getManualCopyText,
 	hasUnacknowledgedSilentAlert,
 	installGlobalErrorHooks,
 	openManualCopy,
@@ -636,5 +637,99 @@ test("resetAccountDiagnostics clears prior account ring, silent alerts, manual c
 		getDiagnosticAccountEpoch(),
 	);
 	assert.equal(hasUnacknowledgedSilentAlert(), true);
+	resetAccountDiagnostics();
+});
+
+test("copyDiagnostics cancels stale in-flight exports when the account changes mid-capture or mid-clipboard write", async () => {
+	resetAccountDiagnostics();
+	let resolveSnapshot: ((v: Record<string, unknown>) => void) | undefined;
+	let clipboardWrites = 0;
+	let execCalls = 0;
+
+	await withGlobals(
+		{
+			window: {
+				isSecureContext: true,
+				pupaDesktopDiag: {
+					writeClipboardText: async () => {
+						clipboardWrites += 1;
+						return { ok: false, reason: "denied" };
+					},
+					getDesktopDiagnostics: () =>
+						new Promise<Record<string, unknown>>((resolve) => {
+							resolveSnapshot = resolve;
+						}),
+				},
+			},
+			navigator: {
+				clipboard: {
+					writeText: async () => {
+						clipboardWrites += 1;
+						throw new Error("denied");
+					},
+				},
+			},
+			document: {
+				execCommand: () => {
+					execCalls += 1;
+					return false;
+				},
+			},
+		},
+		async () => {
+			const pending = copyDiagnostics(
+				makeSystemFault({ surfaceMessage: "Account A failure" }),
+				{ includeAsync: true, asyncTimeoutMs: 2000 },
+			);
+			while (resolveSnapshot === undefined) {
+				await new Promise((r) => setTimeout(r, 5));
+			}
+			resetAccountDiagnostics();
+			resolveSnapshot({ mode: "this-computer" });
+
+			const res = await pending;
+			assert.deepEqual(res, { ok: false, reason: "account_changed" });
+			assert.equal(clipboardWrites, 0);
+			assert.equal(execCalls, 0);
+			assert.equal(getManualCopyText(), null);
+		},
+	);
+
+	let rejectClipboard: ((err: Error) => void) | undefined;
+	await withGlobals(
+		{
+			window: { isSecureContext: true },
+			navigator: {
+				clipboard: {
+					writeText: () =>
+						new Promise<void>((_, reject) => {
+							rejectClipboard = reject;
+						}),
+				},
+			},
+			document: {
+				execCommand: () => {
+					execCalls += 1;
+					return false;
+				},
+			},
+		},
+		async () => {
+			const pending = copyDiagnostics(
+				makeSystemFault({ surfaceMessage: "Account A clipboard race" }),
+				{ includeAsync: false },
+			);
+			while (rejectClipboard === undefined) {
+				await new Promise((r) => setTimeout(r, 5));
+			}
+			resetAccountDiagnostics();
+			rejectClipboard(new Error("denied"));
+
+			const res = await pending;
+			assert.deepEqual(res, { ok: false, reason: "account_changed" });
+			assert.equal(execCalls, 0);
+			assert.equal(getManualCopyText(), null);
+		},
+	);
 	resetAccountDiagnostics();
 });

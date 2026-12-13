@@ -35,6 +35,7 @@ export type DomElementLike = {
 export type WebClipboardContext = {
 	anchorElement?: DomElementLike | null;
 	copyParent?: DomParentLike | null;
+	isCancelled?: () => boolean;
 };
 
 type TextAreaLike = {
@@ -131,6 +132,9 @@ export const createWebClipboardSink =
 			const text = encodeClipboardMarkdownKv16KB(bundle);
 			const bytes = formatTextUtf8Bytes(text);
 
+			if (context?.isCancelled?.()) {
+				return { ok: false, reason: "account_changed" };
+			}
 			const bridge = getDesktopDiagBridge();
 			if (bridge) {
 				try {
@@ -143,6 +147,9 @@ export const createWebClipboardSink =
 						};
 					}
 				} catch {}
+				if (context?.isCancelled?.()) {
+					return { ok: false, reason: "account_changed" };
+				}
 			}
 
 			const clip = webGlobals.navigator?.clipboard;
@@ -154,6 +161,9 @@ export const createWebClipboardSink =
 					await clip.writeText(text);
 					return { ok: true, method: "navigator.clipboard", bytes };
 				} catch {}
+				if (context?.isCancelled?.()) {
+					return { ok: false, reason: "account_changed" };
+				}
 			}
 
 			if (copySelection(text, parent)) {
