@@ -7,7 +7,7 @@ import {
 	isExpectedValidationError,
 } from "@pupa/contract/errors.ts";
 import type { RequestId, TraceId } from "@pupa/contract/ids.ts";
-import { webDiagnostics } from "./hub.ts";
+import { getDiagnosticAccountEpoch, webDiagnostics } from "./hub.ts";
 
 export type ClientErrorMeta = {
 	traceId?: TraceId;
@@ -39,7 +39,9 @@ export const domainOfRoute = (
 export const recordClientError = (
 	error: ClientError,
 	extra?: Record<string, unknown>,
+	epoch?: number,
 ): void => {
+	if (epoch !== undefined && epoch !== getDiagnosticAccountEpoch()) return;
 	const fields: Record<string, unknown> = {
 		method: error.method,
 		route: error.route,

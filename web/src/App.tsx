@@ -21,6 +21,7 @@ import {
 } from "./api.ts";
 import {
 	CopyDiagnosticsAction,
+	resetAccountDiagnostics,
 	setDiagnosticRuntimeMode,
 } from "./diagnostics/index.ts";
 import {
@@ -75,7 +76,9 @@ const useSession = () => {
 		if (next.state === "anonymous" || next.state === "signed-in") {
 			setDiagnosticRuntimeMode(next.mode);
 		}
-		switchAccount(accountOf(next));
+		if (switchAccount(accountOf(next))) {
+			resetAccountDiagnostics();
+		}
 		setSessionState(next);
 	}, []);
 	const reload = useCallback(async () => {

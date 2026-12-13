@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { findLeakedSecrets } from "../packages/contract/src/diagnostics/redact.ts";
 import {
 	traceIdHeader,
@@ -6,6 +6,7 @@ import {
 } from "../packages/contract/src/version.ts";
 import { accountMenu, openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
+import { expect, test } from "./people.ts";
 import { createDelivery, createRoomWithAgent, runGroup, send } from "./room.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -217,4 +218,68 @@ test("F4 workspace sync failure shows inline copy diagnostics with workspaces pr
 	expect(copied).toContain(wsTrace);
 	expect(copied).toContain("http=409");
 	expect(copied).toContain(`deliveryId=${delivery.id}`);
+});
+
+test("signing out and signing into another account without reload clears previous account diagnostics", async ({
+	request,
+	people,
+}) => {
+	const deliveryA = await createDelivery(request, "账号切换隔离A");
+	const deliveryB = await createDelivery(request, "账号切换隔离B");
+	const alice = await people.join(deliveryA, "Diag Alice");
+	const bob = await people.join(deliveryB, "Diag Bob");
+	await alice.page
+		.context()
+		.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+	const silentTrace = "trc_e2eacctswitch503";
+	await alice.page.route(
+		`**/api/deliveries/${deliveryA.id}/agent-readiness`,
+		async (route) => {
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				headers: { [traceIdHeader]: silentTrace },
+				body: JSON.stringify({
+					error: { code: "internal", message: "Alice readiness fault" },
+				}),
+			});
+		},
+	);
+
+	await alice.page.goto(`/d/${deliveryA.id}`);
+	await openAccountMenu(alice.page);
+	const aliceCopy = accountMenu(alice.page).locator(
+		'button[data-diag-copy="menu"]',
+	);
+	await expect(aliceCopy).toHaveAttribute("data-silent-alert", "true");
+
+	await accountMenu(alice.page)
+		.getByRole("button", { name: "退出登录" })
+		.click();
+	await expect(
+		alice.page.getByRole("region", { name: "登录 Pupa" }),
+	).toBeVisible();
+
+	await alice.page.getByLabel("邮箱").fill(bob.email);
+	await alice.page.getByLabel("密码").fill(e2e.password);
+	await alice.page.getByRole("button", { name: "登录", exact: true }).click();
+	await expect(
+		alice.page.getByRole("region", { name: "当前账号" }),
+	).toContainText(bob.name);
+
+	await openAccountMenu(alice.page);
+	const bobCopy = accountMenu(alice.page).locator(
+		'button[data-diag-copy="menu"]',
+	);
+	await expect(bobCopy).not.toHaveAttribute("data-silent-alert", "true");
+	await bobCopy.click();
+	await expect(bobCopy).toHaveText("已复制");
+
+	const copied = await readClipboard(alice.page);
+	assertValidReport(copied);
+	expect(copied).toContain("code=manual_snapshot");
+	expect(copied).not.toContain(silentTrace);
+	expect(copied).not.toContain(deliveryA.id);
+	expect(copied).not.toContain("Alice readiness fault");
 });

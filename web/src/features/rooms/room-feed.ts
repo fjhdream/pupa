@@ -104,12 +104,14 @@ const notify = () => {
 
 export const currentAccount = () => account;
 
-export const switchAccount = (next: UserId | null) => {
-	if (next === account) return;
+export const switchAccount = (next: UserId | null): boolean => {
+	if (next === account) return false;
 	account = next;
 	generation += 1;
+	activeDeliveryId = null;
 	feeds.clear();
 	notify();
+	return true;
 };
 
 const subscribe = (listener: () => void) => {
@@ -218,6 +220,7 @@ const connect = (id: DeliveryId): (() => void) => {
 	};
 
 	const open = () => {
+		if (born !== generation) return;
 		const sseTraceId = newId.trace();
 		currentTraceId = sseTraceId;
 		update((feed) => ({ ...feed, lastTraceId: sseTraceId }));
@@ -226,6 +229,7 @@ const connect = (id: DeliveryId): (() => void) => {
 		);
 		source = current;
 		current.onopen = () => {
+			if (born !== generation) return;
 			if (!reopened) {
 				mark("pupa:feed-open");
 				measure("pupa:room-open-to-feed", "pupa:room-open", "pupa:feed-open");
@@ -241,6 +245,7 @@ const connect = (id: DeliveryId): (() => void) => {
 			reopened = true;
 		};
 		current.onmessage = (message: MessageEvent<string>) => {
+			if (born !== generation) return;
 			if (!firstFrameSeen) {
 				firstFrameSeen = true;
 				mark("pupa:feed-first-frame");
@@ -302,6 +307,7 @@ const connect = (id: DeliveryId): (() => void) => {
 			if (frame === 0) frame = requestAnimationFrame(flush);
 		};
 		current.onerror = () => {
+			if (born !== generation) return;
 			const nextFailures = failures + 1;
 			failures = nextFailures;
 			const nowMs = Date.now();

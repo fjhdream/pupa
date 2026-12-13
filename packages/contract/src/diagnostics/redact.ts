@@ -17,7 +17,7 @@ const isForbidden = (k: string): boolean =>
 const HDR_P =
 	"(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential))";
 const SENSITIVE_FIELD_BODY =
-	`${HDR_P}|pass(?:word|wd)?|pwd|secret|client_secret|(?:(?:access|refresh|id|aws_session)_)?token|api_?key|(?:setup|entry)_?(?:code|key)|database_?url|aws_secret_access_key|private_key|connection_string|credentials?`.replace(
+	`${HDR_P}|pass(?:word|wd)?|pwd|secrets?|client_secret|(?:(?:access|refresh|id|aws_session)_)?token|api_?key|(?:setup|entry)_?(?:code|key)|database_?url|aws_secret_access_key|private_key|connection_string|credentials?`.replace(
 		/[-_]\??/g,
 		"[_-]?",
 	);
@@ -429,7 +429,8 @@ export const scrubText = (
 };
 
 const isSensitiveKey = (key: string): boolean =>
-	!ALLOW_META_RE.test(normKey(key)) && SENSITIVE_KEY_RE.test(key);
+	!ALLOW_META_RE.test(normKey(key)) &&
+	SENSITIVE_KEY_RE.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
 
 const isIdentityKey = (key: string, policy: RedactionPolicy): boolean => {
 	const norm = normKey(key);
@@ -468,6 +469,7 @@ const redactWithBudget = (
 	};
 
 	const redactLeaf = (v: unknown, depth: number): unknown => {
+		if (++nodes > maxNodes) return "[REDACTED]";
 		if (typeof v === "string") {
 			return v === "[REDACTED]" || v === "[REDACTED_TOKEN]"
 				? v
@@ -475,11 +477,23 @@ const redactWithBudget = (
 					? "[REDACTED_TOKEN]"
 					: "[REDACTED]";
 		}
-		return Array.isArray(v)
-			? walkArray(v, 64, (e) =>
-					typeof e === "string" ? redactLeaf(e, depth + 1) : walk(e, depth + 1),
-				)
-			: "[REDACTED]";
+		if (!Array.isArray(v)) return "[REDACTED]";
+		if (depth >= maxDepth || ancestors.has(v)) return "[REDACTED]";
+		if (v.length > 64) return freeze(["[REDACTED]"]);
+		ancestors.add(v);
+		try {
+			const out: unknown[] = [];
+			for (let i = 0; i < v.length; i += 1) {
+				try {
+					out.push(redactLeaf(v[i], depth + 1));
+				} catch {
+					out.push("[REDACTED]");
+				}
+			}
+			return freeze(out);
+		} finally {
+			ancestors.delete(v);
+		}
 	};
 
 	const walkProp = (

@@ -10,15 +10,19 @@ import {
 	type DomElementLike,
 	type DomParentLike,
 } from "./clipboard-sink.ts";
+import { recordClientError } from "./http.ts";
 import {
 	acknowledgeSilentAlerts,
 	buildManualDiagnosticFault,
 	closeManualCopy,
 	copyDiagnostics,
 	deriveRenderCrashFault,
+	getDiagnosticAccountEpoch,
 	hasUnacknowledgedSilentAlert,
 	installGlobalErrorHooks,
+	openManualCopy,
 	recordRenderCrash,
+	resetAccountDiagnostics,
 	scrubRoutePath,
 	setDiagnosticRuntimeMode,
 	shouldShowCopyDiagnostics,
@@ -572,4 +576,65 @@ test("webDiagnostics forwards captured fault severity context to pupaDesktopDiag
 			assert.equal(machineLease.redacted.slices.desktop?.logTailIncluded, true);
 		},
 	);
+});
+
+test("resetAccountDiagnostics clears prior account ring, silent alerts, manual copy dialog, and stale-epoch errors", () => {
+	resetAccountDiagnostics();
+	const staleEpoch = getDiagnosticAccountEpoch();
+	const traceA = newId.trace();
+	recordClientError(
+		{
+			kind: "api",
+			code: "internal",
+			message: "Account A failure",
+			httpStatus: 503,
+			route: "/api/deliveries/dlv_account_a_secret/agent-readiness",
+			method: "GET",
+			traceId: traceA,
+		},
+		undefined,
+		staleEpoch,
+	);
+	openManualCopy("previous account dialog text");
+	assert.equal(hasUnacknowledgedSilentAlert(), true);
+	assert.equal(buildManualDiagnosticFault().fault.visibility, "silent");
+
+	resetAccountDiagnostics();
+	assert.notEqual(getDiagnosticAccountEpoch(), staleEpoch);
+	assert.equal(hasUnacknowledgedSilentAlert(), false);
+	const manual = buildManualDiagnosticFault();
+	assert.equal(manual.fault.visibility, "manual-capture");
+	assert.equal(manual.fault.code, "manual_snapshot");
+
+	recordClientError(
+		{
+			kind: "api",
+			code: "internal",
+			message: "Late Account A response",
+			httpStatus: 503,
+			route: "/api/deliveries/dlv_account_a_secret/late",
+			method: "GET",
+			traceId: traceA,
+		},
+		undefined,
+		staleEpoch,
+	);
+	const snap = webDiagnostics.captureSync({ fault: manual.fault });
+	assert.equal(snap.redacted.events.length, 0);
+
+	recordClientError(
+		{
+			kind: "api",
+			code: "internal",
+			message: "Current Account B failure",
+			httpStatus: 503,
+			route: "/api/deliveries/dlv_account_b/agent-readiness",
+			method: "GET",
+			traceId: newId.trace(),
+		},
+		undefined,
+		getDiagnosticAccountEpoch(),
+	);
+	assert.equal(hasUnacknowledgedSilentAlert(), true);
+	resetAccountDiagnostics();
 });

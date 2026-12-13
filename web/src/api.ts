@@ -47,7 +47,10 @@ import {
 	causalFromClientError,
 	recordClientError,
 } from "./diagnostics/http.ts";
-import { webDiagnostics } from "./diagnostics/hub.ts";
+import {
+	getDiagnosticAccountEpoch,
+	webDiagnostics,
+} from "./diagnostics/hub.ts";
 
 export { type ClientError, type ClientErrorMeta, causalFromClientError };
 
@@ -136,6 +139,7 @@ const parseResponse = async <T>(
 	method: string,
 	fallbackTraceId: TraceId,
 	stage?: string,
+	epoch?: number,
 ): Promise<Result<T>> => {
 	const headerTraceId = parseHeaderId(
 		TraceId,
@@ -166,7 +170,7 @@ const parseResponse = async <T>(
 			traceId: headerTraceId ?? fallbackTraceId,
 			...(headerRequestId !== undefined ? { requestId: headerRequestId } : {}),
 		};
-		recordClientError(error, { schemaMismatch: true });
+		recordClientError(error, { schemaMismatch: true }, epoch);
 		return { ok: false, error };
 	}
 	const failure = ApiError.safeParse(payload);
@@ -184,7 +188,7 @@ const parseResponse = async <T>(
 				traceId,
 				...(requestId !== undefined ? { requestId } : {}),
 			};
-			recordClientError(error);
+			recordClientError(error, undefined, epoch);
 			return { ok: false, error };
 		}
 		const error: ClientError = {
@@ -194,7 +198,7 @@ const parseResponse = async <T>(
 			traceId: headerTraceId ?? fallbackTraceId,
 			...(headerRequestId !== undefined ? { requestId: headerRequestId } : {}),
 		};
-		recordClientError(error);
+		recordClientError(error, undefined, epoch);
 		return { ok: false, error };
 	}
 	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
@@ -210,7 +214,7 @@ const parseResponse = async <T>(
 		traceId,
 		...(requestId !== undefined ? { requestId } : {}),
 	};
-	recordClientError(error);
+	recordClientError(error, undefined, epoch);
 	return { ok: false, error };
 };
 
@@ -221,6 +225,7 @@ const networkFailure = (
 	method: string,
 	stage?: string,
 	signal?: AbortSignal,
+	epoch?: number,
 ): Result<never> => {
 	const error: ClientError = {
 		kind: "network",
@@ -230,7 +235,7 @@ const networkFailure = (
 		method,
 		...(stage !== undefined ? { stage } : {}),
 	};
-	if (!signal?.aborted) recordClientError(error);
+	if (!signal?.aborted) recordClientError(error, undefined, epoch);
 	return { ok: false, error };
 };
 
@@ -241,6 +246,7 @@ const request = async <T>(
 ): Promise<Result<T>> => {
 	const method = write?.method ?? "GET";
 	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
 	let response: Response;
 	try {
 		response = await fetch(
@@ -257,9 +263,25 @@ const request = async <T>(
 					},
 		);
 	} catch (cause) {
-		return networkFailure(cause, traceId, path, method);
+		return networkFailure(
+			cause,
+			traceId,
+			path,
+			method,
+			undefined,
+			undefined,
+			epoch,
+		);
 	}
-	return parseResponse(response, schema, path, method, traceId);
+	return parseResponse(
+		response,
+		schema,
+		path,
+		method,
+		traceId,
+		undefined,
+		epoch,
+	);
 };
 
 type Input<R extends AnyRoute> = {
@@ -287,6 +309,7 @@ const legacyUploadImage = async (
 	file: File,
 	signal?: AbortSignal,
 	traceId: TraceId = newId.trace(),
+	epoch: number = getDiagnosticAccountEpoch(),
 ): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
 	const route = fillPattern(webApi.uploadImage.pattern, { id });
 	let response: Response;
@@ -308,6 +331,7 @@ const legacyUploadImage = async (
 			"POST",
 			"legacy_upload",
 			signal,
+			epoch,
 		);
 	}
 	return parseResponse(
@@ -317,6 +341,7 @@ const legacyUploadImage = async (
 		"POST",
 		traceId,
 		"legacy_upload",
+		epoch,
 	);
 };
 
@@ -348,6 +373,7 @@ const uploadImage = async (
 	}
 
 	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
 	const createRoute = fillPattern(webApi.createImageUpload.pattern, { id });
 	let createResponse: Response;
 	try {
@@ -369,6 +395,7 @@ const uploadImage = async (
 			"POST",
 			"claim_create",
 			signal,
+			epoch,
 		);
 	}
 
@@ -380,14 +407,16 @@ const uploadImage = async (
 			apiErr.data.error.code === "not_found" &&
 			apiErr.data.error.message.includes(webApi.createImageUpload.method)
 		) {
-			webDiagnostics.recordEvent({
-				level: "info",
-				domain: "images",
-				event: "upload.legacy_fallback",
-				traceId,
-				fields: { stage: "claim_create", deliveryId: id },
-			});
-			return legacyUploadImage(id, file, signal, traceId);
+			if (epoch === getDiagnosticAccountEpoch()) {
+				webDiagnostics.recordEvent({
+					level: "info",
+					domain: "images",
+					event: "upload.legacy_fallback",
+					traceId,
+					fields: { stage: "claim_create", deliveryId: id },
+				});
+			}
+			return legacyUploadImage(id, file, signal, traceId, epoch);
 		}
 		const headerTraceId = parseHeaderId(
 			TraceId,
@@ -413,7 +442,7 @@ const uploadImage = async (
 					stage: "claim_create",
 					traceId: headerTraceId ?? traceId,
 				};
-		recordClientError(error);
+		recordClientError(error, undefined, epoch);
 		return { ok: false, error };
 	}
 
@@ -424,6 +453,7 @@ const uploadImage = async (
 		"POST",
 		traceId,
 		"claim_create",
+		epoch,
 	);
 	if (!created.ok) return created;
 
@@ -442,22 +472,24 @@ const uploadImage = async (
 		await transferResponse.body?.cancel();
 	} catch (cause) {
 		if (!signal?.aborted && /^https?:\/\//i.test(created.value.upload.url)) {
-			webDiagnostics.recordEvent({
-				level: "warn",
-				domain: "images",
-				event: "upload.direct_put_fallback",
-				traceId: claimTraceId,
-				fields: {
-					stage: "direct_put",
-					deliveryId: id,
-					imageId: created.value.image.id,
-					error: cause,
-				},
-			});
+			if (epoch === getDiagnosticAccountEpoch()) {
+				webDiagnostics.recordEvent({
+					level: "warn",
+					domain: "images",
+					event: "upload.direct_put_fallback",
+					traceId: claimTraceId,
+					fields: {
+						stage: "direct_put",
+						deliveryId: id,
+						imageId: created.value.image.id,
+						error: cause,
+					},
+				});
+			}
 			void call(webApi.deleteImage, {
 				params: { id, imageId: created.value.image.id },
 			});
-			return legacyUploadImage(id, file, signal, claimTraceId);
+			return legacyUploadImage(id, file, signal, claimTraceId, epoch);
 		}
 		return networkFailure(
 			cause,
@@ -466,6 +498,7 @@ const uploadImage = async (
 			created.value.upload.method,
 			"direct_put",
 			signal,
+			epoch,
 		);
 	}
 	if (!transferResponse.ok) {
@@ -480,10 +513,14 @@ const uploadImage = async (
 			method: created.value.upload.method,
 			stage: "direct_put",
 		};
-		recordClientError(error, {
-			imageId: created.value.image.id,
-			...(amzRequestId !== undefined ? { amzRequestId } : {}),
-		});
+		recordClientError(
+			error,
+			{
+				imageId: created.value.image.id,
+				...(amzRequestId !== undefined ? { amzRequestId } : {}),
+			},
+			epoch,
+		);
 		return { ok: false, error };
 	}
 
@@ -509,6 +546,7 @@ const uploadImage = async (
 			"POST",
 			"claim_complete",
 			signal,
+			epoch,
 		);
 	}
 	return parseResponse(
@@ -518,6 +556,7 @@ const uploadImage = async (
 		"POST",
 		claimTraceId,
 		"claim_complete",
+		epoch,
 	);
 };
 
@@ -528,6 +567,7 @@ const uploadArtifact = async (
 	signal?: AbortSignal,
 ): Promise<Result<ReplyOf<typeof webApi.uploadArtifact>>> => {
 	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
 	const route = fillPattern(webApi.uploadArtifact.pattern, { id });
 	const headers: Record<string, string> = tracedHeaders(traceId, {
 		"content-type": file.type || "application/octet-stream",
@@ -546,7 +586,15 @@ const uploadArtifact = async (
 			signal,
 		});
 	} catch (cause) {
-		return networkFailure(cause, traceId, route, "POST", undefined, signal);
+		return networkFailure(
+			cause,
+			traceId,
+			route,
+			"POST",
+			undefined,
+			signal,
+			epoch,
+		);
 	}
 	return parseResponse(
 		response,
@@ -554,6 +602,8 @@ const uploadArtifact = async (
 		route,
 		"POST",
 		traceId,
+		undefined,
+		epoch,
 	);
 };
 

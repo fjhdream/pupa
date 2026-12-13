@@ -537,6 +537,106 @@ test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values sc
 	assert.ok(!scrubbedTruncatedArray.includes("sessionid="));
 });
 
+test("sensitive fields redact nested object arrays, cyclic arrays, oversized arrays, and camelCase secret keys", () => {
+	const cyclicSecret: unknown[] = ["SUPERSECRET_CYCLE"];
+	cyclicSecret.push(cyclicSecret);
+	const raw = {
+		credentials: [
+			{ value: "SUPERSECRET_OBJ" },
+			["SUPERSECRET_NESTED", { deep: "SUPERSECRET_DEEP" }],
+			123456,
+			`pmt_${"E".repeat(43)}`,
+		],
+		userCredentials: [{ value: "SUPERSECRET_CAMEL_CRED" }],
+		authToken: "SUPERSECRET_AUTH_TOKEN",
+		dbPassword: { raw: "SUPERSECRET_DB_PASS" },
+		bypass: "keep-me-visible",
+		hasToken: true,
+		inputTokens: 4200,
+		cycleSecret: cyclicSecret,
+		manySecrets: Array.from({ length: 80 }, (_, i) => ({ raw: `SECRET_${i}` })),
+		headerObj: {
+			name: "Authorization",
+			value: [{ token: "SUPERSECRET_HDR" }],
+		},
+	};
+
+	const redacted = redactValue(raw, { identityMode: "strict" }) as Record<
+		string,
+		unknown
+	>;
+	const json = JSON.stringify(redacted);
+	assert.ok(!json.includes("SUPERSECRET"));
+	assert.ok(!json.includes("SECRET_"));
+	assert.ok(!json.includes("123456"));
+	assert.ok(!json.includes("E".repeat(10)));
+	assert.deepEqual(redacted.credentials, [
+		"[REDACTED]",
+		["[REDACTED]", "[REDACTED]"],
+		"[REDACTED]",
+		"[REDACTED_TOKEN]",
+	]);
+	assert.deepEqual(redacted.userCredentials, ["[REDACTED]"]);
+	assert.equal(redacted.authToken, "[REDACTED]");
+	assert.equal(redacted.dbPassword, "[REDACTED]");
+	assert.equal(redacted.bypass, "keep-me-visible");
+	assert.equal(redacted.hasToken, true);
+	assert.equal(redacted.inputTokens, 4200);
+	assert.deepEqual(redacted.cycleSecret, ["[REDACTED]", "[REDACTED]"]);
+	assert.deepEqual(redacted.manySecrets, ["[REDACTED]"]);
+	assert.deepEqual(redacted.headerObj, {
+		name: "Authorization",
+		value: ["[REDACTED]"],
+	});
+	assert.equal(
+		JSON.stringify(redactValue(redacted, { identityMode: "strict" })),
+		json,
+	);
+
+	const bundle = redactDiagnosticBundle(
+		{
+			schemaVersion: "1.0",
+			generatedAt: "2026-12-13T06:45:00.000Z",
+			redactionVersion: "pupa.redacted.v1",
+			surface: "web",
+			runtime: {
+				appVersion: "0.1.6",
+				contractWeb: "2.1.0",
+				contractMachine: "2.0.0",
+				os: "macOS",
+				engine: "Chrome",
+				mode: "shared",
+			},
+			causal: { traceId: newId.trace() },
+			fault: {
+				kind: "domain",
+				domain: "manual",
+				visibility: "manual-capture",
+				faultClass: "system",
+				code: "manual_snapshot",
+				surfaceMessage: "snapshot",
+				primarySlice: "custom",
+			},
+			slices: {
+				custom: { credentials: [{ value: "SUPERSECRET_SLICE" }] },
+			},
+			ringStats: {
+				alertCapacity: 64,
+				routineCapacity: 192,
+				totalRecorded: 0,
+				droppedByOverflow: 0,
+				collapsedByRateLimit: 0,
+			},
+			events: [],
+		},
+		{ identityMode: "strict" },
+	);
+	assert.ok(!encodeCanonicalJson(bundle).includes("SUPERSECRET_SLICE"));
+	assert.ok(
+		!encodeClipboardMarkdownKv16KB(bundle).includes("SUPERSECRET_SLICE"),
+	);
+});
+
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {
 	fc.assert(
 		fc.property(secretArb, (secret) => {

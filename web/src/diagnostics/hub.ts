@@ -20,6 +20,7 @@ import {
 export const SILENT_ALERT_WINDOW_MS = 300_000;
 
 let runtimeMode: "local" | "shared" = "shared";
+let accountEpoch = 0;
 let acknowledgedMonoMs = -1;
 let manualCopyText: string | null = null;
 let silentExpiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -195,6 +196,14 @@ export const closeManualCopy = (): void => {
 	if (manualCopyText === null) return;
 	manualCopyText = null;
 	notify(manualListeners);
+};
+
+export const getDiagnosticAccountEpoch = (): number => accountEpoch;
+
+export const resetAccountDiagnostics = (): void => {
+	accountEpoch += 1;
+	webDiagnostics.clearEvents();
+	closeManualCopy();
 };
 
 export const useManualCopyText = (): string | null =>
