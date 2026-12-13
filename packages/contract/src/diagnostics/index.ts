@@ -19,6 +19,7 @@ export {
 	type DiagnosticBundle,
 	type DiagnosticCaptureInput,
 	type DiagnosticCaptureResult,
+	type DiagnosticCollectContext,
 	type DiagnosticContributor,
 	type DiagnosticContributorError,
 	type DiagnosticEncoder,

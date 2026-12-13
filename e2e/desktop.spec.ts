@@ -1751,4 +1751,35 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	expect(menuReport).toContain("[slice:desktop PRIMARY]");
 	expect(menuReport).toContain("shellEnvMode:");
 	expect(menuReport).toContain("pathEntries:");
+
+	const snapshotPair = z
+		.object({
+			routineIncluded: z.boolean(),
+			severeIncluded: z.boolean(),
+			severeTailLines: z.number().int().positive(),
+			severeTailText: z.string(),
+		})
+		.parse(
+			await window.evaluate(`(async () => {
+				const bridge = window.pupaDesktopDiag;
+				const routine = await bridge.getDesktopDiagnostics({
+					faultKind: "http",
+					httpStatus: 400,
+				});
+				const severe = await bridge.getDesktopDiagnostics({
+					faultKind: "http",
+					httpStatus: 503,
+				});
+				const tail = Array.isArray(severe?.logTail) ? severe.logTail : [];
+				return {
+					routineIncluded: Boolean(routine?.logTailIncluded),
+					severeIncluded: Boolean(severe?.logTailIncluded),
+					severeTailLines: tail.length,
+					severeTailText: tail.join("\\n"),
+				};
+			})()`),
+		);
+	expect(snapshotPair.routineIncluded).toBe(false);
+	expect(snapshotPair.severeIncluded).toBe(true);
+	expect(findLeakedSecrets(snapshotPair.severeTailText)).toEqual([]);
 });

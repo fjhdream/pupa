@@ -467,6 +467,38 @@ test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values sc
 	assert.ok(!scrubbedOversizedPem.includes("SENSITIVE_PEM_END"));
 	assert.ok(!scrubbedOversizedPem.includes("X".repeat(10)));
 	assert.equal(scrubText(scrubbedOversizedPem), scrubbedOversizedPem);
+
+	const sharedFieldJson = JSON.stringify({
+		client_secret: "SUPERSECRET_CLIENT",
+		aws_session_token: "SUPERSECRET_AWS",
+		private_key: "SUPERSECRET_KEY",
+		privateKey: "SUPERSECRET_CAMEL_KEY",
+		connection_string: "SUPERSECRET_CONN",
+		credentials: "SUPERSECRET_CRED",
+		db_password: "SUPERSECRET_DBPASS",
+		has_token: "true",
+		token_count: "3",
+	});
+	const scrubbedShared = JSON.parse(scrubText(sharedFieldJson)) as Record<
+		string,
+		string
+	>;
+	assert.equal(scrubbedShared.client_secret, "[REDACTED]");
+	assert.equal(scrubbedShared.aws_session_token, "[REDACTED]");
+	assert.equal(scrubbedShared.private_key, "[REDACTED]");
+	assert.equal(scrubbedShared.privateKey, "[REDACTED]");
+	assert.equal(scrubbedShared.connection_string, "[REDACTED]");
+	assert.equal(scrubbedShared.credentials, "[REDACTED]");
+	assert.equal(scrubbedShared.db_password, "[REDACTED]");
+	assert.equal(scrubbedShared.has_token, "true");
+	assert.equal(scrubbedShared.token_count, "3");
+
+	const doubleShared = JSON.stringify(
+		JSON.stringify({ client_secret: "SUPERSECRET_NESTED" }),
+	);
+	assert.deepEqual(JSON.parse(JSON.parse(scrubText(doubleShared)) as string), {
+		client_secret: "[REDACTED]",
+	});
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {

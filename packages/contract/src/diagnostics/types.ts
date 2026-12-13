@@ -160,13 +160,20 @@ export type DiagnosticRingStats = Readonly<{
 	collapsedByRateLimit: number;
 }>;
 
+export type DiagnosticCollectContext = Readonly<{
+	fault: DiagnosticFault;
+}>;
+
 export type DiagnosticContributor<
 	TSlice extends Record<string, unknown> = Record<string, unknown>,
 > = Readonly<{
 	id: string;
 	priority: number;
 	collectSync?: () => TSlice | undefined;
-	collectAsync?: (signal: AbortSignal) => Promise<TSlice | undefined>;
+	collectAsync?: (
+		signal: AbortSignal,
+		context?: DiagnosticCollectContext,
+	) => Promise<TSlice | undefined>;
 	timeoutMs?: number;
 }>;
 

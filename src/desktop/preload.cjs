@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld(
 	Object.freeze({
 		writeClipboardText: (text) =>
 			ipcRenderer.invoke("pupa:diag-clipboard-write", text),
-		getDesktopDiagnostics: () =>
-			ipcRenderer.invoke("pupa:diag-desktop-snapshot"),
+		getDesktopDiagnostics: (request) =>
+			ipcRenderer.invoke("pupa:diag-desktop-snapshot", request),
 	}),
 );

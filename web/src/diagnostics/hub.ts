@@ -105,7 +105,19 @@ baseHub.registerContributor({
 	id: "desktop",
 	priority: 70,
 	timeoutMs: 750,
-	collectAsync: async () => getDesktopDiagBridge()?.getDesktopDiagnostics?.(),
+	collectAsync: async (_signal, ctx) => {
+		const f = ctx?.fault;
+		return getDesktopDiagBridge()?.getDesktopDiagnostics?.(
+			f
+				? {
+						faultKind: f.kind,
+						...("httpStatus" in f && typeof f.httpStatus === "number"
+							? { httpStatus: f.httpStatus }
+							: {}),
+					}
+				: undefined,
+		);
+	},
 });
 
 const clearSilentTimer = () => {

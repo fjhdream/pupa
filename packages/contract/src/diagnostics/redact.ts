@@ -16,14 +16,21 @@ const isForbidden = (k: string): boolean =>
 
 const HDR_P =
 	"(?:proxy-)?authorization|(?:set-)?cookie|x-(?:api-key|pupa-ctl-token|amz-(?:security-token|signature|credential))";
-const FLD_P = `${HDR_P}|pass(?:word|wd)|secret|(?:(?:access|refresh)_)?token|api_?key|(?:setup|entry)_?(?:code|key)|database_?url|aws_secret_access_key`;
+const SENSITIVE_FIELD_BODY =
+	`${HDR_P}|pass(?:word|wd)?|pwd|secret|client_secret|(?:(?:access|refresh|id|aws_session)_)?token|api_?key|(?:setup|entry)_?(?:code|key)|database_?url|aws_secret_access_key|private_key|connection_string|credentials?`.replace(
+		/[-_]\??/g,
+		"[_-]?",
+	);
 const HDR_EXACT_RE = new RegExp(`^(?:${HDR_P})$`, "i");
 const SENSITIVE_KEY_RE = new RegExp(
-	`(?:^|[_-])(?:${`${FLD_P}|pass|pwd|client_secret|(?:id|aws_session)_token|private_key|connection_string|credentials?`.replace(/[-_]\??/g, "[_-]?")})$`,
+	`(?:^|[_-])(?:${SENSITIVE_FIELD_BODY})$`,
 	"i",
 );
+const JSON_KEY_P = `(?:[A-Za-z0-9_.-]{1,48}[_-])?(?:${SENSITIVE_FIELD_BODY})`;
 const ALLOW_META_RE =
 	/^(?:(?:token|secrets)count|maxtokens|hastoken|tokenrejected|session(?:state|mode|expired))$/;
+const normKey = (key: string): string =>
+	key.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const PUPA_TOKEN_EXACT_RE = /^(?:pss|pek|pmt|inv)_[A-Za-z0-9_-]{8,}$/;
 const PUPA_TOKEN_RE =
@@ -43,12 +50,12 @@ const HEADER_LINE_RE = new RegExp(
 	"gi",
 );
 const JSON_PLAIN_PREFIX_RE = new RegExp(
-	`(?<!\\\\)"(?:(?:name"\\s*:\\s*"(?:${HDR_P})"\\s*,\\s*"value)|(?:${FLD_P}))"\\s*:\\s*"`,
+	`(?<!\\\\)"(?:(?:name"\\s*:\\s*"(?:${HDR_P})"\\s*,\\s*"value)|(${JSON_KEY_P}))"\\s*:\\s*"`,
 	"gi",
 );
 const ESC_WS = "(?:[ \\t\\r\\n]|\\\\[nrt])*";
 const JSON_ESCAPED_PREFIX_RE = new RegExp(
-	`\\\\"(?:(?:name\\\\"${ESC_WS}:${ESC_WS}\\\\"(?:${HDR_P})\\\\"${ESC_WS},${ESC_WS}\\\\"value)|(?:${FLD_P}))\\\\"${ESC_WS}:${ESC_WS}\\\\"`,
+	`\\\\"(?:(?:name\\\\"${ESC_WS}:${ESC_WS}\\\\"(?:${HDR_P})\\\\"${ESC_WS},${ESC_WS}\\\\"value)|(${JSON_KEY_P}))\\\\"${ESC_WS}:${ESC_WS}\\\\"`,
 	"gi",
 );
 
@@ -63,6 +70,7 @@ const scrubJsonPass = (
 	for (;;) {
 		const m = prefixRe.exec(input);
 		if (m === null) break;
+		if (m[1] !== undefined && ALLOW_META_RE.test(normKey(m[1]))) continue;
 		const valStart = prefixRe.lastIndex;
 		out += input.slice(cursor, valStart);
 		out += "[REDACTED]";
@@ -316,9 +324,6 @@ export const scrubText = (
 		policy,
 	);
 };
-
-const normKey = (key: string): string =>
-	key.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const isSensitiveKey = (key: string): boolean =>
 	!ALLOW_META_RE.test(normKey(key)) && SENSITIVE_KEY_RE.test(key);

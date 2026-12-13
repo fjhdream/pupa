@@ -277,6 +277,26 @@ export const validateClipboardWritePayload = (
 	return { ok: true, text: payload, bytes };
 };
 
+export const parseDesktopSnapshotRequest = (
+	raw: unknown,
+): { readonly includeLogTail: boolean } => {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+		return { includeLogTail: false };
+	}
+	const rec = raw as Record<string, unknown>;
+	const faultKind = rec.faultKind;
+	const httpStatus = rec.httpStatus;
+	return {
+		includeLogTail:
+			faultKind === "desktop_boot_sandbox" ||
+			faultKind === "machine_lease" ||
+			(typeof httpStatus === "number" &&
+				Number.isFinite(httpStatus) &&
+				httpStatus >= 500 &&
+				httpStatus < 600),
+	};
+};
+
 export const shouldIncludeLogTail = (
 	fault?: DiagnosticFault,
 	hasRecentSevereAlert = false,
@@ -451,8 +471,12 @@ export const createDesktopDiagnostics = (
 
 	const buildDesktopSlice = (
 		fault?: DiagnosticFault,
+		forceIncludeLogTail = false,
 	): Record<string, unknown> => {
-		const includeTail = shouldIncludeLogTail(fault, hasRecentSevereAlert());
+		const includeTail = shouldIncludeLogTail(
+			fault,
+			forceIncludeLogTail || hasRecentSevereAlert(),
+		);
 		const tail = includeTail
 			? readRedactedLogTail(logPath, logTailLines, defaultPolicy)
 			: [];
@@ -537,8 +561,12 @@ export const createDesktopDiagnostics = (
 
 	const getDesktopSnapshot = (
 		fault?: DiagnosticFault,
+		forceIncludeLogTail = false,
 	): Record<string, unknown> => {
-		const redacted = redactValue(buildDesktopSlice(fault), defaultPolicy);
+		const redacted = redactValue(
+			buildDesktopSlice(fault, forceIncludeLogTail),
+			defaultPolicy,
+		);
 		return redacted !== null &&
 			typeof redacted === "object" &&
 			!Array.isArray(redacted)
@@ -611,11 +639,12 @@ export const createDesktopDiagnostics = (
 
 		ipcMain.handle(
 			DIAG_DESKTOP_SNAPSHOT_CHANNEL,
-			(event): Record<string, unknown> | undefined => {
+			(event, rawRequest: unknown): Record<string, unknown> | undefined => {
 				if (!isAllowedDiagSenderUrl(senderUrlOf(event), getCurrentOrigin())) {
 					return undefined;
 				}
-				return getDesktopSnapshot();
+				const { includeLogTail } = parseDesktopSnapshotRequest(rawRequest);
+				return getDesktopSnapshot(undefined, includeLogTail);
 			},
 		);
 

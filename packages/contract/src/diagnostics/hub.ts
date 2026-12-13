@@ -7,6 +7,7 @@ import {
 } from "./ring-buffer.ts";
 import type {
 	DiagnosticCaptureInput,
+	DiagnosticCollectContext,
 	DiagnosticContributor,
 	DiagnosticContributorError,
 	DiagnosticHub,
@@ -36,6 +37,7 @@ const errorReason = (err: unknown): string =>
 const runAsync = async (
 	c: DiagnosticContributor,
 	timeoutMs: number,
+	context: DiagnosticCollectContext,
 ): Promise<
 	| { ok: true; slice: Record<string, unknown> | undefined }
 	| { ok: false; reason: string }
@@ -53,7 +55,7 @@ const runAsync = async (
 	);
 	try {
 		const slice = await Promise.race([
-			collect(ac.signal),
+			collect(ac.signal, context),
 			new Promise<never>((_, rej) =>
 				ac.signal.addEventListener("abort", () => rej(new Error("timeout")), {
 					once: true,
@@ -139,10 +141,11 @@ export const createDiagnosticHub = (
 			const asyncList = contributors.filter((c) => c.collectAsync);
 			if (asyncList.length > 0) {
 				const timeoutMs = input.asyncTimeoutMs ?? defaultTimeout;
+				const context: DiagnosticCollectContext = { fault: input.fault };
 				const settled = await Promise.all(
 					asyncList.map(async (c) => ({
 						id: c.id,
-						res: await runAsync(c, timeoutMs),
+						res: await runAsync(c, timeoutMs, context),
 					})),
 				);
 				for (const { id, res } of settled) {

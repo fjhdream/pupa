@@ -11,9 +11,16 @@ export type DesktopClipboardWriteResult = {
 	reason?: string;
 };
 
+export type DesktopDiagSnapshotRequest = {
+	faultKind?: string;
+	httpStatus?: number;
+};
+
 export type PupaDesktopDiagBridge = {
 	writeClipboardText: (text: string) => Promise<DesktopClipboardWriteResult>;
-	getDesktopDiagnostics?: () => Promise<Record<string, unknown> | undefined>;
+	getDesktopDiagnostics?: (
+		request?: DesktopDiagSnapshotRequest,
+	) => Promise<Record<string, unknown> | undefined>;
 };
 
 export type DomParentLike = {

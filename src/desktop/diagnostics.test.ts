@@ -22,6 +22,7 @@ import {
 	type DiagIpcEventLike,
 	type DiagIpcMainLike,
 	isAllowedDiagSenderUrl,
+	parseDesktopSnapshotRequest,
 	readRedactedLogTail,
 	SEVERE_ALERT_WINDOW_MS,
 	validateClipboardWritePayload,
@@ -636,4 +637,86 @@ test("desktop diagnostics surface resolves desktop-remote in server mode and des
 		diag.hub.captureSync({ fault }).redacted.surface,
 		"desktop-local",
 	);
+});
+
+test("desktop snapshot IPC validates severe fault context and attaches redacted logTail for HTTP 5xx and machine_lease", async () => {
+	assert.deepEqual(parseDesktopSnapshotRequest(undefined), {
+		includeLogTail: false,
+	});
+	assert.deepEqual(
+		parseDesktopSnapshotRequest({ faultKind: "http", httpStatus: 400 }),
+		{ includeLogTail: false },
+	);
+	assert.deepEqual(
+		parseDesktopSnapshotRequest({ faultKind: "http", httpStatus: 503 }),
+		{ includeLogTail: true },
+	);
+	assert.deepEqual(
+		parseDesktopSnapshotRequest({ faultKind: "machine_lease" }),
+		{ includeLogTail: true },
+	);
+	assert.deepEqual(
+		parseDesktopSnapshotRequest({ faultKind: "desktop_boot_sandbox" }),
+		{ includeLogTail: true },
+	);
+	assert.deepEqual(parseDesktopSnapshotRequest({ includeLogTail: true }), {
+		includeLogTail: false,
+	});
+
+	await withTempDir((dir) => {
+		const logPath = join(dir, "logs", "pupa.log");
+		const logger = createRotatingFileLogger(logPath);
+		logger.info("desktop.ready", { token: "pmt_ipcSnapshotSecret123456" });
+
+		const diag = createDesktopDiagnostics({
+			userData: dir,
+			logPath,
+			mode: "this-computer",
+		});
+		const handlers = new Map<
+			string,
+			(event: DiagIpcEventLike, ...args: unknown[]) => unknown
+		>();
+		const mockIpc: DiagIpcMainLike = {
+			handle: (channel, listener) => {
+				handlers.set(channel, listener);
+			},
+			removeHandler: (channel) => {
+				handlers.delete(channel);
+			},
+		};
+		diag.registerDesktopDiagIpc(
+			mockIpc,
+			{ writeText: () => {} },
+			() => "http://127.0.0.1:4321",
+		);
+
+		const snapHandler = handlers.get(DIAG_DESKTOP_SNAPSHOT_CHANNEL);
+		assert.ok(snapHandler !== undefined);
+		const validEvent: DiagIpcEventLike = {
+			senderFrame: { url: "http://127.0.0.1:4321/d/dlv_1" },
+		};
+
+		const routine = snapHandler(validEvent, {
+			faultKind: "http",
+			httpStatus: 400,
+		}) as Record<string, unknown>;
+		assert.equal(routine.logTailIncluded, false);
+		assert.equal(routine.logTail, undefined);
+
+		const severeHttp = snapHandler(validEvent, {
+			faultKind: "http",
+			httpStatus: 503,
+		}) as Record<string, unknown>;
+		assert.equal(severeHttp.logTailIncluded, true);
+		assert.ok(Array.isArray(severeHttp.logTail));
+		const serialized = JSON.stringify(severeHttp.logTail);
+		assert.doesNotMatch(serialized, /pmt_ipcSnapshotSecret123456/);
+		assert.deepEqual(findLeakedSecrets(serialized), []);
+
+		const severeMachine = snapHandler(validEvent, {
+			faultKind: "machine_lease",
+		}) as Record<string, unknown>;
+		assert.equal(severeMachine.logTailIncluded, true);
+	});
 });

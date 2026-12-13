@@ -525,3 +525,51 @@ test("webDiagnostics resolves surface as desktop-remote in shared mode, desktop-
 		setDiagnosticRuntimeMode("shared");
 	}
 });
+
+test("webDiagnostics forwards captured fault severity context to pupaDesktopDiag.getDesktopDiagnostics", async () => {
+	const received: unknown[] = [];
+	await withGlobals(
+		{
+			window: {
+				isSecureContext: true,
+				pupaDesktopDiag: {
+					writeClipboardText: async () => ({ ok: true }),
+					getDesktopDiagnostics: async (req?: {
+						faultKind?: string;
+						httpStatus?: number;
+					}) => {
+						received.push(req);
+						return {
+							mode: "this-computer",
+							logTailIncluded:
+								req?.faultKind === "machine_lease" ||
+								(req?.httpStatus ?? 0) >= 500,
+						};
+					},
+				},
+			},
+		},
+		async () => {
+			const http503 = await webDiagnostics.capture({
+				fault: makeSystemFault(),
+				includeAsync: true,
+			});
+			assert.deepEqual(received[0], { faultKind: "http", httpStatus: 503 });
+			assert.equal(http503.redacted.slices.desktop?.logTailIncluded, true);
+
+			const machineLease = await webDiagnostics.capture({
+				fault: {
+					kind: "machine_lease",
+					visibility: "ui-visible",
+					faultClass: "system",
+					code: "steps_fenced",
+					surfaceMessage: "Fenced",
+					primarySlice: "machine_runs",
+				},
+				includeAsync: true,
+			});
+			assert.deepEqual(received[1], { faultKind: "machine_lease" });
+			assert.equal(machineLease.redacted.slices.desktop?.logTailIncluded, true);
+		},
+	);
+});
