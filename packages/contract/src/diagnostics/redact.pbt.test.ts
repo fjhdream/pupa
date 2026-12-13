@@ -360,7 +360,9 @@ test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each",
 		`Bearer ${"A".repeat(65_536)}!`,
 		`{"authorization":"${"\\".repeat(32_768)}`,
 		`{"cookie":"${"a".repeat(65_536)}`,
+		`{"cookie"${"\n ".repeat(16_384)}:"secret"}`,
 		`\\"cookie\\":\\"${'\\\\\\"'.repeat(16_384)}`,
+		`\\"cookie\\"${"\\n ".repeat(10_000)}:\\"secret\\"`,
 		`-----BEGIN PRIVATE KEY-----${"X".repeat(65_536)}`,
 		`postgres://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
 		`/Users/${"u".repeat(65_536)}`,
@@ -414,6 +416,24 @@ test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values sc
 			JSON.stringify({ name: "Cookie", value: `s=${"z".repeat(2000)}` }),
 		),
 		'{"name":"Cookie","value":"[REDACTED]"}',
+	);
+
+	const prettyHar = JSON.stringify(
+		{ name: "cookie", value: "sessionid=SUPERSECRET" },
+		null,
+		2,
+	);
+	assert.deepEqual(JSON.parse(scrubText(prettyHar)), {
+		name: "cookie",
+		value: "[REDACTED]",
+	});
+	assert.deepEqual(
+		JSON.parse(scrubText('{\n  "cookie":\n  "sessionid=SUPERSECRET"\n}')),
+		{ cookie: "[REDACTED]" },
+	);
+	assert.deepEqual(
+		JSON.parse(JSON.parse(scrubText(JSON.stringify(prettyHar))) as string),
+		{ name: "cookie", value: "[REDACTED]" },
 	);
 
 	const truncated = `{"cookie":"sessionid=${"a".repeat(2000)}`;

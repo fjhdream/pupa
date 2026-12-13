@@ -43,11 +43,12 @@ const HEADER_LINE_RE = new RegExp(
 	"gi",
 );
 const JSON_PLAIN_PREFIX_RE = new RegExp(
-	`(?<!\\\\)"(?:(?:name"[ \\t]*:[ \\t]*"(?:${HDR_P})"[ \\t]*,[ \\t]*"value)|(?:${FLD_P}))"[ \\t]*:[ \\t]*"`,
+	`(?<!\\\\)"(?:(?:name"\\s*:\\s*"(?:${HDR_P})"\\s*,\\s*"value)|(?:${FLD_P}))"\\s*:\\s*"`,
 	"gi",
 );
+const ESC_WS = "(?:[ \\t\\r\\n]|\\\\[nrt])*";
 const JSON_ESCAPED_PREFIX_RE = new RegExp(
-	`\\\\"(?:(?:name\\\\"[ \\t]*:[ \\t]*\\\\"(?:${HDR_P})\\\\"[ \\t]*,[ \\t]*\\\\"value)|(?:${FLD_P}))\\\\"[ \\t]*:[ \\t]*\\\\"`,
+	`\\\\"(?:(?:name\\\\"${ESC_WS}:${ESC_WS}\\\\"(?:${HDR_P})\\\\"${ESC_WS},${ESC_WS}\\\\"value)|(?:${FLD_P}))\\\\"${ESC_WS}:${ESC_WS}\\\\"`,
 	"gi",
 );
 

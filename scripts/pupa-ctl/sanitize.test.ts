@@ -130,6 +130,24 @@ test("sanitizeText redacts oversized, escaped, HAR/CDP, and truncated JSON sensi
 		'{"name":"Cookie","value":"[REDACTED]"}',
 	);
 
+	const prettyHar = JSON.stringify(
+		{ name: "cookie", value: "sessionid=SUPERSECRET" },
+		null,
+		2,
+	);
+	assert.deepEqual(JSON.parse(sanitizeText(prettyHar)), {
+		name: "cookie",
+		value: "[REDACTED]",
+	});
+	assert.deepEqual(
+		JSON.parse(sanitizeText('{\n  "cookie":\n  "sessionid=SUPERSECRET"\n}')),
+		{ cookie: "[REDACTED]" },
+	);
+	assert.deepEqual(
+		JSON.parse(JSON.parse(sanitizeText(JSON.stringify(prettyHar))) as string),
+		{ name: "cookie", value: "[REDACTED]" },
+	);
+
 	const cleanedTruncated = sanitizeText(
 		`{"cookie":"sessionid=${"a".repeat(2000)}`,
 	);
