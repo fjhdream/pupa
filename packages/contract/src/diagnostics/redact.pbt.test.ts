@@ -376,6 +376,8 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 		"{".repeat(32_768),
 		'"a"x'.repeat(25_000),
 		'{"value":"x",'.repeat(5_000),
+		"A".repeat(100_000),
+		"%20".repeat(33_333),
 	];
 
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
@@ -860,6 +862,38 @@ test("JSON structural scrubber redacts HAR/CDP headers regardless of property or
 	assert.ok(
 		!encodeClipboardMarkdownKv16KB(bundle).includes("SUPERSECRET_FAULT"),
 	);
+});
+
+test("oversized percent-encoded and base64-encoded spans scrub secrets hidden in the middle", () => {
+	const middlePayload = JSON.stringify({
+		before: "x".repeat(1500),
+		cookie: "sessionid=SUPERSECRET_MID",
+		after: "y".repeat(1500),
+	});
+
+	const pctEncoded = encodeURIComponent(middlePayload);
+	assert.ok(pctEncoded.length > 2048);
+	const scrubbedPct = scrubText(pctEncoded);
+	assert.equal(scrubbedPct, "[REDACTED_URL_ENCODED_SECRET]");
+	assert.ok(!scrubbedPct.includes("SUPERSECRET_MID"));
+
+	const doublePct = encodeURIComponent(pctEncoded);
+	const scrubbedDoublePct = scrubText(doublePct, {
+		identityMode: "strict",
+		maxStringChars: Number.POSITIVE_INFINITY,
+	});
+	assert.equal(scrubbedDoublePct, "[REDACTED_URL_ENCODED_SECRET]");
+
+	const b64Encoded = toBase64(middlePayload);
+	assert.ok(b64Encoded.length > 1024);
+	const scrubbedB64 = scrubText(b64Encoded);
+	assert.equal(scrubbedB64, "[REDACTED_BASE64_SECRET]");
+	assert.ok(!scrubbedB64.includes("SUPERSECRET_MID"));
+
+	const b64MalformedPct = toBase64(
+		`prefix%zz ${encodeURIComponent("Bearer SUPERSECRET_B64PCT_99")}`,
+	);
+	assert.equal(scrubText(b64MalformedPct), "[REDACTED_BASE64_SECRET]");
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {

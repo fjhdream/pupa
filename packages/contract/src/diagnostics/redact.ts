@@ -70,7 +70,7 @@ const HOME_WIN_RE = /([A-Za-z]:\\{1,2}Users\\{1,2})[^\\\s"'<>:,;)]+/g;
 const EMAIL_RE =
 	/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24})\b/g;
 const B64_SPAN_RE =
-	/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{20,1024}={0,2}(?![A-Za-z0-9+/_-])/g;
+	/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{20,}={0,2}(?![A-Za-z0-9+/_-])/g;
 const PCT_HEX_RE = /%[0-9A-Fa-f]{2}/;
 const NON_WS_SPAN_RE = /[^\s"'<>]+/g;
 
@@ -186,7 +186,30 @@ const hasDecodedSecret = (decoded: string): boolean =>
 const decodeBase64Utf8 = (b64: string): string => {
 	const std = b64.replace(/-/g, "+").replace(/_/g, "/");
 	const bin = atob(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
-	return textDecoder.decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+	const bytes = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+	return textDecoder.decode(bytes);
+};
+
+const decodePercentOnce = (input: string): string => {
+	try {
+		return decodeURIComponent(input);
+	} catch {
+		return input.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		);
+	}
+};
+
+const hasPercentEncodedSecret = (input: string): boolean => {
+	let cur = input;
+	for (let pass = 0; pass < 2 && cur.includes("%"); pass += 1) {
+		const next = decodePercentOnce(cur);
+		if (next === cur) break;
+		if (hasDecodedSecret(next)) return true;
+		cur = next;
+	}
+	return false;
 };
 
 const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
@@ -207,37 +230,24 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 	out = scrubSecretPatterns(out);
 
 	if (out.includes("%") && PCT_HEX_RE.test(out)) {
-		out = out.replace(NON_WS_SPAN_RE, (span) => {
-			if (!span.includes("%") || !PCT_HEX_RE.test(span)) return span;
-			let cur =
-				span.length <= 2048
-					? span
-					: `${span.slice(0, 1024)} ${span.slice(-1024)}`;
-			for (let pass = 0; pass < 2 && cur.includes("%"); pass += 1) {
-				let next: string;
-				try {
-					next = decodeURIComponent(cur);
-				} catch {
-					next = cur.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
-						String.fromCharCode(Number.parseInt(hex, 16)),
-					);
-				}
-				if (next === cur) break;
-				if (hasDecodedSecret(next)) return "[REDACTED_URL_ENCODED_SECRET]";
-				cur = next;
-			}
-			return span;
-		});
+		out = out.replace(NON_WS_SPAN_RE, (span) =>
+			span.includes("%") &&
+			PCT_HEX_RE.test(span) &&
+			hasPercentEncodedSecret(span)
+				? "[REDACTED_URL_ENCODED_SECRET]"
+				: span,
+		);
 	}
 
 	out = out.replace(B64_SPAN_RE, (span) => {
 		if (span.includes("REDACTED")) return span;
 		try {
 			const decoded = decodeBase64Utf8(span);
-			if (hasDecodedSecret(decoded)) return "[REDACTED_BASE64_SECRET]";
 			if (
-				decoded.includes("%") &&
-				hasDecodedSecret(decodeURIComponent(decoded))
+				hasDecodedSecret(decoded) ||
+				(decoded.includes("%") &&
+					PCT_HEX_RE.test(decoded) &&
+					hasPercentEncodedSecret(decoded))
 			) {
 				return "[REDACTED_BASE64_SECRET]";
 			}
