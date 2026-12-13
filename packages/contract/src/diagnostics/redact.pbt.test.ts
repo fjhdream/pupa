@@ -373,6 +373,9 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 		`${"x".repeat(100_000)}%zz`,
 		`${"x".repeat(100_000)}%zz a%20b`,
 		`${"a.".repeat(50_000)}@x`,
+		"{".repeat(32_768),
+		'"a"x'.repeat(25_000),
+		'{"value":"x",'.repeat(5_000),
 	];
 
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
@@ -643,6 +646,207 @@ test("sensitive fields redact nested object arrays, cyclic arrays, oversized arr
 	assert.ok(!encodeCanonicalJson(bundle).includes("SUPERSECRET_SLICE"));
 	assert.ok(
 		!encodeClipboardMarkdownKv16KB(bundle).includes("SUPERSECRET_SLICE"),
+	);
+});
+
+test("JSON structural scrubber redacts HAR/CDP headers regardless of property order, sibling fields, nesting, or escaping", () => {
+	const cases: readonly [string, unknown][] = [
+		[
+			JSON.stringify({ value: "sessionid=SUPERSECRET", name: "cookie" }),
+			{ value: "[REDACTED]", name: "cookie" },
+		],
+		[
+			JSON.stringify({
+				value: "sessionid=SUPERSECRET",
+				httpOnly: true,
+				meta: { a: 1 },
+				name: "cookie",
+			}),
+			{
+				value: "[REDACTED]",
+				httpOnly: true,
+				meta: { a: 1 },
+				name: "cookie",
+			},
+		],
+		[
+			JSON.stringify({
+				name: "cookie",
+				httpOnly: true,
+				meta: { a: 1 },
+				value: "sessionid=SUPERSECRET",
+			}),
+			{
+				name: "cookie",
+				httpOnly: true,
+				meta: { a: 1 },
+				value: "[REDACTED]",
+			},
+		],
+		[
+			JSON.stringify({ value: ["sessionid=SUPERSECRET"], name: "Set-Cookie" }),
+			{ value: ["[REDACTED]"], name: "Set-Cookie" },
+		],
+		[
+			JSON.stringify({
+				value: { raw: "SUPERSECRET" },
+				name: "Authorization",
+			}),
+			{ value: "[REDACTED]", name: "Authorization" },
+		],
+		[
+			JSON.stringify({ value: 123456, name: "X-Api-Key" }),
+			{ value: "[REDACTED]", name: "X-Api-Key" },
+		],
+		[
+			JSON.stringify({
+				value: "KEEP_OUTER",
+				nested: { value: "SUPERSECRET_INNER", name: "cookie" },
+			}),
+			{
+				value: "KEEP_OUTER",
+				nested: { value: "[REDACTED]", name: "cookie" },
+			},
+		],
+		[
+			JSON.stringify({
+				value: "SUPERSECRET_OUTER",
+				nested: { name: "Accept", value: "KEEP_INNER" },
+				name: "cookie",
+			}),
+			{
+				value: "[REDACTED]",
+				nested: { name: "Accept", value: "KEEP_INNER" },
+				name: "cookie",
+			},
+		],
+		[
+			JSON.stringify({
+				value: { secret: "SUPERSECRET_NESTED", safe: "KEEP" },
+				name: "Accept",
+			}),
+			{
+				value: { secret: "[REDACTED]", safe: "KEEP" },
+				name: "Accept",
+			},
+		],
+		[
+			JSON.stringify(["Set-Cookie", "pupa_session=SUPERSECRET"]),
+			["Set-Cookie", "[REDACTED]"],
+		],
+		[
+			JSON.stringify(["Set-Cookie", "Authorization", "Host"]),
+			["Set-Cookie", "Authorization", "Host"],
+		],
+		[
+			JSON.stringify({
+				authToken: "SUPERSECRET_CAMEL",
+				dbPassword: "SUPERSECRET_DB",
+				userCredentials: [{ raw: "SUPERSECRET_ARR" }],
+				bypass: "KEEP_BYPASS",
+				hasToken: true,
+				inputTokens: 4200,
+			}),
+			{
+				authToken: "[REDACTED]",
+				dbPassword: "[REDACTED]",
+				userCredentials: ["[REDACTED]"],
+				bypass: "KEEP_BYPASS",
+				hasToken: true,
+				inputTokens: 4200,
+			},
+		],
+	];
+
+	for (const [input, expected] of cases) {
+		const scrubbed = scrubText(input);
+		assert.deepEqual(JSON.parse(scrubbed), expected);
+		assert.ok(!scrubbed.includes("SUPERSECRET"));
+		assert.equal(scrubText(scrubbed), scrubbed);
+
+		const doubleEncoded = JSON.stringify(input);
+		const scrubbedDouble = scrubText(doubleEncoded);
+		assert.deepEqual(
+			JSON.parse(JSON.parse(scrubbedDouble) as string),
+			expected,
+		);
+		assert.ok(!scrubbedDouble.includes("SUPERSECRET"));
+		assert.equal(scrubText(scrubbedDouble), scrubbedDouble);
+	}
+
+	const prettyEscaped = JSON.stringify(
+		JSON.stringify(
+			{ value: "sessionid=SUPERSECRET", extra: 1, name: "cookie" },
+			null,
+			2,
+		),
+	);
+	assert.deepEqual(JSON.parse(JSON.parse(scrubText(prettyEscaped)) as string), {
+		value: "[REDACTED]",
+		extra: 1,
+		name: "cookie",
+	});
+
+	const withStrayQuote =
+		'missing " before {"value":"sessionid=SUPERSECRET","name":"cookie"}';
+	assert.equal(
+		scrubText(withStrayQuote),
+		'missing " before {"value":"[REDACTED]","name":"cookie"}',
+	);
+
+	const separateOuterStrings = JSON.stringify({
+		a: '{"value":"KEEP_A',
+		b: 'name":"cookie"}',
+	});
+	assert.deepEqual(JSON.parse(scrubText(separateOuterStrings)), {
+		a: '{"value":"KEEP_A',
+		b: 'name":"cookie"}',
+	});
+
+	const bundle = redactDiagnosticBundle(
+		{
+			schemaVersion: "1.0",
+			generatedAt: "2026-12-13T07:05:00.000Z",
+			redactionVersion: "pupa.redacted.v1",
+			surface: "web",
+			runtime: {
+				appVersion: "0.1.6",
+				contractWeb: "2.1.0",
+				contractMachine: "2.0.0",
+				os: "macOS",
+				engine: "Chrome",
+				mode: "shared",
+			},
+			causal: { traceId: newId.trace() },
+			fault: {
+				kind: "http",
+				visibility: "ui-visible",
+				faultClass: "system",
+				route: "/api/test",
+				method: "GET",
+				httpStatus: 500,
+				code: "internal",
+				surfaceMessage: JSON.stringify({
+					value: "sessionid=SUPERSECRET_FAULT",
+					name: "cookie",
+				}),
+				primarySlice: "http",
+			},
+			slices: {},
+			ringStats: {
+				alertCapacity: 64,
+				routineCapacity: 192,
+				totalRecorded: 0,
+				droppedByOverflow: 0,
+				collapsedByRateLimit: 0,
+			},
+			events: [],
+		},
+		{ identityMode: "strict" },
+	);
+	assert.ok(!encodeCanonicalJson(bundle).includes("SUPERSECRET_FAULT"));
+	assert.ok(
+		!encodeClipboardMarkdownKv16KB(bundle).includes("SUPERSECRET_FAULT"),
 	);
 });
 
