@@ -215,7 +215,24 @@ const scrubJsonPass = (
 	const stack: JsonFrame[] = [];
 	let overflowDepth = 0;
 
-	const resetStack = () => {
+	const flushStack = (endPos: number) => {
+		for (let k = stack.length - 1; k >= 0; k -= 1) {
+			const f = stack[k];
+			if (f === undefined) continue;
+			if (
+				f.kind === "arr" &&
+				f.hdrTuple &&
+				f.elemCount === 2 &&
+				f.tupleEdit !== undefined
+			) {
+				edits.push(f.tupleEdit);
+			}
+			f.attach?.onClose({
+				start: f.attach.start,
+				end: endPos,
+				rep: f.attach.rep,
+			});
+		}
 		stack.length = 0;
 		overflowDepth = 0;
 	};
@@ -256,7 +273,7 @@ const scrubJsonPass = (
 				});
 			}
 			if (vs.kind === "outer") {
-				resetStack();
+				flushStack(vs.end);
 				return vs.end + 1;
 			}
 			return len;
@@ -279,7 +296,7 @@ const scrubJsonPass = (
 			});
 			if (c.kind === "closed") return c.end;
 			if (c.kind === "outer") {
-				resetStack();
+				flushStack(c.end);
 				return c.end + 1;
 			}
 			return len;
@@ -319,7 +336,7 @@ const scrubJsonPass = (
 				continue;
 			}
 		} else if (escaped && ch === 34) {
-			resetStack();
+			flushStack(i);
 			i += 1;
 			continue;
 		}
@@ -387,7 +404,7 @@ const scrubJsonPass = (
 					});
 				}
 				if (s.kind === "outer") {
-					resetStack();
+					flushStack(s.end);
 					i = s.end + 1;
 					continue;
 				}
@@ -437,7 +454,7 @@ const scrubJsonPass = (
 							continue;
 						}
 						if (vs.kind === "outer") {
-							resetStack();
+							flushStack(vs.end);
 							i = vs.end + 1;
 							continue;
 						}
@@ -507,6 +524,7 @@ const scrubJsonPass = (
 		i += 1;
 	}
 
+	flushStack(len);
 	return applyEdits(input, edits);
 };
 

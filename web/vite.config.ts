@@ -119,11 +119,34 @@ const hastHtmlOnly = (): Plugin => ({
 	},
 });
 
+// mdast-util-to-hast imports @ungap/structured-clone only for single-argument
+// structuredClone(val) calls; modern browsers and Electron 45 provide native
+// structuredClone, so bundling the serialize/deserialize polyfill is dead weight.
+const nativeStructuredClone = (): Plugin => ({
+	name: "pupa-native-structured-clone",
+	transform(_code, id) {
+		if (
+			!id
+				.replaceAll("\\", "/")
+				.endsWith("/@ungap/structured-clone/esm/index.js")
+		) {
+			return null;
+		}
+		return "export default globalThis.structuredClone;\n";
+	},
+});
+
 // Absolute paths, so the build lands in the checkout's dist/web from any
 // working directory. The server, the desktop app and e2e serve it from there.
 export default defineConfig({
 	root: fileURLToPath(new URL("./src", import.meta.url)),
-	plugins: [react(), remarkGfmParseOnly(), hastHtmlOnly(), zodParseOnly()],
+	plugins: [
+		react(),
+		remarkGfmParseOnly(),
+		hastHtmlOnly(),
+		zodParseOnly(),
+		nativeStructuredClone(),
+	],
 	build: {
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
 		emptyOutDir: true,

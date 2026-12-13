@@ -490,6 +490,24 @@ test("emitDoctorBundle scrubs multiline pretty-printed HAR JSON and omits trunca
 		const tailOut = tailChunks.join("");
 		assert.equal(tailOut.includes("SUPERSECRET_PRESLICED"), false);
 		assert.equal(tailOut.includes("after_presliced"), true);
+
+		const unclosedTupleLog = join(dir, "unclosed-tuple.log");
+		writeFileSync(
+			unclosedTupleLog,
+			'07:50:12.123 server ["cookie","sessionid=SUPERSECRET_UNCLOSED"\n',
+			"utf8",
+		);
+		const tupleChunks: string[] = [];
+		await emitDoctorBundle({
+			session: "unclosed-tuple",
+			checks: failChecks,
+			hasSessionRecord: true,
+			serverLogPath: unclosedTupleLog,
+			write: (chunk) => tupleChunks.push(chunk),
+		});
+		const tupleOut = tupleChunks.join("");
+		assert.equal(tupleOut.includes("SUPERSECRET_UNCLOSED"), false);
+		assert.equal(tupleOut.includes("[REDACTED]"), true);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -819,6 +819,28 @@ test("JSON structural scrubber redacts HAR/CDP headers regardless of property or
 		b: 'name":"cookie"}',
 	});
 
+	assert.equal(
+		scrubText('["cookie","sessionid=SUPERSECRET"'),
+		'["cookie","[REDACTED]"',
+	);
+	assert.equal(
+		scrubText('["cookie",{"raw":"SUPERSECRET"'),
+		'["cookie","[REDACTED]"',
+	);
+	assert.equal(
+		scrubText('["cookie",["sessionid=SUPERSECRET"'),
+		'["cookie",["[REDACTED]"]',
+	);
+	assert.equal(scrubText('["cookie",123456'), '["cookie","[REDACTED]"');
+	assert.equal(
+		JSON.parse(scrubText(JSON.stringify('["cookie","sessionid=SUPERSECRET"'))),
+		'["cookie","[REDACTED]"',
+	);
+	assert.equal(
+		scrubText('["cookie","Authorization","Host"'),
+		'["cookie","Authorization","Host"',
+	);
+
 	const bundle = redactDiagnosticBundle(
 		{
 			schemaVersion: "1.0",
