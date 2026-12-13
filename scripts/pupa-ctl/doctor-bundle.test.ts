@@ -403,3 +403,94 @@ test("pupa-ctl doctor --bundle CLI supports stdout, --out file, symlink refusal,
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("emitDoctorBundle scrubs multiline pretty-printed HAR JSON and omits truncated mid-entry log fragments", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-doctor-multiline-"));
+	try {
+		const failChecks: DoctorCheck[] = [
+			{ name: "server", ok: false, detail: "server crashed" },
+		];
+
+		const prettyLog = join(dir, "app.log");
+		const harLines = JSON.stringify(
+			{ name: "cookie", value: "sessionid=SUPERSECRET_RAW" },
+			null,
+			2,
+		).split("\n");
+		const prefixedHarLines = JSON.stringify(
+			{ value: "sessionid=SUPERSECRET_PREFIXED", name: "cookie" },
+			null,
+			2,
+		)
+			.split("\n")
+			.map((l) => `07:50:12.123 server ${l}`);
+		writeFileSync(
+			prettyLog,
+			[
+				...harLines,
+				prefixedHarLines[0],
+				prefixedHarLines[1],
+				"07:50:12.124 vite   hmr update",
+				prefixedHarLines[2],
+				prefixedHarLines[3],
+			].join("\n"),
+			"utf8",
+		);
+		const prettyChunks: string[] = [];
+		await emitDoctorBundle({
+			session: "multiline-test",
+			checks: failChecks,
+			hasSessionRecord: true,
+			serverLogPath: prettyLog,
+			write: (chunk) => prettyChunks.push(chunk),
+		});
+		const prettyOut = prettyChunks.join("");
+		assert.equal(prettyOut.includes("SUPERSECRET_RAW"), false);
+		assert.equal(prettyOut.includes("SUPERSECRET_PREFIXED"), false);
+		assert.equal(prettyOut.includes("[REDACTED]"), true);
+		assert.equal(prettyOut.includes("hmr update"), true);
+
+		const truncatedLog = join(dir, "truncated-mid-har.log");
+		const padLine = `07:49:00.000 server ${"p".repeat(120)}\n`;
+		const prefixPad = padLine.repeat(260);
+		const cutPrefix =
+			'07:50:00.000 server {\n07:50:00.000 server   "name": "cookie",\n';
+		const padBeforeValue = `07:50:00.000 server   "pad": "${"q".repeat(32_600)}",\n`;
+		const afterCut =
+			'07:50:00.000 server   "value": "sessionid=SUPERSECRET_ORPHAN"\n07:50:00.000 server }\n07:50:00.001 server info recovered_after_cut\n';
+		writeFileSync(
+			truncatedLog,
+			`${prefixPad}${cutPrefix}${padBeforeValue}${afterCut}`,
+			"utf8",
+		);
+		const truncChunks: string[] = [];
+		await emitDoctorBundle({
+			session: "truncated-mid-har",
+			checks: failChecks,
+			hasSessionRecord: true,
+			serverLogPath: truncatedLog,
+			write: (chunk) => truncChunks.push(chunk),
+		});
+		const truncOut = truncChunks.join("");
+		assert.equal(truncOut.includes("SUPERSECRET_ORPHAN"), false);
+		assert.equal(truncOut.includes("recovered_after_cut"), true);
+
+		const tailChunks: string[] = [];
+		await emitDoctorBundle({
+			session: "pre-sliced-tail",
+			checks: failChecks,
+			hasSessionRecord: true,
+			serverLogTail: [
+				'  "value": "sessionid=SUPERSECRET_PRESLICED"',
+				"}",
+				'{"level":"error","event":"after_presliced"}',
+			],
+			write: (chunk) => tailChunks.push(chunk),
+		});
+		const tailOut = tailChunks.join("");
+		assert.equal(tailOut.includes("SUPERSECRET_PRESLICED"), false);
+		assert.equal(tailOut.includes("after_presliced"), true);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

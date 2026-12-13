@@ -2,12 +2,10 @@ import {
 	closeSync,
 	constants,
 	fchmodSync,
-	fstatSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
-	readSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -23,9 +21,12 @@ import {
 	formatTextUtf8Bytes,
 	type Redacted,
 	type RedactionPolicy,
-	scrubText,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
+import {
+	readRedactedLogTailFile,
+	scrubLogTailText,
+} from "../../src/runtime/diagnostics/index.ts";
 
 export const DEFAULT_DOCTOR_BUNDLE_MAX_BYTES = 256 * 1024;
 export const DEFAULT_LOG_TAIL_LINES = 25;
@@ -127,55 +128,13 @@ const readRedactedLogTail = (
 	maxLines: number,
 	policy: RedactionPolicy,
 ): string[] | undefined => {
-	if (logPath === undefined || logPath === "") return undefined;
-	const lineCap = Math.max(0, Math.floor(maxLines));
-	if (lineCap === 0) return undefined;
-	const stat = lstatSync(logPath, { throwIfNoEntry: false });
-	if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) {
-		return undefined;
-	}
-	let fd: number | undefined;
-	try {
-		fd = openSync(logPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-		const size = fstatSync(fd).size;
-		if (size <= 0) return undefined;
-		const toRead = Math.min(size, MAX_LOG_TAIL_READ_BYTES);
-		const start = size - toRead;
-		const buffer = Buffer.allocUnsafe(toRead);
-		let offset = 0;
-		while (offset < toRead) {
-			const read = readSync(
-				fd,
-				buffer,
-				offset,
-				toRead - offset,
-				start + offset,
-			);
-			if (read <= 0) break;
-			offset += read;
-		}
-		if (offset === 0) return undefined;
-		let text = buffer.subarray(0, offset).toString("utf8");
-		if (start > 0) {
-			const firstNewline = text.indexOf("\n");
-			if (firstNewline < 0) return undefined;
-			text = text.slice(firstNewline + 1);
-		}
-		const lines = text
-			.split(/\r?\n/)
-			.filter((line) => line.trim().length > 0)
-			.slice(-lineCap)
-			.map((line) => scrubText(line, policy));
-		return lines.length > 0 ? lines : undefined;
-	} catch {
-		return undefined;
-	} finally {
-		if (fd !== undefined) {
-			try {
-				closeSync(fd);
-			} catch {}
-		}
-	}
+	const lines = readRedactedLogTailFile(logPath, {
+		maxLines,
+		maxReadBytes: MAX_LOG_TAIL_READ_BYTES,
+		policy,
+		rejectSymlink: true,
+	});
+	return lines.length > 0 ? lines : undefined;
 };
 
 const collectFailedLogTail = (
@@ -188,10 +147,11 @@ const collectFailedLogTail = (
 	);
 	if (maxLines === 0) return undefined;
 	if (input.serverLogTail !== undefined) {
-		const cleaned = input.serverLogTail
-			.filter((line) => line.trim().length > 0)
-			.slice(-maxLines)
-			.map((line) => scrubText(line, policy));
+		const cleaned = scrubLogTailText(input.serverLogTail.join("\n"), {
+			maxLines,
+			policy,
+			truncatedLeading: true,
+		});
 		return cleaned.length > 0 ? cleaned : undefined;
 	}
 	for (const candidate of [input.serverLogPath, input.daemonLogPath]) {

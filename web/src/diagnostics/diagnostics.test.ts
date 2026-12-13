@@ -575,6 +575,41 @@ test("webDiagnostics forwards captured fault severity context to pupaDesktopDiag
 			});
 			assert.deepEqual(received[1], { faultKind: "machine_lease" });
 			assert.equal(machineLease.redacted.slices.desktop?.logTailIncluded, true);
+
+			webDiagnostics.clearEvents();
+			const silentTrace = newId.trace();
+			const silentReq = newId.request();
+			recordClientError({
+				kind: "api",
+				code: "internal",
+				message: "Readiness store unavailable",
+				httpStatus: 503,
+				route: "/api/deliveries/dlv_1/agent-readiness",
+				method: "GET",
+				traceId: silentTrace,
+				requestId: silentReq,
+			});
+			const manual = buildManualDiagnosticFault();
+			assert.equal(manual.fault.kind, "http");
+			assert.equal(manual.fault.visibility, "silent");
+			if (manual.fault.kind === "http") {
+				assert.equal(manual.fault.httpStatus, 503);
+				assert.equal(
+					manual.fault.route,
+					"/api/deliveries/dlv_1/agent-readiness",
+				);
+			}
+			assert.equal(manual.causal?.traceId, silentTrace);
+			assert.equal(manual.causal?.requestId, silentReq);
+
+			const menuCapture = await webDiagnostics.capture({
+				fault: manual.fault,
+				causal: manual.causal,
+				includeAsync: true,
+			});
+			assert.deepEqual(received[2], { faultKind: "http", httpStatus: 503 });
+			assert.equal(menuCapture.redacted.slices.desktop?.logTailIncluded, true);
+			webDiagnostics.clearEvents();
 		},
 	);
 });

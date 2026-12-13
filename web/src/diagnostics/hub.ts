@@ -279,7 +279,17 @@ export const buildManualDiagnosticFault = (): {
 		faultClass: "system" as const,
 		surfaceMessage: `${a.domain}:${a.event}`,
 	};
-	const causal = a.traceId ? { traceId: a.traceId } : undefined;
+	const reqId =
+		typeof a.fields.requestId === "string"
+			? (a.fields.requestId as CausalContext["requestId"])
+			: undefined;
+	const causal =
+		a.traceId || reqId
+			? {
+					...(a.traceId ? { traceId: a.traceId } : {}),
+					...(reqId ? { requestId: reqId } : {}),
+				}
+			: undefined;
 	if (a.domain === "sse") {
 		const { lastSeq, seq } = a.fields;
 		return {
@@ -299,6 +309,33 @@ export const buildManualDiagnosticFault = (): {
 							? seq
 							: 0,
 				primarySlice: "sse",
+			},
+			causal,
+		};
+	}
+	if (a.domain === "http" || a.event.startsWith("http.")) {
+		const { route, method, status, code, rawCode, message } = a.fields;
+		return {
+			fault: {
+				...base,
+				kind: "http",
+				route: typeof route === "string" ? route : "unknown",
+				method: typeof method === "string" ? method : "GET",
+				...(typeof status === "number" ? { httpStatus: status } : {}),
+				code:
+					typeof code === "string"
+						? code
+						: typeof rawCode === "string"
+							? rawCode
+							: a.event,
+				surfaceMessage:
+					typeof message === "string" && message.length > 0
+						? message
+						: `${a.domain}:${a.event}`,
+				primarySlice:
+					a.domain === "workspaces" || a.domain === "images"
+						? a.domain
+						: "http",
 			},
 			causal,
 		};

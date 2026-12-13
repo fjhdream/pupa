@@ -1,11 +1,7 @@
 import {
 	appendFileSync,
-	closeSync,
-	fstatSync,
 	mkdirSync,
-	openSync,
 	readFileSync,
-	readSync,
 	renameSync,
 	statSync,
 	writeFileSync,
@@ -21,12 +17,12 @@ import {
 	encodeClipboardMarkdownKv16KB,
 	type RedactionPolicy,
 	redactValue,
-	scrubText,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
 import {
 	type DiagnosticIdentityMode,
 	diagnosticIdentityModeFromEnv,
+	readRedactedLogTailFile,
 } from "../runtime/diagnostics/index.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { StartupPerf } from "./startup-perf.ts";
@@ -189,52 +185,12 @@ export const readRedactedLogTail = (
 	logPath: string | undefined,
 	maxLines = DEFAULT_LOG_TAIL_LINES,
 	policy?: RedactionPolicy,
-): string[] => {
-	if (logPath === undefined || logPath === "") return [];
-	const lineCap = Math.max(0, Math.floor(maxLines));
-	if (lineCap === 0) return [];
-	let fd: number | undefined;
-	try {
-		fd = openSync(logPath, "r");
-		const size = fstatSync(fd).size;
-		if (size <= 0) return [];
-		const toRead = Math.min(size, DEFAULT_LOG_TAIL_READ_BYTES);
-		const start = size - toRead;
-		const buffer = Buffer.allocUnsafe(toRead);
-		let offset = 0;
-		while (offset < toRead) {
-			const read = readSync(
-				fd,
-				buffer,
-				offset,
-				toRead - offset,
-				start + offset,
-			);
-			if (read <= 0) break;
-			offset += read;
-		}
-		if (offset === 0) return [];
-		let text = buffer.subarray(0, offset).toString("utf8");
-		if (start > 0) {
-			const firstNewline = text.indexOf("\n");
-			if (firstNewline < 0) return [];
-			text = text.slice(firstNewline + 1);
-		}
-		const lines = text
-			.split(/\r?\n/)
-			.filter((line) => line.trim().length > 0)
-			.slice(-lineCap);
-		return lines.map((line) => scrubText(line, policy));
-	} catch {
-		return [];
-	} finally {
-		if (fd !== undefined) {
-			try {
-				closeSync(fd);
-			} catch {}
-		}
-	}
-};
+): string[] =>
+	readRedactedLogTailFile(logPath, {
+		maxLines,
+		maxReadBytes: DEFAULT_LOG_TAIL_READ_BYTES,
+		policy,
+	});
 
 export const isAllowedDiagSenderUrl = (
 	url: string | undefined | null,

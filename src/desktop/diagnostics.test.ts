@@ -739,5 +739,29 @@ test("readRedactedLogTail discards fragments larger than 32 KiB without a line b
 		);
 		const tail = readRedactedLogTail(hugeThenSafe);
 		assert.deepEqual(tail, ['{"level":"info","event":"after_huge"}']);
+
+		const prettyHar = join(dir, "pretty-har.log");
+		writeFileSync(
+			prettyHar,
+			`${JSON.stringify(
+				{ name: "cookie", value: "sessionid=SUPERSECRET_DESKTOP" },
+				null,
+				2,
+			)}\n`,
+			"utf8",
+		);
+		const harTail = readRedactedLogTail(prettyHar);
+		assert.equal(harTail.join("\n").includes("SUPERSECRET_DESKTOP"), false);
+		assert.equal(harTail.join("\n").includes("[REDACTED]"), true);
+
+		const cutPem = join(dir, "cut-pem.log");
+		writeFileSync(
+			cutPem,
+			`-----BEGIN PRIVATE KEY-----\n${"A".repeat(33_000)}\nSENSITIVE_PEM_LINE\n-----END PRIVATE KEY-----\n{"event":"after_pem"}\n`,
+			"utf8",
+		);
+		const pemTail = readRedactedLogTail(cutPem);
+		assert.equal(pemTail.join("\n").includes("SENSITIVE_PEM_LINE"), false);
+		assert.deepEqual(pemTail, ['{"event":"after_pem"}']);
 	});
 });
