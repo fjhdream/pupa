@@ -137,7 +137,7 @@ const JWT_RE =
 const PEM_RE =
 	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,8192}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
-	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\r\n\\ ]{0,8192}/g;
+	/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\r\n\\ ]*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?/g;
 const HOME_POSIX_RE = /(\/(?:Users|home)\/)[^/\s"'<>:,;)]+/g;
 const HOME_WIN_RE = /([A-Za-z]:\\{1,2}Users\\{1,2})[^\\\s"'<>:,;)]+/g;
 const EMAIL_RE =
@@ -310,9 +310,11 @@ export const scrubText = (
 		return `${s.slice(0, head)}...[TRUNCATED ${s.length - max} chars]...${tail > 0 ? s.slice(-tail) : ""}`;
 	}
 	const h = scrubStringCore(input.slice(0, max * 2), policy);
-	const t = scrubStringCore(input.slice(-max * 2), policy);
-	const tail = Math.max(0, max - head - 40);
-	return `${h.slice(0, head)}...[TRUNCATED_OVERSIZE ${input.length} chars]...${tail > 0 ? t.slice(-tail) : ""}`;
+	const cap = Math.max(0, max - 48);
+	return scrubStringCore(
+		`${h.slice(0, cap)}...[TRUNCATED_OVERSIZE ${input.length} chars]`,
+		policy,
+	);
 };
 
 const normKey = (key: string): string =>

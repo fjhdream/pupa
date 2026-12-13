@@ -447,6 +447,26 @@ test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values sc
 	const scrubbedTruncatedDouble = scrubText(truncatedDouble);
 	assert.equal(JSON.parse(scrubbedTruncatedDouble), '{"cookie":"[REDACTED]');
 	assert.ok(!scrubbedTruncatedDouble.includes("a".repeat(10)));
+
+	const oversizedCookie = JSON.stringify({
+		cookie: `${"a".repeat(40_000)}SENSITIVE_COOKIE_END`,
+	});
+	const scrubbedOversizedCookie = scrubText(oversizedCookie);
+	assert.ok(!scrubbedOversizedCookie.includes("SENSITIVE_COOKIE_END"));
+	assert.ok(!scrubbedOversizedCookie.includes("a".repeat(10)));
+	assert.equal(scrubText(scrubbedOversizedCookie), scrubbedOversizedCookie);
+
+	const oversizedAuth = `Authorization: Bearer ${"b".repeat(40_000)}SENSITIVE_AUTH_END`;
+	const scrubbedOversizedAuth = scrubText(oversizedAuth);
+	assert.ok(!scrubbedOversizedAuth.includes("SENSITIVE_AUTH_END"));
+	assert.ok(!scrubbedOversizedAuth.includes("b".repeat(10)));
+	assert.equal(scrubText(scrubbedOversizedAuth), scrubbedOversizedAuth);
+
+	const oversizedPem = `-----BEGIN PRIVATE KEY-----\n${"X".repeat(40_000)}SENSITIVE_PEM_END\n-----END PRIVATE KEY-----`;
+	const scrubbedOversizedPem = scrubText(oversizedPem);
+	assert.ok(!scrubbedOversizedPem.includes("SENSITIVE_PEM_END"));
+	assert.ok(!scrubbedOversizedPem.includes("X".repeat(10)));
+	assert.equal(scrubText(scrubbedOversizedPem), scrubbedOversizedPem);
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {
