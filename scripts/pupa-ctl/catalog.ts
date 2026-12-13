@@ -46,6 +46,7 @@ export const booleanFlags = [
 	"failed",
 	"clear",
 	"json",
+	"bundle",
 	"restart",
 	"exact",
 	"runs",
@@ -480,13 +481,14 @@ export const catalog = {
 	},
 	doctor: {
 		group: "Health & cleanup",
-		usage: "doctor [--json]",
-		summary: "read-only check of the session, the browser, and the app",
+		usage: "doctor [--json] [--bundle] [--out <file>]",
+		summary:
+			"read-only check of the session, the browser, and the app (or emit a redacted diagnostic bundle)",
 		args: [0, 0],
-		flags: ["json"],
+		flags: ["json", "bundle", "out"],
 		effect: "read",
 		instead:
-			"Read the FAIL line. It names the next command. `cleanup` is the usual one.",
+			"Read the FAIL line. It names the next command. `cleanup` is the usual one. Pass `--bundle` (optionally with `--out <file>`) to emit a redacted diagnostic bundle.",
 	},
 	cleanup: {
 		group: "Health & cleanup",

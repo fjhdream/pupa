@@ -20,6 +20,11 @@ import {
 	onSessionChanged,
 } from "./api.ts";
 import {
+	CopyDiagnosticsAction,
+	resetAccountDiagnostics,
+	setDiagnosticRuntimeMode,
+} from "./diagnostics/index.ts";
+import {
 	AuthPage,
 	InvitePage,
 	OpenLinkScreen,
@@ -68,7 +73,12 @@ const useSession = () => {
 	});
 	const sessionMarked = useRef(false);
 	const setSession = useCallback((next: SessionState) => {
-		switchAccount(accountOf(next));
+		if (next.state === "anonymous" || next.state === "signed-in") {
+			setDiagnosticRuntimeMode(next.mode);
+		}
+		if (switchAccount(accountOf(next))) {
+			resetAccountDiagnostics();
+		}
 		setSessionState(next);
 	}, []);
 	const reload = useCallback(async () => {
@@ -156,15 +166,24 @@ export const App = () => {
 	}
 	if (session.state === "loading") return null;
 	if (session.state === "unreachable") {
+		const shown = errorText(session.error);
 		return (
-			<AuthPage title="连不上 Pupa" lead={<p>{errorText(session.error)}</p>}>
-				<button
-					type="button"
-					className="button button-block button-large"
-					onClick={() => void reload()}
-				>
-					重试
-				</button>
+			<AuthPage title="连不上 Pupa" lead={<p>{shown}</p>}>
+				<div className="diag-auth-actions">
+					<button
+						type="button"
+						className="button button-block button-large"
+						onClick={() => void reload()}
+					>
+						重试
+					</button>
+					<CopyDiagnosticsAction
+						clientError={session.error}
+						uiMessageShown={shown}
+						label="复制诊断信息"
+						className="button-block button-large"
+					/>
+				</div>
 			</AuthPage>
 		);
 	}

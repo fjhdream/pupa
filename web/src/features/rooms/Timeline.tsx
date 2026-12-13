@@ -3,7 +3,7 @@ import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, errorText } from "../../api.ts";
+import { api, type ClientError, errorText } from "../../api.ts";
 import {
 	ArrowDownIcon,
 	BotIcon,
@@ -14,6 +14,7 @@ import {
 import { modelLabel, runsWhere } from "../../labels.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
 import type { BlockedAgents } from "../../readiness.ts";
+import { FormError } from "../accounts/index.ts";
 import { ArtifactTimelineCard } from "./ArtifactPanel.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow, Time } from "./MessageRow.tsx";
@@ -42,7 +43,7 @@ const RecoveryCard = ({
 	blockedHint: string | null;
 	canRetry: boolean;
 }) => {
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<ClientError | null>(null);
 	const revoked = entry.cause === "revoked";
 	const sentence = revoked
 		? `「${entry.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`
@@ -52,7 +53,7 @@ const RecoveryCard = ({
 		for (const runId of entry.runIds) {
 			const result = await api.retryRun(deliveryId, runId);
 			if (!result.ok) {
-				setError(errorText(result.error));
+				setError(result.error);
 				return;
 			}
 		}
@@ -60,7 +61,7 @@ const RecoveryCard = ({
 	const reconnect = async () => {
 		setError(null);
 		const result = await api.reconnectMachine(entry.machineId);
-		if (!result.ok) setError(errorText(result.error));
+		if (!result.ok) setError(result.error);
 	};
 	return (
 		<section className="recovery-card" aria-label="无法恢复">
@@ -94,11 +95,10 @@ const RecoveryCard = ({
 			<p>{sentence}</p>
 			{!revoked && !owns && <p>只有这台电脑的主人能重试连接。</p>}
 			{!revoked && blockedHint !== null && <p>{blockedHint}</p>}
-			{error !== null && (
-				<p className="form-error" role="alert">
-					{error}
-				</p>
-			)}
+			<FormError
+				text={error === null ? null : errorText(error)}
+				error={error}
+			/>
 		</section>
 	);
 };

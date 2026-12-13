@@ -33,6 +33,7 @@ import {
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
 import {
+	fenced,
 	mount,
 	notFound,
 	parseBody,
@@ -238,7 +239,9 @@ export const machineRoutes = (
 				body.value,
 			);
 			if (response === undefined) return unauthenticated(c);
-			if (response.sessionExpired === true) return c.body(null, 409);
+			if (response.sessionExpired === true) {
+				return fenced(c, 409, "session_expired");
+			}
 			if (body.value.register === true && !response.replaced) {
 				log.info("machine.connected", { machineId: machine.id });
 			}
@@ -379,7 +382,7 @@ export const machineRoutes = (
 				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
-				: notFound(c);
+				: fenced(c, 404, "steps_fenced");
 		}),
 	);
 
@@ -398,7 +401,7 @@ export const machineRoutes = (
 				versionOf(c.req.header(contractHeader)),
 			))
 				? c.body(null, 204)
-				: notFound(c);
+				: fenced(c, 404, "result_fenced");
 		}),
 	);
 

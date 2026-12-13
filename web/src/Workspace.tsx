@@ -15,6 +15,7 @@ import {
 } from "react";
 import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import { CopyDiagnosticsAction } from "./diagnostics/index.ts";
 import {
 	PasswordDialog,
 	UsersDialog,
@@ -44,7 +45,7 @@ import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
 
 type MainView =
 	| { kind: "loading" }
-	| { kind: "failed"; message: string }
+	| { kind: "failed"; message: string; error?: ClientError }
 	| { kind: "welcome" }
 	| { kind: "pick" }
 	| { kind: "missing" }
@@ -53,7 +54,7 @@ type MainView =
 
 type DirectoryLoad =
 	| { kind: "loading" }
-	| { kind: "failed"; message: string }
+	| { kind: "failed"; message: string; error?: ClientError }
 	| { kind: "ready"; directory: Directory };
 
 const homeView = (page: OrgPage): MainView => {
@@ -61,7 +62,11 @@ const homeView = (page: OrgPage): MainView => {
 		case "loading":
 			return { kind: "loading" };
 		case "failed":
-			return { kind: "failed", message: page.deliveries.message };
+			return {
+				kind: "failed",
+				message: page.deliveries.message,
+				error: page.deliveries.error,
+			};
 		case "ready":
 			return page.deliveries.deliveries.length === 0 &&
 				page.elsewhere.length === 0
@@ -116,9 +121,18 @@ const useDirectory = () => {
 				"pupa:deliveries-ready",
 			);
 		}
-		if (!orgs.ok) setLoad({ kind: "failed", message: errorText(orgs.error) });
-		else if (!rooms.ok) {
-			setLoad({ kind: "failed", message: errorText(rooms.error) });
+		if (!orgs.ok) {
+			setLoad({
+				kind: "failed",
+				message: errorText(orgs.error),
+				error: orgs.error,
+			});
+		} else if (!rooms.ok) {
+			setLoad({
+				kind: "failed",
+				message: errorText(rooms.error),
+				error: rooms.error,
+			});
 		} else {
 			setLoad({
 				kind: "ready",
@@ -143,7 +157,11 @@ const useOrgDeliveries = (orgId: OrgId | null) => {
 		const result = await api.orgDeliveries(id);
 		const list: DeliveryList = result.ok
 			? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }
-			: { kind: "failed", message: errorText(result.error) };
+			: {
+					kind: "failed",
+					message: errorText(result.error),
+					error: result.error,
+				};
 		setLists((previous) => new Map(previous).set(id, list));
 	}, []);
 	useEffect(() => {
@@ -296,13 +314,19 @@ export const Workspace = ({
 				return (
 					<Notice title="载入交付失败" onOpenNav={openNav}>
 						<p>{view.message}</p>
-						<button
-							type="button"
-							className="button"
-							onClick={() => void reload()}
-						>
-							重试
-						</button>
+						<div className="diag-actions">
+							<button
+								type="button"
+								className="button"
+								onClick={() => void reload()}
+							>
+								重试
+							</button>
+							<CopyDiagnosticsAction
+								clientError={view.error}
+								uiMessageShown={view.message}
+							/>
+						</div>
 					</Notice>
 				);
 			case "welcome":

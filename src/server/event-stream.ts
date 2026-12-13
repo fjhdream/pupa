@@ -7,7 +7,13 @@ import {
 	MachineConnectionId,
 	MachineId,
 	RunId,
+	TraceId,
 } from "../../packages/contract/src/ids.ts";
+import {
+	bindTraceSnapshot,
+	currentTraceContext,
+	runWithExplicitTrace,
+} from "../runtime/diagnostics/index.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Store } from "./store.ts";
 
@@ -47,6 +53,13 @@ const EventHint = z.object({
 	nodeId: z.string(),
 	deliveryId: DeliveryId,
 	maxSeq: z.number().int().positive(),
+	traceId: TraceId.optional(),
+});
+
+const ControlEnvelope = z.object({
+	nodeId: z.string(),
+	signal: ControlSignal,
+	traceId: TraceId.optional(),
 });
 
 export type EventSubscription = {
@@ -85,6 +98,7 @@ type Subscriber = {
 	buffered: Map<number, TimelineEvent>;
 	catchingUp: Promise<void> | undefined;
 	onEvent: (event: TimelineEvent) => void;
+	runCatchUp: (work: () => Promise<void>) => Promise<void>;
 };
 
 const createDeliveryHub = (store: Store) => {
@@ -96,42 +110,44 @@ const createDeliveryHub = (store: Store) => {
 	): Promise<void> => {
 		if (sub.closed) return Promise.resolve();
 		if (sub.catchingUp !== undefined) return sub.catchingUp;
-		const work = (async () => {
-			while (!sub.closed) {
-				const missing = await store.eventsAfter(deliveryId, sub.cursor);
-				if (sub.closed) return;
-				for (const event of missing) {
-					if (event.seq <= sub.cursor) continue;
-					sub.buffered.delete(event.seq);
-					sub.cursor = event.seq;
-					sub.onEvent(event);
-				}
-				const nextBuffered = [...sub.buffered.keys()]
-					.filter((seq) => seq > sub.cursor)
-					.sort((a, b) => a - b);
-				let progressed = false;
-				for (const seq of nextBuffered) {
-					if (seq === sub.cursor + 1) {
-						const event = sub.buffered.get(seq);
-						sub.buffered.delete(seq);
-						if (event !== undefined) {
-							sub.cursor = event.seq;
-							sub.onEvent(event);
-							progressed = true;
-						}
-					} else {
-						break;
+		const work = sub
+			.runCatchUp(async () => {
+				while (!sub.closed) {
+					const missing = await store.eventsAfter(deliveryId, sub.cursor);
+					if (sub.closed) return;
+					for (const event of missing) {
+						if (event.seq <= sub.cursor) continue;
+						sub.buffered.delete(event.seq);
+						sub.cursor = event.seq;
+						sub.onEvent(event);
 					}
+					const nextBuffered = [...sub.buffered.keys()]
+						.filter((seq) => seq > sub.cursor)
+						.sort((a, b) => a - b);
+					let progressed = false;
+					for (const seq of nextBuffered) {
+						if (seq === sub.cursor + 1) {
+							const event = sub.buffered.get(seq);
+							sub.buffered.delete(seq);
+							if (event !== undefined) {
+								sub.cursor = event.seq;
+								sub.onEvent(event);
+								progressed = true;
+							}
+						} else {
+							break;
+						}
+					}
+					const remainingGap = [...sub.buffered.keys()].some(
+						(seq) => seq > sub.cursor + 1,
+					);
+					if (!progressed && !remainingGap) break;
+					if (remainingGap && missing.length === 0) break;
 				}
-				const remainingGap = [...sub.buffered.keys()].some(
-					(seq) => seq > sub.cursor + 1,
-				);
-				if (!progressed && !remainingGap) break;
-				if (remainingGap && missing.length === 0) break;
-			}
-		})().finally(() => {
-			sub.catchingUp = undefined;
-		});
+			})
+			.finally(() => {
+				sub.catchingUp = undefined;
+			});
 		sub.catchingUp = work;
 		return work;
 	};
@@ -201,6 +217,8 @@ const createDeliveryHub = (store: Store) => {
 		afterSeq: number,
 		onEvent: (event: TimelineEvent) => void,
 	): Promise<EventSubscription> => {
+		const boundOnEvent = bindTraceSnapshot(onEvent);
+		const runCatchUp = bindTraceSnapshot((work: () => Promise<void>) => work());
 		const sub: Subscriber = {
 			cursor: afterSeq,
 			notifiedSeq: 0,
@@ -209,7 +227,8 @@ const createDeliveryHub = (store: Store) => {
 			closed: false,
 			buffered: new Map(),
 			catchingUp: undefined,
-			onEvent,
+			onEvent: boundOnEvent,
+			runCatchUp,
 		};
 		const set = rooms.get(deliveryId) ?? new Set<Subscriber>();
 		set.add(sub);
@@ -383,16 +402,22 @@ export const createPostgresEventStream = async ({
 			if (msg.channel === eventsChannel) {
 				const hint = EventHint.safeParse(parsed);
 				if (hint.success && hint.data.nodeId !== nodeId) {
-					void hub
-						.catchUpRoomTo(hint.data.deliveryId, hint.data.maxSeq)
-						.catch(() => undefined);
+					const { deliveryId, maxSeq, traceId } = hint.data;
+					const catchUp = () =>
+						hub.catchUpRoomTo(deliveryId, maxSeq).catch(() => undefined);
+					void (traceId === undefined
+						? catchUp()
+						: runWithExplicitTrace(traceId, catchUp));
 				}
 			} else if (msg.channel === controlChannel) {
-				const envelope = z
-					.object({ nodeId: z.string(), signal: ControlSignal })
-					.safeParse(parsed);
+				const envelope = ControlEnvelope.safeParse(parsed);
 				if (envelope.success && envelope.data.nodeId !== nodeId) {
-					control.emit(envelope.data.signal);
+					const { signal, traceId } = envelope.data;
+					if (traceId === undefined) {
+						control.emit(signal);
+					} else {
+						runWithExplicitTrace(traceId, () => control.emit(signal));
+					}
 				}
 			}
 		} catch {}
@@ -442,10 +467,16 @@ export const createPostgresEventStream = async ({
 
 	await connectListener(false);
 
-	const sendNotify = async (channel: string, payload: unknown) => {
+	const sendNotify = async (
+		channel: string,
+		payload: Record<string, unknown>,
+	) => {
 		if (closed) return;
+		const traceId = currentTraceContext()?.traceId;
+		const wirePayload =
+			traceId === undefined ? payload : { ...payload, traceId };
 		await publisher
-			.query("SELECT pg_notify($1, $2)", [channel, JSON.stringify(payload)])
+			.query("SELECT pg_notify($1, $2)", [channel, JSON.stringify(wirePayload)])
 			.catch((error: unknown) => {
 				if (!closed) log.error("stream.notify_failed", { channel, error });
 			});

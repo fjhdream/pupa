@@ -8,6 +8,7 @@ import {
 	type MachineConnectionId,
 	newId,
 	type RunId,
+	type TraceId,
 	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import type { MessageImage } from "../../packages/contract/src/images.ts";
@@ -28,6 +29,8 @@ import { offersThinking } from "../../packages/contract/src/thinking.ts";
 import {
 	contractHeader,
 	contractVersion,
+	fenceReasonHeader,
+	traceIdHeader,
 } from "../../packages/contract/src/version.ts";
 import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../runtime/log.ts";
@@ -46,8 +49,15 @@ import {
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
 } from "../runtime/workspace.ts";
+import {
+	createMachineDiagnostics,
+	type MachineDiagnostics,
+	type MachineFenceKind,
+	responseTraceId,
+} from "./diagnostics.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 import {
+	classifyMachineSyncError,
 	type DeclaredMount,
 	executeSyncTask,
 	fetchLatestArtifacts,
@@ -86,6 +96,7 @@ export type MachineOptions = {
 	graceMs?: number;
 	maxJobs?: number;
 	childrenDir?: string;
+	diagnostics?: MachineDiagnostics;
 };
 
 export class MachineTokenRejectedError extends Error {
@@ -285,7 +296,18 @@ export const runMachine = async ({
 	graceMs = 120_000,
 	maxJobs = defaultMaxJobs,
 	childrenDir,
+	diagnostics,
 }: MachineOptions): Promise<void> => {
+	const diag =
+		diagnostics ??
+		createMachineDiagnostics({
+			mountCount: mounts.length,
+			workspaceRoots: [
+				workspacesRoot,
+				...mounts.map((mount) => mount.rootPath),
+			],
+		});
+	diag.setMountCount(mounts.length);
 	const wireMounts: MachineMount[] = mounts.map(({ name, label }) => ({
 		name,
 		label,
@@ -324,6 +346,12 @@ export const runMachine = async ({
 			localGrace = undefined;
 			for (const { controller } of jobs.values()) controller.abort();
 			dropCurrent();
+			diag.hub.recordEvent({
+				level: "warn",
+				domain: "machine_runs",
+				event: "machine.grace_elapsed",
+				fields: { heldRunCount: jobs.size },
+			});
 			log.info("machine.grace_elapsed");
 		}, graceMs);
 		localGrace.unref();
@@ -362,37 +390,94 @@ export const runMachine = async ({
 		cancel: AbortSignal | undefined,
 	): Promise<Delivery | { kind: "retry" }> => {
 		const timeout = AbortSignal.timeout(postTimeoutMs);
+		const sentTraceId = newId.trace();
 		try {
 			const response = await fetch(new URL(path, serverUrl), {
 				method: "POST",
 				headers: {
 					...versioned,
 					authorization,
+					[traceIdHeader]: sentTraceId,
 					"content-type": "application/json",
 				},
 				body: JSON.stringify(body),
 				redirect: "error",
 				signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
 			});
+			const echoedTraceId = responseTraceId(response, sentTraceId);
+			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
+			diag.recordTrace(echoedTraceId);
 			const code = await errorCodeOf(response);
 			const { status } = response;
 			if (response.ok) return { kind: "delivered" };
 			if (status === 404 && code === "not_found") {
+				const inferredKind: MachineFenceKind | undefined =
+					fenceReason === "steps_fenced" ||
+					(fenceReason === undefined && path.endsWith("/steps"))
+						? "steps_fenced"
+						: fenceReason === "result_fenced" ||
+								(fenceReason === undefined && path.endsWith("/result"))
+							? "result_fenced"
+							: fenceReason !== undefined
+								? "other"
+								: undefined;
+				const resolvedReason = fenceReason ?? inferredKind;
+				if (inferredKind !== undefined) {
+					diag.recordFence({
+						kind: inferredKind,
+						status,
+						reason: resolvedReason ?? inferredKind,
+						traceId: echoedTraceId,
+						path,
+					});
+				}
 				log.info("machine.post_not_awaited", {
 					path,
+					traceId: echoedTraceId,
+					...(resolvedReason === undefined
+						? {}
+						: { fenceReason: resolvedReason }),
 					hint: "Pupa no longer waits for this run.",
 				});
 				return { kind: "not_waiting" };
 			}
 			if (status === 429 || status >= 500) {
-				log.error("machine.post_failed", { path, status });
+				diag.hub.recordEvent({
+					level: "error",
+					domain: "machine_runs",
+					event: "machine.post_failed",
+					traceId: echoedTraceId,
+					fields: { path, status },
+				});
+				log.error("machine.post_failed", {
+					path,
+					status,
+					traceId: echoedTraceId,
+				});
 				return { kind: "retry" };
 			}
-			log.error("machine.post_refused", { path, status, code });
+			diag.hub.recordEvent({
+				level: "error",
+				domain: "machine_runs",
+				event: "machine.post_refused",
+				traceId: echoedTraceId,
+				fields: { path, status, ...(code === undefined ? {} : { code }) },
+			});
+			log.error("machine.post_refused", {
+				path,
+				status,
+				code,
+				traceId: echoedTraceId,
+			});
 			return { kind: "refused", status };
 		} catch (error) {
 			if (cancel?.aborted) return { kind: "cancelled" };
-			log.error("machine.post_failed", { path, error, cause: causeOf(error) });
+			log.error("machine.post_failed", {
+				path,
+				traceId: sentTraceId,
+				error,
+				cause: causeOf(error),
+			});
 			return { kind: "retry" };
 		}
 	};
@@ -466,22 +551,34 @@ export const runMachine = async ({
 		cancel: AbortSignal,
 	): Promise<Uint8Array | undefined> => {
 		const timeout = AbortSignal.timeout(postTimeoutMs);
+		const sentTraceId = newId.trace();
 		const directUrl = job.imageUrls?.[image.id];
 		try {
-			const response =
-				directUrl !== undefined
-					? await fetch(new URL(directUrl, serverUrl), {
-							redirect: "error",
-							signal: AbortSignal.any([timeout, cancel, signal]),
-						})
-					: await fetch(
-							new URL(machinePaths.jobImage(job.runId, image.id), serverUrl),
-							{
-								headers: { ...versioned, authorization },
-								redirect: "error",
-								signal: AbortSignal.any([timeout, cancel, signal]),
-							},
-						);
+			let response: Response;
+			if (directUrl !== undefined) {
+				const target = new URL(directUrl, serverUrl);
+				response = await fetch(target, {
+					...(target.origin === server.origin
+						? { headers: { [traceIdHeader]: sentTraceId } }
+						: {}),
+					redirect: "error",
+					signal: AbortSignal.any([timeout, cancel, signal]),
+				});
+			} else {
+				response = await fetch(
+					new URL(machinePaths.jobImage(job.runId, image.id), serverUrl),
+					{
+						headers: {
+							...versioned,
+							authorization,
+							[traceIdHeader]: sentTraceId,
+						},
+						redirect: "error",
+						signal: AbortSignal.any([timeout, cancel, signal]),
+					},
+				);
+			}
+			diag.recordTrace(responseTraceId(response, sentTraceId));
 			if (!response.ok) return undefined;
 			const bytes = new Uint8Array(await response.arrayBuffer());
 			return bytes.byteLength === image.bytes ? bytes : undefined;
@@ -650,6 +747,7 @@ export const runMachine = async ({
 				async (): Promise<MachineResultRequest | undefined> => {
 					if (jobSignal.aborted) return undefined;
 					let beforeDesk: ReturnType<typeof scanWorkspaceFiles> | undefined;
+					const preSyncTraceId = newId.trace();
 					try {
 						ensureExecutionWorkspace(executionWs);
 						if (job.workspace.pullBeforeRun) {
@@ -661,6 +759,7 @@ export const runMachine = async ({
 											token,
 											workspaceId: job.workspace.id,
 											executionWs,
+											traceId: preSyncTraceId,
 											signal: jobSignal,
 										}),
 									jobSignal,
@@ -675,6 +774,7 @@ export const runMachine = async ({
 													serverUrl,
 													token,
 													workspaceId: job.workspace.id,
+													traceId: preSyncTraceId,
 													signal: jobSignal,
 												}),
 											jobSignal,
@@ -688,13 +788,32 @@ export const runMachine = async ({
 										workspaceId: job.workspace.id,
 										artifacts: artifactsToStage,
 										executionWs,
+										traceId: preSyncTraceId,
 										signal: jobSignal,
 									}),
 								jobSignal,
 							);
+							diag.recordWorkspaceSync({
+								workspaceId: job.workspace.id,
+								status: "ok",
+								traceId: preSyncTraceId,
+								phase: "pre-run",
+							});
 						}
 					} catch (error) {
 						if (jobSignal.aborted) return undefined;
+						const classified = classifyMachineSyncError(error);
+						const syncTraceId = classified.traceId ?? preSyncTraceId;
+						diag.recordWorkspaceSync({
+							workspaceId: job.workspace.id,
+							status: "failed",
+							...(classified.httpStatus === undefined
+								? {}
+								: { httpStatus: classified.httpStatus }),
+							errorCode: classified.errorCode,
+							traceId: syncTraceId,
+							phase: "pre-run",
+						});
 						const detail = scrubWorkspace(
 							error instanceof Error ? error.message : String(error),
 						);
@@ -702,6 +821,11 @@ export const runMachine = async ({
 							runId: job.runId,
 							workspaceId: job.workspace.id,
 							phase: "pre-run",
+							traceId: syncTraceId,
+							errorCode: classified.errorCode,
+							...(classified.httpStatus === undefined
+								? {}
+								: { status: classified.httpStatus }),
 							error: detail,
 						});
 						return failure(`工作区同步失败：${detail}`, job.epoch);
@@ -738,8 +862,11 @@ export const runMachine = async ({
 						const doPushDesk =
 							(directive?.pushDesk ?? job.workspace.pushAfterRun) &&
 							job.workspace.backing.kind === "remote-desk";
+						const postSyncTraceId = newId.trace();
+						let ranPostSync = false;
 						try {
 							if (doPublishOutbox) {
+								ranPostSync = true;
 								const publishKeys = new Map<string, string>();
 								await withSyncRetry(
 									() =>
@@ -751,6 +878,7 @@ export const runMachine = async ({
 											runEpoch: job.epoch,
 											idempotencyKeys: publishKeys,
 											executionWs,
+											traceId: postSyncTraceId,
 											signal: jobSignal,
 										}),
 									jobSignal,
@@ -766,6 +894,7 @@ export const runMachine = async ({
 									afterScan.truncated !== null ||
 									!sameLocalFiles(beforeDesk, afterScan.files);
 								if (deskChanged) {
+									ranPostSync = true;
 									await withSyncRetry(
 										() =>
 											pushRemoteDesk({
@@ -776,6 +905,7 @@ export const runMachine = async ({
 												runId: job.runId,
 												runEpoch: job.epoch,
 												expectedRevision: job.workspace.remoteRevision,
+												traceId: postSyncTraceId,
 												signal: jobSignal,
 											}),
 										jobSignal,
@@ -786,6 +916,7 @@ export const runMachine = async ({
 								directive?.pullDesk === true &&
 								job.workspace.backing.kind === "remote-desk"
 							) {
+								ranPostSync = true;
 								await withSyncRetry(
 									() =>
 										pullRemoteDesk({
@@ -793,6 +924,7 @@ export const runMachine = async ({
 											token,
 											workspaceId: job.workspace.id,
 											executionWs,
+											traceId: postSyncTraceId,
 											signal: jobSignal,
 										}),
 									jobSignal,
@@ -800,6 +932,7 @@ export const runMachine = async ({
 							}
 							const pullArtifacts = directive?.pullArtifacts;
 							if (pullArtifacts !== undefined) {
+								ranPostSync = true;
 								const selected = await withSyncRetry(
 									() =>
 										fetchLatestArtifacts({
@@ -809,6 +942,7 @@ export const runMachine = async ({
 											...(pullArtifacts === "latest"
 												? {}
 												: { artifactIds: pullArtifacts }),
+											traceId: postSyncTraceId,
 											signal: jobSignal,
 										}),
 									jobSignal,
@@ -821,13 +955,34 @@ export const runMachine = async ({
 											workspaceId: job.workspace.id,
 											artifacts: selected,
 											executionWs,
+											traceId: postSyncTraceId,
 											signal: jobSignal,
 										}),
 									jobSignal,
 								);
 							}
+							if (ranPostSync) {
+								diag.recordWorkspaceSync({
+									workspaceId: job.workspace.id,
+									status: "ok",
+									traceId: postSyncTraceId,
+									phase: "post-run",
+								});
+							}
 						} catch (error) {
 							if (!jobSignal.aborted) {
+								const classified = classifyMachineSyncError(error);
+								const syncTraceId = classified.traceId ?? postSyncTraceId;
+								diag.recordWorkspaceSync({
+									workspaceId: job.workspace.id,
+									status: "failed",
+									...(classified.httpStatus === undefined
+										? {}
+										: { httpStatus: classified.httpStatus }),
+									errorCode: classified.errorCode,
+									traceId: syncTraceId,
+									phase: "post-run",
+								});
 								const detail = scrubWorkspace(
 									error instanceof Error ? error.message : String(error),
 								);
@@ -835,6 +990,11 @@ export const runMachine = async ({
 									runId: job.runId,
 									workspaceId: job.workspace.id,
 									phase: "post-run",
+									traceId: syncTraceId,
+									errorCode: classified.errorCode,
+									...(classified.httpStatus === undefined
+										? {}
+										: { status: classified.httpStatus }),
 									error: detail,
 								});
 								runResult = failure(`工作区同步失败：${detail}`, job.epoch);
@@ -881,12 +1041,15 @@ export const runMachine = async ({
 		track(
 			withWorkspaceLock(lockKey, async () => {
 				if (fatalStop.signal.aborted) return;
+				const syncTraceId = newId.trace();
 				const outcome = await executeSyncTask({
 					serverUrl,
 					token,
 					task,
 					workspacesRoot,
 					mounts,
+					traceId: syncTraceId,
+					diagnostics: diag,
 					signal: fatalStop.signal,
 				});
 				if (outcome.ok) {
@@ -894,6 +1057,7 @@ export const runMachine = async ({
 						syncId: task.syncId,
 						workspaceId: task.workspaceId,
 						direction: task.direction,
+						traceId: syncTraceId,
 						...(outcome.remoteRevision === undefined
 							? {}
 							: { remoteRevision: outcome.remoteRevision }),
@@ -903,6 +1067,7 @@ export const runMachine = async ({
 						syncId: task.syncId,
 						workspaceId: task.workspaceId,
 						direction: task.direction,
+						traceId: syncTraceId,
 						error: outcome.error,
 					});
 				}
@@ -920,12 +1085,14 @@ export const runMachine = async ({
 			controller,
 			epoch: job.epoch ?? 0,
 		});
+		diag.setHeldRunCount(jobs.size);
 		track(
 			runJob(job, controller.signal, fatalStop.signal, () =>
 				dropCurrent(),
 			).finally(() => {
 				jobs.delete(runId);
 				exited.delete(runId);
+				diag.setHeldRunCount(jobs.size);
 				notifySlotChanged();
 			}),
 		);
@@ -939,18 +1106,26 @@ export const runMachine = async ({
 			sessionSignal: AbortSignal;
 		},
 	): Promise<
-		| { kind: "ok"; data: MachineHeartbeatResponse }
-		| { kind: "rejected" }
-		| { kind: "outdated" }
-		| { kind: "failed"; status?: number; error?: unknown }
+		| { kind: "ok"; data: MachineHeartbeatResponse; traceId: TraceId }
+		| { kind: "rejected"; traceId: TraceId }
+		| { kind: "outdated"; traceId: TraceId }
+		| {
+				kind: "failed";
+				status?: number;
+				error?: unknown;
+				traceId: TraceId;
+				fenceReason?: string;
+		  }
 	> => {
 		const runs = currentRuns();
+		const sentTraceId = newId.trace();
 		try {
 			const response = await fetch(new URL(machinePaths.heartbeat, serverUrl), {
 				method: "POST",
 				headers: {
 					...versioned,
 					authorization,
+					[traceIdHeader]: sentTraceId,
 					"content-type": "application/json",
 				},
 				body: JSON.stringify({
@@ -970,22 +1145,70 @@ export const runMachine = async ({
 					signal,
 				]),
 			});
+			const echoedTraceId = responseTraceId(response, sentTraceId);
+			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
+			diag.recordHeartbeat({ status: response.status, traceId: echoedTraceId });
 			if (response.status === 401) {
 				await response.body?.cancel();
-				return { kind: "rejected" };
+				diag.hub.recordEvent({
+					level: "error",
+					domain: "machine_runs",
+					event: "machine.token_rejected",
+					traceId: echoedTraceId,
+					fields: { status: 401 },
+				});
+				return { kind: "rejected", traceId: echoedTraceId };
 			}
 			if (response.status === 426) {
 				await response.body?.cancel();
-				return { kind: "outdated" };
+				diag.hub.recordEvent({
+					level: "error",
+					domain: "machine_runs",
+					event: "machine.outdated",
+					traceId: echoedTraceId,
+					fields: { status: 426 },
+				});
+				return { kind: "outdated", traceId: echoedTraceId };
 			}
 			if (!response.ok) {
 				await response.body?.cancel();
-				return { kind: "failed", status: response.status };
+				if (response.status === 409) {
+					const resolvedReason = fenceReason ?? "session_expired";
+					diag.recordFence({
+						kind: "session_expired",
+						status: 409,
+						reason: resolvedReason,
+						traceId: echoedTraceId,
+					});
+					log.warn("machine.session_expired", {
+						connectionId,
+						status: 409,
+						fenceReason: resolvedReason,
+						traceId: echoedTraceId,
+					});
+				}
+				return {
+					kind: "failed",
+					status: response.status,
+					traceId: echoedTraceId,
+					...(fenceReason === undefined ? {} : { fenceReason }),
+				};
 			}
 			const parsed = MachineHeartbeatResponse.safeParse(
 				await readBoundedJson(response),
 			);
-			if (!parsed.success) return { kind: "failed" };
+			if (!parsed.success) {
+				return { kind: "failed", traceId: echoedTraceId };
+			}
+			if (parsed.data.replaced) {
+				diag.hub.recordEvent({
+					level: "warn",
+					domain: "machine_runs",
+					event: "machine.replaced",
+					traceId: echoedTraceId,
+					fields: { connectionId },
+				});
+			}
 			const abortSet = new Set(parsed.data.abortRunIds);
 			const keepSet = new Set(parsed.data.keepRunIds);
 			for (const sent of runs) {
@@ -993,9 +1216,16 @@ export const runMachine = async ({
 					jobs.get(sent.runId)?.controller.abort();
 				}
 			}
-			return { kind: "ok", data: parsed.data };
+			return { kind: "ok", data: parsed.data, traceId: echoedTraceId };
 		} catch (error) {
-			return { kind: "failed", error };
+			diag.hub.recordEvent({
+				level: "error",
+				domain: "machine_runs",
+				event: "machine.heartbeat_failed",
+				traceId: sentTraceId,
+				fields: { register: options.register },
+			});
+			return { kind: "failed", error, traceId: sentTraceId };
 		}
 	};
 
@@ -1004,6 +1234,7 @@ export const runMachine = async ({
 		const sessionSignal = sessionEnding.signal;
 		dropCurrent = () => sessionEnding.abort();
 		const connectionId = newId.machineConnection();
+		diag.setSessionState({ connectionId, online: false });
 
 		const maxRegisterAttempts = jobs.size > 0 ? 3 : 1;
 		let registered: MachineHeartbeatResponse | undefined;
@@ -1026,11 +1257,18 @@ export const runMachine = async ({
 			}
 			if (outcome.error !== undefined && !signal.aborted) {
 				log.error("machine.connect_failed", {
+					traceId: outcome.traceId,
 					error: outcome.error,
 					cause: causeOf(outcome.error),
 				});
 			} else if (outcome.status !== undefined) {
-				log.error("machine.connect_refused", { status: outcome.status });
+				log.error("machine.connect_refused", {
+					status: outcome.status,
+					traceId: outcome.traceId,
+					...(outcome.fenceReason === undefined
+						? {}
+						: { fenceReason: outcome.fenceReason }),
+				});
 			}
 		}
 
@@ -1038,6 +1276,7 @@ export const runMachine = async ({
 
 		clearLocalGrace();
 		sessionHealthy = true;
+		diag.setSessionState({ connectionId, online: true });
 		log.info("machine.connected", {
 			serverUrl,
 			workspacesRoot,
@@ -1107,13 +1346,17 @@ export const runMachine = async ({
 				}
 				if (res.status === 400 || res.status === 409) {
 					if (res.status === 400) {
-						log.error("machine.programs_rejected", { status: res.status });
+						log.error("machine.programs_rejected", {
+							status: res.status,
+							traceId: res.traceId,
+						});
 					}
 					sessionEnding.abort();
 					return;
 				}
 				if (!logged) {
 					log.error("machine.programs_unreported", {
+						traceId: res.traceId,
 						...(res.status === undefined ? {} : { status: res.status }),
 					});
 					logged = true;
@@ -1161,12 +1404,14 @@ export const runMachine = async ({
 			waitMs: number,
 			stop: AbortSignal,
 		): Promise<"continue" | "ended"> => {
+			const sentTraceId = newId.trace();
 			try {
 				const response = await fetch(new URL(machinePaths.pull, serverUrl), {
 					method: "POST",
 					headers: {
 						...versioned,
 						authorization,
+						[traceIdHeader]: sentTraceId,
 						"content-type": "application/json",
 					},
 					body: JSON.stringify({
@@ -1177,6 +1422,10 @@ export const runMachine = async ({
 					redirect: "error",
 					signal: AbortSignal.any([stop, AbortSignal.timeout(postTimeoutMs)]),
 				});
+				const echoedTraceId = responseTraceId(response, sentTraceId);
+				const fenceReason =
+					response.headers.get(fenceReasonHeader) ?? undefined;
+				diag.recordTrace(echoedTraceId);
 				if (response.status === 401) {
 					await response.body?.cancel();
 					if (!stop.aborted) sessionEnding.abort();
@@ -1189,6 +1438,16 @@ export const runMachine = async ({
 				}
 				if (!response.ok) {
 					await response.body?.cancel();
+					diag.hub.recordEvent({
+						level: "warn",
+						domain: "machine_runs",
+						event: "machine.pull_failed",
+						traceId: echoedTraceId,
+						fields: {
+							status: response.status,
+							...(fenceReason === undefined ? {} : { fenceReason }),
+						},
+					});
 					if (!stop.aborted) sessionEnding.abort();
 					return "ended";
 				}
@@ -1200,6 +1459,13 @@ export const runMachine = async ({
 					return "ended";
 				}
 				if (parsed.data.replaced) {
+					diag.hub.recordEvent({
+						level: "warn",
+						domain: "machine_runs",
+						event: "machine.replaced",
+						traceId: echoedTraceId,
+						fields: { connectionId },
+					});
 					endWith("replaced");
 					return "ended";
 				}
@@ -1216,6 +1482,7 @@ export const runMachine = async ({
 			} catch (error) {
 				if (!stop.aborted) {
 					log.error("machine.stream_failed", {
+						traceId: sentTraceId,
 						error,
 						cause: causeOf(error),
 					});
@@ -1276,6 +1543,7 @@ export const runMachine = async ({
 			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
 		} finally {
 			sessionHealthy = false;
+			diag.setSessionState({ online: false });
 			sessionEnding.abort();
 			if (
 				signal.aborted ||
@@ -1304,17 +1572,20 @@ export const runMachine = async ({
 			if (signal.aborted || left <= 0) return;
 			const askedAt = Date.now();
 			try {
+				const sentTraceId = newId.trace();
 				const response = await fetch(new URL(machinePaths.hurry, serverUrl), {
 					method: "POST",
 					headers: {
 						...versioned,
 						authorization,
+						[traceIdHeader]: sentTraceId,
 						"content-type": "application/json",
 					},
 					body: "{}",
 					redirect: "error",
 					signal: AbortSignal.any([AbortSignal.timeout(2_000), signal]),
 				});
+				diag.recordTrace(responseTraceId(response, sentTraceId));
 				if (response.ok) {
 					const body = (await response.json()) as { hurry?: boolean };
 					if (body.hurry === true) return;
@@ -1364,6 +1635,7 @@ export const runMachine = async ({
 			if (!inGrace) {
 				backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
 			}
+			diag.recordReconnect({ inMs: delayMs, reason: outcome });
 			log.info("machine.reconnecting", { serverUrl, inMs: delayMs });
 			await waitToReconnect(delayMs);
 		}

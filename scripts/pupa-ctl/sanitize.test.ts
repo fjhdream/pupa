@@ -103,6 +103,69 @@ test("sanitizeText redacts JSON header fields and HAR/CDP header entries while k
 	assert.deepEqual(findLeakedSecrets(cleaned), []);
 });
 
+test("sanitizeText redacts oversized, escaped, HAR/CDP, and truncated JSON sensitive values", () => {
+	assert.equal(
+		sanitizeText(JSON.stringify({ cookie: `sessionid=${"a".repeat(600)}` })),
+		'{"cookie":"[REDACTED]"}',
+	);
+	assert.equal(
+		sanitizeText(JSON.stringify({ cookie: `a"b\\c${"d".repeat(5000)}` })),
+		'{"cookie":"[REDACTED]"}',
+	);
+
+	const doubleSerialized = JSON.stringify(
+		JSON.stringify({ authorization: `Bearer ${"x".repeat(1200)}` }),
+	);
+	const cleanedDouble = sanitizeText(doubleSerialized);
+	assert.deepEqual(JSON.parse(JSON.parse(cleanedDouble) as string), {
+		authorization: "[REDACTED]",
+	});
+	assert.ok(!cleanedDouble.includes("x".repeat(10)));
+	assert.deepEqual(findLeakedSecrets(cleanedDouble), []);
+
+	assert.equal(
+		sanitizeText(
+			JSON.stringify({ name: "Cookie", value: `s=${"z".repeat(2000)}` }),
+		),
+		'{"name":"Cookie","value":"[REDACTED]"}',
+	);
+
+	const prettyHar = JSON.stringify(
+		{ name: "cookie", value: "sessionid=SUPERSECRET" },
+		null,
+		2,
+	);
+	assert.deepEqual(JSON.parse(sanitizeText(prettyHar)), {
+		name: "cookie",
+		value: "[REDACTED]",
+	});
+	assert.deepEqual(
+		JSON.parse(sanitizeText('{\n  "cookie":\n  "sessionid=SUPERSECRET"\n}')),
+		{ cookie: "[REDACTED]" },
+	);
+	assert.deepEqual(
+		JSON.parse(JSON.parse(sanitizeText(JSON.stringify(prettyHar))) as string),
+		{ name: "cookie", value: "[REDACTED]" },
+	);
+	assert.deepEqual(
+		JSON.parse(
+			sanitizeText(
+				JSON.stringify({
+					"set-cookie": ["sessionid=SUPERSECRET", "b=2"],
+					client_secret: "CLIENT_SECRET_123",
+				}),
+			),
+		),
+		{ "set-cookie": ["[REDACTED]"], client_secret: "[REDACTED]" },
+	);
+
+	const cleanedTruncated = sanitizeText(
+		`{"cookie":"sessionid=${"a".repeat(2000)}`,
+	);
+	assert.equal(cleanedTruncated, '{"cookie":"[REDACTED]');
+	assert.ok(!cleanedTruncated.includes("a".repeat(10)));
+});
+
 test("sanitizeJsonValue recursively redacts nested leaves without mutating input", () => {
 	const input = {
 		url: "http://127.0.0.1:4000/enter?key=pek_1234567890abcdef",

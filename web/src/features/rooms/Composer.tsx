@@ -33,6 +33,7 @@ import {
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
+import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import {
 	AlertIcon,
 	CrossIcon,
@@ -696,10 +697,15 @@ export const Composer = ({
 				<p
 					id={`${menuId}-status`}
 					className={blockedOrFailed ? "composer-error" : "composer-hint"}
-					role={blockedOrFailed ? "alert" : undefined}
 				>
 					{blockedOrFailed ? (
-						status
+						<>
+							<span role="alert">{status}</span>
+							<CopyDiagnosticsAction
+								clientError={error}
+								uiMessageShown={status ?? undefined}
+							/>
+						</>
 					) : (
 						<>
 							<span className="sr-only">

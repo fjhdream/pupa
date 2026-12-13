@@ -3,11 +3,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
+import { requestIdHeader, traceIdHeader } from "@pupa/contract/version.ts";
 import {
 	artifactNameHeader,
 	artifactSummaryHeader,
 } from "@pupa/contract/workspaces.ts";
-import { api, errorText } from "./api.ts";
+import { api, errorText, faultFromClientError } from "./api.ts";
+import { webDiagnostics } from "./diagnostics/hub.ts";
 
 const tinyPng = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -340,4 +342,244 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 		errorText({ kind: "api", code: "mount_unavailable", message: "raw" }),
 		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
 	);
+});
+
+test("api captures trace headers, preserves unrecognized error code, and classifies D1 faults", async (t) => {
+	webDiagnostics.clearEvents();
+	const deliveryId = newId.delivery();
+	const workspaceId = newId.workspace();
+	const serverTrace = newId.trace();
+	const serverReq = newId.request();
+	const seenTraceHeaders: string[] = [];
+
+	const server = createServer((req, res) => {
+		const path = req.url ?? "";
+		const incomingTrace = req.headers[traceIdHeader];
+		if (typeof incomingTrace === "string") seenTraceHeaders.push(incomingTrace);
+
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/workspaces/${workspaceId}/sync`
+		) {
+			res.writeHead(409, {
+				"content-type": "application/json",
+				[traceIdHeader]: serverTrace,
+				[requestIdHeader]: serverReq,
+				"server-timing": "sync;dur=12.4",
+			});
+			res.end(
+				JSON.stringify({
+					error: {
+						code: "invalid_request",
+						message: "manifest revision conflict: expected 4, got 2",
+					},
+				}),
+			);
+			return;
+		}
+		if (req.method === "GET" && path === "/api/session") {
+			res.writeHead(503, {
+				"content-type": "application/json",
+				[traceIdHeader]: serverTrace,
+			});
+			res.end(
+				JSON.stringify({
+					error: {
+						code: "future_quota_exceeded",
+						message: "Quota paused by newer server",
+					},
+				}),
+			);
+			return;
+		}
+		if (req.method === "POST" && path === "/api/login") {
+			res.writeHead(401, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					error: {
+						code: "invalid_credentials",
+						message: "Bad credentials",
+					},
+				}),
+			);
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (input, init) => {
+		const target =
+			typeof input === "string" && input.startsWith("/")
+				? `${baseUrl}${input}`
+				: input;
+		return realFetch(target, init);
+	};
+	t.after(async () => {
+		globalThis.fetch = realFetch;
+		webDiagnostics.clearEvents();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const wsResult = await api.syncWorkspace(deliveryId, workspaceId, {
+		direction: "pull",
+	});
+	assert.equal(wsResult.ok, false);
+	if (!wsResult.ok) {
+		assert.equal(wsResult.error.kind, "api");
+		assert.equal(wsResult.error.traceId, serverTrace);
+		assert.equal(wsResult.error.requestId, serverReq);
+		assert.equal(wsResult.error.httpStatus, 409);
+		assert.equal(wsResult.error.serverTiming, "sync;dur=12.4");
+		assert.equal(errorText(wsResult.error), "提交的内容无效，请检查后重试。");
+		const fault = faultFromClientError(wsResult.error);
+		assert.equal(fault.kind, "http");
+		assert.equal(fault.faultClass, "system");
+		assert.equal(fault.primarySlice, "workspaces");
+		assert.equal(
+			fault.surfaceMessage,
+			"manifest revision conflict: expected 4, got 2",
+		);
+	}
+
+	const unknownResult = await api.session();
+	assert.equal(unknownResult.ok, false);
+	if (!unknownResult.ok) {
+		assert.equal(unknownResult.error.kind, "unrecognized");
+		assert.equal(unknownResult.error.rawCode, "future_quota_exceeded");
+		assert.equal(unknownResult.error.traceId, serverTrace);
+		const fault = faultFromClientError(unknownResult.error);
+		assert.equal(fault.faultClass, "system");
+		assert.equal(fault.code, "future_quota_exceeded");
+	}
+
+	const loginResult = await api.login({
+		email: "ana@example.com",
+		password: "wrong-password-123",
+	});
+	assert.equal(loginResult.ok, false);
+	if (!loginResult.ok) {
+		const fault = faultFromClientError(loginResult.error);
+		assert.equal(fault.faultClass, "expected-validation");
+	}
+
+	assert.ok(seenTraceHeaders.length >= 3);
+	for (const sentTrace of seenTraceHeaders) {
+		assert.match(sentTrace, /^trc_[0-9A-Za-z_-]{12,32}$/);
+	}
+
+	const captured = webDiagnostics.captureSync({
+		fault: {
+			kind: "domain",
+			domain: "test",
+			visibility: "manual-capture",
+			faultClass: "system",
+			code: "inspect",
+			surfaceMessage: "inspect",
+			primarySlice: "http",
+		},
+	});
+	const wsEvent = captured.raw.events.find(
+		(ev) => ev.domain === "workspaces" && ev.event === "http.api_error",
+	);
+	assert.ok(wsEvent !== undefined);
+	assert.equal(wsEvent.level, "error");
+	assert.equal(wsEvent.traceId, serverTrace);
+	assert.equal(wsEvent.fields.serverTiming, "sync;dur=12.4");
+
+	const loginEvent = captured.raw.events.find(
+		(ev) =>
+			ev.event === "http.api_error" && ev.fields.code === "invalid_credentials",
+	);
+	assert.ok(loginEvent !== undefined);
+	assert.equal(loginEvent.level, "info");
+});
+
+test("api.uploadImage records direct_put stage and x-amz-request-id on S3 503 failure", async (t) => {
+	webDiagnostics.clearEvents();
+	const deliveryId = newId.delivery();
+	const imageId = newId.image();
+
+	const server = createServer((req, res) => {
+		const path = req.url ?? "";
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/images/uploads`
+		) {
+			const addr = server.address() as AddressInfo;
+			res.writeHead(201, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					image: {
+						id: imageId,
+						name: "shot.png",
+						mediaType: "image/png",
+						bytes: tinyPng.byteLength,
+					},
+					upload: {
+						method: "PUT",
+						url: `http://127.0.0.1:${addr.port}/s3-fail/${imageId}`,
+						headers: { "content-type": "image/png" },
+					},
+				}),
+			);
+			return;
+		}
+		if (req.method === "PUT" && path === `/s3-fail/${imageId}`) {
+			res.writeHead(503, { "x-amz-request-id": "AMZREQ998877" });
+			res.end("SlowDown");
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (input, init) => {
+		const target =
+			typeof input === "string" && input.startsWith("/")
+				? `${baseUrl}${input}`
+				: input;
+		return realFetch(target, init);
+	};
+	t.after(async () => {
+		globalThis.fetch = realFetch;
+		webDiagnostics.clearEvents();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const file = new File([tinyPng], "shot.png", { type: "image/png" });
+	const result = await api.uploadImage(deliveryId, file);
+	assert.equal(result.ok, false);
+	if (!result.ok) {
+		assert.equal(result.error.kind, "unexpected");
+		if (result.error.kind === "unexpected") {
+			assert.equal(result.error.status, 503);
+		}
+		assert.equal(result.error.stage, "direct_put");
+		const fault = faultFromClientError(result.error);
+		assert.equal(fault.primarySlice, "images");
+		assert.equal(fault.code, "unexpected_direct_put");
+	}
+	const snap = webDiagnostics.captureSync({
+		fault: {
+			kind: "domain",
+			domain: "test",
+			visibility: "manual-capture",
+			faultClass: "system",
+			code: "inspect",
+			surfaceMessage: "inspect",
+			primarySlice: "images",
+		},
+	});
+	const putEvent = snap.raw.events.find(
+		(ev) => ev.domain === "images" && ev.fields.stage === "direct_put",
+	);
+	assert.ok(putEvent !== undefined);
+	assert.equal(putEvent.fields.amzRequestId, "AMZREQ998877");
 });

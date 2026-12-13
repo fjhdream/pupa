@@ -4,6 +4,7 @@ import type { MenuItemConstructorOptions } from "electron";
 import {
 	applicationMenuTemplate,
 	changeServerMenuId,
+	copyDiagnosticsMenuId,
 	dataMenuIds,
 	reconnectMenuId,
 	updateMenuId,
@@ -116,4 +117,35 @@ test("places update item under Pupa submenu while preserving data menu items", (
 		dataMenu.some((item) => item.id === reconnectMenuId),
 		true,
 	);
+});
+
+test("places copy diagnostics item under Pupa submenu after update and invokes callback", () => {
+	let copied = 0;
+	const template = applicationMenuTemplate({
+		current: "this-computer",
+		reconnectNeeded: false,
+		choose: () => {},
+		changeServer: () => {},
+		reconnect: () => {},
+		update: {
+			state: { kind: "idle" },
+			checkForUpdates: () => {},
+			installUpdate: () => {},
+		},
+		copyDiagnostics: () => {
+			copied += 1;
+		},
+	});
+
+	const pupaMenu = findSubmenu(template, "Pupa");
+	assert.equal(pupaMenu[0]?.label, "关于 Pupa");
+	assert.equal(pupaMenu[1]?.id, updateMenuId);
+	assert.equal(pupaMenu[2]?.id, copyDiagnosticsMenuId);
+	assert.equal(pupaMenu[2]?.label, "复制诊断信息");
+	assert.equal(pupaMenu.at(-1)?.label, "退出 Pupa");
+
+	const click = pupaMenu[2]?.click;
+	assert.equal(typeof click, "function");
+	(click as (() => void) | undefined)?.();
+	assert.equal(copied, 1);
 });

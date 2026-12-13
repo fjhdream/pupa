@@ -24,11 +24,19 @@ import {
 	contractHeader,
 	contractQuery,
 	defaultWindows,
+	fenceReasonHeader,
+	requestIdHeader,
 	skewOf,
+	traceIdHeader,
+	traceIdQuery,
 	versionOf,
 } from "../../packages/contract/src/version.ts";
 import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { artifactLimits } from "../../packages/contract/src/workspaces.ts";
+import {
+	currentTraceContext,
+	runWithRequestTrace,
+} from "../runtime/diagnostics/index.ts";
 import { createLogger, type Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import { type Callers, callersOver } from "./callers.ts";
@@ -64,6 +72,10 @@ import {
 	type Throttle,
 	userRoutes,
 } from "./modules/accounts/index.ts";
+import {
+	createServerDiagnostics,
+	type ServerDiagnostics,
+} from "./modules/diagnostics/index.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
@@ -136,6 +148,7 @@ export type PupaApp = {
 	rooms: Rooms;
 	coordinator: DurableRunCoordinator;
 	objectStore: ObjectStore;
+	readonly diagnostics: ServerDiagnostics;
 	listen: { host: string; publicUrl: URL | undefined };
 	listening(url: string): void;
 	close(): Promise<void>;
@@ -484,9 +497,24 @@ const build = async (
 			options.deliveryInviteSignupJoinsOrg ?? deliveryInviteSignupJoinsOrg,
 	};
 
+	const diagnostics = createServerDiagnostics({
+		mode: options.mode.kind,
+		nodeId: eventStream.nodeId,
+		log,
+		rooms,
+		coordinator,
+		store,
+		eventStream,
+	});
+
 	const app = new Hono();
 
 	app.onError((error, c) => {
+		const trace = currentTraceContext(c.req.raw);
+		if (trace !== undefined) {
+			c.header(traceIdHeader, trace.traceId);
+			c.header(requestIdHeader, trace.requestId);
+		}
 		if (error instanceof BusyError) {
 			return fail(
 				c,
@@ -495,16 +523,70 @@ const build = async (
 				"Too many password checks are waiting. Wait for one to finish, then try that check again.",
 			);
 		}
+		const path = withoutSecrets(c.req.path);
 		log.error("http.unhandled", {
 			method: c.req.method,
-			path: withoutSecrets(c.req.path),
+			path,
+			...(trace === undefined
+				? {}
+				: { traceId: trace.traceId, requestId: trace.requestId }),
 			error,
 		});
+		if (options.mode.kind === "local") {
+			diagnostics.hub.recordEvent({
+				level: "error",
+				domain: "http",
+				event: "http.unhandled",
+				...(trace === undefined ? {} : { traceId: trace.traceId }),
+				fields: {
+					method: c.req.method,
+					path,
+					...(trace === undefined ? {} : { requestId: trace.requestId }),
+					error,
+				},
+			});
+		}
 		return fail(
 			c,
 			500,
 			"internal",
 			"The server failed to handle this request. Retry it once. If it fails again, read the server log event http.unhandled.",
+		);
+	});
+
+	app.use("/api/*", async (c, next) => {
+		const incomingTraceId =
+			c.req.header(traceIdHeader) ?? c.req.query(traceIdQuery);
+		await runWithRequestTrace(
+			c.req.raw,
+			{
+				route: withoutSecrets(c.req.path),
+				method: c.req.method,
+				incomingTraceId,
+			},
+			async (trace) => {
+				c.header(traceIdHeader, trace.traceId);
+				c.header(requestIdHeader, trace.requestId);
+				try {
+					await next();
+					const fenceReason = c.res.headers.get(fenceReasonHeader);
+					if (fenceReason !== null) {
+						log.warn("machine.fenced", {
+							reason: fenceReason,
+							status: c.res.status,
+							path: withoutSecrets(c.req.path),
+						});
+						diagnostics.recordMachineFence({
+							reason: fenceReason,
+							status: c.res.status,
+							traceId: trace.traceId,
+						});
+					}
+				} finally {
+					c.header(traceIdHeader, trace.traceId);
+					c.header(requestIdHeader, trace.requestId);
+				}
+			},
 		);
 	});
 
@@ -664,6 +746,7 @@ const build = async (
 		...services,
 		dataDir: options.dataDir,
 		runsServerWorkspaces: role === "all" || role === "worker",
+		onSyncFailure: (record) => diagnostics.recordWorkspaceSyncFailure(record),
 	});
 	orgRoutes(app, services);
 	machineRoutes(app, { ...services, dataDir: options.dataDir });
@@ -704,6 +787,7 @@ const build = async (
 		rooms,
 		coordinator,
 		objectStore,
+		diagnostics,
 		listen: served.listen,
 		listening: (url) => served.localComputer?.bind(url),
 		close: () => {

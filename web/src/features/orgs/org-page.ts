@@ -1,12 +1,13 @@
 import type { OrgId } from "@pupa/contract/ids.ts";
 import type { Caller } from "@pupa/contract/orgs.ts";
 import type { Delivery, Org, User } from "@pupa/contract/web-api.ts";
+import type { ClientError } from "../../api.ts";
 import type { WorkspaceRoute } from "../../route.ts";
 
 export type DeliveryList =
 	| { kind: "loading" }
 	| { kind: "ready"; deliveries: readonly Delivery[] }
-	| { kind: "failed"; message: string };
+	| { kind: "failed"; message: string; error?: ClientError };
 
 export type Directory = {
 	orgs: readonly Org[];

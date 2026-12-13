@@ -20,11 +20,13 @@ import {
 	sep,
 } from "node:path";
 import { z } from "zod";
-import type {
-	ArtifactId,
-	RunId,
-	WorkspaceId,
-	WorkspaceSyncId,
+import {
+	type ArtifactId,
+	newId,
+	type RunId,
+	TraceId,
+	type WorkspaceId,
+	type WorkspaceSyncId,
 } from "../../packages/contract/src/ids.ts";
 import {
 	type CompleteWorkspaceSyncRequest,
@@ -38,7 +40,10 @@ import {
 	machineRunEpochHeader,
 	PublishedWorkspaceArtifact,
 } from "../../packages/contract/src/machine-api.ts";
-import { versionHeaders } from "../../packages/contract/src/version.ts";
+import {
+	traceIdHeader,
+	versionHeaders,
+} from "../../packages/contract/src/version.ts";
 import {
 	ArtifactName,
 	artifactLimits,
@@ -65,9 +70,11 @@ import {
 	scanWorkspaceFiles,
 	scanWorkspaceFilesChecked,
 	setWorkspaceFileExecutable,
+	WorkspaceMaterializationError,
 	WorkspaceScanLimitError,
 	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
+import { type MachineDiagnostics, responseTraceId } from "./diagnostics.ts";
 
 export type DeclaredMount = {
 	name: MountName;
@@ -79,13 +86,68 @@ export class WorkspaceSyncHttpError extends Error {
 	override name = "WorkspaceSyncHttpError";
 	readonly status: number;
 	readonly retryable: boolean;
+	readonly traceId?: string;
 
-	constructor(message: string, status: number) {
+	constructor(message: string, status: number, traceId?: string) {
 		super(message);
 		this.status = status;
 		this.retryable = status === 429 || status >= 500;
+		if (traceId !== undefined) {
+			this.traceId = traceId;
+		}
 	}
 }
+
+class WorkspaceMountUnavailableError extends Error {
+	override name = "WorkspaceMountUnavailableError";
+}
+
+export type ClassifiedMachineSyncError = Readonly<{
+	errorCode: string;
+	httpStatus?: number;
+	traceId?: TraceId;
+}>;
+
+export const classifyMachineSyncError = (
+	error: unknown,
+): ClassifiedMachineSyncError => {
+	if (error instanceof WorkspaceSyncHttpError) {
+		const parsedTrace = TraceId.safeParse(error.traceId);
+		const errorCode =
+			error.status === 409
+				? "manifest_conflict"
+				: error.status === 413
+					? "scan_limit"
+					: error.status === 503
+						? "blob_unavailable"
+						: `http_${error.status}`;
+		return {
+			errorCode,
+			httpStatus: error.status,
+			...(parsedTrace.success ? { traceId: parsedTrace.data } : {}),
+		};
+	}
+	if (error instanceof WorkspaceScanLimitError) {
+		return { errorCode: "scan_limit", httpStatus: 413 };
+	}
+	if (error instanceof WorkspaceDeskNotInitializedError) {
+		return { errorCode: "not_initialized" };
+	}
+	if (error instanceof WorkspaceDeskStaleError) {
+		return { errorCode: "stale_desk" };
+	}
+	if (error instanceof WorkspaceMountUnavailableError) {
+		return { errorCode: "mount_unavailable" };
+	}
+	if (
+		error instanceof WorkspaceMaterializationError ||
+		(error instanceof Error &&
+			/symlink|escapes root|unsafe workspace path/i.test(error.message))
+	) {
+		return { errorCode: "unsafe_destination" };
+	}
+	return { errorCode: "sync_failed" };
+};
 
 const maxDeclaredMounts = 32;
 const protectedDeskTopLevel = new Set([
@@ -273,10 +335,12 @@ export const workspaceLockKey = ({
 
 const machineHeaders = (
 	token: MachineToken,
+	traceId: TraceId,
 	extra?: Record<string, string>,
 ): Record<string, string> => ({
 	...versionHeaders("machine"),
 	authorization: `Bearer ${token}`,
+	[traceIdHeader]: traceId,
 	...extra,
 });
 
@@ -461,12 +525,14 @@ const fetchManifest = async ({
 	serverUrl,
 	token,
 	workspaceId,
+	traceId,
 	signal,
 	fetchImpl,
 }: {
 	serverUrl: string;
 	token: MachineToken;
 	workspaceId: WorkspaceId;
+	traceId: TraceId;
 	signal?: AbortSignal;
 	fetchImpl: typeof fetch;
 }): Promise<WorkspaceManifest> => {
@@ -474,7 +540,7 @@ const fetchManifest = async ({
 		new URL(machinePaths.workspaceManifest(workspaceId), serverUrl),
 		{
 			method: "GET",
-			headers: machineHeaders(token),
+			headers: machineHeaders(token, traceId),
 			redirect: "error",
 			signal,
 		},
@@ -484,6 +550,7 @@ const fetchManifest = async ({
 		throw new WorkspaceSyncHttpError(
 			`Failed to fetch workspace manifest (HTTP ${response.status}).`,
 			response.status,
+			responseTraceId(response, traceId),
 		);
 	}
 	return WorkspaceManifest.parse(await response.json());
@@ -494,6 +561,7 @@ export const pullRemoteDesk = async ({
 	token,
 	workspaceId,
 	executionWs,
+	traceId,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -501,15 +569,18 @@ export const pullRemoteDesk = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	executionWs: ExecutionWorkspace;
+	traceId?: TraceId;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; downloaded: number }> => {
+	const activeTraceId = traceId ?? newId.trace();
 	ensureExecutionWorkspace(executionWs);
 	assertSafeDirectory(executionWs.rootPath);
 	const manifest = await fetchManifest({
 		serverUrl,
 		token,
 		workspaceId,
+		traceId: activeTraceId,
 		signal,
 		fetchImpl,
 	});
@@ -568,7 +639,7 @@ export const pullRemoteDesk = async ({
 			),
 			{
 				method: "GET",
-				headers: machineHeaders(token),
+				headers: machineHeaders(token, activeTraceId),
 				redirect: "error",
 				signal,
 			},
@@ -578,6 +649,7 @@ export const pullRemoteDesk = async ({
 			throw new WorkspaceSyncHttpError(
 				`Failed to download workspace file "${entry.path}" (HTTP ${response.status}).`,
 				response.status,
+				responseTraceId(response, activeTraceId),
 			);
 		}
 		const bytes = new Uint8Array(await response.arrayBuffer());
@@ -640,6 +712,7 @@ export const pushRemoteDesk = async ({
 	runEpoch,
 	expectedRevision: _expectedRevision,
 	scanOptions,
+	traceId,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -651,9 +724,11 @@ export const pushRemoteDesk = async ({
 	runEpoch?: number;
 	expectedRevision?: number;
 	scanOptions?: WorkspaceScanOptions;
+	traceId?: TraceId;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; uploaded: number }> => {
+	const activeTraceId = traceId ?? newId.trace();
 	const hadLocalRoot = existsSync(executionWs.rootPath);
 	const previousSynced = hadLocalRoot
 		? readSyncedManifest(executionWs)
@@ -674,6 +749,7 @@ export const pushRemoteDesk = async ({
 		serverUrl,
 		token,
 		workspaceId,
+		traceId: activeTraceId,
 		signal,
 		fetchImpl,
 	});
@@ -765,7 +841,7 @@ export const pushRemoteDesk = async ({
 			),
 			{
 				method: "PUT",
-				headers: machineHeaders(token, {
+				headers: machineHeaders(token, activeTraceId, {
 					"content-type": "application/octet-stream",
 				}),
 				body: Uint8Array.from(bytes),
@@ -778,6 +854,7 @@ export const pushRemoteDesk = async ({
 			throw new WorkspaceSyncHttpError(
 				`Failed to upload workspace file "${file.path}" (HTTP ${response.status}).`,
 				response.status,
+				responseTraceId(response, activeTraceId),
 			);
 		}
 		await response.body?.cancel();
@@ -789,7 +866,7 @@ export const pushRemoteDesk = async ({
 		new URL(machinePaths.commitWorkspaceManifest(workspaceId), serverUrl),
 		{
 			method: "POST",
-			headers: machineHeaders(token, {
+			headers: machineHeaders(token, activeTraceId, {
 				"content-type": "application/json",
 				...(runId === undefined ? {} : { [artifactRunHeader]: runId }),
 				...(runId !== undefined && runEpoch !== undefined
@@ -809,6 +886,7 @@ export const pushRemoteDesk = async ({
 		throw new WorkspaceSyncHttpError(
 			`Failed to commit workspace manifest (HTTP ${commitRes.status}).`,
 			commitRes.status,
+			responseTraceId(commitRes, activeTraceId),
 		);
 	}
 	const committed = WorkspaceManifest.parse(await commitRes.json());
@@ -864,6 +942,7 @@ export const stageRoomArtifacts = async ({
 	workspaceId,
 	artifacts,
 	executionWs,
+	traceId,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -872,9 +951,11 @@ export const stageRoomArtifacts = async ({
 	workspaceId: WorkspaceId;
 	artifacts: readonly JobArtifactInput[];
 	executionWs: ExecutionWorkspace;
+	traceId?: TraceId;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<{ staged: number; downloaded: number; removed: number }> => {
+	const activeTraceId = traceId ?? newId.trace();
 	assertSafeDirectory(executionWs.rootPath);
 	assertSafeDirectory(executionWs.inboxPath);
 	const serverOrigin = new URL(serverUrl).origin;
@@ -921,7 +1002,7 @@ export const stageRoomArtifacts = async ({
 		);
 		const headers =
 			downloadTarget.origin === serverOrigin
-				? machineHeaders(token)
+				? machineHeaders(token, activeTraceId)
 				: undefined;
 		const response = await fetchImpl(downloadTarget, {
 			method: "GET",
@@ -934,6 +1015,7 @@ export const stageRoomArtifacts = async ({
 			throw new WorkspaceSyncHttpError(
 				`Failed to download artifact "${artifact.name}" (HTTP ${response.status}).`,
 				response.status,
+				responseTraceId(response, activeTraceId),
 			);
 		}
 		const bytes = new Uint8Array(await response.arrayBuffer());
@@ -960,6 +1042,7 @@ export const fetchLatestArtifacts = async ({
 	token,
 	workspaceId,
 	artifactIds,
+	traceId,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -967,16 +1050,18 @@ export const fetchLatestArtifacts = async ({
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	artifactIds?: readonly ArtifactId[];
+	traceId?: TraceId;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<JobArtifactInput[]> => {
+	const activeTraceId = traceId ?? newId.trace();
 	const url = new URL(machinePaths.workspaceArtifacts(workspaceId), serverUrl);
 	if (artifactIds !== undefined) {
 		url.searchParams.set("ids", artifactIds.join(","));
 	}
 	const response = await fetchImpl(url, {
 		method: "GET",
-		headers: machineHeaders(token),
+		headers: machineHeaders(token, activeTraceId),
 		redirect: "error",
 		signal,
 	});
@@ -985,6 +1070,7 @@ export const fetchLatestArtifacts = async ({
 		throw new WorkspaceSyncHttpError(
 			`Failed to fetch workspace artifacts (HTTP ${response.status}).`,
 			response.status,
+			responseTraceId(response, activeTraceId),
 		);
 	}
 	return JobArtifactList.parse(await response.json()).artifacts;
@@ -999,6 +1085,7 @@ export const publishOutboxArtifacts = async ({
 	syncId,
 	idempotencyKeys,
 	executionWs,
+	traceId,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -1010,9 +1097,11 @@ export const publishOutboxArtifacts = async ({
 	syncId?: WorkspaceSyncId;
 	idempotencyKeys?: Map<string, string>;
 	executionWs: ExecutionWorkspace;
+	traceId?: TraceId;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<RoomArtifact[]> => {
+	const activeTraceId = traceId ?? newId.trace();
 	const scannedOutbox = scanOutboxFilesChecked(executionWs.outboxPath);
 	if (scannedOutbox.truncated !== null) {
 		throw new WorkspaceScanLimitError(scannedOutbox.truncated);
@@ -1046,7 +1135,7 @@ export const publishOutboxArtifacts = async ({
 			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
 			{
 				method: "POST",
-				headers: machineHeaders(token, {
+				headers: machineHeaders(token, activeTraceId, {
 					"content-type": file.mediaType,
 					[artifactNameHeader]: encodeURIComponent(file.path),
 					[machineIdempotencyKeyHeader]: idempotencyKey,
@@ -1065,6 +1154,7 @@ export const publishOutboxArtifacts = async ({
 			throw new WorkspaceSyncHttpError(
 				`Failed to publish outbox artifact "${file.path}" (HTTP ${response.status}).`,
 				response.status,
+				responseTraceId(response, activeTraceId),
 			);
 		}
 		const parsed = PublishedWorkspaceArtifact.parse(await response.json());
@@ -1086,6 +1176,7 @@ const completeSync = async ({
 	token,
 	task,
 	body,
+	traceId,
 	signal,
 	fetchImpl,
 }: {
@@ -1093,6 +1184,7 @@ const completeSync = async ({
 	token: MachineToken;
 	task: MachineSyncTask;
 	body: CompleteWorkspaceSyncRequest;
+	traceId: TraceId;
 	signal?: AbortSignal;
 	fetchImpl: typeof fetch;
 }) => {
@@ -1100,7 +1192,7 @@ const completeSync = async ({
 		new URL(machinePaths.completeWorkspaceSync(task.syncId), serverUrl),
 		{
 			method: "POST",
-			headers: machineHeaders(token, {
+			headers: machineHeaders(token, traceId, {
 				"content-type": "application/json",
 			}),
 			body: JSON.stringify(body),
@@ -1113,6 +1205,7 @@ const completeSync = async ({
 		throw new WorkspaceSyncHttpError(
 			`Failed to complete workspace sync ${task.syncId} (HTTP ${response.status}).`,
 			response.status,
+			responseTraceId(response, traceId),
 		);
 	}
 };
@@ -1123,6 +1216,8 @@ export const executeSyncTask = async ({
 	task,
 	workspacesRoot,
 	mounts,
+	traceId,
+	diagnostics,
 	signal,
 	fetch: fetchImpl = fetch,
 }: {
@@ -1131,11 +1226,14 @@ export const executeSyncTask = async ({
 	task: MachineSyncTask;
 	workspacesRoot: string;
 	mounts: readonly DeclaredMount[];
+	traceId?: TraceId;
+	diagnostics?: MachineDiagnostics;
 	signal?: AbortSignal;
 	fetch?: typeof fetch;
 }): Promise<
 	{ ok: true; remoteRevision?: number } | { ok: false; error: string }
 > => {
+	const activeTraceId = traceId ?? newId.trace();
 	try {
 		const resolved = resolveExecutionWorkspace({
 			workspaceId: task.workspaceId,
@@ -1144,7 +1242,7 @@ export const executeSyncTask = async ({
 			mounts,
 		});
 		if (!resolved.ok) {
-			throw new Error(resolved.detail);
+			throw new WorkspaceMountUnavailableError(resolved.detail);
 		}
 		const executionWs = resolved.workspace;
 		if (
@@ -1164,6 +1262,7 @@ export const executeSyncTask = async ({
 					token,
 					workspaceId: task.workspaceId,
 					executionWs,
+					traceId: activeTraceId,
 					signal,
 					fetch: fetchImpl,
 				});
@@ -1175,6 +1274,7 @@ export const executeSyncTask = async ({
 							serverUrl,
 							token,
 							workspaceId: task.workspaceId,
+							traceId: activeTraceId,
 							signal,
 							fetch: fetchImpl,
 						})
@@ -1185,6 +1285,7 @@ export const executeSyncTask = async ({
 				workspaceId: task.workspaceId,
 				artifacts: artifactsToStage,
 				executionWs,
+				traceId: activeTraceId,
 				signal,
 				fetch: fetchImpl,
 			});
@@ -1197,6 +1298,7 @@ export const executeSyncTask = async ({
 				workspaceId: task.workspaceId,
 				syncId: task.syncId,
 				executionWs,
+				traceId: activeTraceId,
 				signal,
 				fetch: fetchImpl,
 			});
@@ -1207,6 +1309,7 @@ export const executeSyncTask = async ({
 					workspaceId: task.workspaceId,
 					executionWs,
 					expectedRevision: remoteRevision ?? task.remoteRevision,
+					traceId: activeTraceId,
 					signal,
 					fetch: fetchImpl,
 				});
@@ -1222,14 +1325,33 @@ export const executeSyncTask = async ({
 				ok: true,
 				...(remoteRevision === undefined ? {} : { remoteRevision }),
 			},
+			traceId: activeTraceId,
 			signal,
 			fetchImpl,
+		});
+		diagnostics?.recordWorkspaceSync({
+			workspaceId: task.workspaceId,
+			syncId: task.syncId,
+			status: "ok",
+			traceId: activeTraceId,
 		});
 		return {
 			ok: true,
 			...(remoteRevision === undefined ? {} : { remoteRevision }),
 		};
 	} catch (error) {
+		const classified = classifyMachineSyncError(error);
+		const resolvedTraceId = classified.traceId ?? activeTraceId;
+		diagnostics?.recordWorkspaceSync({
+			workspaceId: task.workspaceId,
+			syncId: task.syncId,
+			status: "failed",
+			...(classified.httpStatus === undefined
+				? {}
+				: { httpStatus: classified.httpStatus }),
+			errorCode: classified.errorCode,
+			traceId: resolvedTraceId,
+		});
 		const raw = error instanceof Error ? error.message : String(error);
 		const message = raw.trim().slice(0, 400) || "Workspace sync failed.";
 		if (!signal?.aborted) {
@@ -1238,6 +1360,7 @@ export const executeSyncTask = async ({
 				token,
 				task,
 				body: { ok: false, error: message },
+				traceId: resolvedTraceId,
 				signal,
 				fetchImpl,
 			}).catch(() => {});

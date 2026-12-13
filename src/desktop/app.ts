@@ -1,16 +1,20 @@
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { fileURLToPath } from "node:url";
+import {
+	app,
+	BrowserWindow,
+	clipboard,
+	dialog,
+	ipcMain,
+	Menu,
+	session,
+	shell,
+} from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
 import { namesOfThisComputer, startLocal } from "../local/start.ts";
 import { linkLocalMachine } from "../machine/link.ts";
-import { createLogger, type Logger } from "../runtime/log.ts";
+import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
 import { DatabaseInUseError } from "../server/store.ts";
@@ -23,6 +27,11 @@ import {
 	rememberedChoice,
 	startupChoice,
 } from "./data-choice.ts";
+import {
+	createDesktopDiagnostics,
+	createRotatingFileLogger,
+	type DesktopDiagnostics,
+} from "./diagnostics.ts";
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
@@ -47,13 +56,15 @@ import {
 } from "./startup-perf.ts";
 import { createDesktopUpdater, type DesktopUpdateOptions } from "./updater.ts";
 
-const fileLogger = (path: string): Logger =>
-	createLogger((line) => {
-		process.stderr.write(`${line}\n`);
-		try {
-			appendFileSync(path, `${line}\n`);
-		} catch {}
-	});
+const preloadScript = fileURLToPath(new URL("./preload.cjs", import.meta.url));
+
+const safeAppVersion = () => {
+	try {
+		return app.getVersion();
+	} catch {
+		return "0.0.0";
+	}
+};
 
 const pathEntries = () =>
 	(process.env.PATH ?? "").split(":").filter(Boolean).length;
@@ -148,6 +159,7 @@ const openWindow = (
 	// The data on show can change, and with it the server's origin.
 	currentOrigin: () => string,
 	partition: string,
+	desktopDiag: DesktopDiagnostics,
 	startupPerf?: StartupPerf,
 ) => {
 	denyPermissions(session.fromPartition(partition));
@@ -165,6 +177,7 @@ const openWindow = (
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
+			preload: preloadScript,
 		},
 	});
 	startupPerf?.mark("window_created");
@@ -187,6 +200,24 @@ const openWindow = (
 	win.webContents.on("did-change-theme-color", (_event, color) => {
 		if (color !== null) win.setBackgroundColor(color);
 	});
+	win.webContents.on("render-process-gone", (_event, details) => {
+		const info = { reason: details.reason, exitCode: details.exitCode };
+		log.error("desktop.render_process_gone", info);
+		desktopDiag.recordAlert(
+			"desktop.render_process_gone",
+			"render_process_gone",
+			info,
+		);
+	});
+	win.webContents.on(
+		"did-fail-load",
+		(_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+			if (errorCode === -3) return;
+			const info = { errorCode, errorDescription, validatedURL, isMainFrame };
+			log.error("desktop.did_fail_load", info);
+			desktopDiag.recordAlert("desktop.did_fail_load", "did_fail_load", info);
+		},
+	);
 	let readyToShowFired = false;
 	let interactiveDone = false;
 	let quitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -291,19 +322,81 @@ const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
 		: dialog.showMessageBox(options);
 };
 
+const reportDesktopFailure = (
+	desktopDiag: DesktopDiagnostics,
+	title: string,
+	error: unknown,
+) =>
+	desktopDiag.reportBootFailure({
+		title,
+		detail: describeStartFailure(error),
+		error,
+		code:
+			error instanceof DatabaseInUseError ? "database_in_use" : "boot_failed",
+		appReady: app.isReady(),
+		dialog: {
+			showErrorBox: (t, content) => dialog.showErrorBox(t, content),
+			showMessageBox: showWindowMessageBox,
+		},
+		clipboard,
+	});
+
 const startDesktop = async (
 	{ runners, probe, show, update }: DesktopOptions,
 	startupPerf: StartupPerf,
+	desktopDiag: DesktopDiagnostics,
 ) => {
 	// A startup dialog can be the only window. Without this, closing it quits
 	// the app before this computer's own window exists.
 	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
+	const logPath = join(userData, "logs", "pupa.log");
+	desktopDiag.setUserData(userData);
+	desktopDiag.setLogPath(logPath);
 	mkdirSync(join(userData, "logs"), { recursive: true });
-	const log = fileLogger(join(userData, "logs", "pupa.log"));
+	const log = createRotatingFileLogger(logPath);
+	app.on("child-process-gone", (_event, details) => {
+		const info = {
+			type: details.type,
+			reason: details.reason,
+			exitCode: details.exitCode,
+		};
+		log.error("desktop.child_process_gone", {
+			...info,
+			serviceName: details.serviceName,
+		});
+		desktopDiag.recordAlert("desktop.child_process_gone", "boot_failed", info);
+	});
+	process.on("unhandledRejection", (reason) => {
+		log.error("desktop.unhandled_rejection", { error: reason });
+		desktopDiag.recordAlert("desktop.unhandled_rejection", "boot_failed", {
+			error: reason,
+		});
+	});
+	let handlingUncaughtException = false;
+	process.on("uncaughtException", (error) => {
+		if (handlingUncaughtException) return;
+		handlingUncaughtException = true;
+		try {
+			log.error("desktop.uncaught_exception", { error });
+		} catch {}
+		try {
+			desktopDiag.recordUncaughtException(error);
+		} catch {}
+		app.exit(1);
+	});
+	let activeOrigin = (): string | undefined => undefined;
+	desktopDiag.registerDesktopDiagIpc(ipcMain, clipboard, () => activeOrigin());
 	startupPerf.mark("shell_env_start");
 	const shellEnvMode = await loadShellEnvironment(log);
 	startupPerf.setShellEnvMode(shellEnvMode);
+	desktopDiag.setShellEnvMode(shellEnvMode);
+	desktopDiag.setPathEntries(pathEntries());
+	if (shellEnvMode === "failed") {
+		desktopDiag.recordAlert("desktop.shell_env_failed", "shell_env_failed", {
+			pathEntries: pathEntries(),
+		});
+	}
 	startupPerf.mark("shell_env_done");
 	const local = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
@@ -428,9 +521,9 @@ const startDesktop = async (
 	const open = (choice: OpenChoice) => {
 		const initial = !sessionReady;
 		if (initial) {
-			startupPerf.setMode(
-				choice.data === "server" ? "server" : "this-computer",
-			);
+			const nextMode = choice.data === "server" ? "server" : "this-computer";
+			startupPerf.setMode(nextMode);
+			desktopDiag.setMode(nextMode);
 			startupPerf.mark("open_data_start");
 		}
 		noteUnencrypted(choice);
@@ -495,6 +588,13 @@ const startDesktop = async (
 			})
 			.catch((error: unknown) => {
 				log.error("desktop.start_failed", { data: choice.data, error });
+				desktopDiag.recordAlert(
+					"desktop.start_failed",
+					error instanceof DatabaseInUseError
+						? "database_in_use"
+						: "boot_failed",
+					{ data: choice.data, error },
+				);
 				throw error;
 			});
 	};
@@ -570,6 +670,10 @@ const startDesktop = async (
 	sessionReady = true;
 
 	const currentOrigin = () => new URL(running.url).origin;
+	activeOrigin = currentOrigin;
+	desktopDiag.setMode(
+		running.choice.data === "server" ? "server" : "this-computer",
+	);
 
 	const showMenu = () =>
 		Menu.setApplicationMenu(
@@ -587,6 +691,7 @@ const startDesktop = async (
 					void switchTo({ data: "this-computer" });
 				},
 				changeServer: () => void useServer(true),
+				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
 				...(updater === undefined
 					? {}
 					: {
@@ -611,13 +716,16 @@ const startDesktop = async (
 			const next = await open(choice);
 			const previous = running;
 			running = next;
+			desktopDiag.setMode(
+				next.choice.data === "server" ? "server" : "this-computer",
+			);
 			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
 			rememberChoice(choiceFile, storedChoice(next.choice, keptServerUrl));
 			log.info("desktop.data_opened", { data: next.choice.data });
 			present();
 			await previous.close();
 		} catch (error) {
-			dialog.showErrorBox("没能打开这份数据", describeStartFailure(error));
+			await reportDesktopFailure(desktopDiag, "没能打开这份数据", error);
 		} finally {
 			switching = false;
 			showMenu();
@@ -668,6 +776,7 @@ const startDesktop = async (
 			log,
 			currentOrigin,
 			partition,
+			desktopDiag,
 			perfForWindow,
 		);
 		for (const win of BrowserWindow.getAllWindows()) {
@@ -696,17 +805,26 @@ export const runDesktop = async (options: DesktopOptions) => {
 	const startupPerf = createStartupPerf({
 		spawnEpochMs: parseSpawnEpoch(process.env.PUPA_BENCH_SPAWN_MS),
 	});
+	const desktopDiag = createDesktopDiagnostics({
+		appVersion: safeAppVersion(),
+		isPackaged: app.isPackaged,
+		pathEntries: pathEntries(),
+		startupPerf,
+	});
 	startupPerf.mark("entry");
 	app.setName(desktopIdentity.productName);
+	try {
+		desktopDiag.setUserData(app.getPath("userData"));
+	} catch {}
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 		return;
 	}
 	startupPerf.mark("single_instance_lock");
 	try {
-		await startDesktop(options, startupPerf);
+		await startDesktop(options, startupPerf, desktopDiag);
 	} catch (error) {
-		dialog.showErrorBox("Pupa 无法启动", describeStartFailure(error));
+		await reportDesktopFailure(desktopDiag, "Pupa 无法启动", error);
 		app.exit(1);
 	}
 };

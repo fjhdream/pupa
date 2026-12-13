@@ -1,13 +1,17 @@
+import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
 import { ApiError, type ApiErrorCode } from "@pupa/contract/errors.ts";
-import type {
-	ArtifactId,
-	DeliveryId,
-	ImageId,
-	MachineId,
-	OrgId,
-	RunId,
-	UserId,
-	WorkspaceId,
+import {
+	type ArtifactId,
+	type DeliveryId,
+	type ImageId,
+	type MachineId,
+	newId,
+	type OrgId,
+	RequestId,
+	type RunId,
+	TraceId,
+	type UserId,
+	type WorkspaceId,
 } from "@pupa/contract/ids.ts";
 import {
 	ImageMediaType,
@@ -22,7 +26,12 @@ import {
 	type ParamsOf,
 	type ReplyOf,
 } from "@pupa/contract/route.ts";
-import { contractHeader, contractVersion } from "@pupa/contract/version.ts";
+import {
+	contractHeader,
+	contractVersion,
+	requestIdHeader,
+	traceIdHeader,
+} from "@pupa/contract/version.ts";
 import { type InviteToken, webApi } from "@pupa/contract/web-api.ts";
 import {
 	artifactNameHeader,
@@ -31,17 +40,28 @@ import {
 	type SyncMode,
 } from "@pupa/contract/workspaces.ts";
 import { z } from "zod";
+import {
+	buildHttpFault,
+	type ClientError,
+	type ClientErrorMeta,
+	causalFromClientError,
+	recordClientError,
+} from "./diagnostics/http.ts";
+import {
+	getDiagnosticAccountEpoch,
+	webDiagnostics,
+} from "./diagnostics/hub.ts";
+
+export { type ClientError, type ClientErrorMeta, causalFromClientError };
 
 const UnknownApiError = z.object({
-	error: z.object({ code: z.string(), message: z.string().min(1) }),
+	error: z.object({
+		code: z.string(),
+		message: z.string().min(1),
+		traceId: TraceId.optional(),
+		requestId: RequestId.optional(),
+	}),
 });
-
-export type ClientError =
-	| { kind: "api"; code: ApiErrorCode; message: string }
-	| { kind: "network" }
-	// A newer server answered with an error code this page does not know.
-	| { kind: "unrecognized"; message: string }
-	| { kind: "unexpected"; status: number };
 
 export type Result<T> =
 	| { ok: true; value: T }
@@ -72,11 +92,31 @@ const readBody = async (response: Response): Promise<unknown> => {
 
 const versioned = { [contractHeader]: String(contractVersion.web) };
 
+const tracedHeaders = (
+	traceId: TraceId,
+	extra?: Record<string, string>,
+): Record<string, string> => ({
+	...versioned,
+	[traceIdHeader]: traceId,
+	...extra,
+});
+
+const parseHeaderId = <T>(
+	schema: {
+		safeParse: (
+			input: unknown,
+		) => { success: true; data: T } | { success: false };
+	},
+	value: string | null,
+): T | undefined => {
+	if (value === null || value === "") return undefined;
+	const parsed = schema.safeParse(value.trim());
+	return parsed.success ? parsed.data : undefined;
+};
+
 const outdatedListeners = new Set<() => void>();
 let outdated = false;
 
-// The server answers client_outdated once it no longer serves this page's
-// contract version. The page then asks to be refreshed.
 export const onOutdated = (listener: () => void) => {
 	outdatedListeners.add(listener);
 	return () => {
@@ -92,47 +132,156 @@ const announceOutdated = () => {
 	for (const listener of outdatedListeners) listener();
 };
 
+const parseResponse = async <T>(
+	response: Response,
+	schema: z.ZodType<T>,
+	route: string,
+	method: string,
+	fallbackTraceId: TraceId,
+	stage?: string,
+	epoch?: number,
+): Promise<Result<T>> => {
+	const headerTraceId = parseHeaderId(
+		TraceId,
+		response.headers.get(traceIdHeader),
+	);
+	const headerRequestId = parseHeaderId(
+		RequestId,
+		response.headers.get(requestIdHeader),
+	);
+	const serverTiming = response.headers.get("server-timing") ?? undefined;
+	const baseMeta: ClientErrorMeta = {
+		httpStatus: response.status,
+		route,
+		method,
+		...(serverTiming !== undefined && serverTiming !== ""
+			? { serverTiming }
+			: {}),
+		...(stage !== undefined ? { stage } : {}),
+	};
+	const payload = await readBody(response).catch(() => undefined);
+	if (response.ok) {
+		const parsed = schema.safeParse(payload);
+		if (parsed.success) return { ok: true, value: parsed.data };
+		const error: ClientError = {
+			kind: "unexpected",
+			status: response.status,
+			...baseMeta,
+			traceId: headerTraceId ?? fallbackTraceId,
+			...(headerRequestId !== undefined ? { requestId: headerRequestId } : {}),
+		};
+		recordClientError(error, { schemaMismatch: true }, epoch);
+		return { ok: false, error };
+	}
+	const failure = ApiError.safeParse(payload);
+	if (!failure.success) {
+		const other = UnknownApiError.safeParse(payload);
+		if (other.success) {
+			const traceId =
+				headerTraceId ?? other.data.error.traceId ?? fallbackTraceId;
+			const requestId = headerRequestId ?? other.data.error.requestId;
+			const error: ClientError = {
+				kind: "unrecognized",
+				message: other.data.error.message,
+				...baseMeta,
+				rawCode: other.data.error.code,
+				traceId,
+				...(requestId !== undefined ? { requestId } : {}),
+			};
+			recordClientError(error, undefined, epoch);
+			return { ok: false, error };
+		}
+		const error: ClientError = {
+			kind: "unexpected",
+			status: response.status,
+			...baseMeta,
+			traceId: headerTraceId ?? fallbackTraceId,
+			...(headerRequestId !== undefined ? { requestId: headerRequestId } : {}),
+		};
+		recordClientError(error, undefined, epoch);
+		return { ok: false, error };
+	}
+	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
+	if (failure.data.error.code === "client_outdated") announceOutdated();
+	const traceId =
+		headerTraceId ?? failure.data.error.traceId ?? fallbackTraceId;
+	const requestId = headerRequestId ?? failure.data.error.requestId;
+	const error: ClientError = {
+		kind: "api",
+		code: failure.data.error.code,
+		message: failure.data.error.message,
+		...baseMeta,
+		traceId,
+		...(requestId !== undefined ? { requestId } : {}),
+	};
+	recordClientError(error, undefined, epoch);
+	return { ok: false, error };
+};
+
+const networkFailure = (
+	cause: unknown,
+	traceId: TraceId,
+	route: string,
+	method: string,
+	stage?: string,
+	signal?: AbortSignal,
+	epoch?: number,
+): Result<never> => {
+	const error: ClientError = {
+		kind: "network",
+		cause,
+		traceId,
+		route,
+		method,
+		...(stage !== undefined ? { stage } : {}),
+	};
+	if (!signal?.aborted) recordClientError(error, undefined, epoch);
+	return { ok: false, error };
+};
+
 const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
 	write?: { method: "POST" | "PUT" | "DELETE"; body?: unknown },
 ): Promise<Result<T>> => {
+	const method = write?.method ?? "GET";
+	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
 	let response: Response;
 	try {
 		response = await fetch(
 			path,
 			write === undefined
-				? { headers: versioned }
+				? { headers: tracedHeaders(traceId) }
 				: {
 						method: write.method,
-						headers: { ...versioned, "content-type": "application/json" },
+						headers: tracedHeaders(traceId, {
+							"content-type": "application/json",
+						}),
 						body:
 							write.body === undefined ? undefined : JSON.stringify(write.body),
 					},
 		);
-	} catch {
-		return { ok: false, error: { kind: "network" } };
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			traceId,
+			path,
+			method,
+			undefined,
+			undefined,
+			epoch,
+		);
 	}
-	const payload = await readBody(response).catch(() => undefined);
-	if (response.ok) {
-		const parsed = schema.safeParse(payload);
-		return parsed.success
-			? { ok: true, value: parsed.data }
-			: { ok: false, error: { kind: "unexpected", status: response.status } };
-	}
-	const failure = ApiError.safeParse(payload);
-	if (!failure.success) {
-		const other = UnknownApiError.safeParse(payload);
-		return {
-			ok: false,
-			error: other.success
-				? { kind: "unrecognized", message: other.data.error.message }
-				: { kind: "unexpected", status: response.status },
-		};
-	}
-	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
-	if (failure.data.error.code === "client_outdated") announceOutdated();
-	return { ok: false, error: { kind: "api", ...failure.data.error } };
+	return parseResponse(
+		response,
+		schema,
+		path,
+		method,
+		traceId,
+		undefined,
+		epoch,
+	);
 };
 
 type Input<R extends AnyRoute> = {
@@ -140,9 +289,6 @@ type Input<R extends AnyRoute> = {
 	body?: BodyOf<R>;
 };
 
-// Calls one route from the contract's table and reads the reply with the
-// table's schema. A POST without a body schema still sends {} as JSON,
-// because the server takes API writes only as application/json.
 const call = <R extends AnyRoute>(
 	route: R,
 	input: Input<R> = {},
@@ -162,42 +308,41 @@ const legacyUploadImage = async (
 	id: DeliveryId,
 	file: File,
 	signal?: AbortSignal,
+	traceId: TraceId = newId.trace(),
+	epoch: number = getDiagnosticAccountEpoch(),
 ): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
+	const route = fillPattern(webApi.uploadImage.pattern, { id });
 	let response: Response;
 	try {
-		response = await fetch(fillPattern(webApi.uploadImage.pattern, { id }), {
+		response = await fetch(route, {
 			method: "POST",
-			headers: {
-				...versioned,
+			headers: tracedHeaders(traceId, {
 				"content-type": file.type,
 				[imageNameHeader]: encodeURIComponent(file.name),
-			},
+			}),
 			body: file,
 			signal,
 		});
-	} catch {
-		return { ok: false, error: { kind: "network" } };
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			traceId,
+			route,
+			"POST",
+			"legacy_upload",
+			signal,
+			epoch,
+		);
 	}
-	const payload = await readBody(response).catch(() => undefined);
-	if (response.ok) {
-		const parsed = webApi.uploadImage.reply.safeParse(payload);
-		return parsed.success
-			? { ok: true, value: parsed.data }
-			: { ok: false, error: { kind: "unexpected", status: response.status } };
-	}
-	const failure = ApiError.safeParse(payload);
-	if (!failure.success) {
-		const other = UnknownApiError.safeParse(payload);
-		return {
-			ok: false,
-			error: other.success
-				? { kind: "unrecognized", message: other.data.error.message }
-				: { kind: "unexpected", status: response.status },
-		};
-	}
-	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
-	if (failure.data.error.code === "client_outdated") announceOutdated();
-	return { ok: false, error: { kind: "api", ...failure.data.error } };
+	return parseResponse(
+		response,
+		webApi.uploadImage.reply,
+		route,
+		"POST",
+		traceId,
+		"legacy_upload",
+		epoch,
+	);
 };
 
 const uploadImage = async (
@@ -209,54 +354,49 @@ const uploadImage = async (
 	const mediaType = ImageMediaType.safeParse(
 		file.type.split(";")[0]?.trim().toLowerCase(),
 	);
-	if (!mediaType.success) {
+	const badImage =
+		!mediaType.success || file.size <= 0
+			? imageSentences.type(name)
+			: file.size > imageLimits.maxBytes
+				? imageSentences.size(name)
+				: undefined;
+	if (badImage !== undefined) {
 		return {
 			ok: false,
 			error: {
 				kind: "api",
 				code: "invalid_request",
-				message: imageSentences.type(name),
-			},
-		};
-	}
-	if (file.size > imageLimits.maxBytes) {
-		return {
-			ok: false,
-			error: {
-				kind: "api",
-				code: "invalid_request",
-				message: imageSentences.size(name),
-			},
-		};
-	}
-	if (file.size <= 0) {
-		return {
-			ok: false,
-			error: {
-				kind: "api",
-				code: "invalid_request",
-				message: imageSentences.type(name),
+				message: badImage,
+				httpStatus: 400,
 			},
 		};
 	}
 
+	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
+	const createRoute = fillPattern(webApi.createImageUpload.pattern, { id });
 	let createResponse: Response;
 	try {
-		createResponse = await fetch(
-			fillPattern(webApi.createImageUpload.pattern, { id }),
-			{
-				method: "POST",
-				headers: { ...versioned, "content-type": "application/json" },
-				body: JSON.stringify({
-					name,
-					mediaType: mediaType.data,
-					bytes: file.size,
-				}),
-				signal,
-			},
+		createResponse = await fetch(createRoute, {
+			method: "POST",
+			headers: tracedHeaders(traceId, { "content-type": "application/json" }),
+			body: JSON.stringify({
+				name,
+				mediaType: mediaType.data,
+				bytes: file.size,
+			}),
+			signal,
+		});
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			traceId,
+			createRoute,
+			"POST",
+			"claim_create",
+			signal,
+			epoch,
 		);
-	} catch {
-		return { ok: false, error: { kind: "network" } };
 	}
 
 	if (createResponse.status === 404) {
@@ -267,108 +407,157 @@ const uploadImage = async (
 			apiErr.data.error.code === "not_found" &&
 			apiErr.data.error.message.includes(webApi.createImageUpload.method)
 		) {
-			return legacyUploadImage(id, file, signal);
+			if (epoch === getDiagnosticAccountEpoch()) {
+				webDiagnostics.recordEvent({
+					level: "info",
+					domain: "images",
+					event: "upload.legacy_fallback",
+					traceId,
+					fields: { stage: "claim_create", deliveryId: id },
+				});
+			}
+			return legacyUploadImage(id, file, signal, traceId, epoch);
 		}
-		return {
-			ok: false,
-			error: apiErr.success
-				? { kind: "api", ...apiErr.data.error }
-				: { kind: "unexpected", status: 404 },
-		};
+		const headerTraceId = parseHeaderId(
+			TraceId,
+			createResponse.headers.get(traceIdHeader),
+		);
+		const error: ClientError = apiErr.success
+			? {
+					kind: "api",
+					code: apiErr.data.error.code,
+					message: apiErr.data.error.message,
+					httpStatus: 404,
+					route: createRoute,
+					method: "POST",
+					stage: "claim_create",
+					traceId: headerTraceId ?? apiErr.data.error.traceId ?? traceId,
+				}
+			: {
+					kind: "unexpected",
+					status: 404,
+					httpStatus: 404,
+					route: createRoute,
+					method: "POST",
+					stage: "claim_create",
+					traceId: headerTraceId ?? traceId,
+				};
+		recordClientError(error, undefined, epoch);
+		return { ok: false, error };
 	}
 
-	const createdPayload = await readBody(createResponse).catch(() => undefined);
-	if (!createResponse.ok) {
-		const failure = ApiError.safeParse(createdPayload);
-		if (!failure.success) {
-			const other = UnknownApiError.safeParse(createdPayload);
-			return {
-				ok: false,
-				error: other.success
-					? { kind: "unrecognized", message: other.data.error.message }
-					: { kind: "unexpected", status: createResponse.status },
-			};
-		}
-		if (failure.data.error.code === "unauthenticated") announceSessionChanged();
-		if (failure.data.error.code === "client_outdated") announceOutdated();
-		return { ok: false, error: { kind: "api", ...failure.data.error } };
-	}
+	const created = await parseResponse(
+		createResponse,
+		webApi.createImageUpload.reply,
+		createRoute,
+		"POST",
+		traceId,
+		"claim_create",
+		epoch,
+	);
+	if (!created.ok) return created;
 
-	const created = webApi.createImageUpload.reply.safeParse(createdPayload);
-	if (!created.success) {
-		return {
-			ok: false,
-			error: { kind: "unexpected", status: createResponse.status },
-		};
-	}
+	const claimTraceId =
+		parseHeaderId(TraceId, createResponse.headers.get(traceIdHeader)) ??
+		traceId;
 
 	let transferResponse: Response;
 	try {
-		transferResponse = await fetch(created.data.upload.url, {
-			method: created.data.upload.method,
-			headers: created.data.upload.headers,
+		transferResponse = await fetch(created.value.upload.url, {
+			method: created.value.upload.method,
+			headers: created.value.upload.headers,
 			body: file,
 			signal,
 		});
 		await transferResponse.body?.cancel();
-	} catch {
-		if (!signal?.aborted && /^https?:\/\//i.test(created.data.upload.url)) {
+	} catch (cause) {
+		if (!signal?.aborted && /^https?:\/\//i.test(created.value.upload.url)) {
+			if (epoch === getDiagnosticAccountEpoch()) {
+				webDiagnostics.recordEvent({
+					level: "warn",
+					domain: "images",
+					event: "upload.direct_put_fallback",
+					traceId: claimTraceId,
+					fields: {
+						stage: "direct_put",
+						deliveryId: id,
+						imageId: created.value.image.id,
+						error: cause,
+					},
+				});
+			}
 			void call(webApi.deleteImage, {
-				params: { id, imageId: created.data.image.id },
+				params: { id, imageId: created.value.image.id },
 			});
-			return legacyUploadImage(id, file, signal);
+			return legacyUploadImage(id, file, signal, claimTraceId, epoch);
 		}
-		return { ok: false, error: { kind: "network" } };
+		return networkFailure(
+			cause,
+			claimTraceId,
+			"direct-upload",
+			created.value.upload.method,
+			"direct_put",
+			signal,
+			epoch,
+		);
 	}
 	if (!transferResponse.ok) {
-		return {
-			ok: false,
-			error: { kind: "unexpected", status: transferResponse.status },
+		const amzRequestId =
+			transferResponse.headers.get("x-amz-request-id") ?? undefined;
+		const error: ClientError = {
+			kind: "unexpected",
+			status: transferResponse.status,
+			httpStatus: transferResponse.status,
+			traceId: claimTraceId,
+			route: "direct-upload",
+			method: created.value.upload.method,
+			stage: "direct_put",
 		};
+		recordClientError(
+			error,
+			{
+				imageId: created.value.image.id,
+				...(amzRequestId !== undefined ? { amzRequestId } : {}),
+			},
+			epoch,
+		);
+		return { ok: false, error };
 	}
 
+	const completeRoute = fillPattern(webApi.completeImageUpload.pattern, {
+		id,
+		imageId: created.value.image.id,
+	});
 	let completeResponse: Response;
 	try {
-		completeResponse = await fetch(
-			fillPattern(webApi.completeImageUpload.pattern, {
-				id,
-				imageId: created.data.image.id,
+		completeResponse = await fetch(completeRoute, {
+			method: "POST",
+			headers: tracedHeaders(claimTraceId, {
+				"content-type": "application/json",
 			}),
-			{
-				method: "POST",
-				headers: { ...versioned, "content-type": "application/json" },
-				body: "{}",
-				signal,
-			},
+			body: "{}",
+			signal,
+		});
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			claimTraceId,
+			completeRoute,
+			"POST",
+			"claim_complete",
+			signal,
+			epoch,
 		);
-	} catch {
-		return { ok: false, error: { kind: "network" } };
 	}
-	const completePayload = await readBody(completeResponse).catch(
-		() => undefined,
+	return parseResponse(
+		completeResponse,
+		webApi.completeImageUpload.reply,
+		completeRoute,
+		"POST",
+		claimTraceId,
+		"claim_complete",
+		epoch,
 	);
-	if (completeResponse.ok) {
-		const parsed = webApi.completeImageUpload.reply.safeParse(completePayload);
-		return parsed.success
-			? { ok: true, value: parsed.data }
-			: {
-					ok: false,
-					error: { kind: "unexpected", status: completeResponse.status },
-				};
-	}
-	const failure = ApiError.safeParse(completePayload);
-	if (!failure.success) {
-		const other = UnknownApiError.safeParse(completePayload);
-		return {
-			ok: false,
-			error: other.success
-				? { kind: "unrecognized", message: other.data.error.message }
-				: { kind: "unexpected", status: completeResponse.status },
-		};
-	}
-	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
-	if (failure.data.error.code === "client_outdated") announceOutdated();
-	return { ok: false, error: { kind: "api", ...failure.data.error } };
 };
 
 const uploadArtifact = async (
@@ -377,46 +566,45 @@ const uploadArtifact = async (
 	summary?: string,
 	signal?: AbortSignal,
 ): Promise<Result<ReplyOf<typeof webApi.uploadArtifact>>> => {
-	const headers: Record<string, string> = {
-		...versioned,
+	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
+	const route = fillPattern(webApi.uploadArtifact.pattern, { id });
+	const headers: Record<string, string> = tracedHeaders(traceId, {
 		"content-type": file.type || "application/octet-stream",
 		[artifactNameHeader]: encodeURIComponent(file.name),
-	};
+	});
 	const trimmedSummary = summary?.trim();
 	if (trimmedSummary !== undefined && trimmedSummary !== "") {
 		headers[artifactSummaryHeader] = encodeURIComponent(trimmedSummary);
 	}
 	let response: Response;
 	try {
-		response = await fetch(fillPattern(webApi.uploadArtifact.pattern, { id }), {
+		response = await fetch(route, {
 			method: "POST",
 			headers,
 			body: file,
 			signal,
 		});
-	} catch {
-		return { ok: false, error: { kind: "network" } };
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			traceId,
+			route,
+			"POST",
+			undefined,
+			signal,
+			epoch,
+		);
 	}
-	const payload = await readBody(response).catch(() => undefined);
-	if (response.ok) {
-		const parsed = webApi.uploadArtifact.reply.safeParse(payload);
-		return parsed.success
-			? { ok: true, value: parsed.data }
-			: { ok: false, error: { kind: "unexpected", status: response.status } };
-	}
-	const failure = ApiError.safeParse(payload);
-	if (!failure.success) {
-		const other = UnknownApiError.safeParse(payload);
-		return {
-			ok: false,
-			error: other.success
-				? { kind: "unrecognized", message: other.data.error.message }
-				: { kind: "unexpected", status: response.status },
-		};
-	}
-	if (failure.data.error.code === "unauthenticated") announceSessionChanged();
-	if (failure.data.error.code === "client_outdated") announceOutdated();
-	return { ok: false, error: { kind: "api", ...failure.data.error } };
+	return parseResponse(
+		response,
+		webApi.uploadArtifact.reply,
+		route,
+		"POST",
+		traceId,
+		undefined,
+		epoch,
+	);
 };
 
 export const api = {
@@ -569,3 +757,15 @@ export const errorText = (error: ClientError): string => {
 
 export const isApiError = (error: ClientError, code: ApiErrorCode) =>
 	error.kind === "api" && error.code === code;
+
+export const faultFromClientError = (
+	error: ClientError,
+	context?: {
+		uiMessageShown?: string;
+		primarySlice?: "http" | "workspaces" | "images";
+	},
+): DiagnosticFault =>
+	buildHttpFault(error, {
+		uiMessageShown: context?.uiMessageShown ?? errorText(error),
+		primarySlice: context?.primarySlice,
+	});
