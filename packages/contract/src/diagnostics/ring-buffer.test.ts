@@ -187,6 +187,99 @@ test("latestSilentAlert skips ui-visible alerts and respects withinMs window", (
 	assert.equal(ring.latestSilentAlert(200_000)?.event, "reconnect_stalled");
 });
 
+test("collapsed alert updates latestSilentAlert, chronological snapshot, and eviction order", () => {
+	let clockMs = 0;
+	const ring = createDiagnosticRingBuffer({
+		alertCapacity: 2,
+		routineCapacity: 4,
+		rateWindowMs: 1_000,
+		now: () => clockMs,
+	});
+
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "alert_a",
+		fields: { visibility: "silent", step: 1 },
+	});
+	clockMs = 100;
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "alert_b",
+		fields: { visibility: "silent", step: 2 },
+	});
+	clockMs = 200;
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "alert_a",
+		fields: { visibility: "silent", step: 3 },
+	});
+
+	const latest = ring.latestSilentAlert();
+	assert.equal(latest?.event, "alert_a");
+	assert.equal(latest?.monoMs, 200);
+	assert.equal(latest?.repeatCount, 2);
+
+	const snapBeforeEvict = ring.snapshot();
+	assert.deepEqual(
+		snapBeforeEvict.map((ev) => [ev.event, ev.monoMs, ev.repeatCount]),
+		[
+			["alert_b", 100, undefined],
+			["alert_a", 200, 2],
+		],
+	);
+
+	clockMs = 300;
+	ring.record({
+		level: "error",
+		domain: "http",
+		event: "alert_c",
+		fields: { visibility: "ui-visible", step: 4 },
+	});
+
+	const snapAfterEvict = ring.snapshot();
+	assert.deepEqual(
+		snapAfterEvict.map((ev) => ev.event),
+		["alert_a", "alert_c"],
+	);
+	assert.equal(ring.latestSilentAlert()?.event, "alert_a");
+});
+
+test("latestSilentAlert selects greatest monoMs and breaks ties by newer record", () => {
+	const ring = createDiagnosticRingBuffer({
+		alertCapacity: 4,
+		rateWindowMs: 0,
+		now: () => 1_000,
+	});
+
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "later_timestamp",
+		monoMs: 900,
+		fields: { visibility: "silent" },
+	});
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "earlier_timestamp",
+		monoMs: 800,
+		fields: { visibility: "silent" },
+	});
+	assert.equal(ring.latestSilentAlert()?.event, "later_timestamp");
+
+	ring.record({
+		level: "warn",
+		domain: "sse",
+		event: "tie_winner",
+		monoMs: 900,
+		fields: { visibility: "silent" },
+	});
+	assert.equal(ring.latestSilentAlert()?.event, "tie_winner");
+});
+
 test("clear empties rings and resets counters while preserving capacity", () => {
 	const ring = createDiagnosticRingBuffer({
 		alertCapacity: 4,

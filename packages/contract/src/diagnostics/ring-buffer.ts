@@ -68,6 +68,7 @@ export const createDiagnosticRingBuffer = (
 				) {
 					collapsedByRateLimit += 1;
 					const traceId = input.traceId ?? prev.record.traceId;
+					prev.id = nextId++;
 					prev.record = {
 						at,
 						monoMs,
@@ -78,6 +79,13 @@ export const createDiagnosticRingBuffer = (
 						repeatCount: (prev.record.repeatCount ?? 1) + 1,
 						fields,
 					};
+					if (ring[ring.length - 1] !== prev) {
+						const idx = ring.indexOf(prev);
+						if (idx !== -1) {
+							ring.splice(idx, 1);
+							ring.push(prev);
+						}
+					}
 					return;
 				}
 			}
@@ -126,17 +134,20 @@ export const createDiagnosticRingBuffer = (
 
 		latestSilentAlert(withinMs = 300_000) {
 			const cur = now();
-			for (let i = alerts.length - 1; i >= 0; i -= 1) {
-				const rec = alerts[i]?.record;
+			let best: Entry | undefined;
+			for (const entry of alerts) {
+				const rec = entry.record;
 				if (
-					rec !== undefined &&
 					rec.fields.visibility !== "ui-visible" &&
-					cur - rec.monoMs <= withinMs
+					cur - rec.monoMs <= withinMs &&
+					(best === undefined ||
+						rec.monoMs > best.record.monoMs ||
+						(rec.monoMs === best.record.monoMs && entry.id > best.id))
 				) {
-					return rec;
+					best = entry;
 				}
 			}
-			return undefined;
+			return best?.record;
 		},
 
 		clear() {

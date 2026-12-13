@@ -359,6 +359,8 @@ test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each",
 	const vectors = [
 		`Bearer ${"A".repeat(65_536)}!`,
 		`{"authorization":"${"\\".repeat(32_768)}`,
+		`{"cookie":"${"a".repeat(65_536)}`,
+		`\\"cookie\\":\\"${'\\\\\\"'.repeat(16_384)}`,
 		`-----BEGIN PRIVATE KEY-----${"X".repeat(65_536)}`,
 		`postgres://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
 		`/Users/${"u".repeat(65_536)}`,
@@ -377,6 +379,54 @@ test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each",
 			`ReDoS vector #${i} (${vector.length} chars) took ${elapsedMs.toFixed(2)}ms`,
 		);
 	}
+});
+
+test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values scrub cleanly", () => {
+	assert.equal(
+		scrubText(JSON.stringify({ cookie: `sessionid=${"a".repeat(600)}` })),
+		'{"cookie":"[REDACTED]"}',
+	);
+	assert.equal(
+		scrubText(JSON.stringify({ cookie: `a"b\\c${"d".repeat(5000)}` })),
+		'{"cookie":"[REDACTED]"}',
+	);
+
+	const doubleSerialized = JSON.stringify(
+		JSON.stringify({ authorization: `Bearer ${"x".repeat(1200)}` }),
+	);
+	const scrubbedDouble = scrubText(doubleSerialized);
+	assert.equal(
+		JSON.parse(JSON.parse(scrubbedDouble) as string).authorization,
+		"[REDACTED]",
+	);
+	assert.ok(!scrubbedDouble.includes("x".repeat(10)));
+
+	const doubleWithEscapes = JSON.stringify(
+		JSON.stringify({ cookie: 'a"b\\c\\' }),
+	);
+	assert.deepEqual(
+		JSON.parse(JSON.parse(scrubText(doubleWithEscapes)) as string),
+		{ cookie: "[REDACTED]" },
+	);
+
+	assert.equal(
+		scrubText(
+			JSON.stringify({ name: "Cookie", value: `s=${"z".repeat(2000)}` }),
+		),
+		'{"name":"Cookie","value":"[REDACTED]"}',
+	);
+
+	const truncated = `{"cookie":"sessionid=${"a".repeat(2000)}`;
+	const scrubbedTruncated = scrubText(truncated);
+	assert.equal(scrubbedTruncated, '{"cookie":"[REDACTED]');
+	assert.ok(!scrubbedTruncated.includes("a".repeat(10)));
+
+	const truncatedDouble = JSON.stringify(
+		`{"cookie":"sessionid=${"a".repeat(2000)}`,
+	);
+	const scrubbedTruncatedDouble = scrubText(truncatedDouble);
+	assert.equal(JSON.parse(scrubbedTruncatedDouble), '{"cookie":"[REDACTED]');
+	assert.ok(!scrubbedTruncatedDouble.includes("a".repeat(10)));
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {

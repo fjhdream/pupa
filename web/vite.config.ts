@@ -63,11 +63,67 @@ const zodParseOnly = (): Plugin => ({
 	},
 });
 
+// react-markdown without rehype-raw or MDX never produces SVG, XML/XLink, or
+// MDX nodes. Dropping those unused branches in hast-util-to-jsx-runtime and
+// property-information lets Rolldown tree-shake svg/xlink/xml/xmlns tables and
+// MDX helpers out of dist/web.
+const hastHtmlOnly = (): Plugin => ({
+	name: "pupa-hast-html-only",
+	transform(code, id) {
+		const norm = id.replaceAll("\\", "/");
+		if (norm.endsWith("/hast-util-to-jsx-runtime/lib/index.js")) {
+			const withoutImport = code.replace(
+				"import {find, hastToReact, html, svg} from 'property-information'",
+				"import {find, hastToReact, html} from 'property-information'",
+			);
+			const withoutOption = withoutImport.replace(
+				"options.space === 'svg' ? svg : html",
+				"html",
+			);
+			const withoutAssign = withoutOption.replaceAll(
+				"schema = svg",
+				"schema = html",
+			);
+			const withoutMdx = withoutAssign.replace(
+				/if \(node\.type === 'mdxFlowExpression'[\s\S]*?return mdxEsm\(state, node\)\n\s*\}/,
+				"",
+			);
+			return withoutImport !== code &&
+				withoutOption !== withoutImport &&
+				withoutAssign !== withoutOption &&
+				withoutMdx !== withoutAssign
+				? withoutMdx
+				: null;
+		}
+		if (norm.endsWith("/property-information/index.js")) {
+			const withoutImports = code
+				.replace("import {svg as svgBase} from './lib/svg.js'\n", "")
+				.replace("import {xlink} from './lib/xlink.js'\n", "")
+				.replace("import {xmlns} from './lib/xmlns.js'\n", "")
+				.replace("import {xml} from './lib/xml.js'\n", "");
+			const withoutHtmlXml = withoutImports.replace(
+				"export const html = merge([aria, htmlBase, xlink, xmlns, xml], 'html')",
+				"export const html = merge([aria, htmlBase], 'html')",
+			);
+			const withoutSvg = withoutHtmlXml.replace(
+				"export const svg = merge([aria, svgBase, xlink, xmlns, xml], 'svg')",
+				"export const svg = html",
+			);
+			return withoutImports !== code &&
+				withoutHtmlXml !== withoutImports &&
+				withoutSvg !== withoutHtmlXml
+				? withoutSvg
+				: null;
+		}
+		return null;
+	},
+});
+
 // Absolute paths, so the build lands in the checkout's dist/web from any
 // working directory. The server, the desktop app and e2e serve it from there.
 export default defineConfig({
 	root: fileURLToPath(new URL("./src", import.meta.url)),
-	plugins: [react(), remarkGfmParseOnly(), zodParseOnly()],
+	plugins: [react(), remarkGfmParseOnly(), hastHtmlOnly(), zodParseOnly()],
 	build: {
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
 		emptyOutDir: true,

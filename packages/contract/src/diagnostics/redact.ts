@@ -42,18 +42,90 @@ const HEADER_LINE_RE = new RegExp(
 	`((?:^|[\\r\\n])[ \\t]*(?:${HDR_P}))[ \\t]*:[ \\t]*[^\\r\\n]*`,
 	"gi",
 );
-const JSON_SCRUB_RES = ["", "\\\\"].flatMap((e) => {
-	const q = `${e || "(?<!\\\\)"}"`;
-	const qe = `${e}"`;
-	const v = `([^"\\\\]{0,512}(?:\\\\${e ? '[^"]' : "."}[^"\\\\]{0,512}){0,16})`;
-	return [
-		new RegExp(
-			`(${q}name${qe}[ \\t]*:[ \\t]*${qe}(?:${HDR_P})${qe}[ \\t]*,[ \\t]*${qe}value${qe}[ \\t]*:[ \\t]*${qe})${v}(${qe})`,
-			"gi",
-		),
-		new RegExp(`(${q}(?:${FLD_P})${qe}[ \\t]*:[ \\t]*${qe})${v}(${qe})`, "gi"),
-	];
-});
+const JSON_PLAIN_PREFIX_RE = new RegExp(
+	`(?<!\\\\)"(?:(?:name"[ \\t]*:[ \\t]*"(?:${HDR_P})"[ \\t]*,[ \\t]*"value)|(?:${FLD_P}))"[ \\t]*:[ \\t]*"`,
+	"gi",
+);
+const JSON_ESCAPED_PREFIX_RE = new RegExp(
+	`\\\\"(?:(?:name\\\\"[ \\t]*:[ \\t]*\\\\"(?:${HDR_P})\\\\"[ \\t]*,[ \\t]*\\\\"value)|(?:${FLD_P}))\\\\"[ \\t]*:[ \\t]*\\\\"`,
+	"gi",
+);
+
+const scrubJsonPass = (
+	input: string,
+	prefixRe: RegExp,
+	escaped: boolean,
+): string => {
+	prefixRe.lastIndex = 0;
+	let out = "";
+	let cursor = 0;
+	for (;;) {
+		const m = prefixRe.exec(input);
+		if (m === null) break;
+		const valStart = prefixRe.lastIndex;
+		out += input.slice(cursor, valStart);
+		out += "[REDACTED]";
+		if (!escaped) {
+			let i = valStart;
+			while (i < input.length) {
+				const ch = input.charCodeAt(i);
+				if (ch === 92) {
+					i += 2;
+					continue;
+				}
+				if (ch === 34) break;
+				i += 1;
+			}
+			if (i < input.length) {
+				cursor = i;
+				prefixRe.lastIndex = i + 1;
+			} else {
+				cursor = input.length;
+				break;
+			}
+		} else {
+			let i = valStart;
+			let closed = false;
+			while (i < input.length) {
+				if (input.charCodeAt(i) === 34) {
+					let bs = 0;
+					for (
+						let j = i - 1;
+						j >= valStart && input.charCodeAt(j) === 92;
+						j -= 1
+					) {
+						bs += 1;
+					}
+					if (bs % 2 === 0) {
+						cursor = i;
+						prefixRe.lastIndex = i + 1;
+						closed = true;
+						break;
+					}
+					if (bs % 4 === 1) {
+						cursor = i - 1;
+						prefixRe.lastIndex = i + 1;
+						closed = true;
+						break;
+					}
+				}
+				i += 1;
+			}
+			if (!closed) {
+				cursor = input.length;
+				break;
+			}
+		}
+	}
+	return cursor === 0 ? input : out + input.slice(cursor);
+};
+
+const scrubJsonSensitiveStrings = (input: string): string => {
+	if (!input.includes('"')) return input;
+	const plain = scrubJsonPass(input, JSON_PLAIN_PREFIX_RE, false);
+	if (!plain.includes('\\"')) return plain;
+	return scrubJsonPass(plain, JSON_ESCAPED_PREFIX_RE, true);
+};
 const GH_PAT_RE =
 	/(?<![A-Za-z0-9_-])(?:gh[pousr]_|github_pat_)[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g;
 const PROVIDER_KEY_RE =
@@ -84,15 +156,14 @@ const isPlaceholder = (raw: string): boolean => {
 	return u === "[REDACTED]" || u.startsWith("[REDACTED_") || raw === "…";
 };
 
-const SECRET_RULES: readonly (readonly [RegExp, string])[] = [
+const PRE_JSON_SECRET_RULES: readonly (readonly [RegExp, string])[] = [
 	[PEM_RE, "[REDACTED_PRIVATE_KEY]"],
 	[PEM_HEAD_RE, "[REDACTED_PRIVATE_KEY]"],
 	[AWS4_RE, "AWS4-HMAC-SHA256 [REDACTED]"],
 	[HEADER_LINE_RE, "$1: [REDACTED]"],
-	...JSON_SCRUB_RES.map((re): readonly [RegExp, string] => [
-		re,
-		"$1[REDACTED]$3",
-	]),
+];
+
+const POST_JSON_SECRET_RULES: readonly (readonly [RegExp, string])[] = [
 	[URL_CRED_RE, "$1[REDACTED]:[REDACTED]@"],
 	[QUERY_SECRET_RE, "$1[REDACTED]"],
 	[PUPA_SESSION_RE, "$1[REDACTED]"],
@@ -109,7 +180,9 @@ const TOKEN_RULES: readonly (readonly [RegExp, string])[] = [
 
 const scrubSecretPatterns = (input: string): string => {
 	let out = input;
-	for (const [re, rep] of SECRET_RULES) out = out.replace(re, rep);
+	for (const [re, rep] of PRE_JSON_SECRET_RULES) out = out.replace(re, rep);
+	out = scrubJsonSensitiveStrings(out);
+	for (const [re, rep] of POST_JSON_SECRET_RULES) out = out.replace(re, rep);
 	out = out.replace(AUTH_SCHEME_RE, (full, scheme: string, token: string) =>
 		isLikelyAuth(scheme, token) ? `${scheme} [REDACTED]` : full,
 	);
