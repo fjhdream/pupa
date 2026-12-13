@@ -444,7 +444,6 @@ export const createDesktopDiagnostics = (
 	let isPackaged = options.isPackaged ?? false;
 
 	let lastSevereAlertMonoMs: number | null = null;
-	let activeCaptureFault: DiagnosticFault | undefined;
 
 	const hasRecentSevereAlert = (): boolean =>
 		lastSevereAlertMonoMs !== null &&
@@ -493,21 +492,20 @@ export const createDesktopDiagnostics = (
 		...(options.clock ? { clock: options.clock } : {}),
 	});
 
-	baseHub.registerContributor({
-		id: "desktop",
-		priority: 95,
-		collectSync: () => buildDesktopSlice(activeCaptureFault),
+	const withDesktopSlice = <
+		T extends {
+			fault: DiagnosticFault;
+			extraSlices?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+		},
+	>(
+		input: T,
+	): T => ({
+		...input,
+		extraSlices: {
+			desktop: buildDesktopSlice(input.fault),
+			...input.extraSlices,
+		},
 	});
-
-	const withCaptureFault = <T>(fault: DiagnosticFault, fn: () => T): T => {
-		const prev = activeCaptureFault;
-		activeCaptureFault = fault;
-		try {
-			return fn();
-		} finally {
-			activeCaptureFault = prev;
-		}
-	};
 
 	const trackSevereEvent = (input: DiagnosticEventInput): void => {
 		if (isSevereAlertEvent(input)) {
@@ -526,11 +524,10 @@ export const createDesktopDiagnostics = (
 			baseHub.clearEvents();
 		},
 		captureSync(input) {
-			return withCaptureFault(input.fault, () => baseHub.captureSync(input));
+			return baseHub.captureSync(withDesktopSlice(input));
 		},
 		capture(input) {
-			// baseHub.capture runs collectSync before its first await.
-			return withCaptureFault(input.fault, () => baseHub.capture(input));
+			return baseHub.capture(withDesktopSlice(input));
 		},
 		async emit(sink, input, context) {
 			const { redacted } = await hub.capture(input);

@@ -1648,7 +1648,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	const readClipboard = () =>
 		desktop.app.evaluate(({ clipboard }) => clipboard.readText());
 
-	// Build an exact 16,384-byte multiline UTF-8 payload with CJK + newlines.
 	const head = "=== PUPA DIAGNOSTIC REPORT v1 ===\n中文沙箱多行剪贴板校验\n";
 	const row = "event=desktop.e2e 详情=多行UTF8 0123456789\n";
 	let payload16k = head;
@@ -1682,7 +1681,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 		expectedSha256,
 	);
 
-	// Oversized (> 65,536 B) payload must be rejected without mutating clipboard.
 	const oversizedResult = await window.evaluate(async () => {
 		const bridge = (
 			window as unknown as {
@@ -1698,7 +1696,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	expect(oversizedResult).toEqual({ ok: false, reason: "payload_too_large" });
 	expect(await readClipboard()).toBe(payload16k);
 
-	// Preload IPC also writes exact 16 KB payload while a modal <dialog> is open.
 	const machinesDialog = await openMachinesDialog(window);
 	await clearClipboard();
 	const dialogWriteOk = await window.evaluate(async (text) => {
@@ -1722,7 +1719,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 	await expect(machinesDialog).toBeHidden();
 
-	// Account menu "复制诊断信息" copies redacted Format C with desktop slice.
 	await clearClipboard();
 	await openAccountMenu(window);
 	const copyBtn = accountMenu(window).locator('button[data-diag-copy="menu"]');
@@ -1739,7 +1735,6 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	expect(accountReport).toContain("shellEnvMode:");
 	expect(accountReport).toContain("pathEntries:");
 
-	// Native application menu Pupa -> "复制诊断信息" writes redacted desktop report.
 	await clearClipboard();
 	expect(await menuItem(desktop, copyDiagnosticsMenuId)).toEqual({
 		checked: false,

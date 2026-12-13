@@ -71,7 +71,6 @@ test("createRotatingFileLogger rotates pupa.log to pupa.log.1 once maxBytes is e
 		assert.ok(statSync(backupPath).size > 0);
 		assert.match(readFileSync(logPath, "utf8"), /"index":7/);
 
-		// Unwritable target must never throw.
 		const blocked = createRotatingFileLogger(join(logPath, "child.log"), 128);
 		assert.doesNotThrow(() => blocked.error("desktop.no_throw", { ok: true }));
 	});
@@ -204,8 +203,6 @@ test("D2 Option C omits logTail on routine captures and attaches redacted logTai
 			assert.doesNotMatch(report, /\/Users\/bob\//);
 		}
 
-		// Recent severe alert within 5 minutes includes logTail on routine IPC snapshot,
-		// then returns to logTailIncluded: false once the 5-minute window expires.
 		diag.recordAlert("desktop.shell_env_failed", "shell_env_failed", {
 			reason: "timeout",
 		});
@@ -336,7 +333,6 @@ test("registerDesktopDiagIpc enforces origin and payload bounds and re-registers
 		mockClipboard,
 		() => "http://127.0.0.1:4123",
 	);
-	// Second registration must remove prior handlers instead of throwing.
 	const dispose = diag.registerDesktopDiagIpc(
 		mockIpc,
 		mockClipboard,
@@ -422,7 +418,6 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 			},
 		};
 
-		// 1. appReady: true, user clicks button 0 ("复制诊断信息")
 		messageBoxResponse = 0;
 		const readyCopy = await diag.reportBootFailure({
 			title: "Pupa 无法启动",
@@ -452,7 +447,6 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		assert.doesNotMatch(crashText, /\/Users\/carol\//);
 		assert.doesNotMatch(crashText, /secret_boot_token_12345/);
 
-		// 2. appReady: true, user clicks button 1 ("关闭") -> no clipboard copy
 		messageBoxResponse = 1;
 		const readyDismiss = await diag.reportBootFailure({
 			title: "Pupa 无法启动",
@@ -465,7 +459,6 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		assert.equal(readyDismiss.copied, false);
 		assert.equal(clipboardWrites.length, 1);
 
-		// 3. appReady: false -> copies directly to clipboard and shows error box
 		const preReady = await diag.reportBootFailure({
 			title: "Pupa 无法启动",
 			detail: "早期崩溃",

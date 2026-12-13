@@ -244,9 +244,6 @@ test("409 session_expired and 404 steps_fenced/result_fenced preserve HTTP respo
 					releasePull = resolve;
 				});
 				try {
-					// Abort any active server-side pull so disconnectMachineSession clears
-					// connection_id to NULL, then deliver this in-flight non-register heartbeat
-					// to hit the real server's fenced(c, 409, "session_expired").
 					const targetId = machineIdForExpiry;
 					await eventually(async () => {
 						for (const pull of activePulls) pull.abort();
@@ -361,7 +358,6 @@ test("409 session_expired and 404 steps_fenced/result_fenced preserve HTTP respo
 		);
 	}, "fenced machine is online and ready");
 
-	// Trigger real server 404 steps_fenced and result_fenced responses.
 	fenceNextSteps = true;
 	fenceNextResult = true;
 	await addAgent(ana.client, delivery.id, "worker", {
@@ -383,7 +379,6 @@ test("409 session_expired and 404 steps_fenced/result_fenced preserve HTTP respo
 		"steps and result fence responses were logged",
 	);
 
-	// Now trigger real server 409 session_expired on the next periodic heartbeat.
 	expiredNextHeartbeat = true;
 	await waitUntil(
 		() =>
@@ -466,7 +461,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 		workspaceRoots: [root],
 	});
 
-	// 1) Direct pushRemoteDesk 409 manifest conflict populates WorkspaceSyncHttpError.traceId.
 	const deskDir = join(root, workspaceId);
 	mkdirSync(deskDir, { recursive: true });
 	writeFileSync(join(deskDir, "plan.md"), "updated content");
@@ -544,7 +538,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 		assert.equal(h, sentConflictTrace);
 	}
 
-	// 2) executeSyncTask records 409 conflict, 413 scan limit, 503 blob unavailable, and symlink escape cleanly.
 	const runSyncFailure = async (
 		syncId: ReturnType<typeof newId.workspaceSync>,
 		traceId: TraceId,
@@ -571,7 +564,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 			fetch: mockFetch,
 		});
 
-	// 2a) 409 conflict
 	const sync409 = newId.workspaceSync();
 	const trace409 = TraceId.parse("trc_sync_conflict_409");
 	const res409 = await runSyncFailure(
@@ -613,7 +605,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 	assert.equal(snap.slices.workspaces?.lastSyncTraceId, trace409);
 	assert.equal(snap.slices.workspaces?.failedSyncCount, 1);
 
-	// 2b) 413 scan limit
 	const sync413 = newId.workspaceSync();
 	const trace413 = TraceId.parse("trc_sync_scanlim_413");
 	const res413 = await runSyncFailure(
@@ -649,7 +640,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 	assert.equal(snap.slices.workspaces?.lastSyncTraceId, trace413);
 	assert.equal(snap.slices.workspaces?.failedSyncCount, 2);
 
-	// 2c) 503 blob unavailable
 	const sync503 = newId.workspaceSync();
 	const trace503 = TraceId.parse("trc_sync_blobunav_503");
 	const missingBlobSha = sha256("missing-remote-blob");
@@ -696,7 +686,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 	assert.equal(snap.slices.workspaces?.lastSyncTraceId, trace503);
 	assert.equal(snap.slices.workspaces?.failedSyncCount, 3);
 
-	// 2d) Symlink escape (unsafe_destination)
 	const escapedWsId = newId.workspace();
 	const escapedDir = join(root, escapedWsId);
 	const outsideTarget = join(root, "outside-secret.txt");
@@ -743,7 +732,6 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 	assert.equal(snap.slices.workspaces?.lastSyncTraceId, traceLink);
 	assert.equal(snap.slices.workspaces?.failedSyncCount, 4);
 
-	// Verify zero secret or raw host path leakage across both JSON and 16KB text report.
 	const jsonReport = JSON.stringify(snap);
 	const textReport = encodeClipboardMarkdownKv16KB(snap);
 	assert.deepEqual(findLeakedSecrets(jsonReport), []);
