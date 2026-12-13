@@ -158,7 +158,8 @@ const readRedactedLogTail = (
 		let text = buffer.subarray(0, offset).toString("utf8");
 		if (start > 0) {
 			const firstNewline = text.indexOf("\n");
-			if (firstNewline >= 0) text = text.slice(firstNewline + 1);
+			if (firstNewline < 0) return undefined;
+			text = text.slice(firstNewline + 1);
 		}
 		const lines = text
 			.split(/\r?\n/)

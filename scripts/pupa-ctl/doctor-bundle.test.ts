@@ -285,6 +285,29 @@ test("emitDoctorBundle enforces D2 Option C log tail gating and zero secret leak
 					typeof line === "string" && line.includes("/Users/<redacted>/"),
 			),
 		);
+
+		const hugeLogPath = join(dir, "huge-no-newline.log");
+		writeFileSync(
+			hugeLogPath,
+			JSON.stringify({ cookie: `${"a".repeat(40_000)}SENSITIVE_END` }),
+			"utf8",
+		);
+		const hugeChunks: string[] = [];
+		await emitDoctorBundle({
+			session: "huge-log-test",
+			checks: failChecks,
+			hasSessionRecord: true,
+			serverLogPath: hugeLogPath,
+			write: (chunk) => hugeChunks.push(chunk),
+		});
+		const hugeText = hugeChunks.join("");
+		assert.equal(hugeText.includes("SENSITIVE_END"), false);
+		assert.equal(hugeText.includes("a".repeat(10)), false);
+		const hugeBundle = JSON.parse(hugeText) as DiagnosticBundle;
+		assert.equal(
+			"serverLogTail" in (hugeBundle.slices.cli_runtime ?? {}),
+			false,
+		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

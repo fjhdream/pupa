@@ -720,3 +720,24 @@ test("desktop snapshot IPC validates severe fault context and attaches redacted 
 		assert.equal(severeMachine.logTailIncluded, true);
 	});
 });
+
+test("readRedactedLogTail discards fragments larger than 32 KiB without a line boundary", async () => {
+	await withTempDir((dir) => {
+		const singleHugeLine = join(dir, "huge-no-newline.log");
+		writeFileSync(
+			singleHugeLine,
+			JSON.stringify({ cookie: `${"a".repeat(40_000)}SENSITIVE_END` }),
+			"utf8",
+		);
+		assert.deepEqual(readRedactedLogTail(singleHugeLine), []);
+
+		const hugeThenSafe = join(dir, "huge-then-safe.log");
+		writeFileSync(
+			hugeThenSafe,
+			`${JSON.stringify({ cookie: `${"a".repeat(40_000)}SENSITIVE_END` })}\n{"level":"info","event":"after_huge"}\n`,
+			"utf8",
+		);
+		const tail = readRedactedLogTail(hugeThenSafe);
+		assert.deepEqual(tail, ['{"level":"info","event":"after_huge"}']);
+	});
+});

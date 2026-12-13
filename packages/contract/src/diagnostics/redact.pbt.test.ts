@@ -363,6 +363,7 @@ test("P5: ReDoS guard — 32KB-65KB adversarial vectors finish under 10ms each",
 		`{"cookie"${"\n ".repeat(16_384)}:"secret"}`,
 		`\\"cookie\\":\\"${'\\\\\\"'.repeat(16_384)}`,
 		`\\"cookie\\"${"\\n ".repeat(10_000)}:\\"secret\\"`,
+		`{"set-cookie":${"[".repeat(32_768)}`,
 		`-----BEGIN PRIVATE KEY-----${"X".repeat(65_536)}`,
 		`postgres://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
 		`/Users/${"u".repeat(65_536)}`,
@@ -499,6 +500,41 @@ test("arbitrary-length, escaped, HAR/CDP, and truncated JSON sensitive values sc
 	assert.deepEqual(JSON.parse(JSON.parse(scrubText(doubleShared)) as string), {
 		client_secret: "[REDACTED]",
 	});
+
+	const headerArrays = JSON.stringify({
+		"set-cookie": ["sessionid=SUPERSECRET", "other=SECRET_2"],
+		credentials: { user: "a", raw: "OBJ_SECRET", nested: [1, "x"] },
+		setup_code: 123456,
+		cookie: null,
+		token: false,
+	});
+	const scrubbedArrays = scrubText(headerArrays);
+	assert.deepEqual(JSON.parse(scrubbedArrays), {
+		"set-cookie": ["[REDACTED]"],
+		credentials: "[REDACTED]",
+		setup_code: "[REDACTED]",
+		cookie: null,
+		token: false,
+	});
+	assert.equal(scrubText(scrubbedArrays), scrubbedArrays);
+
+	const escapedArrays = JSON.stringify(
+		JSON.stringify({
+			"set-cookie": ['sessionid="SUPERSECRET"'],
+			credentials: { inner: "OBJ_SECRET" },
+		}),
+	);
+	const scrubbedEscapedArrays = scrubText(escapedArrays);
+	assert.deepEqual(JSON.parse(JSON.parse(scrubbedEscapedArrays) as string), {
+		"set-cookie": ["[REDACTED]"],
+		credentials: "[REDACTED]",
+	});
+	assert.equal(scrubText(scrubbedEscapedArrays), scrubbedEscapedArrays);
+
+	const truncatedArray = `{"set-cookie":["sessionid=${"a".repeat(2000)}`;
+	const scrubbedTruncatedArray = scrubText(truncatedArray);
+	assert.ok(!scrubbedTruncatedArray.includes("a".repeat(10)));
+	assert.ok(!scrubbedTruncatedArray.includes("sessionid="));
 });
 
 test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 events despite hostile DAG bombs", () => {

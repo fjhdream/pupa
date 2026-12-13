@@ -50,14 +50,102 @@ const HEADER_LINE_RE = new RegExp(
 	"gi",
 );
 const JSON_PLAIN_PREFIX_RE = new RegExp(
-	`(?<!\\\\)"(?:(?:name"\\s*:\\s*"(?:${HDR_P})"\\s*,\\s*"value)|(${JSON_KEY_P}))"\\s*:\\s*"`,
+	`(?<!\\\\)"(?:(?:name"\\s*:\\s*"(?:${HDR_P})"\\s*,\\s*"value)|(${JSON_KEY_P}))"\\s*:\\s*`,
 	"gi",
 );
 const ESC_WS = "(?:[ \\t\\r\\n]|\\\\[nrt])*";
 const JSON_ESCAPED_PREFIX_RE = new RegExp(
-	`\\\\"(?:(?:name\\\\"${ESC_WS}:${ESC_WS}\\\\"(?:${HDR_P})\\\\"${ESC_WS},${ESC_WS}\\\\"value)|(${JSON_KEY_P}))\\\\"${ESC_WS}:${ESC_WS}\\\\"`,
+	`\\\\"(?:(?:name\\\\"${ESC_WS}:${ESC_WS}\\\\"(?:${HDR_P})\\\\"${ESC_WS},${ESC_WS}\\\\"value)|(${JSON_KEY_P}))\\\\"${ESC_WS}:${ESC_WS}`,
 	"gi",
 );
+
+type JsonSpanEnd =
+	| {
+			readonly kind: "closed";
+			readonly end: number;
+			readonly keepStart: number;
+	  }
+	| { readonly kind: "outer"; readonly end: number }
+	| { readonly kind: "eof" };
+
+const skipJsonStringEnd = (
+	input: string,
+	openIdx: number,
+	escaped: boolean,
+): JsonSpanEnd => {
+	if (!escaped) {
+		let i = openIdx + 1;
+		while (i < input.length) {
+			const ch = input.charCodeAt(i);
+			if (ch === 92) {
+				i += 2;
+				continue;
+			}
+			if (ch === 34) return { kind: "closed", end: i + 1, keepStart: i };
+			i += 1;
+		}
+		return { kind: "eof" };
+	}
+	const valStart = openIdx + 2;
+	let i = valStart;
+	while (i < input.length) {
+		if (input.charCodeAt(i) === 34) {
+			let bs = 0;
+			for (let j = i - 1; j >= valStart && input.charCodeAt(j) === 92; j -= 1) {
+				bs += 1;
+			}
+			if (bs % 2 === 0) return { kind: "outer", end: i };
+			if (bs % 4 === 1) {
+				return { kind: "closed", end: i + 1, keepStart: i - 1 };
+			}
+		}
+		i += 1;
+	}
+	return { kind: "eof" };
+};
+
+const skipJsonContainerEnd = (
+	input: string,
+	openIdx: number,
+	escaped: boolean,
+):
+	| { readonly kind: "closed"; readonly end: number }
+	| { readonly kind: "outer"; readonly end: number }
+	| { readonly kind: "eof" } => {
+	let depth = 1;
+	let i = openIdx + 1;
+	while (i < input.length) {
+		const ch = input.charCodeAt(i);
+		if (!escaped) {
+			if (ch === 34) {
+				const s = skipJsonStringEnd(input, i, false);
+				if (s.kind === "eof") return { kind: "eof" };
+				i = s.end;
+				continue;
+			}
+		} else {
+			if (ch === 92 && i + 1 < input.length && input.charCodeAt(i + 1) === 34) {
+				const s = skipJsonStringEnd(input, i, true);
+				if (s.kind !== "closed") return s;
+				i = s.end;
+				continue;
+			}
+			if (ch === 92) {
+				i += 2;
+				continue;
+			}
+			if (ch === 34) return { kind: "outer", end: i };
+		}
+		if (ch === 91 || ch === 123) {
+			depth += 1;
+		} else if (ch === 93 || ch === 125) {
+			depth -= 1;
+			if (depth === 0) return { kind: "closed", end: i + 1 };
+		}
+		i += 1;
+	}
+	return { kind: "eof" };
+};
 
 const scrubJsonPass = (
 	input: string,
@@ -72,58 +160,73 @@ const scrubJsonPass = (
 		if (m === null) break;
 		if (m[1] !== undefined && ALLOW_META_RE.test(normKey(m[1]))) continue;
 		const valStart = prefixRe.lastIndex;
-		out += input.slice(cursor, valStart);
-		out += "[REDACTED]";
-		if (!escaped) {
-			let i = valStart;
-			while (i < input.length) {
-				const ch = input.charCodeAt(i);
-				if (ch === 92) {
-					i += 2;
-					continue;
-				}
-				if (ch === 34) break;
-				i += 1;
-			}
-			if (i < input.length) {
-				cursor = i;
-				prefixRe.lastIndex = i + 1;
+		if (valStart >= input.length) break;
+		const first = input.charCodeAt(valStart);
+		if (!escaped && first === 34) {
+			const s = skipJsonStringEnd(input, valStart, false);
+			out += input.slice(cursor, valStart + 1);
+			out += "[REDACTED]";
+			if (s.kind === "closed") {
+				cursor = s.keepStart;
+				prefixRe.lastIndex = s.end;
 			} else {
 				cursor = input.length;
 				break;
 			}
-		} else {
-			let i = valStart;
-			let closed = false;
-			while (i < input.length) {
-				if (input.charCodeAt(i) === 34) {
-					let bs = 0;
-					for (
-						let j = i - 1;
-						j >= valStart && input.charCodeAt(j) === 92;
-						j -= 1
-					) {
-						bs += 1;
-					}
-					if (bs % 2 === 0) {
-						cursor = i;
-						prefixRe.lastIndex = i + 1;
-						closed = true;
-						break;
-					}
-					if (bs % 4 === 1) {
-						cursor = i - 1;
-						prefixRe.lastIndex = i + 1;
-						closed = true;
-						break;
-					}
-				}
-				i += 1;
-			}
-			if (!closed) {
+			continue;
+		}
+		if (
+			escaped &&
+			first === 92 &&
+			valStart + 1 < input.length &&
+			input.charCodeAt(valStart + 1) === 34
+		) {
+			const s = skipJsonStringEnd(input, valStart, true);
+			out += input.slice(cursor, valStart + 2);
+			out += "[REDACTED]";
+			if (s.kind === "closed") {
+				cursor = s.keepStart;
+				prefixRe.lastIndex = s.end;
+			} else if (s.kind === "outer") {
+				cursor = s.end;
+				prefixRe.lastIndex = s.end + 1;
+			} else {
 				cursor = input.length;
 				break;
 			}
+			continue;
+		}
+		if (first === 91 || first === 123) {
+			const c = skipJsonContainerEnd(input, valStart, escaped);
+			const rep =
+				first === 91
+					? escaped
+						? '[\\"[REDACTED]\\"]'
+						: '["[REDACTED]"]'
+					: escaped
+						? '\\"[REDACTED]\\"'
+						: '"[REDACTED]"';
+			out += input.slice(cursor, valStart);
+			out += rep;
+			if (c.kind === "closed") {
+				cursor = c.end;
+				prefixRe.lastIndex = c.end;
+			} else if (c.kind === "outer") {
+				cursor = c.end;
+				prefixRe.lastIndex = c.end + 1;
+			} else {
+				cursor = input.length;
+				break;
+			}
+			continue;
+		}
+		if (first === 45 || (first >= 48 && first <= 57)) {
+			let i = valStart + 1;
+			while (i < input.length && /[0-9eE.+-]/.test(input[i] ?? "")) i += 1;
+			out += input.slice(cursor, valStart);
+			out += escaped ? '\\"[REDACTED]\\"' : '"[REDACTED]"';
+			cursor = i;
+			prefixRe.lastIndex = i;
 		}
 	}
 	return cursor === 0 ? input : out + input.slice(cursor);
