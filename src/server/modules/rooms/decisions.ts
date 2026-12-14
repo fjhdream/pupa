@@ -43,6 +43,7 @@ import {
 	type Thinking,
 } from "../../../../packages/contract/src/thinking.ts";
 import type {
+	AcceptArtifactRequest,
 	AddAgentRequest,
 	ContextBase,
 	Email,
@@ -86,6 +87,7 @@ export type Rejection =
 	| { kind: "mount_unavailable"; mountName: MountName }
 	| { kind: "server_mount_forbidden" }
 	| { kind: "artifact_not_found" }
+	| { kind: "stale_acceptance" }
 	| { kind: "workspace_not_found" }
 	| { kind: "acceptance_forbidden"; policy: AcceptancePolicy["kind"] };
 
@@ -754,33 +756,27 @@ export const acceptArtifact = (
 	state: RoomState,
 	actor: Member,
 	artifactId: ArtifactId,
-	note?: string,
+	{ note, expectedAcceptedArtifactId }: AcceptArtifactRequest = {},
 	policy: AcceptancePolicy = defaultAcceptancePolicy,
 ): Decision<ArtifactId> => {
 	const artifact = state.artifacts.get(artifactId);
 	if (artifact === undefined) {
 		return reject({ kind: "artifact_not_found" });
 	}
-	let strategy: AcceptanceStrategy | undefined;
-	switch (policy.kind) {
-		case "human-only":
-			if (actor.kind === "human") strategy = "manual";
-			break;
-		case "lead-agent":
-			if (actor.kind === "human") strategy = "manual";
-			else if (actor.id === policy.leadMemberId) strategy = "lead-agent";
-			break;
-		case "tiered":
-			if (actor.kind === "human") strategy = "manual";
-			else if (actor.kind === "agent") strategy = "auto-merge";
-			break;
-		default: {
-			const _exhaustive: never = policy;
-			return _exhaustive;
-		}
-	}
-	if (strategy === undefined) {
-		return reject({ kind: "acceptance_forbidden", policy: policy.kind });
+	let strategy: AcceptanceStrategy;
+	if (actor.kind === "human") strategy = "manual";
+	else if (policy.kind === "tiered") strategy = "auto-merge";
+	else if (policy.kind === "lead-agent" && actor.id === policy.leadMemberId)
+		strategy = "lead-agent";
+	else return reject({ kind: "acceptance_forbidden", policy: policy.kind });
+
+	const current =
+		state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
+	if (
+		expectedAcceptedArtifactId !== undefined &&
+		expectedAcceptedArtifactId !== current
+	) {
+		return reject({ kind: "stale_acceptance" });
 	}
 	const trimmedNote = note?.trim();
 	return {

@@ -43,7 +43,12 @@ import { useOffers } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import type { Review } from "./review.ts";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
-import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
+import {
+	type AccountDialog,
+	type OrgDialog,
+	Sidebar,
+	useNavDrawer,
+} from "./Sidebar.tsx";
 import { Welcome } from "./Welcome.tsx";
 
 type MainView =
@@ -152,12 +157,61 @@ const useDirectory = () => {
 	return { load, reload };
 };
 
-const useOrgDeliveries = (orgId: OrgId | null) => {
+const useDeliveries = (orgId: OrgId | null, openId: DeliveryId | null) => {
+	const [statuses, setStatuses] = useState<ReadonlyMap<DeliveryId, Review>>(
+		() => new Map(),
+	);
+	const updateReview = useCallback((id: DeliveryId, status: Review) => {
+		setStatuses((previous) =>
+			previous.get(id) === status
+				? previous
+				: new Map(previous).set(id, status),
+		);
+	}, []);
+	// A late team response must not override a newer background snapshot or the
+	// open room's live events. Keep the editor mounted on background failures.
+	const request = useRef(0);
+	const applyReviews = useEffectEvent((deliveries: readonly Delivery[]) => {
+		setStatuses((previous) => {
+			const next = new Map(previous);
+			for (const { id, reviewStatus } of deliveries) {
+				if (id !== openId && reviewStatus) next.set(id, reviewStatus);
+			}
+			return next;
+		});
+	});
+	const refreshReviews = useCallback(async () => {
+		const ticket = ++request.current;
+		const result = await api.listDeliveries();
+		if (result.ok && ticket === request.current)
+			applyReviews(result.value.deliveries);
+	}, []);
+	useEffect(() => {
+		let timer: number | undefined;
+		const schedule = () => {
+			if (document.hidden) return;
+			window.clearTimeout(timer);
+			timer = window.setTimeout(refreshReviews, 100);
+		};
+		window.addEventListener("focus", schedule);
+		window.addEventListener("online", schedule);
+		document.addEventListener("visibilitychange", schedule);
+		return () => {
+			request.current++;
+			window.clearTimeout(timer);
+			window.removeEventListener("focus", schedule);
+			window.removeEventListener("online", schedule);
+			document.removeEventListener("visibilitychange", schedule);
+		};
+	}, [refreshReviews]);
 	const [lists, setLists] = useState<ReadonlyMap<OrgId, DeliveryList>>(
 		() => new Map(),
 	);
 	const fetchList = useCallback(async (id: OrgId) => {
+		const ticket = ++request.current;
 		const result = await api.orgDeliveries(id);
+		if (result.ok && ticket === request.current)
+			applyReviews(result.value.deliveries);
 		const list: DeliveryList = result.ok
 			? { kind: "ready", deliveries: newestFirst(result.value.deliveries) }
 			: {
@@ -176,7 +230,7 @@ const useOrgDeliveries = (orgId: OrgId | null) => {
 	const list: DeliveryList = (orgId === null
 		? undefined
 		: lists.get(orgId)) ?? { kind: "loading" };
-	return { list, reload };
+	return { list, reload, statuses, updateReview, refreshReviews };
 };
 
 const Notice = ({
@@ -231,41 +285,18 @@ export const Workspace = ({
 	const current =
 		ready === null ? null : currentOrg(route, ready, readLastOrg(me.id));
 	const currentId = current?.id ?? null;
-	const orgList = useOrgDeliveries(currentId);
+	const orgList = useDeliveries(
+		currentId,
+		route.kind === "delivery" ? route.id : null,
+	);
+	const { statuses, updateReview, refreshReviews } = orgList;
 	useEffect(() => {
 		if (currentId !== null) rememberOrg(me.id, currentId);
 	}, [me.id, currentId]);
 	const page = ready === null ? null : orgPage(ready, current, orgList.list);
 	const [creatingIn, setCreatingIn] = useState<Org | null>(null);
 	const [dialog, setDialog] = useState<AccountDialog | OrgDialog | null>(null);
-	const [statuses, setStatuses] = useState<ReadonlyMap<DeliveryId, Review>>(
-		() => new Map(),
-	);
-	const updateReview = useCallback((id: DeliveryId, status: Review) => {
-		setStatuses((previous) =>
-			previous.get(id) === status
-				? previous
-				: new Map(previous).set(id, status),
-		);
-	}, []);
-	// A fresh list supersedes old live overrides, except for the open room.
-	const refreshStatuses = useEffectEvent((deliveries: readonly Delivery[]) => {
-		setStatuses((previous) => {
-			const next = new Map(previous);
-			for (const delivery of deliveries) {
-				if (
-					delivery.reviewStatus &&
-					delivery.id !== (route.kind === "delivery" ? route.id : null)
-				)
-					next.delete(delivery.id);
-			}
-			return next.size === previous.size ? previous : next;
-		});
-	});
-	useEffect(() => {
-		if (orgList.list.kind === "ready") refreshStatuses(orgList.list.deliveries);
-	}, [orgList.list]);
-	const [navOpen, setNavOpen] = useState(false);
+	const [navOpen, setNavOpen] = useNavDrawer();
 	const unloaded: Exclude<DeliveryList, { kind: "ready" }> =
 		directory.load.kind === "failed" ? directory.load : { kind: "loading" };
 	const view: MainView = page === null ? unloaded : mainView(route, page);
@@ -404,6 +435,7 @@ export const Workspace = ({
 				return (
 					<RoomView
 						onReview={updateReview}
+						onReconnect={refreshReviews}
 						key={view.delivery.id}
 						me={me}
 						caller={callerOf(view.org)}
@@ -422,6 +454,7 @@ export const Workspace = ({
 	return (
 		<div className="app" data-nav={navOpen ? "open" : "closed"}>
 			<Sidebar
+				navOpen={navOpen}
 				statuses={statuses}
 				me={me}
 				canListAccounts={may("listAccounts", callerOf(null))}
@@ -454,11 +487,14 @@ export const Workspace = ({
 			<button
 				type="button"
 				className="scrim"
+				aria-hidden="true"
 				aria-label="关闭交付列表"
 				tabIndex={-1}
 				onClick={() => setNavOpen(false)}
 			/>
-			<main className="main">{main}</main>
+			<main className="main" inert={navOpen}>
+				{main}
+			</main>
 			{creatingIn !== null && (
 				<NewDeliveryDialog
 					orgId={creatingIn.id}

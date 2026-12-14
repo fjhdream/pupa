@@ -198,7 +198,7 @@ select {
 
 	.spinner,
 	.pulse {
-		animation-duration: 2.4s;
+		animation: none;
 	}
 }
 
@@ -1061,6 +1061,7 @@ a.button {
 
 .join {
 	display: flex;
+	overflow-wrap: anywhere;
 	align-items: baseline;
 	justify-content: center;
 	gap: 8px;
@@ -1591,10 +1592,10 @@ button.run-toggle:hover {
 	color: var(--text-faint);
 }
 
-.step-icon .spinner {
-	width: 11px;
-	height: 11px;
-	border-width: 1.5px;
+.step-progress {
+	flex: none;
+	color: var(--text-muted);
+	font-size: 12px;
 }
 
 .step[data-state="running"] .step-icon {
@@ -1617,7 +1618,8 @@ button.run-toggle:hover {
 }
 
 .step-tool {
-	flex: none;
+	min-width: 0;
+	overflow-wrap: anywhere;
 	font-family: var(--font-mono);
 	font-size: 12px;
 	font-weight: 600;
@@ -1755,18 +1757,20 @@ button.run-toggle:hover {
 .attach-tray {
 	display: flex;
 	flex: 1 1 100%;
-	gap: 8px;
-	padding: 2px 0 6px;
+	min-width: 0;
+	gap: 16px;
+	padding: 4px;
 	overflow-x: auto;
+	scroll-padding-inline: 4px;
 }
 
 .thumb-wrap {
-	display: flex;
+	display: grid;
 	flex: none;
-	flex-direction: column;
+	grid-template-columns: 64px 84px 48px;
 	align-items: center;
-	gap: 2px;
-	width: 64px;
+	gap: 12px;
+	min-height: 68px;
 }
 
 .thumb {
@@ -1792,36 +1796,42 @@ button.run-toggle:hover {
 }
 
 .thumb-action {
-	position: absolute;
-	top: 3px;
-	display: grid;
-	place-items: center;
-	width: 20px;
-	height: 20px;
+	min-height: 44px;
 	padding: 0;
 	border: 0;
-	border-radius: 999px;
-	background: color-mix(in srgb, var(--text) 72%, transparent);
-	color: var(--surface);
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--text-muted);
+	font-size: 14px;
 	cursor: pointer;
 }
 
-.thumb-action .icon {
-	width: 12px;
-	height: 12px;
-}
-
-.thumb-remove {
-	right: 3px;
+.thumb-remove:hover {
+	background: var(--hover);
+	color: var(--danger);
 }
 
 .thumb-retry {
-	left: 3px;
+	width: 100%;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-weight: 600;
 }
 
 .thumb-status {
 	display: flex;
-	justify-content: center;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+}
+
+.thumb-name {
+	max-width: 100%;
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .st {
@@ -1896,10 +1906,17 @@ button.run-toggle:hover {
 	object-fit: cover;
 }
 
-.lightbox {
-	position: fixed;
-	inset: 0;
-	z-index: 80;
+.lightbox::backdrop {
+	background: transparent;
+}
+
+.lightbox[open] {
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	border: 0;
+	background: transparent;
 	display: grid;
 	place-items: center;
 	padding: 24px;
@@ -2210,13 +2227,8 @@ button.run-toggle:hover {
 }
 
 .dialog[open]:has(.add-agent-form) > .dialog-title,
-.add-agent-form > .form-error,
 .add-agent-form > .dialog-actions {
 	flex: none;
-}
-
-.add-agent-form > .form-error {
-	margin-top: 12px;
 }
 
 .add-agent-form > .dialog-actions {
@@ -2248,6 +2260,13 @@ button.run-toggle:hover {
 	color: var(--text-muted);
 	font-size: 12px;
 	line-height: 1.5;
+}
+
+.add-agent-form > .form-status,
+.add-agent-form > .form-error {
+	flex: none;
+	overflow-wrap: anywhere;
+	margin-top: 12px;
 }
 
 .field-row + .field-hint,

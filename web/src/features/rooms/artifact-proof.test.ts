@@ -79,8 +79,34 @@ test("Markdown preserves text without active HTML, links or image requests", () 
 		),
 	);
 	assert.match(html, /<h1>标题<\/h1>/);
-	assert.match(html, /文档 图示/);
-	assert.doesNotMatch(html, /<(a|img|link|script)\b|example\.test/);
+	assert.match(html, /〔链接〕文档 .*https:\/\/example\.test\//);
+	assert.match(html, /〔图片〕图示 .*\/\/example\.test\/x/);
+	assert.doesNotMatch(html, /<(a|img|link|script)\b/);
+});
+
+test("Markdown shows dangerous, relative and reference destinations verbatim", () => {
+	const html = renderToStaticMarkup(
+		createElement(
+			Markdown,
+			proofMarkdown,
+			"[**说明**](javascript:alert(1)) ![](data:text/html,abc) [稿件][a] ![插图][b]\n\n[a]: <../草稿 1.md>\n[b]: ./图%20片.png",
+		),
+	);
+	assert.match(html, /〔链接〕<strong>说明<\/strong>/);
+	assert.ok(html.includes("javascript:alert(1)"));
+	assert.match(html, /〔图片〕 .*data:text\/html,abc/);
+	assert.ok(html.includes("../草稿 1.md"));
+	assert.ok(html.includes("./图%20片.png"));
+	assert.doesNotMatch(html, /<(a|img|link|script)\b|(?:href|src)=/);
+});
+
+test("Markdown limits expanded link and image destinations per render", () => {
+	const source = `[稿][a] ![图][a]\n\n[a]: ${"x".repeat(16 * 1024)}`;
+	const render = (text: string) =>
+		renderToStaticMarkup(createElement(Markdown, proofMarkdown, text));
+	assert.match(render(source), /〔图片〕/);
+	assert.throws(() => render(`[甲](x) ${source}`), /引用地址总长度超限/);
+	assert.match(render(source), /〔链接〕/);
 });
 
 test("larger Markdown files stay readable as plain text", async (t) => {

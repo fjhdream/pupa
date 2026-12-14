@@ -20,6 +20,7 @@ import {
 } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
+import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
 import {
@@ -360,16 +361,10 @@ export const useMemberRail = () => {
 	}
 	const shown = wide && open;
 
-	useEffect(() => {
-		if (!shown) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (document.querySelector("dialog[open]") !== null) return;
-			setOpen(false);
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [shown]);
+	usePanelEscape(shown, "members", () => {
+		setOpen(false);
+		document.querySelector<HTMLElement>(`[aria-controls="${railId}"]`)?.focus();
+	});
 
 	return {
 		wide,

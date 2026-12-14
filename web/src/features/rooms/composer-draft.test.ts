@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newId } from "@pupa/contract/ids.ts";
 import {
 	composerDraftKey,
 	draftCanSend,
@@ -46,18 +47,27 @@ const memory = () => {
 	};
 };
 
-test("composer text is kept for its delivery and dropped when empty", () => {
+const user = newId.user();
+const delivery = newId.delivery();
+
+test("drafts are isolated by account and delivery, even when cleared", () => {
 	const storage = memory();
-	const deliveryId = "dlv_abcdefghijklmnop";
-	const key = "pupa:composer-draft:dlv_abcdefghijklmnop";
-	assert.equal(composerDraftKey(deliveryId), key);
-	assert.equal(readComposerDraft(storage, deliveryId), "");
-	writeComposerDraft(storage, deliveryId, "还没发出去");
-	assert.equal(storage.getItem(key), "还没发出去");
-	assert.equal(readComposerDraft(storage, deliveryId), "还没发出去");
-	writeComposerDraft(storage, deliveryId, "");
-	assert.equal(storage.getItem(key), null);
-	assert.equal(readComposerDraft(storage, deliveryId), "");
+	const otherUser = newId.user();
+	const otherDelivery = newId.delivery();
+	const legacy = `pupa:composer-draft:${delivery}`;
+	storage.setItem(legacy, "归属不明");
+	assert.equal(readComposerDraft(storage, user, delivery), "");
+	writeComposerDraft(storage, user, delivery, "还没发出去");
+	assert.equal(storage.getItem(legacy), null);
+	assert.equal(readComposerDraft(storage, otherUser, delivery), "");
+	assert.equal(readComposerDraft(storage, user, otherDelivery), "");
+	writeComposerDraft(storage, otherUser, delivery, "另一位");
+	writeComposerDraft(storage, user, otherDelivery, "另一份");
+	assert.equal(readComposerDraft(storage, user, delivery), "还没发出去");
+	writeComposerDraft(storage, user, delivery, "");
+	assert.equal(storage.getItem(composerDraftKey(user, delivery)), null);
+	assert.equal(readComposerDraft(storage, otherUser, delivery), "另一位");
+	assert.equal(readComposerDraft(storage, user, otherDelivery), "另一份");
 });
 
 test("a storage that throws reads as an empty draft", () => {
@@ -72,9 +82,9 @@ test("a storage that throws reads as an empty draft", () => {
 			throw new Error("blocked");
 		},
 	};
-	assert.equal(readComposerDraft(storage, "dlv_abcdefghijklmnop"), "");
-	writeComposerDraft(storage, "dlv_abcdefghijklmnop", "还没发出去");
-	writeComposerDraft(storage, "dlv_abcdefghijklmnop", "");
+	assert.equal(readComposerDraft(storage, user, delivery), "");
+	writeComposerDraft(storage, user, delivery, "还没发出去");
+	writeComposerDraft(storage, user, delivery, "");
 });
 
 test("a retry with a different this-send effort is a new message", () => {

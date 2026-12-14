@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { createDelivery, timeline } from "./room.ts";
+import { createDelivery, send, timeline } from "./room.ts";
 
 test("review versions beside the conversation and return from mobile proof", async ({
 	page,
 	request,
 }) => {
 	const delivery = await createDelivery(request, "Pupa 2.0 发布说明");
+	// Don’t let the test harness supply the version missing from a native link.
+	await page.context().setExtraHTTPHeaders({});
 	await page.goto(`/d/${delivery.id}`);
 	const directory = page.getByRole("navigation", { name: "交付", exact: true });
 	const files = page.getByRole("region", { name: "房间产物" });
@@ -24,9 +26,19 @@ test("review versions beside the conversation and return from mobile proof", asy
 	const status = (key: string) =>
 		directory.locator(`[data-review="${key}"] [aria-current="page"]`);
 	await expect(status("working")).toHaveText(delivery.title);
-	await upload(1, "# 初稿\n\n先从大家的使用场景说起。");
+	await upload(
+		1,
+		"# 初稿\n\n先从大家的使用场景说起。\n\n[原址](https://example.com/1) ![示例](a.png)",
+	);
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
 	await expect(proof.getByRole("heading", { name: "初稿" })).toBeVisible();
+	await expect(proof.locator(".proof-reference > bdi")).toHaveText([
+		"https://example.com/1",
+		"a.png",
+	]);
+	await expect(
+		proof.locator(".proof-content a, .proof-content img"),
+	).toHaveCount(0);
 	await expect(status("review")).toBeVisible();
 	await proof.getByRole("button", { name: "采纳为终稿" }).click();
 	await expect(status("final")).toBeVisible();
@@ -54,7 +66,13 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect
 		.poll(() => modal.evaluate((el) => el.scrollWidth - el.clientWidth))
 		.toBe(0);
-	await modal.getByRole("button", { name: "采纳为终稿" }).click();
+	const change = modal.getByRole("button", { name: /改采纳 v2.*当前终稿 v1/ });
+	await change.click();
+	const confirm = page.getByRole("dialog", { name: /改采纳为终稿/ });
+	await confirm.getByRole("button", { name: "取消" }).click();
+	await expect(change).toBeVisible();
+	await change.click();
+	await confirm.getByRole("button", { name: "确认改采纳" }).click();
 	await expect(modal.getByText("终稿", { exact: true })).toBeVisible();
 	await page.screenshot({ path: "e2e/screenshots/print-phone.png" });
 	await page.keyboard.press("Escape");
@@ -63,6 +81,10 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await page.setViewportSize({ width: 1280, height: 820 });
 	await page.reload();
 	await expect(status("final")).toHaveText(delivery.title);
+	await expect(timeline(page)).toContainText("采纳了《发布说明.md》v1");
+	await expect(timeline(page)).toContainText(
+		"将《发布说明.md》的终稿从 v1 改为 v2",
+	);
 	await timeline(page)
 		.getByRole("button", { name: "预览 发布说明.md v2" })
 		.click();
@@ -70,4 +92,39 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await page.emulateMedia({ colorScheme: "dark" });
 	await expect(proof.getByRole("heading", { name: "Pupa 2.0" })).toBeVisible();
 	await page.screenshot({ path: "e2e/screenshots/print-dark.png" });
+});
+
+test("built Markdown keeps table alignment, task lists and accessible footnotes", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "排版核对");
+	await page.goto(`/d/${delivery.id}`);
+	await send(
+		page,
+		[
+			"| 版本 |",
+			"| ---: |",
+			"| v2 |",
+			"",
+			"- [x] 已核对",
+			"",
+			"依据[^1] <b>保留原文</b>",
+			"",
+			"[^1]: 编辑约定",
+		].join("\n"),
+	);
+	const text = page.locator(".message .prose").last();
+	await expect(text.locator("td")).toHaveCSS("text-align", "right");
+	await expect(text.locator(".task-list-item input")).toBeChecked();
+	await expect(text.locator("[data-footnote-ref]")).toHaveAttribute(
+		"aria-describedby",
+		"footnote-label",
+	);
+	await expect(text.locator("[data-footnote-backref]")).toHaveAttribute(
+		"aria-label",
+		/.+/,
+	);
+	await expect(text).toContainText("<b>保留原文</b>");
+	await expect(text.locator("b")).toHaveCount(0);
 });

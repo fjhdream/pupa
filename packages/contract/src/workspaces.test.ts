@@ -168,6 +168,42 @@ test("workspace and room artifact events fold cleanly into RoomState", () => {
 		2,
 	);
 
+	const revised = reduceRoom(
+		state,
+		TimelineEvent.parse({
+			deliveryId,
+			seq: 6,
+			at: "2026-12-05T10:05:00.000Z",
+			kind: "artifact.accepted",
+			artifactId: art1,
+			lineageKey: "deck.pptx",
+			acceptedBy: humanId,
+			strategy: "manual",
+		}),
+	);
+	assert.deepEqual(
+		revised.items.filter((item) => item.kind === "acceptance"),
+		[
+			{
+				kind: "acceptance",
+				seq: 4,
+				at: "2026-12-05T10:03:00.000Z",
+				artifactId: art2,
+				acceptedBy: humanId,
+				previousId: null,
+			},
+			{
+				kind: "acceptance",
+				seq: 6,
+				at: "2026-12-05T10:05:00.000Z",
+				artifactId: art1,
+				acceptedBy: humanId,
+				previousId: art2,
+			},
+		],
+	);
+	assert.equal(revised.acceptedArtifacts.get("deck.pptx")?.artifactId, art1);
+
 	const directive = WorkspaceSyncDirective.parse({
 		pullDesk: true,
 		pullArtifacts: "latest",

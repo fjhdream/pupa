@@ -299,6 +299,7 @@ export const UploadedArtifact = z.object({ artifact: RoomArtifact });
 export type UploadedArtifact = z.infer<typeof UploadedArtifact>;
 
 export const AcceptArtifactRequest = z.object({
+	expectedAcceptedArtifactId: ArtifactId.nullable().optional(),
 	note: z.string().trim().max(400).optional(),
 });
 export type AcceptArtifactRequest = z.infer<typeof AcceptArtifactRequest>;

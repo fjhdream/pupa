@@ -293,6 +293,25 @@ export const Timeline = ({
 										blocked={blocked}
 									/>
 								);
+							case "acceptance": {
+								const artifact = state.artifacts.get(entry.artifactId);
+								if (!artifact) return null;
+								const previous =
+									entry.previousId && state.artifacts.get(entry.previousId);
+								const who =
+									memberById.get(entry.acceptedBy)?.displayName ?? "未知成员";
+								return (
+									<p className="join" key={entry.seq}>
+										<span>
+											<bdi>{who}</bdi>{" "}
+											{previous && previous.id !== artifact.id
+												? `将《${artifact.name}》的终稿从 v${previous.version} 改为 v${artifact.version}`
+												: `采纳了《${artifact.name}》v${artifact.version}`}
+										</span>
+										<Time at={entry.at} />
+									</p>
+								);
+							}
 							case "artifact": {
 								const artifact = state.artifacts.get(entry.artifactId);
 								return artifact === undefined ? null : (
