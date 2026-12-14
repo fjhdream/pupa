@@ -21,6 +21,7 @@ import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
+import { HistoryPages, historyPages } from "./message-pages.ts";
 import { reconnectingBanner, roomBanner } from "./room-banner.ts";
 import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
@@ -76,6 +77,7 @@ export const RoomView = ({
 		previousConnection.current = connection;
 	}, [connection, onReconnect]);
 	const blocked = useBlockedAgents(delivery.id);
+	const pages = useMemo(() => historyPages(delivery.id), [delivery.id]);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
 	const [offline, setOffline] = useState(() => navigator.onLine === false);
@@ -298,16 +300,18 @@ export const RoomView = ({
 								)}
 							</div>
 						</div>
-						<Timeline
-							previewId={previewId}
-							delivery={delivery}
-							state={state}
-							memberById={memberById}
-							onPreview={selectProof}
-							followSignal={followSignal}
-							onAddAgent={() => setDialog("add-agent")}
-							blocked={blocked}
-						/>
+						<HistoryPages value={pages}>
+							<Timeline
+								previewId={previewId}
+								delivery={delivery}
+								state={state}
+								memberById={memberById}
+								onPreview={selectProof}
+								followSignal={followSignal}
+								onAddAgent={() => setDialog("add-agent")}
+								blocked={blocked}
+							/>
+						</HistoryPages>
 						<Composer
 							key={`${me.id}:${delivery.id}`}
 							userId={me.id}

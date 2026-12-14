@@ -42,6 +42,41 @@ test("stream slots are limited per session, per account and in total, and each i
 	assert.ok(slots.take({ session: "s5", account: "cy" }));
 });
 
+test("grouped replay preserves SSE boundaries and precedes live events", async () => {
+	const app = new Hono();
+	app.get("/", (c) =>
+		streamFrames(
+			c,
+			{
+				closing: new AbortController().signal,
+				heartbeatMs: 10000,
+				alive: () => true,
+			},
+			({ push, end }) => {
+				push({ id: "4", data: "live" });
+				end();
+				return {
+					replay: [
+						{ event: "history", data: "3" },
+						{ id: "1", data: "first" },
+						{ id: "2", data: "second" },
+						{ id: "3", data: "third\r\n\nid: fake" },
+					],
+					detach: () => {},
+				};
+			},
+		),
+	);
+	const response = await app.request("/");
+	const chunks = await Array.fromAsync(response.body ?? []);
+	assert.equal(chunks.length, 4);
+	assert.equal(
+		Buffer.concat(chunks).toString(),
+		"event: history\ndata: 3\n\ndata: first\nid: 1\n\ndata: second\nid: 2\n\n" +
+			"data: third\ndata: \ndata: id: fake\nid: 3\n\ndata: live\nid: 4\n\n",
+	);
+});
+
 test("a stream gives back its slot however it closes", async (t) => {
 	const closing = new AbortController();
 	const slots = createStreamSlots({ total: 10, each: { session: 10 } });

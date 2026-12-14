@@ -2,9 +2,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
-import type { TimelineEvent } from "../../packages/contract/src/events.ts";
+import { after, type TestContext, test } from "node:test";
+import type {
+	RunStep,
+	TimelineEvent,
+} from "../../packages/contract/src/events.ts";
 import { newId, TraceId } from "../../packages/contract/src/ids.ts";
+import {
+	MessagePage,
+	MessageReference,
+	paths,
+	StepPage,
+	StepReference,
+} from "../../packages/contract/src/web-api.ts";
 import {
 	currentTraceContext,
 	runWithExplicitTrace,
@@ -17,8 +27,18 @@ import {
 import { defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { openSqliteStore } from "./store-sqlite.ts";
+import { stores } from "./store-test-helpers.ts";
 import { createTestDatabase } from "./test-postgres.ts";
-import { eventually } from "./testing.ts";
+import {
+	collect,
+	createDelivery,
+	eventually,
+	inviteToJoin,
+	openEvents,
+	setUpAdmin,
+	startPupa,
+	tempDir,
+} from "./testing.ts";
 
 const tempDirs: string[] = [];
 after(() => {
@@ -83,18 +103,17 @@ test("PostgreSQL event stream broadcasts across nodes, heals gaps, and resumes f
 	await storeA.insertEvents([e1, e2]);
 
 	const liveOnB: TimelineEvent[] = [];
-	const subB = await streamB.subscribe(deliveryId, 1, (event) => {
+	const subB = streamB.subscribe(deliveryId, 1, (event) => {
 		liveOnB.push(event);
 	});
 	t.after(() => subB.unsubscribe());
+	const replay = (await Array.fromAsync(subB.replay)).flat();
 	assert.deepEqual(
-		subB.replay.map((e) => e.seq),
+		replay.map((e) => e.seq),
 		[2],
 	);
 	assert.equal(
-		subB.replay[0]?.kind === "message.posted"
-			? subB.replay[0].message.body
-			: "",
+		replay[0]?.kind === "message.posted" ? replay[0].message.body : "",
 		largeBody,
 	);
 
@@ -153,12 +172,10 @@ test("SQLite local event stream replays after cursor and delivers live appends",
 	await store.insertEvents([e1]);
 
 	const live: TimelineEvent[] = [];
-	const sub = await stream.subscribe(deliveryId, 0, (event) =>
-		live.push(event),
-	);
+	const sub = stream.subscribe(deliveryId, 0, (event) => live.push(event));
 	t.after(() => sub.unsubscribe());
 	assert.deepEqual(
-		sub.replay.map((e) => e.seq),
+		(await Array.fromAsync(sub.replay)).flat().map((e) => e.seq),
 		[1],
 	);
 
@@ -211,12 +228,13 @@ test("EventStream isolates subscriber ALS traces from publishers on direct deliv
 	const pubGapTrace = TraceId.parse("trc_pub_gap_0000003");
 	const seen: Array<{ seq: number; traceId: string | undefined }> = [];
 
-	const sub = await runWithExplicitTrace(subTrace, () =>
+	const sub = runWithExplicitTrace(subTrace, () =>
 		stream.subscribe(deliveryId, 0, (event) => {
 			seen.push({ seq: event.seq, traceId: currentTraceContext()?.traceId });
 		}),
 	);
 	t.after(() => sub.unsubscribe());
+	await Array.fromAsync(sub.replay);
 
 	const e2 = makeEvent(deliveryId, 2, "direct");
 	await rawStore.insertEvents([e2]);
@@ -281,12 +299,13 @@ test("PostgreSQL event stream propagates traceId across control signals while is
 	const ctrlTraceA = TraceId.parse("trc_pg_ctrl_a_00003");
 
 	const eventTracesOnB: Array<string | undefined> = [];
-	const subB = await runWithExplicitTrace(subTraceB, () =>
+	const subB = runWithExplicitTrace(subTraceB, () =>
 		streamB.subscribe(deliveryId, 0, () => {
 			eventTracesOnB.push(currentTraceContext()?.traceId);
 		}),
 	);
 	t.after(() => subB.unsubscribe());
+	await Array.fromAsync(subB.replay);
 
 	const e1 = makeEvent(deliveryId, 1, "cross-node");
 	await storeA.insertEvents([e1]);
@@ -323,3 +342,271 @@ test("PostgreSQL event stream propagates traceId across control signals while is
 	);
 	assert.deepEqual(controlTracesOnB, [ctrlTraceA, undefined]);
 });
+
+test("SSE only reads the next history page as the client drains the stream", async (t) => {
+	const store = await openSqliteStore(join(tempDir(), "stream.sqlite"));
+	const pupa = await startPupa({ sharedStore: store });
+	t.after(() => pupa.close());
+	const { client } = await setUpAdmin(pupa.app);
+	const { id } = await createDelivery(client);
+	const after = (await store.eventsAfter(id, 0)).at(-1)?.seq ?? 0;
+	const history = Array.from({ length: 513 }, (_, i) =>
+		makeEvent(id, after + i + 1, String(i)),
+	);
+	await store.insertEvents(history);
+
+	const read = store.eventsAfter;
+	let rows = 0;
+	store.eventsAfter = async (...args) => {
+		const events = await read(...args);
+		rows += events.length;
+		return events;
+	};
+	const paused = await openEvents(client, id, { after });
+	const firstPage = rows;
+	assert.ok(firstPage > 0 && firstPage < history.length);
+	await paused.body?.cancel();
+	const resumed = await openEvents(client, id, {
+		after: 0,
+		lastEventId: after,
+	});
+	assert.equal(rows, 2 * firstPage);
+	const seen = await collect(
+		resumed,
+		(events) => events.length === history.length,
+	);
+	assert.deepEqual(seen, history);
+	assert.equal(rows, firstPage + history.length);
+});
+
+const readFrame = (t: TestContext, raw: Response) => {
+	assert.equal(raw.status, 200);
+	assert.ok(raw.body);
+	const reader = raw.body.pipeThrough(new TextDecoderStream()).getReader();
+	t.after(() => reader.cancel());
+	let buffer = "";
+	return async () => {
+		while (!buffer.includes("\n\n")) {
+			const chunk = await reader.read();
+			assert.equal(chunk.done, false, "the event stream ended early");
+			buffer += chunk.value;
+		}
+		const end = buffer.indexOf("\n\n") + 2;
+		const frame = buffer.slice(0, end);
+		buffer = buffer.slice(end);
+		return frame;
+	};
+};
+
+for (const backend of stores) {
+	test(`${backend.name} full paged reopens skip archived reads without crossing rooms or losing appends`, async (t) => {
+		const { store } = await backend.open();
+		const pupa = await startPupa({ sharedStore: store });
+		t.after(() => pupa.close());
+		const { client } = await setUpAdmin(pupa.app);
+		const { id } = await createDelivery(client);
+		const other = await createDelivery(client);
+		const guest = await inviteToJoin(pupa.app, client, other.id, {
+			email: "guest@example.com",
+			displayName: "Guest",
+		});
+		const after = await store.latestEventSeq(id);
+		await store.insertEvents(
+			Array.from({ length: 192 - after }, (_, i) =>
+				makeEvent(id, after + i + 1, `body ${after + i + 1}`),
+			),
+		);
+		const eventsAfter = store.eventsAfter;
+		let rows = 0;
+		store.eventsAfter = async (...args) => {
+			const page = await eventsAfter(...args);
+			if (args[0] === id) rows += page.length;
+			return page;
+		};
+		const query = "?history=paged&steps=paged";
+		const url = paths.events(id) + query;
+		const replay = async () => {
+			const read = readFrame(t, await client.get(url));
+			assert.equal(await read(), "event: history\ndata: 192\n\n");
+			const frames = [];
+			for (let seq = 1; seq <= 192; seq++) {
+				const frame = await read();
+				assert.ok(frame.endsWith(`\nid: ${seq}\n\n`));
+				frames.push(frame);
+			}
+			return frames;
+		};
+		const cold = await replay();
+		assert.equal(rows, 192);
+		assert.match(cold[127] ?? "", /"kind":"message.ref"/);
+		assert.match(cold[128] ?? "", /"body":"body 129"/);
+		assert.equal((await guest.client.get(url)).status, 404);
+		const elsewhere = readFrame(
+			t,
+			await guest.client.get(paths.events(other.id) + query),
+		);
+		await elsewhere();
+		assert.ok((await elsewhere()).includes(other.id));
+		rows = 0;
+		assert.deepEqual(await replay(), cold);
+		assert.equal(rows, 64);
+
+		const resumed = readFrame(
+			t,
+			await client.get(url, { "last-event-id": "7" }),
+		);
+		await resumed();
+		assert.equal(await resumed(), cold[7]);
+		const reopen = readFrame(t, await client.get(url));
+		assert.equal(await reopen(), "event: history\ndata: 192\n\n");
+		assert.equal(
+			(await client.post(paths.messages(id), { body: "during" })).status,
+			201,
+		);
+		for (const frame of cold) assert.equal(await reopen(), frame);
+		assert.match(await reopen(), /"body":"during".*\nid: 193/);
+		assert.equal(
+			(await client.post(paths.messages(id), { body: "live" })).status,
+			201,
+		);
+		assert.match(await reopen(), /"body":"live".*\nid: 194/);
+	});
+	test(`${backend.name} only opted-in replay defers old long step text, preserving batch and tool identity`, async (t) => {
+		const { store } = await backend.open();
+		const pupa = await startPupa({ sharedStore: store });
+		t.after(() => pupa.close());
+		const { client } = await setUpAdmin(pupa.app);
+		const { id } = await createDelivery(client);
+		const after = await store.latestEventSeq(id);
+		const runId = newId.run();
+		const at = new Date().toISOString();
+		const text = "x".repeat(513);
+		const tool = { kind: "tool", tool: "Read", callId: "c1" } as const;
+		const steps: RunStep[] = [
+			{ kind: "note", text },
+			{ kind: "note", text: text.slice(1) },
+			{ kind: "tool-result", callId: tool.callId, ok: false },
+			{ ...tool, summary: text },
+			{ kind: "note", text },
+		];
+		const events = steps.map((step, i) => ({
+			deliveryId: id,
+			seq: after + i + 1,
+			at,
+			kind: "run.progress" as const,
+			runId,
+			step,
+			batch: i,
+		}));
+		await store.insertEvents([
+			...events,
+			...Array.from({ length: 63 }, (_, i) =>
+				makeEvent(id, after + 6 + i, "tail"),
+			),
+		]);
+		for (const query of [
+			"steps=paged",
+			"history=paged",
+			"history=paged&steps=paged",
+		]) {
+			const read = readFrame(
+				t,
+				await client.get(`${paths.events(id)}?after=${after}&${query}`),
+			);
+			if (query.includes("history"))
+				assert.match(await read(), /^event: history/);
+			for (const event of events) {
+				const frame = await read();
+				assert.ok(frame.endsWith(`\nid: ${event.seq}\n\n`));
+				const wire = JSON.parse(frame.split("\n")[0]?.slice(6) ?? "");
+				if (query.includes("&") && (event.batch === 0 || event.batch === 3)) {
+					StepReference.parse(wire);
+					assert.deepEqual(wire, {
+						...event,
+						kind: "step.ref",
+						step: event.batch === 0 ? { kind: "note" } : tool,
+					});
+				} else assert.deepEqual(wire, event);
+			}
+		}
+		const url = paths.stepPage(id);
+		const response = await client.get(`${url}?after=${after}`);
+		assert.equal(response.status, 200);
+		assert.deepEqual(
+			StepPage.parse(await response.json()).steps,
+			events.map(({ seq, step }) => ({ seq, step, runId })),
+		);
+		assert.equal((await client.get(`${url}?after=-1`)).status, 400);
+		const other = await createDelivery(client);
+		assert.deepEqual(
+			await (await client.get(paths.stepPage(other.id))).json(),
+			{ steps: [] },
+		);
+	});
+	test(`${backend.name} paged replay references only old messages and preserves every cursor, page and live reply`, async (t) => {
+		const { store } = await backend.open();
+		const pupa = await startPupa({ sharedStore: store });
+		t.after(() => pupa.close());
+		const { client } = await setUpAdmin(pupa.app);
+		const { id } = await createDelivery(client);
+		const initial = await store.eventsAfter(id, 0);
+		const after = initial.at(-1)?.seq ?? 0;
+		const messages = Array.from({ length: 66 }, (_, i) =>
+			makeEvent(id, after + i + 1, `body ${i}`),
+		);
+		await store.insertEvents(messages);
+		const raw = await client.get(`${paths.events(id)}?history=paged`);
+		const read = readFrame(t, raw);
+		assert.equal(
+			await read(),
+			`event: history\ndata: ${after + messages.length}\n\n`,
+		);
+		for (const event of [...initial, ...messages]) {
+			const frame = await read();
+			assert.ok(frame.endsWith(`\nid: ${event.seq}\n\n`));
+			const wire = JSON.parse(frame.split("\n")[0]?.slice(6) ?? "");
+			if (event.kind === "message.posted" && event.seq <= after + 2) {
+				const { message, ...envelope } = event;
+				assert.deepEqual(wire, {
+					...envelope,
+					kind: "message.ref",
+					id: message.id,
+					authorId: message.authorId,
+				});
+				MessageReference.parse(wire);
+			} else assert.deepEqual(wire, event);
+		}
+		const posted = await client.post(paths.messages(id), { body: "live" });
+		assert.equal(posted.status, 201);
+		assert.match(await read(), /"body":"live"/);
+		const page = async (cursor: number) => {
+			const response = await client.get(
+				`${paths.messagePage(id)}?after=${cursor}`,
+			);
+			assert.equal(response.status, 200);
+			return MessagePage.parse(await response.json()).messages;
+		};
+		assert.equal((await page(0)).length, 64 - after);
+		const first = await page(after);
+		assert.deepEqual(
+			first,
+			messages.slice(0, 64).map((event) => {
+				assert.equal(event.kind, "message.posted");
+				return { seq: event.seq, message: event.message };
+			}),
+		);
+		assert.deepEqual(
+			(await page(after + 64)).map((row) => row.message.body),
+			["body 64", "body 65", "live"],
+		);
+		assert.equal(
+			(await client.get(`${paths.messagePage(id)}?after=-1`)).status,
+			400,
+		);
+		const plain = await collect(
+			await openEvents(client, id, { after }),
+			(events) => events.length >= messages.length,
+		);
+		assert.deepEqual(plain.slice(0, messages.length), messages);
+	});
+}

@@ -8,6 +8,7 @@ import {
 	closeSync,
 	existsSync,
 	mkdirSync,
+	openAsBlob,
 	openSync,
 	readdirSync,
 	readFileSync,
@@ -31,6 +32,7 @@ import {
 } from "../../../../packages/contract/src/images.ts";
 import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
 import { contentDispositionInline, imageFile } from "./images.ts";
+import { presignS3Url, signedS3Fetch, uriEncode } from "./s3-signing.ts";
 
 export type PresignedUpload = {
 	method: "PUT";
@@ -95,6 +97,9 @@ export type ObjectStore = {
 		objectKey: string,
 		fallback?: { deliveryId: DeliveryId; imageId: ImageId },
 	): Promise<Uint8Array | undefined>;
+	streamObject(
+		objectKey: string,
+	): Promise<{ body: ReadableStream<Uint8Array>; bytes?: number } | undefined>;
 	copyObject(sourceKey: string, targetKey: string): Promise<boolean>;
 	promoteToCommitted(
 		stagingKey: string,
@@ -379,6 +384,17 @@ export const createDirectoryObjectStore = ({
 			}
 		},
 		readObject: async (objectKey, fallback) => readBytes(objectKey, fallback),
+		streamObject: async (objectKey) => {
+			const file = pathForKey(objectKey);
+			if (file === undefined) return undefined;
+			try {
+				if (!statSync(file).isFile()) return undefined;
+				const blob = await openAsBlob(file);
+				return { body: blob.stream(), bytes: blob.size };
+			} catch {
+				return undefined;
+			}
+		},
 		copyObject: async (sourceKey, targetKey) => {
 			const from = pathForKey(sourceKey);
 			const to = pathForKey(targetKey);
@@ -443,222 +459,6 @@ const xmlRuleId = (ruleXml: string): string | undefined =>
 	/<ID>([\s\S]*?)<\/ID>/.exec(ruleXml)?.[1]?.trim();
 
 const compactXml = (xml: string): string => xml.replace(/\s+/g, "");
-
-const uriEncode = (input: string, encodeSlash = true): string => {
-	const encoded = encodeURIComponent(input).replace(
-		/[!'()*]/g,
-		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-	);
-	return encodeSlash ? encoded : encoded.replaceAll("%2F", "/");
-};
-
-const sha256Hex = (data: string | Uint8Array): string =>
-	createHash("sha256").update(data).digest("hex");
-
-const hmacSha256 = (key: string | Uint8Array, data: string): Buffer =>
-	createHmac("sha256", key).update(data).digest();
-
-const amzDates = (date: Date) => {
-	const iso = date.toISOString().replace(/[:-]|\.\d{3}/g, "");
-	return { amzDate: iso, dateStamp: iso.slice(0, 8) };
-};
-
-const signingKey = (
-	secretAccessKey: string,
-	dateStamp: string,
-	region: string,
-) => {
-	const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
-	const kRegion = hmacSha256(kDate, region);
-	const kService = hmacSha256(kRegion, "s3");
-	return hmacSha256(kService, "aws4_request");
-};
-
-const buildS3Url = (
-	baseEndpoint: string,
-	bucket: string,
-	objectKey?: string,
-) => {
-	const base = baseEndpoint.replace(/\/+$/, "");
-	const encodedBucket = uriEncode(bucket);
-	const path =
-		objectKey === undefined
-			? `/${encodedBucket}`
-			: `/${encodedBucket}/${uriEncode(objectKey, false)}`;
-	return new URL(`${base}${path}`);
-};
-
-const compareAscii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
-const canonicalQuery = (params: ReadonlyArray<readonly [string, string]>) =>
-	[...params]
-		.map(([k, v]) => [uriEncode(k), uriEncode(v)] as const)
-		.sort((a, b) =>
-			a[0] === b[0] ? compareAscii(a[1], b[1]) : compareAscii(a[0], b[0]),
-		)
-		.map(([k, v]) => `${k}=${v}`)
-		.join("&");
-
-const presignS3Url = ({
-	method,
-	endpoint,
-	bucket,
-	objectKey,
-	region,
-	accessKeyId,
-	secretAccessKey,
-	date,
-	expiresInSeconds,
-	signedHeaders = {},
-	extraQuery = [],
-}: {
-	method: "PUT" | "GET";
-	endpoint: string;
-	bucket: string;
-	objectKey: string;
-	region: string;
-	accessKeyId: string;
-	secretAccessKey: string;
-	date: Date;
-	expiresInSeconds: number;
-	signedHeaders?: Readonly<Record<string, string>>;
-	extraQuery?: ReadonlyArray<readonly [string, string]>;
-}): string => {
-	const url = buildS3Url(endpoint, bucket, objectKey);
-	const { amzDate, dateStamp } = amzDates(date);
-	const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
-	const allHeaders: Record<string, string> = { host: url.host };
-	for (const [k, v] of Object.entries(signedHeaders)) {
-		allHeaders[k.toLowerCase()] = v.trim();
-	}
-	const sortedHeaderNames = Object.keys(allHeaders).sort();
-	const canonicalHeaders = sortedHeaderNames
-		.map((name) => `${name}:${allHeaders[name]}\n`)
-		.join("");
-	const signedHeadersList = sortedHeaderNames.join(";");
-
-	const queryEntries: Array<readonly [string, string]> = [
-		...extraQuery,
-		["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
-		["X-Amz-Credential", `${accessKeyId}/${credentialScope}`],
-		["X-Amz-Date", amzDate],
-		["X-Amz-Expires", String(expiresInSeconds)],
-		["X-Amz-SignedHeaders", signedHeadersList],
-	];
-	const queryString = canonicalQuery(queryEntries);
-	const canonicalRequest = [
-		method,
-		url.pathname,
-		queryString,
-		canonicalHeaders,
-		signedHeadersList,
-		"UNSIGNED-PAYLOAD",
-	].join("\n");
-	const stringToSign = [
-		"AWS4-HMAC-SHA256",
-		amzDate,
-		credentialScope,
-		sha256Hex(canonicalRequest),
-	].join("\n");
-	const signature = createHmac(
-		"sha256",
-		signingKey(secretAccessKey, dateStamp, region),
-	)
-		.update(stringToSign)
-		.digest("hex");
-	return `${url.origin}${url.pathname}?${queryString}&X-Amz-Signature=${signature}`;
-};
-
-const signedS3Fetch = async ({
-	method,
-	endpoint,
-	bucket,
-	objectKey,
-	query = [],
-	headers = {},
-	body,
-	region,
-	accessKeyId,
-	secretAccessKey,
-	date,
-}: {
-	method: "PUT" | "GET" | "DELETE" | "HEAD";
-	endpoint: string;
-	bucket: string;
-	objectKey?: string;
-	query?: ReadonlyArray<readonly [string, string]>;
-	headers?: Readonly<Record<string, string>>;
-	body?: Uint8Array | string;
-	region: string;
-	accessKeyId: string;
-	secretAccessKey: string;
-	date: Date;
-}): Promise<Response> => {
-	const url = buildS3Url(endpoint, bucket, objectKey);
-	const { amzDate, dateStamp } = amzDates(date);
-	const payloadBytes =
-		body === undefined
-			? new Uint8Array(0)
-			: typeof body === "string"
-				? Buffer.from(body, "utf8")
-				: body;
-	const payloadHash = sha256Hex(payloadBytes);
-	const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
-
-	const lowerHeaders: Record<string, string> = {
-		host: url.host,
-		"x-amz-content-sha256": payloadHash,
-		"x-amz-date": amzDate,
-	};
-	for (const [k, v] of Object.entries(headers)) {
-		lowerHeaders[k.toLowerCase()] = v.trim();
-	}
-	const sortedHeaderNames = Object.keys(lowerHeaders).sort();
-	const canonicalHeaders = sortedHeaderNames
-		.map((name) => `${name}:${lowerHeaders[name]}\n`)
-		.join("");
-	const signedHeadersList = sortedHeaderNames.join(";");
-	const queryString = canonicalQuery(query);
-	const canonicalRequest = [
-		method,
-		url.pathname,
-		queryString,
-		canonicalHeaders,
-		signedHeadersList,
-		payloadHash,
-	].join("\n");
-	const stringToSign = [
-		"AWS4-HMAC-SHA256",
-		amzDate,
-		credentialScope,
-		sha256Hex(canonicalRequest),
-	].join("\n");
-	const signature = createHmac(
-		"sha256",
-		signingKey(secretAccessKey, dateStamp, region),
-	)
-		.update(stringToSign)
-		.digest("hex");
-	const authorization = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeadersList}, Signature=${signature}`;
-
-	const requestHeaders: Record<string, string> = {
-		...headers,
-		"x-amz-content-sha256": payloadHash,
-		"x-amz-date": amzDate,
-		authorization,
-	};
-	const targetUrl =
-		queryString === ""
-			? `${url.origin}${url.pathname}`
-			: `${url.origin}${url.pathname}?${queryString}`;
-	return fetch(targetUrl, {
-		method,
-		headers: requestHeaders,
-		body: body === undefined ? undefined : Uint8Array.from(payloadBytes),
-		redirect: "error",
-		signal: AbortSignal.timeout(30_000),
-	});
-};
 
 export const createS3ObjectStore = async ({
 	endpoint,
@@ -857,6 +657,19 @@ export const createS3ObjectStore = async ({
 		return chunkLength;
 	};
 
+	const fetchObject = (objectKey: string, signal?: AbortSignal) =>
+		signedS3Fetch({
+			method: "GET",
+			endpoint,
+			bucket,
+			objectKey,
+			region,
+			accessKeyId,
+			secretAccessKey,
+			date: now(),
+			signal,
+		});
+
 	return {
 		kind: "s3",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
@@ -960,18 +773,29 @@ export const createS3ObjectStore = async ({
 				headerBytes,
 			};
 		},
+		streamObject: async (objectKey) => {
+			const controller = new AbortController();
+			const timeout = setTimeout(() => controller.abort(), 30_000);
+			const response = await fetchObject(objectKey, controller.signal).finally(
+				() => clearTimeout(timeout),
+			);
+			if (!response.ok || response.body === null) {
+				await response.body?.cancel();
+				return undefined;
+			}
+			const length = response.headers.get("content-length");
+			const bytes = Number(length);
+			return {
+				body: response.body,
+				...(length !== null &&
+				!response.headers.has("content-encoding") &&
+				Number.isSafeInteger(bytes) &&
+				bytes >= 0
+					? { bytes }
+					: {}),
+			};
+		},
 		readObject: async (objectKey, fallback) => {
-			const fetchObject = (key: string) =>
-				signedS3Fetch({
-					method: "GET",
-					endpoint,
-					bucket,
-					objectKey: key,
-					region,
-					accessKeyId,
-					secretAccessKey,
-					date: now(),
-				});
 			let response = await fetchObject(objectKey);
 			if (response.status === 404 && objectKey.startsWith("staging/")) {
 				await response.body?.cancel();

@@ -1,7 +1,5 @@
-import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
-import { DisplayName } from "../../packages/contract/src/web-api.ts";
 import { linkLocalMachine } from "../machine/link.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
@@ -16,18 +14,7 @@ export type LocalPupa = {
 	close(): Promise<void>;
 };
 
-const nameOr = (read: () => string, fallback: string) => {
-	try {
-		return DisplayName.safeParse(read().trim().slice(0, 60)).data ?? fallback;
-	} catch {
-		return fallback;
-	}
-};
-
-export const namesOfThisComputer = () => ({
-	personName: nameOr(() => userInfo().username, "我"),
-	machineName: nameOr(hostname, "这台电脑"),
-});
+export { namesOfThisComputer } from "./computer-names.ts";
 
 export const startLocal = async ({
 	dataDir,

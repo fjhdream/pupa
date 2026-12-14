@@ -3,8 +3,7 @@ import type { AgentReadinessList } from "@pupa/contract/web-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { blockedText } from "./labels.ts";
-
-const pollMs = 2000;
+import { pollWhileVisible } from "./visibility.ts";
 
 export type AgentBlock = Omit<
 	AgentReadinessList["blocked"][number],
@@ -14,7 +13,7 @@ export type AgentBlock = Omit<
 export type BlockedAgents = ReadonlyMap<MemberId, AgentBlock>;
 
 export const useBlockedAgents = (deliveryId: DeliveryId) => {
-	const [blocked, setBlocked] = useState<BlockedAgents>(new Map());
+	const [blocked, setBlocked] = useState<BlockedAgents>(() => new Map());
 	const asked = useRef(0);
 	const answered = useRef(0);
 
@@ -24,21 +23,29 @@ export const useBlockedAgents = (deliveryId: DeliveryId) => {
 		const result = await api.agentReadiness(deliveryId);
 		if (ask < answered.current || !result.ok) return;
 		answered.current = ask;
-		setBlocked(
-			new Map(
-				result.value.blocked.map((entry) => [
+		const entries = result.value.blocked;
+		setBlocked((current) => {
+			if (
+				current.size === entries.length &&
+				entries.every((entry) => {
+					const previous = current.get(entry.memberId);
+					return (
+						previous?.state === entry.state &&
+						previous.hint === blockedText(entry)
+					);
+				})
+			)
+				return current;
+			return new Map(
+				entries.map((entry) => [
 					entry.memberId,
 					{ state: entry.state, hint: blockedText(entry) },
 				]),
-			),
-		);
+			);
+		});
 	}, [deliveryId]);
 
-	useEffect(() => {
-		void refresh();
-		const timer = setInterval(() => void refresh(), pollMs);
-		return () => clearInterval(timer);
-	}, [refresh]);
+	useEffect(() => pollWhileVisible(refresh), [refresh]);
 
 	return blocked;
 };

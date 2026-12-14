@@ -32,10 +32,9 @@ import {
 	runnerLabels,
 } from "../../labels.ts";
 import { useOffers } from "../../mode.ts";
+import { pollWhileVisible } from "../../visibility.ts";
 import { machineLabel } from "./agent-host.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
-
-const pollMs = 2000;
 
 const machineCommand = (origin: string) =>
 	`pnpm -C <Pupa 的代码目录> machine --server ${origin}`;
@@ -367,11 +366,10 @@ const ReconnectComputer = ({
 			const result = await api.desktopReconnect();
 			if (!stop && result.ok) setNeeded(result.value.needed);
 		};
-		void load();
-		const timer = setInterval(() => void load(), pollMs);
+		const cancel = pollWhileVisible(load);
 		return () => {
 			stop = true;
-			clearInterval(timer);
+			cancel();
 		};
 	}, []);
 	if (!needed) return null;

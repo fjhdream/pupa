@@ -96,6 +96,7 @@ test("窄屏逐张重试，关闭预览后完整显示原缩略图", async ({ pa
 	await page.locator(".lightbox-close").click();
 	await expect(thumb).toBeFocused();
 	await thumb.press("Enter");
+	await expect(page.getByRole("dialog")).toBeVisible();
 	await page.locator(".timeline").evaluate((el) => el.scrollTo(0, 0));
 	await page.keyboard.press("Escape");
 	await expect(thumb).toBeFocused();

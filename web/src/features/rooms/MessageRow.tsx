@@ -1,4 +1,4 @@
-import type { Member } from "@pupa/contract/events.ts";
+import type { Member, Message } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import { imagesOf } from "@pupa/contract/images.ts";
 import { memo } from "react";
@@ -6,7 +6,7 @@ import { Avatar } from "../../Avatar.tsx";
 import { clockTime, fullTimestamp } from "../../format.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageImages } from "./MessageImages.tsx";
-import type { MessageItem } from "./run-group.ts";
+import { useMessage } from "./message-pages.ts";
 
 export const Time = ({ at }: { at: string }) => (
 	<time className="time" dateTime={at} title={fullTimestamp(at)}>
@@ -16,19 +16,44 @@ export const Time = ({ at }: { at: string }) => (
 
 export const MessageRow = memo(
 	({
-		item,
+		message: source,
+		at,
 		memberById,
 		continued,
 		deliveryId,
 	}: {
-		item: Pick<MessageItem, "at" | "message">;
+		message: Message;
+		at: string;
 		memberById: ReadonlyMap<MemberId, Member>;
 		continued: boolean;
 		deliveryId?: DeliveryId;
 	}) => {
-		const author = memberById.get(item.message.authorId);
-		const images = imagesOf(item.message);
-		const mentioned = item.message.mentions.flatMap((id) => {
+		const author = memberById.get(source.authorId);
+		const { value: message, retry } = useMessage(source);
+		if (!message)
+			return (
+				<article
+					className="message"
+					data-author={author?.kind ?? "human"}
+					data-continued={continued}
+					data-loading={message === undefined ? true : undefined}
+				>
+					<div className="message-gutter">
+						<Time at={at} />
+					</div>
+					<div className="message-main">
+						{message === null ? (
+							<button type="button" className="link-button" onClick={retry}>
+								消息加载失败，重试
+							</button>
+						) : (
+							<span role="status">正在加载消息…</span>
+						)}
+					</div>
+				</article>
+			);
+		const images = imagesOf(message);
+		const mentioned = message.mentions.flatMap((id) => {
 			const member = memberById.get(id);
 			return member === undefined ? [] : [member];
 		});
@@ -40,7 +65,7 @@ export const MessageRow = memo(
 			>
 				<div className="message-gutter">
 					{continued || author === undefined ? (
-						<Time at={item.at} />
+						<Time at={at} />
 					) : (
 						<Avatar member={author} />
 					)}
@@ -52,12 +77,12 @@ export const MessageRow = memo(
 								{author?.displayName ?? "未知成员"}
 							</span>
 							{author?.kind === "agent" && <span className="badge">Agent</span>}
-							<Time at={item.at} />
+							<Time at={at} />
 						</header>
 					)}
-					{item.message.body !== "" && (
+					{message.body !== "" && (
 						<MessageBody
-							body={item.message.body}
+							body={message.body}
 							mentioned={mentioned}
 							typed={author?.kind !== "agent"}
 						/>

@@ -1,13 +1,12 @@
 import type { Machine } from "@pupa/contract/web-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ClientError } from "../../api.ts";
+import { pollWhileVisible } from "../../visibility.ts";
 
 export type MachinesState =
 	| { kind: "loading" }
 	| { kind: "ready"; machines: readonly Machine[] }
 	| { kind: "failed"; error: ClientError };
-
-const pollMs = 2000;
 
 export const useMachines = () => {
 	const [machines, setMachines] = useState<MachinesState>({ kind: "loading" });
@@ -28,11 +27,7 @@ export const useMachines = () => {
 		});
 	}, []);
 
-	useEffect(() => {
-		void refresh();
-		const timer = setInterval(() => void refresh(), pollMs);
-		return () => clearInterval(timer);
-	}, [refresh]);
+	useEffect(() => pollWhileVisible(refresh), [refresh]);
 
 	return { machines, refresh };
 };

@@ -1063,14 +1063,24 @@ a.button {
 .timeline {
 	flex: 1;
 	overflow-y: auto;
+	overflow-anchor: none;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
 }
 
-.timeline-column {
+.timeline-column,
+.timeline-feed,
+.timeline-row {
 	display: flex;
 	flex-direction: column;
+}
+
+.timeline-column {
 	padding-block: 16px 12px;
+}
+
+.timeline-row:has([data-loading="true"]) {
+	min-height: var(--row-height);
 }
 
 .brief {

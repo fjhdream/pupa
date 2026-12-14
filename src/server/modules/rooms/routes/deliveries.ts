@@ -1,10 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Context, Hono } from "hono";
-import { z } from "zod";
+import type { z } from "zod";
 import type {
 	HumanMember,
 	Member,
-	TimelineEvent,
 } from "../../../../../packages/contract/src/events.ts";
 import {
 	DeliveryId,
@@ -53,17 +52,15 @@ import {
 import type { Callers } from "../../../callers.ts";
 import type { EventStream } from "../../../event-stream.ts";
 import {
-	createStreamSlots,
 	fail,
 	type Gate,
 	mount,
 	notFound,
 	refuse,
-	streamFrames,
 	withBody,
 } from "../../../http.ts";
 import type { DeliveryRecord, MachineStateRecord } from "../../../store.ts";
-import { recordTiming, timeSpan, timeSync } from "../../../timing.ts";
+import { recordTiming, timeSpan } from "../../../timing.ts";
 import type { SessionKey, Sessions } from "../../accounts/index.ts";
 import {
 	imageResponseHeaders,
@@ -80,11 +77,8 @@ import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
+import { historyRoutes } from "./history.ts";
 
-const Cursor = z.coerce.number().int().nonnegative().default(0);
-const maxStreamsPerSession = 16;
-const maxStreamsPerAccount = 64;
-const maxStreams = 2000;
 const claimCheckTtlMs = 24 * 60 * 60 * 1000;
 
 export type Seat = {
@@ -94,7 +88,7 @@ export type Seat = {
 	session: SessionKey;
 };
 
-type ReadSeat = {
+export type ReadSeat = {
 	user: User;
 	delivery: DeliveryRecord;
 	member: HumanMember;
@@ -190,11 +184,6 @@ export const deliveryRoutes = (
 		dataDir: string;
 	},
 ) => {
-	const streamSlots = createStreamSlots({
-		total: maxStreams,
-		each: { session: maxStreamsPerSession, account: maxStreamsPerAccount },
-	});
-
 	const admissionsAndContractsOf = async (members: readonly Member[]) => {
 		const machineStates = new Map<
 			MachineId,
@@ -354,73 +343,14 @@ export const deliveryRoutes = (
 		),
 	);
 
-	mount(
-		app,
-		webApi.events,
-		readSeated((c, { user, delivery, session }) => {
-			const after = Cursor.safeParse(c.req.query("after"));
-			const lastEventId = Cursor.safeParse(c.req.header("last-event-id"));
-			if (!after.success || !lastEventId.success) {
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"after and Last-Event-ID must be non-negative integers.",
-				);
-			}
-			const cursor = Math.max(after.data, lastEventId.data);
-			const frame = (event: TimelineEvent) => ({
-				id: String(event.seq),
-				data: JSON.stringify(event),
-			});
-			const stillSeated = async () => {
-				const current = await sessions.userBy(session);
-				if (current === undefined) return false;
-				const seat = await store.roomSeat(delivery.id, current.id);
-				return seat !== "not_found" && seat !== "not_member";
-			};
-			const release = streamSlots.take({ session, account: user.id });
-			if (release === undefined) {
-				return fail(
-					c,
-					429,
-					"too_many_attempts",
-					"Too many event streams are open. Close other tabs of Pupa, or try again in a moment.",
-				);
-			}
-			return streamFrames(
-				c,
-				{ closing, heartbeatMs, alive: stillSeated, release },
-				async ({ push, abort }) => {
-					const unwatch = sessions.watch(session, abort);
-					try {
-						const attached = await timeSpan(
-							c.req.raw,
-							"replay_db",
-							() =>
-								eventStream.subscribe(delivery.id, cursor, (event) =>
-									push(frame(event)),
-								),
-							(sub) => `n=${sub.replay.length}`,
-						);
-						const replay = timeSync(c.req.raw, "replay_encode", () =>
-							attached.replay.map(frame),
-						);
-						return {
-							replay,
-							detach: () => {
-								unwatch();
-								attached.unsubscribe();
-							},
-						};
-					} catch (error) {
-						unwatch();
-						throw error;
-					}
-				},
-			);
-		}),
-	);
+	historyRoutes(app, {
+		store,
+		readSeated,
+		sessions,
+		eventStream,
+		heartbeatMs,
+		closing,
+	});
 
 	mount(
 		app,

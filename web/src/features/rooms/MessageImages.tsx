@@ -1,15 +1,11 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
-import { type MouseEvent, useId, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 
 const showImage = (dialog: HTMLDialogElement | null) => {
 	dialog?.showModal();
-};
-
-const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
-	event.currentTarget.closest("dialog")?.close();
 };
 
 export const MessageImages = ({
@@ -20,26 +16,59 @@ export const MessageImages = ({
 	images: readonly MessageImage[];
 }) => {
 	const titleId = useId();
+	const thumbs = useRef<HTMLDivElement>(null);
+	const [nearby, setNearby] = useState(false);
 	const opener = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState<number | null>(null);
 	const current = open === null ? undefined : images[open];
 
+	const afterClose = () => {
+		setOpen(null);
+		opener.current?.scrollIntoView({ block: "nearest" });
+	};
+	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+		event.currentTarget.closest("dialog")?.close();
+		// The native close event may arrive after the same thumbnail is opened again.
+		afterClose();
+	};
+
+	// Native lazy loading alone keeps previously viewed originals attached.
+	useEffect(() => {
+		if (!thumbs.current) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) setNearby(entry.isIntersecting);
+			},
+			{ scrollMargin: "128px" },
+		);
+		observer.observe(thumbs.current);
+		return () => observer.disconnect();
+	}, []);
+
 	if (images.length === 0) return null;
 	return (
 		<>
-			<div className="msg-thumbs">
+			<div className="msg-thumbs" ref={thumbs}>
 				{images.map((image, index) => (
 					<button
 						key={image.id}
 						type="button"
 						className="msg-thumb"
+						aria-label={image.name}
 						onClick={(event) => {
 							opener.current = event.currentTarget;
 							event.currentTarget.focus({ preventScroll: true });
 							setOpen(index);
 						}}
 					>
-						<img src={api.imageUrl(deliveryId, image.id)} alt={image.name} />
+						{nearby && (
+							<img
+								src={api.imageUrl(deliveryId, image.id)}
+								alt={image.name}
+								loading="lazy"
+								decoding="async"
+							/>
+						)}
 						<span className="thumb-name" title={image.name} aria-hidden="true">
 							{image.name}
 						</span>
@@ -51,10 +80,7 @@ export const MessageImages = ({
 					ref={showImage}
 					className="lightbox"
 					aria-labelledby={titleId}
-					onClose={() => {
-						setOpen(null);
-						opener.current?.scrollIntoView({ block: "nearest" });
-					}}
+					onClose={afterClose}
 				>
 					<div className="lightbox-frame">
 						<img

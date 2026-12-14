@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import pg from "pg";
+import type pg from "pg";
 import { z } from "zod";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import {
@@ -63,7 +63,7 @@ const ControlEnvelope = z.object({
 });
 
 export type EventSubscription = {
-	replay: TimelineEvent[];
+	replay: AsyncGenerator<TimelineEvent[], void>;
 	unsubscribe(): void;
 };
 
@@ -78,7 +78,7 @@ export type EventStream = {
 		deliveryId: DeliveryId,
 		afterSeq: number,
 		onEvent: (event: TimelineEvent) => void,
-	): Promise<EventSubscription>;
+	): EventSubscription;
 	publishControl(signal: ControlSignal): Promise<void>;
 	onControl(listener: (signal: ControlSignal) => void): () => void;
 	waitForSignal(
@@ -89,9 +89,10 @@ export type EventStream = {
 	close(): Promise<void>;
 };
 
+const pageSize = 64;
+
 type Subscriber = {
 	cursor: number;
-	notifiedSeq: number;
 	recheck: boolean;
 	ready: boolean;
 	closed: boolean;
@@ -113,7 +114,11 @@ const createDeliveryHub = (store: Store) => {
 		const work = sub
 			.runCatchUp(async () => {
 				while (!sub.closed) {
-					const missing = await store.eventsAfter(deliveryId, sub.cursor);
+					const missing = await store.eventsAfter(
+						deliveryId,
+						sub.cursor,
+						pageSize,
+					);
 					if (sub.closed) return;
 					for (const event of missing) {
 						if (event.seq <= sub.cursor) continue;
@@ -159,9 +164,12 @@ const createDeliveryHub = (store: Store) => {
 			if (sub.closed) continue;
 			for (const event of events) {
 				if (event.seq <= sub.cursor) continue;
-				if (!sub.ready || sub.catchingUp !== undefined) {
+				if (!sub.ready) {
+					sub.recheck = true;
+					continue;
+				}
+				if (sub.catchingUp !== undefined) {
 					sub.buffered.set(event.seq, event);
-					sub.notifiedSeq = Math.max(sub.notifiedSeq, event.seq);
 					continue;
 				}
 				if (event.seq === sub.cursor + 1) {
@@ -187,11 +195,7 @@ const createDeliveryHub = (store: Store) => {
 		if (subs === undefined || subs.size === 0) return;
 		for (const sub of subs) {
 			if (!sub.closed && !sub.ready) {
-				if (maxSeq === undefined) {
-					sub.recheck = true;
-				} else {
-					sub.notifiedSeq = Math.max(sub.notifiedSeq, maxSeq);
-				}
+				if (maxSeq === undefined || sub.cursor < maxSeq) sub.recheck = true;
 			}
 		}
 		const active = [...subs].filter(
@@ -201,9 +205,19 @@ const createDeliveryHub = (store: Store) => {
 				(maxSeq === undefined || sub.cursor < maxSeq),
 		);
 		if (active.length === 0) return;
-		const minCursor = Math.min(...active.map((sub) => sub.cursor));
-		const fetched = await store.eventsAfter(deliveryId, minCursor);
-		if (fetched.length > 0) offer(deliveryId, fetched);
+		let cursor = Math.min(...active.map((sub) => sub.cursor));
+		while (active.some((sub) => !sub.closed)) {
+			const fetched = await store.eventsAfter(deliveryId, cursor, pageSize);
+			const last = fetched.at(-1);
+			if (last === undefined) break;
+			offer(deliveryId, fetched);
+			if (
+				fetched.length < pageSize ||
+				(maxSeq !== undefined && last.seq >= maxSeq)
+			)
+				break;
+			cursor = last.seq;
+		}
 	};
 
 	const catchUpAll = async () => {
@@ -212,16 +226,15 @@ const createDeliveryHub = (store: Store) => {
 		);
 	};
 
-	const subscribe = async (
+	const subscribe = (
 		deliveryId: DeliveryId,
 		afterSeq: number,
 		onEvent: (event: TimelineEvent) => void,
-	): Promise<EventSubscription> => {
+	): EventSubscription => {
 		const boundOnEvent = bindTraceSnapshot(onEvent);
 		const runCatchUp = bindTraceSnapshot((work: () => Promise<void>) => work());
 		const sub: Subscriber = {
 			cursor: afterSeq,
-			notifiedSeq: 0,
 			recheck: false,
 			ready: false,
 			closed: false,
@@ -234,63 +247,32 @@ const createDeliveryHub = (store: Store) => {
 		set.add(sub);
 		rooms.set(deliveryId, set);
 
-		try {
-			const replay = await store.eventsAfter(deliveryId, afterSeq);
-			sub.cursor = replay.at(-1)?.seq ?? afterSeq;
-			while (!sub.closed && (sub.recheck || sub.notifiedSeq > sub.cursor)) {
+		// During replay, concurrent commits only mark the cursor dirty. The
+		// next pull reads them from the log instead of buffering their payloads.
+		async function* replay() {
+			while (!sub.closed && !sub.ready) {
 				sub.recheck = false;
-				const more = await store.eventsAfter(deliveryId, sub.cursor);
-				if (sub.closed || more.length === 0) break;
-				let advanced = false;
-				for (const event of more) {
-					if (event.seq <= sub.cursor) continue;
-					sub.buffered.delete(event.seq);
-					sub.cursor = event.seq;
-					replay.push(event);
-					advanced = true;
-				}
-				if (!advanced) break;
-			}
-			sub.ready = true;
-			const bufferedSeqs = [...sub.buffered.keys()]
-				.filter((seq) => seq > sub.cursor)
-				.sort((a, b) => a - b);
-			let hasGap = false;
-			for (const seq of bufferedSeqs) {
-				if (seq === sub.cursor + 1) {
-					const event = sub.buffered.get(seq);
-					sub.buffered.delete(seq);
-					if (event !== undefined) {
-						sub.cursor = event.seq;
-						replay.push(event);
-					}
-				} else {
-					hasGap = true;
-					break;
+				const page = await store.eventsAfter(deliveryId, sub.cursor, pageSize);
+				if (sub.closed) return;
+				sub.ready = page.length < pageSize && !sub.recheck;
+				const last = page.at(-1);
+				if (last !== undefined) {
+					sub.cursor = last.seq;
+					yield page;
 				}
 			}
-			if (hasGap) void catchUpSubscriber(deliveryId, sub);
-			return {
-				replay,
-				unsubscribe: () => {
-					sub.closed = true;
-					sub.buffered.clear();
-					const current = rooms.get(deliveryId);
-					if (current !== undefined) {
-						current.delete(sub);
-						if (current.size === 0) rooms.delete(deliveryId);
-					}
-				},
-			};
-		} catch (error) {
-			sub.closed = true;
-			const current = rooms.get(deliveryId);
-			if (current !== undefined) {
-				current.delete(sub);
-				if (current.size === 0) rooms.delete(deliveryId);
-			}
-			throw error;
 		}
+
+		return {
+			replay: replay(),
+			unsubscribe: () => {
+				sub.closed = true;
+				sub.buffered.clear();
+				set.delete(sub);
+				if (set.size === 0 && rooms.get(deliveryId) === set)
+					rooms.delete(deliveryId);
+			},
+		};
 	};
 
 	return { offer, catchUpRoomTo, catchUpAll, subscribe };
@@ -357,8 +339,7 @@ export const createLocalEventStream = ({
 		notifyDeliverySeq: async (deliveryId, maxSeq) => {
 			await hub.catchUpRoomTo(deliveryId, maxSeq);
 		},
-		subscribe: (deliveryId, afterSeq, onEvent) =>
-			hub.subscribe(deliveryId, afterSeq, onEvent),
+		subscribe: hub.subscribe,
 		publishControl: async (signal) => {
 			control.emit(signal);
 		},
@@ -384,7 +365,8 @@ export const createPostgresEventStream = async ({
 }): Promise<EventStream> => {
 	const hub = createDeliveryHub(store);
 	const control = createControlHub();
-	const publisher = new pg.Pool({
+	const { default: postgres } = await import("pg");
+	const publisher = new postgres.Pool({
 		connectionString: databaseUrl,
 		max: 4,
 		application_name: "pupa-stream-pub",
@@ -425,7 +407,7 @@ export const createPostgresEventStream = async ({
 
 	const connectListener = async (isReconnect: boolean) => {
 		if (closed) return;
-		const client = new pg.Client({
+		const client = new postgres.Client({
 			connectionString: databaseUrl,
 			application_name: "pupa-stream-sub",
 		});
@@ -496,8 +478,7 @@ export const createPostgresEventStream = async ({
 			await hub.catchUpRoomTo(deliveryId, maxSeq);
 			await sendNotify(eventsChannel, { nodeId, deliveryId, maxSeq });
 		},
-		subscribe: (deliveryId, afterSeq, onEvent) =>
-			hub.subscribe(deliveryId, afterSeq, onEvent),
+		subscribe: hub.subscribe,
 		publishControl: async (signal) => {
 			control.emit(signal);
 			await sendNotify(controlChannel, { nodeId, signal });
