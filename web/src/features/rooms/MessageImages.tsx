@@ -18,19 +18,12 @@ const showImage = (dialog: HTMLDialogElement | null) => {
 const cycleTab = (event: KeyboardEvent<HTMLDialogElement>) => {
 	if (event.key !== "Tab") return;
 	const items = [
-		...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-			"button:not([disabled])",
-		),
-	].filter((button) => button.tabIndex >= 0);
-	if (items.length === 0) return;
-	event.preventDefault();
+		...event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+	];
 	const index = items.indexOf(document.activeElement as HTMLButtonElement);
-	const step = event.shiftKey ? -1 : 1;
-	const next =
-		index < 0
-			? items[event.shiftKey ? items.length - 1 : 0]
-			: items[(index + step + items.length) % items.length];
-	next?.focus();
+	event.preventDefault();
+	// biome-ignore lint/style/noNonNullAssertion: the close button is always in this list
+	items.at((index + (event.shiftKey ? -1 : 1)) % items.length)!.focus();
 };
 
 export const MessageImages = ({
@@ -50,9 +43,8 @@ export const MessageImages = ({
 	const afterClose = () => {
 		setOpen(null);
 		opener.current?.scrollIntoView({ block: "nearest" });
-		opener.current?.focus({ preventScroll: true });
 	};
-	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+	const closeImage = (event: MouseEvent<HTMLElement>) => {
 		event.currentTarget.closest("dialog")?.close();
 		// The native close event may arrive after the same thumbnail is opened again.
 		afterClose();
@@ -92,7 +84,6 @@ export const MessageImages = ({
 								src={api.imageUrl(deliveryId, image.id)}
 								alt={image.name}
 								loading="lazy"
-								decoding="async"
 							/>
 						)}
 						<span className="thumb-name" title={image.name} aria-hidden="true">
@@ -151,12 +142,9 @@ export const MessageImages = ({
 							</>
 						)}
 					</div>
-					<button
-						type="button"
-						tabIndex={-1}
+					<div
 						className="lightbox-backdrop"
 						aria-hidden="true"
-						aria-label="关闭"
 						onClick={closeImage}
 					/>
 				</dialog>
