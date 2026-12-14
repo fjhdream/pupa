@@ -84,6 +84,7 @@ export const MessageImages = ({
 								src={api.imageUrl(deliveryId, image.id)}
 								alt={image.name}
 								loading="lazy"
+								decoding="async"
 							/>
 						)}
 						<span className="thumb-name" title={image.name} aria-hidden="true">
