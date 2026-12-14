@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
+import type { OrgId } from "../packages/contract/src/ids.ts";
 import {
 	contractHeader,
 	contractVersion,
@@ -30,9 +31,14 @@ let stopServer: (() => Promise<void>) | undefined;
 let api: APIRequestContext | undefined;
 let ownerState: Awaited<ReturnType<APIRequestContext["storageState"]>>;
 let memberState: Awaited<ReturnType<APIRequestContext["storageState"]>>;
-let teamId = "";
+let teamId: OrgId | undefined;
 let teamName = "";
 let memberEmail = "";
+
+const currentTeamId = (): OrgId => {
+	if (teamId === undefined) throw new Error("setup created no team");
+	return teamId;
+};
 
 const closedEnv = () => {
 	const env: NodeJS.ProcessEnv = {};
@@ -81,7 +87,7 @@ const pageAs = async (
 		viewport: { width: 1280, height: 820 },
 	});
 	const page = await context.newPage();
-	await page.goto(orgPagePath(teamId));
+	await page.goto(orgPagePath(currentTeamId()));
 	await expect(orgRegion(page)).toContainText(teamName);
 	return page;
 };
@@ -196,9 +202,9 @@ test.describe("team menu when sign-up is closed", () => {
 				.getByRole("complementary")
 				.getByRole("button", { name: "新建交付" }),
 		).toBeVisible();
-		expect((await member.request.get(paths.orgMembers(teamId))).status()).toBe(
-			403,
-		);
+		expect(
+			(await member.request.get(paths.orgMembers(currentTeamId()))).status(),
+		).toBe(403);
 		expect(
 			(
 				await member.request.post(paths.orgs, {
