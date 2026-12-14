@@ -394,9 +394,7 @@ test("adding an agent shows the thinking rows and the saved label in the member 
 		.filter({ hasText: "@claude" })
 		.locator(".thinking-label");
 	await expect(label).toHaveText("high");
-	await expect(
-		label.locator('path[d="M3.2 11a4.8 4.8 0 1 1 9.6 0"]'),
-	).toHaveCount(1);
+	await expect(label.locator('svg use[href$="#gauge"]')).toBeVisible();
 });
 
 test("adding Antigravity CLI saves --mode auto on this computer", async () => {

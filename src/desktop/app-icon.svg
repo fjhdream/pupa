@@ -1,14 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
-	<title>Pupa</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" width="1024" height="1024">
+	<title>Pupa · 小半</title>
 	<defs>
-		<linearGradient id="tile" x2="0" y2="1">
-			<stop stop-color="#FFFFFF" />
-			<stop offset="1" stop-color="#F1F1EF" />
+		<linearGradient id="page" x2="0" y2="1">
+			<stop stop-color="#fffefa" />
+			<stop offset="1" stop-color="#fbf9f3" />
 		</linearGradient>
+		<linearGradient id="warm" x2="0" y2="1">
+			<stop stop-color="#fffef9" />
+			<stop offset="1" stop-color="#eeeade" />
+		</linearGradient>
+		<path id="base" d="M50 9.5C65.5 9.5 73.3 9.5 79 12.4A19.6 19.6 0 0 1 87.6 21C90.5 26.7 90.5 34.5 90.5 50S90.5 73.3 87.6 79A19.6 19.6 0 0 1 79 87.6C73.3 90.5 65.5 90.5 50 90.5S26.7 90.5 21 87.6A19.6 19.6 0 0 1 12.4 79C9.5 73.3 9.5 65.5 9.5 50S9.5 26.7 12.4 21A19.6 19.6 0 0 1 21 12.4C26.7 9.5 34.5 9.5 50 9.5Z" />
+		<path id="paw" d="M-4.9 -.3C-4.9 -3.6 -3.1 -5.6 -.2 -5.6S4.8 -3.6 4.8 -.3Q4.8 5 0 5Q-4.9 5 -4.9 -.3Z" />
+		<clipPath id="tile">
+			<use xlink:href="#base" />
+		</clipPath>
 	</defs>
-	<rect x="5" y="6" width="90" height="90" rx="22" fill="#E4E3DE" />
-	<rect x="5" y="4" width="90" height="90" rx="22" fill="url(#tile)" stroke="#E3E2DC" stroke-width="0.7" />
-	<g transform="translate(18 16) scale(.65)">
-		<path fill="#2F5BD3" fill-rule="evenodd" d="M24 12H76Q90 12 90 26V66Q90 80 76 80H48L24 94V80Q10 80 10 66V26Q10 12 24 12ZM44 45A10 10 0 1 0 24 45A10 10 0 1 0 44 45ZM57 35Q54 35 54 38V52Q54 55 57 55H71Q74 55 74 52V38Q74 35 71 35Z" />
+	<g clip-path="url(#tile)">
+		<use xlink:href="#base" fill="url(#warm)" />
+		<path d="M15.65 60 C15.65 37.0736 25.4741 23.2 50 23.2 S84.35 37.0736 84.35 60 V80 H15.65Z" fill="#da451e" />
+		<g transform="rotate(-2 49.55 45.35)">
+			<rect x="38.025" y="39.675" width="5.4" height="11.35" rx="2.7" fill="#fffef8" />
+			<rect x="55.675" y="39.675" width="5.4" height="11.35" rx="2.7" fill="#fffef8" />
+		</g>
+		<path d="M0 57.85Q50 61.75 100 59.05V100H0Z" fill="url(#page)" stroke="#9f896b" stroke-width=".16" stroke-opacity=".23" />
+		<g transform="translate(31.75 60.425) rotate(6) scale(0.95)">
+			<use xlink:href="#paw" fill="#fffefa" transform="scale(1.23 1.21)" />
+			<use xlink:href="#paw" fill="#da451e" />
+		</g>
+		<g transform="translate(67.35 61.075) rotate(-6) scale(0.95)">
+			<use xlink:href="#paw" fill="#fffefa" transform="scale(1.23 1.21)" />
+			<use xlink:href="#paw" fill="#da451e" />
+		</g>
 	</g>
+	<use xlink:href="#base" fill="none" stroke="#504530" stroke-opacity=".1" stroke-width=".28" />
 </svg>

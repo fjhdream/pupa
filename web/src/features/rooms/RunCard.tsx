@@ -650,13 +650,17 @@ export const RunGroup = memo(
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
 		const [override, setOverride] = useState<boolean | null>(null);
-		const expanded = groupExpanded(
-			active,
-			groupHasFailedSteps(plain),
-			override,
-		);
+		const hasFailedSteps = groupHasFailedSteps(plain);
+		const expanded = groupExpanded(active, hasFailedSteps, override);
 		const summary = groupSummary(plain);
 		const appearance = groupAppearance(plain);
+		const compact =
+			runs.length === 1 && !hasFailedSteps && appearance.state === "succeeded";
+		const title = compact
+			? expanded
+				? "收起执行记录"
+				: groupSummary(plain, true)
+			: summary;
 		const outside = conclusionPlacement(active) === "before-summary";
 		const rowsId = useId();
 		const agentName = (row: GroupedRun) =>
@@ -691,6 +695,7 @@ export const RunGroup = memo(
 						<button
 							type="button"
 							className="run-toggle"
+							aria-label={compact ? `1 个 Agent · ${title}` : summary}
 							aria-expanded={expanded}
 							aria-controls={rowsId}
 							onClick={() => setOverride(!expanded)}
@@ -698,7 +703,7 @@ export const RunGroup = memo(
 							<span className="run-icon">
 								<StatusIcon state={appearance.icon} />
 							</span>
-							<span className="run-title">{summary}</span>
+							<span className="run-title">{title}</span>
 							<span className="run-chevron">
 								<ChevronIcon />
 							</span>

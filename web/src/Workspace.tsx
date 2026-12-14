@@ -1,4 +1,4 @@
-import type { OrgId } from "@pupa/contract/ids.ts";
+import type { DeliveryId, OrgId } from "@pupa/contract/ids.ts";
 import { may } from "@pupa/contract/orgs.ts";
 import {
 	type Delivery,
@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useRef,
 	useState,
 } from "react";
@@ -40,8 +41,10 @@ import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
+import type { Review } from "./review.ts";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
 import { type AccountDialog, type OrgDialog, Sidebar } from "./Sidebar.tsx";
+import { Welcome } from "./Welcome.tsx";
 
 type MainView =
 	| { kind: "loading" }
@@ -200,8 +203,8 @@ const Notice = ({
 			</button>
 		</header>
 		<section className="notice">
-			{mark && <BrandMark className="notice-mark" label="Pupa" />}
-			<h1 className="notice-title">{title}</h1>
+			{mark && <BrandMark className="notice-mark" />}
+			<h1 className={mark ? "sr-only" : "notice-title"}>{title}</h1>
 			{children}
 		</section>
 	</div>
@@ -235,6 +238,33 @@ export const Workspace = ({
 	const page = ready === null ? null : orgPage(ready, current, orgList.list);
 	const [creatingIn, setCreatingIn] = useState<Org | null>(null);
 	const [dialog, setDialog] = useState<AccountDialog | OrgDialog | null>(null);
+	const [statuses, setStatuses] = useState<ReadonlyMap<DeliveryId, Review>>(
+		() => new Map(),
+	);
+	const updateReview = useCallback((id: DeliveryId, status: Review) => {
+		setStatuses((previous) =>
+			previous.get(id) === status
+				? previous
+				: new Map(previous).set(id, status),
+		);
+	}, []);
+	// A fresh list supersedes old live overrides, except for the open room.
+	const refreshStatuses = useEffectEvent((deliveries: readonly Delivery[]) => {
+		setStatuses((previous) => {
+			const next = new Map(previous);
+			for (const delivery of deliveries) {
+				if (
+					delivery.reviewStatus &&
+					delivery.id !== (route.kind === "delivery" ? route.id : null)
+				)
+					next.delete(delivery.id);
+			}
+			return next.size === previous.size ? previous : next;
+		});
+	});
+	useEffect(() => {
+		if (orgList.list.kind === "ready") refreshStatuses(orgList.list.deliveries);
+	}, [orgList.list]);
 	const [navOpen, setNavOpen] = useState(false);
 	const unloaded: Exclude<DeliveryList, { kind: "ready" }> =
 		directory.load.kind === "failed" ? directory.load : { kind: "loading" };
@@ -332,14 +362,7 @@ export const Workspace = ({
 			case "welcome":
 				return (
 					<Notice title="还没有交付" onOpenNav={openNav} mark>
-						<p>
-							{!offers.otherPeople
-								? "和 Agent 一起推进一件事。"
-								: startCreating === null
-									? "和 Agent 一起推进一件事。别人邀请你加入交付后，它会出现在这里。"
-									: "和 Agent 一起推进一件事。可以新建，也可以等别人邀请。"}
-						</p>
-						{newButton}
+						<Welcome otherPeople={offers.otherPeople} newButton={newButton} />
 					</Notice>
 				);
 			case "pick":
@@ -380,6 +403,7 @@ export const Workspace = ({
 			case "room":
 				return (
 					<RoomView
+						onReview={updateReview}
 						key={view.delivery.id}
 						me={me}
 						caller={callerOf(view.org)}
@@ -398,6 +422,7 @@ export const Workspace = ({
 	return (
 		<div className="app" data-nav={navOpen ? "open" : "closed"}>
 			<Sidebar
+				statuses={statuses}
 				me={me}
 				canListAccounts={may("listAccounts", callerOf(null))}
 				orgMenu={

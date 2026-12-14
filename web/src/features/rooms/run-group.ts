@@ -170,7 +170,7 @@ const failedStepsIn = (runs: readonly Run[]): number =>
 export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
 	failedStepsIn(runs) > 0;
 
-export const groupSummary = (runs: readonly Run[]): string => {
+export const groupSummary = (runs: readonly Run[], compact = false): string => {
 	let live = 0;
 	let queued = 0;
 	let done = 0;
@@ -203,11 +203,12 @@ export const groupSummary = (runs: readonly Run[]): string => {
 			}
 		}
 	}
-	const bits = [`${runs.length} 个 Agent`];
+	const single = compact && runs.length === 1 && done === 1;
+	const bits = single ? [] : [`${runs.length} 个 Agent`];
 	if (live > 0) bits.push(`${live} 个还在进行`);
 	if (queued > 0) bits.push(`${queued} 个排队中`);
 	if (live === 0 && queued === 0 && done > 0) {
-		bits.push(`${done} 完成`);
+		bits.push(single ? "已完成" : `${done} 完成`);
 		const steps = succeededStepCount(runs);
 		if (steps > 0) bits.push(`${steps} 步`);
 	}

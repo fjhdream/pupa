@@ -363,6 +363,39 @@ for (const driver of drivers) {
 			}
 		});
 
+		test("the acceptance index picks up existing artifacts and only top-level acceptance events", async () => {
+			const people = team();
+			const { where } = await beforeOrgs(people);
+			const before = driver.name === "PostgreSQL" ? 10 : 8;
+			const previous = migrationsFolder(driver, { before });
+			await (await driver.open(where, previous)).close();
+			const room = people.launch.id;
+			const artifact = newId.artifact();
+			const raw = await driver.raw(where);
+			try {
+				await raw.script(`
+					INSERT INTO room_artifacts (id, delivery_id, lineage_key, name, version,
+						media_type, bytes, sha256, object_key, created_by, created_at)
+					VALUES ('${artifact}', '${room}', 'a.md', 'a.md', 1,
+						'text/markdown', 1, '${"a".repeat(64)}', 'private', '${newId.member()}', '${at(31)}');
+					INSERT INTO events (delivery_id, seq, at, payload) VALUES
+						('${room}', 4, '${at(32)}', '{"lineageKey":"a.md", "kind": "artifact.accepted", "artifactId":"${artifact}"}'),
+						('${room}', 5, '${at(33)}', '{"kind":"message.posted","nested":{"kind":"artifact.accepted"},"lineageKey":"a.md"}'),
+						('${room}', 6, '${at(34)}', 'invalid json'),
+						('${room}', 7, '${at(35)}', '{"kind":"message.posted","body":"\\u0000"}');
+				`);
+			} finally {
+				await raw.close();
+			}
+			const store = await driver.open(where);
+			try {
+				const list = await store.deliveriesForUser(people.bo.id);
+				assert.equal(list.find(({ id }) => id === room)?.reviewStatus, "final");
+			} finally {
+				await store.close();
+			}
+		});
+
 		test("an empty database gets the default org, dated by the migration, holding server agents and nobody yet", async () => {
 			const where = await driver.create();
 			const opening = Date.now();
@@ -579,7 +612,7 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 9);
+					assert.equal(await highestMigration(raw), 10);
 				} finally {
 					await raw.close();
 				}

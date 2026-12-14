@@ -21,7 +21,6 @@ import {
 	useHasSilentAlert,
 } from "./diagnostics/index.ts";
 import type { DeliveryList } from "./features/orgs/index.ts";
-import { listDate } from "./format.ts";
 import {
 	CheckIcon,
 	ChevronIcon,
@@ -37,6 +36,7 @@ import {
 	UsersIcon,
 } from "./icons.tsx";
 import { useOffers } from "./mode.ts";
+import { type Review, reviewLabels } from "./review.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
@@ -288,6 +288,7 @@ const OrgMenu = ({
 				popoverTarget={menuId}
 				aria-haspopup="dialog"
 			>
+				<UsersIcon />
 				<span className="org-name">{current.name}</span>
 				<span className="org-chevron">
 					<ChevronIcon />
@@ -388,41 +389,54 @@ const OrgSlot = ({
 
 const DeliveryLinks = ({
 	deliveries,
+	statuses,
 	selectedId,
 	onSelect,
 }: {
 	deliveries: readonly Delivery[];
+	statuses: ReadonlyMap<DeliveryId, Review>;
 	selectedId: DeliveryId | null;
 	onSelect: (id: DeliveryId) => void;
 }) => {
-	const now = new Date();
-	return (
-		<ul className="delivery-list">
-			{deliveries.map((delivery) => (
-				<li key={delivery.id}>
-					<a
-						className="delivery-link"
-						href={deliveryHref(delivery.id)}
-						aria-current={delivery.id === selectedId ? "page" : undefined}
-						onClick={(event) => {
-							if (opensElsewhere(event)) return;
-							event.preventDefault();
-							onSelect(delivery.id);
-						}}
-					>
-						<span className="delivery-link-title">{delivery.title}</span>
-						<span className="delivery-link-date">
-							{listDate(delivery.createdAt, now)}
-						</span>
-					</a>
-				</li>
-			))}
-		</ul>
+	const groups = Map.groupBy(
+		deliveries,
+		(delivery) =>
+			statuses.get(delivery.id) ?? delivery.reviewStatus ?? "working",
 	);
+	return (["review", "working", "final"] as const).map((status) => {
+		const items = groups.get(status);
+		if (!items) return null;
+		return (
+			<section key={status} data-review={status}>
+				<h3 className="nav-label">{reviewLabels[status]}</h3>
+				<ul className="delivery-list">
+					{items.map((delivery) => (
+						<li key={delivery.id}>
+							<a
+								className="delivery-link"
+								title={delivery.title}
+								href={deliveryHref(delivery.id)}
+								aria-current={delivery.id === selectedId ? "page" : undefined}
+								onClick={(event) => {
+									if (opensElsewhere(event)) return;
+									event.preventDefault();
+									onSelect(delivery.id);
+								}}
+							>
+								<span aria-hidden="true" className="review-dot" />
+								<span className="delivery-link-title">{delivery.title}</span>
+							</a>
+						</li>
+					))}
+				</ul>
+			</section>
+		);
+	});
 };
 
 export const Sidebar = ({
 	me,
+	statuses,
 	canListAccounts,
 	orgMenu,
 	deliveries,
@@ -436,6 +450,7 @@ export const Sidebar = ({
 	onSignOut,
 }: {
 	me: User;
+	statuses: ReadonlyMap<DeliveryId, Review>;
 	canListAccounts: boolean;
 	orgMenu: OrgMenuState;
 	deliveries: DeliveryList;
@@ -451,7 +466,6 @@ export const Sidebar = ({
 	<aside className="sidebar">
 		<div className="brand">
 			<BrandMark />
-			Pupa
 			<button
 				type="button"
 				className="icon-button nav-close"
@@ -464,17 +478,13 @@ export const Sidebar = ({
 		</div>
 		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
 		{onNew !== null && (
-			<button
-				type="button"
-				className="button button-primary button-block"
-				onClick={onNew}
-			>
+			<button type="button" className="button button-block" onClick={onNew}>
 				<PlusIcon />
 				新建交付
 			</button>
 		)}
 		<nav className="delivery-nav" aria-label="交付">
-			<h2 className="nav-label">交付</h2>
+			<h2 className="sr-only">交付</h2>
 			{deliveries.kind === "loading" && <p className="nav-empty">正在载入…</p>}
 			{deliveries.kind === "failed" && (
 				<p className="nav-empty">{deliveries.message}</p>
@@ -484,6 +494,7 @@ export const Sidebar = ({
 			)}
 			{deliveries.kind === "ready" && deliveries.deliveries.length > 0 && (
 				<DeliveryLinks
+					statuses={statuses}
 					deliveries={deliveries.deliveries}
 					selectedId={selectedId}
 					onSelect={onSelect}
@@ -493,6 +504,7 @@ export const Sidebar = ({
 				<>
 					<h2 className="nav-label">其他团队的交付</h2>
 					<DeliveryLinks
+						statuses={statuses}
 						deliveries={elsewhere}
 						selectedId={selectedId}
 						onSelect={onSelect}

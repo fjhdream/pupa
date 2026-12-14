@@ -34,7 +34,16 @@ const contrast = (one: string, other: string) => {
 	return (lighter + 0.05) / (darker + 0.05);
 };
 
-const textColours = ["--text", "--text-muted", "--text-faint"];
+const textColours = [
+	"--text",
+	"--text-muted",
+	"--text-faint",
+	"--accent",
+	"--danger",
+	"--agent",
+	"--success",
+	"--warning",
+];
 const surfaces = [
 	"--bg",
 	"--bg-sidebar",
@@ -49,7 +58,7 @@ for (const [theme, rules] of [
 	["dark", darkRules],
 ] as const) {
 	test(`every text colour is readable on every surface in the ${theme} theme`, () => {
-		const tokens = tokensIn(rules);
+		const tokens = new Map([...tokensIn(lightRules), ...tokensIn(rules)]);
 		const tooFaint = textColours.flatMap((text) =>
 			surfaces.flatMap((surface) => {
 				const ratio = contrast(
@@ -61,6 +70,20 @@ for (const [theme, rules] of [
 					: [`${text} on ${surface} is ${ratio.toFixed(2)} to 1`];
 			}),
 		);
+		for (const [fg, bg] of [
+			["--on-agent", "--agent-fill"],
+			["--on-human", "--human-fill"],
+			["--on-accent", "--accent-fill"],
+			["--on-accent", "--accent-fill-hover"],
+			["--on-accent", "--danger-fill"],
+			["--on-accent", "--danger-fill-hover"],
+			["--accent", "--accent-soft"],
+			["--agent", "--agent-soft"],
+		] as const) {
+			const ratio = contrast(tokens.get(fg) ?? "", tokens.get(bg) ?? "");
+			if (ratio < readable)
+				tooFaint.push(`${fg} on ${bg} is ${ratio.toFixed(2)} to 1`);
+		}
 		assert.deepEqual(tooFaint, []);
 	});
 }
