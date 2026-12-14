@@ -1,7 +1,6 @@
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	realpathSync,
@@ -189,10 +188,9 @@ export const test = base.extend<{ people: People; machines: Machines }>({
 				{ mode: 0o755 },
 			);
 		}
-		const inheritedDirs = (process.env.PATH ?? "")
-			.split(delimiter)
-			.filter((dir) => dir !== "" && !existsSync(join(dir, "cursor-agent")));
-		const isolatedPath = [fakeBin, ...inheritedDirs].join(delimiter);
+		const isolatedPath = [fakeBin, process.env.PATH ?? ""]
+			.filter((part) => part !== "")
+			.join(delimiter);
 		const dirs = [fakeBin];
 		const started: { machine: Machine; token: string }[] = [];
 		await use({

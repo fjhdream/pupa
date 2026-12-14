@@ -67,12 +67,12 @@ test("admission tells the person to connect, wait, fix that program, or replace 
 		state: "not-ready",
 		installed: true,
 		loggedIn: false,
-		hint: "Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
+		hint: "Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
 	});
 	assert.equal(blocked.kind, "not-ready");
 	if (blocked.kind === "not-ready") {
-		assert.match(blocked.hint, /Cursor 还不能用/);
-		assert.match(blocked.hint, /agent login/);
+		assert.match(blocked.hint, /Grok CLI 还不能用/);
+		assert.match(blocked.hint, /grok login/);
 	}
 });
 

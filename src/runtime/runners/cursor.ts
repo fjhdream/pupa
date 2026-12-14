@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { cursorPermissionsOf } from "../../../packages/contract/src/permissions.ts";
@@ -11,12 +10,9 @@ import {
 	finishCli,
 	isMissingCommand,
 	launchOutsideWorkspace,
-	readCommandText,
-	resolveCursorCommand,
 	runCommand,
 	taskText,
 } from "./command.ts";
-import { blockedLaunchRoots } from "./confine.ts";
 
 const TextBlock = z.object({ type: z.literal("text"), text: z.string() });
 
@@ -35,7 +31,23 @@ const CursorLine = z.object({
 const FunctionCall = z.object({
 	name: z.string(),
 	arguments: z.string().optional(),
+	result: z.unknown().optional(),
 });
+
+const resultOk = (value: unknown): boolean | undefined => {
+	if (value === null || typeof value !== "object") return undefined;
+	const result = value as Record<string, unknown>;
+	if ("success" in result) return true;
+	if (
+		"error" in result ||
+		"failure" in result ||
+		"spawnError" in result ||
+		"rejected" in result
+	) {
+		return false;
+	}
+	return undefined;
+};
 
 const summaryKeys = ["path", "command", "query", "pattern", "url", "file_path"];
 
@@ -60,7 +72,7 @@ const describeTool = (
 		return {
 			tool: parsed.data.name,
 			summary: clipSummary(parsed.data.arguments ?? ""),
-			ok: undefined,
+			ok: resultOk(parsed.data.result),
 		};
 	}
 	for (const [key, value] of Object.entries(toolCall)) {
@@ -76,13 +88,11 @@ const describeTool = (
 			body.args !== null && typeof body.args === "object"
 				? (body.args as Record<string, unknown>)
 				: {};
-		let ok: boolean | undefined;
-		if (body.result !== null && typeof body.result === "object") {
-			const result = body.result as Record<string, unknown>;
-			if ("success" in result) ok = true;
-			else if ("error" in result || "failure" in result) ok = false;
-		}
-		return { tool: toolName(key), summary: clipSummary(firstString(args)), ok };
+		return {
+			tool: toolName(key),
+			summary: clipSummary(firstString(args)),
+			ok: resultOk(body.result),
+		};
 	}
 	return undefined;
 };
@@ -155,7 +165,7 @@ export const createCursorTranscript = () => {
 					reply = event.data.result ?? "";
 					return [];
 				}
-				failure = event.data.result?.trim() || "Cursor 这次运行失败了。";
+				failure = event.data.result?.trim() || "Grok CLI 这次运行失败了。";
 				return [];
 			}
 			default:
@@ -167,19 +177,12 @@ export const createCursorTranscript = () => {
 		finish: (): { reply?: string; error?: string } => {
 			if (failure !== undefined) return { error: failure };
 			if (reply.trim() === "") {
-				return { error: "Cursor 结束了，但没有写出回复。" };
+				return { error: "Grok CLI 结束了，但没有写出回复。" };
 			}
 			return { reply };
 		},
 	};
 };
-
-// This version does not show or save Cursor effort or Fast, and it does
-// not pass them. The run passes only the base model id. A later version
-// can pass them with an official model id. Do not invent a hyphen or
-// bracket id, and do not add a separate flag.
-export const cursorModelArgument = (model: RunRequest["model"]): string =>
-	model;
 
 export const cursorArgs = (request: RunRequest): string[] => {
 	const permissions = cursorPermissionsOf(request.permissions);
@@ -192,14 +195,14 @@ export const cursorArgs = (request: RunRequest): string[] => {
 		permissions.sandbox,
 		...(permissions.force ? ["--force"] : []),
 		"--model",
-		cursorModelArgument(request.model),
+		request.model,
 		...(request.images ?? []).flatMap((image) => ["--image", image.path]),
 	];
 };
 
 export const createCursorRunner =
 	({
-		command = "agent",
+		command = "grok",
 		run = runCommand,
 		env,
 		pathBase,
@@ -209,44 +212,13 @@ export const createCursorRunner =
 		const transcript = createCursorTranscript();
 		let outcome: CommandResult;
 		try {
-			const childEnv = env ?? process.env;
-			const base = pathBase ?? request.workspace.rootPath;
-			const blocked = blockedLaunchRoots(
-				request.workspace.rootPath,
-				request.workspace.scratchDir,
-			);
-			const resolved =
-				run === runCommand &&
-				(command === "agent" || command === "cursor-agent")
-					? await resolveCursorCommand(base, childEnv, blocked, (path) =>
-							readCommandText(path, ["--version"], base, childEnv, 8_000),
-						)
-					: undefined;
-			if (resolved?.kind === "blocked") {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail:
-						"PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里，Pupa 不会运行它。请把 Cursor 装到这些目录以外，然后再 @ 它一次。",
-				});
-			}
-			if (resolved?.kind === "missing") {
-				const missing = new Error(`spawn ${command} ENOENT`);
-				(missing as NodeJS.ErrnoException).code = "ENOENT";
-				throw missing;
-			}
-			if (resolved?.kind === "timeout") {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: `检查 Cursor 超时了。${basename(resolved.path)} --version 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`,
-				});
-			}
 			const launch =
 				run === runCommand
 					? launchOutsideWorkspace(
-							resolved?.kind === "found" ? resolved.path : command,
+							command,
 							request.workspace.rootPath,
-							childEnv,
-							"Cursor",
+							env ?? process.env,
+							"Grok CLI",
 							pathBase,
 							request.workspace.scratchDir,
 						)
@@ -268,7 +240,7 @@ export const createCursorRunner =
 			if (isMissingCommand(error)) {
 				throw new RunnerFailedError({
 					reason: "agent",
-					detail: `这台电脑上找不到 Cursor（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
+					detail: `这台电脑上找不到 Grok CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
 				});
 			}
 			throw error;
@@ -276,5 +248,5 @@ export const createCursorRunner =
 		if (request.signal.aborted) {
 			throw request.signal.reason ?? new Error("aborted");
 		}
-		return finishCli("Cursor", transcript.finish(), outcome);
+		return finishCli("Grok CLI", transcript.finish(), outcome);
 	};

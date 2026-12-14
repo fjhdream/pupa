@@ -304,7 +304,7 @@ test("this computer is connected by itself with its programs ready, and no other
 			.getByRole("list", { name: "连接状态" })
 			.getByRole("listitem")
 			.filter({ hasText: name });
-	for (const name of ["Claude Code", "Codex", "Cursor", "Antigravity CLI"]) {
+	for (const name of ["Claude Code", "Codex", "Grok CLI", "Antigravity CLI"]) {
 		await expect(program(name)).toContainText("可用");
 		await expect(program(name)).not.toContainText("还不能用");
 	}

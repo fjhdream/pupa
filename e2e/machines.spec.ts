@@ -64,9 +64,9 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 			.filter({ hasText: name });
 	await expect(program("Claude Code")).toContainText("可用");
 	await expect(program("Codex")).toContainText("可用");
-	await expect(program("Cursor")).toContainText("还不能用");
-	await expect(program("Cursor")).toContainText(
-		"Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
+	await expect(program("Grok CLI")).toContainText("还不能用");
+	await expect(program("Grok CLI")).toContainText(
+		"Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
 	);
 	await shot(ben.page, "machines-02-online");
 	await ben.page.emulateMedia({ colorScheme: "dark" });

@@ -53,7 +53,7 @@ pnpm local
 - 你的显示名取自这台电脑的登录用户名，且自动成为这份 Pupa 的管理员。
 - 服务只监听 `127.0.0.1`，其他电脑上的浏览器和机器程序都无法连接。
 - 服务启动后会自动把这台电脑连成一台机器，名称取自主机名，不需要手动添加机器或复制令牌。令牌保存在数据目录的 `machine/` 下，界面和日志都不显示。你在 **我的机器** 里撤销这台电脑后，它不会自动重连，要点对话框里的 **重新连接这台电脑** 才会重新连接。
-- Agent 的远程工作桌目录存放在数据目录的 `machine-workspaces/` 下。添加 Agent 时选这台电脑即可。Claude Code、Codex、Cursor 和 Antigravity CLI 都能用，消耗你在这台电脑上登录的对应额度。要使用哪个程序，先在这台电脑上装好并登录，见[在自己的电脑上运行 Agent](#在自己的电脑上运行-agent)。
+- Agent 的远程工作桌目录存放在数据目录的 `machine-workspaces/` 下。添加 Agent 时选这台电脑即可。Claude Code、Codex、Grok CLI 和 Antigravity CLI 都能用，消耗你在这台电脑上登录的对应额度。要使用哪个程序，先在这台电脑上装好并登录，见[在自己的电脑上运行 Agent](#在自己的电脑上运行-agent)。
 - 页面隐藏登录、退出登录、修改密码、**用户**、邀请和 **添加机器** 入口。需要多人协作时，改用 `pnpm start`，见[让其他电脑访问](#让其他电脑访问)。
 - 设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、`PUPA_ORG_SIGNUP`、任何 `PUPA_S3_*` 变量，或把 `PUPA_HOST` 设为非本机地址时，`pnpm local` 会在日志里输出 `local.invalid_config` 并退出。`PORT` 默认是 `8787`。
 - 默认数据目录是 `./data/local`，设置 `PUPA_DATA_DIR` 可以更换。
@@ -191,7 +191,7 @@ pnpm local
 
 - Claude Code 使用 `claude` 命令，版本 2.1.295 或更高。
 - Codex CLI 使用 `codex` 命令。
-- Cursor CLI 使用 `cursor-agent` 或 `agent` 命令。
+- Grok CLI 使用 `grok` 命令。
 - Antigravity CLI 使用 `agy` 命令，登录凭证留在这台电脑上，Pupa 不收集密钥。
 
 四个程序可以同时安装，机器程序会按 Agent 的配置调用对应命令。替换其中一个命令后，下一次运行就会使用新程序。
@@ -272,7 +272,7 @@ node scripts/pack-desktop.ts --release --version v0.2.0
 - 只用这台电脑时，应用只监听 `127.0.0.1`，每次启动自动选一个空闲端口，地址写在日志的 `server.listening` 一行里。它不读取 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。
 - 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
 - 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的数据目录是 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，数据模式和服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。
-- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`agent`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。
+- 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`grok`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。
 - `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，其中 `PUPA_DATA_DIR` 必须写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
 - 关闭窗口不会退出应用，正在运行的 Agent 会继续工作，点 Dock 图标可以重新打开窗口。退出应用会停止本地服务和正在运行的任务。如果另一个 Pupa 正在使用同一个数据目录，应用会弹窗提示并退出。
 

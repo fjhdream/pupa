@@ -370,7 +370,7 @@ export const addAgent = (
 		if (!agent.success) {
 			return reject({
 				kind: "admin_only",
-				action: "place Codex, Cursor, or Antigravity CLI on the server",
+				action: "place Codex, Grok CLI, or Antigravity CLI on the server",
 			});
 		}
 		if (loosensAccess(resolved) && request.acceptsRisk !== true) {
@@ -488,7 +488,7 @@ export const addAgent = (
 	if (!agent.success) {
 		return reject({
 			kind: "admin_only",
-			action: "place Codex, Cursor, or Antigravity CLI on the server",
+			action: "place Codex, Grok CLI, or Antigravity CLI on the server",
 		});
 	}
 	return {

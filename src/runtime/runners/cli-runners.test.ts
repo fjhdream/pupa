@@ -249,83 +249,58 @@ test("codex refuses a command that exists only inside the delivery directory", a
 	}
 });
 
-test("cursor runs the later agent when an earlier agent outside .grok is Grok", async () => {
-	const workspace = mkdtempSync(join(tmp, "pupa-cursor-grok-out-work-"));
-	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-out-root-"));
-	const grokBin = join(root, "grok-bin");
-	const cursorBin = join(root, "cursor-bin");
-	mkdirSync(grokBin, { recursive: true });
-	mkdirSync(cursorBin, { recursive: true });
-	executable(
-		join(grokBin, "agent"),
-		`#!/bin/sh
-if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.70 (f50904eaee6c) [stable]'; exit 0; fi
-printf '%s\\n' '{"type":"result","subtype":"success","result":"from grok"}'
-`,
-	);
-	executable(
-		join(cursorBin, "agent"),
-		`#!/bin/sh
-if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01-2cce722'; exit 0; fi
-printf '%s\\n' '{"type":"result","subtype":"success","result":"from cursor"}'
-`,
-	);
-	try {
-		const reply = await createCursorRunner({
-			env: { PATH: `${grokBin}${delimiter}${cursorBin}` },
-			childrenDir,
-		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
-		assert.equal(reply.reply, "from cursor");
-	} finally {
-		rmSync(workspace, { recursive: true, force: true });
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("cursor runs cursor-agent when Grok's agent is earlier on PATH", async () => {
-	const workspace = mkdtempSync(join(tmp, "pupa-cursor-grok-work-"));
-	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-root-"));
+test("grok runner executes grok installed under .grok/bin", async () => {
+	const workspace = mkdtempSync(join(tmp, "pupa-grok-work-"));
+	const root = mkdtempSync(join(tmp, "pupa-grok-root-"));
 	const grokBin = join(root, ".grok", "bin");
-	const localBin = join(root, ".local", "bin");
 	mkdirSync(grokBin, { recursive: true });
-	mkdirSync(localBin, { recursive: true });
 	executable(
-		join(grokBin, "agent"),
+		join(grokBin, "grok"),
 		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from grok"}\'\n',
 	);
-	executable(
-		join(localBin, "cursor-agent"),
-		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from cursor-agent"}\'\n',
-	);
 	try {
 		const reply = await createCursorRunner({
-			env: { PATH: `${grokBin}${delimiter}${localBin}` },
+			env: { PATH: grokBin },
 			childrenDir,
 		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
-		assert.equal(reply.reply, "from cursor-agent");
+		assert.equal(reply.reply, "from grok");
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
 		rmSync(root, { recursive: true, force: true });
 	}
 });
 
-test("cursor runs the installed command when PATH starts with a relative entry", async () => {
-	const workspace = mkdtempSync(join(tmp, "pupa-cursor-work-"));
-	const bin = mkdtempSync(join(tmp, "pupa-cursor-bin-"));
+test("grok runner runs the installed command when PATH starts with a relative entry and rejects a workspace-only decoy", async () => {
+	const workspace = mkdtempSync(join(tmp, "pupa-grok-work-"));
+	const bin = mkdtempSync(join(tmp, "pupa-grok-bin-"));
 	executable(
-		join(workspace, "agent"),
+		join(workspace, "grok"),
 		"#!/bin/sh\nprintf hijacked > hijacked.txt\n",
 	);
 	executable(
-		join(bin, "agent"),
-		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from the installed agent"}\'\n',
+		join(bin, "grok"),
+		'#!/bin/sh\nprintf \'%s\\n\' \'{"type":"result","subtype":"success","result":"from the installed grok"}\'\n',
 	);
 	try {
 		const reply = await createCursorRunner({
 			env: { PATH: `.${delimiter}${bin}` },
 			childrenDir,
 		})({ ...request("grok-4.7"), workspace: ws(workspace) }, () => {});
-		assert.equal(reply.reply, "from the installed agent");
+		assert.equal(reply.reply, "from the installed grok");
+		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
+
+		await assert.rejects(
+			createCursorRunner({ env: { PATH: "." }, childrenDir })(
+				{ ...request("grok-4.7"), workspace: ws(workspace) },
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.match(error.failure.detail, /工作目录/);
+				assert.match(error.failure.detail, /Grok CLI/);
+				return true;
+			},
+		);
 		assert.equal(existsSync(join(workspace, "hijacked.txt")), false);
 	} finally {
 		rmSync(workspace, { recursive: true, force: true });
@@ -426,6 +401,105 @@ test("cursor maps tool calls and the final result, without forcing every action"
 	assert.ok(cursor.seen.args.includes("grok-4.7"));
 	assert.equal(cursor.seen.args.includes("--force"), false);
 	assert.equal(cursor.seen.args.includes("--yolo"), false);
+});
+
+test("grok transcript reports ok: false for toolCall.function errors and shellToolCall spawnError/rejected", async () => {
+	const steps: unknown[] = [];
+	const grok = scripted([
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "started",
+			call_id: "fn-1",
+			tool_call: {
+				function: { name: "read_file", arguments: '{"path":"missing.txt"}' },
+			},
+		}),
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "completed",
+			call_id: "fn-1",
+			tool_call: {
+				function: {
+					name: "read_file",
+					arguments: '{"path":"missing.txt"}',
+					result: { error: { message: "ENOENT" } },
+				},
+			},
+		}),
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "completed",
+			call_id: "fn-2",
+			tool_call: {
+				function: {
+					name: "read_file",
+					arguments: '{"path":"ok.txt"}',
+					result: { success: { content: "hi" } },
+				},
+			},
+		}),
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "started",
+			call_id: "sh-1",
+			tool_call: {
+				shellToolCall: { args: { command: "bad-binary" } },
+			},
+		}),
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "completed",
+			call_id: "sh-1",
+			tool_call: {
+				shellToolCall: {
+					args: { command: "bad-binary" },
+					result: { spawnError: { message: "spawn ENOENT" } },
+				},
+			},
+		}),
+		JSON.stringify({
+			type: "tool_call",
+			subtype: "completed",
+			call_id: "sh-2",
+			tool_call: {
+				shellToolCall: {
+					args: { command: "rm -rf /" },
+					result: { rejected: { reason: "sandbox" } },
+				},
+			},
+		}),
+		JSON.stringify({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: "Checked.",
+		}),
+	]);
+	const reply = await createCursorRunner({ run: grok.run })(
+		request("grok-4.7"),
+		(step) => steps.push(step),
+	);
+	assert.deepEqual(reply, { reply: "Checked." });
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "fn-1",
+			tool: "read_file",
+			summary: '{"path":"missing.txt"}',
+		},
+		{ kind: "tool-result", callId: "fn-1", ok: false },
+		{
+			kind: "tool",
+			callId: "fn-2",
+			tool: "read_file",
+			summary: '{"path":"ok.txt"}',
+		},
+		{ kind: "tool-result", callId: "fn-2", ok: true },
+		{ kind: "tool", callId: "sh-1", tool: "Shell", summary: "bad-binary" },
+		{ kind: "tool-result", callId: "sh-1", ok: false },
+		{ kind: "tool", callId: "sh-2", tool: "Shell", summary: "rm -rf /" },
+		{ kind: "tool-result", callId: "sh-2", ok: false },
+	]);
 });
 
 test("a long cursor prompt stays on stdin and off the command line", async () => {
@@ -1165,17 +1239,17 @@ printf '%s\\n' ${shellQuote(JSON.stringify({ type: "result", subtype: "success",
 	}
 });
 
-test("a missing cursor command fails the run and names Cursor", async () => {
+test("a missing grok command fails the run and names Grok CLI", async () => {
 	await assert.rejects(
-		createCursorRunner({ command: "pupa-missing-cursor", childrenDir })(
+		createCursorRunner({ command: "pupa-missing-grok", childrenDir })(
 			request("composer-2.5"),
 			() => {},
 		),
 		(error: unknown) => {
 			assert.ok(error instanceof RunnerFailedError);
 			assert.equal(error.failure.reason, "agent");
-			assert.match(error.failure.detail, /Cursor/);
-			assert.match(error.failure.detail, /pupa-missing-cursor/);
+			assert.match(error.failure.detail, /Grok CLI/);
+			assert.match(error.failure.detail, /pupa-missing-grok/);
 			return true;
 		},
 	);

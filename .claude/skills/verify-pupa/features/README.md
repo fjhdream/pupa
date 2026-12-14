@@ -74,7 +74,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Create a delivery](./create-delivery.md) covers the dialog, the opening-step preview, the brief, the platform administrator's working directory (including connected-computer probing), the team-scoped sidebar list, and room/team links.
 - [Invite a member](./invite-a-member.md) covers who may invite, the invite dialog, the link, org auto-join vs cross-team guest acceptance, and every state of the invite page.
 - [What a member may see and do](./member-access.md) covers a member's team-scoped deliveries, `找不到这个交付`, the split between platform admin and team `owner`/`admin` with `server_agents`, `邀请成员`, and the `成员（N）` panel.
-- [Add an agent](./add-agent.md) covers the dialog's defaults, Claude Code / Codex / Cursor / Antigravity CLI, `思考与速度`, `运行权限` (including bypass disclosures and widen flags), the derived handle, a taken handle, and the member panel.
+- [Add an agent](./add-agent.md) covers the dialog's defaults, Claude Code / Codex / Grok CLI / Antigravity CLI, `思考与速度`, `运行权限` (including bypass disclosures and widen flags), the derived handle, a taken handle, and the member panel.
 - [Run an agent on a machine](./run-on-a-machine.md) covers `我的机器`, the token, starting and probing a machine, the consent box, placing an agent on it, runs while online, disconnect grace and recovery actions, and revocation.
 - [Assign work](./assign-work.md) covers the composer, the `@` menu, per-send thinking overrides (`这一次`), sending, idempotent retry, and which mentions start a run.
 - [Image attachments](./attachments.md) covers attaching images by file picker, paste, or drop, image-only sends, the timeline lightbox, validation limits, and image-incompatible agent blocks.

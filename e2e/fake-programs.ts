@@ -65,15 +65,11 @@ export const fakePrograms = {
 			writes: e2e.machineFile,
 		},
 	],
-	agent: [
-		{ argv: ["--version"], stdout: ["2026.01.20-e2e"] },
+	grok: [
+		{ argv: ["--version"], stdout: ["grok 1.0.106 (e2e)"] },
 		process.env.PUPA_E2E_CURSOR_LOGGED_IN === "1"
-			? { argv: ["status"], stdout: [JSON.stringify({ loggedIn: true })] }
-			: {
-					argv: ["status"],
-					stdout: ["Not logged in. Run agent login"],
-					code: 1,
-				},
+			? { argv: ["models"], stdout: ["You are logged in with grok.com."] }
+			: { argv: ["models"], stdout: ["You are not authenticated."], code: 0 },
 	],
 	agy: [
 		{ argv: ["--version"], stdout: ["1.5.20"] },

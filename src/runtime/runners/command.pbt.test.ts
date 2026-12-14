@@ -19,11 +19,9 @@ import {
 	commandNames,
 	confineHookCommand,
 	envWithSafePath,
-	grokAgentPath,
 	launchOutsideWorkspace,
 	lookupCommand,
 	pathOutside,
-	resolveCursorCommand,
 	selectHookExecutable,
 	spawnTarget,
 	trustedCommand,
@@ -88,7 +86,7 @@ const envPathWithKey = (
 
 test("PBT: lookupCommand and launchOutsideWorkspace never return executables inside workspace, scratch, or runtime (including relative PATH & pathBase)", () => {
 	const scenarioArb = fc.record({
-		command: fc.constantFrom("claude", "codex", "my-tool"),
+		command: fc.constantFrom("claude", "codex", "grok", "my-tool"),
 		wsSubdir: fc.constantFrom("", "bin", "node_modules/.bin", ".bin"),
 		scratchSubdir: fc.constantFrom("", "bin", "tools"),
 		hasWsDecoy: fc.boolean(),
@@ -327,228 +325,172 @@ test("PBT: lookupCommand and launchOutsideWorkspace never return executables ins
 	);
 });
 
-test("PBT: resolveCursorCommand never returns workspace, scratch, or .grok decoys (including symlinks into or out of .grok)", async () => {
+test("PBT: lookupCommand('grok') accepts .grok/bin/grok (direct or symlinked outside .grok) and never returns workspace, scratch, or runtime decoys", () => {
 	const scenarioArb = fc.record({
 		hasGrokDirect: fc.boolean(),
 		hasGrokSymlinkOut: fc.boolean(),
-		hasOutsideSymlinkIntoGrok: fc.boolean(),
-		hasOutsideGrokVersion: fc.boolean(),
-		hasWsAgentDecoy: fc.boolean(),
-		hasWsCursorAgentDecoy: fc.boolean(),
-		hasScratchAgentDecoy: fc.boolean(),
-		hasSafeAgent: fc.boolean(),
-		hasSafeCursorAgent: fc.boolean(),
+		hasWsGrokDecoy: fc.boolean(),
+		hasScratchGrokDecoy: fc.boolean(),
+		hasOutsideSymlinkToWs: fc.boolean(),
+		hasOutsideSymlinkToScratch: fc.boolean(),
 		useRelativeGrokPath: fc.boolean(),
 		orderSeed: fc.integer({ min: 0, max: 5 }),
 	});
 
-	await fc.assert(
-		fc.asyncProperty(scenarioArb, async (scenario) => {
-			const raw = mkdtempSync(join(tmpdir(), "pupa-pbt-cmd-"));
-			const root = realpathSync.native(raw);
-			try {
+	fc.assert(
+		fc.property(scenarioArb, (scenario) => {
+			withTempRoot((root) => {
 				const workspace = join(root, "work");
 				const scratch = join(root, "scratch");
 				const homeDir = join(root, "home");
 				const grokBin = join(homeDir, ".grok", "bin");
 				const grokSymDir = join(homeDir, ".grok", "shims");
-				const grokExternalTargetDir = join(root, "grok-external-target");
-				const outsideToGrokDir = join(root, "outside-to-grok");
-				const safeAgentDir = join(root, "safe-agent");
-				const safeCursorDir = join(root, "safe-cursor");
+				const grokDownloadsDir = join(root, "downloads", "grok-1.0.106");
+				const outsideToWsDir = join(root, "outside-to-ws");
+				const outsideToScratchDir = join(root, "outside-to-scratch");
 
 				mkdirSync(workspace, { recursive: true });
 				mkdirSync(scratch, { recursive: true });
 				mkdirSync(grokBin, { recursive: true });
 				mkdirSync(grokSymDir, { recursive: true });
-				mkdirSync(grokExternalTargetDir, { recursive: true });
-				mkdirSync(outsideToGrokDir, { recursive: true });
-				mkdirSync(safeAgentDir, { recursive: true });
-				mkdirSync(safeCursorDir, { recursive: true });
+				mkdirSync(grokDownloadsDir, { recursive: true });
+				mkdirSync(outsideToWsDir, { recursive: true });
+				mkdirSync(outsideToScratchDir, { recursive: true });
 
-				const grokDirectExec = join(grokBin, "agent");
-				const grokExternalReal = join(grokExternalTargetDir, "real-grok-agent");
-				const grokSymlinkPath = join(grokSymDir, "agent");
-				const outsideToGrokLink = join(outsideToGrokDir, "agent");
-				const safeAgentExec = join(safeAgentDir, "agent");
-				const safeCursorExec = join(safeCursorDir, "cursor-agent");
-				const grokVersionDir = join(root, "grok-version");
-				const grokVersionExec = join(grokVersionDir, "agent");
+				const grokDirectExec = join(grokBin, "grok");
+				const grokDownloadedReal = join(grokDownloadsDir, "grok");
+				const grokSymlinkPath = join(grokSymDir, "grok");
+				const wsGrokDecoy = join(workspace, "grok");
+				const scratchGrokDecoy = join(scratch, "grok");
 
-				if (scenario.hasGrokDirect || scenario.hasOutsideSymlinkIntoGrok) {
-					writeExec(grokDirectExec);
-				}
+				if (scenario.hasGrokDirect) writeExec(grokDirectExec);
 				if (scenario.hasGrokSymlinkOut) {
-					writeExec(grokExternalReal);
-					symlinkSync(grokExternalReal, grokSymlinkPath);
+					writeExec(grokDownloadedReal);
+					symlinkSync(grokDownloadedReal, grokSymlinkPath);
 				}
-				if (scenario.hasOutsideSymlinkIntoGrok) {
-					symlinkSync(grokDirectExec, outsideToGrokLink);
+				if (scenario.hasWsGrokDecoy) {
+					writeExec(wsGrokDecoy);
+					if (scenario.hasOutsideSymlinkToWs) {
+						symlinkSync(wsGrokDecoy, join(outsideToWsDir, "grok"));
+					}
 				}
-				if (scenario.hasWsAgentDecoy) writeExec(join(workspace, "agent"));
-				if (scenario.hasWsCursorAgentDecoy) {
-					writeExec(join(workspace, "cursor-agent"));
+				if (scenario.hasScratchGrokDecoy) {
+					writeExec(scratchGrokDecoy);
+					if (scenario.hasOutsideSymlinkToScratch) {
+						symlinkSync(scratchGrokDecoy, join(outsideToScratchDir, "grok"));
+					}
 				}
-				if (scenario.hasScratchAgentDecoy) writeExec(join(scratch, "agent"));
-				if (scenario.hasSafeAgent) writeExec(safeAgentExec);
-				if (scenario.hasSafeCursorAgent) writeExec(safeCursorExec);
-				if (scenario.hasOutsideGrokVersion) writeExec(grokVersionExec);
 
 				const entries: string[] = [
 					workspace,
 					scratch,
+					...(scenario.hasWsGrokDecoy && scenario.hasOutsideSymlinkToWs
+						? [outsideToWsDir]
+						: []),
+					...(scenario.hasScratchGrokDecoy &&
+					scenario.hasOutsideSymlinkToScratch
+						? [outsideToScratchDir]
+						: []),
 					...(scenario.hasGrokDirect
 						? [scenario.useRelativeGrokPath ? ".grok/bin" : grokBin]
 						: []),
 					...(scenario.hasGrokSymlinkOut
 						? [scenario.useRelativeGrokPath ? ".grok/shims" : grokSymDir]
 						: []),
-					...(scenario.hasOutsideSymlinkIntoGrok ? [outsideToGrokDir] : []),
-					...(scenario.hasOutsideGrokVersion ? [grokVersionDir] : []),
-					...(scenario.hasSafeAgent ? [safeAgentDir] : []),
-					...(scenario.hasSafeCursorAgent ? [safeCursorDir] : []),
 				];
 				const shift =
 					entries.length === 0 ? 0 : scenario.orderSeed % entries.length;
 				const ordered = [...entries.slice(shift), ...entries.slice(0, shift)];
 
 				const blocked = blockedLaunchRoots(workspace, scratch);
-				const looked = await resolveCursorCommand(
+				const looked = lookupCommand(
+					"grok",
 					homeDir,
 					{ PATH: ordered.join(delimiter) },
 					blocked,
-					async (path) =>
-						scenario.hasOutsideGrokVersion &&
-						path === realpathSync.native(grokVersionExec)
-							? {
-									kind: "exited",
-									code: 0,
-									stdout: "grok 1.0.70 (f50904eaee6c) [stable]\n",
-									stderr: "",
-								}
-							: {
-									kind: "exited",
-									code: 0,
-									stdout: "2026.12.01-2cce722\n",
-									stderr: "",
-								},
 				);
 
+				const hasSafe = scenario.hasGrokDirect || scenario.hasGrokSymlinkOut;
+				const hasBlocked =
+					scenario.hasWsGrokDecoy || scenario.hasScratchGrokDecoy;
+				const validSafePaths = [
+					...(scenario.hasGrokDirect
+						? [realpathSync.native(grokDirectExec)]
+						: []),
+					...(scenario.hasGrokSymlinkOut
+						? [realpathSync.native(grokDownloadedReal)]
+						: []),
+				];
+
 				if (looked.kind === "found") {
-					// Never inside blocked roots (workspace, scratch, runtime)
 					assert.equal(
 						isInAnyRoot(blocked, looked.path),
 						false,
-						`resolveCursorCommand returned blocked executable: ${looked.path}`,
+						`lookupCommand('grok') returned blocked executable: ${looked.path}`,
 					);
-					// Never under .grok
 					assert.equal(
-						grokAgentPath(looked.path),
-						false,
-						`resolveCursorCommand returned .grok path: ${looked.path}`,
+						validSafePaths.includes(looked.path),
+						true,
+						`lookupCommand('grok') returned unexpected path: ${looked.path}`,
 					);
-					// 5c9800b: Never the outside target reached ONLY via a .grok symlink
-					assert.notEqual(
-						looked.path,
-						realpathSync.native(grokExternalTargetDir) +
-							sep +
-							"real-grok-agent",
-						"resolveCursorCommand followed a .grok symlink to an outside executable",
-					);
-					// Must prefer cursor-agent whenever a safe cursor-agent exists
-					if (scenario.hasOutsideGrokVersion) {
-						assert.notEqual(
-							looked.path,
-							realpathSync.native(grokVersionExec),
-							"resolveCursorCommand accepted an agent whose version starts with grok",
-						);
-					}
-					if (scenario.hasSafeCursorAgent) {
-						assert.equal(looked.path, realpathSync.native(safeCursorExec));
-					} else {
-						assert.equal(looked.path, realpathSync.native(safeAgentExec));
-					}
-				} else if (scenario.hasSafeCursorAgent || scenario.hasSafeAgent) {
+				} else if (hasSafe) {
 					assert.fail(
-						`expected resolveCursorCommand to find safe Cursor executable, got ${looked.kind}`,
+						`expected lookupCommand('grok') to find .grok executable, got ${looked.kind}`,
 					);
-				} else if (
-					scenario.hasWsAgentDecoy ||
-					scenario.hasWsCursorAgentDecoy ||
-					scenario.hasScratchAgentDecoy
-				) {
+				} else if (hasBlocked) {
 					assert.equal(looked.kind, "blocked");
 				} else {
-					// Only .grok entries, or an agent whose version starts with grok.
 					assert.equal(looked.kind, "missing");
 				}
-			} finally {
-				rmSync(raw, { recursive: true, force: true });
-			}
+			});
 		}),
-		pbtOptions("command/cursor-lookup-skips-grok-and-blocked", {
+		pbtOptions("command/grok-lookup-accepts-dot-grok-and-blocks-workspace", {
 			runs: 50,
 			examples: [
-				// 923c14c: only .grok/bin/agent present => missing
 				[
 					{
 						hasGrokDirect: true,
 						hasGrokSymlinkOut: false,
-						hasOutsideSymlinkIntoGrok: false,
-						hasOutsideGrokVersion: false,
-						hasWsAgentDecoy: false,
-						hasWsCursorAgentDecoy: false,
-						hasScratchAgentDecoy: false,
-						hasSafeAgent: false,
-						hasSafeCursorAgent: false,
+						hasWsGrokDecoy: false,
+						hasScratchGrokDecoy: false,
+						hasOutsideSymlinkToWs: false,
+						hasOutsideSymlinkToScratch: false,
 						useRelativeGrokPath: false,
 						orderSeed: 0,
 					},
 				],
-				// 5c9800b: .grok/shims/agent symlinks outside .grok => still skipped (missing)
 				[
 					{
 						hasGrokDirect: false,
 						hasGrokSymlinkOut: true,
-						hasOutsideSymlinkIntoGrok: false,
-						hasOutsideGrokVersion: false,
-						hasWsAgentDecoy: false,
-						hasWsCursorAgentDecoy: false,
-						hasScratchAgentDecoy: false,
-						hasSafeAgent: false,
-						hasSafeCursorAgent: false,
+						hasWsGrokDecoy: false,
+						hasScratchGrokDecoy: false,
+						hasOutsideSymlinkToWs: false,
+						hasOutsideSymlinkToScratch: false,
 						useRelativeGrokPath: false,
 						orderSeed: 0,
 					},
 				],
-				// Outside symlink into .grok skipped in favor of safe Cursor agent
 				[
 					{
-						hasGrokDirect: false,
+						hasGrokDirect: true,
 						hasGrokSymlinkOut: true,
-						hasOutsideSymlinkIntoGrok: true,
-						hasOutsideGrokVersion: false,
-						hasWsAgentDecoy: true,
-						hasWsCursorAgentDecoy: false,
-						hasScratchAgentDecoy: true,
-						hasSafeAgent: true,
-						hasSafeCursorAgent: false,
+						hasWsGrokDecoy: true,
+						hasScratchGrokDecoy: true,
+						hasOutsideSymlinkToWs: true,
+						hasOutsideSymlinkToScratch: true,
 						useRelativeGrokPath: true,
 						orderSeed: 0,
 					},
 				],
-				// An agent outside .grok whose version starts with grok is not Cursor.
 				[
 					{
 						hasGrokDirect: false,
 						hasGrokSymlinkOut: false,
-						hasOutsideSymlinkIntoGrok: false,
-						hasOutsideGrokVersion: true,
-						hasWsAgentDecoy: false,
-						hasWsCursorAgentDecoy: false,
-						hasScratchAgentDecoy: false,
-						hasSafeAgent: false,
-						hasSafeCursorAgent: true,
+						hasWsGrokDecoy: true,
+						hasScratchGrokDecoy: true,
+						hasOutsideSymlinkToWs: true,
+						hasOutsideSymlinkToScratch: true,
 						useRelativeGrokPath: false,
 						orderSeed: 0,
 					},

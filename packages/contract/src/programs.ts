@@ -5,7 +5,7 @@ import type { MachinePrograms, ProgramStatus } from "./web-api.ts";
 const programTitle = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
-	cursor: "Cursor",
+	cursor: "Grok CLI",
 	antigravity: "Antigravity CLI",
 } as const satisfies Record<RunnerKind, string>;
 

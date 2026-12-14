@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
 import {
 	type ProbeProblem,
 	type RunnerKind,
@@ -13,7 +12,6 @@ import { claudeVersionSupported } from "../runtime/runners/claude-version.ts";
 import {
 	envWithSafePath,
 	lookupCommand,
-	resolveCursorCommand,
 	spawnTarget,
 	stopChild,
 	withoutNodeStartup,
@@ -45,7 +43,6 @@ export type ProbeCommand = (options: {
 	env?: NodeJS.ProcessEnv;
 	cwd?: string;
 	blocked?: readonly string[];
-	stdin?: "ignore" | "tty";
 }) => Promise<ProbeOutcome>;
 
 type Spec = {
@@ -68,9 +65,9 @@ const specs = {
 		authArgs: ["login", "status"],
 	},
 	cursor: {
-		command: "agent",
+		command: "grok",
 		versionArgs: ["--version"],
-		authArgs: ["status"],
+		authArgs: ["models"],
 	},
 	antigravity: {
 		command: "agy",
@@ -96,10 +93,10 @@ const hints = {
 	},
 	cursor: {
 		missing:
-			"没有安装 Cursor。请先安装 Cursor CLI（命令 agent），然后重新连接这台机器。",
-		login: "Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
-		unknown: "没能确认 Cursor 是否已登录。请先登录，然后重新连接这台机器。",
-		broken: "Cursor 没有正常响应。请确认命令 agent 能直接运行，然后重新连接。",
+			"没有安装 Grok CLI。请先安装 Grok CLI（命令 grok），然后重新连接这台机器。",
+		login: "Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		unknown: "没能确认 Grok CLI 是否已登录。请先登录，然后重新连接这台机器。",
+		broken: "Grok CLI 没有正常响应。请确认命令 grok 能直接运行，然后重新连接。",
 	},
 	antigravity: {
 		missing:
@@ -124,7 +121,7 @@ const hints = {
 const programTitle = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
-	cursor: "Cursor",
+	cursor: "Grok CLI",
 	antigravity: "Antigravity CLI",
 } as const satisfies Record<RunnerKind, string>;
 
@@ -133,30 +130,16 @@ const programTitle = {
 const statusCommand = {
 	"claude-code": "claude auth status",
 	codex: "codex login status",
-	cursor: "agent status",
+	cursor: "grok models",
 	antigravity: "agy models",
 } as const satisfies Record<RunnerKind, string>;
 
-const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
-
-const timeoutHint = (
-	runner: RunnerKind,
-	installed: boolean,
-	invoked?: string,
-) => {
+const timeoutHint = (runner: RunnerKind, installed: boolean) => {
 	const program = programTitle[runner];
-	const name =
-		runner === "cursor" && invoked !== undefined
-			? invoked
-			: specs[runner].command;
 	if (installed) {
-		const check =
-			runner === "cursor" && invoked !== undefined
-				? `${invoked} status`
-				: statusCommand[runner];
-		return `检查 ${program} 超时了。${check} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
+		return `检查 ${program} 超时了。${statusCommand[runner]} 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。`;
 	}
-	return `检查 ${program} 超时了。请确认命令 ${name} 能直接运行。`;
+	return `检查 ${program} 超时了。请确认命令 ${specs[runner].command} 能直接运行。`;
 };
 
 // The hints above are the wording for servers and pages before contract
@@ -175,33 +158,12 @@ const outdatedClaude = (): ProgramProbe => ({
 	hint: "Claude Code 版本太旧。请升级到 2.1.295 或更高，然后重新连接。",
 });
 
-const insideWorkspace = (): ProgramProbe => ({
+const insideWorkspace = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
 	loggedIn: false,
 	problem: "inside-workspace",
-	hint: "PATH 上先找到的 claude 在工作目录或 Agent 的临时目录里。请把 Claude Code 装到这些目录以外，然后重新连接。",
+	hint: `PATH 上先找到的 ${specs[runner].command} 在工作目录或 Agent 的临时目录里。请把 ${programTitle[runner]} 装到这些目录以外，然后重新连接。`,
 });
-
-const cursorInside = (): ProgramProbe => ({
-	installed: false,
-	loggedIn: false,
-	problem: "inside-workspace",
-	hint: "PATH 上先找到的 agent 在工作目录或 Agent 的临时目录里。请把 Cursor 装到这些目录以外，然后重新连接。",
-});
-
-const antigravityInside = (): ProgramProbe => ({
-	installed: false,
-	loggedIn: false,
-	problem: "inside-workspace",
-	hint: "PATH 上先找到的 agy 在工作目录或 Agent 的临时目录里。请把 Antigravity CLI 装到这些目录以外，然后重新连接。",
-});
-
-const loginHint = (runner: RunnerKind, invoked?: string) => {
-	if (runner === "cursor" && invoked !== undefined && invoked !== "agent") {
-		return `Cursor 还没登录。请在这台电脑上运行 ${invoked} login，然后再重新连接。`;
-	}
-	return hints[runner].login;
-};
 
 const missingProbe = (runner: RunnerKind): ProgramProbe => ({
 	installed: false,
@@ -214,17 +176,12 @@ const notReady = (
 	runner: RunnerKind,
 	installed: boolean,
 	kind: "login" | "unknown" | "timeout" | "broken",
-	invoked?: string,
 ): ProgramProbe => ({
 	installed,
 	loggedIn: false,
 	problem: problemOf[kind],
 	hint:
-		kind === "timeout"
-			? timeoutHint(runner, installed, invoked)
-			: kind === "login"
-				? loginHint(runner, invoked)
-				: hints[runner][kind],
+		kind === "timeout" ? timeoutHint(runner, installed) : hints[runner][kind],
 });
 
 const textOf = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) =>
@@ -283,6 +240,23 @@ const loginSignal = (
 	return "unknown";
 };
 
+// `grok models` exits 0 in all cases: printing "You are logged in with ..."
+// when signed in, "You are using <PROVIDER>_API_KEY." with an API key, and
+// "You are not authenticated." when logged out.
+const grokSignal = (
+	outcome: Extract<ProbeOutcome, { kind: "exited" }>,
+): "yes" | "no" | "unknown" => {
+	const base = loginSignal(outcome);
+	if (base !== "unknown") return base;
+	if (
+		outcome.code === 0 &&
+		/you are using [A-Z0-9_]+_API_KEY/i.test(textOf(outcome))
+	) {
+		return "yes";
+	}
+	return "unknown";
+};
+
 // `agy models` prints `slug<TAB>label` when it can list models. Exit 0 alone
 // is not logged in. The sign-in sentence is specific to this CLI.
 const antigravityModelRow = /^[^\t\r\n]+\t\S[^\r\n]*$/m;
@@ -297,31 +271,6 @@ const antigravitySignal = (
 	if (text.includes("Please sign in to view available models")) return "no";
 	if (/GEMINI_API_KEY/.test(text) && /not set/i.test(text)) return "no";
 	return "unknown";
-};
-
-const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
-// `script` gives the child a terminal. Linux takes the command as a shell
-// string. macOS takes it as argv. Both return when that process exits.
-const terminalLaunch = (
-	command: string,
-	args: readonly string[],
-): { command: string; args: string[] } | undefined => {
-	if (process.platform === "win32") return undefined;
-	const script = "/usr/bin/script";
-	try {
-		accessSync(script, constants.X_OK);
-	} catch {
-		return undefined;
-	}
-	if (process.platform === "darwin") {
-		return {
-			command: script,
-			args: ["-q", "-e", "/dev/null", command, ...args],
-		};
-	}
-	const line = [command, ...args].map(quoteSh).join(" ");
-	return { command: script, args: ["-q", "-e", "-c", line, "/dev/null"] };
 };
 
 const looksInstalled = (outcome: Extract<ProbeOutcome, { kind: "exited" }>) => {
@@ -341,7 +290,6 @@ export const runProbeCommand: ProbeCommand = ({
 	env,
 	cwd = process.cwd(),
 	blocked = [cwd],
-	stdin = "ignore",
 }) =>
 	new Promise((resolve) => {
 		if (signal.aborted) {
@@ -354,20 +302,14 @@ export const runProbeCommand: ProbeCommand = ({
 			env: childEnv,
 			blocked,
 		});
-		const terminal =
-			stdin === "tty" ? terminalLaunch(target.command, target.args) : undefined;
-		const child = spawn(
-			terminal?.command ?? target.command,
-			terminal?.args ?? target.args,
-			{
-				stdio: ["ignore", "pipe", "pipe"],
-				cwd,
-				env: childEnv,
-				detached: process.platform !== "win32",
-				windowsHide: true,
-				windowsVerbatimArguments: terminal === undefined && target.verbatim,
-			},
-		);
+		const child = spawn(target.command, target.args, {
+			stdio: ["ignore", "pipe", "pipe"],
+			cwd,
+			env: childEnv,
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			windowsVerbatimArguments: target.verbatim,
+		});
 		let stdout = "";
 		let stderr = "";
 		let settled = false;
@@ -426,7 +368,6 @@ const runChecked = async (
 	env: NodeJS.ProcessEnv | undefined,
 	cwd: string,
 	blocked: readonly string[],
-	stdin: "ignore" | "tty" = "ignore",
 ): Promise<Exclude<ProbeOutcome, { kind: "aborted" }>> => {
 	if (signal.aborted) throw new ProbeAbortedError();
 	const outcome = await run({
@@ -437,7 +378,6 @@ const runChecked = async (
 		env,
 		cwd,
 		blocked,
-		stdin,
 	});
 	if (outcome.kind === "aborted") throw new ProbeAbortedError();
 	if (signal.aborted) throw new ProbeAbortedError();
@@ -463,18 +403,20 @@ const blockedRootsOf = (
 	return [...roots];
 };
 
-const claudeCommand = (
+const resolveCommand = (
+	runner: "claude-code" | "cursor",
 	cwd: string,
 	blocked: readonly string[],
 	hasBlockedRoots: boolean,
 	env: NodeJS.ProcessEnv,
 ): { command: string } | ProgramProbe => {
-	if (!hasBlockedRoots) return { command: "claude" };
-	const looked = lookupCommand("claude", cwd, env, blocked);
+	const name = specs[runner].command;
+	if (!hasBlockedRoots) return { command: name };
+	const looked = lookupCommand(name, cwd, env, blocked);
 	if (looked.kind === "found") return { command: looked.path };
 	return looked.kind === "blocked"
-		? insideWorkspace()
-		: missingProbe("claude-code");
+		? insideWorkspace(runner)
+		: missingProbe(runner);
 };
 
 const probeOne = async (
@@ -489,72 +431,41 @@ const probeOne = async (
 	const spec = specs[runner];
 	let command: string = spec.command;
 	let spawnEnv: NodeJS.ProcessEnv | undefined;
-	let version: Exclude<ProbeOutcome, { kind: "aborted" }> | undefined;
 	const hasBlockedRoots =
 		(workspacesRoot !== undefined && workspacesRoot !== "") ||
 		(blockedRoots?.some((root) => root !== "") ?? false);
 	const blocked = blockedRootsOf(workspacesRoot, blockedRoots);
 	const cwd = workspacesRoot ?? process.cwd();
-	if (runner === "claude-code") {
-		const resolved = claudeCommand(cwd, blocked, hasBlockedRoots, env);
+	if (runner === "claude-code" || runner === "cursor") {
+		const resolved = resolveCommand(runner, cwd, blocked, hasBlockedRoots, env);
 		if (!("command" in resolved)) return resolved;
 		command = resolved.command;
-		spawnEnv = withoutNodeStartup(
-			hasBlockedRoots ? envWithSafePath(env, cwd, blocked) : env,
-		);
-	}
-	if (runner === "cursor") {
-		const looked = await resolveCursorCommand(cwd, env, blocked, (path) =>
-			runChecked(
-				run,
-				path,
-				spec.versionArgs,
-				versionTimeoutMs,
-				signal,
-				envWithSafePath(env, cwd, blocked),
-				cwd,
-				blocked,
-			),
-		);
-		if (looked.kind === "blocked") return cursorInside();
-		if (looked.kind === "missing") return missingProbe("cursor");
-		if (looked.kind === "timeout") {
-			return notReady("cursor", false, "timeout", baseName(looked.path));
-		}
-		command = looked.path;
-		spawnEnv = envWithSafePath(env, cwd, blocked);
-		version = looked.version;
+		const safeEnv = hasBlockedRoots ? envWithSafePath(env, cwd, blocked) : env;
+		spawnEnv = runner === "claude-code" ? withoutNodeStartup(safeEnv) : safeEnv;
 	}
 	if (runner === "antigravity") {
 		const looked = lookupCommand(command, cwd, env, [confineRuntimeDir()]);
 		if (looked.kind !== "found") {
 			return looked.kind === "blocked"
-				? antigravityInside()
+				? insideWorkspace("antigravity")
 				: missingProbe(runner);
 		}
 		command = looked.path;
 		spawnEnv = env;
 	}
-	if (version === undefined) {
-		version = await runChecked(
-			run,
-			command,
-			spec.versionArgs,
-			versionTimeoutMs,
-			signal,
-			spawnEnv,
-			cwd,
-			blocked,
-		);
-	}
+	const version = await runChecked(
+		run,
+		command,
+		spec.versionArgs,
+		versionTimeoutMs,
+		signal,
+		spawnEnv,
+		cwd,
+		blocked,
+	);
 	if (version.kind === "missing") return missingProbe(runner);
 	if (version.kind === "timeout") {
-		return notReady(
-			runner,
-			false,
-			"timeout",
-			runner === "cursor" ? baseName(command) : undefined,
-		);
+		return notReady(runner, false, "timeout");
 	}
 	if (!looksInstalled(version)) {
 		return /not found|enoent|no such file/i.test(textOf(version)) ||
@@ -574,29 +485,22 @@ const probeOne = async (
 		spawnEnv,
 		cwd,
 		blocked,
-		runner === "cursor" ? "tty" : "ignore",
 	);
 	if (auth.kind === "missing") return missingProbe(runner);
 	if (auth.kind === "timeout") {
-		return notReady(
-			runner,
-			true,
-			"timeout",
-			runner === "cursor" ? baseName(command) : undefined,
-		);
+		return notReady(runner, true, "timeout");
 	}
 	const signalOf =
-		runner === "antigravity" ? antigravitySignal(auth) : loginSignal(auth);
+		runner === "antigravity"
+			? antigravitySignal(auth)
+			: runner === "cursor"
+				? grokSignal(auth)
+				: loginSignal(auth);
 	if (signalOf === "yes") {
 		return { installed: true, loggedIn: true, hint: null };
 	}
 	if (signalOf === "no") {
-		return notReady(
-			runner,
-			true,
-			"login",
-			runner === "cursor" ? baseName(command) : undefined,
-		);
+		return notReady(runner, true, "login");
 	}
 	return notReady(runner, true, "unknown");
 };

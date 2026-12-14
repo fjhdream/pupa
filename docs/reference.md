@@ -42,7 +42,7 @@
 - 能添加服务器上 Agent 的人，是平台管理员，以及交付所在团队有这项权限时，这个团队的所有者和管理员。
 - 交付邀请能把团队外的人带进交付。用交付邀请链接新建的账号，同时成为这个交付所在团队的成员。已有账号接受别的团队的交付邀请时，只加入这个交付，不加入那个团队。这样的交付在侧栏「其他团队的交付」下面。
 - 服务器上的 Agent 在服务器上运行命令。交付里的每个人都能 @ 它。所以交付里有它时，只有能添加它的人能邀请新成员。有人添加服务器上的 Agent 时，不能添加它的人发出、还没用掉的邀请链接立即失效。所有者在「成员」面板里能看到这个原因。
-- 添加在机器上运行的 Agent 时，这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](agents.md#连接门禁)。还要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令。花的是机器主人在所选程序上的额度。Claude Code 用 Claude 的额度。Codex 用 Codex 的额度。Cursor 用 Cursor 的额度。Antigravity CLI 用这台电脑上已经登录的额度。登录留在这台电脑上，Pupa 不收集密钥。程序还在检查或还不能用时，@ 它的消息发不出去。
+- 添加在机器上运行的 Agent 时，这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](agents.md#连接门禁)。还要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令。花的是机器主人在所选程序上的额度。Claude Code 用 Claude 的额度。Codex 用 Codex 的额度。Grok CLI 用 Grok 的额度。Antigravity CLI 用这台电脑上已经登录的额度。登录留在这台电脑上，Pupa 不收集密钥。程序还在检查或还不能用时，@ 它的消息发不出去。
 - 每个 Agent 使用自己独立的工作区。服务器上的 Agent 固定使用 Pupa 远程工作桌。机器上的 Agent 默认使用远程工作桌，也可以选择这台机器启动时通过 `--mount` 授权的本机挂载目录。
 
 ## 配置
@@ -91,7 +91,7 @@
 - 你用 `PUPA_AGENT_ALLOW_ENV` 或 `--allow-env` 放行的环境变量，能 @ 这个 Agent 的人都能让它读出来。工作目录里的文件也一样，包括里面的 `.env`。不要放行存着密钥的变量。`NODE_OPTIONS`、`NODE_PATH`、`LD_PRELOAD` 和动态库加载变量不能放行，写上时程序会拒绝启动。
 - Agent 不走你设的网络代理。运行它的电脑要能直接连上 Claude 的服务。
 - Agent 能改项目里的代码和脚本。之后有人运行这些代码时，代码以那个人的权限运行，不在沙箱里。
-- @ 一个 Agent 会花它所在电脑上对应程序的额度。服务器上的 Agent 只有 Claude Code，花服务器的 Claude 额度。机器上的 Agent 花机器主人的 Claude、Codex、Cursor 或 Antigravity 额度，看添加时选的程序。Antigravity CLI 的登录留在那台电脑上，Pupa 不收集密钥。
+- @ 一个 Agent 会花它所在电脑上对应程序的额度。服务器上的 Agent 只有 Claude Code，花服务器的 Claude 额度。机器上的 Agent 花机器主人的 Claude、Codex、Grok 或 Antigravity 额度，看添加时选的程序。Antigravity CLI 的登录留在那台电脑上，Pupa 不收集密钥。
 - 交付里的任何人都能 @ 交付里的任何 Agent，包括别人机器上的 Agent。
 - 在 Linux 上，沙箱启动不了时让运行失败的这段处理还没有从头到尾实际跑过。
 - 同一次登录最多同时打开 16 个实时连接。同一个账号的所有登录加起来最多 64 个。整个服务最多 2000 个。超出时页面过一会儿自动重连。机器程序的连接不算在里面。一个账号能添加的机器数量也没有上限。
@@ -175,7 +175,7 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在数据库里。共享模式用 PostgreSQL，本地模式用一个 SQLite 文件。`store.ts` 的 `Store` 是两者共用的边界，包含事件、快照、CQRS 读模型、事务发件箱、房间租约、持久运行、工作区与产物和图片凭据。每个模块的方法写在 `modules/<模块>/store.ts` 里，它的表长什么样（zod 行结构和记录类型）写在同目录的 `rows.ts` 里。`storeOver` 把各模块的方法拼成一个 `Store`，自己只留连接、事务、迁移和发件箱。`sql-values.ts` 是各模块共用的 SQL 取值解析。`store-postgres.ts` 和 `store-sqlite.ts` 各打开一种库。`migrations/postgres/` 和 `migrations/sqlite/` 是两份对应的表结构，`store-schema.test.ts` 检查它们一致，`store.test.ts` 对两种库跑同一组测试。`event-stream.ts` 实现跨节点只追加事件流与单机内存流适配器。`modules/images/object-store.ts` 实现 S3 SigV4 直传存储与本地签名目录存储适配器。
 - `src/server/modules/` 按限界上下文分模块。`accounts` 是账号和会话，`orgs` 是团队，`rooms` 是交付、时间线、邀请和 `decisions.ts`，`runs` 是持久运行和机器，`workspaces` 是 Agent 工作区与产物，`images` 是图片和对象存储。模块外的代码只能 import 模块的 `index.ts`，测试可以直接 import 模块内部。组合根 `app.ts`、`start.ts` 和共享基础设施（`store.ts`、`http.ts`、`event-stream.ts`、`local-computer.ts` 等）留在 `src/server/` 根目录。`scripts/boundaries.test.ts` 检查这条规则和每个模块的 SQL 只命名自己的表，还要求每个文件不超过 800 行（import 不算）、每个模块的源码不超过 160 KB。已经超过的文件记在基线里，只能缩不能涨。搬文件用 `node scripts/move-files.ts <旧路径>=<新路径> …`，它改写所有相对路径、补齐模块的 `index.ts`，再跑 `pnpm format`。`node scripts/move-only-check.ts <基准提交>` 检查改动只是搬家：去掉类型后的代码、import 绑定和路径指向都和基准相同。
 - `src/server/modules/rooms/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`modules/rooms/room.ts` 和 `modules/rooms/rooms.ts` 把每个交付建模为按需激活、快照恢复、空闲驱逐并受单调 `epoch` 租约保护的虚拟 Actor。`modules/runs/durable-runs.ts` 负责发件箱投递、持久运行租约续期与回收、服务器 worker 拉取以及机器心跳调谐。
-- `src/runtime/` 是服务和机器程序共用的 Agent 运行时。`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI，命令为 `claude`。`runners/codex.ts`、`runners/cursor.ts` 和 `runners/antigravity.ts` 对接机器上的 Codex CLI、Cursor CLI 和 Antigravity CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
+- `src/runtime/` 是服务和机器程序共用的 Agent 运行时。`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI，命令为 `claude`。`runners/codex.ts`、`runners/cursor.ts` 和 `runners/antigravity.ts` 对接机器上的 Codex CLI、Grok CLI 和 Antigravity CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
 - `src/server/start.ts` 的 `startServer` 是服务、本地模式和测试共用的启动入口。`mode.ts` 的 `ServerMode` 分开共享服务和本地服务。`app.ts` 的 `createApp` 组装网关、虚拟 Actor、事件流、对象存储和持久运行协调器。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。它按本地空闲槽位主动拉取任务，并通过心跳汇报存活运行与重连状态。`link.ts` 的 `linkLocalMachine` 让本地模式把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
 - `src/local/` 是本地模式，可以 import 契约、`src/runtime`、`src/server` 和 `src/machine`。`start.ts` 的 `startLocal` 启动本地模式的服务和这台电脑的机器。`main.ts` 是 `pnpm local` 的入口。本地模式的 SQLite 用 Node 自带的 `node:sqlite`，没有原生模块，所以 Electron 里不用重新编译。

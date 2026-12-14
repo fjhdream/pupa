@@ -659,7 +659,7 @@ export const runMachine = async ({
 				job.agent.runner === "codex"
 					? "Codex"
 					: job.agent.runner === "cursor"
-						? "Cursor"
+						? "Grok CLI"
 						: job.agent.runner === "antigravity"
 							? "Antigravity CLI"
 							: "Claude Code";

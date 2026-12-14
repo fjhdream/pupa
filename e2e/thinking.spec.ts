@@ -138,7 +138,7 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 	await expect(mark(mentioned, brackets)).toHaveCount(1);
 });
 
-test("Codex keeps a this-send effort on the queued run, and Cursor submits no thinking", async ({
+test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no thinking", async ({
 	page,
 	request,
 	machines,
@@ -175,7 +175,7 @@ test("Codex keeps a this-send effort on the queued run, and Cursor submits no th
 			.getByRole("listitem")
 			.filter({ hasText: name });
 	await expect(program("Codex")).toContainText("可用");
-	await expect(program("Cursor")).toContainText("可用");
+	await expect(program("Grok CLI")).toContainText("可用");
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 
 	await page
@@ -283,7 +283,7 @@ test("Codex keeps a this-send effort on the queued run, and Cursor submits no th
 		.locator(".room-header")
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
-	await dialog.getByRole("radio", { name: "Cursor", exact: true }).check();
+	await dialog.getByRole("radio", { name: "Grok CLI", exact: true }).check();
 	await expect(dialog.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
@@ -304,9 +304,9 @@ test("Codex keeps a this-send effort on the queued run, and Cursor submits no th
 	expect(cursorAdded).not.toHaveProperty("thinking");
 	await expect(dialog).toBeHidden();
 
-	await expect(memberLabel(page, "cursor")).toHaveCount(0);
+	await expect(memberLabel(page, "grok")).toHaveCount(0);
 
-	await composer(page).fill("@cursor 看一下");
+	await composer(page).fill("@grok 看一下");
 	await expect(page.locator(".mention-once")).toHaveCount(0);
 	const cursorSent = await postedJson(page, paths.messages(delivery.id), () =>
 		composer(page).press("Enter"),
