@@ -25,6 +25,32 @@ test("a failed attachment keeps the draft from sending", () => {
 	assert.equal(draftCanSend({ ...open, failed: false, ready: 0 }), true);
 });
 
+const idle = {
+	text: "",
+	ready: 0,
+	uploading: false,
+	failed: false,
+	sending: false,
+	blocked: false,
+};
+
+test("invisible-only text cannot send, and a picture still can", () => {
+	for (const text of [
+		"",
+		" ",
+		"\n",
+		"\t",
+		"\u00A0",
+		"\u200B",
+		"\u200C\u200D\u2060",
+	]) {
+		assert.equal(draftCanSend({ ...idle, text }), false, text);
+	}
+	assert.equal(draftCanSend({ ...idle, text: "👨\u200D👩" }), true);
+	assert.equal(draftCanSend({ ...idle, text: "hello\u200B" }), true);
+	assert.equal(draftCanSend({ ...idle, text: "\u200B", ready: 1 }), true);
+});
+
 test("a finished send drops only the attachments it included", () => {
 	const kept = unsentDrafts(
 		[{ key: "sent" }, { key: "added-while-sending" }],

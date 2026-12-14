@@ -533,10 +533,22 @@ test("rejects requests that break the API contract", async (t) => {
 	t.after(() => pupa.close());
 	await addAgent(client, delivery.id, "claude");
 
+	const listed = DeliveryList.parse(
+		await json(await client.get(paths.deliveries)),
+	);
 	await expectError(
 		await client.post(paths.deliveries, { title: "" }),
 		400,
 		"invalid_request",
+	);
+	await expectError(
+		await client.post(paths.deliveries, { title: "\u200B" }),
+		400,
+		"invalid_request",
+	);
+	assert.deepEqual(
+		DeliveryList.parse(await json(await client.get(paths.deliveries))),
+		listed,
 	);
 	await expectError(
 		await client.get(paths.events(newId.delivery())),
@@ -557,6 +569,11 @@ test("rejects requests that break the API contract", async (t) => {
 	}
 	await expectError(
 		await client.post(paths.messages(delivery.id), { body: "   " }),
+		400,
+		"invalid_request",
+	);
+	await expectError(
+		await client.post(paths.messages(delivery.id), { body: "\u200B" }),
 		400,
 		"invalid_request",
 	);
