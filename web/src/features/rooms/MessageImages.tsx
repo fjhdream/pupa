@@ -8,10 +8,6 @@ const showImage = (dialog: HTMLDialogElement | null) => {
 	dialog?.showModal();
 };
 
-const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
-	event.currentTarget.closest("dialog")?.close();
-};
-
 export const MessageImages = ({
 	deliveryId,
 	images,
@@ -25,6 +21,16 @@ export const MessageImages = ({
 	const opener = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState<number | null>(null);
 	const current = open === null ? undefined : images[open];
+
+	const afterClose = () => {
+		setOpen(null);
+		opener.current?.scrollIntoView({ block: "nearest" });
+	};
+	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+		event.currentTarget.closest("dialog")?.close();
+		// The native close event may arrive after the same thumbnail is opened again.
+		afterClose();
+	};
 
 	// Native lazy loading alone keeps previously viewed originals attached.
 	useEffect(() => {
@@ -74,10 +80,7 @@ export const MessageImages = ({
 					ref={showImage}
 					className="lightbox"
 					aria-labelledby={titleId}
-					onClose={() => {
-						setOpen(null);
-						opener.current?.scrollIntoView({ block: "nearest" });
-					}}
+					onClose={afterClose}
 				>
 					<div className="lightbox-frame">
 						<img
