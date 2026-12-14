@@ -99,6 +99,22 @@ export const ArtifactTimelineCard = ({
 	);
 };
 
+export const CurrentFinal = ({
+	artifact,
+	onPreview,
+}: {
+	artifact: RoomArtifactRecord;
+	onPreview: (artifact: RoomArtifactRecord) => void;
+}) => (
+	<button
+		type="button"
+		className="link-button proof-current"
+		onClick={() => onPreview(artifact)}
+	>
+		查看当前终稿 v{artifact.version}
+	</button>
+);
+
 export const AcceptButton = ({
 	artifact,
 	state,
@@ -137,15 +153,27 @@ export const AcceptButton = ({
 				{pending
 					? "采纳中…"
 					: current
-						? `改采纳 v${artifact.version}（当前终稿 v${current.version}）`
+						? `将 v${artifact.version} 设为终稿`
 						: "采纳为终稿"}
 			</button>
 			{current && confirmation === accepted && (
-				<Dialog title="改采纳为终稿？" onClose={() => setConfirmation(null)}>
-					<p className="proof-change">
-						<bdi>{artifact.name}</bdi> 的当前终稿为 v{current.version}
-						，确认改采纳 v{artifact.version} 为终稿？原版本仍可回看。
-					</p>
+				<Dialog
+					title={`将 v${artifact.version} 设为终稿？`}
+					onClose={() => setConfirmation(null)}
+				>
+					<div className="proof-change">
+						<bdi>{artifact.name}</bdi>
+						<p>
+							<span>
+								当前终稿 <strong>v{current.version}</strong>
+							</span>
+							<span aria-hidden="true">→</span>
+							<span>
+								新终稿 <strong>v{artifact.version}</strong>
+							</span>
+						</p>
+						原版本仍可回看。
+					</div>
 					<form method="dialog" className="dialog-actions">
 						<button type="submit" className="button">
 							取消
@@ -159,7 +187,7 @@ export const AcceptButton = ({
 								onAccept(artifact.id, current.id);
 							}}
 						>
-							确认改采纳
+							设为终稿 v{artifact.version}
 						</button>
 					</form>
 				</Dialog>
@@ -349,9 +377,10 @@ export const ArtifactPanel = ({
 														</span>
 													)}
 													{previousAccepted !== undefined && (
-														<span className="artifact-note-tag">
-															v{previousAccepted.version} 为终稿
-														</span>
+														<CurrentFinal
+															artifact={previousAccepted}
+															onPreview={onPreview}
+														/>
 													)}
 												</div>
 												<div className="artifact-meta">

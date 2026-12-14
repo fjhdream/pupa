@@ -7,39 +7,87 @@ const markdownLimit = 32 * 1024;
 type Handlers = NonNullable<
 	NonNullable<Options["remarkRehypeOptions"]>["handlers"]
 >;
+const wbr = {
+	type: "element" as const,
+	tagName: "wbr",
+	properties: {},
+	children: [],
+};
 // Conversion state is unique to each render, even when options are shared.
 const destinationLengths = new WeakMap<object, number>();
+// Keep punctuation with the original prose; collect addresses at the paragraph end.
+type Conversion = Parameters<NonNullable<Handlers["paragraph"]>>[0];
+const notes = new WeakMap<Conversion, ReturnType<Conversion["all"]>>();
+const paragraph: Handlers["paragraph"] = (state, node) => {
+	const entries: ReturnType<Conversion["all"]> = [];
+	if (node.children.length > 1) notes.set(state, entries);
+	const children = state.all(node);
+	notes.delete(state);
+	return {
+		type: "element",
+		tagName: "p",
+		properties: {},
+		children: [...children, ...entries],
+	};
+};
 const staticReference: Handlers["link"] = (state, node) => {
 	const image = node.type === "image" || node.type === "imageReference";
-	const url =
+	const url: string | undefined =
 		node.url ?? state.definitionById.get(node.identifier.toUpperCase())?.url;
 	const total = (destinationLengths.get(state) ?? 0) + (url?.length ?? 0);
 	if (total > markdownLimit) throw new RangeError("引用地址总长度超限");
 	destinationLengths.set(state, total);
-	return {
-		type: "element",
+	const text = image
+		? [{ type: "text" as const, value: node.alt ?? "" }]
+		: state.all(node);
+	const entries = notes.get(state);
+	const marker = entries ? String(entries.length + 1) : "";
+	const reference = {
+		type: "element" as const,
 		tagName: "span",
 		properties: { className: ["proof-reference"] },
 		children: [
-			{ type: "text", value: image ? "〔图片〕" : "〔链接〕" },
-			...(image
-				? [{ type: "text" as const, value: node.alt ?? "" }]
-				: state.all(node)),
-			{ type: "text", value: " " },
 			{
-				type: "element",
+				type: "element" as const,
+				tagName: "small",
+				properties: {},
+				children: [
+					{ type: "text" as const, value: (image ? "图片" : "链接") + marker },
+				],
+			},
+			...(entries ? [] : text),
+			{ type: "text" as const, value: " " },
+			{
+				type: "element" as const,
 				tagName: "bdi",
 				properties: { dir: "ltr" },
-				children: [{ type: "text", value: url || "（空地址）" }],
+				children: (url || "（空地址）")
+					.split(/(?<=\/)(?!\/)/)
+					.flatMap((value, index) => [
+						...(index ? [wbr] : []),
+						{ type: "text" as const, value },
+					]),
 			},
 		],
 	};
+	if (!entries) return reference;
+	entries.push(reference);
+	return [
+		...text,
+		{
+			type: "element",
+			tagName: "sup",
+			properties: {},
+			children: [{ type: "text", value: marker }],
+		},
+	];
 };
 
 export const proofMarkdown: Options = {
 	urlTransform: () => null,
 	remarkRehypeOptions: {
 		handlers: {
+			paragraph,
 			link: staticReference,
 			linkReference: staticReference,
 			image: staticReference,
@@ -48,7 +96,9 @@ export const proofMarkdown: Options = {
 	},
 };
 
-export type Preview = { text: string; markdown: boolean } | { message: string };
+export type Preview =
+	| { text: string; format: "text" | "markdown" | "oversized" }
+	| { message: string };
 
 const unsupported = { message: "暂不支持预览此文件，请下载后查看。" };
 
@@ -108,5 +158,12 @@ export async function loadProof(
 		return unsupported;
 	}
 	if (/[^\P{Cc}\t\n\r]/u.test(text)) return unsupported;
-	return { text, markdown: markdown && bytes <= markdownLimit };
+	return {
+		text,
+		format: !markdown
+			? "text"
+			: bytes > markdownLimit
+				? "oversized"
+				: "markdown",
+	};
 }

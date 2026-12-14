@@ -61,7 +61,7 @@ test("a late replacement cannot overwrite another window's decision", async ({
 		.getByRole("button", { name: `预览 ${name} v2` })
 		.click();
 	const proof = page.locator(".artifact-proof");
-	await proof.getByRole("button", { name: /改采纳 v2/ }).click();
+	await proof.getByRole("button", { name: "将 v2 设为终稿" }).click();
 	const peer = await context.newPage();
 	await peer.goto(`/d/${delivery.id}`);
 	await peer
@@ -77,26 +77,29 @@ test("a late replacement cannot overwrite another window's decision", async ({
 		await route.continue();
 	});
 	const pending = page.waitForRequest((r) => r.url().endsWith("/accept"));
-	await page.getByRole("button", { name: "确认改采纳" }).click();
+	await page.getByRole("button", { name: "设为终稿 v2" }).click();
 	await pending;
 	try {
-		await peer.getByRole("button", { name: /改采纳 v3/ }).click();
-		await peer.getByRole("button", { name: "确认改采纳" }).click();
+		await peer.getByRole("button", { name: "将 v3 设为终稿" }).click();
+		await peer.getByRole("button", { name: "设为终稿 v3" }).click();
 		await expect(page.getByRole("log")).toContainText("从 v1 改为 v3");
 	} finally {
 		release();
 	}
 	await expect(proof.getByRole("alert")).toContainText("终稿已变更");
 	await expect(
-		proof.getByRole("button", { name: /改采纳 v2.*当前终稿 v3/ }),
+		proof.getByRole("button", { name: "将 v2 设为终稿" }),
 	).toBeEnabled();
+	await expect(
+		proof.getByRole("button", { name: "查看当前终稿 v3" }),
+	).toBeVisible();
 	await peer.goto(`/d/${other.id}`);
 	await composer(peer).fill("断线不能清空");
 	const status = (value: string) =>
 		peer.locator(`[data-review="${value}"] a[href="/d/${delivery.id}"]`);
 	await expect(status("final")).toBeVisible();
-	await proof.getByRole("button", { name: /改采纳 v2/ }).click();
-	await page.getByRole("button", { name: "确认改采纳" }).click();
+	await proof.getByRole("button", { name: "将 v2 设为终稿" }).click();
+	await page.getByRole("button", { name: "设为终稿 v2" }).click();
 	await expect(page.getByRole("log")).toContainText("从 v3 改为 v2");
 	await request.post(e2e.dropStreamsPath);
 	await expect(status("review")).toBeVisible({ timeout: 12000 });

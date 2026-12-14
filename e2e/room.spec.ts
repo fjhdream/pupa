@@ -173,9 +173,12 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
 	).toBeVisible();
 
+	const entry = timeline(page).locator(".join").first();
+	const top = (await entry.boundingBox())?.y;
 	expect((await request.post(e2e.dropStreamsPath)).status()).toBe(204);
 	const banner = page.getByRole("status");
 	await expect(banner).toHaveText("连接已断开，正在重新连接…");
+	expect((await entry.boundingBox())?.y).toBe(top);
 
 	const posted = await request.post(paths.messages(delivery.id), {
 		data: { body: "断线期间发出的消息" },
@@ -183,6 +186,7 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 	expect(posted.status()).toBe(201);
 
 	await expect(banner).toBeHidden({ timeout: 15_000 });
+	expect((await entry.boundingBox())?.y).toBe(top);
 	await expect(timeline(page).getByText("断线期间发出的消息")).toHaveCount(1);
 	await expect(
 		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),

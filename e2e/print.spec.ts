@@ -28,10 +28,13 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect(status("working")).toHaveText(delivery.title);
 	await upload(
 		1,
-		"# 初稿\n\n先从大家的使用场景说起。\n\n[原址](https://example.com/1) ![示例](a.png)",
+		"# 初稿\n\n请在开幕前[报名](https://example.com/1)。\n\n![示例](a.png)",
 	);
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
 	await expect(proof.getByRole("heading", { name: "初稿" })).toBeVisible();
+	await expect(proof.locator(".proof-content p").first()).toHaveText(
+		/^请在开幕前报名1。链接1/,
+	);
 	await expect(proof.locator(".proof-reference > bdi")).toHaveText([
 		"https://example.com/1",
 		"a.png",
@@ -66,13 +69,17 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await expect
 		.poll(() => modal.evaluate((el) => el.scrollWidth - el.clientWidth))
 		.toBe(0);
-	const change = modal.getByRole("button", { name: /改采纳 v2.*当前终稿 v1/ });
+	await modal.getByRole("button", { name: "查看当前终稿 v1" }).click();
+	await expect(modal.locator(".proof-stamp")).toBeVisible();
+	await modal.getByLabel("选择文件版本").selectOption({ index: 0 });
+	const change = modal.getByRole("button", { name: "将 v2 设为终稿" });
 	await change.click();
-	const confirm = page.getByRole("dialog", { name: /改采纳为终稿/ });
+	const confirm = page.getByRole("dialog", { name: "将 v2 设为终稿？" });
+	await expect(confirm).toContainText(/当前终稿 v1.*新终稿 v2.*原版本仍可回看/);
 	await confirm.getByRole("button", { name: "取消" }).click();
 	await expect(change).toBeVisible();
 	await change.click();
-	await confirm.getByRole("button", { name: "确认改采纳" }).click();
+	await confirm.getByRole("button", { name: "设为终稿 v2" }).click();
 	await expect(modal.getByText("终稿", { exact: true })).toBeVisible();
 	await page.screenshot({ path: "e2e/screenshots/print-phone.png" });
 	await page.keyboard.press("Escape");

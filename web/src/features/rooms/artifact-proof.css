@@ -57,7 +57,7 @@ dialog.artifact-proof {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	border: 1px solid var(--border-strong);
+	border: 1px solid var(--control-border);
 	border-radius: var(--radius-sm);
 	padding: 5px;
 	font: 12px var(--font-mono);
@@ -190,21 +190,54 @@ dialog.artifact-proof {
 .proof-actions .button {
 	height: 38px;
 }
-.proof-accept {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 8px;
+.proof-actions .proof-current {
+	color: var(--text-muted);
+	align-self: center;
+	min-height: 28px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.proof-actions > :is(.proof-current, .form-error) {
+	flex-basis: 100%;
+	text-align: left;
+}
+.proof-actions > .form-error {
+	order: -1;
+}
+.proof-content p > .proof-reference {
+	display: block;
+	margin-top: 0.4em;
+}
+.proof-reference > small {
+	margin-inline-end: 0.5em;
+	padding-inline-start: 0.45em;
+	border-left: 2px solid var(--control-border);
+	color: var(--text-muted);
+	font: 12px var(--font-sans);
 }
 .proof-reference > bdi {
-	font: 0.9em var(--font-mono);
+	word-break: keep-all;
+	font: 13px / 1.6 var(--font-mono);
 	color: var(--text-muted);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+.proof-content p > .proof-reference:only-child > bdi {
+	display: block;
+}
 .proof-change {
 	overflow-wrap: anywhere;
+	color: var(--text-muted);
+}
+.proof-change p {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px;
+	color: var(--text);
+}
+.proof-change strong {
+	font: 600 16px var(--font-mono);
 }
 .proof-actions,
 .proof-change + .dialog-actions {
@@ -220,6 +253,6 @@ dialog.artifact-proof {
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
-.proof-accept .proof-replace {
+.proof-actions .proof-replace {
 	min-height: 38px;
 }

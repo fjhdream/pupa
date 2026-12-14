@@ -9,7 +9,7 @@ import {
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
+import { BotPlusIcon, MenuIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
@@ -26,6 +26,8 @@ import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
 type RoomDialog = "none" | "add-agent" | "invite";
+
+const actionStart = reconnectingBanner.indexOf("，") + 1;
 
 export const RoomView = ({
 	me,
@@ -133,6 +135,7 @@ export const RoomView = ({
 		connection === "broken" ||
 		(notice === reconnectingBanner &&
 			(consecutiveFailures >= 3 || stalledLong));
+	const briefReconnect = notice === reconnectingBanner && !showBannerDiag;
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
@@ -202,12 +205,12 @@ export const RoomView = ({
 							title="添加 Agent"
 							onClick={() => setDialog("add-agent")}
 						>
-							<PlusIcon />
+							<BotPlusIcon />
 							<span className="button-label">添加 Agent</span>
 						</button>
 					</div>
 				</header>
-				{notice !== null && (
+				{notice !== null && !briefReconnect && (
 					<div
 						className={showBannerDiag ? "banner diag-banner-row" : "banner"}
 						role="status"
@@ -269,6 +272,7 @@ export const RoomView = ({
 									setOpen={(value) => setPanel(value ? "files" : "discussion")}
 								/>
 								<ContextCard
+									loaded={loaded}
 									deliveryId={delivery.id}
 									context={state.context}
 									open={panel === "agreement"}
@@ -276,6 +280,22 @@ export const RoomView = ({
 										setPanel(value ? "agreement" : "discussion")
 									}
 								/>
+								{briefReconnect && (
+									<div
+										className="banner banner-brief"
+										role="status"
+										data-connection={connection}
+										data-stale={stale}
+									>
+										<Spinner />
+										<span>
+											<span className="banner-reason">
+												{notice.slice(0, actionStart)}
+											</span>
+											{notice.slice(actionStart)}
+										</span>
+									</div>
+								)}
 							</div>
 						</div>
 						<Timeline
