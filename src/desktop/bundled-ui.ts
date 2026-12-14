@@ -17,10 +17,18 @@ const imageDownload = /^\/api\/deliveries\/[^/]+\/images\/[^/]+$/;
 
 const pagePath = /^\/(?:index\.html|(?:o|d|invite|join)\/[^/]+\/?)?$/;
 
+// Only the installed shell knows how its update is delivered. The browser
+// build can keep its normal reload instructions without shipping this copy.
+const updateHint =
+	"请在「Pupa」菜单中选择「检查更新…」，下载完成后选择「重启以更新」。如果没有此菜单项，请手动安装最新版 Pupa。";
+
 const documentResponse = (index: string) => {
 	const nonce = randomBytes(18).toString("base64");
 	const html = index
-		.replace("<head>", '<head><meta name="pupa-desktop" content="bundled">')
+		.replace(
+			"<head>",
+			`<head><meta name="pupa-desktop" content="bundled" data-title="需要更新 Pupa 桌面版" data-hint="${updateHint}">`,
+		)
 		.replaceAll("<script", `<script nonce="${nonce}"`);
 	return new Response(html, {
 		headers: {

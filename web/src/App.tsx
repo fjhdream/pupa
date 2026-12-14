@@ -19,7 +19,7 @@ import {
 	onOutdated,
 	onSessionChanged,
 } from "./api.ts";
-import { desktopUpdateHint } from "./desktop-update.ts";
+import { desktopUpdate } from "./desktop-update.ts";
 import {
 	CopyDiagnosticsAction,
 	resetAccountDiagnostics,
@@ -148,29 +148,25 @@ export const App = () => {
 	const outdated = useSyncExternalStore(onOutdated, isOutdated);
 
 	if (outdated) {
-		const hint = desktopUpdateHint();
-		if (hint) {
-			return (
-				<AuthPage
-					title="需要更新 Pupa 桌面版"
-					lead={<p>当前版本已无法连接这台服务器。{hint}</p>}
-				/>
-			);
-		}
 		return (
 			<AuthPage
-				title="Pupa 已经更新"
+				title={desktopUpdate?.title ?? "Pupa 已经更新"}
 				lead={
-					<p>这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。</p>
+					<p>
+						{desktopUpdate?.hint ??
+							"这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。"}
+					</p>
 				}
 			>
-				<button
-					type="button"
-					className="button button-block button-large"
-					onClick={() => window.location.reload()}
-				>
-					刷新页面
-				</button>
+				{!desktopUpdate && (
+					<button
+						type="button"
+						className="button button-block button-large"
+						onClick={() => window.location.reload()}
+					>
+						刷新页面
+					</button>
+				)}
 			</AuthPage>
 		);
 	}
