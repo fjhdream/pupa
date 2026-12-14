@@ -1,11 +1,36 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
-import { type MouseEvent, useEffect, useId, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type MouseEvent,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { api } from "../../api.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 
 const showImage = (dialog: HTMLDialogElement | null) => {
 	dialog?.showModal();
+};
+
+const cycleTab = (event: KeyboardEvent<HTMLDialogElement>) => {
+	if (event.key !== "Tab") return;
+	const items = [
+		...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+			"button:not([disabled])",
+		),
+	].filter((button) => button.tabIndex >= 0);
+	if (items.length === 0) return;
+	event.preventDefault();
+	const index = items.indexOf(document.activeElement as HTMLButtonElement);
+	const step = event.shiftKey ? -1 : 1;
+	const next =
+		index < 0
+			? items[event.shiftKey ? items.length - 1 : 0]
+			: items[(index + step + items.length) % items.length];
+	next?.focus();
 };
 
 export const MessageImages = ({
@@ -25,6 +50,7 @@ export const MessageImages = ({
 	const afterClose = () => {
 		setOpen(null);
 		opener.current?.scrollIntoView({ block: "nearest" });
+		opener.current?.focus({ preventScroll: true });
 	};
 	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
 		event.currentTarget.closest("dialog")?.close();
@@ -81,6 +107,7 @@ export const MessageImages = ({
 					className="lightbox"
 					aria-labelledby={titleId}
 					onClose={afterClose}
+					onKeyDown={cycleTab}
 				>
 					<div className="lightbox-frame">
 						<img

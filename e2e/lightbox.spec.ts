@@ -8,9 +8,11 @@ const png = Buffer.from(
 );
 
 const sendImages = async (page: Page, names: readonly string[]) => {
-	await page.locator('form.composer input[type="file"]').setInputFiles(
-		names.map((name) => ({ name, mimeType: "image/png", buffer: png })),
-	);
+	await page
+		.locator('form.composer input[type="file"]')
+		.setInputFiles(
+			names.map((name) => ({ name, mimeType: "image/png", buffer: png })),
+		);
 	await expect(page.locator('.thumb[data-status="ready"]')).toHaveCount(
 		names.length,
 	);
@@ -48,9 +50,7 @@ test("one image keeps Tab and Enter inside the lightbox", async ({
 	await expect(addAgent(page)).not.toBeFocused();
 
 	await page.keyboard.press("Enter");
-	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(
-		0,
-	);
+	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(0);
 	await expect(lightbox(page)).toHaveCount(0);
 	await expect(thumb).toBeFocused();
 });
@@ -95,14 +95,10 @@ test("several images cycle focus and return it to the opened thumbnail", async (
 	await expect(next).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect(box).toContainText("two.png");
-	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(
-		0,
-	);
+	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(0);
 
 	await page.keyboard.press("Escape");
 	await expect(box).toHaveCount(0);
 	await expect(thumb).toBeFocused();
-	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(
-		0,
-	);
+	await expect(page.getByRole("dialog", { name: "添加 Agent" })).toHaveCount(0);
 });
