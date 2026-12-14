@@ -20,6 +20,7 @@ import type { Isolation } from "../runtime/runners/confine.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { askMode } from "./ask-mode.ts";
 import { askServerUrl } from "./ask-server.ts";
+import { installBundledUi } from "./bundled-ui.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
 	type OpenChoice,
@@ -549,10 +550,13 @@ const startDesktop = async (
 				if (opened.choice.data !== "server") return opened;
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
-				const attached = await serverSessionInPartition(
-					sessionPartition(opened.choice),
+				const partition = sessionPartition(opened.choice);
+				await installBundledUi(
+					session.fromPartition(partition),
 					origin,
+					local.webDir,
 				);
+				const attached = await serverSessionInPartition(partition, origin);
 				const followed = followRemoteSignIn({
 					log,
 					readCookie: attached.readCookie,
