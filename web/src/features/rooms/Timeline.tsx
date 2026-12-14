@@ -362,27 +362,26 @@ export const Timeline = ({
 							}
 						}
 					})}
-					{loaded && !hasAgent && state.artifacts.size === 0 && (
-						<section className="callout">
-							<span className="empty-glyph" aria-hidden="true">
-								<BotIcon />
-							</span>
-							<h2 className="callout-title">还没有 Agent</h2>
-							<p>
-								添加后，在消息里写{" "}
-								<span className="mention mention-agent">@claude</span>{" "}
-								即可交办。
-							</p>
-							<button
-								type="button"
-								className="button button-primary"
-								onClick={onAddAgent}
-							>
-								<PlusIcon />
-								添加 Agent
-							</button>
-						</section>
-					)}
+					{loaded &&
+						!hasAgent &&
+						state.artifacts.size === 0 &&
+						!state.items.some((item) => item.kind === "message") && (
+							<section className="callout">
+								<span className="empty-glyph" aria-hidden="true">
+									<BotIcon />
+								</span>
+								<h2 className="callout-title">还没有 Agent</h2>
+								<p>添加 Agent 后，输入 @ 选择要交办的成员。</p>
+								<button
+									type="button"
+									className="button button-primary"
+									onClick={onAddAgent}
+								>
+									<PlusIcon />
+									添加 Agent
+								</button>
+							</section>
+						)}
 				</div>
 			</div>
 			{unseen && (

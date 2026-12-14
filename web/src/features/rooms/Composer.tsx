@@ -35,7 +35,7 @@ import {
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { AlertIcon, ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
+import { ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
 import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
 import {
@@ -104,7 +104,7 @@ type DraftImage = {
 } & (
 	| { status: "uploading"; file: File; abort: AbortController }
 	| { status: "ready"; image: MessageImage }
-	| { status: "failed"; file: File; reason: string }
+	| { status: "failed"; file: File; reason: string | null }
 );
 
 const filesOf = (data: DataTransfer | null) =>
@@ -207,7 +207,7 @@ export const Composer = ({
 	const active = open[activeIndex];
 	const ready = draft.filter((item) => item.status === "ready");
 	const uploading = draft.some((item) => item.status === "uploading");
-	const failure = draft.find((item) => item.status === "failed");
+	const failed = draft.some((item) => item.status === "failed");
 	const block =
 		ready.length > 0
 			? previewImageMentionBlock(text, members, blocked)
@@ -216,7 +216,7 @@ export const Composer = ({
 		text,
 		ready: ready.length,
 		uploading,
-		failed: failure !== undefined,
+		failed,
 		sending,
 		blocked: block !== null,
 	});
@@ -263,7 +263,7 @@ export const Composer = ({
 				(result.error.kind === "api" || result.error.kind === "unrecognized") &&
 				result.error.message !== ""
 					? result.error.message
-					: imageSentences.failed(item.name);
+					: null;
 			replace(
 				drafts.current.map((existing) =>
 					existing.key === item.key
@@ -462,7 +462,7 @@ export const Composer = ({
 	const status =
 		error !== null
 			? `没有发出去：${errorText(error)}`
-			: (block ?? attachmentError ?? failure?.reason ?? null);
+			: (block ?? attachmentError);
 
 	return (
 		<div className="composer-frame">
@@ -574,11 +574,9 @@ export const Composer = ({
 										<img src={item.url} alt={item.name} />
 									</figure>
 									<div className="thumb-status">
-										{item.status === "ready" && (
-											<span className="thumb-name" title={item.name}>
-												{item.name}
-											</span>
-										)}
+										<span className="thumb-name" title={item.name}>
+											{item.name}
+										</span>
 										{item.status === "uploading" && (
 											<span className="st" data-tone="busy">
 												<ImageIcon />
@@ -586,29 +584,48 @@ export const Composer = ({
 											</span>
 										)}
 										{item.status === "failed" && (
-											<>
-												<span className="st" data-tone="bad">
-													<AlertIcon />
-													上传失败
-												</span>
-												<button
-													type="button"
-													className="thumb-action thumb-retry"
-													aria-label={`重试上传「${item.name}」`}
-													disabled={sending}
-													onClick={() => retry(item)}
-												>
-													重试上传
-												</button>
-											</>
+											<span
+												className="st"
+												data-tone="bad"
+												role="alert"
+												aria-label={`${item.name} 上传失败`}
+											>
+												上传失败
+												{item.reason && `，${item.reason}`}
+											</span>
 										)}
 									</div>
+									{item.status === "failed" && (
+										<button
+											type="button"
+											className="thumb-action thumb-retry"
+											aria-label={`重试上传「${item.name}」`}
+											disabled={sending}
+											onClick={(event) => {
+												event.currentTarget.parentElement
+													?.querySelector<HTMLButtonElement>(".thumb-remove")
+													?.focus();
+												retry(item);
+											}}
+										>
+											重试
+										</button>
+									)}
 									<button
 										type="button"
 										className="thumb-action thumb-remove"
 										aria-label={`移除图片「${item.name}」`}
 										disabled={sending}
-										onClick={() => removeDraft(item)}
+										onClick={(event) => {
+											const row = event.currentTarget.parentElement;
+											const neighbor =
+												row?.nextElementSibling ?? row?.previousElementSibling;
+											const next =
+												neighbor?.querySelector<HTMLButtonElement>("button");
+											if (next) next.focus();
+											else if (event.detail === 0) field.current?.focus();
+											removeDraft(item);
+										}}
 									>
 										移除
 									</button>

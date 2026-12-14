@@ -57,6 +57,21 @@ for (const [theme, rules] of [
 	["light", lightRules],
 	["dark", darkRules],
 ] as const) {
+	test(`controls and focus contrast at least 3:1 in the ${theme} theme`, () => {
+		const tokens = new Map([...tokensIn(lightRules), ...tokensIn(rules)]);
+		for (const edge of ["--control-border", "--accent", "--danger"]) {
+			for (const surface of surfaces) {
+				const ratio = contrast(
+					tokens.get(edge) ?? "",
+					tokens.get(surface) ?? "",
+				);
+				assert.ok(
+					ratio >= 3,
+					`${edge} on ${surface} is ${ratio.toFixed(2)} to 1`,
+				);
+			}
+		}
+	});
 	test(`every text colour is readable on every surface in the ${theme} theme`, () => {
 		const tokens = new Map([...tokensIn(lightRules), ...tokensIn(rules)]);
 		const tooFaint = textColours.flatMap((text) =>

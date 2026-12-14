@@ -1,7 +1,8 @@
-import type {
-	ContextPatch,
-	ListField,
-	SharedContext,
+import {
+	type ContextPatch,
+	emptyContext,
+	type ListField,
+	type SharedContext,
 } from "@pupa/contract/context.ts";
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import { PatchContextRequest } from "@pupa/contract/web-api.ts";
@@ -57,12 +58,14 @@ const conflicted =
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export const ContextCard = ({
+	loaded,
 	deliveryId,
 	context,
 	open,
 	setOpen,
 }: {
 	deliveryId: DeliveryId;
+	loaded: boolean;
 	context: SharedContext;
 	open: boolean;
 	setOpen: (value: boolean) => void;
@@ -81,8 +84,17 @@ export const ContextCard = ({
 
 	const preview = oneLine(context.focus);
 	const written = preview !== "";
+	// Creation and the opening step can arrive in separate frames. A legacy
+	// delivery may have no patch at all. Only auto-edit a known empty step.
+	const quickEdit = context !== emptyContext && !written;
 	const sections = agreementSections(context);
-	const actionLabel = open ? "收起" : written ? "完整约定" : "写一下";
+	const actionLabel = !loaded
+		? "正在加载共享约定"
+		: open
+			? "收起"
+			: quickEdit
+				? "写一下"
+				: "完整约定";
 	const actionTitle = !open && written ? `完整约定 · ${preview}` : actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
@@ -111,7 +123,7 @@ export const ContextCard = ({
 			setOpen(true);
 			return;
 		}
-		if (preview === "") {
+		if (quickEdit) {
 			setEditor({
 				kind: "focus",
 				value: context.focus,
@@ -230,7 +242,7 @@ export const ContextCard = ({
 					data-empty={written ? "false" : "true"}
 					aria-live="polite"
 				>
-					{written ? preview : "还没写眼前这一步"}
+					{!loaded ? "" : written ? preview : "还没写眼前这一步"}
 				</span>
 				<button
 					ref={toggleRef}
@@ -239,7 +251,7 @@ export const ContextCard = ({
 					aria-expanded={open}
 					aria-controls={open ? panelId : undefined}
 					aria-label={actionLabel}
-					disabled={saving}
+					disabled={!loaded || saving}
 					title={actionTitle}
 					onClick={() => {
 						if (saving) return;
@@ -249,10 +261,10 @@ export const ContextCard = ({
 				>
 					{open ? (
 						<ChevronIcon className="icon-up" />
-					) : written ? (
-						<DocumentIcon />
-					) : (
+					) : quickEdit ? (
 						<PencilIcon />
+					) : (
+						<DocumentIcon />
 					)}
 				</button>
 			</div>

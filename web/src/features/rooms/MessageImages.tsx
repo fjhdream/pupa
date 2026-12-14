@@ -1,6 +1,6 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
-import { type MouseEvent, useId, useState } from "react";
+import { type MouseEvent, useId, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 
@@ -20,6 +20,7 @@ export const MessageImages = ({
 	images: readonly MessageImage[];
 }) => {
 	const titleId = useId();
+	const opener = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState<number | null>(null);
 	const current = open === null ? undefined : images[open];
 
@@ -33,11 +34,15 @@ export const MessageImages = ({
 						type="button"
 						className="msg-thumb"
 						onClick={(event) => {
+							opener.current = event.currentTarget;
 							event.currentTarget.focus({ preventScroll: true });
 							setOpen(index);
 						}}
 					>
 						<img src={api.imageUrl(deliveryId, image.id)} alt={image.name} />
+						<span className="thumb-name" title={image.name} aria-hidden="true">
+							{image.name}
+						</span>
 					</button>
 				))}
 			</div>
@@ -46,14 +51,17 @@ export const MessageImages = ({
 					ref={showImage}
 					className="lightbox"
 					aria-labelledby={titleId}
-					onClose={() => setOpen(null)}
+					onClose={() => {
+						setOpen(null);
+						opener.current?.scrollIntoView({ block: "nearest" });
+					}}
 				>
 					<div className="lightbox-frame">
 						<img
 							src={api.imageUrl(deliveryId, current.id)}
 							alt={current.name}
 						/>
-						<p id={titleId} className="lightbox-cap">
+						<p id={titleId} className="lightbox-cap" title={current.name}>
 							{current.name}
 						</p>
 						<button

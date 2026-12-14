@@ -30,10 +30,10 @@ test("reads local UTF-8 only and disables redirects and caching", async (t) => {
 		assert.equal(options.signal, signal);
 		return new Response("# 说明");
 	});
-	assert.deepEqual(await load(8), { text: "# 说明", markdown: true });
+	assert.deepEqual(await load(8), { text: "# 说明", format: "markdown" });
 	assert.deepEqual(await load(8, "说明.txt"), {
 		text: "# 说明",
-		markdown: false,
+		format: "text",
 	});
 	assert.ok("message" in (await load(10)));
 });
@@ -79,8 +79,8 @@ test("Markdown preserves text without active HTML, links or image requests", () 
 		),
 	);
 	assert.match(html, /<h1>标题<\/h1>/);
-	assert.match(html, /〔链接〕文档 .*https:\/\/example\.test\//);
-	assert.match(html, /〔图片〕图示 .*\/\/example\.test\/x/);
+	assert.match(html, /链接1<\/small> .*https:\/\/<wbr\/>example\.test\//);
+	assert.match(html, /图片2<\/small> .*<wbr\/>example\.test\/<wbr\/>x/);
 	assert.doesNotMatch(html, /<(a|img|link|script)\b/);
 });
 
@@ -91,26 +91,42 @@ test("Markdown shows dangerous, relative and reference destinations verbatim", (
 			proofMarkdown,
 			"[**说明**](javascript:alert(1)) ![](data:text/html,abc) [稿件][a] ![插图][b]\n\n[a]: <../草稿 1.md>\n[b]: ./图%20片.png",
 		),
-	);
-	assert.match(html, /〔链接〕<strong>说明<\/strong>/);
+	).replaceAll("<wbr/>", "");
+	assert.match(html, /<strong>说明<\/strong><sup>1<\/sup>/);
 	assert.ok(html.includes("javascript:alert(1)"));
-	assert.match(html, /〔图片〕 .*data:text\/html,abc/);
+	assert.match(html, /图片2<\/small> .*data:text\/html,abc/);
 	assert.ok(html.includes("../草稿 1.md"));
 	assert.ok(html.includes("./图%20片.png"));
 	assert.doesNotMatch(html, /<(a|img|link|script)\b|(?:href|src)=/);
+});
+
+test("inline references leave the sentence intact, with local notes after it", () => {
+	const html = renderToStaticMarkup(
+		createElement(
+			Markdown,
+			proofMarkdown,
+			"请在开幕前[报名](a)。\n\n![西门](b)\n\n[甲](c)与[乙](d)！",
+		),
+	);
+	assert.match(
+		html,
+		/请在开幕前报名<sup>1<\/sup>。<span class="proof-reference">/,
+	);
+	assert.match(html, /图片<\/small>西门 .*?>b<\/bdi>/);
+	assert.match(html, /甲<sup>1<\/sup>与乙<sup>2<\/sup>！/);
 });
 
 test("Markdown limits expanded link and image destinations per render", () => {
 	const source = `[稿][a] ![图][a]\n\n[a]: ${"x".repeat(16 * 1024)}`;
 	const render = (text: string) =>
 		renderToStaticMarkup(createElement(Markdown, proofMarkdown, text));
-	assert.match(render(source), /〔图片〕/);
+	assert.match(render(source), /图片/);
 	assert.throws(() => render(`[甲](x) ${source}`), /引用地址总长度超限/);
-	assert.match(render(source), /〔链接〕/);
+	assert.match(render(source), /链接/);
 });
 
 test("larger Markdown files stay readable as plain text", async (t) => {
 	const text = "#".repeat(32 * 1024 + 1);
 	t.mock.method(globalThis, "fetch", () => new Response(text));
-	assert.deepEqual(await load(text.length), { text, markdown: false });
+	assert.deepEqual(await load(text.length), { text, format: "oversized" });
 });

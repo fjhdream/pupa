@@ -59,6 +59,7 @@ export const RepeatIcon = icon("repeat");
 export const MailOffIcon = icon("mail-off");
 export const EyeIcon = icon("eye");
 export const BotIcon = icon("bot");
+export const BotPlusIcon = icon("bot-plus");
 export const DotIcon = icon("dot");
 export const RetryIcon = icon("retry");
 export const ImageIcon = icon("image");

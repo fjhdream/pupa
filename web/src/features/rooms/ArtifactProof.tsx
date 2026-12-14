@@ -17,7 +17,7 @@ import {
 	DocumentIcon,
 	DownloadIcon,
 } from "../../icons.tsx";
-import { AcceptButton } from "./ArtifactPanel.tsx";
+import { AcceptButton, CurrentFinal } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
 import "./artifact-proof.css";
 
@@ -38,6 +38,15 @@ const date = new Intl.DateTimeFormat("zh-CN", {
 	hourCycle: "h23",
 });
 
+const original = (text: string, reason: string) => (
+	<>
+		<p className="proof-summary" role="status">
+			{reason}，仅显示原文。
+		</p>
+		<pre>{text}</pre>
+	</>
+);
+
 // Pathologically nested Markdown can exhaust the parser's stack.
 class ProofMarkdown extends PureComponent<{ text: string }> {
 	override state = { failed: false };
@@ -46,7 +55,7 @@ class ProofMarkdown extends PureComponent<{ text: string }> {
 	}
 	override render() {
 		return this.state.failed ? (
-			<pre>{this.props.text}</pre>
+			original(this.props.text, "Markdown 排版失败")
 		) : (
 			<Markdown {...proofMarkdown}>{this.props.text}</Markdown>
 		);
@@ -88,7 +97,9 @@ const PreviewBody = ({
 		);
 	return (
 		<div className="proof-content">
-			{preview.markdown ? (
+			{preview.format === "oversized" ? (
+				original(preview.text, "Markdown 文件超过 32 KB")
+			) : preview.format === "markdown" ? (
 				<ProofMarkdown text={preview.text} />
 			) : (
 				<pre>{preview.text}</pre>
@@ -117,7 +128,7 @@ const Accept = ({
 		if (!result.ok) setError(errorText(result.error));
 	};
 	return (
-		<div className="proof-accept">
+		<>
 			{error && (
 				<span className="form-error" role="alert">
 					{error}
@@ -131,7 +142,7 @@ const Accept = ({
 				disabled={pending}
 				onAccept={accept}
 			/>
-		</div>
+		</>
 	);
 };
 
@@ -187,6 +198,8 @@ export const ArtifactProof = ({
 		memberById.get(id)?.displayName ?? "未知成员";
 	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
 	const final = accepted?.artifactId === artifact.id;
+	const current =
+		accepted && !final && state.artifacts.get(accepted.artifactId);
 	const url = api.artifactUrl(deliveryId, artifact.id);
 	const label = `文件预览 · ${artifact.name} v${artifact.version}`;
 	const body = (
@@ -256,6 +269,15 @@ export const ArtifactProof = ({
 				</article>
 			</section>
 			<div className="proof-actions">
+				{current && (
+					<CurrentFinal
+						artifact={current}
+						onPreview={(item) => {
+							close.current?.focus();
+							onSelect(item);
+						}}
+					/>
+				)}
 				<a className="button" href={url} download={artifact.name}>
 					<DownloadIcon />
 					下载

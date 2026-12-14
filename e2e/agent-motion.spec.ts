@@ -24,7 +24,11 @@ test("中文名称可改提及名，减少动态时保留运行文字", async ({
 	await expect(
 		dialog.getByRole("button", { name: "添加 Agent" }),
 	).toBeDisabled();
-	await expect(dialog).toContainText("请填写提及名。");
+	await expect(handle).toHaveAccessibleDescription("请填写提及名。");
+	const hint = dialog.locator(".field-error");
+	await expect(hint).toHaveText("请填写提及名。");
+	expect((await hint.boundingBox())?.x).toBe((await handle.boundingBox())?.x);
+	await expect(dialog).not.toContainText("请检查提及名");
 	await page.keyboard.press("Escape");
 
 	await send(page, "@claude 做一件要花点时间的事");
