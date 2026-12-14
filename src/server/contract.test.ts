@@ -85,3 +85,28 @@ test("today's v2+ clients are served by default and pre-v2 or unversioned ones a
 		pupa.logged.some((entry) => entry.event === "machine.contract_missing"),
 	);
 });
+
+test("an artifact download still needs a current contract, and the query alone passes the gate", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const path = paths.downloadArtifact(newId.delivery(), newId.artifact());
+	await expectError(await pupa.app.request(path), 426, "client_outdated");
+	await expectError(
+		await pupa.app.request(`${path}?${contractQuery}=1.0.0`),
+		426,
+		"client_outdated",
+	);
+	assert.equal(
+		(await pupa.app.request(`${path}?${contractQuery}=${contractVersion.web}`))
+			.status,
+		401,
+	);
+	assert.equal(
+		(
+			await pupa.app.request(path, {
+				headers: { [contractHeader]: contractVersion.web },
+			})
+		).status,
+		401,
+	);
+});

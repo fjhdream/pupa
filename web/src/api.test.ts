@@ -3,7 +3,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
-import { requestIdHeader, traceIdHeader } from "@pupa/contract/version.ts";
+import {
+	contractVersion,
+	requestIdHeader,
+	traceIdHeader,
+} from "@pupa/contract/version.ts";
 import {
 	artifactNameHeader,
 	artifactSummaryHeader,
@@ -316,7 +320,7 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 
 	assert.equal(
 		api.artifactUrl(deliveryId, artifactId),
-		`/api/deliveries/${deliveryId}/artifacts/${artifactId}`,
+		`/api/deliveries/${deliveryId}/artifacts/${artifactId}?contract=${contractVersion.web}`,
 	);
 
 	const accepted = await api.acceptArtifact(deliveryId, artifactId, {

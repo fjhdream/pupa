@@ -53,14 +53,16 @@ test("点击下载保存和上传一致的房间产物", async ({ page, request 
 	expect(await savedText(page, cardLink.click())).toBe(notes);
 	await expect(cardLink).toHaveAttribute(
 		"href",
-		new RegExp(`[?&]contract=${contractVersion.web}(?:&|$)`),
+		new RegExp(
+			`[?&]contract=${contractVersion.web.replaceAll(".", "\\.")}(?:&|$)`,
+		),
 	);
 
-	await page.getByRole("button", { name: /^房间产物/ }).click();
-	const panelLink = page
-		.getByRole("list", { name: "最新产物列表" })
-		.getByRole("link", { name: "下载" });
-	expect(await savedText(page, panelLink.click())).toBe(notes);
+	const panel = page.getByRole("list", { name: "最新产物列表" });
+	await expect(panel).toBeVisible();
+	expect(
+		await savedText(page, panel.getByRole("link", { name: "下载" }).click()),
+	).toBe(notes);
 });
 
 test("下载失败时在产物卡片上显示错误", async ({ page, request }) => {

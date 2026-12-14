@@ -7,7 +7,13 @@ import {
 	type RoomState,
 } from "@pupa/contract/room.ts";
 import { artifactLimits } from "@pupa/contract/workspaces.ts";
-import { type ChangeEvent, useId, useRef, useState } from "react";
+import {
+	type ChangeEvent,
+	type MouseEvent,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { api, errorText } from "../../api.ts";
 import { formatBytes } from "../../format.ts";
 import {
@@ -19,6 +25,55 @@ import {
 	UploadIcon,
 } from "../../icons.tsx";
 import { Time } from "./MessageRow.tsx";
+
+const saveBlob = (blob: Blob, name: string) => {
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = name;
+	document.body.append(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const DownloadLink = ({
+	deliveryId,
+	artifact,
+	onError,
+}: {
+	deliveryId: DeliveryId;
+	artifact: RoomArtifactRecord;
+	onError: (message: string | null) => void;
+}) => {
+	const [saving, setSaving] = useState(false);
+	const download = async (event: MouseEvent<HTMLAnchorElement>) => {
+		event.preventDefault();
+		if (saving) return;
+		setSaving(true);
+		onError(null);
+		const result = await api.downloadArtifact(deliveryId, artifact.id);
+		setSaving(false);
+		if (!result.ok) {
+			onError(errorText(result.error));
+			return;
+		}
+		saveBlob(result.value, artifact.name);
+	};
+
+	return (
+		<a
+			className="button button-small"
+			href={api.artifactUrl(deliveryId, artifact.id)}
+			download={artifact.name}
+			aria-busy={saving}
+			onClick={(event) => void download(event)}
+		>
+			{saving ? <Spinner /> : <DownloadIcon />}
+			{saving ? "下载中…" : "下载"}
+		</a>
+	);
+};
 
 const acceptedTitle = (
 	accepted: AcceptedArtifact,
@@ -87,14 +142,11 @@ export const ArtifactTimelineCard = ({
 					)}
 				</div>
 				<div className="artifact-actions">
-					<a
-						className="button button-small"
-						href={api.artifactUrl(deliveryId, artifact.id)}
-						download={artifact.name}
-					>
-						<DownloadIcon />
-						下载
-					</a>
+					<DownloadLink
+						deliveryId={deliveryId}
+						artifact={artifact}
+						onError={setError}
+					/>
 					{!isAccepted && canAccept && (
 						<button
 							type="button"
@@ -320,14 +372,11 @@ export const ArtifactPanel = ({
 											</div>
 										</div>
 										<div className="artifact-actions">
-											<a
-												className="button button-small"
-												href={api.artifactUrl(deliveryId, artifact.id)}
-												download={artifact.name}
-											>
-												<DownloadIcon />
-												下载
-											</a>
+											<DownloadLink
+												deliveryId={deliveryId}
+												artifact={artifact}
+												onError={setError}
+											/>
 											{!isAccepted && canAccept && (
 												<button
 													type="button"

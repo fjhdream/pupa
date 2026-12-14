@@ -28,6 +28,7 @@ import {
 } from "@pupa/contract/route.ts";
 import {
 	contractHeader,
+	contractQuery,
 	contractVersion,
 	requestIdHeader,
 	traceIdHeader,
@@ -607,6 +608,60 @@ const uploadArtifact = async (
 	);
 };
 
+const artifactPath = (id: DeliveryId, artifactId: ArtifactId) =>
+	fillPattern(webApi.downloadArtifact.pattern, { id, artifactId });
+
+const artifactDownloadUrl = (id: DeliveryId, artifactId: ArtifactId) =>
+	`${artifactPath(id, artifactId)}?${contractQuery}=${contractVersion.web}`;
+
+const downloadArtifact = async (
+	id: DeliveryId,
+	artifactId: ArtifactId,
+): Promise<Result<Blob>> => {
+	const traceId = newId.trace();
+	const epoch = getDiagnosticAccountEpoch();
+	const route = artifactPath(id, artifactId);
+	let response: Response;
+	try {
+		response = await fetch(artifactDownloadUrl(id, artifactId), {
+			headers: tracedHeaders(traceId),
+		});
+	} catch (cause) {
+		return networkFailure(
+			cause,
+			traceId,
+			route,
+			"GET",
+			undefined,
+			undefined,
+			epoch,
+		);
+	}
+	if (!response.ok) {
+		const failure = await parseResponse(
+			response,
+			z.unknown(),
+			route,
+			"GET",
+			traceId,
+			undefined,
+			epoch,
+		);
+		if (!failure.ok) return failure;
+		return {
+			ok: false,
+			error: {
+				kind: "unexpected",
+				status: response.status,
+				route,
+				method: "GET",
+				traceId,
+			},
+		};
+	}
+	return { ok: true, value: await response.blob() };
+};
+
 export const api = {
 	session: () => call(webApi.session),
 	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
@@ -648,8 +703,8 @@ export const api = {
 		summary?: string,
 		signal?: AbortSignal,
 	) => uploadArtifact(id, file, summary, signal),
-	artifactUrl: (id: DeliveryId, artifactId: ArtifactId) =>
-		fillPattern(webApi.downloadArtifact.pattern, { id, artifactId }),
+	artifactUrl: artifactDownloadUrl,
+	downloadArtifact,
 	acceptArtifact: (
 		id: DeliveryId,
 		artifactId: ArtifactId,
