@@ -1,12 +1,5 @@
 import { z } from "zod";
-import type {
-	AgentModel,
-	AntigravityModel,
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
-	RunnerKind,
-} from "./events.ts";
+import type { AgentModel, RunnerKind } from "./events.ts";
 import { ImageId } from "./ids.ts";
 import { compareVersions, type Version, version } from "./version.ts";
 import { Sha256 } from "./workspaces.ts";
@@ -186,33 +179,9 @@ export const normalizeAttachmentMediaType = (
 	return mediaTypeByExtension[extension];
 };
 
-const attachmentExtensions = [
-	".jpg",
-	".jpeg",
-	".png",
-	".gif",
-	".webp",
-	".pdf",
-	".wav",
-	".mp3",
-	".ogg",
-	".m4a",
-	".flac",
-	".aac",
-	".weba",
-	".mp4",
-	".webm",
-	".mov",
-	".txt",
-	".md",
-	".markdown",
-	".csv",
-	".json",
-] as const;
-
 export const attachmentAcceptAttribute = [
 	...AttachmentMediaType.options,
-	...attachmentExtensions,
+	...Object.keys(mediaTypeByExtension).map((ext) => `.${ext}`),
 ].join(",");
 
 export const MessageImage = z
@@ -251,43 +220,26 @@ const antigravityClaudeModalities: readonly AttachmentModality[] = [
 ];
 const noModalities: readonly AttachmentModality[] = [];
 
-const modalitiesByRunner = {
-	"claude-code": {
-		"claude-opus-5-5": claudeModalities,
-		"claude-sonnet-5-5": claudeModalities,
-		"claude-haiku-5-5": claudeModalities,
-		"claude-fable-5-2": claudeModalities,
-	} satisfies Record<ClaudeModel, readonly AttachmentModality[]>,
-	codex: {
-		"gpt-6.2-sol": codexModalities,
-		"gpt-6.1-sol": codexModalities,
-		"gpt-6.1-terra": codexModalities,
-		"gpt-6-sol": codexModalities,
-		"gpt-6-luna": codexModalities,
-	} satisfies Record<CodexModel, readonly AttachmentModality[]>,
-	cursor: {
-		"grok-4.7": grokModalities,
-		"grok-4.6": grokModalities,
-		"grok-4.5": grokModalities,
-		"composer-2.5": noModalities,
-	} satisfies Record<CursorModel, readonly AttachmentModality[]>,
-	antigravity: {
-		"gemini-4-hydrogen": antigravityGeminiModalities,
-		"gemini-4-carbon": antigravityGeminiModalities,
-		"gemini-4-neon": antigravityGeminiModalities,
-		"gemini-pro-orchestrator": antigravityGeminiModalities,
-		"claude-opus-5-5": antigravityClaudeModalities,
-		"claude-sonnet-5-5": antigravityClaudeModalities,
-	} satisfies Record<AntigravityModel, readonly AttachmentModality[]>,
-} as const;
-
 export const modalitiesFor = (
 	runner: RunnerKind,
 	model: AgentModel,
 ): readonly AttachmentModality[] => {
-	const table: Readonly<Record<string, readonly AttachmentModality[]>> =
-		modalitiesByRunner[runner];
-	return table[model] ?? noModalities;
+	switch (runner) {
+		case "claude-code":
+			return claudeModalities;
+		case "codex":
+			return codexModalities;
+		case "cursor":
+			return model === "composer-2.5" ? noModalities : grokModalities;
+		case "antigravity":
+			return model.startsWith("claude-")
+				? antigravityClaudeModalities
+				: antigravityGeminiModalities;
+		default: {
+			const _exhaustive: never = runner;
+			return _exhaustive;
+		}
+	}
 };
 
 export const supportsModality = (
@@ -317,11 +269,8 @@ export const requiresMultimodalContract = (
 	(runner === "antigravity" ||
 		mediaTypes.some((mediaType) => modalityOf(mediaType) !== "image"));
 
-const imagesAt = version(imagesSince);
-const multimodalAt = version(multimodalSince);
-
 export const needsAttachmentVersionCheck = (contract: Version): boolean =>
-	compareVersions(contract, multimodalAt) < 0;
+	compareVersions(contract, version(multimodalSince)) < 0;
 
 export const machineAttachmentBlock = (
 	contract: Version | undefined,
@@ -336,36 +285,19 @@ export const machineAttachmentBlock = (
 		typeof item === "string" ? item : item.mediaType,
 	);
 	if (requiresMultimodalContract(runner, mediaTypes)) {
-		return contract === undefined || compareVersions(contract, multimodalAt) < 0
+		return contract === undefined ||
+			compareVersions(contract, version(multimodalSince)) < 0
 			? imageSentences.machineMultimodal(machineName)
 			: undefined;
 	}
-	return contract === undefined || compareVersions(contract, imagesAt) < 0
+	return contract === undefined ||
+		compareVersions(contract, version(imagesSince)) < 0
 		? imageSentences.machine(machineName)
 		: undefined;
 };
 
-const vision = {
-	"claude-opus-5-5": true,
-	"claude-sonnet-5-5": true,
-	"claude-haiku-5-5": true,
-	"claude-fable-5-2": true,
-	"gpt-6.2-sol": true,
-	"gpt-6.1-sol": true,
-	"gpt-6.1-terra": true,
-	"gpt-6-sol": true,
-	"gpt-6-luna": true,
-	"grok-4.7": true,
-	"grok-4.6": true,
-	"grok-4.5": true,
-	"composer-2.5": false,
-	"gemini-4-hydrogen": true,
-	"gemini-4-carbon": true,
-	"gemini-4-neon": true,
-	"gemini-pro-orchestrator": true,
-} as const satisfies Record<AgentModel, boolean>;
-
-export const seesImages = (model: AgentModel): boolean => vision[model];
+export const seesImages = (model: AgentModel): boolean =>
+	model !== "composer-2.5";
 
 export const imagesOf = (message: {
 	images?: readonly MessageImage[] | undefined;

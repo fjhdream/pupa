@@ -35,7 +35,20 @@ const remarkGfmParseOnly = (): Plugin => ({
 const zodParseOnly = (): Plugin => ({
 	name: "pupa-zod-parse-only",
 	transform(code, id) {
-		if (!id.replaceAll("\\", "/").endsWith("/zod/v4/classic/schemas.js")) {
+		const norm = id.replaceAll("\\", "/");
+		// Browser callers only branch on safeParse().success/.data and show Pupa's
+		// own Chinese copy, so Zod's 5 KB English issue-formatting dictionary is unused.
+		if (norm.endsWith("/zod/v4/locales/en.js")) {
+			return 'export default function () { return { localeError: () => "Invalid input" }; }\n';
+		}
+		if (norm.endsWith("/zod/v4/classic/errors.js")) {
+			const trimmed = code.replace(
+				/^\s*_lazyMethod\(proto,\s*"(?:format|flatten)"[^\n]+\n/gm,
+				"",
+			);
+			return trimmed !== code ? trimmed : null;
+		}
+		if (!norm.endsWith("/zod/v4/classic/schemas.js")) {
 			return null;
 		}
 		const withoutImport = code.replace(
@@ -54,13 +67,28 @@ const zodParseOnly = (): Plugin => ({
 			/toJSONSchema\(params\)\s*\{\s*return\s+createToJSONSchemaMethod\(this,\s*\{\}\)\(params\);\s*\},?/,
 			"",
 		);
+		// Browser callers only use synchronous parse() and safeParse(); drop unused
+		// async/codec prototype methods so core/parse.js async & codec helpers shake out.
+		const withoutUnusedParse = withoutMethod.replace(
+			/\s*parseAsync:\s*async function _parseAsync[\s\S]*?safeDecodeAsync\(data,\s*params\)\s*\{[^}]*\},/,
+			"\n    safeParse(data, params) {\n        return parse.safeParse(this, data, params);\n    },",
+		);
+		// Browser contracts have no recursive z.lazy schemas and validate acyclic
+		// JSON payloads; skipping Zod's default cycle memoizer matches zod/mini and
+		// lets Rolldown tree-shake core/memoizer.js (12 KB) out of dist/web.
+		const withoutMemoizer = withoutUnusedParse.replace(
+			/function _ensureDefaultMemoizer\(\)\s*\{\s*if \(!core\.globalConfig\.memoizer\)\s*core\.config\(\{ memoizer: core\.memoizer\(\) \}\);\s*\}/,
+			"function _ensureDefaultMemoizer() {}",
+		);
 		// Contracts use z.email() and z.iso.datetime(). The deprecated string
 		// methods such as z.string().email() pull in all formats, even unused ones.
 		return withoutImport !== code &&
 			withoutProcessors !== withoutImport &&
 			withoutStandardJson !== withoutProcessors &&
-			withoutMethod !== withoutStandardJson
-			? withoutMethod.replace(
+			withoutMethod !== withoutStandardJson &&
+			withoutUnusedParse !== withoutMethod &&
+			withoutMemoizer !== withoutUnusedParse
+			? withoutMemoizer.replace(
 					/^ {4}\w+\(params\) \{\n {8}return this\.check\(core\._\w+\(Zod\w+, params\)\);\n {4}\},\n/gm,
 					"",
 				)
@@ -151,6 +179,93 @@ const nativeStructuredClone = (): Plugin => ({
 	},
 });
 
+const serverOnlyWebApiSchemas = [
+	"SetupRequest",
+	"LoginRequest",
+	"ChangePasswordRequest",
+	"CreateDeliveryRequest",
+	"AgentPlacement",
+	"machinePlacement",
+	"addAgentFields",
+	"AddAgentRequest",
+	"PostMessageRequest",
+	"CreateImageUploadRequest",
+	"PromoteImageRequest",
+	"AcceptArtifactRequest",
+	"UpdateWorkspacePolicyRequest",
+	"RequestWorkspaceSyncRequest",
+	"CreateInviteRequest",
+	"SignupWithInviteRequest",
+	"CreateMachineRequest",
+	"CreateOrgRequest",
+	"CreateOrgInviteRequest",
+	"SetCapabilityRequest",
+	"SignupRequest",
+	"inDelivery",
+	"inOrg",
+	"byToken",
+] as const;
+
+const stripDeclaration = (source: string, name: string): string => {
+	const match = new RegExp(`^(export )?const ${name} = `, "m").exec(source);
+	if (match === null) return source;
+	const start = match.index;
+	let i = start + match[0].length;
+	let depth = 0;
+	let quote: string | null = null;
+	for (; i < source.length; i += 1) {
+		const ch = source[i];
+		if (quote !== null) {
+			if (ch === "\\") i += 1;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === "`") {
+			quote = ch;
+		} else if (ch === "(" || ch === "{" || ch === "[") {
+			depth += 1;
+		} else if (ch === ")" || ch === "}" || ch === "]") {
+			depth -= 1;
+		} else if (ch === ";" && depth === 0) {
+			return `${source.slice(0, start)}${match[1] ?? ""}const ${name} = undefined as never;${source.slice(i + 1)}`;
+		}
+	}
+	return source;
+};
+
+// The browser only parses server replies with webApi.<route>.reply and builds
+// URLs from webApi.<route>.pattern; it never calls server-side request body or
+// path-param schemas, nor the test/script-only `paths` table. Stripping those
+// server/test-only definitions lets Rolldown tree-shake them out of dist/web.
+const webApiReplyOnly = (): Plugin => ({
+	name: "pupa-web-api-reply-only",
+	enforce: "pre",
+	transform(code, id) {
+		if (
+			!id.replaceAll("\\", "/").endsWith("/packages/contract/src/web-api.ts")
+		) {
+			return null;
+		}
+		const marker = "export const webApi = {";
+		const start = code.indexOf(marker);
+		if (start === -1) return null;
+		const end = code.indexOf("\n} as const;", start);
+		if (end === -1) return null;
+		let head = code.slice(0, start);
+		for (const name of serverOnlyWebApiSchemas) {
+			head = stripDeclaration(head, name);
+		}
+		const block = code
+			.slice(start, end)
+			.replace(/^\t\t(?:body|params):\s*[^\n]+\n/gm, "");
+		const rest = code
+			.slice(end)
+			.replace(/\nexport const paths = \{[\s\S]*?\n\} as const;/, "");
+		const next = `${head}${block}${rest}`;
+		return next !== code ? next : null;
+	},
+});
+
 // Absolute paths, so the build lands in the checkout's dist/web from any
 // working directory. The server, the desktop app and e2e serve it from there.
 export default defineConfig({
@@ -161,6 +276,7 @@ export default defineConfig({
 		hastHtmlOnly(),
 		zodParseOnly(),
 		nativeStructuredClone(),
+		webApiReplyOnly(),
 	],
 	build: {
 		// Single JS entry with no modulepreload links: no fallback fetch observer needed.

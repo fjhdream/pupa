@@ -12,6 +12,7 @@ import {
 	imageSentences,
 	imagesOf,
 	type MessageImage,
+	modalitiesFor,
 	modalityOf,
 } from "./images.ts";
 import type { RoomState } from "./room.ts";
@@ -144,9 +145,26 @@ export const capabilityFor = (
 	return table[model] ?? emptyCapability;
 };
 
-const maxSegmentChars = 120;
+const maxSegmentBytes = 180;
+const maxExtBytes = 32;
 
-const safeChatAssetBasename = (rawName: string, maxChars: number): string => {
+const utf8ByteLength = (text: string): number =>
+	new TextEncoder().encode(text).length;
+
+const sliceUtf8Bytes = (text: string, maxBytes: number): string => {
+	if (maxBytes <= 0) return "";
+	let out = "";
+	let bytes = 0;
+	for (const ch of text) {
+		const len = utf8ByteLength(ch);
+		if (bytes + len > maxBytes) break;
+		out += ch;
+		bytes += len;
+	}
+	return out;
+};
+
+const safeChatAssetBasename = (rawName: string, maxBytes: number): string => {
 	let cleaned = "";
 	for (const ch of rawName) {
 		const code = ch.codePointAt(0) ?? 0;
@@ -161,32 +179,30 @@ const safeChatAssetBasename = (rawName: string, maxChars: number): string => {
 	if (cleaned === "" || cleaned === "." || cleaned === "..") {
 		cleaned = "file";
 	}
-	const chars = [...cleaned];
-	if (chars.length <= maxChars) return cleaned;
+	if (utf8ByteLength(cleaned) <= maxBytes) return cleaned;
 	const dot = cleaned.lastIndexOf(".");
 	const ext = dot > 0 ? cleaned.slice(dot) : "";
-	const extChars = [...ext];
-	if (
-		extChars.length > 0 &&
-		extChars.length <= 16 &&
-		maxChars > extChars.length
-	) {
-		const stemBudget = maxChars - extChars.length;
-		const stem = [...cleaned.slice(0, dot)]
-			.slice(0, stemBudget)
-			.join("")
+	const extBytes = utf8ByteLength(ext);
+	if (extBytes > 0 && extBytes <= maxExtBytes && maxBytes > extBytes) {
+		const stem = sliceUtf8Bytes(cleaned.slice(0, dot), maxBytes - extBytes)
+			.replace(/^\.+|\.+$/g, "")
 			.trim();
 		if (stem !== "") return `${stem}${ext}`;
 	}
-	return chars.slice(0, Math.max(1, maxChars)).join("").trim() || "file";
+	return (
+		sliceUtf8Bytes(cleaned, Math.max(1, maxBytes))
+			.replace(/^\.+|\.+$/g, "")
+			.trim() || "file"
+	);
 };
 
 export const chatAssetStagePath = (att: {
 	id: string;
 	name: string;
 }): string => {
-	const safeId = att.id.replace(/[^a-zA-Z0-9_-]/g, "") || "asset";
-	const nameBudget = Math.max(1, maxSegmentChars - safeId.length - 1);
+	const rawSafeId = att.id.replace(/[^a-zA-Z0-9_-]/g, "") || "asset";
+	const safeId = sliceUtf8Bytes(rawSafeId, Math.floor(maxSegmentBytes / 2));
+	const nameBudget = Math.max(4, maxSegmentBytes - utf8ByteLength(safeId) - 1);
 	const base = safeChatAssetBasename(att.name, nameBudget);
 	return `${chatAssetsSubdir}/${safeId}-${base}`;
 };
@@ -256,6 +272,32 @@ export type AttachmentDeliveryPlan<
 	blocked: Extract<PlannedAttachmentDelivery<T>, { kind: "blocked" }>[];
 };
 
+const blockForAttachment = <T extends AttachmentDescriptor>(
+	cap: RunnerCapability,
+	attachment: T,
+): Extract<PlannedAttachmentDelivery<T>, { kind: "blocked" }> | undefined => {
+	const modality = modalityOf(attachment.mediaType);
+	if (!cap.nativeModalities.includes(modality)) {
+		return {
+			kind: "blocked",
+			attachment,
+			reason: "unsupported-modality",
+			modality,
+		};
+	}
+	const capBytes = cap.maxInlineBytes[modality];
+	if (capBytes !== undefined && attachment.bytes > capBytes) {
+		return {
+			kind: "blocked",
+			attachment,
+			reason: "over-inline-cap",
+			modality,
+			maxBytes: capBytes,
+		};
+	}
+	return undefined;
+};
+
 export const planAttachmentDelivery = <T extends AttachmentDescriptor>({
 	runner,
 	model,
@@ -287,37 +329,13 @@ export const planAttachmentDelivery = <T extends AttachmentDescriptor>({
 
 	for (const attachment of trigger) {
 		triggerIds.add(attachment.id);
+		const block = blockForAttachment(cap, attachment);
+		if (block !== undefined) {
+			deliveries.push(block);
+			blocked.push(block);
+			continue;
+		}
 		const modality = modalityOf(attachment.mediaType);
-		if (!cap.nativeModalities.includes(modality)) {
-			const entry: Extract<
-				PlannedAttachmentDelivery<T>,
-				{ kind: "blocked" }
-			> = {
-				kind: "blocked",
-				attachment,
-				reason: "unsupported-modality",
-				modality,
-			};
-			deliveries.push(entry);
-			blocked.push(entry);
-			continue;
-		}
-		const capBytes = cap.maxInlineBytes[modality];
-		if (capBytes !== undefined && attachment.bytes > capBytes) {
-			const entry: Extract<
-				PlannedAttachmentDelivery<T>,
-				{ kind: "blocked" }
-			> = {
-				kind: "blocked",
-				attachment,
-				reason: "over-inline-cap",
-				modality,
-				maxBytes: capBytes,
-			};
-			deliveries.push(entry);
-			blocked.push(entry);
-			continue;
-		}
 		if (
 			modality === "text" &&
 			attachment.bytes > cap.inlineTextThresholdBytes
@@ -391,6 +409,27 @@ export const planAttachmentDelivery = <T extends AttachmentDescriptor>({
 	};
 };
 
+const maxInlineBytesFor = (
+	runner: RunnerKind,
+	modality: AttachmentModality,
+): number => {
+	switch (modality) {
+		case "image":
+			return 10 * MiB;
+		case "text":
+			return 2 * MiB;
+		case "pdf":
+			return runner === "claude-code" ? 10 * MiB : 20 * MiB;
+		case "audio":
+		case "video":
+			return 20 * MiB;
+		default: {
+			const _exhaustive: never = modality;
+			return _exhaustive;
+		}
+	}
+};
+
 export const firstBlockedDelivery = <T extends AttachmentDescriptor>({
 	runner,
 	model,
@@ -399,8 +438,31 @@ export const firstBlockedDelivery = <T extends AttachmentDescriptor>({
 	runner: RunnerKind;
 	model: AgentModel;
 	trigger: readonly T[];
-}): Extract<PlannedAttachmentDelivery<T>, { kind: "blocked" }> | undefined =>
-	planAttachmentDelivery({ runner, model, trigger }).blocked[0];
+}): Extract<PlannedAttachmentDelivery<T>, { kind: "blocked" }> | undefined => {
+	const nativeModalities = modalitiesFor(runner, model);
+	for (const attachment of trigger) {
+		const modality = modalityOf(attachment.mediaType);
+		if (!nativeModalities.includes(modality)) {
+			return {
+				kind: "blocked",
+				attachment,
+				reason: "unsupported-modality",
+				modality,
+			};
+		}
+		const maxBytes = maxInlineBytesFor(runner, modality);
+		if (attachment.bytes > maxBytes) {
+			return {
+				kind: "blocked",
+				attachment,
+				reason: "over-inline-cap",
+				modality,
+				maxBytes,
+			};
+		}
+	}
+	return undefined;
+};
 
 export const blockedDeliverySentence = (
 	displayName: string,

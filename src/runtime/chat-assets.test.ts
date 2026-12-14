@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -9,16 +10,24 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
 	chatAssetStagePath,
 	chatAssetsSubdir,
+	isChatAssetInboxPath,
 } from "../../packages/contract/src/delivery-plan.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
-import { Sha256 } from "../../packages/contract/src/workspaces.ts";
+import {
+	ArtifactName,
+	Sha256,
+} from "../../packages/contract/src/workspaces.ts";
 import { cleanInboxArtifacts, stageChatAssets } from "./chat-assets.ts";
-import { ensureExecutionWorkspace, executionWorkspace } from "./workspace.ts";
+import {
+	ensureExecutionWorkspace,
+	executionWorkspace,
+	resolveArtifactStagingPaths,
+} from "./workspace.ts";
 
 const shaOf = (bytes: Uint8Array) =>
 	Sha256.parse(createHash("sha256").update(bytes).digest("hex"));
@@ -143,5 +152,73 @@ test("stageChatAssets rejects hash mismatches and symlinked chat-assets director
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+test("resolveArtifactStagingPaths keeps Room Artifacts named chat-assets/* disjoint from inbox/chat-assets", async () => {
+	const artifacts = [
+		{
+			id: newId.artifact(),
+			name: ArtifactName.parse("chat-assets/report.txt"),
+			version: 1,
+		},
+		{
+			id: newId.artifact(),
+			name: ArtifactName.parse("artifacts/chat-assets/report.txt"),
+			version: 1,
+		},
+		{
+			id: newId.artifact(),
+			name: ArtifactName.parse("chat-assets"),
+			version: 1,
+		},
+		{
+			id: newId.artifact(),
+			name: ArtifactName.parse(`chat-assets/${"a".repeat(144)}.txt`),
+			version: 1,
+		},
+	];
+	const staged = resolveArtifactStagingPaths(artifacts);
+	const unique = new Set(staged.map((entry) => entry.stagePath));
+	assert.equal(unique.size, artifacts.length);
+	for (const entry of staged) {
+		assert.equal(
+			isChatAssetInboxPath(entry.stagePath),
+			false,
+			`artifact ${entry.artifact.name} must not stage under chat-assets: ${entry.stagePath}`,
+		);
+	}
+
+	// Verify stageChatAssets never prunes those remapped Room Artifacts
+	const root = mkdtempSync(join(tmpdir(), "pupa-chat-assets-disjoint-"));
+	try {
+		const ws = ensureExecutionWorkspace(executionWorkspace({ rootPath: root }));
+		for (const entry of staged) {
+			const abs = join(ws.inboxPath, entry.stagePath);
+			mkdirSync(dirname(abs), { recursive: true });
+			writeFileSync(abs, `body:${entry.artifact.name}`);
+		}
+		const chatBytes = Buffer.from("chat attachment");
+		await stageChatAssets({
+			executionWs: ws,
+			assets: [
+				{
+					id: newId.image(),
+					name: "note.txt",
+					mediaType: "text/plain",
+					bytes: chatBytes.byteLength,
+					sha256: shaOf(chatBytes),
+				},
+			],
+			fetchBytes: async () => chatBytes,
+		});
+		for (const entry of staged) {
+			assert.equal(
+				readFileSync(join(ws.inboxPath, entry.stagePath), "utf8"),
+				`body:${entry.artifact.name}`,
+			);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });

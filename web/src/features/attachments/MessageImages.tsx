@@ -157,68 +157,50 @@ export const MessageImages = ({
 					{files.map((item) => {
 						const url = api.imageUrl(deliveryId, item.id);
 						const modality = modalityOf(item.mediaType);
-						if (modality === "audio") {
-							return (
-								<div key={item.id} className="msg-media-card">
-									<div className="msg-file-meta">
-										<span className="file-badge">
-											{modalityBadge(item.mediaType)}
-										</span>
-										<span className="msg-file-name" title={item.name}>
-											{item.name}
-										</span>
-										<span className="msg-file-size">
-											{formatBytes(item.bytes)}
-										</span>
-										<a
-											className="msg-file-link"
-											href={url}
-											download={item.name}
-										>
-											下载
-										</a>
-									</div>
-									<audio
-										className="msg-audio"
-										controls
-										preload="metadata"
-										src={url}
-									>
-										<track kind="captions" />
-									</audio>
-									{renderAssetActions(item)}
+						if (modality === "audio" || modality === "video") {
+							const meta = (
+								<div className="msg-file-meta">
+									<span className="file-badge">
+										{modalityBadge(item.mediaType)}
+									</span>
+									<span className="msg-file-name" title={item.name}>
+										{item.name}
+									</span>
+									<span className="msg-file-size">
+										{formatBytes(item.bytes)}
+									</span>
+									<a className="msg-file-link" href={url} download={item.name}>
+										下载
+									</a>
 								</div>
 							);
-						}
-						if (modality === "video") {
 							return (
 								<div key={item.id} className="msg-media-card">
-									<video
-										className="msg-video"
-										controls
-										preload="metadata"
-										src={url}
-									>
-										<track kind="captions" />
-									</video>
-									<div className="msg-file-meta">
-										<span className="file-badge">
-											{modalityBadge(item.mediaType)}
-										</span>
-										<span className="msg-file-name" title={item.name}>
-											{item.name}
-										</span>
-										<span className="msg-file-size">
-											{formatBytes(item.bytes)}
-										</span>
-										<a
-											className="msg-file-link"
-											href={url}
-											download={item.name}
-										>
-											下载
-										</a>
-									</div>
+									{modality === "audio" ? (
+										<>
+											{meta}
+											<audio
+												className="msg-audio"
+												controls
+												preload="metadata"
+												src={url}
+											>
+												<track kind="captions" />
+											</audio>
+										</>
+									) : (
+										<>
+											<video
+												className="msg-video"
+												controls
+												preload="metadata"
+												src={url}
+											>
+												<track kind="captions" />
+											</video>
+											{meta}
+										</>
+									)}
 									{renderAssetActions(item)}
 								</div>
 							);

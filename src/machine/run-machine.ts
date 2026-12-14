@@ -566,41 +566,49 @@ export const runMachine = async ({
 		image: MessageImage,
 		cancel: AbortSignal,
 	): Promise<Uint8Array | undefined> => {
-		const timeout = AbortSignal.timeout(postTimeoutMs);
-		const sentTraceId = newId.trace();
-		const directUrl = job.imageUrls?.[image.id];
-		try {
-			let response: Response;
-			if (directUrl !== undefined) {
-				const target = new URL(directUrl, serverUrl);
-				response = await fetch(target, {
-					...(target.origin === server.origin
-						? { headers: { [traceIdHeader]: sentTraceId } }
-						: {}),
+		const fetchChecked = async (
+			target: URL,
+			headers: Record<string, string>,
+			sentTraceId: TraceId,
+		): Promise<Uint8Array | undefined> => {
+			const timeout = AbortSignal.timeout(postTimeoutMs);
+			try {
+				const response = await fetch(target, {
+					...(Object.keys(headers).length === 0 ? {} : { headers }),
 					redirect: "error",
 					signal: AbortSignal.any([timeout, cancel, signal]),
 				});
-			} else {
-				response = await fetch(
-					new URL(machinePaths.jobImage(job.runId, image.id), serverUrl),
-					{
-						headers: {
-							...versioned,
-							authorization,
-							[traceIdHeader]: sentTraceId,
-						},
-						redirect: "error",
-						signal: AbortSignal.any([timeout, cancel, signal]),
-					},
-				);
+				diag.recordTrace(responseTraceId(response, sentTraceId));
+				if (!response.ok) return undefined;
+				const bytes = new Uint8Array(await response.arrayBuffer());
+				return bytes.byteLength === image.bytes ? bytes : undefined;
+			} catch {
+				return undefined;
 			}
-			diag.recordTrace(responseTraceId(response, sentTraceId));
-			if (!response.ok) return undefined;
-			const bytes = new Uint8Array(await response.arrayBuffer());
-			return bytes.byteLength === image.bytes ? bytes : undefined;
-		} catch {
-			return undefined;
+		};
+		const directUrl = job.imageUrls?.[image.id];
+		if (directUrl !== undefined) {
+			const sentTraceId = newId.trace();
+			const target = new URL(directUrl, serverUrl);
+			const directBytes = await fetchChecked(
+				target,
+				target.origin === server.origin ? { [traceIdHeader]: sentTraceId } : {},
+				sentTraceId,
+			);
+			if (directBytes !== undefined || cancel.aborted || signal.aborted) {
+				return directBytes;
+			}
 		}
+		const fallbackTraceId = newId.trace();
+		return fetchChecked(
+			new URL(machinePaths.jobImage(job.runId, image.id), serverUrl),
+			{
+				...versioned,
+				authorization,
+				[traceIdHeader]: fallbackTraceId,
+			},
+			fallbackTraceId,
+		);
 	};
 
 	const withWorkspaceLock = async <T>(

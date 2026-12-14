@@ -216,8 +216,25 @@ test("chatAssetStagePath sanitizes unsafe names and formatAssetTranscriptRef for
 	const longName = `${"中".repeat(150)}.pdf`;
 	const truncated = chatAssetStagePath({ id, name: longName });
 	const segment = truncated.slice("chat-assets/".length);
-	assert.ok([...segment].length <= 120);
+	assert.ok(Buffer.byteLength(segment, "utf8") <= 180);
 	assert.ok(segment.endsWith(".pdf"));
+
+	// 80 CJK characters + ".txt" is 244 UTF-8 bytes before prepending the ID
+	// (265 bytes total), which would fail with ENAMETOOLONG on 255-byte filesystems.
+	const cjk80 = `${"中".repeat(80)}.txt`;
+	const cjkSegment = chatAssetStagePath({ id, name: cjk80 }).slice(
+		"chat-assets/".length,
+	);
+	assert.ok(Buffer.byteLength(cjkSegment, "utf8") <= 180);
+	assert.ok(cjkSegment.endsWith(".txt"));
+
+	const emojiName = `${"🎉".repeat(60)}.mp4`;
+	const emojiSegment = chatAssetStagePath({ id, name: emojiName }).slice(
+		"chat-assets/".length,
+	);
+	assert.ok(Buffer.byteLength(emojiSegment, "utf8") <= 180);
+	assert.ok(emojiSegment.endsWith(".mp4"));
+	assert.equal(emojiSegment.includes("\uFFFD"), false);
 
 	const emptyName = chatAssetStagePath({ id, name: " / \\ ... \n " });
 	assert.equal(emptyName, `chat-assets/${id}-file`);

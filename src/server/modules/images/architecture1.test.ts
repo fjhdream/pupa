@@ -575,3 +575,119 @@ test("promoteImageToArtifact canonicalizes unpromoted committed/ claims before s
 	assert.equal(dl.status, 200);
 	assert.deepEqual(Buffer.from(await dl.arrayBuffer()), pdfBytes);
 });
+
+test("machine downloadImage falls back to authenticated jobImage endpoint and canonical blob if directUrl returns 404", async (t) => {
+	const dataDir = tempDir();
+	const pupa = await startPupa({
+		dataDir,
+		runner: async () => {
+			throw new Error("should not run on server");
+		},
+	});
+	const store = await openPostgresStore(pupa.databaseUrl);
+	// Wrap pupa.app to inject a stale 404 directUrl on machine pull responses
+	// (simulating an S3 presigned URL invalidated by concurrent canonicalization).
+	const wrappedApp = new (pupa.app.constructor as typeof Hono)();
+	wrappedApp.all("*", async (c) => {
+		const res = await pupa.app.fetch(c.req.raw);
+		if (c.req.path === "/api/machines/pull" && res.ok) {
+			const payload = (await res.json()) as {
+				jobs?: Array<{
+					images?: Array<{ id: string }>;
+					imageUrls?: Record<string, string>;
+				}>;
+			};
+			for (const job of payload.jobs ?? []) {
+				for (const img of job.images ?? []) {
+					job.imageUrls ??= {};
+					job.imageUrls[img.id] = "/object-transfer/stale-missing-key";
+				}
+			}
+			return new Response(JSON.stringify(payload), {
+				status: res.status,
+				headers: { "content-type": "application/json" },
+			});
+		}
+		return res;
+	});
+	const server = await listen(wrappedApp);
+	const stopping = new AbortController();
+	let running: Promise<void> | undefined;
+	t.after(async () => {
+		stopping.abort();
+		await running?.catch(() => undefined);
+		server.close();
+		await store.close();
+		await pupa.close();
+	});
+
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const created = await createMachine(ana.client, "FallbackMac");
+	const seen: RunRequest[] = [];
+	const cursorRunner: AgentRunner = async (request) => {
+		seen.push(request);
+		return { reply: "回退下载成功" };
+	};
+	running = runMachine({
+		serverUrl: server.url,
+		token: created.token,
+		workspacesRoot: tempDir(),
+		runners: { "claude-code": cursorRunner, cursor: cursorRunner },
+		log: quietLog,
+		signal: stopping.signal,
+		retryDelaysMs: [5, 5],
+		probe: async () => readyReport(),
+		childrenDir: tempDir(),
+	});
+	await eventually(async () => {
+		const list = MachineList.parse(
+			await json(await ana.client.get(paths.machines)),
+		);
+		return list.machines.some(
+			(m) =>
+				m.id === created.machine.id &&
+				m.online &&
+				m.programs.cursor.state === "ready",
+		);
+	}, "machine online");
+
+	await addAgent(
+		ana.client,
+		delivery.id,
+		"grok",
+		{
+			kind: "machine",
+			machineId: created.machine.id,
+			acceptsRoomCommands: true,
+		},
+		{ runner: "cursor", model: "grok-4.7", displayName: "Grok" },
+	);
+
+	const pdfBytes = Buffer.from("%PDF-1.7\nFallback after canonicalization");
+	const pdf = await upload(
+		pupa.app,
+		ana.client,
+		delivery.id,
+		"fallback.pdf",
+		"application/pdf",
+		pdfBytes,
+	);
+	assert.equal(
+		(
+			await ana.client.post(paths.messages(delivery.id), {
+				body: "@grok 读这个 PDF",
+				images: [pdf.id],
+			})
+		).status,
+		201,
+	);
+
+	await readEvents(ana.client, delivery.id, (events) =>
+		events.some((event) => event.kind === "run.finished"),
+	);
+	assert.equal(seen.length, 1);
+	const linked = seen[0]?.images?.[0];
+	assert.ok(linked);
+	assert.deepEqual(readFileSync(linked.path), pdfBytes);
+});

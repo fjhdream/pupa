@@ -90,8 +90,18 @@ export const presignRoomAssets = async ({
 		seen.add(image.id);
 		const claim = await store.imageClaim(deliveryId, image.id);
 		if (claim === undefined) continue;
+		let objectKey = claim.objectKey;
+		if (claim.sha256 !== null) {
+			const canonicalKey = objectStore.assetBlobKey(deliveryId, claim.sha256);
+			if (
+				canonicalKey !== objectKey &&
+				(await objectStore.inspectObject(canonicalKey, 1)) !== undefined
+			) {
+				objectKey = canonicalKey;
+			}
+		}
 		const presigned = await objectStore.presignDownload({
-			objectKey: claim.objectKey,
+			objectKey,
 			image,
 			deliveryId,
 			directUrl: true,
