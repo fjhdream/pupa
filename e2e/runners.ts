@@ -43,6 +43,24 @@ const denied = createScriptedRunner({
 	stepDelayMs: 0,
 });
 
+const longSteps = createScriptedRunner({
+	steps: [
+		{ kind: "note", text: e2e.longNote },
+		{
+			kind: "tool",
+			callId: "build",
+			tool: "Bash",
+			summary: e2e.longToolSummary,
+		},
+		{ kind: "tool-result", callId: "build", ok: false },
+		...Array.from({ length: 64 }, (_, n) => ({
+			kind: "note" as const,
+			text: `后续步骤 ${n + 1}`,
+		})),
+	],
+	stepDelayMs: 0,
+});
+
 const requestSection = (prompt: string) =>
 	prompt.split("Request to act on:").at(-1) ?? "";
 
@@ -79,6 +97,7 @@ const runnerFor = (request: string): AgentRunner => {
 	if (request.includes(e2e.holdTrigger)) return hold;
 	if (request.includes(e2e.failTrigger)) return failing;
 	if (request.includes(e2e.deniedTrigger)) return denied;
+	if (request.includes(e2e.longStepsTrigger)) return longSteps;
 	if (request.includes(e2e.contextReadTrigger)) return reading;
 	if (request.includes(e2e.contextWriteTrigger)) return writing;
 	return scripted;

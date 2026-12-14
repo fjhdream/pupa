@@ -282,6 +282,7 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 				{ stdio: "ignore" },
 			);
 			assert.ok(fakeParent.pid !== undefined);
+			const parentExited = once(fakeParent, "exit");
 
 			const updater = createDesktopUpdater({
 				currentVersion: "0.1.5",
@@ -316,7 +317,7 @@ test("public release check prefers browser_download_url, skips manifest fetch wh
 			assert.equal(updater.applyStagedOnExit(), true);
 			assert.equal(updater.applyStagedOnExit(), false);
 
-			await once(fakeParent, "exit");
+			await parentExited;
 			for (let waited = 0; waited < 10_000; waited += 50) {
 				try {
 					const ver = readFileSync(

@@ -50,6 +50,8 @@ const servedLocally = new Set<keyof typeof webApi>([
 	"events",
 	"addAgent",
 	"agentReadiness",
+	"messagePage",
+	"stepPage",
 	"postMessage",
 	"uploadImage",
 	"createImageUpload",

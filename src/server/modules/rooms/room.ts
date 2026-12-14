@@ -328,7 +328,16 @@ export const openRoom = async ({
 		append,
 		attach: async (after, listener) => {
 			if (eventStream !== undefined) {
-				return eventStream.subscribe(delivery.id, after, listener);
+				const sub = eventStream.subscribe(delivery.id, after, listener);
+				try {
+					return {
+						replay: (await Array.fromAsync(sub.replay)).flat(),
+						unsubscribe: sub.unsubscribe,
+					};
+				} catch (error) {
+					sub.unsubscribe();
+					throw error;
+				}
 			}
 			return store.transaction(delivery.id, async () => {
 				localListeners.add(listener);

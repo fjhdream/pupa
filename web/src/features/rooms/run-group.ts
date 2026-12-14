@@ -1,11 +1,5 @@
-import type { Message, RunFailure } from "@pupa/contract/events.ts";
-import type {
-	ArtifactId,
-	MachineId,
-	MemberId,
-	MessageId,
-	RunId,
-} from "@pupa/contract/ids.ts";
+import type { RunFailure } from "@pupa/contract/events.ts";
+import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
 import {
 	emptyRoom,
 	type Run,
@@ -33,25 +27,9 @@ export type GroupedRun = {
 };
 
 export type FeedEntry =
-	| { kind: "joined"; seq: number; at: string; memberId: MemberId }
-	| {
-			kind: "message";
-			seq: number;
-			at: string;
-			message: Message;
-			continued: boolean;
-	  }
-	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] }
-	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
-	| {
-			kind: "recovery";
-			seq: number;
-			at: string;
-			machineId: MachineId;
-			machineName: string;
-			runIds: readonly RunId[];
-			cause: "timeout" | "revoked";
-	  };
+	| Exclude<TimelineItem, { kind: "message" | "run" }>
+	| (MessageItem & { continued: boolean })
+	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] };
 
 const groupWindowMs = 5 * 60_000;
 
@@ -155,22 +133,33 @@ export const groupAppearance = (
 	return { state: "cancelled", icon: "cancelled" };
 };
 
+// The title and accessible summary share counts without retaining paired views.
+const counts = new WeakMap<Run["steps"], { total: number; failed: number }>();
+const stepCounts = (steps: Run["steps"]) => {
+	const cached = counts.get(steps);
+	if (cached) return cached;
+	const paired = pairSteps(steps, true);
+	const result = { total: paired.length, failed: failedToolCount(paired) };
+	counts.set(steps, result);
+	return result;
+};
+
 const succeededStepCount = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (runState(run.status) !== "succeeded") return total;
-		return total + pairSteps(run.steps, true).length;
+		return total + stepCounts(run.steps).total;
 	}, 0);
 
 const failedStepsIn = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (run.status.kind !== "finished") return total;
-		return total + failedToolCount(pairSteps(run.steps, true));
+		return total + stepCounts(run.steps).failed;
 	}, 0);
 
 export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
 	failedStepsIn(runs) > 0;
 
-export const groupSummary = (runs: readonly Run[]): string => {
+export const groupSummary = (runs: readonly Run[], compact = false): string => {
 	let live = 0;
 	let queued = 0;
 	let done = 0;
@@ -203,11 +192,12 @@ export const groupSummary = (runs: readonly Run[]): string => {
 			}
 		}
 	}
-	const bits = [`${runs.length} 个 Agent`];
+	const single = compact && runs.length === 1 && done === 1;
+	const bits = single ? [] : [`${runs.length} 个 Agent`];
 	if (live > 0) bits.push(`${live} 个还在进行`);
 	if (queued > 0) bits.push(`${queued} 个排队中`);
 	if (live === 0 && queued === 0 && done > 0) {
-		bits.push(`${done} 完成`);
+		bits.push(single ? "已完成" : `${done} 完成`);
 		const steps = succeededStepCount(runs);
 		if (steps > 0) bits.push(`${steps} 步`);
 	}
@@ -368,12 +358,10 @@ export const feedEntries = (
 	for (const item of items) {
 		switch (item.kind) {
 			case "joined":
-				entries.push({
-					kind: "joined",
-					seq: item.seq,
-					at: item.at,
-					memberId: item.memberId,
-				});
+			case "recovery":
+			case "artifact":
+			case "acceptance":
+				entries.push(item);
 				previous = null;
 				break;
 			case "run": {
@@ -381,27 +369,6 @@ export const feedEntries = (
 				if (run !== undefined) emitGroup(run.triggerMessageId, item.seq);
 				break;
 			}
-			case "recovery":
-				entries.push({
-					kind: "recovery",
-					seq: item.seq,
-					at: item.at,
-					machineId: item.machineId,
-					machineName: item.machineName,
-					runIds: item.runIds,
-					cause: item.cause,
-				});
-				previous = null;
-				break;
-			case "artifact":
-				entries.push({
-					kind: "artifact",
-					seq: item.seq,
-					at: item.at,
-					artifactId: item.artifactId,
-				});
-				previous = null;
-				break;
 			case "message": {
 				if (replyIds.has(item.message.id)) break;
 				const continued =

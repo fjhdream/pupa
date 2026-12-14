@@ -6,6 +6,7 @@ import { MountName } from "@pupa/contract/workspaces.ts";
 import { offersByMode } from "../../mode.ts";
 import {
 	chooseHost,
+	machineLabel,
 	placementOf,
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
@@ -30,6 +31,14 @@ const machine = (
 		createdAt: "2026-11-28T00:00:00.000Z",
 	};
 };
+
+test("duplicate machine names get stable, distinct labels", () => {
+	const a = machine("校对", true);
+	const b = machine("校对", true);
+	assert.equal(machineLabel(a, [a]), a.name);
+	assert.notEqual(machineLabel(a, [a, b]), machineLabel(b, [a, b]));
+	assert.equal(machineLabel(a, [a, b]), machineLabel(a, [b, a]));
+});
 
 test("in local mode an agent goes on this computer without asking for consent", () => {
 	const here = machine("this-mac", true);

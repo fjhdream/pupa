@@ -1,3 +1,5 @@
+import type { DeliveryId, UserId } from "@pupa/contract/ids.ts";
+
 export const draftCanSend = ({
 	text,
 	ready,
@@ -24,8 +26,8 @@ export const unsentDrafts = <T extends { key: string }>(
 	sentKeys: ReadonlySet<string>,
 ) => current.filter((item) => !sentKeys.has(item.key));
 
-export const composerDraftKey = (deliveryId: string) =>
-	`pupa:composer-draft:${deliveryId}`;
+export const composerDraftKey = (userId: UserId, deliveryId: DeliveryId) =>
+	`pupa:composer-draft:${userId}:${deliveryId}`;
 
 type DraftRead = {
 	getItem(key: string): string | null;
@@ -38,10 +40,11 @@ type DraftWrite = {
 
 export const readComposerDraft = (
 	storage: DraftRead,
-	deliveryId: string,
+	userId: UserId,
+	deliveryId: DeliveryId,
 ): string => {
 	try {
-		return storage.getItem(composerDraftKey(deliveryId)) ?? "";
+		return storage.getItem(composerDraftKey(userId, deliveryId)) ?? "";
 	} catch {
 		return "";
 	}
@@ -49,11 +52,14 @@ export const readComposerDraft = (
 
 export const writeComposerDraft = (
 	storage: DraftWrite,
-	deliveryId: string,
+	userId: UserId,
+	deliveryId: DeliveryId,
 	text: string,
 ) => {
 	try {
-		const key = composerDraftKey(deliveryId);
+		const key = composerDraftKey(userId, deliveryId);
+		// Legacy drafts have no verifiable owner.
+		storage.removeItem(`pupa:composer-draft:${deliveryId}`);
 		if (text === "") storage.removeItem(key);
 		else storage.setItem(key, text);
 	} catch {}

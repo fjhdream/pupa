@@ -11,7 +11,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,10 @@ import {
 } from "@playwright/test";
 import { z } from "zod";
 import { findLeakedSecrets } from "../packages/contract/src/diagnostics/redact.ts";
-import { versionHeaders } from "../packages/contract/src/version.ts";
+import {
+	contractHeader,
+	versionHeaders,
+} from "../packages/contract/src/version.ts";
 import { paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
@@ -394,9 +397,7 @@ test("adding an agent shows the thinking rows and the saved label in the member 
 		.filter({ hasText: "@claude" })
 		.locator(".thinking-label");
 	await expect(label).toHaveText("high");
-	await expect(
-		label.locator('path[d="M3.2 11a4.8 4.8 0 1 1 9.6 0"]'),
-	).toHaveCount(1);
+	await expect(label.locator('svg use[href$="#gauge"]')).toBeVisible();
 });
 
 test("adding Antigravity CLI saves --mode auto on this computer", async () => {
@@ -856,16 +857,46 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 	}
 });
 
-test("two origins on the same host do not share pupa_session", async () => {
+test("the bundled UI reloads deep links and keeps the service API session separate from this computer on the same host", async () => {
 	const seen: string[] = [];
+	const outsideApi: string[] = [];
+	const versions = new Set<string | string[] | undefined>();
+	let sessions = 0;
+	let outdated = false;
+	const cookie = "pupa_session=from-the-service";
 	const probe = createServer((req, res) => {
 		seen.push(req.headers.cookie ?? "");
-		res.writeHead(200, {
-			"content-type": "text/html; charset=utf-8",
-			"set-cookie":
-				"pupa_session=from-the-service; Path=/; HttpOnly; SameSite=Lax",
-		});
-		res.end("<!doctype html><title>other</title>");
+		if (!req.url?.startsWith("/api/")) {
+			outsideApi.push(req.url ?? "");
+			res.writeHead(200, { "content-type": "text/html" });
+			res.end("<!doctype html><title>service-controlled</title>");
+			return;
+		}
+		if (req.url !== paths.session) {
+			res.writeHead(404).end();
+			return;
+		}
+		if (outdated) {
+			res.writeHead(426, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					error: { code: "client_outdated", message: "Refresh the page." },
+				}),
+			);
+			return;
+		}
+		if (sessions === 0) {
+			res.setHeader("set-cookie", `${cookie}; Path=/; HttpOnly; SameSite=Lax`);
+		} else if (!req.headers.cookie?.split("; ").includes(cookie)) {
+			res.writeHead(401).end();
+			return;
+		}
+		sessions++;
+		versions.add(req.headers[contractHeader]);
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(
+			JSON.stringify({ state: "anonymous", mode: "shared", orgSignup: false }),
+		);
 	});
 	await new Promise<void>((resolve) => {
 		probe.listen(0, "127.0.0.1", () => resolve());
@@ -895,8 +926,25 @@ test("two origins on the same host do not share pupa_session", async () => {
 		const dialog = await dialogReady;
 		await dialog.getByLabel("服务地址").fill(serviceOrigin);
 		await dialog.getByRole("button", { name: "连接" }).click();
-		await pageAt(app, serviceOrigin);
-		await expect.poll(() => seen.length).toBeGreaterThan(0);
+		const service = await pageAt(app, serviceOrigin);
+		const marker = service.locator('meta[name="pupa-desktop"]');
+		await expect(marker).toHaveAttribute("content", "bundled");
+		await expect(signInForm(service)).toBeVisible();
+
+		const deepLink = `${serviceOrigin}/d/dlv_0123456789abcdef`;
+		await service.goto(deepLink);
+		await expect(signInForm(service)).toBeVisible();
+		const win = await app.browserWindow(service);
+		const beforeReload = sessions;
+		const loaded = service.waitForEvent("domcontentloaded");
+		await win.evaluate((window) => window.webContents.reloadIgnoringCache());
+		await loaded;
+		await expect(service).toHaveURL(deepLink);
+		await expect(marker).toHaveAttribute("content", "bundled");
+		await expect(signInForm(service)).toBeVisible();
+		expect(outsideApi).toEqual([]);
+		expect(sessions).toBeGreaterThan(beforeReload);
+		expect([...versions]).toEqual([versionHeaders("web")[contractHeader]]);
 		expect(seen.join("\n")).not.toContain(localValue);
 		const servicePartition = sessionPartition({
 			data: "server",
@@ -916,6 +964,24 @@ test("two origins on the same host do not share pupa_session", async () => {
 			localValue,
 		);
 
+		// Missing chunks never fall back to the remote server's HTML, even when
+		// a newer server has stopped accepting this app's contract version.
+		expect(
+			await service.evaluate(
+				async () => (await fetch("/assets/missing.js")).status,
+			),
+		).toBe(404);
+		outdated = true;
+		await service.reload();
+		await expect(
+			service.getByRole("heading", { name: "需要更新 Pupa 桌面版" }),
+		).toBeVisible();
+		await expect(service.getByText(/检查更新/)).toBeVisible();
+		await expect(service.getByRole("button", { name: "刷新页面" })).toHaveCount(
+			0,
+		);
+		expect(outsideApi).toEqual([]);
+
 		await choose(started, dataMenu.thisComputer);
 		const localPage = await pageLeaving(app, serviceOrigin);
 		await expectSignedInHere(localPage);
@@ -927,6 +993,94 @@ test("two origins on the same host do not share pupa_session", async () => {
 		await new Promise<void>((resolve, reject) => {
 			probe.close((error) => (error ? reject(error) : resolve()));
 		});
+		await removeProfile(profile);
+	}
+});
+
+test("bundled image redirects and direct uploads cannot share or overwrite service cookies on another port", async () => {
+	const stored: {
+		method: string | undefined;
+		cookie: string | undefined;
+		body: string;
+	}[] = [];
+	const objects = createServer(async (req, res) => {
+		let body = "";
+		for await (const bytes of req) body += bytes;
+		if (req.method !== "OPTIONS")
+			stored.push({ method: req.method, cookie: req.headers.cookie, body });
+		res.writeHead(200, {
+			"access-control-allow-origin": "*",
+			"access-control-allow-methods": "PUT",
+			"access-control-allow-headers": "*",
+			"set-cookie": "pupa_session=external; Path=/; HttpOnly; SameSite=Lax",
+		});
+		res.end("payload");
+	});
+	const listen = async (server: ReturnType<typeof createServer>) => {
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const address = server.address();
+		if (!address || typeof address === "string")
+			throw new Error("missing server port");
+		return `http://127.0.0.1:${address.port}`;
+	};
+	const objectUrl = `${await listen(objects)}/signed`;
+	const image = "/api/deliveries/dlv_file/images/img_file";
+	let imageHeaders: IncomingHttpHeaders | undefined;
+	const service = createServer((req, res) => {
+		if (req.url === paths.session) {
+			res.writeHead(200, {
+				"content-type": "application/json",
+				"set-cookie": "pupa_session=own; Path=/; HttpOnly; SameSite=Lax",
+			});
+			res.end(
+				JSON.stringify({
+					state: "anonymous",
+					mode: "shared",
+					orgSignup: false,
+				}),
+			);
+		} else if (req.url === image) {
+			imageHeaders = req.headers;
+			res.writeHead(302, { location: objectUrl }).end();
+		} else res.writeHead(404).end();
+	});
+	const serverUrl = await listen(service);
+	const profile = createProfile("pupa-desktop-e2e-objects-");
+	let started: Launched | undefined;
+	try {
+		writeFileSync(
+			join(profile.dir, "data-choice.json"),
+			JSON.stringify({ data: "server", serverUrl }),
+		);
+		started = await launch(profile);
+		const page = await pageAt(started.app, serverUrl);
+		await expect(signInForm(page)).toBeVisible();
+		const result = await page.evaluate(
+			async ({ image, objectUrl }) => {
+				const preview = await fetch(image);
+				const upload = await fetch(objectUrl, {
+					method: "PUT",
+					body: new File(["image"], "test.png", { type: "image/png" }),
+				});
+				return [await preview.text(), upload.status];
+			},
+			{ image, objectUrl },
+		);
+		expect(result).toEqual(["payload", 200]);
+		expect(imageHeaders).toMatchObject({
+			...versionHeaders("web"),
+			cookie: "pupa_session=own",
+		});
+		expect(stored).toEqual([
+			{ method: "GET", cookie: undefined, body: "" },
+			{ method: "PUT", cookie: undefined, body: "image" },
+		]);
+		expect(await windowCookie(started.app, serverUrl)).toBe("own");
+	} finally {
+		if (started) await close(started);
+		service.close();
+		objects.close();
 		await removeProfile(profile);
 	}
 });

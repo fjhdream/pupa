@@ -1,3 +1,4 @@
+import { desktopUpdate } from "../../desktop-update.ts";
 import type { Connection } from "./connection.ts";
 
 export const reconnectingBanner = "连接已断开，正在重新连接…";
@@ -16,7 +17,7 @@ export const roomBanner = (
 	switch (connection) {
 		case "connecting":
 		case "live":
-			return stale ? staleBanner : null;
+			return stale ? (desktopUpdate?.hint ?? staleBanner) : null;
 		case "reconnecting":
 			return reconnectingBanner;
 		case "broken":

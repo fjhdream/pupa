@@ -10,6 +10,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -567,6 +568,19 @@ test("stageRoomArtifacts skips matching files, guards auth headers by origin, cl
 	});
 	assert.deepEqual(second, { staged: 2, downloaded: 0, removed: 0 });
 	assert.equal(downloads, 2);
+
+	const brief = join(ws.inboxPath, art1.name);
+	writeFileSync(brief, "edited-artifact-bytes");
+	const repaired = await stageRoomArtifacts({
+		serverUrl,
+		token,
+		workspaceId,
+		artifacts: [art1, art2],
+		executionWs: ws,
+		fetch: mockFetch,
+	});
+	assert.equal(repaired.downloaded, 1);
+	assert.equal(readFileSync(brief, "utf8"), "server-artifact-bytes");
 
 	// Pre-planted symlink inside inbox is rejected.
 	const outside = join(root, "outside");
@@ -2080,6 +2094,8 @@ test("publishOutboxArtifacts preserves outbox files modified while publication i
 	);
 	const outFile = join(ws.outboxPath, "report.txt");
 	writeFileSync(outFile, "v1-content");
+	const modified = new Date("2026-01-01T00:00:00Z");
+	utimesSync(outFile, modified, modified);
 	let uploadedBody = "";
 	const mockFetch: typeof fetch = async (input, init) => {
 		const url = new URL(String(input));
@@ -2091,7 +2107,8 @@ test("publishOutboxArtifacts preserves outbox files modified while publication i
 				await new Response(init?.body).arrayBuffer(),
 			).toString("utf8");
 			// External editor replaces the file with v2 while v1 upload is in flight.
-			writeFileSync(outFile, "v2-updated-while-uploading");
+			writeFileSync(outFile, "v2-content");
+			utimesSync(outFile, modified, modified);
 			return Response.json(
 				{
 					artifact: {
@@ -2127,7 +2144,7 @@ test("publishOutboxArtifacts preserves outbox files modified while publication i
 	assert.equal(published.length, 1);
 	assert.equal(uploadedBody, "v1-content");
 	assert.equal(existsSync(outFile), true);
-	assert.equal(readFileSync(outFile, "utf8"), "v2-updated-while-uploading");
+	assert.equal(readFileSync(outFile, "utf8"), "v2-content");
 });
 
 test("publishOutboxArtifacts sends stable idempotency key and run epoch across retries", async () => {

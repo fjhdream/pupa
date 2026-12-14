@@ -498,6 +498,20 @@ test("a settled succeeded run counts its paired steps", () => {
 	);
 });
 
+test("both summaries reflect the steps of the current run snapshot", () => {
+	const run = succeeded(failedTool.slice(0, 1));
+	assert.equal(groupHasFailedSteps([run]), false);
+	assert.equal(groupSummary([run], true), "已完成 · 1 步");
+	const updated = { ...run, steps: failedTool };
+	assert.equal(groupHasFailedSteps([updated]), true);
+	assert.equal(
+		groupSummary([updated]),
+		"1 个 Agent · 1 完成 · 1 步 · 1 步失败",
+	);
+	assert.equal(groupSummary([updated], true), "已完成 · 1 步 · 1 步失败");
+	assert.equal(groupHasFailedSteps([run]), false);
+});
+
 test("a settled group with a failed step stays open until the reader closes it", () => {
 	assert.equal(groupExpanded(false, true, null), true);
 	assert.equal(groupExpanded(false, true, false), false);

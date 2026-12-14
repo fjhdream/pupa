@@ -48,6 +48,7 @@ export const DeliveryRow = z
 		owner_id: z.string(),
 		created_at: z.string(),
 		org_id: z.string(),
+		review_status: z.string().optional(),
 	})
 	.transform((row) =>
 		DeliveryRecord.parse({
@@ -57,6 +58,9 @@ export const DeliveryRow = z
 			ownerId: row.owner_id,
 			createdAt: row.created_at,
 			orgId: row.org_id,
+			...(row.review_status === undefined
+				? {}
+				: { reviewStatus: row.review_status }),
 		}),
 	);
 

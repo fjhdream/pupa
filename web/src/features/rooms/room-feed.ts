@@ -12,13 +12,14 @@ import {
 	contractVersion,
 	traceIdQuery,
 } from "@pupa/contract/version.ts";
-import { webApi } from "@pupa/contract/web-api.ts";
+import { messagePageSize, webApi } from "@pupa/contract/web-api.ts";
 import { useEffect, useSyncExternalStore } from "react";
 import { confirmAccount } from "../../api.ts";
 import { webDiagnostics } from "../../diagnostics/hub.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
+import { whileVisible } from "../../visibility.ts";
 import type { Connection } from "./connection.ts";
-import { readFeedFrame } from "./feed-frame.ts";
+import { archivedMessage, readFeedFrame } from "./feed-frame.ts";
 
 export type RoomFeed = {
 	state: RoomState;
@@ -39,6 +40,13 @@ const initialFeed: RoomFeed = {
 	unrecognizedKinds: [],
 };
 const feeds = new Map<DeliveryId, RoomFeed>();
+// Keep the two most recently left rooms warm for quick switches.
+const inactive = new Map<DeliveryId, ReturnType<typeof setTimeout>>();
+const forget = (id: DeliveryId) => {
+	clearTimeout(inactive.get(id));
+	inactive.delete(id);
+	feeds.delete(id);
+};
 const listeners = new Set<() => void>();
 let account: UserId | null = null;
 let generation = 0;
@@ -109,6 +117,7 @@ export const switchAccount = (next: UserId | null): boolean => {
 	account = next;
 	generation += 1;
 	activeDeliveryId = null;
+	for (const id of inactive.keys()) forget(id);
 	feeds.clear();
 	notify();
 	return true;
@@ -136,12 +145,26 @@ const appendKind = (
 const connect = (id: DeliveryId): (() => void) => {
 	activeDeliveryId = id;
 	const born = generation;
+	let replayEnd: number | undefined;
+	let reduced = feedOf(id);
+	let nextToArchive = 0;
 	const update = (change: (feed: RoomFeed) => RoomFeed) => {
 		if (born !== generation) return;
-		feeds.set(id, change(feedOf(id)));
+		reduced = change(reduced);
+		// During replay, rendering every intermediate tail fetches pages that
+		// disappear again before the reader sees them.
+		if (
+			replayEnd !== undefined &&
+			replayEnd > messagePageSize &&
+			reduced.connection === "live" &&
+			!reduced.stale &&
+			reduced.state.lastSeq < replayEnd
+		)
+			return;
+		feeds.set(id, reduced);
 		notify();
 	};
-	let cursor = feedOf(id).state.lastSeq;
+	let cursor = reduced.state.lastSeq;
 	let pending: TimelineEvent[] = [];
 	let frame = 0;
 	let failures = 0;
@@ -207,6 +230,27 @@ const connect = (id: DeliveryId): (() => void) => {
 				}
 				state = next;
 			}
+			// Compact only on page boundaries. Leave at least one full page live.
+			const cutoff =
+				(Math.floor(state.lastSeq / messagePageSize) - 1) * messagePageSize;
+			if (
+				replayEnd !== undefined &&
+				cutoff > 0 &&
+				feed.state.lastSeq < cutoff + messagePageSize
+			) {
+				let copy: (typeof state.items)[number][] | undefined;
+				for (; nextToArchive < state.items.length; nextToArchive++) {
+					const item = state.items[nextToArchive];
+					if (!item || item.seq > cutoff) break;
+					if (item.kind !== "message" || "pageSeq" in item.message) continue;
+					copy ??= [...state.items];
+					copy[nextToArchive] = {
+						...item,
+						message: archivedMessage(item.seq, item.message),
+					};
+				}
+				if (copy) state = { ...state, items: copy };
+			}
 			recordPhase("reduceRoom", r0);
 			return { ...feed, state };
 		});
@@ -214,7 +258,10 @@ const connect = (id: DeliveryId): (() => void) => {
 	};
 
 	const stopStream = () => {
-		source?.close();
+		if (source) {
+			source.onmessage = source.onerror = source.onopen = null;
+			source.close();
+		}
 		clearTimeout(retry);
 		cancelAnimationFrame(frame);
 	};
@@ -225,11 +272,16 @@ const connect = (id: DeliveryId): (() => void) => {
 		currentTraceId = sseTraceId;
 		update((feed) => ({ ...feed, lastTraceId: sseTraceId }));
 		const current = new EventSource(
-			`${pathOf(webApi.events, { id })}?after=${cursor}&${contractQuery}=${contractVersion.web}&${traceIdQuery}=${sseTraceId}`,
+			`${pathOf(webApi.events, { id })}?after=${cursor}&history=paged&steps=paged&${contractQuery}=${contractVersion.web}&${traceIdQuery}=${sseTraceId}`,
 		);
 		source = current;
+		current.addEventListener("history", (event: MessageEvent<string>) => {
+			const end = Number(event.data);
+			if (Number.isSafeInteger(end) && end >= 0) replayEnd = end;
+		});
 		current.onopen = () => {
 			if (born !== generation) return;
+			replayEnd = undefined;
 			if (!reopened) {
 				mark("pupa:feed-open");
 				measure("pupa:room-open-to-feed", "pupa:room-open", "pupa:feed-open");
@@ -304,7 +356,10 @@ const connect = (id: DeliveryId): (() => void) => {
 			const { event } = read;
 			cursor = Math.max(cursor, event.seq);
 			pending.push(event);
-			if (frame === 0) frame = requestAnimationFrame(flush);
+			if (event.seq === replayEnd) {
+				cancelAnimationFrame(frame);
+				flush();
+			} else if (frame === 0) frame = requestAnimationFrame(flush);
 		};
 		current.onerror = () => {
 			if (born !== generation) return;
@@ -335,7 +390,7 @@ const connect = (id: DeliveryId): (() => void) => {
 		};
 	};
 
-	setConnection("connecting");
+	if (reduced.connection !== "connecting") setConnection("connecting");
 	open();
 	return () => {
 		stopStream();
@@ -344,6 +399,31 @@ const connect = (id: DeliveryId): (() => void) => {
 };
 
 export const useRoomFeed = (id: DeliveryId): RoomFeed => {
-	useEffect(() => connect(id), [id]);
+	useEffect(() => {
+		const born = generation;
+		clearTimeout(inactive.get(id));
+		inactive.delete(id);
+		const oldest = inactive.keys().next().value;
+		if (inactive.size > 2 && oldest !== undefined) forget(oldest);
+		// Resume from the last reduced event. A hidden tab may never flush its queued frame.
+		const stop = whileVisible(() => {
+			if (born !== generation || feedOf(id).connection === "broken")
+				return () => {};
+			return connect(id);
+		});
+		return () => {
+			stop();
+			if (born !== generation) return;
+			// Replay long histories on demand instead of pinning them for a minute.
+			if (feedOf(id).state.lastSeq > 256) {
+				forget(id);
+				return;
+			}
+			inactive.set(
+				id,
+				setTimeout(() => forget(id), 60_000),
+			);
+		};
+	}, [id]);
 	return useSyncExternalStore(subscribe, () => feedOf(id));
 };

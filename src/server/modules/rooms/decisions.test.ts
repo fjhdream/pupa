@@ -1568,7 +1568,10 @@ test("acceptArtifact enforces human-only (4.4 A), lead-agent (4.4 B), and tiered
 		ok: false,
 		rejection: { kind: "acceptance_forbidden", policy: "human-only" },
 	});
-	const humanAccepted = acceptArtifact(state, ana, artifactId, "Looks great");
+	const humanAccepted = acceptArtifact(state, ana, artifactId, {
+		expectedAcceptedArtifactId: null,
+		note: "Looks great",
+	});
 	assert.ok(humanAccepted.ok);
 	assert.deepEqual(humanAccepted.events, [
 		{
@@ -1582,20 +1585,12 @@ test("acceptArtifact enforces human-only (4.4 A), lead-agent (4.4 B), and tiered
 	]);
 
 	// lead-agent policy (4.4 B)
-	assert.deepEqual(
-		acceptArtifact(state, helper, artifactId, undefined, {
-			kind: "lead-agent",
-			leadMemberId: leadId,
-		}),
-		{
-			ok: false,
-			rejection: { kind: "acceptance_forbidden", policy: "lead-agent" },
-		},
-	);
-	const leadAccepted = acceptArtifact(state, lead, artifactId, undefined, {
-		kind: "lead-agent",
-		leadMemberId: leadId,
+	const policy = { kind: "lead-agent", leadMemberId: leadId } as const;
+	assert.deepEqual(acceptArtifact(state, helper, artifactId, {}, policy), {
+		ok: false,
+		rejection: { kind: "acceptance_forbidden", policy: "lead-agent" },
 	});
+	const leadAccepted = acceptArtifact(state, lead, artifactId, {}, policy);
 	assert.ok(leadAccepted.ok);
 	assert.deepEqual(leadAccepted.events, [
 		{

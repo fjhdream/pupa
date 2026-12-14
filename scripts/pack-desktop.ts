@@ -4,6 +4,7 @@ import {
 	cpSync,
 	createReadStream,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
@@ -37,7 +38,7 @@ import {
 	writeMacAppIcon,
 } from "./brand-mac-app.ts";
 import {
-	payloadFolders,
+	compileDesktop,
 	payloadWorkspace,
 	withoutImporter,
 } from "./desktop-payload.ts";
@@ -239,19 +240,19 @@ const run = (
 
 const writePayload = (dir: string, version: string) => {
 	mkdirSync(dir, { recursive: true });
-	cpSync(join(root, "package.json"), join(dir, "package.json"));
+	compileDesktop(dir);
+	cpSync(join(root, "dist/web"), join(dir, "dist/web"), {
+		recursive: true,
+		filter: (source) =>
+			!basename(source).startsWith(".") &&
+			basename(source) !== "node_modules" &&
+			!lstatSync(source).isSymbolicLink(),
+	});
 	writeFileSync(join(dir, "pnpm-workspace.yaml"), payloadWorkspace);
 	writeFileSync(
 		join(dir, "pnpm-lock.yaml"),
 		withoutImporter(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"), "web"),
 	);
-	for (const folder of payloadFolders) {
-		cpSync(join(root, folder), join(dir, folder), {
-			recursive: true,
-			filter: (source) =>
-				!source.endsWith(".test.ts") && basename(source) !== "node_modules",
-		});
-	}
 	run(
 		"pnpm",
 		[

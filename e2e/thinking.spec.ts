@@ -9,11 +9,8 @@ import { openMachinesDialog } from "./account.ts";
 import { expect, test } from "./people.ts";
 import { composer, createDelivery } from "./room.ts";
 
-const gauge = "M3.2 11a4.8 4.8 0 1 1 9.6 0";
-const bolt = "M9.2 2.5 4.5 9h3.2L6.8 13.5 11.5 7H8.3z";
-const brackets = "M6 4.5 3.5 8 6 11.5M10 4.5 12.5 8 10 11.5";
-
-const mark = (root: Locator, path: string) => root.locator(`path[d="${path}"]`);
+const mark = (root: Locator, name: "gauge" | "bolt" | "brackets") =>
+	root.locator(`svg use[href$="#${name}"]`);
 
 const choice = (root: Locator, name: string) =>
 	root.getByRole("radio", { name, exact: true }).locator("xpath=..");
@@ -89,16 +86,16 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	const ultracode = dialog.getByRole("button", { name: /超级编码/ });
 	await expect(effort).toHaveAccessibleName("思考强度 medium");
-	await expect(mark(effort, gauge)).toHaveCount(1);
+	await expect(mark(effort, "gauge")).toBeVisible();
 	await expect(ultracode).toHaveAccessibleName("超级编码 off");
-	await expect(mark(ultracode, brackets)).toHaveCount(0);
+	await expect(mark(ultracode, "brackets")).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
 
 	await effort.click();
 	await expect(
 		dialog.getByRole("radio", { name: "medium", exact: true }),
 	).toBeChecked();
-	await expect(mark(choice(dialog, "high"), gauge)).toHaveCount(1);
+	await expect(mark(choice(dialog, "high"), "gauge")).toBeVisible();
 	await dialog.getByRole("radio", { name: "high", exact: true }).check();
 	await expect(effort).toHaveAccessibleName("思考强度 high");
 
@@ -107,10 +104,10 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 		dialog.getByRole("radio", { name: "off", exact: true }),
 	).toBeChecked();
 	await expect(choice(dialog, "off").locator("svg")).toHaveCount(0);
-	await expect(mark(choice(dialog, "ultracode"), brackets)).toHaveCount(1);
+	await expect(mark(choice(dialog, "ultracode"), "brackets")).toBeVisible();
 	await dialog.getByRole("radio", { name: "ultracode", exact: true }).check();
 	await expect(ultracode).toHaveAccessibleName("超级编码 ultracode");
-	await expect(mark(ultracode, brackets)).toHaveCount(1);
+	await expect(mark(ultracode, "brackets")).toBeVisible();
 
 	const added = await postedJson(page, paths.agents(delivery.id), () =>
 		dialog.getByRole("button", { name: "添加 Agent" }).click(),
@@ -124,8 +121,8 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 	await openMembers(page);
 	const saved = memberLabel(page, "claude");
 	await expect(saved).toHaveText("high · ultracode");
-	await expect(mark(saved, gauge)).toHaveCount(1);
-	await expect(mark(saved, brackets)).toHaveCount(1);
+	await expect(mark(saved, "gauge")).toBeVisible();
+	await expect(mark(saved, "brackets")).toBeVisible();
 
 	await composer(page).fill("@");
 	const option = page
@@ -134,8 +131,8 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 		.filter({ hasText: "@claude" });
 	const mentioned = option.locator(".thinking-label");
 	await expect(mentioned).toHaveText("high · ultracode");
-	await expect(mark(mentioned, gauge)).toHaveCount(1);
-	await expect(mark(mentioned, brackets)).toHaveCount(1);
+	await expect(mark(mentioned, "gauge")).toBeVisible();
+	await expect(mark(mentioned, "brackets")).toBeVisible();
 });
 
 test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no thinking", async ({
@@ -188,9 +185,9 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	const speed = dialog.getByRole("button", { name: /速度/ });
 	await expect(effort).toHaveAccessibleName("思考强度");
-	await expect(mark(effort, gauge)).toHaveCount(0);
+	await expect(mark(effort, "gauge")).toHaveCount(0);
 	await expect(speed).toHaveAccessibleName("速度");
-	await expect(mark(speed, bolt)).toHaveCount(0);
+	await expect(mark(speed, "bolt")).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
 
 	await effort.click();
@@ -199,21 +196,21 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 			dialog.getByRole("radio", { name: id, exact: true }),
 		).not.toBeChecked();
 	}
-	await expect(mark(choice(dialog, "high"), gauge)).toHaveCount(1);
+	await expect(mark(choice(dialog, "high"), "gauge")).toBeVisible();
 	await dialog.getByRole("radio", { name: "high", exact: true }).check();
 	await expect(effort).toHaveAccessibleName("思考强度 high");
-	await expect(mark(effort, gauge)).toHaveCount(1);
+	await expect(mark(effort, "gauge")).toBeVisible();
 
 	await speed.click();
 	await expect(
 		dialog.getByRole("radio", { name: "关", exact: true }),
 	).toBeChecked();
 	await expect(choice(dialog, "关").locator("svg")).toHaveCount(0);
-	await expect(mark(choice(dialog, "fast"), bolt)).toHaveCount(1);
-	await expect(mark(choice(dialog, "ultrafast"), bolt)).toHaveCount(1);
+	await expect(mark(choice(dialog, "fast"), "bolt")).toBeVisible();
+	await expect(mark(choice(dialog, "ultrafast"), "bolt")).toBeVisible();
 	await dialog.getByRole("radio", { name: "fast", exact: true }).check();
 	await expect(speed).toHaveAccessibleName("速度 fast");
-	await expect(mark(speed, bolt)).toHaveCount(1);
+	await expect(mark(speed, "bolt")).toBeVisible();
 
 	await dialog.getByRole("radio", { name: machineName }).check();
 	await dialog
@@ -237,8 +234,8 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	await openMembers(page);
 	const saved = memberLabel(page, "codex");
 	await expect(saved).toHaveText("high · fast");
-	await expect(mark(saved, gauge)).toHaveCount(1);
-	await expect(mark(saved, bolt)).toHaveCount(1);
+	await expect(mark(saved, "gauge")).toBeVisible();
+	await expect(mark(saved, "bolt")).toBeVisible();
 
 	await composer(page).fill("@");
 	const option = page
@@ -247,8 +244,8 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 		.filter({ hasText: "@codex" });
 	const mentioned = option.locator(".thinking-label");
 	await expect(mentioned).toHaveText("high · fast");
-	await expect(mark(mentioned, gauge)).toHaveCount(1);
-	await expect(mark(mentioned, bolt)).toHaveCount(1);
+	await expect(mark(mentioned, "gauge")).toBeVisible();
+	await expect(mark(mentioned, "bolt")).toBeVisible();
 
 	await composer(page).fill("@codex 看一下");
 	const once = page.locator(".mention-once");

@@ -1,23 +1,35 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { payloadFolders, withoutImporter } from "./desktop-payload.ts";
+import { buildDesktop, withoutImporter } from "./desktop-payload.ts";
 import { closureOf, repo, toRepoPath } from "./import-graph.ts";
 
-test("the packed app carries every file the desktop entry imports", () => {
-	const reached = [...closureOf(join(repo, "src/desktop/main.ts"))].map(
-		toRepoPath,
-	);
-	const missing = reached.filter(
-		(file) => !payloadFolders.some((folder) => file.startsWith(`${folder}/`)),
-	);
-	assert.ok(reached.length > 1, "The import walk found nothing past main.ts.");
-	assert.deepEqual(
-		missing,
-		[],
-		"Add these files' folders to payloadFolders in scripts/desktop-payload.ts.",
-	);
+test("desktop ships JavaScript, the sandbox preload, database migrations and the separate Claude hook", (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	buildDesktop(dir);
+	assert.throws(() => buildDesktop(dir));
+	const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+	assert.equal(manifest.main, "src/desktop/main.js");
+	for (const file of closureOf(join(repo, "src/desktop/main.ts"))) {
+		const emitted = toRepoPath(file).replace(/\.ts$/, ".js");
+		assert.ok(existsSync(join(dir, emitted)), emitted);
+	}
+	for (const file of [
+		"src/server/migrations/sqlite/001_initial.sql",
+		"src/server/migrations/postgres/001_initial.sql",
+		"src/desktop/preload.cjs",
+		"src/runtime/runners/confine-hook.ts",
+		"src/runtime/runners/confine.ts",
+		"packages/contract/src/permissions.ts",
+	]) {
+		assert.deepEqual(
+			readFileSync(join(dir, file)),
+			readFileSync(join(repo, file)),
+		);
+	}
 });
 
 test("the payload's lockfile keeps the server's packages and drops the page's", () => {
@@ -28,13 +40,4 @@ test("the payload's lockfile keeps the server's packages and drops the page's", 
 	assert.match(pruned, /^ {2}\.:$/m);
 	assert.match(pruned, /^ {2}packages\/contract:$/m);
 	assert.match(pruned, /^packages:$/m);
-});
-
-test("the packed app carries the sandbox preload script inside payloadFolders", () => {
-	const preloadPath = "src/desktop/preload.cjs";
-	assert.equal(existsSync(join(repo, preloadPath)), true);
-	assert.equal(
-		payloadFolders.some((folder) => preloadPath.startsWith(`${folder}/`)),
-		true,
-	);
 });
