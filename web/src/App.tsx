@@ -19,6 +19,7 @@ import {
 	onOutdated,
 	onSessionChanged,
 } from "./api.ts";
+import { desktopUpdateHint } from "./desktop-update.ts";
 import {
 	CopyDiagnosticsAction,
 	resetAccountDiagnostics,
@@ -147,6 +148,15 @@ export const App = () => {
 	const outdated = useSyncExternalStore(onOutdated, isOutdated);
 
 	if (outdated) {
+		const hint = desktopUpdateHint();
+		if (hint) {
+			return (
+				<AuthPage
+					title="需要更新 Pupa 桌面版"
+					lead={<p>当前版本已无法连接这台服务器。{hint}</p>}
+				/>
+			);
+		}
 		return (
 			<AuthPage
 				title="Pupa 已经更新"

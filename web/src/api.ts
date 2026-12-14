@@ -40,6 +40,7 @@ import {
 	type SyncMode,
 } from "@pupa/contract/workspaces.ts";
 import { z } from "zod";
+import { desktopUpdateHint } from "./desktop-update.ts";
 import {
 	buildHttpFault,
 	type ClientError,
@@ -733,7 +734,9 @@ const apiErrorText = {
 	stale_context:
 		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",
-	client_outdated: "Pupa 已经更新，请刷新页面。",
+	get client_outdated() {
+		return desktopUpdateHint() ?? "Pupa 已经更新，请刷新页面。";
+	},
 } satisfies Record<ApiErrorCode, string>;
 
 export const errorText = (error: ClientError): string => {
