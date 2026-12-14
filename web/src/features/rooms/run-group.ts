@@ -1,11 +1,5 @@
-import type { Message, RunFailure } from "@pupa/contract/events.ts";
-import type {
-	ArtifactId,
-	MachineId,
-	MemberId,
-	MessageId,
-	RunId,
-} from "@pupa/contract/ids.ts";
+import type { RunFailure } from "@pupa/contract/events.ts";
+import type { MemberId, MessageId, RunId } from "@pupa/contract/ids.ts";
 import {
 	emptyRoom,
 	type Run,
@@ -33,25 +27,9 @@ export type GroupedRun = {
 };
 
 export type FeedEntry =
-	| { kind: "joined"; seq: number; at: string; memberId: MemberId }
-	| {
-			kind: "message";
-			seq: number;
-			at: string;
-			message: Message;
-			continued: boolean;
-	  }
-	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] }
-	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
-	| {
-			kind: "recovery";
-			seq: number;
-			at: string;
-			machineId: MachineId;
-			machineName: string;
-			runIds: readonly RunId[];
-			cause: "timeout" | "revoked";
-	  };
+	| Exclude<TimelineItem, { kind: "message" | "run" }>
+	| (MessageItem & { continued: boolean })
+	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] };
 
 const groupWindowMs = 5 * 60_000;
 
@@ -369,12 +347,10 @@ export const feedEntries = (
 	for (const item of items) {
 		switch (item.kind) {
 			case "joined":
-				entries.push({
-					kind: "joined",
-					seq: item.seq,
-					at: item.at,
-					memberId: item.memberId,
-				});
+			case "recovery":
+			case "artifact":
+			case "acceptance":
+				entries.push(item);
 				previous = null;
 				break;
 			case "run": {
@@ -382,27 +358,6 @@ export const feedEntries = (
 				if (run !== undefined) emitGroup(run.triggerMessageId, item.seq);
 				break;
 			}
-			case "recovery":
-				entries.push({
-					kind: "recovery",
-					seq: item.seq,
-					at: item.at,
-					machineId: item.machineId,
-					machineName: item.machineName,
-					runIds: item.runIds,
-					cause: item.cause,
-				});
-				previous = null;
-				break;
-			case "artifact":
-				entries.push({
-					kind: "artifact",
-					seq: item.seq,
-					at: item.at,
-					artifactId: item.artifactId,
-				});
-				previous = null;
-				break;
 			case "message": {
 				if (replyIds.has(item.message.id)) break;
 				const continued =

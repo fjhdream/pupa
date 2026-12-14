@@ -6,7 +6,7 @@ import {
 	CursorModel,
 	defaultModel,
 	Handle,
-	handleFromName,
+	type Member,
 	modelsFor,
 	type RunnerKind,
 	runnerOrder,
@@ -50,6 +50,7 @@ import {
 	AddAgentPermissions,
 	type PermissionGate,
 } from "./AddAgentPermissions.tsx";
+import { agentHandle } from "./agent-handle.ts";
 import {
 	chooseHost,
 	type HostKey,
@@ -199,11 +200,13 @@ const NoPlacement = ({
 };
 
 export const AddAgentDialog = ({
+	members,
 	deliveryId,
 	canUseServer,
 	onOpenMachines,
 	onClose,
 }: {
+	members: readonly Member[];
 	deliveryId: DeliveryId;
 	canUseServer: boolean;
 	onOpenMachines: () => void;
@@ -227,7 +230,10 @@ export const AddAgentDialog = ({
 	const [syncMode, setSyncMode] = useState<SyncMode>("auto");
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
+	const [failure, setError] = useState<{
+		handle: string;
+		error: ClientError;
+	} | null>(null);
 	const [permissions, setPermissions] = useState<PermissionGate>({
 		runner: "claude-code",
 		blocked: false,
@@ -270,14 +276,18 @@ export const AddAgentDialog = ({
 		admission !== null && admission.kind !== "ready"
 			? blockedText({ ...admission, state: admission.kind })
 			: null;
-	const handle = typedHandle ?? handleFromName(name) ?? "";
-	const handleMalformed = handle !== "" && !Handle.safeParse(handle).success;
+	const handle = agentHandle(name, typedHandle, members);
+	const handleMalformed = !Handle.safeParse(handle).success;
+	const error = failure?.error ?? null;
 	const handleTaken = error !== null && isApiError(error, "handle_taken");
-	const handleProblem = handleTaken
-		? `@${handle} 已经被这个交付的成员占用了，换一个提及名。`
-		: handleMalformed
-			? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
-			: null;
+	const handleProblem =
+		handleTaken && failure?.handle === handle
+			? `@${handle} 已经被这个交付的成员占用了，换一个提及名。`
+			: !handle.trim()
+				? "请填写提及名。"
+				: handleMalformed
+					? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
+					: null;
 
 	const requestBody = () => {
 		if (
@@ -361,16 +371,35 @@ export const AddAgentDialog = ({
 			: null;
 	};
 
+	const disabledReason = () => {
+		if (!name.trim()) return "请填写名称。";
+		if (handleProblem) return "请检查提及名。";
+		if (host === null)
+			return machines.kind === "loading"
+				? "正在载入运行位置…"
+				: "暂无可用的运行位置。";
+		if (programHint !== null)
+			return admission?.kind === "checking"
+				? "请等待程序检查完成。"
+				: "请检查所选机器上的程序。";
+		if (permissions.runner !== runner) return "正在更新运行权限…";
+		if (permissions.permissions === null) return "请检查运行权限设置。";
+		if (permissions.blocked) return "请确认运行权限的风险。";
+		if (placement === null) return "请先同意在所选机器上运行命令。";
+		return null;
+	};
+	const reason = disabledReason();
+
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const body = requestBody();
-		if (body === null) return;
+		if (pending || reason !== null || body === null) return;
 		setPending(true);
 		setError(null);
 		const result = await api.addAgent(deliveryId, body);
 		setPending(false);
 		if (result.ok) onClose();
-		else setError(result.error);
+		else setError({ handle, error: result.error });
 	};
 
 	return (
@@ -379,20 +408,29 @@ export const AddAgentDialog = ({
 				<div className="add-agent-scroll">
 					<div className="field-row">
 						<label className="field">
-							<span className="field-label">名称</span>
+							<span className="field-label">
+								名称<span aria-hidden="true">（必填）</span>
+							</span>
 							<input
 								className="input"
 								value={name}
+								aria-invalid={!name.trim()}
+								aria-describedby={
+									!name.trim() && !pending ? `${id}-reason` : undefined
+								}
 								maxLength={60}
 								required
 								onChange={(event) => {
 									setName(event.target.value);
 									setNameEdited(true);
+									if (typedHandle === null) setError(null);
 								}}
 							/>
 						</label>
 						<label className="field">
-							<span className="field-label">提及名</span>
+							<span className="field-label">
+								提及名<span aria-hidden="true">（必填）</span>
+							</span>
 							<span className="input-affix">
 								<span className="input-prefix" aria-hidden="true">
 									@
@@ -419,7 +457,7 @@ export const AddAgentDialog = ({
 						id={`${id}-handle`}
 						className={handleProblem === null ? "field-hint" : "field-error"}
 					>
-						{handleProblem ?? `消息里写 @${handle || "提及名"} 即可交办`}
+						{handleProblem ?? `消息里写 @${handle} 即可交办。提及名可修改。`}
 					</p>
 					<fieldset className="field choices">
 						<legend className="field-label">程序</legend>
@@ -435,7 +473,10 @@ export const AddAgentDialog = ({
 									setThinking(initialThinking(option, nextModel));
 									setThinkingOpen(null);
 									setThinkingNotice(null);
-									if (!nameEdited) setName(defaultNames[option]);
+									if (!nameEdited) {
+										setName(defaultNames[option]);
+										if (typedHandle === null) setError(null);
+									}
 									if (option !== "claude-code" && picked === "server") {
 										setPicked(null);
 									}
@@ -659,6 +700,11 @@ export const AddAgentDialog = ({
 						{addErrorText(error)}
 					</p>
 				)}
+				{reason !== null && !pending && (
+					<p className="form-status" id={`${id}-reason`} role="status">
+						{reason}
+					</p>
+				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
 						取消
@@ -666,16 +712,8 @@ export const AddAgentDialog = ({
 					<button
 						type="submit"
 						className="button button-primary"
-						disabled={
-							name.trim() === "" ||
-							handle === "" ||
-							handleMalformed ||
-							placement === null ||
-							programHint !== null ||
-							permissions.blocked ||
-							permissions.runner !== runner ||
-							pending
-						}
+						disabled={pending || reason !== null}
+						aria-describedby={reason && !pending ? `${id}-reason` : undefined}
 					>
 						{pending ? "正在添加…" : "添加 Agent"}
 					</button>

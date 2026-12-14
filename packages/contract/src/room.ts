@@ -89,6 +89,14 @@ export type TimelineItem =
 	| { kind: "run"; seq: number; at: string; runId: RunId }
 	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
 	| {
+			kind: "acceptance";
+			seq: number;
+			at: string;
+			artifactId: ArtifactId;
+			acceptedBy: MemberId;
+			previousId: ArtifactId | null;
+	  }
+	| {
 			kind: "recovery";
 			seq: number;
 			at: string;
@@ -340,6 +348,18 @@ export const reduceRoom = (
 		case "artifact.accepted":
 			return {
 				...next,
+				items: [
+					...state.items,
+					{
+						kind: "acceptance",
+						seq,
+						at,
+						artifactId: event.artifactId,
+						acceptedBy: event.acceptedBy,
+						previousId:
+							state.acceptedArtifacts.get(event.lineageKey)?.artifactId ?? null,
+					},
+				],
 				acceptedArtifacts: new Map(state.acceptedArtifacts).set(
 					event.lineageKey,
 					{

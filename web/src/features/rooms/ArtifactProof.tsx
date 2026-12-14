@@ -1,5 +1,5 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import type { ArtifactId, DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import {
 	PureComponent,
@@ -12,13 +12,12 @@ import Markdown from "react-markdown";
 import { api, errorText } from "../../api.ts";
 import { formatBytes, fullTimestamp } from "../../format.ts";
 import {
-	CheckIcon,
 	ChevronIcon,
 	CrossIcon,
 	DocumentIcon,
 	DownloadIcon,
-	Spinner,
 } from "../../icons.tsx";
+import { AcceptButton } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
 import "./artifact-proof.css";
 
@@ -101,19 +100,22 @@ const PreviewBody = ({
 const Accept = ({
 	deliveryId,
 	artifact,
-}: Pick<Props, "deliveryId" | "artifact">) => {
-	const [status, setStatus] = useState<"idle" | "pending" | "done">("idle");
-	const pending = status === "pending";
+	state,
+}: Pick<Props, "deliveryId" | "artifact" | "state">) => {
+	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const accept = async () => {
+	const accept = async (
+		artifactId: ArtifactId,
+		expectedAcceptedArtifactId: ArtifactId | null,
+	) => {
 		setError(null);
-		setStatus("pending");
-		const result = await api.acceptArtifact(deliveryId, artifact.id);
-		setStatus(result.ok ? "done" : "idle");
+		setPending(true);
+		const result = await api.acceptArtifact(deliveryId, artifactId, {
+			expectedAcceptedArtifactId,
+		});
+		setPending(false);
 		if (!result.ok) setError(errorText(result.error));
 	};
-	if (status === "done")
-		return <span role="status">已采纳 v{artifact.version}</span>;
 	return (
 		<div className="proof-accept">
 			{error && (
@@ -121,15 +123,14 @@ const Accept = ({
 					{error}
 				</span>
 			)}
-			<button
+			<AcceptButton
 				className="button button-primary"
-				type="button"
-				onClick={accept}
+				artifact={artifact}
+				state={state}
+				pending={pending}
 				disabled={pending}
-			>
-				{pending ? <Spinner /> : <CheckIcon />}
-				{pending ? "采纳中…" : "采纳为终稿"}
-			</button>
+				onAccept={accept}
+			/>
 		</div>
 	);
 };
@@ -166,7 +167,10 @@ export const ArtifactProof = ({
 				event.key !== "Escape" ||
 				event.defaultPrevented ||
 				event.isComposing ||
-				document.querySelector("dialog[open]")
+				event.keyCode === 229 ||
+				document.querySelector(
+					'dialog[open], :popover-open, .member-rail, .app[data-nav="open"]',
+				)
 			)
 				return;
 			event.preventDefault();
@@ -263,7 +267,8 @@ export const ArtifactProof = ({
 				) : (
 					canAccept && (
 						<Accept
-							key={`${url}/${accepted?.artifactId ?? ""}`}
+							key={artifact.id}
+							state={state}
 							deliveryId={deliveryId}
 							artifact={artifact}
 						/>
@@ -278,6 +283,7 @@ export const ArtifactProof = ({
 			aria-label={label}
 			ref={dialog}
 			onCancel={(event) => {
+				if (event.target !== event.currentTarget) return;
 				event.preventDefault();
 				onClose();
 			}}

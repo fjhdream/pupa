@@ -197,3 +197,29 @@ dialog.artifact-proof {
 	justify-content: flex-end;
 	gap: 8px;
 }
+.proof-reference > bdi {
+	font: 0.9em var(--font-mono);
+	color: var(--text-muted);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.proof-change {
+	overflow-wrap: anywhere;
+}
+.proof-actions,
+.proof-change + .dialog-actions {
+	flex-wrap: wrap;
+}
+.artifact-row .artifact-actions {
+	max-width: 100%;
+}
+.button.proof-replace {
+	max-width: 100%;
+	height: auto;
+	min-height: 32px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.proof-accept .proof-replace {
+	min-height: 38px;
+}

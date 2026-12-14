@@ -1,5 +1,9 @@
 import type { DiagnosticFault } from "@pupa/contract/diagnostics/types.ts";
-import { ApiError, type ApiErrorCode } from "@pupa/contract/errors.ts";
+import {
+	ApiError,
+	type ApiErrorCode,
+	staleAcceptanceMessage,
+} from "@pupa/contract/errors.ts";
 import {
 	type ArtifactId,
 	type DeliveryId,
@@ -28,11 +32,16 @@ import {
 } from "@pupa/contract/route.ts";
 import {
 	contractHeader,
+	contractQuery,
 	contractVersion,
 	requestIdHeader,
 	traceIdHeader,
 } from "@pupa/contract/version.ts";
-import { type InviteToken, webApi } from "@pupa/contract/web-api.ts";
+import {
+	type AcceptArtifactRequest,
+	type InviteToken,
+	webApi,
+} from "@pupa/contract/web-api.ts";
 import {
 	artifactNameHeader,
 	artifactSummaryHeader,
@@ -608,6 +617,10 @@ const uploadArtifact = async (
 	);
 };
 
+// Native image and download requests can't set the API version header.
+const mediaUrl = (path: string) =>
+	`${path}?${contractQuery}=${contractVersion.web}`;
+
 export const api = {
 	session: () => call(webApi.session),
 	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
@@ -650,15 +663,17 @@ export const api = {
 		signal?: AbortSignal,
 	) => uploadArtifact(id, file, summary, signal),
 	artifactUrl: (id: DeliveryId, artifactId: ArtifactId) =>
-		fillPattern(webApi.downloadArtifact.pattern, { id, artifactId }),
+		mediaUrl(fillPattern(webApi.downloadArtifact.pattern, { id, artifactId })),
+	imageUrl: (id: DeliveryId, imageId: ImageId) =>
+		mediaUrl(fillPattern(webApi.image.pattern, { id, imageId })),
 	acceptArtifact: (
 		id: DeliveryId,
 		artifactId: ArtifactId,
-		body?: { note?: string },
+		body: AcceptArtifactRequest = {},
 	) =>
 		call(webApi.acceptArtifact, {
 			params: { id, artifactId },
-			body: body ?? {},
+			body,
 		}),
 	updateWorkspacePolicy: (
 		id: DeliveryId,
@@ -731,6 +746,7 @@ const apiErrorText = {
 		"所选本机挂载目录当前不可用，请检查该机器的 --mount 配置。",
 	forbidden_origin:
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
+	stale_acceptance: staleAcceptanceMessage,
 	stale_context:
 		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",

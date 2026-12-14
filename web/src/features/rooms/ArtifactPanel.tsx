@@ -8,6 +8,7 @@ import type {
 import { artifactLimits } from "@pupa/contract/workspaces.ts";
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { api, errorText } from "../../api.ts";
+import { Dialog } from "../../Dialog.tsx";
 import { formatBytes } from "../../format.ts";
 import {
 	CheckIcon,
@@ -98,6 +99,75 @@ export const ArtifactTimelineCard = ({
 	);
 };
 
+export const AcceptButton = ({
+	artifact,
+	state,
+	pending,
+	disabled,
+	className,
+	onAccept,
+}: {
+	artifact: RoomArtifactRecord;
+	state: RoomState;
+	pending: boolean;
+	disabled: boolean;
+	className: string;
+	onAccept: (
+		artifactId: ArtifactId,
+		expectedAcceptedArtifactId: ArtifactId | null,
+	) => void;
+}) => {
+	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
+	const current = accepted && state.artifacts.get(accepted.artifactId);
+	const [confirmation, setConfirmation] = useState<AcceptedArtifact | null>(
+		null,
+	);
+	if (accepted && !current) return <span role="status">无法核对当前终稿</span>;
+	return (
+		<>
+			<button
+				type="button"
+				className={current ? `${className} proof-replace` : className}
+				disabled={disabled}
+				onClick={() =>
+					accepted ? setConfirmation(accepted) : onAccept(artifact.id, null)
+				}
+			>
+				{pending ? <Spinner /> : <CheckIcon />}
+				{pending
+					? "采纳中…"
+					: current
+						? `改采纳 v${artifact.version}（当前终稿 v${current.version}）`
+						: "采纳为终稿"}
+			</button>
+			{current && confirmation === accepted && (
+				<Dialog title="改采纳为终稿？" onClose={() => setConfirmation(null)}>
+					<p className="proof-change">
+						<bdi>{artifact.name}</bdi> 的当前终稿为 v{current.version}
+						，确认改采纳 v{artifact.version} 为终稿？原版本仍可回看。
+					</p>
+					<form method="dialog" className="dialog-actions">
+						<button type="submit" className="button">
+							取消
+						</button>
+						<button
+							type="button"
+							className="button button-primary"
+							disabled={disabled}
+							onClick={(event) => {
+								event.currentTarget.closest("dialog")?.close();
+								onAccept(artifact.id, current.id);
+							}}
+						>
+							确认改采纳
+						</button>
+					</form>
+				</Dialog>
+			)}
+		</>
+	);
+};
+
 export const ArtifactPanel = ({
 	artifacts,
 	open,
@@ -162,10 +232,15 @@ export const ArtifactPanel = ({
 		setSummary("");
 	};
 
-	const accept = async (artifactId: ArtifactId) => {
+	const accept = async (
+		artifactId: ArtifactId,
+		expectedAcceptedArtifactId: ArtifactId | null,
+	) => {
 		setAcceptingId(artifactId);
 		setError(null);
-		const result = await api.acceptArtifact(deliveryId, artifactId);
+		const result = await api.acceptArtifact(deliveryId, artifactId, {
+			expectedAcceptedArtifactId,
+		});
 		setAcceptingId(null);
 		if (!result.ok) setError(errorText(result.error));
 	};
@@ -310,15 +385,14 @@ export const ArtifactPanel = ({
 												下载
 											</a>
 											{!isAccepted && canAccept && (
-												<button
-													type="button"
+												<AcceptButton
 													className="button button-small"
+													artifact={artifact}
+													state={state}
+													pending={accepting}
 													disabled={acceptingId !== null}
-													onClick={() => void accept(artifact.id)}
-												>
-													{accepting ? <Spinner /> : <CheckIcon />}
-													{accepting ? "采纳中…" : "采纳为终稿"}
-												</button>
+													onAccept={accept}
+												/>
 											)}
 										</div>
 									</li>

@@ -5,6 +5,7 @@ import {
 	type ImageId,
 	type MemberId,
 	newId,
+	type UserId,
 } from "@pupa/contract/ids.ts";
 import {
 	cleanImageName,
@@ -34,14 +35,7 @@ import {
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import {
-	AlertIcon,
-	CrossIcon,
-	ImageIcon,
-	RetryIcon,
-	SendIcon,
-	Spinner,
-} from "../../icons.tsx";
+import { AlertIcon, ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
 import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
 import {
@@ -110,19 +104,21 @@ type DraftImage = {
 } & (
 	| { status: "uploading"; file: File; abort: AbortController }
 	| { status: "ready"; image: MessageImage }
-	| { status: "failed"; file: File }
+	| { status: "failed"; file: File; reason: string }
 );
 
 const filesOf = (data: DataTransfer | null) =>
 	[...(data?.files ?? [])].filter((file) => file.size >= 0);
 
 export const Composer = ({
+	userId,
 	deliveryId,
 	selfId,
 	members,
 	blocked,
 	onSent,
 }: {
+	userId: UserId;
 	deliveryId: DeliveryId;
 	selfId: MemberId | undefined;
 	members: readonly Member[];
@@ -136,7 +132,7 @@ export const Composer = ({
 	const drafts = useRef<DraftImage[]>([]);
 	const dragDepth = useRef(0);
 	const [text, setText] = useState(() =>
-		readComposerDraft(sessionStorage, deliveryId),
+		readComposerDraft(sessionStorage, userId, deliveryId),
 	);
 	const [caret, setCaret] = useState(0);
 	const [focused, setFocused] = useState(false);
@@ -211,7 +207,7 @@ export const Composer = ({
 	const active = open[activeIndex];
 	const ready = draft.filter((item) => item.status === "ready");
 	const uploading = draft.some((item) => item.status === "uploading");
-	const failed = draft.some((item) => item.status === "failed");
+	const failure = draft.find((item) => item.status === "failed");
 	const block =
 		ready.length > 0
 			? previewImageMentionBlock(text, members, blocked)
@@ -220,18 +216,25 @@ export const Composer = ({
 		text,
 		ready: ready.length,
 		uploading,
-		failed,
+		failed: failure !== undefined,
 		sending,
 		blocked: block !== null,
 	});
 
 	useEffect(() => {
 		field.current?.focus();
+		return () => {
+			for (const item of drafts.current) {
+				if (item.status === "uploading") item.abort.abort();
+				URL.revokeObjectURL(item.url);
+			}
+			drafts.current = [];
+		};
 	}, []);
 
 	useEffect(() => {
-		writeComposerDraft(sessionStorage, deliveryId, text);
-	}, [deliveryId, text]);
+		writeComposerDraft(sessionStorage, userId, deliveryId, text);
+	}, [userId, deliveryId, text]);
 
 	useLayoutEffect(() => {
 		const element = field.current;
@@ -261,7 +264,6 @@ export const Composer = ({
 				result.error.message !== ""
 					? result.error.message
 					: imageSentences.failed(item.name);
-			setAttachmentError(sentence);
 			replace(
 				drafts.current.map((existing) =>
 					existing.key === item.key
@@ -270,6 +272,7 @@ export const Composer = ({
 								name: item.name,
 								url: item.url,
 								status: "failed",
+								reason: sentence,
 								file: item.file,
 							}
 						: existing,
@@ -456,14 +459,10 @@ export const Composer = ({
 	const draggingFiles = (event: DragEvent) =>
 		event.dataTransfer.types.includes("Files");
 
-	const blockedOrFailed =
-		error !== null || block !== null || attachmentError !== null;
 	const status =
 		error !== null
 			? `没有发出去：${errorText(error)}`
-			: block !== null
-				? block
-				: attachmentError;
+			: (block ?? attachmentError ?? failure?.reason ?? null);
 
 	return (
 		<div className="composer-frame">
@@ -573,45 +572,46 @@ export const Composer = ({
 								<div className="thumb-wrap" key={item.key}>
 									<figure className="thumb" data-status={item.status}>
 										<img src={item.url} alt={item.name} />
-										{item.status === "failed" && (
-											<button
-												type="button"
-												className="thumb-action thumb-retry"
-												aria-label="再试一次"
-												title="再试一次"
-												disabled={sending}
-												onClick={() => retry(item)}
-											>
-												<RetryIcon />
-											</button>
-										)}
-										<button
-											type="button"
-											className="thumb-action thumb-remove"
-											aria-label="去掉这张图片"
-											title="去掉这张图片"
-											disabled={sending}
-											onClick={() => removeDraft(item)}
-										>
-											<CrossIcon />
-										</button>
 									</figure>
-									{item.status === "uploading" && (
-										<span className="thumb-status">
+									<div className="thumb-status">
+										{item.status === "ready" && (
+											<span className="thumb-name" title={item.name}>
+												{item.name}
+											</span>
+										)}
+										{item.status === "uploading" && (
 											<span className="st" data-tone="busy">
 												<ImageIcon />
-												<span>上传中</span>
+												上传中
 											</span>
-										</span>
-									)}
-									{item.status === "failed" && (
-										<span className="thumb-status">
-											<span className="st" data-tone="bad">
-												<AlertIcon />
-												<span>失败</span>
-											</span>
-										</span>
-									)}
+										)}
+										{item.status === "failed" && (
+											<>
+												<span className="st" data-tone="bad">
+													<AlertIcon />
+													上传失败
+												</span>
+												<button
+													type="button"
+													className="thumb-action thumb-retry"
+													aria-label={`重试上传「${item.name}」`}
+													disabled={sending}
+													onClick={() => retry(item)}
+												>
+													重试上传
+												</button>
+											</>
+										)}
+									</div>
+									<button
+										type="button"
+										className="thumb-action thumb-remove"
+										aria-label={`移除图片「${item.name}」`}
+										disabled={sending}
+										onClick={() => removeDraft(item)}
+									>
+										移除
+									</button>
 								</div>
 							))}
 						</div>
@@ -696,14 +696,14 @@ export const Composer = ({
 				</div>
 				<p
 					id={`${menuId}-status`}
-					className={blockedOrFailed ? "composer-error" : "composer-hint"}
+					className={status !== null ? "composer-error" : "composer-hint"}
 				>
-					{blockedOrFailed ? (
+					{status !== null ? (
 						<>
 							<span role="alert">{status}</span>
 							<CopyDiagnosticsAction
 								clientError={error}
-								uiMessageShown={status ?? undefined}
+								uiMessageShown={status}
 							/>
 						</>
 					) : (

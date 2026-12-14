@@ -1,8 +1,16 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
-import { paths } from "@pupa/contract/web-api.ts";
-import { useEffect, useId, useRef, useState } from "react";
+import { type MouseEvent, useId, useState } from "react";
+import { api } from "../../api.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
+
+const showImage = (dialog: HTMLDialogElement | null) => {
+	dialog?.showModal();
+};
+
+const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+	event.currentTarget.closest("dialog")?.close();
+};
 
 export const MessageImages = ({
 	deliveryId,
@@ -12,19 +20,8 @@ export const MessageImages = ({
 	images: readonly MessageImage[];
 }) => {
 	const titleId = useId();
-	const close = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState<number | null>(null);
 	const current = open === null ? undefined : images[open];
-
-	useEffect(() => {
-		if (open === null) return;
-		close.current?.focus();
-		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setOpen(null);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open]);
 
 	if (images.length === 0) return null;
 	return (
@@ -35,37 +32,36 @@ export const MessageImages = ({
 						key={image.id}
 						type="button"
 						className="msg-thumb"
-						onClick={() => setOpen(index)}
+						onClick={(event) => {
+							event.currentTarget.focus({ preventScroll: true });
+							setOpen(index);
+						}}
 					>
-						<img src={paths.image(deliveryId, image.id)} alt={image.name} />
+						<img src={api.imageUrl(deliveryId, image.id)} alt={image.name} />
 					</button>
 				))}
 			</div>
 			{current !== undefined && open !== null && (
-				<div
+				<dialog
+					ref={showImage}
 					className="lightbox"
-					role="dialog"
-					aria-modal="true"
 					aria-labelledby={titleId}
+					onClose={() => setOpen(null)}
 				>
-					<button
-						type="button"
-						className="lightbox-backdrop"
-						aria-label="关闭"
-						onClick={() => setOpen(null)}
-					/>
 					<div className="lightbox-frame">
-						<img src={paths.image(deliveryId, current.id)} alt={current.name} />
+						<img
+							src={api.imageUrl(deliveryId, current.id)}
+							alt={current.name}
+						/>
 						<p id={titleId} className="lightbox-cap">
 							{current.name}
 						</p>
 						<button
-							ref={close}
 							type="button"
 							className="icon-button lightbox-close"
 							aria-label="关闭"
 							title="关闭"
-							onClick={() => setOpen(null)}
+							onClick={closeImage}
 						>
 							<CrossIcon />
 						</button>
@@ -94,7 +90,15 @@ export const MessageImages = ({
 							</>
 						)}
 					</div>
-				</div>
+					<button
+						type="button"
+						tabIndex={-1}
+						className="lightbox-backdrop"
+						aria-hidden="true"
+						aria-label="关闭"
+						onClick={closeImage}
+					/>
+				</dialog>
 			)}
 		</>
 	);

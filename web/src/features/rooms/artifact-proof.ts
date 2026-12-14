@@ -3,11 +3,48 @@ import type { Options } from "react-markdown";
 const textLimit = 128 * 1024;
 const markdownLimit = 32 * 1024;
 
+// Render destinations as text before Markdown normalizes paths into encoded URLs.
+type Handlers = NonNullable<
+	NonNullable<Options["remarkRehypeOptions"]>["handlers"]
+>;
+// Conversion state is unique to each render, even when options are shared.
+const destinationLengths = new WeakMap<object, number>();
+const staticReference: Handlers["link"] = (state, node) => {
+	const image = node.type === "image" || node.type === "imageReference";
+	const url =
+		node.url ?? state.definitionById.get(node.identifier.toUpperCase())?.url;
+	const total = (destinationLengths.get(state) ?? 0) + (url?.length ?? 0);
+	if (total > markdownLimit) throw new RangeError("引用地址总长度超限");
+	destinationLengths.set(state, total);
+	return {
+		type: "element",
+		tagName: "span",
+		properties: { className: ["proof-reference"] },
+		children: [
+			{ type: "text", value: image ? "〔图片〕" : "〔链接〕" },
+			...(image
+				? [{ type: "text" as const, value: node.alt ?? "" }]
+				: state.all(node)),
+			{ type: "text", value: " " },
+			{
+				type: "element",
+				tagName: "bdi",
+				properties: { dir: "ltr" },
+				children: [{ type: "text", value: url || "（空地址）" }],
+			},
+		],
+	};
+};
+
 export const proofMarkdown: Options = {
 	urlTransform: () => null,
-	components: {
-		a: ({ children }) => children,
-		img: ({ alt }) => alt,
+	remarkRehypeOptions: {
+		handlers: {
+			link: staticReference,
+			linkReference: staticReference,
+			image: staticReference,
+			imageReference: staticReference,
+		},
 	},
 };
 

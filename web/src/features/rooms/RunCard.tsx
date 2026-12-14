@@ -15,6 +15,7 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	CrossIcon,
+	DotIcon,
 	EyeIcon,
 	RefreshIcon,
 	RepeatIcon,
@@ -84,7 +85,7 @@ const toolStateLabel = {
 const ToolStateIcon = ({ state }: { state: ToolState }) => {
 	switch (state) {
 		case "running":
-			return <Spinner />;
+			return <DotIcon />;
 		case "succeeded":
 			return <CheckIcon />;
 		case "failed":
@@ -111,9 +112,14 @@ const Step = ({ step }: { step: StepView }) => {
 				<li className="step" data-kind="tool" data-state={step.state}>
 					<span className="step-icon" title={toolStateLabel[step.state]}>
 						<ToolStateIcon state={step.state} />
-						<span className="sr-only">{toolStateLabel[step.state]}</span>
+						{step.state !== "running" && (
+							<span className="sr-only">{toolStateLabel[step.state]}</span>
+						)}
 					</span>
 					<span className="step-tool">{step.tool}</span>
+					{step.state === "running" && (
+						<span className="step-progress">{toolStateLabel[step.state]}</span>
+					)}
 					<span className="step-summary" title={step.summary}>
 						{step.summary}
 					</span>
@@ -126,15 +132,25 @@ const Step = ({ step }: { step: StepView }) => {
 	}
 };
 
-const StatusIcon = ({ state }: { state: RunState }) => {
+const StatusIcon = ({
+	state,
+	animate = false,
+}: {
+	state: RunState;
+	animate?: boolean;
+}) => {
 	switch (state) {
 		case "queued":
 		case "waiting":
-			return <span className="pulse" aria-hidden="true" />;
+			return animate ? (
+				<span className="pulse" aria-hidden="true" />
+			) : (
+				<DotIcon />
+			);
 		case "running":
 		case "recovering":
 		case "resumed":
-			return <Spinner />;
+			return animate ? <Spinner /> : <DotIcon />;
 		case "succeeded":
 			return <CheckIcon />;
 		case "failed":
@@ -701,7 +717,7 @@ export const RunGroup = memo(
 							onClick={() => setOverride(!expanded)}
 						>
 							<span className="run-icon">
-								<StatusIcon state={appearance.icon} />
+								<StatusIcon state={appearance.icon} animate />
 							</span>
 							<span className="run-title">{title}</span>
 							<span className="run-chevron">

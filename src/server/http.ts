@@ -2,9 +2,10 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
-import type {
-	ApiError,
-	ApiErrorCode,
+import {
+	type ApiError,
+	type ApiErrorCode,
+	staleAcceptanceMessage,
 } from "../../packages/contract/src/errors.ts";
 import type { AnyRoute } from "../../packages/contract/src/route.ts";
 import {
@@ -264,6 +265,8 @@ export const refuse = (c: Context, rejection: Rejection) => {
 			return notFound(c);
 		case "workspace_not_found":
 			return notFound(c);
+		case "stale_acceptance":
+			return fail(c, 409, "stale_acceptance", staleAcceptanceMessage);
 		case "acceptance_forbidden":
 			return fail(
 				c,

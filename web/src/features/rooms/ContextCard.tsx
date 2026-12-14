@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { api, errorText } from "../../api.ts";
+import { usePanelEscape } from "../../Dialog.tsx";
 import {
 	BanIcon,
 	ChatIcon,
@@ -55,11 +56,6 @@ const conflicted =
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const safariCompositionKeyCode = 229;
-
-const isComposingKey = (event: KeyboardEvent) =>
-	event.isComposing || event.keyCode === safariCompositionKeyCode;
-
 export const ContextCard = ({
 	deliveryId,
 	context,
@@ -77,11 +73,7 @@ export const ContextCard = ({
 	const rows = useRef(0);
 	const toggleRef = useRef<HTMLButtonElement>(null);
 	const focusFieldRef = useRef<HTMLTextAreaElement>(null);
-	const editorKind = useRef(editor.kind);
-	const savingRef = useRef(saving);
 	const panelId = useId();
-	editorKind.current = editor.kind;
-	savingRef.current = saving;
 	const nextRow = (value = ""): Row => {
 		rows.current += 1;
 		return { id: `row-${rows.current}`, value };
@@ -135,32 +127,11 @@ export const ContextCard = ({
 		if (open && editor.kind === "focus") focusFieldRef.current?.focus();
 	}, [open, editor.kind]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (isComposingKey(event)) return;
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (savingRef.current) return;
-			if (
-				document.querySelector("dialog[open], :popover-open, .member-rail") !==
-				null
-			) {
-				return;
-			}
-			event.preventDefault();
-			if (editorKind.current !== "closed") {
-				setEditor({ kind: "closed" });
-				setError(null);
-				toggleRef.current?.focus();
-				return;
-			}
-			setOpen(false);
-			setError(null);
-			toggleRef.current?.focus();
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [open, setOpen]);
+	usePanelEscape(open && !saving, "agreement", () => {
+		if (editor.kind === "closed") setOpen(false);
+		closeEditor();
+		toggleRef.current?.focus();
+	});
 
 	const save = async (
 		patches: ContextPatch[],

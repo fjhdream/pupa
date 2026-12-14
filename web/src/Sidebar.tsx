@@ -16,6 +16,7 @@ import {
 import { Avatar } from "./Avatar.tsx";
 import { type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
+import { usePanelEscape } from "./Dialog.tsx";
 import {
 	CopyDiagnosticsAction,
 	useHasSilentAlert,
@@ -61,6 +62,61 @@ const opensElsewhere = (event: MouseEvent) =>
 
 const hideMenu = (menu: HTMLElement | null) => {
 	if (menu?.matches(":popover-open")) menu.hidePopover();
+};
+
+export const useNavDrawer = () => {
+	const [open, setOpen] = useState(false);
+	const wasOpen = useRef(false);
+	usePanelEscape(open, "nav", () => setOpen(false));
+
+	useLayoutEffect(() => {
+		const narrow = window.matchMedia("(max-width: 760px)");
+		const resize = () => {
+			hideMenu(document.querySelector(".sidebar :popover-open"));
+			setOpen(false);
+		};
+		narrow.addEventListener("change", resize);
+		return () => narrow.removeEventListener("change", resize);
+	}, []);
+
+	useLayoutEffect(() => {
+		const restore = wasOpen.current;
+		wasOpen.current = open;
+		if (!open) {
+			if (restore) {
+				hideMenu(document.querySelector(".sidebar :popover-open"));
+				document.querySelector<HTMLElement>(".nav-toggle")?.focus();
+			}
+			return;
+		}
+		const first = document.querySelector<HTMLElement>(".nav-close");
+		const account = document.querySelector<HTMLElement>(".account-trigger");
+		if (!first || !account) return;
+		first.focus();
+		const wrap = (event: KeyboardEvent) => {
+			if (
+				event.key !== "Tab" ||
+				event.defaultPrevented ||
+				document.querySelector("dialog[open]")
+			)
+				return;
+			const actions = document.querySelectorAll<HTMLElement>(
+				".account-menu:popover-open button:enabled",
+			);
+			const last = actions[actions.length - 1] ?? account;
+			if (
+				document.activeElement === (event.shiftKey ? first : last) ||
+				document.activeElement === document.body
+			) {
+				event.preventDefault();
+				(event.shiftKey ? last : first).focus();
+			}
+		};
+		document.addEventListener("keydown", wrap);
+		return () => document.removeEventListener("keydown", wrap);
+	}, [open]);
+
+	return [open, setOpen] as const;
 };
 
 const themeLabels: Record<ThemeChoice, string> = {
@@ -435,6 +491,7 @@ const DeliveryLinks = ({
 };
 
 export const Sidebar = ({
+	navOpen,
 	me,
 	statuses,
 	canListAccounts,
@@ -449,6 +506,7 @@ export const Sidebar = ({
 	onCloseNav,
 	onSignOut,
 }: {
+	navOpen: boolean;
 	me: User;
 	statuses: ReadonlyMap<DeliveryId, Review>;
 	canListAccounts: boolean;
@@ -463,7 +521,14 @@ export const Sidebar = ({
 	onCloseNav: () => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => (
-	<aside className="sidebar">
+	<aside
+		className="sidebar"
+		{...(navOpen && {
+			role: "dialog",
+			"aria-modal": true,
+			"aria-label": "交付列表",
+		})}
+	>
 		<div className="brand">
 			<BrandMark />
 			<button

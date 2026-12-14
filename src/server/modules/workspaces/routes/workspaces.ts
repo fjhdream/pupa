@@ -250,7 +250,7 @@ export const workspaceRoutes = (
 						room.state(),
 						member,
 						artifactId.data,
-						body.note,
+						body,
 					);
 					if (!decision.ok) return decision;
 					await room.append(decision.events);

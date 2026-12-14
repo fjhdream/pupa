@@ -32,12 +32,14 @@ export const RoomView = ({
 	caller,
 	delivery,
 	onReview,
+	onReconnect,
 	onOpenNav,
 	onOpenMachines,
 }: {
 	me: User;
 	caller: Caller;
 	delivery: Delivery;
+	onReconnect: () => void;
 	onReview: (id: Delivery["id"], status: Review) => void;
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
@@ -65,6 +67,12 @@ export const RoomView = ({
 		stalledSinceMs,
 		lastTraceId,
 	} = useRoomFeed(delivery.id);
+	const previousConnection = useRef(connection);
+	useEffect(() => {
+		if (previousConnection.current === "reconnecting" && connection === "live")
+			onReconnect();
+		previousConnection.current = connection;
+	}, [connection, onReconnect]);
 	const blocked = useBlockedAgents(delivery.id);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
@@ -281,6 +289,8 @@ export const RoomView = ({
 							blocked={blocked}
 						/>
 						<Composer
+							key={`${me.id}:${delivery.id}`}
+							userId={me.id}
 							deliveryId={delivery.id}
 							selfId={self?.id}
 							members={state.members}
@@ -314,6 +324,7 @@ export const RoomView = ({
 			)}
 			{dialog === "add-agent" && (
 				<AddAgentDialog
+					members={state.members}
 					deliveryId={delivery.id}
 					canUseServer={offers.serverAgents && mayRunServerAgents}
 					onOpenMachines={onOpenMachines}
