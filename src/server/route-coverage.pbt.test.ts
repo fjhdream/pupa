@@ -339,6 +339,7 @@ const localServedWebRoutes = new Set<keyof typeof webApi>([
 	"completeImageUpload",
 	"image",
 	"deleteImage",
+	"promoteImage",
 	"uploadArtifact",
 	"downloadArtifact",
 	"acceptArtifact",

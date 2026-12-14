@@ -20,6 +20,7 @@ import {
 	sep,
 } from "node:path";
 import { z } from "zod";
+import { isChatAssetInboxPath } from "../../packages/contract/src/delivery-plan.ts";
 import {
 	type ArtifactId,
 	newId,
@@ -971,7 +972,7 @@ export const stageRoomArtifacts = async ({
 	// reject loudly.
 	let removed = 0;
 	for (const existing of listRelativeFiles(executionWs.inboxPath)) {
-		if (desiredPaths.has(existing)) continue;
+		if (desiredPaths.has(existing) || isChatAssetInboxPath(existing)) continue;
 		const abs = resolve(executionWs.inboxPath, existing);
 		if (!withinStrict(resolve(executionWs.inboxPath), abs)) continue;
 		try {

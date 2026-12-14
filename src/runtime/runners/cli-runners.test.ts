@@ -14,6 +14,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { imageSentences } from "../../../packages/contract/src/images.ts";
 import {
 	defaultClaudePermissions,
 	defaultCodexPermissions,
@@ -23,6 +25,7 @@ import {
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { executionWorkspace } from "../workspace.ts";
+import type { AcpSpawn, AcpTransport } from "./acp.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
@@ -1696,6 +1699,296 @@ test("images are passed as original bytes, and a text-only run keeps its argumen
 		assert.deepEqual(cursor.seen.args.slice(-2), ["--image", path]);
 		assert.equal(cursor.seen.args.includes("-"), false);
 		assert.equal(cursor.seen.input.includes(path), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("claude sends native PDF and plain-text document blocks and rejects audio/video", async () => {
+	const root = workspace();
+	const pdfPath = join(root, "spec.pdf");
+	const mdPath = join(root, "notes.md");
+	const pdfBytes = Buffer.from("%PDF-1.7\nhello");
+	writeFileSync(pdfPath, pdfBytes);
+	writeFileSync(mdPath, "# Notes\nLine 2", "utf8");
+	const claude = scripted([finished]);
+	try {
+		await createClaudeCodeRunner(isolation, { run: claude.run })(
+			{
+				...request("claude-sonnet-5-5"),
+				workspace: ws(root),
+				systemPrompt: "",
+				images: [
+					{ path: pdfPath, mediaType: "application/pdf", name: "spec.pdf" },
+					{ path: mdPath, mediaType: "text/markdown", name: "notes.md" },
+				],
+			},
+			() => {},
+		);
+		const line = JSON.parse(claude.seen.input.trim()) as {
+			message: { content: Record<string, unknown>[] };
+		};
+		assert.deepEqual(line.message.content[1], {
+			type: "document",
+			title: "spec.pdf",
+			source: {
+				type: "base64",
+				media_type: "application/pdf",
+				data: pdfBytes.toString("base64"),
+			},
+		});
+		assert.deepEqual(line.message.content[2], {
+			type: "document",
+			title: "notes.md",
+			source: {
+				type: "text",
+				media_type: "text/plain",
+				data: "# Notes\nLine 2",
+			},
+		});
+
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run: claude.run })(
+				{
+					...request("claude-sonnet-5-5"),
+					workspace: ws(root),
+					images: [
+						{ path: pdfPath, mediaType: "audio/mpeg", name: "song.mp3" },
+					],
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(
+					error.failure.detail,
+					imageSentences.modality("Claude Code", "audio"),
+				);
+				return true;
+			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("codex rejects non-image attachments defensively", async () => {
+	let ran = false;
+	const run: CommandRun = async () => {
+		ran = true;
+		return { code: 0, stderr: "" };
+	};
+	await assert.rejects(
+		createCodexRunner({ run })(
+			{
+				...request("gpt-6.2-sol"),
+				images: [
+					{
+						path: "/tmp/doc.pdf",
+						mediaType: "application/pdf",
+						name: "doc.pdf",
+					},
+				],
+			},
+			() => {},
+		),
+		(error: unknown) => {
+			assert.ok(error instanceof RunnerFailedError);
+			assert.equal(
+				error.failure.detail,
+				imageSentences.modality("Codex", "pdf"),
+			);
+			return true;
+		},
+	);
+	assert.equal(ran, false);
+});
+
+test("grok routes PDF and text attachments through ACP with GROK_SANDBOX=workspace or unset when disabled", async () => {
+	const root = workspace();
+	const pdfPath = join(root, "report.pdf");
+	const csvPath = join(root, "data.csv");
+	writeFileSync(pdfPath, Buffer.from("%PDF-1.4"));
+	writeFileSync(csvPath, "a,b\n1,2\n", "utf8");
+	const calls: {
+		args: readonly string[];
+		env?: NodeJS.ProcessEnv;
+		prompt?: unknown;
+	}[] = [];
+	const acpSpawn: AcpSpawn = ({ args, env }) => {
+		const record: {
+			args: readonly string[];
+			env?: NodeJS.ProcessEnv;
+			prompt?: unknown;
+		} = { args, env };
+		calls.push(record);
+		let onMsg: ((msg: unknown) => void) | undefined;
+		const transport: AcpTransport = {
+			send: (message) => {
+				queueMicrotask(() => {
+					if (message.method === "initialize") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { protocolVersion: 1 },
+						});
+					} else if (message.method === "session/new") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { sessionId: "grok-1" },
+						});
+					} else if (message.method === "session/prompt") {
+						record.prompt = (message.params as { prompt?: unknown }).prompt;
+						onMsg?.({
+							jsonrpc: "2.0",
+							method: "session/update",
+							params: {
+								sessionId: "grok-1",
+								update: {
+									sessionUpdate: "agent_message_chunk",
+									content: { type: "text", text: "Read PDF and CSV." },
+								},
+							},
+						});
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { stopReason: "end_turn" },
+						});
+					}
+				});
+			},
+			onMessage: (handler) => {
+				onMsg = handler;
+			},
+			onExit: () => {},
+			close: () => {},
+		};
+		return transport;
+	};
+	try {
+		const reply = await createCursorRunner({ acpSpawn })(
+			{
+				...request("grok-4.7"),
+				workspace: ws(root),
+				images: [
+					{ path: pdfPath, mediaType: "application/pdf", name: "report.pdf" },
+					{ path: csvPath, mediaType: "text/csv", name: "data.csv" },
+				],
+			},
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "Read PDF and CSV." });
+		assert.deepEqual(calls[0]?.args, [
+			"agent",
+			"--no-leader",
+			"--model",
+			"grok-4.7",
+			"stdio",
+		]);
+		assert.equal(calls[0]?.env?.GROK_SANDBOX, "workspace");
+
+		await createCursorRunner({
+			acpSpawn,
+			env: { GROK_SANDBOX: "workspace" },
+		})(
+			{
+				...request("grok-4.6"),
+				workspace: ws(root),
+				permissions: runPermissions({
+					runner: "cursor",
+					permissions: { sandbox: "disabled", force: true },
+				}),
+				images: [{ path: csvPath, mediaType: "text/csv", name: "data.csv" }],
+			},
+			() => {},
+		);
+		assert.deepEqual(calls[1]?.args, [
+			"agent",
+			"--no-leader",
+			"--model",
+			"grok-4.6",
+			"--always-approve",
+			"stdio",
+		]);
+		assert.equal(calls[1]?.env?.GROK_SANDBOX, undefined);
+
+		await assert.rejects(
+			createCursorRunner({ acpSpawn })(
+				{
+					...request("grok-4.7"),
+					workspace: ws(root),
+					images: [{ path: pdfPath, mediaType: "video/mp4", name: "clip.mp4" }],
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(
+					error.failure.detail,
+					imageSentences.modality("Grok CLI", "video"),
+				);
+				return true;
+			},
+		);
+
+		// Grok native-link PDF uses ACP resource_link pointing to file:// URI with zero base64
+		const linkedReply = await createCursorRunner({ acpSpawn })(
+			{
+				...request("grok-4.7"),
+				workspace: ws(root),
+				images: [
+					{
+						path: pdfPath,
+						mediaType: "application/pdf",
+						name: "spec.pdf",
+						bytes: 15 * 1024 * 1024,
+						delivery: "native-link",
+					},
+				],
+			},
+			() => {},
+		);
+		assert.deepEqual(linkedReply, { reply: "Read PDF and CSV." });
+		const linkPrompt = calls[2]?.prompt as unknown[] | undefined;
+		assert.deepEqual(linkPrompt?.[1], {
+			type: "resource_link",
+			uri: pathToFileURL(pdfPath).href,
+			name: "spec.pdf",
+			mimeType: "application/pdf",
+		});
+
+		// Claude Code defensively enforces its 10 MiB native PDF inline cap
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, {
+				run: async () => {
+					throw new Error("should not run");
+				},
+			})(
+				{
+					...request("claude-sonnet-5-5"),
+					workspace: ws(root),
+					images: [
+						{
+							path: pdfPath,
+							mediaType: "application/pdf",
+							name: "too-big.pdf",
+							bytes: 15 * 1024 * 1024,
+						},
+					],
+				},
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(
+					error.failure.detail,
+					imageSentences.overRunnerCap("Claude Code", "pdf", 10 * 1024 * 1024),
+				);
+				return true;
+			},
+		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

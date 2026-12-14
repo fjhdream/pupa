@@ -29,7 +29,13 @@ import {
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "./ids.ts";
-import { ImageMediaType, imageLimits, MessageImage } from "./images.ts";
+import {
+	AttachmentMediaType,
+	attachmentLimits,
+	imageLimits,
+	MessageImage,
+	maxBytesForMediaType,
+} from "./images.ts";
 import { Capability, OrgName, OrgRole } from "./orgs.ts";
 import {
 	AntigravityPermissions,
@@ -273,6 +279,7 @@ export const PostMessageRequest = z
 	.object({
 		body: z.string().trim().max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
+		reusedImages: z.array(ImageId).max(imageLimits.maxCount).optional(),
 		// Present only when this assignment changes that agent's saved value.
 		// Absent entries keep the agent's saved thinking, or the verified
 		// official default, on the queued run. It does not change the agent.
@@ -291,7 +298,14 @@ export const PostMessageRequest = z
 		sync: MessageSyncOverride.optional(),
 	})
 	.refine(
-		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
+		(message) =>
+			(message.images?.length ?? 0) + (message.reusedImages?.length ?? 0) <=
+			imageLimits.maxCount,
+	)
+	.refine(
+		(message) =>
+			message.body.length > 0 ||
+			(message.images?.length ?? 0) + (message.reusedImages?.length ?? 0) > 0,
 	);
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
 // Since web 2.3, events?history=paged starts with a named history event
@@ -338,6 +352,14 @@ export type UploadedImage = z.infer<typeof UploadedImage>;
 export const UploadedArtifact = z.object({ artifact: RoomArtifact });
 export type UploadedArtifact = z.infer<typeof UploadedArtifact>;
 
+export const PromoteImageRequest = z
+	.object({
+		name: z.string().trim().min(1).max(160).optional(),
+		summary: z.string().trim().max(400).optional(),
+	})
+	.default({});
+export type PromoteImageRequest = z.infer<typeof PromoteImageRequest>;
+
 export const AcceptArtifactRequest = z.object({
 	expectedAcceptedArtifactId: ArtifactId.nullable().optional(),
 	note: z.string().trim().max(400).optional(),
@@ -378,11 +400,13 @@ export const WorkspaceSyncResponse = z.object({
 });
 export type WorkspaceSyncResponse = z.infer<typeof WorkspaceSyncResponse>;
 
-export const CreateImageUploadRequest = z.object({
-	name: z.string().min(1).max(200),
-	mediaType: ImageMediaType,
-	bytes: z.number().int().positive().max(imageLimits.maxBytes),
-});
+export const CreateImageUploadRequest = z
+	.object({
+		name: z.string().min(1).max(200),
+		mediaType: AttachmentMediaType,
+		bytes: z.number().int().positive().max(attachmentLimits.maxBytes),
+	})
+	.refine((req) => req.bytes <= maxBytesForMediaType(req.mediaType));
 export type CreateImageUploadRequest = z.infer<typeof CreateImageUploadRequest>;
 
 export const DirectUploadTarget = z.object({
@@ -710,6 +734,14 @@ export const webApi = {
 		access: "session",
 		params: z.object({ id: DeliveryId, imageId: ImageId }),
 	}),
+	promoteImage: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/images/:imageId/promote",
+		access: "session",
+		params: z.object({ id: DeliveryId, imageId: ImageId }),
+		body: PromoteImageRequest,
+		reply: UploadedArtifact,
+	}),
 	uploadArtifact: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/artifacts",
@@ -939,6 +971,8 @@ export const paths = {
 		pathOf(webApi.image, { id, imageId }),
 	deleteImage: (id: DeliveryId, imageId: ImageId) =>
 		pathOf(webApi.deleteImage, { id, imageId }),
+	promoteImage: (id: DeliveryId, imageId: ImageId) =>
+		pathOf(webApi.promoteImage, { id, imageId }),
 	uploadArtifact: (id: DeliveryId) => pathOf(webApi.uploadArtifact, { id }),
 	downloadArtifact: (id: DeliveryId, artifactId: ArtifactId) =>
 		pathOf(webApi.downloadArtifact, { id, artifactId }),

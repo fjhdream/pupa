@@ -246,6 +246,22 @@ try {
 		ana.post(paths.messages(delivery.id), withImage),
 		withImage,
 	);
+	const promoteBody = { summary: "从聊天附件收录" };
+	await recorded(
+		"promoteImage",
+		ana.post(paths.promoteImage(delivery.id, uploaded.image.id), promoteBody),
+		promoteBody,
+	);
+	const withReused = {
+		body: "再次引用这张图",
+		reusedImages: [uploaded.image.id],
+		clientMessageId: newId.clientMessage(),
+	};
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), withReused),
+		withReused,
+	);
 	const initialEvents = await collect(
 		await openEvents(ana, delivery.id),
 		finishedRuns(1),
@@ -706,6 +722,7 @@ try {
 						runner: "codex",
 						model: "gpt-6.2-sol",
 					},
+					historyImages: [uploaded.image],
 				},
 			},
 			{ kind: "cancel", runId },

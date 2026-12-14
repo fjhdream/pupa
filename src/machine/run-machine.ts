@@ -1,4 +1,11 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+	blockedDeliverySentence,
+	chatAssetsSubdir,
+	planAttachmentDelivery,
+} from "../../packages/contract/src/delivery-plan.ts";
 import {
 	ApiError,
 	type ApiErrorCode,
@@ -33,9 +40,14 @@ import {
 	traceIdHeader,
 } from "../../packages/contract/src/version.ts";
 import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
+import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
 import { isLoopbackHostname } from "../runtime/loopback.ts";
-import { hidingWorkspace, type Runners } from "../runtime/runner.ts";
+import {
+	hidingWorkspace,
+	type RunImage,
+	type Runners,
+} from "../runtime/runner.ts";
 import { runnerFailureOf } from "../runtime/runner-failure.ts";
 import { stopRememberedChildren } from "../runtime/runners/command.ts";
 import { workspaceScrubber } from "../runtime/runners/scrub.ts";
@@ -77,6 +89,10 @@ const postTimeoutMs = 30_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 const defaultMaxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
+
+class ChatAssetDownloadError extends Error {
+	override name = "ChatAssetDownloadError";
+}
 const maxErrorChars = 16 * 1024;
 export const maxFrameChars = 8 * 1024 * 1024;
 export const maxPullChars = (freeSlots: number) =>
@@ -705,20 +721,46 @@ export const runMachine = async ({
 			executionWs.rootPath,
 			...executionWs.redactRoots,
 		]);
-		const images = job.images ?? [];
+		const programLabel =
+			job.agent.runner === "codex"
+				? "Codex"
+				: job.agent.runner === "cursor"
+					? "Grok CLI"
+					: job.agent.runner === "antigravity"
+						? "Antigravity CLI"
+						: "Claude Code";
+		const plan = planAttachmentDelivery({
+			runner: job.agent.runner,
+			model: job.agent.model,
+			trigger: job.images ?? [],
+			history: job.historyImages ?? [],
+		});
+		if (plan.blocked[0] !== undefined) {
+			await settle(
+				job.runId,
+				job.epoch,
+				failure(
+					blockedDeliverySentence(programLabel, plan.blocked[0]),
+					job.epoch,
+				),
+				dropConnection,
+				settleSignal,
+			);
+			return;
+		}
 		let stagedDir: string | undefined;
 		try {
 			let staged: ReturnType<typeof stageImageFiles>;
-			if (images.length > 0) {
+			if (plan.nativeInline.length > 0) {
 				const files = [];
-				for (const image of images) {
+				for (const { attachment: image } of plan.nativeInline) {
 					const bytes = await downloadImage(job, image, jobSignal);
 					if (bytes === undefined) {
 						await settle(
 							job.runId,
 							job.epoch,
 							failure(
-								"图片没有下载到这台电脑，所以 Agent 没有运行。",
+								"附件没有下载到这台电脑，所以 Agent 没有运行。",
 								job.epoch,
 							),
 							dropConnection,
@@ -800,8 +842,47 @@ export const runMachine = async ({
 								phase: "pre-run",
 							});
 						}
+						const toStage = [
+							...plan.nativeLink.map((entry) => entry.attachment),
+							...plan.workspaceStaged.map((entry) => entry.attachment),
+						];
+						const requiredStageIds = new Set([
+							...plan.nativeLink.map((entry) => entry.attachment.id),
+							...plan.workspaceStaged
+								.filter((entry) => entry.reason === "large-text")
+								.map((entry) => entry.attachment.id),
+						]);
+						if (
+							toStage.length > 0 ||
+							existsSync(join(executionWs.inboxPath, chatAssetsSubdir))
+						) {
+							await stageChatAssets({
+								executionWs,
+								assets: toStage,
+								fetchBytes: async (asset, sig) => {
+									const bytes = await downloadImage(
+										job,
+										asset,
+										sig ?? jobSignal,
+									);
+									if (bytes === undefined && requiredStageIds.has(asset.id)) {
+										throw new ChatAssetDownloadError();
+									}
+									return bytes;
+								},
+								modePolicy: "user",
+								skipMissing: true,
+								signal: jobSignal,
+							});
+						}
 					} catch (error) {
 						if (jobSignal.aborted) return undefined;
+						if (error instanceof ChatAssetDownloadError) {
+							return failure(
+								"附件没有下载到这台电脑，所以 Agent 没有运行。",
+								job.epoch,
+							);
+						}
 						const classified = classifyMachineSyncError(error);
 						const syncTraceId = classified.traceId ?? preSyncTraceId;
 						diag.recordWorkspaceSync({
@@ -831,6 +912,16 @@ export const runMachine = async ({
 						return failure(`工作区同步失败：${detail}`, job.epoch);
 					}
 					if (jobSignal.aborted) return undefined;
+					const runnerImages: RunImage[] = [
+						...(staged?.images ?? []),
+						...plan.nativeLink.map((entry) => ({
+							path: join(executionWs.inboxPath, entry.stagePath),
+							mediaType: entry.attachment.mediaType,
+							name: entry.attachment.name,
+							bytes: entry.attachment.bytes,
+							delivery: "native-link" as const,
+						})),
+					];
 					let runResult: MachineResultRequest = await hidingWorkspace(runner)(
 						{
 							prompt: job.prompt,
@@ -843,7 +934,7 @@ export const runMachine = async ({
 								? { thinking: job.agent.thinking }
 								: {}),
 							signal: jobSignal,
-							...(staged === undefined ? {} : { images: staged.images }),
+							...(runnerImages.length > 0 ? { images: runnerImages } : {}),
 						},
 						(step) => {
 							if (!jobSignal.aborted) steps.push(step);

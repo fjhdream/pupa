@@ -1,4 +1,8 @@
 import type { SharedContext } from "../../../../packages/contract/src/context.ts";
+import {
+	formatAssetTranscriptRef,
+	planAttachmentDelivery,
+} from "../../../../packages/contract/src/delivery-plan.ts";
 import type {
 	AgentMember,
 	Message,
@@ -8,6 +12,7 @@ import type {
 	MemberId,
 	MessageId,
 } from "../../../../packages/contract/src/ids.ts";
+import { imagesOf } from "../../../../packages/contract/src/images.ts";
 import {
 	latestArtifacts,
 	type RoomState,
@@ -154,7 +159,7 @@ const workspaceGuidance = (agent: AgentMember, state: RoomState): string[] => {
 
 	const lines = [
 		`Your working directory is your own isolated workspace (${backingLabel}). Unpublished draft files stay private to you and are never shared directly with other agents. You can produce any kind of deliverable here: documents, slides, spreadsheets, audio, video, images, plain text, or code.`,
-		"inbox/ contains read-only snapshots of published Room Artifacts from humans and other agents. Write any file you want to publish as a versioned Room Artifact into outbox/ (keeping clean filenames and subfolders).",
+		"inbox/ contains read-only snapshots of published Room Artifacts from humans and other agents, and inbox/chat-assets/ holds read-only copies of chat attachments (historical and large-text files) referenced in the message transcript. Write any file you want to publish as a versioned Room Artifact into outbox/ (keeping clean filenames and subfolders).",
 		`Your current workspace sync mode is ${syncMode}. ${
 			syncMode === "auto"
 				? "Pupa automatically pulls remote files and inbox artifacts before each run, and publishes outbox/ files and pushes workspace changes after each run."
@@ -198,8 +203,26 @@ export const buildRunPrompt = ({
 	const handles = new Map(
 		state.members.map((member) => [member.id, member.handle]),
 	);
-	const line = (message: Message) =>
-		`@${handles.get(message.authorId) ?? "unknown"}: ${message.body}`;
+	const inlineIds = new Set(
+		planAttachmentDelivery({
+			runner: agent.agent.runner,
+			model: agent.agent.model,
+			trigger: imagesOf(trigger),
+		}).nativeInline.map((entry) => entry.attachment.id),
+	);
+	const line = (message: Message) => {
+		const head = `@${handles.get(message.authorId) ?? "unknown"}: ${message.body}`;
+		const assets = imagesOf(message);
+		return assets.length === 0
+			? head
+			: [
+					head,
+					...assets.map(
+						(att) =>
+							`  ${formatAssetTranscriptRef(att, { inline: inlineIds.has(att.id) })}`,
+					),
+				].join("\n");
+	};
 	const transcript = state.items
 		.flatMap((item) => (item.kind === "message" ? [item.message] : []))
 		.slice(-transcriptLength);

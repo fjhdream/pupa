@@ -1,0 +1,305 @@
+import {
+	blockedDeliverySentence,
+	planAttachmentDelivery,
+} from "../../../../packages/contract/src/delivery-plan.ts";
+import type { AgentModel } from "../../../../packages/contract/src/events.ts";
+import type {
+	DeliveryId,
+	ImageId,
+} from "../../../../packages/contract/src/ids.ts";
+import type { MessageImage } from "../../../../packages/contract/src/images.ts";
+import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
+import { stageChatAssets } from "../../../runtime/chat-assets.ts";
+import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
+import { stageImageFiles } from "../../../runtime/staged-images.ts";
+import type { ExecutionWorkspace } from "../../../runtime/workspace.ts";
+import type { Store } from "../../store.ts";
+import { readImage, sha256OfBytes, sha256OfStream } from "./images.ts";
+import type { ObjectStore } from "./object-store.ts";
+
+type AssetStore = Pick<Store, "imageClaim" | "updateImageClaimContent">;
+
+export const promoteCommittedClaim = async ({
+	store,
+	objectStore,
+	deliveryId,
+	imageId,
+	stagingKey,
+	sha256,
+}: {
+	store: AssetStore;
+	objectStore: ObjectStore;
+	deliveryId: DeliveryId;
+	imageId: ImageId;
+	stagingKey: string;
+	sha256: Sha256 | null;
+}): Promise<boolean> => {
+	let resolvedSha = sha256;
+	if (resolvedSha === null) {
+		const stream = await objectStore.streamObject(stagingKey);
+		if (stream !== undefined) {
+			resolvedSha = await sha256OfStream(stream.body);
+		} else {
+			const bytes = await objectStore.readObject(stagingKey, {
+				deliveryId,
+				imageId,
+			});
+			if (bytes === undefined) return false;
+			resolvedSha = sha256OfBytes(bytes);
+		}
+	}
+	const assetKey = objectStore.assetBlobKey(deliveryId, resolvedSha);
+	if (stagingKey !== assetKey) {
+		const existing = await objectStore.inspectObject(assetKey, 1);
+		if (existing === undefined) {
+			const copied = await objectStore.copyObject(stagingKey, assetKey);
+			if (!copied) {
+				const raced = await objectStore.inspectObject(assetKey, 1);
+				if (raced === undefined) return false;
+			}
+		}
+	}
+	await store.updateImageClaimContent(
+		deliveryId,
+		imageId,
+		assetKey,
+		resolvedSha,
+	);
+	if (stagingKey !== assetKey) {
+		await objectStore.deleteObject(stagingKey).catch(() => undefined);
+	}
+	return true;
+};
+
+export const presignRoomAssets = async ({
+	store,
+	objectStore,
+	deliveryId,
+	assets,
+}: {
+	store: Pick<Store, "imageClaim">;
+	objectStore: ObjectStore;
+	deliveryId: DeliveryId;
+	assets: readonly MessageImage[];
+}): Promise<Record<ImageId, string>> => {
+	const imageUrls: Record<ImageId, string> = {};
+	if (objectStore.kind !== "s3" || assets.length === 0) return imageUrls;
+	const seen = new Set<ImageId>();
+	for (const image of assets) {
+		if (seen.has(image.id)) continue;
+		seen.add(image.id);
+		const claim = await store.imageClaim(deliveryId, image.id);
+		if (claim === undefined) continue;
+		const presigned = await objectStore.presignDownload({
+			objectKey: claim.objectKey,
+			image,
+			deliveryId,
+			directUrl: true,
+		});
+		if (presigned?.kind === "redirect") {
+			imageUrls[image.id] = presigned.url;
+		}
+	}
+	return imageUrls;
+};
+
+export const readRoomAssetBytes = async ({
+	store,
+	objectStore,
+	deliveryId,
+	asset,
+}: {
+	store: Pick<Store, "imageClaim">;
+	objectStore: ObjectStore;
+	deliveryId: DeliveryId;
+	asset: Pick<MessageImage, "id" | "sha256">;
+}): Promise<Uint8Array | undefined> => {
+	const claim = await store.imageClaim(deliveryId, asset.id);
+	const key =
+		claim?.objectKey ??
+		(asset.sha256 !== undefined
+			? objectStore.assetBlobKey(deliveryId, asset.sha256)
+			: objectStore.committedKey(deliveryId, asset.id));
+	const bytes = await objectStore.readObject(key, {
+		deliveryId,
+		imageId: asset.id,
+	});
+	if (bytes !== undefined) return bytes;
+	const sha = claim?.sha256 ?? asset.sha256;
+	if (sha !== undefined && sha !== null) {
+		const assetKey = objectStore.assetBlobKey(deliveryId, sha);
+		if (assetKey !== key) {
+			return objectStore.readObject(assetKey, {
+				deliveryId,
+				imageId: asset.id,
+			});
+		}
+	}
+	return undefined;
+};
+
+export const prepareServerRunAttachments = async ({
+	store,
+	objectStore,
+	deliveryId,
+	executionWs,
+	model,
+	trigger,
+	history,
+	signal,
+}: {
+	store: Pick<Store, "imageClaim">;
+	objectStore: ObjectStore;
+	deliveryId: DeliveryId;
+	executionWs: ExecutionWorkspace;
+	model: AgentModel;
+	trigger: readonly MessageImage[];
+	history: readonly MessageImage[];
+	signal?: AbortSignal;
+}): Promise<ReturnType<typeof stageImageFiles>> => {
+	const plan = planAttachmentDelivery({
+		runner: "claude-code",
+		model,
+		trigger,
+		history,
+	});
+	if (plan.blocked[0] !== undefined) {
+		throw new RunnerFailedError({
+			reason: "agent",
+			detail: blockedDeliverySentence("Claude Code", plan.blocked[0]),
+		});
+	}
+
+	const requiredStageIds = new Set(
+		plan.workspaceStaged
+			.filter((entry) => entry.reason === "large-text")
+			.map((entry) => entry.attachment.id),
+	);
+	if (plan.workspaceStaged.length > 0) {
+		await stageChatAssets({
+			executionWs,
+			assets: plan.workspaceStaged.map((entry) => entry.attachment),
+			fetchBytes: async (asset) => {
+				const bytes = await readRoomAssetBytes({
+					store,
+					objectStore,
+					deliveryId,
+					asset,
+				});
+				if (bytes === undefined && requiredStageIds.has(asset.id)) {
+					throw new RunnerFailedError({
+						reason: "agent",
+						detail: "这条消息里的附件读不出来，所以没有运行。",
+					});
+				}
+				return bytes;
+			},
+			modePolicy: "private",
+			skipMissing: true,
+			signal,
+		});
+	}
+
+	if (plan.nativeInline.length === 0) return undefined;
+	const files = [];
+	for (const { attachment } of plan.nativeInline) {
+		const bytes = await readRoomAssetBytes({
+			store,
+			objectStore,
+			deliveryId,
+			asset: attachment,
+		});
+		if (bytes === undefined) {
+			throw new RunnerFailedError({
+				reason: "agent",
+				detail: "这条消息里的附件读不出来，所以没有运行。",
+			});
+		}
+		files.push({
+			id: attachment.id,
+			name: attachment.name,
+			mediaType: attachment.mediaType,
+			bytes,
+		});
+	}
+	return stageImageFiles(files);
+};
+
+export const prepareLegacyServerRunAttachments = async ({
+	dataDir,
+	deliveryId,
+	executionWs,
+	model,
+	trigger,
+	history,
+	signal,
+}: {
+	dataDir: string | undefined;
+	deliveryId: DeliveryId;
+	executionWs: ExecutionWorkspace;
+	model: AgentModel;
+	trigger: readonly MessageImage[];
+	history: readonly MessageImage[];
+	signal?: AbortSignal;
+}): Promise<ReturnType<typeof stageImageFiles>> => {
+	const plan = planAttachmentDelivery({
+		runner: "claude-code",
+		model,
+		trigger,
+		history,
+	});
+	if (plan.blocked[0] !== undefined) {
+		throw new RunnerFailedError({
+			reason: "agent",
+			detail: blockedDeliverySentence("Claude Code", plan.blocked[0]),
+		});
+	}
+	const requiredStageIds = new Set(
+		plan.workspaceStaged
+			.filter((entry) => entry.reason === "large-text")
+			.map((entry) => entry.attachment.id),
+	);
+	if (plan.workspaceStaged.length > 0) {
+		await stageChatAssets({
+			executionWs,
+			assets: plan.workspaceStaged.map((entry) => entry.attachment),
+			fetchBytes: async (asset) => {
+				const stored =
+					dataDir === undefined
+						? undefined
+						: readImage(dataDir, deliveryId, asset.id);
+				if (stored === undefined && requiredStageIds.has(asset.id)) {
+					throw new RunnerFailedError({
+						reason: "agent",
+						detail: "这条消息里的附件读不出来，所以没有运行。",
+					});
+				}
+				return stored?.bytes;
+			},
+			modePolicy: "private",
+			skipMissing: true,
+			signal,
+		});
+	}
+	if (plan.nativeInline.length === 0) return undefined;
+	const files = [];
+	for (const { attachment: image } of plan.nativeInline) {
+		const stored =
+			dataDir === undefined
+				? undefined
+				: readImage(dataDir, deliveryId, image.id);
+		if (stored === undefined) {
+			throw new RunnerFailedError({
+				reason: "agent",
+				detail: "这条消息里的附件读不出来，所以没有运行。",
+			});
+		}
+		files.push({
+			id: image.id,
+			name: image.name,
+			mediaType: stored.image.mediaType,
+			bytes: stored.bytes,
+		});
+	}
+	return stageImageFiles(files);
+};

@@ -209,7 +209,6 @@ const eachArtifact = (s: Sweep) =>
 	bothDeliveries(s).map((id) => ({
 		params: { id, artifactId: s.b.artifactId },
 	}));
-
 const eachWorkspace = (s: Sweep) =>
 	bothDeliveries(s).map((id) => ({
 		params: { id, workspaceId: s.b.workspaceId },
@@ -277,6 +276,7 @@ const webRecipes: {
 	completeImageUpload: eachImage,
 	image: eachImage,
 	deleteImage: eachImage,
+	promoteImage: (s) => eachImage(s).map((shot) => ({ ...shot, body: {} })),
 	uploadArtifact: (s) => [
 		{ params: { id: s.b.deliveryId }, raw: artifactUpload() },
 	],

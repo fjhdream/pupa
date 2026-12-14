@@ -1,3 +1,4 @@
+import type { AttachmentDescriptor } from "@pupa/contract/delivery-plan.ts";
 import type { AgentMember, Member } from "@pupa/contract/events.ts";
 import {
 	type ClientMessageId,
@@ -8,11 +9,14 @@ import {
 	type UserId,
 } from "@pupa/contract/ids.ts";
 import {
+	attachmentAcceptAttribute,
+	attachmentLimits,
 	cleanImageName,
-	ImageMediaType,
-	imageLimits,
 	imageSentences,
+	isImageMediaType,
 	type MessageImage,
+	maxBytesForMediaType,
+	normalizeAttachmentMediaType,
 } from "@pupa/contract/images.ts";
 import { parseMentions } from "@pupa/contract/mentions.ts";
 import {
@@ -38,6 +42,7 @@ import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { ImageIcon, SendIcon, Spinner } from "../../icons.tsx";
 import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
+import { AttachTray, type DraftImage } from "../attachments/index.ts";
 import {
 	draftCanSend,
 	readComposerDraft,
@@ -97,15 +102,9 @@ const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 		: `用 @${agent.handle} 交办`;
 };
 
-type DraftImage = {
-	key: string;
-	name: string;
-	url: string;
-} & (
-	| { status: "uploading"; file: File; abort: AbortController }
-	| { status: "ready"; image: MessageImage }
-	| { status: "failed"; file: File; reason: string | null }
-);
+const revokeUrl = (url: string | null) => {
+	if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+};
 
 const filesOf = (data: DataTransfer | null) =>
 	[...(data?.files ?? [])].filter((file) => file.size >= 0);
@@ -116,6 +115,7 @@ export const Composer = ({
 	selfId,
 	members,
 	blocked,
+	citedAttachment,
 	onSent,
 }: {
 	userId: UserId;
@@ -123,6 +123,7 @@ export const Composer = ({
 	selfId: MemberId | undefined;
 	members: readonly Member[];
 	blocked: BlockedAgents;
+	citedAttachment?: { seq: number; image: MessageImage } | null;
 	onSent: () => void;
 }) => {
 	const menuId = useId();
@@ -146,6 +147,7 @@ export const Composer = ({
 		clientMessageId: ClientMessageId;
 		body: string;
 		images: readonly ImageId[];
+		reusedImages: readonly ImageId[];
 		thinking: string;
 	} | null>(null);
 	const [error, setError] = useState<ClientError | null>(null);
@@ -208,9 +210,21 @@ export const Composer = ({
 	const ready = draft.filter((item) => item.status === "ready");
 	const uploading = draft.some((item) => item.status === "uploading");
 	const failed = draft.some((item) => item.status === "failed");
+	const activeAttachments: AttachmentDescriptor[] = draft
+		.filter((item) => item.status !== "failed")
+		.map((item) =>
+			item.status === "ready"
+				? item.image
+				: {
+						id: item.key,
+						name: item.name,
+						mediaType: item.mediaType,
+						bytes: item.bytes,
+					},
+		);
 	const block =
-		ready.length > 0
-			? previewImageMentionBlock(text, members, blocked)
+		activeAttachments.length > 0
+			? previewImageMentionBlock(text, members, blocked, activeAttachments)
 			: firstMentionBlock(text, members, blocked);
 	const canSend = draftCanSend({
 		text,
@@ -226,7 +240,7 @@ export const Composer = ({
 		return () => {
 			for (const item of drafts.current) {
 				if (item.status === "uploading") item.abort.abort();
-				URL.revokeObjectURL(item.url);
+				revokeUrl(item.url);
 			}
 			drafts.current = [];
 		};
@@ -235,6 +249,42 @@ export const Composer = ({
 	useEffect(() => {
 		writeComposerDraft(sessionStorage, userId, deliveryId, text);
 	}, [userId, deliveryId, text]);
+
+	useEffect(() => {
+		if (citedAttachment == null || sendingRef.current) return;
+		const { image } = citedAttachment;
+		if (
+			drafts.current.some(
+				(item) => item.status === "ready" && item.image.id === image.id,
+			)
+		) {
+			field.current?.focus();
+			return;
+		}
+		if (drafts.current.length >= attachmentLimits.maxCount) {
+			setAttachmentError(imageSentences.count);
+			return;
+		}
+		setAttachmentError(null);
+		const next: DraftImage[] = [
+			...drafts.current,
+			{
+				key: crypto.randomUUID(),
+				name: image.name,
+				mediaType: image.mediaType,
+				bytes: image.bytes,
+				url: isImageMediaType(image.mediaType)
+					? api.imageUrl(deliveryId, image.id)
+					: null,
+				status: "ready",
+				image,
+				reused: true,
+			},
+		];
+		drafts.current = next;
+		setDraft(next);
+		field.current?.focus();
+	}, [citedAttachment, deliveryId]);
 
 	useLayoutEffect(() => {
 		const element = field.current;
@@ -254,7 +304,7 @@ export const Composer = ({
 			item.abort.signal,
 		);
 		if (!drafts.current.some((existing) => existing.key === item.key)) {
-			URL.revokeObjectURL(item.url);
+			revokeUrl(item.url);
 			if (result.ok) void api.deleteImage(deliveryId, result.value.image.id);
 			return;
 		}
@@ -270,6 +320,8 @@ export const Composer = ({
 						? {
 								key: item.key,
 								name: item.name,
+								mediaType: item.mediaType,
+								bytes: item.bytes,
 								url: item.url,
 								status: "failed",
 								reason: sentence,
@@ -286,6 +338,8 @@ export const Composer = ({
 					? {
 							key: item.key,
 							name: result.value.image.name,
+							mediaType: result.value.image.mediaType,
+							bytes: result.value.image.bytes,
 							url: item.url,
 							status: "ready",
 							image: result.value.image,
@@ -301,24 +355,33 @@ export const Composer = ({
 		let problem: string | undefined;
 		const starting: Extract<DraftImage, { status: "uploading" }>[] = [];
 		for (const file of files) {
-			const name = cleanImageName(file.name);
-			if (taken >= imageLimits.maxCount) {
+			const mediaType = normalizeAttachmentMediaType(file.type, file.name);
+			const fallbackName =
+				mediaType !== undefined && !isImageMediaType(mediaType)
+					? "附件"
+					: "图片";
+			const name =
+				file.name.trim() === "" ? fallbackName : cleanImageName(file.name);
+			if (taken >= attachmentLimits.maxCount) {
 				problem ??= imageSentences.count;
 				continue;
 			}
-			if (!ImageMediaType.safeParse(file.type).success) {
+			if (mediaType === undefined || file.size <= 0) {
 				problem ??= imageSentences.type(name);
 				continue;
 			}
-			if (file.size > imageLimits.maxBytes) {
-				problem ??= imageSentences.size(name);
+			const maxBytes = maxBytesForMediaType(mediaType);
+			if (file.size > maxBytes) {
+				problem ??= imageSentences.sizeWithArtifactsHint(name, maxBytes);
 				continue;
 			}
 			taken += 1;
 			starting.push({
 				key: crypto.randomUUID(),
 				name,
-				url: URL.createObjectURL(file),
+				mediaType,
+				bytes: file.size,
+				url: isImageMediaType(mediaType) ? URL.createObjectURL(file) : null,
 				status: "uploading",
 				file,
 				abort: new AbortController(),
@@ -333,9 +396,9 @@ export const Composer = ({
 	const removeDraft = (item: DraftImage) => {
 		if (sendingRef.current) return;
 		replace(drafts.current.filter((existing) => existing.key !== item.key));
-		URL.revokeObjectURL(item.url);
+		revokeUrl(item.url);
 		if (item.status === "uploading") item.abort.abort();
-		if (item.status === "ready")
+		if (item.status === "ready" && item.reused !== true)
 			void api.deleteImage(deliveryId, item.image.id);
 	};
 
@@ -344,6 +407,8 @@ export const Composer = ({
 		const next: Extract<DraftImage, { status: "uploading" }> = {
 			key: item.key,
 			name: item.name,
+			mediaType: item.mediaType,
+			bytes: item.bytes,
 			url: item.url,
 			status: "uploading",
 			file: item.file,
@@ -373,19 +438,25 @@ export const Composer = ({
 		sendingRef.current = true;
 		setSending(true);
 		setError(null);
-		const images = sent.map((item) => item.image.id);
+		const images = sent
+			.filter((item) => item.reused !== true)
+			.map((item) => item.image.id);
+		const reusedImages = sent
+			.filter((item) => item.reused === true)
+			.map((item) => item.image.id);
 		const last = unsent.current;
 		const thinking = JSON.stringify(changedThinking);
 		const clientMessageId =
-			last !== null && sameRetry(last, { body, images, thinking })
+			last !== null && sameRetry(last, { body, images, reusedImages, thinking })
 				? last.clientMessageId
 				: newId.clientMessage();
-		unsent.current = { clientMessageId, body, images, thinking };
+		unsent.current = { clientMessageId, body, images, reusedImages, thinking };
 		let result: Awaited<ReturnType<typeof api.postMessage>>;
 		try {
 			result = await api.postMessage(deliveryId, {
 				body,
 				...(images.length > 0 ? { images } : {}),
+				...(reusedImages.length > 0 ? { reusedImages } : {}),
 				...(changedThinking.length > 0 ? { thinking: changedThinking } : {}),
 				clientMessageId,
 			});
@@ -401,7 +472,7 @@ export const Composer = ({
 		unsent.current = null;
 		const sentKeys = new Set(sent.map((item) => item.key));
 		for (const item of drafts.current) {
-			if (sentKeys.has(item.key)) URL.revokeObjectURL(item.url);
+			if (sentKeys.has(item.key)) revokeUrl(item.url);
 		}
 		const kept = unsentDrafts(drafts.current, sentKeys);
 		replace(kept);
@@ -448,10 +519,12 @@ export const Composer = ({
 	};
 
 	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-		const files = filesOf(event.clipboardData);
-		const images = files.filter((file) => file.type.startsWith("image/"));
-		if (images.length === 0) return;
-		addFiles(images);
+		const files = filesOf(event.clipboardData).filter(
+			(file) =>
+				normalizeAttachmentMediaType(file.type, file.name) !== undefined,
+		);
+		if (files.length === 0) return;
+		addFiles(files);
 		if (event.clipboardData.getData("text/plain") === "")
 			event.preventDefault();
 	};
@@ -566,73 +639,13 @@ export const Composer = ({
 					</div>
 				)}
 				<div className="composer-box" data-drop={dragging ? "true" : undefined}>
-					{draft.length > 0 && (
-						<div className="attach-tray">
-							{draft.map((item) => (
-								<div className="thumb-wrap" key={item.key}>
-									<figure className="thumb" data-status={item.status}>
-										<img src={item.url} alt={item.name} />
-									</figure>
-									<div className="thumb-status">
-										<span className="thumb-name" title={item.name}>
-											{item.name}
-										</span>
-										{item.status === "uploading" && (
-											<span className="st" data-tone="busy">
-												<ImageIcon />
-												上传中
-											</span>
-										)}
-										{item.status === "failed" && (
-											<span
-												className="st"
-												data-tone="bad"
-												role="alert"
-												aria-label={`${item.name} 上传失败`}
-											>
-												上传失败
-												{item.reason && `，${item.reason}`}
-											</span>
-										)}
-									</div>
-									{item.status === "failed" && (
-										<button
-											type="button"
-											className="thumb-action thumb-retry"
-											aria-label={`重试上传「${item.name}」`}
-											disabled={sending}
-											onClick={(event) => {
-												event.currentTarget.parentElement
-													?.querySelector<HTMLButtonElement>(".thumb-remove")
-													?.focus();
-												retry(item);
-											}}
-										>
-											重试
-										</button>
-									)}
-									<button
-										type="button"
-										className="thumb-action thumb-remove"
-										aria-label={`移除图片「${item.name}」`}
-										disabled={sending}
-										onClick={(event) => {
-											const row = event.currentTarget.parentElement;
-											const neighbor =
-												row?.nextElementSibling ?? row?.previousElementSibling;
-											const next =
-												neighbor?.querySelector<HTMLButtonElement>("button");
-											if (next) next.focus();
-											else if (event.detail === 0) field.current?.focus();
-											removeDraft(item);
-										}}
-									>
-										移除
-									</button>
-								</div>
-							))}
-						</div>
-					)}
+					<AttachTray
+						draft={draft}
+						sending={sending}
+						onRetry={retry}
+						onRemove={removeDraft}
+						onFocusEmpty={() => field.current?.focus()}
+					/>
 					<div className="composer-row">
 						<textarea
 							ref={field}
@@ -675,7 +688,7 @@ export const Composer = ({
 							tabIndex={-1}
 							aria-hidden="true"
 							disabled={sending}
-							accept="image/jpeg,image/png,image/gif,image/webp"
+							accept={attachmentAcceptAttribute}
 							multiple
 							onChange={(event) => {
 								addFiles([...(event.target.files ?? [])]);
@@ -685,8 +698,8 @@ export const Composer = ({
 						<button
 							type="button"
 							className="icon-button attach"
-							aria-label="添加图片，也可以粘贴或拖入"
-							title="添加图片，也可以粘贴或拖入"
+							aria-label="添加文件（图片、PDF、音频、视频、文本），也可以粘贴或拖入"
+							title="添加文件，也可以粘贴或拖入"
 							disabled={sending}
 							onClick={() => picker.current?.click()}
 						>

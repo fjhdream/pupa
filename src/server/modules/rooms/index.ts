@@ -9,6 +9,7 @@ export {
 export type { EventBodies } from "./room.ts";
 export type { Rooms } from "./rooms.ts";
 export { openRooms } from "./rooms.ts";
+export type { Seat } from "./routes/deliveries.ts";
 export {
 	answerCreated,
 	deliveryRoutes,

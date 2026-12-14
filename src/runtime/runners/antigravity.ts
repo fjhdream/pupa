@@ -1,9 +1,18 @@
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
-import { imageSentences } from "../../../packages/contract/src/images.ts";
 import { antigravityPermissionsOf } from "../../../packages/contract/src/permissions.ts";
-import type { AgentRunner, RunRequest } from "../runner.ts";
+import {
+	type AgentRunner,
+	assertRunnerAttachments,
+	type RunRequest,
+} from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
+import {
+	type AcpSpawn,
+	acpContentBlocks,
+	configOptionValues,
+	runAcpSession,
+} from "./acp.ts";
 import {
 	type CliRunnerOptions,
 	type CommandResult,
@@ -169,6 +178,22 @@ export const antigravityArgs = (request: RunRequest): string[] => {
 	];
 };
 
+export const antigravityAcpArgs = (request: RunRequest): string[] => {
+	const permissions = antigravityPermissionsOf(request.permissions);
+	return [
+		"acp",
+		"--stdio",
+		...(permissions.mode === "auto" ? ["--sandbox"] : []),
+		...(permissions.dangerouslySkipPermissions
+			? ["--dangerously-skip-permissions"]
+			: []),
+	];
+};
+
+type AntigravityRunnerOptions = CliRunnerOptions & {
+	acpSpawn?: AcpSpawn;
+};
+
 export const createAntigravityRunner =
 	({
 		command = "agy",
@@ -176,13 +201,84 @@ export const createAntigravityRunner =
 		env,
 		pathBase,
 		childrenDir,
-	}: CliRunnerOptions = {}): AgentRunner =>
+		acpSpawn,
+	}: AntigravityRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
-		if ((request.images?.length ?? 0) > 0) {
-			throw new RunnerFailedError({
-				reason: "agent",
-				detail: imageSentences.antigravity,
-			});
+		const images = request.images ?? [];
+		assertRunnerAttachments(
+			"antigravity",
+			request.model,
+			"Antigravity CLI",
+			images,
+		);
+		if (images.length > 0) {
+			const permissions = antigravityPermissionsOf(request.permissions);
+			const desiredEffort =
+				request.model === "gemini-pro-orchestrator" ||
+				request.thinking?.runner !== "antigravity" ||
+				request.thinking.effort === null
+					? undefined
+					: request.thinking.effort;
+			try {
+				const launch =
+					acpSpawn === undefined
+						? launchOutsideWorkspace(
+								command,
+								request.workspace.rootPath,
+								env ?? process.env,
+								"Antigravity CLI",
+								pathBase,
+								request.workspace.scratchDir,
+							)
+						: undefined;
+				return await runAcpSession({
+					program: "Antigravity CLI",
+					command: launch?.command ?? command,
+					args: antigravityAcpArgs(request),
+					cwd: request.workspace.rootPath,
+					env: launch?.env ?? env,
+					blocked: launch?.blocked,
+					signal: request.signal,
+					childrenDir,
+					sessionMeta:
+						request.systemPrompt === ""
+							? undefined
+							: {
+									antigravity: {
+										systemPrompt: { append: request.systemPrompt },
+									},
+								},
+					prompt: acpContentBlocks(request.prompt, images),
+					emit,
+					configureSession: async ({ configOptions, setConfigOption }) => {
+						const afterModel = await setConfigOption("model", request.model);
+						if (desiredEffort !== undefined) {
+							const offered = configOptionValues(
+								afterModel.length > 0 ? afterModel : configOptions,
+								"thought_level",
+							);
+							const chosen = offered.includes(desiredEffort)
+								? desiredEffort
+								: desiredEffort === "max" && offered.includes("high")
+									? "high"
+									: undefined;
+							if (chosen !== undefined) {
+								await setConfigOption("thought_level", chosen);
+							}
+						}
+						await setConfigOption("mode", permissions.mode);
+					},
+					spawn: acpSpawn,
+				});
+			} catch (error) {
+				if (isMissingCommand(error)) {
+					throw new RunnerFailedError({
+						reason: "agent",
+						detail: `这台电脑上找不到 Antigravity CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
+					});
+				}
+				throw error;
+			}
 		}
 		const transcript = createAntigravityTranscript();
 		let outcome: CommandResult;

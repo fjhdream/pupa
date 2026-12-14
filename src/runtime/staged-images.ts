@@ -1,14 +1,14 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ImageMediaType } from "../../packages/contract/src/images.ts";
+import type { AttachmentMediaType } from "../../packages/contract/src/images.ts";
 import type { RunImage } from "./runner.ts";
 
 export const stageImageFiles = (
 	files: readonly {
 		id: string;
 		name: string;
-		mediaType: ImageMediaType;
+		mediaType: AttachmentMediaType;
 		bytes: Uint8Array;
 	}[],
 ): { dir: string; images: RunImage[] } | undefined => {
@@ -21,7 +21,13 @@ export const stageImageFiles = (
 		images: files.map((file) => {
 			const path = join(dir, file.id);
 			writeFileSync(path, file.bytes, { mode: 0o600 });
-			return { path, mediaType: file.mediaType, name: file.name };
+			return {
+				path,
+				mediaType: file.mediaType,
+				name: file.name,
+				bytes: file.bytes.byteLength,
+				delivery: "native-inline" as const,
+			};
 		}),
 	};
 };

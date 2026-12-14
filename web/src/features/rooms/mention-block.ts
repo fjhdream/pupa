@@ -1,6 +1,24 @@
+import {
+	type AttachmentDescriptor,
+	blockedDeliverySentence,
+	firstBlockedDelivery,
+} from "@pupa/contract/delivery-plan.ts";
 import type { Member } from "@pupa/contract/events.ts";
-import { imageSentences, seesImages } from "@pupa/contract/images.ts";
+import type { AttachmentMediaType } from "@pupa/contract/images.ts";
 import { parseMentions } from "@pupa/contract/mentions.ts";
+
+const defaultAttachmentMediaTypes: readonly AttachmentMediaType[] = [
+	"image/png",
+];
+
+const toDescriptors = (
+	attachments: readonly (AttachmentMediaType | AttachmentDescriptor)[],
+): AttachmentDescriptor[] =>
+	attachments.map((item, index) =>
+		typeof item === "string"
+			? { id: `att_${index}`, name: "file", mediaType: item, bytes: 1 }
+			: item,
+	);
 
 export const firstMentionBlock = (
 	body: string,
@@ -18,16 +36,24 @@ export const previewImageMentionBlock = (
 	body: string,
 	members: readonly Member[],
 	blocked: ReadonlyMap<string, { hint: string }>,
+	attachments: readonly (
+		| AttachmentMediaType
+		| AttachmentDescriptor
+	)[] = defaultAttachmentMediaTypes,
 ): string | null => {
+	const descriptors = toDescriptors(attachments);
 	for (const id of parseMentions(body, members)) {
 		const known = blocked.get(id);
 		if (known !== undefined) return known.hint;
 		const member = members.find((candidate) => candidate.id === id);
-		if (member?.kind === "agent" && member.agent.runner === "antigravity") {
-			return imageSentences.antigravity;
-		}
-		if (member?.kind === "agent" && !seesImages(member.agent.model)) {
-			return imageSentences.model(member.displayName);
+		if (member?.kind !== "agent") continue;
+		const deliveryBlock = firstBlockedDelivery({
+			runner: member.agent.runner,
+			model: member.agent.model,
+			trigger: descriptors,
+		});
+		if (deliveryBlock !== undefined) {
+			return blockedDeliverySentence(member.displayName, deliveryBlock);
 		}
 	}
 	return null;

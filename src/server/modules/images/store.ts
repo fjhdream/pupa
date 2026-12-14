@@ -5,6 +5,9 @@ import type { Store, StoreSql } from "../../store.ts";
 import { DurableRunRow, durableRunColumns } from "../runs/rows.ts";
 import { completingLeaseExpired, ImageClaimRow } from "./rows.ts";
 
+const imageClaimColumns =
+	"id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id, sha256";
+
 export const imagesStoreOver = ({
 	query,
 	one,
@@ -25,6 +28,7 @@ export const imagesStoreOver = ({
 	| "expiredImageClaims"
 	| "unpromotedCommittedImageClaims"
 	| "updateImageClaimObjectKey"
+	| "updateImageClaimContent"
 	| "deleteExpiredImageClaim"
 	| "jobImageAccess"
 > => ({
@@ -37,8 +41,8 @@ export const imagesStoreOver = ({
 	insertImageClaim: async (claim) => {
 		await query(
 			`INSERT INTO image_claims (
-				id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+				id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id, sha256
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $11)`,
 			[
 				claim.id,
 				claim.deliveryId,
@@ -50,6 +54,7 @@ export const imagesStoreOver = ({
 				claim.status,
 				claim.createdAt,
 				claim.expiresAt,
+				claim.sha256 ?? null,
 			],
 		);
 	},
@@ -102,27 +107,41 @@ export const imagesStoreOver = ({
 			"DELETE FROM image_claims WHERE delivery_id = $1 AND id = $2 AND status = 'pending'",
 			[deliveryId, imageId],
 		),
-	markImageClaimStaged: (deliveryId, imageId, objectKey, expectedPendingKey) =>
+	markImageClaimStaged: (
+		deliveryId,
+		imageId,
+		objectKey,
+		expectedPendingKey,
+		sha256,
+	) =>
 		one(
 			expectedPendingKey === undefined
 				? `UPDATE image_claims
 					SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
-						object_key = COALESCE($3, object_key)
+						object_key = COALESCE($3, object_key),
+						sha256 = COALESCE($4, sha256)
 					WHERE id = $1 AND delivery_id = $2
-					RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`
+					RETURNING ${imageClaimColumns}`
 				: `UPDATE image_claims
 					SET status = CASE WHEN status = 'committed' THEN 'committed' ELSE 'staged' END,
-						object_key = COALESCE($3, object_key)
+						object_key = COALESCE($3, object_key),
+						sha256 = COALESCE($5, sha256)
 					WHERE id = $1 AND delivery_id = $2 AND (status = 'committed' OR (status = 'pending' AND object_key = $4))
-					RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
+					RETURNING ${imageClaimColumns}`,
 			expectedPendingKey === undefined
-				? [imageId, deliveryId, objectKey ?? null]
-				: [imageId, deliveryId, objectKey ?? null, expectedPendingKey],
+				? [imageId, deliveryId, objectKey ?? null, sha256 ?? null]
+				: [
+						imageId,
+						deliveryId,
+						objectKey ?? null,
+						expectedPendingKey,
+						sha256 ?? null,
+					],
 			(row) => ImageClaimRow.parse(row),
 		),
 	imageClaim: (deliveryId, imageId) =>
 		one(
-			`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+			`SELECT ${imageClaimColumns}
 			FROM image_claims
 			WHERE delivery_id = $1 AND id = $2`,
 			[deliveryId, imageId],
@@ -137,7 +156,7 @@ export const imagesStoreOver = ({
 			  AND status = 'staged'
 			  AND message_id IS NULL
 			  AND (expires_at IS NULL OR expires_at > $4)
-			RETURNING id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id`,
+			RETURNING ${imageClaimColumns}`,
 			[deliveryId, imageId, messageId, nowIso],
 			(row) => ImageClaimRow.parse(row),
 		),
@@ -186,7 +205,7 @@ export const imagesStoreOver = ({
 		}),
 	expiredImageClaims: (nowIso, limit) =>
 		many(
-			`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+			`SELECT ${imageClaimColumns}
 			FROM image_claims
 			WHERE status != 'committed' AND expires_at IS NOT NULL AND expires_at <= $1
 			ORDER BY expires_at ASC
@@ -196,9 +215,9 @@ export const imagesStoreOver = ({
 		),
 	unpromotedCommittedImageClaims: (limit) =>
 		many(
-			`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+			`SELECT ${imageClaimColumns}
 			FROM image_claims
-			WHERE status = 'committed' AND object_key LIKE 'staging/%'
+			WHERE status = 'committed' AND (object_key LIKE 'staging/%' OR object_key LIKE 'committed/%')
 			ORDER BY created_at ASC
 			LIMIT $1`,
 			[limit],
@@ -208,6 +227,11 @@ export const imagesStoreOver = ({
 		changed(
 			"UPDATE image_claims SET object_key = $3 WHERE delivery_id = $1 AND id = $2",
 			[deliveryId, imageId, objectKey],
+		),
+	updateImageClaimContent: (deliveryId, imageId, objectKey, sha256) =>
+		changed(
+			"UPDATE image_claims SET object_key = $3, sha256 = $4 WHERE delivery_id = $1 AND id = $2",
+			[deliveryId, imageId, objectKey, sha256],
 		),
 	deleteExpiredImageClaim: (deliveryId, imageId, nowIso) =>
 		transaction(deliveryId, async () => {
@@ -245,13 +269,13 @@ export const imagesStoreOver = ({
 		}
 		const ref = await one(
 			`SELECT message_id FROM room_image_refs
-			WHERE delivery_id = $1 AND image_id = $2 AND message_id = $3`,
-			[run.deliveryId, imageId, run.triggerMessageId],
+			WHERE delivery_id = $1 AND image_id = $2`,
+			[run.deliveryId, imageId],
 			(row) => z.object({ message_id: MessageId }).parse(row).message_id,
 		);
 		if (ref === undefined) return undefined;
 		const claim = await one(
-			`SELECT id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id
+			`SELECT ${imageClaimColumns}
 			FROM image_claims
 			WHERE delivery_id = $1 AND id = $2`,
 			[run.deliveryId, imageId],
@@ -265,13 +289,14 @@ export const imagesStoreOver = ({
 					name: claim.name,
 					mediaType: claim.mediaType,
 					bytes: claim.bytes,
+					...(claim.sha256 === null ? {} : { sha256: claim.sha256 }),
 				}),
 				objectKey: claim.objectKey,
 			};
 		}
-		const jobImage = run.job?.images?.find(
-			(candidate) => candidate.id === imageId,
-		);
+		const jobImage =
+			run.job?.images?.find((candidate) => candidate.id === imageId) ??
+			run.job?.historyImages?.find((candidate) => candidate.id === imageId);
 		if (jobImage !== undefined) {
 			return {
 				deliveryId: run.deliveryId,

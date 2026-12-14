@@ -15,12 +15,13 @@ import {
 	RunId,
 } from "../../../../../packages/contract/src/ids.ts";
 import {
-	ImageMediaType,
-	imageLimits,
+	AttachmentMediaType,
 	imageNameFromHeader,
 	imageNameHeader,
 	imageSentences,
 	MessageImage,
+	maxBytesForMediaType,
+	modalityOf,
 } from "../../../../../packages/contract/src/images.ts";
 import { may, policy } from "../../../../../packages/contract/src/orgs.ts";
 import {
@@ -63,17 +64,26 @@ import type { DeliveryRecord, MachineStateRecord } from "../../../store.ts";
 import { recordTiming, timeSpan } from "../../../timing.ts";
 import type { SessionKey, Sessions } from "../../accounts/index.ts";
 import {
+	claimToMessageImage,
 	imageResponseHeaders,
 	magicMatches,
 	type ObjectStore,
 	objectTransferPrefix,
+	promoteCommittedClaim,
 	readImage,
 	referencedImageIds,
 	removeImage,
+	sha256OfBytes,
+	sha256OfStream,
 } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../../runs/index.ts";
 import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
+import {
+	type AssetPromotion,
+	bindMessageAssets,
+	resolveRequestedAssets,
+} from "../message-assets.ts";
 import type { Room } from "../room.ts";
 import type { CreatedDelivery, Rooms } from "../rooms.ts";
 import type { RoomsStore } from "../store.ts";
@@ -274,7 +284,7 @@ export const deliveryRoutes = (
 				"This upload ticket has already been completed or expired.",
 			);
 		}
-		const declared = ImageMediaType.safeParse(
+		const declared = AttachmentMediaType.safeParse(
 			c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
 		);
 		if (!declared.success || declared.data !== ticket.mediaType) {
@@ -509,13 +519,9 @@ export const deliveryRoutes = (
 			const claim = await store.imageClaim(delivery.id, imageId.data);
 			if (claim === undefined) return notFound(c);
 			if (claim.status !== "pending") {
-				const image = MessageImage.parse({
-					id: claim.id,
-					name: claim.name,
-					mediaType: claim.mediaType,
-					bytes: claim.bytes,
-				});
-				return c.json({ image } satisfies UploadedImage);
+				return c.json({
+					image: claimToMessageImage(claim),
+				} satisfies UploadedImage);
 			}
 			const nowMs = Date.now();
 			const stagingKey = objectStore.stagingKey(delivery.id, claim.id);
@@ -533,13 +539,9 @@ export const deliveryRoutes = (
 					const latest = await store.imageClaim(delivery.id, imageId.data);
 					if (latest === undefined) return notFound(c);
 					if (latest.status !== "pending") {
-						const image = MessageImage.parse({
-							id: latest.id,
-							name: latest.name,
-							mediaType: latest.mediaType,
-							bytes: latest.bytes,
-						});
-						return c.json({ image } satisfies UploadedImage);
+						return c.json({
+							image: claimToMessageImage(latest),
+						} satisfies UploadedImage);
 					}
 					await sleep(10);
 				}
@@ -566,7 +568,11 @@ export const deliveryRoutes = (
 						"Upload payload was not found in object storage.",
 					);
 				}
-				const head = await objectStore.inspectObject(committedKey, 16);
+				const inspectBytes = modalityOf(claim.mediaType) === "text" ? 512 : 16;
+				const head = await objectStore.inspectObject(
+					committedKey,
+					inspectBytes,
+				);
 				if (head === undefined) {
 					await objectStore.deleteObject(committedKey).catch(() => undefined);
 					await objectStore.deleteObject(stagingKey).catch(() => undefined);
@@ -578,7 +584,8 @@ export const deliveryRoutes = (
 						"Upload payload was not found in object storage.",
 					);
 				}
-				if (head.bytes > imageLimits.maxBytes) {
+				const maxBytes = maxBytesForMediaType(claim.mediaType);
+				if (head.bytes > maxBytes) {
 					await objectStore.deleteObject(committedKey).catch(() => undefined);
 					await objectStore.deleteObject(stagingKey).catch(() => undefined);
 					await store.deletePendingImageClaim(delivery.id, claim.id);
@@ -586,12 +593,14 @@ export const deliveryRoutes = (
 						c,
 						413,
 						"invalid_request",
-						imageSentences.size(claim.name),
+						imageSentences.size(claim.name, maxBytes),
 					);
 				}
 				if (
 					head.bytes !== claim.bytes ||
-					!magicMatches(claim.mediaType, head.headerBytes)
+					!magicMatches(claim.mediaType, head.headerBytes, {
+						prefix: head.headerBytes.byteLength < head.bytes,
+					})
 				) {
 					await objectStore.deleteObject(committedKey).catch(() => undefined);
 					await objectStore.deleteObject(stagingKey).catch(() => undefined);
@@ -603,22 +612,22 @@ export const deliveryRoutes = (
 						imageSentences.type(claim.name),
 					);
 				}
+				const stream = await objectStore.streamObject(committedKey);
+				const sha256 =
+					stream === undefined ? undefined : await sha256OfStream(stream.body);
 				const staged = await store.markImageClaimStaged(
 					delivery.id,
 					claim.id,
 					committedKey,
 					completingKey,
+					sha256,
 				);
 				if (staged === undefined) {
 					const latest = await store.imageClaim(delivery.id, claim.id);
 					if (latest !== undefined && latest.status !== "pending") {
-						const image = MessageImage.parse({
-							id: latest.id,
-							name: latest.name,
-							mediaType: latest.mediaType,
-							bytes: latest.bytes,
-						});
-						return c.json({ image } satisfies UploadedImage);
+						return c.json({
+							image: claimToMessageImage(latest),
+						} satisfies UploadedImage);
 					}
 					if (latest === undefined) {
 						await objectStore.deleteObject(committedKey).catch(() => undefined);
@@ -628,13 +637,9 @@ export const deliveryRoutes = (
 				if (stagingKey !== committedKey) {
 					await objectStore.deleteObject(stagingKey).catch(() => undefined);
 				}
-				const image = MessageImage.parse({
-					id: staged.id,
-					name: staged.name,
-					mediaType: staged.mediaType,
-					bytes: staged.bytes,
-				});
-				return c.json({ image } satisfies UploadedImage);
+				return c.json({
+					image: claimToMessageImage(staged),
+				} satisfies UploadedImage);
 			} catch (error) {
 				await store
 					.releasePendingImageCompletion(
@@ -654,24 +659,32 @@ export const deliveryRoutes = (
 		webApi.uploadImage,
 		readSeated(async (c, { delivery, member }) => {
 			const name = imageNameFromHeader(c.req.header(imageNameHeader));
-			const declared = ImageMediaType.safeParse(
+			const declared = AttachmentMediaType.safeParse(
 				c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
 			);
 			if (!declared.success) {
 				return fail(c, 400, "invalid_request", imageSentences.type(name));
 			}
 			const bytes = new Uint8Array(await c.req.arrayBuffer());
-			if (bytes.byteLength > imageLimits.maxBytes) {
-				return fail(c, 413, "invalid_request", imageSentences.size(name));
+			const maxBytes = maxBytesForMediaType(declared.data);
+			if (bytes.byteLength > maxBytes) {
+				return fail(
+					c,
+					413,
+					"invalid_request",
+					imageSentences.size(name, maxBytes),
+				);
 			}
 			if (!magicMatches(declared.data, bytes)) {
 				return fail(c, 400, "invalid_request", imageSentences.type(name));
 			}
+			const sha256 = sha256OfBytes(bytes);
 			const image = MessageImage.parse({
 				id: newId.image(),
 				name,
 				mediaType: declared.data,
 				bytes: bytes.byteLength,
+				sha256,
 			});
 			const objectKey = objectStore.committedKey(delivery.id, image.id);
 			await objectStore.putObject(objectKey, bytes, image.mediaType);
@@ -687,6 +700,7 @@ export const deliveryRoutes = (
 				status: "staged",
 				createdAt: new Date(nowMs).toISOString(),
 				expiresAt: new Date(nowMs + claimCheckTtlMs).toISOString(),
+				sha256,
 			});
 			return c.json({ image } satisfies UploadedImage, 201);
 		}),
@@ -703,17 +717,25 @@ export const deliveryRoutes = (
 			}
 			const claim = await store.imageClaim(delivery.id, imageId.data);
 			if (claim !== undefined) {
-				const image = MessageImage.parse({
-					id: claim.id,
-					name: claim.name,
-					mediaType: claim.mediaType,
-					bytes: claim.bytes,
-				});
-				const resolved = await objectStore.presignDownload({
+				const image = claimToMessageImage(claim);
+				let resolved = await objectStore.presignDownload({
 					objectKey: claim.objectKey,
 					image,
 					deliveryId: delivery.id,
 				});
+				if (resolved === undefined && claim.sha256 !== null) {
+					const canonicalKey = objectStore.assetBlobKey(
+						delivery.id,
+						claim.sha256,
+					);
+					if (canonicalKey !== claim.objectKey) {
+						resolved = await objectStore.presignDownload({
+							objectKey: canonicalKey,
+							image,
+							deliveryId: delivery.id,
+						});
+					}
+				}
 				if (resolved === undefined) return notFound(c);
 				if (resolved.kind === "redirect") {
 					return c.redirect(resolved.url, 307);
@@ -784,6 +806,7 @@ export const deliveryRoutes = (
 			async (c, request, { room, member }) => {
 				const { body, clientMessageId } = request;
 				const requested = request.images ?? [];
+				const reused = request.reusedImages ?? [];
 				const posted = (messageId: MessageId) =>
 					c.json(
 						{ messageId } satisfies z.infer<typeof PostMessageResponse>,
@@ -800,19 +823,34 @@ export const deliveryRoutes = (
 				const repeated =
 					key === undefined ? undefined : await store.messageByClientId(key);
 				if (repeated !== undefined) return posted(repeated);
-				const { members } = room.state();
+				const state = room.state();
+				const { members } = state;
 				const { admissions, contracts } =
 					await admissionsAndContractsOf(members);
-				const block =
-					requested.length > 0
-						? imageMentionBlock(members, body, admissions, (machineId) =>
-								contracts.get(machineId),
-							)
-						: mentionBlock(members, body, admissions);
+				const hasAttachments = requested.length > 0 || reused.length > 0;
+				const resolvedAssets = hasAttachments
+					? await resolveRequestedAssets({
+							store,
+							dataDir,
+							deliveryId: room.delivery.id,
+							state,
+							images: requested,
+							reusedImages: reused,
+						})
+					: [];
+				const block = hasAttachments
+					? imageMentionBlock(
+							members,
+							body,
+							admissions,
+							(machineId) => contracts.get(machineId),
+							resolvedAssets.length > 0 ? resolvedAssets : undefined,
+						)
+					: mentionBlock(members, body, admissions);
 				if (block !== null) {
 					return refuse(c, { kind: "program_not_ready", hint: block });
 				}
-				const toPromote: Array<{ imageId: ImageId; stagingKey: string }> = [];
+				const toPromote: AssetPromotion[] = [];
 				const outcome = await room
 					.transaction(async () => {
 						const id = newId.message();
@@ -821,70 +859,22 @@ export const deliveryRoutes = (
 								? id
 								: await store.claimClientMessageId(key, id);
 						if (holder !== id) return { id: holder, events: [] };
-						const bound = referencedImageIds(room.state());
-						const images: MessageImage[] = [];
-						for (const imageId of requested) {
-							if (
-								bound.has(imageId) ||
-								images.some((image) => image.id === imageId)
-							) {
-								throw new PostRefused("bound");
-							}
-							const claim = await store.imageClaim(room.delivery.id, imageId);
-							if (claim !== undefined) {
-								if (claim.status === "committed" || claim.messageId !== null) {
-									throw new PostRefused("bound");
-								}
-								const nowIso = new Date().toISOString();
-								if (
-									claim.status !== "staged" ||
-									(claim.expiresAt !== null &&
-										Date.parse(claim.expiresAt) <= Date.parse(nowIso))
-								) {
-									throw new PostRefused("missing");
-								}
-								const boundClaim = await store.bindImageClaimToMessage({
-									deliveryId: room.delivery.id,
-									imageId: claim.id,
-									messageId: id,
-									nowIso,
-								});
-								if (boundClaim === undefined) {
-									const after = await store.imageClaim(
-										room.delivery.id,
-										imageId,
-									);
-									if (
-										after !== undefined &&
-										(after.status === "committed" || after.messageId !== null)
-									) {
-										throw new PostRefused("bound");
-									}
-									throw new PostRefused("missing");
-								}
-								images.push(
-									MessageImage.parse({
-										id: boundClaim.id,
-										name: boundClaim.name,
-										mediaType: boundClaim.mediaType,
-										bytes: boundClaim.bytes,
-									}),
-								);
-								toPromote.push({
-									imageId: boundClaim.id,
-									stagingKey: boundClaim.objectKey,
-								});
-								continue;
-							}
-							const legacy = readImage(dataDir, room.delivery.id, imageId);
-							if (legacy === undefined) throw new PostRefused("missing");
-							images.push(legacy.image);
-						}
+						const bound = await bindMessageAssets({
+							store,
+							dataDir,
+							deliveryId: room.delivery.id,
+							state: room.state(),
+							messageId: id,
+							requested,
+							reused,
+						});
+						if (!bound.ok) throw new PostRefused(bound.reason);
+						toPromote.push(...bound.toPromote);
 						const decision = postMessage(
 							room.state(),
 							member,
 							body,
-							images,
+							bound.images,
 							request.thinking ?? [],
 							id,
 							request.sync,
@@ -927,21 +917,14 @@ export const deliveryRoutes = (
 					);
 				}
 				for (const item of toPromote) {
-					if (!item.stagingKey.startsWith("staging/")) continue;
-					const committedKey = objectStore.committedKey(
-						room.delivery.id,
-						item.imageId,
-					);
-					if (await objectStore.copyObject(item.stagingKey, committedKey)) {
-						await store.updateImageClaimObjectKey(
-							room.delivery.id,
-							item.imageId,
-							committedKey,
-						);
-						await objectStore
-							.deleteObject(item.stagingKey)
-							.catch(() => undefined);
-					}
+					await promoteCommittedClaim({
+						store,
+						objectStore,
+						deliveryId: room.delivery.id,
+						imageId: item.imageId,
+						stagingKey: item.stagingKey,
+						sha256: item.sha256,
+					}).catch(() => undefined);
 				}
 				if (outcome.events.some((event) => event.kind === "run.queued")) {
 					await coordinator.drainOutboxOnce();

@@ -174,3 +174,70 @@ test("a machine runner downloads the original bytes before it starts", async (t)
 	);
 	assert.equal(seen.length, 1);
 });
+
+test("a server-hosted Claude run receives PDF and text attachments natively staged", async (t) => {
+	const pdf = Buffer.from("%PDF-1.7\n%sample");
+	const note = Buffer.from("# Plan\nShip multimodal.\n", "utf8");
+	const seen: RunRequest[] = [];
+	const runner: AgentRunner = async (request) => {
+		seen.push(request);
+		assert.equal(request.images?.length, 2);
+		assert.equal(request.images?.[0]?.mediaType, "application/pdf");
+		assert.equal(
+			readFileSync(request.images?.[0]?.path ?? "").equals(pdf),
+			true,
+		);
+		assert.equal(request.images?.[1]?.mediaType, "text/markdown");
+		assert.equal(
+			readFileSync(request.images?.[1]?.path ?? "", "utf8"),
+			note.toString("utf8"),
+		);
+		return { reply: "已读 PDF 和 Markdown" };
+	};
+	const pupa = await startPupa({ runner });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	await addAgent(ana.client, delivery.id, "claude");
+	const upPdf = UploadedImage.parse(
+		await json(
+			await pupa.app.request(paths.uploadImage(delivery.id), {
+				method: "POST",
+				headers: {
+					cookie: ana.client.cookie ?? "",
+					[contractHeader]: contractVersion.web,
+					"content-type": "application/pdf",
+					[imageNameHeader]: encodeURIComponent("spec.pdf"),
+				},
+				body: pdf,
+			}),
+		),
+	);
+	const upMd = UploadedImage.parse(
+		await json(
+			await pupa.app.request(paths.uploadImage(delivery.id), {
+				method: "POST",
+				headers: {
+					cookie: ana.client.cookie ?? "",
+					[contractHeader]: contractVersion.web,
+					"content-type": "text/markdown",
+					[imageNameHeader]: encodeURIComponent("plan.md"),
+				},
+				body: note,
+			}),
+		),
+	);
+	const posted = await ana.client.post(paths.messages(delivery.id), {
+		body: "@claude 看这两个文件",
+		images: [upPdf.image.id, upMd.image.id],
+	});
+	assert.equal(posted.status, 201);
+	const events = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((event) => event.kind === "run.finished"),
+	);
+	const finished = events.find((event) => event.kind === "run.finished");
+	assert.equal(finished?.kind, "run.finished");
+	if (finished?.kind !== "run.finished") return;
+	assert.equal(finished.outcome.kind, "succeeded");
+	assert.equal(seen.length, 1);
+});

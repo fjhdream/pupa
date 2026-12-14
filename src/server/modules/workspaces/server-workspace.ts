@@ -32,6 +32,7 @@ import {
 	Sha256,
 	type WorkspaceFileEntry,
 } from "../../../../packages/contract/src/workspaces.ts";
+import { cleanInboxArtifacts } from "../../../runtime/chat-assets.ts";
 import {
 	deleteWorkspaceFileIfUnchanged,
 	type ExecutionWorkspace,
@@ -757,8 +758,7 @@ export const pullServerWorkspace = async ({
 					throw new WorkspaceUnsafeDestinationError("inbox");
 				}
 			}
-			rmSync(executionWs.inboxPath, { recursive: true, force: true });
-			mkdirSync(executionWs.inboxPath, { recursive: true });
+			cleanInboxArtifacts(executionWs.inboxPath);
 
 			const rows: RoomArtifactRowRecord[] =
 				pullArtifacts === "latest"

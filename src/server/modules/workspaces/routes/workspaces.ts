@@ -64,6 +64,7 @@ import {
 	seatedIn,
 	updateWorkspacePolicy,
 } from "../../rooms/index.ts";
+import { mountPromoteImageRoute } from "../promote-asset.ts";
 import type { WorkspaceRecord } from "../rows.ts";
 import {
 	artifactRowToJobInput,
@@ -248,6 +249,8 @@ export const workspaceRoutes = (
 		webApi.downloadArtifact,
 		readSeated((c, { delivery }) => downloadArtifact(c, delivery.id)),
 	);
+
+	mountPromoteImageRoute(app, { store, objectStore, dataDir, seated });
 
 	mount(
 		app,

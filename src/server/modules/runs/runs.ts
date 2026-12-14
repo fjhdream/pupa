@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SharedContext } from "../../../../packages/contract/src/context.ts";
+import { roomChatAssets } from "../../../../packages/contract/src/delivery-plan.ts";
 import type {
 	AgentMember,
 	EventBody,
@@ -31,20 +32,14 @@ import {
 import type { Logger } from "../../../runtime/log.ts";
 import type { Runners } from "../../../runtime/runner.ts";
 import { hidingWorkspace } from "../../../runtime/runner.ts";
-import {
-	RunnerFailedError,
-	runnerFailureOf,
-} from "../../../runtime/runner-failure.ts";
-import {
-	removeStagedImages,
-	stageImageFiles,
-} from "../../../runtime/staged-images.ts";
+import { runnerFailureOf } from "../../../runtime/runner-failure.ts";
+import { removeStagedImages } from "../../../runtime/staged-images.ts";
 import {
 	ensureExecutionWorkspace,
 	executionWorkspace,
 } from "../../../runtime/workspace.ts";
 import type { DeliveryRecord } from "../../store.ts";
-import { readImage } from "../images/index.ts";
+import { prepareLegacyServerRunAttachments } from "../images/index.ts";
 import type { EventBodies } from "../rooms/index.ts";
 import { finishRun, type RunEnd } from "../rooms/index.ts";
 import { serverWorkspaceRoot } from "../workspaces/index.ts";
@@ -249,30 +244,14 @@ export const createRunScheduler = ({
 		});
 		const config = agent.agent;
 		const attached = imagesOf(trigger);
+		const historyImages = roomChatAssets(
+			state,
+			new Set(attached.map((image) => image.id)),
+		);
 		const reply = (() => {
 			switch (config.host.kind) {
 				case "server":
 					return (async () => {
-						const files = [];
-						for (const image of attached) {
-							const stored =
-								dataDir === undefined
-									? undefined
-									: readImage(dataDir, room.delivery.id, image.id);
-							if (stored === undefined) {
-								throw new RunnerFailedError({
-									reason: "agent",
-									detail: "这条消息里的图片读不出来，所以没有运行。",
-								});
-							}
-							files.push({
-								id: image.id,
-								name: image.name,
-								mediaType: stored.image.mediaType,
-								bytes: stored.bytes,
-							});
-						}
-						const staged = stageImageFiles(files);
 						const workspaceId =
 							workspaceOfMember(state, agent.id)?.id ??
 							config.workspace?.id ??
@@ -286,6 +265,15 @@ export const createRunScheduler = ({
 								),
 							}),
 						);
+						const staged = await prepareLegacyServerRunAttachments({
+							dataDir,
+							deliveryId: room.delivery.id,
+							executionWs,
+							model: config.model,
+							trigger: attached,
+							history: historyImages,
+							signal,
+						});
 						try {
 							return await hidingWorkspace(runners["claude-code"])(
 								{
@@ -388,6 +376,7 @@ export const createRunScheduler = ({
 							workspace: jobWorkspace,
 							agent: taskOf(config, run.thinking),
 							...(attached.length > 0 ? { images: [...attached] } : {}),
+							...(historyImages.length > 0 ? { historyImages } : {}),
 						},
 						sink,
 						signal,
