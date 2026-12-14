@@ -177,6 +177,7 @@ for (const { name, connections, open } of stores) {
 			const events = [1, 2, 3].map((seq) => started(room.id, seq));
 			await store.insertEvents(events);
 			assert.deepEqual(await store.eventsAfter(room.id, 1), events.slice(1));
+			assert.deepEqual(await store.eventsAfter(room.id, 1, 1), [events[1]]);
 			await assert.rejects(store.insertEvents([started(room.id, 2)]));
 			assert.deepEqual(await store.eventsAfter(room.id, 0), events);
 		});

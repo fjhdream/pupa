@@ -304,6 +304,22 @@ type HashRegularFileResult =
 	| { kind: "too-large" }
 	| { kind: "unreadable" };
 
+const hashContents = (fd: number, maxBytes: number, chunks?: Buffer[]) => {
+	const hash = createHash("sha256");
+	const chunk = Buffer.allocUnsafe(64 * 1024);
+	let size = 0;
+	for (;;) {
+		const read = readSync(fd, chunk, 0, chunk.length, null);
+		if (read === 0) break;
+		size += read;
+		if (size > maxBytes) return undefined;
+		const data = chunk.subarray(0, read);
+		hash.update(data);
+		chunks?.push(Buffer.from(data));
+	}
+	return { size, sha256: Sha256.parse(hash.digest("hex")) };
+};
+
 const hashRegularFile = (
 	absPath: string,
 	maxBytes: number,
@@ -325,20 +341,12 @@ const hashRegularFile = (
 		if (stat.size > maxBytes) return { kind: "too-large" };
 		const executable =
 			process.platform !== "win32" && (stat.mode & 0o111) !== 0;
-		const hash = createHash("sha256");
-		const chunk = Buffer.allocUnsafe(64 * 1024);
-		let bytes = 0;
-		for (;;) {
-			const read = readSync(fd, chunk, 0, chunk.length, null);
-			if (read === 0) break;
-			bytes += read;
-			if (bytes > maxBytes) return { kind: "too-large" };
-			hash.update(chunk.subarray(0, read));
-		}
+		const digest = hashContents(fd, maxBytes);
+		if (digest === undefined) return { kind: "too-large" };
 		return {
 			kind: "ok",
-			bytes,
-			sha256: Sha256.parse(hash.digest("hex")),
+			bytes: digest.size,
+			sha256: digest.sha256,
 			executable,
 		};
 	} catch {
@@ -974,9 +982,11 @@ export type RegularFileSnapshot = {
 	size: number;
 };
 
+type FileFingerprint = Omit<RegularFileSnapshot, "bytes">;
+
 export const sameRegularFileSnapshot = (
 	before: RegularFileSnapshot,
-	after: RegularFileSnapshot | undefined,
+	after: FileFingerprint | undefined,
 ): boolean =>
 	after !== undefined &&
 	after.dev === before.dev &&
@@ -1219,11 +1229,12 @@ const recheckDirectoryChain = (
 	}
 };
 
-const readSnapshotFromPath = (
+const fingerprintFromPath = (
 	finalPath: string,
 	maxBytes: number,
 	relPath: string,
-): RegularFileSnapshot | undefined => {
+	chunks?: Buffer[],
+): FileFingerprint | undefined => {
 	let fd: number;
 	try {
 		fd = openSync(finalPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -1242,53 +1253,49 @@ const readSnapshotFromPath = (
 	try {
 		const stat = fstatSync(fd);
 		if (!stat.isFile() || stat.size > maxBytes) return undefined;
-		const chunks: Buffer[] = [];
-		const buf = Buffer.allocUnsafe(64 * 1024);
-		let total = 0;
-		for (;;) {
-			const read = readSync(fd, buf, 0, buf.length, null);
-			if (read === 0) break;
-			total += read;
-			if (total > maxBytes) return undefined;
-			chunks.push(Buffer.from(buf.subarray(0, read)));
-		}
-		const bytes = Buffer.concat(chunks, total);
-		const sha256 = Sha256.parse(
-			createHash("sha256").update(bytes).digest("hex"),
-		);
+		const digest = hashContents(fd, maxBytes, chunks);
+		if (digest === undefined) return undefined;
 		return {
-			bytes,
-			sha256,
+			...digest,
 			dev: stat.dev,
 			ino: stat.ino,
 			mtimeMs: stat.mtimeMs,
-			size: bytes.byteLength,
 		};
 	} finally {
 		closeSync(fd);
 	}
 };
 
-export const readWorkspaceFileSnapshot = ({
-	boundaryRoot,
-	targetRoot,
-	relPath,
-	maxBytes = artifactLimits.maxBytes,
-}: {
+type WorkspaceFile = {
 	boundaryRoot: string;
 	targetRoot: string;
 	relPath: string;
 	maxBytes?: number;
-}): RegularFileSnapshot | undefined => {
-	const chain = validateExistingTargetChain({
-		boundaryRoot,
-		targetRoot,
-		relPath,
-	});
+};
+
+const fingerprintWorkspaceFile = (file: WorkspaceFile, chunks?: Buffer[]) => {
+	const chain = validateExistingTargetChain(file);
 	if (chain.kind === "missing") return undefined;
-	const snapshot = readSnapshotFromPath(chain.finalPath, maxBytes, relPath);
-	recheckDirectoryChain(chain, relPath);
-	return snapshot;
+	const fingerprint = fingerprintFromPath(
+		chain.finalPath,
+		file.maxBytes ?? artifactLimits.maxBytes,
+		file.relPath,
+		chunks,
+	);
+	recheckDirectoryChain(chain, file.relPath);
+	return fingerprint;
+};
+
+export const hashWorkspaceFile = (file: WorkspaceFile) =>
+	fingerprintWorkspaceFile(file)?.sha256;
+
+export const readWorkspaceFileSnapshot = (
+	file: WorkspaceFile,
+): RegularFileSnapshot | undefined => {
+	const chunks: Buffer[] = [];
+	const fingerprint = fingerprintWorkspaceFile(file, chunks);
+	if (fingerprint === undefined) return undefined;
+	return { ...fingerprint, bytes: Buffer.concat(chunks, fingerprint.size) };
 };
 
 export const deleteWorkspaceFileIfUnchanged = ({
@@ -1310,7 +1317,7 @@ export const deleteWorkspaceFileIfUnchanged = ({
 		relPath,
 	});
 	if (chain.kind === "missing") return false;
-	const after = readSnapshotFromPath(chain.finalPath, maxBytes, relPath);
+	const after = fingerprintFromPath(chain.finalPath, maxBytes, relPath);
 	if (!sameRegularFileSnapshot(expected, after)) return false;
 	recheckDirectoryChain(chain, relPath);
 	const recheckLeaf = lstatIfExists(chain.finalPath);

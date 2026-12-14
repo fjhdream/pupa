@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -23,6 +24,7 @@ import {
 	electronPackageJson,
 	signMacApp,
 } from "./brand-mac-app.ts";
+import { buildDesktop } from "./desktop-payload.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const devDir = join(root, "dist", "desktop", ".dev");
@@ -79,8 +81,13 @@ const appVersion = readJson(join(root, "package.json")).version;
 const executable = electronExecutable();
 if (process.platform === "darwin") prepareMacApp(executable, appVersion);
 
+mkdirSync(devDir, { recursive: true });
+const appPath = mkdtempSync(join(devDir, "app-"));
+process.on("exit", () => rmSync(appPath, { recursive: true, force: true }));
+buildDesktop(appPath);
+
 const command = openCommand(process.platform, {
-	appPath: root,
+	appPath,
 	branded: brandedExecutable(),
 	electron: executable,
 });

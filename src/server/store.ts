@@ -63,7 +63,7 @@ import type {
 	RoomLease,
 	StoredRule,
 } from "./modules/rooms/rows.ts";
-import { roomsStoreOver } from "./modules/rooms/store.ts";
+import { type EventsAfter, roomsStoreOver } from "./modules/rooms/store.ts";
 import type {
 	DurableRunExpiryGuard,
 	DurableRunInsert,
@@ -206,15 +206,7 @@ const OutboxRow = z
 		}),
 	);
 
-export class DatabaseInUseError extends Error {
-	override name = "DatabaseInUseError";
-	readonly database: string;
-
-	constructor(database: string) {
-		super(`Another process holds the database ${database}.`);
-		this.database = database;
-	}
-}
+export { DatabaseInUseError } from "./database-in-use.ts";
 
 export class StaleRoomLeaseError extends Error {
 	override name = "StaleRoomLeaseError";
@@ -399,7 +391,8 @@ export type Store = {
 		snapshot?: { seq: number; state: RoomState; updatedAt: string };
 	}): Promise<void>;
 	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
-	eventsAfter(deliveryId: DeliveryId, seq: number): Promise<TimelineEvent[]>;
+	eventsAfter: EventsAfter;
+	latestEventSeq(deliveryId: DeliveryId): Promise<number>;
 	claimOutbox(
 		holderId: string,
 		nowIso: string,

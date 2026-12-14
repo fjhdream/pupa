@@ -22,6 +22,12 @@ import {
 	SnapshotRow,
 } from "./rows.ts";
 
+export type EventsAfter = (
+	deliveryId: DeliveryId,
+	seq: number,
+	limit?: number,
+) => Promise<TimelineEvent[]>;
+
 export type RoomsStore = Pick<
 	Store,
 	| "acceptInvite"
@@ -33,6 +39,7 @@ export type RoomsStore = Pick<
 	| "deliveriesWithUnfinishedRuns"
 	| "delivery"
 	| "eventsAfter"
+	| "latestEventSeq"
 	| "insertDelivery"
 	| "insertInvite"
 	| "invite"
@@ -93,6 +100,7 @@ export const roomsStoreOver = (
 	| "appendRoomEvents"
 	| "insertEvents"
 	| "eventsAfter"
+	| "latestEventSeq"
 	| "messageByClientId"
 	| "claimClientMessageId"
 	| "insertInvite"
@@ -442,10 +450,16 @@ export const roomsStoreOver = (
 				? write()
 				: transaction(first.deliveryId, write);
 		},
-		eventsAfter: (deliveryId, seq) =>
+		latestEventSeq: async (deliveryId) =>
+			(await one(
+				"SELECT seq FROM events WHERE delivery_id = $1 ORDER BY seq DESC LIMIT 1",
+				[deliveryId],
+				(row) => z.object({ seq: z.number() }).parse(row).seq,
+			)) ?? 0,
+		eventsAfter: (deliveryId, seq, limit) =>
 			many(
-				"SELECT delivery_id, seq, at, payload FROM events WHERE delivery_id = $1 AND seq > $2 ORDER BY seq",
-				[deliveryId, seq],
+				`SELECT delivery_id, seq, at, payload FROM events WHERE delivery_id = $1 AND seq > $2 ORDER BY seq${limit === undefined ? "" : " LIMIT $3"}`,
+				limit === undefined ? [deliveryId, seq] : [deliveryId, seq, limit],
 				(row) => EventRow.parse(row),
 			),
 		messageByClientId: (key) => messageHolding(key),

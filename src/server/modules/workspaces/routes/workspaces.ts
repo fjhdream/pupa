@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import type { Context, Hono } from "hono";
 import {
 	ArtifactId,
+	type DeliveryId,
 	newId,
 	RunId,
 	WorkspaceId,
@@ -106,13 +107,6 @@ const contentDispositionAttachment = (name: string): string => {
 	return `attachment; filename="${ascii === "" ? "artifact.bin" : ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`;
 };
 
-const artifactResponseHeaders = (name: string, mediaType: string) => ({
-	"content-type": mediaType,
-	"content-disposition": contentDispositionAttachment(name),
-	"x-content-type-options": "nosniff",
-	"cache-control": "private",
-});
-
 export const workspaceRoutes = (
 	app: Hono,
 	{
@@ -140,6 +134,36 @@ export const workspaceRoutes = (
 	const syncErrors = createWorkspaceSyncErrorResponder({ log, onSyncFailure });
 	const readSeated = readSeatedIn({ store, sessions });
 	const seated = seatedIn({ rooms, sessions });
+
+	const downloadObject = async (
+		c: Context,
+		key: string,
+		headers: Record<string, string>,
+	) => {
+		const object = await objectStore.streamObject(key);
+		if (object === undefined) return notFound(c);
+		if (object.bytes !== undefined) {
+			headers["content-length"] = String(object.bytes);
+		}
+		return new Response(object.body, {
+			headers: {
+				...headers,
+				"x-content-type-options": "nosniff",
+				"cache-control": "private",
+			},
+		});
+	};
+
+	const downloadArtifact = async (c: Context, deliveryId: DeliveryId) => {
+		const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
+		if (!artifactId.success) return notFound(c);
+		const row = await store.roomArtifact(deliveryId, artifactId.data);
+		if (row === undefined) return notFound(c);
+		return downloadObject(c, row.objectKey, {
+			"content-type": row.mediaType,
+			"content-disposition": contentDispositionAttachment(row.name),
+		});
+	};
 
 	const authenticatedMachine =
 		(
@@ -222,18 +246,7 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		webApi.downloadArtifact,
-		readSeated(async (c, { delivery }) => {
-			const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
-			if (!artifactId.success) return notFound(c);
-			const row = await store.roomArtifact(delivery.id, artifactId.data);
-			if (row === undefined) return notFound(c);
-			const bytes = await objectStore.readObject(row.objectKey);
-			if (bytes === undefined) return notFound(c);
-			return new Response(Uint8Array.from(bytes), {
-				status: 200,
-				headers: artifactResponseHeaders(row.name, row.mediaType),
-			});
-		}),
+		readSeated((c, { delivery }) => downloadArtifact(c, delivery.id)),
 	);
 
 	mount(
@@ -750,18 +763,11 @@ export const workspaceRoutes = (
 		ownedWorkspace(async (c, _machine, workspace) => {
 			const sha256 = Sha256.safeParse(c.req.param("sha256"));
 			if (!sha256.success) return notFound(c);
-			const bytes = await objectStore.readObject(
+			return downloadObject(
+				c,
 				objectStore.workspaceBlobKey(workspace.id, sha256.data),
+				{ "content-type": "application/octet-stream" },
 			);
-			if (bytes === undefined) return notFound(c);
-			return new Response(Uint8Array.from(bytes), {
-				status: 200,
-				headers: {
-					"content-type": "application/octet-stream",
-					"x-content-type-options": "nosniff",
-					"cache-control": "private",
-				},
-			});
 		}),
 	);
 
@@ -859,21 +865,9 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		machineApi.downloadWorkspaceArtifact,
-		ownedWorkspace(async (c, _machine, workspace) => {
-			const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
-			if (!artifactId.success) return notFound(c);
-			const row = await store.roomArtifact(
-				workspace.deliveryId,
-				artifactId.data,
-			);
-			if (row === undefined) return notFound(c);
-			const bytes = await objectStore.readObject(row.objectKey);
-			if (bytes === undefined) return notFound(c);
-			return new Response(Uint8Array.from(bytes), {
-				status: 200,
-				headers: artifactResponseHeaders(row.name, row.mediaType),
-			});
-		}),
+		ownedWorkspace((c, _machine, workspace) =>
+			downloadArtifact(c, workspace.deliveryId),
+		),
 	);
 
 	mount(

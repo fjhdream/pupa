@@ -253,6 +253,7 @@ const request = async <T>(
 	path: string,
 	schema: z.ZodType<T>,
 	write?: { method: "POST" | "PUT" | "DELETE"; body?: unknown },
+	signal?: AbortSignal,
 ): Promise<Result<T>> => {
 	const method = write?.method ?? "GET";
 	const traceId = newId.trace();
@@ -262,7 +263,7 @@ const request = async <T>(
 		response = await fetch(
 			path,
 			write === undefined
-				? { headers: tracedHeaders(traceId) }
+				? { headers: tracedHeaders(traceId), signal }
 				: {
 						method: write.method,
 						headers: tracedHeaders(traceId, {
@@ -279,7 +280,7 @@ const request = async <T>(
 			path,
 			method,
 			undefined,
-			undefined,
+			signal,
 			epoch,
 		);
 	}
@@ -650,6 +651,20 @@ export const api = {
 	) => call(webApi.createOrgDelivery, { params: { orgId }, body }),
 	addAgent: (id: DeliveryId, body: BodyOf<typeof webApi.addAgent>) =>
 		call(webApi.addAgent, { params: { id }, body }),
+	messagePage: (id: DeliveryId, after: number, signal?: AbortSignal) =>
+		request(
+			`${fillPattern(webApi.messagePage.pattern, { id })}?after=${after}`,
+			webApi.messagePage.reply,
+			undefined,
+			signal,
+		),
+	stepPage: (id: DeliveryId, after: number, signal?: AbortSignal) =>
+		request(
+			`${fillPattern(webApi.stepPage.pattern, { id })}?after=${after}`,
+			webApi.stepPage.reply,
+			undefined,
+			signal,
+		),
 	postMessage: (id: DeliveryId, body: BodyOf<typeof webApi.postMessage>) =>
 		call(webApi.postMessage, { params: { id }, body }),
 	uploadImage: (id: DeliveryId, file: File, signal?: AbortSignal) =>

@@ -518,11 +518,9 @@ test("4. PostgresEventStream.subscribe catches up events notified during initial
 	const origEventsAfter = storeB.eventsAfter;
 	const replayPaused = Promise.withResolvers<void>();
 	const releaseReplay = Promise.withResolvers<void>();
-	let pauseOnce = true;
-	storeB.eventsAfter = async (dId, seq) => {
-		const rows = await origEventsAfter(dId, seq);
-		if (pauseOnce && dId === deliveryId && seq === 0) {
-			pauseOnce = false;
+	storeB.eventsAfter = async (dId, seq, limit) => {
+		const rows = await origEventsAfter(dId, seq, limit);
+		if (dId === deliveryId && seq === 0) {
 			replayPaused.resolve();
 			await releaseReplay.promise;
 		}
@@ -530,7 +528,8 @@ test("4. PostgresEventStream.subscribe catches up events notified during initial
 	};
 
 	const live: TimelineEvent[] = [];
-	const subPromise = streamB.subscribe(deliveryId, 0, (ev) => live.push(ev));
+	const sub = streamB.subscribe(deliveryId, 0, (ev) => live.push(ev));
+	const replayPromise = Array.fromAsync(sub.replay);
 	await replayPaused.promise;
 
 	const ev2: TimelineEvent = {
@@ -550,10 +549,10 @@ test("4. PostgresEventStream.subscribe catches up events notified during initial
 	await sleep(100);
 	releaseReplay.resolve();
 
-	const sub = await subPromise;
+	const replay = (await replayPromise).flat();
 	t.after(() => sub.unsubscribe());
 	await sleep(100);
-	const seen = [...sub.replay.map((e) => e.seq), ...live.map((e) => e.seq)];
+	const seen = [...replay, ...live].map((e) => e.seq);
 	assert.deepEqual(seen, [1, 2]);
 });
 

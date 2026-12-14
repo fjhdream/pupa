@@ -23,8 +23,10 @@ import {
 	StopIcon,
 } from "../../icons.tsx";
 import { failureSentence } from "../../labels.ts";
+import { pollWhileVisible } from "../../visibility.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
+import { useStepPage } from "./message-pages.ts";
 import {
 	conclusionPlacement,
 	followedUp,
@@ -68,9 +70,7 @@ const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!ticking) return;
-		setNow(Date.now());
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
+		return pollWhileVisible(() => setNow(Date.now()), 1000);
 	}, [ticking]);
 	return now;
 };
@@ -130,6 +130,45 @@ const Step = ({ step }: { step: StepView }) => {
 			return _exhaustive;
 		}
 	}
+};
+
+const PagedStep = ({
+	run,
+	step,
+	seq,
+}: {
+	run: Run;
+	step: StepView;
+	seq: number;
+}) => {
+	const { value, retry } = useStepPage(seq);
+	if (value === undefined)
+		return (
+			<li className="step">
+				<span role="status">正在加载步骤…</span>
+			</li>
+		);
+	if (value?.runId === run.id) {
+		const loaded = value.step;
+		if (step.kind === "note" && loaded.kind === "note")
+			return <Step step={{ ...step, text: loaded.text }} />;
+		const source = run.steps[step.key];
+		if (
+			step.kind === "tool" &&
+			source?.kind === "tool" &&
+			loaded.kind === "tool" &&
+			source.callId === loaded.callId &&
+			step.tool === loaded.tool
+		)
+			return <Step step={{ ...step, summary: loaded.summary }} />;
+	}
+	return (
+		<li className="step">
+			<button type="button" className="link-button" onClick={retry}>
+				步骤加载失败，重试
+			</button>
+		</li>
+	);
 };
 
 const StatusIcon = ({
@@ -581,9 +620,21 @@ const RunRow = memo(
 					)}
 				{visibleSteps.length > 0 && (
 					<ol id={stepsId} className="steps">
-						{visibleSteps.map((step) => (
-							<Step key={step.key} step={step} />
-						))}
+						{visibleSteps.map((step) => {
+							const source = run.steps[step.key];
+							return source &&
+								"pageSeq" in source &&
+								typeof source.pageSeq === "number" ? (
+								<PagedStep
+									key={step.key}
+									run={run}
+									step={step}
+									seq={source.pageSeq}
+								/>
+							) : (
+								<Step key={step.key} step={step} />
+							);
+						})}
 					</ol>
 				)}
 				{state === "running" && steps.length > latestStepCount && (
@@ -598,7 +649,12 @@ const RunRow = memo(
 					</button>
 				)}
 				{nestOutcome && reply !== null && (
-					<MessageRow item={reply} memberById={memberById} continued={false} />
+					<MessageRow
+						message={reply.message}
+						at={reply.at}
+						memberById={memberById}
+						continued={false}
+					/>
 				)}
 			</section>
 		);
@@ -625,7 +681,8 @@ const RunConclusionView = ({
 		case "reply":
 			return (
 				<MessageRow
-					item={conclusion.message}
+					message={conclusion.message.message}
+					at={conclusion.message.at}
 					memberById={memberById}
 					continued={false}
 				/>
@@ -703,6 +760,7 @@ export const RunGroup = memo(
 				<section
 					className="run"
 					data-state={appearance.state}
+					data-override={override ?? undefined}
 					data-expanded={expanded}
 					data-has-conclusion={conclusions.length > 0}
 					aria-label={summary}

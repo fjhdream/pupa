@@ -133,16 +133,27 @@ export const groupAppearance = (
 	return { state: "cancelled", icon: "cancelled" };
 };
 
+// The title and accessible summary share counts without retaining paired views.
+const counts = new WeakMap<Run["steps"], { total: number; failed: number }>();
+const stepCounts = (steps: Run["steps"]) => {
+	const cached = counts.get(steps);
+	if (cached) return cached;
+	const paired = pairSteps(steps, true);
+	const result = { total: paired.length, failed: failedToolCount(paired) };
+	counts.set(steps, result);
+	return result;
+};
+
 const succeededStepCount = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (runState(run.status) !== "succeeded") return total;
-		return total + pairSteps(run.steps, true).length;
+		return total + stepCounts(run.steps).total;
 	}, 0);
 
 const failedStepsIn = (runs: readonly Run[]): number =>
 	runs.reduce((total, run) => {
 		if (run.status.kind !== "finished") return total;
-		return total + failedToolCount(pairSteps(run.steps, true));
+		return total + stepCounts(run.steps).failed;
 	}, 0);
 
 export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>

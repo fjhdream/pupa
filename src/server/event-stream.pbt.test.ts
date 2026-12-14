@@ -16,7 +16,6 @@ import {
 	createLocalEventStream,
 	createPostgresEventStream,
 	type EventStream,
-	type EventSubscription,
 } from "./event-stream.ts";
 import { defaultOrgId, type Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
@@ -67,8 +66,12 @@ const wrapStoreWithPauseGate = (
 	const wrapped = new Proxy(store, {
 		get(target, prop, receiver) {
 			if (prop === "eventsAfter") {
-				return async (deliveryId: DeliveryId, afterSeq: number) => {
-					const rows = await target.eventsAfter(deliveryId, afterSeq);
+				return async (
+					deliveryId: DeliveryId,
+					afterSeq: number,
+					limit?: number,
+				) => {
+					const rows = await target.eventsAfter(deliveryId, afterSeq, limit);
 					if (pending !== undefined && pending.deliveryId === deliveryId) {
 						const active = pending;
 						pending = undefined;
@@ -254,10 +257,11 @@ const registerSubscription = (
 	roomIdx: 0 | 1,
 	deliveryId: DeliveryId,
 	afterSeq: number,
-	sub: EventSubscription,
+	unsubscribe: () => void,
+	replay: TimelineEvent[][],
 	live: TimelineEvent[],
 ): TrackedSub => {
-	const received: TimelineEvent[] = [...sub.replay, ...live];
+	const received = [...replay.flat(), ...live];
 	const tracked: TrackedSub = {
 		id: m.nextSubId++,
 		node,
@@ -267,7 +271,7 @@ const registerSubscription = (
 		received,
 		active: true,
 		countAtUnsub: 0,
-		unsubscribe: sub.unsubscribe,
+		unsubscribe,
 	};
 	m.subs.push(tracked);
 	return tracked;
@@ -303,7 +307,7 @@ const makeSubscribeCmd = (
 		const afterSeq = pickAfterSeq(m.events[roomIdx].length, cursorRatio);
 		let tracked: TrackedSub | undefined;
 		const earlyLive: TimelineEvent[] = [];
-		const sub = await r.streams[effectiveNode].subscribe(
+		const sub = r.streams[effectiveNode].subscribe(
 			deliveryId,
 			afterSeq,
 			(event) => {
@@ -314,10 +318,11 @@ const makeSubscribeCmd = (
 				}
 			},
 		);
+		const replay = await Array.fromAsync(sub.replay);
 		assert.equal(
 			earlyLive.length,
 			0,
-			"onEvent must not fire before subscribe() resolves",
+			"onEvent must not fire before replay completes",
 		);
 		tracked = registerSubscription(
 			m,
@@ -325,7 +330,8 @@ const makeSubscribeCmd = (
 			roomIdx,
 			deliveryId,
 			afterSeq,
-			sub,
+			sub.unsubscribe,
+			replay,
 			earlyLive,
 		);
 		await assertStreamInvariants(m);
@@ -347,13 +353,14 @@ const makeConcurrentSubscribeRaceCmd = (
 		const paused = r.pauseGateB.arm(deliveryId);
 		let tracked: TrackedSub | undefined;
 		const earlyLive: TimelineEvent[] = [];
-		const subPromise = r.streams.B.subscribe(deliveryId, afterSeq, (event) => {
+		const sub = r.streams.B.subscribe(deliveryId, afterSeq, (event) => {
 			if (tracked !== undefined) {
 				tracked.received.push(event);
 			} else {
 				earlyLive.push(event);
 			}
 		});
+		const replayPromise = Array.fromAsync(sub.replay);
 		try {
 			await paused.paused;
 			for (const bodies of racingBatches) {
@@ -363,11 +370,11 @@ const makeConcurrentSubscribeRaceCmd = (
 		} finally {
 			paused.release();
 		}
-		const sub = await subPromise;
+		const replay = await replayPromise;
 		assert.equal(
 			earlyLive.length,
 			0,
-			"onEvent must not fire before subscribe() resolves during replay race",
+			"onEvent must not fire before replay completes during replay race",
 		);
 		tracked = registerSubscription(
 			m,
@@ -375,7 +382,8 @@ const makeConcurrentSubscribeRaceCmd = (
 			roomIdx,
 			deliveryId,
 			afterSeq,
-			sub,
+			sub.unsubscribe,
+			replay,
 			earlyLive,
 		);
 		await assertStreamInvariants(m);
@@ -570,31 +578,32 @@ test("Historical bugs 3fae9ba & c702dbf (PBT): subscribe catches up events publi
 			};
 
 			if (spec.churnBefore) {
-				const tempSub = await stream.subscribe(deliveryId, 0, () => {});
+				const tempSub = stream.subscribe(deliveryId, 0, () => {});
 				tempSub.unsubscribe();
 			}
 			await pushBatch(spec.initialCount, "init", "publish-all");
 
 			const paused = gate.arm(deliveryId);
 			const live: TimelineEvent[] = [];
-			const subPromise = stream.subscribe(deliveryId, spec.afterSeq, (ev) => {
+			const sub = stream.subscribe(deliveryId, spec.afterSeq, (ev) => {
 				live.push(ev);
 			});
+			const replayPromise = Array.fromAsync(sub.replay);
 			try {
 				await paused.paused;
 				await pushBatch(spec.racingCount, "race", spec.mode);
 			} finally {
 				paused.release();
 			}
-			const sub = await subPromise;
+			const replay = (await replayPromise).flat();
 			try {
 				await pushBatch(spec.postCount, "post", spec.mode);
 				const expected = canonical.slice(spec.afterSeq);
 				await eventually(
-					() => sub.replay.length + live.length >= expected.length,
+					() => replay.length + live.length >= expected.length,
 					"racing subscriber catches up all events",
 				);
-				const all = [...sub.replay, ...live];
+				const all = [...replay, ...live];
 				assert.deepEqual(all, expected);
 			} finally {
 				sub.unsubscribe();
@@ -603,6 +612,16 @@ test("Historical bugs 3fae9ba & c702dbf (PBT): subscribe catches up events publi
 		pbtOptions("event-stream.local.subscribe-race", {
 			runs: 30,
 			examples: [
+				[
+					{
+						initialCount: 128,
+						afterSeq: 3,
+						racingCount: 3,
+						postCount: 200,
+						mode: "notify-seq",
+						churnBefore: false,
+					},
+				],
 				[
 					{
 						initialCount: 1,

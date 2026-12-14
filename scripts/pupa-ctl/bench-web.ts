@@ -14,6 +14,7 @@ import {
 	type Response,
 } from "@playwright/test";
 import { contractVersion } from "../../packages/contract/src/version.ts";
+import { PostMessageResponse } from "../../packages/contract/src/web-api.ts";
 import {
 	createTestDatabase,
 	stopTestPostgres,
@@ -122,9 +123,6 @@ const normalizeScenarios = (
 
 const roomTitle = (roomIndex: number, profileName: string): string =>
 	`Benchmark Room ${roomIndex + 1} (${profileName})`;
-
-const expectedSeededMessages = (profile: FixtureProfile): number =>
-	profile.messagesPerRoom + profile.completedRunsPerRoom;
 
 const formatError = (error: unknown): string =>
 	sanitizeText(error instanceof Error ? error.message : String(error));
@@ -393,29 +391,31 @@ type RoomRenderTiming = {
 const waitForRoomRendered = async (
 	page: Page,
 	options: {
-		expectedMessages: number;
+		expectedSeq: number;
 		expectedPath?: string;
 		expectedTitle?: string;
 		timeoutMs: number;
 	},
 ): Promise<RoomRenderTiming> => {
 	const handle = await page.waitForFunction(
-		({ expectedMessages, expectedPath, expectedTitle }) => {
+		({ expectedSeq, expectedPath, expectedTitle }) => {
 			if (
 				expectedPath !== undefined &&
 				window.location.pathname !== expectedPath
 			) {
 				return false;
 			}
-			if (document.querySelector(".timeline") === null) return false;
+			const timeline = document.querySelector<HTMLElement>(".timeline");
+			if (
+				!timeline?.querySelector("article.message") ||
+				!(Number(timeline.dataset.lastSeq) >= expectedSeq)
+			)
+				return false;
 			if (expectedTitle !== undefined) {
 				const heading = document
 					.querySelector("h1.room-title")
 					?.textContent?.trim();
 				if (heading !== expectedTitle) return false;
-			}
-			if (document.querySelectorAll(".message").length < expectedMessages) {
-				return false;
 			}
 			const perf = (
 				window as unknown as {
@@ -577,7 +577,7 @@ const runColdScenario = async ({
 			timeout: 45_000,
 		});
 		const coldRenderTiming = await waitForRoomRendered(page, {
-			expectedMessages: expectedSeededMessages(seeded.profile),
+			expectedSeq: seeded.eventCountPerRoom,
 			expectedPath: `/d/${seeded.primaryDeliveryId}`,
 			expectedTitle: roomTitle(0, seeded.profile.name),
 			timeoutMs: 45_000,
@@ -802,7 +802,7 @@ const runStreamScenario = async ({
 			timeout: 45_000,
 		});
 		await waitForRoomRendered(page, {
-			expectedMessages: expectedSeededMessages(profile),
+			expectedSeq: seeded.eventCountPerRoom,
 			expectedPath: `/d/${seeded.primaryDeliveryId}`,
 			expectedTitle: roomTitle(0, profile.name),
 			timeoutMs: 45_000,
@@ -816,28 +816,6 @@ const runStreamScenario = async ({
 		await resetWebPerfPhases(page);
 		const beforeCdp = await readCdpPerfCounters(cdp);
 		const doneMarker = `bench-done: steps=${profile.streamingSteps}`;
-		const baseline = await page.evaluate((marker) => {
-			const succeededGroups = document.querySelectorAll(
-				'.run[data-state="succeeded"]',
-			).length;
-			const failedGroups = document.querySelectorAll(
-				'.run[data-state="failed"], .run[data-state="cancelled"]',
-			).length;
-			const agentMessages = document.querySelectorAll(
-				'.message[data-author="agent"]',
-			);
-			let markerMessages = 0;
-			for (const el of agentMessages) {
-				if (el.textContent?.includes(marker)) markerMessages += 1;
-			}
-			return {
-				succeededGroups,
-				failedGroups,
-				agentMessages: agentMessages.length,
-				markerMessages,
-			};
-		}, doneMarker);
-
 		await startJankMonitors(page);
 		if (captureTrace && artifactsDir !== undefined) {
 			traceHandle = await startCdpTrace(cdp);
@@ -872,10 +850,7 @@ const runStreamScenario = async ({
 		);
 		const streamOutcome = await page.evaluate(
 			({
-				beforeSucceededGroups,
-				beforeFailedGroups,
-				beforeAgentMessages,
-				beforeMarkerMessages,
+				messageId,
 				concurrentAgents,
 				marker,
 				timeoutMs,
@@ -896,15 +871,18 @@ const runStreamScenario = async ({
 					let settled = false;
 
 					const inspect = () => {
-						const succeededGroups = document.querySelectorAll(
-							'.run[data-state="succeeded"]',
-						).length;
-						const failedGroups = document.querySelectorAll(
-							'.run[data-state="failed"], .run[data-state="cancelled"]',
-						).length;
-						const agentEls = document.querySelectorAll(
-							'.message[data-author="agent"]',
+						const group = document.querySelector(
+							`[data-trigger-id="${CSS.escape(messageId)}"]`,
 						);
+						const succeededGroups =
+							group?.querySelectorAll('.run[data-state="succeeded"]').length ??
+							0;
+						const failedGroups =
+							group?.querySelectorAll(
+								'.run[data-state="failed"], .run[data-state="cancelled"]',
+							).length ?? 0;
+						const agentEls =
+							group?.querySelectorAll('.message[data-author="agent"]') ?? [];
 						let markerMessages = 0;
 						for (const el of agentEls) {
 							if (el.textContent?.includes(marker)) markerMessages += 1;
@@ -940,14 +918,14 @@ const runStreamScenario = async ({
 
 					const check = () => {
 						const counts = inspect();
-						if (counts.failedGroups > beforeFailedGroups) {
+						if (counts.failedGroups > 0) {
 							finish("failed", counts);
 							return;
 						}
 						if (
-							counts.succeededGroups >= beforeSucceededGroups + 1 &&
-							counts.agentMessages >= beforeAgentMessages + concurrentAgents &&
-							counts.markerMessages >= beforeMarkerMessages + concurrentAgents
+							counts.succeededGroups >= 1 &&
+							counts.agentMessages >= concurrentAgents &&
+							counts.markerMessages >= concurrentAgents
 						) {
 							finish("done", counts);
 						}
@@ -989,10 +967,7 @@ const runStreamScenario = async ({
 					}, timeoutMs);
 				}),
 			{
-				beforeSucceededGroups: baseline.succeededGroups,
-				beforeFailedGroups: baseline.failedGroups,
-				beforeAgentMessages: baseline.agentMessages,
-				beforeMarkerMessages: baseline.markerMessages,
+				messageId: PostMessageResponse.parse(await postRes.json()).messageId,
 				concurrentAgents: profile.concurrentAgents,
 				marker: doneMarker,
 				timeoutMs: streamTimeoutMs,
@@ -1010,7 +985,7 @@ const runStreamScenario = async ({
 
 		if (streamOutcome.status !== "done") {
 			errors.push(
-				`[web.stream] Streaming did not complete cleanly (status=${streamOutcome.status}, succeededGroups=${streamOutcome.succeededGroups}/${baseline.succeededGroups + 1}, failedGroups=${streamOutcome.failedGroups}, agentMessages=${streamOutcome.agentMessages}/${baseline.agentMessages + profile.concurrentAgents}, markerMessages=${streamOutcome.markerMessages}/${baseline.markerMessages + profile.concurrentAgents}).`,
+				`[web.stream] Streaming did not complete cleanly (status=${streamOutcome.status}, succeededGroups=${streamOutcome.succeededGroups}/1, failedGroups=${streamOutcome.failedGroups}, agentMessages=${streamOutcome.agentMessages}/${profile.concurrentAgents}, markerMessages=${streamOutcome.markerMessages}/${profile.concurrentAgents}).`,
 			);
 		}
 		if (perf === null) {
@@ -1325,14 +1300,14 @@ const runSwitchScenario = async ({
 		if (firstDeliveryId === undefined) {
 			throw new Error("Seeded dataset has no deliveries for switch scenario.");
 		}
-		const expectedMessages = expectedSeededMessages(profile);
+		const expectedSeq = seeded.eventCountPerRoom;
 
 		await page.goto(`${serverUrl}/d/${firstDeliveryId}`, {
 			waitUntil: "domcontentloaded",
 			timeout: 45_000,
 		});
 		await waitForRoomRendered(page, {
-			expectedMessages,
+			expectedSeq,
 			expectedPath: `/d/${firstDeliveryId}`,
 			expectedTitle: roomTitle(0, profile.name),
 			timeoutMs: 45_000,
@@ -1362,7 +1337,7 @@ const runSwitchScenario = async ({
 					const switchStart = performance.now();
 					await link.click();
 					await waitForRoomRendered(page, {
-						expectedMessages,
+						expectedSeq,
 						expectedPath: `/d/${targetId}`,
 						expectedTitle: roomTitle(targetIdx, profile.name),
 						timeoutMs: 45_000,

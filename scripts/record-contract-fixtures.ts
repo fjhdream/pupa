@@ -507,6 +507,8 @@ try {
 		"revokeMachinesOf",
 		ana.post(paths.revokeMachinesOf(boSession.user.id)),
 	);
+	await recorded("messagePage", ana.get(paths.messagePage(delivery.id)));
+	await recorded("stepPage", ana.get(paths.stepPage(delivery.id)));
 	await recorded("desktopReconnect", ana.get(paths.desktopReconnect));
 	await recordLocalSessions();
 	const change = { current: password, next: `${password} again` };

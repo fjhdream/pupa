@@ -54,11 +54,16 @@ const zodParseOnly = (): Plugin => ({
 			/toJSONSchema\(params\)\s*\{\s*return\s+createToJSONSchemaMethod\(this,\s*\{\}\)\(params\);\s*\},?/,
 			"",
 		);
+		// Contracts use z.email() and z.iso.datetime(). The deprecated string
+		// methods such as z.string().email() pull in all formats, even unused ones.
 		return withoutImport !== code &&
 			withoutProcessors !== withoutImport &&
 			withoutStandardJson !== withoutProcessors &&
 			withoutMethod !== withoutStandardJson
-			? withoutMethod
+			? withoutMethod.replace(
+					/^ {4}\w+\(params\) \{\n {8}return this\.check\(core\._\w+\(Zod\w+, params\)\);\n {4}\},\n/gm,
+					"",
+				)
 			: null;
 	},
 });

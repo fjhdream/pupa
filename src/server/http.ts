@@ -285,7 +285,7 @@ export const refuse = (c: Context, rejection: Rejection) => {
 	}
 };
 
-export type Frame = { id?: string; data: string };
+export type Frame = { id?: string; event?: string; data: string };
 
 export type StreamControl = {
 	push(frame: Frame): void;
@@ -295,6 +295,7 @@ export type StreamControl = {
 
 export type Feed = {
 	replay: readonly Frame[];
+	nextReplay?(): Promise<readonly Frame[]>;
 	detach(): void | Promise<void>;
 };
 
@@ -427,9 +428,29 @@ export const streamFrames = async (
 						.catch(() => abortWith("heartbeat"));
 				}, heartbeatMs);
 		try {
-			for (const frame of feed.replay) {
-				if (stream.aborted) break;
-				await stream.writeSSE(frame);
+			while (!stream.aborted && feed.replay.length > 0) {
+				// Group single-line history records without changing SSE event boundaries.
+				let chunk = "";
+				for (const frame of feed.replay) {
+					if (stream.aborted) break;
+					const { data, id, event } = frame;
+					const simple =
+						!event &&
+						id !== undefined &&
+						!/[\r\n]/.test(id) &&
+						!/[\r\n]/.test(data);
+					if (chunk && (!simple || chunk.length + data.length > 32_768)) {
+						await stream.write(chunk);
+						chunk = "";
+						if (stream.aborted) break;
+					}
+					if (simple) chunk += `data: ${data}\nid: ${id}\n\n`;
+					else await stream.writeSSE(frame);
+				}
+				if (chunk && !stream.aborted) await stream.write(chunk);
+				feed.replay = [];
+				if (stream.aborted || !feed.nextReplay) break;
+				feed.replay = await feed.nextReplay();
 			}
 			while (!stream.aborted && !closing.aborted) {
 				if (queue.length === 0) {

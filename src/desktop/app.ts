@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
 import {
 	app,
 	BrowserWindow,
@@ -12,15 +13,12 @@ import {
 	shell,
 } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
-import { namesOfThisComputer, startLocal } from "../local/start.ts";
-import { linkLocalMachine } from "../machine/link.ts";
+import { namesOfThisComputer } from "../local/computer-names.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
-import { DatabaseInUseError } from "../server/store.ts";
-import { askMode } from "./ask-mode.ts";
+import { DatabaseInUseError } from "../server/database-in-use.ts";
 import { askServerUrl } from "./ask-server.ts";
-import { installBundledUi } from "./bundled-ui.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
 	type OpenChoice,
@@ -37,11 +35,6 @@ import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
 import { openDesktopData, storedChoice } from "./open-data.ts";
-import {
-	connectRemoteMachine,
-	followRemoteSignIn,
-	serverSessionInPartition,
-} from "./remote-machine.ts";
 import {
 	cloudOrigin,
 	defaultCloudOrigin,
@@ -530,6 +523,7 @@ const startDesktop = async (
 		noteUnencrypted(choice);
 		return openDesktopData(choice, {
 			startLocal: async () => {
+				const { startLocal } = await import("../local/start.ts");
 				const pupa = await startLocal({
 					dataDir: local.dataDir,
 					webDir: local.webDir,
@@ -550,6 +544,17 @@ const startDesktop = async (
 				if (opened.choice.data !== "server") return opened;
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
+				const [
+					{ installBundledUi },
+					{
+						connectRemoteMachine,
+						followRemoteSignIn,
+						serverSessionInPartition,
+					},
+				] = await Promise.all([
+					import("./bundled-ui.ts"),
+					import("./remote-machine.ts"),
+				]);
 				const partition = sessionPartition(opened.choice);
 				await installBundledUi(
 					session.fromPartition(partition),
@@ -562,8 +567,9 @@ const startDesktop = async (
 					readCookie: attached.readCookie,
 					watch: attached.watch,
 					onChange: () => refreshMenu(),
-					start: (cookie, signal, confirmRevoked) =>
-						connectRemoteMachine({
+					start: async (cookie, signal, confirmRevoked) => {
+						const { linkLocalMachine } = await import("../machine/link.ts");
+						return connectRemoteMachine({
 							serverUrl: origin,
 							cookie,
 							machineName: names.machineName,
@@ -577,7 +583,8 @@ const startDesktop = async (
 							signal,
 							confirmRevoked,
 							connect: linkLocalMachine({ runners: agents, ...probed }),
-						}),
+						});
+					},
 				});
 				remoteFollow = followed;
 				return {
@@ -649,6 +656,7 @@ const startDesktop = async (
 		rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
 	} else if (startup.kind === "ask-mode") {
 		await app.whenReady();
+		const { askMode } = await import("./ask-mode.ts");
 		const mode = await askMode();
 		startupPerf.mark("choice_resolved");
 		if (mode === "online") {
@@ -820,6 +828,15 @@ export const runDesktop = async (options: DesktopOptions) => {
 	try {
 		desktopDiag.setUserData(app.getPath("userData"));
 	} catch {}
+	if (!app.commandLine.hasSwitch("js-flags")) {
+		// Electron starts the main isolate before it reads renderer switches.
+		setFlagsFromString("--optimize-for-size");
+		// Reclaim temporary history data sooner when the renderer goes idle after a room switch.
+		app.commandLine.appendSwitch(
+			"js-flags",
+			"--optimize-for-size --memory-reducer-delay-ms=1500 --gc-memory-reducer-start-delay-ms=2000",
+		);
+	}
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 		return;
