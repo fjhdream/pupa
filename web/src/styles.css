@@ -430,7 +430,7 @@ a.button {
 }
 
 .org-trigger,
-.org-label {
+.org:not(:has(.org-trigger)) {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -443,6 +443,12 @@ a.button {
 	font-size: 13px;
 	font-weight: 600;
 	text-align: left;
+}
+
+.org:not(:has(.org-trigger)) {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .org-trigger {
