@@ -259,9 +259,18 @@ const Account = ({
 	);
 };
 
+const OrgLabel = ({ name }: { name: string }) => (
+	<section className="org" aria-label="当前团队">
+		<div className="org-label">
+			<span className="org-name">{name}</span>
+		</div>
+	</section>
+);
+
 const OrgMenu = ({
 	orgs,
 	current,
+	canSwitch,
 	canListMembers,
 	canCreateOrg,
 	onSwitch,
@@ -269,6 +278,7 @@ const OrgMenu = ({
 }: {
 	orgs: readonly Org[];
 	current: Org;
+	canSwitch: boolean;
 	canListMembers: boolean;
 	canCreateOrg: boolean;
 	onSwitch: (id: OrgId) => void;
@@ -301,7 +311,7 @@ const OrgMenu = ({
 				role="dialog"
 				aria-label="团队菜单"
 			>
-				{orgs.length > 1 && (
+				{canSwitch && (
 					<>
 						<h2 className="nav-label">切换团队</h2>
 						<ul className="org-list">
@@ -363,10 +373,15 @@ const OrgSlot = ({
 }) => {
 	if (menu === null) return null;
 	if (menu.current !== null) {
+		const canSwitch = menu.orgs.length > 1;
+		if (!canSwitch && !menu.canListMembers && !menu.canCreateOrg) {
+			return <OrgLabel name={menu.current.name} />;
+		}
 		return (
 			<OrgMenu
 				orgs={menu.orgs}
 				current={menu.current}
+				canSwitch={canSwitch}
 				canListMembers={menu.canListMembers}
 				canCreateOrg={menu.canCreateOrg}
 				onSwitch={onSwitch}

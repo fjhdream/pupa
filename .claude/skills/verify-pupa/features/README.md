@@ -16,7 +16,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 - Each journey creates its own delivery with a title no other journey uses, so journeys can share an instance.
 - Locate by role and accessible name. These handles recur in every recipe:
   - Sidebar: `page.getByRole("complementary")`. Main area: `page.getByRole("main")`.
-  - Team: `page.getByRole("region", { name: "当前团队" })`. Its button shows the active team name and opens `page.getByRole("dialog", { name: "团队菜单" })`, which holds `切换团队` links (when the user belongs to more than one team), `团队成员` (for a team `owner` or `admin`), and `创建团队` (when allowed).
+  - Team: `page.getByRole("region", { name: "当前团队" })`. When the person can switch teams, list members, or create a team, its button shows the active team name and opens `page.getByRole("dialog", { name: "团队菜单" })`, which holds `切换团队` links (when the user belongs to more than one team), `团队成员` (for a team `owner` or `admin`), and `创建团队` (when allowed). When none of those actions exist, the region shows the team name and no button.
   - Account: `page.getByRole("region", { name: "当前账号" })`. Its closed row is the only button, and it shows the display name. Click that button to open `page.getByRole("dialog", { name: "账号菜单" })`, which holds the name and email, `我的机器`, `用户` (platform administrator only), a divider, the one-row `外观` theme picker (`group` `外观` with radios `跟随系统`, `日间`, `夜间`), a second divider, `修改密码`, and `退出登录`. The closed row shows neither the email nor those actions.
   - Timeline: `page.getByRole("log", { name: "交付动态" })`.
   - Message: an `article` in the timeline. Its `data-author` is `human` or `agent`.

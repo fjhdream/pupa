@@ -419,7 +419,8 @@ a.button {
 	flex: none;
 }
 
-.org-trigger {
+.org-trigger,
+.org-label {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -428,11 +429,14 @@ a.button {
 	padding: 6px 8px;
 	border: 1px solid var(--border);
 	border-radius: var(--radius-sm);
-	background: none;
 	color: inherit;
 	font-size: 13px;
 	font-weight: 600;
 	text-align: left;
+}
+
+.org-trigger {
+	background: none;
 	cursor: pointer;
 	anchor-name: --org-trigger;
 }

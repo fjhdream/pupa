@@ -6,7 +6,7 @@ One Pupa server hosts independent teams. Each delivery belongs to one team, and 
 
 - `team-signup` lets a visitor create a new account and team from `登录 Pupa` when the server has open sign-up (`PUPA_ORG_SIGNUP=open`, always on in scripted mode, off in live mode), landing on `/o/<org id>`.
 - `team-switch` shows the active team in `当前团队`, opens `团队菜单`, creates another team (`创建团队`), switches between teams (`切换团队`), and remembers the last active team across reloads.
-- `team-members` lets a team `owner` or `admin` open `团队成员` from `团队菜单` to view roles (`所有者`, `管理员`, `成员`) and create `/join/<token>` invite links (`邀请加入团队`). A team `member` does not see `团队成员`.
+- `team-members` lets a team `owner` or `admin` open `团队成员` from `团队菜单` to view roles (`所有者`, `管理员`, `成员`) and create `/join/<token>` invite links (`邀请加入团队`). A team `member` does not see `团队成员`. With sign-up closed, a member of only one team has no menu: `当前团队` shows the name and no button. A member of two teams still opens `团队菜单` to switch.
 - `team-join` opens `/join/<token>` on the invite page (`加入「<team>」`) to create an account, sign in, or join with one click (`加入团队`), landing on `/o/<org id>`.
 - `team-isolation` hides other teams' deliveries and routes (`/o/<other org id>` shows `找不到这个团队`, `/d/<other delivery id>` shows `找不到这个交付`).
 - `team-guest` lists deliveries a person joined in a team they do not belong to under `其他团队的交付` in the sidebar, without granting that person team membership.
