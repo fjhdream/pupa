@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createDelivery, timeline } from "./room.ts";
+import { createDelivery, send, timeline } from "./room.ts";
 
 test("review versions beside the conversation and return from mobile proof", async ({
 	page,
@@ -92,4 +92,39 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await page.emulateMedia({ colorScheme: "dark" });
 	await expect(proof.getByRole("heading", { name: "Pupa 2.0" })).toBeVisible();
 	await page.screenshot({ path: "e2e/screenshots/print-dark.png" });
+});
+
+test("built Markdown keeps table alignment, task lists and accessible footnotes", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "排版核对");
+	await page.goto(`/d/${delivery.id}`);
+	await send(
+		page,
+		[
+			"| 版本 |",
+			"| ---: |",
+			"| v2 |",
+			"",
+			"- [x] 已核对",
+			"",
+			"依据[^1] <b>保留原文</b>",
+			"",
+			"[^1]: 编辑约定",
+		].join("\n"),
+	);
+	const text = page.locator(".message .prose").last();
+	await expect(text.locator("td")).toHaveCSS("text-align", "right");
+	await expect(text.locator(".task-list-item input")).toBeChecked();
+	await expect(text.locator("[data-footnote-ref]")).toHaveAttribute(
+		"aria-describedby",
+		"footnote-label",
+	);
+	await expect(text.locator("[data-footnote-backref]")).toHaveAttribute(
+		"aria-label",
+		/.+/,
+	);
+	await expect(text).toContainText("<b>保留原文</b>");
+	await expect(text.locator("b")).toHaveCount(0);
 });

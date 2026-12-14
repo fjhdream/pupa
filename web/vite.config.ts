@@ -88,22 +88,32 @@ const hastHtmlOnly = (): Plugin => ({
 				/if \(node\.type === 'mdxFlowExpression'[\s\S]*?return mdxEsm\(state, node\)\n\s*\}/,
 				"",
 			);
+			// Neither Markdown nor our mention/reference handlers emit CSS
+			// strings. GFM table alignment is assigned as a style object.
+			const withoutCssParser = withoutMdx.replace(
+				": parseStyle(state, String(value))",
+				": undefined",
+			);
 			return withoutImport !== code &&
 				withoutOption !== withoutImport &&
 				withoutAssign !== withoutOption &&
 				withoutMdx !== withoutAssign
-				? withoutMdx
+				? withoutCssParser
 				: null;
 		}
 		if (norm.endsWith("/property-information/index.js")) {
+			// mdast already emits React property names (className, checked, etc.).
+			// Keep ARIA and data-* mapping for GFM footnotes; all other names
+			// pass through find() unaltered. No raw HTML attributes are parsed.
 			const withoutImports = code
+				.replace("import {html as htmlBase} from './lib/html.js'\n", "")
 				.replace("import {svg as svgBase} from './lib/svg.js'\n", "")
 				.replace("import {xlink} from './lib/xlink.js'\n", "")
 				.replace("import {xmlns} from './lib/xmlns.js'\n", "")
 				.replace("import {xml} from './lib/xml.js'\n", "");
 			const withoutHtmlXml = withoutImports.replace(
 				"export const html = merge([aria, htmlBase, xlink, xmlns, xml], 'html')",
-				"export const html = merge([aria, htmlBase], 'html')",
+				"export const html = merge([aria], 'html')",
 			);
 			const withoutSvg = withoutHtmlXml.replace(
 				"export const svg = merge([aria, svgBase, xlink, xmlns, xml], 'svg')",
