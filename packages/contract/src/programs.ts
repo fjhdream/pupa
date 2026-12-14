@@ -1,6 +1,36 @@
 import type { BlockedState, ProbeProblem, RunnerKind } from "./events.ts";
 import type { MachineProgramsReport, ProgramProbe } from "./machine-api.ts";
+import {
+	compareVersions,
+	type Version,
+	version,
+	versionOf,
+} from "./version.ts";
 import type { MachinePrograms, ProgramStatus } from "./web-api.ts";
+
+// Machine contract where the `cursor` runner switched from Cursor CLI (`agent`)
+// to Grok CLI (`grok`). Earlier 2.x machines still probe and execute Cursor
+// under this key, so their `cursor` report cannot represent Grok availability.
+export const grokSince = "2.1.0";
+const grokAt = version(grokSince);
+
+export const machineSupportsGrok = (
+	contract: Version | string | null | undefined,
+): boolean => {
+	const parsed =
+		typeof contract === "string"
+			? versionOf(contract)
+			: (contract ?? undefined);
+	return parsed !== undefined && compareVersions(parsed, grokAt) >= 0;
+};
+
+export const grokMachineOutdatedStatus = (): ProgramStatus => ({
+	state: "not-ready",
+	installed: false,
+	loggedIn: false,
+	problem: "machine-outdated",
+	hint: "这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
+});
 
 const programTitle = {
 	"claude-code": "Claude Code",
@@ -46,10 +76,13 @@ export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
 
 export const programsFromReport = (
 	programs: MachineProgramsReport["programs"],
+	contract: Version | string | null | undefined,
 ): MachinePrograms => ({
 	"claude-code": statusFromProbe(programs["claude-code"]),
 	codex: statusFromProbe(programs.codex),
-	cursor: statusFromProbe(programs.cursor),
+	cursor: machineSupportsGrok(contract)
+		? statusFromProbe(programs.cursor)
+		: grokMachineOutdatedStatus(),
 	antigravity: statusFromProbe(programs.antigravity),
 });
 

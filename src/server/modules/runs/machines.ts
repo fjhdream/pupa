@@ -334,7 +334,7 @@ export const createMachineHub = ({
 	const redispatch = async (machineId: MachineId) => {
 		const slot = slots.get(machineId);
 		if (slot?.programs == null || intentional.has(machineId)) return;
-		const programs = programsFromReport(slot.programs);
+		const programs = programsFromReport(slot.programs, slot.contract);
 		for (const job of jobsOf(machineId)) {
 			if (slots.get(machineId) !== slot || intentional.has(machineId)) return;
 			if (job.resultOnly || job.resuming) continue;
@@ -459,7 +459,10 @@ export const createMachineHub = ({
 		if (slot.programs === null) {
 			return { online: true, programs: checkingPrograms() };
 		}
-		return { online: true, programs: programsFromReport(slot.programs) };
+		return {
+			online: true,
+			programs: programsFromReport(slot.programs, slot.contract),
+		};
 	};
 
 	const readyConnection = (
@@ -482,7 +485,7 @@ export const createMachineHub = ({
 			machineName,
 			runner,
 			"online",
-			programsFromReport(programs)[runner],
+			programsFromReport(programs, slot.contract)[runner],
 		);
 		if (admission.kind !== "ready") {
 			return {

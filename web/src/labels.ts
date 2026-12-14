@@ -161,6 +161,12 @@ export const programFactMarks = (
 			return null;
 		case "ready":
 		case "not-ready":
+			if (
+				status.state === "not-ready" &&
+				status.problem === "machine-outdated"
+			) {
+				return null;
+			}
 			return [
 				{
 					kind: "installed",
@@ -274,6 +280,8 @@ export const problemText = (
 			return `${program} 版本太旧。请升级到 2.1.295 或更高，然后重新连接。`;
 		case "inside-workspace":
 			return `PATH 上先找到的 ${command[runner]} 在工作目录或 Agent 的临时目录里。请把 ${program} 装到这些目录以外，然后重新连接。`;
+		case "machine-outdated":
+			return `这台机器上的 Pupa 机器程序版本过旧，还不支持 ${program}。请先更新那台电脑上的 Pupa，然后再重新连接。`;
 		default: {
 			const _exhaustive: never = problem;
 			return _exhaustive;

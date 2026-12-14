@@ -18,7 +18,10 @@ import {
 	machineApi,
 	machineConnectionHeader,
 } from "../../../../../packages/contract/src/machine-api.ts";
-import { offlinePrograms } from "../../../../../packages/contract/src/programs.ts";
+import {
+	offlinePrograms,
+	programsFromReport,
+} from "../../../../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
 	versionOf,
@@ -138,6 +141,20 @@ export const machineRoutes = (
 	},
 ) => {
 	const view = viewStateIn(coordinator);
+	const logPrograms = (
+		machineId: MachineId,
+		reported: z.infer<typeof MachineProgramsReport>["programs"],
+		contract: string | undefined,
+	) => {
+		const p = programsFromReport(reported, contract);
+		log.info("machine.programs", {
+			machineId,
+			claudeCode: p["claude-code"].state === "ready",
+			codex: p.codex.state === "ready",
+			cursor: p.cursor.state === "ready",
+			antigravity: p.antigravity.state === "ready",
+		});
+	};
 
 	const authenticated =
 		(
@@ -234,10 +251,12 @@ export const machineRoutes = (
 		authenticated(async (c, machine) => {
 			const body = await parseBody(c, MachineHeartbeatRequest);
 			if (!body.ok) return body.response;
-			const response = await coordinator.heartbeatMachine(
-				machine.id,
-				body.value,
-			);
+			const contract =
+				body.value.contractVersion ?? c.req.header(contractHeader);
+			const response = await coordinator.heartbeatMachine(machine.id, {
+				...body.value,
+				contractVersion: contract,
+			});
 			if (response === undefined) return unauthenticated(c);
 			if (response.sessionExpired === true) {
 				return fenced(c, 409, "session_expired");
@@ -246,17 +265,7 @@ export const machineRoutes = (
 				log.info("machine.connected", { machineId: machine.id });
 			}
 			if (body.value.programs !== undefined && !response.replaced) {
-				const reported = body.value.programs;
-				log.info("machine.programs", {
-					machineId: machine.id,
-					claudeCode:
-						reported["claude-code"].installed &&
-						reported["claude-code"].loggedIn,
-					codex: reported.codex.installed && reported.codex.loggedIn,
-					cursor: reported.cursor.installed && reported.cursor.loggedIn,
-					antigravity:
-						reported.antigravity.installed && reported.antigravity.loggedIn,
-				});
+				logPrograms(machine.id, body.value.programs, contract);
 			}
 			return c.json(response);
 		}),
@@ -353,16 +362,11 @@ export const machineRoutes = (
 			) {
 				return notFound(c);
 			}
-			const reported = body.value.programs;
-			log.info("machine.programs", {
-				machineId: machine.id,
-				claudeCode:
-					reported["claude-code"].installed && reported["claude-code"].loggedIn,
-				codex: reported.codex.installed && reported.codex.loggedIn,
-				cursor: reported.cursor.installed && reported.cursor.loggedIn,
-				antigravity:
-					reported.antigravity.installed && reported.antigravity.loggedIn,
-			});
+			logPrograms(
+				machine.id,
+				body.value.programs,
+				c.req.header(contractHeader),
+			);
 			return c.body(null, 204);
 		}),
 	);

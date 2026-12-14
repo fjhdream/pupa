@@ -6,6 +6,7 @@ import {
 	failureSentence,
 	modelLabel,
 	problemText,
+	programFactMarks,
 	programProblemText,
 	workspaceBackingLabel,
 } from "./labels.ts";
@@ -118,6 +119,30 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 			hint: "检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
 		}),
 		"检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+	);
+	assert.equal(
+		problemText("cursor", "machine-outdated"),
+		"这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
+	);
+	assert.equal(
+		programFactMarks({
+			state: "not-ready",
+			installed: false,
+			loggedIn: false,
+			problem: "machine-outdated",
+			hint: "old wording",
+		}),
+		null,
+	);
+	assert.equal(
+		blockedText({
+			state: "not-ready",
+			machineName: "笔记本",
+			runner: "cursor",
+			problem: "machine-outdated",
+			hint: "old wording",
+		}),
+		"「笔记本」上的 Grok CLI 还不能用。这台机器上的 Pupa 机器程序版本过旧，还不支持 Grok CLI。请先更新那台电脑上的 Pupa，然后再重新连接。",
 	);
 });
 
