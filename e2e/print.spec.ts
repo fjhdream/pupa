@@ -1,0 +1,73 @@
+import { expect, test } from "@playwright/test";
+import { createDelivery, timeline } from "./room.ts";
+
+test("review versions beside the conversation and return from mobile proof", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "Pupa 2.0 发布说明");
+	await page.goto(`/d/${delivery.id}`);
+	const directory = page.getByRole("navigation", { name: "交付", exact: true });
+	const files = page.getByRole("region", { name: "房间产物" });
+	const upload = async (version: number, text: string) => {
+		await files.getByRole("button", { name: /交付文件/ }).click();
+		await files.getByLabel("选择要上传的房间产物文件").setInputFiles({
+			name: "发布说明.md",
+			mimeType: "text/markdown",
+			buffer: Buffer.from(text),
+		});
+		const name = `预览 发布说明.md v${version}`;
+		await expect(files.getByRole("button", { name })).toBeVisible();
+		await page.getByRole("button", { name: "讨论", exact: true }).click();
+		await timeline(page).getByRole("button", { name }).click();
+	};
+	const status = (key: string) =>
+		directory.locator(`[data-review="${key}"] [aria-current="page"]`);
+	await expect(status("working")).toHaveText(delivery.title);
+	await upload(1, "# 初稿\n\n先从大家的使用场景说起。");
+	const proof = page.getByRole("complementary", { name: /文件预览/ });
+	await expect(proof.getByRole("heading", { name: "初稿" })).toBeVisible();
+	await expect(status("review")).toBeVisible();
+	await proof.getByRole("button", { name: "采纳为终稿" }).click();
+	await expect(status("final")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(proof).not.toBeAttached();
+	await upload(
+		2,
+		"# Pupa 2.0\n\n下班前，在电脑上交给 Agent 的任务，回家路上就能用手机看稿。\n\n## 换台设备，接着做\n\n打开同一个房间，就能查看进度、补充要求。\n\n## 把选中的一版定为终稿\n\n之前的版本和讨论都会保留。",
+	);
+	await expect(status("review")).toBeVisible();
+	await expect(proof.getByRole("heading", { name: "Pupa 2.0" })).toBeVisible();
+	await page.screenshot({ path: "e2e/screenshots/print-review.png" });
+	const select = proof.getByLabel("选择文件版本");
+	await select.selectOption({ index: 1 });
+	await expect(
+		timeline(page).getByRole("button", { name: "预览 发布说明.md v1" }),
+	).toHaveAttribute("aria-current", "true");
+	await expect(proof.getByRole("heading", { name: "初稿" })).toBeVisible();
+	await expect(proof.getByText("终稿", { exact: true })).toBeVisible();
+	await select.selectOption({ index: 0 });
+	await expect(proof.getByText("终稿", { exact: true })).not.toBeVisible();
+	await page.setViewportSize({ width: 320, height: 640 });
+	const modal = page.getByRole("dialog", { name: /文件预览/ });
+	await expect(modal.getByRole("heading", { name: "Pupa 2.0" })).toBeVisible();
+	await expect
+		.poll(() => modal.evaluate((el) => el.scrollWidth - el.clientWidth))
+		.toBe(0);
+	await modal.getByRole("button", { name: "采纳为终稿" }).click();
+	await expect(modal.getByText("终稿", { exact: true })).toBeVisible();
+	await page.screenshot({ path: "e2e/screenshots/print-phone.png" });
+	await page.keyboard.press("Escape");
+	await expect(modal).not.toBeAttached();
+	await expect(timeline(page)).toBeVisible();
+	await page.setViewportSize({ width: 1280, height: 820 });
+	await page.reload();
+	await expect(status("final")).toHaveText(delivery.title);
+	await timeline(page)
+		.getByRole("button", { name: "预览 发布说明.md v2" })
+		.click();
+	await expect(proof.getByText("终稿", { exact: true })).toBeVisible();
+	await page.emulateMedia({ colorScheme: "dark" });
+	await expect(proof.getByRole("heading", { name: "Pupa 2.0" })).toBeVisible();
+	await page.screenshot({ path: "e2e/screenshots/print-dark.png" });
+});

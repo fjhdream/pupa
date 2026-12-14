@@ -68,14 +68,10 @@ export type RoomsStore = Pick<
 	| "updateImageClaimObjectKey"
 >;
 
-export const roomsStoreOver = ({
-	query,
-	one,
-	many,
-	changed,
-	transaction,
-	inTransaction,
-}: StoreSql): Pick<
+export const roomsStoreOver = (
+	{ query, one, many, changed, transaction, inTransaction }: StoreSql,
+	artifactReviewSql: string,
+): Pick<
 	Store,
 	| "backfillReadModels"
 	| "insertDelivery"
@@ -105,6 +101,7 @@ export const roomsStoreOver = ({
 	| "acceptInvite"
 	| "closeInvitesNotAllowedBy"
 > => {
+	const deliveryListColumns = `${deliveryColumns}, ${artifactReviewSql} AS review_status`;
 	const messageHolding = ({
 		deliveryId,
 		authorId,
@@ -257,7 +254,7 @@ export const roomsStoreOver = ({
 			),
 		deliveriesForUser: (userId) =>
 			many(
-				`SELECT ${deliveryColumns}
+				`SELECT ${deliveryListColumns}
 				FROM deliveries d
 				WHERE EXISTS (
 					SELECT 1 FROM room_members m
@@ -269,7 +266,7 @@ export const roomsStoreOver = ({
 			),
 		deliveriesInOrgFor: (orgId, userId) =>
 			many(
-				`SELECT ${deliveryColumns}
+				`SELECT ${deliveryListColumns}
 				FROM deliveries d
 				WHERE d.org_id = $1 AND EXISTS (
 					SELECT 1 FROM room_members m
@@ -281,7 +278,7 @@ export const roomsStoreOver = ({
 			),
 		deliveriesInOrg: (orgId) =>
 			many(
-				`SELECT ${deliveryColumns}
+				`SELECT ${deliveryListColumns}
 				FROM deliveries d
 				WHERE d.org_id = $1
 				ORDER BY d.created_at DESC, d.row_id DESC`,

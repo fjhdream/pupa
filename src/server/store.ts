@@ -75,7 +75,10 @@ import type {
 	RoomArtifactRowRecord,
 	WorkspaceRecord,
 } from "./modules/workspaces/rows.ts";
-import { workspacesStoreOver } from "./modules/workspaces/store.ts";
+import {
+	artifactReviewSql,
+	workspacesStoreOver,
+} from "./modules/workspaces/store.ts";
 import { IdRow, parseJson } from "./sql-values.ts";
 
 export type Invite = {
@@ -873,7 +876,7 @@ export const storeOver = (database: Database): Store => {
 
 	return {
 		transaction,
-		...roomsStoreOver(sql),
+		...roomsStoreOver(sql, artifactReviewSql),
 		...accountsStoreOver(sql),
 		...imagesStoreOver(sql),
 		claimOutbox: async (holderId, nowIso, claimUntilIso, limit) => {

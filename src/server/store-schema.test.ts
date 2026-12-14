@@ -128,7 +128,7 @@ const sqliteShape = async (): Promise<Shape> => {
 	try {
 		const tables = db
 			.prepare(
-				"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+				"SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'",
 			)
 			.all()
 			.map((row) => Name.parse(row).name);
@@ -159,7 +159,7 @@ const sqliteShape = async (): Promise<Shape> => {
 						notNull: notnull === 1 || pk > 0,
 					})),
 					unique: [
-						primary,
+						...(primary.length > 0 ? [primary] : []),
 						...db
 							.prepare(`PRAGMA index_list(${table})`)
 							.all()

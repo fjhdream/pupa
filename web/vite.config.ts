@@ -148,6 +148,8 @@ export default defineConfig({
 		nativeStructuredClone(),
 	],
 	build: {
+		// Single JS entry with no modulepreload links: no fallback fetch observer needed.
+		modulePreload: { polyfill: false },
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
 		emptyOutDir: true,
 	},

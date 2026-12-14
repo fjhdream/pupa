@@ -19,6 +19,10 @@ const page = `<!doctype html>
 <meta charset="utf-8">
 <title>Pupa</title>
 <style>
+:root { color-scheme: light; --paper: #fffefa; --ink: #23231f; --accent: #c63b19; --line: #d8d4c8; --wash: #f7e7db; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --paper: #1d1c19; --ink: #f5f2e8; --accent: #ff9875; --line: #535047; --wash: #47291f; }
+}
 body {
   margin: 0;
   min-height: 100vh;
@@ -26,11 +30,11 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #fff;
-  color: #1f1f1d;
+  background: var(--paper);
+  color: var(--ink);
   font: 15px -apple-system, "Segoe UI", "PingFang SC", sans-serif;
 }
-.logo { width: 44px; height: 44px; color: #2f5bd3; margin-bottom: 28px; }
+.logo { width: 44px; height: 44px; color: var(--ink); margin-bottom: 28px; }
 .choices { display: flex; gap: 16px; width: 100%; padding: 0 28px; box-sizing: border-box; }
 button {
   flex: 1;
@@ -40,22 +44,24 @@ button {
   justify-content: center;
   gap: 12px;
   height: 148px;
-  border: 1px solid #d7d6d1;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
-  color: #1f1f1d;
+  background: var(--paper);
+  color: var(--ink);
   font: inherit;
   font-weight: 500;
   cursor: pointer;
   box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
-button svg { width: 28px; height: 28px; color: #2f5bd3; }
-button:hover { background: #edf1fc; border-color: #2f5bd3; }
-button:focus-visible { outline: 2px solid #2f5bd3; outline-offset: 2px; }
+button svg { width: 28px; height: 28px; color: var(--accent); }
+button:hover { background: var(--wash); border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
-<svg class="logo" viewBox="0 0 100 100" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M24 12H76Q90 12 90 26V66Q90 80 76 80H48L24 94V80Q10 80 10 66V26Q10 12 24 12ZM44 45A10 10 0 1 0 24 45A10 10 0 1 0 44 45ZM57 35Q54 35 54 38V52Q54 55 57 55H71Q74 55 74 52V38Q74 35 71 35Z"/></svg>
+<svg class="logo" viewBox="-10 -2 80 80" fill="currentColor" fill-rule="evenodd" role="img" aria-label="Pupa">
+	<path d="M0 5 13 1v8C17 3 23 0 31 0c14 0 24 11 24 27C55 44 44 56 28 56c-6 0-11-2-15-5v20L0 75Zm13 29c0 7 6 12 13 12 10 0 15-8 15-18 0-11-5-17-14-17-8 0-14 7-14 16Z" />
+</svg>
 <div class="choices">
 ${tile("offline", "本地", laptop)}
 ${tile("online", "联网", cloud)}

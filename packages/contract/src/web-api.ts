@@ -143,6 +143,7 @@ export const Delivery = z.object({
 	createdAt: z.iso.datetime(),
 	// Every delivery belongs to one org.
 	orgId: OrgId.optional(),
+	reviewStatus: z.enum(["working", "review", "final"]).optional(),
 });
 export type Delivery = z.infer<typeof Delivery>;
 

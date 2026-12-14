@@ -1,6 +1,11 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
-import type { RoomState } from "@pupa/contract/room.ts";
+import type {
+	ArtifactId,
+	DeliveryId,
+	MachineId,
+	MemberId,
+} from "@pupa/contract/ids.ts";
+import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
@@ -127,7 +132,8 @@ export const Timeline = ({
 	delivery,
 	state,
 	memberById,
-	canAccept,
+	previewId,
+	onPreview,
 	followSignal,
 	onAddAgent,
 	blocked,
@@ -135,7 +141,8 @@ export const Timeline = ({
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
-	canAccept: boolean;
+	previewId: ArtifactId | null;
+	onPreview: (artifact: RoomArtifactRecord) => void;
 	followSignal: number;
 	onAddAgent: () => void;
 	blocked: BlockedAgents;
@@ -293,10 +300,11 @@ export const Timeline = ({
 										key={entry.seq}
 										deliveryId={delivery.id}
 										artifact={artifact}
+										selected={previewId === artifact.id}
 										at={entry.at}
 										memberById={memberById}
 										accepted={state.acceptedArtifacts.get(artifact.lineageKey)}
-										canAccept={canAccept}
+										onPreview={onPreview}
 									/>
 								);
 							}
@@ -335,7 +343,7 @@ export const Timeline = ({
 							}
 						}
 					})}
-					{loaded && !hasAgent && (
+					{loaded && !hasAgent && state.artifacts.size === 0 && (
 						<section className="callout">
 							<span className="empty-glyph" aria-hidden="true">
 								<BotIcon />

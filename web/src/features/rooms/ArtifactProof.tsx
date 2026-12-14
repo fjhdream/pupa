@@ -1,0 +1,292 @@
+import type { Member } from "@pupa/contract/events.ts";
+import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
+import {
+	PureComponent,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import Markdown from "react-markdown";
+import { api, errorText } from "../../api.ts";
+import { formatBytes, fullTimestamp } from "../../format.ts";
+import {
+	CheckIcon,
+	ChevronIcon,
+	CrossIcon,
+	DocumentIcon,
+	DownloadIcon,
+	Spinner,
+} from "../../icons.tsx";
+import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
+import "./artifact-proof.css";
+
+type Props = {
+	deliveryId: DeliveryId;
+	state: RoomState;
+	memberById: ReadonlyMap<MemberId, Member>;
+	canAccept: boolean;
+	artifact: RoomArtifactRecord;
+	onSelect: (artifact: RoomArtifactRecord) => void;
+	onClose: () => void;
+	modal: boolean;
+};
+
+const date = new Intl.DateTimeFormat("zh-CN", {
+	dateStyle: "medium",
+	timeStyle: "short",
+	hourCycle: "h23",
+});
+
+// Pathologically nested Markdown can exhaust the parser's stack.
+class ProofMarkdown extends PureComponent<{ text: string }> {
+	override state = { failed: false };
+	static getDerivedStateFromError() {
+		return { failed: true };
+	}
+	override render() {
+		return this.state.failed ? (
+			<pre>{this.props.text}</pre>
+		) : (
+			<Markdown {...proofMarkdown}>{this.props.text}</Markdown>
+		);
+	}
+}
+
+const PreviewBody = ({
+	url,
+	artifact,
+}: {
+	url: string;
+	artifact: RoomArtifactRecord;
+}) => {
+	const [preview, setPreview] = useState<Preview | null>(null);
+	const {
+		name,
+		source: { bytes, mediaType },
+	} = artifact;
+	useEffect(() => {
+		const controller = new AbortController();
+		const { signal } = controller;
+		loadProof(url, name, mediaType, bytes, signal).then(
+			(result) => {
+				if (!signal.aborted) setPreview(result);
+			},
+			() => {
+				if (!signal.aborted)
+					setPreview({ message: "预览加载失败，请下载后查看。" });
+			},
+		);
+		return () => controller.abort();
+	}, [url, name, mediaType, bytes]);
+
+	if (!preview || "message" in preview)
+		return (
+			<p role="status" className="proof-notice">
+				{preview?.message ?? "正在加载预览…"}
+			</p>
+		);
+	return (
+		<div className="proof-content">
+			{preview.markdown ? (
+				<ProofMarkdown text={preview.text} />
+			) : (
+				<pre>{preview.text}</pre>
+			)}
+		</div>
+	);
+};
+
+const Accept = ({
+	deliveryId,
+	artifact,
+}: Pick<Props, "deliveryId" | "artifact">) => {
+	const [status, setStatus] = useState<"idle" | "pending" | "done">("idle");
+	const pending = status === "pending";
+	const [error, setError] = useState<string | null>(null);
+	const accept = async () => {
+		setError(null);
+		setStatus("pending");
+		const result = await api.acceptArtifact(deliveryId, artifact.id);
+		setStatus(result.ok ? "done" : "idle");
+		if (!result.ok) setError(errorText(result.error));
+	};
+	if (status === "done")
+		return <span role="status">已采纳 v{artifact.version}</span>;
+	return (
+		<div className="proof-accept">
+			{error && (
+				<span className="form-error" role="alert">
+					{error}
+				</span>
+			)}
+			<button
+				className="button button-primary"
+				type="button"
+				onClick={accept}
+				disabled={pending}
+			>
+				{pending ? <Spinner /> : <CheckIcon />}
+				{pending ? "采纳中…" : "采纳为终稿"}
+			</button>
+		</div>
+	);
+};
+
+export const ArtifactProof = ({
+	deliveryId,
+	state,
+	memberById,
+	canAccept,
+	artifact,
+	onSelect,
+	onClose,
+	modal,
+}: Props) => {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const close = useRef<HTMLButtonElement>(null);
+
+	useLayoutEffect(() => {
+		const opener = document.activeElement;
+		const element = modal ? dialog.current : null;
+		if (element) element.showModal();
+		else close.current?.focus({ preventScroll: true });
+		return () => {
+			element?.close();
+			if (opener instanceof HTMLElement && opener.isConnected)
+				opener.focus({ preventScroll: true });
+		};
+	}, [modal]);
+
+	useEffect(() => {
+		if (modal) return;
+		const handleEscape = (event: KeyboardEvent) => {
+			if (
+				event.key !== "Escape" ||
+				event.defaultPrevented ||
+				event.isComposing ||
+				document.querySelector("dialog[open]")
+			)
+				return;
+			event.preventDefault();
+			onClose();
+		};
+		document.addEventListener("keydown", handleEscape);
+		return () => document.removeEventListener("keydown", handleEscape);
+	}, [modal, onClose]);
+
+	const versions = [...state.artifacts.values()]
+		.filter((item) => item.lineageKey === artifact.lineageKey)
+		.sort((a, b) => b.version - a.version);
+	const author = (id: MemberId) =>
+		memberById.get(id)?.displayName ?? "未知成员";
+	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
+	const final = accepted?.artifactId === artifact.id;
+	const url = api.artifactUrl(deliveryId, artifact.id);
+	const label = `文件预览 · ${artifact.name} v${artifact.version}`;
+	const body = (
+		<>
+			<div className="proof-head">
+				<DocumentIcon />
+				<strong title={artifact.name}>{artifact.name}</strong>
+				<span className="proof-version">
+					<span aria-hidden="true">v{artifact.version}</span>
+					<ChevronIcon />
+					<select
+						aria-label="选择文件版本"
+						value={artifact.id}
+						onChange={(event) => {
+							const next = versions.find(
+								(item) => item.id === event.currentTarget.value,
+							);
+							if (next) onSelect(next);
+						}}
+					>
+						{versions.map((item) => (
+							<option key={item.id} value={item.id}>
+								v{item.version} · {author(item.createdBy)} ·{" "}
+								{date.format(new Date(item.publishedAt))}
+								{accepted?.artifactId === item.id ? " · 终稿" : ""}
+							</option>
+						))}
+					</select>
+				</span>
+				<button
+					type="button"
+					ref={close}
+					className="icon-button"
+					aria-label="关闭预览"
+					onClick={onClose}
+				>
+					<CrossIcon />
+				</button>
+			</div>
+			<section
+				key={url}
+				className="proof-scroll"
+				aria-label="文件内容"
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: Enable keyboard scrolling in browsers that skip scroll containers.
+				tabIndex={0}
+			>
+				<article className="proof-page">
+					<div className="proof-meta">
+						<bdi>{author(artifact.createdBy)} 发布</bdi>
+						<time
+							dateTime={artifact.publishedAt}
+							title={fullTimestamp(artifact.publishedAt)}
+						>
+							{date.format(new Date(artifact.publishedAt))}
+						</time>
+					</div>
+					{artifact.summary && (
+						<p className="proof-summary">{artifact.summary}</p>
+					)}
+					<PreviewBody artifact={artifact} url={url} />
+					<div className="proof-foot">
+						<span>
+							v{artifact.version} · {formatBytes(artifact.source.bytes)}
+						</span>
+						{final && <span className="proof-stamp">终稿</span>}
+					</div>
+				</article>
+			</section>
+			<div className="proof-actions">
+				<a className="button" href={url} download={artifact.name}>
+					<DownloadIcon />
+					下载
+				</a>
+				{final ? (
+					<span role="status" title={fullTimestamp(accepted.acceptedAt)}>
+						{author(accepted.acceptedBy)} 已采纳 v{artifact.version}
+					</span>
+				) : (
+					canAccept && (
+						<Accept
+							key={`${url}/${accepted?.artifactId ?? ""}`}
+							deliveryId={deliveryId}
+							artifact={artifact}
+						/>
+					)
+				)}
+			</div>
+		</>
+	);
+	return modal ? (
+		<dialog
+			className="artifact-proof"
+			aria-label={label}
+			ref={dialog}
+			onCancel={(event) => {
+				event.preventDefault();
+				onClose();
+			}}
+		>
+			{body}
+		</dialog>
+	) : (
+		<aside className="artifact-proof" aria-label={label}>
+			{body}
+		</aside>
+	);
+};

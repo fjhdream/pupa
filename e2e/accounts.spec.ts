@@ -86,7 +86,7 @@ test("the account footer is one row, and its menu opens upward", async ({
 	await row.click();
 	await page
 		.getByRole("complementary")
-		.getByText("Pupa", { exact: true })
+		.getByRole("img", { name: "Pupa", exact: true })
 		.click();
 	await expect(menu).toBeHidden();
 

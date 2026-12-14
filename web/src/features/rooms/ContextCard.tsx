@@ -63,11 +63,14 @@ const isComposingKey = (event: KeyboardEvent) =>
 export const ContextCard = ({
 	deliveryId,
 	context,
+	open,
+	setOpen,
 }: {
 	deliveryId: DeliveryId;
 	context: SharedContext;
+	open: boolean;
+	setOpen: (value: boolean) => void;
 }) => {
-	const [open, setOpen] = useState(false);
 	const [editor, setEditor] = useState<Editor>({ kind: "closed" });
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -112,6 +115,10 @@ export const ContextCard = ({
 
 	const openPanel = () => {
 		setError(null);
+		if (editor.kind !== "closed") {
+			setOpen(true);
+			return;
+		}
 		if (preview === "") {
 			setEditor({
 				kind: "focus",
@@ -153,7 +160,7 @@ export const ContextCard = ({
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [open]);
+	}, [open, setOpen]);
 
 	const save = async (
 		patches: ContextPatch[],
@@ -248,7 +255,7 @@ export const ContextCard = ({
 			<div className="context-compact" data-busy={saving ? "true" : "false"}>
 				<span className="context-compact-label">共享约定</span>
 				<span
-					className="context-compact-text"
+					className="context-compact-text sr-only"
 					data-empty={written ? "false" : "true"}
 					aria-live="polite"
 				>
