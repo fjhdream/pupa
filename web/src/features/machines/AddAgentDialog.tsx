@@ -499,7 +499,7 @@ export const AddAgentDialog = ({
 						)}
 						{canUseServer && !serverAllowed && (
 							<p className="field-hint">
-								Codex、Cursor 和 Antigravity CLI
+								Codex、Grok CLI 和 Antigravity CLI
 								只能放在你自己的机器上，不能放在服务器上。
 							</p>
 						)}

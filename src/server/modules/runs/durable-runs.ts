@@ -540,16 +540,16 @@ export const createDurableRunCoordinator = ({
 		return nowMs - Date.parse(m.lastSeenAt) < staleAfterMs;
 	};
 
-	const machineView = (
-		m: MachineStateRecord,
-	): { online: boolean; programs: MachinePrograms } => {
-		const online = isStateOnline(m);
-		if (!online) return { online: false, programs: offlinePrograms() };
-		if (m.programs === null) {
-			return { online: true, programs: checkingPrograms() };
-		}
-		return { online: true, programs: programsFromReport(m.programs) };
-	};
+	const machineView = (m: MachineStateRecord) =>
+		isStateOnline(m)
+			? {
+					online: true,
+					programs:
+						m.programs === null
+							? checkingPrograms()
+							: programsFromReport(m.programs, m.contractVersion),
+				}
+			: { online: false, programs: offlinePrograms() };
 
 	const graceDeadlineMsOf = (m: MachineStateRecord | undefined): number => {
 		if (m === undefined || m.intentionalStop) return 0;
@@ -1864,8 +1864,8 @@ export const createDurableRunCoordinator = ({
 			return { replaced: false, jobs: [], abortRunIds };
 		}
 
-		const programs = programsFromReport(mState.programs);
 		const contract = versionOf(mState.contractVersion ?? undefined);
+		const programs = programsFromReport(mState.programs, contract);
 
 		for (const run of openRuns) {
 			if (run.cancelRequested || run.status === "finished") continue;

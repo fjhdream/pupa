@@ -14,7 +14,7 @@ Pupa 把每个交付做成一个群，人和 Agent 在同一条消息流里说�
 - pnpm。运行 `pnpm -v` 确认命令可用。
 - 一个已经安装并登录的 Agent CLI。本教程使用 Claude Code，命令是 `claude`，版本要求 2.1.295 或更高。运行 `claude --version` 和 `claude auth status` 确认已安装且已登录。
 
-如果你平时使用 Codex CLI、Cursor CLI 或 Antigravity CLI，命令分别是 `codex`、`agent` 和 `agy`，在第 3 步添加 Agent 时改选对应程序即可。
+如果你平时使用 Codex CLI、Grok CLI 或 Antigravity CLI，命令分别是 `codex`、`grok` 和 `agy`，在第 3 步添加 Agent 时改选对应程序即可。
 
 ## 1. 启动本地 Pupa
 
@@ -58,7 +58,7 @@ Pupa 把每个交付做成一个群，人和 Agent 在同一条消息流里说�
 本地模式启动时会自动把这台电脑连成一台机器，并检查本机 `PATH` 上已安装的 Agent CLI，机制见[连接门禁](docs/agents.md#连接门禁)。
 
 1. 点 **添加 Agent**，打开添加对话框。
-2. 保持 **名称** 为 `Claude`，**提及名** 为 `@claude`。如果使用 Codex、Cursor 或 Antigravity CLI，在 **程序** 里改选对应项，**名称** 和 **提及名** 会自动跟着切换。
+2. 保持 **名称** 为 `Claude`，**提及名** 为 `@claude`。如果使用 Codex、Grok CLI 或 Antigravity CLI，在 **程序** 里改选对应项，**名称** 和 **提及名** 会自动跟着切换。
 3. 在 **模型** 里保持默认选项，或者改选一个你有额度的模型。
 4. 在 **运行位置** 里确认已选中这台电脑，等待程序状态变为 **可用**。旁边会同时显示 **已安装** 和 **已登录**。如果状态显示 **还不能用**，按页面下方给出的原因在终端里完成安装、升级或登录。
 5. 在 **工作区与同步** 里保持默认的 **Pupa 远程工作桌** 和 **自动同步**。这个设置会给 Agent 分配独立的工作区，不会直接修改你电脑上的其他目录。

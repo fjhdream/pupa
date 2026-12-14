@@ -52,21 +52,21 @@ export const orgRoleLabels = {
 export const runnerLabels = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
-	cursor: "Cursor",
+	cursor: "Grok CLI",
 	antigravity: "Antigravity CLI",
 } satisfies Record<RunnerKind, string>;
 
 export const quotaLabels = {
 	"claude-code": "Claude",
 	codex: "Codex",
-	cursor: "Cursor",
+	cursor: "Grok",
 	antigravity: "Antigravity",
 } satisfies Record<RunnerKind, string>;
 
 export const defaultNames = {
 	"claude-code": "Claude",
 	codex: "Codex",
-	cursor: "Cursor",
+	cursor: "Grok",
 	antigravity: "Antigravity",
 } satisfies Record<RunnerKind, string>;
 
@@ -161,6 +161,12 @@ export const programFactMarks = (
 			return null;
 		case "ready":
 		case "not-ready":
+			if (
+				status.state === "not-ready" &&
+				status.problem === "machine-outdated"
+			) {
+				return null;
+			}
 			return [
 				{
 					kind: "installed",
@@ -215,21 +221,21 @@ export const failureSentence = (failure: RunFailure) => {
 const command = {
 	"claude-code": "claude",
 	codex: "codex",
-	cursor: "agent",
+	cursor: "grok",
 	antigravity: "agy",
 } as const satisfies Record<RunnerKind, string>;
 
 const install = {
 	"claude-code": "请先安装",
 	codex: "请先安装 Codex CLI",
-	cursor: "请先安装 Cursor CLI（命令 agent）",
+	cursor: "请先安装 Grok CLI（命令 grok）",
 	antigravity: "请先安装 Antigravity CLI（命令 agy）",
 } as const satisfies Record<RunnerKind, string>;
 
 const statusCommand = {
 	"claude-code": "claude auth status",
 	codex: "codex login status",
-	cursor: "agent status",
+	cursor: "grok models",
 	antigravity: "agy models",
 } as const satisfies Record<RunnerKind, string>;
 
@@ -248,7 +254,7 @@ const timeoutText = (runner: RunnerKind, installed: boolean) => {
 const logIn = {
 	"claude-code": "请在这台电脑上登录后再重新连接。",
 	codex: "请在这台电脑上运行 codex login，然后再重新连接。",
-	cursor: "请在这台电脑上运行 agent login，然后再重新连接。",
+	cursor: "请在这台电脑上运行 grok login，然后再重新连接。",
 	antigravity:
 		"请在这台电脑上运行 agy 完成登录，然后再重新连接。Gemini API key 或 ADC 留在这台电脑上，Pupa 不收集。",
 } as const satisfies Record<RunnerKind, string>;
@@ -274,6 +280,8 @@ export const problemText = (
 			return `${program} 版本太旧。请升级到 2.1.295 或更高，然后重新连接。`;
 		case "inside-workspace":
 			return `PATH 上先找到的 ${command[runner]} 在工作目录或 Agent 的临时目录里。请把 ${program} 装到这些目录以外，然后重新连接。`;
+		case "machine-outdated":
+			return `这台机器上的 Pupa 机器程序版本过旧，还不支持 ${program}。请先更新那台电脑上的 Pupa，然后再重新连接。`;
 		default: {
 			const _exhaustive: never = problem;
 			return _exhaustive;
@@ -293,12 +301,6 @@ export const programProblemText = (
 	// The machine names the binary it actually ran. An older hint still says
 	// to reconnect, and this page replaces that wording.
 	if (status.problem === "timeout" && !status.hint.includes("重新连接")) {
-		return status.hint;
-	}
-	if (
-		status.problem === "logged-out" &&
-		status.hint.includes("cursor-agent login")
-	) {
 		return status.hint;
 	}
 	return status.problem === "timeout" && status.installed !== undefined
@@ -330,12 +332,6 @@ export const blockedText = (blocked: BlockedFacts): string => {
 		case "checking":
 			return `正在检查${machine}上的 ${program}，请稍等几秒再试。`;
 		case "not-ready":
-			if (
-				blocked.problem === "logged-out" &&
-				blocked.hint.includes("cursor-agent login")
-			) {
-				return blocked.hint;
-			}
 			return blocked.problem === undefined
 				? blocked.hint
 				: `${machine}上的 ${program} 还不能用。${problemText(runner, blocked.problem)}`;

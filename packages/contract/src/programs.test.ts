@@ -3,10 +3,13 @@ import { test } from "node:test";
 import { ProgramProbe } from "./machine-api.ts";
 import {
 	admissionOf,
+	grokSince,
+	machineSupportsGrok,
 	programsFromReport,
 	readyReport,
 	statusFromProbe,
 } from "./programs.ts";
+import { version } from "./version.ts";
 
 test("a usable probe becomes ready, and any other probe keeps its hint", () => {
 	assert.deepEqual(statusFromProbe(readyReport()["claude-code"]), {
@@ -27,7 +30,34 @@ test("a usable probe becomes ready, and any other probe keeps its hint", () => {
 			hint: "没有安装 Codex。",
 		},
 	);
-	assert.equal(programsFromReport(readyReport()).cursor.state, "ready");
+	assert.equal(
+		programsFromReport(readyReport(), version(grokSince)).cursor.state,
+		"ready",
+	);
+});
+
+test("programsFromReport gates cursor on machines older than grokSince while keeping other runners ready", () => {
+	assert.equal(machineSupportsGrok(undefined), false);
+	assert.equal(machineSupportsGrok(null), false);
+	assert.equal(machineSupportsGrok("2.0.0"), false);
+	assert.equal(machineSupportsGrok(version("2.0.9")), false);
+	assert.equal(machineSupportsGrok("2.1.0"), true);
+	assert.equal(machineSupportsGrok(version("2.1.0")), true);
+
+	for (const older of [undefined, null, "2.0.0", version("2.0.0")]) {
+		const programs = programsFromReport(readyReport(), older);
+		assert.equal(programs["claude-code"].state, "ready");
+		assert.equal(programs.codex.state, "ready");
+		assert.equal(programs.antigravity.state, "ready");
+		assert.equal(programs.cursor.state, "not-ready");
+		if (programs.cursor.state === "not-ready") {
+			assert.equal(programs.cursor.problem, "machine-outdated");
+			assert.match(programs.cursor.hint, /更新那台电脑上的 Pupa/);
+		}
+	}
+
+	const upgraded = programsFromReport(readyReport(), "2.1.0");
+	assert.equal(upgraded.cursor.state, "ready");
 });
 
 test("admission tells the person to connect, wait, fix that program, or replace the agent", () => {
@@ -67,12 +97,12 @@ test("admission tells the person to connect, wait, fix that program, or replace 
 		state: "not-ready",
 		installed: true,
 		loggedIn: false,
-		hint: "Cursor 还没登录。请在这台电脑上运行 agent login，然后再重新连接。",
+		hint: "Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
 	});
 	assert.equal(blocked.kind, "not-ready");
 	if (blocked.kind === "not-ready") {
-		assert.match(blocked.hint, /Cursor 还不能用/);
-		assert.match(blocked.hint, /agent login/);
+		assert.match(blocked.hint, /Grok CLI 还不能用/);
+		assert.match(blocked.hint, /grok login/);
 	}
 });
 

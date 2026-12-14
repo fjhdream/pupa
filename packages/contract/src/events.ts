@@ -164,6 +164,7 @@ export const ProbeProblem = z.enum([
 	"broken",
 	"outdated",
 	"inside-workspace",
+	"machine-outdated",
 ]);
 export type ProbeProblem = z.infer<typeof ProbeProblem>;
 export const ProblemField = ProbeProblem.optional().catch(undefined);

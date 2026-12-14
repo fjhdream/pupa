@@ -41,7 +41,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 			.getByRole("listitem")
 			.filter({ hasText: name });
 	await expect(program("Codex")).toContainText("可用");
-	await expect(program("Cursor")).toContainText("还不能用");
+	await expect(program("Grok CLI")).toContainText("还不能用");
 	await expect(program("Antigravity CLI")).toContainText("还不能用");
 	await expect(program("Antigravity CLI")).toContainText(
 		"Antigravity CLI 还没登录。请在这台电脑上运行 agy 完成登录，然后再重新连接。",
@@ -58,7 +58,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 		.check();
 	await expect(add.getByRole("button", { name: "添加 Agent" })).toBeDisabled();
 	await expect(add).toContainText("还不能用");
-	await add.getByRole("radio", { name: "Cursor", exact: true }).check();
+	await add.getByRole("radio", { name: "Grok CLI", exact: true }).check();
 	await expect(add.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await expect(add.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(add.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
@@ -105,7 +105,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, and r
 		row
 			.getByRole("list", { name: "连接状态" })
 			.getByRole("listitem")
-			.filter({ hasText: "Cursor" }),
+			.filter({ hasText: "Grok CLI" }),
 	).toContainText("还不能用");
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 

@@ -9,7 +9,7 @@ import { createClaudeCodeRunner } from "./claude-code.ts";
 import { codexArgs } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
 import type { Isolation } from "./confine.ts";
-import { cursorArgs, cursorModelArgument } from "./cursor.ts";
+import { cursorArgs } from "./cursor.ts";
 
 const isolation: Isolation = {
 	denyRead: [],
@@ -84,7 +84,6 @@ test("codex omits an unset effort and an unset service tier", () => {
 
 test("cursor passes only the base model id", () => {
 	const bare = cursorArgs(base("grok-4.7"));
-	assert.equal(cursorModelArgument("grok-4.7"), "grok-4.7");
 	assert.equal(bare[bare.indexOf("--model") + 1], "grok-4.7");
 	const stale = cursorArgs({
 		...base("grok-4.7"),

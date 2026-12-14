@@ -260,7 +260,7 @@ const CannotWiden = ({ runner }: { runner: "codex" | "cursor" }) => (
 	<p className="perm-cannot">
 		<code>--allow-read</code> / <code>--allow-domain</code> /{" "}
 		<code>--allow-env</code> 只对 Claude Code 生效，给{" "}
-		{runner === "codex" ? "Codex" : "Cursor"} 配不了。
+		{runner === "codex" ? "Codex" : "Grok CLI"} 配不了。
 		{runner === "cursor"
 			? "Pupa 也加不上 Claude Code 那种调用前的路径钩子。"
 			: null}
@@ -624,7 +624,7 @@ export const AddAgentPermissions = ({
 												shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个
 												Agent 还在，这台电脑或这台服务器上其他 Agent
 												的限制就不能保证，包括其他 Claude 权限模式、Codex 和
-												Cursor。
+												Grok CLI。
 												{onServer ? (
 													<>
 														放在服务器上时，这能碰到整个 Pupa
@@ -772,17 +772,17 @@ export const AddAgentPermissions = ({
 				const action =
 					cursor.sandbox === "disabled" && cursor.force ? (
 						<>
-							关闭 Cursor 的沙箱并传入 <code>--force</code>{" "}
+							关闭 Grok CLI 的沙箱并传入 <code>--force</code>{" "}
 							后，限制会明显变弱，本来需要批准的操作也可能被直接执行。
 						</>
 					) : cursor.sandbox === "disabled" ? (
 						<>
-							把 Cursor 的 <code>--sandbox</code> 设为 <code>disabled</code>{" "}
+							把 Grok CLI 的 <code>--sandbox</code> 设为 <code>disabled</code>{" "}
 							后，将改用允许列表模式，限制会变弱。
 						</>
 					) : (
 						<>
-							给 Cursor 传入 <code>--force</code>{" "}
+							给 Grok CLI 传入 <code>--force</code>{" "}
 							后，本来需要批准的操作也可能被直接执行。
 						</>
 					);

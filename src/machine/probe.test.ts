@@ -47,16 +47,6 @@ const scripted = (
 	return { run, calls };
 };
 
-// Scripted tests exercise version/auth parsing hermetically while cursor
-// resolves through resolveCursorCommand.
-const fakeCursorDir = mkdtempSync(join(tmp, "pupa-probe-cursor-"));
-const fakeAgentBin = join(fakeCursorDir, "agent");
-writeFileSync(fakeAgentBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-chmodSync(fakeAgentBin, 0o755);
-after(() => {
-	rmSync(fakeCursorDir, { recursive: true, force: true });
-});
-const cursorEnv = { env: { PATH: fakeCursorDir } };
 const emptyPathEnv = { env: { PATH: "" } };
 const fakeAgyDir = mkdtempSync(join(tmp, "pupa-probe-agy-"));
 writeFileSync(join(fakeAgyDir, "agy"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -66,7 +56,7 @@ after(() => {
 });
 const agyEnv = { env: { PATH: fakeAgyDir } };
 
-test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are reported separately", async () => {
+test("a logged-in Claude Code, a missing Codex, and a logged-out Grok CLI are reported separately", async () => {
 	const { run, calls } = scripted({
 		"claude --version": exited(0, "2.1.295 (Claude Code)"),
 		"claude auth status": exited(
@@ -74,15 +64,18 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 			JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }),
 		),
 		"codex --version": { kind: "missing" },
-		"agent --version": exited(0, "agent 1.0.0"),
-		"agent status": exited(1, "Not logged in. Run agent login"),
+		"grok --version": exited(0, "grok 1.0.106\n"),
+		"grok models": exited(
+			0,
+			"You are not authenticated.\nRun grok login to authenticate.\n",
+		),
 		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		run,
-		cursorEnv,
+		emptyPathEnv,
 	);
 
 	assert.deepEqual(programs["claude-code"], {
@@ -97,7 +90,8 @@ test("a logged-in Claude Code, a missing Codex, and a logged-out Cursor are repo
 	assert.equal(calls.includes("codex login status"), false);
 	assert.equal(programs.cursor.installed, true);
 	assert.equal(programs.cursor.loggedIn, false);
-	assert.match(programs.cursor.hint ?? "", /agent login/);
+	assert.match(programs.cursor.hint ?? "", /Grok CLI/);
+	assert.match(programs.cursor.hint ?? "", /grok login/);
 	assert.equal(programs.cursor.problem, "logged-out");
 });
 
@@ -110,22 +104,22 @@ test("login text is not enough when the status JSON says logged out", async () =
 		),
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": exited(0, "Logged in using ChatGPT"),
-		"agent --version": exited(0, "1.0.0"),
-		"agent status": exited(0, ""),
+		"grok --version": exited(0, "1.0.106"),
+		"grok models": exited(0, "Available models:\ngrok-4.7\n"),
 		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		run,
-		cursorEnv,
+		emptyPathEnv,
 	);
 
 	assert.equal(programs["claude-code"].loggedIn, false);
 	assert.match(programs["claude-code"].hint ?? "", /还没登录/);
 	assert.equal(programs.codex.loggedIn, true);
 	assert.equal(programs.cursor.loggedIn, false);
-	assert.match(programs.cursor.hint ?? "", /没能确认 Cursor 是否已登录/);
+	assert.match(programs.cursor.hint ?? "", /没能确认 Grok CLI 是否已登录/);
 	assert.equal(programs.cursor.problem, "login-unknown");
 });
 
@@ -134,15 +128,15 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 		"claude --version": exited(0, "2.1.294 (Claude Code)"),
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": exited(0, "Logged in using ChatGPT"),
-		"agent --version": exited(0, "1.0.0"),
-		"agent status": exited(0, JSON.stringify({ loggedIn: true })),
+		"grok --version": exited(0, "1.0.106"),
+		"grok models": exited(0, "You are logged in with grok.com.\n"),
 		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		run,
-		cursorEnv,
+		emptyPathEnv,
 	);
 
 	assert.equal(programs["claude-code"].installed, true);
@@ -154,77 +148,98 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 	assert.equal(programs.cursor.loggedIn, true);
 });
 
-test("Cursor is ready when agent status says it is logged in", async () => {
-	const { run, calls } = scripted({
+test("Grok CLI is ready when grok models reports grok.com login or an API key", async () => {
+	const loggedIn = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": exited(0, "2026.12.01-2cce722\n"),
-		"agent status": exited(
+		"grok --version": exited(0, "grok 1.0.106\n"),
+		"grok models": exited(
 			0,
-			"✓ Login successful!\nLogged in as person@example.com\n",
+			"You are logged in with grok.com.\nAvailable models:\ngrok-4.7\n",
 		),
 		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(
 		new AbortController().signal,
-		run,
-		cursorEnv,
+		loggedIn.run,
+		emptyPathEnv,
 	);
 
 	assert.deepEqual(
-		calls.filter((call) => call.startsWith("agent ")),
-		["agent --version", "agent status"],
+		loggedIn.calls.filter((call) => call.startsWith("grok ")),
+		["grok --version", "grok models"],
 	);
 	assert.deepEqual(programs.cursor, {
 		installed: true,
 		loggedIn: true,
 		hint: null,
 	});
-});
 
-test("a Cursor status timeout stays not ready and does not ask to reconnect the computer", async () => {
-	const loggedOut = scripted({
+	const apiKey = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": exited(0, "2026.12.01-2cce722\n"),
-		"agent status": { kind: "timeout" },
+		"grok --version": exited(0, "grok 1.0.106\n"),
+		"grok models": exited(
+			0,
+			"You are using XAI_API_KEY.\nAvailable models:\ngrok-4.7\n",
+		),
+		"agy --version": { kind: "missing" },
+	});
+	const withKey = await probePrograms(
+		new AbortController().signal,
+		apiKey.run,
+		emptyPathEnv,
+	);
+	assert.deepEqual(withKey.cursor, {
+		installed: true,
+		loggedIn: true,
+		hint: null,
+	});
+});
+
+test("a Grok CLI models timeout stays not ready and does not ask to reconnect the computer", async () => {
+	const authHung = scripted({
+		"claude --version": { kind: "missing" },
+		"codex --version": { kind: "missing" },
+		"grok --version": exited(0, "grok 1.0.106\n"),
+		"grok models": { kind: "timeout" },
 		"agy --version": { kind: "missing" },
 	});
 	const programs = await probePrograms(
 		new AbortController().signal,
-		loggedOut.run,
-		cursorEnv,
+		authHung.run,
+		emptyPathEnv,
 	);
 	assert.equal(programs.cursor.installed, true);
 	assert.equal(programs.cursor.loggedIn, false);
 	assert.equal(programs.cursor.problem, "timeout");
 	assert.equal(
 		programs.cursor.hint,
-		"检查 Cursor 超时了。agent status 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
+		"检查 Grok CLI 超时了。grok models 没有在时限内结束。请在这台电脑上直接运行它，确认它会退出。",
 	);
 	assert.equal((programs.cursor.hint ?? "").includes("重新连接"), false);
-	assert.equal((programs.cursor.hint ?? "").includes("agent login"), false);
+	assert.equal((programs.cursor.hint ?? "").includes("grok login"), false);
 
 	const versionHung = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "timeout" },
+		"grok --version": { kind: "timeout" },
 		"agy --version": { kind: "missing" },
 	});
 	const missed = await probePrograms(
 		new AbortController().signal,
 		versionHung.run,
-		cursorEnv,
+		emptyPathEnv,
 	);
 	assert.equal(missed.cursor.installed, false);
 	assert.equal(missed.cursor.problem, "timeout");
 	assert.equal(
 		missed.cursor.hint,
-		"检查 Cursor 超时了。请确认命令 agent 能直接运行。",
+		"检查 Grok CLI 超时了。请确认命令 grok 能直接运行。",
 	);
 	assert.equal((missed.cursor.hint ?? "").includes("重新连接"), false);
-	assert.equal(versionHung.calls.includes("agent status"), false);
+	assert.equal(versionHung.calls.includes("grok models"), false);
 });
 
 test("a version timeout and an auth timeout both stay not ready", async () => {
@@ -232,14 +247,14 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 		"claude --version": { kind: "timeout" },
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": { kind: "timeout" },
-		"agent --version": exited(1, "not found"),
+		"grok --version": exited(1, "not found"),
 		"agy --version": { kind: "missing" },
 	});
 
 	const programs = await probePrograms(
 		new AbortController().signal,
 		run,
-		cursorEnv,
+		emptyPathEnv,
 	);
 
 	assert.equal(programs["claude-code"].installed, false);
@@ -249,7 +264,7 @@ test("a version timeout and an auth timeout both stay not ready", async () => {
 	assert.match(programs.codex.hint ?? "", /超时/);
 	assert.equal(programs.codex.problem, "timeout");
 	assert.equal(programs.cursor.installed, false);
-	assert.match(programs.cursor.hint ?? "", /没有安装 Cursor/);
+	assert.match(programs.cursor.hint ?? "", /没有安装 Grok CLI/);
 });
 
 test("the probe runs the claude outside the workspace, not one placed inside it", async () => {
@@ -278,7 +293,7 @@ test("the probe runs the claude outside the workspace, not one placed inside it"
 		) {
 			return exited(0, JSON.stringify({ loggedIn: true }));
 		}
-		if (command === "codex" || command === "agent" || command === "agy") {
+		if (command === "codex" || command === "grok" || command === "agy") {
 			return { kind: "missing" };
 		}
 		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
@@ -327,7 +342,7 @@ test("the probe skips a claude placed in the agent scratch directory", async () 
 		) {
 			return exited(0, JSON.stringify({ loggedIn: true }));
 		}
-		if (command === "codex" || command === "agent" || command === "agy") {
+		if (command === "codex" || command === "grok" || command === "agy") {
 			return { kind: "missing" };
 		}
 		throw new Error(`unexpected probe command: ${command} ${args.join(" ")}`);
@@ -353,7 +368,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const ready = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(0, "gemini-4-hydrogen\tGemini 4 Hydrogen\n"),
 	});
@@ -375,7 +390,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const signedOut = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(
 			1,
@@ -401,7 +416,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const unsetKey = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(1, "", "GEMINI_API_KEY is not set"),
 	});
@@ -416,7 +431,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const empty = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(0, "no models here\n"),
 	});
@@ -432,7 +447,7 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 	const missing = scripted({
 		"claude --version": { kind: "missing" },
 		"codex --version": { kind: "missing" },
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": { kind: "missing" },
 	});
 	const absent = await probePrograms(
@@ -455,7 +470,7 @@ test("Please sign in stays unknown for Codex and logs Antigravity out", async ()
 			"",
 			"Please sign in to view available models",
 		),
-		"agent --version": { kind: "missing" },
+		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
 		"agy models": exited(1, "", "Please sign in to view available models"),
 	});
@@ -477,58 +492,23 @@ const shell = (path: string, body: string) => {
 const readLog = (path: string) =>
 	existsSync(path) ? readFileSync(path, "utf8") : "";
 
-test("Cursor uses cursor-agent when Grok's agent is earlier on PATH", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-path-"));
+test("Grok CLI under .grok/bin (direct or symlinked to downloads) is found and ready", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-grok-path-"));
 	const workspace = join(root, "work");
 	const grokBin = join(root, ".grok", "bin");
-	const localBin = join(root, ".local", "bin");
-	const grokLog = join(root, "grok.log");
-	const cursorLog = join(root, "cursor.log");
+	const downloadsBin = join(root, "downloads", "grok-1.0.106");
+	const directLog = join(root, "direct.log");
+	const linkLog = join(root, "link.log");
 	mkdirSync(workspace);
 	shell(
-		join(grokBin, "agent"),
-		`printf '%s\\n' "$*" >> '${grokLog}'
-printf '%s\\n' 'Not logged in'
-exit 0`,
-	);
-	const cursorBody = `printf '%s\\n' "$*" >> '${cursorLog}'
-if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01'; exit 0; fi
-printf '%s\\n' 'Logged in as cursor'
-exit 0`;
-	shell(join(localBin, "agent"), cursorBody);
-	shell(join(localBin, "cursor-agent"), cursorBody);
-	try {
-		const programs = await probePrograms(
-			new AbortController().signal,
-			undefined,
-			{
-				workspacesRoot: workspace,
-				env: { PATH: `${grokBin}${delimiter}${localBin}` },
-			},
-		);
-		assert.equal(programs.cursor.loggedIn, true);
-		assert.equal(programs.cursor.hint, null);
-		assert.match(readLog(cursorLog), /status/);
-		assert.equal(readLog(grokLog), "");
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("Cursor is missing when the only agent is Grok's", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-grok-"));
-	const workspace = join(root, "work");
-	const grokBin = join(root, ".grok", "bin");
-	const grokLog = join(root, "grok.log");
-	mkdirSync(workspace);
-	shell(
-		join(grokBin, "agent"),
-		`printf '%s\\n' "$*" >> '${grokLog}'
-printf '%s\\n' 'Logged in as grok'
+		join(grokBin, "grok"),
+		`printf '%s\\n' "$*" >> '${directLog}'
+if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.106'; exit 0; fi
+printf '%s\\n' 'You are logged in with grok.com.'
 exit 0`,
 	);
 	try {
-		const programs = await probePrograms(
+		const direct = await probePrograms(
 			new AbortController().signal,
 			undefined,
 			{
@@ -536,181 +516,171 @@ exit 0`,
 				env: { PATH: grokBin },
 			},
 		);
-		assert.equal(programs.cursor.installed, false);
-		assert.equal(programs.cursor.problem, "missing");
-		assert.equal(readLog(grokLog), "");
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("a Grok agent linked outside .grok is still not Cursor", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-link-"));
-	const workspace = join(root, "work");
-	const grokBin = join(root, ".grok", "bin");
-	const realBin = join(root, "grok-real");
-	const grokLog = join(root, "grok.log");
-	mkdirSync(workspace);
-	shell(
-		join(realBin, "agent"),
-		`printf '%s\\n' "$*" >> '${grokLog}'
-printf '%s\\n' 'Logged in as grok'
-exit 0`,
-	);
-	mkdirSync(grokBin, { recursive: true });
-	symlinkSync(join(realBin, "agent"), join(grokBin, "agent"));
-	try {
-		const programs = await probePrograms(
-			new AbortController().signal,
-			undefined,
-			{
-				workspacesRoot: workspace,
-				env: { PATH: grokBin },
-			},
-		);
-		assert.equal(programs.cursor.installed, false);
-		assert.equal(programs.cursor.problem, "missing");
-		assert.equal(readLog(grokLog), "");
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("a logged-out cursor-agent tells the user to run cursor-agent login", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-login-name-"));
-	const workspace = join(root, "work");
-	const grokBin = join(root, ".grok", "bin");
-	const localBin = join(root, ".local", "bin");
-	mkdirSync(workspace);
-	shell(join(grokBin, "agent"), "exit 0");
-	shell(join(localBin, "cursor-agent"), "exit 0");
-	const run: ProbeCommand = async ({ command, args }) => {
-		if (command.includes(join(".grok", "bin"))) return { kind: "timeout" };
-		if (
-			command.endsWith(join("bin", "cursor-agent")) &&
-			args[0] === "--version"
-		) {
-			return exited(0, "2026.12.01\n");
-		}
-		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {
-			return exited(1, "Not logged in\n");
-		}
-		return { kind: "missing" };
-	};
-	try {
-		const programs = await probePrograms(new AbortController().signal, run, {
-			workspacesRoot: workspace,
-			env: { PATH: `${grokBin}${delimiter}${localBin}` },
+		assert.deepEqual(direct.cursor, {
+			installed: true,
+			loggedIn: true,
+			hint: null,
 		});
-		assert.equal(programs.cursor.installed, true);
-		assert.equal(programs.cursor.loggedIn, false);
-		assert.equal(programs.cursor.problem, "logged-out");
-		assert.equal(
-			programs.cursor.hint,
-			"Cursor 还没登录。请在这台电脑上运行 cursor-agent login，然后再重新连接。",
-		);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
+		assert.match(readLog(directLog), /models/);
 
-test("a cursor-agent status timeout names cursor-agent, not Grok's agent", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-timeout-name-"));
-	const workspace = join(root, "work");
-	const grokBin = join(root, ".grok", "bin");
-	const localBin = join(root, ".local", "bin");
-	mkdirSync(workspace);
-	shell(join(grokBin, "agent"), "exit 0");
-	shell(join(localBin, "cursor-agent"), "exit 0");
-	const calls: string[] = [];
-	const run: ProbeCommand = async ({ command, args }) => {
-		const line = [command, ...args].join(" ");
-		calls.push(line);
-		if (line.includes(`${join(".grok", "bin")}`)) return { kind: "timeout" };
-		if (
-			command.endsWith(join("bin", "cursor-agent")) &&
-			args[0] === "--version"
-		) {
-			return exited(0, "2026.12.01\n");
-		}
-		if (command.endsWith(join("bin", "cursor-agent")) && args[0] === "status") {
-			return { kind: "timeout" };
-		}
-		return { kind: "missing" };
-	};
-	try {
-		const programs = await probePrograms(new AbortController().signal, run, {
-			workspacesRoot: workspace,
-			env: { PATH: `${grokBin}${delimiter}${localBin}` },
-		});
-		assert.equal(programs.cursor.installed, true);
-		assert.equal(programs.cursor.problem, "timeout");
-		assert.equal(programs.cursor.loggedIn, false);
-		assert.match(programs.cursor.hint ?? "", /cursor-agent status/);
-		assert.equal((programs.cursor.hint ?? "").includes("命令 agent"), false);
-		assert.equal(
-			calls.some((call) => call.includes(join(".grok", "bin"))),
-			false,
-		);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("Cursor stays ready when only Cursor's agent is on PATH", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-only-"));
-	const workspace = join(root, "work");
-	const localBin = join(root, ".local", "bin");
-	const cursorLog = join(root, "cursor.log");
-	mkdirSync(workspace);
-	shell(
-		join(localBin, "agent"),
-		`printf '%s\\n' "$*" >> '${cursorLog}'
-if [ "$1" = "--version" ]; then printf '%s\\n' '2026.12.01'; exit 0; fi
-printf '%s\\n' 'Logged in as cursor'
+		rmSync(join(grokBin, "grok"));
+		shell(
+			join(downloadsBin, "grok"),
+			`printf '%s\\n' "$*" >> '${linkLog}'
+if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.106'; exit 0; fi
+printf '%s\\n' 'You are using XAI_API_KEY.'
 exit 0`,
-	);
-	try {
-		const programs = await probePrograms(
+		);
+		symlinkSync(join(downloadsBin, "grok"), join(grokBin, "grok"));
+
+		const linked = await probePrograms(
 			new AbortController().signal,
 			undefined,
 			{
 				workspacesRoot: workspace,
-				env: { PATH: localBin },
+				env: { PATH: grokBin },
 			},
 		);
-		assert.equal(programs.cursor.loggedIn, true);
-		assert.equal(programs.cursor.hint, null);
-		assert.match(readLog(cursorLog), /status/);
-		assert.equal(readLog(cursorLog).includes(".grok"), false);
+		assert.deepEqual(linked.cursor, {
+			installed: true,
+			loggedIn: true,
+			hint: null,
+		});
+		assert.match(readLog(linkLog), /models/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
 
-test("Cursor skips Grok's agent even when workspacesRoot is omitted", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-no-root-"));
+test("Grok CLI reports logged-out on exit 0 unauthenticated and login-unknown without auth status", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-grok-auth-"));
+	const workspace = join(root, "work");
 	const grokBin = join(root, ".grok", "bin");
-	const grokLog = join(root, "grok.log");
+	mkdirSync(workspace);
 	shell(
-		join(grokBin, "agent"),
-		`printf '%s\\n' "$*" >> '${grokLog}'
-printf '%s\\n' 'Logged in as grok'
+		join(grokBin, "grok"),
+		`if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.106'; exit 0; fi
+printf '%s\\n' 'You are not authenticated.'
 exit 0`,
 	);
 	try {
-		const programs = await probePrograms(
+		const loggedOut = await probePrograms(
 			new AbortController().signal,
 			undefined,
 			{
+				workspacesRoot: workspace,
 				env: { PATH: grokBin },
 			},
 		);
-		assert.equal(programs.cursor.installed, false);
-		assert.equal(programs.cursor.problem, "missing");
-		assert.equal(readLog(grokLog), "");
+		assert.equal(loggedOut.cursor.installed, true);
+		assert.equal(loggedOut.cursor.loggedIn, false);
+		assert.equal(loggedOut.cursor.problem, "logged-out");
+		assert.equal(
+			loggedOut.cursor.hint,
+			"Grok CLI 还没登录。请在这台电脑上运行 grok login，然后再重新连接。",
+		);
+
+		shell(
+			join(grokBin, "grok"),
+			`if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.106'; exit 0; fi
+printf '%s\\n' 'grok-4.7'
+exit 0`,
+		);
+		const unknown = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: { PATH: grokBin },
+			},
+		);
+		assert.equal(unknown.cursor.installed, true);
+		assert.equal(unknown.cursor.loggedIn, false);
+		assert.equal(unknown.cursor.problem, "login-unknown");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("the probe blocks grok inside workspace or scratch and uses a safe grok outside", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-grok-block-"));
+	const workspace = join(root, "work");
+	const wsBin = join(workspace, "bin");
+	const scratchBin = join(scratchDirFor(workspace), "bin");
+	const grokBin = join(root, ".grok", "bin");
+	const wsLog = join(root, "ws.log");
+	const scratchLog = join(root, "scratch.log");
+	const safeLog = join(root, "safe.log");
+	mkdirSync(wsBin, { recursive: true });
+	mkdirSync(scratchBin, { recursive: true });
+	shell(
+		join(wsBin, "grok"),
+		`printf '%s\\n' "$*" >> '${wsLog}'
+printf '%s\\n' 'You are logged in with grok.com.'
+exit 0`,
+	);
+	shell(
+		join(scratchBin, "grok"),
+		`printf '%s\\n' "$*" >> '${scratchLog}'
+printf '%s\\n' 'You are logged in with grok.com.'
+exit 0`,
+	);
+	shell(
+		join(grokBin, "grok"),
+		`printf '%s\\n' "$*" >> '${safeLog}'
+if [ "$1" = "--version" ]; then printf '%s\\n' 'grok 1.0.106'; exit 0; fi
+printf '%s\\n' 'You are logged in with grok.com.'
+exit 0`,
+	);
+	try {
+		const wsOnly = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: { PATH: wsBin },
+			},
+		);
+		assert.equal(wsOnly.cursor.installed, false);
+		assert.equal(wsOnly.cursor.loggedIn, false);
+		assert.equal(wsOnly.cursor.problem, "inside-workspace");
+		assert.match(wsOnly.cursor.hint ?? "", /PATH 上先找到的 grok/);
+		assert.match(wsOnly.cursor.hint ?? "", /Grok CLI/);
+		assert.equal(readLog(wsLog), "");
+
+		const scratchOnly = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: { PATH: scratchBin },
+			},
+		);
+		assert.equal(scratchOnly.cursor.installed, false);
+		assert.equal(scratchOnly.cursor.problem, "inside-workspace");
+		assert.equal(readLog(scratchLog), "");
+
+		const safeFallback = await probePrograms(
+			new AbortController().signal,
+			undefined,
+			{
+				workspacesRoot: workspace,
+				env: {
+					PATH: `${wsBin}${delimiter}${scratchBin}${delimiter}${grokBin}`,
+				},
+			},
+		);
+		assert.deepEqual(safeFallback.cursor, {
+			installed: true,
+			loggedIn: true,
+			hint: null,
+		});
+		assert.match(readLog(safeLog), /models/);
+		assert.equal(readLog(wsLog), "");
+		assert.equal(readLog(scratchLog), "");
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(scratchDirFor(workspace), { recursive: true, force: true });
 	}
 });
 
@@ -725,80 +695,30 @@ const { spawn } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const arg = process.argv[2];
 if (arg === "--version") {
-	process.stdout.write("2026.12.01-2cce722\\n");
+	process.stdout.write("grok 1.0.106\\n");
 	process.exit(0);
 }
-if (arg === "status") {
+if (arg === "models") {
 	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
 		stdio: "inherit",
 		detached: true,
 	});
 	child.unref();
 	if (process.env.HOLD_PID) writeFileSync(process.env.HOLD_PID, String(child.pid));
-	process.stdout.write("Logged in as person@example.com\\n");
+	process.stdout.write("You are logged in with grok.com.\\n");
 	process.exit(0);
 }
 process.exit(1);
 `;
 
-const hangWithoutTerminal = `
-const arg = process.argv[2];
-if (arg === "--version") {
-	process.stdout.write("2026.12.01-2cce722\\n");
-	process.exit(0);
-}
-if (arg === "status") {
-	if (!process.stdin.isTTY) {
-		setInterval(() => {}, 1000);
-		return;
-	}
-	process.stdout.write("Logged in as person@example.com\\n");
-	process.exit(0);
-}
-process.exit(1);
-`;
-
-const grokOutside = `
-const { appendFileSync } = require("node:fs");
-const arg = process.argv[2];
-if (process.env.GROK_LOG) appendFileSync(process.env.GROK_LOG, arg + "\\n");
-if (arg === "--version") {
-	process.stdout.write("grok 1.0.70 (f50904eaee6c) [stable]\\n");
-	process.exit(0);
-}
-if (arg === "status") {
-	setInterval(() => {}, 1000);
-	return;
-}
-process.exit(1);
-`;
-
-const cursorStatus = `
-const { appendFileSync } = require("node:fs");
-const arg = process.argv[2];
-if (process.env.CURSOR_LOG) appendFileSync(process.env.CURSOR_LOG, arg + "\\n");
-if (arg === "--version") {
-	process.stdout.write("2026.12.01-2cce722\\n");
-	process.exit(0);
-}
-if (arg === "status") {
-	process.stdout.write("Logged in as person@example.com\\n");
-	process.exit(0);
-}
-process.exit(1);
-`;
-
-const readyCursor = async (
-	label: string,
-	arrange: (root: string) => {
-		env: NodeJS.ProcessEnv;
-		cleanup?: () => void;
-	},
-) => {
-	const root = mkdtempSync(join(tmp, `pupa-cursor-${label}-`));
+test("Grok CLI models is ready when the process exits and a child keeps stdout open", async () => {
+	const root = mkdtempSync(join(tmp, "pupa-grok-hold-stdout-"));
 	const workspace = join(root, "work");
+	const bin = join(root, "bin");
+	const pidFile = join(tmp, `pupa-hold-${process.pid}.pid`);
 	mkdirSync(workspace);
-	const arranged = arrange(root);
+	rmSync(pidFile, { force: true });
+	nodeProgram(join(bin, "grok"), hangOnOpenStdout);
 	const started = Date.now();
 	try {
 		const programs = await probePrograms(
@@ -806,28 +726,13 @@ const readyCursor = async (
 			undefined,
 			{
 				workspacesRoot: workspace,
-				env: arranged.env,
+				env: { PATH: bin, HOLD_PID: pidFile },
 			},
 		);
 		assert.equal(programs.cursor.loggedIn, true);
 		assert.equal(programs.cursor.hint, null);
 		assert.equal(programs.cursor.problem, undefined);
 		assert.ok(Date.now() - started < 6_000);
-	} finally {
-		arranged.cleanup?.();
-		rmSync(root, { recursive: true, force: true });
-	}
-};
-
-test("Cursor status is ready when the process exits and a child keeps stdout open", async () => {
-	const pidFile = join(tmp, `pupa-hold-${process.pid}.pid`);
-	rmSync(pidFile, { force: true });
-	try {
-		await readyCursor("hold-stdout", (root) => {
-			const bin = join(root, "bin");
-			nodeProgram(join(bin, "agent"), hangOnOpenStdout);
-			return { env: { PATH: bin, HOLD_PID: pidFile } };
-		});
 	} finally {
 		if (existsSync(pidFile)) {
 			const pid = Number(readFileSync(pidFile, "utf8"));
@@ -840,92 +745,8 @@ test("Cursor status is ready when the process exits and a child keeps stdout ope
 			}
 			rmSync(pidFile, { force: true });
 		}
-	}
-});
-
-test("Cursor status is ready when it exits on a terminal and hangs otherwise", async () => {
-	await readyCursor("tty-status", (root) => {
-		const bin = join(root, "bin");
-		nodeProgram(join(bin, "agent"), hangWithoutTerminal);
-		return { env: { PATH: bin } };
-	});
-});
-
-test("Cursor uses a later agent when the first agent outside .grok is Grok", async () => {
-	await readyCursor("grok-outside", (root) => {
-		const grokBin = join(root, "grok-bin");
-		const cursorBin = join(root, "cursor-bin");
-		const grokLog = join(root, "grok.log");
-		const cursorLog = join(root, "cursor.log");
-		nodeProgram(join(grokBin, "agent"), grokOutside);
-		nodeProgram(join(cursorBin, "agent"), cursorStatus);
-		return {
-			env: {
-				PATH: `${grokBin}${delimiter}${cursorBin}`,
-				GROK_LOG: grokLog,
-				CURSOR_LOG: cursorLog,
-			},
-			cleanup: () => {
-				assert.equal(readLog(grokLog).includes("status"), false);
-				assert.match(readLog(cursorLog), /status/);
-			},
-		};
-	});
-});
-
-test("Cursor is missing when the only agent outside .grok is Grok", async () => {
-	const root = mkdtempSync(join(tmp, "pupa-cursor-only-grok-"));
-	const workspace = join(root, "work");
-	const grokBin = join(root, "grok-bin");
-	const grokLog = join(root, "grok.log");
-	mkdirSync(workspace);
-	nodeProgram(join(grokBin, "agent"), grokOutside);
-	try {
-		const programs = await probePrograms(
-			new AbortController().signal,
-			undefined,
-			{
-				workspacesRoot: workspace,
-				env: { PATH: grokBin, GROK_LOG: grokLog },
-			},
-		);
-		assert.equal(programs.cursor.installed, false);
-		assert.equal(programs.cursor.problem, "missing");
-		assert.equal(readLog(grokLog).includes("status"), false);
-	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
-});
-
-test("Cursor uses the installed cursor-agent when PATH has no cursor-agent and only Grok's agent", async () => {
-	await readyCursor("install-dir", (root) => {
-		const grokBin = join(root, "grok-bin");
-		const grokLog = join(root, "grok.log");
-		const cursorLog = join(root, "cursor.log");
-		const installed = join(
-			root,
-			".local",
-			"share",
-			"cursor-agent",
-			"versions",
-			"2026.12.01-2cce722",
-			"cursor-agent",
-		);
-		nodeProgram(join(grokBin, "agent"), grokOutside);
-		nodeProgram(installed, cursorStatus);
-		return {
-			env: {
-				PATH: grokBin,
-				HOME: root,
-				GROK_LOG: grokLog,
-				CURSOR_LOG: cursorLog,
-			},
-			cleanup: () => {
-				assert.equal(readLog(grokLog).includes("status"), false);
-				assert.match(readLog(cursorLog), /status/);
-			},
-		};
-	});
 });
 
 test("an aborted probe does not report a guess", async () => {

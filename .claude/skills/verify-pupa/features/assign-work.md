@@ -5,7 +5,7 @@ A person in a delivery writes a message in the composer, mentions an agent with 
 ## Sub-features
 
 - `assign-menu` opens a member menu on `@` (matching handle or display name prefix, never inside an email address) with agents first (showing their thinking mark, e.g. `medium`), then people, never yourself, listing blocked agents separately under `还不能提及`, and inserts the chosen handle from keyboard (`ArrowDown`/`ArrowUp`/`Tab`/`Enter`) or mouse.
-- `assign-once` reveals `.mention-once` (`这一次 · <Agent>`) above the composer whenever the draft mentions a Claude Code, Codex, or Antigravity agent (hidden for Cursor and Antigravity `Orchestrator`), letting the user override `思考强度`, `超级编码`, or `速度` for that single send without changing the agent's defaults.
+- `assign-once` reveals `.mention-once` (`这一次 · <Agent>`) above the composer whenever the draft mentions a Claude Code, Codex, or Antigravity agent (hidden for Grok CLI and Antigravity `Orchestrator`), letting the user override `思考强度`, `超级编码`, or `速度` for that single send without changing the agent's defaults.
 - `assign-send` sends on Enter, preserves `Shift+Enter` line breaks as `<br>` in the posted message, and keeps the text while an input method is composing. For attaching images and sending image-only messages, see [Image attachments](./attachments.md).
 - `assign-run` queues one run per unique agent the message mentions (deduplicating repeated mentions of the same agent), and shows each mention as a chip.
 - `assign-person` shows a mentioned person as a chip and queues nothing.
