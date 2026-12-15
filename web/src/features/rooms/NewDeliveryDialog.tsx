@@ -1,3 +1,4 @@
+import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
 import { openingFocus } from "@pupa/contract/context.ts";
 import type { OrgId } from "@pupa/contract/ids.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
@@ -18,10 +19,12 @@ export const NewDeliveryDialog = ({
 	const [brief, setBrief] = useState("");
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
-	const step = title.trim() === "" ? "" : openingFocus({ title, brief });
+	const titleBlank = blankAsEmpty(title) === "";
+	const step = titleBlank ? "" : openingFocus({ title, brief });
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		if (titleBlank || pending) return;
 		setPending(true);
 		setError(null);
 		const result = await api.createOrgDelivery(orgId, {
@@ -78,7 +81,7 @@ export const NewDeliveryDialog = ({
 					<button
 						type="submit"
 						className="button button-primary"
-						disabled={title.trim() === "" || pending}
+						disabled={titleBlank || pending}
 					>
 						{pending ? "正在创建…" : "创建交付"}
 					</button>

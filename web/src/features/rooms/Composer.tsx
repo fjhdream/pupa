@@ -1,3 +1,4 @@
+import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
 import type { AgentMember, Member } from "@pupa/contract/events.ts";
 import {
 	type ClientMessageId,
@@ -367,7 +368,7 @@ export const Composer = ({
 	};
 
 	const send = async () => {
-		const body = text.trim();
+		const body = blankAsEmpty(text);
 		if (!canSend || sendingRef.current) return;
 		const sent = ready;
 		sendingRef.current = true;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { blankAsEmpty } from "./blank-text.ts";
 import { ContextPatch, contextLimits } from "./context.ts";
 import {
 	AntigravityModel,
@@ -151,7 +152,7 @@ export const Delivery = z.object({
 export type Delivery = z.infer<typeof Delivery>;
 
 export const CreateDeliveryRequest = z.object({
-	title: z.string().trim().min(1).max(120),
+	title: z.string().overwrite(blankAsEmpty).min(1).max(120),
 	brief: z.string().trim().max(4000).default(""),
 });
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
@@ -271,7 +272,7 @@ export const AddAgentResponse = z.object({ memberId: MemberId });
 
 export const PostMessageRequest = z
 	.object({
-		body: z.string().trim().max(20000),
+		body: z.string().overwrite(blankAsEmpty).max(20000),
 		images: z.array(ImageId).max(imageLimits.maxCount).optional(),
 		// Present only when this assignment changes that agent's saved value.
 		// Absent entries keep the agent's saved thinking, or the verified
