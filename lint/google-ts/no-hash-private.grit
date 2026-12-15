@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsPrivateClassMemberName() as $member where {
+	register_diagnostic(span=$member, message="Google TS Style Guide: Do not use ES private `#field` syntax; use TypeScript `private` visibility.", severity="error")
+}

@@ -84,7 +84,7 @@ const parseStrictIpv6 = (input: string): Ipv6Hextets | undefined => {
 		if (left === undefined || right === undefined) return undefined;
 		const missing = 8 - left.length - right.length;
 		if (missing < 1) return undefined;
-		groups = [...left, ...new Array<number>(missing).fill(0), ...right];
+		groups = [...left, ...Array.from({ length: missing }, () => 0), ...right];
 	}
 
 	const [h0, h1, h2, h3, h4, h5, h6, h7] = groups;

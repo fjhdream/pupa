@@ -1,0 +1,7 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+TsInterfaceDeclaration(id=$id) where {
+	$id <: r"^I[A-Z].*",
+	register_diagnostic(span=$id, message="Google TS Style Guide: Do not prefix interface names with `I`.", severity="error")
+}

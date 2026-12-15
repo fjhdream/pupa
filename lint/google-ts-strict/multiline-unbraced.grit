@@ -1,0 +1,30 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+	JsElseClause(alternate=$alt) as $node where {
+		not $alt <: or {
+			JsBlockStatement(),
+			JsIfStatement()
+		},
+		register_diagnostic(span=$node, message="rule:multiline-unbraced", severity="error")
+	},
+	or {
+		JsForStatement(body=$body),
+		JsForOfStatement(body=$body),
+		JsForInStatement(body=$body),
+		JsWhileStatement(body=$body),
+		JsDoWhileStatement(body=$body)
+	} as $node where {
+		not $body <: JsBlockStatement(),
+		register_diagnostic(span=$node, message="rule:multiline-unbraced", severity="error")
+	},
+	JsIfStatement(consequent=$consequent, else_clause=JsElseClause()) as $node where {
+		not $consequent <: JsBlockStatement(),
+		register_diagnostic(span=$node, message="rule:multiline-unbraced", severity="error")
+	},
+	JsIfStatement(consequent=$consequent, else_clause=.) as $node where {
+		not $consequent <: JsBlockStatement(),
+		register_diagnostic(span=$node, message="rule:unbraced-if-maybe-singleline", severity="error")
+	}
+}

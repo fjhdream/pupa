@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$staged" ]; then
+	exit 0
+fi
+
+pnpm exec biome check --staged --no-errors-on-unmatched
+node scripts/google-style-check.ts --staged

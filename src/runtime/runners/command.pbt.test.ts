@@ -706,6 +706,10 @@ test("PBT: Windows .cmd/.bat shim inspection, spawnTarget, trustedCommand, and c
 						symlinkSync(join(workspace, "sub"), join(poisonDir, "linked-sub"));
 						poisonShimContent = `@ECHO off\r\n"%_prog%" "${scenario.dp0Case}\\linked-sub\\not-yet.js" %*\r\n`;
 						break;
+					default: {
+						const exhaustive: never = scenario.poisonKind;
+						throw new Error(`Unhandled poisonKind: ${String(exhaustive)}`);
+					}
 				}
 
 				const shimName = `claude${scenario.ext}`;

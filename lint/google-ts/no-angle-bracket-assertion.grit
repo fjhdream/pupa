@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+TsTypeAssertionExpression() as $node where {
+	register_diagnostic(span=$node, message="Google TS Style Guide: Use `as Type` assertions instead of `<Type>expr` angle-bracket syntax.", severity="error")
+}

@@ -445,6 +445,10 @@ const execOp = async (op: Op, m: Model, r: Real) => {
 			if ((await r.store.machineState(r.machineId))?.connectionId === null)
 				m.conn = null;
 			break;
+		default: {
+			const exhaustive: never = op[0];
+			throw new Error(`Unhandled op: ${String(exhaustive)}`);
+		}
 	}
 };
 

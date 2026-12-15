@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+TsImportType() as $node where {
+	register_diagnostic(span=$node, message="Google TS Style Guide: Do not use `import()` type expressions; use top-level `import type`.", severity="error")
+}

@@ -1,0 +1,44 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+pattern simple_array_element() {
+	or {
+		TsStringType(),
+		TsNumberType(),
+		TsBooleanType(),
+		TsSymbolType(),
+		TsBigintType(),
+		TsVoidType(),
+		TsUndefinedType(),
+		TsNullLiteralType(),
+		TsUnknownType(),
+		TsAnyType(),
+		TsNeverType(),
+		TsNonPrimitiveType(),
+		TsReferenceType(type_arguments=.),
+		TsArrayType(element_type=simple_array_element())
+	}
+}
+
+or {
+	TsArrayType(element_type=or {
+		TsParenthesizedType(),
+		TsObjectType(),
+		TsTupleType(),
+		TsIndexedAccessType(),
+		TsReferenceType(type_arguments=TsTypeArguments()),
+		TsTypeOperatorType()
+	}) as $node where {
+		register_diagnostic(span=$node, message="rule:array-simple", severity="error")
+	},
+	TsReferenceType(name=$name, type_arguments=TsTypeArguments(ts_type_argument_list=[
+		$arg
+	])) as $node where {
+		$name <: or {
+			`Array`,
+			`ReadonlyArray`
+		},
+		$arg <: simple_array_element(),
+		register_diagnostic(span=$node, message="rule:array-simple", severity="error")
+	}
+}

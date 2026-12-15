@@ -122,5 +122,9 @@ process.on("message", (message: ProbeRequest) => {
 		case "heap":
 			process.send?.({ id: message.id, value: heap() });
 			return;
+		default: {
+			const exhaustive: never = message.kind;
+			throw new Error(`Unhandled probe request kind: ${String(exhaustive)}`);
+		}
 	}
 });

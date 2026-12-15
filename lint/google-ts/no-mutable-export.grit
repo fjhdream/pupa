@@ -1,0 +1,8 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsExport(export_clause=$clause) as $node where {
+	$clause <: JsVariableDeclarationClause(),
+	$clause <: r"^let\b[\s\S]*",
+	register_diagnostic(span=$node, message="Google TS Style Guide: Do not export mutable `let` bindings.", severity="error")
+}

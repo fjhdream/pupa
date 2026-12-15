@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsCatchClause(body=JsBlockStatement(statements=[]) as $body) where {
+	register_diagnostic(span=$body, message="rule:empty-catch-candidate", severity="error")
+}

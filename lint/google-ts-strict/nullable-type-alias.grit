@@ -1,0 +1,10 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+TsTypeAliasDeclaration(ty=TsUnionType($types)) as $node where {
+	$types <: some or {
+		TsNullLiteralType(),
+		TsUndefinedType()
+	},
+	register_diagnostic(span=$node, message="rule:nullable-type-alias", severity="error")
+}

@@ -8,5 +8,9 @@ export const sessionPartition = (choice: OpenChoice): string => {
 			return localSessionPartition;
 		case "server":
 			return `persist:${encodeURIComponent(choice.serverUrl)}`;
+		default: {
+			const exhaustive: never = choice;
+			throw new Error(`Unhandled open choice: ${String(exhaustive)}`);
+		}
 	}
 };
