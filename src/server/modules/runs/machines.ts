@@ -29,6 +29,7 @@ import {
 	type Version,
 } from "../../../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
+import { compatMachineJob } from "../images/index.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 
@@ -397,7 +398,10 @@ export const createMachineHub = ({
 			job.connection = slot.connection;
 			job.noted = false;
 			inFlight.set(job.job.runId, job);
-			slot.connection.send({ kind: "job", job: job.job });
+			slot.connection.send({
+				kind: "job",
+				job: compatMachineJob(slot.contract, job.job),
+			});
 		}
 		if (
 			slots.get(machineId) === slot &&
@@ -791,7 +795,10 @@ export const createMachineHub = ({
 								continue;
 							}
 							inFlight.set(outgoing.runId, track(ready.connection, outgoing));
-							ready.connection.send({ kind: "job", job: outgoing });
+							ready.connection.send({
+								kind: "job",
+								job: compatMachineJob(slots.get(machineId)?.contract, outgoing),
+							});
 							return;
 						}
 					} catch (error) {

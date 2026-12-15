@@ -107,7 +107,7 @@ test("content-addressed dedup, zero-copy promote (3.A), and re-citation (1.A)", 
 		"application/pdf",
 		pdfBytes,
 	);
-	assert.equal(img1.sha256, sha);
+	assert.equal("sha256" in img1, false);
 
 	// Unbound draft cannot be promoted (404) or re-cited (404)
 	assert.equal(

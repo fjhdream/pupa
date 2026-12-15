@@ -1,9 +1,11 @@
 export {
+	compatMachineJob,
+	machineJobAssetFields,
 	prepareLegacyServerRunAttachments,
 	prepareServerRunAttachments,
-	presignRoomAssets,
 	promoteCommittedClaim,
 	readRoomAssetBytes,
+	resolveMachineRoomAssets,
 } from "./assets.ts";
 export {
 	claimToMessageImage,

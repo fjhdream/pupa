@@ -723,6 +723,11 @@ try {
 						model: "gpt-6.2-sol",
 					},
 					historyImages: [uploaded.image],
+					imageHashes: {
+						[uploaded.image.id]: Sha256.parse(
+							createHash("sha256").update(png).digest("hex"),
+						),
+					},
 				},
 			},
 			{ kind: "cancel", runId },

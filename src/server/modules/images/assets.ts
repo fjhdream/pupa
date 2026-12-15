@@ -1,13 +1,20 @@
 import {
 	blockedDeliverySentence,
 	planAttachmentDelivery,
+	roomChatAssets,
 } from "../../../../packages/contract/src/delivery-plan.ts";
 import type { AgentModel } from "../../../../packages/contract/src/events.ts";
 import type {
 	DeliveryId,
 	ImageId,
 } from "../../../../packages/contract/src/ids.ts";
-import type { MessageImage } from "../../../../packages/contract/src/images.ts";
+import {
+	type MessageImage,
+	needsAttachmentVersionCheck,
+} from "../../../../packages/contract/src/images.ts";
+import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
+import type { RoomState } from "../../../../packages/contract/src/room.ts";
+import type { Version } from "../../../../packages/contract/src/version.ts";
 import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../../../runtime/chat-assets.ts";
 import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
@@ -71,25 +78,37 @@ export const promoteCommittedClaim = async ({
 	return true;
 };
 
-export const presignRoomAssets = async ({
+export const resolveMachineRoomAssets = async ({
 	store,
 	objectStore,
 	deliveryId,
 	assets,
+	includeHashes,
 }: {
 	store: Pick<Store, "imageClaim">;
 	objectStore: ObjectStore;
 	deliveryId: DeliveryId;
 	assets: readonly MessageImage[];
-}): Promise<Record<ImageId, string>> => {
+	includeHashes: boolean;
+}): Promise<{
+	imageUrls: Record<ImageId, string>;
+	imageHashes: Record<ImageId, Sha256>;
+}> => {
 	const imageUrls: Record<ImageId, string> = {};
-	if (objectStore.kind !== "s3" || assets.length === 0) return imageUrls;
+	const imageHashes: Record<ImageId, Sha256> = {};
+	if (assets.length === 0 || (objectStore.kind !== "s3" && !includeHashes)) {
+		return { imageUrls, imageHashes };
+	}
 	const seen = new Set<ImageId>();
 	for (const image of assets) {
 		if (seen.has(image.id)) continue;
 		seen.add(image.id);
 		const claim = await store.imageClaim(deliveryId, image.id);
 		if (claim === undefined) continue;
+		if (includeHashes && claim.sha256 !== null) {
+			imageHashes[image.id] = claim.sha256;
+		}
+		if (objectStore.kind !== "s3") continue;
 		let objectKey = claim.objectKey;
 		if (claim.sha256 !== null) {
 			const canonicalKey = objectStore.assetBlobKey(deliveryId, claim.sha256);
@@ -110,7 +129,54 @@ export const presignRoomAssets = async ({
 			imageUrls[image.id] = presigned.url;
 		}
 	}
-	return imageUrls;
+	return { imageUrls, imageHashes };
+};
+
+export const machineJobAssetFields = async ({
+	store,
+	objectStore,
+	deliveryId,
+	state,
+	attached,
+	contract,
+}: {
+	store: Pick<Store, "imageClaim">;
+	objectStore: ObjectStore;
+	deliveryId: DeliveryId;
+	state: RoomState;
+	attached: readonly MessageImage[];
+	contract: Version;
+}): Promise<
+	Pick<MachineJob, "images" | "historyImages" | "imageUrls" | "imageHashes">
+> => {
+	const multimodal = !needsAttachmentVersionCheck(contract);
+	const historyImages = multimodal
+		? roomChatAssets(state, new Set(attached.map((image) => image.id)))
+		: [];
+	const { imageUrls, imageHashes } = await resolveMachineRoomAssets({
+		store,
+		objectStore,
+		deliveryId,
+		assets: [...attached, ...historyImages],
+		includeHashes: multimodal,
+	});
+	return {
+		...(attached.length > 0 ? { images: [...attached] } : {}),
+		...(historyImages.length > 0 ? { historyImages } : {}),
+		...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+		...(Object.keys(imageHashes).length > 0 ? { imageHashes } : {}),
+	};
+};
+
+export const compatMachineJob = (
+	contract: Version | undefined,
+	job: MachineJob,
+): MachineJob => {
+	if (contract === undefined || !needsAttachmentVersionCheck(contract)) {
+		return job;
+	}
+	const { historyImages: _history, imageHashes: _hashes, ...compat } = job;
+	return compat;
 };
 
 export const readRoomAssetBytes = async ({
@@ -122,20 +188,17 @@ export const readRoomAssetBytes = async ({
 	store: Pick<Store, "imageClaim">;
 	objectStore: ObjectStore;
 	deliveryId: DeliveryId;
-	asset: Pick<MessageImage, "id" | "sha256">;
+	asset: Pick<MessageImage, "id">;
 }): Promise<Uint8Array | undefined> => {
 	const claim = await store.imageClaim(deliveryId, asset.id);
 	const key =
-		claim?.objectKey ??
-		(asset.sha256 !== undefined
-			? objectStore.assetBlobKey(deliveryId, asset.sha256)
-			: objectStore.committedKey(deliveryId, asset.id));
+		claim?.objectKey ?? objectStore.committedKey(deliveryId, asset.id);
 	const bytes = await objectStore.readObject(key, {
 		deliveryId,
 		imageId: asset.id,
 	});
 	if (bytes !== undefined) return bytes;
-	const sha = claim?.sha256 ?? asset.sha256;
+	const sha = claim?.sha256;
 	if (sha !== undefined && sha !== null) {
 		const assetKey = objectStore.assetBlobKey(deliveryId, sha);
 		if (assetKey !== key) {
@@ -186,9 +249,17 @@ export const prepareServerRunAttachments = async ({
 			.map((entry) => entry.attachment.id),
 	);
 	if (plan.workspaceStaged.length > 0) {
+		const stagedAssets = await Promise.all(
+			plan.workspaceStaged.map(async ({ attachment }) => {
+				const claim = await store.imageClaim(deliveryId, attachment.id);
+				return claim?.sha256 != null
+					? { ...attachment, sha256: claim.sha256 }
+					: attachment;
+			}),
+		);
 		await stageChatAssets({
 			executionWs,
-			assets: plan.workspaceStaged.map((entry) => entry.attachment),
+			assets: stagedAssets,
 			fetchBytes: async (asset) => {
 				const bytes = await readRoomAssetBytes({
 					store,

@@ -289,19 +289,21 @@ export const imagesStoreOver = ({
 					name: claim.name,
 					mediaType: claim.mediaType,
 					bytes: claim.bytes,
-					...(claim.sha256 === null ? {} : { sha256: claim.sha256 }),
 				}),
 				objectKey: claim.objectKey,
+				...(claim.sha256 === null ? {} : { sha256: claim.sha256 }),
 			};
 		}
 		const jobImage =
 			run.job?.images?.find((candidate) => candidate.id === imageId) ??
 			run.job?.historyImages?.find((candidate) => candidate.id === imageId);
 		if (jobImage !== undefined) {
+			const jobSha = run.job?.imageHashes?.[imageId];
 			return {
 				deliveryId: run.deliveryId,
 				image: jobImage,
 				objectKey: undefined,
+				...(jobSha === undefined ? {} : { sha256: jobSha }),
 			};
 		}
 		return undefined;

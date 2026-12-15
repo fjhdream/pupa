@@ -48,7 +48,6 @@ export const claimToMessageImage = (claim: ImageClaimRecord): MessageImage =>
 		name: claim.name,
 		mediaType: claim.mediaType,
 		bytes: claim.bytes,
-		...(claim.sha256 === null ? {} : { sha256: claim.sha256 }),
 	});
 
 const sidecarOf = (file: string) => `${file}.json`;

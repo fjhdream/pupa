@@ -78,9 +78,9 @@ import {
 } from "../../full-restart.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
 import {
+	machineJobAssetFields,
 	type ObjectStore,
 	prepareServerRunAttachments,
-	presignRoomAssets,
 	promoteCommittedClaim,
 } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
@@ -1520,6 +1520,7 @@ export const createDurableRunCoordinator = ({
 		candidate: DurableRunRecord,
 		rerunning: boolean,
 		nextEpoch: number,
+		contract: Version,
 	): Promise<number | "skip"> => {
 		const size = await rooms.withRoom(candidate.deliveryId, async (room) => {
 			const state = room.state();
@@ -1550,16 +1551,13 @@ export const createDurableRunCoordinator = ({
 				new Date(now()).toISOString(),
 				true,
 			);
-			const attached = imagesOf(found.trigger);
-			const historyImages = roomChatAssets(
-				state,
-				new Set(attached.map((image) => image.id)),
-			);
-			const imageUrls = await presignRoomAssets({
+			const assetFields = await machineJobAssetFields({
 				store,
 				objectStore,
 				deliveryId: candidate.deliveryId,
-				assets: [...attached, ...historyImages],
+				state,
+				attached: imagesOf(found.trigger),
+				contract,
 			});
 			const job: MachineJob = {
 				runId: candidate.id,
@@ -1567,9 +1565,7 @@ export const createDurableRunCoordinator = ({
 				workspace,
 				agent: taskOf(found.agent.agent, candidate.thinking),
 				epoch: nextEpoch,
-				...(attached.length > 0 ? { images: [...attached] } : {}),
-				...(historyImages.length > 0 ? { historyImages } : {}),
-				...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+				...assetFields,
 			};
 			return JSON.stringify(job).length;
 		});
@@ -1633,15 +1629,13 @@ export const createDurableRunCoordinator = ({
 					claimed.id,
 					startIso,
 				);
-				const historyImages = roomChatAssets(
-					state,
-					new Set(attached.map((image) => image.id)),
-				);
-				const imageUrls = await presignRoomAssets({
+				const assetFields = await machineJobAssetFields({
 					store,
 					objectStore,
 					deliveryId: claimed.deliveryId,
-					assets: [...attached, ...historyImages],
+					state,
+					attached,
+					contract,
 				});
 				const job: MachineJob = {
 					runId: claimed.id,
@@ -1649,9 +1643,7 @@ export const createDurableRunCoordinator = ({
 					workspace,
 					agent: taskOf(found.agent.agent, claimed.thinking),
 					epoch: claimed.leaseEpoch,
-					...(attached.length > 0 ? { images: [...attached] } : {}),
-					...(historyImages.length > 0 ? { historyImages } : {}),
-					...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+					...assetFields,
 				};
 				const okStart = await store.updateDurableRunStart({
 					runId: claimed.id,
@@ -2022,6 +2014,7 @@ export const createDurableRunCoordinator = ({
 							candidate,
 							candidate.startedAt !== null,
 							candidate.leaseEpoch + 1,
+							contract,
 						);
 						if (
 							preview !== "skip" &&

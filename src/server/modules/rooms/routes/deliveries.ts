@@ -684,7 +684,6 @@ export const deliveryRoutes = (
 				name,
 				mediaType: declared.data,
 				bytes: bytes.byteLength,
-				sha256,
 			});
 			const objectKey = objectStore.committedKey(delivery.id, image.id);
 			await objectStore.putObject(objectKey, bytes, image.mediaType);

@@ -427,10 +427,10 @@ export const machineRoutes = (
 					deliveryId: access.deliveryId,
 					imageId: imageId.data,
 				});
-				if (bytes === undefined && access.image.sha256 !== undefined) {
+				if (bytes === undefined && access.sha256 !== undefined) {
 					const canonicalKey = objectStore.assetBlobKey(
 						access.deliveryId,
-						access.image.sha256,
+						access.sha256,
 					);
 					if (canonicalKey !== access.objectKey) {
 						bytes = await objectStore.readObject(canonicalKey, {

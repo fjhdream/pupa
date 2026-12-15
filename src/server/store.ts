@@ -354,6 +354,7 @@ export type Store = {
 				deliveryId: DeliveryId;
 				image: MessageImage;
 				objectKey: string | undefined;
+				sha256?: Sha256;
 		  }
 		| undefined
 	>;

@@ -2,7 +2,6 @@ import { z } from "zod";
 import type { AgentModel, RunnerKind } from "./events.ts";
 import { ImageId } from "./ids.ts";
 import { compareVersions, type Version, version } from "./version.ts";
-import { Sha256 } from "./workspaces.ts";
 
 export const imageLimits = {
 	maxCount: 10,
@@ -190,7 +189,6 @@ export const MessageImage = z
 		name: z.string().trim().min(1).max(120),
 		mediaType: AttachmentMediaType,
 		bytes: z.number().int().positive().max(attachmentLimits.maxBytes),
-		sha256: Sha256.optional(),
 	})
 	.strict()
 	.refine((img) => img.bytes <= maxBytesForMediaType(img.mediaType));

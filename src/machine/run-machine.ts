@@ -853,7 +853,10 @@ export const runMachine = async ({
 						const toStage = [
 							...plan.nativeLink.map((entry) => entry.attachment),
 							...plan.workspaceStaged.map((entry) => entry.attachment),
-						];
+						].map((asset) => {
+							const sha256 = job.imageHashes?.[asset.id];
+							return sha256 === undefined ? asset : { ...asset, sha256 };
+						});
 						const requiredStageIds = new Set([
 							...plan.nativeLink.map((entry) => entry.attachment.id),
 							...plan.workspaceStaged
