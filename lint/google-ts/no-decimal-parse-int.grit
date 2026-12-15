@@ -1,0 +1,18 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+	JsCallExpression(callee=or {
+		`parseInt`,
+		`Number.parseInt`
+	}, arguments=JsCallArguments(args=[$arg])) as $node where {
+		register_diagnostic(span=$node, message="Google TS Style Guide: Use `Number()` instead of `parseInt()` without a non-decimal radix.", severity="error")
+	},
+	JsCallExpression(callee=or {
+		`parseInt`,
+		`Number.parseInt`
+	}, arguments=JsCallArguments(args=[$arg, $radix])) as $node where {
+		$radix <: r"^0*1_?0$",
+		register_diagnostic(span=$node, message="Google TS Style Guide: Use `Number()` instead of base-10 `parseInt(..., 10)`.", severity="error")
+	}
+}

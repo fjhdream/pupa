@@ -1,0 +1,17 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+	JsRegexLiteralExpression(),
+	JsStringLiteralExpression(),
+	TsStringLiteralType(),
+	JsTemplateChunkElement(),
+	JsxString(),
+	JsxText(),
+	JsModuleSource(),
+	JsDirective(),
+	JsLiteralMemberName()
+} as $node where {
+	$node <: r"[\s\S]*(?://|/\*)[\s\S]*",
+	register_diagnostic(span=$node, message="meta:opaque-literal", severity="info")
+}

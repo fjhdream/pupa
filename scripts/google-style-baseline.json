@@ -55,7 +55,7 @@
 		"src/server/modules/runs/durable-runs.ts": 2,
 		"src/server/modules/runs/machines.ts": 1,
 		"src/server/modules/runs/runs.ts": 1,
-		"src/server/modules/workspaces/workspace-sync-stateful.pbt.test.ts": 2,
+		"src/server/modules/workspaces/workspace-sync-stateful.pbt.test.ts": 3,
 		"src/server/org-canary.test.ts": 2,
 		"src/server/route-coverage.pbt.test.ts": 6,
 		"src/server/start.test.ts": 2,

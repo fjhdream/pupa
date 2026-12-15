@@ -1,0 +1,12 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+	JsPropertyClassMember(name=$name),
+	JsMethodClassMember(name=$name),
+	JsGetterClassMember(name=$name),
+	JsSetterClassMember(name=$name)
+} where {
+	$name <: r"^_.*",
+	register_diagnostic(span=$name, message="Google TS Style Guide: Do not prefix class members with `_`; use TypeScript `private` visibility.", severity="error")
+}

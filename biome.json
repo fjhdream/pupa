@@ -12,7 +12,14 @@
 		"./lint/google-ts/no-hash-private.grit",
 		"./lint/google-ts/no-import-type-node.grit",
 		"./lint/google-ts/no-angle-bracket-assertion.grit",
-		"./lint/google-ts/no-unary-plus.grit"
+		"./lint/google-ts/no-unary-plus.grit",
+		"./lint/google-ts/no-mutable-export.grit",
+		"./lint/google-ts/no-export-destructuring.grit",
+		"./lint/google-ts/no-parse-float.grit",
+		"./lint/google-ts/no-decimal-parse-int.grit",
+		"./lint/google-ts/no-i-prefix-interface.grit",
+		"./lint/google-ts/no-leading-underscore-member.grit",
+		"./lint/google-ts/no-trailing-underscore.grit"
 	],
 	"formatter": {
 		"enabled": true,

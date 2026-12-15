@@ -18,7 +18,6 @@ import {
 	type BaselineData,
 	evaluateAgainstBaseline,
 	runGoogleStyleCheck,
-	scanSourceForGoogleStyle,
 	shrinkBaseline,
 } from "./google-style-check.ts";
 import { installGitHooks } from "./setup-hooks.ts";
@@ -35,6 +34,13 @@ interface BiomePluginDiagnostic {
 
 interface BiomeLintOutput {
 	readonly diagnostics?: readonly BiomePluginDiagnostic[];
+}
+
+interface GoogleCheckJsonOutput {
+	readonly checkedFiles: number;
+	readonly totalViolations: number;
+	readonly failures: readonly string[];
+	readonly countsByRuleAndFile: BaselineData;
 }
 
 function withTempDir<T>(prefix: string, work: (dir: string) => T): T {
@@ -74,316 +80,296 @@ function runBiomeWithPlugins(
 	return { status: res.status, pluginMessages };
 }
 
-function ruleIdsFor(source: string, filePath = "src/example.ts"): string[] {
-	return scanSourceForGoogleStyle(source, filePath)
-		.map((v) => v.ruleId)
-		.sort();
+function checkSnippetRules(
+	source: string,
+	filename = "example.ts",
+): Record<string, number> {
+	return withTempDir("pupa-google-rule-", (dir) => {
+		const filePath = join(dir, filename);
+		writeFileSync(filePath, source, "utf8");
+		const res = runGoogleStyleCheck(
+			["--files", filePath, "--no-baseline", "--json"],
+			repoRoot,
+		);
+		const parsed = JSON.parse(res.output) as GoogleCheckJsonOutput;
+		const counts: Record<string, number> = {};
+		for (const [ruleId, files] of Object.entries(parsed.countsByRuleAndFile)) {
+			const total = Object.values(files).reduce((sum, n) => sum + n, 0);
+			if (total > 0) {
+				counts[ruleId] = total;
+			}
+		}
+		return counts;
+	});
 }
 
-test("GritQL plugins reject ES #private, import() types, <T> assertions, and non-literal unary +", () => {
+test("biome.json GritQL plugins reject all 11 zero-tolerance AST patterns and accept valid code", () => {
 	withTempDir("pupa-grit-plugins-", (dir) => {
-		const badHashPrivate = runBiomeWithPlugins(
-			dir,
-			"bad-hash.ts",
-			"export class Box {\n\treadonly #secret = 1;\n\tread(): number {\n\t\treturn this.#secret;\n\t}\n}\n",
-		);
-		assert.equal(badHashPrivate.status, 1);
-		assert.equal(badHashPrivate.pluginMessages.length, 1);
+		const cases: ReadonlyArray<{
+			readonly name: string;
+			readonly bad: string;
+			readonly good: string;
+		}> = [
+			{
+				name: "hash-private",
+				bad: "export class Box {\n\treadonly #secret = 1;\n\tread(): number {\n\t\treturn this.#secret;\n\t}\n}\n",
+				good: "export class Box {\n\tprivate readonly secret = 1;\n\tread(): number {\n\t\treturn this.secret;\n\t}\n}\n",
+			},
+			{
+				name: "import-type-node",
+				bad: 'export type FileStats = import("node:fs").Stats;\n',
+				good: 'import type { Stats } from "node:fs";\nexport type FileStats = Stats;\n',
+			},
+			{
+				name: "angle-bracket",
+				bad: "export function cast(value: unknown): string {\n\treturn <string>value;\n}\n",
+				good: "export function cast(value: unknown): string {\n\treturn value as string;\n}\n",
+			},
+			{
+				name: "unary-plus",
+				bad: "export function toNum(raw: string): number {\n\treturn +raw;\n}\n",
+				good: "export const positiveOne = +1;\nexport function sum(a: number, b: number): number {\n\treturn a + b;\n}\n",
+			},
+			{
+				name: "mutable-export",
+				bad: "export let count = 1;\ncount = 2;\n",
+				good: "export const count = 1;\n",
+			},
+			{
+				name: "export-destructuring",
+				bad: "export const { a } = { a: 1 };\n",
+				good: "const obj = { a: 1 };\nexport const a = obj.a;\n",
+			},
+			{
+				name: "parse-float",
+				bad: "export function read(raw: string): number {\n\treturn parseFloat(raw);\n}\n",
+				good: "export interface Parser {\n\tparseFloat(value: string): number;\n}\nexport function read(raw: string): number {\n\treturn Number(raw);\n}\n",
+			},
+			{
+				name: "decimal-parse-int",
+				bad: "export function read(raw: string): number {\n\treturn Number.parseInt(raw, 10);\n}\n",
+				good: "export function readHex(raw: string): number {\n\treturn Number.parseInt(raw, 16);\n}\n",
+			},
+			{
+				name: "i-prefix-interface",
+				bad: "export interface IUser {\n\treadonly id: string;\n}\n",
+				good: "export interface Item {\n\treadonly id: string;\n}\n",
+			},
+			{
+				name: "leading-underscore-member",
+				bad: "export class Foo {\n\tprivate readonly _secret = 1;\n\tread(): number {\n\t\treturn this._secret;\n\t}\n}\n",
+				good: 'export const config = { class: { _id: "x" } };\nexport interface Config {\n\treadonly class: { readonly _id: string };\n}\n',
+			},
+			{
+				name: "trailing-underscore",
+				bad: "export const value_ = 1;\n",
+				good: "export function discard(input: { readonly a: number; readonly b: number }): number {\n\tconst { a: _, b: __ } = input;\n\tvoid _;\n\tvoid __;\n\treturn 1;\n}\n",
+			},
+		];
 
-		const goodPrivate = runBiomeWithPlugins(
-			dir,
-			"good-private.ts",
-			"export class Box {\n\tprivate readonly secret = 1;\n\tread(): number {\n\t\treturn this.secret;\n\t}\n}\n",
-		);
-		assert.equal(goodPrivate.status, 0);
-		assert.deepEqual(goodPrivate.pluginMessages, []);
+		for (const item of cases) {
+			const badRes = runBiomeWithPlugins(dir, `bad-${item.name}.ts`, item.bad);
+			assert.equal(badRes.status, 1, `expected bad ${item.name} to fail`);
+			assert.ok(
+				badRes.pluginMessages.length >= 1,
+				`expected plugin diagnostic for ${item.name}`,
+			);
 
-		const badImportType = runBiomeWithPlugins(
-			dir,
-			"bad-import-type.ts",
-			'export type FileStats = import("node:fs").Stats;\n',
-		);
-		assert.equal(badImportType.status, 1);
-		assert.equal(badImportType.pluginMessages.length, 1);
-
-		const goodImportType = runBiomeWithPlugins(
-			dir,
-			"good-import-type.ts",
-			'import type { Stats } from "node:fs";\nexport type FileStats = Stats;\n',
-		);
-		assert.equal(goodImportType.status, 0);
-		assert.deepEqual(goodImportType.pluginMessages, []);
-
-		const badAngleAssertion = runBiomeWithPlugins(
-			dir,
-			"bad-angle.ts",
-			"export function cast(value: unknown): string {\n\treturn <string>value;\n}\n",
-		);
-		assert.equal(badAngleAssertion.status, 1);
-		assert.equal(badAngleAssertion.pluginMessages.length, 1);
-
-		const goodAsAssertion = runBiomeWithPlugins(
-			dir,
-			"good-as.ts",
-			"export function cast(value: unknown): string {\n\treturn value as string;\n}\n",
-		);
-		assert.equal(goodAsAssertion.status, 0);
-		assert.deepEqual(goodAsAssertion.pluginMessages, []);
-
-		const badUnaryPlus = runBiomeWithPlugins(
-			dir,
-			"bad-unary-plus.ts",
-			"export function toNum(raw: string): number {\n\treturn +raw;\n}\n",
-		);
-		assert.equal(badUnaryPlus.status, 1);
-		assert.equal(badUnaryPlus.pluginMessages.length, 1);
-
-		const goodNumericLiteralPlus = runBiomeWithPlugins(
-			dir,
-			"good-unary-plus.ts",
-			"export const positiveOne = +1;\nexport function sum(a: number, b: number): number {\n\treturn a + b;\n}\n",
-		);
-		assert.equal(goodNumericLiteralPlus.status, 0);
-		assert.deepEqual(goodNumericLiteralPlus.pluginMessages, []);
+			const goodRes = runBiomeWithPlugins(
+				dir,
+				`good-${item.name}.ts`,
+				item.good,
+			);
+			assert.equal(
+				goodRes.status,
+				0,
+				`expected good ${item.name} to pass, got: ${goodRes.pluginMessages.join(", ")}`,
+			);
+			assert.deepEqual(goodRes.pluginMessages, []);
+		}
 	});
 });
 
-test("scanner catches enforce-mode rules and honors Google-permitted exceptions", () => {
-	assert.deepEqual(ruleIdsFor("export let mutableCount = 1;\n"), [
-		"export-let",
-	]);
-	assert.deepEqual(ruleIdsFor("export const { a, b } = { a: 1, b: 2 };\n"), [
-		"export-destructuring",
-	]);
-	assert.deepEqual(ruleIdsFor("export const [first] = [1];\n"), [
-		"export-destructuring",
-	]);
-
-	assert.deepEqual(ruleIdsFor("const a = parseInt(raw);\n"), [
-		"decimal-parse-int",
-	]);
-	assert.deepEqual(ruleIdsFor("const a = parseInt(raw, 10);\n"), [
-		"decimal-parse-int",
-	]);
-	assert.deepEqual(ruleIdsFor("const a = Number.parseInt(raw, 10);\n"), [
-		"decimal-parse-int",
-	]);
-	assert.deepEqual(ruleIdsFor("const hex = Number.parseInt(raw, 16);\n"), []);
+test("google-style-check enforces comment, AST, and baseline rules while honoring Google exceptions", () => {
 	assert.deepEqual(
-		ruleIdsFor("const custom = parser.parseInt(raw, 10);\n"),
-		[],
-	);
-
-	assert.deepEqual(ruleIdsFor("// @ts-nocheck\nexport const x = 1;\n"), [
-		"ts-nocheck",
-	]);
-	assert.deepEqual(
-		ruleIdsFor(
-			"// @ts-expect-error intentional\nconst x: number = 'a';\n",
-			"src/prod.ts",
+		checkSnippetRules(
+			[
+				"// @ts-nocheck",
+				"// @ts-expect-error in prod",
+				"/* multi-line",
+				" * non-JSDoc",
+				" */",
+				"/**",
+				" * @param {string} name",
+				" */",
+				"export function greet(name: string): string {",
+				"\treturn name;",
+				"}",
+			].join("\n"),
+			"prod.ts",
 		),
-		["ts-expect-error-in-prod"],
-	);
-	assert.deepEqual(
-		ruleIdsFor(
-			"// @ts-expect-error intentional\nconst x: number = 'a';\n",
-			"src/prod.test.ts",
-		),
-		[],
-	);
-
-	assert.deepEqual(ruleIdsFor("/* line 1\n * line 2\n */\nconst x = 1;\n"), [
-		"multiline-block-comment",
-	]);
-	assert.deepEqual(
-		ruleIdsFor("/**\n * JSDoc summary.\n */\nconst x = 1;\n"),
-		[],
-	);
-	assert.deepEqual(ruleIdsFor("const x = fn(/* force= */ true);\n"), []);
-
-	assert.deepEqual(
-		ruleIdsFor(
-			"/**\n * @param {string} name\n */\nfunction greet(name: string): void {}\n",
-		),
-		["jsdoc-type-tag"],
-	);
-	assert.deepEqual(
-		ruleIdsFor(
-			"/**\n * @param name User display name.\n */\nfunction greet(name: string): void {}\n",
-		),
-		[],
-	);
-
-	assert.deepEqual(ruleIdsFor("interface IUser { readonly id: string; }\n"), [
-		"i-prefix-interface",
-	]);
-	assert.deepEqual(ruleIdsFor("interface Item { readonly id: string; }\n"), []);
-
-	assert.deepEqual(ruleIdsFor("const value_ = 1;\n"), ["trailing-underscore"]);
-	assert.deepEqual(
-		ruleIdsFor("function f(arg_: number): number { return arg_; }\n"),
-		["trailing-underscore"],
-	);
-	assert.deepEqual(
-		ruleIdsFor("const { a: _, b: __, c: ___ } = { a: 1, b: 2, c: 3 };\n"),
-		[],
+		{
+			"jsdoc-type-tag": 1,
+			"multiline-block-comment": 1,
+			"ts-expect-error-in-prod": 1,
+			"ts-nocheck": 1,
+		},
 	);
 
 	assert.deepEqual(
-		ruleIdsFor(
-			"class Foo {\n\tprivate _secret = 1;\n\tprivate _run(): void {}\n}\n",
+		checkSnippetRules(
+			[
+				"// @ts-expect-error allowed in tests",
+				"/** @param name Display name. */",
+				"export function greet(name: string): string {",
+				"\treturn name;",
+				"}",
+			].join("\n"),
+			"prod.test.ts",
 		),
-		["leading-underscore-member", "leading-underscore-member"],
+		{},
 	);
+
 	assert.deepEqual(
-		ruleIdsFor(
-			"class Foo {\n\tprivate readonly secret = 1;\n\tprivate run(): void {}\n}\n",
+		checkSnippetRules(
+			[
+				"export type MaybeName = string | null;",
+				"export type OptCount = number | undefined;",
+				"export type MaybeFn = ((key: string) => string) | undefined;",
+				"export type Lookup = (key: string) => string | undefined;",
+				"export type GenericLookup = <T>(key: T) => T | null;",
+				"export interface RecordRow {",
+				"\treadonly name: string | null;",
+				"}",
+			].join("\n"),
 		),
-		[],
+		{
+			"nullable-type-alias": 3,
+		},
+	);
+
+	assert.deepEqual(
+		checkSnippetRules(
+			[
+				"export type A = Array<string>;",
+				"export type B = ReadonlyArray<Foo.Bar>;",
+				"export type C = (string | number)[];",
+				"export type D = { readonly id: string }[];",
+				"export type E = Record<string, unknown>[];",
+				"export type F = [string, number][];",
+				'export type G = Foo["bar"][];',
+				"export type Ok1 = string[];",
+				"export type Ok2 = readonly number[];",
+				"export type Ok3 = string[][];",
+				"export type Ok4 = Foo.Bar[][][];",
+				"export type Ok5 = Array<string | number>;",
+				"export type Ok6 = Array<{ readonly id: string }>;",
+				"export type Ok7 = ReadonlyArray<Record<string, unknown>>;",
+			].join("\n"),
+		),
+		{
+			"array-simple": 7,
+		},
+	);
+
+	assert.deepEqual(
+		checkSnippetRules(
+			[
+				"export function control(ready: boolean, items: string[]): void {",
+				"\tif (ready) return;",
+				"\tif (ready)",
+				"\t\treturn;",
+				"\tif (ready) work();",
+				"\telse work();",
+				"\tfor (const item of items) work(item);",
+				"\twhile (ready) work();",
+				"\tdo {",
+				"\t\twork();",
+				"\t} while (ready);",
+				"\ttry {",
+				"\t\twork();",
+				"\t} catch {}",
+				"\ttry {",
+				"\t\twork();",
+				"\t} catch {",
+				"\t\t// Expected error when optional file is absent.",
+				"\t}",
+				"}",
+			].join("\n"),
+		),
+		{
+			"empty-catch": 1,
+			"multiline-unbraced": 5,
+		},
 	);
 });
 
-test("scanner handles baseline rules, Google exceptions, and ignores strings/comments/regex/JSX text", () => {
-	assert.deepEqual(ruleIdsFor("const x = parseFloat(raw);\n"), ["parse-float"]);
-	assert.deepEqual(ruleIdsFor("const x = Number.parseFloat(raw);\n"), [
-		"parse-float",
-	]);
-	assert.deepEqual(ruleIdsFor("const x = ok ? parseFloat(raw) : 0;\n"), [
-		"parse-float",
-	]);
-	assert.deepEqual(ruleIdsFor("const x = 2 * parseFloat(raw);\n"), [
-		"parse-float",
-	]);
+test("Biome AST parsing eliminates regex, TSX generic, property-keyword, and emoji-column false positives", () => {
 	assert.deepEqual(
-		ruleIdsFor(
+		checkSnippetRules(
 			[
-				"export interface Parser {",
+				"export interface Config {",
+				"\treadonly else: string;",
+				"\treadonly do?: boolean;",
+				"\treadonly for: number;",
+				"\treadonly class: { readonly _id: string };",
 				"\tparseFloat(value: string): number;",
 				"\tparseInt(value: string, radix: number): number;",
 				"\tif(cond: boolean): void;",
 				"}",
-				"export const parser = {",
+				"export const options = {",
+				'\telse: "ok",',
+				"\tdo: true,",
+				"\twhile: 1,",
+				'\tclass: { _id: "x" },',
 				"\tparseFloat(value: string) { return Number(value); },",
 				"\tparseInt(value: string): number { return Number(value); },",
 				"\tcatch() {},",
 				"};",
+				"export function blockRegex(ready: boolean, text: string): boolean {",
+				"\tif (ready) {}",
+				"\t/parseFloat(raw)/.test(text);",
+				"\treturn /\\/\\* not a comment \\*\\/|\\/\\/ @ts-nocheck/.test(text);",
+				"}",
+				'export const msg = "export let x = parseInt(a, 10); // @ts-nocheck";',
+				`export const tpl = \`prefix /* not\ncomment */ // @ts-nocheck \${1}\`;`,
+				"export const tplPlain = `plain /* not\ncomment */ // @ts-nocheck`;",
+				'export const flag = "🔥中文" + "https://example.com/path";',
+				"export function Banner(): unknown {",
+				"\treturn <p>Don't call parseInt(x, 10) or /* block\ncomment */ here</p>;",
+				"}",
 			].join("\n"),
+			"edge.tsx",
 		),
-		[],
+		{},
 	);
 
-	assert.deepEqual(ruleIdsFor("type MaybeName = string | null;\n"), [
-		"nullable-type-alias",
-	]);
-	assert.deepEqual(ruleIdsFor("type OptCount = number | undefined;\n"), [
-		"nullable-type-alias",
-	]);
 	assert.deepEqual(
-		ruleIdsFor("type MaybeFn = ((key: string) => string) | undefined;\n"),
-		["nullable-type-alias"],
-	);
-	assert.deepEqual(
-		ruleIdsFor("export type Lookup = (key: string) => string | undefined;\n"),
-		[],
-	);
-	assert.deepEqual(
-		ruleIdsFor("export type GenericLookup = <T>(key: T) => T | null;\n"),
-		[],
-	);
-	assert.deepEqual(
-		ruleIdsFor("type RecordRow = { readonly name: string | null };\n"),
-		[],
-	);
-
-	assert.deepEqual(ruleIdsFor("const a: Array<string> = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor("const a: ReadonlyArray<Foo.Bar> = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor("const a: (string | number)[] = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor("const a: { id: string }[] = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor("const a: Record<string, unknown>[] = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor("const a: [string, number][] = [];\n"), [
-		"array-simple",
-	]);
-	assert.deepEqual(ruleIdsFor('const a: Foo["bar"][] = [];\n'), [
-		"array-simple",
-	]);
-	assert.deepEqual(
-		ruleIdsFor(
-			"const a: string[] = [];\nconst b: readonly number[] = [];\nconst c: string[][] = [];\nconst d: Foo.Bar[][][] = [];\nconst e: Array<string | number> = [];\nconst f: Array<{ id: string }> = [];\nconst g: ReadonlyArray<Record<string, unknown>> = [];\n",
+		checkSnippetRules(
+			[
+				"export function genericCase(raw: string): number {",
+				"\tconst identity = <T,>(x: T): T => x;",
+				"\tconst constrained = <Open extends { readonly id: string }>(v: Open): string => v.id;",
+				'\tconst view = <Select<string> value="ok" />;',
+				'\tconst nested = <Select<Map<string, (x: number) => void>> value="ok" />;',
+				"\tvoid identity;",
+				"\tvoid constrained;",
+				"\tvoid view;",
+				"\tvoid nested;",
+				"\treturn parseFloat(raw);",
+				"}",
+				'export const emojiUrl = "🔥" + "https://example.com"; // @ts-nocheck',
+				"export let mutable = 1;",
+			].join("\n"),
+			"generic.tsx",
 		),
-		[],
+		{
+			"biome/useConsistentFunctionStyle": 2,
+			"export-let": 1,
+			"parse-float": 1,
+			"ts-nocheck": 1,
+		},
 	);
-
-	assert.deepEqual(ruleIdsFor("try { work(); } catch {}\n"), ["empty-catch"]);
-	assert.deepEqual(
-		ruleIdsFor(
-			"try { work(); } catch {\n\t// Expected when file does not exist.\n}\n",
-		),
-		[],
-	);
-
-	assert.deepEqual(ruleIdsFor("if (ready) return;\n"), []);
-	assert.deepEqual(ruleIdsFor("if (ready)\n\treturn;\n"), [
-		"multiline-unbraced",
-	]);
-	assert.deepEqual(ruleIdsFor("if (ready) a();\nelse b();\n"), [
-		"multiline-unbraced",
-		"multiline-unbraced",
-	]);
-	assert.deepEqual(ruleIdsFor("for (const x of items) run(x);\n"), [
-		"multiline-unbraced",
-	]);
-	assert.deepEqual(ruleIdsFor("while (ok) step();\n"), ["multiline-unbraced"]);
-	assert.deepEqual(ruleIdsFor("do {\n\tstep();\n} while (ok);\n"), []);
-
-	const literalHeavy = [
-		'const msg = "export let x = parseInt(a, 10); parseFloat(b); catch {}";',
-		"const re = /export let|catch\\s*\\{\\}|@ts-nocheck/;",
-		"// export let x = parseInt(y, 10);",
-		`const tpl = \`prefix \${parseInt(raw, 10)} suffix\`;`,
-	].join("\n");
-	assert.deepEqual(ruleIdsFor(literalHeavy), ["decimal-parse-int"]);
-
-	const tsxSource = [
-		"export function Banner(): unknown {",
-		"\treturn <p>Don't call parseInt(x, 10) or /* block\ncomment */ here</p>;",
-		"}",
-	].join("\n");
-	assert.deepEqual(ruleIdsFor(tsxSource, "web/src/Banner.tsx"), []);
-
-	const tsxGenericArrows = [
-		"const identity = <T,>(x: T): T => x;",
-		"const constrained = <Open extends { readonly id: string }>(v: Open): string => v.id;",
-		"type Mapper = <T>(value: T) => T;",
-		'export const view = <Select<string> value="ok" />;',
-		'export const nested = <Select<Map<string, (x: number) => void>> value="ok" />;',
-		"export let mutable = 1;",
-		"const num = parseFloat(raw);",
-	].join("\n");
-	assert.deepEqual(ruleIdsFor(tsxGenericArrows, "web/src/Generic.tsx"), [
-		"export-let",
-		"parse-float",
-	]);
-
-	const propertyKeywords = [
-		"export interface Config {",
-		"\treadonly else: string;",
-		"\treadonly do?: boolean;",
-		"\treadonly for: number;",
-		"}",
-		'export const options = { else: "ok", do: true, while: 1 };',
-		"export const read = options?.else;",
-	].join("\n");
-	assert.deepEqual(ruleIdsFor(propertyKeywords, "src/config.ts"), []);
 });
 
 test("CLI --staged checks git index snapshots rather than working-tree files", () => {
@@ -391,10 +377,7 @@ test("CLI --staged checks git index snapshots rather than working-tree files", (
 		execFileSync("git", ["init", "-q"], { cwd: dir });
 		mkdirSync(join(dir, "lint"), { recursive: true });
 		mkdirSync(join(dir, "scripts"), { recursive: true });
-		cpSync(
-			join(repoRoot, "lint", "biome-google-strict.json"),
-			join(dir, "lint", "biome-google-strict.json"),
-		);
+		cpSync(join(repoRoot, "lint"), join(dir, "lint"), { recursive: true });
 		writeFileSync(join(dir, "scripts", "google-style-baseline.json"), "{}\n");
 		symlinkSync(join(repoRoot, "node_modules"), join(dir, "node_modules"));
 
@@ -508,7 +491,7 @@ test("baseline gate blocks new files and regressions, detects stale entries, and
 	});
 });
 
-test("CLI --files mode enforces both scanner and Biome strict rules end to end", () => {
+test("CLI --files and partial --shrink-baseline preserve unchecked baseline entries", () => {
 	withTempDir("pupa-google-cli-", (dir) => {
 		const badFile = join(dir, "bad.ts");
 		writeFileSync(

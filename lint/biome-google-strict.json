@@ -6,6 +6,20 @@
 	"files": {
 		"ignoreUnknown": false
 	},
+	"plugins": [
+		"./google-ts/no-mutable-export.grit",
+		"./google-ts/no-export-destructuring.grit",
+		"./google-ts/no-parse-float.grit",
+		"./google-ts/no-decimal-parse-int.grit",
+		"./google-ts/no-i-prefix-interface.grit",
+		"./google-ts/no-leading-underscore-member.grit",
+		"./google-ts/no-trailing-underscore.grit",
+		"./google-ts-strict/nullable-type-alias.grit",
+		"./google-ts-strict/array-simple.grit",
+		"./google-ts-strict/empty-catch.grit",
+		"./google-ts-strict/multiline-unbraced.grit",
+		"./google-ts-strict/opaque-comment-like.grit"
+	],
 	"formatter": {
 		"enabled": false
 	},

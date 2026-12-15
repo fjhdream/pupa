@@ -1,0 +1,15 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+or {
+	JsIdentifierBinding() as $name,
+	TsIdentifierBinding() as $name,
+	TsTypeParameterName() as $name,
+	JsPropertyClassMember(name=$name),
+	JsMethodClassMember(name=$name),
+	JsGetterClassMember(name=$name),
+	JsSetterClassMember(name=$name)
+} where {
+	$name <: r".*[^_]_$",
+	register_diagnostic(span=$name, message="Google TS Style Guide: Do not use trailing underscores in declared identifiers.", severity="error")
+}

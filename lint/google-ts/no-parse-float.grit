@@ -1,0 +1,9 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+JsCallExpression(callee=or {
+	`parseFloat`,
+	`Number.parseFloat`
+}) as $node where {
+	register_diagnostic(span=$node, message="Google TS Style Guide: Use `Number()` instead of `parseFloat()`.", severity="error")
+}
