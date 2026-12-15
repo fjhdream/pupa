@@ -258,6 +258,10 @@ test("google-style-check enforces comment, AST, and baseline rules while honorin
 				"export type E = Record<string, unknown>[];",
 				"export type F = [string, number][];",
 				'export type G = Foo["bar"][];',
+				"export type H = Array<string[]>;",
+				"export type I = ReadonlyArray<Foo.Bar[]>;",
+				"export type J = Array<string[][]>;",
+				"export type K = Array<(string | number)[]>;",
 				"export type Ok1 = string[];",
 				"export type Ok2 = readonly number[];",
 				"export type Ok3 = string[][];",
@@ -265,10 +269,12 @@ test("google-style-check enforces comment, AST, and baseline rules while honorin
 				"export type Ok5 = Array<string | number>;",
 				"export type Ok6 = Array<{ readonly id: string }>;",
 				"export type Ok7 = ReadonlyArray<Record<string, unknown>>;",
+				"export type Ok8 = Array<readonly string[]>;",
+				"export type Ok9 = ReadonlyArray<readonly number[]>;",
 			].join("\n"),
 		),
 		{
-			"array-simple": 7,
+			"array-simple": 11,
 		},
 	);
 
@@ -334,6 +340,11 @@ test("Biome AST parsing eliminates regex, TSX generic, property-keyword, and emo
 				'export const msg = "export let x = parseInt(a, 10); // @ts-nocheck";',
 				`export const tpl = \`prefix /* not\ncomment */ // @ts-nocheck \${1}\`;`,
 				"export const tplPlain = `plain /* not\ncomment */ // @ts-nocheck`;",
+				"export type DocTpl = `/* not a\ncomment */`;",
+				`export type DirectiveTpl = \`prefix // @ts-nocheck \${string} /* also\nnot a comment */\`;`,
+				`export type CrossHoleTpl = \`/* start\n\${string}\nend */\`;`,
+				'export type StrType = "/* not a comment */ // @ts-nocheck";',
+				'export interface HeaderMap { readonly "// @ts-nocheck": string; }',
 				'export const flag = "🔥中文" + "https://example.com/path";',
 				"export function Banner(): unknown {",
 				"\treturn <p>Don't call parseInt(x, 10) or /* block\ncomment */ here</p>;",
@@ -359,6 +370,7 @@ test("Biome AST parsing eliminates regex, TSX generic, property-keyword, and emo
 				"\treturn parseFloat(raw);",
 				"}",
 				'export const emojiUrl = "🔥" + "https://example.com"; // @ts-nocheck',
+				`export type InterpComment = \`a \${/* real\nmultiline */ string} b\`;`,
 				"export let mutable = 1;",
 			].join("\n"),
 			"generic.tsx",
@@ -366,6 +378,7 @@ test("Biome AST parsing eliminates regex, TSX generic, property-keyword, and emo
 		{
 			"biome/useConsistentFunctionStyle": 2,
 			"export-let": 1,
+			"multiline-block-comment": 1,
 			"parse-float": 1,
 			"ts-nocheck": 1,
 		},
@@ -406,6 +419,13 @@ test("CLI --staged checks git index snapshots rather than working-tree files", (
 		);
 		const stagedGood = runGoogleStyleCheck(["--staged"], dir);
 		assert.equal(stagedGood.exitCode, 0);
+
+		const mtsPath = join(dir, "module.mts");
+		writeFileSync(mtsPath, "export let badMts = 1;\n", "utf8");
+		execFileSync("git", ["add", "module.mts"], { cwd: dir });
+		const stagedMts = runGoogleStyleCheck(["--staged"], dir);
+		assert.equal(stagedMts.exitCode, 1);
+		assert.match(stagedMts.output, /export-let/);
 	});
 });
 

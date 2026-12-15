@@ -1,6 +1,25 @@
 engine biome(1.0)
 language js(typescript, jsx)
 
+pattern simple_array_element() {
+	or {
+		TsStringType(),
+		TsNumberType(),
+		TsBooleanType(),
+		TsSymbolType(),
+		TsBigintType(),
+		TsVoidType(),
+		TsUndefinedType(),
+		TsNullLiteralType(),
+		TsUnknownType(),
+		TsAnyType(),
+		TsNeverType(),
+		TsNonPrimitiveType(),
+		TsReferenceType(type_arguments=.),
+		TsArrayType(element_type=simple_array_element())
+	}
+}
+
 or {
 	TsArrayType(element_type=or {
 		TsParenthesizedType(),
@@ -19,21 +38,7 @@ or {
 			`Array`,
 			`ReadonlyArray`
 		},
-		$arg <: or {
-			TsStringType(),
-			TsNumberType(),
-			TsBooleanType(),
-			TsSymbolType(),
-			TsBigintType(),
-			TsVoidType(),
-			TsUndefinedType(),
-			TsNullLiteralType(),
-			TsUnknownType(),
-			TsAnyType(),
-			TsNeverType(),
-			TsNonPrimitiveType(),
-			TsReferenceType(type_arguments=.)
-		},
+		$arg <: simple_array_element(),
 		register_diagnostic(span=$node, message="rule:array-simple", severity="error")
 	}
 }

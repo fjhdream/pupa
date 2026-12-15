@@ -31,6 +31,8 @@ Four differences from the Google TypeScript Style Guide are intentional and trac
 
 Three config files are exempted from `style/noDefaultExport` in `biome.json` because Playwright and Vite load default exports: `playwright.config.ts`, `.claude/skills/verify-pupa/playwright.config.ts`, and `web/vite.config.ts`.
 
+In `lint/biome-google-strict.json`, `useNamingConvention` exempts `objectLiteralProperty` and `typeProperty` so external wire payloads, SQL columns, and HTTP headers can retain their protocol keys without suppression comments.
+
 ## Daily commands
 
 Run the full lint gate across the repository:

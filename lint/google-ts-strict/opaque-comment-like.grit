@@ -6,6 +6,7 @@ or {
 	JsStringLiteralExpression(),
 	TsStringLiteralType(),
 	JsTemplateChunkElement(),
+	TsTemplateChunkElement(),
 	JsxString(),
 	JsxText(),
 	JsModuleSource(),

@@ -807,7 +807,7 @@ function readBaselineFile(filePath: string): BaselineData {
 function listTrackedTsFiles(repoRoot: string): string[] {
 	const output = execFileSync(
 		"git",
-		["ls-files", "--cached", "-z", "--", "*.ts", "*.tsx"],
+		["ls-files", "--cached", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts"],
 		{
 			cwd: repoRoot,
 			encoding: "utf8",
@@ -831,6 +831,8 @@ function listStagedTsFiles(repoRoot: string): string[] {
 			"--",
 			"*.ts",
 			"*.tsx",
+			"*.mts",
+			"*.cts",
 		],
 		{
 			cwd: repoRoot,
