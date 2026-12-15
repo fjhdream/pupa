@@ -1,5 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
+import {
+	contractHeader,
+	contractVersion,
+} from "../../../packages/contract/src/version.ts";
 
 const url = process.env.PUPA_VERIFY_URL;
 const artifacts = process.env.PUPA_VERIFY_ARTIFACTS;
@@ -23,6 +27,7 @@ export default defineConfig({
 		baseURL: url,
 		storageState: signedIn,
 		channel: "chrome",
+		extraHTTPHeaders: { [contractHeader]: String(contractVersion.web) },
 		headless: true,
 		locale: "zh-CN",
 		reducedMotion: "reduce",

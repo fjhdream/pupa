@@ -11,7 +11,7 @@ A signed-in person chooses between following the system color scheme, light mode
 
 ## How to get to it (user POV)
 
-- Open the account row (`当前账号`) at the bottom of the sidebar. Inside `账号菜单`, between the two dividers, choose `跟随系统`, `日间`, or `夜间` in the `外观` row.
+- Open the account row (`当前账号`) at the bottom of the sidebar. Inside `账号菜单`, between the two dividers (right above `复制诊断信息`), choose `跟随系统`, `日间`, or `夜间` in the `外观` row.
 
 ## Driving it with pupa-verify
 
@@ -31,6 +31,6 @@ In every step `account` is `page.getByRole("region", { name: "当前账号" })`,
 
 ## Gotchas
 
-- The three options are icon-only radio buttons whose visible `<label>` carries `title` (`跟随系统`, `日间`, `夜间`) and `.sr-only` text for the radio's accessible name. Click the label via `picker.getByTitle("夜间", { exact: true })` (the hidden `<input type="radio">` itself is visually obscured by the icon button), and assert selection on `picker.getByRole("radio", { name: "夜间" })`.
+- The three options are icon-only radio buttons whose visible `<label>` carries `title` (`跟随系统`, `日间`, `夜间`) and `.sr-only` text for the radio's accessible name. The hidden `<input type="radio">` has `opacity: 0` and `pointer-events: none`, so click the label via `picker.getByTitle("夜间", { exact: true })` and assert selection on `picker.getByRole("radio", { name: "夜间" })`.
 - `BroadcastChannel` syncs the theme choice (`system`, `light`, or `dark`), not the resolved color. When switching back to `跟随系统`, each tab resolves `system` against its own `prefers-color-scheme`, so emulate the same media on every tab where you expect the same resolved `dataset.theme`.
 - Reset the choice back to `跟随系统` at the end of a journey if later tests on the same browser context expect the default light/system theme.
