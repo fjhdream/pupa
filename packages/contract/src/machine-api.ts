@@ -147,8 +147,10 @@ export const MachineJob = z.object({
 		}),
 	]),
 	images: z.array(MessageImage).max(imageLimits.maxCount).optional(),
+	historyImages: z.array(MessageImage).max(100).optional(),
 	epoch: z.int().positive().optional(),
 	imageUrls: z.record(ImageId, z.string().min(1)).optional(),
+	imageHashes: z.record(ImageId, Sha256).optional(),
 });
 export type MachineJob = z.infer<typeof MachineJob>;
 

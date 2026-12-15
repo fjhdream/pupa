@@ -69,9 +69,20 @@ export const writeComposerDraft = (
 // A failed send is the same post only when the text, images, and this-send
 // thinking all match. A different effort or speed must not reuse the id.
 export const sameRetry = (
-	last: { body: string; images: readonly string[]; thinking: string },
-	next: { body: string; images: readonly string[]; thinking: string },
+	last: {
+		body: string;
+		images: readonly string[];
+		reusedImages?: readonly string[];
+		thinking: string;
+	},
+	next: {
+		body: string;
+		images: readonly string[];
+		reusedImages?: readonly string[];
+		thinking: string;
+	},
 ) =>
 	last.body === next.body &&
 	last.images.join() === next.images.join() &&
+	(last.reusedImages ?? []).join() === (next.reusedImages ?? []).join() &&
 	last.thinking === next.thinking;

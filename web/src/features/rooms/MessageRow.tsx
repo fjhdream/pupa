@@ -1,11 +1,11 @@
 import type { Member, Message } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
-import { imagesOf } from "@pupa/contract/images.ts";
+import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
 import { memo } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { clockTime, fullTimestamp } from "../../format.ts";
+import { MessageImages } from "../attachments/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
-import { MessageImages } from "./MessageImages.tsx";
 import { useMessage } from "./message-pages.ts";
 
 export const Time = ({ at }: { at: string }) => (
@@ -21,12 +21,14 @@ export const MessageRow = memo(
 		memberById,
 		continued,
 		deliveryId,
+		onCiteAttachment,
 	}: {
 		message: Message;
 		at: string;
 		memberById: ReadonlyMap<MemberId, Member>;
 		continued: boolean;
 		deliveryId?: DeliveryId;
+		onCiteAttachment?: (image: MessageImage) => void;
 	}) => {
 		const author = memberById.get(source.authorId);
 		const { value: message, retry } = useMessage(source);
@@ -88,7 +90,11 @@ export const MessageRow = memo(
 						/>
 					)}
 					{deliveryId !== undefined && images.length > 0 && (
-						<MessageImages deliveryId={deliveryId} images={images} />
+						<MessageImages
+							deliveryId={deliveryId}
+							images={images}
+							onCiteAttachment={onCiteAttachment}
+						/>
 					)}
 				</div>
 			</article>

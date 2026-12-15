@@ -34,6 +34,7 @@ import { createSessions, sessionCookie } from "../accounts/sessions.ts";
 import { openRooms } from "../rooms/rooms.ts";
 import { deliveryRoutes } from "../rooms/routes/deliveries.ts";
 import { createDurableRunCoordinator } from "../runs/durable-runs.ts";
+import { sha256OfBytes } from "./images.ts";
 import {
 	createDirectoryObjectStore,
 	createS3ObjectStore,
@@ -165,18 +166,33 @@ const createHarness = async (
 			return rawObjects.inspectObject(objectKey, headBytes);
 		},
 		deleteObject: async (objectKey) => {
+			assert.equal(
+				objectKey.startsWith("assets/"),
+				false,
+				`Delete content-addressed asset ${objectKey}`,
+			);
 			const parsed = parseObjectKey(objectKey);
 			if (parsed !== undefined) {
 				const ref = await store.hasImageRef(parsed.deliveryId, parsed.imageId);
 				const claim = await store.imageClaim(parsed.deliveryId, parsed.imageId);
 				if (parsed.prefix === "committed") {
-					assert.equal(ref, false, `Delete bound image ${objectKey}`);
-					if (claim !== undefined) {
-						assert.ok(claim.status !== "committed" && claim.messageId === null);
+					if (ref || claim?.status === "committed") {
+						assert.ok(claim !== undefined && claim.sha256 !== null);
+						const assetKey = rawObjects.assetBlobKey(
+							parsed.deliveryId,
+							claim.sha256,
+						);
+						assert.equal(claim.objectKey, assetKey);
+						assert.ok(
+							(await rawObjects.inspectObject(assetKey, 1)) !== undefined,
+						);
 					}
 				}
 				if (gcPhase) {
-					assert.equal(claim, undefined, `GC deleted ${objectKey} before DB`);
+					assert.ok(
+						claim === undefined || claim.objectKey !== objectKey,
+						`GC deleted active ${objectKey} before DB`,
+					);
 				} else if (claim !== undefined) {
 					assert.notEqual(claim.objectKey, objectKey);
 				}
@@ -318,18 +334,18 @@ const createHarness = async (
 					slot.committedBytes,
 				);
 			} else if (slot.status === "bound") {
+				assert.ok(slot.committedBytes !== null);
+				const expectedSha = sha256OfBytes(slot.committedBytes);
+				const assetKey = rawObjects.assetBlobKey(deliveryId, expectedSha);
 				assert.ok(
 					claim.status === "committed" &&
-						claim.objectKey === committedKey &&
+						claim.sha256 === expectedSha &&
+						claim.objectKey === assetKey &&
 						claim.expiresAt === null &&
 						claim.messageId === slot.messageId &&
-						hasRef &&
-						slot.committedBytes !== null,
+						hasRef,
 				);
-				bytesEqual(
-					await rawObjects.readObject(committedKey),
-					slot.committedBytes,
-				);
+				bytesEqual(await rawObjects.readObject(assetKey), slot.committedBytes);
 				const dlRes = await api(
 					"GET",
 					`/api/deliveries/${deliveryId}/images/${slot.imageId}`,

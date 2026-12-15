@@ -1,8 +1,14 @@
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
+import { isImageMediaType } from "../../../packages/contract/src/images.ts";
 import { cursorPermissionsOf } from "../../../packages/contract/src/permissions.ts";
-import type { AgentRunner, RunRequest } from "../runner.ts";
+import {
+	type AgentRunner,
+	assertRunnerAttachments,
+	type RunRequest,
+} from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
+import { type AcpSpawn, acpContentBlocks, runAcpSession } from "./acp.ts";
 import {
 	type CliRunnerOptions,
 	type CommandResult,
@@ -200,6 +206,22 @@ export const cursorArgs = (request: RunRequest): string[] => {
 	];
 };
 
+export const cursorAcpArgs = (request: RunRequest): string[] => {
+	const permissions = cursorPermissionsOf(request.permissions);
+	return [
+		"agent",
+		"--no-leader",
+		"--model",
+		request.model,
+		...(permissions.force ? ["--always-approve"] : []),
+		"stdio",
+	];
+};
+
+type CursorRunnerOptions = CliRunnerOptions & {
+	acpSpawn?: AcpSpawn;
+};
+
 export const createCursorRunner =
 	({
 		command = "grok",
@@ -207,8 +229,60 @@ export const createCursorRunner =
 		env,
 		pathBase,
 		childrenDir,
-	}: CliRunnerOptions = {}): AgentRunner =>
+		acpSpawn,
+	}: CursorRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
+		const images = request.images ?? [];
+		assertRunnerAttachments("cursor", request.model, "Grok CLI", images);
+		const needsAcp = images.some(
+			(item) =>
+				item.delivery === "native-link" || !isImageMediaType(item.mediaType),
+		);
+		if (needsAcp) {
+			const permissions = cursorPermissionsOf(request.permissions);
+			try {
+				const launch =
+					acpSpawn === undefined
+						? launchOutsideWorkspace(
+								command,
+								request.workspace.rootPath,
+								env ?? process.env,
+								"Grok CLI",
+								pathBase,
+								request.workspace.scratchDir,
+							)
+						: undefined;
+				const acpEnv: NodeJS.ProcessEnv = {
+					...(launch?.env ?? env ?? process.env),
+				};
+				if (permissions.sandbox === "disabled") {
+					delete acpEnv.GROK_SANDBOX;
+				} else {
+					acpEnv.GROK_SANDBOX = "workspace";
+				}
+				return await runAcpSession({
+					program: "Grok CLI",
+					command: launch?.command ?? command,
+					args: cursorAcpArgs(request),
+					cwd: request.workspace.rootPath,
+					env: acpEnv,
+					blocked: launch?.blocked,
+					signal: request.signal,
+					childrenDir,
+					prompt: acpContentBlocks(taskText(request), images),
+					emit,
+					spawn: acpSpawn,
+				});
+			} catch (error) {
+				if (isMissingCommand(error)) {
+					throw new RunnerFailedError({
+						reason: "agent",
+						detail: `这台电脑上找不到 Grok CLI（命令 ${command}），所以 Agent 没有运行。请先安装并登录，然后再 @ 它一次。`,
+					});
+				}
+				throw error;
+			}
+		}
 		const transcript = createCursorTranscript();
 		let outcome: CommandResult;
 		try {

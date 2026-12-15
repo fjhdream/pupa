@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import { codexPermissionsOf } from "../../../packages/contract/src/permissions.ts";
-import type { AgentRunner, RunRequest } from "../runner.ts";
+import {
+	type AgentRunner,
+	assertRunnerAttachments,
+	type RunRequest,
+} from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import {
 	type CliRunnerOptions,
@@ -226,6 +230,7 @@ export const createCodexRunner =
 		childrenDir,
 	}: CliRunnerOptions = {}): AgentRunner =>
 	async (request, emit) => {
+		assertRunnerAttachments("codex", request.model, "Codex", request.images);
 		const transcript = createCodexTranscript();
 		let outcome: CommandResult;
 		try {

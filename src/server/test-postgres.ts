@@ -209,7 +209,7 @@ const copiedTables = [
 	{
 		name: "image_claims",
 		columns:
-			"id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id",
+			"id, delivery_id, uploader_id, name, media_type, bytes, object_key, status, created_at, expires_at, message_id, sha256",
 		identity: false,
 	},
 	{

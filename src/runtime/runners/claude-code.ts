@@ -15,10 +15,19 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { RunStep } from "../../../packages/contract/src/events.ts";
 import {
+	imageSentences,
+	modalityOf,
+} from "../../../packages/contract/src/images.ts";
+import {
 	type ClaudePermissions,
 	claudePermissionsOf,
 } from "../../../packages/contract/src/permissions.ts";
-import type { AgentRunner, RunImage, RunRequest } from "../runner.ts";
+import {
+	type AgentRunner,
+	assertRunnerAttachments,
+	type RunImage,
+	type RunRequest,
+} from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { claudeVersionSupported } from "./claude-version.ts";
 import {
@@ -273,6 +282,51 @@ const sessionSettings = (
 	};
 };
 
+const claudeContentBlock = (item: RunImage) => {
+	const modality = modalityOf(item.mediaType);
+	switch (modality) {
+		case "image":
+			return {
+				type: "image",
+				source: {
+					type: "base64",
+					media_type: item.mediaType,
+					data: readFileSync(item.path).toString("base64"),
+				},
+			};
+		case "pdf":
+			return {
+				type: "document",
+				title: item.name,
+				source: {
+					type: "base64",
+					media_type: "application/pdf",
+					data: readFileSync(item.path).toString("base64"),
+				},
+			};
+		case "text":
+			return {
+				type: "document",
+				title: item.name,
+				source: {
+					type: "text",
+					media_type: "text/plain",
+					data: readFileSync(item.path, "utf8"),
+				},
+			};
+		case "audio":
+		case "video":
+			throw new RunnerFailedError({
+				reason: "agent",
+				detail: imageSentences.modality("Claude Code", modality),
+			});
+		default: {
+			const _exhaustive: never = modality;
+			return _exhaustive;
+		}
+	}
+};
+
 const claudeUserLine = (prompt: string, images: readonly RunImage[]) =>
 	`${JSON.stringify({
 		type: "user",
@@ -280,14 +334,7 @@ const claudeUserLine = (prompt: string, images: readonly RunImage[]) =>
 			role: "user",
 			content: [
 				{ type: "text", text: prompt },
-				...images.map((image) => ({
-					type: "image",
-					source: {
-						type: "base64",
-						media_type: image.mediaType,
-						data: readFileSync(image.path).toString("base64"),
-					},
-				})),
+				...images.map(claudeContentBlock),
 			],
 		},
 	})}\n`;
@@ -627,6 +674,12 @@ export const createClaudeCodeRunner =
 		}: ClaudeRunnerOptions = {},
 	): AgentRunner =>
 	async (request, emit) => {
+		assertRunnerAttachments(
+			"claude-code",
+			request.model,
+			"Claude Code",
+			request.images,
+		);
 		const abortController = new AbortController();
 		const abort = () => abortController.abort(request.signal.reason);
 		request.signal.throwIfAborted();

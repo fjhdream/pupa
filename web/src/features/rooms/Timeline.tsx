@@ -5,6 +5,7 @@ import type {
 	MachineId,
 	MemberId,
 } from "@pupa/contract/ids.ts";
+import type { MessageImage } from "@pupa/contract/images.ts";
 import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import {
@@ -150,6 +151,7 @@ export const Timeline = ({
 	followSignal,
 	onAddAgent,
 	blocked,
+	onCiteAttachment,
 }: {
 	delivery: Delivery;
 	state: RoomState;
@@ -159,6 +161,7 @@ export const Timeline = ({
 	followSignal: number;
 	onAddAgent: () => void;
 	blocked: BlockedAgents;
+	onCiteAttachment?: (image: MessageImage) => void;
 }) => {
 	const [owned, setOwned] = useState<ReadonlySet<MachineId>>(new Set());
 	const recoveries = state.items.filter(
@@ -372,6 +375,7 @@ export const Timeline = ({
 						memberById={memberById}
 						continued={entry.continued}
 						deliveryId={delivery.id}
+						onCiteAttachment={onCiteAttachment}
 					/>
 				);
 			case "group":

@@ -8,10 +8,7 @@ import type {
 	MachineId,
 	RunId,
 } from "../../../../packages/contract/src/ids.ts";
-import {
-	imageSentences,
-	imagesSince,
-} from "../../../../packages/contract/src/images.ts";
+import { machineAttachmentBlock } from "../../../../packages/contract/src/images.ts";
 import type {
 	MachineEvent,
 	MachineJob,
@@ -28,12 +25,11 @@ import {
 	programsFromReport,
 } from "../../../../packages/contract/src/programs.ts";
 import {
-	compareVersions,
 	unversioned,
 	type Version,
-	version,
 } from "../../../../packages/contract/src/version.ts";
 import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
+import { compatMachineJob } from "../images/index.ts";
 
 export type MachineHost = Extract<AgentHost, { kind: "machine" }>;
 
@@ -144,11 +140,8 @@ type Slot = {
 	contract: Version;
 };
 
-const imagesAt = version(imagesSince);
-
-const imageRunBlocked = (slot: Slot | undefined, job: MachineJob) =>
-	(job.images?.length ?? 0) > 0 &&
-	(slot === undefined || compareVersions(slot.contract, imagesAt) < 0);
+const blockedBy = (slot: Slot | undefined, job: MachineJob, name: string) =>
+	machineAttachmentBlock(slot?.contract, job.agent.runner, job.images, name);
 
 export type MachineHub = ReturnType<typeof createMachineHub>;
 
@@ -351,14 +344,9 @@ export const createMachineHub = ({
 				});
 				continue;
 			}
-			if (imageRunBlocked(slot, job.job)) {
-				job.settle({
-					kind: "failed",
-					failure: {
-						reason: "agent",
-						detail: imageSentences.machine(job.machineName),
-					},
-				});
+			const detail = blockedBy(slot, job.job, job.machineName);
+			if (detail !== undefined) {
+				job.settle({ kind: "failed", failure: { reason: "agent", detail } });
 				continue;
 			}
 			const interruptedMs = Math.max(0, now() - job.suspendedAt);
@@ -410,7 +398,10 @@ export const createMachineHub = ({
 			job.connection = slot.connection;
 			job.noted = false;
 			inFlight.set(job.job.runId, job);
-			slot.connection.send({ kind: "job", job: job.job });
+			slot.connection.send({
+				kind: "job",
+				job: compatMachineJob(slot.contract, job.job),
+			});
 		}
 		if (
 			slots.get(machineId) === slot &&
@@ -778,11 +769,13 @@ export const createMachineHub = ({
 								continue;
 							}
 							if (ready.kind === "not-ready") throw ready.error;
-							if (imageRunBlocked(slots.get(machineId), outgoing)) {
-								throw new RunnerFailedError({
-									reason: "agent",
-									detail: imageSentences.machine(machineName),
-								});
+							const detail = blockedBy(
+								slots.get(machineId),
+								outgoing,
+								machineName,
+							);
+							if (detail !== undefined) {
+								throw new RunnerFailedError({ reason: "agent", detail });
 							}
 							if (announced) {
 								const fresh = await observer?.resuming(
@@ -802,7 +795,10 @@ export const createMachineHub = ({
 								continue;
 							}
 							inFlight.set(outgoing.runId, track(ready.connection, outgoing));
-							ready.connection.send({ kind: "job", job: outgoing });
+							ready.connection.send({
+								kind: "job",
+								job: compatMachineJob(slots.get(machineId)?.contract, outgoing),
+							});
 							return;
 						}
 					} catch (error) {

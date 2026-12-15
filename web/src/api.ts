@@ -18,10 +18,11 @@ import {
 	type WorkspaceId,
 } from "@pupa/contract/ids.ts";
 import {
-	ImageMediaType,
-	imageLimits,
+	type AttachmentMediaType,
 	imageNameHeader,
 	imageSentences,
+	maxBytesForMediaType,
+	normalizeAttachmentMediaType,
 } from "@pupa/contract/images.ts";
 import {
 	type AnyRoute,
@@ -318,6 +319,7 @@ const call = <R extends AnyRoute>(
 const legacyUploadImage = async (
 	id: DeliveryId,
 	file: File,
+	mediaType: AttachmentMediaType,
 	signal?: AbortSignal,
 	traceId: TraceId = newId.trace(),
 	epoch: number = getDiagnosticAccountEpoch(),
@@ -328,7 +330,7 @@ const legacyUploadImage = async (
 		response = await fetch(route, {
 			method: "POST",
 			headers: tracedHeaders(traceId, {
-				"content-type": file.type,
+				"content-type": mediaType,
 				[imageNameHeader]: encodeURIComponent(file.name),
 			}),
 			body: file,
@@ -361,23 +363,27 @@ const uploadImage = async (
 	file: File,
 	signal?: AbortSignal,
 ): Promise<Result<ReplyOf<typeof webApi.uploadImage>>> => {
-	const name = file.name.trim() === "" ? "image" : file.name.slice(0, 200);
-	const mediaType = ImageMediaType.safeParse(
-		file.type.split(";")[0]?.trim().toLowerCase(),
-	);
-	const badImage =
-		!mediaType.success || file.size <= 0
-			? imageSentences.type(name)
-			: file.size > imageLimits.maxBytes
-				? imageSentences.size(name)
-				: undefined;
-	if (badImage !== undefined) {
+	const name = file.name.trim() === "" ? "file" : file.name.slice(0, 200);
+	const mediaType = normalizeAttachmentMediaType(file.type, file.name);
+	if (mediaType === undefined || file.size <= 0) {
 		return {
 			ok: false,
 			error: {
 				kind: "api",
 				code: "invalid_request",
-				message: badImage,
+				message: imageSentences.type(name),
+				httpStatus: 400,
+			},
+		};
+	}
+	const maxBytes = maxBytesForMediaType(mediaType);
+	if (file.size > maxBytes) {
+		return {
+			ok: false,
+			error: {
+				kind: "api",
+				code: "invalid_request",
+				message: imageSentences.sizeWithArtifactsHint(name, maxBytes),
 				httpStatus: 400,
 			},
 		};
@@ -393,7 +399,7 @@ const uploadImage = async (
 			headers: tracedHeaders(traceId, { "content-type": "application/json" }),
 			body: JSON.stringify({
 				name,
-				mediaType: mediaType.data,
+				mediaType,
 				bytes: file.size,
 			}),
 			signal,
@@ -427,7 +433,7 @@ const uploadImage = async (
 					fields: { stage: "claim_create", deliveryId: id },
 				});
 			}
-			return legacyUploadImage(id, file, signal, traceId, epoch);
+			return legacyUploadImage(id, file, mediaType, signal, traceId, epoch);
 		}
 		const headerTraceId = parseHeaderId(
 			TraceId,
@@ -500,7 +506,14 @@ const uploadImage = async (
 			void call(webApi.deleteImage, {
 				params: { id, imageId: created.value.image.id },
 			});
-			return legacyUploadImage(id, file, signal, claimTraceId, epoch);
+			return legacyUploadImage(
+				id,
+				file,
+				mediaType,
+				signal,
+				claimTraceId,
+				epoch,
+			);
 		}
 		return networkFailure(
 			cause,
@@ -671,6 +684,15 @@ export const api = {
 		uploadImage(id, file, signal),
 	deleteImage: (id: DeliveryId, imageId: ImageId) =>
 		call(webApi.deleteImage, { params: { id, imageId } }),
+	promoteImage: (
+		id: DeliveryId,
+		imageId: ImageId,
+		body?: BodyOf<typeof webApi.promoteImage>,
+	) =>
+		call(webApi.promoteImage, {
+			params: { id, imageId },
+			body: body ?? {},
+		}),
 	uploadArtifact: (
 		id: DeliveryId,
 		file: File,

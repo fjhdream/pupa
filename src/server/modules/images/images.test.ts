@@ -4,6 +4,7 @@ import type { Hono } from "hono";
 import { ApiError } from "../../../../packages/contract/src/errors.ts";
 import type { DeliveryId } from "../../../../packages/contract/src/ids.ts";
 import {
+	attachmentLimits,
 	imageLimits,
 	imageNameHeader,
 	imageSentences,
@@ -16,6 +17,7 @@ import {
 } from "../../../../packages/contract/src/version.ts";
 import {
 	AgentReadinessList,
+	CreatedImageUpload,
 	paths,
 	UploadedImage,
 } from "../../../../packages/contract/src/web-api.ts";
@@ -33,6 +35,7 @@ import {
 	setUpAdmin,
 	startPupa,
 } from "../../testing.ts";
+import { magicMatches } from "./images.ts";
 
 const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -310,8 +313,25 @@ test("images are refused for an old machine, a model without vision, and a machi
 			displayName: "Antigravity",
 		},
 	);
-	assert.equal(await refused("@agy 看图"), imageSentences.antigravity);
-	await absent("@agy 看图");
+	const wav = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ");
+	const uploadedWav = UploadedImage.parse(
+		await json(
+			await upload(pupa.app, ana.client, delivery.id, wav, {
+				"content-type": "audio/wav",
+				[imageNameHeader]: encodeURIComponent("voice.wav"),
+			}),
+		),
+	).image;
+	const refusedAudio = await ana.client.post(paths.messages(delivery.id), {
+		body: "@agy 听这段",
+		images: [uploadedWav.id],
+	});
+	assert.equal(refusedAudio.status, 409);
+	assert.equal(
+		ApiError.parse(await json(refusedAudio)).error.message,
+		imageSentences.modality("Antigravity", "audio"),
+	);
+	await absent("@agy 听这段");
 	await say(ana.client, delivery.id, "@composer 只写字");
 
 	await closeVision();
@@ -337,4 +357,128 @@ test("images are refused for an old machine, a model without vision, and a machi
 		"「新电脑」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
 	);
 	await absent("@composer 离线了");
+});
+
+test("multimodal uploads validate magic bytes, per-modality size caps, and sandbox headers", async (t) => {
+	// Direct magicMatches coverage across all 5 modalities
+	assert.equal(
+		magicMatches("application/pdf", Buffer.from("%PDF-1.7\n")),
+		true,
+	);
+	assert.equal(magicMatches("application/pdf", Buffer.from("NOTPDF")), false);
+	assert.equal(
+		magicMatches("audio/wav", Buffer.from("RIFF\x10\x00\x00\x00WAVE")),
+		true,
+	);
+	assert.equal(magicMatches("audio/mpeg", Buffer.from("ID3\x04\x00")), true);
+	assert.equal(
+		magicMatches("audio/mpeg", Buffer.from([0xff, 0xfb, 0x90])),
+		true,
+	);
+	assert.equal(magicMatches("audio/ogg", Buffer.from("OggS\x00")), true);
+	assert.equal(
+		magicMatches(
+			"audio/mp4",
+			Buffer.from([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70]),
+		),
+		true,
+	);
+	assert.equal(magicMatches("audio/flac", Buffer.from("fLaC\x00")), true);
+	assert.equal(
+		magicMatches("audio/aac", Buffer.from([0xff, 0xf1, 0x50])),
+		true,
+	);
+	assert.equal(magicMatches("audio/aac", Buffer.from("ADIF")), true);
+	assert.equal(
+		magicMatches("audio/webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
+		true,
+	);
+	assert.equal(
+		magicMatches("video/webm", Buffer.from([0x1a, 0x45, 0xdf, 0xa3])),
+		true,
+	);
+	assert.equal(
+		magicMatches(
+			"video/mp4",
+			Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]),
+		),
+		true,
+	);
+	assert.equal(
+		magicMatches(
+			"video/quicktime",
+			Buffer.from([0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x76]),
+		),
+		true,
+	);
+	// Truncated UTF-8 prefix tolerance (3-byte CJK character split across slice boundary)
+	const cjk = Buffer.from("你好世界".repeat(100), "utf8");
+	const splitPrefix = cjk.subarray(0, 512);
+	assert.equal(
+		magicMatches("text/markdown", splitPrefix, { prefix: true }),
+		true,
+	);
+	assert.equal(magicMatches("text/plain", Buffer.from("abc\0def")), false);
+	assert.equal(magicMatches("text/plain", new Uint8Array(0)), false);
+
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+	const { app } = pupa;
+
+	// Text file over 2 MB rejected with 2 MB message
+	const tooBigText = await upload(
+		app,
+		ana.client,
+		delivery.id,
+		Buffer.alloc(attachmentLimits.maxBytesByModality.text + 1, "a"),
+		{
+			"content-type": "text/plain",
+			[imageNameHeader]: encodeURIComponent("big.txt"),
+		},
+	);
+	assert.equal(tooBigText.status, 413);
+	assert.equal(
+		await messageOf(tooBigText),
+		imageSentences.size("big.txt", attachmentLimits.maxBytesByModality.text),
+	);
+
+	// Direct claim-check upload of a UTF-8 Markdown file > 512 bytes (tests 512B prefix inspection)
+	const created = CreatedImageUpload.parse(
+		await json(
+			await ana.client.post(paths.createImageUpload(delivery.id), {
+				name: "说明.md",
+				mediaType: "text/markdown",
+				bytes: cjk.byteLength,
+			}),
+		),
+	);
+	const put = await app.request(created.upload.url, {
+		method: created.upload.method,
+		headers: created.upload.headers,
+		body: cjk,
+	});
+	assert.equal(put.status, 200);
+	const completed = UploadedImage.parse(
+		await json(
+			await ana.client.post(
+				paths.completeImageUpload(delivery.id, created.image.id),
+			),
+		),
+	);
+	assert.equal(completed.image.mediaType, "text/markdown");
+
+	// Bind and download: non-image responses carry Content-Security-Policy: sandbox
+	const posted = await ana.client.post(paths.messages(delivery.id), {
+		body: "看文档",
+		images: [completed.image.id],
+	});
+	assert.equal(posted.status, 201);
+	const fetched = await ana.client.get(
+		paths.image(delivery.id, completed.image.id),
+	);
+	assert.equal(fetched.status, 200);
+	assert.equal(fetched.headers.get("content-type"), "text/markdown");
+	assert.equal(fetched.headers.get("content-security-policy"), "sandbox");
 });

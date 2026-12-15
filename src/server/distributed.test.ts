@@ -817,7 +817,7 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 	const expiredStagingCount = s3.runLifecycleExpiration();
 	assert.equal(expiredStagingCount, 1);
 	assert.equal(
-		s3.objectKeys().some((k) => k.startsWith("committed/")),
+		s3.objectKeys().some((k) => k.startsWith("assets/")),
 		true,
 	);
 	assert.equal(

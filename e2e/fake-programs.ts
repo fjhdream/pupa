@@ -270,40 +270,113 @@ const runDynamicCodex = (cwd: string, prompt: string): boolean => {
 	return false;
 };
 
+const runFakeAcp = (cwd: string) => {
+	const write = (msg: Record<string, unknown>) =>
+		process.stdout.write(`${JSON.stringify(msg)}\n`);
+	let buffer = "";
+	process.stdin.setEncoding("utf8");
+	process.stdin.on("data", (chunk: string) => {
+		buffer += chunk;
+		for (
+			let end = buffer.indexOf("\n");
+			end !== -1;
+			end = buffer.indexOf("\n")
+		) {
+			const line = buffer.slice(0, end).trim();
+			buffer = buffer.slice(end + 1);
+			if (line === "") continue;
+			const msg = JSON.parse(line) as { id?: number; method?: string };
+			if (msg.method === "initialize") {
+				write({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+			} else if (msg.method === "session/new") {
+				write({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: {
+						sessionId: "e2e-acp-session",
+						configOptions: [
+							{
+								id: "thought_level",
+								options: ["low", "medium", "high", "xhigh"],
+							},
+						],
+					},
+				});
+			} else if (msg.method === "session/set_config_option") {
+				write({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: {
+						configOptions: [
+							{
+								id: "thought_level",
+								options: ["low", "medium", "high", "xhigh"],
+							},
+						],
+					},
+				});
+			} else if (msg.method === "session/prompt") {
+				writeFileSync(join(cwd, "agy-acp-invoked.txt"), "acp\n");
+				write({
+					jsonrpc: "2.0",
+					method: "session/update",
+					params: {
+						update: {
+							sessionUpdate: "agent_message_chunk",
+							content: { type: "text", text: e2e.machineReply },
+						},
+					},
+				});
+				write({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: { stopReason: "end_turn" },
+				});
+			}
+		}
+	});
+};
+
 if (import.meta.main) {
 	const [name = "", ...argv] = process.argv.slice(2);
 	const answers: readonly Answer[] =
 		Object.entries(fakePrograms).find(([program]) => program === name)?.[1] ??
 		[];
-	if (name === "agy" && argv.includes("--output-format")) {
-		writeFileSync(
-			join(process.cwd(), "agy-invoked.txt"),
-			`${argv.join(" ")}\n`,
-		);
-	}
-	if (name === "codex" && containsRun(argv, ["exec", "--json"])) {
-		const stdin = readFileSync(0, "utf8");
-		if (runDynamicCodex(process.cwd(), stdin)) {
-			process.exit(process.exitCode ?? 0);
-		}
-	}
-	const answer = answers.find((candidate) => containsRun(argv, candidate.argv));
-	if (answer === undefined) {
-		process.stderr.write(
-			`fake ${name}: unexpected arguments ${argv.join(" ")}\n`,
-		);
-		process.exitCode = 2;
+	if (name === "agy" && argv[0] === "acp") {
+		runFakeAcp(process.cwd());
 	} else {
-		if (answer.writes !== undefined) {
+		if (name === "agy" && argv.includes("--output-format")) {
 			writeFileSync(
-				join(process.cwd(), answer.writes.name),
-				answer.writes.text,
+				join(process.cwd(), "agy-invoked.txt"),
+				`${argv.join(" ")}\n`,
 			);
 		}
-		process.stdout.write(answer.stdout.map((line) => `${line}\n`).join(""));
-		if (answer.stderr !== undefined) {
-			process.stderr.write(answer.stderr.map((line) => `${line}\n`).join(""));
+		if (name === "codex" && containsRun(argv, ["exec", "--json"])) {
+			const stdin = readFileSync(0, "utf8");
+			if (runDynamicCodex(process.cwd(), stdin)) {
+				process.exit(process.exitCode ?? 0);
+			}
 		}
-		process.exitCode = answer.code ?? 0;
+		const answer = answers.find((candidate) =>
+			containsRun(argv, candidate.argv),
+		);
+		if (answer === undefined) {
+			process.stderr.write(
+				`fake ${name}: unexpected arguments ${argv.join(" ")}\n`,
+			);
+			process.exitCode = 2;
+		} else {
+			if (answer.writes !== undefined) {
+				writeFileSync(
+					join(process.cwd(), answer.writes.name),
+					answer.writes.text,
+				);
+			}
+			process.stdout.write(answer.stdout.map((line) => `${line}\n`).join(""));
+			if (answer.stderr !== undefined) {
+				process.stderr.write(answer.stderr.map((line) => `${line}\n`).join(""));
+			}
+			process.exitCode = answer.code ?? 0;
+		}
 	}
 }

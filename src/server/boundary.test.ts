@@ -88,6 +88,7 @@ test("every route that needs a session answers 401 without a valid one", async (
 		uploadImage: { id },
 		image: { id, imageId: newId.image() },
 		deleteImage: { id, imageId: newId.image() },
+		promoteImage: { id, imageId: newId.image() },
 		uploadArtifact: { id },
 		downloadArtifact: { id, artifactId: newId.artifact() },
 		acceptArtifact: { id, artifactId: newId.artifact() },

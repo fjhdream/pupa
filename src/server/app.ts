@@ -7,11 +7,12 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
 import {
-	ImageMediaType,
-	imageLimits,
+	AttachmentMediaType,
+	attachmentLimits,
 	imageNameFromHeader,
 	imageNameHeader,
 	imageSentences,
+	maxBytesForMediaType,
 } from "../../packages/contract/src/images.ts";
 import { machineApi } from "../../packages/contract/src/machine-api.ts";
 import {
@@ -670,7 +671,7 @@ const build = async (
 	const manifestMaxBytes = 2 * 1024 * 1024;
 	app.use(`${objectTransferPrefix}/*`, (c, next) =>
 		bodyLimit({
-			maxSize: imageLimits.maxBytes + imageBodyAllowance,
+			maxSize: attachmentLimits.maxBytes + imageBodyAllowance,
 			onError: () =>
 				fail(
 					c,
@@ -678,6 +679,7 @@ const build = async (
 					"invalid_request",
 					imageSentences.size(
 						imageNameFromHeader(c.req.header(imageNameHeader)),
+						attachmentLimits.maxBytes,
 					),
 				),
 		})(c, next),
@@ -685,16 +687,18 @@ const build = async (
 	app.use("/api/*", async (c, next) => {
 		if (c.req.method === "POST" && imageUpload.test(c.req.path)) {
 			const name = imageNameFromHeader(c.req.header(imageNameHeader));
+			const declared = AttachmentMediaType.safeParse(
+				c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
+			);
+			const cap = declared.success
+				? maxBytesForMediaType(declared.data)
+				: attachmentLimits.maxBytes;
 			return bodyLimit({
-				maxSize: imageLimits.maxBytes + imageBodyAllowance,
-				onError: () => {
-					const declared = ImageMediaType.safeParse(
-						c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase(),
-					);
-					return declared.success
-						? fail(c, 413, "invalid_request", imageSentences.size(name))
-						: fail(c, 400, "invalid_request", imageSentences.type(name));
-				},
+				maxSize: cap + imageBodyAllowance,
+				onError: () =>
+					declared.success
+						? fail(c, 413, "invalid_request", imageSentences.size(name, cap))
+						: fail(c, 400, "invalid_request", imageSentences.type(name)),
 			})(c, next);
 		}
 		if (

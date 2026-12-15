@@ -25,6 +25,10 @@ import {
 	sep,
 } from "node:path";
 import {
+	chatAssetsSubdir,
+	isChatAssetInboxPath,
+} from "../../packages/contract/src/delivery-plan.ts";
+import {
 	type ArtifactId,
 	newId,
 	type WorkspaceId,
@@ -582,6 +586,9 @@ const disambiguateArtifactPath = (
 // Resolves inbox staging paths for a set of artifacts so simultaneous
 // prefix conflicts (e.g. "foo" alongside "foo/bar"), multi-version pulls of
 // the same lineage, or >255-byte UTF-8 segments never block room synchronization.
+const reserveArtifactInboxPath = (name: ArtifactName): string =>
+	isChatAssetInboxPath(name) ? `artifacts/${name}` : name;
+
 export const resolveArtifactStagingPaths = <
 	T extends { id: ArtifactId; name: ArtifactName; version: number },
 >(
@@ -589,36 +596,70 @@ export const resolveArtifactStagingPaths = <
 ): Array<{ artifact: T; stagePath: ArtifactName }> => {
 	const dirPrefixes = new Set<string>();
 	const nameCounts = new Map<string, number>();
-	for (const artifact of artifacts) {
-		nameCounts.set(artifact.name, (nameCounts.get(artifact.name) ?? 0) + 1);
-		const parts = artifact.name.split("/");
+	const baseNames = artifacts.map((artifact) =>
+		reserveArtifactInboxPath(artifact.name),
+	);
+	for (const baseName of baseNames) {
+		nameCounts.set(baseName, (nameCounts.get(baseName) ?? 0) + 1);
+		const parts = baseName.split("/");
 		for (let i = 1; i < parts.length; i += 1) {
 			dirPrefixes.add(parts.slice(0, i).join("/"));
 		}
 	}
 	const used = new Set<string>();
 	const resolved: Array<{ artifact: T; stagePath: ArtifactName }> = [];
-	for (const artifact of artifacts) {
+	for (let index = 0; index < artifacts.length; index += 1) {
+		const artifact = artifacts[index];
+		const baseName = baseNames[index];
+		if (artifact === undefined || baseName === undefined) continue;
+		const parsedBase = ArtifactName.safeParse(baseName);
+		const validBase = parsedBase.success && parsedBase.data === baseName;
 		const conflicts =
-			(nameCounts.get(artifact.name) ?? 0) > 1 ||
-			dirPrefixes.has(artifact.name) ||
-			used.has(artifact.name) ||
-			hasOversizedSegment(artifact.name);
-		let stagePath = artifact.name;
+			!validBase ||
+			(nameCounts.get(baseName) ?? 0) > 1 ||
+			dirPrefixes.has(baseName) ||
+			used.has(baseName) ||
+			hasOversizedSegment(baseName);
+		let stagePath: ArtifactName;
 		if (conflicts) {
+			let sourceName: ArtifactName;
+			if (validBase) {
+				sourceName = parsedBase.data;
+			} else if (isChatAssetInboxPath(artifact.name)) {
+				const tail = artifact.name
+					.slice(chatAssetsSubdir.length)
+					.replace(/^\/+/, "");
+				const baseTail = tail.split("/").filter(Boolean).at(-1) ?? "file";
+				const trimmed =
+					sliceUtf8Safe(baseTail, 80, 120)
+						.replace(/^\.+|\.+$/g, "")
+						.trim() || "file";
+				const safe = ArtifactName.safeParse(`artifacts/${trimmed}`);
+				sourceName = safe.success
+					? safe.data
+					: ArtifactName.parse("artifacts/file");
+			} else {
+				sourceName = artifact.name;
+			}
 			let attempt = 0;
 			for (;;) {
 				const tag =
 					attempt === 0
 						? `__v${artifact.version}_${artifact.id}`
 						: `__v${artifact.version}_${artifact.id}_${attempt}`;
-				const candidate = disambiguateArtifactPath(artifact.name, tag);
-				if (!used.has(candidate) && !dirPrefixes.has(candidate)) {
+				const candidate = disambiguateArtifactPath(sourceName, tag);
+				if (
+					!isChatAssetInboxPath(candidate) &&
+					!used.has(candidate) &&
+					!dirPrefixes.has(candidate)
+				) {
 					stagePath = candidate;
 					break;
 				}
 				attempt += 1;
 			}
+		} else {
+			stagePath = parsedBase.data;
 		}
 		used.add(stagePath);
 		resolved.push({ artifact, stagePath });

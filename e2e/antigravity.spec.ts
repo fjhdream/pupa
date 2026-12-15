@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { openMachinesDialog } from "./account.ts";
+import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import { composer, createDelivery, timeline } from "./room.ts";
 
@@ -8,9 +9,10 @@ const png = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 	"base64",
 );
+const mp3 = Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00");
 
-const imageRefusal =
-	"Antigravity CLI 的非交互模式目前不能接收图片，这条没有发出去。请去掉图片，或改用一个能接收图片的 Agent。";
+const audioRefusal =
+	"「Antigravity Claude」不支持音频，这条没有发出去。请去掉音频，或改用一个支持音频的 Agent。";
 
 test("Antigravity cannot be added until agy models lists a row", async ({
 	page,
@@ -64,7 +66,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 	await expect(add.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
 });
 
-test("a ready Antigravity agent keeps base flags, confirms the risky flag, and refuses images", async ({
+test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends images over ACP, and blocks unsupported audio on Claude", async ({
 	page,
 	request,
 	machines,
@@ -208,16 +210,53 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, and r
 	});
 	await expect(page.locator('.thumb[data-status="ready"]')).toBeVisible();
 	await composer(page).fill("@antigravity 看这张图");
-	await expect(page.getByRole("alert")).toContainText(imageRefusal);
-	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
+	await expect(page.getByRole("button", { name: "发送" })).toBeEnabled();
 	await composer(page).press("Enter");
-	await expect(timeline(page)).not.toContainText("@antigravity 看这张图");
-	const hasAgyMarker = (dir: string): boolean => {
+	await expect(timeline(page)).toContainText("@antigravity 看这张图");
+	await expect(timeline(page)).toContainText(e2e.machineReply);
+	const hasMarker = (dir: string, filename: string): boolean => {
 		if (!existsSync(dir)) return false;
-		if (existsSync(join(dir, "agy-invoked.txt"))) return true;
+		if (existsSync(join(dir, filename))) return true;
 		return readdirSync(dir, { withFileTypes: true }).some(
-			(entry) => entry.isDirectory() && hasAgyMarker(join(dir, entry.name)),
+			(entry) =>
+				entry.isDirectory() && hasMarker(join(dir, entry.name), filename),
 		);
 	};
-	expect(hasAgyMarker(machine.workspacesRoot)).toBe(false);
+	expect(hasMarker(machine.workspacesRoot, "agy-acp-invoked.txt")).toBe(true);
+
+	// Antigravity Claude models do not accept audio; sending audio is blocked before launch.
+	await page
+		.locator(".room-header")
+		.getByRole("button", { name: "添加 Agent" })
+		.click();
+	const secondDialog = page.getByRole("dialog", { name: "添加 Agent" });
+	await secondDialog
+		.getByRole("radio", { name: "Antigravity CLI", exact: true })
+		.check();
+	await secondDialog.getByLabel("名称").fill("Antigravity Claude");
+	await secondDialog
+		.getByLabel("模型")
+		.selectOption({ label: "Claude Sonnet 5.5" });
+	await secondDialog
+		.getByRole("radio", { name: machineName, description: /可以正常使用/ })
+		.check();
+	await secondDialog
+		.getByRole("checkbox", {
+			name: `我同意交付里的所有人让它在「${machineName}」上运行命令`,
+		})
+		.check();
+	await secondDialog.getByRole("button", { name: "添加 Agent" }).click();
+	await expect(secondDialog).toBeHidden();
+
+	await page.locator('form.composer input[type="file"]').setInputFiles({
+		name: "clip.mp3",
+		mimeType: "audio/mpeg",
+		buffer: mp3,
+	});
+	await expect(page.locator('.draft-file[data-status="ready"]')).toBeVisible();
+	await composer(page).fill("@antigravity-claude 听这个");
+	await expect(page.getByRole("alert")).toContainText(audioRefusal);
+	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
+	await composer(page).press("Enter");
+	await expect(timeline(page)).not.toContainText("@antigravity-claude 听这个");
 });

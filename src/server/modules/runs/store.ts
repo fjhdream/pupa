@@ -74,6 +74,7 @@ export type RunsStore = WorkspacesStore &
 		| "renewServerWorkspaceSync"
 		| "requeueRunningWorkspaceSyncs"
 		| "unpromotedCommittedImageClaims"
+		| "updateImageClaimContent"
 		| "updateImageClaimObjectKey"
 		| "workspace"
 		| "workspaceByMember"

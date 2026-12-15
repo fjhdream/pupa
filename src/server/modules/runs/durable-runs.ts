@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { SharedContext } from "../../../../packages/contract/src/context.ts";
+import { roomChatAssets } from "../../../../packages/contract/src/delivery-plan.ts";
 import {
 	type AgentMember,
 	type EventBody,
@@ -13,7 +14,6 @@ import {
 } from "../../../../packages/contract/src/events.ts";
 import {
 	type DeliveryId,
-	type ImageId,
 	type MachineConnectionId,
 	MachineId,
 	MemberId,
@@ -23,9 +23,9 @@ import {
 	type WorkspaceId,
 } from "../../../../packages/contract/src/ids.ts";
 import {
-	imageSentences,
 	imagesOf,
-	imagesSince,
+	machineAttachmentBlock,
+	needsAttachmentVersionCheck,
 } from "../../../../packages/contract/src/images.ts";
 import {
 	inlineJobArtifactsLimit,
@@ -62,14 +62,8 @@ import type { MachinePrograms } from "../../../../packages/contract/src/web-api.
 import { MessageSyncOverride } from "../../../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import { hidingWorkspace, type Runners } from "../../../runtime/runner.ts";
-import {
-	RunnerFailedError,
-	runnerFailureOf,
-} from "../../../runtime/runner-failure.ts";
-import {
-	removeStagedImages,
-	stageImageFiles,
-} from "../../../runtime/staged-images.ts";
+import { runnerFailureOf } from "../../../runtime/runner-failure.ts";
+import { removeStagedImages } from "../../../runtime/staged-images.ts";
 import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
@@ -83,7 +77,12 @@ import {
 	stopRepeatedRestart,
 } from "../../full-restart.ts";
 import type { MachineStateRecord, WorkspaceSyncRecord } from "../../store.ts";
-import type { ObjectStore } from "../images/index.ts";
+import {
+	machineJobAssetFields,
+	type ObjectStore,
+	prepareServerRunAttachments,
+	promoteCommittedClaim,
+} from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
 import { finishRun, type RunEnd } from "../rooms/index.ts";
 import {
@@ -106,8 +105,6 @@ const stepsCut: RunStep = {
 	kind: "note",
 	text: `This run took more than ${maxStepsPerRun} steps. Further steps are not shown.`,
 };
-
-const imagesAt = version(imagesSince);
 
 const OutboxRunQueuedPayload = z.object({
 	run: z.object({
@@ -714,37 +711,6 @@ export const createDurableRunCoordinator = ({
 		return work;
 	};
 
-	const readAttachmentFiles = async (
-		deliveryId: DeliveryId,
-		trigger: Message,
-	) => {
-		const attached = imagesOf(trigger);
-		if (attached.length === 0) return [];
-		const files = [];
-		for (const image of attached) {
-			const claim = await store.imageClaim(deliveryId, image.id);
-			const key =
-				claim?.objectKey ?? objectStore.committedKey(deliveryId, image.id);
-			const bytes = await objectStore.readObject(key, {
-				deliveryId,
-				imageId: image.id,
-			});
-			if (bytes === undefined) {
-				throw new RunnerFailedError({
-					reason: "agent",
-					detail: "这条消息里的图片读不出来，所以没有运行。",
-				});
-			}
-			files.push({
-				id: image.id,
-				name: image.name,
-				mediaType: image.mediaType,
-				bytes: Buffer.from(bytes),
-			});
-		}
-		return files;
-	};
-
 	const appendStepsToRoom = async (
 		runId: RunId,
 		deliveryId: DeliveryId,
@@ -1095,23 +1061,31 @@ export const createDurableRunCoordinator = ({
 							}
 						}
 						if (controller.signal.aborted) return { kind: "aborted" };
-						let staged: ReturnType<typeof stageImageFiles>;
-						if (imagesOf(trigger).length > 0) {
-							const files = await readAttachmentFiles(
-								claimed.deliveryId,
-								trigger,
-							);
-							staged = stageImageFiles(files);
-							stagedDir = staged?.dir;
-						}
+						const model =
+							agent.agent.runner === "claude-code"
+								? agent.agent.model
+								: "claude-haiku-5-5";
+						const triggerImages = imagesOf(trigger);
+						const history = roomChatAssets(
+							prepared.state,
+							new Set(triggerImages.map((item) => item.id)),
+						);
+						const staged = await prepareServerRunAttachments({
+							store,
+							objectStore,
+							deliveryId: claimed.deliveryId,
+							executionWs,
+							model,
+							trigger: triggerImages,
+							history,
+							signal: controller.signal,
+						});
+						stagedDir = staged?.dir;
 						const { reply } = await hidingWorkspace(runners["claude-code"])(
 							{
 								...prompt,
 								workspace: executionWs,
-								model:
-									agent.agent.runner === "claude-code"
-										? agent.agent.model
-										: "claude-haiku-5-5",
+								model,
 								signal: controller.signal,
 								permissions: runPermissions(agent.agent),
 								...(claimed.thinking?.runner === agent.agent.runner
@@ -1546,6 +1520,7 @@ export const createDurableRunCoordinator = ({
 		candidate: DurableRunRecord,
 		rerunning: boolean,
 		nextEpoch: number,
+		contract: Version,
 	): Promise<number | "skip"> => {
 		const size = await rooms.withRoom(candidate.deliveryId, async (room) => {
 			const state = room.state();
@@ -1562,11 +1537,20 @@ export const createDurableRunCoordinator = ({
 				!rerunning && candidate.seenContext !== undefined
 					? candidate.seenContext
 					: snapshotContext(state);
+			const assetFields = await machineJobAssetFields({
+				store,
+				objectStore,
+				deliveryId: candidate.deliveryId,
+				state,
+				attached: imagesOf(found.trigger),
+				contract,
+			});
 			const prompt = buildRunPrompt({
 				delivery: room.delivery,
 				state: { ...state, context: seen },
 				agent: found.agent,
 				trigger: found.trigger,
+				historyAssets: assetFields.historyImages ?? [],
 			});
 			const workspace = await buildMachineJobWorkspace(
 				candidate.deliveryId,
@@ -1576,31 +1560,13 @@ export const createDurableRunCoordinator = ({
 				new Date(now()).toISOString(),
 				true,
 			);
-			const attached = imagesOf(found.trigger);
-			const imageUrls: Record<ImageId, string> = {};
-			if (objectStore.kind === "s3" && attached.length > 0) {
-				for (const image of attached) {
-					const claim = await store.imageClaim(candidate.deliveryId, image.id);
-					if (claim === undefined) continue;
-					const presigned = await objectStore.presignDownload({
-						objectKey: claim.objectKey,
-						image,
-						deliveryId: candidate.deliveryId,
-						directUrl: true,
-					});
-					if (presigned?.kind === "redirect") {
-						imageUrls[image.id] = presigned.url;
-					}
-				}
-			}
 			const job: MachineJob = {
 				runId: candidate.id,
 				...prompt,
 				workspace,
 				agent: taskOf(found.agent.agent, candidate.thinking),
 				epoch: nextEpoch,
-				...(attached.length > 0 ? { images: [...attached] } : {}),
-				...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+				...assetFields,
 			};
 			return JSON.stringify(job).length;
 		});
@@ -1612,11 +1578,12 @@ export const createDurableRunCoordinator = ({
 		rerunning: boolean,
 		connectionId: MachineConnectionId,
 		contract: Version,
+		machineName: string,
 	): Promise<
 		| { job: MachineJob; seen: SharedContext }
+		| { unsupported: string }
 		| "missing"
 		| "already_finished"
-		| "unsupported_images"
 		| "fenced"
 		| "restarted"
 	> => {
@@ -1638,18 +1605,31 @@ export const createDurableRunCoordinator = ({
 				);
 				if (found === undefined) return "missing" as const;
 				const attached = imagesOf(found.trigger);
-				if (attached.length > 0 && compareVersions(contract, imagesAt) < 0) {
-					return "unsupported_images" as const;
-				}
+				const blocked = machineAttachmentBlock(
+					contract,
+					found.agent.agent.runner,
+					attached,
+					machineName,
+				);
+				if (blocked !== undefined) return { unsupported: blocked };
 				const seen =
 					!rerunning && claimed.seenContext !== undefined
 						? claimed.seenContext
 						: snapshotContext(state);
+				const assetFields = await machineJobAssetFields({
+					store,
+					objectStore,
+					deliveryId: claimed.deliveryId,
+					state,
+					attached,
+					contract,
+				});
 				const prompt = buildRunPrompt({
 					delivery: room.delivery,
 					state: { ...state, context: seen },
 					agent: found.agent,
 					trigger: found.trigger,
+					historyAssets: assetFields.historyImages ?? [],
 				});
 				const startIso = new Date(now()).toISOString();
 				const workspace = await buildMachineJobWorkspace(
@@ -1659,30 +1639,13 @@ export const createDurableRunCoordinator = ({
 					claimed.id,
 					startIso,
 				);
-				const imageUrls: Record<ImageId, string> = {};
-				if (objectStore.kind === "s3" && attached.length > 0) {
-					for (const image of attached) {
-						const claim = await store.imageClaim(claimed.deliveryId, image.id);
-						if (claim === undefined) continue;
-						const presigned = await objectStore.presignDownload({
-							objectKey: claim.objectKey,
-							image,
-							deliveryId: claimed.deliveryId,
-							directUrl: true,
-						});
-						if (presigned?.kind === "redirect") {
-							imageUrls[image.id] = presigned.url;
-						}
-					}
-				}
 				const job: MachineJob = {
 					runId: claimed.id,
 					...prompt,
 					workspace,
 					agent: taskOf(found.agent.agent, claimed.thinking),
 					epoch: claimed.leaseEpoch,
-					...(attached.length > 0 ? { images: [...attached] } : {}),
-					...(Object.keys(imageUrls).length > 0 ? { imageUrls } : {}),
+					...assetFields,
 				};
 				const okStart = await store.updateDurableRunStart({
 					runId: claimed.id,
@@ -1738,6 +1701,7 @@ export const createDurableRunCoordinator = ({
 			rerunning,
 			connectionId,
 			contract,
+			machineName,
 		);
 		if (built === "restarted")
 			await stopRepeatedRestart(settleFailureOrAbort, claimed, machineName);
@@ -1757,15 +1721,12 @@ export const createDurableRunCoordinator = ({
 			);
 			return undefined;
 		}
-		if (built === "unsupported_images") {
+		if (typeof built === "object" && "unsupported" in built) {
 			await settleFailureOrAbort(
 				claimed,
 				{
 					kind: "failed",
-					failure: {
-						reason: "agent",
-						detail: imageSentences.machine(machineName),
-					},
+					failure: { reason: "agent", detail: built.unsupported },
 				},
 				claimed.leaseEpoch,
 			);
@@ -1904,25 +1865,26 @@ export const createDurableRunCoordinator = ({
 				);
 				continue;
 			}
-			if (compareVersions(contract, imagesAt) < 0) {
-				const hasImages = await rooms.withRoom(run.deliveryId, async (room) => {
+			if (needsAttachmentVersionCheck(contract)) {
+				const detail = await rooms.withRoom(run.deliveryId, async (room) => {
 					const found = participantsIn(
 						room.state(),
 						run.agentId,
 						run.triggerMessageId,
 					);
-					return found !== undefined && imagesOf(found.trigger).length > 0;
+					return found === undefined
+						? undefined
+						: machineAttachmentBlock(
+								contract,
+								found.agent.agent.runner,
+								imagesOf(found.trigger),
+								machineName,
+							);
 				});
-				if (hasImages) {
+				if (detail !== undefined) {
 					await settleFailureOrAbort(
 						run,
-						{
-							kind: "failed",
-							failure: {
-								reason: "agent",
-								detail: imageSentences.machine(machineName),
-							},
-						},
+						{ kind: "failed", failure: { reason: "agent", detail } },
 						run.leaseEpoch,
 					);
 				}
@@ -2054,6 +2016,7 @@ export const createDurableRunCoordinator = ({
 							candidate,
 							candidate.startedAt !== null,
 							candidate.leaseEpoch + 1,
+							contract,
 						);
 						if (
 							preview !== "skip" &&
@@ -2477,20 +2440,14 @@ export const createDurableRunCoordinator = ({
 			const unpromoted = await store.unpromotedCommittedImageClaims(16);
 			for (const claim of unpromoted) {
 				if (stopping) break;
-				const committedKey = objectStore.committedKey(
-					claim.deliveryId,
-					claim.id,
-				);
-				if (await objectStore.copyObject(claim.objectKey, committedKey)) {
-					await store.updateImageClaimObjectKey(
-						claim.deliveryId,
-						claim.id,
-						committedKey,
-					);
-					await objectStore
-						.deleteObject(claim.objectKey)
-						.catch(() => undefined);
-				}
+				await promoteCommittedClaim({
+					store,
+					objectStore,
+					deliveryId: claim.deliveryId,
+					imageId: claim.id,
+					stagingKey: claim.objectKey,
+					sha256: claim.sha256,
+				}).catch(() => undefined);
 			}
 		})().finally(() => {
 			reconciling = undefined;

@@ -27,7 +27,7 @@ import type {
 	WorkspaceId,
 } from "../../../../packages/contract/src/ids.ts";
 import {
-	ImageMediaType,
+	AttachmentMediaType,
 	type MessageImage,
 } from "../../../../packages/contract/src/images.ts";
 import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
@@ -53,14 +53,14 @@ export type TransferTicket =
 	| {
 			action: "put";
 			objectKey: string;
-			mediaType: ImageMediaType;
+			mediaType: AttachmentMediaType;
 			bytes: number;
 			expiresAtMs: number;
 	  }
 	| {
 			action: "get";
 			objectKey: string;
-			mediaType: ImageMediaType;
+			mediaType: AttachmentMediaType;
 			name: string;
 			expiresAtMs: number;
 	  };
@@ -69,11 +69,12 @@ export type ObjectStore = {
 	readonly kind: "s3" | "directory";
 	stagingKey(deliveryId: DeliveryId, imageId: ImageId): string;
 	committedKey(deliveryId: DeliveryId, imageId: ImageId): string;
+	assetBlobKey(deliveryId: DeliveryId, sha256: Sha256): string;
 	artifactKey(deliveryId: DeliveryId, artifactId: ArtifactId): string;
 	workspaceBlobKey(workspaceId: WorkspaceId, sha256: Sha256): string;
 	presignUpload(input: {
 		objectKey: string;
-		mediaType: ImageMediaType;
+		mediaType: AttachmentMediaType;
 		bytes: number;
 		expiresInSeconds?: number;
 	}): Promise<PresignedUpload>;
@@ -118,14 +119,14 @@ const TransferTicketSchema = z.discriminatedUnion("action", [
 	z.object({
 		action: z.literal("put"),
 		objectKey: z.string().min(1),
-		mediaType: ImageMediaType,
+		mediaType: AttachmentMediaType,
 		bytes: z.number().int().positive(),
 		expiresAtMs: z.number().int().positive(),
 	}),
 	z.object({
 		action: z.literal("get"),
 		objectKey: z.string().min(1),
-		mediaType: ImageMediaType,
+		mediaType: AttachmentMediaType,
 		name: z.string().min(1),
 		expiresAtMs: z.number().int().positive(),
 	}),
@@ -135,6 +136,7 @@ export const objectTransferPrefix = "/object-transfer";
 
 const safeObjectKey = (key: string): boolean =>
 	/^(staging|committed|artifacts)\/[a-z0-9_]+\/[a-z0-9_]+$/i.test(key) ||
+	/^assets\/[a-z0-9_]+\/[0-9a-f]{64}$/.test(key) ||
 	/^workspaces\/[a-z0-9_]+\/blobs\/[0-9a-f]{64}$/.test(key);
 
 const loadOrCreateTransferSecret = (objectsRoot: string): Uint8Array => {
@@ -295,6 +297,7 @@ export const createDirectoryObjectStore = ({
 		kind: "directory",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
+		assetBlobKey: (deliveryId, sha256) => `assets/${deliveryId}/${sha256}`,
 		artifactKey: (deliveryId, artifactId) =>
 			`artifacts/${deliveryId}/${artifactId}`,
 		workspaceBlobKey: (workspaceId, sha256) =>
@@ -674,6 +677,7 @@ export const createS3ObjectStore = async ({
 		kind: "s3",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
+		assetBlobKey: (deliveryId, sha256) => `assets/${deliveryId}/${sha256}`,
 		artifactKey: (deliveryId, artifactId) =>
 			`artifacts/${deliveryId}/${artifactId}`,
 		workspaceBlobKey: (workspaceId, sha256) =>

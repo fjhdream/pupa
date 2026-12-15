@@ -304,6 +304,7 @@ export type Store = {
 		imageId: ImageId,
 		objectKey?: string,
 		expectedPendingKey?: string,
+		sha256?: Sha256,
 	): Promise<ImageClaimRecord | undefined>;
 	imageClaim(
 		deliveryId: DeliveryId,
@@ -333,6 +334,12 @@ export type Store = {
 		imageId: ImageId,
 		objectKey: string,
 	): Promise<boolean>;
+	updateImageClaimContent(
+		deliveryId: DeliveryId,
+		imageId: ImageId,
+		objectKey: string,
+		sha256: Sha256,
+	): Promise<boolean>;
 	deleteExpiredImageClaim(
 		deliveryId: DeliveryId,
 		imageId: ImageId,
@@ -347,6 +354,7 @@ export type Store = {
 				deliveryId: DeliveryId;
 				image: MessageImage;
 				objectKey: string | undefined;
+				sha256?: Sha256;
 		  }
 		| undefined
 	>;

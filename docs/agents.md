@@ -129,6 +129,13 @@ Antigravity CLI 每次运行都是一个新进程，在 Agent 的工作目录里
 
 模型只存基础编号，例如 `gemini-4-hydrogen`。不把思考强度拼进编号。`--model` 传的就是这个基础编号。`--effort` 只在选了强度、而且模型不是 `gemini-pro-orchestrator` 时才传。没选就不传。Gemini 4 Hydrogen 和 Gemini 4 Neon 可选 `low`、`medium`、`high`、`xhigh`。Gemini 4 Carbon 可选 `low`、`medium`、`high`。Claude Sonnet 5.5 和 Claude Opus 5.5 可选 `low`、`medium`、`high`、`max`。Orchestrator 没有思考强度这一行，也不会收到 `--effort`。Claude Code 的官方默认 `medium` 不会填进 Antigravity 的 Claude 模型。界面上这两个模型写成「Claude Sonnet 5.5」和「Claude Opus 5.5」，Claude Code 里仍是「Sonnet 5.5」和「Opus 5.5」。
 
-非交互模式目前不能接收图片。消息里有图片时不会发出去，也不会启动 `agy`。请去掉图片，或改用一个能接收图片的 Agent。
+没有附件时走上述 headless `stream-json` 路径；消息里带有附件时，Pupa 通过 `agy acp --stdio` 以原生 ACP 内容块传入（Gemini 模型支持图片、PDF、音频、视频和文本文件；Antigravity 上的 Claude 模型支持图片、PDF、视频和文本文件，不支持音频）。消息里包含当前模型不支持的附件类型时不会发出去，也不会启动 `agy`。
+
+## 聊天附件与交付策略
+
+- 聊天附件按内容哈希去重存放在房间对象存储中，默认与右上角「交付文件」面板分开展示。点击任意历史附件上的「收录为交付文件」会以零拷贝方式把它发布为带版本号的房间交付文件。
+- 历史消息里的附件以只读副本暂存在工作区的 `inbox/chat-assets/` 下，并在最近 40 条消息记录里以轻量元数据行引用，不会在后续轮次自动重新原生注入。点击任意附件上的「再次引用」可不经重新上传直接随新消息原生交办给 Agent。
+- 发送前会按所有被 `@` 提及的 Agent 检查模态与单文件原生直传上限，任一 Agent 不支持或超限都会阻止发送并提示改用「交付文件」面板：Claude Code 的图片和 PDF 原生上限为 10 MB；Antigravity CLI 的 PDF、音频、视频原生上限为 20 MB，图片为 10 MB；Grok CLI 的 PDF（上限 20 MB）经 `inbox/chat-assets/` 以 ACP `resource_link` 零 base64 交付；Codex 仅支持图片（10 MB）。
+- 超过 32 KiB 的文本文件（TXT、Markdown、CSV、JSON）会自动作为只读文件暂存在 `inbox/chat-assets/` 供 Agent 按需读取，避免整份文本直接占满提示上下文。
 
 `--mode auto` 在企业账号上，或沙箱起不来时，CLI 可能警告并改按 `default` 运行。这一版不启动模型会话，所以检查发现不了这件事。Pupa 也不探测 Enterprise 才有的模型编号。

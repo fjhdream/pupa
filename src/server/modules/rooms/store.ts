@@ -72,6 +72,7 @@ export type RoomsStore = Pick<
 	| "orgsOf"
 	| "releasePendingImageCompletion"
 	| "unfinishedDurableRuns"
+	| "updateImageClaimContent"
 	| "updateImageClaimObjectKey"
 >;
 
@@ -152,7 +153,7 @@ export const roomsStoreOver = (
 					);
 					await query(
 						`UPDATE image_claims
-						SET status = 'committed', expires_at = NULL, message_id = $1
+						SET status = 'committed', expires_at = NULL, message_id = COALESCE(message_id, $1)
 						WHERE id = $2 AND delivery_id = $3`,
 						[event.message.id, image.id, event.deliveryId],
 					);

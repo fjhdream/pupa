@@ -423,10 +423,22 @@ export const machineRoutes = (
 			);
 			if (access === undefined) return notFound(c);
 			if (access.objectKey !== undefined) {
-				const bytes = await objectStore.readObject(access.objectKey, {
+				let bytes = await objectStore.readObject(access.objectKey, {
 					deliveryId: access.deliveryId,
 					imageId: imageId.data,
 				});
+				if (bytes === undefined && access.sha256 !== undefined) {
+					const canonicalKey = objectStore.assetBlobKey(
+						access.deliveryId,
+						access.sha256,
+					);
+					if (canonicalKey !== access.objectKey) {
+						bytes = await objectStore.readObject(canonicalKey, {
+							deliveryId: access.deliveryId,
+							imageId: imageId.data,
+						});
+					}
+				}
 				if (bytes === undefined) return notFound(c);
 				return new Response(Uint8Array.from(bytes), {
 					status: 200,

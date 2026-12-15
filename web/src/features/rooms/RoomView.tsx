@@ -1,4 +1,5 @@
 import type { ArtifactId } from "@pupa/contract/ids.ts";
+import type { MessageImage } from "@pupa/contract/images.ts";
 import { type Caller, may } from "@pupa/contract/orgs.ts";
 import {
 	humanOf,
@@ -7,7 +8,14 @@ import {
 	type RoomArtifactRecord,
 } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { BotPlusIcon, MenuIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
@@ -80,6 +88,13 @@ export const RoomView = ({
 	const pages = useMemo(() => historyPages(delivery.id), [delivery.id]);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
+	const [cited, setCited] = useState<{
+		seq: number;
+		image: MessageImage;
+	} | null>(null);
+	const citeAttachment = useCallback((image: MessageImage) => {
+		setCited((prev) => ({ seq: (prev?.seq ?? 0) + 1, image }));
+	}, []);
 	const [offline, setOffline] = useState(() => navigator.onLine === false);
 	const [stalledLong, setStalledLong] = useState(false);
 	useEffect(() => {
@@ -310,6 +325,7 @@ export const RoomView = ({
 								followSignal={followSignal}
 								onAddAgent={() => setDialog("add-agent")}
 								blocked={blocked}
+								onCiteAttachment={citeAttachment}
 							/>
 						</HistoryPages>
 						<Composer
@@ -319,6 +335,7 @@ export const RoomView = ({
 							selfId={self?.id}
 							members={state.members}
 							blocked={blocked}
+							citedAttachment={cited}
 							onSent={() => setFollowSignal((count) => count + 1)}
 						/>
 					</div>

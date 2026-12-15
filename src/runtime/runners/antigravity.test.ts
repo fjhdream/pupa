@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { imageSentences } from "../../../packages/contract/src/images.ts";
 import { defaultAntigravityPermissions } from "../../../packages/contract/src/permissions.ts";
 import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { executionWorkspace } from "../workspace.ts";
+import type { AcpSpawn, AcpTransport } from "./acp.ts";
 import { createAntigravityRunner } from "./antigravity.ts";
 import type { CommandRun } from "./command.ts";
 import { taskText } from "./command.ts";
@@ -240,27 +244,237 @@ test("a tool error is not ok, an error result uses the error, and an empty succe
 	);
 });
 
-test("an image request does not spawn Antigravity", async () => {
-	let spawned = false;
-	const run: CommandRun = async () => {
-		spawned = true;
-		return { code: 0, stderr: "" };
+const scriptedAcp = (
+	thoughtOptions: readonly string[],
+	replyText = "ACP reply.",
+) => {
+	const seen = {
+		args: [] as readonly string[],
+		cwd: "",
+		messages: [] as Record<string, unknown>[],
 	};
-	await assert.rejects(
-		createAntigravityRunner({ run })(
-			request("claude-sonnet-5-5", {
+	const acpSpawn: AcpSpawn = ({ args, cwd }) => {
+		seen.args = args;
+		seen.cwd = cwd;
+		let onMsg: ((msg: unknown) => void) | undefined;
+		const transport: AcpTransport = {
+			send: (message) => {
+				seen.messages.push(message);
+				queueMicrotask(() => {
+					if (message.method === "initialize") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { protocolVersion: 1 },
+						});
+					} else if (message.method === "session/new") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { sessionId: "agy-1" },
+						});
+					} else if (message.method === "session/set_config_option") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: {
+								configOptions: [
+									{
+										id: "thought_level",
+										options: thoughtOptions.map((value) => ({ value })),
+									},
+								],
+							},
+						});
+					} else if (message.method === "session/prompt") {
+						onMsg?.({
+							jsonrpc: "2.0",
+							method: "session/update",
+							params: {
+								sessionId: "agy-1",
+								update: {
+									sessionUpdate: "agent_message_chunk",
+									content: { type: "text", text: replyText },
+								},
+							},
+						});
+						onMsg?.({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: { stopReason: "end_turn" },
+						});
+					}
+				});
+			},
+			onMessage: (handler) => {
+				onMsg = handler;
+			},
+			onExit: () => {},
+			close: () => {},
+		};
+		return transport;
+	};
+	return { acpSpawn, seen };
+};
+
+test("Antigravity runs multimodal requests via ACP and configures model, thought_level, and mode", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-agy-mm-"));
+	try {
+		const png = join(dir, "shot.png");
+		const wav = join(dir, "voice.wav");
+		writeFileSync(png, Buffer.from([1, 2, 3]));
+		writeFileSync(wav, Buffer.from("RIFF....WAVE"));
+		const acp = scriptedAcp(["low", "medium", "high", "xhigh"], "Saw both.");
+		let headlessCalled = false;
+		const run: CommandRun = async () => {
+			headlessCalled = true;
+			return { code: 0, stderr: "" };
+		};
+		const reply = await createAntigravityRunner({
+			run,
+			acpSpawn: acp.acpSpawn,
+		})(
+			request("gemini-4-hydrogen", {
+				thinking: { runner: "antigravity", effort: "xhigh" },
 				images: [
-					{ path: "/tmp/pic.png", mediaType: "image/png", name: "pic.png" },
+					{ path: png, mediaType: "image/png", name: "shot.png" },
+					{ path: wav, mediaType: "audio/wav", name: "voice.wav" },
 				],
 			}),
 			() => {},
-		),
-		(error: unknown) => {
-			assert.ok(error instanceof RunnerFailedError);
-			assert.equal(error.failure.detail, imageSentences.antigravity);
-			assert.equal(error.failure.reason, "agent");
-			return true;
-		},
-	);
-	assert.equal(spawned, false);
+		);
+		assert.deepEqual(reply, { reply: "Saw both." });
+		assert.equal(headlessCalled, false);
+		assert.deepEqual(acp.seen.args, ["acp", "--stdio", "--sandbox"]);
+		const newSession = acp.seen.messages.find(
+			(m) => m.method === "session/new",
+		);
+		assert.deepEqual(newSession?.params, {
+			cwd: "/work/app",
+			mcpServers: [],
+			_meta: {
+				antigravity: {
+					systemPrompt: { append: "You are the agent in this room." },
+				},
+			},
+		});
+		const configs = acp.seen.messages
+			.filter((m) => m.method === "session/set_config_option")
+			.map((m) => m.params);
+		assert.deepEqual(configs, [
+			{ sessionId: "agy-1", configId: "model", value: "gemini-4-hydrogen" },
+			{ sessionId: "agy-1", configId: "thought_level", value: "xhigh" },
+			{ sessionId: "agy-1", configId: "mode", value: "auto" },
+		]);
+		const promptReq = acp.seen.messages.find(
+			(m) => m.method === "session/prompt",
+		);
+		const promptBlocks = (
+			promptReq?.params as { prompt?: { type: string }[] } | undefined
+		)?.prompt;
+		assert.deepEqual(
+			promptBlocks?.map((b) => b.type),
+			["text", "image", "audio"],
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("Antigravity ACP falls back max thought_level to high on Claude and rejects audio on Claude", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pupa-agy-claude-"));
+	try {
+		const mp4 = join(dir, "clip.mp4");
+		writeFileSync(mp4, Buffer.from([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]));
+		const acp = scriptedAcp(["low", "medium", "high"], "Watched video.");
+		const reply = await createAntigravityRunner({ acpSpawn: acp.acpSpawn })(
+			request("claude-opus-5-5", {
+				permissions: {
+					runner: "antigravity",
+					mode: "accept-edits",
+					dangerouslySkipPermissions: true,
+				},
+				thinking: { runner: "antigravity", effort: "max" },
+				images: [{ path: mp4, mediaType: "video/mp4", name: "clip.mp4" }],
+			}),
+			() => {},
+		);
+		assert.deepEqual(reply, { reply: "Watched video." });
+		assert.deepEqual(acp.seen.args, [
+			"acp",
+			"--stdio",
+			"--dangerously-skip-permissions",
+		]);
+		const configs = acp.seen.messages
+			.filter((m) => m.method === "session/set_config_option")
+			.map((m) => m.params);
+		assert.deepEqual(configs, [
+			{ sessionId: "agy-1", configId: "model", value: "claude-opus-5-5" },
+			{ sessionId: "agy-1", configId: "thought_level", value: "high" },
+			{ sessionId: "agy-1", configId: "mode", value: "accept-edits" },
+		]);
+
+		let spawned = false;
+		await assert.rejects(
+			createAntigravityRunner({
+				acpSpawn: () => {
+					spawned = true;
+					throw new Error("should not spawn");
+				},
+			})(
+				request("claude-sonnet-5-5", {
+					images: [
+						{ path: "/tmp/a.wav", mediaType: "audio/wav", name: "a.wav" },
+					],
+				}),
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(
+					error.failure.detail,
+					imageSentences.modality("Antigravity CLI", "audio"),
+				);
+				assert.equal(error.failure.reason, "agent");
+				return true;
+			},
+		);
+		assert.equal(spawned, false);
+
+		await assert.rejects(
+			createAntigravityRunner({
+				acpSpawn: () => {
+					spawned = true;
+					throw new Error("should not spawn");
+				},
+			})(
+				request("gemini-4-hydrogen", {
+					images: [
+						{
+							path: "/tmp/huge.pdf",
+							mediaType: "application/pdf",
+							name: "huge.pdf",
+							bytes: 20 * 1024 * 1024 + 1,
+						},
+					],
+				}),
+				() => {},
+			),
+			(error: unknown) => {
+				assert.ok(error instanceof RunnerFailedError);
+				assert.equal(
+					error.failure.detail,
+					imageSentences.overRunnerCap(
+						"Antigravity CLI",
+						"pdf",
+						20 * 1024 * 1024,
+					),
+				);
+				return true;
+			},
+		);
+		assert.equal(spawned, false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

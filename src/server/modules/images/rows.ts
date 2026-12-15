@@ -5,7 +5,8 @@ import {
 	MemberId,
 	MessageId,
 } from "../../../../packages/contract/src/ids.ts";
-import { ImageMediaType } from "../../../../packages/contract/src/images.ts";
+import { AttachmentMediaType } from "../../../../packages/contract/src/images.ts";
+import { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
 export type ImageClaimStatus = "pending" | "staged" | "committed";
 
 export type ImageClaimRecord = {
@@ -13,13 +14,14 @@ export type ImageClaimRecord = {
 	deliveryId: DeliveryId;
 	uploaderId: MemberId;
 	name: string;
-	mediaType: ImageMediaType;
+	mediaType: AttachmentMediaType;
 	bytes: number;
 	objectKey: string;
 	status: ImageClaimStatus;
 	createdAt: string;
 	expiresAt: string | null;
 	messageId: MessageId | null;
+	sha256: Sha256 | null;
 };
 
 export type ImageClaimInsert = {
@@ -27,12 +29,13 @@ export type ImageClaimInsert = {
 	deliveryId: DeliveryId;
 	uploaderId: MemberId;
 	name: string;
-	mediaType: ImageMediaType;
+	mediaType: AttachmentMediaType;
 	bytes: number;
 	objectKey: string;
 	status: ImageClaimStatus;
 	createdAt: string;
 	expiresAt: string | null;
+	sha256?: Sha256 | null;
 };
 
 export const ImageClaimRow = z
@@ -41,13 +44,14 @@ export const ImageClaimRow = z
 		delivery_id: DeliveryId,
 		uploader_id: MemberId,
 		name: z.string(),
-		media_type: ImageMediaType,
+		media_type: AttachmentMediaType,
 		bytes: z.number(),
 		object_key: z.string(),
 		status: z.enum(["pending", "staged", "committed"]),
 		created_at: z.string(),
 		expires_at: z.string().nullable(),
 		message_id: z.string().nullable(),
+		sha256: z.string().nullable(),
 	})
 	.transform(
 		(row): ImageClaimRecord => ({
@@ -63,6 +67,7 @@ export const ImageClaimRow = z
 			expiresAt: row.expires_at,
 			messageId:
 				row.message_id === null ? null : MessageId.parse(row.message_id),
+			sha256: row.sha256 === null ? null : Sha256.parse(row.sha256),
 		}),
 	);
 
