@@ -1519,3 +1519,97 @@ test("createPooledMachineTransport connects cleanly to IPv6 literal server URLs"
 	assert.equal(await response.text(), "ipv6-ok");
 	assert.equal(seenHostHeader, `[::1]:${address.port}`);
 });
+
+test("response headers timeout arms after request upload finishes while body-idle catches stalled uploads", async (t) => {
+	const backend = await listenHttp(async (req, res) => {
+		let receivedBytes = 0;
+		try {
+			for await (const chunk of req) {
+				receivedBytes += Buffer.isBuffer(chunk) ? chunk.length : chunk.length;
+			}
+		} catch {
+			return;
+		}
+		if (req.url === "/hang-after-upload") {
+			// Intentionally hold response headers until client times out.
+			return;
+		}
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify({ receivedBytes }));
+	});
+
+	const transport = createPooledMachineTransport({
+		timeouts: {
+			"blob-transfer": {
+				connectMs: 1_000,
+				headersMs: 300,
+				bodyIdleMs: 350,
+				totalMs: 4_000,
+			},
+		},
+	});
+	t.after(async () => {
+		await transport.close();
+		await backend.close();
+	});
+
+	// 1. Continuously progressing upload lasting longer than headersMs (300ms) completes cleanly.
+	const steadyUpload = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			for (let i = 0; i < 6; i += 1) {
+				controller.enqueue(new Uint8Array(8 * 1024).fill(i + 1));
+				await sleep(110);
+			}
+			controller.close();
+		},
+	});
+	const okRes = await transport.fetch(`${backend.url}/upload`, {
+		method: "PUT",
+		body: steadyUpload,
+		requestClass: "blob-transfer",
+	});
+	assert.equal(okRes.status, 200);
+	assert.deepEqual(await okRes.json(), { receivedBytes: 6 * 8 * 1024 });
+
+	// 2. Once upload completes, a server that fails to return response headers still hits headersMs.
+	await assert.rejects(
+		() =>
+			transport.fetch(`${backend.url}/hang-after-upload`, {
+				method: "PUT",
+				body: Buffer.alloc(16 * 1024, 0x55),
+				requestClass: "blob-transfer",
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof MachineTransportTimeoutError);
+			assert.equal(error.phase, "headers");
+			assert.equal(error.requestClass, "blob-transfer");
+			return true;
+		},
+	);
+
+	// 3. An upload stream that stalls mid-transmission hits body-idle fast instead of waiting totalMs.
+	const stalledUpload = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new Uint8Array(4 * 1024).fill(0x22));
+		},
+	});
+	const startedAt = Date.now();
+	await assert.rejects(
+		() =>
+			transport.fetch(`${backend.url}/upload`, {
+				method: "PUT",
+				body: stalledUpload,
+				requestClass: "blob-transfer",
+			}),
+		(error: unknown) => {
+			assert.ok(error instanceof MachineTransportTimeoutError);
+			assert.equal(error.phase, "body-idle");
+			assert.equal(error.requestClass, "blob-transfer");
+			return true;
+		},
+	);
+	assert.ok(
+		Date.now() - startedAt < 2_000,
+		"stalled upload should fail at bodyIdleMs well before totalMs",
+	);
+});

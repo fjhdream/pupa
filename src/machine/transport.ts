@@ -427,6 +427,7 @@ export const createPooledMachineTransport = (
 		return new Promise<Response>((resolve, reject) => {
 			let settled = false;
 			let headersReceived = false;
+			let requestFinished = false;
 			let streamController:
 				| ReadableStreamDefaultController<Uint8Array>
 				| undefined;
@@ -439,6 +440,7 @@ export const createPooledMachineTransport = (
 
 			let connectTimer: ReturnType<typeof setTimeout> | undefined;
 			let headersTimer: ReturnType<typeof setTimeout> | undefined;
+			let uploadIdleTimer: ReturnType<typeof setInterval> | undefined;
 			let bodyIdleTimer: ReturnType<typeof setTimeout> | undefined;
 			let totalTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -452,6 +454,12 @@ export const createPooledMachineTransport = (
 				if (headersTimer !== undefined) {
 					clearTimeout(headersTimer);
 					headersTimer = undefined;
+				}
+			};
+			const clearUploadIdleTimer = () => {
+				if (uploadIdleTimer !== undefined) {
+					clearInterval(uploadIdleTimer);
+					uploadIdleTimer = undefined;
 				}
 			};
 			const clearBodyIdleTimer = () => {
@@ -469,6 +477,7 @@ export const createPooledMachineTransport = (
 			const clearAllTimers = () => {
 				clearConnectTimer();
 				clearHeadersTimer();
+				clearUploadIdleTimer();
 				clearBodyIdleTimer();
 				clearTotalTimer();
 			};
@@ -565,6 +574,64 @@ export const createPooledMachineTransport = (
 				? https.request(requestOptions)
 				: http.request(requestOptions);
 
+			const armHeadersTimer = () => {
+				if (handledFailure || headersReceived || headersTimer !== undefined) {
+					return;
+				}
+				headersTimer = setTimeout(() => {
+					headersTimer = undefined;
+					failRequest(
+						new MachineTransportTimeoutError(
+							"headers",
+							profile.headersMs,
+							requestClass,
+						),
+						`timeout:headers:${requestClass}`,
+					);
+				}, profile.headersMs);
+				headersTimer.unref();
+			};
+
+			const armUploadIdleMonitor = (socket: net.Socket) => {
+				if (
+					preparedBody.kind === "none" ||
+					profile.bodyIdleMs === undefined ||
+					requestFinished ||
+					headersReceived ||
+					handledFailure ||
+					uploadIdleTimer !== undefined
+				) {
+					return;
+				}
+				const idleMs = profile.bodyIdleMs;
+				let lastBytesWritten = socket.bytesWritten;
+				let lastProgressAt = Date.now();
+				const pollMs = Math.max(50, Math.min(1_000, Math.floor(idleMs / 4)));
+				uploadIdleTimer = setInterval(() => {
+					if (requestFinished || headersReceived || handledFailure) {
+						clearUploadIdleTimer();
+						return;
+					}
+					if (socket.bytesWritten > lastBytesWritten) {
+						lastBytesWritten = socket.bytesWritten;
+						lastProgressAt = Date.now();
+						return;
+					}
+					if (Date.now() - lastProgressAt >= idleMs) {
+						clearUploadIdleTimer();
+						failRequest(
+							new MachineTransportTimeoutError(
+								"body-idle",
+								idleMs,
+								requestClass,
+							),
+							`timeout:body-idle:${requestClass}`,
+						);
+					}
+				}, pollMs);
+				uploadIdleTimer.unref();
+			};
+
 			connectTimer = setTimeout(() => {
 				connectTimer = undefined;
 				failRequest(
@@ -577,19 +644,6 @@ export const createPooledMachineTransport = (
 				);
 			}, profile.connectMs);
 			connectTimer.unref();
-
-			headersTimer = setTimeout(() => {
-				headersTimer = undefined;
-				failRequest(
-					new MachineTransportTimeoutError(
-						"headers",
-						profile.headersMs,
-						requestClass,
-					),
-					`timeout:headers:${requestClass}`,
-				);
-			}, profile.headersMs);
-			headersTimer.unref();
 
 			totalTimer = setTimeout(() => {
 				totalTimer = undefined;
@@ -604,6 +658,12 @@ export const createPooledMachineTransport = (
 			}, profile.totalMs);
 			totalTimer.unref();
 
+			req.once("finish", () => {
+				requestFinished = true;
+				clearUploadIdleTimer();
+				armHeadersTimer();
+			});
+
 			req.on("socket", (socket: net.Socket) => {
 				if (handledFailure || headersReceived) {
 					clearConnectTimer();
@@ -611,11 +671,13 @@ export const createPooledMachineTransport = (
 				}
 				if (socket.connecting !== true) {
 					clearConnectTimer();
+					armUploadIdleMonitor(socket);
 					return;
 				}
 				const connectEvent = isHttps ? "secureConnect" : "connect";
 				const onConnected = () => {
 					clearConnectTimer();
+					armUploadIdleMonitor(socket);
 				};
 				socket.once(connectEvent, onConnected);
 				socket.once("close", () => {
@@ -641,6 +703,7 @@ export const createPooledMachineTransport = (
 				activeResponse = res;
 				headersReceived = true;
 				clearConnectTimer();
+				clearUploadIdleTimer();
 				clearHeadersTimer();
 
 				if (handledFailure) {
