@@ -622,10 +622,7 @@ const uploadArtifact = async (
 const mediaUrl = (path: string) =>
 	`${path}?${contractQuery}=${contractVersion.web}`;
 
-const downloadArtifact = async (
-	url: string,
-	name: string,
-): Promise<Result<null>> => {
+const downloadArtifact = async (url: string): Promise<Result<Blob>> => {
 	const traceId = newId.trace();
 	let response: Response;
 	try {
@@ -633,20 +630,16 @@ const downloadArtifact = async (
 	} catch (cause) {
 		return networkFailure(cause, traceId, url, "GET");
 	}
-	if (!response.ok) {
-		return parseResponse(
-			response,
-			webApi.session.reply,
-			url,
-			"GET",
-			traceId,
-		) as Promise<Result<null>>;
-	}
-	const link = document.createElement("a");
-	link.href = URL.createObjectURL(await response.blob());
-	link.download = name;
-	link.click();
-	return { ok: true, value: null };
+	if (response.ok) return { ok: true, value: await response.blob() };
+	const failure = await parseResponse(
+		response,
+		webApi.session.reply,
+		url,
+		"GET",
+		traceId,
+	);
+	if (!failure.ok) return failure;
+	return { ok: true, value: await response.blob() };
 };
 
 export const api = {

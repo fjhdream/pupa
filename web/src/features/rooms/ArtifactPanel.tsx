@@ -35,11 +35,17 @@ const DownloadLink = ({
 		onClick={(event) => {
 			event.preventDefault();
 			onError(null);
-			void api
-				.downloadArtifact(event.currentTarget.href, artifact.name)
-				.then((result) => {
-					if (!result.ok) onError(errorText(result.error));
-				});
+			void api.downloadArtifact(event.currentTarget.href).then((result) => {
+				if (!result.ok) {
+					onError(errorText(result.error));
+					return;
+				}
+				const url = URL.createObjectURL(result.value);
+				const link = document.createElement("a");
+				link.href = url;
+				link.download = artifact.name;
+				link.click();
+			});
 		}}
 	>
 		<DownloadIcon />
