@@ -1,17 +1,89 @@
 import type { ApiErrorCode } from "../../packages/contract/src/errors.ts";
-import { isLoopbackHostname, loopbackHostnames } from "../runtime/loopback.ts";
+import {
+	isLoopbackHostname,
+	isTailnetShortName,
+	isTailscaleQuad100,
+	normalizeHostname,
+} from "../runtime/loopback.ts";
 
 export const reachableFromOtherComputers = (
 	host: string,
 	publicUrl: URL | undefined,
-) => publicUrl !== undefined || !isLoopbackHostname(host);
+	tailscaleEnabled = false,
+) => tailscaleEnabled || publicUrl !== undefined || !isLoopbackHostname(host);
 
-const hostnameOf = (url: string) => {
+const PORT_RE = /^\d{1,5}$/;
+const UNSAFE_HOST_RE = /[\s/?#@\\]/;
+
+const isValidPort = (portText: string): boolean => {
+	if (!PORT_RE.test(portText)) return false;
+	const port = Number(portText);
+	return Number.isInteger(port) && port >= 1 && port <= 65535;
+};
+
+const canonicalizeHost = (raw: string): string | undefined => {
+	const norm = normalizeHostname(raw);
+	if (norm === "") return undefined;
+	if (norm.includes(":")) {
+		try {
+			const parsed = new URL(`http://[${norm}]`);
+			const canonical = normalizeHostname(parsed.hostname);
+			return canonical === "" ? undefined : canonical;
+		} catch {
+			return undefined;
+		}
+	}
+	return norm;
+};
+
+const hostHeaderHostname = (rawHost: string): string | undefined => {
+	const trimmed = rawHost.trim();
+	if (trimmed === "" || UNSAFE_HOST_RE.test(trimmed)) return undefined;
+
+	if (trimmed.startsWith("[")) {
+		const close = trimmed.indexOf("]");
+		if (close === -1) return undefined;
+		const inside = trimmed.slice(1, close);
+		if (!inside.includes(":")) return undefined;
+		const rest = trimmed.slice(close + 1);
+		if (rest !== "") {
+			if (!rest.startsWith(":") || !isValidPort(rest.slice(1))) {
+				return undefined;
+			}
+		}
+		return canonicalizeHost(inside);
+	}
+
+	const firstColon = trimmed.indexOf(":");
+	if (firstColon !== -1) {
+		const lastColon = trimmed.lastIndexOf(":");
+		if (firstColon !== lastColon) {
+			// Unbracketed IPv6 literal (e.g. fd7a:115c:a1e0::1 or ::1).
+			return canonicalizeHost(trimmed);
+		}
+		const hostPart = trimmed.slice(0, firstColon);
+		const portPart = trimmed.slice(firstColon + 1);
+		if (hostPart === "" || !isValidPort(portPart)) return undefined;
+		return canonicalizeHost(hostPart);
+	}
+
+	return canonicalizeHost(trimmed);
+};
+
+const originHostname = (rawOrigin: string): string | undefined => {
+	let parsed: URL;
 	try {
-		return new URL(url).hostname;
+		parsed = new URL(rawOrigin);
 	} catch {
 		return undefined;
 	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		return undefined;
+	}
+	if (parsed.username !== "" || parsed.password !== "") {
+		return undefined;
+	}
+	return canonicalizeHost(parsed.hostname);
 };
 
 export type GuardInput = {
@@ -20,6 +92,12 @@ export type GuardInput = {
 	host: string | undefined;
 	origin: string | undefined;
 	contentType: string | undefined;
+	funnelHeader?: string | undefined;
+};
+
+export type GuardOptions = {
+	allowedHosts?: readonly string[];
+	allowTailnetShortNames?: ReadonlySet<string>;
 };
 
 export type GuardRejection = {
@@ -31,19 +109,61 @@ export type GuardRejection = {
 export const isMachinePath = (path: string) =>
 	path === "/api/machine" || path.startsWith("/api/machine/");
 
-export const createGuard = (publicUrl: URL | undefined) => {
-	const allowed = new Set(
-		publicUrl === undefined
-			? loopbackHostnames
-			: [...loopbackHostnames, publicUrl.hostname],
-	);
-	const isAllowed = (url: string) => {
-		const hostname = hostnameOf(url);
-		return hostname !== undefined && allowed.has(hostname);
+export const createGuard = (
+	publicUrl: URL | undefined,
+	options?: GuardOptions,
+) => {
+	const allowed = new Set<string>();
+	const addAllowed = (raw: string | undefined) => {
+		if (raw === undefined) return;
+		const canonical = canonicalizeHost(raw);
+		if (canonical === undefined || isTailscaleQuad100(canonical)) return;
+		allowed.add(canonical);
+	};
+
+	addAllowed(publicUrl?.hostname);
+	for (const host of options?.allowedHosts ?? []) {
+		addAllowed(host);
+	}
+
+	const allowedShortNames =
+		options?.allowTailnetShortNames === undefined
+			? undefined
+			: new Set(
+					[...options.allowTailnetShortNames]
+						.map((name) => normalizeHostname(name))
+						.filter((name) => name !== "" && name !== "localhost"),
+				);
+
+	const isAllowedHostname = (hostname: string | undefined): boolean => {
+		if (hostname === undefined || hostname === "") return false;
+		if (isTailscaleQuad100(hostname)) return false;
+		if (isLoopbackHostname(hostname)) return true;
+		if (allowed.has(hostname)) return true;
+		if (
+			allowedShortNames !== undefined &&
+			isTailnetShortName(hostname, allowedShortNames)
+		) {
+			return true;
+		}
+		return false;
 	};
 
 	return (request: GuardInput): GuardRejection | null => {
-		if (request.host === undefined || !isAllowed(`http://${request.host}`)) {
+		if (
+			request.funnelHeader !== undefined &&
+			request.funnelHeader.trim() !== ""
+		) {
+			return {
+				status: 403,
+				code: "forbidden_origin",
+				message: "Requests arriving via Tailscale Funnel are forbidden.",
+			};
+		}
+		if (
+			request.host === undefined ||
+			!isAllowedHostname(hostHeaderHostname(request.host))
+		) {
 			return {
 				status: 403,
 				code: "forbidden_origin",
@@ -54,7 +174,7 @@ export const createGuard = (publicUrl: URL | undefined) => {
 		if (
 			request.origin !== undefined &&
 			!isMachinePath(request.path) &&
-			!isAllowed(request.origin)
+			!isAllowedHostname(originHostname(request.origin))
 		) {
 			return {
 				status: 403,

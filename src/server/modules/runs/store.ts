@@ -19,6 +19,7 @@ import {
 	durableRunColumns,
 	MachineRow,
 	MachineStateRow,
+	machineColumns,
 	machineStateColumns,
 } from "./rows.ts";
 
@@ -43,6 +44,8 @@ export type RunsStore = WorkspacesStore &
 		| "jobImageAccess"
 		| "machine"
 		| "machineByToken"
+		| "setMachineTailscaleBinding"
+		| "bindMachineTailscaleNodeIfUnbound"
 		| "machineState"
 		| "machineStatesOf"
 		| "markMachineRunsDispatched"
@@ -924,7 +927,7 @@ export const runsStoreOver = ({
 	},
 	machinesOf: (ownerId) =>
 		many(
-			"SELECT id, owner_id, name, created_at FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id",
+			`SELECT ${machineColumns} FROM machines WHERE owner_id = $1 AND revoked_at IS NULL ORDER BY created_at, row_id`,
 			[ownerId],
 			(row) => MachineRow.parse(row),
 		),
@@ -936,7 +939,7 @@ export const runsStoreOver = ({
 		),
 	machine: (id) =>
 		one(
-			"SELECT id, owner_id, name, created_at FROM machines WHERE id = $1 AND revoked_at IS NULL",
+			`SELECT ${machineColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
 			[id],
 			(row) => MachineRow.parse(row),
 		),
@@ -948,7 +951,7 @@ export const runsStoreOver = ({
 		),
 	machineByToken: (tokenHash) =>
 		one(
-			"SELECT id, owner_id, name, created_at FROM machines WHERE token_hash = $1 AND revoked_at IS NULL",
+			`SELECT ${machineColumns} FROM machines WHERE token_hash = $1 AND revoked_at IS NULL`,
 			[tokenHash],
 			(row) => MachineRow.parse(row),
 		),

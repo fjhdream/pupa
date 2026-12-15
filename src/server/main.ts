@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
 import { createClaudeCodeRunner } from "../runtime/runners/claude-code.ts";
+import {
+	TailscaleExposureError,
+	TailscaleFunnelForbiddenError,
+} from "../runtime/tailscale/index.ts";
 import { createApp } from "./app.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { startServer } from "./start.ts";
@@ -71,6 +75,14 @@ const start = async () => {
 			return refuseToStart("server.port_in_use", {
 				port,
 				hint: "Another program is listening on this port. Stop it, or set PORT to a different port.",
+			});
+		}
+		if (
+			error instanceof TailscaleExposureError ||
+			error instanceof TailscaleFunnelForbiddenError
+		) {
+			return refuseToStart("server.tailscale_failed", {
+				hint: error.message,
 			});
 		}
 		throw error;

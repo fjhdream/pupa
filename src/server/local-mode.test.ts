@@ -70,6 +70,7 @@ const servedLocally = new Set<keyof typeof webApi>([
 	"reconnectMachine",
 	"machines",
 	"revokeMachine",
+	"updateMachineTailscaleBinding",
 	"desktopReconnect",
 	"reconnectDesktop",
 	"orgs",

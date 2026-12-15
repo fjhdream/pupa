@@ -451,6 +451,24 @@ try {
 		),
 	);
 	await recorded("machines", ana.get(paths.machines));
+	const tofuBinding = { mode: "tofu" as const };
+	await recorded(
+		"updateMachineTailscaleBinding",
+		ana.post(
+			paths.machineTailscaleBinding(createdMachine.machine.id),
+			tofuBinding,
+		),
+		tofuBinding,
+	);
+	const offBinding = { mode: "off" as const };
+	await recorded(
+		"updateMachineTailscaleBinding",
+		ana.post(
+			paths.machineTailscaleBinding(createdMachine.machine.id),
+			offBinding,
+		),
+		offBinding,
+	);
 	// An agent added while its machine is connected, then left behind when the
 	// machine disconnects, so readiness lists it as offline.
 	const disconnect = await openReadyMachine(app, createdMachine.token);

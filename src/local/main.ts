@@ -2,6 +2,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../runtime/log.ts";
 import { runnersForThisComputer } from "../runtime/runners/this-computer.ts";
+import {
+	TailscaleExposureError,
+	TailscaleFunnelForbiddenError,
+} from "../runtime/tailscale/index.ts";
 import { ConfigError, loadConfig } from "../server/config.ts";
 import { DatabaseInUseError } from "../server/store.ts";
 import { namesOfThisComputer, startLocal } from "./start.ts";
@@ -34,7 +38,7 @@ const readConfig = async () => {
 	}
 };
 
-const { isolation, webDir, dataDir, port } = await readConfig();
+const { isolation, webDir, dataDir, port, mode } = await readConfig();
 
 const isPortInUse = (error: unknown) =>
 	error instanceof Error && "code" in error && error.code === "EADDRINUSE";
@@ -49,6 +53,7 @@ const start = async () => {
 			runners: runnersForThisComputer(isolation, workspacesRoot),
 			workspacesRoot,
 			...namesOfThisComputer(),
+			...(mode.tailscale === undefined ? {} : { tailscale: mode.tailscale }),
 			log,
 		});
 	} catch (error) {
@@ -64,11 +69,22 @@ const start = async () => {
 				hint: "Another program is listening on this port. Stop it, or set PORT to a different port.",
 			});
 		}
+		if (
+			error instanceof TailscaleExposureError ||
+			error instanceof TailscaleFunnelForbiddenError
+		) {
+			return refuseToStart("local.tailscale_failed", {
+				hint: error.message,
+			});
+		}
 		throw error;
 	}
 };
 
 const pupa = await start();
+if (pupa.publicUrl !== undefined) {
+	log.info("local.tailscale_ready", { url: pupa.publicUrl });
+}
 log.info("local.open", {
 	url: pupa.entryUrl,
 	hint: "Open this link in a browser on this computer. It signs you in to Pupa.",

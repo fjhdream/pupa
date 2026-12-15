@@ -357,3 +357,191 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 		},
 	);
 });
+
+test("supports orthogonal Tailscale overlay config in both shared and local modes", () => {
+	assert.equal(
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "off" },
+			defaults,
+			"shared",
+		).mode.tailscale,
+		undefined,
+	);
+	assert.deepEqual(
+		loadConfig(
+			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "serve" },
+			defaults,
+			"shared",
+		).mode.tailscale,
+		{ mode: "serve", httpsPort: 443 },
+	);
+	assert.deepEqual(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_TAILSCALE_MODE: "serve",
+				PUPA_TAILSCALE_HTTPS_PORT: "8443",
+			},
+			defaults,
+			"shared",
+		).mode.tailscale,
+		{ mode: "serve", httpsPort: 8443 },
+	);
+	assert.deepEqual(
+		loadConfig(
+			{
+				PUPA_TAILSCALE_MODE: "serve",
+				PUPA_TAILSCALE_HTTPS_PORT: "8443",
+			},
+			defaults,
+			"local",
+		).mode.tailscale,
+		{ mode: "serve", httpsPort: 8443 },
+	);
+	assert.deepEqual(
+		loadConfig(
+			{
+				PUPA_TAILSCALE_MODE: "direct",
+				PUPA_TAILSCALE_ALLOW_HTTP: "1",
+				PUPA_TAILSCALE_PREFER_IPV6: "true",
+			},
+			defaults,
+			"local",
+		).mode.tailscale,
+		{ mode: "direct", allowTailnetHttp: true, preferIpv6: true },
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "funnel" },
+				defaults,
+				"shared",
+			),
+		{
+			name: "ConfigError",
+			message: "PUPA_TAILSCALE_MODE must be off, serve, or direct.",
+		},
+	);
+});
+
+test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL and PUPA_S3_PUBLIC_ENDPOINT", () => {
+	assert.equal(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_PUBLIC_URL: "https://pupa.tail1234.ts.net",
+			},
+			defaults,
+			"shared",
+		).mode.publicUrl?.href,
+		"https://pupa.tail1234.ts.net/",
+	);
+	assert.equal(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_PUBLIC_URL: "http://pupa.example.com",
+			},
+			defaults,
+			"shared",
+		).mode.publicUrl?.href,
+		"http://pupa.example.com/",
+	);
+	for (const tailnetHttp of [
+		"http://pupa.tail1234.ts.net",
+		"http://100.64.0.10:8787",
+		"http://[fd7a:115c:a1e0::1]:8787",
+	]) {
+		assert.throws(
+			() =>
+				loadConfig(
+					{ DATABASE_URL: databaseUrl, PUPA_PUBLIC_URL: tailnetHttp },
+					defaults,
+					"shared",
+				),
+			{ name: "ConfigError" },
+		);
+		assert.equal(
+			loadConfig(
+				{
+					DATABASE_URL: databaseUrl,
+					PUPA_PUBLIC_URL: tailnetHttp,
+					PUPA_TAILSCALE_ALLOW_HTTP: "1",
+				},
+				defaults,
+				"shared",
+			).mode.publicUrl?.href,
+			new URL(tailnetHttp).href,
+		);
+	}
+	for (const quad100 of [
+		"http://100.100.100.100:8787",
+		"https://100.100.100.100",
+	]) {
+		assert.throws(
+			() =>
+				loadConfig(
+					{
+						DATABASE_URL: databaseUrl,
+						PUPA_PUBLIC_URL: quad100,
+						PUPA_TAILSCALE_ALLOW_HTTP: "1",
+					},
+					defaults,
+					"shared",
+				),
+			{ name: "ConfigError" },
+		);
+	}
+	const baseS3 = {
+		DATABASE_URL: databaseUrl,
+		PUPA_S3_ENDPOINT: "http://127.0.0.1:9000",
+		PUPA_S3_BUCKET: "pupa-blobs",
+		PUPA_S3_ACCESS_KEY_ID: "ak",
+		PUPA_S3_SECRET_ACCESS_KEY: "sk",
+	};
+	assert.throws(
+		() =>
+			loadConfig(
+				{ ...baseS3, PUPA_S3_PUBLIC_ENDPOINT: "http://100.64.0.2:9000" },
+				defaults,
+				"shared",
+			),
+		{ name: "ConfigError" },
+	);
+	assert.equal(
+		loadConfig(
+			{
+				...baseS3,
+				PUPA_S3_PUBLIC_ENDPOINT: "http://100.64.0.2:9000",
+				PUPA_TAILSCALE_ALLOW_HTTP: "1",
+			},
+			defaults,
+			"shared",
+		).mode.s3?.publicEndpoint,
+		"http://100.64.0.2:9000",
+	);
+	assert.equal(
+		loadConfig(
+			{
+				...baseS3,
+				PUPA_S3_PUBLIC_ENDPOINT: "https://s3.tail1234.ts.net",
+			},
+			defaults,
+			"shared",
+		).mode.s3?.publicEndpoint,
+		"https://s3.tail1234.ts.net",
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{
+					...baseS3,
+					PUPA_S3_PUBLIC_ENDPOINT: "http://100.100.100.100:9000",
+					PUPA_TAILSCALE_ALLOW_HTTP: "1",
+				},
+				defaults,
+				"shared",
+			),
+		{ name: "ConfigError" },
+	);
+});

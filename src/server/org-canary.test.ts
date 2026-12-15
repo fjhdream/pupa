@@ -284,15 +284,9 @@ const webRecipes: {
 	acceptArtifact: (s) =>
 		eachArtifact(s).map(({ params }) => ({ params, body: { note: ink } })),
 	updateWorkspacePolicy: (s) =>
-		eachWorkspace(s).map(({ params }) => ({
-			params,
-			body: { syncMode: "auto" as const },
-		})),
+		eachWorkspace(s).map((shot) => ({ ...shot, body: { syncMode: "auto" } })),
 	syncWorkspace: (s) =>
-		eachWorkspace(s).map(({ params }) => ({
-			params,
-			body: { direction: "pull" as const },
-		})),
+		eachWorkspace(s).map((shot) => ({ ...shot, body: { direction: "pull" } })),
 	patchContext: (s) => [
 		{
 			params: { id: s.b.deliveryId },
@@ -319,6 +313,9 @@ const webRecipes: {
 	machines: () => [{}],
 	createMachine: () => [{ body: { name: ink } }],
 	revokeMachine: (s) => [{ params: { id: s.b.machineId } }],
+	updateMachineTailscaleBinding: (s) => [
+		{ params: { id: s.b.machineId }, body: { mode: "off" as const } },
+	],
 	desktopReconnect: () => [{}],
 	reconnectDesktop: () => [{}],
 	orgs: () => [{}],
