@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+	cpSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -322,6 +324,58 @@ test("scanner handles baseline rules, Google exceptions, and ignores strings/com
 		"}",
 	].join("\n");
 	assert.deepEqual(ruleIdsFor(tsxSource, "web/src/Banner.tsx"), []);
+
+	const tsxGenericArrows = [
+		"const identity = <T,>(x: T): T => x;",
+		"const constrained = <Open extends { readonly id: string }>(v: Open): string => v.id;",
+		"type Mapper = <T>(value: T) => T;",
+		"export let mutable = 1;",
+		"const num = parseFloat(raw);",
+	].join("\n");
+	assert.deepEqual(ruleIdsFor(tsxGenericArrows, "web/src/Generic.tsx"), [
+		"export-let",
+		"parse-float",
+	]);
+});
+
+test("CLI --staged checks git index snapshots rather than working-tree files", () => {
+	withTempDir("pupa-google-staged-", (dir) => {
+		execFileSync("git", ["init", "-q"], { cwd: dir });
+		mkdirSync(join(dir, "lint"), { recursive: true });
+		mkdirSync(join(dir, "scripts"), { recursive: true });
+		cpSync(
+			join(repoRoot, "lint", "biome-google-strict.json"),
+			join(dir, "lint", "biome-google-strict.json"),
+		);
+		writeFileSync(join(dir, "scripts", "google-style-baseline.json"), "{}\n");
+		symlinkSync(join(repoRoot, "node_modules"), join(dir, "node_modules"));
+
+		const filePath = join(dir, "partial.ts");
+		writeFileSync(
+			filePath,
+			"export let mutable = 1;\nexport type BadObj = { readonly a: number };\n",
+			"utf8",
+		);
+		execFileSync("git", ["add", "partial.ts"], { cwd: dir });
+		writeFileSync(
+			filePath,
+			"export interface GoodObj {\n\treadonly a: number;\n}\nexport const immutable = 1;\n",
+			"utf8",
+		);
+		const stagedBad = runGoogleStyleCheck(["--staged"], dir);
+		assert.equal(stagedBad.exitCode, 1);
+		assert.match(stagedBad.output, /export-let/);
+		assert.match(stagedBad.output, /biome\/useConsistentTypeDefinitions/);
+
+		execFileSync("git", ["add", "partial.ts"], { cwd: dir });
+		writeFileSync(
+			filePath,
+			"export let unstagedBad = 1;\nexport type UnstagedObj = { readonly a: number };\n",
+			"utf8",
+		);
+		const stagedGood = runGoogleStyleCheck(["--staged"], dir);
+		assert.equal(stagedGood.exitCode, 0);
+	});
 });
 
 test("baseline gate blocks new files and regressions, detects stale entries, and shrinks strictly downward", () => {

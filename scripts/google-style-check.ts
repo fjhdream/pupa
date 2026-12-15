@@ -1,5 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -493,6 +503,159 @@ function canPrecedeRegex(
 	return false;
 }
 
+function skipSpaces(source: string, start: number): number {
+	let pos = start;
+	while (pos < source.length) {
+		const ch = source[pos];
+		if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+			pos += 1;
+			continue;
+		}
+		break;
+	}
+	return pos;
+}
+
+function readIdentEnd(source: string, start: number): number {
+	const first = source[start];
+	if (first === undefined || !isIdentStart(first)) {
+		return start;
+	}
+	let pos = start + 1;
+	while (pos < source.length && isIdentPart(source[pos] ?? "")) {
+		pos += 1;
+	}
+	return pos;
+}
+
+function hasArrowAfterParen(source: string, openParenPos: number): boolean {
+	let parenDepth = 0;
+	let pos = openParenPos;
+	while (pos < source.length) {
+		const ch = source[pos];
+		if (ch === "(") {
+			parenDepth += 1;
+		} else if (ch === ")") {
+			parenDepth -= 1;
+			if (parenDepth === 0) {
+				pos += 1;
+				break;
+			}
+		} else if (ch === '"' || ch === "'" || ch === "`") {
+			const quote = ch;
+			pos += 1;
+			while (pos < source.length) {
+				const cur = source[pos];
+				if (cur === "\\") {
+					pos += 2;
+					continue;
+				}
+				pos += 1;
+				if (cur === quote) {
+					break;
+				}
+			}
+			continue;
+		}
+		pos += 1;
+	}
+	if (parenDepth !== 0) {
+		return false;
+	}
+	pos = skipSpaces(source, pos);
+	if (source.startsWith("=>", pos)) {
+		return true;
+	}
+	if (source[pos] !== ":") {
+		return false;
+	}
+	let depth = 0;
+	let angleDepth = 0;
+	pos += 1;
+	while (pos < source.length) {
+		const ch = source[pos];
+		if (ch === "(" || ch === "[" || ch === "{") {
+			depth += 1;
+		} else if (ch === ")" || ch === "]" || ch === "}") {
+			if (depth === 0) {
+				return false;
+			}
+			depth -= 1;
+		} else if (ch === "<" && depth === 0) {
+			angleDepth += 1;
+		} else if (ch === ">" && depth === 0 && angleDepth > 0) {
+			angleDepth -= 1;
+		} else if (depth === 0 && angleDepth === 0) {
+			if (source.startsWith("=>", pos)) {
+				return true;
+			}
+			if (ch === ";") {
+				return false;
+			}
+		}
+		pos += 1;
+	}
+	return false;
+}
+
+function looksLikeTsGenericParamList(
+	source: string,
+	openAnglePos: number,
+	lastCode: Token | undefined,
+): boolean {
+	let pos = skipSpaces(source, openAnglePos + 1);
+	let hasConstModifier = false;
+	const firstWordEnd = readIdentEnd(source, pos);
+	if (firstWordEnd === pos) {
+		return false;
+	}
+	const firstWord = source.slice(pos, firstWordEnd);
+	if (firstWord === "const") {
+		const afterConst = skipSpaces(source, firstWordEnd);
+		const identEnd = readIdentEnd(source, afterConst);
+		if (afterConst > firstWordEnd && identEnd > afterConst) {
+			hasConstModifier = true;
+			pos = identEnd;
+		} else {
+			pos = firstWordEnd;
+		}
+	} else {
+		pos = firstWordEnd;
+	}
+
+	pos = skipSpaces(source, pos);
+	const afterFirst = source[pos];
+	if (afterFirst === "," || afterFirst === "=") {
+		return true;
+	}
+	if (afterFirst === ">") {
+		if (hasConstModifier) {
+			return true;
+		}
+		const afterClose = skipSpaces(source, pos + 1);
+		return (
+			source[afterClose] === "(" &&
+			lastCode?.kind === "punct" &&
+			hasArrowAfterParen(source, afterClose)
+		);
+	}
+	const secondWordEnd = readIdentEnd(source, pos);
+	if (source.slice(pos, secondWordEnd) === "extends") {
+		const afterExtends = skipSpaces(source, secondWordEnd);
+		const ch = source[afterExtends];
+		if (
+			afterExtends > secondWordEnd &&
+			ch !== undefined &&
+			ch !== "=" &&
+			ch !== ">" &&
+			ch !== "/"
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function canStartJsx(
 	source: string,
 	pos: number,
@@ -509,6 +672,9 @@ function canStartJsx(
 	const looksLikeFragment = next === ">";
 	const looksLikeTag = isIdentStart(next) && next !== "$" && next !== "_";
 	if (!looksLikeFragment && !looksLikeTag) {
+		return false;
+	}
+	if (looksLikeTag && looksLikeTsGenericParamList(source, pos, lastCode)) {
 		return false;
 	}
 	if (lastCode === undefined) {
@@ -2559,6 +2725,7 @@ export function runBiomeStrictLint(
 	files: readonly string[],
 	repoRoot: string,
 	configPath: string,
+	pathBase = repoRoot,
 ): StyleViolation[] {
 	if (files.length === 0) {
 		return [];
@@ -2606,7 +2773,7 @@ export function runBiomeStrictLint(
 				continue;
 			}
 			const rawPath = diag.location?.path ?? "";
-			const file = normalizeRepoPath(rawPath, repoRoot);
+			const file = normalizeRepoPath(rawPath, pathBase);
 			const line = diag.location?.start?.line ?? 1;
 			violations.push({
 				ruleId,
@@ -2844,6 +3011,7 @@ function listStagedTsFiles(repoRoot: string): string[] {
 			"diff",
 			"--cached",
 			"--name-only",
+			"-z",
 			"--diff-filter=ACMR",
 			"--",
 			"*.ts",
@@ -2855,10 +3023,17 @@ function listStagedTsFiles(repoRoot: string): string[] {
 		},
 	);
 	return output
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line !== "" && existsSync(join(repoRoot, line)))
+		.split("\0")
+		.filter((line) => line !== "")
 		.sort();
+}
+
+function readStagedFile(repoRoot: string, repoPath: string): string {
+	return execFileSync("git", ["show", `:${repoPath}`], {
+		cwd: repoRoot,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
 }
 
 interface ParsedCliArgs {
@@ -2962,20 +3137,45 @@ export function runGoogleStyleCheck(
 	}
 
 	const scannerViolations: StyleViolation[] = [];
-	for (const file of targetFiles) {
-		const absPath = isAbsolute(file) ? file : join(repoRoot, file);
-		const content = readFileSync(absPath, "utf8");
-		scannerViolations.push(...scanSourceForGoogleStyle(content, file));
+	let biomeViolations: StyleViolation[];
+	if (args.mode === "staged") {
+		const snapshotDir = realpathSync(
+			mkdtempSync(join(tmpdir(), "pupa-google-staged-")),
+		);
+		try {
+			const snapshotFiles: string[] = [];
+			for (const file of targetFiles) {
+				const content = readStagedFile(repoRoot, file);
+				scannerViolations.push(...scanSourceForGoogleStyle(content, file));
+				const snapshotPath = join(snapshotDir, file);
+				mkdirSync(dirname(snapshotPath), { recursive: true });
+				writeFileSync(snapshotPath, content, "utf8");
+				snapshotFiles.push(snapshotPath);
+			}
+			biomeViolations = runBiomeStrictLint(
+				snapshotFiles,
+				repoRoot,
+				strictConfigPath,
+				snapshotDir,
+			);
+		} finally {
+			rmSync(snapshotDir, { recursive: true, force: true });
+		}
+	} else {
+		for (const file of targetFiles) {
+			const absPath = isAbsolute(file) ? file : join(repoRoot, file);
+			const content = readFileSync(absPath, "utf8");
+			scannerViolations.push(...scanSourceForGoogleStyle(content, file));
+		}
+		const biomeFiles = targetFiles.map((file) =>
+			isAbsolute(file) ? file : join(repoRoot, file),
+		);
+		biomeViolations = runBiomeStrictLint(
+			biomeFiles,
+			repoRoot,
+			strictConfigPath,
+		);
 	}
-
-	const biomeFiles = targetFiles.map((file) =>
-		isAbsolute(file) ? file : join(repoRoot, file),
-	);
-	const biomeViolations = runBiomeStrictLint(
-		biomeFiles,
-		repoRoot,
-		strictConfigPath,
-	);
 	const allViolations = [...scannerViolations, ...biomeViolations];
 
 	if (args.initBaseline) {
