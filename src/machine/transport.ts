@@ -276,44 +276,44 @@ const prepareRequestBody = async (
 };
 
 class PooledHttpAgent extends http.Agent {
-	readonly #customCreateConnection: MachineCreateConnection | undefined;
+	private readonly customCreateConnection: MachineCreateConnection | undefined;
 
 	constructor(
 		options: http.AgentOptions,
 		customCreateConnection?: MachineCreateConnection,
 	) {
 		super(options);
-		this.#customCreateConnection = customCreateConnection;
+		this.customCreateConnection = customCreateConnection;
 	}
 
 	override createConnection(
 		options: http.ClientRequestArgs,
 		callback?: (err: Error | null, stream: Duplex) => void,
 	): Duplex | null | undefined {
-		if (this.#customCreateConnection !== undefined) {
-			return this.#customCreateConnection(options, callback ?? (() => {}));
+		if (this.customCreateConnection !== undefined) {
+			return this.customCreateConnection(options, callback ?? (() => {}));
 		}
 		return super.createConnection(options, callback);
 	}
 }
 
 class PooledHttpsAgent extends https.Agent {
-	readonly #customCreateConnection: MachineCreateConnection | undefined;
+	private readonly customCreateConnection: MachineCreateConnection | undefined;
 
 	constructor(
 		options: https.AgentOptions,
 		customCreateConnection?: MachineCreateConnection,
 	) {
 		super(options);
-		this.#customCreateConnection = customCreateConnection;
+		this.customCreateConnection = customCreateConnection;
 	}
 
 	override createConnection(
 		options: https.RequestOptions,
 		callback?: (err: Error | null, stream: Duplex) => void,
 	): Duplex | null | undefined {
-		if (this.#customCreateConnection !== undefined) {
-			return this.#customCreateConnection(options, callback ?? (() => {}));
+		if (this.customCreateConnection !== undefined) {
+			return this.customCreateConnection(options, callback ?? (() => {}));
 		}
 		return super.createConnection(options, callback);
 	}
@@ -330,11 +330,24 @@ export const createPooledMachineTransport = (
 	const customCreateConnection = options?.createConnection;
 	const onPoolReset = options?.onPoolReset;
 
-	const makeAgents = () => {
+	type TransportLane = "control" | "data";
+	type LanePool = {
+		readonly maxSockets: number;
+		agents: { httpAgent: PooledHttpAgent; httpsAgent: PooledHttpsAgent };
+		generation: number;
+		lastResetReason: string;
+	};
+
+	const laneOf = (requestClass: MachineRequestClass): TransportLane =>
+		requestClass === "blob-transfer" || requestClass === "sync-meta"
+			? "data"
+			: "control";
+
+	const makeAgents = (laneMaxSockets: number) => {
 		const agentOptions: http.AgentOptions = {
 			keepAlive: true,
 			keepAliveMsecs: 1_000,
-			maxSockets,
+			maxSockets: laneMaxSockets,
 			...(keepAliveTimeoutMs === undefined
 				? {}
 				: { timeout: keepAliveTimeoutMs }),
@@ -345,34 +358,65 @@ export const createPooledMachineTransport = (
 		};
 	};
 
-	let agents = makeAgents();
-	let poolGeneration = 0;
-	let lastResetReason = "";
+	const controlMaxSockets = Math.max(4, maxSockets);
+	const lanes: Record<TransportLane, LanePool> = {
+		control: {
+			maxSockets: controlMaxSockets,
+			agents: makeAgents(controlMaxSockets),
+			generation: 0,
+			lastResetReason: "",
+		},
+		data: {
+			maxSockets,
+			agents: makeAgents(maxSockets),
+			generation: 0,
+			lastResetReason: "",
+		},
+	};
 	let closed = false;
 
-	const isCollateralReset = (generation: number): boolean =>
-		!closed &&
-		generation !== poolGeneration &&
-		(lastResetReason.startsWith("timeout:") ||
-			lastResetReason === "heartbeat_failed");
+	const isCollateralReset = (
+		lane: TransportLane,
+		generation: number,
+	): boolean => {
+		const state = lanes[lane];
+		return (
+			!closed &&
+			generation !== state.generation &&
+			(state.lastResetReason.startsWith("timeout:") ||
+				state.lastResetReason === "heartbeat_failed")
+		);
+	};
+
+	const resetLane = (target: TransportLane | "all", reason: string) => {
+		if (closed) return;
+		const targets: readonly TransportLane[] =
+			target === "all" ? ["control", "data"] : [target];
+		for (const lane of targets) {
+			const state = lanes[lane];
+			const previous = state.agents;
+			state.generation += 1;
+			state.lastResetReason = reason;
+			state.agents = makeAgents(state.maxSockets);
+			previous.httpAgent.destroy();
+			previous.httpsAgent.destroy();
+		}
+		onPoolReset?.(reason);
+	};
 
 	const resetPool = (reason: string) => {
-		if (closed) return;
-		const previous = agents;
-		poolGeneration += 1;
-		lastResetReason = reason;
-		agents = makeAgents();
-		previous.httpAgent.destroy();
-		previous.httpsAgent.destroy();
-		onPoolReset?.(reason);
+		resetLane("all", reason);
 	};
 
 	const close = async () => {
 		if (closed) return;
 		closed = true;
-		poolGeneration += 1;
-		agents.httpAgent.destroy();
-		agents.httpsAgent.destroy();
+		for (const lane of ["control", "data"] as const) {
+			const state = lanes[lane];
+			state.generation += 1;
+			state.agents.httpAgent.destroy();
+			state.agents.httpsAgent.destroy();
+		}
 	};
 
 	const executeSingle = async (
@@ -396,8 +440,12 @@ export const createPooledMachineTransport = (
 		}
 
 		const isHttps = url.protocol === "https:";
-		const myGeneration = poolGeneration;
-		const agent = isHttps ? agents.httpsAgent : agents.httpAgent;
+		const lane = laneOf(requestClass);
+		const laneState = lanes[lane];
+		const myGeneration = laneState.generation;
+		const agent = isHttps
+			? laneState.agents.httpsAgent
+			: laneState.agents.httpAgent;
 
 		const outgoingHeaders: Record<string, string> = {};
 		headers.forEach((value, key) => {
@@ -419,8 +467,8 @@ export const createPooledMachineTransport = (
 		}
 
 		const evictIfCurrent = (reason: string) => {
-			if (!closed && myGeneration === poolGeneration) {
-				resetPool(reason);
+			if (!closed && myGeneration === laneState.generation) {
+				resetLane(lane === "control" ? "all" : "data", reason);
 			}
 		};
 
@@ -632,18 +680,23 @@ export const createPooledMachineTransport = (
 				uploadIdleTimer.unref();
 			};
 
-			connectTimer = setTimeout(() => {
-				connectTimer = undefined;
-				failRequest(
-					new MachineTransportTimeoutError(
-						"connect",
-						profile.connectMs,
-						requestClass,
-					),
-					`timeout:connect:${requestClass}`,
-				);
-			}, profile.connectMs);
-			connectTimer.unref();
+			const armConnectTimer = () => {
+				if (handledFailure || headersReceived || connectTimer !== undefined) {
+					return;
+				}
+				connectTimer = setTimeout(() => {
+					connectTimer = undefined;
+					failRequest(
+						new MachineTransportTimeoutError(
+							"connect",
+							profile.connectMs,
+							requestClass,
+						),
+						`timeout:connect:${requestClass}`,
+					);
+				}, profile.connectMs);
+				connectTimer.unref();
+			};
 
 			totalTimer = setTimeout(() => {
 				totalTimer = undefined;
@@ -674,6 +727,7 @@ export const createPooledMachineTransport = (
 					armUploadIdleMonitor(socket);
 					return;
 				}
+				armConnectTimer();
 				const connectEvent = isHttps ? "secureConnect" : "connect";
 				const onConnected = () => {
 					clearConnectTimer();
@@ -687,8 +741,8 @@ export const createPooledMachineTransport = (
 
 			req.on("error", (err) => {
 				if (handledFailure || streamCancelled) return;
-				const alreadyReset = !closed && myGeneration !== poolGeneration;
-				const evictedByPoolReset = isCollateralReset(myGeneration);
+				const alreadyReset = !closed && myGeneration !== laneState.generation;
+				const evictedByPoolReset = isCollateralReset(lane, myGeneration);
 				const networkError = new MachineTransportNetworkError(
 					err.message || "Network request failed.",
 					{ cause: err, evictedByPoolReset },
@@ -812,8 +866,12 @@ export const createPooledMachineTransport = (
 
 							res.on("error", (err) => {
 								if (handledFailure || streamCancelled) return;
-								const alreadyReset = !closed && myGeneration !== poolGeneration;
-								const evictedByPoolReset = isCollateralReset(myGeneration);
+								const alreadyReset =
+									!closed && myGeneration !== laneState.generation;
+								const evictedByPoolReset = isCollateralReset(
+									lane,
+									myGeneration,
+								);
 								const networkError = new MachineTransportNetworkError(
 									err.message || "Response stream error.",
 									{ cause: err, evictedByPoolReset },
@@ -837,8 +895,11 @@ export const createPooledMachineTransport = (
 								}
 								if (!res.complete) {
 									const alreadyReset =
-										!closed && myGeneration !== poolGeneration;
-									const evictedByPoolReset = isCollateralReset(myGeneration);
+										!closed && myGeneration !== laneState.generation;
+									const evictedByPoolReset = isCollateralReset(
+										lane,
+										myGeneration,
+									);
 									failRequest(
 										new MachineTransportNetworkError(
 											"Response stream closed before completion.",

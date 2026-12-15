@@ -1613,3 +1613,77 @@ test("response headers timeout arms after request upload finishes while body-idl
 		"stalled upload should fail at bodyIdleMs well before totalMs",
 	);
 });
+
+test("saturated bulk data transfers never starve control heartbeats or falsely trigger connect timeouts", async (t) => {
+	const backend = await listenHttp(async (req, res) => {
+		if (req.url === "/heartbeat") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ ok: true }));
+			return;
+		}
+		if (req.url?.startsWith("/slow-blob")) {
+			res.writeHead(200, { "content-type": "application/octet-stream" });
+			for (let i = 0; i < 6; i += 1) {
+				if (res.destroyed) return;
+				res.write(Buffer.alloc(4 * 1024, 0x30 + i));
+				await sleep(100);
+			}
+			res.end();
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+
+	const poolResets: string[] = [];
+	const transport = createPooledMachineTransport({
+		maxSockets: 1,
+		timeouts: {
+			heartbeat: { connectMs: 250, headersMs: 300, totalMs: 300 },
+			"blob-transfer": {
+				connectMs: 250,
+				headersMs: 500,
+				bodyIdleMs: 500,
+				totalMs: 4_000,
+			},
+		},
+		onPoolReset: (reason) => poolResets.push(reason),
+	});
+	t.after(async () => {
+		await transport.close();
+		await backend.close();
+	});
+
+	const downloadBlob = async (name: string) => {
+		const res = await transport.fetch(`${backend.url}/slow-blob/${name}`, {
+			requestClass: "blob-transfer",
+		});
+		assert.equal(res.status, 200);
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		assert.equal(bytes.byteLength, 6 * 4 * 1024);
+	};
+
+	// Two concurrent blob downloads saturate the 1-socket data pool for > 2x connectMs.
+	const downloads = Promise.all([downloadBlob("a"), downloadBlob("b")]);
+	await sleep(80);
+
+	// Control heartbeats must use the reserved control lane immediately without starving or evicting downloads.
+	for (let i = 0; i < 3; i += 1) {
+		const started = Date.now();
+		const hb = await transport.fetch(`${backend.url}/heartbeat`, {
+			method: "POST",
+			body: "{}",
+			requestClass: "heartbeat",
+		});
+		assert.equal(hb.status, 200);
+		assert.deepEqual(await hb.json(), { ok: true });
+		assert.ok(
+			Date.now() - started < 200,
+			"control heartbeat must not queue behind saturated data transfers",
+		);
+		await sleep(120);
+	}
+
+	await downloads;
+	assert.deepEqual(poolResets, []);
+});
