@@ -1,0 +1,59 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
+	"vcs": {
+		"enabled": false
+	},
+	"files": {
+		"ignoreUnknown": false
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "none",
+			"style": {
+				"useConsistentTypeDefinitions": {
+					"level": "error",
+					"options": {
+						"style": "interface"
+					}
+				},
+				"useNamingConvention": {
+					"level": "error",
+					"options": {
+						"strictCase": true,
+						"requireAscii": true,
+						"conventions": [
+							{
+								"selector": {
+									"kind": "objectLiteralProperty"
+								},
+								"match": ".*"
+							},
+							{
+								"selector": {
+									"kind": "typeProperty"
+								},
+								"match": ".*"
+							}
+						]
+					}
+				}
+			},
+			"nursery": {
+				"useConsistentFunctionStyle": {
+					"level": "error",
+					"options": {
+						"style": "declaration",
+						"allowArrowFunctions": false
+					}
+				}
+			}
+		}
+	}
+}
