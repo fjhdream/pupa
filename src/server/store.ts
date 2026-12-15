@@ -68,7 +68,7 @@ import type {
 	DurableRunExpiryGuard,
 	DurableRunInsert,
 	DurableRunRecord,
-	DurableRunStatus,
+	RenewDurableRunLeaseInput,
 } from "./modules/runs/rows.ts";
 import { runsStoreOver } from "./modules/runs/store.ts";
 import type {
@@ -449,26 +449,14 @@ export type Store = {
 		updatedAt: string;
 	}): Promise<boolean>;
 	markMachineRunsDispatched(input: {
-		runs: readonly { runId: RunId; epoch: number }[];
+		runs: readonly { runId: RunId; epoch: number; restarting?: boolean }[];
 		connectionId: string;
 		dispatchedAt: string;
 		leaseExpiresAt: string;
 	}): Promise<Set<RunId>>;
-	renewDurableRunLease(input: {
-		runId: RunId;
-		epoch: number;
-		leaseHolder?: string;
-		leaseExpiresAt: string | null;
-		status?: DurableRunStatus;
-		reranPending?: boolean;
-		graceSince?: string | null;
-		graceDeadline?: string | null;
-		ifLeaseExpiredAt?: string;
-		requireConnectionId?: string;
-		expectedLeaseHolder?: string;
-		requireUndispatched?: boolean;
-		updatedAt: string;
-	}): Promise<DurableRunRecord | undefined>;
+	renewDurableRunLease(
+		input: RenewDurableRunLeaseInput,
+	): Promise<DurableRunRecord | undefined>;
 	releaseDroppedMachineRun(input: {
 		runId: RunId;
 		epoch: number;
