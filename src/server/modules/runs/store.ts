@@ -138,12 +138,12 @@ export const runsStoreOver = ({
 			`INSERT INTO durable_runs (
 				id, delivery_id, agent_id, trigger_message_id, queued_seq, host_kind, machine_id, machine_name,
 				runner, thinking_json, status, lease_holder, lease_epoch, lease_expires_at,
-				grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending,
+				grace_since, grace_deadline, cancel_requested, started_at, dispatched_at, reran_pending, full_restarts,
 				seen_context_json, job_json, next_batch, step_count, created_at, updated_at
 			) VALUES (
 				$1, $2, $3, $4, $15, $5, $6, $7,
 				$8, $9, 'queued', NULL, 0, NULL,
-				NULL, NULL, $10, NULL, NULL, $11,
+				NULL, NULL, $10, NULL, NULL, $11, $16,
 				NULL, NULL, $12, $13, $14, $14
 			)
 			ON CONFLICT (id) DO NOTHING`,
@@ -163,6 +163,7 @@ export const runsStoreOver = ({
 				run.stepCount ?? 0,
 				run.createdAt,
 				resolvedSeq,
+				run.fullRestarts ?? 0,
 			],
 		);
 	},
@@ -534,80 +535,57 @@ export const runsStoreOver = ({
 		preserveGrace,
 		job,
 		updatedAt,
-	}) =>
-		changed(
-			`${
-				preserveGrace === true
-					? `UPDATE durable_runs
-					SET started_at = COALESCE(started_at, $3),
-						seen_context_json = CASE
-							WHEN $9 = $10 OR reran_pending = $7 THEN $4
-							ELSE COALESCE(seen_context_json, $4)
-						END,
-						job_json = COALESCE($5, job_json),
-						reran_pending = $6,
-						next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-						updated_at = $8`
-					: `UPDATE durable_runs
-						SET started_at = COALESCE(started_at, $3),
-							seen_context_json = CASE
-								WHEN $9 = $10 OR reran_pending = $7 THEN $4
-								ELSE COALESCE(seen_context_json, $4)
-							END,
-							job_json = COALESCE($5, job_json),
-							reran_pending = $6,
-							grace_since = NULL,
-							grace_deadline = NULL,
-							next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-							updated_at = $8`
-			}
-					WHERE id = $1
-					  AND lease_epoch = $2
-					  AND status ${preserveGrace === true && connectionId === undefined ? "!= 'finished'" : "= 'leased'"}
-					  ${
-							preserveGrace === true && connectionId === undefined
-								? ""
-								: `AND cancel_requested = $6
-					  ${
-							connectionId === undefined
-								? ""
-								: `AND lease_holder = $11
-					  AND EXISTS (
-							SELECT 1 FROM machines current_machine
-							WHERE current_machine.id = durable_runs.machine_id
-							  AND current_machine.revoked_at IS NULL
-							  AND current_machine.intentional_stop = $6
-							  AND current_machine.connection_id = $11
-						  )`
-						}`
-						}`,
-			connectionId === undefined
-				? [
-						runId,
-						epoch,
-						startedAt,
-						serializeContext(seenContext),
-						job === undefined ? null : JSON.stringify(job),
-						false,
-						true,
-						updatedAt,
-						overwriteSeenContext === true ? 1 : 0,
-						1,
-					]
-				: [
-						runId,
-						epoch,
-						startedAt,
-						serializeContext(seenContext),
-						job === undefined ? null : JSON.stringify(job),
-						false,
-						true,
-						updatedAt,
-						overwriteSeenContext === true ? 1 : 0,
-						1,
-						connectionId,
-					],
-		),
+	}) => {
+		const params: unknown[] = [
+			runId,
+			epoch,
+			startedAt,
+			serializeContext(seenContext),
+			job === undefined ? null : JSON.stringify(job),
+			false,
+			true,
+			updatedAt,
+			overwriteSeenContext === true ? 1 : 0,
+			1,
+			preserveGrace === true ? 1 : 0,
+		];
+		if (connectionId !== undefined) params.push(connectionId);
+		return changed(
+			`UPDATE durable_runs
+			SET started_at = COALESCE(started_at, $3),
+				seen_context_json = CASE
+					WHEN $9 = $10 OR reran_pending = $7 THEN $4
+					ELSE COALESCE(seen_context_json, $4)
+				END,
+				job_json = COALESCE($5, job_json),
+				reran_pending = $6,
+				grace_since = CASE WHEN $11 = $10 THEN grace_since ELSE NULL END,
+				grace_deadline = CASE WHEN $11 = $10 THEN grace_deadline ELSE NULL END,
+				next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
+				updated_at = $8
+			WHERE id = $1
+			  AND lease_epoch = $2
+			  AND status ${preserveGrace === true && connectionId === undefined ? "!= 'finished'" : "= 'leased'"}
+			  ${
+					preserveGrace === true && connectionId === undefined
+						? ""
+						: `AND cancel_requested = $6
+			  ${
+					connectionId === undefined
+						? ""
+						: `AND lease_holder = $12
+			  AND EXISTS (
+					SELECT 1 FROM machines current_machine
+					WHERE current_machine.id = durable_runs.machine_id
+					  AND current_machine.revoked_at IS NULL
+					  AND current_machine.intentional_stop = $6
+					  AND current_machine.connection_id = $12
+				  )`
+				}`
+				}`,
+			params,
+		);
+	},
 	markMachineRunsDispatched: async ({
 		runs,
 		connectionId,
@@ -618,14 +596,18 @@ export const runsStoreOver = ({
 		for (const item of runs) {
 			const ok = await changed(
 				`UPDATE durable_runs
-				SET dispatched_at = $3,
+				SET dispatched_at = CASE WHEN $7 = $8 THEN NULL ELSE $3 END,
 					lease_expires_at = $4,
+					grace_since = NULL,
+					grace_deadline = NULL,
+					full_restarts = CASE WHEN $7 = $8 THEN full_restarts + 1 ELSE full_restarts END,
 					updated_at = $3
 				WHERE id = $1
 				  AND lease_epoch = $2
 				  AND lease_holder = $5
 				  AND status = 'leased'
 				  AND cancel_requested = $6
+				  AND ($7 != $8 OR full_restarts = 0)
 				  AND EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = durable_runs.machine_id
@@ -640,9 +622,22 @@ export const runsStoreOver = ({
 					leaseExpiresAt,
 					connectionId,
 					false,
+					item.restarting === true ? 1 : 0,
+					1,
 				],
 			);
 			if (ok) dispatched.add(item.runId);
+		}
+		if (dispatched.size > 0) {
+			await query(
+				`UPDATE machines SET grace_until = NULL
+				WHERE connection_id = $1
+				  AND NOT EXISTS (
+					SELECT 1 FROM durable_runs
+					WHERE machine_id = machines.id AND status IN ('waiting', 'settling')
+				  )`,
+				[connectionId],
+			);
 		}
 		return dispatched;
 	},
@@ -658,7 +653,10 @@ export const runsStoreOver = ({
 		ifLeaseExpiredAt,
 		requireConnectionId,
 		expectedLeaseHolder,
+		expectedStatus,
 		requireUndispatched,
+		dispatchedAt,
+		fullRestarts,
 		updatedAt,
 	}) => {
 		const params: unknown[] = [
@@ -675,6 +673,9 @@ export const runsStoreOver = ({
 			1,
 			graceDeadline ?? null,
 			updatedAt,
+			dispatchedAt !== undefined ? 1 : 0,
+			dispatchedAt ?? null,
+			fullRestarts ?? null,
 		];
 		const conditions = ["id = $1", "lease_epoch = $2"];
 		if (ifLeaseExpiredAt !== undefined) {
@@ -682,6 +683,9 @@ export const runsStoreOver = ({
 			conditions.push(
 				`status = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $${params.length}`,
 			);
+		} else if (expectedStatus !== undefined) {
+			params.push(expectedStatus);
+			conditions.push(`status = $${params.length}`);
 		} else {
 			conditions.push("status != 'finished'");
 		}
@@ -714,6 +718,8 @@ export const runsStoreOver = ({
 				reran_pending = COALESCE($6, reran_pending),
 				grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
 				grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
+				dispatched_at = CASE WHEN $14 = $8 THEN $15 ELSE dispatched_at END,
+				full_restarts = COALESCE($16, full_restarts),
 				updated_at = $13
 			WHERE ${conditions.join(" AND ")}
 			RETURNING ${durableRunColumns}`,
@@ -731,7 +737,7 @@ export const runsStoreOver = ({
 				dispatched_at = NULL,
 				job_json = NULL,
 				updated_at = $4
-			WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased'`,
+			WHERE id = $1 AND lease_epoch = $2 AND lease_holder = $3 AND status = 'leased' AND full_restarts = 0`,
 			[runId, epoch, connectionId, updatedAt],
 		),
 	requestDurableRunCancel: (runId, updatedAt) =>

@@ -72,7 +72,9 @@ import {
 } from "../../../runtime/workspace.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
 import {
-	noteDispatchedRestarts,
+	dispatchMachineJobs,
+	type PreparedMachineJob,
+	releaseUndeliveredMachineJob,
 	repeatedFullRestart,
 	stopRepeatedRestart,
 } from "../../full-restart.ts";
@@ -357,6 +359,7 @@ export const createDurableRunCoordinator = ({
 			machineName: string;
 			connection: MachineConnection;
 			stopPump: AbortController;
+			cancelledRunIds: Set<RunId>;
 		}
 	>();
 
@@ -650,6 +653,7 @@ export const createDurableRunCoordinator = ({
 												epoch: durable.leaseEpoch,
 												leaseExpiresAt: null,
 												status: "waiting",
+												expectedStatus: "queued",
 												graceSince: nowIso,
 												graceDeadline: deadlineIso,
 												updatedAt: nowIso,
@@ -1679,7 +1683,8 @@ export const createDurableRunCoordinator = ({
 					}
 				} else if (
 					rerunning &&
-					repeatedFullRestart(state.runs.get(claimed.id)?.steps)
+					(claimed.fullRestarts > 0 ||
+						repeatedFullRestart(state.runs.get(claimed.id)?.steps))
 				) {
 					return "restarted" as const;
 				}
@@ -1788,6 +1793,10 @@ export const createDurableRunCoordinator = ({
 		freeSlots: number,
 		maxResponseChars?: number,
 		signal?: AbortSignal,
+		legacyDelivery?: {
+			isCancelled: (runId: RunId) => boolean;
+			deliverJob: (job: MachineJob) => void;
+		},
 	): Promise<{
 		replaced: boolean;
 		jobs: MachineJob[];
@@ -1897,8 +1906,8 @@ export const createDurableRunCoordinator = ({
 				"ready",
 		);
 		const ttlMs = leaseTtlForState(mState);
-		const jobs: MachineJob[] = [];
-		const restarting = new Set<RunId>();
+		const prepared: PreparedMachineJob<MachineJob>[] = [];
+		let jobs: MachineJob[] = [];
 		let usedChars = JSON.stringify({
 			replaced: false,
 			jobs: [],
@@ -1927,47 +1936,17 @@ export const createDurableRunCoordinator = ({
 		}, renewEveryMs);
 		batchRenewTimer.unref();
 
-		const releaseUndeliveredJob = async (
-			candidateJob: { runId: RunId; epoch?: number },
-			atMs: number,
-		) => {
-			const atIso = new Date(atMs).toISOString();
-			inFlightClaims.delete(candidateJob.runId);
-			const latest = await store.durableRun(candidateJob.runId);
-			if (latest === undefined || latest.status === "finished") return;
-			if (latest.cancelRequested) {
-				await settleRunOutcome(latest, { kind: "aborted" });
-			} else if (
-				latest.leaseHolder === connectionId &&
-				latest.leaseEpoch === candidateJob.epoch &&
-				(latest.status === "leased" ||
-					(latest.status === "waiting" &&
-						!latest.reranPending &&
-						latest.dispatchedAt === null))
-			) {
-				if (latest.status === "leased" && latest.startedAt === null) {
-					await store.releaseDroppedMachineRun({
-						runId: latest.id,
-						epoch: latest.leaseEpoch,
-						connectionId,
-						updatedAt: atIso,
-					});
-				} else if (latest.startedAt !== null) {
-					await store.renewDurableRunLease({
-						runId: latest.id,
-						epoch: latest.leaseEpoch,
-						leaseExpiresAt: null,
-						status: "waiting",
-						reranPending: true,
-						graceSince: latest.graceSince ?? atIso,
-						graceDeadline:
-							latest.graceDeadline ?? new Date(atMs + graceMs).toISOString(),
-						expectedLeaseHolder: connectionId,
-						updatedAt: atIso,
-					});
-				}
-			}
-		};
+		const releaseClaim = (claimed: DurableRunRecord) =>
+			releaseUndeliveredMachineJob({
+				store,
+				connectionId,
+				graceMs,
+				inFlightClaims,
+				settleAborted: (run) => settleRunOutcome(run, { kind: "aborted" }),
+				runId: claimed.id,
+				epoch: claimed.leaseEpoch,
+				atMs: now(),
+			});
 
 		try {
 			if (maxResponseChars === undefined) {
@@ -1984,6 +1963,10 @@ export const createDurableRunCoordinator = ({
 					inFlightClaims.set(claimed.id, claimed.leaseEpoch);
 				}
 				for (const claimed of claimedList) {
+					if (signal?.aborted) {
+						await releaseClaim(claimed);
+						continue;
+					}
 					const startedJob = await handleClaimedMachineRun(
 						claimed,
 						connectionId,
@@ -1991,15 +1974,18 @@ export const createDurableRunCoordinator = ({
 						contract,
 					);
 					if (startedJob !== undefined) {
-						jobs.push(startedJob);
-						if (claimed.startedAt !== null) restarting.add(claimed.id);
+						prepared.push({
+							claimed,
+							job: startedJob,
+							restarting: claimed.startedAt !== null,
+						});
 					} else {
 						inFlightClaims.delete(claimed.id);
 					}
 				}
 			} else {
 				const seenCandidates = new Set<RunId>();
-				while (jobs.length < freeSlots) {
+				while (prepared.length < freeSlots) {
 					if (signal?.aborted) break;
 					const [candidate] = await store.peekClaimableMachineRuns({
 						machineId,
@@ -2011,7 +1997,7 @@ export const createDurableRunCoordinator = ({
 						break;
 					}
 					seenCandidates.add(candidate.id);
-					if (jobs.length > 0) {
+					if (prepared.length > 0) {
 						const preview = await previewMachineJobChars(
 							candidate,
 							candidate.startedAt !== null,
@@ -2039,10 +2025,7 @@ export const createDurableRunCoordinator = ({
 					if (claimed === undefined) continue;
 					inFlightClaims.set(claimed.id, claimed.leaseEpoch);
 					if (signal?.aborted) {
-						await releaseUndeliveredJob(
-							{ runId: claimed.id, epoch: claimed.leaseEpoch },
-							now(),
-						);
+						await releaseClaim(claimed);
 						break;
 					}
 					const startedJob = await handleClaimedMachineRun(
@@ -2052,53 +2035,35 @@ export const createDurableRunCoordinator = ({
 						contract,
 					);
 					if (startedJob !== undefined) {
-						if (claimed.startedAt !== null) restarting.add(claimed.id);
 						const jobChars = JSON.stringify(startedJob).length;
-						usedChars += jobChars + (jobs.length > 0 ? 1 : 0);
-						jobs.push(startedJob);
+						usedChars += jobChars + (prepared.length > 0 ? 1 : 0);
+						prepared.push({
+							claimed,
+							job: startedJob,
+							restarting: claimed.startedAt !== null,
+						});
 					} else {
 						inFlightClaims.delete(claimed.id);
 					}
 				}
 			}
 
-			if (maxResponseChars !== undefined && jobs.length > 0) {
-				if (signal?.aborted) {
-					for (const candidateJob of jobs) {
-						await releaseUndeliveredJob(candidateJob, now());
-					}
-					jobs.length = 0;
-				} else {
-					const dispatchMs = now();
-					const dispatchIso = new Date(dispatchMs).toISOString();
-					const dispatchedIds = await store.markMachineRunsDispatched({
-						runs: jobs.map((job) => ({
-							runId: job.runId,
-							epoch: job.epoch ?? 0,
-						})),
-						connectionId,
-						dispatchedAt: dispatchIso,
-						leaseExpiresAt: new Date(dispatchMs + ttlMs).toISOString(),
-					});
-					for (let idx = jobs.length - 1; idx >= 0; idx -= 1) {
-						const candidateJob = jobs[idx];
-						if (
-							candidateJob === undefined ||
-							dispatchedIds.has(candidateJob.runId)
-						) {
-							continue;
-						}
-						jobs.splice(idx, 1);
-						await releaseUndeliveredJob(candidateJob, dispatchMs);
-					}
-					if (signal?.aborted && jobs.length > 0) {
-						for (const candidateJob of jobs) {
-							await releaseUndeliveredJob(candidateJob, now());
-						}
-						jobs.length = 0;
-					}
-				}
-			}
+			jobs = await dispatchMachineJobs({
+				prepared,
+				store,
+				rooms,
+				machineId,
+				machineName,
+				connectionId,
+				ttlMs,
+				graceMs,
+				inFlightClaims,
+				signal,
+				legacyDelivery,
+				settleAborted: (run) => settleRunOutcome(run, { kind: "aborted" }),
+				settleFailureOrAbort,
+				now,
+			});
 		} finally {
 			clearInterval(batchRenewTimer);
 		}
@@ -2114,25 +2079,16 @@ export const createDurableRunCoordinator = ({
 					return { replaced: true, jobs: [], abortRunIds: [] };
 				}
 			}
+			const remaining = await store.durableRunsOfMachine(machineId);
+			if (
+				remaining.every(
+					(run) => run.status !== "waiting" && run.status !== "settling",
+				)
+			) {
+				await store.clearMachineGrace(machineId, connectionId);
+			}
 		}
 
-		const remaining = await store.durableRunsOfMachine(machineId);
-		if (
-			remaining.every(
-				(run) => run.status !== "waiting" && run.status !== "settling",
-			)
-		) {
-			await store.clearMachineGrace(machineId, connectionId);
-		}
-
-		await noteDispatchedRestarts(
-			jobs,
-			restarting,
-			(runId) => store.durableRun(runId),
-			(deliveryId, events) =>
-				rooms.withRoom(deliveryId, (room) => room.append(events)),
-			now,
-		);
 		return { replaced: false, jobs, abortRunIds };
 	};
 
@@ -2351,6 +2307,7 @@ export const createDurableRunCoordinator = ({
 								epoch: run.leaseEpoch,
 								leaseExpiresAt: null,
 								status: "waiting",
+								expectedStatus: "queued",
 								graceSince: nowIso,
 								graceDeadline: deadlineIso,
 								updatedAt: nowIso,
@@ -2401,6 +2358,7 @@ export const createDurableRunCoordinator = ({
 							epoch: run.leaseEpoch,
 							leaseExpiresAt: null,
 							status: "settling",
+							expectedStatus: "settling",
 							graceDeadline: new Date(deadlineMs).toISOString(),
 							updatedAt: nowIso,
 						});
@@ -2465,6 +2423,19 @@ export const createDurableRunCoordinator = ({
 			entry.machineName,
 			connectionId,
 			8,
+			undefined,
+			entry.stopPump.signal,
+			{
+				isCancelled: (runId) => entry.cancelledRunIds.has(runId),
+				deliverJob: (job) => {
+					if (
+						!entry.stopPump.signal.aborted &&
+						!entry.cancelledRunIds.has(job.runId)
+					) {
+						entry.connection.send({ kind: "job", job });
+					}
+				},
+			},
 		)
 			.then((pulled) => {
 				if (pulled === null || entry.stopPump.signal.aborted) return;
@@ -2474,10 +2445,8 @@ export const createDurableRunCoordinator = ({
 					return;
 				}
 				for (const runId of pulled.abortRunIds) {
+					entry.cancelledRunIds.add(runId);
 					entry.connection.send({ kind: "cancel", runId });
-				}
-				for (const job of pulled.jobs) {
-					entry.connection.send({ kind: "job", job });
 				}
 			})
 			.catch(() => undefined);
@@ -2504,6 +2473,7 @@ export const createDurableRunCoordinator = ({
 				if (signal.machineId !== null) {
 					for (const stream of legacyStreams.values()) {
 						if (stream.machineId === signal.machineId) {
+							stream.cancelledRunIds.add(signal.runId);
 							stream.connection.send({ kind: "cancel", runId: signal.runId });
 						}
 					}
@@ -2593,6 +2563,7 @@ export const createDurableRunCoordinator = ({
 				thinking: run.thinking,
 				nextBatch: existingRun.nextBatch,
 				stepCount: existingRun.steps.length,
+				fullRestarts: repeatedFullRestart(existingRun.steps) ? 1 : 0,
 				createdAt: existingRun.queuedAt,
 			});
 			const durable = await store.durableRun(run.id);
@@ -2828,12 +2799,16 @@ export const createDurableRunCoordinator = ({
 					continue;
 				}
 				if (report.phase === "exited") {
-					const settlingDeadline =
-						run.graceDeadline ??
-						preState.graceUntil ??
-						(body.register === true
-							? new Date(nowMs + graceMs).toISOString()
-							: null);
+					const ownActive =
+						run.leaseHolder === body.connectionId &&
+						(run.status === "leased" || run.status === "settling");
+					const settlingDeadline = ownActive
+						? run.graceDeadline
+						: (run.graceDeadline ??
+							preState.graceUntil ??
+							(body.register === true
+								? new Date(nowMs + graceMs).toISOString()
+								: null));
 					const settledHold = await store.renewDurableRunLease({
 						runId: run.id,
 						epoch: run.leaseEpoch,
@@ -2984,12 +2959,20 @@ export const createDurableRunCoordinator = ({
 					) {
 						continue;
 					}
-					await store.releaseDroppedMachineRun({
-						runId: run.id,
-						epoch: run.leaseEpoch,
-						connectionId: body.connectionId,
-						updatedAt: nowIso,
-					});
+					if (run.fullRestarts > 0) {
+						await stopRepeatedRestart(
+							settleFailureOrAbort,
+							run,
+							run.machineName ?? "这台机器",
+						);
+					} else {
+						await store.releaseDroppedMachineRun({
+							runId: run.id,
+							epoch: run.leaseEpoch,
+							connectionId: body.connectionId,
+							updatedAt: nowIso,
+						});
+					}
 				}
 			}
 
@@ -3342,7 +3325,7 @@ export const createDurableRunCoordinator = ({
 						signal,
 					);
 					if (pulled === null) return null;
-					if (pulled.replaced || signal?.aborted) {
+					if (pulled.replaced || signal?.aborted || pulled.jobs.length > 0) {
 						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
 					}
 					const syncTasks = await claimMachineSyncTasksOnce(
@@ -3443,7 +3426,7 @@ export const createDurableRunCoordinator = ({
 						signal,
 					);
 					if (pulled === null) return undefined;
-					if (pulled.replaced || signal?.aborted) {
+					if (pulled.replaced || signal?.aborted || pulled.jobs.length > 0) {
 						return { ...pulled, syncTasks: [] as MachineSyncTask[] };
 					}
 					const syncTasks = await claimMachineSyncTasksOnce(
@@ -3669,6 +3652,7 @@ export const createDurableRunCoordinator = ({
 				machineName,
 				connection,
 				stopPump,
+				cancelledRunIds: new Set(),
 			});
 			return async () => {
 				stopPump.abort();

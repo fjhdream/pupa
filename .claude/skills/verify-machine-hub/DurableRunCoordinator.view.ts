@@ -59,11 +59,13 @@ export const state = (v: Vars) => {
 		case "stop_resurrect":
 			return `Stopped machine resurrected (${mode}, ${conn})`;
 		case "stale_disconnect":
-			return `Stale disconnect overwrote live run (${mode}, ${conn})`;
+			return `Stale disconnect overwrote or killed live run (${mode}, ${conn})`;
 		case "claimed_resent":
 			return `Claimed run resent (${mode}, ${conn})`;
 		case "dup_dispatch":
 			return `Duplicate run dispatched (${mode}, ${conn})`;
+		case "repeated_full_restart":
+			return `Second full restart dispatched (${mode}, ${conn})`;
 		case "dispatched_cancelled":
 			return `Cancelled run dispatched (${mode}, ${conn})`;
 		case "dispatched_stopped":
@@ -147,10 +149,18 @@ export const step = (action: string, _from: Vars, to: Vars) => {
 				: "pull checks run eligibility";
 		case "PullBuildStart":
 			return "gateway builds prompt and records run start";
+		case "PullStopRepeatedRestart":
+			return "gateway fails run after repeated full restart";
 		case "PullDispatch":
 			return "gateway marks job dispatched and returns it";
 		case "PullAbortBeforeDispatch":
 			return "pull request aborts before dispatch mark";
+		case "PullAbortAfterDispatch":
+			return "pull request aborts before restart note and rolls back restart";
+		case "PullNoteRestart":
+			return to.violation === "post_finish_event"
+				? "restart note appended after finish"
+				: "gateway appends restart note and delivers job";
 		case "DisconnectBegin":
 			return "machine disconnects and enters grace";
 		case "DisconnectApply":
@@ -173,6 +183,8 @@ export const step = (action: string, _from: Vars, to: Vars) => {
 					: "result settles in room transaction";
 		case "TickLeaseTtl":
 			return "lease TTL elapses";
+		case "TickRunGrace":
+			return "preserved run grace deadline elapses";
 		case "TickGrace":
 			return "grace deadline elapses";
 		case "ReconcileBegin":
