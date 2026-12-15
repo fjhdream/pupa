@@ -339,9 +339,7 @@ export const createPooledMachineTransport = (
 	};
 
 	const laneOf = (requestClass: MachineRequestClass): TransportLane =>
-		requestClass === "blob-transfer" || requestClass === "sync-meta"
-			? "data"
-			: "control";
+		requestClass === "blob-transfer" ? "data" : "control";
 
 	const makeAgents = (laneMaxSockets: number) => {
 		const agentOptions: http.AgentOptions = {
@@ -476,6 +474,7 @@ export const createPooledMachineTransport = (
 			let settled = false;
 			let headersReceived = false;
 			let requestFinished = false;
+			let socketAssigned = false;
 			let streamController:
 				| ReadableStreamDefaultController<Uint8Array>
 				| undefined;
@@ -706,7 +705,7 @@ export const createPooledMachineTransport = (
 						profile.totalMs,
 						requestClass,
 					),
-					`timeout:total:${requestClass}`,
+					socketAssigned ? `timeout:total:${requestClass}` : undefined,
 				);
 			}, profile.totalMs);
 			totalTimer.unref();
@@ -718,6 +717,7 @@ export const createPooledMachineTransport = (
 			});
 
 			req.on("socket", (socket: net.Socket) => {
+				socketAssigned = true;
 				if (handledFailure || headersReceived) {
 					clearConnectTimer();
 					return;

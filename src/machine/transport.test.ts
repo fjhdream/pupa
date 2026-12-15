@@ -922,6 +922,8 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 
 	let blobDownloads = 0;
 	let slowStreamMode = false;
+	let freezeFirstBlob = true;
+	let proxy: Awaited<ReturnType<typeof createFaultTcpProxy>> | undefined;
 
 	const backend = await listenHttp((req, res) => {
 		const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -929,6 +931,12 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 			req.method === "GET" &&
 			url.pathname === machinePaths.workspaceManifest(workspaceId)
 		) {
+			if (freezeFirstBlob) {
+				freezeFirstBlob = false;
+				// Arm fault right after manifest is served on the control lane so the
+				// upcoming blob-transfer socket on the data lane stalls mid-stream after 8KB.
+				proxy?.freezeNextResponseAfterBytes(8_192);
+			}
 			const manifest: WorkspaceManifest = {
 				workspaceId,
 				revision: 1,
@@ -984,7 +992,8 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 		res.end();
 	});
 
-	const proxy = await createFaultTcpProxy(backend.port);
+	proxy = await createFaultTcpProxy(backend.port);
+	const activeProxy = proxy;
 	const poolResets: string[] = [];
 	const transport = createPooledMachineTransport({
 		timeouts: {
@@ -1001,7 +1010,7 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 	});
 	t.after(async () => {
 		await transport.close();
-		await proxy.close();
+		await activeProxy.close();
 		await backend.close();
 	});
 
@@ -1013,18 +1022,11 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 		redactRoots: [root],
 	});
 
-	// Freeze the blob download TCP socket mid-stream after headers + ~8KB (NO FIN/RST).
-	// First request is manifest (small, completes normally on fresh connection); we stall
-	// specifically by warming manifest or arming right after manifest! Wait: manifest & blob
-	// reuse the SAME keep-alive socket, so arming after 8KB lets manifest (~250B) through
-	// and stalls mid-way through the 64KB blob response on the same socket!
-	proxy.freezeNextResponseAfterBytes(8_192);
-
 	const started = Date.now();
 	await assert.rejects(
 		() =>
 			pullRemoteDesk({
-				serverUrl: proxy.url,
+				serverUrl: activeProxy.url,
 				token,
 				workspaceId,
 				executionWs,
@@ -1049,7 +1051,7 @@ test("mid-stream blob sync interruption hits bodyIdleMs fast, evicts pool, retri
 	// Retry on fresh socket with slow-but-steady streaming (> bodyIdleMs total, < bodyIdleMs per chunk).
 	slowStreamMode = true;
 	const retried = await pullRemoteDesk({
-		serverUrl: proxy.url,
+		serverUrl: activeProxy.url,
 		token,
 		workspaceId,
 		executionWs,
@@ -1614,11 +1616,11 @@ test("response headers timeout arms after request upload finishes while body-idl
 	);
 });
 
-test("saturated bulk data transfers never starve control heartbeats or falsely trigger connect timeouts", async (t) => {
+test("saturated bulk data transfers never starve control or sync-meta requests, and queued total timeouts do not evict healthy transfers", async (t) => {
 	const backend = await listenHttp(async (req, res) => {
-		if (req.url === "/heartbeat") {
+		if (req.url === "/heartbeat" || req.url === "/manifest") {
 			res.writeHead(200, { "content-type": "application/json" });
-			res.end(JSON.stringify({ ok: true }));
+			res.end(JSON.stringify({ ok: true, path: req.url }));
 			return;
 		}
 		if (req.url?.startsWith("/slow-blob")) {
@@ -1640,6 +1642,7 @@ test("saturated bulk data transfers never starve control heartbeats or falsely t
 		maxSockets: 1,
 		timeouts: {
 			heartbeat: { connectMs: 250, headersMs: 300, totalMs: 300 },
+			"sync-meta": { connectMs: 250, headersMs: 300, totalMs: 300 },
 			"blob-transfer": {
 				connectMs: 250,
 				headersMs: 500,
@@ -1654,9 +1657,19 @@ test("saturated bulk data transfers never starve control heartbeats or falsely t
 		await backend.close();
 	});
 
-	const downloadBlob = async (name: string) => {
+	const downloadBlob = async (name: string, totalMs?: number) => {
 		const res = await transport.fetch(`${backend.url}/slow-blob/${name}`, {
 			requestClass: "blob-transfer",
+			...(totalMs === undefined
+				? {}
+				: {
+						timeoutOverride: {
+							connectMs: 250,
+							headersMs: 500,
+							bodyIdleMs: 500,
+							totalMs,
+						},
+					}),
 		});
 		assert.equal(res.status, 200);
 		const bytes = new Uint8Array(await res.arrayBuffer());
@@ -1667,21 +1680,39 @@ test("saturated bulk data transfers never starve control heartbeats or falsely t
 	const downloads = Promise.all([downloadBlob("a"), downloadBlob("b")]);
 	await sleep(80);
 
-	// Control heartbeats must use the reserved control lane immediately without starving or evicting downloads.
+	// A 3rd queued blob transfer that expires while still waiting for a socket must NOT evict healthy transfers.
+	await assert.rejects(
+		() => downloadBlob("queued-short", 150),
+		(error: unknown) => {
+			assert.ok(error instanceof MachineTransportTimeoutError);
+			assert.equal(error.phase, "total");
+			assert.equal(error.requestClass, "blob-transfer");
+			return true;
+		},
+	);
+
+	// Control heartbeats AND sync-meta requests must bypass the saturated data pool immediately.
 	for (let i = 0; i < 3; i += 1) {
 		const started = Date.now();
-		const hb = await transport.fetch(`${backend.url}/heartbeat`, {
-			method: "POST",
-			body: "{}",
-			requestClass: "heartbeat",
-		});
+		const [hb, manifest] = await Promise.all([
+			transport.fetch(`${backend.url}/heartbeat`, {
+				method: "POST",
+				body: "{}",
+				requestClass: "heartbeat",
+			}),
+			transport.fetch(`${backend.url}/manifest`, {
+				requestClass: "sync-meta",
+			}),
+		]);
 		assert.equal(hb.status, 200);
-		assert.deepEqual(await hb.json(), { ok: true });
+		assert.deepEqual(await hb.json(), { ok: true, path: "/heartbeat" });
+		assert.equal(manifest.status, 200);
+		assert.deepEqual(await manifest.json(), { ok: true, path: "/manifest" });
 		assert.ok(
 			Date.now() - started < 200,
-			"control heartbeat must not queue behind saturated data transfers",
+			"control and sync-meta requests must not queue behind saturated bulk blob transfers",
 		);
-		await sleep(120);
+		await sleep(100);
 	}
 
 	await downloads;
