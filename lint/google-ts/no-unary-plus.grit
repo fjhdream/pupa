@@ -1,0 +1,7 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+`+$x` as $node where {
+	not $x <: JsNumberLiteralExpression(),
+	register_diagnostic(span=$node, message="Google TS Style Guide: Do not use unary `+` to coerce values to numbers; use `Number()`.", severity="error")
+}

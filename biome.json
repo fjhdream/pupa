@@ -8,6 +8,12 @@
 	"files": {
 		"ignoreUnknown": false
 	},
+	"plugins": [
+		"./lint/google-ts/no-hash-private.grit",
+		"./lint/google-ts/no-import-type-node.grit",
+		"./lint/google-ts/no-angle-bracket-assertion.grit",
+		"./lint/google-ts/no-unary-plus.grit"
+	],
 	"formatter": {
 		"enabled": true,
 		"indentStyle": "tab"
@@ -16,16 +22,100 @@
 		"enabled": true,
 		"rules": {
 			"preset": "recommended",
+			"complexity": {
+				"noArguments": "error",
+				"noBannedTypes": "error",
+				"noExtraBooleanCast": "error",
+				"noStaticOnlyClass": "error",
+				"noThisInStatic": "error",
+				"noUselessConstructor": "error",
+				"noUselessThisAlias": "error",
+				"useArrowFunction": "error",
+				"useNumericLiterals": "error"
+			},
 			"correctness": {
+				"noInvalidUseBeforeDeclaration": "error",
+				"noNonoctalDecimalEscape": "error",
 				"noUnknownProperty": {
 					"level": "error",
 					"options": {
 						"ignore": ["interactivity"]
 					}
-				}
+				},
+				"useParseIntRadix": "error"
+			},
+			"security": {
+				"noGlobalEval": "error"
+			},
+			"style": {
+				"noCommonJs": "error",
+				"noDefaultExport": "error",
+				"noInferrableTypes": "error",
+				"noMultilineString": "error",
+				"noNamespace": "error",
+				"noNonNullAssertion": "error",
+				"useArrayLiterals": "error",
+				"useConsistentBuiltinInstantiation": "error",
+				"useConsistentMemberAccessibility": {
+					"level": "error",
+					"options": {
+						"accessibility": "noPublic"
+					}
+				},
+				"useConst": "error",
+				"useDefaultSwitchClause": "error",
+				"useExportType": "error",
+				"useImportType": "error",
+				"useImportsFirst": "error",
+				"useReadonlyClassProperties": "error",
+				"useSingleVarDeclarator": "error",
+				"useSpreadOverApply": "error",
+				"useTemplate": "error",
+				"useThrowNewError": "error",
+				"useThrowOnlyError": "error"
+			},
+			"suspicious": {
+				"noAssignInExpressions": "error",
+				"noConstEnum": "error",
+				"noDebugger": "error",
+				"noDoubleEquals": "error",
+				"noExplicitAny": "error",
+				"noOctalEscape": "error",
+				"noProto": "error",
+				"noTsIgnore": "error",
+				"noVar": "error",
+				"noWith": "error",
+				"useDefaultSwitchClauseLast": "error",
+				"useGuardForIn": "error"
+			},
+			"nursery": {
+				"noExtendNative": "error",
+				"noImpliedEval": "error",
+				"noInvalidThis": "error",
+				"noNewArray": "error",
+				"noObjectConstructor": "error",
+				"noOctal": "error",
+				"noTripleSlashReference": "error",
+				"usePromiseRejectErrors": "error"
 			}
 		}
 	},
+	"overrides": [
+		{
+			"includes": [
+				"playwright.config.ts",
+				".claude/skills/verify-pupa/playwright.config.ts",
+				"web/vite.config.ts"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noDefaultExport": "off"
+					}
+				}
+			}
+		}
+	],
 	"javascript": {
 		"formatter": {
 			"quoteStyle": "double"
