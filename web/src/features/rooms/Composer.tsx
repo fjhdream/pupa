@@ -506,6 +506,8 @@ export const Composer = ({
 					event.preventDefault();
 					setDismissed({ start: query.start, query: query.query });
 					return;
+				default:
+					break;
 			}
 		}
 		if (event.key === "Enter" && !event.shiftKey) {

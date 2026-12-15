@@ -134,7 +134,7 @@ export const inBatches = async <T, R>(
 	limit: number,
 	work: (item: T, index: number) => Promise<R>,
 ) => {
-	const results: R[] = new Array(items.length);
+	const results = Array.from({ length: items.length }) as R[];
 	let next = 0;
 	await Promise.all(
 		Array.from({ length: Math.min(limit, items.length) }, async () => {

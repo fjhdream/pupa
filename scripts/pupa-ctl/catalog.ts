@@ -539,6 +539,10 @@ const effectText = (entry: Entry) => {
 			return "This writes through the page. There is no --dry-run. Look with `pupa-ctl info` or `pupa-ctl snapshot` first.";
 		case "destroy":
 			return "This destroys state. Pass --dry-run to print one JSON object and change nothing.";
+		default: {
+			const exhaustive: never = entry.effect;
+			throw new Error(`Unhandled effect: ${String(exhaustive)}`);
+		}
 	}
 };
 

@@ -178,6 +178,10 @@ test("P1: zero leak across 12 secret families x 13 encodings/wrappings x nested 
 						payload = err;
 						break;
 					}
+					default: {
+						const exhaustive: never = encoding;
+						throw new Error(`Unhandled encoding: ${String(exhaustive)}`);
+					}
 				}
 
 				let wrapped: unknown = payload;
@@ -232,6 +236,10 @@ test("P2: zero leak of OS home paths, workspace roots, and strict-vs-internal id
 							file: `C:\\Users\\${user}\\Code\\${repoName}\\main.ts`,
 						});
 						break;
+					default: {
+						const exhaustive: never = osKind;
+						throw new Error(`Unhandled osKind: ${String(exhaustive)}`);
+					}
 				}
 
 				const input = {
@@ -283,6 +291,7 @@ test("P3: zero crash and zero leak on hostile JS graphs, cycles, throwing getter
 			(arbitrary, extraDepth) => {
 				const root: Record<string, unknown> = {
 					data: arbitrary,
+					// biome-ignore lint/style/useConsistentBuiltinInstantiation: intentionally tests redacting boxed String wrapper objects
 					boxedSecret: new String(`pmt_${"D".repeat(43)}`),
 					binary: new Uint8Array([1, 2, 3, 4]),
 					url: new URL(
@@ -1112,6 +1121,10 @@ test("P7: Tailscale secrets never leak in strict or internal-team modes across e
 						payload = err;
 						break;
 					}
+					default: {
+						const exhaustive: never = encoding;
+						throw new Error(`Unhandled encoding: ${String(exhaustive)}`);
+					}
 				}
 				const redacted = redactValue(payload, { identityMode });
 				const serialized = JSON.stringify(redacted);
@@ -1193,6 +1206,10 @@ test("P8: Tailscale identities and custom DERP names scrub in strict mode, prese
 						Object.assign(err, { customDerpName, peerDnsName: fqdn });
 						textField = err;
 						break;
+					}
+					default: {
+						const exhaustive: never = encoding;
+						throw new Error(`Unhandled encoding: ${String(exhaustive)}`);
 					}
 				}
 

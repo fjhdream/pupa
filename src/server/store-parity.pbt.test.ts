@@ -528,6 +528,10 @@ const execParityOp = async (op: Op, m: ParityModel, r: ParityReal) => {
 			);
 			break;
 		}
+		default: {
+			const exhaustive: never = op[0];
+			throw new Error(`Unhandled parity op: ${String(exhaustive)}`);
+		}
 	}
 };
 
