@@ -1,3 +1,4 @@
+import { blankAsEmpty } from "@pupa/contract/blank-text.ts";
 import type { DeliveryId, UserId } from "@pupa/contract/ids.ts";
 
 export const draftCanSend = ({
@@ -15,7 +16,7 @@ export const draftCanSend = ({
 	sending: boolean;
 	blocked: boolean;
 }) =>
-	(text.trim() !== "" || ready > 0) &&
+	(blankAsEmpty(text) !== "" || ready > 0) &&
 	!uploading &&
 	!failed &&
 	!sending &&

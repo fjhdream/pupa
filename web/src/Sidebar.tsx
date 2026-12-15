@@ -420,6 +420,13 @@ const OrgSlot = ({
 }) => {
 	if (menu === null) return null;
 	if (menu.current !== null) {
+		if (menu.orgs.length <= 1 && !menu.canListMembers && !menu.canCreateOrg) {
+			return (
+				<section className="org" aria-label="当前团队">
+					{menu.current.name}
+				</section>
+			);
+		}
 		return (
 			<OrgMenu
 				orgs={menu.orgs}

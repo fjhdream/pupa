@@ -1,6 +1,13 @@
 import type { DeliveryId, ImageId } from "@pupa/contract/ids.ts";
 import { type MessageImage, modalityOf } from "@pupa/contract/images.ts";
-import { type MouseEvent, useEffect, useId, useRef, useState } from "react";
+import {
+	type KeyboardEvent,
+	type MouseEvent,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { api, errorText } from "../../api.ts";
 import { formatBytes } from "../../format.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
@@ -8,6 +15,17 @@ import { modalityBadge, partitionAttachments } from "./attachments.ts";
 
 const showImage = (dialog: HTMLDialogElement | null) => {
 	dialog?.showModal();
+};
+
+const cycleTab = (event: KeyboardEvent<HTMLDialogElement>) => {
+	if (event.key !== "Tab") return;
+	const items = [
+		...event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+	];
+	const index = items.indexOf(document.activeElement as HTMLButtonElement);
+	event.preventDefault();
+	// biome-ignore lint/style/noNonNullAssertion: the close button is always in this list
+	items.at((index + (event.shiftKey ? -1 : 1)) % items.length)!.focus();
 };
 
 type PromoteState =
@@ -39,7 +57,7 @@ export const MessageImages = ({
 		setOpen(null);
 		opener.current?.scrollIntoView({ block: "nearest" });
 	};
-	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+	const closeImage = (event: MouseEvent<HTMLElement>) => {
 		event.currentTarget.closest("dialog")?.close();
 		// The native close event may arrive after the same thumbnail is opened again.
 		afterClose();
@@ -243,6 +261,7 @@ export const MessageImages = ({
 					className="lightbox"
 					aria-labelledby={titleId}
 					onClose={afterClose}
+					onKeyDown={cycleTab}
 				>
 					<div className="lightbox-frame">
 						<img
@@ -286,12 +305,9 @@ export const MessageImages = ({
 							</>
 						)}
 					</div>
-					<button
-						type="button"
-						tabIndex={-1}
+					<div
 						className="lightbox-backdrop"
 						aria-hidden="true"
-						aria-label="关闭"
 						onClick={closeImage}
 					/>
 				</dialog>
