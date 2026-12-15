@@ -13,7 +13,6 @@ import {
 	CommitWorkspaceManifestRequest,
 	CompleteWorkspaceSyncRequest,
 	type JobArtifactList,
-	MachineToken,
 	machineApi,
 	machineIdempotencyKeyHeader,
 	machineRunEpochHeader,
@@ -42,6 +41,7 @@ import {
 	type WorkspaceManifest,
 } from "../../../../../packages/contract/src/workspaces.ts";
 import type { Logger } from "../../../../runtime/log.ts";
+import type { PeerIdentityResolver } from "../../../../runtime/tailscale/index.ts";
 import { executionWorkspace } from "../../../../runtime/workspace.ts";
 import type { EventStream } from "../../../event-stream.ts";
 import {
@@ -50,12 +50,14 @@ import {
 	notFound,
 	parseBody,
 	refuse,
-	unauthenticated,
 	withBody,
 } from "../../../http.ts";
+import {
+	createMachineAuthenticator,
+	type MachineFenceEvent,
+} from "../../../machine-tailscale.ts";
 import type { MachineRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
-import { hashToken } from "../../accounts/index.ts";
 import type { ObjectStore } from "../../images/index.ts";
 import type { Rooms } from "../../rooms/index.ts";
 import {
@@ -80,8 +82,6 @@ import {
 	createWorkspaceSyncErrorResponder,
 	type WorkspaceSyncFailureRecord,
 } from "../sync-errors.ts";
-
-const bearer = /^Bearer\s+(\S+)$/i;
 
 const mediaTypeFromHeader = (header: string | undefined): string => {
 	const raw = header?.split(";")[0]?.trim().toLowerCase();
@@ -119,6 +119,8 @@ export const workspaceRoutes = (
 		dataDir,
 		log,
 		onSyncFailure,
+		peerIdentityResolver,
+		onMachineFence,
 		runsServerWorkspaces = true,
 	}: {
 		store: WorkspacesStore;
@@ -129,6 +131,8 @@ export const workspaceRoutes = (
 		dataDir: string;
 		log?: Logger;
 		onSyncFailure?: (record: WorkspaceSyncFailureRecord) => void;
+		peerIdentityResolver?: PeerIdentityResolver;
+		onMachineFence?: (event: MachineFenceEvent) => void;
 		runsServerWorkspaces?: boolean;
 	},
 ) => {
@@ -166,22 +170,12 @@ export const workspaceRoutes = (
 		});
 	};
 
-	const authenticatedMachine =
-		(
-			handler: (
-				c: Context,
-				machine: MachineRecord,
-			) => Response | Promise<Response>,
-		) =>
-		async (c: Context) => {
-			const token = MachineToken.safeParse(
-				c.req.header("authorization")?.match(bearer)?.[1],
-			);
-			const machine = token.success
-				? await store.machineByToken(hashToken(token.data))
-				: undefined;
-			return machine === undefined ? unauthenticated(c) : handler(c, machine);
-		};
+	const authenticatedMachine = createMachineAuthenticator({
+		store,
+		peerIdentityResolver,
+		log,
+		onFence: onMachineFence,
+	});
 
 	const ownedWorkspace = (
 		handler: (

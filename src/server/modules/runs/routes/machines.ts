@@ -1,4 +1,4 @@
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
 import type { z } from "zod";
 import {
 	ImageId,
@@ -14,7 +14,6 @@ import {
 	MachinePullRequest,
 	MachineResultRequest,
 	MachineStepsRequest,
-	MachineToken,
 	machineApi,
 	machineConnectionHeader,
 } from "../../../../../packages/contract/src/machine-api.ts";
@@ -35,6 +34,7 @@ import {
 	webApi,
 } from "../../../../../packages/contract/src/web-api.ts";
 import type { Logger } from "../../../../runtime/log.ts";
+import type { PeerIdentityResolver } from "../../../../runtime/tailscale/index.ts";
 import {
 	fenced,
 	mount,
@@ -45,6 +45,11 @@ import {
 	withBody,
 } from "../../../http.ts";
 import type { LocalComputer } from "../../../local-computer.ts";
+import {
+	createMachineAuthenticator,
+	type MachineFenceEvent,
+	mountMachineTailscaleBindingRoute,
+} from "../../../machine-tailscale.ts";
 import type { MachineRecord, MachineStateRecord } from "../../../store.ts";
 import type { Sessions } from "../../accounts/index.ts";
 import { hashToken, newToken } from "../../accounts/index.ts";
@@ -52,8 +57,6 @@ import type { ObjectStore } from "../../images/index.ts";
 import { imageResponseHeaders, readImage } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../durable-runs.ts";
 import type { RunsStore } from "../store.ts";
-
-const bearer = /^Bearer\s+(\S+)$/i;
 
 const viewStateIn =
 	(coordinator: DurableRunCoordinator) =>
@@ -65,6 +68,9 @@ const viewStateIn =
 			online: status.online,
 			programs: status.programs,
 			mounts: [...machine.mounts],
+			...(machine.tailscaleBinding === undefined
+				? {}
+				: { tailscaleBinding: machine.tailscaleBinding }),
 			createdAt: machine.createdAt,
 		};
 	};
@@ -128,6 +134,8 @@ export const machineRoutes = (
 		log,
 		closing,
 		dataDir,
+		peerIdentityResolver,
+		onFence,
 	}: {
 		store: RunsStore;
 		sessions: Sessions;
@@ -138,6 +146,8 @@ export const machineRoutes = (
 		log: Logger;
 		closing: AbortSignal;
 		dataDir: string;
+		peerIdentityResolver?: PeerIdentityResolver;
+		onFence?: (event: MachineFenceEvent) => void;
 	},
 ) => {
 	const view = viewStateIn(coordinator);
@@ -156,27 +166,12 @@ export const machineRoutes = (
 		});
 	};
 
-	const authenticated =
-		(
-			handler: (
-				c: Context,
-				machine: MachineRecord,
-				tokenHash: string,
-			) => Response | Promise<Response>,
-		) =>
-		async (c: Context) => {
-			const token = MachineToken.safeParse(
-				c.req.header("authorization")?.match(bearer)?.[1],
-			);
-			const tokenHash = token.success ? hashToken(token.data) : undefined;
-			const machine =
-				tokenHash === undefined
-					? undefined
-					: await store.machineByToken(tokenHash);
-			return tokenHash === undefined || machine === undefined
-				? unauthenticated(c)
-				: handler(c, machine, tokenHash);
-		};
+	const authenticated = createMachineAuthenticator({
+		store,
+		peerIdentityResolver,
+		log,
+		onFence,
+	});
 
 	mount(
 		app,
@@ -204,6 +199,8 @@ export const machineRoutes = (
 			return c.body(null, 204);
 		}),
 	);
+
+	mountMachineTailscaleBindingRoute(app, { store, sessions, log, view });
 
 	mount(
 		app,

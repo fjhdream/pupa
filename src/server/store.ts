@@ -43,6 +43,9 @@ import type {
 	SyncMode,
 	WorkspaceFileEntry,
 } from "../../packages/contract/src/workspaces.ts";
+import type { TailscaleMachineBinding } from "../runtime/tailscale/index.ts";
+import type { MachineTailscaleStore } from "./machine-tailscale.ts";
+import { machineTailscaleStoreOver } from "./machine-tailscale-store.ts";
 import type { Account } from "./modules/accounts/rows.ts";
 import { accountsStoreOver } from "./modules/accounts/store.ts";
 import type {
@@ -124,6 +127,7 @@ export type MachineRecord = {
 	ownerId: UserId;
 	name: string;
 	createdAt: string;
+	tailscaleBinding?: TailscaleMachineBinding;
 };
 
 export type MachineStateRecord = MachineRecord & {
@@ -231,7 +235,7 @@ type Session = {
 
 export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 
-export type Store = {
+export type Store = MachineTailscaleStore & {
 	transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
 	backfillReadModels(): Promise<void>;
 	ensureSetupCode(code: string, createdAt: string): Promise<string>;
@@ -915,6 +919,7 @@ export const storeOver = (database: Database): Store => {
 			return ids;
 		},
 		...runsStoreOver(sql),
+		...machineTailscaleStoreOver(sql),
 		...orgsStoreOver(sql),
 		...workspacesStoreOver(sql),
 		close: async () => {

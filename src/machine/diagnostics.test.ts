@@ -7,6 +7,7 @@ import {
 	type DiagnosticFault,
 	encodeClipboardMarkdownKv16KB,
 	findLeakedSecrets,
+	redactDiagnosticBundle,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import { ApiError } from "../../packages/contract/src/errors.ts";
 import { newId, TraceId } from "../../packages/contract/src/ids.ts";
@@ -741,4 +742,157 @@ test("workspace sync failures populate workspaces slice and WorkspaceSyncHttpErr
 	assert.equal(jsonReport.includes(root), false);
 	assert.equal(textReport.includes(root), false);
 	assert.ok(textReport.includes(traceLink));
+});
+
+test("transport diagnostics slice tracks direct/DERP transitions, pool resets, and redacts custom DERP names under strict mode", () => {
+	const diagnostics = createMachineDiagnostics({ mountCount: 0 });
+	diagnostics.setTransportKind("tailscale-http");
+
+	// Initial path observation should NOT count as a path switch.
+	diagnostics.recordTransportPath({
+		kind: "direct",
+		isCustomDerp: false,
+		latencyMs: 12.5,
+		probedVia: "status",
+		observedAt: "2026-12-15T10:00:00.000Z",
+	});
+
+	let captured = diagnostics.hub.captureSync({ fault: machineFault });
+	assert.equal(captured.raw.slices.transport?.transportKind, "tailscale-http");
+	assert.equal(captured.raw.slices.transport?.pathKind, "direct");
+	assert.equal(captured.raw.slices.transport?.derpRegionId, null);
+	assert.equal(captured.raw.slices.transport?.derpRegionCode, null);
+	assert.equal(captured.raw.slices.transport?.customDerpName, null);
+	assert.equal(captured.raw.slices.transport?.isCustomDerp, false);
+	assert.equal(captured.raw.slices.transport?.probedVia, "status");
+	assert.equal(captured.raw.slices.transport?.latencyMs, 12.5);
+	assert.equal(captured.raw.slices.transport?.pathSwitchCount, 0);
+	assert.equal(captured.raw.slices.transport?.lastPathChangeAt, null);
+	assert.equal(
+		captured.raw.events.some((e) => e.event === "transport.path_changed"),
+		false,
+	);
+
+	// Same kind & regionId should NOT increment pathSwitchCount.
+	diagnostics.recordTransportPath({
+		kind: "direct",
+		isCustomDerp: false,
+		latencyMs: 14.0,
+		probedVia: "ping",
+		observedAt: "2026-12-15T10:00:10.000Z",
+	});
+	captured = diagnostics.hub.captureSync({ fault: machineFault });
+	assert.equal(captured.raw.slices.transport?.pathSwitchCount, 0);
+	assert.equal(captured.raw.slices.transport?.probedVia, "ping");
+	assert.equal(captured.raw.slices.transport?.latencyMs, 14.0);
+
+	// Switch from direct to official DERP region.
+	diagnostics.recordTransportPath({
+		kind: "derp",
+		derpRegionId: 1,
+		derpRegionCode: "nyc",
+		isCustomDerp: false,
+		latencyMs: 68.2,
+		probedVia: "ping",
+		observedAt: "2026-12-15T10:00:20.000Z",
+	});
+	captured = diagnostics.hub.captureSync({ fault: machineFault });
+	assert.equal(captured.raw.slices.transport?.pathKind, "derp");
+	assert.equal(captured.raw.slices.transport?.derpRegionId, 1);
+	assert.equal(captured.raw.slices.transport?.derpRegionCode, "nyc");
+	assert.equal(captured.raw.slices.transport?.customDerpName, null);
+	assert.equal(captured.raw.slices.transport?.isCustomDerp, false);
+	assert.equal(captured.raw.slices.transport?.pathSwitchCount, 1);
+	assert.equal(
+		captured.raw.slices.transport?.lastPathChangeAt,
+		"2026-12-15T10:00:20.000Z",
+	);
+	const officialStrict = redactDiagnosticBundle(captured.raw, {
+		identityMode: "strict",
+	});
+	assert.equal(officialStrict.slices.transport?.derpRegionCode, "nyc");
+	const officialSwitch = officialStrict.events.find(
+		(e) =>
+			e.event === "transport.path_changed" && e.fields.toDerpRegionId === 1,
+	);
+	assert.equal(officialSwitch?.fields.derpRegionCode, "nyc");
+
+	// Switch from official DERP (1) to custom DERP (901).
+	diagnostics.recordTransportPath({
+		kind: "derp",
+		derpRegionId: 901,
+		derpRegionCode: "corp",
+		customDerpName: "Corp Internal DERP Shanghai",
+		isCustomDerp: true,
+		latencyMs: 31.4,
+		probedVia: "status",
+		observedAt: "2026-12-15T10:00:30.000Z",
+	});
+	diagnostics.recordPoolReset("heartbeat_failed");
+
+	captured = diagnostics.hub.captureSync({ fault: machineFault });
+	assert.equal(captured.raw.slices.transport?.derpRegionId, 901);
+	assert.equal(captured.raw.slices.transport?.derpRegionCode, null);
+	assert.equal(
+		captured.raw.slices.transport?.customDerpName,
+		"Corp Internal DERP Shanghai",
+	);
+	assert.equal(captured.raw.slices.transport?.isCustomDerp, true);
+	assert.equal(captured.raw.slices.transport?.pathSwitchCount, 2);
+	assert.equal(captured.raw.slices.transport?.poolResetCount, 1);
+	assert.equal(
+		captured.raw.slices.transport?.lastPathChangeAt,
+		"2026-12-15T10:00:30.000Z",
+	);
+
+	const pathEvent = captured.raw.events.find(
+		(e) => e.event === "transport.path_changed",
+	);
+	assert.ok(pathEvent !== undefined);
+	assert.equal(pathEvent.fields.toDerpRegionId, 901);
+	assert.equal(pathEvent.fields.pathSwitchCount, 2);
+	assert.equal(pathEvent.repeatCount, 2);
+
+	const resetEvent = captured.raw.events.find(
+		(e) => e.event === "transport.pool_reset",
+	);
+	assert.ok(resetEvent !== undefined);
+	assert.equal(resetEvent.level, "warn");
+	assert.equal(resetEvent.domain, "transport");
+	assert.equal(resetEvent.fields.reason, "heartbeat_failed");
+	assert.equal(resetEvent.fields.poolResetCount, 1);
+
+	const strictRedacted = redactDiagnosticBundle(captured.raw, {
+		identityMode: "strict",
+	});
+	assert.equal(
+		strictRedacted.slices.transport?.customDerpName,
+		"[REDACTED_IDENTITY]",
+	);
+	assert.equal(strictRedacted.slices.transport?.derpRegionId, 901);
+	assert.equal(strictRedacted.slices.transport?.isCustomDerp, true);
+	assert.equal(
+		JSON.stringify(strictRedacted).includes("Corp Internal DERP Shanghai"),
+		false,
+	);
+	const strictSwitchEvent = strictRedacted.events.find(
+		(e) => e.event === "transport.path_changed",
+	);
+	assert.equal(strictSwitchEvent?.fields.customDerpName, "[REDACTED_IDENTITY]");
+
+	const internalRedacted = redactDiagnosticBundle(captured.raw, {
+		identityMode: "internal-team",
+	});
+	assert.equal(
+		internalRedacted.slices.transport?.customDerpName,
+		"Corp Internal DERP Shanghai",
+	);
+	const internalSecondSwitch = internalRedacted.events.find(
+		(e) =>
+			e.event === "transport.path_changed" && e.fields.toDerpRegionId === 901,
+	);
+	assert.equal(
+		internalSecondSwitch?.fields.customDerpName,
+		"Corp Internal DERP Shanghai",
+	);
 });

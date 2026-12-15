@@ -1,12 +1,16 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { isLoopbackHostname } from "../runtime/loopback.ts";
+import {
+	evaluateTailnetUrlPolicy,
+	isLoopbackHostname,
+} from "../runtime/loopback.ts";
 import {
 	AllowedDomain,
 	type Isolation,
 	ReadablePath,
 	VariableName,
 } from "../runtime/runners/confine.ts";
+import type { TailscaleOverlayConfig } from "./mode.ts";
 import type { S3ObjectStoreOptions } from "./modules/images/index.ts";
 import type { CoordinatorRole } from "./modules/runs/index.ts";
 
@@ -40,6 +44,15 @@ const common = {
 	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
 	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
 	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
+	PUPA_TAILSCALE_MODE: z.enum(["off", "serve", "direct"]).optional(),
+	PUPA_TAILSCALE_HTTPS_PORT: z.coerce
+		.number()
+		.int()
+		.min(1)
+		.max(65535)
+		.optional(),
+	PUPA_TAILSCALE_ALLOW_HTTP: z.enum(["1", "true", "0", "false"]).optional(),
+	PUPA_TAILSCALE_PREFER_IPV6: z.enum(["1", "true", "0", "false"]).optional(),
 };
 
 const SharedEnvironment = z.object({
@@ -102,6 +115,10 @@ const expected = {
 		"host names such as registry.example.com or *.example.com, separated by commas",
 	PUPA_AGENT_ALLOW_ENV:
 		"names of environment variables, separated by commas, and not DATABASE_URL, NODE_OPTIONS, NODE_PATH, LD_PRELOAD, or a dynamic-loader variable",
+	PUPA_TAILSCALE_MODE: "off, serve, or direct",
+	PUPA_TAILSCALE_HTTPS_PORT: "a whole number from 1 to 65535",
+	PUPA_TAILSCALE_ALLOW_HTTP: "1, true, 0, or false",
+	PUPA_TAILSCALE_PREFER_IPV6: "1, true, 0, or false",
 } satisfies Record<keyof z.infer<typeof SharedEnvironment>, string>;
 
 const expectedLocally = {
@@ -146,10 +163,16 @@ export type SharedConfig = Common & {
 		role?: CoordinatorRole;
 		s3?: S3ObjectStoreOptions;
 		orgSignup: boolean;
+		tailscale?: TailscaleOverlayConfig;
 	};
 };
 
-export type LocalConfig = Common & { mode: { kind: "local" } };
+export type LocalConfig = Common & {
+	mode: {
+		kind: "local";
+		tailscale?: TailscaleOverlayConfig;
+	};
+};
 
 const parse = <Schema extends z.ZodType>(
 	schema: Schema,
@@ -228,6 +251,45 @@ const parseS3Options = (
 	};
 };
 
+const parseEnvBoolean = (
+	value: "1" | "true" | "0" | "false" | undefined,
+): boolean => value === "1" || value === "true";
+
+const parseTailscaleConfig = (
+	parsed: z.output<z.ZodObject<typeof common>>,
+): TailscaleOverlayConfig | undefined => {
+	const mode = parsed.PUPA_TAILSCALE_MODE;
+	if (mode === undefined || mode === "off") return undefined;
+	if (mode === "serve") {
+		return {
+			mode: "serve",
+			httpsPort: parsed.PUPA_TAILSCALE_HTTPS_PORT ?? 443,
+		};
+	}
+	return {
+		mode: "direct",
+		allowTailnetHttp: parseEnvBoolean(parsed.PUPA_TAILSCALE_ALLOW_HTTP),
+		preferIpv6: parseEnvBoolean(parsed.PUPA_TAILSCALE_PREFER_IPV6),
+	};
+};
+
+const validateTailnetUrl = (
+	varName: "PUPA_PUBLIC_URL" | "PUPA_S3_PUBLIC_ENDPOINT",
+	url: URL,
+	allowTailnetHttp: boolean,
+): void => {
+	const verdict = evaluateTailnetUrlPolicy(url, { allowTailnetHttp });
+	if (verdict.allowed) return;
+	if (verdict.reason === "quad100_forbidden") {
+		throw new ConfigError(
+			`${varName} must not use Tailscale's Quad100 address (100.100.100.100).`,
+		);
+	}
+	throw new ConfigError(
+		`${varName} must use https:// for Tailnet hosts, or set PUPA_TAILSCALE_ALLOW_HTTP=1 to allow WireGuard-only http://.`,
+	);
+};
+
 export function loadConfig(
 	env: NodeJS.ProcessEnv,
 	defaults: Defaults,
@@ -245,7 +307,14 @@ export function loadConfig(
 ): SharedConfig | LocalConfig {
 	if (mode === "local") {
 		const parsed = parse(LocalEnvironment, expectedLocally, env);
-		return { ...commonOf(parsed, defaults), mode: { kind: "local" } };
+		const tailscale = parseTailscaleConfig(parsed);
+		return {
+			...commonOf(parsed, defaults),
+			mode: {
+				kind: "local",
+				...(tailscale === undefined ? {} : { tailscale }),
+			},
+		};
 	}
 	const parsed = parse(
 		SharedEnvironment,
@@ -255,7 +324,23 @@ export function loadConfig(
 			? "Without one, pnpm local runs Pupa on this computer alone."
 			: "",
 	);
+	const allowTailnetHttp = parseEnvBoolean(parsed.PUPA_TAILSCALE_ALLOW_HTTP);
+	if (parsed.PUPA_PUBLIC_URL !== undefined) {
+		validateTailnetUrl(
+			"PUPA_PUBLIC_URL",
+			parsed.PUPA_PUBLIC_URL,
+			allowTailnetHttp,
+		);
+	}
+	if (parsed.PUPA_S3_PUBLIC_ENDPOINT !== undefined) {
+		validateTailnetUrl(
+			"PUPA_S3_PUBLIC_ENDPOINT",
+			new URL(parsed.PUPA_S3_PUBLIC_ENDPOINT),
+			allowTailnetHttp,
+		);
+	}
 	const s3 = parseS3Options(parsed);
+	const tailscale = parseTailscaleConfig(parsed);
 	return {
 		...commonOf(parsed, defaults),
 		mode: {
@@ -266,6 +351,7 @@ export function loadConfig(
 			...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
 			...(s3 === undefined ? {} : { s3 }),
 			orgSignup: parsed.PUPA_ORG_SIGNUP === "open",
+			...(tailscale === undefined ? {} : { tailscale }),
 		},
 	};
 }

@@ -105,6 +105,7 @@ test("every route that needs a session answers 401 without a valid one", async (
 		machines: {},
 		createMachine: {},
 		revokeMachine: { id: machine.id },
+		updateMachineTailscaleBinding: { id: machine.id },
 		desktopReconnect: {},
 		reconnectDesktop: {},
 		orgs: {},

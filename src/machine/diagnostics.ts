@@ -18,6 +18,11 @@ import {
 	type DiagnosticIdentityMode,
 	diagnosticIdentityModeFromEnv,
 } from "../runtime/diagnostics/index.ts";
+import type {
+	TailscalePathKind,
+	TailscalePathState,
+} from "../runtime/tailscale/index.ts";
+import type { MachineTransport } from "./transport.ts";
 
 export type MachineFenceKind =
 	| "session_expired"
@@ -62,6 +67,9 @@ export type MachineDiagnostics = Readonly<{
 		traceId?: TraceId;
 		phase?: string;
 	}) => void;
+	setTransportKind: (kind: MachineTransport["kind"]) => void;
+	recordTransportPath: (state: TailscalePathState) => void;
+	recordPoolReset: (reason: string) => void;
 }>;
 
 const SAFE_CODE_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -126,6 +134,18 @@ export const createMachineDiagnostics = (
 	let lastSyncTraceId: TraceId | null = null;
 	let failedSyncCount = 0;
 
+	let transportKind: MachineTransport["kind"] = "http-pool";
+	let pathKind: TailscalePathKind | null = null;
+	let derpRegionId: number | null = null;
+	let derpRegionCode: string | null = null;
+	let customDerpName: string | null = null;
+	let isCustomDerp = false;
+	let probedVia: TailscalePathState["probedVia"] = "none";
+	let latencyMs: number | null = null;
+	let pathSwitchCount = 0;
+	let poolResetCount = 0;
+	let lastPathChangeAt: string | null = null;
+
 	const hub = createDiagnosticHub({
 		surface: "machine",
 		runtime: () => ({
@@ -158,6 +178,24 @@ export const createMachineDiagnostics = (
 			sessionExpiredCount,
 			fencedStepsCount,
 			fencedResultCount,
+		}),
+	});
+
+	hub.registerContributor({
+		id: "transport",
+		priority: 85,
+		collectSync: () => ({
+			transportKind,
+			pathKind,
+			derpRegionId,
+			derpRegionCode,
+			customDerpName,
+			isCustomDerp,
+			probedVia,
+			latencyMs,
+			pathSwitchCount,
+			poolResetCount,
+			lastPathChangeAt,
 		}),
 	});
 
@@ -283,6 +321,78 @@ export const createMachineDiagnostics = (
 					},
 				});
 			}
+		},
+		setTransportKind(kind) {
+			transportKind = kind;
+		},
+		recordTransportPath(state) {
+			const previousKind = pathKind;
+			const previousRegionId = derpRegionId;
+			const nextRegionId = state.derpRegionId ?? null;
+			const nextIsCustomDerp = state.isCustomDerp;
+			const nextDerpRegionCode = nextIsCustomDerp
+				? null
+				: (state.derpRegionCode ?? null);
+			const nextCustomDerpName = nextIsCustomDerp
+				? (state.customDerpName ?? null)
+				: null;
+			const nextLatencyMs = state.latencyMs ?? null;
+
+			const changed =
+				previousKind !== null &&
+				(previousKind !== state.kind || previousRegionId !== nextRegionId);
+
+			pathKind = state.kind;
+			derpRegionId = nextRegionId;
+			derpRegionCode = nextDerpRegionCode;
+			customDerpName = nextCustomDerpName;
+			isCustomDerp = nextIsCustomDerp;
+			probedVia = state.probedVia;
+			latencyMs = nextLatencyMs;
+
+			if (changed) {
+				pathSwitchCount += 1;
+				lastPathChangeAt = state.observedAt;
+				hub.recordEvent({
+					level: "info",
+					domain: "transport",
+					event: "transport.path_changed",
+					...(lastTraceId === null ? {} : { traceId: lastTraceId }),
+					fields: {
+						fromPathKind: previousKind,
+						toPathKind: state.kind,
+						...(previousRegionId === null
+							? {}
+							: { fromDerpRegionId: previousRegionId }),
+						...(nextRegionId === null ? {} : { toDerpRegionId: nextRegionId }),
+						...(nextDerpRegionCode === null
+							? {}
+							: { derpRegionCode: nextDerpRegionCode }),
+						...(nextCustomDerpName === null
+							? {}
+							: { customDerpName: nextCustomDerpName }),
+						isCustomDerp: nextIsCustomDerp,
+						probedVia: state.probedVia,
+						...(nextLatencyMs === null ? {} : { latencyMs: nextLatencyMs }),
+						pathSwitchCount,
+					},
+				});
+			}
+		},
+		recordPoolReset(reason) {
+			poolResetCount += 1;
+			const cleanReason = safeCode(reason) ?? "pool_reset";
+			hub.recordEvent({
+				level: "warn",
+				domain: "transport",
+				event: "transport.pool_reset",
+				...(lastTraceId === null ? {} : { traceId: lastTraceId }),
+				fields: {
+					reason: cleanReason,
+					poolResetCount,
+					transportKind,
+				},
+			});
 		},
 	};
 };

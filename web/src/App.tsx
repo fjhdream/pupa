@@ -33,7 +33,7 @@ import {
 	SignInScreen,
 } from "./features/accounts/index.ts";
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
-import { OffersContext, offersByMode } from "./mode.ts";
+import { OffersContext, offersByMode, offersForSession } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -234,7 +234,7 @@ export const App = () => {
 			);
 		case "signed-in":
 			return (
-				<OffersContext value={offersByMode[session.mode]}>
+				<OffersContext value={offersForSession(session)}>
 					<Workspace
 						key={session.user.id}
 						me={session.user}

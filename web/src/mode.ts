@@ -1,4 +1,4 @@
-import type { ServerMode } from "@pupa/contract/web-api.ts";
+import type { ServerMode, Session } from "@pupa/contract/web-api.ts";
 import { createContext, use } from "react";
 
 export type Offers = {
@@ -25,6 +25,13 @@ export const offersByMode = {
 		orgs: false,
 	},
 } satisfies Record<ServerMode, Offers>;
+
+export const offersForSession = (
+	session: Extract<Session, { state: "signed-in" }>,
+): Offers =>
+	session.remoteMachines === true
+		? { ...offersByMode[session.mode], otherComputers: true }
+		: offersByMode[session.mode];
 
 export const OffersContext = createContext<Offers | null>(null);
 

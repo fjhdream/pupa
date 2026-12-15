@@ -22,6 +22,7 @@ export const sessionRoutes = (
 		mode,
 		signIns,
 		callers,
+		remoteMachines = false,
 	}: {
 		store: AccountsStore;
 		sessions: Sessions;
@@ -29,6 +30,7 @@ export const sessionRoutes = (
 		mode: ServerMode["kind"];
 		signIns: SignIns | undefined;
 		callers: Callers;
+		remoteMachines?: boolean;
 	},
 ) => {
 	mount(app, webApi.session, async (c) => {
@@ -49,10 +51,22 @@ export const sessionRoutes = (
 		} else if (session !== undefined) {
 			signIns?.signedOut({ session });
 		}
+		const includeRemoteMachines = mode === "local" && remoteMachines === true;
 		return c.json(
 			(user === undefined
-				? { state: "anonymous", mode, orgSignup }
-				: { state: "signed-in", user, mode, orgSignup }) satisfies Session,
+				? {
+						state: "anonymous",
+						mode,
+						orgSignup,
+						...(includeRemoteMachines ? { remoteMachines: true } : {}),
+					}
+				: {
+						state: "signed-in",
+						user,
+						mode,
+						orgSignup,
+						...(includeRemoteMachines ? { remoteMachines: true } : {}),
+					}) satisfies Session,
 		);
 	});
 };

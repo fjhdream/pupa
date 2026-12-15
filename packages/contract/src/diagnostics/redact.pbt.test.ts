@@ -380,6 +380,12 @@ test("P5: ReDoS guard — 32KB-100KB adversarial vectors stay linear under defau
 		"%20".repeat(33_333),
 		`redis://:${"p".repeat(65_536)}`,
 		`https://${"a".repeat(32_768)}:${"b".repeat(32_768)}`,
+		`${"a.".repeat(50_000)}.ts.net`,
+		".ts.net".repeat(10_000),
+		"tskey-".repeat(15_000),
+		`tskey-${"a".repeat(65_536)}`,
+		"fd7a:115c:a1e0:".repeat(5_000),
+		"100.64.".repeat(15_000),
 	];
 
 	for (const maxStringChars of [8192, Number.POSITIVE_INFINITY]) {
@@ -1036,5 +1042,226 @@ test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 e
 		pbtOptions("diagnostics/redact/p6-bundle-structure-preserving", {
 			runs: 40,
 		}),
+	);
+});
+
+const hex64Arb = fc.stringMatching(/^[0-9a-f]{64}$/);
+const tsLabelArb = fc
+	.tuple(
+		fc.stringMatching(/^[a-z][a-z0-9]{1,8}$/),
+		fc.stringMatching(/^[a-z0-9]{2,8}$/),
+	)
+	.map(([a, b]) => `${a}-${b}`);
+
+const tailscaleSecretArb = fc.oneof(
+	fc
+		.tuple(
+			fc.constantFrom("auth", "api", "client", "ephemeral"),
+			fc.stringMatching(/^[A-Za-z0-9_-]{16,32}$/),
+		)
+		.map(([kind, body]) => ({
+			kind: `tskey_${kind}`,
+			raw: `tskey-${kind}-${body}`,
+			needle: body.slice(0, 14),
+		})),
+	hex64Arb.map((hex) => ({
+		kind: "ts_nodekey",
+		raw: `nodekey:${hex}`,
+		needle: hex.slice(0, 24),
+	})),
+	hex64Arb.map((hex) => ({
+		kind: "ts_discokey",
+		raw: `discokey:${hex}`,
+		needle: hex.slice(0, 24),
+	})),
+	hex64Arb.map((hex) => ({
+		kind: "ts_mkey",
+		raw: `mkey:${hex}`,
+		needle: hex.slice(0, 24),
+	})),
+);
+
+test("P7: Tailscale secrets never leak in strict or internal-team modes across encodings and findLeakedSecrets", () => {
+	fc.assert(
+		fc.property(
+			tailscaleSecretArb,
+			fc.constantFrom("raw", "url", "json", "base64", "error"),
+			fc.constantFrom("strict" as const, "internal-team" as const),
+			(secret, encoding, identityMode) => {
+				assert.ok(findLeakedSecrets(secret.raw).length > 0);
+				let payload: unknown;
+				switch (encoding) {
+					case "raw":
+						payload = `tailscale auth error: ${secret.raw}`;
+						break;
+					case "url":
+						payload = `https://pupa.example/diag?err=${encodeURIComponent(secret.raw)}`;
+						break;
+					case "json":
+						payload = JSON.stringify({
+							detail: secret.raw,
+							nodeKey: secret.raw,
+						});
+						break;
+					case "base64":
+						payload = `b64=${toBase64(secret.raw)}`;
+						break;
+					case "error": {
+						const err = new Error(`handshake failed for ${secret.raw}`);
+						Object.assign(err, { peerKey: secret.raw });
+						payload = err;
+						break;
+					}
+				}
+				const redacted = redactValue(payload, { identityMode });
+				const serialized = JSON.stringify(redacted);
+				assert.ok(!serialized.includes(secret.raw));
+				assert.ok(!serialized.includes(secret.needle));
+				assert.deepEqual(findLeakedSecrets(serialized), []);
+				assert.equal(
+					JSON.stringify(redactValue(redacted, { identityMode })),
+					serialized,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p7-tailscale-secrets", { runs: 250 }),
+	);
+});
+
+test("P8: Tailscale identities and custom DERP names scrub in strict mode, preserve safe telemetry, and stay visible in internal-team", () => {
+	fc.assert(
+		fc.property(
+			tsLabelArb,
+			tsLabelArb,
+			fc.integer({ min: 64, max: 127 }),
+			fc.integer({ min: 0, max: 255 }),
+			fc.integer({ min: 0, max: 255 }),
+			fc.array(fc.integer({ min: 1, max: 0xffff }), {
+				minLength: 5,
+				maxLength: 5,
+			}),
+			fc.boolean(),
+			fc.stringMatching(/^corp-[a-z]{3,8}-relay-[0-9]{2}$/),
+			fc.constantFrom("sin", "nyc", "tok", "fra"),
+			fc.constantFrom("direct", "derp", "peer-relay", "idle"),
+			fc.constantFrom("raw", "json", "url", "error"),
+			(
+				node,
+				tailnet,
+				b,
+				c,
+				d,
+				v6Tail,
+				compressedV6,
+				customDerpName,
+				derpRegionCode,
+				pathKind,
+				encoding,
+			) => {
+				const fqdn = `${node}.${tailnet}.ts.net`;
+				const ipv4 = `100.${b}.${c}.${d}`;
+				const mappedIpv4 = `::ffff:${ipv4}`;
+				const mappedHexIpv4 = `::ffff:${(((100 << 8) | b) >>> 0).toString(16).padStart(4, "0")}:${(((c << 8) | d) >>> 0).toString(16).padStart(4, "0")}`;
+				const ipv6 = compressedV6
+					? `fd7a:115c:a1e0::${(v6Tail[3] ?? 1).toString(16)}:${(v6Tail[4] ?? 1).toString(16)}`
+					: `fd7a:115c:a1e0:${v6Tail.map((n) => n.toString(16)).join(":")}`;
+				const stableId = `nStable${node.replace(/-/g, "")}99`;
+				const pmtSecret = `pmt_${"Z".repeat(43)}`;
+
+				let textField: unknown;
+				switch (encoding) {
+					case "raw":
+						textField = `peer ${fqdn} via ${ipv4} (${mappedIpv4}, ${mappedHexIpv4}) and [${ipv6}]`;
+						break;
+					case "json":
+						textField = JSON.stringify({
+							url: `https://${fqdn}:8443/api`,
+							remote: mappedIpv4,
+							mappedHex: mappedHexIpv4,
+							v6: ipv6,
+							customDerpName,
+							tailscaleStableId: stableId,
+						});
+						break;
+					case "url":
+						textField = `https://pupa.example/debug?target=${encodeURIComponent(`https://${fqdn}:8443`)}&ip=${encodeURIComponent(ipv4)}&hex=${encodeURIComponent(mappedHexIpv4)}&v6=${encodeURIComponent(ipv6)}`;
+						break;
+					case "error": {
+						const err = new Error(
+							`connect failed to ${fqdn} (${ipv4}, ${mappedIpv4}, ${mappedHexIpv4}, [${ipv6}])`,
+						);
+						Object.assign(err, { customDerpName, peerDnsName: fqdn });
+						textField = err;
+						break;
+					}
+				}
+
+				const record = {
+					detail: textField,
+					pathKind,
+					derpRegionCode,
+					derpRegionId: 901,
+					isCustomDerp: true,
+					probedVia: "ping",
+					latencyMs: 14.5,
+					pathSwitchCount: 2,
+					poolResetCount: 1,
+					customDerpName,
+					tailscaleStableId: stableId,
+					peerDnsName: fqdn,
+					derpHost: `derp.${tailnet}.ts.net`,
+					machineToken: pmtSecret,
+				};
+
+				const strictOut = redactValue(record, {
+					identityMode: "strict",
+				}) as Record<string, unknown>;
+				const strictJson = JSON.stringify(strictOut);
+
+				// Zero leak of Tailscale identities in strict mode.
+				assert.ok(!strictJson.includes(fqdn), strictJson);
+				assert.ok(!strictJson.includes(ipv4), strictJson);
+				assert.ok(!strictJson.includes(mappedHexIpv4), strictJson);
+				assert.ok(!strictJson.includes(ipv6), strictJson);
+				assert.ok(!strictJson.includes(customDerpName), strictJson);
+				assert.ok(!strictJson.includes(stableId), strictJson);
+				assert.ok(!strictJson.includes(pmtSecret), strictJson);
+				assert.deepEqual(findLeakedSecrets(strictJson), []);
+
+				// Non-identifying network telemetry stays visible in strict mode.
+				assert.equal(strictOut.pathKind, pathKind);
+				assert.equal(strictOut.derpRegionCode, derpRegionCode);
+				assert.equal(strictOut.derpRegionId, 901);
+				assert.equal(strictOut.isCustomDerp, true);
+				assert.equal(strictOut.probedVia, "ping");
+				assert.equal(strictOut.latencyMs, 14.5);
+				assert.equal(strictOut.pathSwitchCount, 2);
+				assert.equal(strictOut.poolResetCount, 1);
+
+				// Idempotence in strict mode.
+				assert.equal(
+					JSON.stringify(redactValue(strictOut, { identityMode: "strict" })),
+					strictJson,
+				);
+
+				// internal-team keeps customDerpName, *.ts.net, and Tailnet IPs, but still scrubs secrets.
+				const internalOut = redactValue(record, {
+					identityMode: "internal-team",
+				}) as Record<string, unknown>;
+				const internalJson = JSON.stringify(internalOut);
+				assert.equal(internalOut.customDerpName, customDerpName);
+				assert.equal(internalOut.peerDnsName, fqdn);
+				assert.ok(internalJson.includes(ipv4));
+				assert.ok(!internalJson.includes(pmtSecret));
+				assert.deepEqual(findLeakedSecrets(internalJson), []);
+				assert.equal(
+					JSON.stringify(
+						redactValue(internalOut, { identityMode: "internal-team" }),
+					),
+					internalJson,
+				);
+			},
+		),
+		pbtOptions("diagnostics/redact/p8-tailscale-identities", { runs: 250 }),
 	);
 });

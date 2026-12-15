@@ -61,6 +61,21 @@ const PROVIDER_KEY_RE =
 const AWS_KEY_RE = /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g;
 const JWT_RE =
 	/\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
+const TS_KEY_RE =
+	/(?<![A-Za-z0-9_-])tskey-[a-z]{1,24}-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])|\b(?:node|disco|m)key:[0-9a-f]{64}\b/gi;
+const TS_NET_RE =
+	/(^|[^a-z0-9.-]|%[0-9a-f]{2})(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net\.?(?![a-z0-9_-])/gi;
+const TS_C = "(?::|%3a)";
+const TS_V4M = `(?:(?:0{1,4}${TS_C}){5}|${TS_C}{2})ffff${TS_C}`;
+const TS_IPV4_RE = new RegExp(
+	`(?<=^|[^0-9.]|%[0-9a-f]{2})(?:${TS_V4M})?100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.(\\d{1,3})\\.(\\d{1,3})(?=$|[^0-9.]|%[0-9a-f]{2})`,
+	"gi",
+);
+const TS_V6_RE = new RegExp(
+	`(?<=^|[^0-9a-f:]|%[0-9a-f]{2})(?:${TS_V4M}64[4-7][0-9a-f]${TS_C}[0-9a-f]{1,4}|fd7a${TS_C}115c${TS_C}a1e0${TS_C}(?:[0-9a-f]{0,4}${TS_C}){0,4}[0-9a-f]{0,4})(?=$|[^0-9a-f:]|%[0-9a-f]{2})`,
+	"gi",
+);
+const TS_TAG = "<tailnet-redacted>";
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
@@ -131,7 +146,25 @@ const TOKEN_RULES: readonly (readonly [RegExp, string])[] = [
 	[PROVIDER_KEY_RE, "[REDACTED_API_KEY]"],
 	[AWS_KEY_RE, "[REDACTED_AWS_KEY]"],
 	[JWT_RE, "[REDACTED_JWT]"],
+	[TS_KEY_RE, "[REDACTED_TS_KEY]"],
 ];
+
+const scrubTailnetAddresses = (input: string): string => {
+	let out = /\.ts\.net/i.test(input)
+		? input.replace(TS_NET_RE, `$1${TS_TAG}`)
+		: input;
+	if (/fd7a|ffff/i.test(out)) {
+		out = out.replace(TS_V6_RE, (full) =>
+			full.replace(/%3a/gi, ":").split("::").length > 2 ? full : TS_TAG,
+		);
+	}
+	if (out.includes("100.")) {
+		out = out.replace(TS_IPV4_RE, (full, c: string, d: string) =>
+			Number(c) <= 255 && Number(d) <= 255 ? TS_TAG : full,
+		);
+	}
+	return out;
+};
 
 const scrubSecretPatterns = (input: string): string => {
 	let out = scrubPemKeys(input);
@@ -173,6 +206,7 @@ export const findLeakedSecrets = (text: string): string[] => {
 		[PROVIDER_KEY_RE, "api_key_…"],
 		[AWS_KEY_RE, "aws_key_…"],
 		[JWT_RE, "jwt_…"],
+		[TS_KEY_RE, "ts_key_…"],
 		[PEM_HEAD_RE, "pem_private_key_…"],
 	] as const) {
 		for (const _ of text.matchAll(re)) leaks.push(tag);
@@ -258,7 +292,20 @@ const scrubStringCore = (input: string, policy: RedactionPolicy): string => {
 	out = out
 		.replace(HOME_POSIX_RE, "$1<redacted>")
 		.replace(HOME_WIN_RE, "$1<redacted>");
-	return out.includes("@") ? out.replace(EMAIL_RE, "<email-redacted>@$1") : out;
+	if (out.includes("@")) {
+		out = out.replace(EMAIL_RE, "<email-redacted>@$1");
+	}
+	if (policy.identityMode === "strict") {
+		if (out.includes('"')) {
+			out = scrubJsonSensitiveValues(
+				out,
+				isStrictTailscaleJsonKey,
+				() => false,
+			);
+		}
+		out = scrubTailnetAddresses(out);
+	}
+	return out;
 };
 
 export const scrubText = (
@@ -282,12 +329,20 @@ export const scrubText = (
 	);
 };
 
+const TS_ID_KEY_RE =
+	/^(?:(?:tailscale)?stableid|tailnet(?:domain|name)|customderpname|peer(?:dns|host)name|derphost)$/;
+
+const isStrictTailscaleJsonKey = (key: string): boolean =>
+	TS_ID_KEY_RE.test(normKey(key));
+
 const isIdentityKey = (key: string, policy: RedactionPolicy): boolean => {
 	const norm = normKey(key);
 	return (
 		norm === "hostname" ||
 		(policy.identityMode === "strict" &&
-			(norm === "displayname" || norm === "username"))
+			(norm === "displayname" ||
+				norm === "username" ||
+				TS_ID_KEY_RE.test(norm)))
 	);
 };
 

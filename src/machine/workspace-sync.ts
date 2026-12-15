@@ -77,6 +77,25 @@ import {
 	type WorkspaceScanOptions,
 } from "../runtime/workspace.ts";
 import { type MachineDiagnostics, responseTraceId } from "./diagnostics.ts";
+import {
+	createFetchMachineTransport,
+	createPooledMachineTransport,
+	type MachineTransport,
+	MachineTransportTimeoutError,
+} from "./transport.ts";
+
+const defaultWorkspaceTransport = createPooledMachineTransport();
+
+const resolveSyncTransport = (
+	transport: MachineTransport | undefined,
+	fetchImpl: typeof fetch | undefined,
+): MachineTransport => {
+	if (transport !== undefined) return transport;
+	if (fetchImpl !== undefined && fetchImpl !== fetch) {
+		return createFetchMachineTransport(fetchImpl);
+	}
+	return defaultWorkspaceTransport;
+};
 
 export type DeclaredMount = {
 	name: MountName;
@@ -128,6 +147,9 @@ export const classifyMachineSyncError = (
 			httpStatus: error.status,
 			...(parsedTrace.success ? { traceId: parsedTrace.data } : {}),
 		};
+	}
+	if (error instanceof MachineTransportTimeoutError) {
+		return { errorCode: "sync_timeout" };
 	}
 	if (error instanceof WorkspaceScanLimitError) {
 		return { errorCode: "scan_limit", httpStatus: 413 };
@@ -529,21 +551,22 @@ const fetchManifest = async ({
 	workspaceId,
 	traceId,
 	signal,
-	fetchImpl,
+	transport,
 }: {
 	serverUrl: string;
 	token: MachineToken;
 	workspaceId: WorkspaceId;
 	traceId: TraceId;
 	signal?: AbortSignal;
-	fetchImpl: typeof fetch;
+	transport: MachineTransport;
 }): Promise<WorkspaceManifest> => {
-	const response = await fetchImpl(
+	const response = await transport.fetch(
 		new URL(machinePaths.workspaceManifest(workspaceId), serverUrl),
 		{
 			method: "GET",
 			headers: machineHeaders(token, traceId),
 			redirect: "error",
+			requestClass: "sync-meta",
 			signal,
 		},
 	);
@@ -565,6 +588,7 @@ export const pullRemoteDesk = async ({
 	executionWs,
 	traceId,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -573,9 +597,11 @@ export const pullRemoteDesk = async ({
 	executionWs: ExecutionWorkspace;
 	traceId?: TraceId;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; downloaded: number }> => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	ensureExecutionWorkspace(executionWs);
 	assertSafeDirectory(executionWs.rootPath);
 	const manifest = await fetchManifest({
@@ -584,7 +610,7 @@ export const pullRemoteDesk = async ({
 		workspaceId,
 		traceId: activeTraceId,
 		signal,
-		fetchImpl,
+		transport: resolvedTransport,
 	});
 	const remoteEntries = manifest.files.filter((entry) =>
 		isSafeDeskPath(entry.path),
@@ -634,7 +660,7 @@ export const pullRemoteDesk = async ({
 			continue;
 		}
 		safeTargetPath(executionWs.rootPath, entry.path);
-		const response = await fetchImpl(
+		const response = await resolvedTransport.fetch(
 			new URL(
 				machinePaths.downloadWorkspaceBlob(workspaceId, entry.sha256),
 				serverUrl,
@@ -643,6 +669,7 @@ export const pullRemoteDesk = async ({
 				method: "GET",
 				headers: machineHeaders(token, activeTraceId),
 				redirect: "error",
+				requestClass: "blob-transfer",
 				signal,
 			},
 		);
@@ -716,6 +743,7 @@ export const pushRemoteDesk = async ({
 	scanOptions,
 	traceId,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -728,9 +756,11 @@ export const pushRemoteDesk = async ({
 	scanOptions?: WorkspaceScanOptions;
 	traceId?: TraceId;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<{ revision: number; uploaded: number }> => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	const hadLocalRoot = existsSync(executionWs.rootPath);
 	const previousSynced = hadLocalRoot
 		? readSyncedManifest(executionWs)
@@ -753,7 +783,7 @@ export const pushRemoteDesk = async ({
 		workspaceId,
 		traceId: activeTraceId,
 		signal,
-		fetchImpl,
+		transport: resolvedTransport,
 	});
 	if (remote.revision > 0) {
 		const localEntries =
@@ -836,7 +866,7 @@ export const pushRemoteDesk = async ({
 			throw new Error(`Workspace file "${file.path}" changed during push.`);
 		}
 		const bytes = snapshot.bytes;
-		const response = await fetchImpl(
+		const response = await resolvedTransport.fetch(
 			new URL(
 				machinePaths.uploadWorkspaceBlob(workspaceId, file.sha256),
 				serverUrl,
@@ -848,6 +878,7 @@ export const pushRemoteDesk = async ({
 				}),
 				body: Uint8Array.from(bytes),
 				redirect: "error",
+				requestClass: "blob-transfer",
 				signal,
 			},
 		);
@@ -864,7 +895,7 @@ export const pushRemoteDesk = async ({
 		uploaded += 1;
 	}
 
-	const commitRes = await fetchImpl(
+	const commitRes = await resolvedTransport.fetch(
 		new URL(machinePaths.commitWorkspaceManifest(workspaceId), serverUrl),
 		{
 			method: "POST",
@@ -880,6 +911,7 @@ export const pushRemoteDesk = async ({
 				files,
 			}),
 			redirect: "error",
+			requestClass: "sync-meta",
 			signal,
 		},
 	);
@@ -946,6 +978,7 @@ export const stageRoomArtifacts = async ({
 	executionWs,
 	traceId,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -955,9 +988,11 @@ export const stageRoomArtifacts = async ({
 	executionWs: ExecutionWorkspace;
 	traceId?: TraceId;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<{ staged: number; downloaded: number; removed: number }> => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	assertSafeDirectory(executionWs.rootPath);
 	assertSafeDirectory(executionWs.inboxPath);
 	const serverOrigin = new URL(serverUrl).origin;
@@ -1006,10 +1041,11 @@ export const stageRoomArtifacts = async ({
 			downloadTarget.origin === serverOrigin
 				? machineHeaders(token, activeTraceId)
 				: undefined;
-		const response = await fetchImpl(downloadTarget, {
+		const response = await resolvedTransport.fetch(downloadTarget, {
 			method: "GET",
 			...(headers === undefined ? {} : { headers }),
 			redirect: "error",
+			requestClass: "blob-transfer",
 			signal,
 		});
 		if (!response.ok) {
@@ -1046,6 +1082,7 @@ export const fetchLatestArtifacts = async ({
 	artifactIds,
 	traceId,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -1054,17 +1091,20 @@ export const fetchLatestArtifacts = async ({
 	artifactIds?: readonly ArtifactId[];
 	traceId?: TraceId;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<JobArtifactInput[]> => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	const url = new URL(machinePaths.workspaceArtifacts(workspaceId), serverUrl);
 	if (artifactIds !== undefined) {
 		url.searchParams.set("ids", artifactIds.join(","));
 	}
-	const response = await fetchImpl(url, {
+	const response = await resolvedTransport.fetch(url, {
 		method: "GET",
 		headers: machineHeaders(token, activeTraceId),
 		redirect: "error",
+		requestClass: "sync-meta",
 		signal,
 	});
 	if (!response.ok) {
@@ -1089,6 +1129,7 @@ export const publishOutboxArtifacts = async ({
 	executionWs,
 	traceId,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -1101,9 +1142,11 @@ export const publishOutboxArtifacts = async ({
 	executionWs: ExecutionWorkspace;
 	traceId?: TraceId;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<RoomArtifact[]> => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	const scannedOutbox = scanOutboxFilesChecked(executionWs.outboxPath);
 	if (scannedOutbox.truncated !== null) {
 		throw new WorkspaceScanLimitError(scannedOutbox.truncated);
@@ -1133,7 +1176,7 @@ export const publishOutboxArtifacts = async ({
 				.digest("hex");
 			idempotencyKeys?.set(keySlot, idempotencyKey);
 		}
-		const response = await fetchImpl(
+		const response = await resolvedTransport.fetch(
 			new URL(machinePaths.publishWorkspaceArtifact(workspaceId), serverUrl),
 			{
 				method: "POST",
@@ -1148,6 +1191,7 @@ export const publishOutboxArtifacts = async ({
 				}),
 				body: Uint8Array.from(before.bytes),
 				redirect: "error",
+				requestClass: "blob-transfer",
 				signal,
 			},
 		);
@@ -1180,7 +1224,7 @@ const completeSync = async ({
 	body,
 	traceId,
 	signal,
-	fetchImpl,
+	transport,
 }: {
 	serverUrl: string;
 	token: MachineToken;
@@ -1188,9 +1232,9 @@ const completeSync = async ({
 	body: CompleteWorkspaceSyncRequest;
 	traceId: TraceId;
 	signal?: AbortSignal;
-	fetchImpl: typeof fetch;
+	transport: MachineTransport;
 }) => {
-	const response = await fetchImpl(
+	const response = await transport.fetch(
 		new URL(machinePaths.completeWorkspaceSync(task.syncId), serverUrl),
 		{
 			method: "POST",
@@ -1199,6 +1243,7 @@ const completeSync = async ({
 			}),
 			body: JSON.stringify(body),
 			redirect: "error",
+			requestClass: "sync-meta",
 			signal,
 		},
 	);
@@ -1221,6 +1266,7 @@ export const executeSyncTask = async ({
 	traceId,
 	diagnostics,
 	signal,
+	transport,
 	fetch: fetchImpl = fetch,
 }: {
 	serverUrl: string;
@@ -1231,11 +1277,13 @@ export const executeSyncTask = async ({
 	traceId?: TraceId;
 	diagnostics?: MachineDiagnostics;
 	signal?: AbortSignal;
+	transport?: MachineTransport;
 	fetch?: typeof fetch;
 }): Promise<
 	{ ok: true; remoteRevision?: number } | { ok: false; error: string }
 > => {
 	const activeTraceId = traceId ?? newId.trace();
+	const resolvedTransport = resolveSyncTransport(transport, fetchImpl);
 	try {
 		const resolved = resolveExecutionWorkspace({
 			workspaceId: task.workspaceId,
@@ -1266,7 +1314,7 @@ export const executeSyncTask = async ({
 					executionWs,
 					traceId: activeTraceId,
 					signal,
-					fetch: fetchImpl,
+					transport: resolvedTransport,
 				});
 				remoteRevision = pulled.revision;
 			}
@@ -1278,7 +1326,7 @@ export const executeSyncTask = async ({
 							workspaceId: task.workspaceId,
 							traceId: activeTraceId,
 							signal,
-							fetch: fetchImpl,
+							transport: resolvedTransport,
 						})
 					: task.artifacts;
 			await stageRoomArtifacts({
@@ -1289,7 +1337,7 @@ export const executeSyncTask = async ({
 				executionWs,
 				traceId: activeTraceId,
 				signal,
-				fetch: fetchImpl,
+				transport: resolvedTransport,
 			});
 		}
 
@@ -1302,7 +1350,7 @@ export const executeSyncTask = async ({
 				executionWs,
 				traceId: activeTraceId,
 				signal,
-				fetch: fetchImpl,
+				transport: resolvedTransport,
 			});
 			if (task.backing.kind === "remote-desk") {
 				const pushed = await pushRemoteDesk({
@@ -1313,7 +1361,7 @@ export const executeSyncTask = async ({
 					expectedRevision: remoteRevision ?? task.remoteRevision,
 					traceId: activeTraceId,
 					signal,
-					fetch: fetchImpl,
+					transport: resolvedTransport,
 				});
 				remoteRevision = pushed.revision;
 			}
@@ -1329,7 +1377,7 @@ export const executeSyncTask = async ({
 			},
 			traceId: activeTraceId,
 			signal,
-			fetchImpl,
+			transport: resolvedTransport,
 		});
 		diagnostics?.recordWorkspaceSync({
 			workspaceId: task.workspaceId,
@@ -1364,7 +1412,7 @@ export const executeSyncTask = async ({
 				body: { ok: false, error: message },
 				traceId: resolvedTraceId,
 				signal,
-				fetchImpl,
+				transport: resolvedTransport,
 			}).catch(() => {});
 		}
 		return { ok: false, error: message };

@@ -102,15 +102,22 @@ const servedMode = ServerMode.default("shared");
 // Since web contract 1.13.0: whether anyone may sign up and start an org
 // (PUPA_ORG_SIGNUP=open). Older servers never take sign-ups.
 const orgSignup = z.boolean().default(false);
+const remoteMachines = z.boolean().optional();
 
 export const Session = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
-	z.object({ state: z.literal("anonymous"), mode: servedMode, orgSignup }),
+	z.object({
+		state: z.literal("anonymous"),
+		mode: servedMode,
+		orgSignup,
+		remoteMachines,
+	}),
 	z.object({
 		state: z.literal("signed-in"),
 		user: User,
 		mode: servedMode,
 		orgSignup,
+		remoteMachines,
 	}),
 ]);
 export type Session = z.infer<typeof Session>;
@@ -548,12 +555,35 @@ export const MachinePrograms = z.object({
 });
 export type MachinePrograms = z.infer<typeof MachinePrograms>;
 
+export const TailscaleBindingMode = z.enum(["off", "tofu", "manual"]);
+export type TailscaleBindingMode = z.infer<typeof TailscaleBindingMode>;
+
+const tailscaleNodeField = z.string().trim().min(1).max(128).nullable();
+
+export const MachineTailscaleBinding = z.object({
+	mode: TailscaleBindingMode,
+	stableId: tailscaleNodeField,
+	nodeKey: tailscaleNodeField,
+	boundAt: z.iso.datetime().nullable(),
+});
+export type MachineTailscaleBinding = z.infer<typeof MachineTailscaleBinding>;
+
+export const UpdateMachineTailscaleBindingRequest = z.object({
+	mode: TailscaleBindingMode,
+	stableId: tailscaleNodeField.optional(),
+	nodeKey: tailscaleNodeField.optional(),
+});
+export type UpdateMachineTailscaleBindingRequest = z.infer<
+	typeof UpdateMachineTailscaleBindingRequest
+>;
+
 export const Machine = z.object({
 	id: MachineId,
 	name: z.string().min(1).max(60),
 	online: z.boolean(),
 	programs: MachinePrograms,
 	mounts: z.array(MachineMount).default([]),
+	tailscaleBinding: MachineTailscaleBinding.optional(),
 	createdAt: z.iso.datetime(),
 });
 export type Machine = z.infer<typeof Machine>;
@@ -854,6 +884,14 @@ export const webApi = {
 		access: "session",
 		params: z.object({ id: MachineId }),
 	}),
+	updateMachineTailscaleBinding: route({
+		method: "POST",
+		pattern: "/api/machines/:id/tailscale-binding",
+		access: "session",
+		params: z.object({ id: MachineId }),
+		body: UpdateMachineTailscaleBindingRequest,
+		reply: Machine,
+	}),
 	desktopReconnect: route({
 		method: "GET",
 		pattern: "/api/desktop/reconnect",
@@ -996,6 +1034,8 @@ export const paths = {
 		pathOf(webApi.signupWithInvite, { token }),
 	machines: pathOf(webApi.machines),
 	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
+	machineTailscaleBinding: (id: MachineId) =>
+		pathOf(webApi.updateMachineTailscaleBinding, { id }),
 	desktopReconnect: pathOf(webApi.desktopReconnect),
 	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
 	orgs: pathOf(webApi.orgs),
