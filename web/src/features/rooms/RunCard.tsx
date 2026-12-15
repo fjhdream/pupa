@@ -15,6 +15,7 @@ import {
 	CheckIcon,
 	ChevronIcon,
 	CrossIcon,
+	DotIcon,
 	EyeIcon,
 	RefreshIcon,
 	RepeatIcon,
@@ -22,8 +23,10 @@ import {
 	StopIcon,
 } from "../../icons.tsx";
 import { failureSentence } from "../../labels.ts";
+import { pollWhileVisible } from "../../visibility.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
+import { useStepPage } from "./message-pages.ts";
 import {
 	conclusionPlacement,
 	followedUp,
@@ -67,9 +70,7 @@ const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!ticking) return;
-		setNow(Date.now());
-		const timer = setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
+		return pollWhileVisible(() => setNow(Date.now()), 1000);
 	}, [ticking]);
 	return now;
 };
@@ -84,7 +85,7 @@ const toolStateLabel = {
 const ToolStateIcon = ({ state }: { state: ToolState }) => {
 	switch (state) {
 		case "running":
-			return <Spinner />;
+			return <DotIcon />;
 		case "succeeded":
 			return <CheckIcon />;
 		case "failed":
@@ -111,9 +112,14 @@ const Step = ({ step }: { step: StepView }) => {
 				<li className="step" data-kind="tool" data-state={step.state}>
 					<span className="step-icon" title={toolStateLabel[step.state]}>
 						<ToolStateIcon state={step.state} />
-						<span className="sr-only">{toolStateLabel[step.state]}</span>
+						{step.state !== "running" && (
+							<span className="sr-only">{toolStateLabel[step.state]}</span>
+						)}
 					</span>
 					<span className="step-tool">{step.tool}</span>
+					{step.state === "running" && (
+						<span className="step-progress">{toolStateLabel[step.state]}</span>
+					)}
 					<span className="step-summary" title={step.summary}>
 						{step.summary}
 					</span>
@@ -126,15 +132,64 @@ const Step = ({ step }: { step: StepView }) => {
 	}
 };
 
-const StatusIcon = ({ state }: { state: RunState }) => {
+const PagedStep = ({
+	run,
+	step,
+	seq,
+}: {
+	run: Run;
+	step: StepView;
+	seq: number;
+}) => {
+	const { value, retry } = useStepPage(seq);
+	if (value === undefined)
+		return (
+			<li className="step">
+				<span role="status">正在加载步骤…</span>
+			</li>
+		);
+	if (value?.runId === run.id) {
+		const loaded = value.step;
+		if (step.kind === "note" && loaded.kind === "note")
+			return <Step step={{ ...step, text: loaded.text }} />;
+		const source = run.steps[step.key];
+		if (
+			step.kind === "tool" &&
+			source?.kind === "tool" &&
+			loaded.kind === "tool" &&
+			source.callId === loaded.callId &&
+			step.tool === loaded.tool
+		)
+			return <Step step={{ ...step, summary: loaded.summary }} />;
+	}
+	return (
+		<li className="step">
+			<button type="button" className="link-button" onClick={retry}>
+				步骤加载失败，重试
+			</button>
+		</li>
+	);
+};
+
+const StatusIcon = ({
+	state,
+	animate = false,
+}: {
+	state: RunState;
+	animate?: boolean;
+}) => {
 	switch (state) {
 		case "queued":
 		case "waiting":
-			return <span className="pulse" aria-hidden="true" />;
+			return animate ? (
+				<span className="pulse" aria-hidden="true" />
+			) : (
+				<DotIcon />
+			);
 		case "running":
 		case "recovering":
 		case "resumed":
-			return <Spinner />;
+			return animate ? <Spinner /> : <DotIcon />;
 		case "succeeded":
 			return <CheckIcon />;
 		case "failed":
@@ -565,9 +620,21 @@ const RunRow = memo(
 					)}
 				{visibleSteps.length > 0 && (
 					<ol id={stepsId} className="steps">
-						{visibleSteps.map((step) => (
-							<Step key={step.key} step={step} />
-						))}
+						{visibleSteps.map((step) => {
+							const source = run.steps[step.key];
+							return source &&
+								"pageSeq" in source &&
+								typeof source.pageSeq === "number" ? (
+								<PagedStep
+									key={step.key}
+									run={run}
+									step={step}
+									seq={source.pageSeq}
+								/>
+							) : (
+								<Step key={step.key} step={step} />
+							);
+						})}
 					</ol>
 				)}
 				{state === "running" && steps.length > latestStepCount && (
@@ -582,7 +649,12 @@ const RunRow = memo(
 					</button>
 				)}
 				{nestOutcome && reply !== null && (
-					<MessageRow item={reply} memberById={memberById} continued={false} />
+					<MessageRow
+						message={reply.message}
+						at={reply.at}
+						memberById={memberById}
+						continued={false}
+					/>
 				)}
 			</section>
 		);
@@ -609,7 +681,8 @@ const RunConclusionView = ({
 		case "reply":
 			return (
 				<MessageRow
-					item={conclusion.message}
+					message={conclusion.message.message}
+					at={conclusion.message.at}
 					memberById={memberById}
 					continued={false}
 				/>
@@ -650,13 +723,17 @@ export const RunGroup = memo(
 		const plain = runs.map((row) => row.run);
 		const active = groupIsActive(plain);
 		const [override, setOverride] = useState<boolean | null>(null);
-		const expanded = groupExpanded(
-			active,
-			groupHasFailedSteps(plain),
-			override,
-		);
+		const hasFailedSteps = groupHasFailedSteps(plain);
+		const expanded = groupExpanded(active, hasFailedSteps, override);
 		const summary = groupSummary(plain);
 		const appearance = groupAppearance(plain);
+		const compact =
+			runs.length === 1 && !hasFailedSteps && appearance.state === "succeeded";
+		const title = compact
+			? expanded
+				? "收起执行记录"
+				: groupSummary(plain, true)
+			: summary;
 		const outside = conclusionPlacement(active) === "before-summary";
 		const rowsId = useId();
 		const agentName = (row: GroupedRun) =>
@@ -683,6 +760,7 @@ export const RunGroup = memo(
 				<section
 					className="run"
 					data-state={appearance.state}
+					data-override={override ?? undefined}
 					data-expanded={expanded}
 					data-has-conclusion={conclusions.length > 0}
 					aria-label={summary}
@@ -691,14 +769,15 @@ export const RunGroup = memo(
 						<button
 							type="button"
 							className="run-toggle"
+							aria-label={compact ? `1 个 Agent · ${title}` : summary}
 							aria-expanded={expanded}
 							aria-controls={rowsId}
 							onClick={() => setOverride(!expanded)}
 						>
 							<span className="run-icon">
-								<StatusIcon state={appearance.icon} />
+								<StatusIcon state={appearance.icon} animate />
 							</span>
-							<span className="run-title">{summary}</span>
+							<span className="run-title">{title}</span>
 							<span className="run-chevron">
 								<ChevronIcon />
 							</span>

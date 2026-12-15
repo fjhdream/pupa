@@ -1,7 +1,8 @@
-import type {
-	ContextPatch,
-	ListField,
-	SharedContext,
+import {
+	type ContextPatch,
+	emptyContext,
+	type ListField,
+	type SharedContext,
 } from "@pupa/contract/context.ts";
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import { PatchContextRequest } from "@pupa/contract/web-api.ts";
@@ -14,6 +15,7 @@ import {
 	useState,
 } from "react";
 import { api, errorText } from "../../api.ts";
+import { usePanelEscape } from "../../Dialog.tsx";
 import {
 	BanIcon,
 	ChatIcon,
@@ -55,30 +57,26 @@ const conflicted =
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const safariCompositionKeyCode = 229;
-
-const isComposingKey = (event: KeyboardEvent) =>
-	event.isComposing || event.keyCode === safariCompositionKeyCode;
-
 export const ContextCard = ({
+	loaded,
 	deliveryId,
 	context,
+	open,
+	setOpen,
 }: {
 	deliveryId: DeliveryId;
+	loaded: boolean;
 	context: SharedContext;
+	open: boolean;
+	setOpen: (value: boolean) => void;
 }) => {
-	const [open, setOpen] = useState(false);
 	const [editor, setEditor] = useState<Editor>({ kind: "closed" });
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const rows = useRef(0);
 	const toggleRef = useRef<HTMLButtonElement>(null);
 	const focusFieldRef = useRef<HTMLTextAreaElement>(null);
-	const editorKind = useRef(editor.kind);
-	const savingRef = useRef(saving);
 	const panelId = useId();
-	editorKind.current = editor.kind;
-	savingRef.current = saving;
 	const nextRow = (value = ""): Row => {
 		rows.current += 1;
 		return { id: `row-${rows.current}`, value };
@@ -86,8 +84,17 @@ export const ContextCard = ({
 
 	const preview = oneLine(context.focus);
 	const written = preview !== "";
+	// Creation and the opening step can arrive in separate frames. A legacy
+	// delivery may have no patch at all. Only auto-edit a known empty step.
+	const quickEdit = context !== emptyContext && !written;
 	const sections = agreementSections(context);
-	const actionLabel = open ? "收起" : written ? "完整约定" : "写一下";
+	const actionLabel = !loaded
+		? "正在加载共享约定"
+		: open
+			? "收起"
+			: quickEdit
+				? "写一下"
+				: "完整约定";
 	const actionTitle = !open && written ? `完整约定 · ${preview}` : actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
@@ -112,7 +119,11 @@ export const ContextCard = ({
 
 	const openPanel = () => {
 		setError(null);
-		if (preview === "") {
+		if (editor.kind !== "closed") {
+			setOpen(true);
+			return;
+		}
+		if (quickEdit) {
 			setEditor({
 				kind: "focus",
 				value: context.focus,
@@ -128,32 +139,11 @@ export const ContextCard = ({
 		if (open && editor.kind === "focus") focusFieldRef.current?.focus();
 	}, [open, editor.kind]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (isComposingKey(event)) return;
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (savingRef.current) return;
-			if (
-				document.querySelector("dialog[open], :popover-open, .member-rail") !==
-				null
-			) {
-				return;
-			}
-			event.preventDefault();
-			if (editorKind.current !== "closed") {
-				setEditor({ kind: "closed" });
-				setError(null);
-				toggleRef.current?.focus();
-				return;
-			}
-			setOpen(false);
-			setError(null);
-			toggleRef.current?.focus();
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [open]);
+	usePanelEscape(open && !saving, "agreement", () => {
+		if (editor.kind === "closed") setOpen(false);
+		closeEditor();
+		toggleRef.current?.focus();
+	});
 
 	const save = async (
 		patches: ContextPatch[],
@@ -248,11 +238,11 @@ export const ContextCard = ({
 			<div className="context-compact" data-busy={saving ? "true" : "false"}>
 				<span className="context-compact-label">共享约定</span>
 				<span
-					className="context-compact-text"
+					className="context-compact-text sr-only"
 					data-empty={written ? "false" : "true"}
 					aria-live="polite"
 				>
-					{written ? preview : "还没写眼前这一步"}
+					{!loaded ? "" : written ? preview : "还没写眼前这一步"}
 				</span>
 				<button
 					ref={toggleRef}
@@ -261,7 +251,7 @@ export const ContextCard = ({
 					aria-expanded={open}
 					aria-controls={open ? panelId : undefined}
 					aria-label={actionLabel}
-					disabled={saving}
+					disabled={!loaded || saving}
 					title={actionTitle}
 					onClick={() => {
 						if (saving) return;
@@ -271,10 +261,10 @@ export const ContextCard = ({
 				>
 					{open ? (
 						<ChevronIcon className="icon-up" />
-					) : written ? (
-						<DocumentIcon />
-					) : (
+					) : quickEdit ? (
 						<PencilIcon />
+					) : (
+						<DocumentIcon />
 					)}
 				</button>
 			</div>

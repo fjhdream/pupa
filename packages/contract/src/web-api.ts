@@ -6,8 +6,11 @@ import {
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
+	EventEnvelope,
 	Handle,
+	Message,
 	ProblemField,
+	RunStep,
 	runnerOrder,
 	TimelineEvent,
 } from "./events.ts";
@@ -143,6 +146,7 @@ export const Delivery = z.object({
 	createdAt: z.iso.datetime(),
 	// Every delivery belongs to one org.
 	orgId: OrgId.optional(),
+	reviewStatus: z.enum(["working", "review", "final"]).optional(),
 });
 export type Delivery = z.infer<typeof Delivery>;
 
@@ -290,6 +294,43 @@ export const PostMessageRequest = z
 		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
 	);
 export type PostMessageRequest = z.infer<typeof PostMessageRequest>;
+// Since web 2.3, events?history=paged starts with a named history event
+// carrying the latest sequence. Older message bodies are read by event range.
+export const messagePageSize = 64;
+export const MessageReference = EventEnvelope.extend({
+	kind: z.literal("message.ref"),
+	id: MessageId,
+	authorId: MemberId,
+});
+export type MessageReference = z.infer<typeof MessageReference>;
+export const MessagePage = z.object({
+	messages: z
+		.array(z.object({ seq: EventEnvelope.shape.seq, message: Message }))
+		.max(messagePageSize),
+});
+export type MessagePage = z.infer<typeof MessagePage>;
+
+// With history=paged&steps=paged, keep tool identity for pairing and fetch
+// the full text only when the step is shown.
+export const StepReference = EventEnvelope.extend({
+	kind: z.literal("step.ref"),
+	runId: RunId,
+	batch: z.int().nonnegative().optional(),
+	step: z.discriminatedUnion("kind", [
+		z.object({ kind: z.literal("note") }),
+		z.object({ kind: z.literal("tool"), callId: z.string(), tool: z.string() }),
+	]),
+});
+export type StepReference = z.infer<typeof StepReference>;
+export const StepPage = z.object({
+	steps: z
+		.array(
+			z.object({ seq: EventEnvelope.shape.seq, runId: RunId, step: RunStep }),
+		)
+		.max(messagePageSize),
+});
+export type StepPage = z.infer<typeof StepPage>;
+
 export const PostMessageResponse = z.object({ messageId: MessageId });
 export const UploadedImage = z.object({ image: MessageImage });
 export type UploadedImage = z.infer<typeof UploadedImage>;
@@ -298,6 +339,7 @@ export const UploadedArtifact = z.object({ artifact: RoomArtifact });
 export type UploadedArtifact = z.infer<typeof UploadedArtifact>;
 
 export const AcceptArtifactRequest = z.object({
+	expectedAcceptedArtifactId: ArtifactId.nullable().optional(),
 	note: z.string().trim().max(400).optional(),
 });
 export type AcceptArtifactRequest = z.infer<typeof AcceptArtifactRequest>;
@@ -612,6 +654,20 @@ export const webApi = {
 		params: inDelivery,
 		reply: AgentReadinessList,
 	}),
+	stepPage: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/steps",
+		access: "session",
+		params: inDelivery,
+		reply: StepPage,
+	}),
+	messagePage: route({
+		method: "GET",
+		pattern: "/api/deliveries/:id/messages",
+		access: "session",
+		params: inDelivery,
+		reply: MessagePage,
+	}),
 	postMessage: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/messages",
@@ -871,6 +927,8 @@ export const paths = {
 	deliveries: pathOf(webApi.deliveries),
 	events: (id: DeliveryId) => pathOf(webApi.events, { id }),
 	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
+	stepPage: (id: DeliveryId) => pathOf(webApi.stepPage, { id }),
+	messagePage: (id: DeliveryId) => pathOf(webApi.messagePage, { id }),
 	messages: (id: DeliveryId) => pathOf(webApi.postMessage, { id }),
 	uploadImage: (id: DeliveryId) => pathOf(webApi.uploadImage, { id }),
 	createImageUpload: (id: DeliveryId) =>

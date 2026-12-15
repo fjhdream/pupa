@@ -27,6 +27,7 @@ import {
 } from "../../packages/contract/src/version.ts";
 import {
 	MachineList,
+	PostMessageResponse,
 	paths,
 	Session,
 } from "../../packages/contract/src/web-api.ts";
@@ -39,6 +40,7 @@ import {
 	createTestDatabase,
 	stopTestPostgres,
 } from "../../src/server/test-postgres.ts";
+import { buildDesktop } from "../desktop-payload.ts";
 import {
 	DEFAULT_TRACE_CATEGORIES,
 	readCdpPerfCounters,
@@ -151,11 +153,6 @@ const MACHINE_READY_TIMEOUT_MS = 20_000;
 const ROOM_READY_TIMEOUT_MS = 45_000;
 const APP_METRICS_SAMPLE_MS = 250;
 
-const benchDesktopEntry = join(
-	repoRoot,
-	"scripts/pupa-ctl/bench-desktop-entry.ts",
-);
-const realDesktopEntry = join(repoRoot, "src/desktop/main.ts");
 const benchServerEntry = join(
 	repoRoot,
 	"scripts/pupa-ctl/bench-server-entry.ts",
@@ -537,6 +534,7 @@ const waitForHttpPage = async (
 };
 
 const prepareRemoteColdProfileTemplate = async (options: {
+	entryScript: string;
 	serverUrl: string;
 	sessionToken: string;
 }): Promise<string> => {
@@ -548,7 +546,7 @@ const prepareRemoteColdProfileTemplate = async (options: {
 		serverUrl: options.serverUrl,
 	});
 	const app = await _electron.launch({
-		args: [benchDesktopEntry, `--user-data-dir=${templateDir}`],
+		args: [options.entryScript, `--user-data-dir=${templateDir}`],
 		cwd: repoRoot,
 		colorScheme: null,
 		env: buildCleanEnv({ shellEnvProbe: false }),
@@ -597,8 +595,15 @@ const readAppMetrics = async (
 	);
 };
 
-const readRunDomStats = async (page: Page): Promise<RunDomStats> => {
-	return await page.evaluate(() => {
+const readRunDomStats = async (
+	page: Page,
+	messageId: string,
+): Promise<RunDomStats> => {
+	return await page.evaluate((id) => {
+		const group = document.querySelector(
+			`[data-trigger-id="${CSS.escape(id)}"]`,
+		);
+
 		let succeededRuns = 0;
 		let failedRuns = 0;
 		let cancelledRuns = 0;
@@ -611,7 +616,7 @@ const readRunDomStats = async (page: Page): Promise<RunDomStats> => {
 			"resumed",
 		]);
 
-		for (const el of document.querySelectorAll("section.run")) {
+		for (const el of group?.querySelectorAll("section.run") ?? []) {
 			const state = el.getAttribute("data-state") ?? "";
 			const label =
 				el.getAttribute("aria-label") ??
@@ -640,9 +645,9 @@ const readRunDomStats = async (page: Page): Promise<RunDomStats> => {
 			}
 		}
 
-		const agentReplies = document.querySelectorAll(
-			'article.message[data-author="agent"]',
-		).length;
+		const agentReplies =
+			group?.querySelectorAll('article.message[data-author="agent"]').length ??
+			0;
 		return {
 			succeededRuns,
 			failedRuns,
@@ -650,7 +655,7 @@ const readRunDomStats = async (page: Page): Promise<RunDomStats> => {
 			activeGroups,
 			agentReplies,
 		};
-	});
+	}, messageId);
 };
 
 const nudgeTimelineScroll = async (page: Page, tick: number): Promise<void> => {
@@ -763,15 +768,17 @@ const waitForReadyLocalMachineId = async (
 
 const waitForRoomTimeline = async (
 	page: Page,
-	minMessages: number,
+	expectedSeq: number,
 	timeoutMs = ROOM_READY_TIMEOUT_MS,
 ): Promise<void> => {
 	await page.waitForFunction(
 		(expected) => {
-			if (document.querySelector(".timeline") === null) return false;
-			if (document.querySelectorAll("article.message").length < expected) {
+			const timeline = document.querySelector<HTMLElement>(".timeline");
+			if (
+				!timeline?.querySelector("article.message") ||
+				!(Number(timeline.dataset.lastSeq) >= expected)
+			)
 				return false;
-			}
 			const perf = (
 				window as unknown as {
 					__pupaPerf?: { snapshot?: () => { marks?: Record<string, number> } };
@@ -780,7 +787,7 @@ const waitForRoomTimeline = async (
 			const marks = perf?.snapshot?.()?.marks;
 			return marks === undefined || marks["pupa:room-rendered"] !== undefined;
 		},
-		minMessages,
+		expectedSeq,
 		{ timeout: timeoutMs },
 	);
 	await page.evaluate(
@@ -796,7 +803,7 @@ const runColdScenario = async (options: {
 	profile: FixtureProfile;
 	electronBin: string;
 	shellEnvProbe: boolean;
-	realMainEntry: boolean;
+	entryScript: string;
 	remoteTemplateDir?: string;
 }): Promise<{
 	metrics: Record<string, number>;
@@ -831,9 +838,7 @@ const runColdScenario = async (options: {
 			);
 		}
 
-		const entryScript = options.realMainEntry
-			? realDesktopEntry
-			: benchDesktopEntry;
+		const entryScript = options.entryScript;
 		const spawnEpochMs = Date.now();
 		const env = buildCleanEnv({
 			shellEnvProbe: options.shellEnvProbe,
@@ -943,7 +948,6 @@ const runSingleStreamPass = async (options: {
 	sampledAppMetrics: ProcessMetricSnapshot[][];
 	afterAppMetrics: ProcessMetricSnapshot[];
 }> => {
-	const beforeStats = await readRunDomStats(options.page);
 	const beforeAppMetrics = options.sampleMetrics
 		? await readAppMetrics(options.app)
 		: [];
@@ -972,25 +976,25 @@ const runSingleStreamPass = async (options: {
 		expectedStepsMs * 6 + options.profile.concurrentAgents * 10_000,
 	);
 	const deadline = Date.now() + streamTimeoutMs;
-	const targetSucceeded = beforeStats.succeededRuns + options.handles.length;
-	const targetReplies = beforeStats.agentReplies + options.handles.length;
+	const { messageId } = PostMessageResponse.parse(postRes.data);
+	const expected = options.handles.length;
 	let tick = 0;
 
 	while (Date.now() < deadline) {
-		const stats = await readRunDomStats(options.page);
-		if (stats.failedRuns > beforeStats.failedRuns) {
+		const stats = await readRunDomStats(options.page, messageId);
+		if (stats.failedRuns > 0) {
 			throw new Error(
-				`Streaming run failed during ${options.roundLabel} (failed=${stats.failedRuns - beforeStats.failedRuns}).`,
+				`Streaming run failed during ${options.roundLabel} (failed=${stats.failedRuns}).`,
 			);
 		}
-		if (stats.cancelledRuns > beforeStats.cancelledRuns) {
+		if (stats.cancelledRuns > 0) {
 			throw new Error(
-				`Streaming run cancelled during ${options.roundLabel} (cancelled=${stats.cancelledRuns - beforeStats.cancelledRuns}).`,
+				`Streaming run cancelled during ${options.roundLabel} (cancelled=${stats.cancelledRuns}).`,
 			);
 		}
 		if (
-			stats.succeededRuns >= targetSucceeded &&
-			stats.agentReplies >= targetReplies &&
+			stats.succeededRuns >= expected &&
+			stats.agentReplies >= expected &&
 			stats.activeGroups === 0
 		) {
 			const streamTotalMs = performance.now() - t0;
@@ -1013,13 +1017,14 @@ const runSingleStreamPass = async (options: {
 		await delay(APP_METRICS_SAMPLE_MS);
 	}
 
-	const finalStats = await readRunDomStats(options.page);
+	const finalStats = await readRunDomStats(options.page, messageId);
 	throw new Error(
-		`Timed out waiting for ${options.handles.length} streaming runs (${streamTimeoutMs}ms). succeeded=${finalStats.succeededRuns}/${targetSucceeded} replies=${finalStats.agentReplies}/${targetReplies} activeGroups=${finalStats.activeGroups}`,
+		`Timed out waiting for ${options.handles.length} streaming runs (${streamTimeoutMs}ms). succeeded=${finalStats.succeededRuns}/${expected} replies=${finalStats.agentReplies}/${expected} activeGroups=${finalStats.activeGroups}`,
 	);
 };
 
 const runStreamScenario = async (options: {
+	entryScript: string;
 	mode: DesktopBenchMode;
 	profile: FixtureProfile;
 	webRoot: string;
@@ -1082,7 +1087,7 @@ const runStreamScenario = async (options: {
 		});
 
 		app = await _electron.launch({
-			args: [benchDesktopEntry, `--user-data-dir=${profileDir}`],
+			args: [options.entryScript, `--user-data-dir=${profileDir}`],
 			cwd: repoRoot,
 			colorScheme: null,
 			env,
@@ -1158,8 +1163,8 @@ const runStreamScenario = async (options: {
 
 		await waitForRoomTimeline(
 			page,
-			options.profile.messagesPerRoom,
-			ROOM_READY_TIMEOUT_MS,
+			dataset.eventCountPerRoom +
+				(options.mode === "local" ? activeHandles.length : 0),
 		);
 
 		cdp = await page.context().newCDPSession(page);
@@ -1458,7 +1463,14 @@ export const runDesktopBench = async (
 	let sawStreamProdCheck = false;
 	let prodBuildVerified = true;
 
+	const buildDir = mkdtempSync(join(tmpdir(), "pupa-bench-build-"));
 	try {
+		buildDesktop(buildDir, "scripts/pupa-ctl/bench-desktop-entry.ts");
+		const benchDesktopEntry = join(
+			buildDir,
+			"scripts/pupa-ctl/bench-desktop-entry.js",
+		);
+		const realDesktopEntry = join(buildDir, "src/desktop/main.js");
 		if (modes.includes("remote") && scenarios.includes("cold")) {
 			progress(
 				"desktop.remote.cold: preparing remote server and cookie template",
@@ -1474,6 +1486,7 @@ export const runDesktopBench = async (
 				profile,
 			});
 			remoteColdTemplateDir = await prepareRemoteColdProfileTemplate({
+				entryScript: benchDesktopEntry,
 				serverUrl: remoteColdServer.url,
 				sessionToken: coldDataset.sessionToken,
 			});
@@ -1504,7 +1517,7 @@ export const runDesktopBench = async (
 							profile,
 							electronBin,
 							shellEnvProbe,
-							realMainEntry,
+							entryScript: realMainEntry ? realDesktopEntry : benchDesktopEntry,
 							remoteTemplateDir:
 								mode === "remote" ? remoteColdTemplateDir : undefined,
 						});
@@ -1527,6 +1540,7 @@ export const runDesktopBench = async (
 					progress(`desktop.${mode}.stream (${roundLabel})`);
 					try {
 						const stream = await runStreamScenario({
+							entryScript: benchDesktopEntry,
 							mode,
 							profile,
 							webRoot,
@@ -1583,6 +1597,7 @@ export const runDesktopBench = async (
 			}
 		}
 	} finally {
+		safeRmDir(buildDir);
 		if (remoteColdServer !== undefined) {
 			await remoteColdServer.stop();
 		}

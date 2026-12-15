@@ -62,6 +62,7 @@ import {
 	type ExecutionWorkspace,
 	ensureExecutionWorkspace,
 	executionWorkspace,
+	hashWorkspaceFile,
 	type LocalWorkspaceFile,
 	materializeWorkspaceFile,
 	readWorkspaceFileSnapshot,
@@ -988,13 +989,13 @@ export const stageRoomArtifacts = async ({
 
 	for (const { artifact, stagePath } of stagedPlan) {
 		safeTargetPath(executionWs.inboxPath, stagePath);
-		const existingSnapshot = readWorkspaceFileSnapshot({
+		const existingHash = hashWorkspaceFile({
 			boundaryRoot: executionWs.rootPath,
 			targetRoot: executionWs.inboxPath,
 			relPath: stagePath,
 			maxBytes: artifactLimits.maxBytes,
 		});
-		if (existingSnapshot?.sha256 === artifact.sha256) continue;
+		if (existingHash === artifact.sha256) continue;
 		const downloadTarget = new URL(
 			artifact.downloadUrl ??
 				machinePaths.downloadWorkspaceArtifact(workspaceId, artifact.id),

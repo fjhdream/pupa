@@ -72,7 +72,7 @@
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](how-to.md#让其他电脑访问)。
 
-`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](how-to.md#本地模式单独运行)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、`PUPA_ORG_SIGNUP`、任何 `PUPA_S3_*` 变量或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过选择、环境里也没有 `DATABASE_URL`、数据目录里也没有 `pupa.sqlite` 时，第一次打开并排显示「本地」和「联网」，点一下就进入。「本地」留在本机。「联网」打开 `https://pupa.neosober.tech`。选择会记下来。关掉窗口而没有选择时，这一次用这台电脑，下次还会再问。已经有 `pupa.sqlite` 但没有保存过选择时，直接用这台电脑。「连接到服务」在没有保存过地址时直接打开 `https://pupa.neosober.tech`，不再询问。「更改服务地址」在没有正在切换数据、也没有打开地址框时会打开地址框。正在切换或地址框还开着时，再点不会生效。输入框先填已保存的地址，没有保存过时填 `https://pupa.neosober.tech`。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
+`pnpm local` 和桌面应用的「只用这台电脑」以[本地模式](how-to.md#本地模式单独运行)运行。本地模式把数据存在数据目录里的 `pupa.sqlite`，所以不要 `DATABASE_URL`。设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、`PUPA_ORG_SIGNUP`、任何 `PUPA_S3_*` 变量或不是本机地址的 `PUPA_HOST` 时，`pnpm local` 拒绝启动。值为空的变量算没有设。桌面应用不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过选择、环境里也没有 `DATABASE_URL`、数据目录里也没有 `pupa.sqlite` 时，第一次打开并排显示「本地」和「联网」，点一下就进入。「本地」留在本机。「联网」连接 `https://pupa.neosober.tech` 的 API。选择会记下来。关掉窗口而没有选择时，这一次用这台电脑，下次还会再问。已经有 `pupa.sqlite` 但没有保存过选择时，直接用这台电脑。「连接到服务」在没有保存过地址时直接连接 `https://pupa.neosober.tech`，不再询问。「更改服务地址」在没有正在切换数据、也没有打开地址框时会打开地址框。正在切换或地址框还开着时，再点不会生效。输入框先填已保存的地址，没有保存过时填 `https://pupa.neosober.tech`。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)。文件里如果还记着以前的「已有的数据库」，下次打开会要求填写服务地址。里面如果还有服务地址，输入框会预先填上。没有保存过选择但环境里还有非空的 `DATABASE_URL` 时也一样。取消则改用这台电脑，并记住这个选择。
 
 ## 限制
 
@@ -162,10 +162,10 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 
 `pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
 
-页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：页面显示「Pupa 已经更新」和「刷新页面」按钮，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。e2e 里用 Playwright 的 `request` 直接发的请求不带版本号，按 `1.0.0` 算。所以抬高 `oldestMajor.web` 的那个 PR 里 e2e 会失败，到时候给它们一起加上。
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：浏览器显示「Pupa 已经更新」和「刷新页面」按钮，联网桌面版提示在 Pupa 菜单中检查更新，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。e2e 里用 Playwright 的 `request` 直接发的请求不带版本号，按 `1.0.0` 算。所以抬高 `oldestMajor.web` 的那个 PR 里 e2e 会失败，到时候给它们一起加上。
 
 1. 只做加法时，旧版本照常能用。
-2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。页面收到不认识的错误码时，显示服务给的说明。
+2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。联网桌面版遇到这种事件时提示更新应用，而不是刷新。页面收到不认识的错误码时，显示服务给的说明。
 3. 破坏性的改动分三步：先加新的形状，新旧都接受，升 MINOR；再改页面和机器程序；最后删掉旧的形状，升 MAJOR，并把 `oldestMajor` 抬到新的 MAJOR。
 4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删，不管 `oldestMajor` 是多少。
 
@@ -180,7 +180,7 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。它按本地空闲槽位主动拉取任务，并通过心跳汇报存活运行与重连状态。`link.ts` 的 `linkLocalMachine` 让本地模式把这台电脑连成机器。服务只认 `local-computer.ts` 里的 `LocalMachineLink`，不 import 机器程序。
 - `src/local/` 是本地模式，可以 import 契约、`src/runtime`、`src/server` 和 `src/machine`。`start.ts` 的 `startLocal` 启动本地模式的服务和这台电脑的机器。`main.ts` 是 `pnpm local` 的入口。本地模式的 SQLite 用 Node 自带的 `node:sqlite`，没有原生模块，所以 Electron 里不用重新编译。
 - `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`web/src/features/` 按业务模块组织（`accounts`、`orgs`、`rooms`、`machines`），对外只暴露各自的 `index.ts`，共享组件与基础设施留在 `web/src/` 根目录。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。 提示语由界面自己写：机器上的程序为什么还不能用、Agent 为什么不能 @，都由 `web/src/labels.ts` 按服务给的事实（状态、机器名、程序、`problem`）拼成句子。服务和机器程序另外附带 `hint`，给 1.2.0 之前的页面和更早存进库的事件用，契约升到 2.0.0 时停发。
-- `src/desktop/` 是 macOS 应用。它在 Electron 主进程里启动本地模式，或打开一个已有服务的地址，用一个窗口显示同一套界面。`data-choice.ts` 决定打开哪种并记住选择。「只用这台电脑」用 `startLocal`。「连接到服务」不打开数据库。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
+- `src/desktop/` 是 macOS 应用。本地和联网模式都从应用自带的 `dist/web` 读取界面。`data-choice.ts` 决定打开哪种并记住选择。「只用这台电脑」用 `startLocal`。「连接到服务」不打开数据库。`bundled-ui.ts` 只在所选服务的持久化会话分区内处理 HTTP(S)：页面和资源由安装包提供，缺失资源返回 404；`/api/`（含事件流）和 `/object-transfer/` 走服务，签名上传和图片重定向可访问对象存储。窗口保留服务原本的来源和 HttpOnly 登录 Cookie，不向其他来源转交凭证，也不允许其他来源写入服务 Cookie。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装服务和桌面应用要用的依赖，界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `scripts/load-test.ts` 和 `scripts/load-test/` 是压测，见[压测](#压测)。

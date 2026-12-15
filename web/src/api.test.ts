@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
 import {
+	contractQuery,
 	contractVersion,
 	requestIdHeader,
 	traceIdHeader,
@@ -320,14 +321,22 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 
 	assert.equal(
 		api.artifactUrl(deliveryId, artifactId),
-		`/api/deliveries/${deliveryId}/artifacts/${artifactId}?contract=${contractVersion.web}`,
+		`/api/deliveries/${deliveryId}/artifacts/${artifactId}?${contractQuery}=${contractVersion.web}`,
 	);
 
 	const accepted = await api.acceptArtifact(deliveryId, artifactId, {
+		expectedAcceptedArtifactId: null,
 		note: "确认终稿",
 	});
 	assert.equal(accepted.ok, true);
-	assert.deepEqual(observed.acceptBody, { note: "确认终稿" });
+	assert.deepEqual(observed.acceptBody, {
+		expectedAcceptedArtifactId: null,
+		note: "确认终稿",
+	});
+	assert.equal(
+		errorText({ kind: "api", code: "stale_acceptance", message: "raw" }),
+		"这份文件的终稿已变更，请核对当前终稿后重新确认。",
+	);
 
 	const policy = await api.updateWorkspacePolicy(deliveryId, workspaceId, {
 		syncMode: "manual",

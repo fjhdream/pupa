@@ -195,9 +195,7 @@ const pngUpload = (): Raw => ({
 });
 
 const inkBytes = Buffer.from(ink, "utf8");
-const inkSha = Sha256.parse(
-	createHash("sha256").update(inkBytes).digest("hex"),
-);
+const inkSha = Sha256.parse(createHash("sha256").update(ink).digest("hex"));
 
 const artifactUpload = (): Raw => ({
 	bytes: inkBytes,
@@ -235,6 +233,8 @@ const webRecipes: {
 	deliveries: () => [{}],
 	createDelivery: () => [{ body: { title: ink } }],
 	events: (s) => bothDeliveries(s).map((id) => ({ params: { id } })),
+	messagePage: (s) => bothDeliveries(s).map((id) => ({ params: { id } })),
+	stepPage: (s) => bothDeliveries(s).map((id) => ({ params: { id } })),
 	addAgent: (s) => [
 		{
 			params: { id: s.b.deliveryId },

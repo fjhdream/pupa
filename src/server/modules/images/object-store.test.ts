@@ -204,8 +204,16 @@ test("directory and S3 object stores store, inspect, read, and delete artifacts 
 			Buffer.from((await store.readObject(artifactKey)) ?? []),
 			pptxBytes,
 		);
+		const download = await store.streamObject(artifactKey);
+		assert.ok(download);
+		assert.equal(download.bytes, pptxBytes.byteLength);
+		assert.deepEqual(
+			Buffer.from(await new Response(download.body).arrayBuffer()),
+			pptxBytes,
+		);
 		await store.deleteObject(artifactKey);
 		assert.equal(await store.readObject(artifactKey), undefined);
+		assert.equal(await store.streamObject(artifactKey), undefined);
 		assert.equal(await store.inspectObject(artifactKey), undefined);
 
 		const blobKey = store.workspaceBlobKey(workspaceId, blobSha);
@@ -229,6 +237,10 @@ test("directory and S3 object stores store, inspect, read, and delete artifacts 
 		const emptyHead = await store.inspectObject(emptyKey);
 		assert.equal(emptyHead?.bytes, 0);
 		assert.equal((await store.readObject(emptyKey))?.byteLength, 0);
+		const empty = await store.streamObject(emptyKey);
+		assert.ok(empty);
+		assert.equal(empty.bytes, 0);
+		assert.equal(await new Response(empty.body).text(), "");
 		await store.deleteObject(emptyKey);
 	}
 

@@ -32,7 +32,6 @@ export class RootErrorBoundary extends Component<
 				>
 					<div className="brand auth-brand">
 						<BrandMark />
-						Pupa
 					</div>
 					<h1 className="auth-title">页面出现异常</h1>
 					<div className="auth-lead">

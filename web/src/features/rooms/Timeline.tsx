@@ -1,8 +1,21 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { DeliveryId, MachineId, MemberId } from "@pupa/contract/ids.ts";
-import type { RoomState } from "@pupa/contract/room.ts";
+import type {
+	ArtifactId,
+	DeliveryId,
+	MachineId,
+	MemberId,
+} from "@pupa/contract/ids.ts";
+import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	useEffect,
+	useEffectEvent,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import {
 	ArrowDownIcon,
@@ -27,6 +40,11 @@ import {
 	runClockKey,
 	watchLinesByAsker,
 } from "./run-group.ts";
+import {
+	overscan,
+	type TimelineView,
+	timelineWindow,
+} from "./timeline-window.ts";
 
 const bottomSlackPx = 32;
 
@@ -127,7 +145,8 @@ export const Timeline = ({
 	delivery,
 	state,
 	memberById,
-	canAccept,
+	previewId,
+	onPreview,
 	followSignal,
 	onAddAgent,
 	blocked,
@@ -135,7 +154,8 @@ export const Timeline = ({
 	delivery: Delivery;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
-	canAccept: boolean;
+	previewId: ArtifactId | null;
+	onPreview: (artifact: RoomArtifactRecord) => void;
 	followSignal: number;
 	onAddAgent: () => void;
 	blocked: BlockedAgents;
@@ -156,16 +176,125 @@ export const Timeline = ({
 		};
 	}, [recoveries]);
 	const scroller = useRef<HTMLDivElement>(null);
+	const feed = useRef<HTMLDivElement>(null);
+	const anchor = useRef<{ key: string; top: number } | null>(null);
+	const [idleHeight, setIdleHeight] = useState<number | null>(null);
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const sleep = () => {
+			const list = feed.current;
+			const selection = document.getSelection();
+			// Keep controls with user state and the current text selection mounted.
+			if (
+				!list ||
+				!document.hidden ||
+				list.contains(document.activeElement) ||
+				(selection &&
+					!selection.isCollapsed &&
+					selection.containsNode(list, true)) ||
+				list.querySelector(
+					'[role="dialog"], [role="alert"], [data-override], .run-agent[data-expanded="true"], .run-agent button:disabled',
+				)
+			)
+				return;
+			setIdleHeight(list.getBoundingClientRect().height);
+		};
+		const sync = () => {
+			clearTimeout(timer);
+			if (document.hidden) timer = setTimeout(sleep, 60_000);
+			else setIdleHeight(null);
+		};
+		sync();
+		document.addEventListener("visibilitychange", sync);
+		return () => {
+			document.removeEventListener("visibilitychange", sync);
+			clearTimeout(timer);
+		};
+	}, []);
+	const [view, setView] = useState<TimelineView>({
+		top: null,
+		height: 800,
+		heights: new Map(),
+		focused: null,
+	});
+	const entries = useMemo(
+		() => (idleHeight === null ? feedEntries(state.items, state.runs) : []),
+		[state.items, state.runs, idleHeight],
+	);
+	const { rows, after } = timelineWindow(entries, view);
+
 	const stuck = useRef(true);
+	const followedTop = useRef(0);
 	const seenItems = useRef(0);
 	const settled = useRef(false);
 	const lastRenderedSeq = useRef(0);
 	const [unseen, setUnseen] = useState(false);
 
+	const syncWindow = (scrolling: boolean) => {
+		const element = scroller.current;
+		const list = feed.current;
+		if (element === null || list === null || idleHeight !== null) return;
+		const height = element.clientHeight;
+		if (scrolling) {
+			// Paged rows can grow before the browser dispatches our own scroll event.
+			if (stuck.current && element.scrollTop === followedTop.current) return;
+			stuck.current =
+				element.scrollHeight - element.scrollTop - height < bottomSlackPx;
+			if (stuck.current) setUnseen(false);
+		} else if (stuck.current) {
+			element.scrollTop = element.scrollHeight;
+			followedTop.current = element.scrollTop;
+		} else if (anchor.current !== null) {
+			// Keep the first visible row still when estimates above it become real heights.
+			const { key, top } = anchor.current;
+			const row = list.querySelector(`[data-row="${CSS.escape(key)}"]`);
+			if (row) {
+				const delta =
+					row.getBoundingClientRect().top -
+					element.getBoundingClientRect().top -
+					top;
+				if (Math.abs(delta) >= 0.5) element.scrollTop += delta;
+			}
+		}
+
+		const start = element.getBoundingClientRect().top;
+		const top = stuck.current ? null : start - list.getBoundingClientRect().top;
+		anchor.current = null;
+		let measured: Map<string, number> | undefined;
+		for (const row of list.children) {
+			const key = row.getAttribute("data-row");
+			if (key === null) continue;
+			const rect = row.getBoundingClientRect();
+			if (
+				top !== null &&
+				top >= 0 &&
+				anchor.current === null &&
+				rect.top < start + height &&
+				rect.bottom > start
+			) {
+				anchor.current = { key, top: rect.top - start };
+			}
+			if (scrolling) continue;
+			if (view.heights.get(key) !== rect.height) {
+				measured ??= new Map(view.heights);
+				measured.set(key, rect.height);
+			}
+		}
+		const focused =
+			document.activeElement?.closest("[data-row]")?.getAttribute("data-row") ??
+			null;
+		const moved =
+			top === null
+				? view.top !== null
+				: view.top === null || Math.abs(view.top - top) >= overscan / 2;
+		if (moved || measured || view.height !== height || view.focused !== focused)
+			setView({ top, height, focused, heights: measured ?? view.heights });
+	};
+
 	const jumpToBottom = () => {
 		stuck.current = true;
 		setUnseen(false);
-		scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+		syncWindow(false);
 	};
 
 	useLayoutEffect(() => {
@@ -174,8 +303,8 @@ export const Timeline = ({
 		if (element !== null) {
 			const grew = state.items.length > seenItems.current;
 			seenItems.current = state.items.length;
-			if (stuck.current) element.scrollTop = element.scrollHeight;
-			else if (grew) setUnseen(true);
+			if (!stuck.current && grew) setUnseen(true);
+			syncWindow(false);
 			recordPhase("timelineLayout", l0);
 		}
 		if (!settled.current && state.lastSeq > lastRenderedSeq.current) {
@@ -198,21 +327,20 @@ export const Timeline = ({
 		return () => clearTimeout(timer);
 	}, [state.lastSeq]);
 
+	const onResize = useEffectEvent(() => syncWindow(false));
 	useEffect(() => {
 		const element = scroller.current;
-		if (element === null) return;
-		const observer = new ResizeObserver(() => {
-			if (stuck.current) element.scrollTop = element.scrollHeight;
-		});
+		const list = feed.current;
+		if (element === null || list === null) return;
+		const observer = new ResizeObserver(onResize);
 		observer.observe(element);
+		observer.observe(list);
 		return () => observer.disconnect();
 	}, []);
 
+	const follow = useEffectEvent(jumpToBottom);
 	useEffect(() => {
-		if (followSignal === 0) return;
-		stuck.current = true;
-		setUnseen(false);
-		scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+		if (followSignal !== 0) follow();
 	}, [followSignal]);
 
 	const clockKey = runClockKey(state.runs);
@@ -228,13 +356,99 @@ export const Timeline = ({
 		[clockKey, handleKey],
 	);
 
-	const onScroll = () => {
-		const element = scroller.current;
-		if (element === null) return;
-		stuck.current =
-			element.scrollHeight - element.scrollTop - element.clientHeight <
-			bottomSlackPx;
-		if (stuck.current) setUnseen(false);
+	const renderEntry = (entry: FeedEntry) => {
+		switch (entry.kind) {
+			case "joined": {
+				const member = memberById.get(entry.memberId);
+				return member === undefined ? null : (
+					<JoinLine member={member} at={entry.at} />
+				);
+			}
+			case "message":
+				return (
+					<MessageRow
+						message={entry.message}
+						at={entry.at}
+						memberById={memberById}
+						continued={entry.continued}
+						deliveryId={delivery.id}
+					/>
+				);
+			case "group":
+				return (
+					<RunGroup
+						deliveryId={delivery.id}
+						runs={entry.runs}
+						memberById={memberById}
+						watchesByAsker={watchesByAsker}
+						ownsMachine={(machineId) => owned.has(machineId)}
+						blocked={blocked}
+					/>
+				);
+			case "acceptance": {
+				const artifact = state.artifacts.get(entry.artifactId);
+				if (!artifact) return null;
+				const previous =
+					entry.previousId && state.artifacts.get(entry.previousId);
+				const who = memberById.get(entry.acceptedBy)?.displayName ?? "未知成员";
+				return (
+					<p className="join">
+						<span>
+							<bdi>{who}</bdi>{" "}
+							{previous && previous.id !== artifact.id
+								? `将《${artifact.name}》的终稿从 v${previous.version} 改为 v${artifact.version}`
+								: `采纳了《${artifact.name}》v${artifact.version}`}
+						</span>
+						<Time at={entry.at} />
+					</p>
+				);
+			}
+			case "artifact": {
+				const artifact = state.artifacts.get(entry.artifactId);
+				return artifact === undefined ? null : (
+					<ArtifactTimelineCard
+						deliveryId={delivery.id}
+						artifact={artifact}
+						selected={previewId === artifact.id}
+						at={entry.at}
+						memberById={memberById}
+						accepted={state.acceptedArtifacts.get(artifact.lineageKey)}
+						onPreview={onPreview}
+					/>
+				);
+			}
+			case "recovery": {
+				const hint = state.members.flatMap((member) => {
+					if (
+						member.kind !== "agent" ||
+						member.agent.host.kind !== "machine" ||
+						member.agent.host.machineId !== entry.machineId
+					) {
+						return [];
+					}
+					const block = blocked.get(member.id);
+					return block === undefined ? [] : [block.hint];
+				})[0];
+				return (
+					<RecoveryCard
+						deliveryId={delivery.id}
+						entry={entry}
+						owns={owned.has(entry.machineId)}
+						blockedHint={hint ?? null}
+						canRetry={entry.runIds.some((runId) => {
+							const run = state.runs.get(runId);
+							return (
+								run !== undefined && !followedUp([...state.runs.values()], run)
+							);
+						})}
+					/>
+				);
+			}
+			default: {
+				const _exhaustive: never = entry;
+				return _exhaustive;
+			}
+		}
 	};
 
 	const loaded = state.lastSeq > 0;
@@ -245,7 +459,27 @@ export const Timeline = ({
 			<div
 				ref={scroller}
 				className="timeline"
-				onScroll={onScroll}
+				data-last-seq={state.lastSeq}
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: Keep keyboard scrolling available even when the visible rows have no controls.
+				tabIndex={0}
+				onScroll={() => syncWindow(true)}
+				onKeyDown={(event) => {
+					// Native animated jumps target stale heights as virtual rows mount.
+					if (
+						event.target !== event.currentTarget ||
+						event.shiftKey ||
+						event.altKey ||
+						event.metaKey ||
+						event.ctrlKey
+					)
+						return;
+					if (event.key === "End") jumpToBottom();
+					else if (event.key === "Home") {
+						event.currentTarget.scrollTop = 0;
+						syncWindow(true);
+					} else return;
+					event.preventDefault();
+				}}
 				role="log"
 				aria-label="交付动态"
 			>
@@ -256,106 +490,50 @@ export const Timeline = ({
 							<MessageBody body={delivery.brief} mentioned={[]} typed />
 						</section>
 					)}
-					{feedEntries(state.items, state.runs).map((entry) => {
-						switch (entry.kind) {
-							case "joined": {
-								const member = memberById.get(entry.memberId);
-								return member === undefined ? null : (
-									<JoinLine key={entry.seq} member={member} at={entry.at} />
-								);
-							}
-							case "message":
-								return (
-									<MessageRow
-										key={entry.seq}
-										item={entry}
-										memberById={memberById}
-										continued={entry.continued}
-										deliveryId={delivery.id}
-									/>
-								);
-							case "group":
-								return (
-									<RunGroup
-										key={entry.messageId}
-										deliveryId={delivery.id}
-										runs={entry.runs}
-										memberById={memberById}
-										watchesByAsker={watchesByAsker}
-										ownsMachine={(machineId) => owned.has(machineId)}
-										blocked={blocked}
-									/>
-								);
-							case "artifact": {
-								const artifact = state.artifacts.get(entry.artifactId);
-								return artifact === undefined ? null : (
-									<ArtifactTimelineCard
-										key={entry.seq}
-										deliveryId={delivery.id}
-										artifact={artifact}
-										at={entry.at}
-										memberById={memberById}
-										accepted={state.acceptedArtifacts.get(artifact.lineageKey)}
-										canAccept={canAccept}
-									/>
-								);
-							}
-							case "recovery": {
-								const hint = state.members.flatMap((member) => {
-									if (
-										member.kind !== "agent" ||
-										member.agent.host.kind !== "machine" ||
-										member.agent.host.machineId !== entry.machineId
-									) {
-										return [];
-									}
-									const block = blocked.get(member.id);
-									return block === undefined ? [] : [block.hint];
-								})[0];
-								return (
-									<RecoveryCard
-										key={entry.seq}
-										deliveryId={delivery.id}
-										entry={entry}
-										owns={owned.has(entry.machineId)}
-										blockedHint={hint ?? null}
-										canRetry={entry.runIds.some((runId) => {
-											const run = state.runs.get(runId);
-											return (
-												run !== undefined &&
-												!followedUp([...state.runs.values()], run)
-											);
-										})}
-									/>
-								);
-							}
-							default: {
-								const _exhaustive: never = entry;
-								return _exhaustive;
-							}
-						}
-					})}
-					{loaded && !hasAgent && (
-						<section className="callout">
-							<span className="empty-glyph" aria-hidden="true">
-								<BotIcon />
-							</span>
-							<h2 className="callout-title">还没有 Agent</h2>
-							<p>
-								添加后，在消息里写{" "}
-								<span className="mention mention-agent">@claude</span>{" "}
-								即可交办。
-							</p>
-							<button
-								type="button"
-								className="button button-primary"
-								onClick={onAddAgent}
+					<div
+						className="timeline-feed"
+						ref={feed}
+						style={{ paddingBottom: idleHeight ?? after }}
+					>
+						{rows.map(({ entry, key, before }) => (
+							<div
+								key={key}
+								className="timeline-row"
+								data-row={key}
+								data-trigger-id={
+									entry.kind === "group" ? entry.messageId : undefined
+								}
+								style={
+									{
+										marginTop: before,
+										"--row-height": `${view.heights.get(key) ?? 72}px`,
+									} as CSSProperties
+								}
 							>
-								<PlusIcon />
-								添加 Agent
-							</button>
-						</section>
-					)}
+								{renderEntry(entry)}
+							</div>
+						))}
+					</div>
+					{loaded &&
+						!hasAgent &&
+						state.artifacts.size === 0 &&
+						!state.items.some((item) => item.kind === "message") && (
+							<section className="callout">
+								<span className="empty-glyph" aria-hidden="true">
+									<BotIcon />
+								</span>
+								<h2 className="callout-title">还没有 Agent</h2>
+								<p>添加 Agent 后，输入 @ 选择要交办的成员。</p>
+								<button
+									type="button"
+									className="button button-primary"
+									onClick={onAddAgent}
+								>
+									<PlusIcon />
+									添加 Agent
+								</button>
+							</section>
+						)}
 				</div>
 			</div>
 			{unseen && (

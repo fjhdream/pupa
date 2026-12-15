@@ -58,6 +58,7 @@ test("点击下载保存和上传一致的房间产物", async ({ page, request 
 		),
 	);
 
+	await page.getByRole("button", { name: /^房间产物/ }).click();
 	const panel = page.getByRole("list", { name: "最新产物列表" });
 	await expect(panel).toBeVisible();
 	expect(

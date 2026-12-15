@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import pg from "pg";
+import type pg from "pg";
 import {
 	type Database,
 	migrate,
@@ -38,7 +38,8 @@ export const openPostgresStore = async (
 	databaseUrl: string,
 	migrations = postgresMigrations,
 ): Promise<Store> => {
-	const pool = new pg.Pool({
+	const { default: postgres } = await import("pg");
+	const pool = new postgres.Pool({
 		connectionString: databaseUrl,
 		max: 16,
 		application_name: "pupa",

@@ -9,7 +9,6 @@ import type {
 import type { OrgRole } from "@pupa/contract/orgs.ts";
 import type { ProgramStatus } from "@pupa/contract/web-api.ts";
 import type { WorkspaceBacking } from "@pupa/contract/workspaces.ts";
-import type { AgentBlock } from "./readiness.ts";
 
 export const modelLabels = {
 	"claude-opus-5-5": "Opus 5.5",
@@ -108,7 +107,7 @@ export const agentBlockLabels = {
 	offline: "离线",
 	checking: "正在检查",
 	"not-ready": "还不能用",
-} satisfies Record<AgentBlock["state"], string>;
+} satisfies Record<BlockedState, string>;
 
 export const onlineLabel = (online: boolean) => (online ? "在线" : "离线");
 

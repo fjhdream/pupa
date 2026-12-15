@@ -1,34 +1,49 @@
+import type { ArtifactId } from "@pupa/contract/ids.ts";
 import { type Caller, may } from "@pupa/contract/orgs.ts";
-import { humanOf, invitePermission } from "@pupa/contract/room.ts";
+import {
+	humanOf,
+	invitePermission,
+	latestArtifacts,
+	type RoomArtifactRecord,
+} from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { MenuIcon, PlusIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
+import { BotPlusIcon, MenuIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
 import { useOffers } from "../../mode.ts";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
+import { type Review, reviewLabels, reviewOf } from "../../review.ts";
 import { AddAgentDialog } from "../machines/index.ts";
 import { ArtifactPanel } from "./ArtifactPanel.tsx";
+import { ArtifactProof } from "./ArtifactProof.tsx";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
+import { HistoryPages, historyPages } from "./message-pages.ts";
 import { reconnectingBanner, roomBanner } from "./room-banner.ts";
 import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
 type RoomDialog = "none" | "add-agent" | "invite";
 
+const actionStart = reconnectingBanner.indexOf("，") + 1;
+
 export const RoomView = ({
 	me,
 	caller,
 	delivery,
+	onReview,
+	onReconnect,
 	onOpenNav,
 	onOpenMachines,
 }: {
 	me: User;
 	caller: Caller;
 	delivery: Delivery;
+	onReconnect: () => void;
+	onReview: (id: Delivery["id"], status: Review) => void;
 	onOpenNav: () => void;
 	onOpenMachines: () => void;
 }) => {
@@ -55,7 +70,14 @@ export const RoomView = ({
 		stalledSinceMs,
 		lastTraceId,
 	} = useRoomFeed(delivery.id);
+	const previousConnection = useRef(connection);
+	useEffect(() => {
+		if (previousConnection.current === "reconnecting" && connection === "live")
+			onReconnect();
+		previousConnection.current = connection;
+	}, [connection, onReconnect]);
 	const blocked = useBlockedAgents(delivery.id);
+	const pages = useMemo(() => historyPages(delivery.id), [delivery.id]);
 	const [dialog, setDialog] = useState<RoomDialog>("none");
 	const [followSignal, setFollowSignal] = useState(0);
 	const [offline, setOffline] = useState(() => navigator.onLine === false);
@@ -84,6 +106,22 @@ export const RoomView = ({
 		};
 	}, []);
 	const rail = useMemberRail();
+	const [panel, setPanel] = useState<"discussion" | "files" | "agreement">(
+		"discussion",
+	);
+	const [previewId, setPreviewId] = useState<ArtifactId | null>(null);
+	const preview =
+		previewId === null ? undefined : state.artifacts.get(previewId);
+	const selectProof = (artifact: RoomArtifactRecord) => {
+		if (rail.open) rail.toggle();
+		setPreviewId(artifact.id);
+	};
+	const latest = latestArtifacts(state);
+	const review = reviewOf(latest, state.acceptedArtifacts);
+	const loaded = state.lastSeq > 0;
+	useEffect(() => {
+		if (loaded) onReview(delivery.id, review);
+	}, [loaded, delivery.id, review, onReview]);
 	const memberById = useMemo(
 		() => new Map(state.members.map((member) => [member.id, member])),
 		[state.members],
@@ -99,6 +137,7 @@ export const RoomView = ({
 		connection === "broken" ||
 		(notice === reconnectingBanner &&
 			(consecutiveFailures >= 3 || stalledLong));
+	const briefReconnect = notice === reconnectingBanner && !showBannerDiag;
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
@@ -121,7 +160,19 @@ export const RoomView = ({
 							<MenuIcon />
 						</button>
 						<div className="room-heading">
-							<h1 className="room-title">{delivery.title}</h1>
+							<h1 className="room-title" title={delivery.title}>
+								{delivery.title}
+							</h1>
+							{loaded && review !== "working" && (
+								<span
+									className="room-status"
+									data-review={review}
+									role="status"
+								>
+									<span aria-hidden="true" className="review-dot" />
+									{reviewLabels[review]}
+								</span>
+							)}
 						</div>
 						<MemberPanel
 							deliveryId={delivery.id}
@@ -132,7 +183,10 @@ export const RoomView = ({
 							wide={rail.wide}
 							open={showRail}
 							railId={rail.railId}
-							onToggle={rail.toggle}
+							onToggle={() => {
+								setPreviewId(null);
+								rail.toggle();
+							}}
 						/>
 						{offers.otherPeople && permission.kind === "allowed" && (
 							<button
@@ -153,12 +207,12 @@ export const RoomView = ({
 							title="添加 Agent"
 							onClick={() => setDialog("add-agent")}
 						>
-							<PlusIcon />
+							<BotPlusIcon />
 							<span className="button-label">添加 Agent</span>
 						</button>
 					</div>
 				</header>
-				{notice !== null && (
+				{notice !== null && !briefReconnect && (
 					<div
 						className={showBannerDiag ? "banner diag-banner-row" : "banner"}
 						role="status"
@@ -197,36 +251,90 @@ export const RoomView = ({
 						)}
 					</div>
 				)}
-				<div className="column context-slot">
-					<ContextCard
-						key={delivery.id}
-						deliveryId={delivery.id}
-						context={state.context}
-					/>
-					<ArtifactPanel
-						key={`artifacts-${delivery.id}`}
-						deliveryId={delivery.id}
-						state={state}
-						memberById={memberById}
-						canAccept={self !== undefined}
-					/>
+				<div className="room-workbench">
+					<div className="room-body">
+						<div className="column">
+							<div className="context-slot">
+								<button
+									type="button"
+									className="discussion-toggle"
+									aria-pressed={panel === "discussion"}
+									onClick={() => setPanel("discussion")}
+								>
+									讨论
+								</button>
+								<ArtifactPanel
+									deliveryId={delivery.id}
+									artifacts={latest}
+									state={state}
+									memberById={memberById}
+									canAccept={self !== undefined}
+									onPreview={selectProof}
+									open={panel === "files"}
+									setOpen={(value) => setPanel(value ? "files" : "discussion")}
+								/>
+								<ContextCard
+									loaded={loaded}
+									deliveryId={delivery.id}
+									context={state.context}
+									open={panel === "agreement"}
+									setOpen={(value) =>
+										setPanel(value ? "agreement" : "discussion")
+									}
+								/>
+								{briefReconnect && (
+									<div
+										className="banner banner-brief"
+										role="status"
+										data-connection={connection}
+										data-stale={stale}
+									>
+										<Spinner />
+										<span>
+											<span className="banner-reason">
+												{notice.slice(0, actionStart)}
+											</span>
+											{notice.slice(actionStart)}
+										</span>
+									</div>
+								)}
+							</div>
+						</div>
+						<HistoryPages value={pages}>
+							<Timeline
+								previewId={previewId}
+								delivery={delivery}
+								state={state}
+								memberById={memberById}
+								onPreview={selectProof}
+								followSignal={followSignal}
+								onAddAgent={() => setDialog("add-agent")}
+								blocked={blocked}
+							/>
+						</HistoryPages>
+						<Composer
+							key={`${me.id}:${delivery.id}`}
+							userId={me.id}
+							deliveryId={delivery.id}
+							selfId={self?.id}
+							members={state.members}
+							blocked={blocked}
+							onSent={() => setFollowSignal((count) => count + 1)}
+						/>
+					</div>
+					{preview && (
+						<ArtifactProof
+							deliveryId={delivery.id}
+							state={state}
+							artifact={preview}
+							memberById={memberById}
+							canAccept={self !== undefined}
+							onSelect={selectProof}
+							onClose={() => setPreviewId(null)}
+							modal={!rail.wide}
+						/>
+					)}
 				</div>
-				<Timeline
-					delivery={delivery}
-					state={state}
-					memberById={memberById}
-					canAccept={self !== undefined}
-					followSignal={followSignal}
-					onAddAgent={() => setDialog("add-agent")}
-					blocked={blocked}
-				/>
-				<Composer
-					deliveryId={delivery.id}
-					selfId={self?.id}
-					members={state.members}
-					blocked={blocked}
-					onSent={() => setFollowSignal((count) => count + 1)}
-				/>
 			</div>
 			{showRail && (
 				<MemberRail
@@ -240,6 +348,7 @@ export const RoomView = ({
 			)}
 			{dialog === "add-agent" && (
 				<AddAgentDialog
+					members={state.members}
 					deliveryId={delivery.id}
 					canUseServer={offers.serverAgents && mayRunServerAgents}
 					onOpenMachines={onOpenMachines}

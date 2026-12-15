@@ -111,6 +111,14 @@ const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
 			artifactId: ArtifactId,
 		}),
 		z.object({
+			kind: z.literal("acceptance"),
+			seq: z.number().int().positive(),
+			at: z.string(),
+			artifactId: ArtifactId,
+			acceptedBy: MemberId,
+			previousId: ArtifactId.nullable(),
+		}),
+		z.object({
 			kind: z.literal("recovery"),
 			seq: z.number().int().positive(),
 			at: z.string(),

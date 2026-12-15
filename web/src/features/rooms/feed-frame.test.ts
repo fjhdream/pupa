@@ -56,3 +56,64 @@ test("a frame without a valid envelope is malformed with byteLength and scrubbed
 		assert.ok(!frame.snippet.includes("pmt_abcdefghijklmnopqrstuvwxyz"));
 	}
 });
+
+test("a message reference keeps the author and identity without storing its body", () => {
+	const id = newId.message();
+	const authorId = newId.member();
+	const ref = { ...envelope, kind: "message.ref", id, authorId };
+	const frame = readFeedFrame(
+		JSON.stringify({ ...ref, body: "must not be kept" }),
+	);
+	assert.deepEqual(frame, {
+		kind: "event",
+		event: {
+			...envelope,
+			kind: "message.posted",
+			message: { id, authorId, pageSeq: 7, body: "", mentions: [] },
+		},
+	});
+	assert.deepEqual(readFeedFrame(JSON.stringify({ ...ref, id: "invalid" })), {
+		kind: "unrecognized",
+		seq: 7,
+		eventKind: ref.kind,
+	});
+});
+
+test("step references preserve batches and tool identity without retaining text", () => {
+	const runId = newId.run();
+	const ref = { ...envelope, kind: "step.ref", runId, batch: 4 };
+	for (const step of [
+		{ kind: "note", text: "discard this note" },
+		{
+			kind: "tool",
+			tool: "Read",
+			callId: "a",
+			summary: "discard this summary",
+		},
+	]) {
+		const frame = readFeedFrame(JSON.stringify({ ...ref, step }));
+		assert.deepEqual(frame, {
+			kind: "event",
+			event: {
+				...ref,
+				kind: "run.progress",
+				step:
+					step.kind === "note"
+						? { kind: "note", text: "", pageSeq: 7 }
+						: {
+								kind: "tool",
+								tool: "Read",
+								callId: "a",
+								summary: "",
+								pageSeq: 7,
+							},
+			},
+		});
+	}
+	assert.deepEqual(
+		readFeedFrame(
+			JSON.stringify({ ...ref, step: { kind: "tool", tool: "Read" } }),
+		),
+		{ kind: "unrecognized", seq: 7, eventKind: ref.kind },
+	);
+});
