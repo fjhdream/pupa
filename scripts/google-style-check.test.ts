@@ -329,6 +329,8 @@ test("scanner handles baseline rules, Google exceptions, and ignores strings/com
 		"const identity = <T,>(x: T): T => x;",
 		"const constrained = <Open extends { readonly id: string }>(v: Open): string => v.id;",
 		"type Mapper = <T>(value: T) => T;",
+		'export const view = <Select<string> value="ok" />;',
+		'export const nested = <Select<Map<string, (x: number) => void>> value="ok" />;',
 		"export let mutable = 1;",
 		"const num = parseFloat(raw);",
 	].join("\n");
@@ -336,6 +338,17 @@ test("scanner handles baseline rules, Google exceptions, and ignores strings/com
 		"export-let",
 		"parse-float",
 	]);
+
+	const propertyKeywords = [
+		"export interface Config {",
+		"\treadonly else: string;",
+		"\treadonly do?: boolean;",
+		"\treadonly for: number;",
+		"}",
+		'export const options = { else: "ok", do: true, while: 1 };',
+		"export const read = options?.else;",
+	].join("\n");
+	assert.deepEqual(ruleIdsFor(propertyKeywords, "src/config.ts"), []);
 });
 
 test("CLI --staged checks git index snapshots rather than working-tree files", () => {
@@ -489,10 +502,23 @@ test("CLI --files mode enforces both scanner and Biome strict rules end to end",
 		);
 		assert.equal(goodRes.exitCode, 0);
 
+		const untouchedFile = join(dir, "untouched.ts");
+		writeFileSync(untouchedFile, "export const kept = 1;\n", "utf8");
+		const missingFile = join(dir, "deleted.ts");
 		const baselinePath = join(dir, "baseline.json");
 		writeFileSync(
 			baselinePath,
-			`${JSON.stringify({ "empty-catch": { [goodFile]: 3 } }, null, "\t")}\n`,
+			`${JSON.stringify(
+				{
+					"empty-catch": {
+						[goodFile]: 3,
+						[untouchedFile]: 2,
+						[missingFile]: 1,
+					},
+				},
+				null,
+				"\t",
+			)}\n`,
 			"utf8",
 		);
 		const shrinkRes = runGoogleStyleCheck(
@@ -500,7 +526,11 @@ test("CLI --files mode enforces both scanner and Biome strict rules end to end",
 			repoRoot,
 		);
 		assert.equal(shrinkRes.exitCode, 0);
-		assert.deepEqual(JSON.parse(readFileSync(baselinePath, "utf8")), {});
+		assert.deepEqual(JSON.parse(readFileSync(baselinePath, "utf8")), {
+			"empty-catch": {
+				[untouchedFile]: 2,
+			},
+		});
 	});
 });
 

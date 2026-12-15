@@ -219,6 +219,7 @@ interface Token {
 interface LexerFrame {
 	readonly kind: "template-expr" | "jsx-expr" | "jsx-tag" | "jsx-children";
 	braceDepth: number;
+	angleDepth: number;
 }
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -746,7 +747,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 					startLine,
 					endLine: line,
 				});
-				frames.push({ kind: "template-expr", braceDepth: 0 });
+				frames.push({ kind: "template-expr", braceDepth: 0, angleDepth: 0 });
 				lastCode = {
 					kind: "punct",
 					value: "{",
@@ -772,7 +773,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 			if (ch === "{") {
 				const startLine = line;
 				advanceChar();
-				frames.push({ kind: "jsx-expr", braceDepth: 0 });
+				frames.push({ kind: "jsx-expr", braceDepth: 0, angleDepth: 0 });
 				pushCodeToken({
 					kind: "punct",
 					value: "{",
@@ -812,7 +813,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 					const startLine = line;
 					advanceChar();
 					advanceChar();
-					frames.push({ kind: "jsx-children", braceDepth: 0 });
+					frames.push({ kind: "jsx-children", braceDepth: 0, angleDepth: 0 });
 					tokens.push({
 						kind: "jsx-text",
 						value: "<>",
@@ -824,7 +825,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 				if (next !== undefined && isIdentStart(next)) {
 					const startLine = line;
 					advanceChar();
-					frames.push({ kind: "jsx-tag", braceDepth: 0 });
+					frames.push({ kind: "jsx-tag", braceDepth: 0, angleDepth: 0 });
 					tokens.push({
 						kind: "jsx-text",
 						value: "<",
@@ -916,49 +917,100 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 		}
 
 		if (frame?.kind === "jsx-tag") {
-			if (ch === "/" && source[pos + 1] === ">") {
-				const startLine = line;
-				advanceChar();
-				advanceChar();
-				frames.pop();
-				tokens.push({
-					kind: "jsx-text",
-					value: "/>",
-					startLine,
-					endLine: startLine,
-				});
-				lastCode = {
-					kind: "ident",
-					value: "jsx",
-					startLine,
-					endLine: startLine,
-				};
-				continue;
-			}
-			if (ch === ">") {
-				const startLine = line;
-				advanceChar();
-				frames.pop();
-				frames.push({ kind: "jsx-children", braceDepth: 0 });
-				tokens.push({
-					kind: "jsx-text",
-					value: ">",
-					startLine,
-					endLine: startLine,
-				});
-				continue;
-			}
-			if (ch === "{") {
-				const startLine = line;
-				advanceChar();
-				frames.push({ kind: "jsx-expr", braceDepth: 0 });
-				pushCodeToken({
-					kind: "punct",
-					value: "{",
-					startLine,
-					endLine: startLine,
-				});
-				continue;
+			if (frame.angleDepth > 0) {
+				if (ch === "=" && source[pos + 1] === ">") {
+					const startLine = line;
+					advanceChar();
+					advanceChar();
+					pushCodeToken({
+						kind: "punct",
+						value: "=>",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
+				if (ch === "<") {
+					const startLine = line;
+					advanceChar();
+					frame.angleDepth += 1;
+					pushCodeToken({
+						kind: "punct",
+						value: "<",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
+				if (ch === ">") {
+					const startLine = line;
+					advanceChar();
+					frame.angleDepth -= 1;
+					pushCodeToken({
+						kind: "punct",
+						value: ">",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
+			} else {
+				if (ch === "<") {
+					const startLine = line;
+					advanceChar();
+					frame.angleDepth = 1;
+					pushCodeToken({
+						kind: "punct",
+						value: "<",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
+				if (ch === "/" && source[pos + 1] === ">") {
+					const startLine = line;
+					advanceChar();
+					advanceChar();
+					frames.pop();
+					tokens.push({
+						kind: "jsx-text",
+						value: "/>",
+						startLine,
+						endLine: startLine,
+					});
+					lastCode = {
+						kind: "ident",
+						value: "jsx",
+						startLine,
+						endLine: startLine,
+					};
+					continue;
+				}
+				if (ch === ">") {
+					const startLine = line;
+					advanceChar();
+					frames.pop();
+					frames.push({ kind: "jsx-children", braceDepth: 0, angleDepth: 0 });
+					tokens.push({
+						kind: "jsx-text",
+						value: ">",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
+				if (ch === "{") {
+					const startLine = line;
+					advanceChar();
+					frames.push({ kind: "jsx-expr", braceDepth: 0, angleDepth: 0 });
+					pushCodeToken({
+						kind: "punct",
+						value: "{",
+						startLine,
+						endLine: startLine,
+					});
+					continue;
+				}
 			}
 		}
 
@@ -1098,7 +1150,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 			if (source[pos + 1] === ">") {
 				advanceChar();
 				advanceChar();
-				frames.push({ kind: "jsx-children", braceDepth: 0 });
+				frames.push({ kind: "jsx-children", braceDepth: 0, angleDepth: 0 });
 				tokens.push({
 					kind: "jsx-text",
 					value: "<>",
@@ -1108,7 +1160,7 @@ function tokenizeSource(source: string, isTsx: boolean): Token[] {
 				continue;
 			}
 			advanceChar();
-			frames.push({ kind: "jsx-tag", braceDepth: 0 });
+			frames.push({ kind: "jsx-tag", braceDepth: 0, angleDepth: 0 });
 			tokens.push({
 				kind: "jsx-text",
 				value: "<",
@@ -1344,6 +1396,29 @@ function findMatchingAngleOpen(
 		}
 	}
 	return -1;
+}
+
+function isPropertyNameContext(
+	prev: Token | undefined,
+	next: Token | undefined,
+): boolean {
+	if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) {
+		return true;
+	}
+	if (prev?.kind === "ident" && CLASS_MODIFIERS.has(prev.value)) {
+		return true;
+	}
+	if (
+		next?.kind === "punct" &&
+		(next.value === ":" ||
+			next.value === "?" ||
+			next.value === "," ||
+			next.value === "}" ||
+			next.value === "=")
+	) {
+		return true;
+	}
+	return false;
 }
 
 function isStatementBoundary(prev: Token | undefined, current: Token): boolean {
@@ -2481,12 +2556,10 @@ export function scanSourceForGoogleStyle(
 
 			if (
 				tok.value === "do" &&
-				!(
-					prev?.kind === "punct" &&
-					(prev.value === "." || prev.value === ":")
-				) &&
+				!isPropertyNameContext(prev, next) &&
+				!(prev?.kind === "punct" && prev.value === ":") &&
 				next !== undefined &&
-				!(next.kind === "punct" && (next.value === ":" || next.value === "("))
+				!(next.kind === "punct" && next.value === "(")
 			) {
 				if (next.kind === "punct" && next.value === "{") {
 					const closeBrace = findMatchingClose(code, i + 1, "{", "}");
@@ -2503,10 +2576,7 @@ export function scanSourceForGoogleStyle(
 				}
 			}
 
-			if (
-				tok.value === "for" &&
-				!(prev?.kind === "punct" && prev.value === ".")
-			) {
+			if (tok.value === "for" && !isPropertyNameContext(prev, next)) {
 				let openParenIdx = i + 1;
 				if (
 					code[openParenIdx]?.token.kind === "ident" &&
@@ -2537,7 +2607,7 @@ export function scanSourceForGoogleStyle(
 
 			if (
 				tok.value === "while" &&
-				!(prev?.kind === "punct" && prev.value === ".") &&
+				!isPropertyNameContext(prev, next) &&
 				next?.kind === "punct" &&
 				next.value === "("
 			) {
@@ -2565,7 +2635,7 @@ export function scanSourceForGoogleStyle(
 
 			if (
 				tok.value === "else" &&
-				!(prev?.kind === "punct" && prev.value === ".") &&
+				!isPropertyNameContext(prev, next) &&
 				next !== undefined
 			) {
 				const isBracedOrElseIf =
@@ -2583,7 +2653,7 @@ export function scanSourceForGoogleStyle(
 
 			if (
 				tok.value === "if" &&
-				!(prev?.kind === "punct" && prev.value === ".") &&
+				!isPropertyNameContext(prev, next) &&
 				next?.kind === "punct" &&
 				next.value === "("
 			) {
@@ -2921,6 +2991,7 @@ export function shrinkBaseline(
 	baseline: BaselineData,
 	currentCounts: BaselineData,
 	existingFiles: ReadonlySet<string>,
+	checkedFiles?: ReadonlySet<string>,
 ): ShrinkResult {
 	const next: BaselineData = {};
 	const removedFilesSet = new Set<string>();
@@ -2944,6 +3015,10 @@ export function shrinkBaseline(
 			if (!existingFiles.has(file)) {
 				removedFilesSet.add(file);
 				removedEntries += 1;
+				continue;
+			}
+			if (checkedFiles !== undefined && !checkedFiles.has(file)) {
+				nextFiles[file] = prevCount;
 				continue;
 			}
 			const actual = currentFiles[file] ?? 0;
@@ -3213,7 +3288,24 @@ export function runGoogleStyleCheck(
 	if (args.shrinkBaseline) {
 		const currentCounts = countViolations(allViolations);
 		const existingSet = new Set(targetFiles);
-		const shrunk = shrinkBaseline(baseline, currentCounts, existingSet);
+		let checkedSet: Set<string> | undefined;
+		if (args.mode !== "default") {
+			checkedSet = new Set(targetFiles);
+			for (const fileMap of Object.values(baseline)) {
+				for (const file of Object.keys(fileMap)) {
+					const abs = isAbsolute(file) ? file : join(repoRoot, file);
+					if (existsSync(abs)) {
+						existingSet.add(file);
+					}
+				}
+			}
+		}
+		const shrunk = shrinkBaseline(
+			baseline,
+			currentCounts,
+			existingSet,
+			checkedSet,
+		);
 		writeJsonAtomically(args.baselinePath, shrunk.next);
 		return {
 			exitCode: 0,
