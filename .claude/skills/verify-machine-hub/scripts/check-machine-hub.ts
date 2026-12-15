@@ -47,15 +47,17 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "7b611b652a5fc54da9bad8b917e7027455ba7015";
+export const syncCommit = "11847453dbded84761b64a1aabcc2405ea9890d9";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
+	"src/server/full-restart.ts",
 	"src/server/store.ts",
 	"src/server/modules/runs/store.ts",
 	"src/server/modules/rooms/room.ts",
 	"src/server/modules/rooms/rooms.ts",
 	"src/server/app.ts",
 	"src/server/modules/runs/routes/machines.ts",
+	"src/server/modules/accounts/routes/users.ts",
 	"src/server/modules/rooms/routes/deliveries.ts",
 ] as const;
 
@@ -73,8 +75,8 @@ export const invariants = [
 	{
 		name: "NoDuplicateOrUnauthorizedDispatch",
 		promise:
-			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, is never resent to a claiming connection, and is never dispatched after cancel, revoke, or intentional stop.",
-		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), or a stopped/cancelled run executes anyway.",
+			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, a started run is fully restarted from scratch at most once, is never resent to a claiming connection, and is never dispatched after cancel, revoke, or intentional stop.",
+		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), a lost run loops full restarts forever, or a stopped/cancelled run executes anyway.",
 	},
 	{
 		name: "FencedZombieWrite",
@@ -120,8 +122,11 @@ type ActionName =
 	| "ClosePull"
 	| "PullClaim"
 	| "PullBuildStart"
+	| "PullStopRepeatedRestart"
 	| "PullDispatch"
 	| "PullAbortBeforeDispatch"
+	| "PullAbortAfterDispatch"
+	| "PullNoteRestart"
 	| "DisconnectBegin"
 	| "DisconnectApply"
 	| "JobExitsOnMachine"
@@ -129,6 +134,7 @@ type ActionName =
 	| "FinishBegin"
 	| "FinishApply"
 	| "TickLeaseTtl"
+	| "TickRunGrace"
 	| "TickGrace"
 	| "ReconcileBegin"
 	| "ReconcileApply"
@@ -149,12 +155,20 @@ type TlcStateVars = {
 	rStatus: string;
 	rHolder: number;
 	rEpoch: number;
+	rGraceSet: boolean;
+	rGraceExpired: boolean;
+	rStaleGrace: boolean;
 	rCancelReq: boolean;
 	rStarted: boolean;
 	rDispatched: boolean;
 	rReranPending: boolean;
+	rFullRestarts: number;
+	roomHasReranNote: boolean;
 	pullPhase: string;
 	pullConn: number;
+	notePhase: string;
+	noteConn: number;
+	noteEpoch: number;
 	hbPhase: string;
 	hbConn: number;
 	hbRepEpoch: number;
@@ -163,9 +177,11 @@ type TlcStateVars = {
 	finPhase: string;
 	finConn: number;
 	finEpoch: number;
+	cancelPhase: string;
 	sweepPhase: string;
 	connHasJob: readonly ("none" | "alive" | "exited")[];
 	connJobEpoch: readonly number[];
+	fullRestarts: number;
 	violation: string;
 };
 
@@ -298,12 +314,20 @@ const parseStateBlock = (block: string): TlcStateVars => ({
 	rStatus: parseStringVar(block, "rStatus"),
 	rHolder: parseIntVar(block, "rHolder"),
 	rEpoch: parseIntVar(block, "rEpoch"),
+	rGraceSet: parseBoolVar(block, "rGraceSet"),
+	rGraceExpired: parseBoolVar(block, "rGraceExpired"),
+	rStaleGrace: parseBoolVar(block, "rStaleGrace"),
 	rCancelReq: parseBoolVar(block, "rCancelReq"),
 	rStarted: parseBoolVar(block, "rStarted"),
 	rDispatched: parseBoolVar(block, "rDispatched"),
 	rReranPending: parseBoolVar(block, "rReranPending"),
+	rFullRestarts: parseIntVar(block, "rFullRestarts"),
+	roomHasReranNote: parseBoolVar(block, "roomHasReranNote"),
 	pullPhase: parseStringVar(block, "pullPhase"),
 	pullConn: parseIntVar(block, "pullConn"),
+	notePhase: parseStringVar(block, "notePhase"),
+	noteConn: parseIntVar(block, "noteConn"),
+	noteEpoch: parseIntVar(block, "noteEpoch"),
 	hbPhase: parseStringVar(block, "hbPhase"),
 	hbConn: parseIntVar(block, "hbConn"),
 	hbRepEpoch: parseIntVar(block, "hbRepEpoch"),
@@ -312,9 +336,11 @@ const parseStateBlock = (block: string): TlcStateVars => ({
 	finPhase: parseStringVar(block, "finPhase"),
 	finConn: parseIntVar(block, "finConn"),
 	finEpoch: parseIntVar(block, "finEpoch"),
+	cancelPhase: parseStringVar(block, "cancelPhase"),
 	sweepPhase: parseStringVar(block, "sweepPhase"),
 	connHasJob: parseTupleStrings(block, "connHasJob"),
 	connJobEpoch: parseTupleInts(block, "connJobEpoch"),
+	fullRestarts: parseIntVar(block, "fullRestarts"),
 	violation: parseStringVar(block, "violation"),
 });
 
@@ -438,6 +464,7 @@ type PauseGate = {
 	release: () => void;
 	wait: Promise<void>;
 	hit: boolean;
+	released: boolean;
 };
 
 const newGate = (): PauseGate => {
@@ -449,9 +476,13 @@ const newGate = (): PauseGate => {
 			gate.hit = true;
 			r.resolve();
 		},
-		release: () => w.resolve(),
+		release: () => {
+			gate.released = true;
+			w.resolve();
+		},
 		wait: w.promise,
 		hit: false,
+		released: false,
 	};
 	return gate;
 };
@@ -462,6 +493,8 @@ type ScopeContext = {
 	kind: ScopeKind;
 	preGate?: PauseGate;
 	postGate?: PauseGate;
+	noteGate?: PauseGate;
+	legacyPumpClaimGate?: PauseGate;
 };
 
 const gateScope = new AsyncLocalStorage<ScopeContext>();
@@ -491,6 +524,21 @@ const wrapStoreWithGates = (rawStore: Store): Store =>
 					return fn.apply(target, args);
 				};
 			}
+			if (prop === "claimMachineRuns") {
+				return async (...args: unknown[]) => {
+					const ctx = gateScope.getStore();
+					if (
+						ctx !== undefined &&
+						ctx.legacyPumpClaimGate !== undefined &&
+						!ctx.legacyPumpClaimGate.released
+					) {
+						ctx.legacyPumpClaimGate.markReached();
+						await ctx.legacyPumpClaimGate.wait;
+					}
+					const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
+					return fn.apply(target, args);
+				};
+			}
 			const value = Reflect.get(target, prop, receiver);
 			return typeof value === "function" ? value.bind(target) : value;
 		},
@@ -502,13 +550,16 @@ const wrapRoomsWithGates = (rawRooms: Rooms): Rooms =>
 			if (prop === "withRoom") {
 				return async (...args: unknown[]) => {
 					const ctx = gateScope.getStore();
+					const stack = ctx?.kind === "pull" ? (new Error().stack ?? "") : "";
+					const isBuildStart = stack.includes("buildMachineJobForRun");
+					const isNoteRestart = stack.includes("noteDispatchedRestart");
 					if (
 						ctx !== undefined &&
 						ctx.preGate !== undefined &&
 						!ctx.preGate.hit
 					) {
 						if (
-							ctx.kind === "pull" ||
+							(ctx.kind === "pull" && isBuildStart) ||
 							ctx.kind === "fin" ||
 							ctx.kind === "cancel" ||
 							ctx.kind === "outbox" ||
@@ -519,6 +570,15 @@ const wrapRoomsWithGates = (rawRooms: Rooms): Rooms =>
 							ctx.preGate.markReached();
 							await ctx.preGate.wait;
 						}
+					} else if (
+						ctx !== undefined &&
+						ctx.noteGate !== undefined &&
+						!ctx.noteGate.hit &&
+						ctx.kind === "pull" &&
+						isNoteRestart
+					) {
+						ctx.noteGate.markReached();
+						await ctx.noteGate.wait;
 					}
 					const result = await (
 						target.withRoom as (...a: unknown[]) => Promise<unknown>
@@ -527,7 +587,8 @@ const wrapRoomsWithGates = (rawRooms: Rooms): Rooms =>
 						ctx !== undefined &&
 						ctx.postGate !== undefined &&
 						!ctx.postGate.hit &&
-						ctx.kind === "pull"
+						ctx.kind === "pull" &&
+						isBuildStart
 					) {
 						ctx.postGate.markReached();
 						await ctx.postGate.wait;
@@ -656,10 +717,12 @@ const replayTraceOnRealCode = async (
 	>();
 
 	let dispatchCount = 0;
+	let fullRestartDispatchCount = 0;
 	let authorizedReruns = 0;
 	let sawReranPending = false;
 	let sawCancelRequested = false;
 	let sawFinished = false;
+	let dispatchedRestartWithGrace = false;
 	let lastDispatchedRunEpoch = 0;
 
 	const inflight: {
@@ -673,11 +736,25 @@ const replayTraceOnRealCode = async (
 			promise: Promise<unknown>;
 		};
 		pull?: {
+			ctx: ScopeContext;
 			preGate: PauseGate;
 			postGate: PauseGate;
 			connIndex: number;
+			wasStarted: boolean;
 			abort: AbortController;
 			promise: Promise<unknown>;
+		};
+		note?: {
+			gate: PauseGate;
+			connIndex: number;
+			mode: "pull" | "legacy";
+			abort: AbortController;
+			promise: Promise<unknown>;
+		};
+		legacyPump?: {
+			ctx: ScopeContext;
+			claimGate: PauseGate;
+			connIndex: number;
 		};
 		disc?: {
 			gate: PauseGate;
@@ -770,6 +847,7 @@ const replayTraceOnRealCode = async (
 				mMode === "pull" &&
 				run.status === "leased" &&
 				inflight.pull === undefined &&
+				inflight.note === undefined &&
 				run.startedAt !== null &&
 				run.dispatchedAt === null &&
 				mState?.connectionId === run.leaseHolder
@@ -813,9 +891,13 @@ const replayTraceOnRealCode = async (
 
 		const events = await rawStore.eventsAfter(deliveryId, 0);
 		let finishedIndex = -1;
+		let reranResumedCount = 0;
 		for (let i = 0; i < events.length; i += 1) {
 			const ev = events[i];
 			if (ev === undefined) continue;
+			if (ev.kind === "run.resumed" && ev.runId === runId && ev.reran) {
+				reranResumedCount += 1;
+			}
 			if (ev.kind === "run.finished" && ev.runId === runId) {
 				if (finishedIndex === -1) {
 					finishedIndex = i;
@@ -838,12 +920,17 @@ const replayTraceOnRealCode = async (
 			}
 		}
 
-		if (dispatchCount > 1 + authorizedReruns) {
+		if (
+			dispatchCount > 1 + authorizedReruns ||
+			fullRestartDispatchCount > 1 ||
+			reranResumedCount > 1
+		) {
 			broken.add("NoDuplicateOrUnauthorizedDispatch");
 		}
 	};
 
 	const mode: "pull" | "legacy" = steps[0]?.from.mMode ?? "pull";
+	const hasTickRunGrace = steps.some((s) => s.action === "TickRunGrace");
 
 	try {
 		for (const step of steps) {
@@ -931,6 +1018,18 @@ const replayTraceOnRealCode = async (
 				case "PullRegisterBegin": {
 					const cIdx = to.nextConn;
 					const rec = ensureConn(cIdx);
+					if (hasTickRunGrace && from.rGraceSet && !from.rGraceExpired) {
+						const curRun = await rawStore.durableRun(runId);
+						if (
+							curRun?.graceDeadline !== null &&
+							curRun?.graceDeadline !== undefined
+						) {
+							const targetMs =
+								Date.parse(curRun.graceDeadline) -
+								Math.floor(coordinator.machineLeaseTtlMs / 2);
+							if (targetMs > clock) clock = targetMs;
+						}
+					}
 					const prog = programsFor(to.mProg);
 					const carried = to.connHasJob[cIdx - 1];
 					const repEpoch = to.connJobEpoch[cIdx - 1] ?? 0;
@@ -1094,6 +1193,18 @@ const replayTraceOnRealCode = async (
 				case "LegacyConnect": {
 					const cIdx = to.nextConn;
 					const rec = ensureConn(cIdx);
+					if (hasTickRunGrace && from.rGraceSet && !from.rGraceExpired) {
+						const curRun = await rawStore.durableRun(runId);
+						if (
+							curRun?.graceDeadline !== null &&
+							curRun?.graceDeadline !== undefined
+						) {
+							const targetMs =
+								Date.parse(curRun.graceDeadline) -
+								Math.floor(coordinator.machineLeaseTtlMs / 2);
+							if (targetMs > clock) clock = targetMs;
+						}
+					}
 					rec.legacyDisconnect = await coordinator.connectLegacyStream(
 						machineId,
 						machineName,
@@ -1103,6 +1214,9 @@ const replayTraceOnRealCode = async (
 								rec.legacyEvents.push(event);
 								if (event.kind === "job") {
 									dispatchCount += 1;
+									if (sawCancelRequested) {
+										broken.add("NoDuplicateOrUnauthorizedDispatch");
+									}
 									lastDispatchedRunEpoch = event.job.epoch ?? 0;
 									connJobState.set(cIdx, {
 										phase: "alive",
@@ -1153,7 +1267,14 @@ const replayTraceOnRealCode = async (
 					const rec = ensureConn(cIdx);
 					const prog = programsFor(to.mProg) ?? readyReport();
 					const preGate = newGate();
-					const ctx: ScopeContext = { kind: "hb", preGate };
+					const claimGate = newGate();
+					const ctx: ScopeContext = {
+						kind: "hb",
+						preGate,
+						legacyPumpClaimGate: claimGate,
+					};
+					inflight.legacyPump?.claimGate.release();
+					inflight.legacyPump = { ctx, claimGate, connIndex: cIdx };
 					const promise = track(
 						gateScope.run(ctx, () =>
 							coordinator.reportLegacyPrograms(machineId, rec.id, prog),
@@ -1189,35 +1310,44 @@ const replayTraceOnRealCode = async (
 				case "PullClaim": {
 					const cIdx = to.pullConn !== 0 ? to.pullConn : to.mConn;
 					const rec = ensureConn(cIdx);
-					if (mode === "legacy") {
-						// Legacy pump runs inside reportLegacyPrograms; if still claimable, trigger a pull directly on the same claim path
+					const wasStarted = from.rStarted;
+					if (
+						mode === "legacy" &&
+						inflight.legacyPump !== undefined &&
+						inflight.legacyPump.connIndex === cIdx &&
+						!inflight.legacyPump.claimGate.hit
+					) {
+						await flushAsync(40);
+					}
+					if (
+						mode === "legacy" &&
+						inflight.legacyPump !== undefined &&
+						inflight.legacyPump.connIndex === cIdx &&
+						inflight.legacyPump.claimGate.hit
+					) {
+						const pump = inflight.legacyPump;
+						inflight.legacyPump = undefined;
 						const preGate = newGate();
 						const postGate = newGate();
-						const abort = new AbortController();
-						const ctx: ScopeContext = { kind: "pull", preGate, postGate };
-						const promise = track(
-							gateScope.run(ctx, () =>
-								coordinator.pullMachineJobs(
-									machineId,
-									machineName,
-									{ connectionId: rec.id, freeSlots: 1, waitMs: 0 },
-									{ signal: abort.signal },
-								),
-							),
-						);
+						pump.ctx.kind = "pull";
+						pump.ctx.preGate = preGate;
+						pump.ctx.postGate = postGate;
+						pump.claimGate.release();
 						await flushAsync();
 						if (to.pullPhase === "claimed") {
 							inflight.pull = {
+								ctx: pump.ctx,
 								preGate,
 								postGate,
 								connIndex: cIdx,
-								abort,
-								promise,
+								wasStarted,
+								abort: new AbortController(),
+								promise: Promise.resolve(undefined),
 							};
 						} else {
 							preGate.release();
 							postGate.release();
-							await promise;
+							await flushAsync();
 						}
 					} else {
 						const preGate = newGate();
@@ -1237,9 +1367,11 @@ const replayTraceOnRealCode = async (
 						await flushAsync();
 						if (to.pullPhase === "claimed") {
 							inflight.pull = {
+								ctx,
 								preGate,
 								postGate,
 								connIndex: cIdx,
+								wasStarted,
 								abort,
 								promise,
 							};
@@ -1258,15 +1390,56 @@ const replayTraceOnRealCode = async (
 						await flushAsync();
 						if (to.pullPhase === "none") {
 							item.postGate.release();
+							await item.promise;
+							inflight.pull = undefined;
+						}
+					}
+					break;
+				}
+				case "PullStopRepeatedRestart": {
+					const item = inflight.pull;
+					if (item !== undefined) {
+						item.postGate.release();
+						await item.promise;
+						inflight.pull = undefined;
+					}
+					break;
+				}
+				case "PullDispatch": {
+					const item = inflight.pull;
+					if (item !== undefined) {
+						if (to.notePhase !== "none" && from.notePhase === "none") {
+							const noteGate = newGate();
+							item.ctx.noteGate = noteGate;
+							item.postGate.release();
+							await flushAsync();
+							inflight.pull = undefined;
+							inflight.note = {
+								gate: noteGate,
+								connIndex: item.connIndex,
+								mode: to.notePhase === "legacy" ? "legacy" : "pull",
+								abort: item.abort,
+								promise: item.promise,
+							};
+						} else {
+							item.postGate.release();
 							const res = (await item.promise) as
 								| { jobs: MachineJob[] }
 								| undefined;
+							await flushAsync();
 							inflight.pull = undefined;
-							if (res !== undefined && res.jobs.length > 0) {
+							if (mode === "pull" && res !== undefined && res.jobs.length > 0) {
 								const job = res.jobs[0];
 								if (job !== undefined) {
 									const rec = ensureConn(item.connIndex);
 									dispatchCount += 1;
+									if (item.wasStarted) {
+										fullRestartDispatchCount += 1;
+										const curRun = await rawStore.durableRun(runId);
+										if (curRun?.graceDeadline !== null) {
+											dispatchedRestartWithGrace = true;
+										}
+									}
 									lastDispatchedRunEpoch = job.epoch ?? 0;
 									connJobState.set(item.connIndex, {
 										phase: "alive",
@@ -1281,19 +1454,49 @@ const replayTraceOnRealCode = async (
 					}
 					break;
 				}
-				case "PullDispatch": {
+				case "PullAbortBeforeDispatch": {
 					const item = inflight.pull;
 					if (item !== undefined) {
+						item.abort.abort();
 						item.postGate.release();
+						await item.promise;
+						inflight.pull = undefined;
+					}
+					break;
+				}
+				case "PullAbortAfterDispatch": {
+					const item = inflight.note;
+					if (item !== undefined) {
+						item.abort.abort();
+						item.gate.release();
+						await item.promise;
+						inflight.note = undefined;
+					}
+					break;
+				}
+				case "PullNoteRestart": {
+					const item = inflight.note;
+					if (item !== undefined) {
+						item.gate.release();
 						const res = (await item.promise) as
 							| { jobs: MachineJob[] }
 							| undefined;
-						inflight.pull = undefined;
-						if (res !== undefined && res.jobs.length > 0) {
+						await flushAsync();
+						inflight.note = undefined;
+						if (
+							item.mode === "pull" &&
+							res !== undefined &&
+							res.jobs.length > 0
+						) {
 							const job = res.jobs[0];
 							if (job !== undefined) {
 								const rec = ensureConn(item.connIndex);
 								dispatchCount += 1;
+								fullRestartDispatchCount += 1;
+								const curRun = await rawStore.durableRun(runId);
+								if (curRun?.graceDeadline !== null) {
+									dispatchedRestartWithGrace = true;
+								}
 								lastDispatchedRunEpoch = job.epoch ?? 0;
 								connJobState.set(item.connIndex, {
 									phase: "alive",
@@ -1304,16 +1507,6 @@ const replayTraceOnRealCode = async (
 								}
 							}
 						}
-					}
-					break;
-				}
-				case "PullAbortBeforeDispatch": {
-					const item = inflight.pull;
-					if (item !== undefined) {
-						item.abort.abort();
-						item.postGate.release();
-						await item.promise;
-						inflight.pull = undefined;
 					}
 					break;
 				}
@@ -1535,6 +1728,16 @@ const replayTraceOnRealCode = async (
 						(mode === "pull" ? coordinator.machineLeaseTtlMs : 75_000) + 50;
 					break;
 				}
+				case "TickRunGrace": {
+					const curRun = await rawStore.durableRun(runId);
+					if (
+						curRun?.graceDeadline !== null &&
+						curRun?.graceDeadline !== undefined
+					) {
+						clock = Math.max(clock, Date.parse(curRun.graceDeadline) + 50);
+					}
+					break;
+				}
 				case "TickGrace": {
 					clock += Math.max(graceMs, mode === "legacy" ? 75_000 : graceMs) + 50;
 					break;
@@ -1557,9 +1760,26 @@ const replayTraceOnRealCode = async (
 				case "ReconcileApply": {
 					const item = inflight.sweep;
 					if (item !== undefined) {
+						const before = await rawStore.durableRun(runId);
+						const mBefore = await rawStore.machineState(machineId);
+						const liveFreshSettling =
+							dispatchedRestartWithGrace &&
+							before !== undefined &&
+							before.status === "settling" &&
+							!before.cancelRequested &&
+							before.leaseExpiresAt !== null &&
+							Date.parse(before.leaseExpiresAt) > clock &&
+							mBefore !== undefined &&
+							mBefore.connectionId !== null &&
+							mBefore.connectionId === before.leaseHolder &&
+							!mBefore.intentionalStop;
 						item.gate.release();
 						await item.promise;
 						inflight.sweep = undefined;
+						const after = await rawStore.durableRun(runId);
+						if (liveFreshSettling && after?.status === "finished") {
+							broken.add("ValidLeaseOwnership");
+						}
 					}
 					break;
 				}
@@ -1634,6 +1854,9 @@ const replayTraceOnRealCode = async (
 		inflight.pull?.abort.abort();
 		inflight.pull?.preGate.release();
 		inflight.pull?.postGate.release();
+		inflight.pull?.ctx.noteGate?.release();
+		inflight.note?.gate.release();
+		inflight.legacyPump?.claimGate.release();
 		inflight.disc?.gate.release();
 		inflight.fin?.gate.release();
 		inflight.cancel?.gate.release();
@@ -2081,6 +2304,87 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 					return {
 						broken,
 						summary: `finishedOk=${finishedOk}, staleRejected=${!staleOk}, finishedEvents=${finCount}`,
+					};
+				},
+			),
+	},
+	{
+		label:
+			"concurrent pull restart before noteDispatchedRestarts dispatches a second full restart",
+		run: () =>
+			runDirectLiveScenario(
+				async ({
+					rawStore,
+					coordinator,
+					machineId,
+					deliveryId,
+					runId,
+					queueRun,
+				}) => {
+					const broken = new Set<InvariantName>();
+					const conn1 = newId.machineConnection();
+					const conn2 = newId.machineConnection();
+					const conn3 = newId.machineConnection();
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn1,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					await queueRun();
+					await coordinator.pullMachineJobs(machineId, "Curated-Box", {
+						connectionId: conn1,
+						freeSlots: 1,
+						waitMs: 0,
+					});
+					await coordinator.heartbeatMachine(machineId, {
+						connectionId: conn2,
+						register: true,
+						contractVersion: String(contractVersion.machine),
+						programs: readyReport(),
+						runs: [],
+					});
+					const noteGate = newGate();
+					const pull2 = gateScope.run({ kind: "pull", noteGate }, () =>
+						coordinator.pullMachineJobs(machineId, "Curated-Box", {
+							connectionId: conn2,
+							freeSlots: 1,
+							waitMs: 0,
+						}),
+					);
+					await noteGate.reached;
+					let res2: Awaited<typeof pull2> | undefined;
+					let res3: Awaited<typeof pull2> | undefined;
+					try {
+						await coordinator.heartbeatMachine(machineId, {
+							connectionId: conn3,
+							register: true,
+							contractVersion: String(contractVersion.machine),
+							programs: readyReport(),
+							runs: [],
+						});
+						res3 = await coordinator.pullMachineJobs(machineId, "Curated-Box", {
+							connectionId: conn3,
+							freeSlots: 1,
+							waitMs: 0,
+						});
+					} finally {
+						noteGate.release();
+						res2 = await pull2;
+					}
+					const events = await rawStore.eventsAfter(deliveryId, 0);
+					const reranNotes = events.filter(
+						(e) => e.kind === "run.resumed" && e.runId === runId && e.reran,
+					).length;
+					const dispatchedRestarts =
+						(res2?.jobs.length ?? 0) + (res3?.jobs.length ?? 0);
+					if (dispatchedRestarts > 1 || reranNotes > 1) {
+						broken.add("NoDuplicateOrUnauthorizedDispatch");
+					}
+					return {
+						broken,
+						summary: `restart2Jobs=${res2?.jobs.length ?? 0}, restart3Jobs=${res3?.jobs.length ?? 0}, reranNotes=${reranNotes}`,
 					};
 				},
 			),
