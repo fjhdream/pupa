@@ -83,6 +83,77 @@ export const startServer = async ({
 	let exposure: ServerExposure | undefined =
 		options.exposure ?? options.mode.exposure;
 	let ownsExposure = false;
+	let funnelBlocked = false;
+	let isClosing = false;
+	let boundAddress: { host: string; port: number } | undefined;
+	let recoveringExposure: Promise<void> | undefined;
+	let recoveryRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+	const clearRecoveryRetry = () => {
+		if (recoveryRetryTimer !== undefined) {
+			clearTimeout(recoveryRetryTimer);
+			recoveryRetryTimer = undefined;
+		}
+	};
+
+	const handleFunnelViolation = (reason: string) => {
+		funnelBlocked = true;
+		clearRecoveryRetry();
+		log.error("tailscale.exposure.funnel_violation", {
+			kind: exposure?.kind ?? "unknown",
+			reason,
+		});
+		void exposure?.close().catch(() => undefined);
+	};
+
+	const recoverExposure = (): Promise<void> => {
+		if (
+			isClosing ||
+			funnelBlocked ||
+			exposure?.activate === undefined ||
+			boundAddress === undefined
+		) {
+			return Promise.resolve();
+		}
+		if (recoveringExposure !== undefined) return recoveringExposure;
+		clearRecoveryRetry();
+		const activeExposure = exposure;
+		const target = boundAddress;
+		const run = (async () => {
+			try {
+				await activeExposure.activate?.(target);
+				if (!isClosing && !funnelBlocked) {
+					log.info("tailscale.exposure.recovered", {
+						kind: activeExposure.kind,
+					});
+				}
+			} catch (error) {
+				if (error instanceof TailscaleFunnelForbiddenError) {
+					handleFunnelViolation("funnel_forbidden");
+					return;
+				}
+				if (!isClosing && !funnelBlocked) {
+					log.warn("tailscale.exposure.recovery_failed", {
+						kind: activeExposure.kind,
+						message: error instanceof Error ? error.message : String(error),
+					});
+					const retryMs =
+						exposureHealthCheckMs > 0
+							? Math.min(1_000, exposureHealthCheckMs)
+							: 1_000;
+					recoveryRetryTimer = setTimeout(() => {
+						recoveryRetryTimer = undefined;
+						void recoverExposure();
+					}, retryMs);
+					recoveryRetryTimer.unref();
+				}
+			} finally {
+				recoveringExposure = undefined;
+			}
+		})();
+		recoveringExposure = run;
+		return run;
+	};
 
 	const onFatalHealthError = (error: Error) => {
 		log.error("tailscale.exposure.fatal", {
@@ -90,8 +161,10 @@ export const startServer = async ({
 			message: error.message,
 		});
 		if (error instanceof TailscaleFunnelForbiddenError) {
-			void exposure?.close().catch(() => undefined);
+			handleFunnelViolation("funnel_forbidden");
+			return;
 		}
+		void recoverExposure();
 	};
 
 	const listenPort =
@@ -178,9 +251,10 @@ export const startServer = async ({
 		});
 	};
 
+	boundAddress = { host, port: address.port };
 	if (exposure?.activate !== undefined) {
 		try {
-			await exposure.activate({ host, port: address.port });
+			await exposure.activate(boundAddress);
 		} catch (error) {
 			await closeHttpServer();
 			await pupa.close();
@@ -193,24 +267,57 @@ export const startServer = async ({
 
 	let healthTimer: ReturnType<typeof setInterval> | undefined;
 	const checkHealth = exposure?.checkHealth?.bind(exposure);
+	const refreshTls = exposure?.refreshTls?.bind(exposure);
 	if (
 		exposure !== undefined &&
-		checkHealth !== undefined &&
+		(checkHealth !== undefined || refreshTls !== undefined) &&
 		exposureHealthCheckMs > 0
 	) {
 		const activeExposure = exposure;
 		healthTimer = setInterval(() => {
-			void checkHealth()
-				.then((result) => {
-					if (!result.ok && result.reason === "funnel_forbidden") {
-						log.error("tailscale.exposure.funnel_violation", {
-							kind: activeExposure.kind,
-							reason: result.reason,
+			if (isClosing || funnelBlocked) return;
+			if (checkHealth !== undefined) {
+				void checkHealth()
+					.then((result) => {
+						if (isClosing || funnelBlocked || result.ok) return;
+						if (result.reason === "funnel_forbidden") {
+							handleFunnelViolation(result.reason);
+							return;
+						}
+						if (
+							result.reason === "watch_ipn_bus_disconnected" ||
+							result.reason === "serve_config_missing"
+						) {
+							void recoverExposure();
+						}
+					})
+					.catch(() => undefined);
+			}
+			if (
+				refreshTls !== undefined &&
+				"setSecureContext" in server &&
+				typeof server.setSecureContext === "function"
+			) {
+				const tlsServer = server;
+				void refreshTls()
+					.then((renewed) => {
+						if (renewed === undefined || isClosing) return;
+						tlsServer.setSecureContext({
+							cert: renewed.cert,
+							key: renewed.key,
 						});
-						void activeExposure.close().catch(() => undefined);
-					}
-				})
-				.catch(() => undefined);
+						log.info("tailscale.exposure.tls_refreshed", {
+							kind: activeExposure.kind,
+						});
+					})
+					.catch((error) => {
+						if (isClosing) return;
+						log.warn("tailscale.exposure.tls_refresh_failed", {
+							kind: activeExposure.kind,
+							message: error instanceof Error ? error.message : String(error),
+						});
+					});
+			}
 		}, exposureHealthCheckMs);
 		healthTimer.unref();
 	}
@@ -235,6 +342,8 @@ export const startServer = async ({
 
 	let closing: Promise<void> | undefined;
 	const close = async () => {
+		isClosing = true;
+		clearRecoveryRetry();
 		if (healthTimer !== undefined) {
 			clearInterval(healthTimer);
 			healthTimer = undefined;

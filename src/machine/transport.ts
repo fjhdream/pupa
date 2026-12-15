@@ -545,9 +545,15 @@ export const createPooledMachineTransport = (
 				callerSignal.addEventListener("abort", onCallerAbort, { once: true });
 			}
 
+			const rawHostname = url.hostname;
+			const hostname =
+				rawHostname.startsWith("[") && rawHostname.endsWith("]")
+					? rawHostname.slice(1, -1)
+					: rawHostname;
+
 			const requestOptions: http.RequestOptions = {
 				protocol: url.protocol,
-				hostname: url.hostname,
+				hostname,
 				port: url.port !== "" ? Number(url.port) : isHttps ? 443 : 80,
 				path: `${url.pathname}${url.search}`,
 				method,

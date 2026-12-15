@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import type { Logger } from "../log.ts";
 import {
 	isTailnetFqdn,
@@ -238,8 +239,38 @@ export const createTailscaleForegroundServeExposure = async ({
 	let busController: AbortController | undefined;
 	let busClosedPromise: Promise<void> | undefined;
 	let busClosed = false;
+	let activating: Promise<void> | undefined;
 	let closing = false;
 	let closePromise: Promise<void> | undefined;
+
+	const writeForegroundRoute = async (
+		sessionId: string,
+		proxyTarget: string,
+		existingConfig?: TailscaleServeConfig,
+	) => {
+		const currentConfig = existingConfig ?? (await localApi.getServeConfig());
+		checkFunnel(currentConfig);
+
+		const nextConfig: TailscaleServeConfig = {
+			...currentConfig,
+			Foreground: {
+				...(currentConfig.Foreground ?? {}),
+				[sessionId]: {
+					TCP: {
+						[String(httpsPort)]: { HTTPS: true },
+					},
+					Web: {
+						[hostPort]: {
+							Handlers: {
+								"/": { Proxy: proxyTarget },
+							},
+						},
+					},
+				},
+			},
+		};
+		await localApi.setServeConfig(nextConfig);
+	};
 
 	const exposure: ServerExposure = {
 		kind: "tailscale-serve",
@@ -248,90 +279,130 @@ export const createTailscaleForegroundServeExposure = async ({
 		allowedHosts,
 		peerIdentityResolver: createUntrustedLoopbackPeerResolver("loopback-proxy"),
 
-		async activate(localAddress) {
-			if (closing) {
-				throw new TailscaleExposureError(
-					"serve_failed",
-					"Cannot activate a closed Tailscale Foreground Serve exposure.",
-				);
-			}
-			const proxyHost =
-				localAddress.host === "0.0.0.0" || localAddress.host === "::"
-					? "127.0.0.1"
-					: normalizeHostname(localAddress.host);
-			const formattedProxyHost = proxyHost.includes(":")
-				? `[${proxyHost}]`
-				: proxyHost;
-			const proxyTarget = `http://${formattedProxyHost}:${localAddress.port}`;
+		activate(localAddress) {
+			if (activating !== undefined) return activating;
+			const run = (async () => {
+				try {
+					if (closing) {
+						throw new TailscaleExposureError(
+							"serve_failed",
+							"Cannot activate a closed Tailscale Foreground Serve exposure.",
+						);
+					}
+					const proxyHost =
+						localAddress.host === "0.0.0.0" || localAddress.host === "::"
+							? "127.0.0.1"
+							: normalizeHostname(localAddress.host);
+					const formattedProxyHost = proxyHost.includes(":")
+						? `[${proxyHost}]`
+						: proxyHost;
+					const proxyTarget = `http://${formattedProxyHost}:${localAddress.port}`;
 
-			if (
-				activeSessionId !== undefined &&
-				!busClosed &&
-				activeLocalTarget === proxyTarget
-			) {
-				return;
-			}
+					// If our watch-ipn-bus session is still live, verify Funnel and ensure
+					// the foreground route is still present (re-applying if wiped externally).
+					if (activeSessionId !== undefined && !busClosed) {
+						const currentConfig = await localApi.getServeConfig();
+						checkFunnel(currentConfig);
+						const existingProxy =
+							currentConfig.Foreground?.[activeSessionId]?.Web?.[hostPort]
+								?.Handlers?.["/"]?.Proxy;
+						if (
+							existingProxy === proxyTarget &&
+							activeLocalTarget === proxyTarget
+						) {
+							return;
+						}
+						await writeForegroundRoute(
+							activeSessionId,
+							proxyTarget,
+							currentConfig,
+						);
+						activeLocalTarget = proxyTarget;
+						log?.info("tailscale.serve.reapplied", {
+							httpsPort,
+							proxyPort: localAddress.port,
+						});
+						return;
+					}
 
-			const controller = new AbortController();
-			const handle = await localApi.watchIpnBus({
-				mask: 2,
-				signal: controller.signal,
-				onEvent: () => {},
-			});
+					const isRecovery = activeSessionId !== undefined;
+					if (busController !== undefined) {
+						busController.abort();
+						await busClosedPromise?.catch(() => undefined);
+						busController = undefined;
+						busClosedPromise = undefined;
+					}
 
-			try {
-				const currentConfig = await localApi.getServeConfig();
-				checkFunnel(currentConfig);
+					const latestStatus = await localApi.status({ peers: false });
+					if (latestStatus.BackendState !== "Running") {
+						throw new TailscaleExposureError(
+							"daemon_not_running",
+							`Tailscale daemon is not running (BackendState=${latestStatus.BackendState}).`,
+						);
+					}
 
-				const nextConfig: TailscaleServeConfig = {
-					...currentConfig,
-					Foreground: {
-						...(currentConfig.Foreground ?? {}),
-						[handle.sessionId]: {
-							TCP: {
-								[String(httpsPort)]: { HTTPS: true },
-							},
-							Web: {
-								[hostPort]: {
-									Handlers: {
-										"/": { Proxy: proxyTarget },
-									},
-								},
-							},
-						},
-					},
-				};
-
-				await localApi.setServeConfig(nextConfig);
-			} catch (err) {
-				controller.abort();
-				await handle.closed;
-				throw err;
-			}
-
-			busController = controller;
-			activeSessionId = handle.sessionId;
-			activeLocalTarget = proxyTarget;
-			busClosed = false;
-			busClosedPromise = handle.closed.then(() => {
-				busClosed = true;
-				if (!closing) {
-					const err = new TailscaleExposureError(
-						"health_failed",
-						"Tailscale watch-ipn-bus stream closed unexpectedly; Foreground Serve route was revoked.",
-					);
-					log?.error("tailscale.serve.bus_closed", {
-						httpsPort,
-						reason: err.code,
+					const controller = new AbortController();
+					const handle = await localApi.watchIpnBus({
+						mask: 2,
+						signal: controller.signal,
+						onEvent: () => {},
 					});
-					onFatalHealthError?.(err);
-				}
-			});
 
-			log?.info("tailscale.serve.activated", {
-				httpsPort,
-				proxyPort: localAddress.port,
-			});
+					if (closing) {
+						controller.abort();
+						await handle.closed;
+						return;
+					}
+
+					try {
+						await writeForegroundRoute(handle.sessionId, proxyTarget);
+					} catch (err) {
+						controller.abort();
+						await handle.closed;
+						throw err;
+					}
+
+					if (closing) {
+						controller.abort();
+						await handle.closed;
+						return;
+					}
+
+					busController = controller;
+					activeSessionId = handle.sessionId;
+					activeLocalTarget = proxyTarget;
+					busClosed = false;
+					busClosedPromise = handle.closed.then(() => {
+						if (busController !== controller) return;
+						busClosed = true;
+						if (!closing) {
+							const err = new TailscaleExposureError(
+								"health_failed",
+								"Tailscale watch-ipn-bus stream closed unexpectedly; Foreground Serve route was revoked.",
+							);
+							log?.error("tailscale.serve.bus_closed", {
+								httpsPort,
+								reason: err.code,
+							});
+							onFatalHealthError?.(err);
+						}
+					});
+
+					log?.info(
+						isRecovery
+							? "tailscale.serve.reestablished"
+							: "tailscale.serve.activated",
+						{
+							httpsPort,
+							proxyPort: localAddress.port,
+						},
+					);
+				} finally {
+					activating = undefined;
+				}
+			})();
+			activating = run;
+			return run;
 		},
 
 		async checkHealth() {
@@ -418,11 +489,27 @@ export const createTailscaleForegroundServeExposure = async ({
 	return exposure;
 };
 
+const DEFAULT_CERT_REFRESH_MARGIN_MS = 14 * 24 * 60 * 60 * 1000;
+const DEFAULT_CERT_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_CERT_RETRY_INTERVAL_MS = 15 * 60 * 1000;
+
+const parseCertValidToMs = (certPem: string): number | undefined => {
+	try {
+		const validTo = Date.parse(new X509Certificate(certPem).validTo);
+		return Number.isFinite(validTo) ? validTo : undefined;
+	} catch {
+		return undefined;
+	}
+};
+
 export type CreateTailscaleDirectExposureOptions = {
 	readonly localApi: LocalApiClient;
 	readonly port: number;
 	readonly allowTailnetHttp?: boolean;
 	readonly preferIpv6?: boolean;
+	readonly certRefreshMarginMs?: number;
+	readonly certCheckIntervalMs?: number;
+	readonly now?: () => number;
 };
 
 export const createTailscaleDirectExposure = async ({
@@ -430,6 +517,9 @@ export const createTailscaleDirectExposure = async ({
 	port,
 	allowTailnetHttp = false,
 	preferIpv6 = false,
+	certRefreshMarginMs = DEFAULT_CERT_REFRESH_MARGIN_MS,
+	certCheckIntervalMs = DEFAULT_CERT_CHECK_INTERVAL_MS,
+	now = Date.now,
 }: CreateTailscaleDirectExposureOptions): Promise<ServerExposure> => {
 	const status = await localApi.status({ peers: false });
 	if (status.BackendState !== "Running") {
@@ -491,13 +581,39 @@ export const createTailscaleDirectExposure = async ({
 	const shortName = shortNameOfFqdn(fqdn);
 	const allowedHosts = dedupeHosts([fqdn, ...selfIps, shortName]);
 
+	const certRetryIntervalMs = Math.min(
+		certCheckIntervalMs,
+		DEFAULT_CERT_RETRY_INTERVAL_MS,
+	);
+	let currentTls = tls;
+	let currentValidToMs =
+		currentTls !== undefined ? parseCertValidToMs(currentTls.cert) : undefined;
+	let lastCertCheckAt = now();
+	let refreshingTls:
+		| Promise<{ cert: string; key: string } | undefined>
+		| undefined;
+
+	const shouldCheckCert = (): boolean => {
+		const currentTime = now();
+		const elapsed = currentTime - lastCertCheckAt;
+		if (
+			currentValidToMs !== undefined &&
+			currentValidToMs - currentTime <= certRefreshMarginMs
+		) {
+			return elapsed >= certRetryIntervalMs;
+		}
+		return elapsed >= certCheckIntervalMs;
+	};
+
 	return {
 		kind: "tailscale-direct",
 		bindHost,
 		publicUrl,
 		allowedHosts,
 		peerIdentityResolver: createKernelTailnetPeerResolver(localApi),
-		...(tls !== undefined ? { tls } : {}),
+		get tls() {
+			return currentTls;
+		},
 
 		async checkHealth() {
 			try {
@@ -512,6 +628,31 @@ export const createTailscaleDirectExposure = async ({
 			} catch {
 				return { ok: false, reason: "localapi_unreachable" };
 			}
+		},
+
+		refreshTls() {
+			if (fqdn === undefined || currentTls === undefined) {
+				return Promise.resolve(undefined);
+			}
+			if (refreshingTls !== undefined) return refreshingTls;
+			if (!shouldCheckCert()) return Promise.resolve(undefined);
+			const activeCert = currentTls;
+			const run = (async () => {
+				try {
+					lastCertCheckAt = now();
+					const next = await localApi.getCertPair(fqdn);
+					if (next.cert === activeCert.cert && next.key === activeCert.key) {
+						return undefined;
+					}
+					currentTls = next;
+					currentValidToMs = parseCertValidToMs(next.cert);
+					return next;
+				} finally {
+					refreshingTls = undefined;
+				}
+			})();
+			refreshingTls = run;
+			return run;
 		},
 
 		async close() {},

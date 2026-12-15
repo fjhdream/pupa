@@ -552,8 +552,10 @@ test("createTailscaleForegroundServeExposure merges non-destructively, fails clo
 	);
 });
 
-test("createTailscaleForegroundServeExposure triggers fatal health callback if watch-ipn-bus disconnects unexpectedly", async () => {
+test("createTailscaleForegroundServeExposure triggers fatal health callback and recovers via activate() after watch-ipn-bus disconnect", async () => {
 	let streamCtrl: StreamController | undefined;
+	let sessionSeq = 0;
+	let currentServeConfig: TailscaleServeConfig = {};
 	const localApi: LocalApiClient = {
 		async status() {
 			return {
@@ -574,22 +576,29 @@ test("createTailscaleForegroundServeExposure triggers fatal health callback if w
 			return {};
 		},
 		async getServeConfig() {
-			return {};
+			return structuredClone(currentServeConfig);
 		},
-		async setServeConfig() {},
+		async setServeConfig(cfg) {
+			currentServeConfig = structuredClone(cfg);
+		},
 		async getCertPair() {
 			return { cert: TEST_CERT, key: TEST_KEY };
 		},
 		async watchIpnBus({ signal }) {
+			sessionSeq += 1;
+			const sessionId = `sess-drop-${sessionSeq}`;
 			const { response, controller } = createMockStream(signal);
 			streamCtrl = controller;
-			controller.push('{"SessionID":"sess-drop-1"}\n');
+			controller.push(`${JSON.stringify({ SessionID: sessionId })}\n`);
 			const closed = (async () => {
 				for await (const _chunk of response.stream) {
 					// drain
 				}
+				if (currentServeConfig.Foreground?.[sessionId] !== undefined) {
+					delete currentServeConfig.Foreground[sessionId];
+				}
 			})();
-			return { sessionId: "sess-drop-1", closed };
+			return { sessionId, closed };
 		},
 	};
 
@@ -601,6 +610,8 @@ test("createTailscaleForegroundServeExposure triggers fatal health callback if w
 		},
 	});
 	await exposure.activate?.({ host: "127.0.0.1", port: 8787 });
+	assert.ok(currentServeConfig.Foreground?.["sess-drop-1"]);
+
 	streamCtrl?.end();
 	await new Promise((r) => setTimeout(r, 10));
 
@@ -610,7 +621,77 @@ test("createTailscaleForegroundServeExposure triggers fatal health callback if w
 		ok: false,
 		reason: "watch_ipn_bus_disconnected",
 	});
+
+	// Re-activating after bus disconnect opens a fresh session and restores the route.
+	await exposure.activate?.({ host: "127.0.0.1", port: 8787 });
+	assert.ok(currentServeConfig.Foreground?.["sess-drop-2"]);
+	assert.deepEqual(await exposure.checkHealth?.(), { ok: true });
 	await exposure.close();
+});
+
+test("createTailscaleDirectExposure refreshTls rotates updated certs on interval and skips redundant fetches", async () => {
+	let clock = 100_000;
+	let certCalls = 0;
+	let activeCert = { cert: TEST_CERT, key: TEST_KEY };
+	const rotatedCert = {
+		cert: `${TEST_CERT}\n`,
+		key: `${TEST_KEY}\n`,
+	};
+	const localApi: LocalApiClient = {
+		async status() {
+			return {
+				BackendState: "Running",
+				Self: {
+					DNSName: "rotate.tail123.ts.net.",
+					TailscaleIPs: ["100.64.2.9"],
+				},
+			};
+		},
+		async whois() {
+			return undefined;
+		},
+		async derpMap() {
+			return {};
+		},
+		async ping() {
+			return {};
+		},
+		async getServeConfig() {
+			return {};
+		},
+		async setServeConfig() {},
+		async getCertPair() {
+			certCalls += 1;
+			return activeCert;
+		},
+		async watchIpnBus() {
+			throw new Error("unexpected watchIpnBus");
+		},
+	};
+
+	const exposure = await createTailscaleDirectExposure({
+		localApi,
+		port: 8443,
+		certCheckIntervalMs: 60_000,
+		now: () => clock,
+	});
+	assert.equal(certCalls, 1);
+
+	// Before check interval elapses: no LocalAPI call.
+	assert.equal(await exposure.refreshTls?.(), undefined);
+	assert.equal(certCalls, 1);
+
+	// After check interval with unchanged cert: fetches once and returns undefined.
+	clock += 60_000;
+	assert.equal(await exposure.refreshTls?.(), undefined);
+	assert.equal(certCalls, 2);
+
+	// After check interval with rotated cert: updates exposure.tls and returns new pair.
+	activeCert = rotatedCert;
+	clock += 60_000;
+	assert.deepEqual(await exposure.refreshTls?.(), rotatedCert);
+	assert.equal(certCalls, 3);
+	assert.deepEqual(exposure.tls, rotatedCert);
 });
 
 test("createTailscaleDirectExposure fetches TLS certs, exposes kernel peer resolver with caching, and supports HTTP opt-in", async () => {

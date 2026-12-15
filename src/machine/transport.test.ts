@@ -1487,3 +1487,35 @@ test("MachineTransport contract: defaults, custom createConnection hook, redirec
 	);
 	assert.equal(isRetryableTransportError(new Error("generic")), false);
 });
+
+test("createPooledMachineTransport connects cleanly to IPv6 literal server URLs", async (t) => {
+	let seenHostHeader: string | undefined;
+	const server = http.createServer((req, res) => {
+		seenHostHeader = req.headers.host;
+		res.writeHead(200, { "content-type": "text/plain" });
+		res.end("ipv6-ok");
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "::1", () => resolve());
+	});
+	const address = server.address();
+	assert.ok(address !== null && typeof address === "object");
+
+	const transport = createPooledMachineTransport({ kind: "tailscale-http" });
+	t.after(async () => {
+		await transport.close();
+		await new Promise<void>((resolve) => {
+			server.close(() => resolve());
+			server.closeAllConnections();
+		});
+	});
+
+	const response = await transport.fetch(
+		`http://[::1]:${address.port}/ipv6-check`,
+		{ requestClass: "heartbeat" },
+	);
+	assert.equal(response.status, 200);
+	assert.equal(await response.text(), "ipv6-ok");
+	assert.equal(seenHostHeader, `[::1]:${address.port}`);
+});

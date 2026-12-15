@@ -229,6 +229,7 @@ export type ServerExposure = {
 	readonly tls?: { cert: string; key: string };
 	activate?(localAddress: { host: string; port: number }): Promise<void>;
 	checkHealth?(): Promise<{ ok: boolean; reason?: string }>;
+	refreshTls?(): Promise<{ cert: string; key: string } | undefined>;
 	close(): Promise<void>;
 };
 
