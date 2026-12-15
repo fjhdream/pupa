@@ -102,6 +102,7 @@ const servedMode = ServerMode.default("shared");
 // Since web contract 1.13.0: whether anyone may sign up and start an org
 // (PUPA_ORG_SIGNUP=open). Older servers never take sign-ups.
 const orgSignup = z.boolean().default(false);
+const remoteMachines = z.boolean().optional();
 
 export const Session = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
@@ -109,14 +110,14 @@ export const Session = z.discriminatedUnion("state", [
 		state: z.literal("anonymous"),
 		mode: servedMode,
 		orgSignup,
-		remoteMachines: z.boolean().optional(),
+		remoteMachines,
 	}),
 	z.object({
 		state: z.literal("signed-in"),
 		user: User,
 		mode: servedMode,
 		orgSignup,
-		remoteMachines: z.boolean().optional(),
+		remoteMachines,
 	}),
 ]);
 export type Session = z.infer<typeof Session>;
@@ -557,18 +558,20 @@ export type MachinePrograms = z.infer<typeof MachinePrograms>;
 export const TailscaleBindingMode = z.enum(["off", "tofu", "manual"]);
 export type TailscaleBindingMode = z.infer<typeof TailscaleBindingMode>;
 
+const tailscaleNodeField = z.string().trim().min(1).max(128).nullable();
+
 export const MachineTailscaleBinding = z.object({
 	mode: TailscaleBindingMode,
-	stableId: z.string().trim().min(1).max(128).nullable(),
-	nodeKey: z.string().trim().min(1).max(128).nullable(),
+	stableId: tailscaleNodeField,
+	nodeKey: tailscaleNodeField,
 	boundAt: z.iso.datetime().nullable(),
 });
 export type MachineTailscaleBinding = z.infer<typeof MachineTailscaleBinding>;
 
 export const UpdateMachineTailscaleBindingRequest = z.object({
 	mode: TailscaleBindingMode,
-	stableId: z.string().trim().min(1).max(128).nullable().optional(),
-	nodeKey: z.string().trim().min(1).max(128).nullable().optional(),
+	stableId: tailscaleNodeField.optional(),
+	nodeKey: tailscaleNodeField.optional(),
 });
 export type UpdateMachineTailscaleBindingRequest = z.infer<
 	typeof UpdateMachineTailscaleBindingRequest

@@ -61,22 +61,21 @@ const PROVIDER_KEY_RE =
 const AWS_KEY_RE = /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g;
 const JWT_RE =
 	/\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g;
-const TS_AUTH_KEY_RE =
-	/(?<![A-Za-z0-9_-])tskey-[a-z]{1,24}-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g;
-const TS_NODE_KEY_RE = /\bnodekey:[0-9a-fA-F]{64}\b/g;
-const TS_DISCO_KEY_RE = /\bdiscokey:[0-9a-fA-F]{64}\b/g;
-const TS_MACHINE_KEY_RE = /\bmkey:[0-9a-fA-F]{64}\b/g;
-const TS_NET_SUFFIX_TEST_RE = /\.ts\.net/i;
-const TS_NET_SUFFIX_RE = /\.ts\.net\.?(?![A-Za-z0-9_-])/gi;
-const TS_DNS_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-const TS_IPV4_DOTTED_RE =
-	/(?<=^|[^0-9.]|%[0-9A-Fa-f]{2})(?:(?:0{1,4}:){5}ffff:|::ffff:|%3[Aa]%3[Aa]ffff%3[Aa])?100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(\d{1,3})\.(\d{1,3})(?=$|[^0-9.]|%[0-9A-Fa-f]{2})/gi;
-const TS_IPV4_MAPPED_HEX_RE =
-	/(?<=^|[^0-9a-fA-F:]|%[0-9A-Fa-f]{2})(?:(?:0{1,4}(?::|%3[Aa])){5}|(?::|%3[Aa]){2})ffff(?::|%3[Aa])64[4-7][0-9a-fA-F](?::|%3[Aa])[0-9a-fA-F]{1,4}(?=$|[^0-9a-fA-F:]|%[0-9A-Fa-f]{2})/gi;
-const TS_IPV6_RE =
-	/(?<=^|[^0-9a-fA-F:]|%[0-9A-Fa-f]{2})fd7a(?::|%3[Aa])115c(?::|%3[Aa])a1e0(?::|%3[Aa])(?:[0-9a-fA-F]{0,4}(?::|%3[Aa])){0,4}[0-9a-fA-F]{0,4}(?=$|[^0-9a-fA-F:]|%[0-9A-Fa-f]{2})/gi;
-const TS_FFFF_TEST_RE = /ffff/i;
-const TS_IPV6_TEST_RE = /fd7a/i;
+const TS_KEY_RE =
+	/(?<![A-Za-z0-9_-])tskey-[a-z]{1,24}-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])|\b(?:node|disco|m)key:[0-9a-f]{64}\b/gi;
+const TS_NET_RE =
+	/(^|[^a-z0-9.-]|%[0-9a-f]{2})(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net\.?(?![a-z0-9_-])/gi;
+const TS_C = "(?::|%3a)";
+const TS_V4M = `(?:(?:0{1,4}${TS_C}){5}|${TS_C}{2})ffff${TS_C}`;
+const TS_IPV4_RE = new RegExp(
+	`(?<=^|[^0-9.]|%[0-9a-f]{2})(?:${TS_V4M})?100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.(\\d{1,3})\\.(\\d{1,3})(?=$|[^0-9.]|%[0-9a-f]{2})`,
+	"gi",
+);
+const TS_V6_RE = new RegExp(
+	`(?<=^|[^0-9a-f:]|%[0-9a-f]{2})(?:${TS_V4M}64[4-7][0-9a-f]${TS_C}[0-9a-f]{1,4}|fd7a${TS_C}115c${TS_C}a1e0${TS_C}(?:[0-9a-f]{0,4}${TS_C}){0,4}[0-9a-f]{0,4})(?=$|[^0-9a-f:]|%[0-9a-f]{2})`,
+	"gi",
+);
+const TS_TAG = "<tailnet-redacted>";
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g;
 const PEM_HEAD_RE =
@@ -147,88 +146,21 @@ const TOKEN_RULES: readonly (readonly [RegExp, string])[] = [
 	[PROVIDER_KEY_RE, "[REDACTED_API_KEY]"],
 	[AWS_KEY_RE, "[REDACTED_AWS_KEY]"],
 	[JWT_RE, "[REDACTED_JWT]"],
-	[TS_AUTH_KEY_RE, "[REDACTED_TS_KEY]"],
-	[TS_NODE_KEY_RE, "[REDACTED_NODE_KEY]"],
-	[TS_DISCO_KEY_RE, "[REDACTED_DISCO_KEY]"],
-	[TS_MACHINE_KEY_RE, "[REDACTED_MACHINE_KEY]"],
+	[TS_KEY_RE, "[REDACTED_TS_KEY]"],
 ];
 
-const isAsciiHostChar = (code: number): boolean =>
-	(code >= 48 && code <= 57) ||
-	(code >= 65 && code <= 90) ||
-	(code >= 97 && code <= 122) ||
-	code === 45 ||
-	code === 46;
-
-const isHexDigit = (code: number): boolean =>
-	(code >= 48 && code <= 57) ||
-	(code >= 65 && code <= 70) ||
-	(code >= 97 && code <= 102);
-
-const scrubTailnetDomains = (input: string): string => {
-	if (!TS_NET_SUFFIX_TEST_RE.test(input)) return input;
-	TS_NET_SUFFIX_RE.lastIndex = 0;
-	let out = "";
-	let cursor = 0;
-	for (;;) {
-		const match = TS_NET_SUFFIX_RE.exec(input);
-		if (match === null) break;
-		const suffixStart = match.index;
-		const suffixEnd = suffixStart + match[0].length;
-		const minStart = Math.max(cursor, suffixStart - 253);
-		let scan = suffixStart - 1;
-		while (scan >= minStart && isAsciiHostChar(input.charCodeAt(scan))) {
-			scan -= 1;
-		}
-		let start = scan + 1;
-		if (
-			scan >= cursor &&
-			input.charCodeAt(scan) === 37 &&
-			scan + 2 < suffixStart &&
-			isHexDigit(input.charCodeAt(scan + 1)) &&
-			isHexDigit(input.charCodeAt(scan + 2))
-		) {
-			start = scan + 3;
-		}
-		const prefix = input.slice(start, suffixStart);
-		const rawLabels = prefix.split(".");
-		let validLabels = 0;
-		let consumedChars = 0;
-		for (let i = rawLabels.length - 1; i >= 0; i -= 1) {
-			const label = rawLabels[i] ?? "";
-			if (!TS_DNS_LABEL_RE.test(label)) break;
-			consumedChars += label.length + (validLabels > 0 ? 1 : 0);
-			validLabels += 1;
-		}
-		if (validLabels === 0) continue;
-		const hostStart = suffixStart - consumedChars;
-		out += input.slice(cursor, hostStart);
-		out += "<tailnet-host-redacted>";
-		cursor = suffixEnd;
-	}
-	return cursor === 0 ? input : out + input.slice(cursor);
-};
-
 const scrubTailnetAddresses = (input: string): string => {
-	let out = scrubTailnetDomains(input);
-	if (TS_IPV6_TEST_RE.test(out)) {
-		out = out.replace(TS_IPV6_RE, (full) => {
-			const normalized = full.replace(/%3[Aa]/g, ":");
-			const halves = normalized.split("::");
-			if (halves.length > 2) return full;
-			return "<tailnet-ipv6-redacted>";
-		});
-	}
-	if (TS_FFFF_TEST_RE.test(out)) {
-		out = out.replace(TS_IPV4_MAPPED_HEX_RE, "<tailnet-ipv4-redacted>");
+	let out = /\.ts\.net/i.test(input)
+		? input.replace(TS_NET_RE, `$1${TS_TAG}`)
+		: input;
+	if (/fd7a|ffff/i.test(out)) {
+		out = out.replace(TS_V6_RE, (full) =>
+			full.replace(/%3a/gi, ":").split("::").length > 2 ? full : TS_TAG,
+		);
 	}
 	if (out.includes("100.")) {
-		out = out.replace(
-			TS_IPV4_DOTTED_RE,
-			(full, octet3: string, octet4: string) =>
-				Number(octet3) <= 255 && Number(octet4) <= 255
-					? "<tailnet-ipv4-redacted>"
-					: full,
+		out = out.replace(TS_IPV4_RE, (full, c: string, d: string) =>
+			Number(c) <= 255 && Number(d) <= 255 ? TS_TAG : full,
 		);
 	}
 	return out;
@@ -274,10 +206,7 @@ export const findLeakedSecrets = (text: string): string[] => {
 		[PROVIDER_KEY_RE, "api_key_…"],
 		[AWS_KEY_RE, "aws_key_…"],
 		[JWT_RE, "jwt_…"],
-		[TS_AUTH_KEY_RE, "ts_key_…"],
-		[TS_NODE_KEY_RE, "ts_node_key_…"],
-		[TS_DISCO_KEY_RE, "ts_disco_key_…"],
-		[TS_MACHINE_KEY_RE, "ts_machine_key_…"],
+		[TS_KEY_RE, "ts_key_…"],
 		[PEM_HEAD_RE, "pem_private_key_…"],
 	] as const) {
 		for (const _ of text.matchAll(re)) leaks.push(tag);
@@ -400,19 +329,11 @@ export const scrubText = (
 	);
 };
 
-const STRICT_TAILSCALE_IDENTITY_KEYS = new Set([
-	"tailscalestableid",
-	"stableid",
-	"tailnetdomain",
-	"tailnetname",
-	"customderpname",
-	"peerdnsname",
-	"peerhostname",
-	"derphost",
-]);
+const TS_ID_KEY_RE =
+	/^(?:(?:tailscale)?stableid|tailnet(?:domain|name)|customderpname|peer(?:dns|host)name|derphost)$/;
 
 const isStrictTailscaleJsonKey = (key: string): boolean =>
-	STRICT_TAILSCALE_IDENTITY_KEYS.has(normKey(key));
+	TS_ID_KEY_RE.test(normKey(key));
 
 const isIdentityKey = (key: string, policy: RedactionPolicy): boolean => {
 	const norm = normKey(key);
@@ -421,7 +342,7 @@ const isIdentityKey = (key: string, policy: RedactionPolicy): boolean => {
 		(policy.identityMode === "strict" &&
 			(norm === "displayname" ||
 				norm === "username" ||
-				STRICT_TAILSCALE_IDENTITY_KEYS.has(norm)))
+				TS_ID_KEY_RE.test(norm)))
 	);
 };
 
