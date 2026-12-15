@@ -17,9 +17,14 @@ const { values: given } = parseArgs({
 	options: {
 		"data-dir": { type: "string" },
 		"verify-run": { type: "string" },
+		"org-signup": { type: "string", default: "open" },
 		log: { type: "boolean", default: false },
 	},
 });
+const orgSignupFlag = given["org-signup"];
+if (orgSignupFlag !== "open" && orgSignupFlag !== "closed") {
+	throw new Error("--org-signup must be open or closed.");
+}
 const givenDataDir = given["data-dir"];
 const dataDir = givenDataDir ?? mkdtempSync(join(tmpdir(), "pupa-e2e-"));
 
@@ -34,7 +39,7 @@ const server = await startServer({
 		databaseUrl,
 		host: "127.0.0.1",
 		publicUrl: undefined,
-		orgSignup: true,
+		orgSignup: orgSignupFlag === "open",
 	},
 	port,
 	runners: scriptedRunners,
