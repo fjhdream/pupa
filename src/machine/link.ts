@@ -13,7 +13,12 @@ export const linkLocalMachine =
 		runners,
 		probe,
 		mounts,
-	}: Pick<MachineOptions, "runners" | "probe" | "mounts">) =>
+		allowTailnetHttp,
+		transport,
+	}: Pick<
+		MachineOptions,
+		"runners" | "probe" | "mounts" | "allowTailnetHttp" | "transport"
+	>) =>
 	async (
 		link: Pick<
 			MachineOptions,
@@ -26,6 +31,8 @@ export const linkLocalMachine =
 				runners,
 				...(probe === undefined ? {} : { probe }),
 				...(mounts === undefined ? {} : { mounts }),
+				...(allowTailnetHttp === undefined ? {} : { allowTailnetHttp }),
+				...(transport === undefined ? {} : { transport }),
 			});
 			return "stopped";
 		} catch (error) {

@@ -42,7 +42,11 @@ import {
 import type { MachineMount } from "../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../runtime/chat-assets.ts";
 import type { Logger } from "../runtime/log.ts";
-import { isLoopbackHostname } from "../runtime/loopback.ts";
+import {
+	evaluateTailnetUrlPolicy,
+	isLoopbackHostname,
+	isTailnetHost,
+} from "../runtime/loopback.ts";
 import {
 	hidingWorkspace,
 	type RunImage,
@@ -55,6 +59,7 @@ import {
 	removeStagedImages,
 	stageImageFiles,
 } from "../runtime/staged-images.ts";
+import type { TailscalePathProbe } from "../runtime/tailscale/index.ts";
 import {
 	ensureExecutionWorkspace,
 	parseSyncDirective,
@@ -68,6 +73,13 @@ import {
 	responseTraceId,
 } from "./diagnostics.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
+import {
+	createPooledMachineTransport,
+	isRedirectTransportError,
+	isRetryableTransportError,
+	type MachineTransport,
+	MachineTransportNetworkError,
+} from "./transport.ts";
 import {
 	classifyMachineSyncError,
 	type DeclaredMount,
@@ -85,7 +97,7 @@ import {
 
 const minBackoffMs = 1_000;
 const maxBackoffMs = 30_000;
-const postTimeoutMs = 30_000;
+const pathProbeIntervalMs = 10_000;
 const defaultRetryDelaysMs = [250, 500, 1_000, 2_000];
 const defaultMaxJobs = 8;
 const maxResultTextBytes = 128 * 1024;
@@ -113,7 +125,27 @@ export type MachineOptions = {
 	maxJobs?: number;
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
+	transport?: MachineTransport;
+	allowTailnetHttp?: boolean;
+	tailscaleProbe?: TailscalePathProbe;
 };
+
+export class MachineInvalidServerUrlError extends Error {
+	override name = "MachineInvalidServerUrlError";
+	readonly reason: "tailnet_https_required" | "quad100_forbidden";
+
+	constructor(
+		serverUrl: string,
+		reason: "tailnet_https_required" | "quad100_forbidden",
+	) {
+		super(
+			reason === "quad100_forbidden"
+				? `${serverUrl} targets Tailscale's Quad100 service IP (100.100.100.100), which is forbidden.`
+				: `${serverUrl} uses plain http:// on a Tailnet host. Use https:// (Tailscale Serve) or pass --allow-tailnet-http (PUPA_TAILSCALE_ALLOW_HTTP=1) to explicitly allow WireGuard-only HTTP.`,
+		);
+		this.reason = reason;
+	}
+}
 
 export class MachineTokenRejectedError extends Error {
 	override name = "MachineTokenRejectedError";
@@ -313,7 +345,15 @@ export const runMachine = async ({
 	maxJobs = defaultMaxJobs,
 	childrenDir,
 	diagnostics,
+	transport,
+	allowTailnetHttp,
+	tailscaleProbe,
 }: MachineOptions): Promise<void> => {
+	const server = new URL(serverUrl);
+	const urlPolicy = evaluateTailnetUrlPolicy(server, { allowTailnetHttp });
+	if (!urlPolicy.allowed) {
+		throw new MachineInvalidServerUrlError(serverUrl, urlPolicy.reason);
+	}
 	const diag =
 		diagnostics ??
 		createMachineDiagnostics({
@@ -324,6 +364,16 @@ export const runMachine = async ({
 			],
 		});
 	diag.setMountCount(mounts.length);
+	const ownsTransport = transport === undefined;
+	const activeTransport =
+		transport ??
+		createPooledMachineTransport({
+			kind: isTailnetHost(server.hostname) ? "tailscale-http" : "http-pool",
+			onPoolReset: (reason) => {
+				diag.recordPoolReset(reason);
+			},
+		});
+	diag.setTransportKind(activeTransport.kind);
 	const wireMounts: MachineMount[] = mounts.map(({ name, label }) => ({
 		name,
 		label,
@@ -392,8 +442,15 @@ export const runMachine = async ({
 			];
 		});
 
-	const server = new URL(serverUrl);
-	if (server.protocol === "http:" && !isLoopbackHostname(server.hostname)) {
+	if (urlPolicy.wireguardOnlyHttp) {
+		log.warn("machine.tailnet_http_without_tls", {
+			serverUrl,
+			hint: "Traffic to this Tailnet host is encrypted by WireGuard at L3, but HTTP without TLS cannot protect against local proxies or enforce Secure cookies. Prefer Tailscale Serve https:// when available.",
+		});
+	} else if (
+		server.protocol === "http:" &&
+		!isLoopbackHostname(server.hostname)
+	) {
 		log.warn("machine.unencrypted_server", {
 			serverUrl,
 			hint: "The machine token and the agent's work cross the network unencrypted. Use the server's https:// address if it has one.",
@@ -405,10 +462,9 @@ export const runMachine = async ({
 		body: unknown,
 		cancel: AbortSignal | undefined,
 	): Promise<Delivery | { kind: "retry" }> => {
-		const timeout = AbortSignal.timeout(postTimeoutMs);
 		const sentTraceId = newId.trace();
 		try {
-			const response = await fetch(new URL(path, serverUrl), {
+			const response = await activeTransport.fetch(new URL(path, serverUrl), {
 				method: "POST",
 				headers: {
 					...versioned,
@@ -418,7 +474,8 @@ export const runMachine = async ({
 				},
 				body: JSON.stringify(body),
 				redirect: "error",
-				signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
+				requestClass: "control-post",
+				...(cancel === undefined ? {} : { signal: cancel }),
 			});
 			const echoedTraceId = responseTraceId(response, sentTraceId);
 			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
@@ -571,15 +628,18 @@ export const runMachine = async ({
 			headers: Record<string, string>,
 			sentTraceId: TraceId,
 		): Promise<Uint8Array | undefined> => {
-			const timeout = AbortSignal.timeout(postTimeoutMs);
 			try {
-				const response = await fetch(target, {
+				const response = await activeTransport.fetch(target, {
 					...(Object.keys(headers).length === 0 ? {} : { headers }),
 					redirect: "error",
-					signal: AbortSignal.any([timeout, cancel, signal]),
+					requestClass: "blob-transfer",
+					signal: AbortSignal.any([cancel, signal]),
 				});
 				diag.recordTrace(responseTraceId(response, sentTraceId));
-				if (!response.ok) return undefined;
+				if (!response.ok) {
+					await response.body?.cancel();
+					return undefined;
+				}
 				const bytes = new Uint8Array(await response.arrayBuffer());
 				return bytes.byteLength === image.bytes ? bytes : undefined;
 			} catch {
@@ -635,7 +695,7 @@ export const runMachine = async ({
 
 	const isRetryableSyncError = (error: unknown): boolean => {
 		if (error instanceof WorkspaceSyncHttpError) return error.retryable;
-		return error instanceof TypeError;
+		return isRetryableTransportError(error);
 	};
 
 	const withSyncRetry = async <T>(
@@ -811,6 +871,7 @@ export const runMachine = async ({
 											executionWs,
 											traceId: preSyncTraceId,
 											signal: jobSignal,
+											transport: activeTransport,
 										}),
 									jobSignal,
 								);
@@ -826,6 +887,7 @@ export const runMachine = async ({
 													workspaceId: job.workspace.id,
 													traceId: preSyncTraceId,
 													signal: jobSignal,
+													transport: activeTransport,
 												}),
 											jobSignal,
 										)
@@ -840,6 +902,7 @@ export const runMachine = async ({
 										executionWs,
 										traceId: preSyncTraceId,
 										signal: jobSignal,
+										transport: activeTransport,
 									}),
 								jobSignal,
 							);
@@ -982,6 +1045,7 @@ export const runMachine = async ({
 											executionWs,
 											traceId: postSyncTraceId,
 											signal: jobSignal,
+											transport: activeTransport,
 										}),
 									jobSignal,
 								);
@@ -1009,6 +1073,7 @@ export const runMachine = async ({
 												expectedRevision: job.workspace.remoteRevision,
 												traceId: postSyncTraceId,
 												signal: jobSignal,
+												transport: activeTransport,
 											}),
 										jobSignal,
 									);
@@ -1028,6 +1093,7 @@ export const runMachine = async ({
 											executionWs,
 											traceId: postSyncTraceId,
 											signal: jobSignal,
+											transport: activeTransport,
 										}),
 									jobSignal,
 								);
@@ -1046,6 +1112,7 @@ export const runMachine = async ({
 												: { artifactIds: pullArtifacts }),
 											traceId: postSyncTraceId,
 											signal: jobSignal,
+											transport: activeTransport,
 										}),
 									jobSignal,
 								);
@@ -1059,6 +1126,7 @@ export const runMachine = async ({
 											executionWs,
 											traceId: postSyncTraceId,
 											signal: jobSignal,
+											transport: activeTransport,
 										}),
 									jobSignal,
 								);
@@ -1153,6 +1221,7 @@ export const runMachine = async ({
 					traceId: syncTraceId,
 					diagnostics: diag,
 					signal: fatalStop.signal,
+					transport: activeTransport,
 				});
 				if (outcome.ok) {
 					log.info("machine.workspace_synced", {
@@ -1220,34 +1289,52 @@ export const runMachine = async ({
 		  }
 	> => {
 		const runs = currentRuns();
-		const sentTraceId = newId.trace();
-		try {
-			const response = await fetch(new URL(machinePaths.heartbeat, serverUrl), {
+		const payload = JSON.stringify({
+			connectionId,
+			register: options.register,
+			contractVersion: String(contractVersion.machine),
+			...(options.programs === undefined ? {} : { programs: options.programs }),
+			mounts: wireMounts,
+			runs,
+		});
+		const heartbeatStop = AbortSignal.any([options.sessionSignal, signal]);
+		const sendOnce = (
+			requestClass: "heartbeat" | "heartbeat-retry",
+			traceId: TraceId,
+		) =>
+			activeTransport.fetch(new URL(machinePaths.heartbeat, serverUrl), {
 				method: "POST",
 				headers: {
 					...versioned,
 					authorization,
-					[traceIdHeader]: sentTraceId,
+					[traceIdHeader]: traceId,
 					"content-type": "application/json",
 				},
-				body: JSON.stringify({
-					connectionId,
-					register: options.register,
-					contractVersion: String(contractVersion.machine),
-					...(options.programs === undefined
-						? {}
-						: { programs: options.programs }),
-					mounts: wireMounts,
-					runs,
-				}),
+				body: payload,
 				redirect: "error",
-				signal: AbortSignal.any([
-					AbortSignal.timeout(postTimeoutMs),
-					options.sessionSignal,
-					signal,
-				]),
+				requestClass,
+				signal: heartbeatStop,
 			});
-			const echoedTraceId = responseTraceId(response, sentTraceId);
+
+		let activeTraceId = newId.trace();
+		try {
+			let response: Response;
+			try {
+				response = await sendOnce("heartbeat", activeTraceId);
+			} catch (firstError) {
+				if (
+					!heartbeatStop.aborted &&
+					isRetryableTransportError(firstError) &&
+					!isRedirectTransportError(firstError)
+				) {
+					activeTransport.resetPool("heartbeat_failed");
+					activeTraceId = newId.trace();
+					response = await sendOnce("heartbeat-retry", activeTraceId);
+				} else {
+					throw firstError;
+				}
+			}
+			const echoedTraceId = responseTraceId(response, activeTraceId);
 			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
 			diag.recordHeartbeat({ status: response.status, traceId: echoedTraceId });
 			if (response.status === 401) {
@@ -1324,10 +1411,33 @@ export const runMachine = async ({
 				level: "error",
 				domain: "machine_runs",
 				event: "machine.heartbeat_failed",
-				traceId: sentTraceId,
+				traceId: activeTraceId,
 				fields: { register: options.register },
 			});
-			return { kind: "failed", error, traceId: sentTraceId };
+			return { kind: "failed", error, traceId: activeTraceId };
+		}
+	};
+
+	let probingTransportPath = false;
+	const sampleTransportPath = async (probeSignal: AbortSignal) => {
+		if (
+			tailscaleProbe === undefined ||
+			probingTransportPath ||
+			probeSignal.aborted
+		) {
+			return;
+		}
+		probingTransportPath = true;
+		try {
+			const state = await tailscaleProbe.probe({
+				allowActivePing: false,
+				signal: probeSignal,
+			});
+			diag.recordTransportPath(state);
+		} catch {
+			// Path probing is observational only.
+		} finally {
+			probingTransportPath = false;
 		}
 	};
 
@@ -1379,6 +1489,15 @@ export const runMachine = async ({
 		clearLocalGrace();
 		sessionHealthy = true;
 		diag.setSessionState({ connectionId, online: true });
+		const sessionProbeSignal = AbortSignal.any([signal, sessionSignal]);
+		void sampleTransportPath(sessionProbeSignal);
+		const pathProbeTimer =
+			tailscaleProbe === undefined
+				? undefined
+				: setInterval(() => {
+						void sampleTransportPath(sessionProbeSignal);
+					}, pathProbeIntervalMs);
+		pathProbeTimer?.unref();
 		log.info("machine.connected", {
 			serverUrl,
 			workspacesRoot,
@@ -1501,6 +1620,8 @@ export const runMachine = async ({
 			}
 		})();
 
+		let consecutivePoolResets = 0;
+
 		const pullOnce = async (
 			freeSlots: number,
 			waitMs: number,
@@ -1508,22 +1629,27 @@ export const runMachine = async ({
 		): Promise<"continue" | "ended"> => {
 			const sentTraceId = newId.trace();
 			try {
-				const response = await fetch(new URL(machinePaths.pull, serverUrl), {
-					method: "POST",
-					headers: {
-						...versioned,
-						authorization,
-						[traceIdHeader]: sentTraceId,
-						"content-type": "application/json",
-					},
-					body: JSON.stringify({
-						connectionId,
-						freeSlots,
+				const response = await activeTransport.fetch(
+					new URL(machinePaths.pull, serverUrl),
+					{
+						method: "POST",
+						headers: {
+							...versioned,
+							authorization,
+							[traceIdHeader]: sentTraceId,
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							connectionId,
+							freeSlots,
+							waitMs,
+						}),
+						redirect: "error",
+						requestClass: "pull",
 						waitMs,
-					}),
-					redirect: "error",
-					signal: AbortSignal.any([stop, AbortSignal.timeout(postTimeoutMs)]),
-				});
+						signal: stop,
+					},
+				);
 				const echoedTraceId = responseTraceId(response, sentTraceId);
 				const fenceReason =
 					response.headers.get(fenceReasonHeader) ?? undefined;
@@ -1560,6 +1686,7 @@ export const runMachine = async ({
 					if (!stop.aborted) sessionEnding.abort();
 					return "ended";
 				}
+				consecutivePoolResets = 0;
 				if (parsed.data.replaced) {
 					diag.hub.recordEvent({
 						level: "warn",
@@ -1582,6 +1709,16 @@ export const runMachine = async ({
 				}
 				return "continue";
 			} catch (error) {
+				if (
+					!stop.aborted &&
+					error instanceof MachineTransportNetworkError &&
+					error.evictedByPoolReset &&
+					consecutivePoolResets < 2
+				) {
+					consecutivePoolResets += 1;
+					await sleep(50, undefined, { signal: stop }).catch(() => {});
+					return stop.aborted ? "ended" : "continue";
+				}
 				if (!stop.aborted) {
 					log.error("machine.stream_failed", {
 						traceId: sentTraceId,
@@ -1644,6 +1781,7 @@ export const runMachine = async ({
 		try {
 			await Promise.all([probeAndReport, heartbeatLoop, pullLoop]);
 		} finally {
+			clearInterval(pathProbeTimer);
 			sessionHealthy = false;
 			diag.setSessionState({ online: false });
 			sessionEnding.abort();
@@ -1675,22 +1813,28 @@ export const runMachine = async ({
 			const askedAt = Date.now();
 			try {
 				const sentTraceId = newId.trace();
-				const response = await fetch(new URL(machinePaths.hurry, serverUrl), {
-					method: "POST",
-					headers: {
-						...versioned,
-						authorization,
-						[traceIdHeader]: sentTraceId,
-						"content-type": "application/json",
+				const response = await activeTransport.fetch(
+					new URL(machinePaths.hurry, serverUrl),
+					{
+						method: "POST",
+						headers: {
+							...versioned,
+							authorization,
+							[traceIdHeader]: sentTraceId,
+							"content-type": "application/json",
+						},
+						body: "{}",
+						redirect: "error",
+						requestClass: "hurry",
+						signal,
 					},
-					body: "{}",
-					redirect: "error",
-					signal: AbortSignal.any([AbortSignal.timeout(2_000), signal]),
-				});
+				);
 				diag.recordTrace(responseTraceId(response, sentTraceId));
 				if (response.ok) {
 					const body = (await response.json()) as { hurry?: boolean };
 					if (body.hurry === true) return;
+				} else {
+					await response.body?.cancel();
 				}
 			} catch {}
 			left -= Date.now() - askedAt;
@@ -1750,5 +1894,8 @@ export const runMachine = async ({
 			}
 		}
 		await Promise.allSettled(settling);
+		if (ownsTransport) {
+			await activeTransport.close().catch(() => {});
+		}
 	}
 };
