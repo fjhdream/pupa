@@ -248,6 +248,29 @@ test("scanner handles baseline rules, Google exceptions, and ignores strings/com
 	assert.deepEqual(ruleIdsFor("const x = Number.parseFloat(raw);\n"), [
 		"parse-float",
 	]);
+	assert.deepEqual(ruleIdsFor("const x = ok ? parseFloat(raw) : 0;\n"), [
+		"parse-float",
+	]);
+	assert.deepEqual(ruleIdsFor("const x = 2 * parseFloat(raw);\n"), [
+		"parse-float",
+	]);
+	assert.deepEqual(
+		ruleIdsFor(
+			[
+				"export interface Parser {",
+				"\tparseFloat(value: string): number;",
+				"\tparseInt(value: string, radix: number): number;",
+				"\tif(cond: boolean): void;",
+				"}",
+				"export const parser = {",
+				"\tparseFloat(value: string) { return Number(value); },",
+				"\tparseInt(value: string): number { return Number(value); },",
+				"\tcatch() {},",
+				"};",
+			].join("\n"),
+		),
+		[],
+	);
 
 	assert.deepEqual(ruleIdsFor("type MaybeName = string | null;\n"), [
 		"nullable-type-alias",
@@ -255,6 +278,18 @@ test("scanner handles baseline rules, Google exceptions, and ignores strings/com
 	assert.deepEqual(ruleIdsFor("type OptCount = number | undefined;\n"), [
 		"nullable-type-alias",
 	]);
+	assert.deepEqual(
+		ruleIdsFor("type MaybeFn = ((key: string) => string) | undefined;\n"),
+		["nullable-type-alias"],
+	);
+	assert.deepEqual(
+		ruleIdsFor("export type Lookup = (key: string) => string | undefined;\n"),
+		[],
+	);
+	assert.deepEqual(
+		ruleIdsFor("export type GenericLookup = <T>(key: T) => T | null;\n"),
+		[],
+	);
 	assert.deepEqual(
 		ruleIdsFor("type RecordRow = { readonly name: string | null };\n"),
 		[],

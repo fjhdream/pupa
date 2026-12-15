@@ -1440,25 +1440,75 @@ function isStatementBoundary(prev: Token | undefined, current: Token): boolean {
 	return prev.endLine < current.startLine;
 }
 
+function hasTopLevelColonInParens(
+	code: readonly IndexedCodeToken[],
+	openParenIdx: number,
+	closeParenIdx: number,
+): boolean {
+	let depth = 0;
+	for (let i = openParenIdx + 1; i < closeParenIdx; i += 1) {
+		const tok = code[i]?.token;
+		if (tok === undefined || tok.kind !== "punct") {
+			continue;
+		}
+		if (tok.value === "(" || tok.value === "[" || tok.value === "{") {
+			depth += 1;
+		} else if (tok.value === ")" || tok.value === "]" || tok.value === "}") {
+			depth -= 1;
+		} else if (tok.value === ":" && depth === 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function isGlobalOrNumberCall(
 	code: readonly IndexedCodeToken[],
 	identIdx: number,
+	closeParenIdx: number,
 ): boolean {
 	const prev = code[identIdx - 1]?.token;
-	if (prev === undefined) {
-		return true;
-	}
-	if (prev.kind === "ident" && DECLARATION_PREFIX_KEYWORDS.has(prev.value)) {
-		return false;
-	}
-	if (prev.kind === "punct" && prev.value === ".") {
+	if (prev?.kind === "punct" && (prev.value === "." || prev.value === "?.")) {
 		const receiver = code[identIdx - 2]?.token;
 		const beforeReceiver = code[identIdx - 3]?.token;
 		return (
 			receiver?.kind === "ident" &&
 			receiver.value === "Number" &&
-			!(beforeReceiver?.kind === "punct" && beforeReceiver.value === ".")
+			!(
+				beforeReceiver?.kind === "punct" &&
+				(beforeReceiver.value === "." || beforeReceiver.value === "?.")
+			)
 		);
+	}
+	if (
+		prev?.kind === "ident" &&
+		(DECLARATION_PREFIX_KEYWORDS.has(prev.value) ||
+			CLASS_MODIFIERS.has(prev.value))
+	) {
+		return false;
+	}
+	const afterParen = code[closeParenIdx + 1]?.token;
+	if (afterParen?.kind === "punct" && afterParen.value === "{") {
+		return false;
+	}
+	if (afterParen?.kind === "punct" && afterParen.value === ":") {
+		if (hasTopLevelColonInParens(code, identIdx + 1, closeParenIdx)) {
+			return false;
+		}
+		const isExprPrecedingColon =
+			(prev?.kind === "ident" &&
+				(prev.value === "case" ||
+					prev.value === "await" ||
+					prev.value === "typeof" ||
+					prev.value === "void")) ||
+			(prev?.kind === "punct" &&
+				prev.value !== "{" &&
+				prev.value !== "}" &&
+				prev.value !== ";" &&
+				prev.value !== ",");
+		if (!isExprPrecedingColon) {
+			return false;
+		}
 	}
 	return true;
 }
@@ -2060,6 +2110,8 @@ function checkNullableTypeAlias(
 				angleDepth > 0
 			) {
 				angleDepth = Math.max(0, angleDepth - 2);
+			} else if (tok.value === "=>" && atZero) {
+				return;
 			} else if (tok.value === "|" && atZero) {
 				hasTopLevelUnion = true;
 				topLevelArms.push(currentArm);
@@ -2245,11 +2297,10 @@ export function scanSourceForGoogleStyle(
 			if (
 				tok.value === "parseInt" &&
 				next?.kind === "punct" &&
-				next.value === "(" &&
-				isGlobalOrNumberCall(code, i)
+				next.value === "("
 			) {
 				const closeParen = findMatchingClose(code, i + 1, "(", ")");
-				if (closeParen !== -1) {
+				if (closeParen !== -1 && isGlobalOrNumberCall(code, i, closeParen)) {
 					const args = splitCallArguments(code, i + 1, closeParen);
 					if (args.length === 1) {
 						violations.push({
@@ -2282,15 +2333,17 @@ export function scanSourceForGoogleStyle(
 			if (
 				tok.value === "parseFloat" &&
 				next?.kind === "punct" &&
-				next.value === "(" &&
-				isGlobalOrNumberCall(code, i)
+				next.value === "("
 			) {
-				violations.push({
-					ruleId: "parse-float",
-					file: filePath,
-					line: tok.startLine,
-					detail: "Use `Number()` instead of `parseFloat()`.",
-				});
+				const closeParen = findMatchingClose(code, i + 1, "(", ")");
+				if (closeParen !== -1 && isGlobalOrNumberCall(code, i, closeParen)) {
+					violations.push({
+						ruleId: "parse-float",
+						file: filePath,
+						line: tok.startLine,
+						detail: "Use `Number()` instead of `parseFloat()`.",
+					});
+				}
 			}
 
 			if (
@@ -2502,8 +2555,8 @@ export function scanSourceForGoogleStyle(
 
 			if (
 				tok.value === "catch" &&
-				!(prev?.kind === "punct" && prev.value === ".") &&
-				!(prev?.kind === "ident" && DECLARATION_PREFIX_KEYWORDS.has(prev.value))
+				prev?.kind === "punct" &&
+				prev.value === "}"
 			) {
 				let braceIdx = i + 1;
 				if (
@@ -2593,7 +2646,10 @@ export function scanSourceForGoogleStyle(
 					if (
 						closeParenIdx !== -1 &&
 						bodyTok !== undefined &&
-						!(bodyTok.kind === "punct" && bodyTok.value === "{")
+						!(
+							bodyTok.kind === "punct" &&
+							(bodyTok.value === "{" || bodyTok.value === ":")
+						)
 					) {
 						violations.push({
 							ruleId: "multiline-unbraced",
@@ -2621,7 +2677,10 @@ export function scanSourceForGoogleStyle(
 					if (
 						closeParenIdx !== -1 &&
 						bodyTok !== undefined &&
-						!(bodyTok.kind === "punct" && bodyTok.value === "{")
+						!(
+							bodyTok.kind === "punct" &&
+							(bodyTok.value === "{" || bodyTok.value === ":")
+						)
 					) {
 						violations.push({
 							ruleId: "multiline-unbraced",
@@ -2665,7 +2724,10 @@ export function scanSourceForGoogleStyle(
 					closeParenIdx !== -1 &&
 					closeParenTok !== undefined &&
 					bodyTok !== undefined &&
-					!(bodyTok.kind === "punct" && bodyTok.value === "{")
+					!(
+						bodyTok.kind === "punct" &&
+						(bodyTok.value === "{" || bodyTok.value === ":")
+					)
 				) {
 					const stmtEnd = scanSingleStatementEndLine(code, bodyStartIdx);
 					const afterStmt = code[stmtEnd.endIdx + 1]?.token;
