@@ -25,6 +25,13 @@ import {
 	VariableName,
 	variableNamePattern,
 } from "../../../packages/contract/src/permissions.ts";
+import {
+	isLoopbackHostname,
+	isTailnetFqdn,
+	isTailnetIp,
+	isTailscaleQuad100,
+	normalizeHostname,
+} from "../loopback.ts";
 
 export { AllowedDomain, unsandboxedStartupVariables, VariableName };
 
@@ -199,8 +206,104 @@ const walkPosixPath = (
 export const confineRuntimeDir = () =>
 	join(homedir(), ".pupa", "confine-runtime");
 
-const withinDir = (root: string, path: string) =>
-	path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+const caseInsensitiveFs =
+	process.platform === "darwin" || process.platform === "win32";
+
+const withinDir = (root: string, path: string, foldCase = false) => {
+	const r = foldCase ? root.toLowerCase() : root;
+	const p = foldCase ? path.toLowerCase() : path;
+	return p === r || p.startsWith(r.endsWith(sep) ? r : `${r}${sep}`);
+};
+
+const unique = (items: readonly string[]): string[] => {
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const item of items) {
+		if (!seen.has(item)) {
+			seen.add(item);
+			result.push(item);
+		}
+	}
+	return result;
+};
+
+const sharedSocketParents = (home: string): Set<string> => {
+	const dirs = new Set<string>([
+		"/",
+		"/tmp",
+		"/private/tmp",
+		"/var",
+		"/private/var",
+		"/var/run",
+		"/private/var/run",
+		"/run",
+		"/etc",
+		"/private/etc",
+		"/Library",
+		home,
+		tmpdir(),
+		realOrSelf(tmpdir()),
+	]);
+	const realHome = realpathOf(home);
+	if (realHome !== undefined) dirs.add(realHome);
+	return dirs;
+};
+
+export const tailscaleProtectedPaths = (
+	home: string,
+	env: Record<string, string | undefined> = process.env,
+): string[] => {
+	const paths: string[] = [
+		"/Library/Tailscale",
+		join(home, "Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos"),
+		join(home, "Library/Containers/io.tailscale.ipn.macos"),
+		"/var/run/tailscale",
+		"/run/tailscale",
+		"/var/lib/tailscale",
+		"/etc/tailscale",
+	];
+	const socketCandidates = new Set<string>();
+	for (const raw of [process.env.TAILSCALE_SOCKET, env.TAILSCALE_SOCKET]) {
+		const trimmed = raw?.trim();
+		if (trimmed !== undefined && trimmed !== "" && isAbsolute(trimmed)) {
+			socketCandidates.add(resolve(trimmed));
+		}
+	}
+	const sharedParents = sharedSocketParents(home);
+	for (const socketPath of socketCandidates) {
+		const parent = dirname(socketPath);
+		if (
+			parent !== socketPath &&
+			parent !== parse(socketPath).root &&
+			!sharedParents.has(parent) &&
+			!paths.includes(parent)
+		) {
+			paths.push(parent);
+		}
+		if (!paths.includes(socketPath)) {
+			paths.push(socketPath);
+		}
+	}
+	return paths;
+};
+
+const tailscaleRoots = (
+	home: string,
+	env: Record<string, string | undefined> = process.env,
+) =>
+	unique(
+		tailscaleProtectedPaths(home, env).flatMap((candidate) => {
+			const real = realOf(candidate);
+			return real !== undefined && real !== candidate
+				? [candidate, real]
+				: [candidate];
+		}),
+	);
+
+const inTailscaleProtected = (path: string) =>
+	tailscaleRoots(homedir()).some((root) =>
+		withinDir(root, path, caseInsensitiveFs),
+	);
 
 const runtimeRoots = () => {
 	const named = confineRuntimeDir();
@@ -237,23 +340,34 @@ export const blockedLaunchRoots = (rootPath: string, scratchDir?: string) => {
 const expandStoredPath = (path: string) =>
 	path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
 
-const covers = (outer: string, inner: string) => withinDir(outer, inner);
+type ReadShield = {
+	root: string;
+	blockInside: boolean;
+	foldCase?: boolean;
+};
 
 // Claude's allow list punches a hole through a broader deny. An agent path
 // must not name a denied directory, something inside it, or a parent of it.
-const reopensDeniedRead = (
-	path: string,
-	shield: { root: string; blockInside: boolean },
-) => {
+const reopensDeniedRead = (path: string, shield: ReadShield) => {
 	const real = realOf(shield.root);
 	const roots =
 		real !== undefined && real !== shield.root
 			? [shield.root, real]
 			: [shield.root];
+	const fold = shield.foldCase ?? false;
 	return roots.some((root) => {
-		if (covers(path, root)) return true;
-		return shield.blockInside && covers(root, path);
+		if (withinDir(path, root, fold)) return true;
+		return shield.blockInside && withinDir(root, path, fold);
 	});
+};
+
+const blocksTailscaleRead = (
+	path: string,
+	shields: readonly ReadShield[],
+): boolean => {
+	const resolved = realOf(expandStoredPath(path));
+	if (resolved === undefined) return true;
+	return shields.some((shield) => reopensDeniedRead(resolved, shield));
 };
 
 const agentReadPaths = (
@@ -261,12 +375,14 @@ const agentReadPaths = (
 	home: string,
 	denyRead: readonly string[],
 	protectedRead: readonly string[],
+	extraShields: readonly ReadShield[],
 ) => {
-	const shields = [
+	const shields: ReadShield[] = [
 		{ root: home, blockInside: false },
 		...denyRead.map((root) => ({ root, blockInside: true })),
 		{ root: confineRuntimeDir(), blockInside: true },
 		...protectedRead.map((root) => ({ root, blockInside: true })),
+		...extraShields,
 	];
 	const kept: string[] = [];
 	for (const stored of paths) {
@@ -278,6 +394,88 @@ const agentReadPaths = (
 		if (!kept.includes(resolved)) kept.push(resolved);
 	}
 	return kept;
+};
+
+const stripSandboxHostDecorations = (raw: string): string => {
+	let value = raw.trim().toLowerCase();
+	if (value.startsWith("*.")) {
+		value = value.slice(2);
+	} else if (value.startsWith(".")) {
+		value = value.slice(1);
+	}
+	const slash = value.indexOf("/");
+	if (slash !== -1) {
+		value = value.slice(0, slash);
+	}
+	if (value.startsWith("[")) {
+		const close = value.indexOf("]");
+		if (close !== -1) {
+			const tail = value.slice(close + 1);
+			if (tail === "" || /^:\d+$/.test(tail)) {
+				value = value.slice(0, close + 1);
+			}
+		}
+	} else {
+		const firstColon = value.indexOf(":");
+		const lastColon = value.lastIndexOf(":");
+		if (
+			firstColon !== -1 &&
+			firstColon === lastColon &&
+			/^\d+$/.test(value.slice(firstColon + 1))
+		) {
+			value = value.slice(0, firstColon);
+		}
+	}
+	return value;
+};
+
+const blockedDomainSuffixes = [
+	"localhost",
+	"quad100",
+	"local-tailscaled.sock",
+	"ts.net",
+	"beta.tailscale.net",
+	"tailscale.com",
+] as const;
+
+export const isBlockedSandboxDomain = (domain: string): boolean => {
+	const host = stripSandboxHostDecorations(domain);
+	if (host === "" || host === "*") return true;
+	const withoutTrailingDot =
+		host.length > 1 && host.endsWith(".") && !host.endsWith("..")
+			? host.slice(0, -1)
+			: host;
+	for (const candidate of [host, withoutTrailingDot]) {
+		const norm = normalizeHostname(candidate);
+		if (norm === "" || norm === "*" || norm === "0.0.0.0" || norm === "::") {
+			return true;
+		}
+		if (
+			isLoopbackHostname(candidate) ||
+			isTailscaleQuad100(candidate) ||
+			isTailnetIp(candidate, { allowQuad100: true }) ||
+			isTailnetFqdn(candidate)
+		) {
+			return true;
+		}
+		if (
+			blockedDomainSuffixes.some(
+				(suffix) => norm === suffix || norm.endsWith(`.${suffix}`),
+			)
+		) {
+			return true;
+		}
+		if (
+			/^127\.(?:\d{1,3}|\*)(?:\.(?:\d{1,3}|\*)){0,2}$/.test(norm) ||
+			/^100\.\*(?:\.(?:\d{1,3}|\*)){0,2}$/.test(norm) ||
+			/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(?:\d{1,3}|\*)(?:\.(?:\d{1,3}|\*))?$/.test(
+				norm,
+			)
+		) {
+			return true;
+		}
+	}
+	return false;
 };
 
 export const sandboxFor = ({
@@ -303,7 +501,18 @@ export const sandboxFor = ({
 	protectedRead?: readonly string[];
 	enabled?: boolean;
 }): SandboxSettings => {
-	const denyRead = [home, ...isolation.denyRead.map(realOrSelf)];
+	const tailscalePaths = tailscaleProtectedPaths(home, env);
+	const tailscaleDeny = tailscaleRoots(home, env);
+	const tailscaleShields: ReadShield[] = tailscalePaths.map((root) => ({
+		root,
+		blockInside: true,
+		foldCase: caseInsensitiveFs,
+	}));
+	const denyRead = unique([
+		home,
+		...isolation.denyRead.map(realOrSelf),
+		...tailscaleDeny,
+	]);
 	const needsScratchRead =
 		!withinDir(rootPath, scratchDir) &&
 		denyRead.some(
@@ -321,12 +530,15 @@ export const sandboxFor = ({
 				rootPath,
 				...(needsScratchRead ? [scratchDir] : []),
 				...toolInstalls.map((dir) => join(home, dir)).filter(existsSync),
-				...isolation.allowRead.map(realOrSelf),
+				...isolation.allowRead
+					.filter((path) => !blocksTailscaleRead(path, tailscaleShields))
+					.map(realOrSelf),
 				...agentReadPaths(
 					agentAllowRead,
 					home,
 					isolation.denyRead,
 					protectedRead,
+					tailscaleShields,
 				),
 			],
 			allowWrite: [scratchDir],
@@ -336,7 +548,7 @@ export const sandboxFor = ({
 				...agentDomains,
 				...isolation.allowDomains,
 				...agentAllowDomains,
-			],
+			].filter((domain) => !isBlockedSandboxDomain(domain)),
 			strictAllowlist: true,
 		},
 		credentials: {
@@ -403,6 +615,31 @@ export const prepareScratchDir = (scratchDir: string) => {
 	createIfMissing(settings.npm_config_userconfig, "");
 };
 
+const tailscaleExactEnvVars = new Set([
+	"TS_AUTHKEY",
+	"TS_SOCKET",
+	"TS_STATE_DIR",
+	"TS_STATEDIR",
+	"TS_HOSTNAME",
+	"TS_USERSPACE",
+	"TS_EXTRA_ARGS",
+	"TS_TAILSCALED_EXTRA_ARGS",
+	"TS_ROUTES",
+	"TS_CERT_DOMAIN",
+	"TS_API_KEY",
+	"TS_OAUTH_CLIENT_SECRET",
+]);
+
+const isTailscaleEnvVar = (name: string): boolean => {
+	const upper = name.toUpperCase();
+	return (
+		upper.startsWith("TAILSCALE_") ||
+		upper.startsWith("TS_STATE") ||
+		upper.startsWith("TS_CERT") ||
+		tailscaleExactEnvVars.has(upper)
+	);
+};
+
 export const agentEnvironment = (
 	env: NodeJS.ProcessEnv,
 	scratchDir: string,
@@ -413,7 +650,8 @@ export const agentEnvironment = (
 				variableNamePattern.test(name) &&
 				!proxyVariables.has(name) &&
 				!name.startsWith("PUPA_") &&
-				name.toUpperCase() !== "DATABASE_URL",
+				name.toUpperCase() !== "DATABASE_URL" &&
+				!isTailscaleEnvVar(name),
 		),
 	),
 	...toolSettings(scratchDir),
@@ -466,6 +704,7 @@ export const hiddenFromCommands = (
 	Object.keys(env).filter(
 		(name) =>
 			name.toUpperCase() === "DATABASE_URL" ||
+			isTailscaleEnvVar(name) ||
 			(!commandVariables.has(name) &&
 				!name.startsWith("LC_") &&
 				!allowEnv.includes(name)),
@@ -610,6 +849,13 @@ const verdictFor = (
 			allowed: false,
 			reason:
 				"Pupa does not let the agent change the program that checks its file tools.",
+		};
+	}
+	if (visited.some((name) => inTailscaleProtected(name))) {
+		return {
+			allowed: false,
+			reason:
+				"Pupa does not let the agent access Tailscale sockets or daemon credentials.",
 		};
 	}
 	const realWorkspace = realOf(workspace);

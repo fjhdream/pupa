@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setFlagsFromString } from "node:v8";
@@ -22,6 +28,7 @@ import { askServerUrl } from "./ask-server.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
 	type OpenChoice,
+	type RememberedChoice,
 	rememberChoice,
 	rememberedChoice,
 	startupChoice,
@@ -38,6 +45,8 @@ import { openDesktopData, storedChoice } from "./open-data.ts";
 import {
 	cloudOrigin,
 	defaultCloudOrigin,
+	isTailnetHttpOrigin,
+	isTailnetServerOrigin,
 	parseServerUrl,
 } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
@@ -308,6 +317,35 @@ export type DesktopOptions = {
 const choiceKey = (choice: OpenChoice) =>
 	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
 
+const readExplicitTailnetHttpChoice = (
+	file: string,
+): { choice: RememberedChoice; origin: string } | undefined => {
+	try {
+		const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
+		if (raw === null || typeof raw !== "object") return undefined;
+		const record = raw as Record<string, unknown>;
+		if (record.allowTailnetHttp !== true) return undefined;
+		if (typeof record.serverUrl !== "string") return undefined;
+		const parsed = parseServerUrl(record.serverUrl, {
+			allowTailnetHttp: true,
+		});
+		if (!parsed.ok || !isTailnetHttpOrigin(parsed.origin)) return undefined;
+		const data =
+			record.data === "server" ||
+			record.data === "database" ||
+			record.data === "this-computer"
+				? record.data
+				: undefined;
+		if (data === undefined) return undefined;
+		return {
+			choice: { data, serverUrl: parsed.origin },
+			origin: parsed.origin,
+		};
+	} catch {
+		return undefined;
+	}
+};
+
 const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
 	const parent =
 		BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -395,12 +433,37 @@ const startDesktop = async (
 	const local = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
 	const askAgainFile = join(userData, "ask-again");
-	const remembered = rememberedChoice(choiceFile);
+	const explicitTailnetHttp = readExplicitTailnetHttpChoice(choiceFile);
+	const remembered =
+		explicitTailnetHttp?.choice ?? rememberedChoice(choiceFile);
+	const tailnetHttpAllowedOrigins = new Set<string>(
+		explicitTailnetHttp === undefined ? [] : [explicitTailnetHttp.origin],
+	);
 	startupPerf.mark("config_loaded");
 	const clearAskAgain = () => {
 		try {
 			unlinkSync(askAgainFile);
 		} catch {}
+	};
+	const recordConfirmedOrigin = (origin: string) => {
+		if (isTailnetHttpOrigin(origin)) {
+			tailnetHttpAllowedOrigins.add(origin);
+		}
+	};
+	const saveChoice = (choice: OpenChoice) => {
+		const stored = storedChoice(choice, keptServerUrl);
+		if (
+			stored.serverUrl !== undefined &&
+			isTailnetHttpOrigin(stored.serverUrl) &&
+			tailnetHttpAllowedOrigins.has(stored.serverUrl)
+		) {
+			writeFileSync(
+				choiceFile,
+				`${JSON.stringify({ ...stored, allowTailnetHttp: true })}\n`,
+			);
+			return;
+		}
+		rememberChoice(choiceFile, stored);
 	};
 	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
 	const agents = runners(local.isolation, workspacesRoot);
@@ -504,11 +567,15 @@ const startDesktop = async (
 
 	const noteUnencrypted = (choice: OpenChoice) => {
 		if (choice.data !== "server") return;
-		const parsed = parseServerUrl(choice.serverUrl);
+		const parsed = parseServerUrl(choice.serverUrl, {
+			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
+		});
 		if (!parsed.ok || !parsed.unencrypted) return;
 		log.warn("desktop.unencrypted_server", {
 			serverUrl: parsed.origin,
-			hint: "The password, session cookie, and machine token cross the network unencrypted. Use the server's https:// address if it has one.",
+			hint: isTailnetHttpOrigin(parsed.origin)
+				? "Traffic is encrypted by WireGuard, but HTTP carries no TLS and no Secure cookie. Use the server's https://*.ts.net address when available."
+				: "The password, session cookie, and machine token cross the network unencrypted. Use the server's https:// address if it has one.",
 		});
 	};
 
@@ -521,22 +588,37 @@ const startDesktop = async (
 			startupPerf.mark("open_data_start");
 		}
 		noteUnencrypted(choice);
-		return openDesktopData(choice, {
-			startLocal: async () => {
-				const { startLocal } = await import("../local/start.ts");
-				const pupa = await startLocal({
-					dataDir: local.dataDir,
-					webDir: local.webDir,
-					port: local.port,
-					runners: agents,
-					...probed,
-					workspacesRoot,
-					...names,
-					log,
-				});
-				return { url: pupa.entryUrl, close: pupa.close };
-			},
-		})
+		const openedData =
+			choice.data === "server" &&
+			tailnetHttpAllowedOrigins.has(choice.serverUrl)
+				? (() => {
+						const parsed = parseServerUrl(choice.serverUrl, {
+							allowTailnetHttp: true,
+						});
+						if (!parsed.ok) return Promise.reject(new Error(parsed.message));
+						return Promise.resolve({
+							choice: { data: "server" as const, serverUrl: parsed.origin },
+							url: `${parsed.origin}/`,
+							close: async () => {},
+						});
+					})()
+				: openDesktopData(choice, {
+						startLocal: async () => {
+							const { startLocal } = await import("../local/start.ts");
+							const pupa = await startLocal({
+								dataDir: local.dataDir,
+								webDir: local.webDir,
+								port: local.port,
+								runners: agents,
+								...probed,
+								workspacesRoot,
+								...names,
+								log,
+							});
+							return { url: pupa.entryUrl, close: pupa.close };
+						},
+					});
+		return openedData
 			.then(async (opened) => {
 				if (initial && choice.data === "this-computer") {
 					startupPerf.mark("start_local_done");
@@ -582,7 +664,11 @@ const startDesktop = async (
 							log,
 							signal,
 							confirmRevoked,
-							connect: linkLocalMachine({ runners: agents, ...probed }),
+							connect: linkLocalMachine({
+								runners: agents,
+								...probed,
+								allowTailnetHttp: tailnetHttpAllowedOrigins.has(origin),
+							}),
 						});
 					},
 				});
@@ -644,34 +730,68 @@ const startDesktop = async (
 	);
 	if (startup.kind === "ask-address") {
 		await app.whenReady();
-		const origin = await askServerUrl(startup.current);
+		const origin = await askServerUrl(startup.current, {
+			allowTailnetHttp:
+				startup.current !== undefined &&
+				tailnetHttpAllowedOrigins.has(startup.current),
+		});
 		startupPerf.mark("choice_resolved");
-		if (origin !== undefined) keptServerUrl = origin;
+		if (origin !== undefined) {
+			recordConfirmedOrigin(origin);
+			keptServerUrl = origin;
+		}
 		running = await open(
 			origin === undefined
 				? { data: "this-computer" }
 				: { data: "server", serverUrl: origin },
 		);
 		clearAskAgain();
-		rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+		saveChoice(running.choice);
 	} else if (startup.kind === "ask-mode") {
 		await app.whenReady();
 		const { askMode } = await import("./ask-mode.ts");
 		const mode = await askMode();
-		startupPerf.mark("choice_resolved");
 		if (mode === "online") {
+			startupPerf.mark("choice_resolved");
 			keptServerUrl = defaultCloudOrigin;
 			running = await open({
 				data: "server",
 				serverUrl: defaultCloudOrigin,
 			});
 			clearAskAgain();
-			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+			saveChoice(running.choice);
+		} else if (mode === "tailnet") {
+			const tailnetCurrent =
+				keptServerUrl !== undefined && isTailnetServerOrigin(keptServerUrl)
+					? keptServerUrl
+					: undefined;
+			const origin = await askServerUrl(tailnetCurrent, {
+				tailnet: true,
+				allowTailnetHttp:
+					tailnetCurrent !== undefined &&
+					tailnetHttpAllowedOrigins.has(tailnetCurrent),
+			});
+			startupPerf.mark("choice_resolved");
+			if (origin !== undefined) {
+				recordConfirmedOrigin(origin);
+				keptServerUrl = origin;
+				running = await open({
+					data: "server",
+					serverUrl: origin,
+				});
+				clearAskAgain();
+				saveChoice(running.choice);
+			} else {
+				running = await open({ data: "this-computer" });
+				writeFileSync(askAgainFile, "");
+			}
 		} else if (mode === "offline") {
+			startupPerf.mark("choice_resolved");
 			running = await open({ data: "this-computer" });
 			clearAskAgain();
-			rememberChoice(choiceFile, storedChoice(running.choice, keptServerUrl));
+			saveChoice(running.choice);
 		} else {
+			startupPerf.mark("choice_resolved");
 			running = await open({ data: "this-computer" });
 			writeFileSync(askAgainFile, "");
 		}
@@ -732,7 +852,7 @@ const startDesktop = async (
 				next.choice.data === "server" ? "server" : "this-computer",
 			);
 			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
-			rememberChoice(choiceFile, storedChoice(next.choice, keptServerUrl));
+			saveChoice(next.choice);
 			log.info("desktop.data_opened", { data: next.choice.data });
 			present();
 			await previous.close();
@@ -753,16 +873,18 @@ const startDesktop = async (
 			});
 			return;
 		}
+		const current = cloudOrigin(keptServerUrl);
 		asking = true;
-		const origin = await askServerUrl(cloudOrigin(keptServerUrl)).finally(
-			() => {
-				asking = false;
-			},
-		);
+		const origin = await askServerUrl(current, {
+			allowTailnetHttp: tailnetHttpAllowedOrigins.has(current),
+		}).finally(() => {
+			asking = false;
+		});
 		if (origin === undefined) {
 			showMenu();
 			return;
 		}
+		recordConfirmedOrigin(origin);
 		await switchTo({ data: "server", serverUrl: origin });
 	};
 

@@ -19,9 +19,11 @@ import {
 	confineRuntimeDir,
 	fileToolVerdict,
 	hiddenFromCommands,
+	isBlockedSandboxDomain,
 	prepareScratchDir,
 	sandboxFor,
 	scratchDirFor,
+	tailscaleProtectedPaths,
 	VariableName,
 } from "./confine.ts";
 
@@ -301,7 +303,14 @@ test("the sandbox hides the home and data directories, reopens the working direc
 	assert.equal(sandbox.enabled, true);
 	assert.equal(sandbox.failIfUnavailable, true);
 	assert.equal(sandbox.allowUnsandboxedCommands, false);
-	assert.deepEqual(sandbox.filesystem?.denyRead, [home, dataDir]);
+	assert.ok(sandbox.filesystem?.denyRead.includes(home));
+	assert.ok(sandbox.filesystem?.denyRead.includes(dataDir));
+	for (const protectedPath of tailscaleProtectedPaths(home)) {
+		assert.ok(
+			sandbox.filesystem?.denyRead.includes(protectedPath),
+			`expected denyRead to include ${protectedPath}`,
+		);
+	}
 	assert.deepEqual(sandbox.filesystem?.allowRead, [
 		workspace,
 		join(home, ".nvm"),
@@ -538,4 +547,348 @@ test("inbox reads and outbox writes are allowed inside workspace root, and custo
 	assert.ok(
 		blockedLaunchRoots(workspace, customScratch).includes(customScratch),
 	);
+});
+
+test("tailscaleProtectedPaths covers daemon sockets, macOS proof paths, and absolute TAILSCALE_SOCKET", () => {
+	const root = realpathSync(tempDir());
+	const home = join(root, "home");
+	const customSocketDir = join(root, "custom-ts");
+	const customSocket = join(customSocketDir, "tailscaled.sock");
+
+	const prev = process.env.TAILSCALE_SOCKET;
+	try {
+		delete process.env.TAILSCALE_SOCKET;
+		const defaults = tailscaleProtectedPaths(home);
+		for (const required of [
+			"/Library/Tailscale",
+			join(home, "Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos"),
+			join(home, "Library/Containers/io.tailscale.ipn.macos"),
+			"/var/run/tailscale",
+			"/run/tailscale",
+			"/var/lib/tailscale",
+			"/etc/tailscale",
+		]) {
+			assert.ok(defaults.includes(required), `missing ${required}`);
+		}
+
+		process.env.TAILSCALE_SOCKET = customSocket;
+		const withCustom = tailscaleProtectedPaths(home);
+		assert.ok(withCustom.includes(customSocketDir));
+		assert.ok(withCustom.includes(customSocket));
+
+		process.env.TAILSCALE_SOCKET = "relative/tailscaled.sock";
+		const withRelative = tailscaleProtectedPaths(home);
+		assert.equal(withRelative.includes("relative/tailscaled.sock"), false);
+
+		process.env.TAILSCALE_SOCKET = "/tmp/tailscaled.sock";
+		const inSharedTmp = tailscaleProtectedPaths(home);
+		assert.ok(inSharedTmp.includes("/tmp/tailscaled.sock"));
+		assert.equal(inSharedTmp.includes("/tmp"), false);
+	} finally {
+		if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
+		else process.env.TAILSCALE_SOCKET = prev;
+	}
+});
+
+test("Tailscale paths cannot be reopened by isolation.allowRead, agentAllowRead, or bypass file tools", () => {
+	const root = realpathSync(tempDir());
+	const home = join(root, "home");
+	const workspace = join(root, "work");
+	const customSocketDir = join(root, "ts-sock");
+	const customSocket = join(customSocketDir, "tailscaled.sock");
+	const safeDir = join(root, "safe-data");
+	mkdirSync(home, { recursive: true });
+	mkdirSync(workspace, { recursive: true });
+	mkdirSync(customSocketDir, { recursive: true });
+	mkdirSync(safeDir, { recursive: true });
+	writeFileSync(join(customSocketDir, "sameuserproof-41112"), "secret-proof");
+	symlinkSync("/Library/Tailscale", join(workspace, "link-ts-mac"));
+	symlinkSync(customSocketDir, join(workspace, "link-ts-sock"));
+	symlinkSync(
+		"/var/run/tailscale/tailscaled.sock",
+		join(workspace, "dangling-ts-sock"),
+	);
+
+	const prev = process.env.TAILSCALE_SOCKET;
+	try {
+		process.env.TAILSCALE_SOCKET = customSocket;
+		const macGroup = join(
+			home,
+			"Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos",
+		);
+		const macContainer = join(
+			home,
+			"Library/Containers/io.tailscale.ipn.macos",
+		);
+		const sandbox = sandboxFor({
+			rootPath: workspace,
+			home,
+			isolation: {
+				denyRead: [],
+				allowRead: [
+					safeDir,
+					"/Library/Tailscale",
+					"/Library",
+					"/",
+					macGroup,
+					join(home, "Library/Group Containers"),
+					customSocketDir,
+					customSocket,
+					join(workspace, "link-ts-mac"),
+					join(workspace, "link-ts-sock"),
+				],
+				allowDomains: [],
+				allowEnv: [],
+			},
+			agentAllowRead: [
+				"/Library/Tailscale",
+				"/Library/Tailscale/ipnport",
+				"/var/run/tailscale",
+				"/run/tailscale",
+				"/var/lib/tailscale",
+				"/etc/tailscale",
+				macGroup,
+				macContainer,
+				customSocketDir,
+				join(workspace, "link-ts-mac"),
+				join(workspace, "dangling-ts-sock"),
+			],
+			env: {},
+		});
+
+		assert.ok(sandbox.filesystem.allowRead.includes(safeDir));
+		for (const blocked of [
+			"/Library/Tailscale",
+			"/Library",
+			"/",
+			macGroup,
+			join(home, "Library/Group Containers"),
+			macContainer,
+			"/var/run/tailscale",
+			"/run/tailscale",
+			"/var/lib/tailscale",
+			"/etc/tailscale",
+			customSocketDir,
+			customSocket,
+		]) {
+			assert.equal(
+				sandbox.filesystem.allowRead.includes(blocked),
+				false,
+				`allowRead leaked ${blocked}`,
+			);
+		}
+
+		for (const toolCall of [
+			{
+				tool: "Read",
+				input: { file_path: "/Library/Tailscale/sameuserproof-41112" },
+			},
+			{
+				tool: "Write",
+				input: { file_path: "/Library/Tailscale/ipnport" },
+			},
+			{
+				tool: "Edit",
+				input: { file_path: "/etc/tailscale/tailscaled.conf" },
+			},
+			{
+				tool: "Read",
+				input: { file_path: "/var/run/tailscale/tailscaled.sock" },
+			},
+			{
+				tool: "Read",
+				input: { file_path: "/run/tailscale/tailscaled.sock" },
+			},
+			{
+				tool: "Read",
+				input: { file_path: "/var/lib/tailscale/tailscaled.state" },
+			},
+			{
+				tool: "Read",
+				input: {
+					file_path:
+						"~/Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos/ipnport",
+				},
+			},
+			{
+				tool: "Read",
+				input: {
+					file_path: "~/Library/Containers/io.tailscale.ipn.macos/Data/state",
+				},
+			},
+			{
+				tool: "Read",
+				input: { file_path: join(customSocketDir, "sameuserproof-41112") },
+			},
+			{
+				tool: "Read",
+				input: {
+					file_path: join(workspace, "link-ts-sock/sameuserproof-41112"),
+				},
+			},
+			{
+				tool: "Glob",
+				input: { pattern: "*", path: "/Library/Tailscale" },
+			},
+			{
+				tool: "Glob",
+				input: { pattern: "Tailscale/*", path: "/Library" },
+			},
+			{
+				tool: "Grep",
+				input: { pattern: "proof", path: customSocketDir },
+			},
+		] as const) {
+			const verdict = fileToolVerdict({
+				...toolCall,
+				workspace,
+				allowOutside: true,
+			});
+			assert.equal(
+				verdict.allowed,
+				false,
+				`bypass ${toolCall.tool} allowed ${JSON.stringify(toolCall.input)}`,
+			);
+		}
+	} finally {
+		if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
+		else process.env.TAILSCALE_SOCKET = prev;
+	}
+});
+
+test("Tailscale daemon and auth env vars are stripped and cannot be allowed back", () => {
+	const hostEnv = {
+		PATH: "/usr/bin",
+		TZ: "UTC",
+		TERM: "xterm-256color",
+		TS_NODE_PROJECT: "tsconfig.json",
+		TAILSCALE_SOCKET: "/var/run/tailscale/tailscaled.sock",
+		tailscale_authkey: "tskey-auth-secret",
+		TS_AUTHKEY: "tskey-auth-123",
+		TS_SOCKET: "/tmp/ts.sock",
+		TS_STATE_DIR: "/var/lib/tailscale",
+		TS_STATEDIR: "/var/lib/tailscale",
+		TS_HOSTNAME: "pupa-host",
+		TS_USERSPACE: "true",
+		TS_EXTRA_ARGS: "--advertise-tags=tag:pupa-machine",
+		TS_TAILSCALED_EXTRA_ARGS: "--tun=userspace-networking",
+		TS_ROUTES: "10.0.0.0/24",
+		TS_CERT_DOMAIN: "pupa.tail.ts.net",
+		TS_API_KEY: "tskey-api-secret",
+		TS_OAUTH_CLIENT_SECRET: "tskey-client-secret",
+	};
+
+	const env = agentEnvironment(hostEnv, "/scratch/ts");
+	assert.equal(env.PATH, "/usr/bin");
+	assert.equal(env.TZ, "UTC");
+	assert.equal(env.TERM, "xterm-256color");
+	assert.equal(env.TS_NODE_PROJECT, "tsconfig.json");
+
+	const blockedNames = [
+		"TAILSCALE_SOCKET",
+		"tailscale_authkey",
+		"TS_AUTHKEY",
+		"TS_SOCKET",
+		"TS_STATE_DIR",
+		"TS_STATEDIR",
+		"TS_HOSTNAME",
+		"TS_USERSPACE",
+		"TS_EXTRA_ARGS",
+		"TS_TAILSCALED_EXTRA_ARGS",
+		"TS_ROUTES",
+		"TS_CERT_DOMAIN",
+		"TS_API_KEY",
+		"TS_OAUTH_CLIENT_SECRET",
+	];
+	for (const name of blockedNames) {
+		assert.equal(name in env, false, `agentEnvironment leaked ${name}`);
+	}
+
+	const hidden = new Set(hiddenFromCommands(hostEnv, blockedNames));
+	for (const name of blockedNames) {
+		assert.equal(
+			hidden.has(name),
+			true,
+			`hiddenFromCommands failed to hide ${name}`,
+		);
+	}
+	assert.equal(hidden.has("TZ"), false);
+	assert.equal(hidden.has("TERM"), false);
+});
+
+test("isBlockedSandboxDomain and sandboxFor block Quad100, loopback, LocalAPI, and Tailnet addresses", () => {
+	const blocked = [
+		"100.100.100.100",
+		"100.100.100.100:80",
+		"[::ffff:100.100.100.100]",
+		"[::ffff:6464:6464]",
+		"quad100",
+		"localhost",
+		"sub.localhost",
+		"127.0.0.1",
+		"127.0.0.1:41112",
+		"127.*",
+		"::1",
+		"[::1]",
+		"local-tailscaled.sock",
+		"100.64.0.1",
+		"100.127.255.254",
+		"[::ffff:100.64.1.2]",
+		"fd7a:115c:a1e0::1",
+		"[fd7a:115c:a1e0::1]:443",
+		"*.ts.net",
+		"ts.net",
+		"pupa.tail1234.ts.net",
+		"*.beta.tailscale.net",
+		"control.tailscale.com",
+		"*.tailscale.com",
+	];
+	for (const domain of blocked) {
+		assert.equal(
+			isBlockedSandboxDomain(domain),
+			true,
+			`expected blocked: ${domain}`,
+		);
+	}
+
+	const allowed = [
+		"registry.npmjs.org",
+		"*.githubusercontent.com",
+		"registry.example.com",
+		"100.63.255.255",
+		"100.128.0.1",
+		"notts.net",
+		"faketailscale.com",
+	];
+	for (const domain of allowed) {
+		assert.equal(
+			isBlockedSandboxDomain(domain),
+			false,
+			`expected allowed: ${domain}`,
+		);
+	}
+
+	const sandbox = sandboxFor({
+		rootPath: "/work",
+		home: "/home/a",
+		isolation: {
+			denyRead: [],
+			allowRead: [],
+			allowDomains: ["registry.example.com", ...blocked.slice(0, 12)],
+			allowEnv: [],
+		},
+		agentAllowDomains: ["packages.example.org", ...blocked.slice(12)],
+		env: {},
+	});
+
+	assert.equal(sandbox.network.strictAllowlist, true);
+	assert.ok(sandbox.network.allowedDomains.includes("registry.example.com"));
+	assert.ok(sandbox.network.allowedDomains.includes("packages.example.org"));
+	for (const domain of blocked) {
+		assert.equal(
+			sandbox.network.allowedDomains.includes(domain),
+			false,
+			`sandbox allowed blocked domain ${domain}`,
+		);
+	}
 });

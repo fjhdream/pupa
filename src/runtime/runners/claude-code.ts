@@ -71,6 +71,9 @@ const confineHookSource = fileURLToPath(
 	new URL("./confine-hook.ts", import.meta.url),
 );
 const confineSource = fileURLToPath(new URL("./confine.ts", import.meta.url));
+const loopbackSource = fileURLToPath(
+	new URL("../loopback.ts", import.meta.url),
+);
 const permissionsSource = fileURLToPath(
 	new URL("../../../packages/contract/src/permissions.ts", import.meta.url),
 );
@@ -85,13 +88,16 @@ const confineHookScript = () => {
 	mkdirSync(join(hookDir, "node_modules"), { recursive: true });
 	const script = join(hookDir, "confine-hook.ts");
 	cpSync(confineHookSource, script);
+	cpSync(loopbackSource, join(hookDir, "loopback.ts"));
 	cpSync(permissionsSource, join(hookDir, "permissions.ts"));
 	writeFileSync(
 		join(hookDir, "confine.ts"),
-		readFileSync(confineSource, "utf8").replaceAll(
-			'from "../../../packages/contract/src/permissions.ts"',
-			'from "./permissions.ts"',
-		),
+		readFileSync(confineSource, "utf8")
+			.replaceAll(
+				'from "../../../packages/contract/src/permissions.ts"',
+				'from "./permissions.ts"',
+			)
+			.replaceAll('from "../loopback.ts"', 'from "./loopback.ts"'),
 	);
 	const zodPackage = dirname(
 		createRequire(import.meta.url).resolve("zod/package.json"),

@@ -29,7 +29,9 @@ import {
 	confineRuntimeDir,
 	fileToolVerdict,
 	hiddenFromCommands,
+	isBlockedSandboxDomain,
 	sandboxFor,
+	tailscaleProtectedPaths,
 } from "./confine.ts";
 import { workspaceScrubber } from "./scrub.ts";
 
@@ -1380,6 +1382,304 @@ test("PBT: workspaceScrubber redacts root spellings (longest-first, regex-safe) 
 		pbtOptions("confine/workspace-scrubber-symlinks", {
 			runs: 40,
 			examples: [["real-proj", "link-proj", "-2/keep"]],
+		}),
+	);
+});
+
+test("PBT: sandboxFor never admits Quad100, RFC 6598, Tailnet IPv6, IPv4-mapped, *.ts.net, or loopback domains", () => {
+	const octetArb = fc.integer({ min: 0, max: 255 });
+	const cgnatSecondOctetArb = fc.integer({ min: 64, max: 127 });
+	const hexGroupArb = fc
+		.integer({ min: 0, max: 0xffff })
+		.map((n) => n.toString(16));
+	const dnsLabelArb = fc
+		.tuple(
+			fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789".split("")),
+			fc.string({
+				unit: fc.constantFrom(
+					..."abcdefghijklmnopqrstuvwxyz0123456789-".split(""),
+				),
+				minLength: 0,
+				maxLength: 8,
+			}),
+			fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789".split("")),
+		)
+		.map(([a, b, c]) => `${a}${b}${c}`);
+
+	const blockedDomainArb = fc.oneof(
+		fc.constantFrom(
+			"100.100.100.100",
+			"[::ffff:100.100.100.100]",
+			"[::ffff:6464:6464]",
+			"quad100",
+			"localhost",
+			"127.0.0.1",
+			"127.*",
+			"::1",
+			"[::1]",
+			"local-tailscaled.sock",
+			"ts.net",
+			"*.ts.net",
+			"*.beta.tailscale.net",
+			"*.tailscale.com",
+		),
+		fc
+			.tuple(cgnatSecondOctetArb, octetArb, octetArb)
+			.map(([b, c, d]) => `100.${b}.${c}.${d}`),
+		fc
+			.tuple(cgnatSecondOctetArb, octetArb, octetArb)
+			.map(([b, c, d]) => `[::ffff:100.${b}.${c}.${d}]`),
+		fc.tuple(cgnatSecondOctetArb, octetArb, octetArb).map(([b, c, d]) => {
+			const hi = ((100 << 8) | b).toString(16);
+			const lo = ((c << 8) | d).toString(16);
+			return `[::ffff:${hi}:${lo}]`;
+		}),
+		fc
+			.tuple(hexGroupArb, hexGroupArb, hexGroupArb)
+			.map(([a, b, c]) => `fd7a:115c:a1e0:${a}:${b}::${c}`),
+		fc
+			.tuple(dnsLabelArb, dnsLabelArb)
+			.map(([host, tailnet]) => `${host}.${tailnet}.ts.net`),
+		fc
+			.tuple(octetArb, octetArb, octetArb)
+			.map(([b, c, d]) => `127.${b}.${c}.${d}`),
+	);
+
+	const safeDomainArb = dnsLabelArb.map((sub) => `${sub}.example.org`);
+
+	fc.assert(
+		fc.property(
+			fc.array(blockedDomainArb, { minLength: 1, maxLength: 10 }),
+			fc.array(safeDomainArb, { minLength: 1, maxLength: 4 }),
+			(blockedList, safeList) => {
+				const mid = Math.floor(blockedList.length / 2);
+				const sandbox = sandboxFor({
+					rootPath: "/tmp/pupa-pbt-work",
+					home: "/tmp/pupa-pbt-home",
+					isolation: {
+						denyRead: [],
+						allowRead: [],
+						allowDomains: [
+							...safeList.slice(0, 1),
+							...blockedList.slice(0, mid),
+						],
+						allowEnv: [],
+					},
+					agentAllowDomains: [...safeList.slice(1), ...blockedList.slice(mid)],
+					env: {},
+				});
+
+				assert.equal(sandbox.network.strictAllowlist, true);
+				for (const domain of blockedList) {
+					assert.equal(isBlockedSandboxDomain(domain), true, domain);
+					assert.equal(
+						sandbox.network.allowedDomains.includes(domain),
+						false,
+						`blocked domain leaked into allowedDomains: ${domain}`,
+					);
+				}
+				for (const safe of safeList) {
+					assert.equal(isBlockedSandboxDomain(safe), false, safe);
+					assert.equal(
+						sandbox.network.allowedDomains.includes(safe),
+						true,
+						`safe domain dropped: ${safe}`,
+					);
+				}
+			},
+		),
+		pbtOptions("confine/sandbox-domain-tailscale-guard", {
+			runs: 150,
+			examples: [
+				[
+					[
+						"100.100.100.100",
+						"[::ffff:6464:6464]",
+						"100.64.0.1",
+						"fd7a:115c:a1e0::1",
+						"node.tail.ts.net",
+						"127.0.0.1",
+					],
+					["api.example.org"],
+				],
+			],
+		}),
+	);
+});
+
+test("PBT: Tailscale protected paths (including symlinks and .. traversals) are always blocked in sandboxFor and fileToolVerdict", () => {
+	const leafArb = fc.constantFrom(
+		"ipnport",
+		"sameuserproof-41112",
+		"tailscaled.sock",
+		"tailscaled.state",
+		"nested/secret",
+	);
+	const toolArb = fc.constantFrom("Read", "Write", "Edit", "Glob", "Grep");
+
+	fc.assert(
+		fc.property(leafArb, toolArb, fc.boolean(), (leaf, tool, allowOutside) => {
+			withTempRoot((root) => {
+				const home = join(root, "home");
+				const workspace = join(root, "work");
+				const customTsDir = join(root, "custom-ts");
+				const customSocket = join(customTsDir, "tailscaled.sock");
+				mkdirSync(home, { recursive: true });
+				mkdirSync(join(workspace, "sub"), { recursive: true });
+				mkdirSync(customTsDir, { recursive: true });
+				writeFileSync(join(customTsDir, "ipnport"), "41112");
+
+				const prev = process.env.TAILSCALE_SOCKET;
+				try {
+					process.env.TAILSCALE_SOCKET = customSocket;
+					const protectedDirs = tailscaleProtectedPaths(home);
+					symlinkSync(customTsDir, join(workspace, "link-ts"));
+					symlinkSync("/Library/Tailscale", join(workspace, "link-mac-ts"));
+
+					const targets = [
+						...protectedDirs,
+						...protectedDirs.map((dir) => join(dir, leaf)),
+						join(workspace, "link-ts"),
+						join(workspace, "link-ts", leaf),
+						join(workspace, "link-mac-ts", leaf),
+						join(workspace, "sub", "..", "link-ts", leaf),
+					];
+
+					const sandbox = sandboxFor({
+						rootPath: workspace,
+						home,
+						isolation: {
+							denyRead: [],
+							allowRead: targets,
+							allowDomains: [],
+							allowEnv: [],
+						},
+						agentAllowRead: targets,
+						env: {},
+					});
+
+					for (const protectedPath of protectedDirs) {
+						assert.equal(
+							sandbox.filesystem.denyRead.includes(protectedPath),
+							true,
+							`denyRead missing ${protectedPath}`,
+						);
+					}
+					assert.deepEqual(sandbox.filesystem.allowRead, [workspace]);
+
+					for (const fileTarget of [
+						join("/Library/Tailscale", leaf),
+						join("/var/run/tailscale", leaf),
+						join(customTsDir, leaf),
+						join(workspace, "link-ts", leaf),
+						join(workspace, "sub", "..", "link-ts", leaf),
+						join(workspace, "link-mac-ts", leaf),
+					]) {
+						const verdict = fileToolVerdict({
+							tool,
+							input: toolInputFor(tool, fileTarget),
+							workspace,
+							allowOutside,
+						});
+						assert.equal(
+							verdict.allowed,
+							false,
+							`expected ${tool} (allowOutside=${allowOutside}) to deny ${fileTarget}`,
+						);
+					}
+				} finally {
+					if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
+					else process.env.TAILSCALE_SOCKET = prev;
+				}
+			});
+		}),
+		pbtOptions("confine/tailscale-paths-always-blocked", {
+			runs: 40,
+			examples: [
+				["sameuserproof-41112", "Read", true],
+				["tailscaled.sock", "Glob", true],
+				["ipnport", "Write", false],
+			],
+		}),
+	);
+});
+
+test("PBT: Tailscale env vars are never exposed in agentEnvironment or allowed past hiddenFromCommands", () => {
+	const tailscaleEnvNameArb = fc.oneof(
+		validIdentifierArb.map((suffix) => `TAILSCALE_${suffix}`),
+		fc
+			.constantFrom(
+				"TS_AUTHKEY",
+				"TS_SOCKET",
+				"TS_STATE_DIR",
+				"TS_STATEDIR",
+				"TS_HOSTNAME",
+				"TS_USERSPACE",
+				"TS_EXTRA_ARGS",
+				"TS_TAILSCALED_EXTRA_ARGS",
+				"TS_ROUTES",
+				"TS_CERT_DOMAIN",
+				"TS_API_KEY",
+				"TS_OAUTH_CLIENT_SECRET",
+			)
+			.chain(caseVariantArb),
+	);
+
+	fc.assert(
+		fc.property(
+			fc.array(
+				fc.tuple(
+					tailscaleEnvNameArb,
+					fc.string({ minLength: 1, maxLength: 24 }),
+				),
+				{ minLength: 1, maxLength: 8 },
+			),
+			(secretEntries) => {
+				const hostEnv: Record<string, string> = {
+					PATH: "/usr/bin",
+					TZ: "UTC",
+					TERM: "xterm-256color",
+				};
+				const names: string[] = [];
+				for (const [k, v] of secretEntries) {
+					hostEnv[k] = v;
+					names.push(k);
+				}
+
+				const env = agentEnvironment(hostEnv, "/tmp/pupa-pbt-scratch");
+				assert.equal(env.TZ, "UTC");
+				assert.equal(env.TERM, "xterm-256color");
+				for (const name of names) {
+					assert.equal(
+						Object.hasOwn(env, name),
+						false,
+						`agentEnvironment leaked Tailscale var ${name}`,
+					);
+				}
+
+				const hidden = new Set(hiddenFromCommands(hostEnv, names));
+				for (const name of names) {
+					assert.equal(
+						hidden.has(name),
+						true,
+						`hiddenFromCommands failed to hide Tailscale var ${name}`,
+					);
+				}
+				assert.equal(hidden.has("TZ"), false);
+				assert.equal(hidden.has("TERM"), false);
+			},
+		),
+		pbtOptions("confine/tailscale-env-never-exposed", {
+			runs: 100,
+			examples: [
+				[
+					[
+						["TS_AUTHKEY", "tskey-auth-123"],
+						["TAILSCALE_SOCKET", "/var/run/tailscale/tailscaled.sock"],
+						["ts_oauth_client_secret", "secret"],
+					],
+				],
+			],
 		}),
 	);
 });
