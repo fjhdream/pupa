@@ -19,6 +19,7 @@ import {
 	onOutdated,
 	onSessionChanged,
 } from "./api.ts";
+import { desktopUpdate } from "./desktop-update.ts";
 import {
 	CopyDiagnosticsAction,
 	resetAccountDiagnostics,
@@ -149,18 +150,23 @@ export const App = () => {
 	if (outdated) {
 		return (
 			<AuthPage
-				title="Pupa 已经更新"
+				title={desktopUpdate?.title ?? "Pupa 已经更新"}
 				lead={
-					<p>这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。</p>
+					<p>
+						{desktopUpdate?.hint ??
+							"这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。"}
+					</p>
 				}
 			>
-				<button
-					type="button"
-					className="button button-block button-large"
-					onClick={() => window.location.reload()}
-				>
-					刷新页面
-				</button>
+				{!desktopUpdate && (
+					<button
+						type="button"
+						className="button button-block button-large"
+						onClick={() => window.location.reload()}
+					>
+						刷新页面
+					</button>
+				)}
 			</AuthPage>
 		);
 	}

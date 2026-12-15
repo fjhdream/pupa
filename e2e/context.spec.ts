@@ -84,6 +84,36 @@ const seedAgreement = async (
 	expect(response.status()).toBe(204);
 };
 
+test("opening between creation and the first agreement patch does not start a blank draft", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "布展图确认");
+	await page.addInitScript(`
+        window.EventSource = class extends EventSource {
+            constructor(...args) {
+                super(...args);
+                const delay = (event) => {
+                    if (JSON.parse(event.data).kind !== "context.patched") return;
+                    event.stopImmediatePropagation();
+                    this.removeEventListener("message", delay);
+                    window.releaseStep = () => this.dispatchEvent(new MessageEvent("message", { data: event.data }));
+                };
+                this.addEventListener("message", delay);
+            }
+        };
+    `);
+	await page.goto(`/d/${delivery.id}`);
+	await page.waitForFunction("typeof window.releaseStep === 'function'");
+	const card = agreement(page);
+	await expandAgreement(card);
+	await expect(card.getByRole("textbox")).toHaveCount(0);
+	await page.evaluate("window.releaseStep()");
+	await expect(card.locator(".context-focus")).toHaveText(delivery.title);
+	await card.getByRole("button", { name: "修改眼前这一步" }).click();
+	await expect(card.getByRole("textbox")).toHaveValue(delivery.title);
+});
+
 test("a room keeps the agreement on one compact row until it is opened", async ({
 	page,
 	request,

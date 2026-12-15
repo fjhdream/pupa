@@ -63,6 +63,37 @@ test("a reload of the room link shows the same timeline", async ({
 	await expect(runCard(page)).toHaveAttribute("data-state", "succeeded");
 });
 
+test("message thumbnails release offscreen images and reopen the original", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "查看图片");
+	await page.goto(`/d/${delivery.id}`);
+	await page.locator('form.composer input[type="file"]').setInputFiles({
+		name: "dot.gif",
+		mimeType: "image/gif",
+		buffer: Buffer.from(
+			"R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==",
+			"base64",
+		),
+	});
+	await expect(page.locator('.thumb[data-status="ready"]')).toBeVisible();
+	await send(page, "图片");
+	const button = timeline(page).getByRole("button", { name: "dot.gif" });
+	const thumbnail = button.getByRole("img");
+	await expect(thumbnail).toHaveJSProperty("naturalWidth", 1);
+	await send(page, "下一段\n\n".repeat(60));
+	await expect(button).not.toBeInViewport();
+	await expect(thumbnail).toHaveCount(0);
+	await button.scrollIntoViewIfNeeded();
+	await expect(thumbnail).toHaveJSProperty("naturalWidth", 1);
+	await button.press("Enter");
+	const dialog = page.getByRole("dialog", { name: "dot.gif" });
+	await expect(dialog.getByRole("img")).toHaveJSProperty("naturalWidth", 1);
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+});
+
 test("a runner failure shows its error without a click", async ({
 	page,
 	request,
@@ -128,6 +159,43 @@ test("a finished run with a failed step says so without a click", async ({
 	await expect(messageFrom(page, e2e.deniedReply)).toBeVisible();
 });
 
+test("archived steps share a page and retry without losing the failure summary", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createRoomWithAgent(request, "历史步骤");
+	let reads = 0;
+	await page.route(`**${paths.stepPage(id)}?after=*`, async (route) => {
+		reads++;
+		if (reads === 1) await route.fulfill({ status: 503, body: "" });
+		else await route.continue();
+	});
+	await page.goto(`/d/${id}`);
+	await send(page, `@claude ${e2e.longStepsTrigger}`);
+	const group = runGroup(page);
+	await expect(group).toHaveAttribute("data-state", "succeeded");
+	const run = runCard(page);
+	const toggle = run.getByRole("button", { name: /66 步.*1 步失败/ });
+	await toggle.click();
+	await expect(run.locator(".step-summary")).toHaveText(e2e.longToolSummary);
+	await page.reload();
+	await expect(group).toContainText("1 步失败");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	expect(reads).toBe(0);
+	await toggle.click();
+	const retry = run.getByRole("button", { name: "步骤加载失败，重试" });
+	await expect(retry).toHaveCount(2);
+	expect(reads).toBe(1);
+	await retry.first().click();
+	await expect(run.locator(".step").first()).toHaveText(e2e.longNote);
+	await expect(
+		run.locator('.step[data-state="failed"] .step-summary'),
+	).toHaveText(e2e.longToolSummary);
+	await expect(run.locator(".step").last()).toHaveText("后续步骤 64");
+	await expect(run.locator(".step")).toHaveCount(66);
+	expect(reads).toBe(2);
+});
+
 test("each delivery keeps its own timeline", async ({ page, request }) => {
 	const first = await createDelivery(request, "第一个交付");
 	const second = await createDelivery(request, "第二个交付");
@@ -173,9 +241,12 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
 	).toBeVisible();
 
+	const entry = timeline(page).locator(".join").first();
+	const top = (await entry.boundingBox())?.y;
 	expect((await request.post(e2e.dropStreamsPath)).status()).toBe(204);
 	const banner = page.getByRole("status");
 	await expect(banner).toHaveText("连接已断开，正在重新连接…");
+	expect((await entry.boundingBox())?.y).toBe(top);
 
 	const posted = await request.post(paths.messages(delivery.id), {
 		data: { body: "断线期间发出的消息" },
@@ -183,6 +254,7 @@ test("the room reconnects after the stream drops and folds without duplicates", 
 	expect(posted.status()).toBe(201);
 
 	await expect(banner).toBeHidden({ timeout: 15_000 });
+	expect((await entry.boundingBox())?.y).toBe(top);
 	await expect(timeline(page).getByText("断线期间发出的消息")).toHaveCount(1);
 	await expect(
 		timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
@@ -345,4 +417,145 @@ test.describe("with motion on", () => {
 		).toBe(true);
 		await expect(list).toBeHidden();
 	});
+});
+
+test("the timeline follows the latest message when rows grow before a pending scroll", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "跟随最新消息");
+	await page.goto(`/d/${id}`);
+	const log = timeline(page);
+	await expect(log).toBeVisible();
+	// Simulate paged content filling in between scrollTop assignment and scroll delivery.
+	await page.evaluate(`document.querySelector(".timeline").addEventListener("scroll", () => {
+		document.querySelector(".timeline-row:last-child").style.paddingTop = "900px";
+	}, { capture: true, once: true })`);
+	const result = await request.post(paths.messages(id), {
+		data: { body: `${"长段落\n\n".repeat(60)}最后一行` },
+	});
+	expect(result.status()).toBe(201);
+	await expect(log.locator(".timeline-row:last-child")).toHaveCSS(
+		"padding-top",
+		"900px",
+	);
+	await expect(log.getByText("最后一行", { exact: true })).toBeInViewport();
+});
+
+test("a hidden room resumes from the last applied event and keeps its draft", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "后台同步");
+	await page.clock.install();
+	await page.goto(`/d/${id}`);
+	await send(page, "切换前");
+	await expect(timeline(page).getByText("切换前")).toBeVisible();
+	await send(page, "长段落\n\n".repeat(60));
+	const log = timeline(page);
+	await expect(log.getByText("切换前")).not.toBeInViewport();
+	await composer(page).fill("还没发送");
+	await log.evaluate((el) => {
+		(el as { scrollTop: number }).scrollTop = 200;
+	});
+	await expect(log).toHaveJSProperty("scrollTop", 200);
+	const hide = (hidden: boolean) =>
+		page.evaluate(`(() => {
+ Object.defineProperty(document, "hidden", {configurable:true,value:${hidden}});
+ document.dispatchEvent(new Event("visibilitychange"));
+ })()`);
+	await hide(true);
+	await page.clock.fastForward(30_000);
+	await expect(log.getByText("切换前")).toHaveCount(1);
+	await page.clock.fastForward(31_000);
+	await expect(log.getByText("切换前")).toHaveCount(0);
+	await expect(log).toHaveJSProperty("scrollTop", 200);
+	const posted = await request.post(paths.messages(id), {
+		data: { body: "后台收到" },
+	});
+	expect(posted.status()).toBe(201);
+	const resume = page.waitForRequest(
+		(req) => new URL(req.url()).pathname === paths.events(id),
+	);
+	await hide(false);
+	expect(
+		Number(new URL((await resume).url()).searchParams.get("after")),
+	).toBeGreaterThan(0);
+	await expect(timeline(page).getByText("后台收到")).toHaveCount(1);
+	await expect(timeline(page).getByText("切换前")).toHaveCount(1);
+	await expect(composer(page)).toHaveValue("还没发送");
+	await expect(log).toHaveJSProperty("scrollTop", 200);
+	await page.getByRole("button", { name: "新消息" }).click();
+	await expect(log.getByText("后台收到")).toBeInViewport();
+});
+
+test("recent rooms resume while evicted and expired rooms replay their history", async ({
+	page,
+	request,
+}) => {
+	const a = await createDelivery(request, "缓存甲");
+	const b = await createDelivery(request, "缓存乙");
+	const c = await createDelivery(request, "缓存丙");
+	const d = await createDelivery(request, "缓存丁");
+	await page.clock.install();
+	await page.goto(`/d/${a.id}`);
+	await send(page, "第一条");
+	await expect(timeline(page).getByText("第一条")).toBeVisible();
+	const visit = async ({ id }: typeof a) => {
+		const opened = page.waitForRequest(
+			(req) => new URL(req.url()).pathname === paths.events(id),
+		);
+		await page.locator(`a[href="/d/${id}"]`).click();
+		const url = new URL((await opened).url());
+		await expect(
+			timeline(page).getByText(`${e2e.ana.displayName} 创建了交付`),
+		).toBeVisible();
+		return Number(url.searchParams.get("after"));
+	};
+	await visit(b);
+	await visit(c);
+	expect(await visit(a)).toBeGreaterThan(0);
+	await visit(b);
+	await visit(c);
+	await visit(d);
+	expect(await visit(a)).toBe(0);
+	await expect(timeline(page).getByText("第一条")).toHaveCount(1);
+	await page.clock.fastForward(61_000);
+	expect(await visit(d)).toBe(0);
+});
+
+test("old messages share one page, retry together and stay readable across jumps", async ({
+	page,
+	request,
+}) => {
+	const { id } = await createDelivery(request, "历史分页");
+	for (let i = 0; i < 75; i++) {
+		const result = await request.post(paths.messages(id), {
+			data: { body: `历史消息 ${i}` },
+		});
+		expect(result.status()).toBe(201);
+	}
+	let reads = 0;
+	await page.route(`**${paths.messagePage(id)}?after=0`, async (route) => {
+		reads++;
+		if (reads === 1) await route.fulfill({ status: 503, body: "" });
+		else await route.continue();
+	});
+	await page.goto(`/d/${id}`);
+	const log = timeline(page);
+	const latest = log.getByText("历史消息 74", { exact: true });
+	await expect(latest).toBeInViewport();
+	expect(reads).toBe(0);
+	await log.press("Home");
+	await log.getByRole("button", { name: "消息加载失败，重试" }).first().click();
+	await expect(log.getByText("历史消息 0", { exact: true })).toBeInViewport();
+	await expect(log.getByText("历史消息 1", { exact: true })).toBeVisible();
+	expect(reads).toBe(2);
+	await log.press("End");
+	await expect(latest).toBeInViewport();
+	await send(page, "回到最新");
+	await expect(log.getByText("回到最新")).toBeInViewport();
+	await log.press("Home");
+	await expect(log.getByText("历史消息 0", { exact: true })).toBeInViewport();
+	expect(reads).toBe(3);
 });

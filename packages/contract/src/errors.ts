@@ -16,6 +16,7 @@ export const ApiErrorCode = z.enum([
 	"mount_unavailable",
 	"forbidden_origin",
 	"stale_context",
+	"stale_acceptance",
 	"internal",
 	"client_outdated",
 ]);
@@ -30,6 +31,9 @@ export const ApiError = z.object({
 	}),
 });
 export type ApiError = z.infer<typeof ApiError>;
+
+export const staleAcceptanceMessage =
+	"这份文件的终稿已变更，请核对当前终稿后重新确认。";
 
 const expectedValidationCodes = new Set<ApiErrorCode>([
 	"invalid_credentials",

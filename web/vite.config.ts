@@ -54,11 +54,16 @@ const zodParseOnly = (): Plugin => ({
 			/toJSONSchema\(params\)\s*\{\s*return\s+createToJSONSchemaMethod\(this,\s*\{\}\)\(params\);\s*\},?/,
 			"",
 		);
+		// Contracts use z.email() and z.iso.datetime(). The deprecated string
+		// methods such as z.string().email() pull in all formats, even unused ones.
 		return withoutImport !== code &&
 			withoutProcessors !== withoutImport &&
 			withoutStandardJson !== withoutProcessors &&
 			withoutMethod !== withoutStandardJson
-			? withoutMethod
+			? withoutMethod.replace(
+					/^ {4}\w+\(params\) \{\n {8}return this\.check\(core\._\w+\(Zod\w+, params\)\);\n {4}\},\n/gm,
+					"",
+				)
 			: null;
 	},
 });
@@ -88,22 +93,32 @@ const hastHtmlOnly = (): Plugin => ({
 				/if \(node\.type === 'mdxFlowExpression'[\s\S]*?return mdxEsm\(state, node\)\n\s*\}/,
 				"",
 			);
+			// Neither Markdown nor our mention/reference handlers emit CSS
+			// strings. GFM table alignment is assigned as a style object.
+			const withoutCssParser = withoutMdx.replace(
+				": parseStyle(state, String(value))",
+				": undefined",
+			);
 			return withoutImport !== code &&
 				withoutOption !== withoutImport &&
 				withoutAssign !== withoutOption &&
 				withoutMdx !== withoutAssign
-				? withoutMdx
+				? withoutCssParser
 				: null;
 		}
 		if (norm.endsWith("/property-information/index.js")) {
+			// mdast already emits React property names (className, checked, etc.).
+			// Keep ARIA and data-* mapping for GFM footnotes; all other names
+			// pass through find() unaltered. No raw HTML attributes are parsed.
 			const withoutImports = code
+				.replace("import {html as htmlBase} from './lib/html.js'\n", "")
 				.replace("import {svg as svgBase} from './lib/svg.js'\n", "")
 				.replace("import {xlink} from './lib/xlink.js'\n", "")
 				.replace("import {xmlns} from './lib/xmlns.js'\n", "")
 				.replace("import {xml} from './lib/xml.js'\n", "");
 			const withoutHtmlXml = withoutImports.replace(
 				"export const html = merge([aria, htmlBase, xlink, xmlns, xml], 'html')",
-				"export const html = merge([aria, htmlBase], 'html')",
+				"export const html = merge([aria], 'html')",
 			);
 			const withoutSvg = withoutHtmlXml.replace(
 				"export const svg = merge([aria, svgBase, xlink, xmlns, xml], 'svg')",
@@ -148,6 +163,8 @@ export default defineConfig({
 		nativeStructuredClone(),
 	],
 	build: {
+		// Single JS entry with no modulepreload links: no fallback fetch observer needed.
+		modulePreload: { polyfill: false },
 		outDir: fileURLToPath(new URL("../dist/web", import.meta.url)),
 		emptyOutDir: true,
 	},

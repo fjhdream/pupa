@@ -42,7 +42,6 @@ export const AuthPage = ({
 			<section className="auth-card" aria-labelledby={titleId}>
 				<div className="brand auth-brand">
 					<BrandMark />
-					Pupa
 				</div>
 				<h1 id={titleId} className="auth-title">
 					{title}

@@ -16,6 +16,27 @@ import {
 	workspaceSyncColumns,
 } from "./rows.ts";
 
+// For delivery lists (d): keep file metadata private and use the indexed acceptance view.
+// A later acceptance can select an older version, so compare by event sequence.
+export const artifactReviewSql = `
+	CASE
+		WHEN NOT EXISTS (SELECT 1 FROM room_artifacts WHERE delivery_id = d.id) THEN 'working'
+		WHEN EXISTS (
+			SELECT 1 FROM room_artifacts a
+			WHERE a.delivery_id = d.id
+			GROUP BY a.delivery_id, a.lineage_key
+			HAVING MAX(a.version) IS DISTINCT FROM (
+				SELECT accepted.version
+				FROM artifact_acceptances e
+				LEFT JOIN room_artifacts accepted ON accepted.id = e.artifact_id
+					AND accepted.delivery_id = e.delivery_id AND accepted.lineage_key = e.lineage_key
+				WHERE e.delivery_id = a.delivery_id AND e.lineage_key = a.lineage_key
+				ORDER BY e.seq DESC LIMIT 1
+			)
+		) THEN 'review'
+		ELSE 'final'
+	END`;
+
 export type WorkspacesStore = RoomsStore &
 	Pick<
 		Store,

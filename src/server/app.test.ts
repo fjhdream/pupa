@@ -523,8 +523,8 @@ test("lists deliveries newest first", async (t) => {
 	const response = await client.get(paths.deliveries);
 
 	assert.deepEqual(DeliveryList.parse(await json(response)).deliveries, [
-		newer,
-		older,
+		{ ...newer, reviewStatus: "working" },
+		{ ...older, reviewStatus: "working" },
 	]);
 });
 

@@ -78,6 +78,8 @@ test("every route that needs a session answers 401 without a valid one", async (
 		deliveries: {},
 		createDelivery: {},
 		events: { id },
+		messagePage: { id },
+		stepPage: { id },
 		addAgent: { id },
 		agentReadiness: { id },
 		postMessage: { id },

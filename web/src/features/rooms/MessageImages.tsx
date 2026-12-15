@@ -1,8 +1,12 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
-import { paths } from "@pupa/contract/web-api.ts";
-import { useEffect, useId, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useId, useRef, useState } from "react";
+import { api } from "../../api.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
+
+const showImage = (dialog: HTMLDialogElement | null) => {
+	dialog?.showModal();
+};
 
 export const MessageImages = ({
 	deliveryId,
@@ -12,60 +16,86 @@ export const MessageImages = ({
 	images: readonly MessageImage[];
 }) => {
 	const titleId = useId();
-	const close = useRef<HTMLButtonElement>(null);
+	const thumbs = useRef<HTMLDivElement>(null);
+	const [nearby, setNearby] = useState(false);
+	const opener = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState<number | null>(null);
 	const current = open === null ? undefined : images[open];
 
+	const afterClose = () => {
+		setOpen(null);
+		opener.current?.scrollIntoView({ block: "nearest" });
+	};
+	const closeImage = (event: MouseEvent<HTMLButtonElement>) => {
+		event.currentTarget.closest("dialog")?.close();
+		// The native close event may arrive after the same thumbnail is opened again.
+		afterClose();
+	};
+
+	// Native lazy loading alone keeps previously viewed originals attached.
 	useEffect(() => {
-		if (open === null) return;
-		close.current?.focus();
-		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setOpen(null);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open]);
+		if (!thumbs.current) return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) setNearby(entry.isIntersecting);
+			},
+			{ scrollMargin: "128px" },
+		);
+		observer.observe(thumbs.current);
+		return () => observer.disconnect();
+	}, []);
 
 	if (images.length === 0) return null;
 	return (
 		<>
-			<div className="msg-thumbs">
+			<div className="msg-thumbs" ref={thumbs}>
 				{images.map((image, index) => (
 					<button
 						key={image.id}
 						type="button"
 						className="msg-thumb"
-						onClick={() => setOpen(index)}
+						aria-label={image.name}
+						onClick={(event) => {
+							opener.current = event.currentTarget;
+							event.currentTarget.focus({ preventScroll: true });
+							setOpen(index);
+						}}
 					>
-						<img src={paths.image(deliveryId, image.id)} alt={image.name} />
+						{nearby && (
+							<img
+								src={api.imageUrl(deliveryId, image.id)}
+								alt={image.name}
+								loading="lazy"
+								decoding="async"
+							/>
+						)}
+						<span className="thumb-name" title={image.name} aria-hidden="true">
+							{image.name}
+						</span>
 					</button>
 				))}
 			</div>
 			{current !== undefined && open !== null && (
-				<div
+				<dialog
+					ref={showImage}
 					className="lightbox"
-					role="dialog"
-					aria-modal="true"
 					aria-labelledby={titleId}
+					onClose={afterClose}
 				>
-					<button
-						type="button"
-						className="lightbox-backdrop"
-						aria-label="关闭"
-						onClick={() => setOpen(null)}
-					/>
 					<div className="lightbox-frame">
-						<img src={paths.image(deliveryId, current.id)} alt={current.name} />
-						<p id={titleId} className="lightbox-cap">
+						<img
+							src={api.imageUrl(deliveryId, current.id)}
+							alt={current.name}
+						/>
+						<p id={titleId} className="lightbox-cap" title={current.name}>
 							{current.name}
 						</p>
 						<button
-							ref={close}
 							type="button"
 							className="icon-button lightbox-close"
 							aria-label="关闭"
 							title="关闭"
-							onClick={() => setOpen(null)}
+							onClick={closeImage}
 						>
 							<CrossIcon />
 						</button>
@@ -94,7 +124,15 @@ export const MessageImages = ({
 							</>
 						)}
 					</div>
-				</div>
+					<button
+						type="button"
+						tabIndex={-1}
+						className="lightbox-backdrop"
+						aria-hidden="true"
+						aria-label="关闭"
+						onClick={closeImage}
+					/>
+				</dialog>
 			)}
 		</>
 	);

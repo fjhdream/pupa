@@ -34,6 +34,7 @@ test("blocks every other kind of link", () => {
 		"javascript:alert(1)",
 		"data:text/html,hi",
 		"about:blank",
+		`blob:${origin}/preview`,
 		"ftp://example.com/",
 		"not a url",
 	]) {

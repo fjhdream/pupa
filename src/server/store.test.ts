@@ -1,23 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import {
 	Handle,
 	type TimelineEvent,
 } from "../../packages/contract/src/events.ts";
-import {
-	type DeliveryId,
-	newId,
-	type OrgId,
-} from "../../packages/contract/src/ids.ts";
+import { type DeliveryId, newId } from "../../packages/contract/src/ids.ts";
 import { policy } from "../../packages/contract/src/orgs.ts";
 import { defaultClaudePermissions } from "../../packages/contract/src/permissions.ts";
 import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
-import { Email, type User } from "../../packages/contract/src/web-api.ts";
+import { Email } from "../../packages/contract/src/web-api.ts";
 import {
 	ArtifactName,
 	MachineMount,
@@ -33,7 +26,7 @@ import {
 	type Store,
 } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
+import { at, delivery, person, stores } from "./store-test-helpers.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const eventually = async (
@@ -46,75 +39,6 @@ const eventually = async (
 		await delay(10);
 	}
 };
-
-const tempDirs: string[] = [];
-after(() => {
-	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
-const sqliteFile = () => {
-	const dir = mkdtempSync(join(tmpdir(), "pupa-store-"));
-	tempDirs.push(dir);
-	return join(dir, "pupa.sqlite");
-};
-
-// Each store the server can run on. The same behaviors hold for both.
-const stores: ReadonlyArray<{
-	name: string;
-	connections: "pool" | "one";
-	open(): Promise<{ store: Store; reopen(): Promise<Store> }>;
-}> = [
-	{
-		name: "PostgreSQL",
-		connections: "pool",
-		open: async () => {
-			const url = await createTestDatabase();
-			return {
-				store: await openPostgresStore(url),
-				reopen: () => openPostgresStore(url),
-			};
-		},
-	},
-	{
-		name: "SQLite",
-		connections: "one",
-		open: async () => {
-			const file = sqliteFile();
-			return {
-				store: await openSqliteStore(file),
-				reopen: () => openSqliteStore(file),
-			};
-		},
-	},
-];
-
-const at = (second: number) =>
-	new Date(Date.UTC(2026, 10, 28, 9, 0, second)).toISOString();
-
-const person = (
-	name: string,
-	isAdmin = false,
-): { user: User; passwordHash: string } => ({
-	user: {
-		id: newId.user(),
-		email: Email.parse(`${name}@example.com`),
-		displayName: name,
-		isAdmin,
-	},
-	passwordHash: `hash-of-${name}`,
-});
-
-const delivery = (
-	title: string,
-	createdAt: string,
-	orgId: OrgId = defaultOrgId,
-) => ({
-	id: newId.delivery(),
-	title,
-	brief: "",
-	ownerId: newId.member(),
-	createdAt,
-	orgId,
-});
 
 const started = (deliveryId: DeliveryId, seq: number): TimelineEvent => ({
 	deliveryId,
@@ -253,6 +177,7 @@ for (const { name, connections, open } of stores) {
 			const events = [1, 2, 3].map((seq) => started(room.id, seq));
 			await store.insertEvents(events);
 			assert.deepEqual(await store.eventsAfter(room.id, 1), events.slice(1));
+			assert.deepEqual(await store.eventsAfter(room.id, 1, 1), [events[1]]);
 			await assert.rejects(store.insertEvents([started(room.id, 2)]));
 			assert.deepEqual(await store.eventsAfter(room.id, 0), events);
 		});
@@ -697,59 +622,6 @@ for (const { name, connections, open } of stores) {
 				},
 				{ id: team.id, name: "team", role: "owner", capabilities: [] },
 			]);
-		});
-
-		test("lists an org's deliveries, all of them or the ones a person sits in, newest first", async (t) => {
-			const { store } = await open();
-			t.after(() => store.close());
-			const ana = person("ana", true);
-			const bo = person("bo");
-			await store.createInitialAdmin(ana, at(1));
-			await store.insertUser(bo, at(1));
-			const team = { id: newId.org(), name: "team", createdAt: at(1) };
-			await store.createOrg(team, bo.user.id);
-			const older = delivery("older", at(1), team.id);
-			const newer = delivery("newer", at(2), team.id);
-			const home = delivery("home", at(3));
-			for (const room of [older, newer, home]) {
-				await store.insertDelivery(room);
-			}
-			for (const room of [older, home]) {
-				await store.insertEvents([
-					{
-						deliveryId: room.id,
-						seq: 1,
-						at: at(4),
-						kind: "member.joined",
-						member: {
-							id: newId.member(),
-							kind: "human",
-							userId: bo.user.id,
-							handle: Handle.parse("bo"),
-							displayName: "bo",
-							role: "member",
-						},
-					},
-				]);
-			}
-
-			assert.deepEqual(await store.deliveriesInOrg(team.id), [newer, older]);
-			assert.deepEqual(await store.deliveriesInOrgFor(team.id, bo.user.id), [
-				older,
-			]);
-			assert.deepEqual(
-				await store.deliveriesInOrgFor(defaultOrgId, bo.user.id),
-				[home],
-			);
-			assert.deepEqual(
-				await store.deliveriesInOrgFor(team.id, ana.user.id),
-				[],
-			);
-			assert.deepEqual(await store.deliveriesForUser(bo.user.id), [
-				home,
-				older,
-			]);
-			assert.deepEqual(await store.delivery(newer.id), newer);
 		});
 
 		test("an org invite is read with its org and inviter, and accepted once", async (t) => {

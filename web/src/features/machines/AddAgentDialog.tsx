@@ -6,7 +6,7 @@ import {
 	CursorModel,
 	defaultModel,
 	Handle,
-	handleFromName,
+	type Member,
 	modelsFor,
 	type RunnerKind,
 	runnerOrder,
@@ -26,6 +26,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useId,
+	useRef,
 	useState,
 } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
@@ -50,29 +51,17 @@ import {
 	AddAgentPermissions,
 	type PermissionGate,
 } from "./AddAgentPermissions.tsx";
+import { agentHandle } from "./agent-handle.ts";
 import {
 	chooseHost,
 	type HostKey,
 	hostKey,
+	machineLabel,
 	placementOf,
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
-
-const runnerIcon = {
-	"claude-code": <TerminalIcon />,
-	codex: <TerminalIcon />,
-	cursor: <TerminalIcon />,
-	antigravity: <TerminalIcon />,
-} satisfies Record<RunnerKind, ReactNode>;
-
-const runnerDetail = {
-	"claude-code": "服务器或你的机器都可以",
-	codex: "只能放在你的机器上",
-	cursor: "只能放在你的机器上",
-	antigravity: "只能放在你的机器上",
-} satisfies Record<RunnerKind, string>;
 
 const readyMachines = (state: MachinesState): readonly Machine[] =>
 	state.kind === "ready" ? state.machines : [];
@@ -126,19 +115,19 @@ const Choice = ({
 };
 
 const MachineConsent = ({
-	machine,
+	label,
 	quota,
 	consented,
 	onConsent,
 }: {
-	machine: Machine;
+	label: string;
 	quota: string;
 	consented: boolean;
 	onConsent: (consented: boolean) => void;
 }) => (
 	<div className="consent">
 		<p>
-			放在「{machine.name}」上后，这个 Agent
+			放在「{label}」上后，这个 Agent
 			归整个交付使用。交付里的每个人，包括以后加入的人，都能 @
 			它在这台电脑上运行命令，花的是你的 {quota} 额度。
 		</p>
@@ -148,7 +137,7 @@ const MachineConsent = ({
 				checked={consented}
 				onChange={(event) => onConsent(event.target.checked)}
 			/>
-			<span>我同意交付里的所有人让它在「{machine.name}」上运行命令</span>
+			<span>我同意交付里的所有人让它在「{label}」上运行命令</span>
 		</label>
 	</div>
 );
@@ -199,11 +188,13 @@ const NoPlacement = ({
 };
 
 export const AddAgentDialog = ({
+	members,
 	deliveryId,
 	canUseServer,
 	onOpenMachines,
 	onClose,
 }: {
+	members: readonly Member[];
 	deliveryId: DeliveryId;
 	canUseServer: boolean;
 	onOpenMachines: () => void;
@@ -211,6 +202,7 @@ export const AddAgentDialog = ({
 }) => {
 	const id = useId();
 	const offers = useOffers();
+	const handleInput = useRef<HTMLInputElement>(null);
 	const { machines } = useMachines();
 	const [runner, setRunner] = useState<RunnerKind>("claude-code");
 	const [name, setName] = useState(defaultNames["claude-code"]);
@@ -227,7 +219,10 @@ export const AddAgentDialog = ({
 	const [syncMode, setSyncMode] = useState<SyncMode>("auto");
 	const [consentedTo, setConsentedTo] = useState<MachineId | null>(null);
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
+	const [failure, setError] = useState<{
+		handle: string;
+		error: ClientError;
+	} | null>(null);
 	const [permissions, setPermissions] = useState<PermissionGate>({
 		runner: "claude-code",
 		blocked: false,
@@ -260,7 +255,7 @@ export const AddAgentDialog = ({
 	const admission =
 		host?.kind === "machine"
 			? admissionOf(
-					host.machine.name,
+					machineLabel(host.machine, myMachines),
 					runner,
 					host.machine.online ? "online" : "offline",
 					host.machine.programs[runner],
@@ -270,14 +265,18 @@ export const AddAgentDialog = ({
 		admission !== null && admission.kind !== "ready"
 			? blockedText({ ...admission, state: admission.kind })
 			: null;
-	const handle = typedHandle ?? handleFromName(name) ?? "";
-	const handleMalformed = handle !== "" && !Handle.safeParse(handle).success;
+	const handle = agentHandle(name, typedHandle, members);
+	const handleMalformed = !Handle.safeParse(handle).success;
+	const error = failure?.error ?? null;
 	const handleTaken = error !== null && isApiError(error, "handle_taken");
-	const handleProblem = handleTaken
-		? `@${handle} 已经被这个交付的成员占用了，换一个提及名。`
-		: handleMalformed
-			? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
-			: null;
+	const handleProblem =
+		handleTaken && failure?.handle === handle
+			? `@${handle} 已经被这个交付的成员占用了，换一个提及名。`
+			: !handle.trim()
+				? "请填写提及名。"
+				: handleMalformed
+					? "提及名以小写字母或数字开头，只能包含小写字母、数字、- 和 _，最多 32 个字符。"
+					: null;
 
 	const requestBody = () => {
 		if (
@@ -361,16 +360,48 @@ export const AddAgentDialog = ({
 			: null;
 	};
 
+	const disabledReason = () => {
+		if (host === null)
+			return machines.kind === "loading"
+				? "正在载入运行位置…"
+				: "暂无可用的运行位置。";
+		if (programHint !== null)
+			return admission?.kind === "checking"
+				? "请等待程序检查完成。"
+				: "请检查所选机器上的程序。";
+		if (permissions.runner !== runner) return "正在更新运行权限…";
+		if (permissions.permissions === null) return "请检查运行权限设置。";
+		if (permissions.blocked) return "请确认运行权限的风险。";
+		if (placement === null) return "请先同意在所选机器上运行命令。";
+		return null;
+	};
+	const reason = disabledReason();
+	const blockedBy = !name.trim()
+		? `${id}-name`
+		: handleProblem
+			? `${id}-handle`
+			: reason
+				? `${id}-reason`
+				: undefined;
+
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		const body = requestBody();
-		if (body === null) return;
+		if (pending || blockedBy || body === null) return;
 		setPending(true);
 		setError(null);
 		const result = await api.addAgent(deliveryId, body);
 		setPending(false);
 		if (result.ok) onClose();
-		else setError(result.error);
+		else {
+			setError({ handle, error: result.error });
+			if (
+				isApiError(result.error, "handle_taken") &&
+				handleInput.current?.value === handle
+			) {
+				handleInput.current.focus();
+			}
+		}
 	};
 
 	return (
@@ -378,28 +409,53 @@ export const AddAgentDialog = ({
 			<form className="form add-agent-form" onSubmit={submit}>
 				<div className="add-agent-scroll">
 					<div className="field-row">
-						<label className="field">
-							<span className="field-label">名称</span>
+						<div className="field">
+							<label htmlFor={`${id}-name-input`} className="field-label">
+								名称<span aria-hidden="true">（必填）</span>
+							</label>
 							<input
+								id={`${id}-name-input`}
 								className="input"
 								value={name}
+								onFocus={(event) =>
+									event.currentTarget
+										.closest(".field")
+										?.scrollIntoView({ block: "start" })
+								}
+								aria-invalid={!name.trim()}
+								aria-describedby={!name.trim() ? `${id}-name` : undefined}
 								maxLength={60}
 								required
 								onChange={(event) => {
 									setName(event.target.value);
 									setNameEdited(true);
+									if (typedHandle === null) setError(null);
 								}}
 							/>
-						</label>
-						<label className="field">
-							<span className="field-label">提及名</span>
+							{!name.trim() && (
+								<p className="field-error" role="alert" id={`${id}-name`}>
+									请填写名称。
+								</p>
+							)}
+						</div>
+						<div className="field">
+							<label className="field-label" htmlFor={`${id}-handle-input`}>
+								提及名<span aria-hidden="true">（必填）</span>
+							</label>
 							<span className="input-affix">
 								<span className="input-prefix" aria-hidden="true">
 									@
 								</span>
 								<input
 									className="input input-mono"
+									id={`${id}-handle-input`}
+									ref={handleInput}
 									value={handle}
+									onFocus={(event) =>
+										event.currentTarget
+											.closest(".field")
+											?.scrollIntoView({ block: "nearest" })
+									}
 									maxLength={32}
 									required
 									spellCheck={false}
@@ -413,15 +469,21 @@ export const AddAgentDialog = ({
 									}}
 								/>
 							</span>
-						</label>
+							<p
+								id={`${id}-handle`}
+								aria-live={handleProblem ? "polite" : "off"}
+								className={
+									handleProblem === null ? "field-hint" : "field-error"
+								}
+							>
+								{handleProblem ?? `消息里写 @${handle} 即可交办。`}
+							</p>
+						</div>
 					</div>
-					<p
-						id={`${id}-handle`}
-						className={handleProblem === null ? "field-hint" : "field-error"}
+					<fieldset
+						className="field choices agent-runners"
+						aria-describedby={canUseServer ? `${id}-runner-hint` : undefined}
 					>
-						{handleProblem ?? `消息里写 @${handle || "提及名"} 即可交办`}
-					</p>
-					<fieldset className="field choices">
 						<legend className="field-label">程序</legend>
 						{runnerOrder.map((option) => (
 							<Choice
@@ -435,16 +497,23 @@ export const AddAgentDialog = ({
 									setThinking(initialThinking(option, nextModel));
 									setThinkingOpen(null);
 									setThinkingNotice(null);
-									if (!nameEdited) setName(defaultNames[option]);
+									if (!nameEdited) {
+										setName(defaultNames[option]);
+										if (typedHandle === null) setError(null);
+									}
 									if (option !== "claude-code" && picked === "server") {
 										setPicked(null);
 									}
 								}}
-								icon={runnerIcon[option]}
+								icon={<TerminalIcon />}
 								title={runnerLabels[option]}
-								detail={offers.serverAgents ? runnerDetail[option] : undefined}
 							/>
 						))}
+						{canUseServer && (
+							<p className="field-hint" id={`${id}-runner-hint`}>
+								只有 Claude Code 可以在服务器上运行，其他程序需用自己的机器。
+							</p>
+						)}
 					</fieldset>
 					<label className="field">
 						<span className="field-label">模型</span>
@@ -471,17 +540,6 @@ export const AddAgentDialog = ({
 							))}
 						</select>
 					</label>
-					<ThinkingControls
-						model={model}
-						thinking={thinking}
-						notice={thinkingNotice}
-						open={thinkingOpen}
-						onOpen={setThinkingOpen}
-						onChange={(next) => {
-							setThinking(next);
-							setThinkingNotice(null);
-						}}
-					/>
 					<fieldset className="field choices">
 						<legend className="field-label">运行位置</legend>
 						{serverAllowed && (
@@ -497,12 +555,6 @@ export const AddAgentDialog = ({
 								detail="使用 Pupa 远程工作桌，文件与房间产物隔离存放"
 							/>
 						)}
-						{canUseServer && !serverAllowed && (
-							<p className="field-hint">
-								Codex、Grok CLI 和 Antigravity CLI
-								只能放在你自己的机器上，不能放在服务器上。
-							</p>
-						)}
 						{myMachines.map((machine) => (
 							<Choice
 								key={machine.id}
@@ -513,7 +565,7 @@ export const AddAgentDialog = ({
 									setSelectedMount(null);
 								}}
 								icon={<LaptopIcon />}
-								title={machine.name}
+								title={machineLabel(machine, myMachines)}
 								detail={
 									<>
 										<Presence online={machine.online} />
@@ -540,6 +592,17 @@ export const AddAgentDialog = ({
 							</button>
 						)}
 					</fieldset>
+					<ThinkingControls
+						model={model}
+						thinking={thinking}
+						notice={thinkingNotice}
+						open={thinkingOpen}
+						onOpen={setThinkingOpen}
+						onChange={(next) => {
+							setThinking(next);
+							setThinkingNotice(null);
+						}}
+					/>
 					<AddAgentPermissions
 						runner={runner}
 						onServer={host?.kind === "server"}
@@ -645,7 +708,7 @@ export const AddAgentDialog = ({
 					)}
 					{offers.otherPeople && host?.kind === "machine" && (
 						<MachineConsent
-							machine={host.machine}
+							label={machineLabel(host.machine, myMachines)}
 							quota={quotaLabels[runner]}
 							consented={consentedTo === host.machine.id}
 							onConsent={(consented) =>
@@ -659,6 +722,11 @@ export const AddAgentDialog = ({
 						{addErrorText(error)}
 					</p>
 				)}
+				{reason !== null && !pending && (
+					<p className="form-status" id={`${id}-reason`} role="status">
+						{reason}
+					</p>
+				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
 						取消
@@ -666,16 +734,8 @@ export const AddAgentDialog = ({
 					<button
 						type="submit"
 						className="button button-primary"
-						disabled={
-							name.trim() === "" ||
-							handle === "" ||
-							handleMalformed ||
-							placement === null ||
-							programHint !== null ||
-							permissions.blocked ||
-							permissions.runner !== runner ||
-							pending
-						}
+						disabled={pending || blockedBy !== undefined}
+						aria-describedby={pending ? undefined : blockedBy}
 					>
 						{pending ? "正在添加…" : "添加 Agent"}
 					</button>

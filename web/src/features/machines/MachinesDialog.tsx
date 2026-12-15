@@ -32,9 +32,9 @@ import {
 	runnerLabels,
 } from "../../labels.ts";
 import { useOffers } from "../../mode.ts";
+import { pollWhileVisible } from "../../visibility.ts";
+import { machineLabel } from "./agent-host.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
-
-const pollMs = 2000;
 
 const machineCommand = (origin: string) =>
 	`pnpm -C <Pupa 的代码目录> machine --server ${origin}`;
@@ -129,10 +129,12 @@ const revokeErrorText = (error: ClientError) =>
 		: errorText(error);
 
 const MachineRow = ({
+	label,
 	machine,
 	onRevoked,
 }: {
 	machine: Machine;
+	label: string;
 	onRevoked: (id: MachineId) => void;
 }) => {
 	const [confirming, setConfirming] = useState(false);
@@ -153,7 +155,7 @@ const MachineRow = ({
 					<LaptopIcon />
 				</span>
 				<span className="machine-text">
-					<span className="machine-name">{machine.name}</span>
+					<span className="machine-name">{label}</span>
 					<span className="machine-meta">
 						<Presence online={machine.online} />
 						<span>添加于 {listDate(machine.createdAt, new Date())}</span>
@@ -163,7 +165,7 @@ const MachineRow = ({
 					<button
 						type="button"
 						className="button button-small"
-						aria-label={`撤销「${machine.name}」`}
+						aria-label={`撤销「${label}」`}
 						onClick={() => setConfirming(true)}
 					>
 						撤销
@@ -252,6 +254,7 @@ const MachineList = ({
 				<ul className="machines" aria-label="机器">
 					{state.machines.map((machine) => (
 						<MachineRow
+							label={machineLabel(machine, state.machines)}
 							key={machine.id}
 							machine={machine}
 							onRevoked={onRevoked}
@@ -363,11 +366,10 @@ const ReconnectComputer = ({
 			const result = await api.desktopReconnect();
 			if (!stop && result.ok) setNeeded(result.value.needed);
 		};
-		void load();
-		const timer = setInterval(() => void load(), pollMs);
+		const cancel = pollWhileVisible(load);
 		return () => {
 			stop = true;
-			clearInterval(timer);
+			cancel();
 		};
 	}, []);
 	if (!needed) return null;
