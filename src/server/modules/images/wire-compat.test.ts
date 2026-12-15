@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { ImageId, newId } from "../../../../packages/contract/src/ids.ts";
+import {
+	ImageId,
+	MemberId,
+	MessageId,
+	newId,
+} from "../../../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
 	imageLimits,
@@ -14,14 +19,17 @@ import {
 import { readyReport } from "../../../../packages/contract/src/programs.ts";
 import {
 	contractHeader,
+	contractQuery,
 	contractVersion,
 } from "../../../../packages/contract/src/version.ts";
 import {
+	MessagePage,
 	paths,
 	UploadedImage,
 } from "../../../../packages/contract/src/web-api.ts";
 import {
 	addAgent,
+	collect,
 	createDelivery,
 	createMachine,
 	readEvents,
@@ -46,6 +54,22 @@ const legacyStrictMessageImage = z
 		bytes: z.number().int().positive().max(imageLimits.maxBytes),
 	})
 	.strict();
+
+// Exact Message schema shipped by web 2.3 (image-only mediaType + non-empty body/images refine).
+const legacyStrictMessage = z
+	.object({
+		id: MessageId,
+		authorId: MemberId,
+		body: z.string(),
+		mentions: z.array(MemberId),
+		images: z
+			.array(legacyStrictMessageImage)
+			.max(imageLimits.maxCount)
+			.optional(),
+	})
+	.refine(
+		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
+	);
 
 test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.1 while machine 2.2 receives imageHashes", async (t) => {
 	const pupa = await startPupa({ dataDir: tempDir() });
@@ -207,6 +231,8 @@ test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.
 	legacyStrictMessageImage.parse(oldJob.images?.[0]);
 	assert.equal(oldJob.historyImages, undefined);
 	assert.equal(oldJob.imageHashes, undefined);
+	assert.match(oldJob.prompt, /earlier\.pdf.*not staged in workspace/);
+	assert.doesNotMatch(oldJob.prompt, /earlier\.pdf.*-> inbox\/chat-assets\//);
 
 	const newPull = MachinePullResponse.parse(
 		await pullFor(newMachine.token, newConn, contractVersion.machine),
@@ -220,4 +246,149 @@ test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.
 	assert.equal(newJob.historyImages?.[0]?.id, pdf.id);
 	assert.equal(newJob.imageHashes?.[parsedLegacyImg.id], sha256OfBytes(png));
 	assert.equal(newJob.imageHashes?.[pdf.id], sha256OfBytes(pdfBytes));
+	assert.match(newJob.prompt, /earlier\.pdf.*-> inbox\/chat-assets\//);
+});
+
+test("web 2.3 SSE events and messagePage project non-image attachments without dropping messages", async (t) => {
+	const pupa = await startPupa({ dataDir: tempDir() });
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client);
+
+	const uploadFile = async (
+		name: string,
+		mediaType: string,
+		bytes: Uint8Array,
+	) => {
+		const res = await pupa.app.request(paths.uploadImage(delivery.id), {
+			method: "POST",
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: contractVersion.web,
+				"content-type": mediaType,
+				[imageNameHeader]: encodeURIComponent(name),
+			},
+			body: bytes,
+		});
+		assert.equal(res.status, 201);
+		return UploadedImage.parse(await res.json()).image;
+	};
+
+	const pdf1 = await uploadFile(
+		"contract.pdf",
+		"application/pdf",
+		Buffer.from("%PDF-1.7\ncontract"),
+	);
+	const pdf2 = await uploadFile(
+		"only-file.pdf",
+		"application/pdf",
+		Buffer.from("%PDF-1.7\nonly"),
+	);
+	const pdf3 = await uploadFile(
+		"mixed.pdf",
+		"application/pdf",
+		Buffer.from("%PDF-1.7\nmixed"),
+	);
+	const photo = await uploadFile("diagram.png", "image/png", png);
+
+	// 1) PDF + text, 2) PDF-only (empty body) before opening legacy SSE stream
+	assert.equal(
+		(
+			await ana.client.post(paths.messages(delivery.id), {
+				body: "请审这份合同",
+				images: [pdf1.id],
+			})
+		).status,
+		201,
+	);
+	assert.equal(
+		(
+			await ana.client.post(paths.messages(delivery.id), {
+				body: "",
+				images: [pdf2.id],
+			})
+		).status,
+		201,
+	);
+
+	// Open legacy web 2.3 SSE stream (using ?contract=2.3.0 just like EventSource)
+	const legacyStream = await pupa.app.request(
+		`${paths.events(delivery.id)}?after=0&${contractQuery}=2.3.0`,
+		{ headers: { cookie: ana.client.cookie ?? "" } },
+	);
+	assert.equal(legacyStream.status, 200);
+
+	// 3) Live push while legacy web 2.3 SSE is connected: mixed PNG + PDF
+	assert.equal(
+		(
+			await ana.client.post(paths.messages(delivery.id), {
+				body: "图文混合消息",
+				images: [photo.id, pdf3.id],
+			})
+		).status,
+		201,
+	);
+
+	const sseEvents = await collect(
+		legacyStream,
+		(list) => list.filter((ev) => ev.kind === "message.posted").length >= 3,
+	);
+	const ssePosted = sseEvents.flatMap((ev) =>
+		ev.kind === "message.posted" ? [legacyStrictMessage.parse(ev.message)] : [],
+	);
+	assert.equal(ssePosted.length, 3);
+	assert.match(ssePosted[0]?.body ?? "", /请审这份合同/);
+	assert.match(ssePosted[0]?.body ?? "", /contract\.pdf/);
+	assert.equal(ssePosted[0]?.images, undefined);
+	assert.match(ssePosted[1]?.body ?? "", /only-file\.pdf/);
+	assert.equal(ssePosted[1]?.images, undefined);
+	assert.match(ssePosted[2]?.body ?? "", /图文混合消息/);
+	assert.match(ssePosted[2]?.body ?? "", /mixed\.pdf/);
+	assert.equal(ssePosted[2]?.images?.length, 1);
+	assert.equal(ssePosted[2]?.images?.[0]?.id, photo.id);
+
+	// Paginated messagePage for web 2.3 must also validate under legacyStrictMessage
+	const legacyPageRes = await pupa.app.request(
+		`${paths.messagePage(delivery.id)}?after=0`,
+		{
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: "2.3.0",
+			},
+		},
+	);
+	assert.equal(legacyPageRes.status, 200);
+	const legacyPage = z
+		.object({
+			messages: z.array(
+				z.object({
+					seq: z.number().int().positive(),
+					message: legacyStrictMessage,
+				}),
+			),
+		})
+		.parse(await legacyPageRes.json());
+	assert.equal(legacyPage.messages.length, 3);
+	assert.equal(legacyPage.messages[2]?.message.images?.length, 1);
+
+	// Current web 2.4 client still receives full native multimodal attachments unchanged
+	const currentPageRes = await pupa.app.request(
+		`${paths.messagePage(delivery.id)}?after=0`,
+		{
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: contractVersion.web,
+			},
+		},
+	);
+	assert.equal(currentPageRes.status, 200);
+	const currentPage = MessagePage.parse(await currentPageRes.json());
+	assert.equal(currentPage.messages.length, 3);
+	assert.equal(
+		currentPage.messages[0]?.message.images?.[0]?.mediaType,
+		"application/pdf",
+	);
+	assert.equal(currentPage.messages[1]?.message.body, "");
+	assert.equal(currentPage.messages[1]?.message.images?.[0]?.id, pdf2.id);
+	assert.equal(currentPage.messages[2]?.message.images?.length, 2);
 });

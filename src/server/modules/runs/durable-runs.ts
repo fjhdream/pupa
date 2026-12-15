@@ -1537,11 +1537,20 @@ export const createDurableRunCoordinator = ({
 				!rerunning && candidate.seenContext !== undefined
 					? candidate.seenContext
 					: snapshotContext(state);
+			const assetFields = await machineJobAssetFields({
+				store,
+				objectStore,
+				deliveryId: candidate.deliveryId,
+				state,
+				attached: imagesOf(found.trigger),
+				contract,
+			});
 			const prompt = buildRunPrompt({
 				delivery: room.delivery,
 				state: { ...state, context: seen },
 				agent: found.agent,
 				trigger: found.trigger,
+				historyAssets: assetFields.historyImages ?? [],
 			});
 			const workspace = await buildMachineJobWorkspace(
 				candidate.deliveryId,
@@ -1551,14 +1560,6 @@ export const createDurableRunCoordinator = ({
 				new Date(now()).toISOString(),
 				true,
 			);
-			const assetFields = await machineJobAssetFields({
-				store,
-				objectStore,
-				deliveryId: candidate.deliveryId,
-				state,
-				attached: imagesOf(found.trigger),
-				contract,
-			});
 			const job: MachineJob = {
 				runId: candidate.id,
 				...prompt,
@@ -1615,11 +1616,20 @@ export const createDurableRunCoordinator = ({
 					!rerunning && claimed.seenContext !== undefined
 						? claimed.seenContext
 						: snapshotContext(state);
+				const assetFields = await machineJobAssetFields({
+					store,
+					objectStore,
+					deliveryId: claimed.deliveryId,
+					state,
+					attached,
+					contract,
+				});
 				const prompt = buildRunPrompt({
 					delivery: room.delivery,
 					state: { ...state, context: seen },
 					agent: found.agent,
 					trigger: found.trigger,
+					historyAssets: assetFields.historyImages ?? [],
 				});
 				const startIso = new Date(now()).toISOString();
 				const workspace = await buildMachineJobWorkspace(
@@ -1629,14 +1639,6 @@ export const createDurableRunCoordinator = ({
 					claimed.id,
 					startIso,
 				);
-				const assetFields = await machineJobAssetFields({
-					store,
-					objectStore,
-					deliveryId: claimed.deliveryId,
-					state,
-					attached,
-					contract,
-				});
 				const job: MachineJob = {
 					runId: claimed.id,
 					...prompt,

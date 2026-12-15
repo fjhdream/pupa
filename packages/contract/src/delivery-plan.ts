@@ -217,11 +217,14 @@ export const isChatAssetInboxPath = (relPath: string): boolean =>
 
 export const formatAssetTranscriptRef = (
 	att: Pick<MessageImage, "id" | "name" | "mediaType" | "bytes">,
-	options?: { inline?: boolean },
+	options?: { inline?: boolean; staged?: boolean },
 ): string => {
 	const label = att.name.replace(/[\r\n\0]/g, " ").trim() || "file";
 	if (options?.inline === true) {
 		return `[asset:${att.id} ${label}, ${att.mediaType}, ${att.bytes} bytes (attached natively)]`;
+	}
+	if (options?.staged === false) {
+		return `[asset:${att.id} ${label}, ${att.mediaType}, ${att.bytes} bytes (not staged in workspace)]`;
 	}
 	return `[asset:${att.id} ${label}, ${att.mediaType}, ${att.bytes} bytes -> ${chatAssetWorkspacePath(att)}]`;
 };

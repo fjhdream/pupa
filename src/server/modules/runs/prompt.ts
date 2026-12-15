@@ -2,6 +2,7 @@ import type { SharedContext } from "../../../../packages/contract/src/context.ts
 import {
 	formatAssetTranscriptRef,
 	planAttachmentDelivery,
+	roomChatAssets,
 } from "../../../../packages/contract/src/delivery-plan.ts";
 import type {
 	AgentMember,
@@ -12,7 +13,10 @@ import type {
 	MemberId,
 	MessageId,
 } from "../../../../packages/contract/src/ids.ts";
-import { imagesOf } from "../../../../packages/contract/src/images.ts";
+import {
+	imagesOf,
+	type MessageImage,
+} from "../../../../packages/contract/src/images.ts";
 import {
 	latestArtifacts,
 	type RoomState,
@@ -194,22 +198,34 @@ export const buildRunPrompt = ({
 	state,
 	agent,
 	trigger,
+	historyAssets,
 }: {
 	delivery: Delivery;
 	state: RoomState;
 	agent: AgentMember;
 	trigger: Message;
+	historyAssets?: readonly MessageImage[];
 }): RunPrompt => {
 	const handles = new Map(
 		state.members.map((member) => [member.id, member.handle]),
 	);
+	const triggerAttached = imagesOf(trigger);
+	const history =
+		historyAssets ??
+		roomChatAssets(state, new Set(triggerAttached.map((att) => att.id)));
+	const plan = planAttachmentDelivery({
+		runner: agent.agent.runner,
+		model: agent.agent.model,
+		trigger: triggerAttached,
+		history,
+	});
 	const inlineIds = new Set(
-		planAttachmentDelivery({
-			runner: agent.agent.runner,
-			model: agent.agent.model,
-			trigger: imagesOf(trigger),
-		}).nativeInline.map((entry) => entry.attachment.id),
+		plan.nativeInline.map((entry) => entry.attachment.id),
 	);
+	const stagedIds = new Set([
+		...plan.nativeLink.map((entry) => entry.attachment.id),
+		...plan.workspaceStaged.map((entry) => entry.attachment.id),
+	]);
 	const line = (message: Message) => {
 		const head = `@${handles.get(message.authorId) ?? "unknown"}: ${message.body}`;
 		const assets = imagesOf(message);
@@ -219,7 +235,10 @@ export const buildRunPrompt = ({
 					head,
 					...assets.map(
 						(att) =>
-							`  ${formatAssetTranscriptRef(att, { inline: inlineIds.has(att.id) })}`,
+							`  ${formatAssetTranscriptRef(att, {
+								inline: inlineIds.has(att.id),
+								staged: stagedIds.has(att.id),
+							})}`,
 					),
 				].join("\n");
 	};

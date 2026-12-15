@@ -3,18 +3,28 @@ import {
 	planAttachmentDelivery,
 	roomChatAssets,
 } from "../../../../packages/contract/src/delivery-plan.ts";
-import type { AgentModel } from "../../../../packages/contract/src/events.ts";
+import type {
+	AgentModel,
+	Message,
+} from "../../../../packages/contract/src/events.ts";
 import type {
 	DeliveryId,
 	ImageId,
 } from "../../../../packages/contract/src/ids.ts";
 import {
+	imageLimits,
+	isImageMediaType,
 	type MessageImage,
 	needsAttachmentVersionCheck,
+	webMultimodalSince,
 } from "../../../../packages/contract/src/images.ts";
 import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
 import type { RoomState } from "../../../../packages/contract/src/room.ts";
-import type { Version } from "../../../../packages/contract/src/version.ts";
+import {
+	compareVersions,
+	type Version,
+	version,
+} from "../../../../packages/contract/src/version.ts";
 import type { Sha256 } from "../../../../packages/contract/src/workspaces.ts";
 import { stageChatAssets } from "../../../runtime/chat-assets.ts";
 import { RunnerFailedError } from "../../../runtime/runner-failure.ts";
@@ -177,6 +187,39 @@ export const compatMachineJob = (
 	}
 	const { historyImages: _history, imageHashes: _hashes, ...compat } = job;
 	return compat;
+};
+
+const webMultimodalAt = version(webMultimodalSince);
+
+export const supportsWebMultimodal = (contract: Version): boolean =>
+	compareVersions(contract, webMultimodalAt) >= 0;
+
+export const projectMessageForLegacyWeb = (message: Message): Message => {
+	const raw = message.images;
+	if (raw === undefined || raw.length === 0) return message;
+	const compatImages: MessageImage[] = [];
+	const omitted: MessageImage[] = [];
+	for (const item of raw) {
+		if (
+			isImageMediaType(item.mediaType) &&
+			item.bytes <= imageLimits.maxBytes
+		) {
+			compatImages.push(item);
+		} else {
+			omitted.push(item);
+		}
+	}
+	if (omitted.length === 0) return message;
+	const notes = omitted
+		.map((item) => `[附件：${item.name}（请刷新页面查看）]`)
+		.join("\n");
+	const body = message.body === "" ? notes : `${message.body}\n${notes}`;
+	const { images: _dropped, ...rest } = message;
+	return {
+		...rest,
+		body,
+		...(compatImages.length > 0 ? { images: compatImages } : {}),
+	};
 };
 
 export const readRoomAssetBytes = async ({

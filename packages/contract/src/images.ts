@@ -10,6 +10,7 @@ export const imageLimits = {
 
 export const imagesSince = "1.6.0";
 export const multimodalSince = "2.2.0";
+export const webMultimodalSince = "2.4.0";
 export const deliveryPlanSince = "2.2.0";
 
 export const imageNameHeader = "x-pupa-image-name";

@@ -3,9 +3,11 @@ export {
 	machineJobAssetFields,
 	prepareLegacyServerRunAttachments,
 	prepareServerRunAttachments,
+	projectMessageForLegacyWeb,
 	promoteCommittedClaim,
 	readRoomAssetBytes,
 	resolveMachineRoomAssets,
+	supportsWebMultimodal,
 } from "./assets.ts";
 export {
 	claimToMessageImage,
