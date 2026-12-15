@@ -47,6 +47,7 @@ import {
 	askForToken,
 	TokenPromptCancelledError,
 } from "../../../../src/machine/ask-token.ts";
+import { parseMountSpecs } from "../../../../src/machine/workspace-sync.ts";
 import { blockedLaunchRoots } from "../../../../src/runtime/runners/confine.ts";
 import { DatabaseInUseError } from "../../../../src/server/store.ts";
 import { openPostgresStore } from "../../../../src/server/store-postgres.ts";
@@ -588,24 +589,23 @@ const snapshot = async (instance: Instance, route: string) => {
 		await page.locator("#root > *").first().waitFor();
 		if (route.startsWith("/d/")) {
 			await page
-				.getByRole("log", { name: "交付动态" })
-				.getByText("创建了交付")
+				.locator('.timeline[data-last-seq]:not([data-last-seq="0"])')
 				.or(
 					page.getByRole("heading", {
-						name: /^(找不到这个交付|载入交付失败|登录 Pupa|Pupa 已经更新|连不上 Pupa)$/,
+						name: /^(找不到这个交付|载入交付失败|登录 Pupa|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
 					}),
 				)
 				.waitFor();
 		} else if (route.startsWith("/invite/") || route.startsWith("/join/")) {
 			await page
 				.getByRole("heading", {
-					name: /^(加入「|这个邀请发给了另一个邮箱|邀请已过期|邀请已经用过了|找不到这个邀请|载入邀请失败|Pupa 已经更新|连不上 Pupa)/,
+					name: /^(加入「|这个邀请发给了另一个邮箱|邀请已过期|邀请已经用过了|找不到这个邀请|载入邀请失败|Pupa 已经更新|连不上 Pupa|页面出现异常)/,
 				})
 				.waitFor();
 		} else {
 			await page
 				.getByRole("heading", {
-					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录 Pupa|创建管理员账号|Pupa 已经更新|连不上 Pupa)$/,
+					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录 Pupa|创建管理员账号|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
 				})
 				.waitFor();
 		}
@@ -889,13 +889,18 @@ const claimPrivateDir = (dir: string) => {
 	);
 };
 
-export const scriptedProgramDir = (runId: string, project: string) => {
+export const scriptedProgramDir = (
+	runId: string,
+	project: string,
+	extraRoots: readonly string[] = [],
+) => {
+	const roots = [project, ...extraRoots];
 	const choices = scriptedProgramCandidates(runId).filter(
-		(dir) => !shimInsideProbeBlock(dir, project),
+		(dir) => !roots.some((root) => shimInsideProbeBlock(dir, root)),
 	);
 	if (choices.length === 0) {
 		throw new Refusal(
-			`The scripted claude, codex, grok, and agy commands would sit inside ${project}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
+			`The scripted claude, codex, grok, and agy commands would sit inside ${roots.join(", ")}, so the probe would reject them. Pass --dir for a project that contains neither ${tmpdir()} nor ${join(homedir(), ".pupa", "verify-bin")}.`,
 		);
 	}
 	for (const dir of choices) {
@@ -906,9 +911,13 @@ export const scriptedProgramDir = (runId: string, project: string) => {
 	);
 };
 
-const scriptedPrograms = (instance: Instance, project: string) => {
+const scriptedPrograms = (
+	instance: Instance,
+	project: string,
+	extraRoots: readonly string[] = [],
+) => {
 	if (instance.mode !== "scripted") return "";
-	const bin = scriptedProgramDir(instance.runId, project);
+	const bin = scriptedProgramDir(instance.runId, project, extraRoots);
 	rememberProgramDir(instance.runId, bin);
 	const script = join(repoRoot, "e2e/fake-programs.ts");
 	for (const name of ["claude", "codex", "grok", "agy"]) {
@@ -948,18 +957,21 @@ const rememberProgramDir = (runId: string, dir: string) => {
 	writeFileSync(scriptedProgramsFile(runId), `${[...next].join("\n")}\n`);
 };
 
-const readyPrograms = ["antigravity", "cursor"] as const;
+const readyPrograms = ["antigravity", "grok"] as const;
 type ReadyProgram = (typeof readyPrograms)[number];
+// Grok CLI still has the program id `cursor` on the wire, so keep that name working.
+const readyAliases: Record<string, ReadyProgram> = { cursor: "grok" };
 
 const parseReadyPrograms = (values: readonly string[]): Set<ReadyProgram> => {
 	const chosen = new Set<ReadyProgram>();
 	for (const raw of values) {
 		for (const item of raw.split(",")) {
-			const name = item.trim();
-			if (name === "") continue;
+			const given = item.trim();
+			if (given === "") continue;
+			const name = readyAliases[given] ?? given;
 			if (!(readyPrograms as readonly string[]).includes(name)) {
 				throw new Refusal(
-					`Unknown --ready program ${JSON.stringify(name)}. Pass one of: ${readyPrograms.join(", ")}.`,
+					`Unknown --ready program ${JSON.stringify(given)}. Pass one of: ${readyPrograms.join(", ")}.`,
 				);
 			}
 			chosen.add(name as ReadyProgram);
@@ -968,17 +980,22 @@ const parseReadyPrograms = (values: readonly string[]): Set<ReadyProgram> => {
 	return chosen;
 };
 
-const machinePath = (instance: Instance, workDir: string) => {
+const machinePath = (
+	instance: Instance,
+	workDir: string,
+	mountRoots: readonly string[],
+) => {
 	const inherited = (process.env.PATH ?? "")
 		.split(delimiter)
 		.filter((dir) => dir !== "")
 		.join(delimiter);
-	return `${scriptedPrograms(instance, workDir)}${inherited}`;
+	return `${scriptedPrograms(instance, workDir, mountRoots)}${inherited}`;
 };
 
 const machine = async (
 	instance: Instance,
 	given: string | undefined,
+	mounts: readonly string[],
 	ready: ReadonlySet<ReadyProgram>,
 ) => {
 	if (ready.size > 0 && instance.mode !== "scripted") {
@@ -986,6 +1003,18 @@ const machine = async (
 			"--ready applies only to a scripted instance. A live instance probes real programs on PATH.",
 		);
 	}
+	const parsedMounts = parseMountSpecs(mounts, process.cwd());
+	if (!parsedMounts.ok) {
+		throw new Refusal(parsedMounts.error);
+	}
+	const mountArgs = mounts.flatMap((rawSpec, index) => {
+		const mount = parsedMounts.mounts[index];
+		const eq = rawSpec.indexOf("=");
+		return mount === undefined
+			? []
+			: ["--mount", `${rawSpec.slice(0, eq)}=${mount.rootPath}`];
+	});
+	const mountRoots = parsedMounts.mounts.map((mount) => mount.rootPath);
 	const token = await readMachineToken();
 	const project = given === undefined ? undefined : resolve(given);
 	if (
@@ -1014,15 +1043,16 @@ const machine = async (
 			instance.url,
 			"--dir",
 			workDir,
+			...mountArgs,
 		],
 		{
 			cwd: repoRoot,
 			detached: true,
 			stdio: ["pipe", openSync(logFile, "a"), openSync(logFile, "a")],
 			env: childEnv({
-				PATH: machinePath(instance, workDir),
+				PATH: machinePath(instance, workDir, mountRoots),
 				...(ready.has("antigravity") ? { PUPA_E2E_AGY_READY: "1" } : {}),
-				...(ready.has("cursor") ? { PUPA_E2E_CURSOR_LOGGED_IN: "1" } : {}),
+				...(ready.has("grok") ? { PUPA_E2E_CURSOR_LOGGED_IN: "1" } : {}),
 			}),
 		},
 	);
@@ -1211,9 +1241,9 @@ const usage = `pupa-verify <command>
   snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
   drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
   timeline <dlv_id> [--run id]   print and save a delivery's events so far. The saved file is JSON lines
-  machine [--dir d] [--ready p] [--run id]
+  machine [--dir d] [--mount name=dir] [--ready p] [--run id]
                                  read a machine token on stdin, start the machine program, wait until it connects
-                                 (--ready antigravity|cursor marks scripted shims ready)
+                                 (--mount is repeatable; --ready antigravity|grok marks scripted shims ready)
   stop [--run id] [--dry-run]    stop the machines and the instance, save its stored timelines, delete its data and sign-in
 
 stop --dry-run prints one JSON object and deletes nothing. When it cannot pick one instance, that object has ok false. Evidence under .verify/<run>/artifacts stays either way.
@@ -1253,6 +1283,7 @@ const main = async () => {
 		live: boolean;
 		run?: string;
 		dir?: string;
+		mount?: string[];
 		ready?: string[];
 		"dry-run": boolean;
 		json: boolean;
@@ -1266,6 +1297,7 @@ const main = async () => {
 				live: { type: "boolean", default: false },
 				run: { type: "string" },
 				dir: { type: "string" },
+				mount: { type: "string", multiple: true },
 				ready: { type: "string", multiple: true },
 				"dry-run": { type: "boolean", default: false },
 				json: { type: "boolean", default: false },
@@ -1282,6 +1314,9 @@ const main = async () => {
 		process.exitCode = values.help || command === undefined ? 0 : 1;
 		return;
 	}
+	if (values.live && command !== "launch") {
+		throw new Refusal(`\`${command}\` has no --live.\n\n${usage}`);
+	}
 	if (values["dry-run"] && command !== "stop") {
 		throw new Refusal(
 			`\`${command}\` has no --dry-run.\n\`stop --dry-run\` prints one JSON object and deletes nothing.\n\`launch\` creates a database and an administrator. A plan that skips the build would not be that launch.\n\n${usage}`,
@@ -1291,6 +1326,12 @@ const main = async () => {
 		throw new Refusal(
 			`\`${command}\` has no --json.\n\`doctor --json\` and \`rooms --json\` print one JSON object. This command prints prose.\nThe instance record is \`.verify/<run>/instance.json\`, and \`timeline\` writes JSON lines under the artifacts directory.\n\n${usage}`,
 		);
+	}
+	if (values.dir !== undefined && command !== "machine") {
+		throw new Refusal(`\`${command}\` has no --dir.\n\n${usage}`);
+	}
+	if ((values.mount?.length ?? 0) > 0 && command !== "machine") {
+		throw new Refusal(`\`${command}\` has no --mount.\n\n${usage}`);
 	}
 	if ((values.ready?.length ?? 0) > 0 && command !== "machine") {
 		throw new Refusal(`\`${command}\` has no --ready.\n\n${usage}`);
@@ -1326,6 +1367,7 @@ const main = async () => {
 			return machine(
 				pickInstance(values.run),
 				values.dir,
+				values.mount ?? [],
 				parseReadyPrograms(values.ready ?? []),
 			);
 		case "stop": {
