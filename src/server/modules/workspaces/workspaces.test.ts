@@ -1768,6 +1768,7 @@ test("server workspace sync renews long-running claims, fences stale workers, an
 	assert.equal(worker3Publish.published.length, 1);
 	assert.equal(worker3Publish.published[0]?.id, committedRow.id);
 	assert.equal(worker3Publish.published[0]?.version, 1);
+	assert.ok(committedRow.objectKey !== null);
 	assert.equal(
 		Buffer.from(
 			(await baseObjectStore.readObject(committedRow.objectKey)) ?? [],

@@ -5,6 +5,7 @@ import {
 	type SharedContext,
 } from "../../packages/contract/src/context.ts";
 import {
+	EditionSnapshot,
 	Member,
 	Message,
 	RunOutcome,
@@ -12,6 +13,7 @@ import {
 } from "../../packages/contract/src/events.ts";
 import {
 	ArtifactId,
+	EditionId,
 	MachineId,
 	MemberId,
 	MessageId,
@@ -20,6 +22,8 @@ import {
 } from "../../packages/contract/src/ids.ts";
 import type {
 	AcceptedArtifact,
+	DeliveryEditionRecord,
+	DeliveryReviewState,
 	RoomArtifactRecord,
 	RoomState,
 	RoomWorkspaceState,
@@ -127,6 +131,20 @@ const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
 			runIds: z.array(RunId),
 			cause: z.enum(["timeout", "revoked"]),
 		}),
+		z.object({
+			kind: z.literal("edition"),
+			seq: z.number().int().positive(),
+			at: z.string(),
+			editionId: EditionId,
+		}),
+		z.object({
+			kind: z.literal("reopened"),
+			seq: z.number().int().positive(),
+			at: z.string(),
+			reopenedBy: MemberId,
+			fromEditionId: EditionId,
+			reason: z.string().trim().max(400).optional(),
+		}),
 	],
 );
 
@@ -152,6 +170,24 @@ const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =
 		lastSyncedAt: z.string().nullable(),
 	});
 
+const DeliveryEditionRecordSnapshot: z.ZodType<DeliveryEditionRecord> =
+	EditionSnapshot.extend({
+		finalizedBy: MemberId,
+		finalizedAt: z.string(),
+		seq: z.number().int().positive(),
+	});
+
+const DeliveryReviewStateSnapshot: z.ZodType<DeliveryReviewState> =
+	z.discriminatedUnion("kind", [
+		z.object({ kind: z.literal("working") }),
+		z.object({
+			kind: z.literal("review"),
+			sinceSeq: z.number().int().positive(),
+			requestedBy: MemberId.optional(),
+		}),
+		z.object({ kind: z.literal("final"), editionId: EditionId }),
+	]);
+
 const RoomSnapshotPayload = z.object({
 	version: z.literal(1),
 	lastSeq: z.number().int().nonnegative(),
@@ -168,6 +204,11 @@ const RoomSnapshotPayload = z.object({
 	workspaces: z
 		.array(z.tuple([WorkspaceId, RoomWorkspaceStateSnapshot]))
 		.default([]),
+	editions: z
+		.array(z.tuple([EditionId, DeliveryEditionRecordSnapshot]))
+		.default([]),
+	deliveryReview: DeliveryReviewStateSnapshot.default({ kind: "working" }),
+	hasEditionLifecycle: z.boolean().default(false),
 });
 
 export const serializeContext = (context: SharedContext): string =>
@@ -187,6 +228,9 @@ export const serializeRoomState = (state: RoomState): string =>
 		artifacts: [...state.artifacts.entries()],
 		acceptedArtifacts: [...state.acceptedArtifacts.entries()],
 		workspaces: [...state.workspaces.entries()],
+		editions: [...state.editions.entries()],
+		deliveryReview: state.deliveryReview,
+		hasEditionLifecycle: state.hasEditionLifecycle,
 	});
 
 export const deserializeRoomState = (raw: string): RoomState => {
@@ -200,6 +244,9 @@ export const deserializeRoomState = (raw: string): RoomState => {
 		artifacts: new Map(parsed.artifacts),
 		acceptedArtifacts: new Map(parsed.acceptedArtifacts),
 		workspaces: new Map(parsed.workspaces),
+		editions: new Map(parsed.editions),
+		deliveryReview: parsed.deliveryReview,
+		hasEditionLifecycle: parsed.hasEditionLifecycle,
 	};
 };
 

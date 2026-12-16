@@ -698,6 +698,10 @@ test("fetchLatestArtifacts and publishOutboxArtifacts round-trip headers and rem
 		fetch: async (input) => {
 			const url = new URL(String(input));
 			assert.equal(url.pathname, machinePaths.workspaceArtifacts(workspaceId));
+			assert.equal(publishedArtifact.source.kind, "file");
+			if (publishedArtifact.source.kind !== "file") {
+				assert.fail("expected file artifact");
+			}
 			return Response.json({
 				artifacts: [
 					{

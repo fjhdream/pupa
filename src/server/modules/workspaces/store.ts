@@ -1,6 +1,8 @@
 import { z } from "zod";
+import type { TimelineEvent } from "../../../../packages/contract/src/events.ts";
 import {
 	ArtifactId,
+	type DeliveryId,
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "../../../../packages/contract/src/ids.ts";
@@ -8,6 +10,7 @@ import { IdRow } from "../../sql-values.ts";
 import type { Store, StoreSql, WorkspaceSyncRecord } from "../../store.ts";
 import type { RoomsStore } from "../rooms/index.ts";
 import {
+	parseFileRoomArtifactRow,
 	RoomArtifactRow,
 	roomArtifactColumns,
 	WorkspaceRow,
@@ -16,14 +19,12 @@ import {
 	workspaceSyncColumns,
 } from "./rows.ts";
 
-// For delivery lists (d): keep file metadata private and use the indexed acceptance view.
-// A later acceptance can select an older version, so compare by event sequence.
-export const artifactReviewSql = `
+const legacyArtifactReviewSql = `
 	CASE
-		WHEN NOT EXISTS (SELECT 1 FROM room_artifacts WHERE delivery_id = d.id) THEN 'working'
+		WHEN NOT EXISTS (SELECT 1 FROM room_artifacts WHERE delivery_id = $1) THEN 'working'
 		WHEN EXISTS (
 			SELECT 1 FROM room_artifacts a
-			WHERE a.delivery_id = d.id
+			WHERE a.delivery_id = $1
 			GROUP BY a.delivery_id, a.lineage_key
 			HAVING MAX(a.version) IS DISTINCT FROM (
 				SELECT accepted.version
@@ -36,6 +37,62 @@ export const artifactReviewSql = `
 		) THEN 'review'
 		ELSE 'final'
 	END`;
+
+export interface WorkspaceArtifactProjection {
+	readonly insertNonFileArtifact: (
+		event: Extract<TimelineEvent, { kind: "artifact.published" }>,
+	) => Promise<void>;
+	readonly legacyReviewStatusFor: (
+		deliveryId: DeliveryId,
+	) => Promise<"working" | "review" | "final">;
+}
+
+export function workspaceArtifactProjector({
+	query,
+	one,
+}: Pick<StoreSql, "query" | "one">): WorkspaceArtifactProjection {
+	return {
+		insertNonFileArtifact: async (event) => {
+			if (event.artifact.source.kind === "file") {
+				return;
+			}
+			await query(
+				`INSERT INTO room_artifacts (
+					id, delivery_id, lineage_key, name, version, parent_artifact_id,
+					source_kind, source_json, media_type, bytes, sha256, object_key,
+					created_by, run_id, workspace_id, summary, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL, NULL, NULL, $9, $10, $11, $12, $13)
+				ON CONFLICT DO NOTHING`,
+				[
+					event.artifact.id,
+					event.deliveryId,
+					event.artifact.lineageKey,
+					event.artifact.name,
+					event.artifact.version,
+					event.artifact.parentArtifactId,
+					event.artifact.source.kind,
+					JSON.stringify(event.artifact.source),
+					event.artifact.createdBy,
+					event.artifact.runId,
+					event.artifact.workspaceId,
+					event.artifact.summary ?? null,
+					event.at,
+				],
+			);
+		},
+		legacyReviewStatusFor: async (deliveryId) => {
+			const row = await one(
+				`SELECT ${legacyArtifactReviewSql} AS review_status`,
+				[deliveryId],
+				(item) =>
+					z
+						.object({ review_status: z.enum(["working", "review", "final"]) })
+						.parse(item),
+			);
+			return row?.review_status ?? "working";
+		},
+	};
+}
 
 export type WorkspacesStore = RoomsStore &
 	Pick<
@@ -59,13 +116,10 @@ export type WorkspacesStore = RoomsStore &
 		| "bindMachineTailscaleNodeIfUnbound"
 	>;
 
-export const workspacesStoreOver = ({
-	query,
-	one,
-	many,
-	transaction,
-	inTransaction,
-}: StoreSql): Pick<
+export const workspacesStoreOver = (
+	{ query, one, many, transaction, inTransaction }: StoreSql,
+	onArtifactInserted?: (deliveryId: DeliveryId) => Promise<void>,
+): Pick<
 	Store,
 	| "insertWorkspace"
 	| "workspace"
@@ -613,8 +667,9 @@ export const workspacesStoreOver = ({
 					const inserted = await one(
 						`INSERT INTO room_artifacts (
 							id, delivery_id, lineage_key, name, version, parent_artifact_id,
-							media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at
-						) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+							source_kind, source_json, media_type, bytes, sha256, object_key,
+							created_by, run_id, workspace_id, summary, created_at
+						) VALUES ($1, $2, $3, $4, $5, $6, 'file', NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 						RETURNING ${roomArtifactColumns}`,
 						[
 							input.id,
@@ -633,11 +688,12 @@ export const workspacesStoreOver = ({
 							input.summary ?? null,
 							input.createdAt,
 						],
-						(row) => RoomArtifactRow.parse(row),
+						parseFileRoomArtifactRow,
 					);
 					if (inserted === undefined) {
 						throw new Error(`Failed to insert room artifact ${input.id}.`);
 					}
+					await onArtifactInserted?.(input.deliveryId);
 					return inserted;
 				});
 			} catch (error) {
@@ -663,9 +719,11 @@ export const workspacesStoreOver = ({
 	latestRoomArtifacts: (deliveryId) =>
 		many(
 			`SELECT a.id, a.delivery_id, a.lineage_key, a.name, a.version, a.parent_artifact_id,
-				a.media_type, a.bytes, a.sha256, a.object_key, a.created_by, a.run_id, a.workspace_id, a.summary, a.created_at
+				a.source_kind, a.source_json, a.media_type, a.bytes, a.sha256, a.object_key,
+				a.created_by, a.run_id, a.workspace_id, a.summary, a.created_at
 			FROM room_artifacts a
 			WHERE a.delivery_id = $1
+			  AND a.source_kind = 'file'
 			  AND a.version = (
 				SELECT MAX(latest.version)
 				FROM room_artifacts latest
@@ -673,6 +731,6 @@ export const workspacesStoreOver = ({
 			  )
 			ORDER BY a.created_at ASC, a.id ASC`,
 			[deliveryId],
-			(row) => RoomArtifactRow.parse(row),
+			parseFileRoomArtifactRow,
 		),
 });

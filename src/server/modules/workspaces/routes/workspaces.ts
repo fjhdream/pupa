@@ -67,7 +67,11 @@ import {
 	updateWorkspacePolicy,
 } from "../../rooms/index.ts";
 import { mountPromoteImageRoute } from "../promote-asset.ts";
-import type { WorkspaceRecord } from "../rows.ts";
+import {
+	type FileRoomArtifactRowRecord,
+	isFileRoomArtifactRow,
+	type WorkspaceRecord,
+} from "../rows.ts";
 import {
 	artifactRowToJobInput,
 	publishOutboxAndPushServerWorkspace,
@@ -82,6 +86,7 @@ import {
 	createWorkspaceSyncErrorResponder,
 	type WorkspaceSyncFailureRecord,
 } from "../sync-errors.ts";
+import { mountEditionRoutes } from "./editions.ts";
 
 const mediaTypeFromHeader = (header: string | undefined): string => {
 	const raw = header?.split(";")[0]?.trim().toLowerCase();
@@ -163,7 +168,7 @@ export const workspaceRoutes = (
 		const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
 		if (!artifactId.success) return notFound(c);
 		const row = await store.roomArtifact(deliveryId, artifactId.data);
-		if (row === undefined) return notFound(c);
+		if (row === undefined || !isFileRoomArtifactRow(row)) return notFound(c);
 		return downloadObject(c, row.objectKey, {
 			"content-type": row.mediaType,
 			"content-disposition": contentDispositionAttachment(row.name),
@@ -290,6 +295,8 @@ export const workspaceRoutes = (
 			},
 		),
 	);
+
+	mountEditionRoutes(app, seated);
 
 	mount(
 		app,
@@ -829,7 +836,7 @@ export const workspaceRoutes = (
 					);
 				}
 				const seen = new Set<ArtifactId>();
-				const rows = [];
+				const rows: FileRoomArtifactRowRecord[] = [];
 				for (const rawId of rawIds) {
 					const parsed = ArtifactId.safeParse(rawId);
 					if (!parsed.success) {
@@ -846,7 +853,7 @@ export const workspaceRoutes = (
 						workspace.deliveryId,
 						parsed.data,
 					);
-					if (row !== undefined) rows.push(row);
+					if (row !== undefined && isFileRoomArtifactRow(row)) rows.push(row);
 				}
 				return c.json({
 					artifacts: rows.map(artifactRowToJobInput),

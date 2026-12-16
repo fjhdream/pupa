@@ -5,6 +5,12 @@ import {
 	MessageId,
 } from "../../../../packages/contract/src/ids.ts";
 import { imagesOf } from "../../../../packages/contract/src/images.ts";
+import {
+	effectiveReviewStatus,
+	emptyRoom,
+	latestEdition,
+	reduceRoom,
+} from "../../../../packages/contract/src/room.ts";
 import { serializeRoomState } from "../../room-snapshot.ts";
 import type { OutboxInsert, Store, StoreSql } from "../../store.ts";
 import { StaleRoomLeaseError } from "../../store.ts";
@@ -76,9 +82,27 @@ export type RoomsStore = Pick<
 	| "updateImageClaimObjectKey"
 >;
 
+export interface RoomsArtifactProjection {
+	readonly insertNonFileArtifact: (
+		event: Extract<TimelineEvent, { kind: "artifact.published" }>,
+	) => Promise<void>;
+	readonly legacyReviewStatusFor: (
+		deliveryId: DeliveryId,
+	) => Promise<"working" | "review" | "final">;
+}
+
+export function deliveryReviewMarker({ query }: Pick<StoreSql, "query">) {
+	return async (deliveryId: DeliveryId): Promise<void> => {
+		await query(
+			"UPDATE deliveries SET review_status = 'review' WHERE id = $1",
+			[deliveryId],
+		);
+	};
+}
+
 export const roomsStoreOver = (
 	{ query, one, many, changed, transaction, inTransaction }: StoreSql,
-	artifactReviewSql: string,
+	artifacts: RoomsArtifactProjection,
 ): Pick<
 	Store,
 	| "backfillReadModels"
@@ -110,7 +134,7 @@ export const roomsStoreOver = (
 	| "acceptInvite"
 	| "closeInvitesNotAllowedBy"
 > => {
-	const deliveryListColumns = `${deliveryColumns}, ${artifactReviewSql} AS review_status`;
+	const deliveryListColumns = `${deliveryColumns}, d.review_status, d.latest_edition_number`;
 	const messageHolding = ({
 		deliveryId,
 		authorId,
@@ -156,6 +180,72 @@ export const roomsStoreOver = (
 						SET status = 'committed', expires_at = NULL, message_id = COALESCE(message_id, $1)
 						WHERE id = $2 AND delivery_id = $3`,
 						[event.message.id, image.id, event.deliveryId],
+					);
+				}
+			} else if (event.kind === "artifact.published") {
+				if (event.artifact.source.kind !== "file") {
+					await artifacts.insertNonFileArtifact(event);
+				}
+				await query(
+					"UPDATE deliveries SET review_status = 'review' WHERE id = $1",
+					[event.deliveryId],
+				);
+			} else if (event.kind === "delivery.review_requested") {
+				await query(
+					`UPDATE deliveries
+					SET has_edition_lifecycle = true,
+						review_status = CASE WHEN review_status = 'final' THEN 'final' ELSE 'review' END
+					WHERE id = $1`,
+					[event.deliveryId],
+				);
+			} else if (event.kind === "edition.finalized") {
+				await query(
+					`INSERT INTO delivery_editions (
+						id, delivery_id, edition_number, summary, artifact_ids_json,
+						finalized_by, based_on_edition_id, seq, finalized_at
+					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+					ON CONFLICT (id) DO NOTHING`,
+					[
+						event.edition.id,
+						event.deliveryId,
+						event.edition.number,
+						event.edition.summary,
+						JSON.stringify(event.edition.artifactIds),
+						event.finalizedBy,
+						event.edition.basedOnEditionId,
+						event.seq,
+						event.at,
+					],
+				);
+				await query(
+					`UPDATE deliveries
+					SET has_edition_lifecycle = true,
+						review_status = 'final',
+						latest_edition_number = GREATEST(latest_edition_number, $2)
+					WHERE id = $1`,
+					[event.deliveryId, event.edition.number],
+				);
+			} else if (event.kind === "delivery.reopened") {
+				await query(
+					`UPDATE deliveries
+					SET has_edition_lifecycle = true,
+						review_status = 'review'
+					WHERE id = $1`,
+					[event.deliveryId],
+				);
+			} else if (event.kind === "artifact.accepted") {
+				const lifecycle = await one(
+					"SELECT has_edition_lifecycle FROM deliveries WHERE id = $1",
+					[event.deliveryId],
+					(row) => z.object({ has_edition_lifecycle: z.boolean() }).parse(row),
+				);
+				if (lifecycle !== undefined && !lifecycle.has_edition_lifecycle) {
+					const reviewStatus = await artifacts.legacyReviewStatusFor(
+						event.deliveryId,
+					);
+					await query(
+						"UPDATE deliveries SET review_status = $2 WHERE id = $1",
+						[event.deliveryId, reviewStatus],
 					);
 				}
 			}
@@ -217,11 +307,51 @@ export const roomsStoreOver = (
 
 	return {
 		backfillReadModels: async () => {
+			const hasEditions =
+				(
+					await one(
+						`SELECT EXISTS (
+							SELECT 1 FROM information_schema.columns
+							WHERE table_schema = current_schema()
+							  AND table_name = 'deliveries'
+							  AND column_name = 'has_edition_lifecycle'
+						) AS ready`,
+						[],
+						(row) => z.object({ ready: z.boolean() }).parse(row),
+					)
+				)?.ready ?? false;
 			const unprojected = await many(
-				`SELECT d.id
-				FROM deliveries d
-				WHERE EXISTS (SELECT 1 FROM events e WHERE e.delivery_id = d.id)
-				  AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.delivery_id = d.id)`,
+				hasEditions
+					? `SELECT d.id
+					FROM deliveries d
+					WHERE (
+						EXISTS (SELECT 1 FROM events e WHERE e.delivery_id = d.id)
+						AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.delivery_id = d.id)
+					) OR (
+						d.has_edition_lifecycle = false
+						AND EXISTS (
+							SELECT 1 FROM events e
+							WHERE e.delivery_id = d.id
+							  AND artifact_event_field(e.payload, 'kind') IN (
+								'delivery.review_requested',
+								'edition.finalized',
+								'delivery.reopened'
+							  )
+						)
+					) OR (
+						EXISTS (
+							SELECT 1 FROM events e
+							WHERE e.delivery_id = d.id
+							  AND artifact_event_field(e.payload, 'kind') = 'edition.finalized'
+						)
+						AND NOT EXISTS (
+							SELECT 1 FROM delivery_editions de WHERE de.delivery_id = d.id
+						)
+					)`
+					: `SELECT d.id
+					FROM deliveries d
+					WHERE EXISTS (SELECT 1 FROM events e WHERE e.delivery_id = d.id)
+					  AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.delivery_id = d.id)`,
 				[],
 				(row) => z.object({ id: DeliveryId }).parse(row).id,
 			);
@@ -233,6 +363,23 @@ export const roomsStoreOver = (
 						(row) => EventRow.parse(row),
 					);
 					await projectEvents(events);
+					if (hasEditions) {
+						const state = events.reduce(reduceRoom, emptyRoom);
+						if (state.hasEditionLifecycle) {
+							await query(
+								`UPDATE deliveries
+								SET review_status = $2,
+									latest_edition_number = $3,
+									has_edition_lifecycle = true
+								WHERE id = $1`,
+								[
+									deliveryId,
+									effectiveReviewStatus(state),
+									latestEdition(state)?.number ?? 0,
+								],
+							);
+						}
+					}
 				});
 			}
 		},

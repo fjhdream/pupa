@@ -51,6 +51,7 @@ import {
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { hashToken, newToken } from "./modules/accounts/auth.ts";
+import { editionCanaryRecipes } from "./org-canary-editions.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import {
@@ -279,6 +280,7 @@ const webRecipes: {
 	downloadArtifact: eachArtifact,
 	acceptArtifact: (s) =>
 		eachArtifact(s).map(({ params }) => ({ params, body: { note: ink } })),
+	...editionCanaryRecipes(ink),
 	updateWorkspacePolicy: (s) =>
 		eachWorkspace(s).map((shot) => ({ ...shot, body: { syncMode: "auto" } })),
 	syncWorkspace: (s) =>
