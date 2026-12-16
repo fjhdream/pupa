@@ -13,6 +13,7 @@ import {
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import {
 	type Dispatch,
+	type ReactNode,
 	type SetStateAction,
 	useLayoutEffect,
 	useRef,
@@ -73,6 +74,11 @@ interface DeliveryColophonProps {
 	readonly onDraftChange: Dispatch<SetStateAction<ColophonDraft>>;
 	readonly onSelectEdition: (editionId?: EditionId) => void;
 	readonly onOpenArtifact: (artifact: RoomArtifactRecord) => void;
+	readonly renderDiscussion: (
+		memberId: MemberId,
+		chip: ReactNode,
+		upToSeq: number,
+	) => ReactNode;
 	readonly onClose: () => void;
 	readonly modal: boolean;
 }
@@ -108,12 +114,14 @@ function ContributorRow({
 	items,
 	unit,
 	memberById,
+	renderDiscussion,
 }: {
 	readonly label: string;
 	readonly memberId?: MemberId | null;
 	readonly items?: readonly MemberContributionCount[];
 	readonly unit?: string;
 	readonly memberById: ReadonlyMap<MemberId, Member>;
+	readonly renderDiscussion?: (id: MemberId, chip: ReactNode) => ReactNode;
 }) {
 	if (items !== undefined) {
 		if (items.length === 0) return null;
@@ -122,15 +130,23 @@ function ContributorRow({
 				<dt>{label}</dt>
 				<dd>
 					<ul className="colophon-contrib-list">
-						{items.map(({ memberId: id, count }) => (
-							<li key={id} className="colophon-contrib-chip">
+						{items.map(({ memberId: id, count }) => {
+							const chip = (
 								<ContribChip
+									key={id}
 									member={memberById.get(id) ?? unknownMember}
 									count={count}
 									unit={unit}
 								/>
-							</li>
-						))}
+							);
+							return renderDiscussion ? (
+								<li key={id}>{renderDiscussion(id, chip)}</li>
+							) : (
+								<li key={id} className="colophon-contrib-chip">
+									{chip}
+								</li>
+							);
+						})}
 					</ul>
 				</dd>
 			</div>
@@ -225,6 +241,7 @@ export function DeliveryColophon({
 	onDraftChange,
 	onSelectEdition,
 	onOpenArtifact,
+	renderDiscussion,
 	onClose,
 	modal,
 }: DeliveryColophonProps) {
@@ -238,8 +255,7 @@ export function DeliveryColophon({
 	const hasLiveDraft = review !== "final" || editions.length === 0;
 	const selectedEdition =
 		editionId !== undefined ? state.editions.get(editionId) : undefined;
-	const viewingDraft = selectedEdition === undefined;
-	const showDraftOption = hasLiveDraft || viewingDraft;
+	const waiting = editionId !== undefined && selectedEdition === undefined;
 	const nextEditionNumber = (currentLatestEdition?.number ?? 0) + 1;
 
 	const latest = latestArtifacts(state);
@@ -258,6 +274,13 @@ export function DeliveryColophon({
 	const focusOutcomeNext = useRef(false);
 
 	useLayoutEffect(() => {
+		if (waiting) {
+			closeRef.current?.focus({ preventScroll: true });
+			focusOutcomeNext.current = true;
+		}
+	}, [waiting]);
+
+	useLayoutEffect(() => {
 		if (
 			focusOutcomeNext.current &&
 			selectedEdition !== undefined &&
@@ -269,6 +292,45 @@ export function DeliveryColophon({
 		}
 	}, [selectedEdition, currentLatestEdition, review]);
 
+	if (waiting) {
+		return (
+			<ProofSheet
+				modal={modal}
+				className="artifact-proof colophon-sheet"
+				label={`交付印本 · ${delivery.title}`}
+				onClose={onClose}
+				closeRef={closeRef}
+			>
+				<div className="proof-head">
+					<VersionsIcon />
+					<strong>交付印本</strong>
+					<span className="artifact-version">同步中</span>
+					<button
+						type="button"
+						ref={closeRef}
+						className="icon-button"
+						aria-label="关闭印本"
+						onClick={onClose}
+						onBlur={() => {
+							focusOutcomeNext.current = false;
+						}}
+					>
+						<CrossIcon />
+					</button>
+				</div>
+				<div className="proof-scroll">
+					<div className="proof-page">
+						<p role="status" className="proof-notice">
+							已定稿，正在同步印本，可先关闭。
+						</p>
+					</div>
+				</div>
+			</ProofSheet>
+		);
+	}
+
+	const viewingDraft = selectedEdition === undefined;
+	const showDraftOption = hasLiveDraft || viewingDraft;
 	const selectedDraftArtifacts = latest.filter(
 		(item) => !excludedIds.has(item.id),
 	);
@@ -554,10 +616,18 @@ export function DeliveryColophon({
 									memberById={memberById}
 								/>
 								<ContributorRow
+									key={selectedEdition?.id ?? "draft"}
 									label="讨论"
 									items={contributors.discussedBy}
 									unit="条"
 									memberById={memberById}
+									renderDiscussion={(id, chip) =>
+										renderDiscussion(
+											id,
+											chip,
+											selectedEdition?.seq ?? state.lastSeq,
+										)
+									}
 								/>
 								<ContributorRow
 									label="产出"

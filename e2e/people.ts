@@ -99,8 +99,17 @@ const fakeProgramsFile = fileURLToPath(
 );
 const tokenPrompt = "Machine token (input hidden): ";
 // Node has no pty, so python3's pty module plays the terminal a person types into.
-const inTerminal =
-	"import pty, sys; sys.exit(pty.spawn(['/bin/sh', '-c', sys.argv[1]]) >> 8)";
+// On macOS Python 3.9 the master returns EOF instead of EIO when the child
+// exits. Normalize it so pty.spawn reaps the child instead of waiting on stdin.
+const inTerminal = `
+import os, pty, sys
+def read_master(fd):
+    data = os.read(fd, 1024)
+    if not data:
+        raise OSError("terminal closed")
+    return data
+sys.exit(pty.spawn(['/bin/sh', '-c', sys.argv[1]], master_read=read_master) >> 8)
+`;
 
 const shellQuoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 

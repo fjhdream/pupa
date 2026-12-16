@@ -43,7 +43,7 @@ test("review versions beside the conversation and return from mobile proof", asy
 		proof.locator(".proof-content a, .proof-content img"),
 	).toHaveCount(0);
 	await expect(status("review")).toBeVisible();
-	await proof.getByRole("button", { name: "采纳为终稿" }).click();
+	await proof.getByRole("button", { name: "仅设 v1 为文件终稿" }).click();
 	await expect(status("final")).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(proof).not.toBeAttached();
@@ -72,12 +72,32 @@ test("review versions beside the conversation and return from mobile proof", asy
 	await modal.getByRole("button", { name: "查看当前终稿 v1" }).click();
 	await expect(modal.locator(".proof-stamp")).toBeVisible();
 	await modal.getByLabel("选择文件版本").selectOption({ index: 0 });
-	const change = modal.getByRole("button", { name: "将 v2 设为终稿" });
+	const change = modal.getByRole("button", { name: "仅设 v2 为文件终稿" });
+	const finalize = modal.getByRole("button", { name: "采纳 v2 并定稿交付" });
+	await expect(change).toHaveCount(1);
+	await expect(finalize).toBeVisible();
+	const fileBox = await change.boundingBox();
+	const bothBox = await finalize.boundingBox();
+	const download = await modal
+		.getByRole("link", { name: /下载/ })
+		.boundingBox();
+	if (!fileBox || !bothBox || !download) throw new Error("缺少预览操作");
+	expect(download.y + download.height).toBeLessThanOrEqual(fileBox.y);
+	expect(fileBox.y + fileBox.height).toBeLessThanOrEqual(bothBox.y);
+	expect([fileBox.x, fileBox.width]).toEqual([bothBox.x, bothBox.width]);
+	expect(Math.min(fileBox.height, bothBox.height)).toBeGreaterThanOrEqual(44);
+	await expect(modal.locator(".proof-actions .button-primary")).toHaveCount(1);
+	await finalize.click();
+	const seal = page.getByRole("dialog", { name: "定稿第 1 版？" });
+	await expect(seal).toContainText(/文件终稿.*v1.*v2/);
+	await expect(seal.getByRole("button", { name: "取消" })).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(finalize).toBeFocused();
 	await change.click();
 	const confirm = page.getByRole("dialog", { name: "将 v2 设为终稿？" });
 	await expect(confirm).toContainText(/当前终稿 v1.*新终稿 v2.*原版本仍可回看/);
 	await confirm.getByRole("button", { name: "取消" }).click();
-	await expect(change).toBeVisible();
+	await expect(change).toBeFocused();
 	await change.click();
 	await confirm.getByRole("button", { name: "设为终稿 v2" }).click();
 	await expect(modal.getByText("终稿", { exact: true })).toBeVisible();

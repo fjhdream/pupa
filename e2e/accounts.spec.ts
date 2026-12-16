@@ -111,6 +111,17 @@ test("the account footer is one row, and its menu opens upward", async ({
 	expect(narrowMenu.x).toBeGreaterThanOrEqual(0);
 	expect(narrowMenu.x + narrowMenu.width).toBeLessThanOrEqual(390);
 	expect(narrowMenu.width).toBeGreaterThan(160);
+	for (const action of await menu.locator("button, .segmented-option").all()) {
+		const target = await boxOf(action);
+		expect(target.height).toBeGreaterThanOrEqual(44);
+		expect(target.width).toBeGreaterThanOrEqual(44);
+	}
+	const change = await boxOf(password);
+	const divider = await boxOf(menu.getByRole("separator").last());
+	const exit = await boxOf(menu.getByRole("button", { name: "退出登录" }));
+	expect(change.y + change.height).toBeLessThan(divider.y);
+	expect(divider.y + divider.height).toBeLessThan(exit.y);
+	await expect(menu.getByRole("button", { name: "退出登录" })).toBeInViewport();
 	await page.keyboard.press("Escape");
 
 	await page.setViewportSize({ width: 1280, height: 640 });
@@ -193,12 +204,33 @@ test("an administrator resets a member's password, the member signs in with it a
 	await row.getByRole("button", { name: "确认重置" }).click();
 	const shown = row.getByRole("textbox", { name: "Ben Okafor 的临时密码" });
 	await expect(shown).toHaveValue(/\S{8,}/);
+	await expect(shown).toBeFocused();
 	const temporary = await shown.inputValue();
 	await expect(row).toContainText("临时密码只显示这一次。Pupa 不发邮件");
-	await shot(page, "users-01-temporary-password");
+	await page.screenshot({
+		path: "e2e/screenshots/users-01-temporary-password.png",
+		fullPage: true,
+		mask: [shown],
+	});
+	const closeUsers = users.getByRole("button", { name: "关闭用户列表" });
+	const warning = page.getByRole("dialog", { name: "关闭用户列表？" });
+	const back = warning.getByRole("button", { name: "返回复制" });
+	await page.keyboard.press("Escape");
+	await expect(warning).toContainText("关闭后将无法再查看临时密码");
+	await expect(back).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(shown).toBeFocused();
+	await closeUsers.click();
+	await back.click();
+	await expect(shown).toBeFocused();
+	await expect(shown).toHaveValue(temporary);
 	await row.getByRole("button", { name: "我已记下" }).click();
 	await expect(shown).toHaveCount(0);
 	await expect(users).not.toContainText(temporary);
+	await closeUsers.click();
+	await expect(users).toBeHidden();
+	await expect(warning).toBeHidden();
+	await expect(account(page).getByRole("button")).toBeFocused();
 
 	await ben.page.reload();
 	await expect(ben.page.getByRole("region", { name: "登录" })).toBeVisible();
@@ -228,6 +260,34 @@ test("an administrator resets a member's password, the member signs in with it a
 	await expect(
 		(await openAccountMenu(later)).getByText(ben.email),
 	).toBeVisible();
+});
+
+test("leaving a temporary password on a phone requires confirmation and restores the drawer trigger", async ({
+	page,
+	request,
+	people,
+}) => {
+	const member = await people.join(
+		await createDelivery(request, "临时密码退出确认"),
+		"Lin Gao",
+	);
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto("/");
+	const drawer = page.getByRole("button", { name: "打开交付列表" });
+	await drawer.click();
+	await openAccountMenu(page);
+	await accountMenu(page)
+		.getByRole("button", { name: "用户", exact: true })
+		.click();
+	const users = page.getByRole("dialog", { name: "用户", exact: true });
+	const row = users.getByRole("listitem").filter({ hasText: member.email });
+	await row.getByRole("button", { name: "重置 Lin Gao 的密码" }).click();
+	await row.getByRole("button", { name: "确认重置" }).click();
+	await expect(row.getByRole("textbox")).toBeFocused();
+	await users.getByRole("button", { name: "关闭用户列表" }).click();
+	await page.getByRole("button", { name: "仍然关闭" }).click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(drawer).toBeFocused();
 });
 
 test("an administrator revokes a member's machines, the machine program exits, and the member's agent on it cannot be mentioned", async ({

@@ -12,6 +12,7 @@ import {
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { api, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
+import { DownloadLink } from "../../DownloadLink.tsx";
 import {
 	AlertIcon,
 	ApproveIcon,
@@ -19,7 +20,6 @@ import {
 	CheckIcon,
 	DecisionIcon,
 	DocumentIcon,
-	DownloadIcon,
 	ExternalLinkIcon,
 	LinkIcon,
 	PlusIcon,
@@ -179,15 +179,12 @@ export function Download({
 	compact?: boolean;
 }) {
 	return (
-		<a
-			className={compact ? "button button-small" : "button"}
+		<DownloadLink
 			href={api.artifactUrl(deliveryId, artifact.id)}
-			download={artifact.name}
-			aria-label={`下载 ${artifact.name} v${artifact.version}`}
-		>
-			<DownloadIcon />
-			下载
-		</a>
+			name={artifact.name}
+			version={artifact.version}
+			compact={compact}
+		/>
 	);
 }
 
@@ -237,6 +234,7 @@ export function CurrentFinal({
 export function AcceptButton({
 	artifact,
 	latest = artifact,
+	fileOnly = false,
 	unavailable,
 	state,
 	pending,
@@ -246,6 +244,7 @@ export function AcceptButton({
 }: {
 	artifact: RoomArtifactRecord;
 	latest?: RoomArtifactRecord;
+	fileOnly?: boolean;
 	unavailable: boolean;
 	state: RoomState;
 	pending: boolean;
@@ -280,9 +279,11 @@ export function AcceptButton({
 				{pending ? <Spinner /> : <ApproveIcon />}
 				{pending
 					? "采纳中…"
-					: confirm
-						? `将 v${artifact.version} 设为终稿`
-						: "采纳为终稿"}
+					: fileOnly
+						? `仅设 v${artifact.version} 为文件终稿`
+						: confirm
+							? `将 v${artifact.version} 设为终稿`
+							: "采纳为终稿"}
 			</button>
 			{confirmation?.latestId === latest.id &&
 				confirmation.accepted === accepted && (
@@ -335,6 +336,7 @@ export function AcceptButton({
 
 export function ArtifactPanel({
 	artifacts,
+	syncingEdition,
 	unavailable,
 	open,
 	setOpen,
@@ -348,6 +350,7 @@ export function ArtifactPanel({
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
 	canAccept: boolean;
+	syncingEdition: boolean;
 	artifacts: readonly RoomArtifactRecord[];
 	unavailable: ReadonlySet<ArtifactId>;
 	open: boolean;
@@ -359,6 +362,7 @@ export function ArtifactPanel({
 
 	const [summary, setSummary] = useState("");
 	const [uploading, setUploading] = useState(false);
+	const uploadDisabled = uploading || syncingEdition;
 	const [registerOpen, setRegisterOpen] = useState(false);
 	const returnTo = useRef<ArtifactId | null>(null);
 	function focusAccepted(row: HTMLLIElement | null, id: ArtifactId) {
@@ -385,14 +389,14 @@ export function ArtifactPanel({
 				: `${artifacts.length} 份产物`;
 
 	function triggerUpload() {
-		if (uploading) return;
+		if (uploadDisabled) return;
 		fileInputRef.current?.click();
 	}
 
 	async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
 		const file = event.target.files?.[0];
 		event.target.value = "";
-		if (file === undefined) return;
+		if (file === undefined || uploadDisabled) return;
 		if (file.size > artifactLimits.maxBytes) {
 			setOpen(true);
 			setError("文件超过 100 MB 上限，无法上传。");
@@ -438,7 +442,7 @@ export function ArtifactPanel({
 				type="file"
 				hidden
 				aria-label="选择要上传的房间产物文件"
-				disabled={uploading}
+				disabled={uploadDisabled}
 				onChange={(event) => void onFileSelected(event)}
 			/>
 			<div className="artifact-compact">
@@ -467,7 +471,7 @@ export function ArtifactPanel({
 							className="input artifact-summary-input"
 							value={summary}
 							maxLength={400}
-							disabled={uploading}
+							disabled={uploadDisabled}
 							placeholder="上传说明（可选）"
 							aria-label="产物上传说明"
 							onChange={(event) => setSummary(event.target.value)}
@@ -475,7 +479,7 @@ export function ArtifactPanel({
 						<button
 							type="button"
 							className="button button-small"
-							disabled={uploading}
+							disabled={uploadDisabled}
 							onClick={triggerUpload}
 						>
 							{uploading ? <Spinner /> : <UploadIcon />}
@@ -485,7 +489,7 @@ export function ArtifactPanel({
 							<button
 								type="button"
 								className="button button-small"
-								disabled={uploading}
+								disabled={uploadDisabled}
 								onClick={() => setRegisterOpen(true)}
 							>
 								<PlusIcon />
@@ -563,7 +567,7 @@ export function ArtifactPanel({
 																(fileFormat !== null && "message" in fileFormat)
 															}
 															pending={accepting}
-															disabled={acceptingId !== null}
+															disabled={syncingEdition || acceptingId !== null}
 															onAccept={accept}
 														/>
 													)}

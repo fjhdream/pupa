@@ -14,7 +14,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { api, errorText } from "../../api.ts";
+import { api, errorText, isApiError, staleContextMessage } from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
 import {
 	AgreementIcon,
@@ -51,8 +51,6 @@ const sectionIcons = {
 } satisfies Record<SectionId, ReactNode>;
 
 const tooLong = "最多 40 条，每条不超过 500 字。";
-const conflicted =
-	"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -70,6 +68,10 @@ export const ContextCard = ({
 	setOpen: (value: boolean) => void;
 }) => {
 	const [editor, setEditor] = useState<Editor>({ kind: "closed" });
+	const [review, setReview] = useState<"none" | "required" | "comparing">(
+		"none",
+	);
+	const latestRef = useRef<HTMLDivElement>(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const rows = useRef(0);
@@ -104,6 +106,7 @@ export const ContextCard = ({
 			: actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
+		setReview("none");
 		setError(null);
 	};
 	const editorKey = (value: Editor) =>
@@ -140,6 +143,28 @@ export const ContextCard = ({
 	};
 
 	const editing = editor.kind === "list" ? editor.field : editor.kind;
+	const decision =
+		editor.kind === "closed"
+			? null
+			: editor.kind === "list"
+				? saveListEdit(
+						editor.field,
+						editor.base,
+						editor.items.map((item) => item.value),
+						context[editor.field],
+					)
+				: saveTextEdit(
+						editor.kind,
+						editor.base,
+						editor.value,
+						context[editor.kind],
+					);
+	const stale = decision?.ok === false || review === "required";
+	const comparing = !stale && review === "comparing";
+	useLayoutEffect(() => {
+		if (comparing) latestRef.current?.focus();
+	}, [comparing]);
+
 	useLayoutEffect(() => {
 		const body = bodyRef.current;
 		if (!open || !body) return;
@@ -159,6 +184,7 @@ export const ContextCard = ({
 	}, [open, editing]);
 
 	usePanelEscape(open && !saving, "agreement", () => {
+		if (stale || comparing) return closePanel();
 		if (editor.kind === "closed") setOpen(false);
 		closeEditor();
 		toggleRef.current?.focus();
@@ -190,9 +216,14 @@ export const ContextCard = ({
 		const result = await api.patchContext(deliveryId, parsed.data);
 		setSaving(false);
 		if (!result.ok) {
-			setError(errorText(result.error));
+			if (isApiError(result.error, "stale_context")) {
+				setReview("required");
+			} else {
+				setError(errorText(result.error));
+			}
 			return;
 		}
+		setReview("none");
 		setEditor((current) =>
 			editorKey(current) === saved && draftOf(current) === submitted
 				? { kind: "closed" }
@@ -200,53 +231,57 @@ export const ContextCard = ({
 		);
 	};
 
-	const onFocus = (event: FormEvent) => {
+	const onSubmit = (event: FormEvent) => {
 		event.preventDefault();
-		if (editor.kind !== "focus") return;
-		const decision = saveTextEdit(
-			"focus",
-			editor.base,
-			editor.value,
-			context.focus,
-		);
-		if (!decision.ok) {
-			setError(conflicted);
+		if (saving || editor.kind === "closed" || decision === null) return;
+		if (!decision.ok || review === "required") {
+			// Save only against the snapshot the user reviewed. Another edit
+			// invalidates it even while this comparison is open.
+			setEditor(
+				editor.kind === "list"
+					? { ...editor, base: context[editor.field] }
+					: { ...editor, base: context[editor.kind] },
+			);
+			setReview("comparing");
+			setError(null);
 			return;
 		}
-		void save(decision.patches, { focus: editor.base });
+		void save(decision.patches, { [editing]: editor.base });
 	};
 
-	const onGoal = (event: FormEvent) => {
-		event.preventDefault();
-		if (editor.kind !== "goal") return;
-		const decision = saveTextEdit(
-			"goal",
-			editor.base,
-			editor.value,
-			context.goal,
-		);
-		if (!decision.ok) {
-			setError(conflicted);
-			return;
-		}
-		void save(decision.patches, { goal: editor.base });
-	};
-
-	const onList = (event: FormEvent) => {
-		event.preventDefault();
-		if (editor.kind !== "list") return;
-		const decision = saveListEdit(
-			editor.field,
-			editor.base,
-			editor.items.map((item) => item.value),
-			context[editor.field],
-		);
-		if (!decision.ok) {
-			setError(conflicted);
-			return;
-		}
-		void save(decision.patches, { [editor.field]: editor.base });
-	};
+	const comparison = stale ? (
+		<p className="field-error" role="alert">
+			{staleContextMessage}
+		</p>
+	) : comparing && editor.kind !== "closed" ? (
+		<div className="context-latest" tabIndex={-1} ref={latestRef} role="status">
+			<span className="context-label">最新内容</span>
+			<p>
+				{(editor.kind === "list" ? editor.base.join("\n") : editor.base) ||
+					"（空）"}
+			</p>
+			<p className="context-hint">请在下方合并修改，保存会替换以上内容。</p>
+		</div>
+	) : null;
+	const actions = (
+		<div className="context-actions">
+			<button
+				type="submit"
+				className="button button-primary button-small"
+				disabled={saving}
+			>
+				{stale ? "对照最新内容" : comparing ? "保存我的修改" : "保存"}
+			</button>
+			<button
+				type="button"
+				className="button button-small"
+				onClick={closeEditor}
+				disabled={saving}
+			>
+				{stale || comparing ? "放弃我的修改" : "取消"}
+			</button>
+		</div>
+	);
 
 	return (
 		<section
@@ -282,7 +317,7 @@ export const ContextCard = ({
 			</span>
 			{open && (
 				<div className="context-body" id={panelId} ref={bodyRef}>
-					{error !== null && (
+					{!stale && error !== null && (
 						<p className="field-error" role="alert">
 							{error}
 						</p>
@@ -307,7 +342,8 @@ export const ContextCard = ({
 							)}
 						</div>
 						{editor.kind === "focus" ? (
-							<form className="context-editor" onSubmit={onFocus}>
+							<form className="context-editor" onSubmit={onSubmit}>
+								{comparison}
 								<label className="field">
 									<span className="sr-only">眼前这一步</span>
 									<textarea
@@ -322,7 +358,7 @@ export const ContextCard = ({
 										}}
 									/>
 								</label>
-								<EditorActions saving={saving} onCancel={closeEditor} />
+								{actions}
 							</form>
 						) : (
 							<p
@@ -370,7 +406,8 @@ export const ContextCard = ({
 								)}
 							</div>
 							{editor.kind === "goal" && section.id === "goal" ? (
-								<form className="context-editor" onSubmit={onGoal}>
+								<form className="context-editor" onSubmit={onSubmit}>
+									{comparison}
 									<label className="field">
 										<span className="sr-only">我们要做</span>
 										<textarea
@@ -385,10 +422,11 @@ export const ContextCard = ({
 											}}
 										/>
 									</label>
-									<EditorActions saving={saving} onCancel={closeEditor} />
+									{actions}
 								</form>
 							) : editor.kind === "list" && editor.field === section.id ? (
-								<form className="context-editor" onSubmit={onList}>
+								<form className="context-editor" onSubmit={onSubmit}>
+									{comparison}
 									{editor.items.map((item, index) => (
 										<div className="context-row" key={item.id}>
 											<input
@@ -444,7 +482,7 @@ export const ContextCard = ({
 									>
 										再加一条
 									</button>
-									<EditorActions saving={saving} onCancel={closeEditor} />
+									{actions}
 								</form>
 							) : (
 								<p className={section.text ? "context-prose" : "sr-only"}>
@@ -480,30 +518,4 @@ const EditButton = ({
 	>
 		<PencilIcon />
 	</button>
-);
-
-const EditorActions = ({
-	saving,
-	onCancel,
-}: {
-	saving: boolean;
-	onCancel: () => void;
-}) => (
-	<div className="context-actions">
-		<button
-			type="submit"
-			className="button button-primary button-small"
-			disabled={saving}
-		>
-			保存
-		</button>
-		<button
-			type="button"
-			className="button button-small"
-			onClick={onCancel}
-			disabled={saving}
-		>
-			取消
-		</button>
-	</div>
 );

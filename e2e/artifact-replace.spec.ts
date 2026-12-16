@@ -42,7 +42,7 @@ test("replacing a final version requires fresh confirmation in files and proof",
 	await expect(dialog).not.toBeAttached();
 	await files.getByRole("button", { name: "预览 proof.md v3" }).click();
 	const proof = page.getByRole("dialog", { name: /文件预览/ });
-	const replace = proof.getByRole("button", { name: "将 v3 设为终稿" });
+	const replace = proof.getByRole("button", { name: "仅设 v3 为文件终稿" });
 	await replace.click();
 	await expect(dialog).toContainText(/当前终稿 v2.*新终稿 v3/);
 	await page.keyboard.press("Escape");

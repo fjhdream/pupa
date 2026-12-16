@@ -1,5 +1,5 @@
 import type { User } from "@pupa/contract/web-api.ts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
@@ -63,7 +63,11 @@ const TemporaryPassword = ({
 			本人，登录后立即修改。
 		</p>
 		<div className="machine-confirm-actions">
-			<button type="button" className="button button-small" onClick={onDone}>
+			<button
+				type="button"
+				className="button button-small button-primary"
+				onClick={onDone}
+			>
 				我已记下
 			</button>
 		</div>
@@ -93,8 +97,19 @@ const RevokeResult = ({
 	</div>
 );
 
-const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
-	const [step, setStep] = useState<Step>({ kind: "idle" });
+const UserRow = ({
+	user,
+	isMe,
+	step,
+	setStep,
+	disabled,
+}: {
+	user: User;
+	isMe: boolean;
+	step: Step;
+	setStep: (step: Step) => void;
+	disabled: boolean;
+}) => {
 	const idle = () => setStep({ kind: "idle" });
 	const confirm = async (action: Action) => {
 		setStep({ kind: "working", action });
@@ -149,6 +164,7 @@ const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
 							<button
 								type="button"
 								className="button button-small"
+								disabled={step.kind === "working"}
 								onClick={idle}
 							>
 								取消
@@ -201,6 +217,7 @@ const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
 							type="button"
 							className="button button-small"
 							aria-label={`重置 ${user.displayName} 的密码`}
+							disabled={disabled}
 							onClick={() =>
 								setStep({ kind: "confirming", action: "reset", error: null })
 							}
@@ -211,6 +228,7 @@ const UserRow = ({ user, isMe }: { user: User; isMe: boolean }) => {
 							type="button"
 							className="button button-small"
 							aria-label={`撤销 ${user.displayName} 的机器`}
+							disabled={disabled}
 							onClick={() =>
 								setStep({ kind: "confirming", action: "revoke", error: null })
 							}
@@ -233,6 +251,25 @@ export const UsersDialog = ({
 	onClose: () => void;
 }) => {
 	const [load, setLoad] = useState<UsersLoad>({ kind: "loading" });
+	const [active, setActive] = useState<{ id: User["id"]; step: Step } | null>(
+		null,
+	);
+	const [leaving, setLeaving] = useState(false);
+	const list = useRef<HTMLUListElement>(null);
+	const working = active?.step.kind === "working";
+	const hasPassword = active?.step.kind === "reset";
+	function requestClose() {
+		if (working) return;
+		if (!hasPassword) return onClose();
+		setLeaving(true);
+	}
+	useEffect(() => {
+		if (hasPassword && !leaving) {
+			list.current
+				?.querySelector<HTMLInputElement>(".user-reset input")
+				?.focus();
+		}
+	}, [hasPassword, leaving]);
 	const fetchUsers = useCallback(async () => {
 		const result = await api.users();
 		setLoad(
@@ -257,9 +294,16 @@ export const UsersDialog = ({
 				);
 			case "ready":
 				return (
-					<ul className="machines" aria-label="用户">
+					<ul ref={list} className="machines" aria-label="用户">
 						{load.users.map((user) => (
-							<UserRow key={user.id} user={user} isMe={user.id === me.id} />
+							<UserRow
+								key={user.id}
+								user={user}
+								isMe={user.id === me.id}
+								step={active?.id === user.id ? active.step : { kind: "idle" }}
+								setStep={(step) => setActive({ id: user.id, step })}
+								disabled={working || hasPassword}
+							/>
 						))}
 					</ul>
 				);
@@ -271,15 +315,58 @@ export const UsersDialog = ({
 	})();
 
 	return (
-		<Dialog title="用户" onClose={onClose}>
-			<div className="form">
-				{body}
-				<div className="dialog-actions">
-					<button type="button" className="button" onClick={onClose}>
-						完成
-					</button>
+		<>
+			<Dialog
+				title="用户"
+				onClose={onClose}
+				onCancel={(event) => {
+					event.preventDefault();
+					requestClose();
+				}}
+			>
+				<div className="form">
+					{body}
+					<div className="dialog-actions">
+						<button
+							type="button"
+							className="button"
+							disabled={working}
+							onClick={requestClose}
+						>
+							关闭用户列表
+						</button>
+					</div>
 				</div>
-			</div>
-		</Dialog>
+			</Dialog>
+			{leaving && (
+				<Dialog title="关闭用户列表？" onClose={() => setLeaving(false)}>
+					<div className="form">
+						<p className="dialog-lead">
+							关闭后将无法再查看临时密码，请先复制并交给本人。
+						</p>
+						<div className="dialog-actions">
+							<button
+								type="button"
+								className="button"
+								onClick={() => setLeaving(false)}
+							>
+								返回复制
+							</button>
+							<button
+								type="button"
+								className="button button-danger"
+								onClick={(event) => {
+									// Close the top layer first so the list can restore its opener.
+									event.currentTarget.closest("dialog")?.close();
+									onClose();
+								}}
+							>
+								仍然关闭
+							</button>
+						</div>
+					</div>
+				</Dialog>
+			)}
+		</>
 	);
 };

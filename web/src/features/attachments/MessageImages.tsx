@@ -9,6 +9,7 @@ import {
 	useState,
 } from "react";
 import { api, errorText } from "../../api.ts";
+import { DownloadLink } from "../../DownloadLink.tsx";
 import { formatBytes } from "../../format.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 import { modalityBadge, partitionAttachments } from "./attachments.ts";
@@ -187,9 +188,7 @@ export const MessageImages = ({
 									<span className="msg-file-size">
 										{formatBytes(item.bytes)}
 									</span>
-									<a className="msg-file-link" href={url} download={item.name}>
-										下载
-									</a>
+									<DownloadLink href={url} name={item.name} />
 								</div>
 							);
 							return (
@@ -225,31 +224,27 @@ export const MessageImages = ({
 						}
 						return (
 							<div key={item.id} className="msg-file-card">
-								<span className="file-badge">
-									{modalityBadge(item.mediaType)}
-								</span>
-								<div className="msg-file-info">
-									<span className="msg-file-name" title={item.name}>
-										{item.name}
+								<a
+									className="msg-file-open"
+									href={url}
+									target="_blank"
+									rel="noreferrer"
+									aria-label={`打开 ${item.name}（新窗口）`}
+								>
+									<span className="file-badge">
+										{modalityBadge(item.mediaType)}
 									</span>
-									<span className="msg-file-size">
-										{formatBytes(item.bytes)}
+									<span className="msg-file-info">
+										<span className="msg-file-name" title={item.name}>
+											{item.name}
+										</span>
+										<span className="msg-file-size">
+											{formatBytes(item.bytes)}
+										</span>
 									</span>
-									{renderAssetActions(item)}
-								</div>
-								<div className="msg-file-actions">
-									<a
-										className="msg-file-link"
-										href={url}
-										target="_blank"
-										rel="noreferrer"
-									>
-										打开
-									</a>
-									<a className="msg-file-link" href={url} download={item.name}>
-										下载
-									</a>
-								</div>
+								</a>
+								<DownloadLink href={url} name={item.name} />
+								{renderAssetActions(item)}
 							</div>
 						);
 					})}

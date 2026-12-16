@@ -451,7 +451,7 @@
 		"web/src/features/orgs/org-page.test.ts": 3,
 		"web/src/features/orgs/org-page.ts": 8,
 		"web/src/features/rooms/Composer.tsx": 19,
-		"web/src/features/rooms/ContextCard.tsx": 14,
+		"web/src/features/rooms/ContextCard.tsx": 11,
 		"web/src/features/rooms/InviteDialog.tsx": 5,
 		"web/src/features/rooms/MemberPanel.tsx": 16,
 		"web/src/features/rooms/MessageBody.tsx": 1,

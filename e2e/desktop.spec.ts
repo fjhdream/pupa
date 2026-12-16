@@ -835,7 +835,9 @@ test("legacy this-computer and database choices prompt for a server address", as
 	try {
 		startedLocal = await launch(legacyLocal);
 		const picker = await startedLocal.app.firstWindow();
-		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		await expect(
+			picker.getByRole("button", { name: "连接默认服务", exact: true }),
+		).toBeVisible();
 	} finally {
 		if (startedLocal !== undefined) await close(startedLocal);
 		await removeProfile(legacyLocal);
@@ -895,16 +897,23 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	}
 });
 
-test("联网 opens https://pupa.neosober.tech and the next launch does not ask", async () => {
+test("连接默认服务 opens https://pupa.neosober.tech and the next launch does not ask", async () => {
 	const profile = createProfile("pupa-desktop-e2e-online-");
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		await expect(
+			picker.getByRole("button", { name: "连接默认服务", exact: true }),
+		).toBeVisible();
+		await expect(
+			picker.getByRole("button", { name: "填写 Tailnet 地址", exact: true }),
+		).toBeVisible();
 		await expect(picker.getByRole("button", { name: "本地" })).toHaveCount(0);
 		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
 		const opened = started.app.waitForEvent("window");
-		await picker.getByRole("button", { name: "联网" }).click();
+		await picker
+			.getByRole("button", { name: "连接默认服务", exact: true })
+			.click();
 		const page = await opened;
 		await expect
 			.poll(() => openedServerUrl(started.app))
@@ -934,7 +943,9 @@ test("closing 选择模式 without a choice exits cleanly without writing data-c
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		await expect(
+			picker.getByRole("button", { name: "连接默认服务", exact: true }),
+		).toBeVisible();
 		const exited = once(started.child, "exit");
 		await picker.close();
 		expect(await exited).toEqual([0, null]);

@@ -1262,7 +1262,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 					.catch(() => "");
 				if (made.password !== "") {
 					await row.getByRole("button", { name: "我已记下" }).click();
-					await dialog.getByRole("button", { name: "完成" }).click();
+					await dialog.getByRole("button", { name: "关闭用户列表" }).click();
 				}
 			});
 			if (made.problem !== "") throw new Failure(made.problem);
@@ -1305,7 +1305,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 						.catch(() => null)) ?? "";
 				if (made.said !== "") {
 					await row.getByRole("button", { name: "知道了" }).click();
-					await dialog.getByRole("button", { name: "完成" }).click();
+					await dialog.getByRole("button", { name: "关闭用户列表" }).click();
 				}
 			});
 			if (made.problem !== "") throw new Failure(made.problem);

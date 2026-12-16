@@ -87,6 +87,31 @@ type AntigravityDraft = {
 	open: { mode: boolean; skip: boolean };
 };
 
+export function riskSummary(gate: PermissionGate) {
+	if (!gate.highRisk || gate.permissions === null) return null;
+	switch (gate.runner) {
+		case "claude-code": {
+			const { permissionMode, allowRead, allowDomains, allowEnv } =
+				gate.permissions;
+			if (permissionMode !== "bypassPermissions") return "扩大访问范围";
+			return allowRead.length || allowDomains.length || allowEnv.length
+				? "关闭沙箱并扩大访问范围"
+				: "关闭沙箱";
+		}
+		case "codex":
+			return "关闭沙箱";
+		case "cursor":
+			if (gate.permissions.sandbox !== "disabled") return "跳过操作确认";
+			return gate.permissions.force ? "关闭沙箱并跳过确认" : "关闭沙箱";
+		case "antigravity":
+			return "自动批准工具调用";
+		default: {
+			const _exhaustive: never = gate;
+			return _exhaustive;
+		}
+	}
+}
+
 const antigravityModes: readonly Choice[] = [
 	{ value: "auto", label: "auto" },
 	{ value: "accept-edits", label: "accept-edits" },
@@ -209,7 +234,7 @@ const Risk = ({
 	onChange: (checked: boolean) => void;
 }) => (
 	<>
-		<div className="perm-risk" role="alert">
+		<div className="perm-risk" role="alert" tabIndex={-1}>
 			<p>
 				<strong>这是高风险选项。</strong> {action}
 			</p>

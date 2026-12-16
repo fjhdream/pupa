@@ -19,6 +19,17 @@ export type RunState =
 	| "failed"
 	| "cancelled";
 
+export const headline = {
+	queued: "排队中",
+	running: "正在工作",
+	waiting: "等待连接",
+	recovering: "正在恢复",
+	resumed: "已恢复",
+	succeeded: "完成",
+	failed: "运行失败",
+	cancelled: "已停止",
+} satisfies Record<RunState, string>;
+
 export type MessageItem = Extract<TimelineItem, { kind: "message" }>;
 
 export type GroupedRun = {
@@ -27,7 +38,14 @@ export type GroupedRun = {
 };
 
 export type FeedEntry =
-	| Exclude<TimelineItem, { kind: "message" | "run" }>
+	| Exclude<TimelineItem, { kind: "message" | "run" | "recovery" }>
+	| (Extract<TimelineItem, { kind: "recovery" }> & {
+			requests: Array<{
+				run: Run;
+				source: MessageItem | undefined;
+				followUp: Run | undefined;
+			}>;
+	  })
 	| (MessageItem & { continued: boolean })
 	| { kind: "group"; messageId: MessageId; seq: number; runs: GroupedRun[] };
 
@@ -62,8 +80,8 @@ export const groupIsActive = (runs: readonly Run[]): boolean =>
 	);
 
 /** Another run of the same ask is still going, or already succeeded, so this one must not be queued again. */
-export const followedUp = (runs: readonly Run[], run: Run): boolean =>
-	runs.some(
+export const followUpRun = (runs: readonly Run[], run: Run) =>
+	runs.findLast(
 		(other) =>
 			other.id !== run.id &&
 			other.agentId === run.agentId &&
@@ -99,10 +117,24 @@ export const conclusionPlacement = (
 	active: boolean,
 ): "in-row" | "before-summary" => (active ? "in-row" : "before-summary");
 
+// The last queued result wins for a settled agent. If attempts overlap,
+// a later completion must never hide work that is still active.
+function currentAttempts(runs: readonly Run[]) {
+	if (runs.length < 2) return runs;
+	const current = new Map<MemberId, Run>();
+	for (const run of runs) {
+		const previous = current.get(run.agentId);
+		if (!previous || previous.status.kind === "finished") {
+			current.set(run.agentId, run);
+		}
+	}
+	return [...current.values()];
+}
+
 export const groupAppearance = (
 	runs: readonly Run[],
 ): { state: RunState; icon: RunState } => {
-	const states = runs.map((run) => runState(run.status));
+	const states = currentAttempts(runs).map((run) => runState(run.status));
 	if (
 		states.some(
 			(state) =>
@@ -160,12 +192,17 @@ export const groupHasFailedSteps = (runs: readonly Run[]): boolean =>
 	failedStepsIn(runs) > 0;
 
 export const groupSummary = (runs: readonly Run[], compact = false): string => {
+	const current = currentAttempts(runs);
+	const [only] = current;
+	if (only && current.length === 1 && runs.length > 1 && only === runs.at(-1)) {
+		return `1 个 Agent · 第 ${runs.length} 次${headline[runState(only.status)]}`;
+	}
 	let live = 0;
 	let queued = 0;
 	let done = 0;
 	let failed = 0;
 	let cancelled = 0;
-	for (const run of runs) {
+	for (const run of current) {
 		const state = runState(run.status);
 		switch (state) {
 			case "running":
@@ -193,17 +230,18 @@ export const groupSummary = (runs: readonly Run[], compact = false): string => {
 		}
 	}
 	const single = compact && runs.length === 1 && done === 1;
-	const bits = single ? [] : [`${runs.length} 个 Agent`];
+	const bits = single ? [] : [`${current.length} 个 Agent`];
+	if (current.length < runs.length) bits.push(`共 ${runs.length} 次运行`);
 	if (live > 0) bits.push(`${live} 个还在进行`);
 	if (queued > 0) bits.push(`${queued} 个排队中`);
 	if (live === 0 && queued === 0 && done > 0) {
 		bits.push(single ? "已完成" : `${done} 完成`);
-		const steps = succeededStepCount(runs);
+		const steps = succeededStepCount(current);
 		if (steps > 0) bits.push(`${steps} 步`);
 	}
 	if (failed > 0) bits.push(`${failed} 失败`);
 	if (cancelled > 0) bits.push(`${cancelled} 已停止`);
-	const stepsFailed = failedStepsIn(runs);
+	const stepsFailed = failedStepsIn(current);
 	if (stepsFailed > 0 && failed === 0) bits.push(`${stepsFailed} 步失败`);
 	return bits.join(" · ");
 };
@@ -357,8 +395,26 @@ export const feedEntries = (
 
 	for (const item of items) {
 		switch (item.kind) {
+			case "recovery": {
+				const requests = item.runIds.flatMap((id) => {
+					const run = runs.get(id);
+					if (!run) return [];
+					return [
+						{
+							run,
+							source: messages.get(run.triggerMessageId),
+							followUp: followUpRun(
+								runsByTrigger.get(run.triggerMessageId) ?? [],
+								run,
+							),
+						},
+					];
+				});
+				entries.push({ ...item, requests });
+				previous = null;
+				break;
+			}
 			case "joined":
-			case "recovery":
 			case "artifact":
 			case "acceptance":
 			case "edition":

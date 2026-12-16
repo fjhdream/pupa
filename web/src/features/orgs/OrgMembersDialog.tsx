@@ -19,7 +19,7 @@ import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
-import { fullTimestamp, listDate } from "../../format.ts";
+import { fullTimestamp } from "../../format.ts";
 import { MailOffIcon, UserPlusIcon } from "../../icons.tsx";
 import { orgRoleLabels } from "../../labels.ts";
 
@@ -193,9 +193,7 @@ const InviteLink = ({
 		/>
 		<p className="invite-note">
 			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
-			<time dateTime={invite.expiresAt} title={fullTimestamp(invite.expiresAt)}>
-				{listDate(invite.expiresAt, new Date())}
-			</time>{" "}
+			<time dateTime={invite.expiresAt}>{fullTimestamp(invite.expiresAt)}</time>{" "}
 			前使用一次，加入后为
 			{orgRoleLabels[invite.role]}。
 		</p>
@@ -341,7 +339,7 @@ export const OrgMembersDialog = ({
 
 	return (
 		<Dialog
-			title={step.kind === "list" ? "团队成员" : "邀请加入团队"}
+			title={step.kind === "list" ? "团队成员" : `邀请加入团队「${org.name}」`}
 			onClose={onClose}
 		>
 			{content}

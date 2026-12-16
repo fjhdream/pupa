@@ -113,14 +113,28 @@ test("adding an agent configures that program's own flags", async ({
 	await settings.press("Space");
 	await expect(permissions).toBeHidden();
 	await expect(settings.getByText("高风险")).toBeVisible();
+	await expect(
+		dialog.getByText("关闭沙箱，对当前及后续成员生效"),
+	).toBeVisible();
 	await expect(submit).toBeDisabled();
-	await settings.press("Enter");
+	await page.setViewportSize({ width: 320, height: 640 });
+	const review = dialog.getByRole("button", { name: "核对权限" });
+	await review.press("Enter");
+	const warning = permissions.getByRole("alert");
+	await expect(warning).toBeFocused();
+	await expect(warning).toBeInViewport();
+	await expect(review).toBeHidden();
+	await expect(submit).toBeDisabled();
+	await page.setViewportSize({ width: 1280, height: 1800 });
 	await dialog.screenshot({
 		path: "e2e/screenshots/permissions-risk.png",
 	});
 	const risk = dialog.getByRole("checkbox", {
 		name: /我了解放宽或关闭这些限制/,
 	});
+	await page.keyboard.press("Tab");
+	await expect(risk).toBeFocused();
+	await expect(risk).not.toBeChecked();
 	await dialog.getByRole("radio", { name: "权限测试电脑" }).check();
 	await expect(dialog.getByText(/整个 Pupa 数据库/)).toHaveCount(0);
 	await risk.check();

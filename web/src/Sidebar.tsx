@@ -209,11 +209,13 @@ const Account = ({
 }) => {
 	const hasSilentAlert = useHasSilentAlert();
 	const menuId = useId();
+	const trigger = useRef<HTMLButtonElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [signingOut, setSigningOut] = useState(false);
 	const [error, setError] = useState<ClientError | null>(null);
 	const choose = (dialog: AccountDialog) => {
 		hideMenu(menuRef.current);
+		trigger.current?.focus({ preventScroll: true });
 		onOpen(dialog);
 	};
 	const signOut = async () => {
@@ -233,6 +235,7 @@ const Account = ({
 			<button
 				type="button"
 				className="account-trigger"
+				ref={trigger}
 				popoverTarget={menuId}
 				aria-haspopup="dialog"
 			>
@@ -280,7 +283,6 @@ const Account = ({
 				<hr className="account-menu-rule" />
 				<ThemePicker />
 				<CopyDiagnosticsAction variant="menu" showDot={hasSilentAlert} />
-				<hr className="account-menu-rule" />
 				<button
 					type="button"
 					className="nav-button"
@@ -289,6 +291,7 @@ const Account = ({
 					<KeyIcon />
 					修改密码
 				</button>
+				<hr className="account-menu-rule" />
 				<button
 					type="button"
 					className="nav-button nav-button-danger"

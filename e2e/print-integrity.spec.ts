@@ -80,7 +80,7 @@ test("a late replacement cannot overwrite another window's decision", async ({
 	await page.getByRole("button", { name: "设为终稿 v2" }).click();
 	await pending;
 	try {
-		await peer.getByRole("button", { name: "将 v3 设为终稿" }).click();
+		await peer.getByRole("button", { name: "仅设 v3 为文件终稿" }).click();
 		await peer.getByRole("button", { name: "设为终稿 v3" }).click();
 		await expect(page.getByRole("log")).toContainText("从 v1 改为 v3");
 	} finally {

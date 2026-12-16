@@ -110,7 +110,8 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await expect(card).toContainText("重新发起可能重复上次的修改。");
 	await expect(card).not.toContainText("两分钟");
 	await expect(card).toContainText("还没连上");
-	const reconnect = card.getByRole("button", { name: "立即重试连接" });
+	await expect(card.locator("summary")).toHaveText("@ben-codex 这次等不到");
+	const reconnect = card.getByRole("button", { name: "重连机器" });
 	await expect(reconnect).toBeEnabled();
 	await reconnect.click();
 	const hurry = await request.post("/api/machine/hurry", {
@@ -124,14 +125,14 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	expect(hurry.ok()).toBeTruthy();
 	expect(await hurry.json()).toEqual({ hurry: true });
 	await expect(
-		card.getByRole("button", { name: "重新发起全部" }),
+		card.getByRole("button", { name: "重新发起本组（1 条）" }),
 	).toBeDisabled();
 	await expect(
 		ben.page.getByRole("button", { name: "重新连接这台电脑" }),
 	).toHaveCount(0);
 });
 
-test("重新发起全部 queues the run that has no follow-up, and a second click does not", async ({
+test("重新发起本组 queues only the remaining request, preserving the agent count and the first failure", async ({
 	request,
 	people,
 	machines,
@@ -144,10 +145,16 @@ test("重新发起全部 queues the run that has no follow-up, and a second clic
 		machines,
 	);
 	await machine.stop();
-	await send(ben.page, "@ben-codex 甲");
+	await send(ben.page, "@ben-codex 甲\n先核对说明");
 	await send(ben.page, "@ben-codex 乙");
 	const cards = timeline(ben.page).getByRole("region", { name: "无法恢复" });
-	await expect(cards.first()).toBeVisible({ timeout: 20_000 });
+	await expect(cards.locator("summary")).toHaveCount(2, { timeout: 20_000 });
+	const first = cards.locator("summary").filter({ hasText: "@ben-codex 甲" });
+	await expect(first).toHaveText("@ben-codex 甲");
+	await first.press("Enter");
+	await expect(cards.getByText("先核对说明")).toBeVisible();
+	await first.press("Enter");
+	await expect(cards.getByText("先核对说明")).toBeHidden();
 	const returned = await machines.start(command, token);
 	const dialog = await openMachinesDialog(ben.page);
 	await expect(
@@ -160,17 +167,30 @@ test("重新发起全部 queues the run that has no follow-up, and a second clic
 	const one = groups.nth(0).getByRole("button", { name: "重新发起这条任务" });
 	await expect(one).toBeEnabled({ timeout: 20_000 });
 	await one.click();
-	await expect(groups.nth(0)).toContainText("2 个 Agent", { timeout: 20_000 });
-	const all = ben.page.locator('button[aria-label="重新发起全部"]:enabled');
+	await expect(groups.nth(0)).toContainText("1 个 Agent · 第 2 次", {
+		timeout: 20_000,
+	});
+	await expect(groups.nth(0)).toContainText("运行失败");
+	await expect(cards.filter({ hasText: "@ben-codex 甲" })).toContainText(
+		"已重新发起",
+	);
+	const all = ben.page.getByRole("button", {
+		name: "重新发起本组（1 条）",
+		disabled: false,
+	});
 	await expect(all).toHaveCount(1);
+	await expect(cards.filter({ has: all })).toContainText("@ben-codex 乙");
 	await all.evaluate((button) => {
 		button.click();
 		button.click();
 	});
-	await expect(groups.filter({ hasText: "2 个 Agent" })).toHaveCount(2, {
-		timeout: 20_000,
-	});
+	await expect(groups.filter({ hasText: "1 个 Agent · 第 2 次" })).toHaveCount(
+		2,
+		{
+			timeout: 20_000,
+		},
+	);
 	await expect(all).toHaveCount(0);
-	await expect(groups.filter({ hasText: "3 个 Agent" })).toHaveCount(0);
+	await expect(groups.filter({ hasText: "第 3 次" })).toHaveCount(0);
 	await returned.stop();
 });

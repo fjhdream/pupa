@@ -1,4 +1,5 @@
 import {
+	type ReactEventHandler,
 	type ReactNode,
 	useEffect,
 	useEffectEvent,
@@ -42,10 +43,12 @@ export const usePanelEscape = (
 
 export const Dialog = ({
 	title,
+	onCancel,
 	onClose,
 	children,
 }: {
 	title: string;
+	onCancel?: ReactEventHandler<HTMLDialogElement>;
 	onClose: () => void;
 	children: ReactNode;
 }) => {
@@ -64,6 +67,7 @@ export const Dialog = ({
 			ref={ref}
 			className="dialog"
 			aria-labelledby={titleId}
+			onCancel={onCancel}
 			onClose={(event) => {
 				if (!event.currentTarget.open) onClose();
 			}}

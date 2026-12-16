@@ -293,10 +293,12 @@ function Accept({
 	artifact,
 	state,
 	latest,
+	fileOnly,
 	loading,
 	unavailable,
 }: Pick<Props, "deliveryId" | "artifact" | "state"> & {
 	latest: RoomArtifactRecord;
+	fileOnly: boolean;
 	loading: boolean;
 	unavailable: boolean;
 }) {
@@ -325,6 +327,7 @@ function Accept({
 				className="button button-primary"
 				artifact={artifact}
 				latest={latest}
+				fileOnly={fileOnly}
 				unavailable={unavailable}
 				state={state}
 				pending={pending}
@@ -472,7 +475,11 @@ function SingleFileFinalizeButton({
 				) : (
 					<VersionsIcon />
 				)}
-				{pending ? "定稿中…" : alreadyAccepted ? "定稿盖章" : "采纳并定稿"}
+				{pending
+					? "定稿中…"
+					: alreadyAccepted
+						? "定稿盖章"
+						: `采纳 v${artifact.version} 并定稿交付`}
 			</button>
 			{confirmJob !== null && (
 				<FinalizeEditionDialog
@@ -670,7 +677,13 @@ export function ArtifactProof({
 					</div>
 				</article>
 			</section>
-			<div className="proof-actions">
+			<div
+				className={
+					canSingleFileBridge && !final
+						? "proof-actions proof-choices"
+						: "proof-actions"
+				}
+			>
 				{current && (
 					<CurrentFinal
 						artifact={current}
@@ -703,6 +716,7 @@ export function ArtifactProof({
 								<Accept
 									key={`accept:${artifact.id}`}
 									latest={latest}
+									fileOnly={canSingleFileBridge}
 									loading={preview === null}
 									unavailable={unavailable}
 									state={state}

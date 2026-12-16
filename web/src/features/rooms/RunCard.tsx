@@ -17,8 +17,6 @@ import {
 	CrossIcon,
 	DotIcon,
 	EyeIcon,
-	RefreshIcon,
-	RepeatIcon,
 	RunLogIcon,
 	Spinner,
 	StopIcon,
@@ -30,13 +28,14 @@ import { MessageRow } from "./MessageRow.tsx";
 import { useStepPage } from "./message-pages.ts";
 import {
 	conclusionPlacement,
-	followedUp,
+	followUpRun,
 	type GroupedRun,
 	groupAppearance,
 	groupExpanded,
 	groupHasFailedSteps,
 	groupIsActive,
 	groupSummary,
+	headline,
 	latestStepCount,
 	moreStepsLabel,
 	type RunConclusion,
@@ -55,17 +54,6 @@ import {
 	type StepView,
 	type ToolState,
 } from "./run-view.ts";
-
-const headline = {
-	queued: "排队中",
-	running: "正在工作",
-	waiting: "等待连接",
-	recovering: "正在恢复",
-	resumed: "已恢复",
-	succeeded: "完成",
-	failed: "运行失败",
-	cancelled: "已停止",
-} satisfies Record<RunState, string>;
 
 const useNow = (ticking: boolean) => {
 	const [now, setNow] = useState(() => Date.now());
@@ -384,7 +372,7 @@ const RecoveryActions = ({
 			? ["只有这台电脑的主人能重试连接。", retryHint]
 			: [retryHint];
 	return (
-		<span className="run-recovery">
+		<div className="run-recovery">
 			{error !== null && (
 				<span className="run-stop-error" role="alert">
 					{errorText(error)}
@@ -398,30 +386,28 @@ const RecoveryActions = ({
 				<button
 					type="button"
 					className="button button-small"
-					aria-label="立即重试连接"
-					title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
+					title={owns ? undefined : "只有这台电脑的主人能重试连接。"}
 					disabled={!owns}
 					onClick={() => void reconnect()}
 				>
-					<RefreshIcon />
+					重连机器
 				</button>
 			)}
 			<button
 				type="button"
 				className="button button-small"
-				aria-label="重新发起这条任务"
 				title={retryHint}
 				disabled={revoked || blockedHint !== null}
 				onClick={() => void retry()}
 			>
-				<RepeatIcon />
+				重新发起这条任务
 			</button>
 			{notes.map((note) => (
 				<p key={note} className="run-recovery-note">
 					{note}
 				</p>
 			))}
-		</span>
+		</div>
 	);
 };
 
@@ -794,10 +780,7 @@ export const RunGroup = memo(
 									nestOutcome={!outside}
 									owns={ownsOf(row.run, memberById, ownsMachine)}
 									blockedHint={blocked.get(row.run.agentId)?.hint ?? null}
-									followedUp={followedUp(
-										runs.map((other) => other.run),
-										row.run,
-									)}
+									followedUp={followUpRun(plain, row.run) !== undefined}
 								/>
 							))}
 						</div>

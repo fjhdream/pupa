@@ -1,6 +1,7 @@
 import type { DeliveryId } from "@pupa/contract/ids.ts";
 import {
 	type CreatedInvite,
+	type Delivery,
 	Email,
 	invitePagePath,
 } from "@pupa/contract/web-api.ts";
@@ -8,7 +9,7 @@ import { type FormEvent, useId, useState } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
-import { fullTimestamp, listDate } from "../../format.ts";
+import { fullTimestamp } from "../../format.ts";
 import { MailOffIcon } from "../../icons.tsx";
 
 const inviteErrorText = (error: ClientError, email: string) => {
@@ -122,9 +123,7 @@ const InviteLink = ({
 		/>
 		<p className="invite-note">
 			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
-			<time dateTime={invite.expiresAt} title={fullTimestamp(invite.expiresAt)}>
-				{listDate(invite.expiresAt, new Date())}
-			</time>{" "}
+			<time dateTime={invite.expiresAt}>{fullTimestamp(invite.expiresAt)}</time>{" "}
 			前使用一次。
 		</p>
 		<div className="dialog-actions">
@@ -139,18 +138,18 @@ const InviteLink = ({
 );
 
 export const InviteDialog = ({
-	deliveryId,
+	delivery,
 	onClose,
 }: {
-	deliveryId: DeliveryId;
+	delivery: Delivery;
 	onClose: () => void;
 }) => {
 	const [created, setCreated] = useState<CreatedInvite | null>(null);
 	return (
-		<Dialog title="邀请成员" onClose={onClose}>
+		<Dialog title={`邀请成员加入交付「${delivery.title}」`} onClose={onClose}>
 			{created === null ? (
 				<InviteForm
-					deliveryId={deliveryId}
+					deliveryId={delivery.id}
 					onCreated={setCreated}
 					onClose={onClose}
 				/>

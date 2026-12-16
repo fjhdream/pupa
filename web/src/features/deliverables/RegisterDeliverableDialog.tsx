@@ -42,7 +42,7 @@ interface FormState {
 	commitSha: string;
 	prNumber: string;
 	command: string;
-	checkStatus: "passed" | "failed";
+	checkStatus: "passed" | "failed" | null;
 	checkSummary: string;
 	checkExcerpt: string;
 	linkUrl: string;
@@ -63,7 +63,7 @@ const initialForm: FormState = {
 	commitSha: "",
 	prNumber: "",
 	command: "",
-	checkStatus: "passed",
+	checkStatus: null,
 	checkSummary: "",
 	checkExcerpt: "",
 	linkUrl: "",
@@ -172,7 +172,7 @@ function RadioGroup<T extends string>({
 }: {
 	readonly legend: string;
 	readonly name: string;
-	readonly value: T;
+	readonly value: T | null;
 	readonly disabled: boolean;
 	readonly options: ReadonlyArray<readonly [T, string]>;
 	readonly onChange: (next: T) => void;
@@ -189,6 +189,7 @@ function RadioGroup<T extends string>({
 					>
 						<input
 							type="radio"
+							required
 							name={name}
 							value={option}
 							checked={value === option}
@@ -323,6 +324,10 @@ export function RegisterDeliverableDialog({
 					: ref,
 			);
 		} else if (form.kind === "check") {
+			if (form.checkStatus === null) {
+				setError("请选择验证结果。");
+				return;
+			}
 			const command = form.command.trim();
 			const checkSummary = form.checkSummary.trim();
 			const excerpt = form.checkExcerpt.trim();

@@ -122,7 +122,13 @@ test("a send whose answer was lost is stored once when sent again", async ({
 	);
 	await expect(composer(page)).toHaveValue(text);
 
-	await composer(page).press("Enter");
+	const retry = page.getByRole("button", { name: "原样重试" });
+	await expect(retry).toHaveText("原样重试");
+	await composer(page).fill("修改后的消息");
+	await expect(page.getByRole("alert")).toContainText("将作为新消息发送");
+	await expect(page.getByRole("button", { name: "发送新消息" })).toBeEnabled();
+	await composer(page).fill(text);
+	await retry.click();
 	await expect(composer(page)).toHaveValue("");
 	await expect(page.getByRole("alert")).toBeHidden();
 	await expect(timeline(page).getByText(text)).toHaveCount(1);
@@ -273,8 +279,20 @@ for (const timing of [
 		}
 		if (timing.startsWith("lost reply")) {
 			await expect(page.getByRole("alert")).toContainText("发送结果未确认");
+			const retryButton = page.getByRole("button", { name: "原样重试" });
+			const newMessage = page.getByRole("button", { name: "发送新消息" });
+			await expect(retryButton).toBeEnabled();
 			if (timing === "lost reply with a file") {
 				await expect(page.locator(".attach-tray")).toContainText("记录.txt");
+				await page.locator('.composer input[type="file"]').setInputFiles({
+					name: "补充.txt",
+					mimeType: "text/plain",
+					buffer: Buffer.from("补充"),
+				});
+				await expect(newMessage).toBeEnabled();
+				await page
+					.getByRole("button", { name: "移除文件「补充.txt」" })
+					.click();
 			}
 			if (withThinking) {
 				await expect(
@@ -282,7 +300,12 @@ for (const timing of [
 						.locator(".mention-once")
 						.getByRole("button", { name: /思考强度/ }),
 				).toHaveAccessibleName("思考强度 high");
+				await page.getByRole("button", { name: "思考强度 high" }).click();
+				await page.getByRole("radio", { name: "medium", exact: true }).check();
+				await expect(newMessage).toBeEnabled();
+				await page.getByRole("radio", { name: "high", exact: true }).check();
 			}
+			await expect(retryButton).toBeEnabled();
 			const retry = page.waitForRequest(path);
 			await field.press("Enter");
 			expect((await retry).postDataJSON()).toEqual(
