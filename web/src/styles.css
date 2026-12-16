@@ -4413,9 +4413,12 @@ fieldset.field > legend {
 	}
 
 	:is(
+		.button,
 		.icon-button,
 		.context-body .link-button,
 		.member-button,
+		.context-compact,
+		.artifact-compact-toggle,
 		.discussion-toggle
 	) {
 		min-width: var(--touch-target);
