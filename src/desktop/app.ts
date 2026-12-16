@@ -19,11 +19,10 @@ import {
 	shell,
 } from "electron";
 import type { MachineProgramsReport } from "../../packages/contract/src/machine-api.ts";
-import { namesOfThisComputer } from "../local/computer-names.ts";
+import { machineNameOfThisComputer } from "../machine/computer-names.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
-import { DatabaseInUseError } from "../server/database-in-use.ts";
 import { askServerUrl } from "./ask-server.ts";
 import { loadDesktopConfig } from "./config.ts";
 import {
@@ -41,7 +40,7 @@ import {
 import { desktopIdentity } from "./identity.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
-import { openDesktopData, storedChoice } from "./open-data.ts";
+import { openDesktopData } from "./open-data.ts";
 import {
 	cloudOrigin,
 	defaultCloudOrigin,
@@ -141,12 +140,8 @@ const interactiveProbeScript = `(() => new Promise((resolve) => {
 	requestAnimationFrame(check);
 }))()`;
 
-const describeStartFailure = (error: unknown) => {
-	if (error instanceof DatabaseInUseError) {
-		return `另一个 Pupa 正在使用 ${error.database}。先退出它，再打开这个应用。同一份数据同一时间只能有一个 Pupa 打开。`;
-	}
-	return error instanceof Error ? error.message : String(error);
-};
+const describeStartFailure = (error: unknown) =>
+	error instanceof Error ? error.message : String(error);
 
 const denyPermissions = (target: Electron.Session) => {
 	target.setPermissionRequestHandler((_contents, _permission, callback) => {
@@ -314,8 +309,7 @@ export type DesktopOptions = {
 	update?: DesktopUpdateOptions | false;
 };
 
-const choiceKey = (choice: OpenChoice) =>
-	choice.data === "server" ? `server\t${choice.serverUrl}` : choice.data;
+const choiceKey = (choice: OpenChoice) => `server\t${choice.serverUrl}`;
 
 const readExplicitTailnetHttpChoice = (
 	file: string,
@@ -363,8 +357,7 @@ const reportDesktopFailure = (
 		title,
 		detail: describeStartFailure(error),
 		error,
-		code:
-			error instanceof DatabaseInUseError ? "database_in_use" : "boot_failed",
+		code: "boot_failed",
 		appReady: app.isReady(),
 		dialog: {
 			showErrorBox: (t, content) => dialog.showErrorBox(t, content),
@@ -430,7 +423,7 @@ const startDesktop = async (
 		});
 	}
 	startupPerf.mark("shell_env_done");
-	const local = loadDesktopConfig(process.env, userData);
+	const desktopConfig = loadDesktopConfig(process.env, userData);
 	const choiceFile = join(userData, "data-choice.json");
 	const askAgainFile = join(userData, "ask-again");
 	const explicitTailnetHttp = readExplicitTailnetHttpChoice(choiceFile);
@@ -451,23 +444,21 @@ const startDesktop = async (
 		}
 	};
 	const saveChoice = (choice: OpenChoice) => {
-		const stored = storedChoice(choice, keptServerUrl);
 		if (
-			stored.serverUrl !== undefined &&
-			isTailnetHttpOrigin(stored.serverUrl) &&
-			tailnetHttpAllowedOrigins.has(stored.serverUrl)
+			isTailnetHttpOrigin(choice.serverUrl) &&
+			tailnetHttpAllowedOrigins.has(choice.serverUrl)
 		) {
 			writeFileSync(
 				choiceFile,
-				`${JSON.stringify({ ...stored, allowTailnetHttp: true })}\n`,
+				`${JSON.stringify({ ...choice, allowTailnetHttp: true })}\n`,
 			);
 			return;
 		}
-		rememberChoice(choiceFile, stored);
+		rememberChoice(choiceFile, choice);
 	};
 	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
-	const agents = runners(local.isolation, workspacesRoot);
-	const names = namesOfThisComputer();
+	const agents = runners(desktopConfig.isolation, workspacesRoot);
+	const machineName = machineNameOfThisComputer();
 	const probed = probe === undefined ? {} : { probe };
 	let keptServerUrl = remembered?.serverUrl;
 	let switching = false;
@@ -566,7 +557,6 @@ const startDesktop = async (
 	};
 
 	const noteUnencrypted = (choice: OpenChoice) => {
-		if (choice.data !== "server") return;
 		const parsed = parseServerUrl(choice.serverUrl, {
 			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
 		});
@@ -582,48 +572,14 @@ const startDesktop = async (
 	const open = (choice: OpenChoice) => {
 		const initial = !sessionReady;
 		if (initial) {
-			const nextMode = choice.data === "server" ? "server" : "this-computer";
-			startupPerf.setMode(nextMode);
-			desktopDiag.setMode(nextMode);
 			startupPerf.mark("open_data_start");
 		}
 		noteUnencrypted(choice);
-		const openedData =
-			choice.data === "server" &&
-			tailnetHttpAllowedOrigins.has(choice.serverUrl)
-				? (() => {
-						const parsed = parseServerUrl(choice.serverUrl, {
-							allowTailnetHttp: true,
-						});
-						if (!parsed.ok) return Promise.reject(new Error(parsed.message));
-						return Promise.resolve({
-							choice: { data: "server" as const, serverUrl: parsed.origin },
-							url: `${parsed.origin}/`,
-							close: async () => {},
-						});
-					})()
-				: openDesktopData(choice, {
-						startLocal: async () => {
-							const { startLocal } = await import("../local/start.ts");
-							const pupa = await startLocal({
-								dataDir: local.dataDir,
-								webDir: local.webDir,
-								port: local.port,
-								runners: agents,
-								...probed,
-								workspacesRoot,
-								...names,
-								log,
-							});
-							return { url: pupa.entryUrl, close: pupa.close };
-						},
-					});
+		const openedData = openDesktopData(choice, {
+			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
+		});
 		return openedData
 			.then(async (opened) => {
-				if (initial && choice.data === "this-computer") {
-					startupPerf.mark("start_local_done");
-				}
-				if (opened.choice.data !== "server") return opened;
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
 				const [
@@ -641,7 +597,7 @@ const startDesktop = async (
 				await installBundledUi(
 					session.fromPartition(partition),
 					origin,
-					local.webDir,
+					desktopConfig.webDir,
 				);
 				const attached = await serverSessionInPartition(partition, origin);
 				const followed = followRemoteSignIn({
@@ -654,7 +610,7 @@ const startDesktop = async (
 						return connectRemoteMachine({
 							serverUrl: origin,
 							cookie,
-							machineName: names.machineName,
+							machineName,
 							workspacesRoot,
 							bindingDir: join(
 								userData,
@@ -685,13 +641,10 @@ const startDesktop = async (
 			})
 			.catch((error: unknown) => {
 				log.error("desktop.start_failed", { data: choice.data, error });
-				desktopDiag.recordAlert(
-					"desktop.start_failed",
-					error instanceof DatabaseInUseError
-						? "database_in_use"
-						: "boot_failed",
-					{ data: choice.data, error },
-				);
+				desktopDiag.recordAlert("desktop.start_failed", "boot_failed", {
+					data: choice.data,
+					error,
+				});
 				throw error;
 			});
 	};
@@ -725,7 +678,6 @@ const startDesktop = async (
 	const startup = startupChoice(
 		remembered,
 		process.env,
-		existsSync(join(local.dataDir, "pupa.sqlite")),
 		existsSync(askAgainFile),
 	);
 	if (startup.kind === "ask-address") {
@@ -735,16 +687,14 @@ const startDesktop = async (
 				startup.current !== undefined &&
 				tailnetHttpAllowedOrigins.has(startup.current),
 		});
-		startupPerf.mark("choice_resolved");
-		if (origin !== undefined) {
-			recordConfirmedOrigin(origin);
-			keptServerUrl = origin;
+		if (origin === undefined) {
+			app.quit();
+			return;
 		}
-		running = await open(
-			origin === undefined
-				? { data: "this-computer" }
-				: { data: "server", serverUrl: origin },
-		);
+		startupPerf.mark("choice_resolved");
+		recordConfirmedOrigin(origin);
+		keptServerUrl = origin;
+		running = await open({ data: "server", serverUrl: origin });
 		clearAskAgain();
 		saveChoice(running.choice);
 	} else if (startup.kind === "ask-mode") {
@@ -771,29 +721,22 @@ const startDesktop = async (
 					tailnetCurrent !== undefined &&
 					tailnetHttpAllowedOrigins.has(tailnetCurrent),
 			});
-			startupPerf.mark("choice_resolved");
-			if (origin !== undefined) {
-				recordConfirmedOrigin(origin);
-				keptServerUrl = origin;
-				running = await open({
-					data: "server",
-					serverUrl: origin,
-				});
-				clearAskAgain();
-				saveChoice(running.choice);
-			} else {
-				running = await open({ data: "this-computer" });
-				writeFileSync(askAgainFile, "");
+			if (origin === undefined) {
+				app.quit();
+				return;
 			}
-		} else if (mode === "offline") {
 			startupPerf.mark("choice_resolved");
-			running = await open({ data: "this-computer" });
+			recordConfirmedOrigin(origin);
+			keptServerUrl = origin;
+			running = await open({
+				data: "server",
+				serverUrl: origin,
+			});
 			clearAskAgain();
 			saveChoice(running.choice);
 		} else {
-			startupPerf.mark("choice_resolved");
-			running = await open({ data: "this-computer" });
-			writeFileSync(askAgainFile, "");
+			app.quit();
+			return;
 		}
 	} else {
 		startupPerf.mark("choice_resolved");
@@ -803,26 +746,15 @@ const startDesktop = async (
 
 	const currentOrigin = () => new URL(running.url).origin;
 	activeOrigin = currentOrigin;
-	desktopDiag.setMode(
-		running.choice.data === "server" ? "server" : "this-computer",
-	);
 
 	const showMenu = () =>
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
-				current: running.choice.data,
 				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
 				reconnect: () => {
 					remoteFollow?.reconnect();
 				},
-				choose: (data) => {
-					if (data === "server") {
-						void useServer(false);
-						return;
-					}
-					void switchTo({ data: "this-computer" });
-				},
-				changeServer: () => void useServer(true),
+				changeServer: () => void useServer(),
 				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
 				...(updater === undefined
 					? {}
@@ -837,7 +769,7 @@ const startDesktop = async (
 		);
 	refreshMenu = () => showMenu();
 
-	// The other data starts first, so a failure leaves the current one open.
+	// The other server starts first, so a failure leaves the current one open.
 	const switchTo = async (choice: OpenChoice) => {
 		if (switching || choiceKey(choice) === choiceKey(running.choice)) {
 			showMenu();
@@ -848,10 +780,7 @@ const startDesktop = async (
 			const next = await open(choice);
 			const previous = running;
 			running = next;
-			desktopDiag.setMode(
-				next.choice.data === "server" ? "server" : "this-computer",
-			);
-			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
+			keptServerUrl = next.choice.serverUrl;
 			saveChoice(next.choice);
 			log.info("desktop.data_opened", { data: next.choice.data });
 			present();
@@ -864,15 +793,8 @@ const startDesktop = async (
 		}
 	};
 
-	const useServer = async (replace: boolean) => {
+	const useServer = async () => {
 		if (switching || asking) return;
-		if (!replace) {
-			await switchTo({
-				data: "server",
-				serverUrl: cloudOrigin(keptServerUrl),
-			});
-			return;
-		}
 		const current = cloudOrigin(keptServerUrl);
 		asking = true;
 		const origin = await askServerUrl(current, {

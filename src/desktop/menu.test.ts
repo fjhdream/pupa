@@ -5,7 +5,6 @@ import {
 	applicationMenuTemplate,
 	changeServerMenuId,
 	copyDiagnosticsMenuId,
-	dataMenuIds,
 	reconnectMenuId,
 	updateMenuId,
 	updateMenuItem,
@@ -85,9 +84,7 @@ test("renders update menu item across idle, checking, downloading, ready, and er
 
 test("places update item under Pupa submenu while preserving data menu items", () => {
 	const template = applicationMenuTemplate({
-		current: "this-computer",
 		reconnectNeeded: true,
-		choose: () => {},
 		changeServer: () => {},
 		reconnect: () => {},
 		update: {
@@ -106,10 +103,6 @@ test("places update item under Pupa submenu while preserving data menu items", (
 
 	const dataMenu = findSubmenu(template, "数据");
 	assert.equal(
-		dataMenu.find((item) => item.id === dataMenuIds["this-computer"])?.checked,
-		true,
-	);
-	assert.equal(
 		dataMenu.some((item) => item.id === changeServerMenuId),
 		true,
 	);
@@ -122,9 +115,7 @@ test("places update item under Pupa submenu while preserving data menu items", (
 test("places copy diagnostics item under Pupa submenu after update and invokes callback", () => {
 	let copied = 0;
 	const template = applicationMenuTemplate({
-		current: "this-computer",
 		reconnectNeeded: false,
-		choose: () => {},
 		changeServer: () => {},
 		reconnect: () => {},
 		update: {

@@ -11,9 +11,8 @@ export const roomBanner = (
 	connection: Connection,
 	stale: boolean,
 	offline: boolean,
-	local = false,
 ): string | null => {
-	if (offline && !local) return offlineBanner;
+	if (offline) return offlineBanner;
 	switch (connection) {
 		case "connecting":
 		case "live":

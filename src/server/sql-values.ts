@@ -1,7 +1,4 @@
 import { z } from "zod";
-export const SqlBoolean = z
-	.union([z.boolean(), z.literal(0), z.literal(1)])
-	.transform(Boolean);
 
 export const parseJson = (text: string): unknown => JSON.parse(text);
 

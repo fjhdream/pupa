@@ -1,5 +1,4 @@
 import type { MenuItemConstructorOptions } from "electron";
-import type { DataChoice } from "./data-choice.ts";
 import type { UpdaterState } from "./updater.ts";
 
 export type UpdateMenu = {
@@ -9,19 +8,12 @@ export type UpdateMenu = {
 };
 
 export type DataMenu = {
-	current: DataChoice;
 	reconnectNeeded: boolean;
-	choose(data: DataChoice): void;
 	changeServer(): void;
 	reconnect(): void;
 	update?: UpdateMenu;
 	copyDiagnostics?: () => void;
 };
-
-export const dataMenuIds = {
-	"this-computer": "data-this-computer",
-	server: "data-server",
-} satisfies Record<DataChoice, string>;
 
 export const changeServerMenuId = "data-server-change";
 
@@ -79,9 +71,7 @@ export const updateMenuItem = ({
 };
 
 export const applicationMenuTemplate = ({
-	current,
 	reconnectNeeded,
-	choose,
 	changeServer,
 	reconnect,
 	update,
@@ -110,21 +100,6 @@ export const applicationMenuTemplate = ({
 	{
 		label: "数据",
 		submenu: [
-			{
-				id: dataMenuIds["this-computer"],
-				type: "radio",
-				label: "只用这台电脑",
-				checked: current === "this-computer",
-				click: () => choose("this-computer"),
-			},
-			{
-				id: dataMenuIds.server,
-				type: "radio",
-				label: "连接到服务",
-				checked: current === "server",
-				click: () => choose("server"),
-			},
-			{ type: "separator" },
 			{
 				id: changeServerMenuId,
 				label: "更改服务地址",

@@ -24,7 +24,6 @@ import {
 import { executionWorkspace } from "../../../runtime/workspace.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { tempDir } from "../../testing.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
@@ -737,30 +736,7 @@ const runManifestPbt = async (store: Store, label: string, runs: number) => {
 	}
 };
 
-const withSqlite = async (name: string, fn: (s: Store) => Promise<void>) => {
-	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, `${name}.sqlite`));
-	try {
-		await fn(store);
-	} finally {
-		await store.close();
-		rmSync(dir, { recursive: true, force: true });
-	}
-};
-
-test("PBT: workspace sync & server run mutex, fencing, recovery (SQLite)", () =>
-	withSqlite("mutex", (s) =>
-		runMutexPbt(s, "workspace-sync.mutex.sqlite", 35),
-	));
-
-test("PBT: manifest CAS, recovery, artifact fencing & idempotency (SQLite)", () =>
-	withSqlite("manifest", (s) =>
-		runManifestPbt(s, "workspace-sync.manifest-artifacts.sqlite", 30),
-	));
-
-test("PBT: workspace sync mutex and manifest/artifact CAS (PostgreSQL)", async (ctx) => {
-	if (!process.env.PUPA_TEST_ADMIN_URL?.trim())
-		return ctx.skip("PUPA_TEST_ADMIN_URL not set");
+test("PBT: workspace sync mutex and manifest/artifact CAS (PostgreSQL)", async () => {
 	const store = await openPostgresStore(await createTestDatabase());
 	try {
 		await runMutexPbt(store, "workspace-sync.mutex.postgres", 15);

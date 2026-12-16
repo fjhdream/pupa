@@ -8,32 +8,27 @@ const defaults = { port: 8787, dataDir: "./data", webDir: "./dist/web" };
 const databaseUrl = "postgres://pupa:pupa@127.0.0.1:5432/pupa";
 
 test("uses the host's defaults when the environment sets nothing but the database", () => {
-	assert.deepEqual(
-		loadConfig({ DATABASE_URL: databaseUrl }, defaults, "shared"),
-		{
-			port: 8787,
-			dataDir: resolve("./data"),
-			webDir: resolve("./dist/web"),
-			mode: {
-				kind: "shared",
-				databaseUrl,
-				host: "127.0.0.1",
-				publicUrl: undefined,
-				orgSignup: false,
-			},
-			isolation: {
-				denyRead: [resolve("./data")],
-				allowRead: [],
-				allowDomains: [],
-				allowEnv: [],
-			},
+	assert.deepEqual(loadConfig({ DATABASE_URL: databaseUrl }, defaults), {
+		port: 8787,
+		dataDir: resolve("./data"),
+		webDir: resolve("./dist/web"),
+		mode: {
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+			orgSignup: false,
 		},
-	);
+		isolation: {
+			denyRead: [resolve("./data")],
+			allowRead: [],
+			allowDomains: [],
+			allowEnv: [],
+		},
+	});
 	assert.equal(
 		loadConfig(
 			{ DATABASE_URL: databaseUrl },
 			{ port: 0, dataDir: "/tmp/pupa-user-data/data", webDir: "/tmp/pupa-web" },
-			"shared",
 		).port,
 		0,
 	);
@@ -55,14 +50,12 @@ test("lets the environment override every default", () => {
 				PUPA_AGENT_ALLOW_ENV: "NPM_TOKEN",
 			},
 			{ port: 0, dataDir: "/tmp/pupa-user-data/data", webDir: "/tmp/pupa-web" },
-			"shared",
 		),
 		{
 			port: 4100,
 			dataDir: "/tmp/pupa-elsewhere",
 			webDir: "/srv/pupa-web",
 			mode: {
-				kind: "shared",
 				databaseUrl: "postgresql://pupa:secret@db.example.com:5432/pupa",
 				host: "0.0.0.0",
 				publicUrl: new URL("https://pupa.example.com"),
@@ -84,7 +77,6 @@ test("rejects an environment variable that runs code before the sandbox", () => 
 			loadConfig(
 				{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_ENV: "NODE_OPTIONS" },
 				defaults,
-				"shared",
 			),
 		{
 			name: "ConfigError",
@@ -96,53 +88,35 @@ test("rejects an environment variable that runs code before the sandbox", () => 
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_ENV: "LD_PRELOAD" },
 			defaults,
-			"shared",
 		),
 	);
 	assert.throws(() =>
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_ENV: "DATABASE_URL" },
 			defaults,
-			"shared",
 		),
 	);
 });
 
 test("rejects a port the environment sets out of range", () => {
 	assert.throws(() =>
-		loadConfig(
-			{ DATABASE_URL: databaseUrl, PORT: "70000" },
-			defaults,
-			"shared",
-		),
+		loadConfig({ DATABASE_URL: databaseUrl, PORT: "70000" }, defaults),
 	);
 	assert.throws(() =>
-		loadConfig({ DATABASE_URL: databaseUrl, PORT: "http" }, defaults, "shared"),
+		loadConfig({ DATABASE_URL: databaseUrl, PORT: "http" }, defaults),
 	);
 });
 
 test("rejects a missing or non-postgres DATABASE_URL", () => {
-	const missing = {
+	const invalid = {
 		name: "ConfigError",
-		message:
-			"DATABASE_URL must be a postgres:// or postgresql:// URL. Without one, pnpm local runs Pupa on this computer alone.",
+		message: "DATABASE_URL must be a postgres:// or postgresql:// URL.",
 	};
-	assert.throws(() => loadConfig({}, defaults, "shared"), missing);
+	assert.throws(() => loadConfig({}, defaults), invalid);
+	assert.throws(() => loadConfig({ DATABASE_URL: "" }, defaults), invalid);
 	assert.throws(
-		() => loadConfig({ DATABASE_URL: "" }, defaults, "shared"),
-		missing,
-	);
-	assert.throws(
-		() =>
-			loadConfig(
-				{ DATABASE_URL: "mysql://localhost/pupa" },
-				defaults,
-				"shared",
-			),
-		{
-			name: "ConfigError",
-			message: "DATABASE_URL must be a postgres:// or postgresql:// URL.",
-		},
+		() => loadConfig({ DATABASE_URL: "mysql://localhost/pupa" }, defaults),
+		invalid,
 	);
 });
 
@@ -151,26 +125,19 @@ test("rejects a public URL that is not http or https, and a relative path to rea
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_PUBLIC_URL: "ftp://pupa.example.com" },
 			defaults,
-			"shared",
 		),
 	);
 	assert.throws(() =>
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_AGENT_ALLOW_READ: "relative/dir" },
 			defaults,
-			"shared",
 		),
 	);
 });
 
 test("says which variable it rejects and what that variable must be", () => {
 	assert.throws(
-		() =>
-			loadConfig(
-				{ DATABASE_URL: databaseUrl, PORT: "http" },
-				defaults,
-				"shared",
-			),
+		() => loadConfig({ DATABASE_URL: databaseUrl, PORT: "http" }, defaults),
 		{
 			name: "ConfigError",
 			message: "PORT must be a whole number from 1 to 65535.",
@@ -185,7 +152,6 @@ test("says which variable it rejects and what that variable must be", () => {
 					PUPA_AGENT_ALLOW_ENV: "NOT-A-NAME",
 				},
 				defaults,
-				"shared",
 			),
 		{
 			name: "ConfigError",
@@ -195,112 +161,20 @@ test("says which variable it rejects and what that variable must be", () => {
 	);
 });
 
-test("local mode needs no database URL and keeps its data in the data folder", () => {
-	assert.deepEqual(loadConfig({}, defaults, "local"), {
-		port: 8787,
-		dataDir: resolve("./data"),
-		webDir: resolve("./dist/web"),
-		mode: { kind: "local" },
-		isolation: {
-			denyRead: [resolve("./data")],
-			allowRead: [],
-			allowDomains: [],
-			allowEnv: [],
-		},
-	});
-	for (const env of [
-		{ DATABASE_URL: "", PUPA_PUBLIC_URL: " " },
-		{ PUPA_HOST: "localhost" },
-		{ PUPA_HOST: "127.0.0.1" },
-		{ PUPA_HOST: "::1" },
-	]) {
-		assert.deepEqual(loadConfig(env, defaults, "local").mode, {
-			kind: "local",
-		});
-	}
-});
-
-test("local mode refuses a database, a public URL and a host other computers reach", () => {
-	assert.throws(
-		() => loadConfig({ DATABASE_URL: databaseUrl }, defaults, "local"),
-		{
-			name: "ConfigError",
-			message:
-				"DATABASE_URL must be unset, because local mode keeps its own database on this computer.",
-		},
-	);
-	assert.throws(
-		() =>
-			loadConfig(
-				{ PUPA_PUBLIC_URL: "https://pupa.example.com" },
-				defaults,
-				"local",
-			),
-		{
-			name: "ConfigError",
-			message:
-				"PUPA_PUBLIC_URL must be unset, because local mode serves only this computer.",
-		},
-	);
-	for (const PUPA_HOST of ["0.0.0.0", "192.168.1.20", "pupa.example.com"]) {
-		assert.throws(() => loadConfig({ PUPA_HOST }, defaults, "local"), {
-			name: "ConfigError",
-			message:
-				"PUPA_HOST must be unset or a loopback address such as 127.0.0.1, because local mode serves only this computer.",
-		});
-	}
-	assert.throws(() => loadConfig({ PUPA_ROLE: "control" }, defaults, "local"), {
-		name: "ConfigError",
-		message:
-			"PUPA_ROLE must be unset, because local mode runs in a single process.",
-	});
-	assert.throws(
-		() => loadConfig({ PUPA_ORG_SIGNUP: "open" }, defaults, "local"),
-		{
-			name: "ConfigError",
-			message:
-				"PUPA_ORG_SIGNUP must be unset, because local mode serves one person.",
-		},
-	);
-	assert.throws(
-		() =>
-			loadConfig(
-				{ PUPA_S3_ENDPOINT: "http://127.0.0.1:9000" },
-				defaults,
-				"local",
-			),
-		{
-			name: "ConfigError",
-			message:
-				"PUPA_S3_ENDPOINT must be unset, because local mode stores files in its data folder.",
-		},
-	);
-});
-
-test("shared mode parses PUPA_ROLE and S3 object store settings and rejects partial S3 config", () => {
+test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 config", () => {
 	assert.equal(
-		loadConfig(
-			{ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" },
-			defaults,
-			"shared",
-		).mode.role,
+		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" }, defaults)
+			.mode.role,
 		"control",
 	);
 	assert.equal(
-		loadConfig(
-			{ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" },
-			defaults,
-			"shared",
-		).mode.role,
+		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" }, defaults)
+			.mode.role,
 		"worker",
 	);
 	assert.throws(
 		() =>
-			loadConfig(
-				{ DATABASE_URL: databaseUrl, PUPA_ROLE: "gateway" },
-				defaults,
-				"shared",
-			),
+			loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "gateway" }, defaults),
 		{
 			name: "ConfigError",
 			message: "PUPA_ROLE must be all, control, or worker.",
@@ -311,7 +185,6 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 			loadConfig(
 				{ DATABASE_URL: databaseUrl, PUPA_ORG_SIGNUP: "yes" },
 				defaults,
-				"shared",
 			),
 		{
 			name: "ConfigError",
@@ -331,7 +204,6 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 				PUPA_S3_SECRET_ACCESS_KEY: "sk",
 			},
 			defaults,
-			"shared",
 		).mode.s3,
 		{
 			endpoint: "http://s3.internal:9000",
@@ -348,7 +220,6 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 			loadConfig(
 				{ DATABASE_URL: databaseUrl, PUPA_S3_BUCKET: "pupa-blobs" },
 				defaults,
-				"shared",
 			),
 		{
 			name: "ConfigError",
@@ -358,12 +229,11 @@ test("shared mode parses PUPA_ROLE and S3 object store settings and rejects part
 	);
 });
 
-test("supports orthogonal Tailscale overlay config in both shared and local modes", () => {
+test("supports orthogonal Tailscale overlay config", () => {
 	assert.equal(
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "off" },
 			defaults,
-			"shared",
 		).mode.tailscale,
 		undefined,
 	);
@@ -371,7 +241,6 @@ test("supports orthogonal Tailscale overlay config in both shared and local mode
 		loadConfig(
 			{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "serve" },
 			defaults,
-			"shared",
 		).mode.tailscale,
 		{ mode: "serve", httpsPort: 443 },
 	);
@@ -383,30 +252,18 @@ test("supports orthogonal Tailscale overlay config in both shared and local mode
 				PUPA_TAILSCALE_HTTPS_PORT: "8443",
 			},
 			defaults,
-			"shared",
 		).mode.tailscale,
 		{ mode: "serve", httpsPort: 8443 },
 	);
 	assert.deepEqual(
 		loadConfig(
 			{
-				PUPA_TAILSCALE_MODE: "serve",
-				PUPA_TAILSCALE_HTTPS_PORT: "8443",
-			},
-			defaults,
-			"local",
-		).mode.tailscale,
-		{ mode: "serve", httpsPort: 8443 },
-	);
-	assert.deepEqual(
-		loadConfig(
-			{
+				DATABASE_URL: databaseUrl,
 				PUPA_TAILSCALE_MODE: "direct",
 				PUPA_TAILSCALE_ALLOW_HTTP: "1",
 				PUPA_TAILSCALE_PREFER_IPV6: "true",
 			},
 			defaults,
-			"local",
 		).mode.tailscale,
 		{ mode: "direct", allowTailnetHttp: true, preferIpv6: true },
 	);
@@ -415,7 +272,6 @@ test("supports orthogonal Tailscale overlay config in both shared and local mode
 			loadConfig(
 				{ DATABASE_URL: databaseUrl, PUPA_TAILSCALE_MODE: "funnel" },
 				defaults,
-				"shared",
 			),
 		{
 			name: "ConfigError",
@@ -432,7 +288,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 				PUPA_PUBLIC_URL: "https://pupa.tail1234.ts.net",
 			},
 			defaults,
-			"shared",
 		).mode.publicUrl?.href,
 		"https://pupa.tail1234.ts.net/",
 	);
@@ -443,7 +298,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 				PUPA_PUBLIC_URL: "http://pupa.example.com",
 			},
 			defaults,
-			"shared",
 		).mode.publicUrl?.href,
 		"http://pupa.example.com/",
 	);
@@ -457,7 +311,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 				loadConfig(
 					{ DATABASE_URL: databaseUrl, PUPA_PUBLIC_URL: tailnetHttp },
 					defaults,
-					"shared",
 				),
 			{ name: "ConfigError" },
 		);
@@ -469,7 +322,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 					PUPA_TAILSCALE_ALLOW_HTTP: "1",
 				},
 				defaults,
-				"shared",
 			).mode.publicUrl?.href,
 			new URL(tailnetHttp).href,
 		);
@@ -487,7 +339,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 						PUPA_TAILSCALE_ALLOW_HTTP: "1",
 					},
 					defaults,
-					"shared",
 				),
 			{ name: "ConfigError" },
 		);
@@ -504,7 +355,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 			loadConfig(
 				{ ...baseS3, PUPA_S3_PUBLIC_ENDPOINT: "http://100.64.0.2:9000" },
 				defaults,
-				"shared",
 			),
 		{ name: "ConfigError" },
 	);
@@ -516,7 +366,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 				PUPA_TAILSCALE_ALLOW_HTTP: "1",
 			},
 			defaults,
-			"shared",
 		).mode.s3?.publicEndpoint,
 		"http://100.64.0.2:9000",
 	);
@@ -527,7 +376,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 				PUPA_S3_PUBLIC_ENDPOINT: "https://s3.tail1234.ts.net",
 			},
 			defaults,
-			"shared",
 		).mode.s3?.publicEndpoint,
 		"https://s3.tail1234.ts.net",
 	);
@@ -540,7 +388,6 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 					PUPA_TAILSCALE_ALLOW_HTTP: "1",
 				},
 				defaults,
-				"shared",
 			),
 		{ name: "ConfigError" },
 	);

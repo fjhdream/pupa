@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import {
-	ImageId,
-	MemberId,
-	MessageId,
-	newId,
-} from "../../../../packages/contract/src/ids.ts";
+import { ImageId, newId } from "../../../../packages/contract/src/ids.ts";
 import {
 	ImageMediaType,
 	imageLimits,
@@ -32,6 +27,7 @@ import {
 	collect,
 	createDelivery,
 	createMachine,
+	expectError,
 	readEvents,
 	setUpAdmin,
 	startPupa,
@@ -44,7 +40,7 @@ const png = Buffer.from(
 	"base64",
 );
 
-// Exact MessageImage schema shipped by web 2.3 and machine 2.1 (.strict() with
+// Exact MessageImage schema shipped by machine 2.1 (.strict() with
 // only id, name, mediaType, bytes).
 const legacyStrictMessageImage = z
 	.object({
@@ -55,23 +51,7 @@ const legacyStrictMessageImage = z
 	})
 	.strict();
 
-// Exact Message schema shipped by web 2.3 (image-only mediaType + non-empty body/images refine).
-const legacyStrictMessage = z
-	.object({
-		id: MessageId,
-		authorId: MemberId,
-		body: z.string(),
-		mentions: z.array(MemberId),
-		images: z
-			.array(legacyStrictMessageImage)
-			.max(imageLimits.maxCount)
-			.optional(),
-	})
-	.refine(
-		(message) => message.body.length > 0 || (message.images?.length ?? 0) > 0,
-	);
-
-test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.1 while machine 2.2 receives imageHashes", async (t) => {
+test("MessageImage wire shape stays strict-compatible for machine 2.1 while machine 2.2 receives imageHashes", async (t) => {
 	const pupa = await startPupa({ dataDir: tempDir() });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
@@ -101,14 +81,14 @@ test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.
 		201,
 	);
 
-	// web 2.3 client uploads an ordinary PNG image; response must satisfy .strict()
+	// Current web client uploads an ordinary PNG image; response must satisfy .strict()
 	const uploadedPngRes = await pupa.app.request(
 		paths.uploadImage(delivery.id),
 		{
 			method: "POST",
 			headers: {
 				cookie: ana.client.cookie ?? "",
-				[contractHeader]: "2.3.0",
+				[contractHeader]: contractVersion.web,
 				"content-type": "image/png",
 				[imageNameHeader]: encodeURIComponent("legacy-client.png"),
 			},
@@ -249,7 +229,7 @@ test("MessageImage wire shape stays strict-compatible for web 2.3 and machine 2.
 	assert.match(newJob.prompt, /earlier\.pdf.*-> inbox\/chat-assets\//);
 });
 
-test("web 2.3 SSE events and messagePage project non-image attachments without dropping messages", async (t) => {
+test("web v3 SSE events and messagePage deliver native multimodal attachments while web v2 is rejected", async (t) => {
 	const pupa = await startPupa({ dataDir: tempDir() });
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
@@ -291,7 +271,6 @@ test("web 2.3 SSE events and messagePage project non-image attachments without d
 	);
 	const photo = await uploadFile("diagram.png", "image/png", png);
 
-	// 1) PDF + text, 2) PDF-only (empty body) before opening legacy SSE stream
 	assert.equal(
 		(
 			await ana.client.post(paths.messages(delivery.id), {
@@ -311,14 +290,33 @@ test("web 2.3 SSE events and messagePage project non-image attachments without d
 		201,
 	);
 
-	// Open legacy web 2.3 SSE stream (using ?contract=2.3.0 just like EventSource)
-	const legacyStream = await pupa.app.request(
-		`${paths.events(delivery.id)}?after=0&${contractQuery}=2.3.0`,
+	// Pre-v3 web clients are rejected with 426 client_outdated on both SSE and messagePage
+	await expectError(
+		await pupa.app.request(
+			`${paths.events(delivery.id)}?after=0&${contractQuery}=2.3.0`,
+			{ headers: { cookie: ana.client.cookie ?? "" } },
+		),
+		426,
+		"client_outdated",
+	);
+	await expectError(
+		await pupa.app.request(`${paths.messagePage(delivery.id)}?after=0`, {
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: "2.3.0",
+			},
+		}),
+		426,
+		"client_outdated",
+	);
+
+	// Current web v3 SSE stream receives full native multimodal attachments
+	const currentStream = await pupa.app.request(
+		`${paths.events(delivery.id)}?after=0&${contractQuery}=${contractVersion.web}`,
 		{ headers: { cookie: ana.client.cookie ?? "" } },
 	);
-	assert.equal(legacyStream.status, 200);
+	assert.equal(currentStream.status, 200);
 
-	// 3) Live push while legacy web 2.3 SSE is connected: mixed PNG + PDF
 	assert.equal(
 		(
 			await ana.client.post(paths.messages(delivery.id), {
@@ -330,48 +328,21 @@ test("web 2.3 SSE events and messagePage project non-image attachments without d
 	);
 
 	const sseEvents = await collect(
-		legacyStream,
+		currentStream,
 		(list) => list.filter((ev) => ev.kind === "message.posted").length >= 3,
 	);
 	const ssePosted = sseEvents.flatMap((ev) =>
-		ev.kind === "message.posted" ? [legacyStrictMessage.parse(ev.message)] : [],
+		ev.kind === "message.posted" ? [ev.message] : [],
 	);
 	assert.equal(ssePosted.length, 3);
-	assert.match(ssePosted[0]?.body ?? "", /请审这份合同/);
-	assert.match(ssePosted[0]?.body ?? "", /contract\.pdf/);
-	assert.equal(ssePosted[0]?.images, undefined);
-	assert.match(ssePosted[1]?.body ?? "", /only-file\.pdf/);
-	assert.equal(ssePosted[1]?.images, undefined);
-	assert.match(ssePosted[2]?.body ?? "", /图文混合消息/);
-	assert.match(ssePosted[2]?.body ?? "", /mixed\.pdf/);
-	assert.equal(ssePosted[2]?.images?.length, 1);
+	assert.equal(ssePosted[0]?.images?.[0]?.mediaType, "application/pdf");
+	assert.equal(ssePosted[1]?.body, "");
+	assert.equal(ssePosted[1]?.images?.[0]?.id, pdf2.id);
+	assert.equal(ssePosted[2]?.images?.length, 2);
 	assert.equal(ssePosted[2]?.images?.[0]?.id, photo.id);
+	assert.equal(ssePosted[2]?.images?.[1]?.id, pdf3.id);
 
-	// Paginated messagePage for web 2.3 must also validate under legacyStrictMessage
-	const legacyPageRes = await pupa.app.request(
-		`${paths.messagePage(delivery.id)}?after=0`,
-		{
-			headers: {
-				cookie: ana.client.cookie ?? "",
-				[contractHeader]: "2.3.0",
-			},
-		},
-	);
-	assert.equal(legacyPageRes.status, 200);
-	const legacyPage = z
-		.object({
-			messages: z.array(
-				z.object({
-					seq: z.number().int().positive(),
-					message: legacyStrictMessage,
-				}),
-			),
-		})
-		.parse(await legacyPageRes.json());
-	assert.equal(legacyPage.messages.length, 3);
-	assert.equal(legacyPage.messages[2]?.message.images?.length, 1);
-
-	// Current web 2.4 client still receives full native multimodal attachments unchanged
+	// Current web v3 messagePage receives full native multimodal attachments unchanged
 	const currentPageRes = await pupa.app.request(
 		`${paths.messagePage(delivery.id)}?after=0`,
 		{

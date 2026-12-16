@@ -3,7 +3,6 @@ type Vars = {
 	mRevoked: boolean;
 	mConn: number;
 	mProg: string;
-	mIntentional: boolean;
 	mGraceActive: boolean;
 	outboxState: string;
 	rStatus: string;
@@ -44,11 +43,9 @@ export const state = (v: Vars) => {
 	const conn = v.mRevoked
 		? "revoked"
 		: v.mConn === 0
-			? v.mIntentional
-				? "stopped"
-				: v.mGraceActive
-					? "offline in grace"
-					: "offline"
+			? v.mGraceActive
+				? "offline in grace"
+				: "offline"
 			: v.mProg === "ready"
 				? `conn ${v.mConn} ready`
 				: v.mProg === "not_ready"
@@ -56,8 +53,6 @@ export const state = (v: Vars) => {
 					: `conn ${v.mConn} checking`;
 
 	switch (v.violation) {
-		case "stop_resurrect":
-			return `Stopped machine resurrected (${mode}, ${conn})`;
 		case "stale_disconnect":
 			return `Stale disconnect overwrote or killed live run (${mode}, ${conn})`;
 		case "claimed_resent":
@@ -195,8 +190,6 @@ export const step = (action: string, _from: Vars, to: Vars) => {
 			return "user presses stop";
 		case "CancelRunSettle":
 			return "cancel settles run as cancelled";
-		case "StopLocalMachine":
-			return "owner stops local machine";
 		case "RevokeMachine":
 			return "owner revokes machine";
 		case "Done":

@@ -1,11 +1,6 @@
-import type { Context, Hono } from "hono";
+import type { Hono } from "hono";
 import { z } from "zod";
 import type { TimelineEvent } from "../../../../../packages/contract/src/events.ts";
-import {
-	contractHeader,
-	contractQuery,
-	versionOf,
-} from "../../../../../packages/contract/src/version.ts";
 import {
 	type MessagePage,
 	type MessageReference,
@@ -25,10 +20,6 @@ import {
 } from "../../../http.ts";
 import { timeSpan, timeSync } from "../../../timing.ts";
 import type { Sessions } from "../../accounts/index.ts";
-import {
-	projectMessageForLegacyWeb,
-	supportsWebMultimodal,
-} from "../../images/index.ts";
 import type { RoomsStore } from "../store.ts";
 import type { ReadSeat } from "./deliveries.ts";
 
@@ -39,17 +30,7 @@ const maxStreams = 2000;
 const maxPrefixes = 4;
 const maxPrefixBytes = 512 * 1024;
 
-const clientSupportsMultimodal = (c: Context): boolean =>
-	supportsWebMultimodal(
-		versionOf(c.req.header(contractHeader) ?? c.req.query(contractQuery)),
-	);
-
-const frame = (
-	event: TimelineEvent,
-	through = 0,
-	pageSteps = false,
-	multimodal = true,
-): Frame => {
+const frame = (event: TimelineEvent, through = 0, pageSteps = false): Frame => {
 	const { deliveryId, seq, at } = event;
 	let data: TimelineEvent | MessageReference | StepReference = event;
 	if (seq <= through && event.kind === "message.posted") {
@@ -61,9 +42,6 @@ const frame = (
 			id: event.message.id,
 			authorId: event.message.authorId,
 		};
-	} else if (!multimodal && event.kind === "message.posted") {
-		const message = projectMessageForLegacyWeb(event.message);
-		if (message !== event.message) data = { ...event, message };
 	} else if (seq <= through && pageSteps && event.kind === "run.progress") {
 		const { step } = event;
 		if (step.kind === "note" && step.text.length > 512) {
@@ -138,10 +116,7 @@ export const historyRoutes = (
 	};
 
 	const pageOf = (
-		select: (
-			events: TimelineEvent[],
-			multimodal: boolean,
-		) => MessagePage | StepPage,
+		select: (events: TimelineEvent[]) => MessagePage | StepPage,
 	) =>
 		readSeated(async (c, { delivery }) => {
 			const after = Cursor.safeParse(c.req.query("after"));
@@ -160,24 +135,16 @@ export const historyRoutes = (
 			return c.json(
 				select(
 					page.filter((event) => event.seq <= after.data + messagePageSize),
-					clientSupportsMultimodal(c),
 				),
 			);
 		});
 	mount(
 		app,
 		webApi.messagePage,
-		pageOf((events, multimodal) => ({
+		pageOf((events) => ({
 			messages: events.flatMap((event) =>
 				event.kind === "message.posted"
-					? [
-							{
-								seq: event.seq,
-								message: multimodal
-									? event.message
-									: projectMessageForLegacyWeb(event.message),
-							},
-						]
+					? [{ seq: event.seq, message: event.message }]
 					: [],
 			),
 		})),
@@ -227,17 +194,16 @@ export const historyRoutes = (
 				c,
 				{ closing, heartbeatMs, alive: stillSeated, release },
 				async ({ push, abort }) => {
-					const multimodal = clientSupportsMultimodal(c);
 					const paged = c.req.query("history") === "paged";
 					const pageSteps = paged && c.req.query("steps") === "paged";
-					const reusable = multimodal && pageSteps && cursor === 0;
+					const reusable = pageSteps && cursor === 0;
 					// Snapshot the same prefix for replay and the subscription cursor.
 					const cached = reusable
 						? prefixes.get(delivery.id)?.pages.slice()
 						: undefined;
 					const start = cached ? cached.length * messagePageSize : cursor;
 					const sub = eventStream.subscribe(delivery.id, start, (event) =>
-						push(frame(event, 0, false, multimodal)),
+						push(frame(event, 0, false)),
 					);
 					const unwatch = sessions.watch(session, abort);
 					const detach = () => {
@@ -250,7 +216,7 @@ export const historyRoutes = (
 						const nextPage = async () => (await sub.replay.next()).value ?? [];
 						const encode = (page: TimelineEvent[]) => {
 							const frames = page.map((event) =>
-								frame(event, through, pageSteps, multimodal),
+								frame(event, through, pageSteps),
 							);
 							if (reusable) remember(page, frames, through);
 							return frames;

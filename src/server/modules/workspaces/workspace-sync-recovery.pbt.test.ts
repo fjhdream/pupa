@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import fc from "fast-check";
 import pg from "pg";
@@ -16,9 +13,7 @@ import {
 } from "../../../../packages/contract/src/web-api.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
-import { tempDir } from "../../testing.ts";
 
 const t0 = Date.parse("2026-12-09T00:00:00.000Z");
 const ttl = 30_000;
@@ -224,54 +219,7 @@ const arbDupPlans: fc.Arbitrary<RowPlan[]> = fc
 		})),
 	);
 
-test("PBT: pre-existing duplicate running server syncs fence and drain without deadlock (SQLite)", async () => {
-	const dir = tempDir();
-	const dbPath = join(dir, "dup-recovery.sqlite");
-	const harness: Harness = {
-		store: await openSqliteStore(dbPath),
-		corruptRunning: async (rows) => {
-			await harness.store.close();
-			const raw = new DatabaseSync(dbPath);
-			const stmt = raw.prepare(
-				"UPDATE workspace_syncs SET status='running', claim_owner='old-a', claim_epoch=1, updated_at=? WHERE id=?",
-			);
-			for (const r of rows) stmt.run(r.updatedAt, r.id);
-			raw.close();
-			return openSqliteStore(dbPath);
-		},
-	};
-	try {
-		await fc.assert(
-			fc.asyncProperty(arbDupPlans, (plans) =>
-				verifyDuplicateRecovery(harness, plans),
-			),
-			pbtOptions<[RowPlan[]]>("workspace-sync.dup-recovery.sqlite", {
-				runs: 25,
-				examples: [
-					[
-						[
-							{ direction: "pull", stale: true },
-							{ direction: "push", stale: true },
-						],
-					],
-					[
-						[
-							{ direction: "pull", stale: false },
-							{ direction: "push", stale: true },
-						],
-					],
-				],
-			}),
-		);
-	} finally {
-		await harness.store.close();
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test("PBT: pre-existing duplicate running server syncs fence and drain without deadlock (PostgreSQL)", async (ctx) => {
-	if (!process.env.PUPA_TEST_ADMIN_URL?.trim())
-		return ctx.skip("PUPA_TEST_ADMIN_URL not set");
+test("PBT: pre-existing duplicate running server syncs fence and drain without deadlock (PostgreSQL)", async () => {
 	const url = await createTestDatabase();
 	const pool = new pg.Pool({ connectionString: url });
 	const harness: Harness = {

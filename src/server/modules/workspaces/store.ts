@@ -210,70 +210,54 @@ export const workspacesStoreOver = ({
 		}
 		return inserted;
 	},
-	claimPendingWorkspaceSyncs: (machineId, updatedAt, staleBeforeIso) => {
-		const claim = async () => {
-			const candidateIds =
-				staleBeforeIso === undefined
-					? await many(
-							`SELECT id FROM workspace_syncs
-							WHERE machine_id = $1 AND status = 'pending'
-							ORDER BY created_at ASC, id ASC`,
-							[machineId],
-							(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
-						)
-					: await many(
-							`SELECT id FROM workspace_syncs
-							WHERE machine_id = $1
-								AND (status = 'pending' OR (status = 'running' AND updated_at <= $2))
-							ORDER BY created_at ASC, id ASC`,
-							[machineId, staleBeforeIso],
-							(row) => z.object({ id: WorkspaceSyncId }).parse(row).id,
-						);
-			const claimed: WorkspaceSyncRecord[] = [];
-			for (const id of candidateIds) {
-				const row =
-					staleBeforeIso === undefined
-						? await one(
-								`UPDATE workspace_syncs
-								SET status = 'running', updated_at = $2
-								WHERE id = $1 AND machine_id = $3 AND status = 'pending'
-								RETURNING ${workspaceSyncColumns}`,
-								[id, updatedAt, machineId],
-								(item) => WorkspaceSyncRow.parse(item),
-							)
-						: await one(
-								`UPDATE workspace_syncs
-								SET status = 'running', updated_at = $2
-								WHERE id = $1 AND machine_id = $3
-									AND (status = 'pending' OR (status = 'running' AND updated_at <= $4))
-								RETURNING ${workspaceSyncColumns}`,
-								[id, updatedAt, machineId, staleBeforeIso],
-								(item) => WorkspaceSyncRow.parse(item),
-							);
-				if (row !== undefined) claimed.push(row);
-			}
-			return claimed;
-		};
-		return inTransaction() ? claim() : transaction("machines", claim);
+	claimPendingWorkspaceSyncs: async (machineId, updatedAt, staleBeforeIso) => {
+		const returning = workspaceSyncColumns
+			.split(", ")
+			.map((column) => `ws.${column}`)
+			.join(", ");
+		const claimed = await many(
+			`WITH picked AS (
+				SELECT id FROM workspace_syncs
+				WHERE machine_id = $1
+					AND (
+						status = 'pending'
+						OR ($3::text IS NOT NULL AND status = 'running' AND updated_at <= $3)
+					)
+				ORDER BY created_at ASC, id ASC
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE workspace_syncs AS ws
+			SET status = 'running', updated_at = $2
+			FROM picked
+			WHERE ws.id = picked.id
+			RETURNING ${returning}`,
+			[machineId, updatedAt, staleBeforeIso ?? null],
+			(item) => WorkspaceSyncRow.parse(item),
+		);
+		claimed.sort((a, b) =>
+			a.createdAt < b.createdAt
+				? -1
+				: a.createdAt > b.createdAt
+					? 1
+					: a.id < b.id
+						? -1
+						: a.id > b.id
+							? 1
+							: 0,
+		);
+		return claimed;
 	},
-	releaseWorkspaceSyncs: (machineId, syncIds, updatedAt) => {
-		if (syncIds.length === 0) return Promise.resolve(0);
-		const release = async () => {
-			let released = 0;
-			for (const syncId of syncIds) {
-				const row = await one(
-					`UPDATE workspace_syncs
-					SET status = 'pending', updated_at = $3
-					WHERE id = $1 AND machine_id = $2 AND status = 'running'
-					RETURNING id`,
-					[syncId, machineId, updatedAt],
-					(item) => z.object({ id: WorkspaceSyncId }).parse(item),
-				);
-				if (row !== undefined) released += 1;
-			}
-			return released;
-		};
-		return inTransaction() ? release() : transaction("machines", release);
+	releaseWorkspaceSyncs: async (machineId, syncIds, updatedAt) => {
+		if (syncIds.length === 0) return 0;
+		const rows = await many(
+			`UPDATE workspace_syncs
+			SET status = 'pending', updated_at = $3
+			WHERE id = ANY($1::text[]) AND machine_id = $2 AND status = 'running'
+			RETURNING id`,
+			[syncIds, machineId, updatedAt],
+			(item) => z.object({ id: WorkspaceSyncId }).parse(item),
+		);
+		return rows.length;
 	},
 	requeueRunningWorkspaceSyncs: async (machineId, updatedAt) => {
 		const rows = await many(
@@ -309,10 +293,9 @@ export const workspacesStoreOver = ({
 			// workspaces -> workspace_syncs -> durable_runs) so inline HTTP
 			// server syncs serialize atomically with worker run & sync claims.
 			const locked = await one(
-				`UPDATE workspaces
-				SET updated_at = updated_at
+				`SELECT id FROM workspaces
 				WHERE id = $1 AND delivery_id = $2 AND host_kind = 'server'
-				RETURNING id`,
+				FOR UPDATE`,
 				[workspaceId, deliveryId],
 				(row) => z.object({ id: WorkspaceId }).parse(row).id,
 			);
@@ -429,11 +412,11 @@ export const workspacesStoreOver = ({
 				// Lock the workspace row first (global lock order:
 				// workspaces -> workspace_syncs -> durable_runs) so concurrent
 				// server sync claims and server run claims serialize atomically
-				// across workers in both PostgreSQL READ COMMITTED and SQLite.
+				// across workers under PostgreSQL READ COMMITTED.
 				await query(
-					`UPDATE workspaces
-					SET updated_at = updated_at
-					WHERE id = $1`,
+					`SELECT 1 FROM workspaces
+					WHERE id = $1
+					FOR UPDATE`,
 					[workspaceId],
 				);
 				if (staleBeforeIso !== undefined) {

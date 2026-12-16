@@ -52,7 +52,7 @@ import {
 } from "../../../runtime/workspace.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import { defaultOrgId } from "../../store.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import {
 	addAgent,
@@ -621,7 +621,6 @@ test("split control/worker deployment dispatches server workspace syncs to the w
 		databaseUrl,
 		dataDir: controlDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -631,7 +630,6 @@ test("split control/worker deployment dispatches server workspace syncs to the w
 		databaseUrl,
 		dataDir: workerDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -873,7 +871,7 @@ test("interrupted machine workspace syncs are recovered on reconnect and after s
 
 test("publishOutboxAndPushServerWorkspace refuses truncated scans and uninitialized cold workers without wiping remote manifest", async (t) => {
 	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, "pupa.db"));
+	const store = await openPostgresStore(await createTestDatabase());
 	t.after(() => store.close());
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
 	t.after(() => objectStore.close());
@@ -1151,7 +1149,7 @@ test("server manual pull during an active run queues behind the run and stages 2
 
 test("publishRoomArtifact rolls back metadata and object on append failure, and server outbox publisher preserves modified files", async (t) => {
 	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, "pupa.db"));
+	const store = await openPostgresStore(await createTestDatabase());
 	t.after(() => store.close());
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
 	t.after(() => objectStore.close());
@@ -1613,7 +1611,7 @@ test("machine artifact publication fences stale epochs/cancelled runs and handle
 
 test("server workspace sync renews long-running claims, fences stale workers, and deduplicates outbox artifacts across reclaims", async (t) => {
 	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	t.after(() => store.close());
 	const baseObjectStore = createDirectoryObjectStore({ dataDir: dir });
 
@@ -1881,7 +1879,7 @@ test("server workspace push and pull preserve executable bits across fresh worke
 		return;
 	}
 	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	t.after(() => store.close());
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
 
@@ -2103,7 +2101,7 @@ test("server workspace push and pull preserve executable bits across fresh worke
 
 test("inline HTTP server sync enqueues behind a remotely leased server run and rejects stale local cache pushes with 409", async (t) => {
 	const dataDir = tempDir();
-	const store = await openSqliteStore(join(dataDir, "store.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	const pupa = await startPupa({ dataDir, sharedStore: store });
 	t.after(async () => {
 		await pupa.close();
@@ -2222,7 +2220,7 @@ test("inline HTTP server sync enqueues behind a remotely leased server run and r
 
 test("pullServerWorkspace revalidates desk and inbox directories after awaited object reads against symlink swaps", async (t) => {
 	const dir = tempDir();
-	const store = await openSqliteStore(join(dir, "store.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	t.after(() => store.close());
 	const baseObjectStore = createDirectoryObjectStore({ dataDir: dir });
 

@@ -30,7 +30,8 @@ import {
 	type TailscaleNodeIdentity,
 } from "../runtime/tailscale/index.ts";
 import { startServer } from "./start.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 import { password, sessionCookieOf, setupCodesIn } from "./testing.ts";
 
 const tempDirs: string[] = [];
@@ -101,7 +102,6 @@ const workspaceManifest = async (
 test("spoofed Tailscale headers on loopback fail closed when WhoIs binding is active and are ignored when off", async (t) => {
 	const dir = makeTempDir();
 	const logged: LogEntry[] = [];
-	const store = await openSqliteStore(join(dir, "shared.sqlite"));
 	const exposure: ServerExposure = {
 		kind: "tailscale-serve",
 		bindHost: "127.0.0.1",
@@ -110,13 +110,12 @@ test("spoofed Tailscale headers on loopback fail closed when WhoIs binding is ac
 		peerIdentityResolver: createUntrustedLoopbackPeerResolver("loopback-proxy"),
 		close: async () => {},
 	};
+	const databaseUrl = await createTestDatabase();
 	const server = await startServer({
 		dataDir: join(dir, "data"),
 		port: 0,
-		sharedStore: store,
 		mode: {
-			kind: "shared",
-			databaseUrl: "",
+			databaseUrl,
 			host: "127.0.0.1",
 			publicUrl: undefined,
 		},
@@ -211,7 +210,6 @@ test("spoofed Tailscale headers on loopback fail closed when WhoIs binding is ac
 test("WhoIs node binding enforces TOFU, manual binding, cross-node rejection across machine & workspace routes, unbind/reinstall, and pmt_ revocation precedence", async (t) => {
 	const dir = makeTempDir();
 	const logged: LogEntry[] = [];
-	const store = await openSqliteStore(join(dir, "shared.sqlite"));
 
 	const nodeA = nodeIdentity("stable-node-a", "nodekey:aaaa", "100.64.0.10");
 	const nodeARotatedKey = nodeIdentity(
@@ -241,13 +239,14 @@ test("WhoIs node binding enforces TOFU, manual binding, cross-node rejection acr
 		close: async () => {},
 	};
 
+	const databaseUrl = await createTestDatabase();
+	const store = await openPostgresStore(databaseUrl);
+	t.after(() => store.close());
 	const server = await startServer({
 		dataDir: join(dir, "data"),
 		port: 0,
-		sharedStore: store,
 		mode: {
-			kind: "shared",
-			databaseUrl: "",
+			databaseUrl,
 			host: "127.0.0.1",
 			publicUrl: undefined,
 		},

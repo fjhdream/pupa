@@ -116,14 +116,6 @@ export const REDLINE_REGRESSION_PCT = 5;
 
 export const SLO_TARGETS: readonly SloTarget[] = [
 	{
-		id: "desktop-local-cold",
-		metric: "desktop.local.cold.total_to_interactive_ms",
-		limit: 500,
-		unit: "ms",
-		profileScope: "all",
-		kind: "metric",
-	},
-	{
 		id: "desktop-remote-cold",
 		metric: "desktop.remote.cold.total_to_interactive_ms",
 		limit: 500,
@@ -140,27 +132,11 @@ export const SLO_TARGETS: readonly SloTarget[] = [
 		kind: "metric",
 	},
 	{
-		id: "desktop-local-heavy-stream-raf-p95",
-		metric: "desktop.local.stream.raf_p95_ms",
-		limit: 20,
-		unit: "ms",
-		profileScope: "heavy",
-		kind: "metric",
-	},
-	{
 		id: "desktop-remote-heavy-stream-raf-p95",
 		metric: "desktop.remote.stream.raf_p95_ms",
 		limit: 20,
 		unit: "ms",
 		profileScope: "heavy",
-		kind: "metric",
-	},
-	{
-		id: "desktop-local-total-rss",
-		metric: "desktop.local.stream.total_rss_mb",
-		limit: 700,
-		unit: "MB",
-		profileScope: "all",
 		kind: "metric",
 	},
 	{

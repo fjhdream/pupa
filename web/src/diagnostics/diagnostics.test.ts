@@ -25,7 +25,6 @@ import {
 	recordRenderCrash,
 	resetAccountDiagnostics,
 	scrubRoutePath,
-	setDiagnosticRuntimeMode,
 	shouldShowCopyDiagnostics,
 	webDiagnostics,
 } from "./hub.ts";
@@ -494,41 +493,28 @@ test("desktop async contributor collects diagnostics from preload bridge and res
 	);
 });
 
-test("webDiagnostics resolves surface as desktop-remote in shared mode, desktop-local in local mode, and web without preload", async () => {
-	try {
-		await withGlobals({ window: { isSecureContext: true } }, () => {
-			setDiagnosticRuntimeMode("shared");
-			assert.equal(
-				webDiagnostics.captureSync({ fault: makeSystemFault() }).redacted
-					.surface,
-				"web",
-			);
-		});
+test("webDiagnostics resolves surface as desktop with preload bridge and web without preload", async () => {
+	await withGlobals({ window: { isSecureContext: true } }, () => {
+		assert.equal(
+			webDiagnostics.captureSync({ fault: makeSystemFault() }).redacted.surface,
+			"web",
+		);
+	});
 
-		await withGlobals(
-			{
-				window: {
-					isSecureContext: true,
-					pupaDesktopDiag: {
-						writeClipboardText: async () => ({ ok: true }),
-					},
+	await withGlobals(
+		{
+			window: {
+				isSecureContext: true,
+				pupaDesktopDiag: {
+					writeClipboardText: async () => ({ ok: true }),
 				},
 			},
-			() => {
-				setDiagnosticRuntimeMode("shared");
-				const remote = webDiagnostics.captureSync({ fault: makeSystemFault() });
-				assert.equal(remote.redacted.surface, "desktop-remote");
-				assert.equal(remote.redacted.runtime.mode, "shared");
-
-				setDiagnosticRuntimeMode("local");
-				const local = webDiagnostics.captureSync({ fault: makeSystemFault() });
-				assert.equal(local.redacted.surface, "desktop-local");
-				assert.equal(local.redacted.runtime.mode, "local");
-			},
-		);
-	} finally {
-		setDiagnosticRuntimeMode("shared");
-	}
+		},
+		() => {
+			const desktop = webDiagnostics.captureSync({ fault: makeSystemFault() });
+			assert.equal(desktop.redacted.surface, "desktop");
+		},
+	);
 });
 
 test("webDiagnostics forwards captured fault severity context to pupaDesktopDiag.getDesktopDiagnostics", async () => {
@@ -545,7 +531,7 @@ test("webDiagnostics forwards captured fault severity context to pupaDesktopDiag
 					}) => {
 						received.push(req);
 						return {
-							mode: "this-computer",
+							serverHost: "pupa.example",
 							logTailIncluded:
 								req?.faultKind === "machine_lease" ||
 								(req?.httpStatus ?? 0) >= 500,
@@ -720,7 +706,7 @@ test("copyDiagnostics cancels stale in-flight exports when the account changes m
 				await new Promise((r) => setTimeout(r, 5));
 			}
 			resetAccountDiagnostics();
-			resolveSnapshot({ mode: "this-computer" });
+			resolveSnapshot({ serverHost: "pupa.example" });
 
 			const res = await pending;
 			assert.deepEqual(res, { ok: false, reason: "account_changed" });

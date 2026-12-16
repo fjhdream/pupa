@@ -27,7 +27,8 @@ import { createLogger } from "../../../runtime/log.ts";
 import { callersOver } from "../../callers.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import { type FakeS3Server, startFakeS3Server } from "../../test-s3.ts";
 import { hashToken, newToken } from "../accounts/auth.ts";
 import { createSessions, sessionCookie } from "../accounts/sessions.ts";
@@ -128,7 +129,7 @@ const createHarness = async (
 	let clockMs = baseClockMs;
 	t.mock.timers.setTime(clockMs);
 
-	const store = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	const eventStream = createLocalEventStream({ store });
 	const rawObjects =
 		mode === "s3" && sharedS3 !== undefined
@@ -227,7 +228,6 @@ const createHarness = async (
 	const sessions = createSessions({
 		store,
 		secure: false,
-		signIns: undefined,
 		eventStream,
 	});
 	const user: User = {
@@ -791,13 +791,13 @@ const runStatefulSuite = async (
 	);
 };
 
-test("Stateful PBT (Directory + SQLite): Claim-Check lifecycle invariants under overwrites, transient 5xx, concurrent CAS, and expiry GC", async (t) => {
+test("Stateful PBT (Directory + PostgreSQL): Claim-Check lifecycle invariants under overwrites, transient 5xx, concurrent CAS, and expiry GC", async (t) => {
 	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: baseClockMs });
 	t.after(() => t.mock.timers.reset());
 	await runStatefulSuite(t, "directory", 25, 22);
 });
 
-test("Stateful PBT (Fake S3 + SQLite): Claim-Check lifecycle invariants under S3 presigned overwrites, HTTP 503, copy drops, and expiry GC", async (t) => {
+test("Stateful PBT (Fake S3 + PostgreSQL): Claim-Check lifecycle invariants under S3 presigned overwrites, HTTP 503, copy drops, and expiry GC", async (t) => {
 	t.mock.timers.enable({ apis: ["Date", "setInterval"], now: baseClockMs });
 	const s3 = await startFakeS3Server();
 	t.after(async () => {

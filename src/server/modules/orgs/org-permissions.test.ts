@@ -45,7 +45,6 @@ type Standing = (typeof standings)[number];
 type Scope = "own" | "other" | "none";
 
 const signupOpen: TestMode = {
-	kind: "shared",
 	host: "127.0.0.1",
 	publicUrl: undefined,
 	orgSignup: true,

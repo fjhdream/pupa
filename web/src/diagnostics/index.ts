@@ -36,7 +36,6 @@ export {
 	resetAccountDiagnostics,
 	SILENT_ALERT_WINDOW_MS,
 	scrubRoutePath,
-	setDiagnosticRuntimeMode,
 	shouldShowCopyDiagnostics,
 	useHasSilentAlert,
 	useManualCopyText,

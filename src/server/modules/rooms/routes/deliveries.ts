@@ -229,11 +229,9 @@ export const deliveryRoutes = (
 			const view = coordinator.machineView(mState);
 			const nowMs = Date.now();
 			const withinGrace =
-				!mState.intentionalStop &&
-				((mState.graceUntil !== null &&
-					nowMs < Date.parse(mState.graceUntil)) ||
-					(mState.lastSeenAt !== null &&
-						nowMs < Date.parse(mState.lastSeenAt) + coordinator.graceWindowMs));
+				(mState.graceUntil !== null && nowMs < Date.parse(mState.graceUntil)) ||
+				(mState.lastSeenAt !== null &&
+					nowMs < Date.parse(mState.lastSeenAt) + coordinator.graceWindowMs);
 			admissions.set(
 				member.id,
 				admissionOf(

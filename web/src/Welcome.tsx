@@ -5,13 +5,7 @@ import "./welcome.css";
 
 const story = "七张半煎饼的故事";
 
-export const Welcome = ({
-	otherPeople,
-	newButton,
-}: {
-	otherPeople: boolean;
-	newButton: ReactElement | false;
-}) => {
+export const Welcome = ({ newButton }: { newButton: ReactElement | false }) => {
 	const [showStory, setShowStory] = useState(false);
 	return (
 		<>
@@ -25,20 +19,16 @@ export const Welcome = ({
 				<div>
 					<h2>每一步，都算数。</h2>
 					<p>
-						{otherPeople
-							? "和同事、Agent 在房间里讨论、改稿，"
-							: "和 Agent 一起讨论、改稿，"}
+						和同事、Agent 在房间里讨论、改稿，
 						<br />
 						一起选出要交付的那一版。
 					</p>
 					{newButton}
-					{otherPeople && (
-						<p className="welcome-invite">
-							{newButton
-								? "也可以等别人邀请。"
-								: "别人邀请你加入交付后，它会出现在这里。"}
-						</p>
-					)}
+					<p className="welcome-invite">
+						{newButton
+							? "也可以等别人邀请。"
+							: "别人邀请你加入交付后，它会出现在这里。"}
+					</p>
 				</div>
 			</div>
 			<button

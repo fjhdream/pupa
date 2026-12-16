@@ -264,7 +264,6 @@ export type DurableRunCoordinator = {
 		contract?: Version,
 	): Promise<boolean>;
 	revokeMachine(machineId: MachineId): Promise<void>;
-	markMachineStopped(machineId: MachineId): Promise<void>;
 	connectLegacyStream(
 		machineId: MachineId,
 		machineName: string,
@@ -531,7 +530,7 @@ export const createDurableRunCoordinator = ({
 		isPullConsumerState(m) ? machineLeaseTtlMs : legacyLeaseTtlMs;
 
 	const isStateOnline = (m: MachineStateRecord | undefined, nowMs = now()) => {
-		if (m === undefined || m.intentionalStop || m.connectionId === null) {
+		if (m === undefined || m.connectionId === null) {
 			return false;
 		}
 		if ((activePulls.get(m.connectionId) ?? 0) > 0) return true;
@@ -552,7 +551,7 @@ export const createDurableRunCoordinator = ({
 			: { online: false, programs: offlinePrograms() };
 
 	const graceDeadlineMsOf = (m: MachineStateRecord | undefined): number => {
-		if (m === undefined || m.intentionalStop) return 0;
+		if (m === undefined) return 0;
 		const explicit = m.graceUntil === null ? 0 : Date.parse(m.graceUntil);
 		const fromHeartbeat =
 			m.lastSeenAt === null ? 0 : Date.parse(m.lastSeenAt) + graceMs;
@@ -1807,11 +1806,8 @@ export const createDurableRunCoordinator = ({
 		const mState = await store.machineState(machineId);
 		if (mState === undefined) return null;
 		if (mState.connectionId !== connectionId) {
-			if (mState.connectionId !== null) {
-				return { replaced: true, jobs: [], abortRunIds: [] };
-			}
 			return {
-				replaced: mState.intentionalStop,
+				replaced: mState.connectionId !== null,
 				jobs: [],
 				abortRunIds: [],
 			};
@@ -1830,7 +1826,7 @@ export const createDurableRunCoordinator = ({
 			}
 		}
 
-		if (freeSlots <= 0 || mState.programs === null || mState.intentionalStop) {
+		if (freeSlots <= 0 || mState.programs === null) {
 			return { replaced: false, jobs: [], abortRunIds };
 		}
 
@@ -2071,13 +2067,11 @@ export const createDurableRunCoordinator = ({
 		if (jobs.length === 0) {
 			const latestState = await store.machineState(machineId);
 			if (latestState === undefined) return null;
-			if (latestState.connectionId !== connectionId) {
-				if (latestState.connectionId !== null) {
-					return { replaced: true, jobs: [], abortRunIds: [] };
-				}
-				if (latestState.intentionalStop) {
-					return { replaced: true, jobs: [], abortRunIds: [] };
-				}
+			if (
+				latestState.connectionId !== connectionId &&
+				latestState.connectionId !== null
+			) {
+				return { replaced: true, jobs: [], abortRunIds: [] };
 			}
 			const remaining = await store.durableRunsOfMachine(machineId);
 			if (
@@ -2838,10 +2832,7 @@ export const createDurableRunCoordinator = ({
 						const currentMachine = await store.machineState(machineId);
 						if (currentMachine === undefined) return undefined;
 						if (currentMachine.connectionId !== body.connectionId) {
-							if (
-								currentMachine.connectionId === null &&
-								!currentMachine.intentionalStop
-							) {
+							if (currentMachine.connectionId === null) {
 								return {
 									replaced: false,
 									sessionExpired: true,
@@ -2896,10 +2887,7 @@ export const createDurableRunCoordinator = ({
 					const currentMachine = await store.machineState(machineId);
 					if (currentMachine === undefined) return undefined;
 					if (currentMachine.connectionId !== body.connectionId) {
-						if (
-							currentMachine.connectionId === null &&
-							!currentMachine.intentionalStop
-						) {
+						if (currentMachine.connectionId === null) {
 							return {
 								replaced: false,
 								sessionExpired: true,
@@ -3089,10 +3077,7 @@ export const createDurableRunCoordinator = ({
 							const currentMachine = await store.machineState(machineId);
 							if (currentMachine === undefined) return undefined;
 							if (currentMachine.connectionId !== body.connectionId) {
-								if (
-									currentMachine.connectionId === null &&
-									!currentMachine.intentionalStop
-								) {
+								if (currentMachine.connectionId === null) {
 									return {
 										replaced: false,
 										sessionExpired: true,
@@ -3212,11 +3197,7 @@ export const createDurableRunCoordinator = ({
 						graceMs,
 						anchorAtDisconnect: true,
 					});
-					if (
-						disconnected !== undefined &&
-						!disconnected.intentional &&
-						disconnected.graceUntil !== null
-					) {
+					if (disconnected !== undefined) {
 						const deadlineIso = disconnected.graceUntil;
 						const openRuns = await store.durableRunsOfMachine(machineId);
 						for (const run of openRuns) {
@@ -3604,27 +3585,6 @@ export const createDurableRunCoordinator = ({
 				machineId,
 			});
 		},
-		markMachineStopped: async (machineId) => {
-			if (stopping) return;
-			const work = (async () => {
-				await drainOutboxOnce();
-				await store.markMachineStopped(machineId);
-				const runs = await store.durableRunsOfMachine(machineId);
-				for (const run of runs) {
-					await settleRunOutcome(run, { kind: "aborted" });
-				}
-				await eventStream.publishControl({
-					kind: "machine.revoked",
-					machineId,
-				});
-			})();
-			activeControlWork.add(work);
-			try {
-				await work;
-			} finally {
-				activeControlWork.delete(work);
-			}
-		},
 		connectLegacyStream: async (
 			machineId,
 			machineName,
@@ -3673,12 +3633,7 @@ export const createDurableRunCoordinator = ({
 					for (const run of runs) {
 						if (stopping) break;
 						if (run.leaseHolder !== connectionId) continue;
-						if (disconnected.intentional) {
-							await settleRunOutcome(run, { kind: "aborted" });
-						} else if (
-							run.status === "leased" &&
-							disconnected.graceUntil !== null
-						) {
+						if (run.status === "leased") {
 							const moved = await store.renewDurableRunLease({
 								runId: run.id,
 								epoch: run.leaseEpoch,

@@ -5,11 +5,7 @@ import {
 	type DiagnosticCaptureResult,
 	type DiagnosticHub,
 } from "../../../../packages/contract/src/diagnostics/index.ts";
-import type {
-	TraceId,
-	WorkspaceId,
-	WorkspaceSyncId,
-} from "../../../../packages/contract/src/ids.ts";
+import type { TraceId } from "../../../../packages/contract/src/ids.ts";
 import { contractVersion } from "../../../../packages/contract/src/version.ts";
 import {
 	currentTraceContext,
@@ -18,17 +14,10 @@ import {
 } from "../../../runtime/diagnostics/index.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import type { EventStream } from "../../event-stream.ts";
-import type { Store } from "../../store.ts";
-import type { Rooms } from "../rooms/index.ts";
 import type { DurableRunCoordinator } from "../runs/index.ts";
-import type {
-	WorkspaceSyncErrorReason,
-	WorkspaceSyncFailureRecord,
-} from "../workspaces/index.ts";
+import type { WorkspaceSyncFailureRecord } from "../workspaces/index.ts";
 
-export type ServerDiagnosticsScope =
-	| "local-single-tenant"
-	| "shared-admin-only";
+export type ServerDiagnosticsScope = "shared-admin-only";
 
 export type MachineFenceRecord = Readonly<{
 	reason: string;
@@ -37,13 +26,10 @@ export type MachineFenceRecord = Readonly<{
 }>;
 
 export type ServerDiagnosticsOptions = Readonly<{
-	mode: "local" | "shared";
 	appVersion?: string;
 	nodeId: string;
 	log: Logger;
-	rooms?: Pick<Rooms, "activeCount" | "recoveries" | "graces">;
 	coordinator?: DurableRunCoordinator;
-	store?: Pick<Store, "users" | "machineStatesOf">;
 	eventStream?: Pick<EventStream, "nodeId">;
 	identityMode?: DiagnosticIdentityMode;
 	env?: NodeJS.ProcessEnv;
@@ -51,10 +37,9 @@ export type ServerDiagnosticsOptions = Readonly<{
 }>;
 
 export type ServerDiagnostics = Readonly<{
-	mode: "local" | "shared";
 	scope: ServerDiagnosticsScope;
 	identityMode: DiagnosticIdentityMode;
-	allowsClientPull: boolean;
+	allowsClientPull: false;
 	hub: DiagnosticHub;
 	recordMachineFence: (record: MachineFenceRecord) => void;
 	recordWorkspaceSyncFailure: (record: WorkspaceSyncFailureRecord) => void;
@@ -88,10 +73,7 @@ const defaultAppVersion = readPackageVersion();
 export const createServerDiagnostics = (
 	options: ServerDiagnosticsOptions,
 ): ServerDiagnostics => {
-	const mode = options.mode;
-	const scope: ServerDiagnosticsScope =
-		mode === "local" ? "local-single-tenant" : "shared-admin-only";
-	const allowsClientPull = mode === "local";
+	const scope: ServerDiagnosticsScope = "shared-admin-only";
 	const identityMode =
 		options.identityMode ?? diagnosticIdentityModeFromEnv(options.env);
 	const appVersion = options.appVersion ?? defaultAppVersion;
@@ -102,19 +84,9 @@ export const createServerDiagnostics = (
 	let sessionExpiredCount = 0;
 	let fencedStepsCount = 0;
 	let fencedResultCount = 0;
-	let lastFenceReason: string | undefined;
-	let lastFenceStatus: number | undefined;
-	let lastFenceTraceId: TraceId | undefined;
-	let lastFenceAt: string | undefined;
 
 	let failedSyncCount = 0;
 	const failureReasonCounts: Record<string, number> = {};
-	let lastFailureReason: WorkspaceSyncErrorReason | undefined;
-	let lastFailureStatus: number | undefined;
-	let lastFailureWorkspaceId: WorkspaceId | undefined;
-	let lastFailureSyncId: WorkspaceSyncId | undefined;
-	let lastFailureTraceId: TraceId | undefined;
-	let lastFailureAt: string | undefined;
 
 	const hub = createDiagnosticHub({
 		surface: "server",
@@ -125,7 +97,6 @@ export const createServerDiagnostics = (
 			serverContract: contractVersion.web,
 			os: `${process.platform}-${process.arch}`,
 			engine: `node ${process.version}`,
-			mode,
 		}),
 		defaultPolicy: { identityMode },
 	});
@@ -135,7 +106,6 @@ export const createServerDiagnostics = (
 		priority: 90,
 		collectSync: () => ({
 			nodeId,
-			mode,
 			identityMode,
 			uptimeMs: Math.max(0, Math.round(Date.now() - startedAtMs)),
 			memoryRssMB:
@@ -144,7 +114,6 @@ export const createServerDiagnostics = (
 	});
 
 	const coordinator = options.coordinator;
-	const localStore = mode === "local" ? options.store : undefined;
 	hub.registerContributor<Record<string, unknown>>({
 		id: "machine_runs",
 		priority: 80,
@@ -159,34 +128,7 @@ export const createServerDiagnostics = (
 			sessionExpiredCount,
 			fencedStepsCount,
 			fencedResultCount,
-			...(mode === "local"
-				? {
-						...(lastFenceReason === undefined ? {} : { lastFenceReason }),
-						...(lastFenceStatus === undefined ? {} : { lastFenceStatus }),
-						...(lastFenceTraceId === undefined ? {} : { lastFenceTraceId }),
-						...(lastFenceAt === undefined ? {} : { lastFenceAt }),
-					}
-				: {}),
 		}),
-		...(localStore !== undefined && coordinator !== undefined
-			? {
-					collectAsync: async () => {
-						const users = await localStore.users();
-						let registeredMachineCount = 0;
-						let onlineMachineCount = 0;
-						for (const user of users) {
-							const machines = await localStore.machineStatesOf(user.id);
-							registeredMachineCount += machines.length;
-							for (const machine of machines) {
-								if (coordinator.machineView(machine).online) {
-									onlineMachineCount += 1;
-								}
-							}
-						}
-						return { registeredMachineCount, onlineMachineCount };
-					},
-				}
-			: {}),
 	});
 
 	hub.registerContributor({
@@ -195,33 +137,8 @@ export const createServerDiagnostics = (
 		collectSync: () => ({
 			failedSyncCount,
 			failureReasonCounts: { ...failureReasonCounts },
-			...(mode === "local"
-				? {
-						...(lastFailureReason === undefined ? {} : { lastFailureReason }),
-						...(lastFailureStatus === undefined ? {} : { lastFailureStatus }),
-						...(lastFailureWorkspaceId === undefined
-							? {}
-							: { lastFailureWorkspaceId }),
-						...(lastFailureSyncId === undefined ? {} : { lastFailureSyncId }),
-						...(lastFailureTraceId === undefined ? {} : { lastFailureTraceId }),
-						...(lastFailureAt === undefined ? {} : { lastFailureAt }),
-					}
-				: {}),
 		}),
 	});
-
-	if (mode === "local" && options.rooms !== undefined) {
-		const localRooms = options.rooms;
-		hub.registerContributor({
-			id: "local_rooms",
-			priority: 70,
-			collectSync: () => ({
-				activeRooms: localRooms.activeCount(),
-				pendingRecoveries: localRooms.recoveries.length,
-				pendingGraces: localRooms.graces.length,
-			}),
-		});
-	}
 
 	const recordMachineFence: ServerDiagnostics["recordMachineFence"] = (
 		record,
@@ -230,21 +147,6 @@ export const createServerDiagnostics = (
 		if (record.reason === "session_expired") sessionExpiredCount += 1;
 		else if (record.reason === "steps_fenced") fencedStepsCount += 1;
 		else if (record.reason === "result_fenced") fencedResultCount += 1;
-
-		if (mode === "local") {
-			const traceId = record.traceId ?? currentTraceContext()?.traceId;
-			lastFenceReason = record.reason;
-			lastFenceStatus = record.status;
-			lastFenceTraceId = traceId;
-			lastFenceAt = new Date().toISOString();
-			hub.recordEvent({
-				level: "warn",
-				domain: "machine_runs",
-				event: "machine.fenced",
-				...(traceId === undefined ? {} : { traceId }),
-				fields: { reason: record.reason, status: record.status },
-			});
-		}
 	};
 
 	const recordWorkspaceSyncFailure: ServerDiagnostics["recordWorkspaceSyncFailure"] =
@@ -252,28 +154,6 @@ export const createServerDiagnostics = (
 			failedSyncCount += 1;
 			failureReasonCounts[record.reason] =
 				(failureReasonCounts[record.reason] ?? 0) + 1;
-
-			if (mode === "local") {
-				const traceId = record.traceId ?? currentTraceContext()?.traceId;
-				lastFailureReason = record.reason;
-				lastFailureStatus = record.status;
-				lastFailureWorkspaceId = record.workspaceId;
-				lastFailureSyncId = record.syncId;
-				lastFailureTraceId = traceId;
-				lastFailureAt = new Date().toISOString();
-				hub.recordEvent({
-					level: "warn",
-					domain: "workspaces",
-					event: "workspace.sync_failed",
-					...(traceId === undefined ? {} : { traceId }),
-					fields: {
-						workspaceId: record.workspaceId,
-						...(record.syncId === undefined ? {} : { syncId: record.syncId }),
-						reason: record.reason,
-						status: record.status,
-					},
-				});
-			}
 		};
 
 	const captureServerFault: ServerDiagnostics["captureServerFault"] = (
@@ -295,10 +175,9 @@ export const createServerDiagnostics = (
 	};
 
 	return {
-		mode,
 		scope,
 		identityMode,
-		allowsClientPull,
+		allowsClientPull: false,
 		hub,
 		recordMachineFence,
 		recordWorkspaceSyncFailure,

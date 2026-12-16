@@ -1,11 +1,8 @@
-import { AsyncResource } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { type MachineId, newId } from "../../packages/contract/src/ids.ts";
 import {
 	AttachmentMediaType,
 	attachmentLimits,
@@ -32,7 +29,6 @@ import {
 	traceIdQuery,
 	versionOf,
 } from "../../packages/contract/src/version.ts";
-import { Email, type User } from "../../packages/contract/src/web-api.ts";
 import { artifactLimits } from "../../packages/contract/src/workspaces.ts";
 import {
 	currentTraceContext,
@@ -54,12 +50,6 @@ import {
 	reachableFromOtherComputers,
 } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
-import {
-	createLocalComputer,
-	followSignIns,
-	type LocalComputer,
-	type SignIns,
-} from "./local-computer.ts";
 import type { ServerMode } from "./mode.ts";
 import {
 	accountRoutes,
@@ -67,7 +57,6 @@ import {
 	createPasswords,
 	createSessions,
 	createThrottle,
-	entryRoutes,
 	newSetupCode,
 	type Passwords,
 	type Sessions,
@@ -93,7 +82,6 @@ import {
 	type Rooms,
 } from "./modules/rooms/index.ts";
 import {
-	addMachineRoutes,
 	createDurableRunCoordinator,
 	type DurableRunCoordinator,
 	machineRoutes,
@@ -101,7 +89,6 @@ import {
 import { workspaceRoutes } from "./modules/workspaces/index.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 import {
 	formatServerTiming,
 	initRequestTiming,
@@ -138,7 +125,6 @@ export type AppOptions = {
 	log?: Logger;
 	limits?: Partial<Limits>;
 	passwords?: Passwords;
-	onDatabaseLockLost?: () => void;
 	contract?: Partial<ContractWindows>;
 	web?: { root: string };
 	deliveryInvitesAdmitGuests?: boolean;
@@ -154,12 +140,11 @@ export type PupaApp = {
 	objectStore: ObjectStore;
 	readonly diagnostics: ServerDiagnostics;
 	listen: { host: string; publicUrl: URL | undefined };
-	listening(url: string): void;
 	close(): Promise<void>;
 };
 
 const maxBodyBytes = 256 * 1024;
-const secretInPath = /\b(inv|pmt|pss|pek)_[A-Za-z0-9_-]{43}/g;
+const secretInPath = /\b(inv|pmt|pss)_[A-Za-z0-9_-]{43}/g;
 
 const withoutSecrets = (path: string) => path.replace(secretInPath, "$1_…");
 
@@ -177,7 +162,6 @@ type Services = {
 	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
-	localComputer: LocalComputer | undefined;
 	callers: Callers;
 	deliveryInvitesAdmitGuests: boolean;
 	deliveryInviteSignupJoinsOrg: boolean;
@@ -190,37 +174,6 @@ type Served = {
 	listen: PupaApp["listen"];
 	setupCode: string | undefined;
 	stopSetupCodeRefresh?: () => void;
-	localComputer: LocalComputer | undefined;
-	signIns: SignIns | undefined;
-	routes(app: Hono, services: Services): void;
-};
-
-const localEmail = Email.parse("local@pupa.localhost");
-
-const localPerson = async (
-	store: Store,
-	passwords: Passwords,
-	log: Logger,
-	{ displayName }: { displayName: string },
-): Promise<User> => {
-	const admin = (await store.users()).find((user) => user.isAdmin);
-	if (admin !== undefined) return admin;
-	const user: User = {
-		id: newId.user(),
-		email: localEmail,
-		displayName,
-		isAdmin: true,
-	};
-	const passwordHash = await passwords.hash(
-		randomBytes(32).toString("base64url"),
-	);
-	const created = await store.createInitialAdmin(
-		{ user, passwordHash },
-		new Date().toISOString(),
-	);
-	if (!created) throw new Error("This database has accounts but no admin.");
-	log.info("user.created", { userId: user.id, isAdmin: true });
-	return user;
 };
 
 const closingOnFailure = async (
@@ -240,180 +193,106 @@ const serve = async (
 	{
 		dataDir,
 		limits,
-		passwords,
 		log,
-		onMachineStop,
 		sharedStore,
 		exposure,
 		tailscaleActive,
 	}: {
 		dataDir: string;
 		limits: Limits;
-		passwords: Passwords;
 		log: Logger;
-		onMachineStop: (machineId: MachineId) => void;
 		sharedStore: Store | undefined;
 		exposure: ServerExposure | undefined;
 		tailscaleActive: boolean;
 	},
 ): Promise<Served> => {
-	switch (mode.kind) {
-		case "shared": {
-			const effectiveHost = exposure?.bindHost ?? mode.host;
-			const effectivePublicUrl = exposure?.publicUrl ?? mode.publicUrl;
-			const store = sharedStore ?? (await openPostgresStore(mode.databaseUrl));
-			return closingOnFailure(store, async () => {
-				const eventStream =
-					sharedStore === undefined
-						? await createPostgresEventStream({
-								databaseUrl: mode.databaseUrl,
-								store,
-								log,
-							})
-						: createLocalEventStream({ store });
-				let objectStore: ObjectStore | undefined;
-				try {
-					objectStore =
-						mode.s3 === undefined
-							? createDirectoryObjectStore({
-									dataDir,
-									stagingTtlMs: limits.stagingTtlMs,
-									publicBaseUrl: effectivePublicUrl?.href,
-								})
-							: await createS3ObjectStore({
-									...mode.s3,
-									dataDir,
-									...(effectivePublicUrl === undefined
-										? {}
-										: { allowedOrigins: [effectivePublicUrl.origin] }),
-								});
-					const setupCode =
-						reachableFromOtherComputers(
-							effectiveHost,
-							effectivePublicUrl,
-							tailscaleActive,
-						) && !(await store.hasUsers())
-							? newSetupCode()
-							: undefined;
-					let setupCodeTimer: ReturnType<typeof setInterval> | undefined;
-					if (setupCode !== undefined) {
+	const effectiveHost = exposure?.bindHost ?? mode.host;
+	const effectivePublicUrl = exposure?.publicUrl ?? mode.publicUrl;
+	const store = sharedStore ?? (await openPostgresStore(mode.databaseUrl));
+	return closingOnFailure(store, async () => {
+		const eventStream =
+			sharedStore === undefined
+				? await createPostgresEventStream({
+						databaseUrl: mode.databaseUrl,
+						store,
+						log,
+					})
+				: createLocalEventStream({ store });
+		let objectStore: ObjectStore | undefined;
+		try {
+			objectStore =
+				mode.s3 === undefined
+					? createDirectoryObjectStore({
+							dataDir,
+							stagingTtlMs: limits.stagingTtlMs,
+							publicBaseUrl: effectivePublicUrl?.href,
+						})
+					: await createS3ObjectStore({
+							...mode.s3,
+							dataDir,
+							...(effectivePublicUrl === undefined
+								? {}
+								: { allowedOrigins: [effectivePublicUrl.origin] }),
+						});
+			const setupCode =
+				reachableFromOtherComputers(
+					effectiveHost,
+					effectivePublicUrl,
+					tailscaleActive,
+				) && !(await store.hasUsers())
+					? newSetupCode()
+					: undefined;
+			let setupCodeTimer: ReturnType<typeof setInterval> | undefined;
+			if (setupCode !== undefined) {
+				await store.registerSetupCode(
+					eventStream.nodeId,
+					setupCode,
+					new Date().toISOString(),
+				);
+				const refreshEveryMs = Math.max(
+					25,
+					Math.floor(limits.setupCodeTtlMs / 3),
+				);
+				setupCodeTimer = setInterval(() => {
+					void (async () => {
+						if (await store.hasUsers()) {
+							if (setupCodeTimer !== undefined) {
+								clearInterval(setupCodeTimer);
+								setupCodeTimer = undefined;
+							}
+							return;
+						}
 						await store.registerSetupCode(
 							eventStream.nodeId,
 							setupCode,
 							new Date().toISOString(),
 						);
-						const refreshEveryMs = Math.max(
-							25,
-							Math.floor(limits.setupCodeTtlMs / 3),
-						);
-						setupCodeTimer = setInterval(() => {
-							void (async () => {
-								if (await store.hasUsers()) {
-									if (setupCodeTimer !== undefined) {
-										clearInterval(setupCodeTimer);
-										setupCodeTimer = undefined;
-									}
-									return;
-								}
-								await store.registerSetupCode(
-									eventStream.nodeId,
-									setupCode,
-									new Date().toISOString(),
-								);
-							})().catch(() => undefined);
-						}, refreshEveryMs);
-						setupCodeTimer.unref();
-						log.info("server.setup_code", {
-							code: setupCode,
-							hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
-						});
-					}
-					const { computer } = mode;
-					const following =
-						computer === undefined
-							? undefined
-							: followSignIns((owner) =>
-									createLocalComputer({
-										...computer,
-										store,
-										log,
-										owner,
-										onStop: onMachineStop,
-									}),
-								);
-					return {
-						eventStream,
-						objectStore,
-						listen: { host: effectiveHost, publicUrl: effectivePublicUrl },
-						setupCode,
-						stopSetupCodeRefresh: () => {
-							if (setupCodeTimer !== undefined) {
-								clearInterval(setupCodeTimer);
-								setupCodeTimer = undefined;
-							}
-						},
-						localComputer: following,
-						signIns: following,
-						routes: (app, services) => {
-							accountRoutes(app, services);
-							inviteRoutes(app, services);
-							orgInviteRoutes(app, services);
-							userRoutes(app, services);
-							addMachineRoutes(app, services);
-						},
-					};
-				} catch (error) {
-					await objectStore?.close();
-					await eventStream.close();
-					throw error;
-				}
-			});
-		}
-		case "local": {
-			const effectiveHost = exposure?.bindHost ?? "127.0.0.1";
-			const effectivePublicUrl = exposure?.publicUrl;
-			const store = await openSqliteStore(join(dataDir, "pupa.sqlite"));
-			return closingOnFailure(store, async () => {
-				const eventStream = createLocalEventStream({ store });
-				const objectStore = createDirectoryObjectStore({
-					dataDir,
-					stagingTtlMs: limits.stagingTtlMs,
-					...(effectivePublicUrl === undefined
-						? {}
-						: { publicBaseUrl: effectivePublicUrl.href }),
+					})().catch(() => undefined);
+				}, refreshEveryMs);
+				setupCodeTimer.unref();
+				log.info("server.setup_code", {
+					code: setupCode,
+					hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
 				});
-				const person = await localPerson(store, passwords, log, mode.person);
-				return {
-					eventStream,
-					objectStore,
-					listen: { host: effectiveHost, publicUrl: effectivePublicUrl },
-					setupCode: undefined,
-					signIns: undefined,
-					localComputer: createLocalComputer({
-						...mode.computer,
-						store,
-						log,
-						owner: person,
-						onStop: onMachineStop,
-					}),
-					routes: (app, services) => {
-						entryRoutes(app, {
-							sessions: services.sessions,
-							person,
-							entryKey: mode.entryKey,
-						});
-						if (tailscaleActive) {
-							addMachineRoutes(app, services);
-						}
-					},
-				};
-			});
+			}
+			return {
+				eventStream,
+				objectStore,
+				listen: { host: effectiveHost, publicUrl: effectivePublicUrl },
+				setupCode,
+				stopSetupCodeRefresh: () => {
+					if (setupCodeTimer !== undefined) {
+						clearInterval(setupCodeTimer);
+						setupCodeTimer = undefined;
+					}
+				},
+			};
+		} catch (error) {
+			await objectStore?.close();
+			await eventStream.close();
+			throw error;
 		}
-		default: {
-			const _exhaustive: never = mode;
-			return _exhaustive;
-		}
-	}
+	});
 };
 
 export const createApp = async (options: AppOptions): Promise<PupaApp> => {
@@ -421,9 +300,6 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const limits = { ...defaultLimits, ...options.limits };
 	mkdirSync(options.dataDir, { recursive: true });
 	const passwords = options.passwords ?? createPasswords(limits.hashing);
-	const bridge: { cancel: (machineId: MachineId) => void } = {
-		cancel: () => {},
-	};
 	const exposure = options.exposure ?? options.mode.exposure;
 	const tailscaleActive =
 		(exposure !== undefined && exposure.kind !== "loopback") ||
@@ -431,25 +307,15 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	const served = await serve(options.mode, {
 		dataDir: options.dataDir,
 		limits,
-		passwords,
 		log,
-		onMachineStop: (machineId) => bridge.cancel(machineId),
 		sharedStore: options.sharedStore,
 		exposure,
 		tailscaleActive,
 	});
 	try {
-		return await build(
-			options,
-			log,
-			limits,
-			passwords,
-			served,
-			bridge,
-			exposure,
-			tailscaleActive,
-		);
+		return await build(options, log, limits, passwords, served, exposure);
 	} catch (error) {
+		served.stopSetupCodeRefresh?.();
 		await served.objectStore.close();
 		await served.eventStream.close();
 		await served.store.close();
@@ -463,13 +329,10 @@ const build = async (
 	limits: Limits,
 	passwords: Passwords,
 	served: Served,
-	bridge: { cancel: (machineId: MachineId) => void },
 	exposure: ServerExposure | undefined,
-	tailscaleActive: boolean,
 ): Promise<PupaApp> => {
 	const { store, eventStream, objectStore } = served;
-	const role =
-		options.mode.kind === "shared" ? (options.mode.role ?? "all") : "all";
+	const role = options.mode.role ?? "all";
 	let coordinatorRef: DurableRunCoordinator | undefined;
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
@@ -482,7 +345,7 @@ const build = async (
 		snapshotEveryEvents: limits.roomSnapshotEveryEvents,
 		idleEvictMs: limits.roomIdleEvictMs,
 		evictSweepMs: Math.min(15_000, Math.max(25, limits.roomIdleEvictMs)),
-		reconcileStartup: options.mode.kind === "shared" ? "untracked" : true,
+		reconcileStartup: "untracked",
 	});
 	const coordinator = createDurableRunCoordinator({
 		store,
@@ -498,12 +361,6 @@ const build = async (
 	});
 	coordinatorRef = coordinator;
 	await coordinator.ready();
-	const detachedStop = new AsyncResource("pupa-machine-stop");
-	bridge.cancel = (machineId) => {
-		detachedStop.runInAsyncScope(() => {
-			void coordinator.markMachineStopped(machineId);
-		});
-	};
 	const closing = new AbortController();
 	if (served.listen.publicUrl !== undefined) {
 		const urlPolicy = evaluateTailnetUrlPolicy(served.listen.publicUrl, {
@@ -525,7 +382,6 @@ const build = async (
 	const sessions = createSessions({
 		store,
 		secure: served.listen.publicUrl?.protocol === "https:",
-		signIns: served.signIns,
 		eventStream,
 	});
 	const services: Services = {
@@ -545,11 +401,7 @@ const build = async (
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
-		localComputer: served.localComputer,
-		callers: callersOver(
-			store,
-			options.mode.kind === "shared" && options.mode.orgSignup === true,
-		),
+		callers: callersOver(store, options.mode.orgSignup === true),
 		deliveryInvitesAdmitGuests:
 			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
 		deliveryInviteSignupJoinsOrg:
@@ -557,12 +409,9 @@ const build = async (
 	};
 
 	const diagnostics = createServerDiagnostics({
-		mode: options.mode.kind,
 		nodeId: eventStream.nodeId,
 		log,
-		rooms,
 		coordinator,
-		store,
 		eventStream,
 	});
 
@@ -591,20 +440,6 @@ const build = async (
 				: { traceId: trace.traceId, requestId: trace.requestId }),
 			error,
 		});
-		if (options.mode.kind === "local") {
-			diagnostics.hub.recordEvent({
-				level: "error",
-				domain: "http",
-				event: "http.unhandled",
-				...(trace === undefined ? {} : { traceId: trace.traceId }),
-				fields: {
-					method: c.req.method,
-					path,
-					...(trace === undefined ? {} : { requestId: trace.requestId }),
-					error,
-				},
-			});
-		}
 		return fail(
 			c,
 			500,
@@ -799,12 +634,11 @@ const build = async (
 		})(c, next);
 	});
 
-	sessionRoutes(app, {
-		...services,
-		mode: options.mode.kind,
-		signIns: served.signIns,
-		remoteMachines: options.mode.kind === "local" && tailscaleActive,
-	});
+	sessionRoutes(app, services);
+	accountRoutes(app, services);
+	inviteRoutes(app, services);
+	orgInviteRoutes(app, services);
+	userRoutes(app, services);
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
 	workspaceRoutes(app, {
 		...services,
@@ -821,7 +655,6 @@ const build = async (
 		peerIdentityResolver: exposure?.peerIdentityResolver,
 		onFence: (record) => diagnostics.recordMachineFence(record),
 	});
-	served.routes(app, services);
 	app.all("/api/*", notFound);
 
 	const web = options.web?.root;
@@ -838,7 +671,6 @@ const build = async (
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
 		closing.abort();
-		await served.localComputer?.stop();
 		await coordinator.shutdown();
 		await rooms.close();
 		sessions.close();
@@ -860,7 +692,6 @@ const build = async (
 		objectStore,
 		diagnostics,
 		listen: served.listen,
-		listening: (url) => served.localComputer?.bind(url),
 		close: () => {
 			closed ??= shutDown();
 			return closed;

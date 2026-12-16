@@ -52,21 +52,24 @@ test("a page or machine from a major the server no longer serves is told it is o
 	await expectError(await asMachine("3.0.0"), 401, "unauthenticated");
 });
 
-test("today's v2+ clients are served by default and pre-v2 or unversioned ones are outdated", async (t) => {
+test("today's v3+ web clients are served by default and pre-v3 or unversioned ones are outdated", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	for (const headers of [
 		{ [contractHeader]: `${contractVersion.web}` },
-		{ [contractHeader]: "2.0.0" },
-		{ [contractHeader]: "2.99.0" },
 		{ [contractHeader]: "3.0.0" },
+		{ [contractHeader]: "3.99.0" },
 	]) {
 		assert.equal(
 			(await pupa.app.request(paths.session, { headers })).status,
 			200,
 		);
 	}
-	for (const headers of [{}, { [contractHeader]: "1.99.0" }]) {
+	for (const headers of [
+		{},
+		{ [contractHeader]: "1.99.0" },
+		{ [contractHeader]: "2.99.0" },
+	]) {
 		await expectError(
 			await pupa.app.request(paths.session, { headers }),
 			426,

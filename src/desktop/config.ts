@@ -1,38 +1,52 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type LocalConfig, loadConfig } from "../server/config.ts";
+import { z } from "zod";
+import {
+	AllowedDomain,
+	type Isolation,
+	ReadablePath,
+	VariableName,
+} from "../runtime/runners/confine.ts";
 
 const bundledWeb = fileURLToPath(new URL("../../dist/web", import.meta.url));
+
+const commaList = z
+	.string()
+	.default("")
+	.transform((list) =>
+		list
+			.split(",")
+			.map((item) => item.trim())
+			.filter((item) => item !== ""),
+	);
+
+const DesktopEnvironment = z.object({
+	PUPA_DATA_DIR: z.string().min(1).optional(),
+	PUPA_AGENT_ALLOW_READ: commaList.pipe(z.array(ReadablePath)),
+	PUPA_AGENT_ALLOW_DOMAINS: commaList.pipe(z.array(AllowedDomain)),
+	PUPA_AGENT_ALLOW_ENV: commaList.pipe(z.array(VariableName)),
+});
+
+export interface DesktopConfig {
+	dataDir: string;
+	webDir: string;
+	isolation: Isolation;
+}
 
 export const loadDesktopConfig = (
 	env: NodeJS.ProcessEnv,
 	userData: string,
-): LocalConfig => {
-	const {
-		PORT: _port,
-		PUPA_HOST: _host,
-		PUPA_PUBLIC_URL: _publicUrl,
-		PUPA_WEB_DIR: _webDir,
-		DATABASE_URL: _databaseUrl,
-		PUPA_ROLE: _role,
-		PUPA_S3_ENDPOINT: _s3Endpoint,
-		PUPA_S3_PUBLIC_ENDPOINT: _s3PublicEndpoint,
-		PUPA_S3_BUCKET: _s3Bucket,
-		PUPA_S3_REGION: _s3Region,
-		PUPA_S3_ACCESS_KEY_ID: _s3AccessKeyId,
-		PUPA_S3_SECRET_ACCESS_KEY: _s3SecretAccessKey,
-		...own
-	} = env;
+): DesktopConfig => {
+	const parsed = DesktopEnvironment.parse(env);
+	const dataDir = resolve(parsed.PUPA_DATA_DIR ?? join(userData, "data"));
 	return {
-		...loadConfig(
-			own,
-			{
-				port: 0,
-				dataDir: join(userData, "data"),
-				webDir: bundledWeb,
-			},
-			"local",
-		),
-		port: 0,
+		dataDir,
+		webDir: resolve(bundledWeb),
+		isolation: {
+			denyRead: [dataDir],
+			allowRead: parsed.PUPA_AGENT_ALLOW_READ,
+			allowDomains: parsed.PUPA_AGENT_ALLOW_DOMAINS,
+			allowEnv: parsed.PUPA_AGENT_ALLOW_ENV,
+		},
 	};
 };

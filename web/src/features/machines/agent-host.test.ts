@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
 import type { Machine } from "@pupa/contract/web-api.ts";
 import { MountName } from "@pupa/contract/workspaces.ts";
-import { offersByMode } from "../../mode.ts";
 import {
 	chooseHost,
 	machineLabel,
@@ -40,26 +39,18 @@ test("duplicate machine names get stable, distinct labels", () => {
 	assert.equal(machineLabel(a, [a, b]), machineLabel(a, [b, a]));
 });
 
-test("in local mode an agent goes on this computer without asking for consent", () => {
-	const here = machine("this-mac", true);
-	assert.deepEqual(
-		placementOf({ kind: "machine", machine: here }, offersByMode.local, null),
-		{ kind: "machine", machineId: here.id, acceptsRoomCommands: true },
-	);
-});
-
-test("in shared mode a machine is placed only once its owner consents to that machine", () => {
+test("a machine is placed only once its owner consents to that machine", () => {
 	const laptop = machine("laptop", true);
 	const desktop = machine("desktop", true);
 	const host = { kind: "machine", machine: laptop } as const;
-	assert.equal(placementOf(host, offersByMode.shared, null), null);
-	assert.equal(placementOf(host, offersByMode.shared, desktop.id), null);
-	assert.deepEqual(placementOf(host, offersByMode.shared, laptop.id), {
+	assert.equal(placementOf(host, null), null);
+	assert.equal(placementOf(host, desktop.id), null);
+	assert.deepEqual(placementOf(host, laptop.id), {
 		kind: "machine",
 		machineId: laptop.id,
 		acceptsRoomCommands: true,
 	});
-	assert.deepEqual(placementOf({ kind: "server" }, offersByMode.shared, null), {
+	assert.deepEqual(placementOf({ kind: "server" }, null), {
 		kind: "server",
 	});
 });

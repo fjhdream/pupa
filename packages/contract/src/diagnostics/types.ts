@@ -193,8 +193,7 @@ export type RedactionPolicy = Readonly<{
 
 export type DiagnosticSurface =
 	| "web"
-	| "desktop-local"
-	| "desktop-remote"
+	| "desktop"
 	| "machine"
 	| "server"
 	| "cli";
@@ -207,7 +206,6 @@ export type DiagnosticRuntime = Readonly<{
 	contractSkew?: Skew;
 	os: string;
 	engine: string;
-	mode: "local" | "shared";
 }>;
 
 export type DiagnosticContributorError = Readonly<{

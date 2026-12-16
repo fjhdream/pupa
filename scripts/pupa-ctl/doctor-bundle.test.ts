@@ -60,7 +60,6 @@ const makeSampleRawBundle = (): DiagnosticBundle => ({
 		contractMachine: "2.0.0",
 		os: "darwin-arm64",
 		engine: "pupa-ctl / node v24.0.0",
-		mode: "local",
 	},
 	causal: {
 		traceId: TraceId.parse("trc_doctor0000000001"),

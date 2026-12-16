@@ -182,7 +182,7 @@ const copiedTables = [
 	{
 		name: "machines",
 		columns:
-			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id, connection_id, contract_version, programs_json, mounts_json, grace_until, intentional_stop, hurry",
+			"id, owner_id, name, token_hash, created_at, revoked_at, last_seen_at, row_id, connection_id, contract_version, programs_json, mounts_json, grace_until, hurry",
 		identity: true,
 	},
 	{

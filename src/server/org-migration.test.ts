@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import pg from "pg";
@@ -21,7 +20,6 @@ import {
 import { Email } from "../../packages/contract/src/web-api.ts";
 import { defaultOrgId, type Store } from "./store.ts";
 import { openPostgresStore, postgresMigrations } from "./store-postgres.ts";
-import { openSqliteStore, sqliteMigrations } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
 const dirs: string[] = [];
@@ -51,10 +49,6 @@ const postgresBackfill = readFileSync(
 const catchUpAt = postgresBackfill.indexOf("-- The catch-up:");
 assert.ok(catchUpAt > 0);
 const catchUp = postgresBackfill.slice(catchUpAt);
-const postgresClock = `to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-const sqliteClock = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-assert.ok(postgresBackfill.includes(postgresClock));
-const sqliteBackfill = postgresBackfill.replace(postgresClock, sqliteClock);
 
 const drivers: ReadonlyArray<{
 	name: string;
@@ -81,22 +75,6 @@ const drivers: ReadonlyArray<{
 					await client.query(sql);
 				},
 				close: () => client.end(),
-			};
-		},
-	},
-	{
-		name: "SQLite",
-		migrations: sqliteMigrations,
-		backfill: sqliteBackfill,
-		refusedAt: 5,
-		create: async () => join(tempDir(), "pupa.sqlite"),
-		open: openSqliteStore,
-		raw: async (where) => {
-			const db = new DatabaseSync(where);
-			return {
-				rows: async (sql) => db.prepare(sql).all(),
-				script: async (sql) => db.exec(sql),
-				close: async () => db.close(),
 			};
 		},
 	},
@@ -284,12 +262,7 @@ const highestMigration = async (raw: Raw) =>
 			)[0],
 		).version;
 
-test("the SQLite 006 repeats the seed and the catch-up, 008 only the catch-up, and Postgres locks invites before deliveries first", () => {
-	assert.ok(
-		readFileSync(join(sqliteMigrations, "006_orgs.sql"), "utf8").includes(
-			sqliteBackfill,
-		),
-	);
+test("008 repeats only the catch-up, and Postgres locks invites before deliveries first", () => {
 	assert.ok(
 		readFileSync(
 			join(postgresMigrations, "008_orgs_contract.sql"),
@@ -612,7 +585,7 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 13);
+					assert.equal(await highestMigration(raw), 14);
 				} finally {
 					await raw.close();
 				}

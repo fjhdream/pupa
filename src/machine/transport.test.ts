@@ -29,7 +29,6 @@ import type {
 	TailscalePathState,
 } from "../runtime/tailscale/index.ts";
 import { executionWorkspace } from "../runtime/workspace.ts";
-import { openSqliteStore } from "../server/store-sqlite.ts";
 import {
 	addAgent,
 	createDelivery,
@@ -760,7 +759,6 @@ test("direct <-> DERP path switch (220ms RTT + jitter + 1280B MTU chunking) caus
 }, async (t) => {
 	const pupa = await startPupa({
 		runner: refuseOnServer,
-		sharedStore: await openSqliteStore(join(tempDir(), "derp.sqlite")),
 		limits: { disconnectGraceMs: 10_000 },
 	});
 	const server = await listen(pupa.app);
@@ -1071,7 +1069,6 @@ test("true outage exceeding graceMs aborts held job cleanly, converges on server
 }, async (t) => {
 	const pupa = await startPupa({
 		runner: refuseOnServer,
-		sharedStore: await openSqliteStore(join(tempDir(), "outage.sqlite")),
 		limits: { disconnectGraceMs: 500 },
 	});
 	const server = await listen(pupa.app);

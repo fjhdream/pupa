@@ -5,7 +5,6 @@ import type { UserId } from "../../../../packages/contract/src/ids.ts";
 import type { User } from "../../../../packages/contract/src/web-api.ts";
 import type { EventStream } from "../../event-stream.ts";
 import { unauthenticated } from "../../http.ts";
-import type { SignIns } from "../../local-computer.ts";
 import { timeSpan } from "../../timing.ts";
 import { hashToken, newToken, SessionToken } from "./auth.ts";
 import type { AccountsStore } from "./store.ts";
@@ -20,12 +19,10 @@ export type Sessions = ReturnType<typeof createSessions>;
 export const createSessions = ({
 	store,
 	secure,
-	signIns,
 	eventStream,
 }: {
 	store: AccountsStore;
 	secure: boolean;
-	signIns: SignIns | undefined;
 	eventStream?: EventStream;
 }) => {
 	const cookieOptions: CookieOptions = {
@@ -95,7 +92,6 @@ export const createSessions = ({
 				...cookieOptions,
 				maxAge: maxAgeSeconds,
 			});
-			signIns?.signedIn(user, hashToken(token));
 		},
 		end: async (c: Context) => {
 			const key = keyOf(c);
@@ -104,13 +100,10 @@ export const createSessions = ({
 				await notifyRevoked([key]);
 			}
 			deleteCookie(c, sessionCookie, cookieOptions);
-			if (key !== undefined) signIns?.signedOut({ session: key });
 		},
 		endAllOf: async (userId: UserId, keep: SessionKey | null = null) => {
 			const deleted = await store.deleteSessionsOf(userId, keep);
 			await notifyRevoked(deleted);
-			if (keep === null) signIns?.signedOut({ user: userId });
-			else signIns?.keptSession(userId, keep);
 		},
 		watch: (key: SessionKey, close: () => void) => {
 			const closers = streams.get(key) ?? new Set();

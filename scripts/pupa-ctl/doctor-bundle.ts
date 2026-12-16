@@ -300,7 +300,6 @@ export const emitDoctorBundle = async (
 			contractMachine: contractVersion.machine,
 			os: `${process.platform}-${process.arch}`,
 			engine: `pupa-ctl / node ${process.version}`,
-			mode: "local",
 		},
 		defaultPolicy: policy,
 		...(input.clock === undefined ? {} : { clock: input.clock }),

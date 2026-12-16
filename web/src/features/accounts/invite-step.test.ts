@@ -23,14 +23,12 @@ const invite = (overrides: Partial<OpenInvite> = {}): OpenInvite => ({
 
 const anonymous: Session = {
 	state: "anonymous",
-	mode: "shared",
 	orgSignup: false,
 };
 
 const signedIn = (user: User): Session => ({
 	state: "signed-in",
 	user,
-	mode: "shared",
 	orgSignup: false,
 });
 

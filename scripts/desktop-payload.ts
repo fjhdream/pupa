@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
 	cpSync,
-	globSync,
 	mkdirSync,
 	readdirSync,
 	symlinkSync,
@@ -49,9 +48,6 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 		"packages/contract/package.json",
 		"src/desktop/app-icon.svg",
 		"src/desktop/preload.cjs",
-		...globSync("src/server/migrations/{sqlite,postgres}/[0-9]*_*.sql", {
-			cwd: root,
-		}),
 	]) {
 		cpSync(join(root, file), join(dir, file));
 	}

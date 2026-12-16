@@ -7,13 +7,12 @@ import {
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
-	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -26,6 +25,7 @@ import {
 } from "@playwright/test";
 import { z } from "zod";
 import { findLeakedSecrets } from "../packages/contract/src/diagnostics/redact.ts";
+import type { DeliveryId } from "../packages/contract/src/ids.ts";
 import {
 	contractHeader,
 	versionHeaders,
@@ -33,6 +33,7 @@ import {
 import { paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
+	changeServerMenuId,
 	copyDiagnosticsMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
@@ -51,47 +52,28 @@ import {
 } from "../src/server/test-postgres.ts";
 import { accountMenu, openAccountMenu, openMachinesDialog } from "./account.ts";
 import { e2e } from "./contract.ts";
-import {
-	createRoomWithAgent,
-	expandRunGroup,
-	runCard,
-	runGroup,
-	send,
-	timeline,
-} from "./room.ts";
+import { createRoomWithAgent, roomTitle, send, timeline } from "./room.ts";
 import { scriptedRunners } from "./runners.ts";
-import {
-	addAgentHere,
-	chatWithBothAgents,
-	computerName,
-	connectTo,
-	createDeliveryHere,
-	expectSignedInHere,
-	networkAddress,
-	noNetworkAddress,
-	personName,
-	readyButton,
-	sharedOnlyRequests,
-	statusFromPage,
-	statusUnderHost,
-} from "./this-computer.ts";
 
 type Profile = { dir: string };
 type Launched = { app: ElectronApplication; child: ChildProcess };
+
+const computerName = hostname().trim().slice(0, 60) || "这台电脑";
+const admin = { email: "desk@example.com", displayName: "Desk Admin" };
+const earlierTitle = "以前的交付";
 
 let desktop: Launched;
 let window: Page;
 let origin: string;
 let shared: Profile;
+let sharedServerClose: (() => Promise<void>) | undefined;
 const ambientPort = "45123";
-
-const logOf = () => readFileSync(join(shared.dir, "logs", "pupa.log"), "utf8");
 
 test.skip(process.platform !== "darwin", "The desktop app is a macOS app.");
 
-const createProfile = (prefix: string): Profile => {
-	return { dir: mkdtempSync(join(tmpdir(), prefix)) };
-};
+const createProfile = (prefix: string): Profile => ({
+	dir: mkdtempSync(join(tmpdir(), prefix)),
+});
 
 const removeProfile = (profile: Profile) =>
 	rm(profile.dir, { recursive: true, force: true, maxRetries: 25 });
@@ -101,8 +83,6 @@ const launchArgs = (profile: Profile) => [
 	`--user-data-dir=${profile.dir}`,
 ];
 
-// Settings for a shared server on another computer, which the app must not
-// follow. Without PUPA_DATA_DIR the app keeps its data in the profile.
 const launchEnv = () => {
 	const {
 		PUPA_DATA_DIR: _dataDir,
@@ -132,21 +112,47 @@ const launch = async (
 	return { app, child: app.process() };
 };
 
-const dataMenu = {
-	thisComputer: "data-this-computer",
-	server: "data-server",
-	changeServer: "data-server-change",
-} as const;
-
-const pickOffline = async (app: ElectronApplication) => {
-	const picker = await app.firstWindow();
-	await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
-	const opened = app.waitForEvent("window");
-	await picker.getByRole("button", { name: "本地" }).click();
-	const page = await opened;
-	await expect.poll(() => page.url()).toMatch(/^https?:\/\//);
-	return page;
+const writeServerChoice = (profile: Profile, serverUrl: string) => {
+	writeFileSync(
+		join(profile.dir, "data-choice.json"),
+		`${JSON.stringify({ data: "server", serverUrl })}\n`,
+	);
 };
+
+const readyButton = (page: Page) =>
+	page.getByRole("complementary").getByRole("button", { name: "新建交付" });
+
+const deliveryIdOf = (page: Page) => {
+	const id = /\/d\/([^/?#]+)/.exec(page.url())?.[1];
+	if (id === undefined) throw new Error(`${page.url()} is not a room.`);
+	return id as DeliveryId;
+};
+
+const createDeliveryHere = async (page: Page, title: string) => {
+	await readyButton(page).click();
+	const dialog = page.getByRole("dialog", { name: "新建交付" });
+	await dialog.getByLabel("标题").fill(title);
+	await dialog.getByRole("button", { name: "创建交付" }).click();
+	await expect(roomTitle(page, title)).toBeVisible();
+	return deliveryIdOf(page);
+};
+
+const signInForm = (page: Page) =>
+	page.getByRole("region", { name: "登录 Pupa" });
+
+const signInAsAdmin = async (page: Page) => {
+	await expect(signInForm(page)).toBeVisible();
+	await expect(page.getByLabel("设置码")).toHaveCount(0);
+	await page.getByLabel("邮箱").fill(admin.email);
+	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
+	await page.getByRole("button", { name: "登录" }).click();
+	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
+		admin.displayName,
+	);
+};
+
+const earlierDelivery = (page: Page) =>
+	page.getByRole("navigation", { name: "交付" }).getByText(earlierTitle);
 
 const MenuItemState = z.object({ checked: z.boolean(), enabled: z.boolean() });
 
@@ -176,75 +182,59 @@ const openedServerUrl = (app: ElectronApplication) =>
 
 const httpOrigin = (page: Page) => {
 	try {
-		const origin = new URL(page.url()).origin;
-		return origin.startsWith("http") ? origin : undefined;
+		const candidate = new URL(page.url()).origin;
+		return candidate.startsWith("http") ? candidate : undefined;
 	} catch {
 		return undefined;
 	}
 };
 
-const pageAt = async (app: ElectronApplication, origin: string) => {
+const pageAt = async (app: ElectronApplication, targetOrigin: string) => {
 	let found: Page | undefined;
 	await expect
 		.poll(() => {
 			found = app
 				.windows()
-				.find((page) => !page.isClosed() && httpOrigin(page) === origin);
+				.find((page) => !page.isClosed() && httpOrigin(page) === targetOrigin);
 			return found !== undefined;
 		})
 		.toBe(true);
-	if (found === undefined) throw new Error(`no window at ${origin}`);
-	return found;
-};
-
-const pageLeaving = async (app: ElectronApplication, previous: string) => {
-	let found: Page | undefined;
-	await expect
-		.poll(() => {
-			found = app.windows().find((page) => {
-				if (page.isClosed()) return false;
-				const origin = httpOrigin(page);
-				return origin !== undefined && origin !== previous;
-			});
-			return found !== undefined;
-		})
-		.toBe(true);
-	if (found === undefined) throw new Error(`no window left ${previous}`);
+	if (found === undefined) throw new Error(`no window at ${targetOrigin}`);
 	return found;
 };
 
 const partitionCookie = (
 	app: ElectronApplication,
 	partition: string,
-	origin: string,
+	targetOrigin: string,
 ) =>
 	app.evaluate(
-		async ({ session }, { partition, origin }) => {
+		async ({ session }, { partition, origin: urlOrigin }) => {
 			const found = await session.fromPartition(partition).cookies.get({
-				url: `${origin}/`,
+				url: `${urlOrigin}/`,
 				name: "pupa_session",
 			});
 			return found[0]?.value;
 		},
-		{ partition, origin },
+		{ partition, origin: targetOrigin },
 	);
 
-const windowCookie = (app: ElectronApplication, origin: string) =>
-	app.evaluate(async ({ BrowserWindow }, origin) => {
+const windowCookie = (app: ElectronApplication, targetOrigin: string) =>
+	app.evaluate(async ({ BrowserWindow }, urlOrigin) => {
 		const win = BrowserWindow.getAllWindows().find((candidate) => {
 			if (candidate.isDestroyed() || candidate.isModal()) return false;
 			try {
-				return new URL(candidate.webContents.getURL()).origin === origin;
+				return new URL(candidate.webContents.getURL()).origin === urlOrigin;
 			} catch {
 				return false;
 			}
 		});
 		const found = await win?.webContents.session.cookies.get({
-			url: `${origin}/`,
+			url: `${urlOrigin}/`,
 			name: "pupa_session",
 		});
 		return found?.[0]?.value;
-	}, origin);
+	}, targetOrigin);
 
 const quit = async ({ app, child }: Launched) => {
 	const exited = once(child, "exit");
@@ -258,199 +248,49 @@ const close = async ({ app, child }: Launched) => {
 	if (child.exitCode === null && child.signalCode === null) await app.close();
 };
 
+const startTestService = async (prefix: string) => {
+	const databaseUrl = await createTestDatabase();
+	const server = await startServer({
+		dataDir: mkdtempSync(join(tmpdir(), prefix)),
+		port: 0,
+		runners: scriptedRunners,
+		web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
+		log: createLogger(() => {}),
+		mode: {
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: undefined,
+		},
+	});
+	const created = await fetch(new URL(paths.setup, server.url), {
+		method: "POST",
+		headers: {
+			...versionHeaders("web"),
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ ...admin, password: e2e.password }),
+	});
+	expect(created.status).toBe(201);
+	const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+	return { server, cookie };
+};
+
 test.beforeAll(async () => {
+	const { server } = await startTestService("pupa-desktop-e2e-shared-");
+	sharedServerClose = server.close;
+	origin = new URL(server.url).origin;
 	shared = createProfile("pupa-desktop-e2e-");
+	writeServerChoice(shared, origin);
 	desktop = await launch(shared);
-	window = await pickOffline(desktop.app);
-	origin = new URL(window.url()).origin;
+	window = await pageAt(desktop.app, origin);
+	await signInAsAdmin(window);
 });
 
 test.afterAll(async () => {
 	if (desktop !== undefined) await close(desktop);
+	await sharedServerClose?.();
 	if (shared !== undefined) await removeProfile(shared);
 	await stopTestPostgres();
-});
-
-test("the first window opens straight into Pupa as this computer's user, with no account, sign-in or setup code", async () => {
-	await expectSignedInHere(window);
-	expect(window.url()).toBe(`${origin}/`);
-	expect(new URL(origin).hostname).toBe("127.0.0.1");
-	expect(new URL(origin).port).not.toBe(ambientPort);
-	const log = logOf();
-	expect(log).toContain(JSON.stringify(origin));
-	expect(log).not.toContain("server.setup_code");
-	expect(log).not.toContain("pek_");
-	expect(log).not.toContain("pmt_");
-});
-
-test("with no saved service it opens this computer's own data from one SQLite file in the profile", async () => {
-	expect(existsSync(join(shared.dir, "data", "pupa.sqlite"))).toBe(true);
-	expect(await menuItem(desktop, dataMenu.thisComputer)).toEqual({
-		checked: true,
-		enabled: true,
-	});
-	expect(await menuItem(desktop, dataMenu.server)).toEqual({
-		checked: false,
-		enabled: true,
-	});
-});
-
-test("this computer is connected by itself with its programs ready, and no other machine can be added", async ({
-	browserName: _browserName,
-}, testInfo) => {
-	await window.goto(origin);
-	const dialog = await openMachinesDialog(window);
-	const row = dialog.getByRole("listitem").filter({ hasText: computerName });
-	await expect(row.getByText("在线")).toBeVisible();
-	const program = (name: string) =>
-		row
-			.getByRole("list", { name: "连接状态" })
-			.getByRole("listitem")
-			.filter({ hasText: name });
-	for (const name of ["Claude Code", "Codex", "Grok CLI", "Antigravity CLI"]) {
-		await expect(program(name)).toContainText("可用");
-		await expect(program(name)).not.toContainText("还不能用");
-	}
-	await expect(dialog.getByRole("button", { name: "添加机器" })).toHaveCount(0);
-	await expect(dialog.getByLabel("机器名称")).toHaveCount(0);
-	await expect(dialog.getByRole("textbox", { name: "令牌" })).toHaveCount(0);
-	await dialog.screenshot({ path: testInfo.outputPath("local-machines.png") });
-	await dialog.getByRole("button", { name: "完成" }).click();
-	expect(logOf()).not.toContain("pmt_");
-});
-
-test("another computer cannot connect to the app", async () => {
-	const address = networkAddress();
-	test.skip(address === undefined, noNetworkAddress);
-	const port = Number(new URL(origin).port);
-	expect(await connectTo("127.0.0.1", port)).toBe("connected");
-	expect(await connectTo(address ?? "", port)).toBe("ECONNREFUSED");
-});
-
-test("a request for any host name but this computer's own is refused, PUPA_PUBLIC_URL's included", async () => {
-	const { port } = new URL(origin);
-	for (const host of [
-		"pupa.example.com",
-		`${networkAddress() ?? "192.0.2.10"}:${port}`,
-	]) {
-		expect(await statusUnderHost(origin, host)).toBe(403);
-	}
-	expect(await statusUnderHost(origin, `localhost:${port}`)).toBe(200);
-});
-
-test("the window offers no setup, sign-in, password, users, invites or new machines", async () => {
-	await window.goto(origin);
-	const deliveryId = await createDeliveryHere(window, "只有这台电脑");
-	for (const sent of sharedOnlyRequests(deliveryId)) {
-		expect(
-			[sent.method, sent.path, await statusFromPage(window, sent)].join(" "),
-		).toBe([sent.method, sent.path, 404].join(" "));
-	}
-	const header = window.locator(".room-header");
-	await expect(
-		header.getByRole("button", { name: "添加 Agent" }),
-	).toBeVisible();
-	await expect(header.getByRole("button", { name: "邀请成员" })).toHaveCount(0);
-});
-
-test("the person chats in a room with Claude Code and Codex on this computer, and each replies", async ({
-	browserName: _browserName,
-}, testInfo) => {
-	await window.goto(origin);
-	await createDeliveryHere(window, "本机的交付");
-	await chatWithBothAgents(window);
-	await window.screenshot({ path: testInfo.outputPath("local-room.png") });
-});
-
-test("adding an agent shows the thinking rows and the saved label in the member list", async () => {
-	await window.goto(origin);
-	await createDeliveryHere(window, "思考");
-	await window
-		.locator(".room-header")
-		.getByRole("button", { name: "添加 Agent" })
-		.click();
-	const dialog = window.getByRole("dialog", { name: "添加 Agent" });
-	await dialog.getByRole("radio", { name: "Claude Code", exact: true }).check();
-	const here = dialog.getByRole("radio", { name: computerName, exact: true });
-	await expect(here).toBeChecked();
-	await expect(here).toHaveAccessibleDescription(/在线.*可以正常使用/);
-	await expect(dialog.getByRole("radio", { name: "服务器" })).toHaveCount(0);
-	await expect(dialog.getByText(/我同意交付里的所有人/)).toHaveCount(0);
-	const effort = dialog.getByRole("button", { name: /思考强度/ });
-	await expect(effort).toHaveAccessibleName("思考强度 medium");
-	await expect(
-		dialog.getByRole("button", { name: /超级编码/ }),
-	).toHaveAccessibleName("超级编码 off");
-	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
-	await effort.click();
-	await dialog.getByRole("radio", { name: "high", exact: true }).check();
-	await expect(effort).toHaveAccessibleName("思考强度 high");
-	await dialog.getByRole("button", { name: "添加 Agent" }).click();
-	await expect(dialog).toBeHidden();
-	await expect(timeline(window).getByText("Claude 加入了交付")).toContainText(
-		`在「${computerName}」上运行`,
-	);
-	await window.getByRole("button", { name: /^成员（/ }).click();
-	const label = window
-		.getByRole("dialog", { name: "成员" })
-		.getByRole("listitem")
-		.filter({ hasText: "@claude" })
-		.locator(".thinking-label");
-	await expect(label).toHaveText("high");
-	await expect(label.locator('svg use[href$="#gauge"]')).toBeVisible();
-});
-
-test("adding Antigravity CLI saves --mode auto on this computer", async () => {
-	await window.goto(origin);
-	await createDeliveryHere(window, "Antigravity");
-	await window
-		.locator(".room-header")
-		.getByRole("button", { name: "添加 Agent" })
-		.click();
-	const dialog = window.getByRole("dialog", { name: "添加 Agent" });
-	await dialog
-		.getByRole("radio", { name: "Antigravity CLI", exact: true })
-		.check();
-	const here = dialog.getByRole("radio", { name: computerName, exact: true });
-	await expect(here).toBeChecked();
-	await expect(here).toHaveAccessibleDescription(/在线.*可以正常使用/);
-	await expect(dialog.getByRole("radio", { name: "服务器" })).toHaveCount(0);
-	await expect(dialog.getByText(/我同意交付里的所有人/)).toHaveCount(0);
-	await expect(dialog.getByLabel("名称")).toHaveValue("Antigravity");
-	const permissions = dialog.getByRole("group", { name: "运行权限" });
-	await expect(
-		permissions.getByRole("button", { name: /--mode/ }),
-	).toContainText("auto");
-	await dialog.getByRole("button", { name: "添加 Agent" }).click();
-	await expect(dialog).toBeHidden();
-	await expect(
-		timeline(window).getByText("Antigravity 加入了交付"),
-	).toContainText(`Gemini 4 Hydrogen · 在「${computerName}」上运行`);
-	await window.getByRole("button", { name: /^成员（/ }).click();
-	const member = window
-		.getByRole("dialog", { name: "成员" })
-		.getByRole("list", { name: "Agent" })
-		.getByRole("listitem")
-		.filter({ hasText: "@antigravity" });
-	await expect(member).toContainText("Antigravity");
-	await expect(member).toContainText("Gemini 4 Hydrogen");
-	await expect(member).toContainText(computerName);
-});
-
-test("the account menu shows the person's name, their machine and the theme, and no sign-out, password or users", async () => {
-	await window.goto(origin);
-	const account = await openAccountMenu(window);
-	const menu = accountMenu(window);
-	await expect(menu).toContainText(personName);
-	await expect(account.getByRole("button", { name: "我的机器" })).toBeVisible();
-	await expect(menu.getByRole("group", { name: "外观" })).toBeVisible();
-	for (const name of ["退出登录", "修改密码", "用户"]) {
-		await expect(menu.getByRole("button", { name, exact: true })).toHaveCount(
-			0,
-		);
-	}
-	await expect(menu).not.toContainText("@");
-	await window.keyboard.press("Escape");
 });
 
 const TitleBar = z.object({
@@ -510,29 +350,16 @@ test("a narrow window closes the delivery list from the button in the title bar"
 		const list = window.locator(".sidebar");
 		await window.getByRole("button", { name: "打开交付列表" }).click();
 		await expect(list).toBeVisible();
-		const close = list.getByRole("button", { name: "关闭交付列表" });
-		await expect(close).toBeVisible();
+		const closeButton = list.getByRole("button", { name: "关闭交付列表" });
+		await expect(closeButton).toBeVisible();
 		const bar = await readTitleBar(window);
 		expect(bar.covered.join("\n")).not.toContain("nav-close");
-		await close.click();
+		await closeButton.click();
 		await expect(list).toBeHidden();
 		await expect(window.locator(".app")).toHaveAttribute("data-nav", "closed");
 	} finally {
 		await setContentWidth(1280);
 	}
-});
-
-test("this computer still sends when the browser reports it is offline", async () => {
-	await window.goto(origin);
-	await createDeliveryHere(window, "离线仍能发出");
-	await window.evaluate(`window.dispatchEvent(new Event("offline"))`);
-	await expect(window.getByText("网络已断开，发送会失败。")).toHaveCount(0);
-	const field = window.getByRole("textbox", { name: "消息" });
-	await field.fill("本机离线也能发出");
-	await field.press("Enter");
-	await expect(timeline(window).getByText("本机离线也能发出")).toBeVisible();
-	await expect(field).toHaveValue("");
-	await window.evaluate(`window.dispatchEvent(new Event("online"))`);
 });
 
 test("an unsent draft comes back after a reload and leaves after it is sent", async () => {
@@ -690,21 +517,14 @@ const closeWindow = async () => {
 		.toBe(0);
 };
 
-test("closing the window keeps the app serving, and activating it opens the window again", async () => {
-	const value = await windowCookie(desktop.app, origin);
-	const cookie = value === undefined ? "" : `pupa_session=${value}`;
+test("closing the window keeps the app running, and activating it opens the window again", async () => {
 	await closeWindow();
-	const deliveries = await fetch(new URL(paths.deliveries, origin), {
-		headers: { ...versionHeaders("web"), cookie },
-	});
-	expect(deliveries.status).toBe(200);
-
 	const reopened = desktop.app.waitForEvent("window");
 	await desktop.app.evaluate(({ app }) => {
 		app.emit("activate");
 	});
 	window = await reopened;
-	await expectSignedInHere(window);
+	await expect(readyButton(window)).toBeVisible();
 	expect(new URL(window.url()).origin).toBe(origin);
 });
 
@@ -719,111 +539,61 @@ test("starting Pupa a second time exits at once and brings back the first one's 
 
 	expect(await once(second, "exit")).toEqual([0, null]);
 	window = await reopened;
-	await expectSignedInHere(window);
+	await expect(readyButton(window)).toBeVisible();
 	expect(new URL(window.url()).origin).toBe(origin);
 });
 
-// Each start gets a profile of its own, and every app started is quit.
-const withProfile = async (
-	prefix: string,
-	body: (open: () => Promise<Launched & { page: Page }>) => Promise<void>,
-) => {
-	const profile = createProfile(prefix);
+test("a theme picked in the app is still picked after quitting and starting it again", async () => {
+	const profile = createProfile("pupa-desktop-e2e-theme-");
+	writeServerChoice(profile, origin);
 	const launched: Launched[] = [];
-	const open = async () => {
-		const fresh = !existsSync(join(profile.dir, "data-choice.json"));
+	const start = async (signIn: boolean) => {
 		const started = await launch(profile);
 		launched.push(started);
-		const page = fresh
-			? await pickOffline(started.app)
-			: await started.app.firstWindow();
+		const page = await pageAt(started.app, origin);
+		if (signIn) {
+			await signInAsAdmin(page);
+		}
 		await expect(readyButton(page)).toBeVisible();
-		return { ...started, page };
+		await started.app.evaluate(({ nativeTheme }) => {
+			nativeTheme.themeSource = "light";
+		});
+		await openAccountMenu(page);
+		return {
+			started,
+			picker: accountMenu(page).getByRole("group", { name: "外观" }),
+			theme: () => page.evaluate("document.documentElement.dataset.theme"),
+		};
 	};
 	try {
-		await body(open);
-	} finally {
-		for (const started of launched) await close(started);
-		await removeProfile(profile);
-	}
-};
-
-test("a theme picked in the app is still picked after quitting and starting it again", async () => {
-	await withProfile("pupa-desktop-e2e-theme-", async (open) => {
-		const start = async () => {
-			const started = await open();
-			const { app, page } = started;
-			await app.evaluate(({ nativeTheme }) => {
-				nativeTheme.themeSource = "light";
-			});
-			await openAccountMenu(page);
-			return {
-				started,
-				origin: new URL(page.url()).origin,
-				picker: accountMenu(page).getByRole("group", { name: "外观" }),
-				theme: () => page.evaluate("document.documentElement.dataset.theme"),
-			};
-		};
-		const first = await start();
+		const first = await start(true);
 		await first.picker.getByTitle("夜间", { exact: true }).click();
 		await expect.poll(first.theme).toBe("dark");
 		await quit(first.started);
 
-		const second = await start();
-		expect(second.origin).not.toBe(first.origin);
+		const second = await start(false);
 		await expect(
 			second.picker.getByRole("radio", { name: "夜间" }),
 		).toBeChecked();
 		expect(await second.theme()).toBe("dark");
 		await quit(second.started);
-	});
-});
-
-test("quitting during a run ends the run, and the next start opens the same room with the run cancelled", async () => {
-	await withProfile("pupa-desktop-e2e-quit-", async (open) => {
-		const first = await open();
-		await createDeliveryHere(first.page, "运行到一半就退出");
-		const room = new URL(first.page.url()).pathname;
-		await addAgentHere(first.page, "Claude Code");
-		await send(first.page, "@claude 写个文件");
-		await expect(runCard(first.page)).toHaveAttribute("data-state", "running");
-		await quit(first);
-
-		const second = await open();
-		await second.page.goto(new URL(room, second.page.url()).href);
-		const group = runGroup(second.page);
-		await expect(group).toHaveAttribute("data-state", "cancelled");
-		await expandRunGroup(group);
-		await expect(runCard(second.page)).toHaveAttribute(
-			"data-state",
-			"cancelled",
-		);
-		await quit(second);
-	});
+	} finally {
+		for (const started of launched) await close(started);
+		await removeProfile(profile);
+	}
 });
 
 test("更改服务地址 rejects a database address, warns on public http, and opens the chosen service", async () => {
-	const databaseUrl = await createTestDatabase();
-	const server = await startServer({
-		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-address-")),
-		port: 0,
-		runners: scriptedRunners,
-		log: createLogger(() => {}),
-		mode: {
-			kind: "shared",
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-		},
-	});
+	const { server } = await startTestService("pupa-desktop-e2e-address-");
 	const profile = createProfile("pupa-desktop-e2e-address-");
+	writeServerChoice(profile, origin);
 	let started: Launched | undefined;
 	try {
 		started = await launch(profile);
-		const page = await pickOffline(started.app);
+		const page = await pageAt(started.app, origin);
 		const home = new URL(page.url()).origin;
 		const dialogReady = started.app.waitForEvent("window");
-		await choose(started, dataMenu.changeServer);
+		await choose(started, changeServerMenuId);
 		const dialog = await dialogReady;
 		const address = dialog.getByLabel("服务地址");
 
@@ -843,10 +613,6 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 		await dialog.getByRole("button", { name: "连接" }).click();
 		const serviceOrigin = new URL(server.url).origin;
 		await pageAt(started.app, serviceOrigin);
-		expect(await menuItem(started, dataMenu.server)).toEqual({
-			checked: true,
-			enabled: true,
-		});
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
 		).toEqual({ data: "server", serverUrl: serviceOrigin });
@@ -857,15 +623,13 @@ test("更改服务地址 rejects a database address, warns on public http, and o
 	}
 });
 
-test("the bundled UI reloads deep links and keeps the service API session separate from this computer on the same host", async () => {
-	const seen: string[] = [];
+test("the bundled UI reloads deep links, keeps per-origin session partitions, and directs outdated clients to update", async () => {
 	const outsideApi: string[] = [];
 	const versions = new Set<string | string[] | undefined>();
 	let sessions = 0;
 	let outdated = false;
 	const cookie = "pupa_session=from-the-service";
 	const probe = createServer((req, res) => {
-		seen.push(req.headers.cookie ?? "");
 		if (!req.url?.startsWith("/api/")) {
 			outsideApi.push(req.url ?? "");
 			res.writeHead(200, { "content-type": "text/html" });
@@ -894,9 +658,7 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 		sessions++;
 		versions.add(req.headers[contractHeader]);
 		res.writeHead(200, { "content-type": "application/json" });
-		res.end(
-			JSON.stringify({ state: "anonymous", mode: "shared", orgSignup: false }),
-		);
+		res.end(JSON.stringify({ state: "anonymous", orgSignup: false }));
 	});
 	await new Promise<void>((resolve) => {
 		probe.listen(0, "127.0.0.1", () => resolve());
@@ -907,25 +669,11 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 	}
 	const serviceOrigin = `http://127.0.0.1:${address.port}`;
 	const profile = createProfile("pupa-desktop-e2e-partition-");
+	writeServerChoice(profile, serviceOrigin);
 	let started: Launched | undefined;
 	try {
 		started = await launch(profile);
 		const { app } = started;
-		const page = await pickOffline(app);
-		await expect(readyButton(page)).toBeVisible();
-		const home = new URL(page.url()).origin;
-		let localValue = "";
-		await expect
-			.poll(async () => {
-				localValue = (await windowCookie(app, home)) ?? "";
-				return localValue;
-			})
-			.not.toBe("");
-		const dialogReady = app.waitForEvent("window");
-		await choose(started, dataMenu.changeServer);
-		const dialog = await dialogReady;
-		await dialog.getByLabel("服务地址").fill(serviceOrigin);
-		await dialog.getByRole("button", { name: "连接" }).click();
 		const service = await pageAt(app, serviceOrigin);
 		const marker = service.locator('meta[name="pupa-desktop"]');
 		await expect(marker).toHaveAttribute("content", "bundled");
@@ -937,7 +685,9 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 		const win = await app.browserWindow(service);
 		const beforeReload = sessions;
 		const loaded = service.waitForEvent("domcontentloaded");
-		await win.evaluate((window) => window.webContents.reloadIgnoringCache());
+		await win.evaluate((browserWin) =>
+			browserWin.webContents.reloadIgnoringCache(),
+		);
 		await loaded;
 		await expect(service).toHaveURL(deepLink);
 		await expect(marker).toHaveAttribute("content", "bundled");
@@ -945,7 +695,6 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 		expect(outsideApi).toEqual([]);
 		expect(sessions).toBeGreaterThan(beforeReload);
 		expect([...versions]).toEqual([versionHeaders("web")[contractHeader]]);
-		expect(seen.join("\n")).not.toContain(localValue);
 		const servicePartition = sessionPartition({
 			data: "server",
 			serverUrl: serviceOrigin,
@@ -953,19 +702,7 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 		await expect
 			.poll(() => partitionCookie(app, servicePartition, serviceOrigin))
 			.toBe("from-the-service");
-		expect(
-			await partitionCookie(
-				app,
-				sessionPartition({ data: "this-computer" }),
-				home,
-			),
-		).toBe(localValue);
-		expect(await partitionCookie(app, servicePartition, home)).not.toBe(
-			localValue,
-		);
 
-		// Missing chunks never fall back to the remote server's HTML, even when
-		// a newer server has stopped accepting this app's contract version.
 		expect(
 			await service.evaluate(
 				async () => (await fetch("/assets/missing.js")).status,
@@ -981,13 +718,6 @@ test("the bundled UI reloads deep links and keeps the service API session separa
 			0,
 		);
 		expect(outsideApi).toEqual([]);
-
-		await choose(started, dataMenu.thisComputer);
-		const localPage = await pageLeaving(app, serviceOrigin);
-		await expectSignedInHere(localPage);
-		expect(await windowCookie(app, new URL(localPage.url()).origin)).not.toBe(
-			"from-the-service",
-		);
 	} finally {
 		if (started !== undefined) await close(started);
 		await new Promise<void>((resolve, reject) => {
@@ -1006,8 +736,9 @@ test("bundled image redirects and direct uploads cannot share or overwrite servi
 	const objects = createServer(async (req, res) => {
 		let body = "";
 		for await (const bytes of req) body += bytes;
-		if (req.method !== "OPTIONS")
+		if (req.method !== "OPTIONS") {
 			stored.push({ method: req.method, cookie: req.headers.cookie, body });
+		}
 		res.writeHead(200, {
 			"access-control-allow-origin": "*",
 			"access-control-allow-methods": "PUT",
@@ -1016,15 +747,16 @@ test("bundled image redirects and direct uploads cannot share or overwrite servi
 		});
 		res.end("payload");
 	});
-	const listen = async (server: ReturnType<typeof createServer>) => {
+	const listenServer = async (server: ReturnType<typeof createServer>) => {
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
 		const address = server.address();
-		if (!address || typeof address === "string")
+		if (!address || typeof address === "string") {
 			throw new Error("missing server port");
+		}
 		return `http://127.0.0.1:${address.port}`;
 	};
-	const objectUrl = `${await listen(objects)}/signed`;
+	const objectUrl = `${await listenServer(objects)}/signed`;
 	const image = "/api/deliveries/dlv_file/images/img_file";
 	let imageHeaders: IncomingHttpHeaders | undefined;
 	const service = createServer((req, res) => {
@@ -1033,33 +765,26 @@ test("bundled image redirects and direct uploads cannot share or overwrite servi
 				"content-type": "application/json",
 				"set-cookie": "pupa_session=own; Path=/; HttpOnly; SameSite=Lax",
 			});
-			res.end(
-				JSON.stringify({
-					state: "anonymous",
-					mode: "shared",
-					orgSignup: false,
-				}),
-			);
+			res.end(JSON.stringify({ state: "anonymous", orgSignup: false }));
 		} else if (req.url === image) {
 			imageHeaders = req.headers;
 			res.writeHead(302, { location: objectUrl }).end();
-		} else res.writeHead(404).end();
+		} else {
+			res.writeHead(404).end();
+		}
 	});
-	const serverUrl = await listen(service);
+	const serverUrl = await listenServer(service);
 	const profile = createProfile("pupa-desktop-e2e-objects-");
 	let started: Launched | undefined;
 	try {
-		writeFileSync(
-			join(profile.dir, "data-choice.json"),
-			JSON.stringify({ data: "server", serverUrl }),
-		);
+		writeServerChoice(profile, serverUrl);
 		started = await launch(profile);
 		const page = await pageAt(started.app, serverUrl);
 		await expect(signInForm(page)).toBeVisible();
 		const result = await page.evaluate(
-			async ({ image, objectUrl }) => {
-				const preview = await fetch(image);
-				const upload = await fetch(objectUrl, {
+			async ({ image: imagePath, objectUrl: target }) => {
+				const preview = await fetch(imagePath);
+				const upload = await fetch(target, {
 					method: "PUT",
 					body: new File(["image"], "test.png", { type: "image/png" }),
 				});
@@ -1085,168 +810,50 @@ test("bundled image redirects and direct uploads cannot share or overwrite servi
 	}
 });
 
-test("a leftover DATABASE_URL and no saved choice asks once, and cancelling stays on this computer", async () => {
-	const profile = createProfile("pupa-desktop-e2e-legacy-url-");
-	const started = await launch(
-		profile,
-		"postgres://pupa:pupa@127.0.0.1:5432/pupa",
-	);
-	try {
-		const dialog = await started.app.firstWindow();
-		await expect(dialog.getByLabel("服务地址")).toBeVisible();
-		const opened = started.app.waitForEvent("window");
-		await dialog.getByRole("button", { name: "取消" }).click();
-		const page = await opened;
-		await expect(readyButton(page)).toBeVisible();
-		expect(started.child.exitCode).toBe(null);
-		expect(
-			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "this-computer" });
-		await close(started);
-		const again = await launch(
-			profile,
-			"postgres://pupa:pupa@127.0.0.1:5432/pupa",
-		);
-		try {
-			const next = await again.app.firstWindow();
-			await expect(readyButton(next)).toBeVisible();
-			expect(again.app.windows()).toHaveLength(1);
-		} finally {
-			await close(again);
-		}
-	} finally {
-		if (started.child.exitCode === null) await close(started);
-		await removeProfile(profile);
-	}
-});
-
-test("a database choice that also saved a service address asks with that address filled in", async () => {
-	const profile = createProfile("pupa-desktop-e2e-legacy-cached-");
+test("legacy this-computer and database choices prompt for a server address", async () => {
+	const cachedProfile = createProfile("pupa-desktop-e2e-legacy-cached-");
 	const cached = "https://pupa.example.com";
 	writeFileSync(
-		join(profile.dir, "data-choice.json"),
+		join(cachedProfile.dir, "data-choice.json"),
 		`${JSON.stringify({ data: "database", serverUrl: cached })}\n`,
 	);
-	const started = await launch(profile);
+	let started: Launched | undefined;
 	try {
+		started = await launch(cachedProfile);
 		const dialog = await started.app.firstWindow();
 		await expect(dialog.getByLabel("服务地址")).toHaveValue(cached);
-		const opened = started.app.waitForEvent("window");
-		await dialog.getByRole("button", { name: "取消" }).click();
-		const page = await opened;
-		await expect(readyButton(page)).toBeVisible();
-		expect(new URL(page.url()).origin).not.toBe(cached);
-		expect(
-			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "this-computer", serverUrl: cached });
-		await close(started);
-		const again = await launch(profile);
-		try {
-			const next = await again.app.firstWindow();
-			await expect(readyButton(next)).toBeVisible();
-			expect(again.app.windows()).toHaveLength(1);
-			expect(new URL(next.url()).origin).not.toBe(cached);
-		} finally {
-			await close(again);
-		}
 	} finally {
-		if (started.child.exitCode === null) await close(started);
-		await removeProfile(profile);
+		if (started !== undefined) await close(started);
+		await removeProfile(cachedProfile);
 	}
-});
 
-test("a remembered database choice asks once, and cancelling stays on this computer", async () => {
-	const profile = createProfile("pupa-desktop-e2e-legacy-");
+	const legacyLocal = createProfile("pupa-desktop-e2e-legacy-local-");
 	writeFileSync(
-		join(profile.dir, "data-choice.json"),
-		`${JSON.stringify({ data: "database" })}\n`,
+		join(legacyLocal.dir, "data-choice.json"),
+		`${JSON.stringify({ data: "this-computer" })}\n`,
 	);
-	const started = await launch(profile);
+	let startedLocal: Launched | undefined;
 	try {
-		const dialog = await started.app.firstWindow();
-		await expect(dialog.getByLabel("服务地址")).toBeVisible();
-		const opened = started.app.waitForEvent("window");
-		await dialog.getByRole("button", { name: "取消" }).click();
-		const page = await opened;
-		await expect(readyButton(page)).toBeVisible();
-		expect(started.child.exitCode).toBe(null);
-		expect(
-			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "this-computer" });
-		await close(started);
-		const again = await launch(profile);
-		try {
-			const next = await again.app.firstWindow();
-			await expect(readyButton(next)).toBeVisible();
-			expect(again.app.windows()).toHaveLength(1);
-		} finally {
-			await close(again);
-		}
+		startedLocal = await launch(legacyLocal);
+		const picker = await startedLocal.app.firstWindow();
+		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
 	} finally {
-		if (started.child.exitCode === null) await close(started);
-		await removeProfile(profile);
+		if (startedLocal !== undefined) await close(startedLocal);
+		await removeProfile(legacyLocal);
 	}
 });
-
-// An administrator and a delivery on a Pupa service this desktop opens by address.
-const admin = { email: "desk@example.com", displayName: "Desk Admin" };
-const earlierTitle = "以前的交付";
-
-const signInForm = (page: Page) =>
-	page.getByRole("region", { name: "登录 Pupa" });
-
-const signInAsAdmin = async (page: Page) => {
-	await expect(signInForm(page)).toBeVisible();
-	await expect(page.getByLabel("设置码")).toHaveCount(0);
-	await page.getByLabel("邮箱").fill(admin.email);
-	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await page.getByRole("button", { name: "登录" }).click();
-	await expect(page.getByRole("region", { name: "当前账号" })).toContainText(
-		admin.displayName,
-	);
-};
-
-const earlierDelivery = (page: Page) =>
-	page.getByRole("navigation", { name: "交付" }).getByText(earlierTitle);
 
 test("signing out of a service takes this computer offline and drops pupa_session", async () => {
-	const databaseUrl = await createTestDatabase();
-	const server = await startServer({
-		dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-signout-")),
-		port: 0,
-		runners: scriptedRunners,
-		web: { root: fileURLToPath(new URL("../dist/web", import.meta.url)) },
-		log: createLogger(() => {}),
-		mode: {
-			kind: "shared",
-			databaseUrl,
-			host: "127.0.0.1",
-			publicUrl: undefined,
-		},
-	});
-	const created = await fetch(new URL(paths.setup, server.url), {
-		method: "POST",
-		headers: {
-			...versionHeaders("web"),
-			"content-type": "application/json",
-		},
-		body: JSON.stringify({ ...admin, password: e2e.password }),
-	});
-	expect(created.status).toBe(201);
-	const adminCookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
+	const { server, cookie: adminCookie } = await startTestService(
+		"pupa-desktop-e2e-signout-",
+	);
+	const serviceOrigin = new URL(server.url).origin;
 	const profile = createProfile("pupa-desktop-e2e-signout-");
+	writeServerChoice(profile, serviceOrigin);
 	let started: Launched | undefined;
 	try {
 		started = await launch(profile);
 		const { app } = started;
-		const home = await pickOffline(app);
-		await expect(readyButton(home)).toBeVisible();
-		const dialogReady = app.waitForEvent("window");
-		await choose(started, dataMenu.changeServer);
-		const dialog = await dialogReady;
-		await dialog.getByLabel("服务地址").fill(server.url);
-		await dialog.getByRole("button", { name: "连接" }).click();
-		const serviceOrigin = new URL(server.url).origin;
 		const page = await pageAt(app, serviceOrigin);
 		await signInAsAdmin(page);
 		const machines = await openMachinesDialog(page);
@@ -1294,9 +901,8 @@ test("联网 opens https://pupa.neosober.tech and the next launch does not ask",
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
 		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
-		await expect(picker.getByText("选择模式")).toHaveCount(0);
+		await expect(picker.getByRole("button", { name: "本地" })).toHaveCount(0);
 		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
 		const opened = started.app.waitForEvent("window");
 		await picker.getByRole("button", { name: "联网" }).click();
@@ -1311,11 +917,9 @@ test("联网 opens https://pupa.neosober.tech and the next launch does not ask",
 		await close(started);
 		const again = await launch(profile);
 		try {
-			const next = await again.app.firstWindow();
 			await expect
 				.poll(() => openedServerUrl(again.app))
 				.toBe("https://pupa.neosober.tech/");
-			await expect(next.getByRole("button", { name: "本地" })).toHaveCount(0);
 			expect(again.app.windows()).toHaveLength(1);
 		} finally {
 			await close(again);
@@ -1326,184 +930,43 @@ test("联网 opens https://pupa.neosober.tech and the next launch does not ask",
 	}
 });
 
-test("closing 选择模式 without a choice stays on this computer and asks again", async () => {
+test("closing 选择模式 without a choice exits cleanly without writing data-choice.json", async () => {
 	const profile = createProfile("pupa-desktop-e2e-dismiss-");
 	const started = await launch(profile);
 	try {
 		const picker = await started.app.firstWindow();
-		await expect(picker.getByRole("button", { name: "本地" })).toBeVisible();
-		const opened = started.app.waitForEvent("window");
+		await expect(picker.getByRole("button", { name: "联网" })).toBeVisible();
+		const exited = once(started.child, "exit");
 		await picker.close();
-		const page = await opened;
-		await expect(readyButton(page)).toBeVisible();
-		expect(new URL(page.url()).hostname).toBe("127.0.0.1");
+		expect(await exited).toEqual([0, null]);
 		expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
-		expect(started.child.exitCode).toBe(null);
-		await close(started);
-		const again = await launch(profile);
-		try {
-			const next = await again.app.firstWindow();
-			await expect(next.getByRole("button", { name: "本地" })).toBeVisible();
-			await expect(next.getByRole("button", { name: "联网" })).toBeVisible();
-			const exited = once(again.child, "exit");
-			await again.app
-				.evaluate(({ app }) => {
-					app.quit();
-				})
-				.catch(() => {});
-			expect(await exited).toEqual([0, null]);
-		} finally {
-			if (again.child.exitCode === null) again.child.kill("SIGKILL");
-		}
 	} finally {
 		if (started.child.exitCode === null) await close(started);
 		await removeProfile(profile);
 	}
 });
 
-test("an existing local database and no saved choice opens this computer", async () => {
-	const profile = createProfile("pupa-desktop-e2e-upgrade-");
-	const started = await launch(profile);
-	try {
-		const page = await pickOffline(started.app);
-		await expect(readyButton(page)).toBeVisible();
-		expect(existsSync(join(profile.dir, "data", "pupa.sqlite"))).toBe(true);
-		await close(started);
-		unlinkSync(join(profile.dir, "data-choice.json"));
-		const again = await launch(profile);
-		try {
-			const next = await again.app.firstWindow();
-			await expect(readyButton(next)).toBeVisible();
-			await expect(next.getByRole("button", { name: "本地" })).toHaveCount(0);
-			expect(existsSync(join(profile.dir, "data-choice.json"))).toBe(false);
-		} finally {
-			await close(again);
-		}
-	} finally {
-		if (started.child.exitCode === null) await close(started);
-		await removeProfile(profile);
-	}
-});
-
-test("连接到服务 with no saved address opens https://pupa.neosober.tech without the address dialog", async () => {
-	const profile = createProfile("pupa-desktop-e2e-connect-");
-	const started = await launch(profile);
-	try {
-		await pickOffline(started.app);
-		const opened = started.app.waitForEvent("window");
-		await choose(started, dataMenu.server);
-		const page = await opened;
-		await expect
-			.poll(() => openedServerUrl(started.app))
-			.toBe("https://pupa.neosober.tech/");
-		await expect(page.getByLabel("服务地址")).toHaveCount(0);
-		const titles = await started.app.evaluate(({ BrowserWindow }) =>
-			BrowserWindow.getAllWindows()
-				.filter((win) => !win.isDestroyed())
-				.map((win) => win.getTitle()),
-		);
-		expect(titles).not.toContain("连接到服务");
-	} finally {
-		await close(started);
-		await removeProfile(profile);
-	}
-});
-
-test("更改服务地址 is available before a service is saved and starts from https://pupa.neosober.tech", async () => {
-	const profile = createProfile("pupa-desktop-e2e-change-");
-	const started = await launch(profile);
-	try {
-		const page = await pickOffline(started.app);
-		await expect(readyButton(page)).toBeVisible();
-		expect(await menuItem(started, dataMenu.changeServer)).toEqual({
-			checked: false,
-			enabled: true,
-		});
-		const dialogReady = started.app.waitForEvent("window");
-		await choose(started, dataMenu.changeServer);
-		const dialog = await dialogReady;
-		await expect(dialog.getByLabel("服务地址")).toHaveValue(
-			"https://pupa.neosober.tech",
-		);
-	} finally {
-		await close(started);
-		await removeProfile(profile);
-	}
-});
-
-test.describe("a service address", () => {
-	test.describe.configure({ mode: "serial" });
-
-	let profile: Profile;
-	let serverUrl: string;
-	let closeServer: (() => Promise<void>) | undefined;
-	const launched: Launched[] = [];
-	const open = async () => {
-		const started = await launch(profile);
-		launched.push(started);
-		return { ...started, page: await started.app.firstWindow() };
-	};
-
-	test.beforeAll(async () => {
-		const databaseUrl = await createTestDatabase();
-		const server = await startServer({
-			dataDir: mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-service-")),
-			port: 0,
-			runners: scriptedRunners,
-			web: {
-				root: fileURLToPath(new URL("../dist/web", import.meta.url)),
-			},
-			log: createLogger(() => {}),
-			mode: {
-				kind: "shared",
-				databaseUrl,
-				host: "127.0.0.1",
-				publicUrl: undefined,
-			},
-		});
-		serverUrl = server.url;
-		closeServer = server.close;
-		const created = await fetch(new URL(paths.setup, server.url), {
-			method: "POST",
-			headers: {
-				...versionHeaders("web"),
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({ ...admin, password: e2e.password }),
-		});
-		expect(created.status).toBe(201);
-		const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";
-		const delivery = await fetch(new URL(paths.deliveries, server.url), {
-			method: "POST",
-			headers: {
-				...versionHeaders("web"),
-				"content-type": "application/json",
-				cookie,
-			},
-			body: JSON.stringify({ title: earlierTitle }),
-		});
-		expect(delivery.status).toBe(201);
-		profile = createProfile("pupa-desktop-e2e-service-");
-		writeFileSync(
-			join(profile.dir, "data-choice.json"),
-			`${JSON.stringify({ data: "server", serverUrl })}\n`,
-		);
+test("a saved service address opens that service, attaches this computer online, and runs an agent", async () => {
+	const { server, cookie } = await startTestService(
+		"pupa-desktop-e2e-service-",
+	);
+	const serverUrl = new URL(server.url).origin;
+	const delivery = await fetch(new URL(paths.deliveries, server.url), {
+		method: "POST",
+		headers: {
+			...versionHeaders("web"),
+			"content-type": "application/json",
+			cookie,
+		},
+		body: JSON.stringify({ title: earlierTitle }),
 	});
-
-	test.afterAll(async () => {
-		for (const started of launched) await close(started);
-		await closeServer?.();
-		if (profile !== undefined) await removeProfile(profile);
-	});
-
-	test("a saved service address opens that service, not a database in this app", async () => {
-		const started = await open();
-		const { page } = started;
-		expect(new URL(page.url()).origin).toBe(new URL(serverUrl).origin);
-		expect(await menuItem(started, dataMenu.server)).toEqual({
-			checked: true,
-			enabled: true,
-		});
+	expect(delivery.status).toBe(201);
+	const profile = createProfile("pupa-desktop-e2e-service-");
+	writeServerChoice(profile, serverUrl);
+	let started: Launched | undefined;
+	try {
+		started = await launch(profile);
+		const page = await pageAt(started.app, serverUrl);
 		await signInAsAdmin(page);
 		await expect(earlierDelivery(page)).toBeVisible();
 
@@ -1523,10 +986,10 @@ test.describe("a service address", () => {
 
 		const pageOrigin = new URL(page.url()).origin;
 		const value = await windowCookie(started.app, pageOrigin);
-		const cookie = value === undefined ? "" : `pupa_session=${value}`;
+		const sessionHeader = value === undefined ? "" : `pupa_session=${value}`;
 		const api = await request.newContext({
 			baseURL: pageOrigin,
-			extraHTTPHeaders: { ...versionHeaders("web"), cookie },
+			extraHTTPHeaders: { ...versionHeaders("web"), cookie: sessionHeader },
 		});
 		const room = await createRoomWithAgent(api, "桌面里的交付");
 		await api.dispose();
@@ -1536,51 +999,17 @@ test.describe("a service address", () => {
 			timeline(page).locator('article[data-author="agent"]'),
 		).toContainText("hello.txt");
 		await quit(started);
-	});
-
-	test("switching between this computer and the service works, and the app remembers the pick", async () => {
-		const first = await open();
-		await expect(earlierDelivery(first.page)).toBeVisible();
-		const serviceOrigin = new URL(first.page.url()).origin;
-
-		await choose(first, dataMenu.thisComputer);
-		const localPage = await pageLeaving(first.app, serviceOrigin);
-		await expectSignedInHere(localPage);
-		expect(new URL(localPage.url()).origin).not.toBe(serviceOrigin);
-		await expect(earlierDelivery(localPage)).toHaveCount(0);
-		expect(await menuItem(first, dataMenu.thisComputer)).toEqual({
-			checked: true,
-			enabled: true,
-		});
-		await createDeliveryHere(localPage, "只在这台电脑上");
-		await quit(first);
-
-		const second = await open();
-		await expectSignedInHere(second.page);
-		await expect(
-			second.page
-				.getByRole("navigation", { name: "交付" })
-				.getByText("只在这台电脑上"),
-		).toBeVisible();
-		await expect(earlierDelivery(second.page)).toHaveCount(0);
-
-		const here = new URL(second.page.url()).origin;
-		await choose(second, dataMenu.server);
-		const servicePage = await pageLeaving(second.app, here);
-		await expect(earlierDelivery(servicePage)).toBeVisible();
-		expect((await menuItem(second, dataMenu.server)).checked).toBe(true);
-		await quit(second);
-
-		const third = await open();
-		expect((await menuItem(third, dataMenu.server)).checked).toBe(true);
-		await expect(earlierDelivery(third.page)).toBeVisible();
-		await quit(third);
-	});
+	} finally {
+		if (started !== undefined) await close(started);
+		await server.close();
+		await removeProfile(profile);
+	}
 });
 
 test("background update check stages a signed release and Pupa -> 重启以更新 swaps the bundle on exit", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-e2e-update-"));
 	const profile = createProfile("pupa-desktop-e2e-update-profile-");
+	writeServerChoice(profile, origin);
 	const arch = ReleaseArch.parse(process.arch);
 	const archiveName = releaseArchiveName("0.2.0", arch);
 
@@ -1713,8 +1142,7 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 			},
 		});
 		started = { app, child: app.process() };
-		const page = await pickOffline(app);
-		await expectSignedInHere(page);
+		await pageAt(app, origin);
 
 		const updateLabel = () =>
 			app.evaluate(({ Menu }, id) => {
@@ -1758,7 +1186,7 @@ test("background update check stages a signed release and Pupa -> 重启以更�
 
 test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rejects oversized payloads, and copies redacted diagnostics from Account and Pupa menus", async () => {
 	await window.goto(origin);
-	await expectSignedInHere(window);
+	await expect(readyButton(window)).toBeVisible();
 
 	const sandboxCheck = z
 		.object({
@@ -1901,7 +1329,7 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	const menuReport = await readClipboard();
 	expect(Buffer.byteLength(menuReport, "utf8")).toBeLessThanOrEqual(16_384);
 	expect(findLeakedSecrets(menuReport)).toEqual([]);
-	expect(menuReport).toContain("surface: desktop-local");
+	expect(menuReport).toContain("surface: desktop");
 	expect(menuReport).toContain("[slice:desktop PRIMARY]");
 	expect(menuReport).toContain("shellEnvMode:");
 	expect(menuReport).toContain("pathEntries:");

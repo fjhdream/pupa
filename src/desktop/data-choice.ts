@@ -2,19 +2,19 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { parseServerUrl } from "./server-url.ts";
 
+// Keep legacy "this-computer" and "database" values readable as tombstones so
+// profiles upgraded from older desktop builds cleanly prompt for a server.
 const StoredData = z.enum(["this-computer", "database", "server"]);
 
-export const DataChoice = z.enum(["this-computer", "server"]);
-export type DataChoice = z.infer<typeof DataChoice>;
+export interface OpenChoice {
+	data: "server";
+	serverUrl: string;
+}
 
-export type OpenChoice =
-	| { data: "this-computer" }
-	| { data: "server"; serverUrl: string };
-
-export type RememberedChoice = {
+export interface RememberedChoice {
 	data: z.infer<typeof StoredData>;
 	serverUrl?: string;
-};
+}
 
 const Remembered = z.object({
 	data: StoredData,
@@ -35,7 +35,7 @@ export const rememberedChoice = (
 		const serverUrl = originOf(parsed.serverUrl);
 		if (parsed.data === "server") {
 			return serverUrl === undefined
-				? { data: "this-computer" }
+				? undefined
 				: { data: "server", serverUrl };
 		}
 		return serverUrl === undefined
@@ -46,16 +46,12 @@ export const rememberedChoice = (
 	}
 };
 
-export const rememberChoice = (file: string, choice: RememberedChoice) => {
+export const rememberChoice = (file: string, choice: OpenChoice) => {
 	const serverUrl = originOf(choice.serverUrl);
-	if (choice.data === "server" && serverUrl === undefined) {
+	if (serverUrl === undefined) {
 		throw new Error("填写 Pupa 的地址。");
 	}
-	const body =
-		serverUrl === undefined
-			? { data: choice.data }
-			: { data: choice.data, serverUrl };
-	writeFileSync(file, `${JSON.stringify(body)}\n`);
+	writeFileSync(file, `${JSON.stringify({ data: "server", serverUrl })}\n`);
 };
 
 export const asksForServerAddress = (
@@ -65,18 +61,6 @@ export const asksForServerAddress = (
 	remembered?.data === "database" ||
 	(remembered === undefined && (env.DATABASE_URL ?? "").trim() !== "");
 
-export const dataToOpen = (
-	remembered: RememberedChoice | undefined,
-): OpenChoice => {
-	if (
-		remembered?.serverUrl !== undefined &&
-		remembered.data !== "this-computer"
-	) {
-		return { data: "server", serverUrl: remembered.serverUrl };
-	}
-	return { data: "this-computer" };
-};
-
 export type Startup =
 	| { kind: "ask-mode" }
 	| { kind: "ask-address"; current: string | undefined }
@@ -85,7 +69,6 @@ export type Startup =
 export const startupChoice = (
 	remembered: RememberedChoice | undefined,
 	env: NodeJS.ProcessEnv = {},
-	localDatabaseExists = false,
 	askAgain = false,
 ): Startup => {
 	if (asksForServerAddress(remembered, env)) {
@@ -95,9 +78,15 @@ export const startupChoice = (
 				remembered?.data === "database" ? remembered.serverUrl : undefined,
 		};
 	}
-	if (remembered !== undefined) {
-		return { kind: "open", choice: dataToOpen(remembered) };
+	if (
+		!askAgain &&
+		remembered?.data === "server" &&
+		remembered.serverUrl !== undefined
+	) {
+		return {
+			kind: "open",
+			choice: { data: "server", serverUrl: remembered.serverUrl },
+		};
 	}
-	if (askAgain || !localDatabaseExists) return { kind: "ask-mode" };
-	return { kind: "open", choice: { data: "this-computer" } };
+	return { kind: "ask-mode" };
 };

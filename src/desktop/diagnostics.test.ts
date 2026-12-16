@@ -128,13 +128,11 @@ test("D2 Option C omits logTail on routine captures and attaches redacted logTai
 		let fakeNow = 10_000;
 		const startupPerf = createStartupPerf({ now: () => fakeNow });
 		startupPerf.mark("entry");
-		startupPerf.setMode("this-computer");
 		startupPerf.setShellEnvMode("inherited");
 
 		const diag = createDesktopDiagnostics({
 			userData: dir,
 			logPath,
-			mode: "this-computer",
 			shellEnvMode: "inherited",
 			pathEntries: 12,
 			isPackaged: false,
@@ -324,7 +322,6 @@ test("registerDesktopDiagIpc enforces origin and payload bounds and re-registers
 		},
 	};
 	const diag = createDesktopDiagnostics({
-		mode: "this-computer",
 		shellEnvMode: "probed",
 		pathEntries: 9,
 	});
@@ -373,7 +370,6 @@ test("registerDesktopDiagIpc enforces origin and payload bounds and re-registers
 	assert.equal(written, payload);
 
 	const snapshot = snapHandler(validEvent) as Record<string, unknown>;
-	assert.equal(snapshot.mode, "this-computer");
 	assert.equal(snapshot.shellEnvMode, "probed");
 	assert.equal(snapshot.pathEntries, 9);
 	assert.equal(snapshot.logTailIncluded, false);
@@ -394,7 +390,6 @@ test("reportBootFailure writes redacted last-boot-crash.txt and handles ready vs
 		const diag = createDesktopDiagnostics({
 			userData: dir,
 			logPath,
-			mode: "this-computer",
 			shellEnvMode: "failed",
 			pathEntries: 4,
 		});
@@ -483,7 +478,6 @@ test("reportBootFailure pre-ready showErrorBox text reflects clipboard and crash
 	await withTempDir(async (dir) => {
 		const diag = createDesktopDiagnostics({
 			userData: dir,
-			mode: "this-computer",
 		});
 		const errorBoxes: Array<{ title: string; content: string }> = [];
 		const mockDialog = {
@@ -571,7 +565,6 @@ test("recordUncaughtException synchronously records boot_failed alert, writes re
 		const diag = createDesktopDiagnostics({
 			userData: dir,
 			logPath,
-			mode: "this-computer",
 		});
 
 		const copied: string[] = [];
@@ -598,19 +591,19 @@ test("recordUncaughtException synchronously records boot_failed alert, writes re
 		assert.doesNotMatch(res.report, /secret_uncaught_99999/);
 		assert.doesNotMatch(res.report, /pmt_uncaughtSecretToken123456/);
 
-		const noUserDataDiag = createDesktopDiagnostics({ mode: "server" });
+		const noUserDataDiag = createDesktopDiagnostics();
 		const resNoFile = noUserDataDiag.recordUncaughtException("plain crash", {
 			writeText: () => {
 				throw new Error("denied");
 			},
 		});
 		assert.equal(resNoFile.crashFilePath, undefined);
-		assert.match(resNoFile.report, /surface: desktop-remote/);
+		assert.match(resNoFile.report, /surface: desktop/);
 	});
 });
 
-test("desktop diagnostics surface resolves desktop-remote in server mode and desktop-local in local mode", () => {
-	const diag = createDesktopDiagnostics({ mode: "this-computer" });
+test("desktop diagnostics surface resolves as desktop", () => {
+	const diag = createDesktopDiagnostics();
 	const fault: DiagnosticFault = {
 		kind: "domain",
 		domain: "desktop",
@@ -621,22 +614,9 @@ test("desktop diagnostics surface resolves desktop-remote in server mode and des
 		primarySlice: "desktop",
 	};
 
-	const localSnap = diag.hub.captureSync({ fault });
-	assert.equal(localSnap.redacted.surface, "desktop-local");
-	assert.equal(localSnap.redacted.runtime.mode, "local");
-	assert.match(diag.captureDesktopReportText(fault), /surface: desktop-local/);
-
-	diag.setMode("server");
-	const remoteSnap = diag.hub.captureSync({ fault });
-	assert.equal(remoteSnap.redacted.surface, "desktop-remote");
-	assert.equal(remoteSnap.redacted.runtime.mode, "shared");
-	assert.match(diag.captureDesktopReportText(fault), /surface: desktop-remote/);
-
-	diag.setMode("this-computer");
-	assert.equal(
-		diag.hub.captureSync({ fault }).redacted.surface,
-		"desktop-local",
-	);
+	const snap = diag.hub.captureSync({ fault });
+	assert.equal(snap.redacted.surface, "desktop");
+	assert.match(diag.captureDesktopReportText(fault), /surface: desktop/);
 });
 
 test("desktop snapshot IPC validates severe fault context and attaches redacted logTail for HTTP 5xx and machine_lease", async () => {
@@ -671,7 +651,6 @@ test("desktop snapshot IPC validates severe fault context and attaches redacted 
 		const diag = createDesktopDiagnostics({
 			userData: dir,
 			logPath,
-			mode: "this-computer",
 		});
 		const handlers = new Map<
 			string,

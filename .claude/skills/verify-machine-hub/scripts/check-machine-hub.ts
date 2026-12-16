@@ -38,7 +38,11 @@ import {
 	type DurableRunCoordinator,
 } from "../../../../src/server/modules/runs/durable-runs.ts";
 import { defaultOrgId, type Store } from "../../../../src/server/store.ts";
-import { openSqliteStore } from "../../../../src/server/store-sqlite.ts";
+import { openPostgresStore } from "../../../../src/server/store-postgres.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+} from "../../../../src/server/test-postgres.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -69,14 +73,14 @@ export const invariants = [
 	{
 		name: "ValidLeaseOwnership",
 		promise:
-			"Every leased run has a live holder and bounded lease, a stale disconnect never overwrites a newer connection's active run, and an intentionally stopped local machine is never resurrected without register=true.",
-		harm: "A dead disconnect strands or kills the replacement connection's healthy run on grace expiry, or an in-flight heartbeat brings a signed-out local machine back online.",
+			"Every leased run has a live holder and bounded lease, and a stale disconnect never overwrites a newer connection's active run.",
+		harm: "A dead disconnect strands or kills the replacement connection's healthy run on grace expiry.",
 	},
 	{
 		name: "NoDuplicateOrUnauthorizedDispatch",
 		promise:
-			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, a started run is fully restarted from scratch at most once, is never resent to a claiming connection, and is never dispatched after cancel, revoke, or intentional stop.",
-		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), a lost run loops full restarts forever, or a stopped/cancelled run executes anyway.",
+			"A run is dispatched at most once unless an explicit rerun or dropped-pull release authorized another copy, a started run is fully restarted from scratch at most once, is never resent to a claiming connection, and is never dispatched after cancel or revoke.",
+		harm: "Two agent copies run concurrently in one workspace (spending credits twice and corrupting files), a lost run loops full restarts forever, or a cancelled/revoked run executes anyway.",
 	},
 	{
 		name: "FencedZombieWrite",
@@ -140,7 +144,6 @@ type ActionName =
 	| "ReconcileApply"
 	| "CancelRunBegin"
 	| "CancelRunSettle"
-	| "StopLocalMachine"
 	| "RevokeMachine";
 
 type TlcStateVars = {
@@ -148,7 +151,6 @@ type TlcStateVars = {
 	nextConn: number;
 	mConn: number;
 	mProg: "none" | "ready" | "not_ready";
-	mIntentional: boolean;
 	mRevoked: boolean;
 	openPullConn: number;
 	outboxState: string;
@@ -198,7 +200,7 @@ Checks Pupa's DurableRunCoordinator remote-machine concurrency invariants
   1. Checks git diff from sync commit ${syncCommit.slice(0, 7)} on covered files.
   2. Model-checks DurableRunCoordinator.tla with pinned TLC 1.7.4 across all 6 invariants.
   3. Replays every TLC counterexample and curated regression traces directly against
-     the real createDurableRunCoordinator + openSqliteStore + openRooms.
+     the real createDurableRunCoordinator + openPostgresStore + openRooms.
 `;
 
 const silentLog: Logger = {
@@ -307,7 +309,6 @@ const parseStateBlock = (block: string): TlcStateVars => ({
 		| "none"
 		| "ready"
 		| "not_ready",
-	mIntentional: parseBoolVar(block, "mIntentional"),
 	mRevoked: parseBoolVar(block, "mRevoked"),
 	openPullConn: parseIntVar(block, "openPullConn"),
 	outboxState: parseStringVar(block, "outboxState"),
@@ -618,7 +619,7 @@ const replayTraceOnRealCode = async (
 	const graceMs = 10_000;
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
 
-	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const rawStore = await openPostgresStore(await createTestDatabase());
 	const store = wrapStoreWithGates(rawStore);
 	const eventStream = createLocalEventStream({ store: rawStore });
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
@@ -869,7 +870,6 @@ const replayTraceOnRealCode = async (
 				run.startedAt !== null &&
 				!run.reranPending &&
 				mState !== undefined &&
-				!mState.intentionalStop &&
 				mState.connectionId !== null &&
 				mState.programs?.["claude-code"].installed &&
 				mState.programs["claude-code"].loggedIn &&
@@ -1076,10 +1076,6 @@ const replayTraceOnRealCode = async (
 				case "PullHeartbeatBegin": {
 					const cIdx = to.mConn;
 					const rec = ensureConn(cIdx);
-					const beforeMachine = await rawStore.machineState(machineId);
-					const wasIntentionalStop =
-						beforeMachine?.connectionId === null &&
-						beforeMachine.intentionalStop === true;
 					const prog =
 						from.mProg === "none" && to.mProg !== "none"
 							? programsFor(to.mProg)
@@ -1105,14 +1101,6 @@ const replayTraceOnRealCode = async (
 						),
 					);
 					await flushAsync();
-					const afterMachine = await rawStore.machineState(machineId);
-					if (
-						wasIntentionalStop &&
-						afterMachine?.connectionId === rec.id &&
-						!afterMachine.intentionalStop
-					) {
-						broken.add("ValidLeaseOwnership");
-					}
 					if (to.hbPhase !== "none") {
 						inflight.hb = {
 							ctx,
@@ -1771,8 +1759,7 @@ const replayTraceOnRealCode = async (
 							Date.parse(before.leaseExpiresAt) > clock &&
 							mBefore !== undefined &&
 							mBefore.connectionId !== null &&
-							mBefore.connectionId === before.leaseHolder &&
-							!mBefore.intentionalStop;
+							mBefore.connectionId === before.leaseHolder;
 						item.gate.release();
 						await item.promise;
 						inflight.sweep = undefined;
@@ -1807,16 +1794,6 @@ const replayTraceOnRealCode = async (
 					}
 					break;
 				}
-				case "StopLocalMachine": {
-					// Real app.ts:408 calls markMachineStopped BEFORE the local machine stream disconnects
-					await coordinator.markMachineStopped(machineId);
-					for (const rec of conns.values()) {
-						rec.openPullAbort?.abort();
-						rec.openPullAbort = undefined;
-					}
-					await flushAsync();
-					break;
-				}
 				case "RevokeMachine": {
 					for (const rec of conns.values()) {
 						rec.openPullAbort?.abort();
@@ -1841,7 +1818,7 @@ const replayTraceOnRealCode = async (
 		// Capture snapshot before releasing cleanup gates
 		const finalRun = await rawStore.durableRun(runId);
 		const finalMachine = await rawStore.machineState(machineId);
-		const summary = `mode=${mode}, run=${finalRun?.status ?? "none"}(ep=${finalRun?.leaseEpoch ?? 0},cancel=${finalRun?.cancelRequested ?? false},dispatched=${finalRun?.dispatchedAt !== null && finalRun?.dispatchedAt !== undefined}), machineConn=${finalMachine?.connectionId === null || finalMachine === undefined ? "null" : "live"}, intentional=${finalMachine?.intentionalStop ?? false}`;
+		const summary = `mode=${mode}, run=${finalRun?.status ?? "none"}(ep=${finalRun?.leaseEpoch ?? 0},cancel=${finalRun?.cancelRequested ?? false},dispatched=${finalRun?.dispatchedAt !== null && finalRun?.dispatchedAt !== undefined}), machineConn=${finalMachine?.connectionId === null || finalMachine === undefined ? "null" : "live"}`;
 
 		return { broken, summary };
 	} finally {
@@ -1871,7 +1848,7 @@ const replayTraceOnRealCode = async (
 	}
 };
 
-// Direct live-code scenarios exercising real createDurableRunCoordinator + openSqliteStore
+// Direct live-code scenarios exercising real createDurableRunCoordinator + openPostgresStore
 // independently of TLC counterexamples (catches regressions & multi-bug paths).
 type CuratedScenario = {
 	label: string;
@@ -1899,7 +1876,7 @@ const runDirectLiveScenario = async (
 	const dir = mkdtempSync(join(tmpdir(), "pupa-durable-curated-"));
 	const graceMs = 10_000;
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
-	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const rawStore = await openPostgresStore(await createTestDatabase());
 	const store = wrapStoreWithGates(rawStore);
 	const eventStream = createLocalEventStream({ store: rawStore });
 	const objectStore = createDirectoryObjectStore({ dataDir: dir });
@@ -2176,9 +2153,11 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 				async ({
 					rawStore,
 					coordinator,
+					user,
 					machineId,
 					deliveryId,
 					runId,
+					getClock,
 					advanceClock,
 					queueRun,
 				}) => {
@@ -2222,8 +2201,13 @@ const curatedRealCodeScenarios: readonly CuratedScenario[] = [
 					);
 					await flushAsync();
 
-					// Stop local machine while heartbeat waits to append run.resumed
-					await coordinator.markMachineStopped(machineId);
+					// Revoke machine while heartbeat waits to append run.resumed
+					await rawStore.revokeMachine(
+						machineId,
+						user.id,
+						new Date(getClock()).toISOString(),
+					);
+					await coordinator.revokeMachine(machineId);
 
 					appendGate.release();
 					await hbPromise;
@@ -2538,6 +2522,7 @@ const main = async () => {
 				2,
 			)}\n`,
 		);
+		await stopTestPostgres();
 		process.exit(hasFailure ? 1 : 0);
 	}
 
@@ -2576,7 +2561,12 @@ const main = async () => {
 		}
 	}
 
+	await stopTestPostgres();
 	process.exit(hasFailure ? 1 : 0);
 };
 
-await main();
+try {
+	await main();
+} finally {
+	await stopTestPostgres();
+}

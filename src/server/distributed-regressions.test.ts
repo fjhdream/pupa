@@ -49,10 +49,7 @@ import {
 import { openRooms } from "./modules/rooms/rooms.ts";
 import { deliveryRoutes } from "./modules/rooms/routes/deliveries.ts";
 import { createDurableRunCoordinator } from "./modules/runs/durable-runs.ts";
-import {
-	addMachineRoutes,
-	machineRoutes,
-} from "./modules/runs/routes/machines.ts";
+import { machineRoutes } from "./modules/runs/routes/machines.ts";
 import { workspaceRoutes } from "./modules/workspaces/routes/workspaces.ts";
 import {
 	type Database,
@@ -102,7 +99,6 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -112,7 +108,6 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -126,7 +121,6 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 			return { reply: "ok" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -263,7 +257,6 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -273,7 +266,6 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -609,7 +601,6 @@ test("6. claim-check promotes to immutable committed key on completeImageUpload,
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -728,7 +719,6 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -793,7 +783,6 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 	const sessionsA = createSessions({
 		store: storeA,
 		secure: false,
-		signIns: undefined,
 		eventStream: delayedStreamA,
 	});
 	const appA = new Hono();
@@ -810,15 +799,13 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		heartbeatMs: 25_000,
 		log: quietLog,
 		closing: closingA.signal,
-		localComputer: undefined,
 		callers: callersOver(storeA, false),
 	};
-	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
+	sessionRoutes(appA, servicesA);
 	accountRoutes(appA, servicesA);
 	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	workspaceRoutes(appA, { ...servicesA, dataDir: sharedDir });
-	addMachineRoutes(appA, servicesA);
 
 	const serverA = await listen(appA);
 	const serverB = await listen(gatewayB.app);
@@ -1185,7 +1172,6 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -1289,7 +1275,6 @@ test("10. cancelling a run while its outbox row is claimed by another node never
 			return { reply: "should never run" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -1313,7 +1298,6 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -1340,7 +1324,6 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 			return { reply: "Drained by worker" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -1414,75 +1397,7 @@ test("11. headless PUPA_ROLE=worker drains stranded outbox items when control ga
 	assert.deepEqual(await directStore.pendingOutboxRunIds(), []);
 });
 
-test("12. local SQLite restart does not execute queued server runs already failed by planRecovery, and machine reruns refresh seenContext", async (t) => {
-	const localDir = tempDir();
-	const entryKey1 = newToken.entry();
-	const firstStarted = Promise.withResolvers<void>();
-	const releaseFirst = Promise.withResolvers<void>();
-
-	const firstPupa = await startPupa({
-		dataDir: localDir,
-		runner: async ({ prompt }) => {
-			if (prompt.includes("first")) {
-				firstStarted.resolve();
-				await releaseFirst.promise;
-				return { reply: "first done" };
-			}
-			return { reply: "second" };
-		},
-		mode: {
-			kind: "local",
-			entryKey: entryKey1,
-			person: { displayName: "Local" },
-			computer: {
-				bindingDir: localDir,
-				workspacesRoot: localDir,
-				machineName: "Mac",
-				connect: async () => "stopped",
-			},
-		},
-	});
-	const server1 = await listen(firstPupa.app);
-	const entry1 = await fetch(new URL(`/enter?key=${entryKey1}`, server1.url), {
-		redirect: "manual",
-	});
-	const cookie1 = entry1.headers.get("set-cookie")?.split(";")[0];
-	assert.ok(cookie1);
-	const client1 = clientAt(server1.url, cookie1);
-	const localDelivery = await createDelivery(client1, { title: "Local boot" });
-	await addAgent(client1, localDelivery.id, "claude", { kind: "server" });
-
-	await say(client1, localDelivery.id, "@claude first");
-	await firstStarted.promise;
-	await say(client1, localDelivery.id, "@claude second");
-	server1.close();
-	releaseFirst.resolve();
-	await firstPupa.close();
-
-	let secondBootCalls = 0;
-	const entryKey2 = newToken.entry();
-	const secondPupa = await startPupa({
-		dataDir: localDir,
-		runner: async () => {
-			secondBootCalls += 1;
-			return { reply: "ghost" };
-		},
-		mode: {
-			kind: "local",
-			entryKey: entryKey2,
-			person: { displayName: "Local" },
-			computer: {
-				bindingDir: localDir,
-				workspacesRoot: localDir,
-				machineName: "Mac",
-				connect: async () => "stopped",
-			},
-		},
-	});
-	t.after(() => secondPupa.close());
-	await sleep(250);
-	assert.equal(secondBootCalls, 0);
-
+test("12. machine reruns refresh seenContext", async (t) => {
 	const sharedPupa = await startPupa({ limits: { disconnectGraceMs: 10_000 } });
 	const sharedServer = await listen(sharedPupa.app);
 	t.after(async () => {
@@ -1709,7 +1624,6 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -1808,7 +1722,6 @@ test("14. per-agent run claiming preserves room event order across out-of-order 
 			return { reply: "ok" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -1842,7 +1755,6 @@ test("15. expired image sweep atomically deletes unbound claims before removing 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -2139,7 +2051,6 @@ test("17. reconcileOnce atomically verifies lease expiration so a concurrent wor
 			return { reply: "renewed-and-replied" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -2249,7 +2160,6 @@ test("18. legacy pre-1.10 machine clients receive 200 image bytes instead of 307
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -2371,7 +2281,6 @@ test("19. completeImageUpload releases completion claims on S3 failures and reco
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -2527,14 +2436,16 @@ test("20. a pull-consumer heartbeat that omits a leased run releases it while a 
 	await Promise.resolve(openPull).catch(() => undefined);
 });
 
-test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently registered replacement connection", async (t) => {
+test("21. cross-gateway heartbeatMachine row lock serializes concurrent replacement registration and fences stale heartbeats", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const storeB = await openPostgresStore(databaseUrl);
 
 	const poolA = new pg.Pool({ connectionString: databaseUrl, max: 4 });
+	const probe = new pg.Client({ connectionString: databaseUrl });
+	await probe.connect();
 	let interceptMachineRead = false;
-	const selectReadDone = Promise.withResolvers<void>();
-	const allowUpdateContinue = Promise.withResolvers<void>();
+	let selectReadDone = Promise.withResolvers<void>();
+	let allowUpdateContinue = Promise.withResolvers<void>();
 
 	const wrapSql = (client: pg.Pool | pg.PoolClient): Sql => ({
 		query: async (sql, params = []) => {
@@ -2572,6 +2483,7 @@ test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently reg
 
 	t.after(async () => {
 		allowUpdateContinue.resolve();
+		await probe.end().catch(() => undefined);
 		await storeA.close();
 		await storeB.close();
 	});
@@ -2602,6 +2514,7 @@ test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently reg
 
 	const conn1 = newId.machineConnection();
 	const conn2 = newId.machineConnection();
+	const conn3 = newId.machineConnection();
 
 	await storeB.heartbeatMachine({
 		id: machineId,
@@ -2611,8 +2524,9 @@ test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently reg
 		at: new Date(1_000).toISOString(),
 	});
 
+	// Order 1: conn1 heartbeat holds FOR UPDATE lock; concurrent conn2 register blocks until conn1 commits, then replaces conn1.
 	interceptMachineRead = true;
-	const staleBeatPromise = storeA.heartbeatMachine({
+	const beat1Promise = storeA.heartbeatMachine({
 		id: machineId,
 		connectionId: conn1,
 		register: false,
@@ -2620,30 +2534,75 @@ test("21. cross-gateway heartbeatMachine CAS never overwrites a concurrently reg
 	});
 	await selectReadDone.promise;
 
-	const registerRes = await storeB.heartbeatMachine({
+	const registerConn2Promise = storeB.heartbeatMachine({
 		id: machineId,
 		connectionId: conn2,
 		register: true,
 		contractVersion: contractVersion.machine,
 		at: new Date(3_000).toISOString(),
 	});
-	assert.equal(registerRes?.replaced, false);
-	assert.equal(registerRes?.previousConnectionId, conn1);
+	await eventually(async () => {
+		const waiting = await probe.query<{ count: number }>(
+			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+		);
+		return waiting.rows[0]?.count === 1;
+	}, "conn2 registration waits on conn1 FOR UPDATE lock");
 
 	allowUpdateContinue.resolve();
-	const staleBeat = await staleBeatPromise;
-	assert.equal(staleBeat?.replaced, true);
+	const [beat1, registerConn2] = await Promise.all([
+		beat1Promise,
+		registerConn2Promise,
+	]);
+	assert.equal(beat1?.replaced, false);
+	assert.equal(registerConn2?.replaced, false);
+	assert.equal(registerConn2?.previousConnectionId, conn1);
+	assert.equal((await storeB.machineState(machineId))?.connectionId, conn2);
 
-	const finalState = await storeB.machineState(machineId);
-	assert.equal(finalState?.connectionId, conn2);
+	// Order 2: conn3 register holds FOR UPDATE lock; concurrent stale conn2 heartbeat waits, then wakes up to see conn3 and returns replaced: true.
+	selectReadDone = Promise.withResolvers<void>();
+	allowUpdateContinue = Promise.withResolvers<void>();
+	interceptMachineRead = true;
+	const registerConn3Promise = storeA.heartbeatMachine({
+		id: machineId,
+		connectionId: conn3,
+		register: true,
+		contractVersion: contractVersion.machine,
+		at: new Date(4_000).toISOString(),
+	});
+	await selectReadDone.promise;
 
-	const nextBeatConn2 = await storeB.heartbeatMachine({
+	const staleConn2Promise = storeB.heartbeatMachine({
 		id: machineId,
 		connectionId: conn2,
 		register: false,
-		at: new Date(4_000).toISOString(),
+		at: new Date(5_000).toISOString(),
 	});
-	assert.equal(nextBeatConn2?.replaced, false);
+	await eventually(async () => {
+		const waiting = await probe.query<{ count: number }>(
+			"SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+		);
+		return waiting.rows[0]?.count === 1;
+	}, "stale conn2 heartbeat waits on conn3 FOR UPDATE lock");
+
+	allowUpdateContinue.resolve();
+	const [registerConn3, staleConn2] = await Promise.all([
+		registerConn3Promise,
+		staleConn2Promise,
+	]);
+	assert.equal(registerConn3?.replaced, false);
+	assert.equal(registerConn3?.previousConnectionId, conn2);
+	assert.equal(staleConn2?.replaced, true);
+
+	const finalState = await storeB.machineState(machineId);
+	assert.equal(finalState?.connectionId, conn3);
+
+	const nextBeatConn3 = await storeB.heartbeatMachine({
+		id: machineId,
+		connectionId: conn3,
+		register: false,
+		at: new Date(6_000).toISOString(),
+	});
+	assert.equal(nextBeatConn3?.replaced, false);
 });
 
 test("22. concurrent setup requests across gateways create only one administrator and return 409 setup_done to losers", async (t) => {
@@ -2668,7 +2627,6 @@ test("22. concurrent setup requests across gateways create only one administrato
 		dataDir: sharedDir,
 		passwords: barrierPasswords,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -2679,7 +2637,6 @@ test("22. concurrent setup requests across gateways create only one administrato
 		dataDir: sharedDir,
 		passwords: barrierPasswords,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -3064,7 +3021,6 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 		databaseUrl,
 		dataDir: tempDir(),
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: new URL("https://pupa.example.com"),
 			role: "all",
@@ -3186,7 +3142,6 @@ test("25. server worker renews its run lease during room-lease contention in job
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -3245,7 +3200,6 @@ test("25. server worker renews its run lease during room-lease contention in job
 		dataDir: sharedDir,
 		runner: async () => ({ reply: "survived-prep-contention" }),
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -3280,7 +3234,6 @@ test("26. large multi-job machine pulls stay below maxFrameChars per batch and e
 		dataDir: sharedDir,
 		runner: async () => ({ reply: "R".repeat(124 * 1024) }),
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -3393,7 +3346,6 @@ test("27. pullMachineJobs fences run claims against a replacement connection reg
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -3531,7 +3483,6 @@ test("28. pullMachineJobs refuses to dispatch a job cancelled while buildMachine
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -3660,7 +3611,6 @@ test("29. stale setup codes left by crashed gateways expire while live gateways 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "0.0.0.0",
 			publicUrl: new URL("https://pupa.example.com"),
 			role: "control",
@@ -3722,7 +3672,6 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -3784,7 +3733,6 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 	const sessionsB = createSessions({
 		store: racingStoreB,
 		secure: false,
-		signIns: undefined,
 		eventStream: streamB,
 	});
 	const appB = new Hono();
@@ -3801,13 +3749,11 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 		heartbeatMs: 25_000,
 		log: silent,
 		closing: new AbortController().signal,
-		localComputer: undefined,
 		callers: callersOver(racingStoreB, false),
 	};
 	accountRoutes(appB, servicesB);
-	sessionRoutes(appB, { ...servicesB, mode: "shared", signIns: undefined });
+	sessionRoutes(appB, servicesB);
 	deliveryRoutes(appB, { ...servicesB, dataDir: sharedDir });
-	addMachineRoutes(appB, servicesB);
 	machineRoutes(appB, { ...servicesB, dataDir: sharedDir });
 	workspaceRoutes(appB, { ...servicesB, dataDir: sharedDir });
 	const serverB = await listen(appB);
@@ -3852,7 +3798,6 @@ test("31. multi-job pull delayed past holdMs while assembling a second job is no
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4042,7 +3987,6 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4135,7 +4079,6 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 	const sessionsA = createSessions({
 		store: racingStoreA,
 		secure: false,
-		signIns: undefined,
 		eventStream: streamA,
 	});
 	const appA = new Hono();
@@ -4152,13 +4095,11 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		heartbeatMs: 25_000,
 		log: silent,
 		closing: new AbortController().signal,
-		localComputer: undefined,
 		callers: callersOver(racingStoreA, false),
 	};
 	accountRoutes(appA, servicesA);
-	sessionRoutes(appA, { ...servicesA, mode: "shared", signIns: undefined });
+	sessionRoutes(appA, servicesA);
 	deliveryRoutes(appA, { ...servicesA, dataDir: sharedDir });
-	addMachineRoutes(appA, servicesA);
 	machineRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	workspaceRoutes(appA, { ...servicesA, dataDir: sharedDir });
 	const serverA = await listen(appA);
@@ -4208,7 +4149,6 @@ test("33. pullMachineJobs renews earlier claimed job leases throughout batch pre
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4506,7 +4446,6 @@ test("35. transient S3 HTTP 503 during completeImageUpload inspection preserves 
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4572,7 +4511,6 @@ test("36. finishMachineRun atomically honors a cancellation committed while wait
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4584,7 +4522,6 @@ test("36. finishMachineRun atomically honors a cancellation committed while wait
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -4935,7 +4872,6 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -5046,7 +4982,6 @@ test("38. enabling S3 on an existing deployment preserves legacy dataDir image d
 			return { reply: "server read legacy image" };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "all",
@@ -5385,7 +5320,6 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -5399,7 +5333,6 @@ test("40. legacy SSE client reconnecting after abrupt gateway failure recovers a
 			machine: { current: version(contractVersion.machine), oldestMajor: 1 },
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",

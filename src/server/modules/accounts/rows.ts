@@ -5,7 +5,6 @@ import {
 	DisplayName,
 	Email,
 } from "../../../../packages/contract/src/web-api.ts";
-import { SqlBoolean } from "../../sql-values.ts";
 export type Account = { user: User; passwordHash: string };
 
 export const UserRow = z
@@ -14,7 +13,7 @@ export const UserRow = z
 		email: Email,
 		display_name: DisplayName,
 		password_hash: z.string(),
-		is_admin: SqlBoolean,
+		is_admin: z.boolean(),
 	})
 	.transform(
 		(row): Account => ({

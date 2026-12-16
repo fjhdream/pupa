@@ -49,7 +49,6 @@ import {
 } from "../../../../src/machine/ask-token.ts";
 import { parseMountSpecs } from "../../../../src/machine/workspace-sync.ts";
 import { blockedLaunchRoots } from "../../../../src/runtime/runners/confine.ts";
-import { DatabaseInUseError } from "../../../../src/server/store.ts";
 import { openPostgresStore } from "../../../../src/server/store-postgres.ts";
 
 const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1206,16 +1205,7 @@ const stop = async (instance: Instance) => {
 			await waitUntilGone(instance, 30);
 		}
 	}
-	const saved = await (async () => {
-		try {
-			return await archiveStoredTimelines(instance);
-		} catch (error) {
-			if (!(error instanceof DatabaseInUseError)) throw error;
-			throw new Refusal(
-				`A server still holds the database for ${instance.runId}. Nothing was deleted.`,
-			);
-		}
-	})();
+	const saved = await archiveStoredTimelines(instance);
 	if (instance.databaseUrl !== undefined) await dropDatabase(instance.runId);
 	rmSync(dataDirOf(instance.runId), { recursive: true, force: true });
 	rmSync(signInFile(instance.runId), { force: true });

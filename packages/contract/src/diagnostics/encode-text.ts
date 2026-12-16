@@ -88,7 +88,7 @@ export const encodeClipboardMarkdownKv16KB: DiagnosticEncoder<string> = (
 			[
 				"=== PUPA DIAGNOSTIC REPORT v1 ===",
 				`schema: ${bundle.schemaVersion} | redacted: ${bundle.redactionVersion} | at: ${bundle.generatedAt}`,
-				`surface: ${bundle.surface} | mode: ${rt.mode} | app: ${rt.appVersion} | contract: ${contract}`,
+				`surface: ${bundle.surface} | app: ${rt.appVersion} | contract: ${contract}`,
 				`env: ${rt.os} | ${rt.engine}`,
 				`fault: kind=${f.kind} visibility=${f.visibility} class=${f.faultClass} code=${f.code}${httpTag}${extraFault}`,
 				...(f.uiMessageShown !== undefined

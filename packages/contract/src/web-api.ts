@@ -90,34 +90,20 @@ export const User = z.object({
 });
 export type User = z.infer<typeof User>;
 
-// Since web contract 1.3.0. A shared server serves people who sign in with
-// accounts, and machines on any computer. A local server serves one person
-// on the computer it runs on, and that computer is its only machine.
-export const ServerMode = z.enum(["shared", "local"]);
-export type ServerMode = z.infer<typeof ServerMode>;
-
-// Servers older than 1.3.0 send no mode, and all of them are shared.
-const servedMode = ServerMode.default("shared");
-
 // Since web contract 1.13.0: whether anyone may sign up and start an org
-// (PUPA_ORG_SIGNUP=open). Older servers never take sign-ups.
+// (PUPA_ORG_SIGNUP=open).
 const orgSignup = z.boolean().default(false);
-const remoteMachines = z.boolean().optional();
 
 export const Session = z.discriminatedUnion("state", [
 	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
 	z.object({
 		state: z.literal("anonymous"),
-		mode: servedMode,
 		orgSignup,
-		remoteMachines,
 	}),
 	z.object({
 		state: z.literal("signed-in"),
 		user: User,
-		mode: servedMode,
 		orgSignup,
-		remoteMachines,
 	}),
 ]);
 export type Session = z.infer<typeof Session>;
@@ -601,9 +587,6 @@ export const CreatedMachine = z.object({
 });
 export type CreatedMachine = z.infer<typeof CreatedMachine>;
 
-export const DesktopReconnect = z.object({ needed: z.boolean() });
-export type DesktopReconnect = z.infer<typeof DesktopReconnect>;
-
 export const AgentReadinessList = z.object({
 	blocked: z.array(
 		z.object({
@@ -892,17 +875,6 @@ export const webApi = {
 		body: UpdateMachineTailscaleBindingRequest,
 		reply: Machine,
 	}),
-	desktopReconnect: route({
-		method: "GET",
-		pattern: "/api/desktop/reconnect",
-		access: "session",
-		reply: DesktopReconnect,
-	}),
-	reconnectDesktop: route({
-		method: "POST",
-		pattern: "/api/desktop/reconnect",
-		access: "session",
-	}),
 	orgs: route({
 		method: "GET",
 		pattern: "/api/orgs",
@@ -1036,7 +1008,6 @@ export const paths = {
 	machine: (id: MachineId) => pathOf(webApi.revokeMachine, { id }),
 	machineTailscaleBinding: (id: MachineId) =>
 		pathOf(webApi.updateMachineTailscaleBinding, { id }),
-	desktopReconnect: pathOf(webApi.desktopReconnect),
 	agentReadiness: (id: DeliveryId) => pathOf(webApi.agentReadiness, { id }),
 	orgs: pathOf(webApi.orgs),
 	orgDeliveries: (orgId: OrgId) => pathOf(webApi.orgDeliveries, { orgId }),

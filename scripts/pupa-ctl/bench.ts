@@ -50,7 +50,7 @@ import { findLeakedSecrets, sanitizeText } from "./sanitize.ts";
 import { repoRoot } from "./session.ts";
 
 type BenchTarget = "web" | "desktop" | "all" | "bundle";
-type DesktopModeFilter = "local" | "remote" | "both";
+type DesktopModeFilter = "remote";
 
 type BenchConfig = {
 	target: BenchTarget;
@@ -81,7 +81,7 @@ type RecordedArtifact = {
 class BenchInputError extends Error {}
 
 const VALID_TARGETS = new Set<BenchTarget>(["web", "desktop", "all", "bundle"]);
-const VALID_MODES = new Set<DesktopModeFilter>(["local", "remote", "both"]);
+const VALID_MODES = new Set<DesktopModeFilter>(["remote"]);
 const VALID_SCENARIOS = new Set<WebScenario>(["cold", "stream", "switch"]);
 const DESKTOP_SCENARIOS = new Set<DesktopBenchScenario>(["cold", "stream"]);
 
@@ -151,15 +151,11 @@ const parseTarget = (args: readonly string[]): BenchTarget => {
 };
 
 const parseModeFilter = (flags: Flags): readonly DesktopBenchMode[] => {
-	const raw = stringFlag(flags, "mode") ?? "both";
+	const raw = stringFlag(flags, "mode") ?? "remote";
 	if (!VALID_MODES.has(raw as DesktopModeFilter)) {
-		throw new BenchInputError(
-			`Invalid --mode "${raw}". Expected one of: local, remote, both.`,
-		);
+		throw new BenchInputError(`Invalid --mode "${raw}". Expected: remote.`);
 	}
-	if (raw === "local") return ["local"];
-	if (raw === "remote") return ["remote"];
-	return ["local", "remote"];
+	return ["remote"];
 };
 
 const parseScenarios = (

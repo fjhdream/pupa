@@ -52,9 +52,6 @@ import {
 	hiddenFromCommands,
 } from "../runtime/runners/confine.ts";
 import { createGuard, isMachinePath } from "./guard.ts";
-import type { ServerMode } from "./mode.ts";
-import { newToken } from "./modules/accounts/index.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 import { readStoredEvent } from "./stored-event.ts";
 import { startPupa } from "./testing.ts";
 
@@ -324,64 +321,6 @@ test("PBT: runtime confinement never exposes DATABASE_URL or PUPA_* env vars (6d
 	);
 });
 
-const localServedWebRoutes = new Set<keyof typeof webApi>([
-	"session",
-	"deliveries",
-	"createDelivery",
-	"events",
-	"addAgent",
-	"agentReadiness",
-	"messagePage",
-	"stepPage",
-	"postMessage",
-	"uploadImage",
-	"createImageUpload",
-	"completeImageUpload",
-	"image",
-	"deleteImage",
-	"promoteImage",
-	"uploadArtifact",
-	"downloadArtifact",
-	"acceptArtifact",
-	"updateWorkspacePolicy",
-	"syncWorkspace",
-	"patchContext",
-	"cancelRun",
-	"retryRun",
-	"reconnectMachine",
-	"machines",
-	"revokeMachine",
-	"updateMachineTailscaleBinding",
-	"desktopReconnect",
-	"reconnectDesktop",
-	"orgs",
-	"createOrg",
-	"orgDeliveries",
-	"createOrgDelivery",
-	"orgMembers",
-	"setOrgCapability",
-]);
-
-const sharedOnlyWebRoutes = new Set<keyof typeof webApi>([
-	"setup",
-	"login",
-	"logout",
-	"changePassword",
-	"users",
-	"resetPassword",
-	"revokeMachinesOf",
-	"createInvite",
-	"invite",
-	"signupWithInvite",
-	"acceptInvite",
-	"createMachine",
-	"createOrgInvite",
-	"orgInvite",
-	"signupWithOrgInvite",
-	"acceptOrgInvite",
-	"signup",
-]);
-
 const validMethods = new Set<Method>(["GET", "POST", "PUT", "DELETE"]);
 const normalizePattern = (pattern: string) => pattern.replace(/:(\w+)/g, ":*");
 const b36 = fc.constantFrom(..."0123456789abcdefghijklmnopqrstuvwxyz");
@@ -434,18 +373,6 @@ test("PBT: webApi & machineApi route tables are collision-free, param-consistent
 		AnyRoute,
 	][];
 	const machineEntries = Object.entries(machineApi) as [string, AnyRoute][];
-
-	// Exhaustive disjoint partition of every webApi key for local vs shared mode.
-	const webKeySet = new Set(webEntries.map(([name]) => name));
-	for (const k of localServedWebRoutes) {
-		assert.equal(sharedOnlyWebRoutes.has(k), false);
-		assert.equal(webKeySet.has(k), true);
-	}
-	for (const k of sharedOnlyWebRoutes) assert.equal(webKeySet.has(k), true);
-	const unclassified = [...webKeySet].filter(
-		(k) => !localServedWebRoutes.has(k) && !sharedOnlyWebRoutes.has(k),
-	);
-	assert.deepEqual(unclassified, []);
 
 	// Method, pattern syntax, param-schema bijection, access domain & zero collisions.
 	const seenNormalized = new Map<string, string>();
@@ -568,28 +495,11 @@ test("PBT: webApi & machineApi route tables are collision-free, param-consistent
 	);
 });
 
-test("PBT: shared & local servers mount exact contract partitions and reject anonymous session calls (PR #72)", async (t: TestContext) => {
+test("PBT: server mounts every contract route and rejects anonymous session calls (PR #72)", async (t: TestContext) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const dir = mkdtempSync(join(tmpdir(), "pupa-pbt-routes-"));
-	const localMode: ServerMode = {
-		kind: "local",
-		person: { displayName: "Ana Lima" },
-		entryKey: newToken.entry(),
-		computer: {
-			bindingDir: join(dir, "machine"),
-			workspacesRoot: join(dir, "Pupa"),
-			machineName: "Box",
-			connect: async () => "stopped",
-		},
-	};
-	const sqlite = await openSqliteStore(join(dir, "shared.sqlite"));
-	const shared = await startPupa({
-		dataDir: join(dir, "shared"),
-		sharedStore: sqlite,
-	});
-	const local = await startPupa({
-		dataDir: join(dir, "local"),
-		mode: localMode,
+	const server = await startPupa({
+		dataDir: join(dir, "server"),
 	});
 	try {
 		const routeKey = (r: { method: string; path: string }) =>
@@ -601,17 +511,8 @@ test("PBT: shared & local servers mount exact contract partitions and reject ano
 				.sort();
 
 		assert.deepEqual(
-			mountedOf(shared.app.routes),
+			mountedOf(server.app.routes),
 			[...Object.values(webApi), ...Object.values(machineApi)]
-				.map((r) => routeKey({ method: r.method, path: r.pattern }))
-				.sort(),
-		);
-		assert.deepEqual(
-			mountedOf(local.app.routes),
-			[
-				...[...localServedWebRoutes].map((k) => webApi[k]),
-				...Object.values(machineApi),
-			]
 				.map((r) => routeKey({ method: r.method, path: r.pattern }))
 				.sort(),
 		);
@@ -646,7 +547,7 @@ test("PBT: shared & local servers mount exact contract partitions and reject ano
 					if (route.method !== "GET") {
 						headers["content-type"] = "application/json";
 					}
-					const res = await shared.app.request(path, {
+					const res = await server.app.request(path, {
 						method: route.method,
 						headers,
 						...(route.method === "GET" ? {} : { body: "{}" }),
@@ -665,8 +566,7 @@ test("PBT: shared & local servers mount exact contract partitions and reject ano
 			pbtOptions("routes.session-auth-gate", { runs: 150 }),
 		);
 	} finally {
-		await local.close();
-		await shared.close();
+		await server.close();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
