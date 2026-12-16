@@ -15,6 +15,10 @@ import {
 } from "../../../../packages/contract/src/room.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import {
+	deserializeRoomState,
+	serializeRoomState,
+} from "../../room-snapshot.ts";
+import {
 	addAgent,
 	finishRun,
 	foundDelivery,
@@ -196,6 +200,35 @@ test("the handoff chain stops at the hop cap", () => {
 
 	const events = finishRun(
 		atCap,
+		{ id: lastRunId, agentId: first.id },
+		{ kind: "replied", reply: handoffFence("@codex") },
+	);
+
+	assert.deepEqual(queuedRunIds(events), []);
+});
+
+test("a room reloaded from its snapshot still stops at the hop cap", () => {
+	const first = joinAgent(room, "claude");
+	const second = joinAgent(first.state, "codex");
+	const started = runOf(second.state, "@claude start");
+	const lastRunId = newId.run();
+	const atCap = apply(started.state, [
+		{
+			kind: "run.queued",
+			run: {
+				id: lastRunId,
+				agentId: first.id,
+				triggerMessageId: started.messageId,
+				hop: handoffLimits.hopCap,
+			},
+		},
+		{ kind: "run.started", runId: lastRunId },
+	]);
+	const reloaded = deserializeRoomState(serializeRoomState(atCap));
+
+	assert.equal(reloaded.runs.get(lastRunId)?.hop, handoffLimits.hopCap);
+	const events = finishRun(
+		reloaded,
 		{ id: lastRunId, agentId: first.id },
 		{ kind: "replied", reply: handoffFence("@codex") },
 	);

@@ -28,6 +28,7 @@ import {
 	chatAssetsSubdir,
 	isChatAssetInboxPath,
 } from "../../packages/contract/src/delivery-plan.ts";
+import { isHandoffPayload } from "../../packages/contract/src/handoff.ts";
 import {
 	type ArtifactId,
 	newId,
@@ -174,6 +175,13 @@ const isTrailingControl = (
 		if (
 			info === "pupa-deliverable" &&
 			isDeliverableDirective(lines.slice(index + 1, block.end - 1).join("\n"))
+		) {
+			index = block.end;
+			continue;
+		}
+		if (
+			info === "pupa-handoff" &&
+			isHandoffPayload(lines.slice(index + 1, block.end - 1).join("\n"))
 		) {
 			index = block.end;
 			continue;

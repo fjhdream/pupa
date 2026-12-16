@@ -46,6 +46,13 @@ function handleIn(json: string): string | undefined {
 		: undefined;
 }
 
+// Whether a fence body names a handoff target. The runtime uses this to see
+// a handoff fence as trailing control, so a pupa-sync fence before it still
+// counts as terminal.
+export function isHandoffPayload(json: string): boolean {
+	return handleIn(json) !== undefined;
+}
+
 export interface HandoffFence {
 	// The handle the fence names, lower-cased and without its @.
 	handle: string;
