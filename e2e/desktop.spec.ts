@@ -547,15 +547,11 @@ test("a theme picked in the app is still picked after quitting and starting it a
 	const profile = createProfile("pupa-desktop-e2e-theme-");
 	writeServerChoice(profile, origin);
 	const launched: Launched[] = [];
-	const start = async () => {
+	const start = async (signIn: boolean) => {
 		const started = await launch(profile);
 		launched.push(started);
 		const page = await pageAt(started.app, origin);
-		if (
-			await signInForm(page)
-				.isVisible()
-				.catch(() => false)
-		) {
+		if (signIn) {
 			await signInAsAdmin(page);
 		}
 		await expect(readyButton(page)).toBeVisible();
@@ -570,12 +566,12 @@ test("a theme picked in the app is still picked after quitting and starting it a
 		};
 	};
 	try {
-		const first = await start();
+		const first = await start(true);
 		await first.picker.getByTitle("夜间", { exact: true }).click();
 		await expect.poll(first.theme).toBe("dark");
 		await quit(first.started);
 
-		const second = await start();
+		const second = await start(false);
 		await expect(
 			second.picker.getByRole("radio", { name: "夜间" }),
 		).toBeChecked();
