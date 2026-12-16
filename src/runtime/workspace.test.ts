@@ -233,6 +233,62 @@ test("parseSyncDirective coexists with a trailing pupa-context fence in either o
 	});
 });
 
+test("parseSyncDirective coexists with trailing pupa-deliverable and pupa-context fences", () => {
+	const contextFence = [
+		"```pupa-context",
+		'{"patches":[{"op":"complete-focus"}]}',
+		"```",
+	].join("\n");
+	const deliverableFence = [
+		"```pupa-deliverable",
+		'{"deliverables":[],"requestReview":true}',
+		"```",
+	].join("\n");
+	const syncFence = ["```pupa-sync", '{"publishOutbox":true}', "```"].join(
+		"\n",
+	);
+
+	const syncThenDeliverable = [
+		"完成。",
+		"",
+		syncFence,
+		"",
+		deliverableFence,
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(syncThenDeliverable), {
+		text: ["完成。", "", deliverableFence].join("\n"),
+		directive: { publishOutbox: true },
+	});
+
+	const syncDeliverableContext = [
+		"完成。",
+		"",
+		syncFence,
+		"",
+		deliverableFence,
+		"",
+		contextFence,
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(syncDeliverableContext), {
+		text: ["完成。", "", deliverableFence, "", contextFence].join("\n"),
+		directive: { publishOutbox: true },
+	});
+
+	const syncThenInvalidDeliverable = [
+		"示例。",
+		"",
+		syncFence,
+		"",
+		"```pupa-deliverable",
+		"not-json",
+		"```",
+	].join("\n");
+	assert.deepEqual(parseSyncDirective(syncThenInvalidDeliverable), {
+		text: syncThenInvalidDeliverable,
+		directive: null,
+	});
+});
+
 test("guessMediaType maps common office, media, archive, and code extensions", () => {
 	const cases: readonly [string, string][] = [
 		[
