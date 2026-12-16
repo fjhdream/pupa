@@ -1,6 +1,6 @@
 import { expect, type Locator } from "@playwright/test";
 import { test } from "./people.ts";
-import { addAgent, composer, createDelivery, timeline } from "./room.ts";
+import { addAgent, composer, createDelivery, send, timeline } from "./room.ts";
 
 const phone = { width: 320, height: 640 };
 
@@ -162,6 +162,67 @@ test("folding an agreement preserves work and explicit cancellation returns focu
 	await expect(card).not.toContainText("先核对归属");
 });
 
+test("phone attachment actions have separate targets for opening, downloading and citing", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "手机附件");
+	const name = "访谈原文与修改说明、审阅意见及后续补充材料.txt";
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	await page.locator('.composer input[type="file"]').setInputFiles({
+		name,
+		mimeType: "text/plain",
+		buffer: Buffer.from("保留修改来由"),
+	});
+	await expect(page.locator('.attach-tray [data-status="ready"]')).toHaveCount(
+		1,
+	);
+	await send(page, "参考资料");
+	const card = timeline(page).locator(".msg-file-card");
+	const open = card.getByRole("link", { name: `打开 ${name}` });
+	const download = card.getByRole("link", { name: `下载 ${name}` });
+	const cite = card.getByRole("button", { name: "再次引用" });
+	for (const width of [320, 390]) {
+		await page.setViewportSize({ width, height: 740 });
+		await fits(card);
+		for (const control of [
+			open,
+			download,
+			cite,
+			card.getByRole("button", { name: "收录为交付文件" }),
+		]) {
+			await touchTarget(control);
+		}
+		expect(
+			await card.locator("a,button").evaluateAll((controls) => {
+				const boxes = controls.map((el) => el.getBoundingClientRect());
+				return boxes.every((a, i) =>
+					boxes
+						.slice(i + 1)
+						.every(
+							(b) =>
+								a.bottom <= b.top ||
+								b.bottom <= a.top ||
+								a.right <= b.left ||
+								b.right <= a.left,
+						),
+				);
+			}),
+		).toBe(true);
+	}
+	await expect(open).toHaveAttribute("target", "_blank");
+	await expect(download).toHaveAttribute(
+		"href",
+		(await open.getAttribute("href")) ?? "",
+	);
+	const saved = page.waitForEvent("download");
+	await download.click();
+	expect((await saved).suggestedFilename()).toBe(name);
+	await cite.press("Enter");
+	await expect(page.locator(".attach-tray")).toContainText(name);
+});
+
 test("an old or unavailable proof cannot silently become final", async ({
 	page,
 	request,
@@ -219,7 +280,7 @@ test("an old or unavailable proof cannot silently become final", async ({
 	await expect(proof).toContainText("第 1 版");
 	await proof.getByRole("button", { name: "查看最新版 v2" }).click();
 	await expect(proof).toContainText("第 2 版");
-	await proof.getByRole("button", { name: "采纳为终稿" }).click();
+	await proof.getByRole("button", { name: "仅设 v2 为文件终稿" }).click();
 	await expect(proof.getByText(/已采纳 v2/)).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(first).toBeFocused();
@@ -252,7 +313,7 @@ test("split review aligns with the discussion and defers to an active edit", asy
 		.locator("svg")
 		.click();
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
-	const accept = proof.getByRole("button", { name: "采纳为终稿" });
+	const accept = proof.getByRole("button", { name: "仅设 v1 为文件终稿" });
 	await expect(accept).toBeEnabled();
 	await expect(
 		accept.locator('svg[aria-hidden="true"] use[href$="#approve-stamp"]'),

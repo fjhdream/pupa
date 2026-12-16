@@ -99,8 +99,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 	<path d="M0 5 13 1v8C17 3 23 0 31 0c14 0 24 11 24 27C55 44 44 56 28 56c-6 0-11-2-15-5v20L0 75Zm13 29c0 7 6 12 13 12 10 0 15-8 15-18 0-11-5-17-14-17-8 0-14 7-14 16Z" />
 </svg>
 <div class="choices">
-${tile("online", "联网", cloud)}
-${tile("tailnet", "Tailnet", mesh)}
+${tile("online", "连接默认服务", cloud)}
+${tile("tailnet", "填写 Tailnet 地址", mesh)}
 </div>
 <script>
 const send = (mode) => console.log("pupa-mode\\t" + mode);

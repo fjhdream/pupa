@@ -48,6 +48,7 @@ import { ThinkingControls } from "../../ThinkingControls.tsx";
 import {
 	AddAgentPermissions,
 	type PermissionGate,
+	riskSummary,
 } from "./AddAgentPermissions.tsx";
 import { agentHandle } from "./agent-handle.ts";
 import {
@@ -197,6 +198,7 @@ export const AddAgentDialog = ({
 }) => {
 	const id = useId();
 	const handleInput = useRef<HTMLInputElement>(null);
+	const settings = useRef<HTMLDetailsElement>(null);
 	const { machines } = useMachines();
 	const [runner, setRunner] = useState<RunnerKind>("claude-code");
 	const [name, setName] = useState(defaultNames["claude-code"]);
@@ -224,6 +226,15 @@ export const AddAgentDialog = ({
 	});
 	const [confirmed, setConfirmed] = useState<PermissionGate | null>(null);
 	const needsConfirmation = permissions.highRisk && confirmed !== permissions;
+	const risk = riskSummary(permissions);
+	function reviewRisk() {
+		const section = settings.current;
+		if (!section) return;
+		section.open = true;
+		const warning = section.querySelector<HTMLElement>(".perm-risk");
+		warning?.focus({ preventScroll: true });
+		warning?.scrollIntoView({ block: "start" });
+	}
 	const onPermissions = useCallback((gate: PermissionGate) => {
 		setPermissions((current) =>
 			JSON.stringify(current) === JSON.stringify(gate) ? current : gate,
@@ -573,7 +584,7 @@ export const AddAgentDialog = ({
 							</button>
 						)}
 					</fieldset>
-					<details className="agent-settings">
+					<details className="agent-settings" ref={settings}>
 						<summary className="field-label">
 							高级设置
 							{backing && (
@@ -689,6 +700,18 @@ export const AddAgentDialog = ({
 							)}
 						</div>
 					</details>
+					{risk && (
+						<div className="settings-risk">
+							<span>{risk}，对当前及后续成员生效</span>
+							<button
+								type="button"
+								className="link-button"
+								onClick={reviewRisk}
+							>
+								核对权限
+							</button>
+						</div>
+					)}
 					{programHint !== null && (
 						<p
 							className={

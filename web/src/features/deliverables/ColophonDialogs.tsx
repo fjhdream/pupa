@@ -129,30 +129,31 @@ export function FinalizeEditionDialog({
 						: deliveryTitle}
 				</bdi>
 				{snapshot.previousEditionNumber !== undefined && (
-					<p>
-						<span>
-							当前版次 <strong>第 {snapshot.previousEditionNumber} 版</strong>
-						</span>
+					<p className="proof-change-row">
+						<span>交付印本</span>
+						<strong>
+							<span className="sr-only">当前版次 </span>第{" "}
+							{snapshot.previousEditionNumber} 版
+						</strong>
 						<span aria-hidden="true">→</span>
-						<span>
-							新版次 <strong>第 {nextEdition} 版</strong>
-						</span>
+						<strong>
+							<span className="sr-only">新版次 </span>第 {nextEdition} 版
+						</strong>
 					</p>
 				)}
 				{rep !== undefined && (
-					<p>
-						<span>
-							当前终稿{" "}
-							<strong>
-								{rep.previousVersion !== undefined
-									? `v${rep.previousVersion}`
-									: "原版本"}
-							</strong>
-						</span>
+					<p className="proof-change-row">
+						<span>文件终稿</span>
+						<strong>
+							<span className="sr-only">当前终稿 </span>
+							{rep.previousVersion !== undefined
+								? `v${rep.previousVersion}`
+								: "原版本"}
+						</strong>
 						<span aria-hidden="true">→</span>
-						<span>
-							新终稿 <strong>v{rep.nextVersion}</strong>
-						</span>
+						<strong>
+							<span className="sr-only">新终稿 </span>v{rep.nextVersion}
+						</strong>
 					</p>
 				)}
 				<p>
@@ -160,10 +161,15 @@ export function FinalizeEditionDialog({
 						? "无文件直接定稿，保留讨论与贡献。"
 						: `将锁定 ${snapshot.artifactIds.length} 项交付物快照。`}
 				</p>
-				{snapshot.previousEditionNumber !== undefined && (
-					<p>历史版次印本仍可随时回看。</p>
+				{snapshot.previousEditionNumber !== undefined ? (
+					<p>
+						{rep === undefined
+							? "历史版次印本仍可随时回看。"
+							: "历史印本和原文件版本均可回看。"}
+					</p>
+				) : (
+					rep !== undefined && <p>原版本仍可回看。</p>
 				)}
-				{rep !== undefined && <p>原版本仍可回看。</p>}
 			</div>
 			<form method="dialog" className="dialog-actions">
 				<button type="submit" className="button">

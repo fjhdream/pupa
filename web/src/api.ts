@@ -782,6 +782,9 @@ export const confirmAccount = async (expected: UserId | null) => {
 	if (current !== expected) announceSessionChanged();
 };
 
+export const staleContextMessage =
+	"约定刚被更新了，草稿已保留，请先对照最新内容。";
+
 const apiErrorText = {
 	invalid_request: "提交的内容无效，请检查后重试。",
 	unauthenticated: "登录已失效，请重新登录。",
@@ -800,8 +803,7 @@ const apiErrorText = {
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
 	stale_acceptance: staleAcceptanceMessage,
 	stale_edition: staleEditionMessage,
-	stale_context:
-		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
+	stale_context: staleContextMessage,
 	internal: "Pupa 服务出错了，请稍后重试。",
 	client_outdated: desktopUpdate?.hint ?? "Pupa 已经更新，请刷新页面。",
 } satisfies Record<ApiErrorCode, string>;

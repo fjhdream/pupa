@@ -17,7 +17,7 @@ import {
 import {
 	conclusionPlacement,
 	feedEntries,
-	followedUp,
+	followUpRun,
 	groupAppearance,
 	groupExpanded,
 	groupHasFailedSteps,
@@ -678,7 +678,7 @@ test("a newly queued run changes the clock key and a new member changes the hand
 	);
 });
 
-test("a succeeded follow-up means the failed run was already followed up", () => {
+test("one retry updates that agent's result without hiding its original failure", () => {
 	const agentId = newId.member();
 	const triggerMessageId = newId.message();
 	const failed = bare(
@@ -692,8 +692,57 @@ test("a succeeded follow-up means the failed run was already followed up", () =>
 	const again = succeeded();
 	again.agentId = agentId;
 	again.triggerMessageId = triggerMessageId;
-	assert.equal(followedUp([failed, again], failed), true);
-	assert.equal(followedUp([failed], failed), false);
+	assert.equal(followUpRun([failed, again], failed), again);
+	assert.equal(followUpRun([failed], failed), undefined);
+	const queued = { ...again, status: { kind: "queued" as const } };
+	assert.equal(groupSummary([failed, queued]), "1 个 Agent · 第 2 次排队中");
+	assert.equal(groupSummary([failed, again]), "1 个 Agent · 第 2 次完成");
+	assert.equal(groupAppearance([failed, again]).state, "succeeded");
+	const overlap = [queued, { ...again, id: newId.run() }];
+	assert.equal(groupAppearance(overlap).state, "queued");
+	assert.equal(groupSummary(overlap), "1 个 Agent · 共 2 次运行 · 1 个排队中");
+	assert.equal(
+		groupSummary([failed, queued, { ...queued, agentId: newId.member() }]),
+		"2 个 Agent · 共 3 次运行 · 2 个排队中",
+	);
+	const entries = feedEntries(
+		[
+			{
+				kind: "message",
+				at: at(1),
+				seq: 1,
+				message: {
+					id: triggerMessageId,
+					authorId: owner.id,
+					body: "@claude 甲",
+					mentions: [agentId],
+				},
+			},
+			{ kind: "run", runId: failed.id, at: at(2), seq: 2 },
+			{
+				kind: "recovery",
+				seq: 3,
+				at: at(3),
+				cause: "timeout",
+				runIds: [failed.id],
+				machineId: newId.machine(),
+				machineName: "测试机",
+			},
+			{ kind: "run", runId: queued.id, at: at(4), seq: 4 },
+		],
+		new Map([
+			[failed.id, failed],
+			[queued.id, queued],
+		]),
+	);
+	const card = entries.find((entry) => entry.kind === "recovery");
+	assert.equal(card?.requests[0]?.source?.message.body, "@claude 甲");
+	assert.equal(card?.requests[0]?.followUp, queued);
+	const group = entries.find((entry) => entry.kind === "group");
+	assert.deepEqual(
+		group?.runs.map((row) => row.run),
+		[failed, queued],
+	);
 	const otherAsk = bare(
 		finished({
 			kind: "failed",
@@ -701,7 +750,7 @@ test("a succeeded follow-up means the failed run was already followed up", () =>
 		}),
 	);
 	otherAsk.agentId = agentId;
-	assert.equal(followedUp([failed, again], otherAsk), false);
+	assert.equal(followUpRun([failed, again], otherAsk), undefined);
 });
 
 test("artifact.published emits a timeline artifact entry and breaks message continuation", () => {

@@ -139,7 +139,6 @@ const longFiles: Record<string, number> = {
 	"src/server/store.test.ts": 2244,
 	"src/server/store.ts": 855,
 	"src/server/modules/workspaces/workspaces.test.ts": 2395,
-	"web/src/features/machines/AddAgentPermissions.tsx": 1124,
 };
 
 const largeModules: Record<string, number> = {

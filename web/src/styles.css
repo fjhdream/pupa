@@ -689,7 +689,7 @@ a.button {
 }
 
 .segmented-option:has(:focus-visible) {
-	outline: 2px solid var(--accent-ring);
+	outline: 2px solid var(--accent);
 	outline-offset: 1px;
 }
 
@@ -1536,14 +1536,25 @@ button.run-toggle:hover {
 
 .run-recovery {
 	display: inline-flex;
-	flex: none;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 6px 8px;
+	overflow-wrap: anywhere;
 }
 
-.run-recovery .button-small {
-	width: 28px;
-	padding: 0;
+.run-header:has(.run-recovery) {
+	flex-wrap: wrap;
+}
+
+.run-header .run-recovery {
+	flex-basis: 100%;
+	padding-left: 6px;
+}
+
+.run-recovery-note {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: 12px;
 }
 
 .recovery-card {
@@ -1553,6 +1564,7 @@ button.run-toggle:hover {
 	border-radius: var(--radius);
 	background: var(--surface);
 	font-size: 13px;
+	overflow-wrap: anywhere;
 }
 
 .recovery-card p {
@@ -1560,13 +1572,40 @@ button.run-toggle:hover {
 }
 
 .recovery-card .run-recovery {
-	margin-top: 8px;
+	margin-block: 6px;
 }
 
 .recovery-card details {
-	margin-top: 8px;
+	margin-top: 4px;
+}
+
+.recovery-card summary {
+	list-style-position: inside;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	cursor: pointer;
+	font-weight: 500;
+}
+
+.recovery-card :where(details) p {
+	white-space: pre-wrap;
+}
+
+.recovery-card .recovery-result {
 	color: var(--text-muted);
 	font-size: 12px;
+}
+
+@media (max-width: 650px), (pointer: coarse) {
+	.recovery-card summary {
+		min-height: var(--touch-target);
+		line-height: var(--touch-target);
+	}
+
+	.recovery-card .link-button {
+		min-height: var(--touch-target);
+	}
 }
 
 .run-error {
@@ -2073,8 +2112,31 @@ button.run-toggle:hover {
 }
 
 .msg-file-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
-	gap: 10px;
+	gap: 4px 10px;
+}
+
+.msg-file-open {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	text-decoration: none;
+}
+
+.msg-file-open .msg-file-name {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.msg-file-open:where(:hover) .msg-file-name {
+	color: var(--accent);
+}
+
+:where(.msg-file-card) .msg-file-actions {
+	grid-column: 1 / -1;
 }
 
 .msg-media-card {
@@ -2097,6 +2159,10 @@ button.run-toggle:hover {
 	min-width: 0;
 }
 
+.msg-file-meta .button {
+	flex: none;
+}
+
 .msg-file-meta .msg-file-name {
 	flex: 1 1 auto;
 	min-width: 0;
@@ -2108,18 +2174,6 @@ button.run-toggle:hover {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 10px;
-}
-
-.msg-file-link {
-	flex: none;
-	color: var(--accent);
-	font-size: 12px;
-	font-weight: 600;
-	text-decoration: none;
-}
-
-.msg-file-link:hover {
-	text-decoration: underline;
 }
 
 .msg-file-btn {
@@ -2291,6 +2345,13 @@ button.run-toggle:hover {
 	cursor: pointer;
 }
 
+.send-text {
+	width: auto;
+	padding-inline: 12px;
+	font-size: 13px;
+	font-weight: 500;
+}
+
 .send:hover:not(:disabled) {
 	background: var(--accent-fill-hover);
 }
@@ -2425,6 +2486,7 @@ button.run-toggle:hover {
 	margin: 0 0 14px;
 	font-size: 16px;
 	font-weight: 600;
+	overflow-wrap: anywhere;
 }
 
 .dialog-lead {
@@ -2561,7 +2623,23 @@ button.run-toggle:hover {
 	overflow-wrap: anywhere;
 }
 
-.agent-settings[open] .settings-current {
+.settings-risk {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	color: var(--danger);
+	font-size: 12px;
+}
+
+.settings-risk .link-button {
+	flex: none;
+	align-self: center;
+	text-decoration: underline;
+}
+
+.agent-settings[open] .settings-current,
+.agent-settings[open] + .settings-risk {
 	display: none;
 }
 
@@ -2677,10 +2755,28 @@ textarea.input {
 	bottom: calc(anchor(top) + 6px);
 	left: anchor(left);
 	width: anchor-size(width);
-	max-height: min(320px, calc(100dvh - 16px));
+	max-height: calc(100dvh - 84px);
 	margin: 0;
 	overflow: auto;
 	position-anchor: --account-trigger;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+	.account-trigger,
+	.account-menu .nav-button,
+	.segmented-option,
+	.settings-risk .link-button {
+		min-height: var(--touch-target);
+	}
+
+	.theme-picker {
+		min-width: 0;
+		flex-wrap: wrap;
+	}
+
+	.segmented-option {
+		min-width: var(--touch-target);
+	}
 }
 
 .popover.org-menu {
@@ -3689,6 +3785,18 @@ textarea.input {
 	gap: 8px;
 }
 
+.context-latest {
+	padding: 8px 10px;
+	border-left: 2px solid var(--control-border);
+	background: var(--surface-sunken);
+	overflow-wrap: anywhere;
+}
+
+.context-latest p {
+	margin: 0;
+	white-space: pre-wrap;
+}
+
 .context-actions,
 .context-row {
 	display: flex;
@@ -4534,6 +4642,12 @@ fieldset.field > legend {
 @media (max-width: 650px), (pointer: coarse) {
 	:root {
 		--composer-control: var(--touch-target);
+	}
+
+	.msg-file-open,
+	.msg-file-btn {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
 	}
 
 	:is(

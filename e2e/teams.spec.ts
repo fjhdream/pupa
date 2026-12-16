@@ -102,12 +102,20 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await expect(members.getByRole("listitem")).toContainText("所有者");
 	await members.getByRole("button", { name: "邀请加入团队" }).click();
 	const invite = olivia.getByRole("dialog", { name: "邀请加入团队" });
+	await expect(invite).toHaveAccessibleName(`邀请加入团队「${one.org}」`);
+	await expect(invite.getByRole("combobox", { name: "角色" })).toHaveValue(
+		"member",
+	);
 	await invite.getByLabel("邮箱").fill(caiEmail);
 	await invite.getByRole("button", { name: "生成邀请链接" }).click();
 	const orgLink = await invite
 		.getByRole("textbox", { name: "邀请链接" })
 		.inputValue();
 	expect(new URL(orgLink).pathname).toMatch(/^\/join\/inv_/);
+	await expect(invite).toHaveAccessibleName(`邀请加入团队「${one.org}」`);
+	await expect(invite).toContainText(caiEmail);
+	await expect(invite).toContainText("加入后为成员");
+	await expect(invite.locator("time")).toHaveText(/日.*\d{2}:\d{2}/);
 	await shot(olivia, "teams-03-org-invite");
 	await invite.getByRole("button", { name: "完成" }).click();
 	await members.getByRole("button", { name: "完成" }).click();
@@ -128,11 +136,15 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	const deliveryOne = await newDelivery(olivia, title);
 	await olivia.getByRole("button", { name: "邀请成员" }).click();
 	const roomInvite = olivia.getByRole("dialog", { name: "邀请成员" });
+	await expect(roomInvite).toHaveAccessibleName(`邀请成员加入交付「${title}」`);
 	await roomInvite.getByLabel("邮箱").fill(caiEmail);
 	await roomInvite.getByRole("button", { name: "生成邀请链接" }).click();
 	const roomLink = await roomInvite
 		.getByRole("textbox", { name: "邀请链接" })
 		.inputValue();
+	await expect(roomInvite).toHaveAccessibleName(`邀请成员加入交付「${title}」`);
+	await expect(roomInvite).toContainText(caiEmail);
+	await expect(roomInvite.locator("time")).toHaveText(/日.*\d{2}:\d{2}/);
 	await roomInvite.getByRole("button", { name: "完成" }).click();
 	await cai.goto(roomLink);
 	await cai.getByRole("button", { name: "加入交付" }).click();

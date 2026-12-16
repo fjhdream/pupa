@@ -37,6 +37,7 @@ import {
 import { AddAgentDialog } from "../machines/index.ts";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
+import { DiscussionQuotes } from "./DiscussionQuotes.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { MemberPanel, MemberRail, useMemberRail } from "./MemberPanel.tsx";
 import { HistoryPages, historyPages } from "./message-pages.ts";
@@ -142,6 +143,12 @@ export const RoomView = ({
 		"discussion",
 	);
 	const [proofPane, setProofPane] = useState<ProofPane | null>(null);
+	// The POST may finish before the room stream. Keep its id even if the sheet closes.
+	const [confirmedId, setConfirmedId] = useState<EditionId>();
+	const pendingId =
+		confirmedId !== undefined && !state.editions.has(confirmedId)
+			? confirmedId
+			: undefined;
 	const [colophonDraft, setColophonDraft] =
 		useState<ColophonDraft>(emptyColophonDraft);
 	const [unavailable, setUnavailable] = useState<ReadonlySet<ArtifactId>>(
@@ -178,20 +185,24 @@ export const RoomView = ({
 	const latest = latestArtifacts(state);
 	const review = reviewOf(state);
 	const currentEdition = latestEdition(state);
-	const statusText = formatReviewLabel(review, currentEdition?.number);
-	function openColophon(editionId?: EditionId) {
-		if (rail.open) {
-			rail.toggle();
+	const statusText =
+		pendingId !== undefined
+			? "已定稿 · 同步中"
+			: formatReviewLabel(review, currentEdition?.number);
+	function selectEdition(editionId = pendingId) {
+		if (editionId !== undefined && !state.editions.has(editionId)) {
+			setConfirmedId(editionId);
 		}
-		if (editionId !== undefined) {
-			setProofPane({ kind: "colophon", editionId });
-			return;
-		}
-		if (review === "final" && currentEdition !== undefined) {
-			setProofPane({ kind: "colophon", editionId: currentEdition.id });
-			return;
-		}
-		setProofPane({ kind: "colophon" });
+		setProofPane({
+			kind: "colophon",
+			...(editionId === undefined ? {} : { editionId }),
+		});
+	}
+	function openColophon(editionId = pendingId) {
+		if (rail.open) rail.toggle();
+		selectEdition(
+			editionId ?? (review === "final" ? currentEdition?.id : undefined),
+		);
 	}
 	function toggleColophon() {
 		if (proofPane?.kind === "colophon") {
@@ -245,10 +256,10 @@ export const RoomView = ({
 							<h1 className="room-title" title={delivery.title}>
 								{delivery.title}
 							</h1>
-							{loaded && review !== "working" && (
+							{loaded && (review !== "working" || pendingId !== undefined) && (
 								<span
 									className="room-status"
-									data-review={review}
+									data-review={pendingId !== undefined ? "final" : review}
 									role="status"
 								>
 									<span aria-hidden="true" className="review-dot" />
@@ -332,6 +343,7 @@ export const RoomView = ({
 								</button>
 								<ArtifactPanel
 									deliveryId={delivery.id}
+									syncingEdition={pendingId !== undefined}
 									artifacts={latest}
 									unavailable={unavailable}
 									state={state}
@@ -412,7 +424,7 @@ export const RoomView = ({
 							state={state}
 							artifact={preview}
 							memberById={memberById}
-							canAccept={self !== undefined}
+							canAccept={self !== undefined && pendingId === undefined}
 							latestCount={latest.length}
 							review={review}
 							onSelect={selectProof}
@@ -436,16 +448,22 @@ export const RoomView = ({
 							delivery={delivery}
 							state={state}
 							memberById={memberById}
-							canAccept={self !== undefined}
+							renderDiscussion={(memberId, chip, upToSeq) => (
+								<HistoryPages value={pages}>
+									<DiscussionQuotes
+										items={state.items}
+										memberId={memberId}
+										upToSeq={upToSeq}
+									>
+										{chip}
+									</DiscussionQuotes>
+								</HistoryPages>
+							)}
+							canAccept={self !== undefined && pendingId === undefined}
 							editionId={proofPane.editionId}
 							draft={colophonDraft}
 							onDraftChange={setColophonDraft}
-							onSelectEdition={(editionId) =>
-								setProofPane({
-									kind: "colophon",
-									...(editionId === undefined ? {} : { editionId }),
-								})
-							}
+							onSelectEdition={selectEdition}
 							onOpenArtifact={(artifact) => {
 								if (rail.open) {
 									rail.toggle();
@@ -482,7 +500,7 @@ export const RoomView = ({
 				/>
 			)}
 			{dialog === "invite" && (
-				<InviteDialog deliveryId={delivery.id} onClose={close} />
+				<InviteDialog delivery={delivery} onClose={close} />
 			)}
 		</div>
 	);

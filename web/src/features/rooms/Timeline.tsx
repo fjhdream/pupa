@@ -6,7 +6,7 @@ import type {
 	MachineId,
 	MemberId,
 } from "@pupa/contract/ids.ts";
-import type { MessageImage } from "@pupa/contract/images.ts";
+import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
 import type { RoomArtifactRecord, RoomState } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
 import {
@@ -19,7 +19,7 @@ import {
 	useState,
 } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
-import { ArrowDownIcon, RefreshIcon, RepeatIcon } from "../../icons.tsx";
+import { ArrowDownIcon } from "../../icons.tsx";
 import {
 	failureSentence,
 	modelLabel,
@@ -33,13 +33,16 @@ import { FormError } from "../accounts/index.ts";
 import { ArtifactTimelineCard } from "../deliverables/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
+import { useMessage } from "./message-pages.ts";
 import { RunGroup } from "./RunCard.tsx";
 import {
 	type FeedEntry,
 	feedEntries,
-	followedUp,
+	headline,
+	type MessageItem,
 	memberHandleKey,
 	runClockKey,
+	runState,
 	watchLinesByAsker,
 } from "./run-group.ts";
 import {
@@ -50,21 +53,56 @@ import {
 
 const bottomSlackPx = 32;
 
+function RecoveryRequest({
+	source,
+	agent,
+}: {
+	source: MessageItem;
+	agent: string;
+}) {
+	const { value, retry } = useMessage(source.message);
+	if (value === undefined) return <p role="status">正在加载原请求…</p>;
+	if (value === null) {
+		return (
+			<button type="button" className="link-button" onClick={retry}>
+				原请求加载失败，重试
+			</button>
+		);
+	}
+	const files = imagesOf(value)
+		.map((file) => file.name)
+		.join("、");
+	return (
+		<details>
+			<summary>
+				{value.body.trim().split(/\r?\n/, 1)[0] || files || "查看原请求"}
+			</summary>
+			<p>{agent}</p>
+			{value.body && <p>{value.body}</p>}
+			{files && <p>{files}</p>}
+		</details>
+	);
+}
+
 const RecoveryCard = ({
 	deliveryId,
 	entry,
 	owns,
-	blockedHint,
-	canRetry,
+	blocked,
+	memberById,
 }: {
 	deliveryId: DeliveryId;
 	entry: Extract<FeedEntry, { kind: "recovery" }>;
 	owns: boolean;
-	blockedHint: string | null;
-	canRetry: boolean;
+	blocked: BlockedAgents;
+	memberById: ReadonlyMap<MemberId, Member>;
 }) => {
 	const [error, setError] = useState<ClientError | null>(null);
+	const [retrying, setRetrying] = useState(false);
 	const revoked = entry.cause === "revoked";
+	const pending = entry.requests.filter((request) => !request.followUp);
+	const unavailable = pending.find(({ run }) => blocked.has(run.agentId));
+	const blockedHint = unavailable && blocked.get(unavailable.run.agentId)?.hint;
 	const sentence = revoked
 		? failureSentence({
 				reason: "machine-revoked",
@@ -72,14 +110,17 @@ const RecoveryCard = ({
 			})
 		: retryWarning;
 	const retryAll = async () => {
+		if (retrying || revoked || blockedHint) return;
+		setRetrying(true);
 		setError(null);
-		for (const runId of entry.runIds) {
-			const result = await api.retryRun(deliveryId, runId);
+		for (const { run } of pending) {
+			const result = await api.retryRun(deliveryId, run.id);
 			if (!result.ok) {
 				setError(result.error);
-				return;
+				break;
 			}
 		}
+		setRetrying(false);
 	};
 	const reconnect = async () => {
 		setError(null);
@@ -91,33 +132,50 @@ const RecoveryCard = ({
 			<p>
 				「{entry.machineName}」有 {entry.runIds.length} 条任务没能恢复。
 			</p>
-			<div className="run-recovery">
-				{!revoked && (
-					<button
-						type="button"
-						className="button button-small"
-						aria-label="立即重试连接"
-						title={owns ? "立即重试连接" : "只有这台电脑的主人能重试连接。"}
-						disabled={!owns}
-						onClick={() => void reconnect()}
-					>
-						<RefreshIcon />
-					</button>
-				)}
-				<button
-					type="button"
-					className="button button-small"
-					aria-label="重新发起全部"
-					title={sentence}
-					disabled={revoked || blockedHint !== null || !canRetry}
-					onClick={() => void retryAll()}
-				>
-					<RepeatIcon />
-				</button>
-			</div>
-			<p>{sentence}</p>
-			{!revoked && !owns && <p>只有这台电脑的主人能重试连接。</p>}
-			{!revoked && blockedHint !== null && <p>{blockedHint}</p>}
+			{entry.requests.map(({ run, source, followUp }) => (
+				<div key={run.id}>
+					{source && (
+						<RecoveryRequest
+							source={source}
+							agent={memberById.get(run.agentId)?.displayName ?? "Agent"}
+						/>
+					)}
+					{followUp && (
+						<p className="recovery-result">
+							已重新发起 · {headline[runState(followUp.status)]}
+						</p>
+					)}
+				</div>
+			))}
+			{pending.length > 0 && (
+				<>
+					{!revoked && (
+						<div className="run-recovery">
+							<button
+								type="button"
+								className="button button-small"
+								title={owns ? undefined : "只有这台电脑的主人能重试连接。"}
+								disabled={!owns}
+								onClick={() => void reconnect()}
+							>
+								重连机器
+							</button>
+							<button
+								type="button"
+								className="button button-small"
+								title={sentence}
+								disabled={retrying || blockedHint !== undefined}
+								onClick={() => void retryAll()}
+							>
+								重新发起本组（{pending.length} 条）
+							</button>
+						</div>
+					)}
+					<p>{sentence}</p>
+					{!revoked && !owns && <p>只有这台电脑的主人能重试连接。</p>}
+					{!revoked && blockedHint && <p>{blockedHint}</p>}
+				</>
+			)}
 			<FormError
 				text={error === null ? null : errorText(error)}
 				error={error}
@@ -427,29 +485,13 @@ export const Timeline = ({
 				);
 			}
 			case "recovery": {
-				const hint = state.members.flatMap((member) => {
-					if (
-						member.kind !== "agent" ||
-						member.agent.host.kind !== "machine" ||
-						member.agent.host.machineId !== entry.machineId
-					) {
-						return [];
-					}
-					const block = blocked.get(member.id);
-					return block === undefined ? [] : [block.hint];
-				})[0];
 				return (
 					<RecoveryCard
 						deliveryId={delivery.id}
 						entry={entry}
 						owns={owned.has(entry.machineId)}
-						blockedHint={hint ?? null}
-						canRetry={entry.runIds.some((runId) => {
-							const run = state.runs.get(runId);
-							return (
-								run !== undefined && !followedUp([...state.runs.values()], run)
-							);
-						})}
+						blocked={blocked}
+						memberById={memberById}
 					/>
 				);
 			}

@@ -473,30 +473,34 @@ export const Composer = ({
 		setHighlight(0);
 	};
 
+	const post = {
+		body: blankAsEmpty(text),
+		images: ready
+			.filter((item) => item.reused !== true)
+			.map((item) => item.image.id),
+		reusedImages: ready
+			.filter((item) => item.reused === true)
+			.map((item) => item.image.id),
+		thinking: JSON.stringify(changedThinking),
+	};
+	const last = unconfirmed.get(draftKey);
+	const retryId = last && sameRetry(last, post) ? last.clientMessageId : null;
+	const uncertain = error !== null && error.kind !== "api";
+	const unchanged = retryId !== null && !uploading && !failed;
+	const sendLabel = uncertain
+		? unchanged
+			? "原样重试"
+			: "发送新消息"
+		: "发送";
+
 	const send = async () => {
-		const body = blankAsEmpty(text);
 		if (!canSend || sendingRef.current) return;
 		const sent = ready;
 		sendingRef.current = true;
 		setSending(true);
 		setError(null);
-		const images = sent
-			.filter((item) => item.reused !== true)
-			.map((item) => item.image.id);
-		const reusedImages = sent
-			.filter((item) => item.reused === true)
-			.map((item) => item.image.id);
-		const last = unconfirmed.get(draftKey);
-		const post = {
-			body,
-			images,
-			reusedImages,
-			thinking: JSON.stringify(changedThinking),
-		};
-		const clientMessageId =
-			last && sameRetry(last, post)
-				? last.clientMessageId
-				: newId.clientMessage();
+		const { body, images, reusedImages } = post;
+		const clientMessageId = retryId ?? newId.clientMessage();
 		const reply = api.postMessage(deliveryId, {
 			body,
 			...(images.length > 0 ? { images } : {}),
@@ -600,9 +604,13 @@ export const Composer = ({
 	const status =
 		error === null
 			? (block ?? attachmentError)
-			: error.kind === "network"
-				? "连接中断，发送结果未确认。恢复连接后可原样重试。"
-				: `${error.kind === "api" ? "没有发出去" : "发送结果未确认"}：${errorText(error)}`;
+			: uncertain && !unchanged
+				? (block ??
+					attachmentError ??
+					"上次发送结果未确认，修改后将作为新消息发送。")
+				: error.kind === "network"
+					? "连接中断，发送结果未确认。恢复连接后可原样重试。"
+					: `${error.kind === "api" ? "没有发出去" : "发送结果未确认"}：${errorText(error)}`;
 
 	const settings = (
 		<div className="mention-once" inert={sending}>
@@ -788,13 +796,13 @@ export const Composer = ({
 						</button>
 						<button
 							type="submit"
-							className="send"
-							aria-label="发送"
-							title="发送 (Enter)"
+							className={uncertain ? "send send-text" : "send"}
+							aria-label={sendLabel}
+							title={`${sendLabel} (Enter)`}
 							aria-busy={sending}
 							disabled={!canSend}
 						>
-							{sending ? <Spinner /> : <SendIcon />}
+							{sending ? <Spinner /> : uncertain ? sendLabel : <SendIcon />}
 						</button>
 					</div>
 					<div
