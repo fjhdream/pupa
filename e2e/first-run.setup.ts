@@ -44,6 +44,10 @@ test("the first visitor creates the administrator and lands in the app", async (
 	await expect(art).not.toHaveJSProperty("naturalWidth", 0);
 	await expect(wordmark).toHaveCSS("width", "60px");
 	await expect(wordmark).toHaveCSS("height", "20px");
+	const main = page.getByRole("main");
+	await expect(main.locator("p:visible")).toHaveCount(0);
+	const create = main.getByRole("button", { name: "新建交付" });
+	await expect(create).toBeVisible();
 	await shot(page, "auth-02-welcome");
 	const story = page.getByRole("button", { name: "七张半煎饼的故事" });
 	await expect(story.locator("svg use")).toBeVisible();
@@ -53,6 +57,16 @@ test("the first visitor creates the administrator and lands in the app", async (
 	).toContainText("前面的草稿");
 	await page.keyboard.press("Escape");
 	await expect(story).toBeFocused();
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+	await expect(wordmark).toHaveCSS("width", "60px");
+	await expect(wordmark).toHaveCSS("height", "20px");
+	await expect(create).toBeInViewport();
+	await expect(story).toBeInViewport();
+	await expect
+		.poll(() => main.evaluate((el) => el.scrollWidth - el.clientWidth))
+		.toBe(0);
+	await shot(page, "auth-03-welcome-phone");
 
 	mkdirSync(dirname(e2e.anaState), { recursive: true });
 	await page.context().storageState({ path: e2e.anaState });

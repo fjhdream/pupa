@@ -26,19 +26,13 @@ const confirmation = (user: User, action: Action) => {
 	switch (action) {
 		case "reset":
 			return {
-				text: (
-					<>
-						重置后，{user.displayName}
-						的旧密码立即失效，TA
-						在所有设备上的登录都会退出。你会拿到一个临时密码，交给 TA 登录。
-					</>
-				),
+				text: `重置后，${user.displayName} 的旧密码立即失效，所有设备都会退出登录。请将临时密码交给本人。`,
 				confirm: "确认重置",
 				working: "正在重置…",
 			};
 		case "revoke":
 			return {
-				text: `撤销后，${user.displayName} 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但不能再 @ 它们。TA 要重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。`,
+				text: `${user.displayName} 的所有机器令牌将立即失效，机器程序会退出。原 Agent 留在交付中，无法再 @。需重新添加机器和 Agent。撤销不可恢复。`,
 				confirm: "确认撤销",
 				working: "正在撤销…",
 			};
@@ -64,9 +58,9 @@ const TemporaryPassword = ({
 			value={password}
 			copyLabel="复制临时密码"
 		/>
-		<p className="new-machine-warning">
-			临时密码只显示这一次。Pupa 不发邮件，请你亲自把它交给 {user.displayName}
-			，并请 TA 登录后在「修改密码」里换成自己的密码。
+		<p className="new-machine-warning" role="alert">
+			临时密码只显示这一次。Pupa 不发邮件，请交给 {user.displayName}{" "}
+			本人，登录后立即修改。
 		</p>
 		<div className="machine-confirm-actions">
 			<button type="button" className="button button-small" onClick={onDone}>
@@ -279,11 +273,6 @@ export const UsersDialog = ({
 	return (
 		<Dialog title="用户" onClose={onClose}>
 			<div className="form">
-				<p className="dialog-lead">
-					这里列出这台服务器上的所有账号。有人忘了密码时，给 TA
-					重置一个临时密码。账号可能被别人用过时，撤销 TA
-					名下的所有机器。你自己的密码和机器，请在「修改密码」和「我的机器」里管理。
-				</p>
 				{body}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>

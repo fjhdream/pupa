@@ -244,7 +244,7 @@ test("with an agent on the server, the owner who is not an administrator reads w
 	await expect(anaInvites).toBeVisible();
 	await ben.page.getByRole("button", { name: "成员（3）" }).click();
 	await expect(ben.page.getByRole("dialog", { name: "成员" })).toContainText(
-		"这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。",
+		"已有服务器 Agent，仅管理员可邀请。你发出的未用链接已失效。",
 	);
 	await shot(ben.page, "members-06-owner-cannot-invite");
 

@@ -1078,7 +1078,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 		},
 
 		"sign-in": async (io) => {
-			const card = page.getByRole("region", { name: "登录 Pupa" });
+			const card = page.getByRole("region", { name: "登录" });
 			if (!(await card.isVisible())) {
 				const session = await readSession();
 				throw new Failure(

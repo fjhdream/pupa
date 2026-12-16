@@ -24,7 +24,7 @@ test("a page the server no longer serves asks to be refreshed, and a refresh rec
 	await page.goto("/");
 	const notice = page.getByRole("region", { name: "Pupa 已经更新" });
 	await expect(notice).toBeVisible();
-	await expect(notice).toContainText("刷新后就是新版本");
+	await expect(notice).toContainText("请刷新页面以使用新版本");
 	expect(sent[0]).toBe(String(contractVersion.web));
 
 	await page.unroute("**/api/session");

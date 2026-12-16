@@ -168,12 +168,38 @@ test("print paper, sidebar, ink and primary fill have light and dark tokens", ()
 	);
 });
 
+test("the shared touch target is at least 44 CSS pixels in both themes", () => {
+	for (const theme of [light, dark]) {
+		const target =
+			theme.get("--touch-target") ?? light.get("--touch-target") ?? "";
+		assert.match(target, /^\d+px$/);
+		assert.ok(Number(target.slice(0, -2)) >= 44, target);
+	}
+});
+
 test("only root theme tokens contain literal colours", () =>
 	assert.deepEqual(colors, []));
 test("type uses approved system stacks through font tokens", () => {
 	assert.deepEqual(fonts, []);
 	for (const kind of ["sans", "mono", "serif"])
 		assert.ok(light.get(`--font-${kind}`), `Missing --font-${kind}`);
+});
+test("the wordmark uses the shared mask and the illustration stays in the welcome story", () => {
+	for (const file of globSync("**/*.{css,jsx,tsx}", { cwd: src })) {
+		const source = readFileSync(new URL(file, src), "utf8");
+		if (file === "styles.css") {
+			assert.match(source, /mask:\s*url\([^)]*pupa\.svg/);
+		} else {
+			assert.doesNotMatch(source, /\bpupa\.svg\b/, `${file} 请复用 BrandMark`);
+		}
+		if (file !== "Welcome.tsx" && file !== "Story.tsx") {
+			assert.doesNotMatch(
+				source,
+				/seven-and-a-half\.webp/,
+				`${file} 七张半插画仅限欢迎页和故事页`,
+			);
+		}
+	}
 });
 test("keyboard focus has a visible treatment", () => assert.ok(focus));
 test("reduced motion disables nonessential effects", () =>

@@ -397,20 +397,13 @@ export const Workspace = ({
 			case "pick":
 				return (
 					<Notice title="选择一个交付" onOpenNav={openNav}>
-						<p>
-							{startCreating === null
-								? "从交付列表里选一个继续。"
-								: "从交付列表里选一个继续，或者新建一个。"}
-						</p>
 						{newButton}
 					</Notice>
 				);
 			case "missing":
 				return (
 					<Notice title="找不到这个交付" onOpenNav={openNav}>
-						<p>
-							链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。
-						</p>
+						<p>请核对链接，或请交付所有者邀请你。</p>
 						<button type="button" className="button" onClick={() => go("/")}>
 							回到首页
 						</button>
@@ -419,9 +412,7 @@ export const Workspace = ({
 			case "missing-org":
 				return (
 					<Notice title="找不到这个团队" onOpenNav={openNav}>
-						<p>
-							链接里的团队不存在，或者你还不是它的成员。请团队的所有者或管理员邀请你。
-						</p>
+						<p>请核对链接，或请团队所有者或管理员邀请你。</p>
 						<button type="button" className="button" onClick={() => go("/")}>
 							回到首页
 						</button>

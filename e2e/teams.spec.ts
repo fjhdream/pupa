@@ -32,7 +32,7 @@ const idAfter = (page: Page, prefix: string) =>
 const signUpTeam = async (page: Page, team: Team) => {
 	await page.goto("/");
 	await page
-		.getByRole("region", { name: "登录 Pupa" })
+		.getByRole("region", { name: "登录" })
 		.getByRole("button", { name: "创建团队" })
 		.click();
 	const form = page.getByRole("region", { name: "创建团队" });
@@ -88,7 +88,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await olivia.goto("/");
 	await expect(
 		olivia
-			.getByRole("region", { name: "登录 Pupa" })
+			.getByRole("region", { name: "登录" })
 			.getByRole("button", { name: "创建团队" }),
 	).toBeVisible();
 	await shot(olivia, "teams-01-sign-in");
@@ -116,7 +116,7 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 	await cai.goto(orgLink);
 	await expect(
 		cai.getByRole("region", { name: `加入「${one.org}」` }),
-	).toContainText(`${one.owner} 邀请你加入团队「${one.org}」`);
+	).toContainText(`${one.owner} 邀请你加入团队`);
 	await cai.getByLabel("名字", { exact: true }).fill("Cai Wen");
 	await cai.getByLabel("密码", { exact: true }).fill(e2e.password);
 	await cai.getByRole("button", { name: "创建账号并加入" }).click();

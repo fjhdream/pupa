@@ -257,9 +257,7 @@ test("signing out and signing into another account without reload clears previou
 	await accountMenu(alice.page)
 		.getByRole("button", { name: "退出登录" })
 		.click();
-	await expect(
-		alice.page.getByRole("region", { name: "登录 Pupa" }),
-	).toBeVisible();
+	await expect(alice.page.getByRole("region", { name: "登录" })).toBeVisible();
 
 	await alice.page.getByLabel("邮箱").fill(bob.email);
 	await alice.page.getByLabel("密码").fill(e2e.password);

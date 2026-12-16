@@ -23,7 +23,13 @@ import {
 	unsandboxedStartupVariables,
 	VariableName,
 } from "@pupa/contract/permissions.ts";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import {
+	type ReactNode,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useState,
+} from "react";
 import {
 	type Choice,
 	FlagRow,
@@ -35,26 +41,22 @@ import {
 export type PermissionGate =
 	| {
 			runner: "claude-code";
-			blocked: boolean;
-			acceptsRisk: boolean;
+			highRisk: boolean;
 			permissions: ClaudePermissions | null;
 	  }
 	| {
 			runner: "codex";
-			blocked: boolean;
-			acceptsRisk: boolean;
+			highRisk: boolean;
 			permissions: CodexPermissions | null;
 	  }
 	| {
 			runner: "cursor";
-			blocked: boolean;
-			acceptsRisk: boolean;
+			highRisk: boolean;
 			permissions: CursorPermissions | null;
 	  }
 	| {
 			runner: "antigravity";
-			blocked: boolean;
-			acceptsRisk: boolean;
+			highRisk: boolean;
 			permissions: AntigravityPermissions | null;
 	  };
 
@@ -65,37 +67,33 @@ type ClaudeDraft = {
 	allowDomain: string;
 	allowEnv: string;
 	open: { mode: boolean; prompts: boolean; widen: boolean };
-	acceptsRisk: boolean;
 };
 
 type CodexDraft = {
 	askForApproval: "never" | "on-request";
 	sandbox: CodexSandboxMode;
 	open: { approval: boolean; sandbox: boolean };
-	acceptsRisk: boolean;
 };
 
 type CursorDraft = {
 	sandbox: CursorSandboxMode;
 	force: boolean;
 	open: { sandbox: boolean; force: boolean };
-	acceptsRisk: boolean;
 };
 
 type AntigravityDraft = {
 	mode: AntigravityMode;
 	dangerouslySkipPermissions: boolean;
 	open: { mode: boolean; skip: boolean };
-	acceptsRisk: boolean;
 };
 
 const antigravityModes: readonly Choice[] = [
-	{ value: "auto", label: "auto", badge: "今天", tone: "ok" },
+	{ value: "auto", label: "auto" },
 	{ value: "accept-edits", label: "accept-edits" },
 ];
 
 const claudeModes: readonly Choice[] = [
-	{ value: "auto", label: "auto", badge: "今天", tone: "ok" },
+	{ value: "auto", label: "auto" },
 	{ value: "default", label: "default（也称 Manual）" },
 	{ value: "acceptEdits", label: "acceptEdits" },
 	{ value: "plan", label: "plan" },
@@ -109,21 +107,24 @@ const claudeModes: readonly Choice[] = [
 ];
 
 const claudePrompts: readonly Choice[] = [
-	{ value: "none", label: "none", badge: "今天", tone: "ok" },
-	{ value: "host", label: "host", badge: "新能力", tone: "new" },
+	{ value: "none", label: "none" },
+	{ value: "host", label: "host", badge: "暂不可用", tone: "unavailable" },
 ];
 
 const codexApprovals: readonly Choice[] = [
-	{ value: "never", label: "never", badge: "今天", tone: "ok" },
-	{ value: "on-request", label: "on-request", badge: "新能力", tone: "new" },
+	{ value: "never", label: "never" },
+	{
+		value: "on-request",
+		label: "on-request",
+		badge: "暂不可用",
+		tone: "unavailable",
+	},
 ];
 
 const codexSandboxes: readonly Choice[] = [
 	{
 		value: "workspace-write",
 		label: "workspace-write",
-		badge: "今天",
-		tone: "ok",
 	},
 	{ value: "read-only", label: "read-only" },
 	{
@@ -135,16 +136,9 @@ const codexSandboxes: readonly Choice[] = [
 ];
 
 const cursorSandboxes: readonly Choice[] = [
-	{ value: "enabled", label: "enabled", badge: "今天", tone: "ok" },
+	{ value: "enabled", label: "enabled" },
 	{ value: "disabled", label: "disabled", badge: "高风险", tone: "danger" },
 ];
-
-const roomRisk = {
-	blast:
-		"放宽或关闭这些限制，会影响到这个交付里所有能 @ 这个 Agent 的人，包括以后加入的人。他们派给它的任务也会按这个更宽松的权限运行。请只在你信任这个交付里的每一个人时再选。",
-	accept:
-		"我了解放宽或关闭这些限制，会让这个交付里的所有人，包括以后加入的人，都按更宽松的权限使用这个 Agent",
-};
 
 const badgeOf = (options: readonly Choice[], value: string) =>
 	options.find((option) => option.value === value);
@@ -174,18 +168,12 @@ const pathError = (value: string) => {
 	);
 };
 
-const claudeStillLoose = (draft: ClaudeDraft) =>
-	draft.permissionMode === "bypassPermissions" ||
-	splitPermissionList(draft.allowRead).length > 0 ||
-	splitPermissionList(draft.allowDomain).length > 0 ||
-	splitPermissionList(draft.allowEnv).length > 0;
-
 const domainError = (value: string) =>
 	listError(
 		value,
 		(item) => AllowedDomain.safeParse(item).success,
 		(item) =>
-			`「${item}」不符合规则：写主机名，例如 registry.example.com 或 *.example.com，不要写成网址。`,
+			`请把「${item}」改为主机名，如 registry.example.com 或 *.example.com。`,
 	);
 
 const envError = (value: string) => {
@@ -225,7 +213,9 @@ const Risk = ({
 			<p>
 				<strong>这是高风险选项。</strong> {action}
 			</p>
-			<p>{roomRisk.blast}</p>
+			<p>
+				放宽的权限适用于所有成员，包括以后加入的人。仅在信任所有成员时启用。
+			</p>
 		</div>
 		<label className="consent-check" data-tone="danger">
 			<input
@@ -233,28 +223,13 @@ const Risk = ({
 				checked={checked}
 				onChange={(event) => onChange(event.target.checked)}
 			/>
-			<span>{roomRisk.accept}</span>
+			<span>我了解放宽或关闭这些限制的风险，同意对所有成员生效</span>
 		</label>
 	</>
 );
 
-const NewCapability = ({ which }: { which: ReactNode }) => (
-	<p className="perm-note">
-		<strong>这是新能力，不是今天已经存在的开关。</strong>
-		{which}
-		之后，需要有人在群里回答批准请求才能成立。群里目前没有审批入口，所以现在还不能真正启用，也就不能添加。
-	</p>
-);
-
-const CannotWiden = ({ runner }: { runner: "codex" | "cursor" }) => (
-	<p className="perm-cannot">
-		<code>--allow-read</code> / <code>--allow-domain</code> /{" "}
-		<code>--allow-env</code> 只对 Claude Code 生效，给{" "}
-		{runner === "codex" ? "Codex" : "Grok CLI"} 配不了。
-		{runner === "cursor"
-			? "Pupa 也加不上 Claude Code 那种调用前的路径钩子。"
-			: null}
-	</p>
+const ApprovalUnavailable = () => (
+	<p className="perm-note">房间暂不支持审批，请改选无需审批的选项。</p>
 );
 
 const initialClaude = (): ClaudeDraft => ({
@@ -264,37 +239,37 @@ const initialClaude = (): ClaudeDraft => ({
 	allowDomain: "",
 	allowEnv: "",
 	open: { mode: false, prompts: false, widen: false },
-	acceptsRisk: false,
 });
 
 const initialCodex = (): CodexDraft => ({
 	askForApproval: "never",
 	sandbox: defaultCodexPermissions.sandbox,
 	open: { approval: false, sandbox: false },
-	acceptsRisk: false,
 });
 
 const initialCursor = (): CursorDraft => ({
 	sandbox: defaultCursorPermissions.sandbox,
 	force: false,
 	open: { sandbox: false, force: false },
-	acceptsRisk: false,
 });
 
 const initialAntigravity = (): AntigravityDraft => ({
 	mode: defaultAntigravityPermissions.mode,
 	dangerouslySkipPermissions: false,
 	open: { mode: false, skip: false },
-	acceptsRisk: false,
 });
 
 export const AddAgentPermissions = ({
 	runner,
 	onServer,
+	confirmed,
+	onConfirm,
 	onChange,
 }: {
 	runner: RunnerKind;
 	onServer: boolean;
+	confirmed: boolean;
+	onConfirm: (confirmed: boolean) => void;
 	onChange: (gate: PermissionGate) => void;
 }) => {
 	const name = useId();
@@ -317,15 +292,10 @@ export const AddAgentPermissions = ({
 						(splitPermissionList(claude.allowRead).length > 0 ||
 							splitPermissionList(claude.allowDomain).length > 0 ||
 							splitPermissionList(claude.allowEnv).length > 0));
-				const blocked =
-					claude.permissionPrompts === "host" ||
-					errors ||
-					(loosened && !claude.acceptsRisk);
 				if (claude.permissionPrompts === "host" || errors) {
 					return {
 						runner,
-						blocked: true,
-						acceptsRisk: false,
+						highRisk: false,
 						permissions: null,
 					};
 				}
@@ -344,8 +314,7 @@ export const AddAgentPermissions = ({
 				};
 				return {
 					runner,
-					blocked,
-					acceptsRisk: loosened,
+					highRisk: loosened,
 					permissions,
 				};
 			}
@@ -354,8 +323,7 @@ export const AddAgentPermissions = ({
 				if (codex.askForApproval === "on-request") {
 					return {
 						runner,
-						blocked: true,
-						acceptsRisk: false,
+						highRisk: false,
 						permissions: null,
 					};
 				}
@@ -365,8 +333,7 @@ export const AddAgentPermissions = ({
 				};
 				return {
 					runner,
-					blocked: loosened && !codex.acceptsRisk,
-					acceptsRisk: loosened,
+					highRisk: loosened,
 					permissions,
 				};
 			}
@@ -378,8 +345,7 @@ export const AddAgentPermissions = ({
 				};
 				return {
 					runner,
-					blocked: loosened && !cursor.acceptsRisk,
-					acceptsRisk: loosened,
+					highRisk: loosened,
 					permissions,
 				};
 			}
@@ -391,8 +357,7 @@ export const AddAgentPermissions = ({
 				};
 				return {
 					runner,
-					blocked: loosened && !antigravity.acceptsRisk,
-					acceptsRisk: loosened,
+					highRisk: loosened,
 					permissions,
 				};
 			}
@@ -412,7 +377,7 @@ export const AddAgentPermissions = ({
 		runner,
 	]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		onChange(gate);
 	}, [gate, onChange]);
 
@@ -421,7 +386,6 @@ export const AddAgentPermissions = ({
 	const approvalBadge = badgeOf(codexApprovals, codex.askForApproval);
 	const codexSandboxBadge = badgeOf(codexSandboxes, codex.sandbox);
 	const cursorSandboxBadge = badgeOf(cursorSandboxes, cursor.sandbox);
-	const antigravityModeBadge = badgeOf(antigravityModes, antigravity.mode);
 	const widenFilled =
 		splitPermissionList(claude.allowRead).length > 0 ||
 		splitPermissionList(claude.allowDomain).length > 0 ||
@@ -459,18 +423,10 @@ export const AddAgentPermissions = ({
 									onChange={(value) => {
 										const parsed = ClaudePermissionModeSchema.safeParse(value);
 										if (!parsed.success) return;
-										setClaude((current) => {
-											const next = {
-												...current,
-												permissionMode: parsed.data,
-											};
-											return {
-												...next,
-												acceptsRisk: claudeStillLoose(next)
-													? current.acceptsRisk
-													: false,
-											};
-										});
+										setClaude((current) => ({
+											...current,
+											permissionMode: parsed.data,
+										}));
 									}}
 								/>
 							</FlagRow>
@@ -511,7 +467,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--allow-read / --allow-domain / --allow-env"
-								title="额外放宽路径、域名和变量"
+								title="额外授权"
 								open={claude.open.widen}
 								onToggle={() =>
 									setClaude((current) => ({
@@ -519,71 +475,37 @@ export const AddAgentPermissions = ({
 										open: { ...current.open, widen: !current.open.widen },
 									}))
 								}
-								value={
-									<span className="perm-row-value">
-										<Tag label="仅 Claude Code" tone="ok" />
-										{widenFilled ? (
-											<span className="perm-row-text">已填写</span>
-										) : null}
-									</span>
-								}
+								value={widenFilled && <RowValue text="已填写" />}
 							>
 								<div className="perm-widen">
-									<p className="perm-help">
-										只对 Claude Code 生效。环境变量只填名字，不填值。
-									</p>
 									<WidenField
 										flag="--allow-read"
 										value={claude.allowRead}
 										hint="绝对路径或以 ~/ 开头，每行一个。"
 										error={readError}
-										placeholder="例如 /opt/datasets"
+										placeholder="/opt/datasets"
 										onChange={(allowRead) =>
-											setClaude((current) => {
-												const next = { ...current, allowRead };
-												return {
-													...next,
-													acceptsRisk: claudeStillLoose(next)
-														? current.acceptsRisk
-														: false,
-												};
-											})
+											setClaude((current) => ({ ...current, allowRead }))
 										}
 									/>
 									<WidenField
 										flag="--allow-domain"
 										value={claude.allowDomain}
-										hint="主机名，例如 registry.example.com 或 *.example.com。"
+										hint="主机名，每行一个，可用通配符。"
 										error={domainProblem}
-										placeholder="例如 registry.example.com"
+										placeholder="*.example.com"
 										onChange={(allowDomain) =>
-											setClaude((current) => {
-												const next = { ...current, allowDomain };
-												return {
-													...next,
-													acceptsRisk: claudeStillLoose(next)
-														? current.acceptsRisk
-														: false,
-												};
-											})
+											setClaude((current) => ({ ...current, allowDomain }))
 										}
 									/>
 									<WidenField
 										flag="--allow-env"
 										value={claude.allowEnv}
-										hint="NODE_OPTIONS、NODE_PATH、LD_PRELOAD 和动态库加载变量不能写在这里。"
+										hint="只填变量名，每行一个，禁用启动和动态库加载变量。"
 										error={envProblem}
-										placeholder="例如 NPM_TOKEN"
+										placeholder="NPM_TOKEN"
 										onChange={(allowEnv) =>
-											setClaude((current) => {
-												const next = { ...current, allowEnv };
-												return {
-													...next,
-													acceptsRisk: claudeStillLoose(next)
-														? current.acceptsRisk
-														: false,
-												};
-											})
+											setClaude((current) => ({ ...current, allowEnv }))
 										}
 									/>
 								</div>
@@ -595,40 +517,29 @@ export const AddAgentPermissions = ({
 							domainProblem === null &&
 							envProblem === null) ? (
 							<Risk
-								checked={claude.acceptsRisk}
-								onChange={(acceptsRisk) =>
-									setClaude((current) => ({ ...current, acceptsRisk }))
-								}
+								checked={confirmed}
+								onChange={onConfirm}
 								action={
 									<>
 										{claude.permissionMode === "bypassPermissions" ? (
 											<>
-												把 Claude Code 的 <code>--permission-mode</code> 设为{" "}
-												<code>bypassPermissions</code> 后，这个 Agent
-												的每次运行都关掉 Pupa
-												的沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的{" "}
+												<code>bypassPermissions</code> 让该 Agent 每次运行都关掉
+												Pupa 的沙箱。
+												文件工具可访问工作目录以外的路径，仍禁止修改检查程序、工作目录下的{" "}
 												<code>.git</code>、<code>.claude</code>、
-												<code>.vscode</code>、<code>.idea</code> 以及 shell 和
-												git 的配置文件。没有沙箱的 shell
-												不受这些限制，它能读、能写这个操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。没有沙箱的
-												shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个
-												Agent 还在，这台电脑或这台服务器上其他 Agent
-												的限制就不能保证，包括其他 Claude 权限模式、Codex 和
-												Grok CLI。
+												<code>.vscode</code>、<code>.idea</code> 和 shell、Git
+												配置。 没有沙箱的 shell
+												不受上述限制，可读写当前用户能访问的文件、读取剩余环境变量、自由联网，也能篡改
+												Pupa 及其运行的程序。 该 Agent 存在期间，同一主机上其他
+												Agent 的限制就不能保证。
 												{onServer ? (
-													<>
-														放在服务器上时，这能碰到整个 Pupa
-														数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能
-														@ 它。
-													</>
+													<>在服务器上可访问整个 Pupa 数据库及每一个交付。</>
 												) : null}
 											</>
 										) : null}
 										{widenFilled ? (
 											<>
-												这些放宽只对 Claude Code
-												生效。多出来的可读路径、可连域名或可读取的环境变量，会作用于这个交付里所有能
-												@ 这个 Agent 的人，包括以后加入的人。
+												Claude Code 将获得额外的路径、域名或环境变量访问权限。
 											</>
 										) : null}
 									</>
@@ -636,15 +547,7 @@ export const AddAgentPermissions = ({
 							/>
 						) : null}
 						{claude.permissionPrompts === "host" ? (
-							<NewCapability
-								which={
-									<>
-										把 <code>--permission-prompts</code> 设为 <code>
-											host
-										</code>{" "}
-									</>
-								}
-							/>
+							<ApprovalUnavailable />
 						) : null}
 					</>
 				);
@@ -719,24 +622,15 @@ export const AddAgentPermissions = ({
 										setCodex((current) => ({
 											...current,
 											sandbox: parsed.data,
-											acceptsRisk:
-												parsed.data === "danger-full-access"
-													? current.acceptsRisk
-													: false,
 										}));
 									}}
 								/>
 							</FlagRow>
 						</div>
-						{codex.open.approval || codex.open.sandbox ? (
-							<CannotWiden runner="codex" />
-						) : null}
 						{codex.sandbox === "danger-full-access" ? (
 							<Risk
-								checked={codex.acceptsRisk}
-								onChange={(acceptsRisk) =>
-									setCodex((current) => ({ ...current, acceptsRisk }))
-								}
+								checked={confirmed}
+								onChange={onConfirm}
 								action={
 									<>
 										把 Codex 的 <code>--sandbox</code> 设为{" "}
@@ -747,14 +641,7 @@ export const AddAgentPermissions = ({
 							/>
 						) : null}
 						{codex.askForApproval === "on-request" ? (
-							<NewCapability
-								which={
-									<>
-										把 <code>--ask-for-approval</code> 设为{" "}
-										<code>on-request</code>{" "}
-									</>
-								}
-							/>
+							<ApprovalUnavailable />
 						) : null}
 					</>
 				);
@@ -811,17 +698,13 @@ export const AddAgentPermissions = ({
 										setCursor((current) => ({
 											...current,
 											sandbox: parsed.data,
-											acceptsRisk:
-												parsed.data === "disabled" || current.force
-													? current.acceptsRisk
-													: false,
 										}));
 									}}
 								/>
 							</FlagRow>
 							<FlagRow
 								name="--force"
-								title="是否跳过确认"
+								title="跳过确认"
 								open={cursor.open.force}
 								onToggle={() =>
 									setCursor((current) => ({
@@ -831,8 +714,8 @@ export const AddAgentPermissions = ({
 								}
 								value={
 									<RowValue
-										badge={cursor.force ? "高风险" : "今天"}
-										tone={cursor.force ? "danger" : "ok"}
+										badge={cursor.force ? "高风险" : undefined}
+										tone={cursor.force ? "danger" : undefined}
 										text={cursor.force ? "传入" : "不传"}
 									/>
 								}
@@ -841,7 +724,7 @@ export const AddAgentPermissions = ({
 									<legend className="sr-only">--force</legend>
 									<label
 										className="perm-option"
-										data-tone={cursor.force ? "danger" : "ok"}
+										data-tone={cursor.force ? "danger" : undefined}
 									>
 										<input
 											type="checkbox"
@@ -851,38 +734,24 @@ export const AddAgentPermissions = ({
 												setCursor((current) => ({
 													...current,
 													force,
-													acceptsRisk:
-														force || current.sandbox === "disabled"
-															? current.acceptsRisk
-															: false,
 												}));
 											}}
 										/>
 										<span>
 											{cursor.force ? "传入 --force" : "不传 --force"}
 										</span>
-										<Tag
-											label={cursor.force ? "高风险" : "今天"}
-											tone={cursor.force ? "danger" : "ok"}
-										/>
+										{cursor.force && <Tag label="高风险" tone="danger" />}
 									</label>
-									<p className="perm-help">
-										今天 Pupa 不传这个参数。这不是群里审批。
-									</p>
 								</fieldset>
 							</FlagRow>
 						</div>
-						{cursor.open.sandbox || cursor.open.force ? (
-							<CannotWiden runner="cursor" />
-						) : null}
+						{(cursor.open.sandbox || cursor.open.force) && (
+							<p className="field-hint">
+								Grok CLI 不支持 Pupa 在工具调用前检查路径。
+							</p>
+						)}
 						{cursor.sandbox === "disabled" || cursor.force ? (
-							<Risk
-								checked={cursor.acceptsRisk}
-								onChange={(acceptsRisk) =>
-									setCursor((current) => ({ ...current, acceptsRisk }))
-								}
-								action={action}
-							/>
+							<Risk checked={confirmed} onChange={onConfirm} action={action} />
 						) : null}
 					</>
 				);
@@ -901,13 +770,7 @@ export const AddAgentPermissions = ({
 										open: { ...current.open, mode: !current.open.mode },
 									}))
 								}
-								value={
-									<RowValue
-										badge={antigravityModeBadge?.badge}
-										tone={antigravityModeBadge?.tone}
-										text={antigravity.mode}
-									/>
-								}
+								value={<RowValue text={antigravity.mode} />}
 							>
 								<Options
 									legend="--mode"
@@ -926,7 +789,7 @@ export const AddAgentPermissions = ({
 							</FlagRow>
 							<FlagRow
 								name="--dangerously-skip-permissions"
-								title="是否跳过权限检查"
+								title="跳过权限检查"
 								open={antigravity.open.skip}
 								onToggle={() =>
 									setAntigravity((current) => ({
@@ -972,9 +835,6 @@ export const AddAgentPermissions = ({
 												setAntigravity((current) => ({
 													...current,
 													dangerouslySkipPermissions,
-													acceptsRisk: dangerouslySkipPermissions
-														? current.acceptsRisk
-														: false,
 												}));
 											}}
 										/>
@@ -992,10 +852,8 @@ export const AddAgentPermissions = ({
 						</div>
 						{antigravity.dangerouslySkipPermissions ? (
 							<Risk
-								checked={antigravity.acceptsRisk}
-								onChange={(acceptsRisk) =>
-									setAntigravity((current) => ({ ...current, acceptsRisk }))
-								}
+								checked={confirmed}
+								onChange={onConfirm}
 								action={
 									<>
 										传入 <code>--dangerously-skip-permissions</code>{" "}
@@ -1052,12 +910,14 @@ const WidenField = ({
 				placeholder={placeholder}
 				spellCheck={false}
 				aria-invalid={error !== null}
-				aria-describedby={error === null ? hintId : `${hintId} ${errorId}`}
+				aria-describedby={error === null ? hintId : errorId}
 				onChange={(event) => onChange(event.target.value)}
 			/>
-			<p className="field-hint" id={hintId}>
-				{hint}
-			</p>
+			{error === null && (
+				<p className="field-hint" id={hintId}>
+					{hint}
+				</p>
+			)}
 			<FieldError id={errorId} message={error} />
 		</label>
 	);

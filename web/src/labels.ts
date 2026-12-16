@@ -185,26 +185,28 @@ export const programFactMarks = (
 	}
 };
 
+export const retryWarning = "重新发起可能重复上次的修改。";
+
 export const failureSentence = (failure: RunFailure) => {
 	switch (failure.reason) {
 		case "agent":
-			return "Agent 运行出错，下面是它报告的原因。";
+			return "Agent 运行出错。";
 		case "sandbox-unavailable":
-			return "Pupa 没能启动限制 Agent 的沙箱，所以 Agent 没有运行。运行它的电脑是 Linux 时要先装好 bubblewrap，装好后再 @ 它一次。下面是具体原因。";
+			return "沙箱启动失败，Agent 未运行。Linux 上请安装 bubblewrap 后重试。";
 		case "no-reply":
-			return "Agent 跑完了，但没有写回复。请把要求说得更具体，再 @ 它一次。";
+			return "Agent 未回复，请补充要求后再 @ 它。";
 		case "machine-offline":
-			return `「${failure.machineName}」没有连接。请这台机器的主人在上面启动 Pupa 机器程序，然后再 @ 这个 Agent。`;
+			return `「${failure.machineName}」离线，请机主启动 Pupa 机器程序后重试。`;
 		case "machine-disconnected":
-			return `「${failure.machineName}」在运行结束前断开了连接。再 @ 一次即可重试。`;
+			return `「${failure.machineName}」连接中断，再 @ 一次可重试。`;
 		case "machine-revoked":
-			return `「${failure.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
+			return `「${failure.machineName}」的凭证已撤销，原 Agent 无法重试。请重新添加机器和 Agent。`;
 		case "machine-not-ready":
 			return failure.state === undefined
 				? failure.hint
 				: blockedText({ ...failure, state: failure.state });
 		case "server-restarted":
-			return "服务在这次运行结束前重启了。再 @ 一次即可重试。";
+			return "服务重启中断了任务，再 @ 一次可重试。";
 		default: {
 			const _exhaustive: never = failure;
 			return _exhaustive;

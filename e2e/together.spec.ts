@@ -1,3 +1,4 @@
+import { CreatedInvite } from "../packages/contract/src/web-api.ts";
 import { e2e } from "./contract.ts";
 import { expect, signUpOnInvitePage, test, uniqueEmail } from "./people.ts";
 import {
@@ -40,13 +41,16 @@ test("two people share a room and see each other's messages and the agent's repl
 	await page.getByRole("button", { name: "邀请成员" }).click();
 	const invite = page.getByRole("dialog", { name: "邀请成员" });
 	await invite.getByLabel("邮箱").fill(benEmail);
+	const created = page.waitForResponse("**/invites");
 	await invite.getByRole("button", { name: "生成邀请链接" }).click();
+	const { expiresAt } = CreatedInvite.parse(await (await created).json());
 	const linkField = invite.getByRole("textbox", { name: "邀请链接" });
 	await expect(linkField).toHaveValue(
 		/^http:\/\/127\.0\.0\.1:\d+\/invite\/inv_/,
 	);
-	await expect(invite).toContainText(`7 天内有效，只能由 ${benEmail} 使用一次`);
-	await expect(invite).toContainText("请把它发给对方");
+	await expect(invite).toContainText(`请转发给 ${benEmail}`);
+	await expect(invite).toContainText("前使用一次");
+	await expect(invite.locator("time")).toHaveAttribute("datetime", expiresAt);
 	const link = await linkField.inputValue();
 	const copy = invite.getByRole("button", { name: "复制邀请链接" });
 	await copy.click();
@@ -59,9 +63,7 @@ test("two people share a room and see each other's messages and the agent's repl
 	const benPage = await people.open();
 	await benPage.goto(link);
 	const card = benPage.getByRole("region", { name: `加入「${title}」` });
-	await expect(card).toContainText(
-		`${e2e.ana.displayName} 邀请你加入交付「${title}」`,
-	);
+	await expect(card).toContainText(`${e2e.ana.displayName} 邀请你加入交付`);
 	await expect(benPage.getByLabel("邮箱")).toHaveValue(benEmail);
 	await expect(benPage.getByLabel("邮箱")).not.toBeEditable();
 	await shot(benPage, "invite-01-sign-up");

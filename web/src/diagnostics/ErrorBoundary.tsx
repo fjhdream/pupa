@@ -35,9 +35,7 @@ export class RootErrorBoundary extends Component<
 					</div>
 					<h1 className="auth-title">页面出现异常</h1>
 					<div className="auth-lead">
-						<p>
-							当前视图渲染失败。你可以复制脱敏后的诊断信息反馈问题，或刷新页面恢复。
-						</p>
+						<p>刷新可重试，诊断信息已脱敏。</p>
 					</div>
 					<div className="diag-auth-actions">
 						<CopyDiagnosticsAction

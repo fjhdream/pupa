@@ -63,13 +63,13 @@ const ChangeForm = ({
 				value={next}
 				maxLength={200}
 				autoComplete="new-password"
-				hint="至少 8 个字符。"
+				hint={problem === null ? "至少 8 个字符。" : undefined}
 				onValue={setNext}
 			/>
 			<FormError text={problem} />
 			{slow && (
 				<p className="form-status" role="status">
-					Pupa 正在核对当前密码。连续输错几次后，每次核对最多要等 8 秒。
+					正在核对当前密码，连续输错后最多需等 8 秒。
 				</p>
 			)}
 			<div className="dialog-actions">
@@ -101,7 +101,7 @@ export const PasswordDialog = ({
 			{changed ? (
 				<div className="form">
 					<p className="dialog-lead" role="status">
-						密码已经改好了。你在其他浏览器和设备上的登录都已退出，这里仍然登录着。
+						密码已修改，其他设备和浏览器均已退出登录。
 					</p>
 					<div className="dialog-actions">
 						<button

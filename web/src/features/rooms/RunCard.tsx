@@ -22,7 +22,7 @@ import {
 	Spinner,
 	StopIcon,
 } from "../../icons.tsx";
-import { failureSentence } from "../../labels.ts";
+import { failureSentence, retryWarning } from "../../labels.ts";
 import { pollWhileVisible } from "../../visibility.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
@@ -256,8 +256,10 @@ const FailureCopy = ({
 	failure: RunFailure;
 }) => (
 	<>
-		<p>{failureSentence(failure)}</p>
-		{"detail" in failure && (
+		{(failure.reason !== "agent" || !failure.detail.trim()) && (
+			<p>{failureSentence(failure)}</p>
+		)}
+		{"detail" in failure && failure.detail.trim() && (
 			<p className="run-error-detail">{failure.detail}</p>
 		)}
 		<div className="diag-inline-row">
@@ -360,10 +362,6 @@ const RecoveryActions = ({
 		agent?.kind === "agent" && agent.agent.host.kind === "machine"
 			? agent.agent.host.machineId
 			: null;
-	const machineName =
-		agent?.kind === "agent" && agent.agent.host.kind === "machine"
-			? agent.agent.host.machineName
-			: "";
 	const revoked = failure?.reason === "machine-revoked";
 	const [error, setError] = useState<ClientError | null>(null);
 	if (failure === null || machineId === null || followedUp) return null;
@@ -377,14 +375,13 @@ const RecoveryActions = ({
 		const result = await api.reconnectMachine(machineId);
 		if (!result.ok) setError(result.error);
 	};
-	const revokedSentence = `「${machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`;
-	const notes = [
-		revoked ? revokedSentence : null,
-		!revoked && !owns ? "只有这台电脑的主人能重试连接。" : null,
-		revoked
-			? null
-			: (blockedHint ?? "重新发起这条任务。上次做过的修改可能会再做一遍。"),
-	].filter((note) => note !== null);
+	const retryHint = revoked
+		? failureSentence(failure)
+		: (blockedHint ?? retryWarning);
+	const notes =
+		!revoked && !owns
+			? ["只有这台电脑的主人能重试连接。", retryHint]
+			: [retryHint];
 	return (
 		<span className="run-recovery">
 			{error !== null && (
@@ -412,11 +409,7 @@ const RecoveryActions = ({
 				type="button"
 				className="button button-small"
 				aria-label="重新发起这条任务"
-				title={
-					revoked
-						? revokedSentence
-						: "重新发起这条任务。上次做过的修改可能会再做一遍。"
-				}
+				title={retryHint}
 				disabled={revoked || blockedHint !== null}
 				onClick={() => void retry()}
 			>

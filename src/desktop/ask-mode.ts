@@ -28,9 +28,8 @@ const page = `<!doctype html>
   --paper: #fffefa;
   --ink: #23231f;
   --accent: #c63b19;
-  --line: #d8d4c8;
+  --line: #8a877c;
   --wash: #f7e7db;
-  --shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -38,9 +37,8 @@ const page = `<!doctype html>
     --paper: #1d1c19;
     --ink: #f5f2e8;
     --accent: #ff9875;
-    --line: #535047;
+    --line: #858175;
     --wash: #47291f;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%);
   }
 }
 body {
@@ -82,10 +80,9 @@ button {
   font: inherit;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: var(--shadow);
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
-button svg { width: 28px; height: 28px; color: var(--accent); flex-shrink: 0; }
+button svg { width: 28px; height: 28px; flex-shrink: 0; }
 button:hover { background: var(--wash); border-color: var(--accent); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 420px) {

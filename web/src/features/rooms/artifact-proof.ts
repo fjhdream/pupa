@@ -102,13 +102,7 @@ export type Preview =
 
 const unsupported = { message: "暂不支持预览此文件，请下载后查看。" };
 
-export async function loadProof(
-	url: string,
-	name: string,
-	mediaType: string,
-	bytes: number,
-	signal: AbortSignal,
-): Promise<Preview> {
+export function proofFormat(name: string, mediaType: string, bytes: number) {
 	if (bytes > textLimit) return { message: "文件超过 128 KB，请下载后查看。" };
 	const mime = mediaType.split(";", 1)[0]?.trim().toLowerCase();
 	const markdown =
@@ -125,6 +119,18 @@ export async function loadProof(
 		return unsupported;
 	if (bytes === 0) return { message: "文件为空。" };
 
+	return { markdown };
+}
+
+export async function loadProof(
+	url: string,
+	name: string,
+	mediaType: string,
+	bytes: number,
+	signal: AbortSignal,
+): Promise<Preview> {
+	const format = proofFormat(name, mediaType, bytes);
+	if ("message" in format) return format;
 	const response = await fetch(url, {
 		mode: "same-origin",
 		redirect: "error",
@@ -160,7 +166,7 @@ export async function loadProof(
 	if (/[^\P{Cc}\t\n\r]/u.test(text)) return unsupported;
 	return {
 		text,
-		format: !markdown
+		format: !format.markdown
 			? "text"
 			: bytes > markdownLimit
 				? "oversized"

@@ -19,7 +19,7 @@ import { Avatar } from "../../Avatar.tsx";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
-import { listDate } from "../../format.ts";
+import { fullTimestamp, listDate } from "../../format.ts";
 import { MailOffIcon, UserPlusIcon } from "../../icons.tsx";
 import { orgRoleLabels } from "../../labels.ts";
 
@@ -111,7 +111,6 @@ const InviteForm = ({
 					className="input"
 					type="email"
 					value={email}
-					placeholder="name@example.com"
 					spellCheck={false}
 					autoCapitalize="off"
 					autoComplete="off"
@@ -130,7 +129,7 @@ const InviteForm = ({
 					{problem === null ? (
 						<>
 							<MailOffIcon />
-							<span>不发邮件，请把链接发给对方</span>
+							<span>仅生成链接，不发邮件</span>
 						</>
 					) : (
 						problem
@@ -155,7 +154,7 @@ const InviteForm = ({
 					))}
 				</select>
 				<span id={`${id}-role-hint`} className="field-hint">
-					所有者和管理员能邀请别人加入团队，只有所有者能邀请所有者。
+					仅所有者可邀请新所有者，管理员可邀请其他角色。
 				</span>
 			</label>
 			<div className="dialog-actions">
@@ -193,9 +192,12 @@ const InviteLink = ({
 			copyLabel="复制邀请链接"
 		/>
 		<p className="invite-note">
-			这个链接在 {listDate(invite.expiresAt, new Date())} 前有效，只能由{" "}
-			<strong>{invite.email}</strong> 使用一次，加入后是团队的
-			{orgRoleLabels[invite.role]}。Pupa 不会替你发送，请把它发给对方。
+			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
+			<time dateTime={invite.expiresAt} title={fullTimestamp(invite.expiresAt)}>
+				{listDate(invite.expiresAt, new Date())}
+			</time>{" "}
+			前使用一次，加入后为
+			{orgRoleLabels[invite.role]}。
 		</p>
 		<div className="dialog-actions">
 			<button type="button" className="button" onClick={onAnother}>
@@ -252,8 +254,7 @@ const Members = ({
 	return (
 		<div className="form">
 			<p className="dialog-lead">
-				「{org.name}
-				」的成员都能在团队里新建交付。每个交付只有加入了它的人能看到。
+				「{org.name}」的成员可新建交付，仅参与者可查看。
 			</p>
 			{body}
 			<div className="dialog-actions">

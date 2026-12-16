@@ -7,8 +7,7 @@ import { composer, createDelivery, roomTitle, shot } from "./room.ts";
 
 test.use({ storageState: signedOut });
 
-const signInCard = (page: Page) =>
-	page.getByRole("region", { name: "登录 Pupa" });
+const signInCard = (page: Page) => page.getByRole("region", { name: "登录" });
 
 const signIn = async (page: Page, email: string, password: string) => {
 	await page.getByLabel("邮箱").fill(email);
@@ -22,7 +21,7 @@ test("a wrong password is refused, the right one signs in, and signing out retur
 	await page.goto("/");
 	const card = signInCard(page);
 	await expect(card).toBeVisible();
-	await expect(card).toContainText("也可以打开别人发给你的邀请链接加入");
+	await expect(card).toContainText("有邀请链接可直接加入");
 	await expect(card.getByRole("button", { name: "创建团队" })).toBeVisible();
 	await shot(page, "auth-03-sign-in");
 
@@ -77,7 +76,7 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 	await page.getByRole("button", { name: "登录", exact: true }).click();
 	await expect(card.getByRole("button", { name: "正在登录…" })).toBeDisabled();
 	await expect(card.getByRole("status")).toHaveText(
-		"Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。",
+		"正在核对密码，连续输错后最多需等 8 秒。",
 	);
 	await shot(page, "auth-06-checking");
 	await expect(
@@ -112,7 +111,7 @@ test("when other computers can reach the server, first run asks for the setup co
 	await page.getByLabel("设置码").fill("ABCD-EFGH-JKLM");
 	await submit.click();
 	await expect(setup.getByRole("alert")).toHaveText(
-		"设置码不对。请从服务器日志里 server.setup_code 那一行重新复制，注意用最近一次启动时的那个。",
+		"设置码不对，请复制最近一次启动日志中的设置码。",
 	);
 	expect(sent).toEqual([
 		expect.objectContaining({

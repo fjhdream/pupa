@@ -49,9 +49,14 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await expect(
 		page.getByRole("link", { name: /写一个问候文件/ }),
 	).toHaveAttribute("aria-current", "page");
-	await expect(
-		page.getByRole("heading", { name: "还没有 Agent" }),
-	).toBeVisible();
+	await expect(page.getByRole("button", { name: "添加 Agent" })).toHaveCount(1);
+	await expect(composer(page)).toHaveAttribute("placeholder", "写消息…");
+	await expect(page.locator(".composer-frame :is(kbd, p):visible")).toHaveCount(
+		0,
+	);
+	await expect(composer(page)).toHaveAccessibleDescription(
+		/Enter 发送，Shift\+Enter 换行，@ 提及成员/,
+	);
 	await capture(page, "03-room-without-agent");
 
 	await page
@@ -69,9 +74,10 @@ test("the operator assigns work to an agent and watches it finish", async ({
 	await expect(
 		timeline(page).getByText("Claude 加入了交付 · Haiku 5.5 · 在服务器上运行"),
 	).toBeVisible();
-	await expect(
-		page.getByRole("heading", { name: "还没有 Agent" }),
-	).toBeHidden();
+	await expect(composer(page)).toHaveAttribute(
+		"placeholder",
+		"用 @claude 交办",
+	);
 
 	await expect(page.getByRole("button", { name: "发送" })).toBeDisabled();
 	await composer(page).pressSequentially("@cl");

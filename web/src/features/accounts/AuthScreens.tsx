@@ -139,7 +139,6 @@ const EmailField = ({
 		autoComplete="username"
 		spellCheck={false}
 		autoCapitalize="off"
-		hint={fixed ? "邀请只发给这个邮箱，不能更改。" : undefined}
 		onValue={onValue}
 	/>
 );
@@ -197,7 +196,7 @@ export const SignInForm = ({
 			<FormError text={problem?.text ?? null} error={problem?.error} />
 			{slow && (
 				<p className="form-status" role="status">
-					Pupa 正在核对密码。同一个邮箱连续输错几次后，每次核对最多要等 8 秒。
+					正在核对密码，连续输错后最多需等 8 秒。
 				</p>
 			)}
 			<button
@@ -285,7 +284,7 @@ export const AccountForm = ({
 					autoCapitalize="characters"
 					mono
 					placeholder="XXXX-XXXX-XXXX"
-					hint="服务器每次启动都会换一个设置码，请用最近一次启动时写下的那个。"
+					hint="取自最近一次启动日志的 server.setup_code"
 					onValue={setCode}
 				/>
 			)}
@@ -295,7 +294,6 @@ export const AccountForm = ({
 					value={orgName}
 					maxLength={60}
 					autoComplete="organization"
-					placeholder="例如：设计组"
 					onValue={setOrgName}
 				/>
 			)}
@@ -309,7 +307,6 @@ export const AccountForm = ({
 				value={displayName}
 				maxLength={60}
 				autoComplete="name"
-				placeholder="别人在交付里看到的名字"
 				onValue={setDisplayName}
 			/>
 			<TextField
@@ -318,7 +315,7 @@ export const AccountForm = ({
 				value={password}
 				maxLength={200}
 				autoComplete="new-password"
-				hint="至少 8 个字符。"
+				hint={problem === null ? "至少 8 个字符。" : undefined}
 				onValue={setPassword}
 			/>
 			<FormError text={problem?.text ?? null} error={problem?.error} />
@@ -342,7 +339,7 @@ export const AccountForm = ({
 
 const setupErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "设置码不对。请从服务器日志里 server.setup_code 那一行重新复制，注意用最近一次启动时的那个。"
+		? "设置码不对，请复制最近一次启动日志中的设置码。"
 		: errorText(error);
 
 export const SetupScreen = ({
@@ -354,23 +351,7 @@ export const SetupScreen = ({
 	onSignedIn: (user: User) => void;
 	onStale: () => void;
 }) => (
-	<AuthPage
-		title="创建管理员账号"
-		lead={
-			<>
-				<p>
-					这台 Pupa
-					服务器还没有账号。先创建管理员，之后其他人通过交付里的邀请链接加入。
-				</p>
-				{needsCode && (
-					<p>
-						其他电脑能访问这台服务器，所以创建管理员要填设置码。设置码写在服务器的日志里，在{" "}
-						<code className="setup-code-line">server.setup_code</code> 那一行。
-					</p>
-				)}
-			</>
-		}
-	>
+	<AuthPage title="创建管理员账号">
 		<AccountForm
 			fixedEmail={null}
 			needsCode={needsCode}
@@ -414,15 +395,10 @@ const SignupScreen = ({
 }) => (
 	<AuthPage
 		title="创建团队"
-		lead={<p>创建你的 Pupa 账号和团队。之后可以邀请同事加入团队。</p>}
 		foot={
 			<>
 				<p>已经有账号了？</p>
-				<button
-					type="button"
-					className="button button-block button-large"
-					onClick={onSignIn}
-				>
+				<button type="button" className="link-button" onClick={onSignIn}>
 					登录
 				</button>
 			</>
@@ -470,26 +446,21 @@ export const SignInScreen = ({
 	}
 	return (
 		<AuthPage
-			title="登录 Pupa"
+			title="登录"
 			foot={
 				orgSignup ? (
 					<>
-						<p>
-							还没有账号？可以创建一个团队，也可以打开别人发给你的邀请链接加入。
-						</p>
+						<p>有邀请链接可直接加入</p>
 						<button
 							type="button"
-							className="button button-block button-large"
+							className="link-button"
 							onClick={() => setSigningUp(true)}
 						>
 							创建团队
 						</button>
 					</>
 				) : (
-					<p>
-						还没有账号？Pupa
-						不开放注册。请交付的所有者或管理员邀请你，打开邀请链接就能创建账号并加入。
-					</p>
+					<p>注册仅限邀请，请联系交付所有者或管理员。</p>
 				)
 			}
 		>

@@ -45,6 +45,7 @@ import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingControls, ThinkingMark } from "../../ThinkingControls.tsx";
 import { AttachTray, type DraftImage } from "../attachments/index.ts";
 import {
+	composerDraftKey,
 	draftCanSend,
 	readComposerDraft,
 	sameRetry,
@@ -98,9 +99,9 @@ const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 	const agent = members.find(
 		(member) => member.kind === "agent" && !blocked.has(member.id),
 	);
-	return agent === undefined
-		? "写点什么… 用 @ 交办"
-		: `用 @${agent.handle} 交办`;
+	if (agent === undefined) return "写消息…";
+	const prompt = `用 @${agent.handle} 交办`;
+	return prompt.replaceAll(" ", "").length <= 16 ? prompt : "用 @ 交办";
 };
 
 const revokeUrl = (url: string | null) => {
@@ -109,6 +110,21 @@ const revokeUrl = (url: string | null) => {
 
 const filesOf = (data: DataTransfer | null) =>
 	[...(data?.files ?? [])].filter((file) => file.size >= 0);
+
+// A post and its retry ID must outlive navigating away from the room.
+const unconfirmed = new Map<
+	string,
+	{
+		clientMessageId: ClientMessageId;
+		body: string;
+		images: readonly ImageId[];
+		reusedImages: readonly ImageId[];
+		thinking: string;
+		files: Array<Extract<DraftImage, { status: "ready" }>>;
+		overrides: ReadonlyMap<MemberId, Thinking>;
+		reply: ReturnType<typeof api.postMessage>;
+	}
+>();
 
 export const Composer = ({
 	userId,
@@ -140,17 +156,13 @@ export const Composer = ({
 	const [focused, setFocused] = useState(false);
 	const [dismissed, setDismissed] = useState<Dismissal | null>(null);
 	const [highlight, setHighlight] = useState(0);
-	const [sending, setSending] = useState(false);
-	const sendingRef = useRef(false);
-	// The last send that did not succeed. Sending the same message again
-	// reuses its ID, so the server stores it once if the first one landed.
-	const unsent = useRef<{
-		clientMessageId: ClientMessageId;
-		body: string;
-		images: readonly ImageId[];
-		reusedImages: readonly ImageId[];
-		thinking: string;
-	} | null>(null);
+	const draftKey = composerDraftKey(userId, deliveryId);
+	const [restored] = useState(() => {
+		const post = unconfirmed.get(draftKey);
+		return post?.body === blankAsEmpty(text) ? post : undefined;
+	});
+	const [sending, setSending] = useState(restored !== undefined);
+	const sendingRef = useRef(sending);
 	const [error, setError] = useState<ClientError | null>(null);
 	const [draft, setDraft] = useState<DraftImage[]>([]);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -201,13 +213,20 @@ export const Composer = ({
 
 	const query = mentionQueryAt(text, caret);
 	const suggestions =
-		!focused || query === null || stillDismissed(query, dismissed)
+		sending || !focused || query === null || stillDismissed(query, dismissed)
 			? []
 			: suggestMembers(members, query.query, selfId);
 	const open = suggestions.filter((member) => !blocked.has(member.id));
 	const closed = suggestions.filter((member) => blocked.has(member.id));
 	const activeIndex = Math.min(highlight, open.length - 1);
 	const active = open[activeIndex];
+	const activeId = active && `${menuId}-${active.id}`;
+	useLayoutEffect(() => {
+		if (!activeId) return;
+		document
+			.getElementById(activeId)
+			?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [activeId]);
 	const ready = draft.filter((item) => item.status === "ready");
 	const uploading = draft.some((item) => item.status === "uploading");
 	const failed = draft.some((item) => item.status === "failed");
@@ -250,6 +269,23 @@ export const Composer = ({
 	useEffect(() => {
 		writeComposerDraft(sessionStorage, userId, deliveryId, text);
 	}, [userId, deliveryId, text]);
+
+	useEffect(() => {
+		if (!restored) return;
+		void restored.reply.then((result) => {
+			if (!field.current) return;
+			sendingRef.current = false;
+			setSending(false);
+			if (result.ok) {
+				setText("");
+			} else {
+				drafts.current = restored.files;
+				setDraft(restored.files);
+				setOverrides(restored.overrides);
+				setError(result.error);
+			}
+		});
+	}, [restored]);
 
 	useEffect(() => {
 		if (citedAttachment == null || sendingRef.current) return;
@@ -396,6 +432,11 @@ export const Composer = ({
 
 	const removeDraft = (item: DraftImage) => {
 		if (sendingRef.current) return;
+		if (
+			unconfirmed.get(draftKey)?.files.some((file) => file.key === item.key)
+		) {
+			unconfirmed.delete(draftKey);
+		}
 		replace(drafts.current.filter((existing) => existing.key !== item.key));
 		revokeUrl(item.url);
 		if (item.status === "uploading") item.abort.abort();
@@ -445,22 +486,37 @@ export const Composer = ({
 		const reusedImages = sent
 			.filter((item) => item.reused === true)
 			.map((item) => item.image.id);
-		const last = unsent.current;
-		const thinking = JSON.stringify(changedThinking);
+		const last = unconfirmed.get(draftKey);
+		const post = {
+			body,
+			images,
+			reusedImages,
+			thinking: JSON.stringify(changedThinking),
+		};
 		const clientMessageId =
-			last !== null && sameRetry(last, { body, images, reusedImages, thinking })
+			last && sameRetry(last, post)
 				? last.clientMessageId
 				: newId.clientMessage();
-		unsent.current = { clientMessageId, body, images, reusedImages, thinking };
+		const reply = api.postMessage(deliveryId, {
+			body,
+			...(images.length > 0 ? { images } : {}),
+			...(reusedImages.length > 0 ? { reusedImages } : {}),
+			...(changedThinking.length > 0 ? { thinking: changedThinking } : {}),
+			clientMessageId,
+		});
+		unconfirmed.set(draftKey, {
+			...post,
+			clientMessageId,
+			reply,
+			overrides,
+			// Local preview URLs are revoked when leaving the delivery.
+			files: sent.map((item) =>
+				item.url?.startsWith("blob:") ? { ...item, url: null } : item,
+			),
+		});
 		let result: Awaited<ReturnType<typeof api.postMessage>>;
 		try {
-			result = await api.postMessage(deliveryId, {
-				body,
-				...(images.length > 0 ? { images } : {}),
-				...(reusedImages.length > 0 ? { reusedImages } : {}),
-				...(changedThinking.length > 0 ? { thinking: changedThinking } : {}),
-				clientMessageId,
-			});
+			result = await reply;
 		} finally {
 			sendingRef.current = false;
 			setSending(false);
@@ -469,8 +525,12 @@ export const Composer = ({
 			setError(result.error);
 			return;
 		}
+		if (unconfirmed.get(draftKey)?.reply !== reply) return;
+		unconfirmed.delete(draftKey);
+		if (readComposerDraft(sessionStorage, userId, deliveryId) === text) {
+			writeComposerDraft(sessionStorage, userId, deliveryId, "");
+		}
 		setOverrides(new Map());
-		unsent.current = null;
 		const sentKeys = new Set(sent.map((item) => item.key));
 		for (const item of drafts.current) {
 			if (sentKeys.has(item.key)) revokeUrl(item.url);
@@ -486,6 +546,12 @@ export const Composer = ({
 
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (isComposing(event)) return;
+		if (event.key === "Escape" && query && suggestions.length > 0) {
+			event.preventDefault();
+			setDismissed({ start: query.start, query: query.query });
+			return;
+		}
+		if (event.shiftKey) return;
 		if (active !== undefined && query !== null) {
 			const count = open.length;
 			switch (event.key) {
@@ -502,15 +568,11 @@ export const Composer = ({
 					event.preventDefault();
 					choose(active);
 					return;
-				case "Escape":
-					event.preventDefault();
-					setDismissed({ start: query.start, query: query.query });
-					return;
 				default:
 					break;
 			}
 		}
-		if (event.key === "Enter" && !event.shiftKey) {
+		if (event.key === "Enter") {
 			event.preventDefault();
 			void send();
 		}
@@ -536,9 +598,30 @@ export const Composer = ({
 		event.dataTransfer.types.includes("Files");
 
 	const status =
-		error !== null
-			? `没有发出去：${errorText(error)}`
-			: (block ?? attachmentError);
+		error === null
+			? (block ?? attachmentError)
+			: error.kind === "network"
+				? "连接中断，发送结果未确认。恢复连接后可原样重试。"
+				: `${error.kind === "api" ? "没有发出去" : "发送结果未确认"}：${errorText(error)}`;
+
+	const settings = (
+		<div className="mention-once" inert={sending}>
+			{adjustable.map((member) => (
+				<OnceControl
+					key={member.id}
+					member={member}
+					thinking={thinkingFor(member)}
+					onChange={(next) =>
+						setOverrides((current) => {
+							const copy = new Map(current);
+							copy.set(member.id, next);
+							return copy;
+						})
+					}
+				/>
+			))}
+		</div>
+	);
 
 	return (
 		<div className="composer-frame">
@@ -589,7 +672,10 @@ export const Composer = ({
 										onMouseMove={() => setHighlight(index)}
 									>
 										<Avatar member={member} size="sm" />
-										<span className="mention-option-name">
+										<span
+											className="mention-option-name"
+											title={member.displayName}
+										>
 											{member.displayName}
 										</span>
 										<span className="mention-option-handle">
@@ -623,23 +709,17 @@ export const Composer = ({
 						)}
 					</div>
 				)}
-				{adjustable.length > 0 && (
-					<div className="mention-once">
-						{adjustable.map((member) => (
-							<OnceControl
-								key={member.id}
-								member={member}
-								thinking={thinkingFor(member)}
-								onChange={(next) =>
-									setOverrides((current) => {
-										const copy = new Map(current);
-										copy.set(member.id, next);
-										return copy;
-									})
-								}
-							/>
-						))}
-					</div>
+				{adjustable.length > 1 ? (
+					<details className="mention-settings">
+						<summary>
+							本次设置 · {adjustable.length} 位 Agent
+							{changedThinking.length > 0 &&
+								` · 已改 ${changedThinking.length} 位`}
+						</summary>
+						{settings}
+					</details>
+				) : (
+					adjustable.length === 1 && settings
 				)}
 				<div className="composer-box" data-drop={dragging ? "true" : undefined}>
 					<AttachTray
@@ -659,9 +739,7 @@ export const Composer = ({
 							aria-label="消息"
 							aria-autocomplete="list"
 							aria-controls={open.length === 0 ? undefined : menuId}
-							aria-activedescendant={
-								active === undefined ? undefined : `${menuId}-${active.id}`
-							}
+							aria-activedescendant={activeId}
 							aria-describedby={`${menuId}-status`}
 							readOnly={sending}
 							onChange={(event) => {
@@ -712,7 +790,7 @@ export const Composer = ({
 							type="submit"
 							className="send"
 							aria-label="发送"
-							title="发送"
+							title="发送 (Enter)"
 							aria-busy={sending}
 							disabled={!canSend}
 						>
@@ -727,37 +805,19 @@ export const Composer = ({
 						<span>放到这条消息里</span>
 					</div>
 				</div>
-				<p
-					id={`${menuId}-status`}
-					className={status !== null ? "composer-error" : "composer-hint"}
-				>
-					{status !== null ? (
-						<>
-							<span role="alert">{status}</span>
-							<CopyDiagnosticsAction
-								clientError={error}
-								uiMessageShown={status}
-							/>
-						</>
-					) : (
-						<>
-							<span className="sr-only">
-								Enter 发送，Shift+Enter 换行，@ 提及成员
-							</span>
-							<span className="composer-hint-row" aria-hidden="true">
-								<span className="hint-chip">
-									<kbd>↵</kbd> 发送
-								</span>
-								<span className="hint-chip">
-									<kbd>⇧↵</kbd> 换行
-								</span>
-								<span className="hint-chip">
-									<kbd>@</kbd> 提及
-								</span>
-							</span>
-						</>
-					)}
-				</p>
+				{status !== null ? (
+					<p id={`${menuId}-status`} className="composer-error">
+						<span role="alert">{status}</span>
+						<CopyDiagnosticsAction
+							clientError={error}
+							uiMessageShown={status}
+						/>
+					</p>
+				) : (
+					<span className="sr-only" id={`${menuId}-status`}>
+						Enter 发送，Shift+Enter 换行，@ 提及成员
+					</span>
+				)}
 			</form>
 		</div>
 	);

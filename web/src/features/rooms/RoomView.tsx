@@ -17,7 +17,7 @@ import {
 	useState,
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { BotPlusIcon, MenuIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
+import { MenuIcon, Spinner } from "../../icons.tsx";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
 import { type Review, reviewLabels, reviewOf } from "../../review.ts";
@@ -123,6 +123,21 @@ export const RoomView = ({
 		"discussion",
 	);
 	const [previewId, setPreviewId] = useState<ArtifactId | null>(null);
+	const [unavailable, setUnavailable] = useState<ReadonlySet<ArtifactId>>(
+		() => new Set(),
+	);
+	const onPreviewResult = useCallback((id: ArtifactId, failed: boolean) => {
+		setUnavailable((current) => {
+			if (current.has(id) === failed) return current;
+			const next = new Set(current);
+			if (failed) {
+				next.add(id);
+			} else {
+				next.delete(id);
+			}
+			return next;
+		});
+	}, []);
 	const preview =
 		previewId === null ? undefined : state.artifacts.get(previewId);
 	const selectProof = (artifact: RoomArtifactRecord) => {
@@ -154,7 +169,7 @@ export const RoomView = ({
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
-			? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
+			? "已有服务器 Agent，仅管理员可邀请。你发出的未用链接已失效。"
 			: null;
 	const showRail = rail.open && state.members.length > 0;
 
@@ -194,6 +209,12 @@ export const RoomView = ({
 							selfId={self?.id}
 							inviteNote={inviteNote}
 							wide={rail.wide}
+							onInvite={
+								permission.kind === "allowed"
+									? () => setDialog("invite")
+									: undefined
+							}
+							onAddAgent={() => setDialog("add-agent")}
 							open={showRail}
 							railId={rail.railId}
 							onToggle={() => {
@@ -201,28 +222,6 @@ export const RoomView = ({
 								rail.toggle();
 							}}
 						/>
-						{permission.kind === "allowed" && (
-							<button
-								type="button"
-								className="button room-action"
-								aria-label="邀请成员"
-								title="邀请成员"
-								onClick={() => setDialog("invite")}
-							>
-								<UserPlusIcon />
-								<span className="button-label">邀请成员</span>
-							</button>
-						)}
-						<button
-							type="button"
-							className="button room-action"
-							aria-label="添加 Agent"
-							title="添加 Agent"
-							onClick={() => setDialog("add-agent")}
-						>
-							<BotPlusIcon />
-							<span className="button-label">添加 Agent</span>
-						</button>
 					</div>
 				</header>
 				{notice !== null && !briefReconnect && (
@@ -279,6 +278,7 @@ export const RoomView = ({
 								<ArtifactPanel
 									deliveryId={delivery.id}
 									artifacts={latest}
+									unavailable={unavailable}
 									state={state}
 									memberById={memberById}
 									canAccept={self !== undefined}
@@ -321,7 +321,6 @@ export const RoomView = ({
 								memberById={memberById}
 								onPreview={selectProof}
 								followSignal={followSignal}
-								onAddAgent={() => setDialog("add-agent")}
 								blocked={blocked}
 								onCiteAttachment={citeAttachment}
 							/>
@@ -345,6 +344,7 @@ export const RoomView = ({
 							memberById={memberById}
 							canAccept={self !== undefined}
 							onSelect={selectProof}
+							onPreviewResult={onPreviewResult}
 							onClose={() => setPreviewId(null)}
 							modal={!rail.wide}
 						/>

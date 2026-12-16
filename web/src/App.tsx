@@ -143,12 +143,7 @@ export const App = () => {
 		return (
 			<AuthPage
 				title={desktopUpdate?.title ?? "Pupa 已经更新"}
-				lead={
-					<p>
-						{desktopUpdate?.hint ??
-							"这个页面是旧版本，服务已经不再接受它的请求。刷新后就是新版本。"}
-					</p>
-				}
+				lead={<p>{desktopUpdate?.hint ?? "请刷新页面以使用新版本。"}</p>}
 			>
 				{!desktopUpdate && (
 					<button

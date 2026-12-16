@@ -42,11 +42,12 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	);
 	await expect(command).not.toContainText(token);
 	await expect(dialog).toContainText(
-		"在那台电脑上运行下面的命令。默认使用 Pupa 远程工作桌；如需授权本机目录，可附加 --mount 名称=路径 参数。先把 <Pupa 的代码目录> 换成那台电脑上 Pupa 代码所在的目录，那里要先运行过 pnpm install。",
+		"在目标电脑的 Pupa 目录先运行 pnpm install，再替换命令中的目录。",
 	);
 	await expect(dialog).toContainText(
-		"程序显示 Machine token 时，粘贴下面的令牌并按回车。",
+		"看到 Machine token 时粘贴令牌并回车，输入不会显示。",
 	);
+	await expect(dialog).toContainText("--mount 名称=路径");
 	await expect(dialog).toContainText("令牌只显示这一次");
 	const row = dialog.getByRole("listitem").filter({ hasText: "Ben 的笔记本" });
 	await expect(row).toContainText("离线");
@@ -75,10 +76,10 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 	await dialog.getByRole("button", { name: "完成" }).click();
 	await expect(dialog).toBeHidden();
 
-	await ben.page
+	const addButton = ben.page
 		.locator(".room-header")
-		.getByRole("button", { name: "添加 Agent" })
-		.click();
+		.getByRole("button", { name: "添加 Agent" });
+	await addButton.click();
 	const addAgent = ben.page.getByRole("dialog", { name: "添加 Agent" });
 	await expect(addAgent.getByRole("radio", { name: "服务器" })).toHaveCount(0);
 	await expect(
@@ -88,16 +89,14 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
 	).toHaveAccessibleDescription(/在线/);
 	await expect(addAgent).toContainText(
-		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Claude 额度。",
+		"所有成员（含以后加入者）都能在此机执行命令，消耗你的 Claude 额度。",
 	);
 	await addAgent.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(
 		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
-	).toHaveAccessibleDescription(
-		/可以正常使用.*在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录/,
-	);
+	).toHaveAccessibleDescription(/在线.*可以正常使用/);
 	await expect(addAgent).toContainText(
-		"交付里的每个人，包括以后加入的人，都能 @ 它在这台电脑上运行命令，花的是你的 Codex 额度。",
+		"所有成员（含以后加入者）都能在此机执行命令，消耗你的 Codex 额度。",
 	);
 	await addAgent.getByLabel("名称").fill("Ben 的 Codex");
 	await expect(addAgent.getByLabel("提及名")).toHaveValue("ben-codex");
@@ -163,9 +162,10 @@ test("a member runs an agent on their own machine, and an agent on a stopped mac
 		badge: "离线",
 		hint: "「Ben 的笔记本」还没连上。请先在那台电脑上启动机器程序，连上后再试。",
 	});
-	await expect(composer(ben.page)).toHaveAttribute(
-		"placeholder",
-		"写点什么… 用 @ 交办",
-	);
+	await expect(composer(ben.page)).toHaveAttribute("placeholder", "写消息…");
 	await shot(ben.page, "machines-06-offline-agent");
+	await addButton.click();
+	await expect(
+		addAgent.getByRole("radio", { name: "Ben 的笔记本" }),
+	).toHaveAccessibleDescription("离线");
 });

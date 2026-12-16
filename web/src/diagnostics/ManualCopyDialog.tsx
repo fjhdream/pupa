@@ -17,7 +17,7 @@ export const ManualCopyDialog = ({
 	return (
 		<Dialog title="手动复制诊断信息" onClose={onClose}>
 			<p className="dialog-lead">
-				当前环境无法自动写入剪贴板。脱敏诊断报告已选中，请按 ⌘C / Ctrl+C 复制。
+				自动复制失败，请按 ⌘C 或 Ctrl+C 复制已选报告。
 			</p>
 			<textarea
 				ref={ref}

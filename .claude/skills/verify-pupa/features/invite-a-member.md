@@ -18,7 +18,7 @@ The owner of a delivery creates an invite link for one email address and sends i
 
 ## How to get to it (user POV)
 
-- As a person who may invite, choose `邀请成员` in the room header.
+- As a person who may invite, choose `邀请成员` in the room header. At 650 CSS pixels or narrower, open `成员` first.
 - As the invitee, open the link `/invite/<token>` in a browser.
 
 ## Driving it with pupa-verify

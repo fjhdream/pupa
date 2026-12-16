@@ -83,6 +83,7 @@ test("Claude shows effort and ultracode on the row, in the member list, and in @
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
 	const dialog = page.getByRole("dialog", { name: "添加 Agent" });
+	await dialog.getByText("高级设置").click();
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	const ultracode = dialog.getByRole("button", { name: /超级编码/ });
 	await expect(effort).toHaveAccessibleName("思考强度 medium");
@@ -182,6 +183,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 	const dialog = page.getByRole("dialog", { name: "添加 Agent" });
 	await dialog.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(dialog.getByLabel("名称")).toHaveValue("Codex");
+	await dialog.getByText("高级设置").click();
 	const effort = dialog.getByRole("button", { name: /思考强度/ });
 	const speed = dialog.getByRole("button", { name: /速度/ });
 	await expect(effort).toHaveAccessibleName("思考强度");
@@ -281,6 +283,7 @@ test("Codex keeps a this-send effort on the queued run, and Grok CLI submits no 
 		.getByRole("button", { name: "添加 Agent" })
 		.click();
 	await dialog.getByRole("radio", { name: "Grok CLI", exact: true }).check();
+	await dialog.getByText("高级设置").click();
 	await expect(dialog.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /超级编码/ })).toHaveCount(0);

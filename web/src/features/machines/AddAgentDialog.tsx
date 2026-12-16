@@ -36,7 +36,6 @@ import {
 	LaptopIcon,
 	LayersIcon,
 	ServerIcon,
-	TerminalIcon,
 } from "../../icons.tsx";
 import {
 	blockedText,
@@ -61,13 +60,14 @@ import {
 } from "./agent-host.ts";
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
 import { type MachinesState, useMachines } from "./machines.ts";
+import { Tag } from "./permission-row.tsx";
 
 const readyMachines = (state: MachinesState): readonly Machine[] =>
 	state.kind === "ready" ? state.machines : [];
 
 const addErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "不能把 Agent 放在这里：只有管理员能用服务器，其他人只能用自己的机器。"
+		? "仅管理员能使用服务器，请选择自己的机器。"
 		: errorText(error);
 
 const Choice = ({
@@ -81,7 +81,7 @@ const Choice = ({
 	name: string;
 	checked: boolean;
 	onChoose: () => void;
-	icon: ReactNode;
+	icon?: ReactNode;
 	title: string;
 	detail?: ReactNode;
 }) => {
@@ -96,9 +96,11 @@ const Choice = ({
 				aria-describedby={detail === undefined ? undefined : `${id}-detail`}
 				onChange={onChoose}
 			/>
-			<span className="choice-icon" aria-hidden="true">
-				{icon}
-			</span>
+			{icon && (
+				<span className="choice-icon" aria-hidden="true">
+					{icon}
+				</span>
+			)}
 			<span className="choice-text">
 				<span id={`${id}-title`} className="choice-title">
 					{title}
@@ -125,11 +127,7 @@ const MachineConsent = ({
 	onConsent: (consented: boolean) => void;
 }) => (
 	<div className="consent">
-		<p>
-			放在「{label}」上后，这个 Agent
-			归整个交付使用。交付里的每个人，包括以后加入的人，都能 @
-			它在这台电脑上运行命令，花的是你的 {quota} 额度。
-		</p>
+		<p>所有成员（含以后加入者）都能在此机执行命令，消耗你的 {quota} 额度。</p>
 		<label className="consent-check">
 			<input
 				type="checkbox"
@@ -142,9 +140,11 @@ const MachineConsent = ({
 );
 
 const NoPlacement = ({
+	canUseServer,
 	machines,
 	onOpenMachines,
 }: {
+	canUseServer: boolean;
 	machines: MachinesState;
 	onOpenMachines: () => void;
 }) => {
@@ -160,12 +160,10 @@ const NoPlacement = ({
 		case "ready":
 			return (
 				<div className="choice-empty">
-					<p className="hint-inline">
-						<LaptopIcon />
-						<span>
-							你还没有可以运行 Agent 的机器。只有管理员能把 Agent
-							放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
-						</span>
+					<p>
+						{canUseServer
+							? "仅 Claude Code 可用服务器，此程序需使用自己的机器。"
+							: "只有管理员能把 Agent 放在服务器上，请添加自己的机器。"}
 					</p>
 					<button
 						type="button"
@@ -221,10 +219,11 @@ export const AddAgentDialog = ({
 	} | null>(null);
 	const [permissions, setPermissions] = useState<PermissionGate>({
 		runner: "claude-code",
-		blocked: false,
-		acceptsRisk: false,
+		highRisk: false,
 		permissions: defaultClaudePermissions,
 	});
+	const [confirmed, setConfirmed] = useState<PermissionGate | null>(null);
+	const needsConfirmation = permissions.highRisk && confirmed !== permissions;
 	const onPermissions = useCallback((gate: PermissionGate) => {
 		setPermissions((current) =>
 			JSON.stringify(current) === JSON.stringify(gate) ? current : gate,
@@ -242,6 +241,7 @@ export const AddAgentDialog = ({
 	const [trackedHost, setTrackedHost] = useState<HostKey | null>(chosenKey);
 	if (chosenKey !== trackedHost) {
 		setTrackedHost(chosenKey);
+		setConfirmed(null);
 		setSelectedMount(null);
 	}
 	const backing =
@@ -277,7 +277,7 @@ export const AddAgentDialog = ({
 		if (
 			placement === null ||
 			backing === null ||
-			permissions.blocked ||
+			needsConfirmation ||
 			permissions.permissions === null ||
 			permissions.runner !== runner
 		) {
@@ -285,7 +285,7 @@ export const AddAgentDialog = ({
 		}
 		const displayName = name;
 		const workspace = { backing, syncMode };
-		const acceptsRisk = permissions.acceptsRisk
+		const acceptsRisk = permissions.highRisk
 			? ({ acceptsRisk: true } as const)
 			: {};
 		if (runner === "claude-code" && permissions.runner === "claude-code") {
@@ -366,7 +366,7 @@ export const AddAgentDialog = ({
 				: "请检查所选机器上的程序。";
 		if (permissions.runner !== runner) return "正在更新运行权限…";
 		if (permissions.permissions === null) return "请检查运行权限设置。";
-		if (permissions.blocked) return "请确认运行权限的风险。";
+		if (needsConfirmation) return "请在「高级设置」中确认运行权限风险。";
 		if (placement === null) return "请先同意在所选机器上运行命令。";
 		return null;
 	};
@@ -406,7 +406,7 @@ export const AddAgentDialog = ({
 					<div className="field-row">
 						<div className="field">
 							<label htmlFor={`${id}-name-input`} className="field-label">
-								名称<span aria-hidden="true">（必填）</span>
+								名称
 							</label>
 							<input
 								id={`${id}-name-input`}
@@ -435,7 +435,7 @@ export const AddAgentDialog = ({
 						</div>
 						<div className="field">
 							<label className="field-label" htmlFor={`${id}-handle-input`}>
-								提及名<span aria-hidden="true">（必填）</span>
+								提及名
 							</label>
 							<span className="input-affix">
 								<span className="input-prefix" aria-hidden="true">
@@ -457,28 +457,21 @@ export const AddAgentDialog = ({
 									autoCapitalize="off"
 									autoComplete="off"
 									aria-invalid={handleProblem !== null}
-									aria-describedby={`${id}-handle`}
+									aria-describedby={handleProblem ? `${id}-handle` : undefined}
 									onChange={(event) => {
 										setTypedHandle(event.target.value.toLowerCase());
 										setError(null);
 									}}
 								/>
 							</span>
-							<p
-								id={`${id}-handle`}
-								aria-live={handleProblem ? "polite" : "off"}
-								className={
-									handleProblem === null ? "field-hint" : "field-error"
-								}
-							>
-								{handleProblem ?? `消息里写 @${handle} 即可交办。`}
-							</p>
+							{handleProblem && (
+								<p id={`${id}-handle`} className="field-error" role="alert">
+									{handleProblem}
+								</p>
+							)}
 						</div>
 					</div>
-					<fieldset
-						className="field choices agent-runners"
-						aria-describedby={canUseServer ? `${id}-runner-hint` : undefined}
-					>
+					<fieldset className="field choices agent-runners">
 						<legend className="field-label">程序</legend>
 						{runnerOrder.map((option) => (
 							<Choice
@@ -500,15 +493,9 @@ export const AddAgentDialog = ({
 										setPicked(null);
 									}
 								}}
-								icon={<TerminalIcon />}
 								title={runnerLabels[option]}
 							/>
 						))}
-						{canUseServer && (
-							<p className="field-hint" id={`${id}-runner-hint`}>
-								只有 Claude Code 可以在服务器上运行，其他程序需用自己的机器。
-							</p>
-						)}
 					</fieldset>
 					<label className="field">
 						<span className="field-label">模型</span>
@@ -547,7 +534,6 @@ export const AddAgentDialog = ({
 								}}
 								icon={<ServerIcon />}
 								title="服务器"
-								detail="使用 Pupa 远程工作桌，文件与房间产物隔离存放"
 							/>
 						)}
 						{myMachines.map((machine) => (
@@ -564,16 +550,16 @@ export const AddAgentDialog = ({
 								detail={
 									<>
 										<Presence online={machine.online} />
-										<ProgramMarks status={machine.programs[runner]} />
-										<span>
-											在你的机器上运行，可使用 Pupa 远程工作桌或授权的本机目录
-										</span>
+										{machine.online && (
+											<ProgramMarks status={machine.programs[runner]} />
+										)}
 									</>
 								}
 							/>
 						))}
 						{host === null ? (
 							<NoPlacement
+								canUseServer={canUseServer}
 								machines={machines}
 								onOpenMachines={onOpenMachines}
 							/>
@@ -587,110 +573,122 @@ export const AddAgentDialog = ({
 							</button>
 						)}
 					</fieldset>
-					<ThinkingControls
-						model={model}
-						thinking={thinking}
-						notice={thinkingNotice}
-						open={thinkingOpen}
-						onOpen={setThinkingOpen}
-						onChange={(next) => {
-							setThinking(next);
-							setThinkingNotice(null);
-						}}
-					/>
-					<AddAgentPermissions
-						runner={runner}
-						onServer={host?.kind === "server"}
-						onChange={onPermissions}
-					/>
-					{host !== null && backing !== null && (
-						<fieldset className="field choices">
-							<legend className="field-label">工作区与同步</legend>
-							{host.kind === "server" ? (
-								<div className="workspace-fixed">
-									<span className="choice-icon" aria-hidden="true">
-										<LayersIcon />
-									</span>
-									<span className="choice-text">
-										<span className="choice-title">Pupa 远程工作桌</span>
-										<span className="choice-detail">
-											服务器上的 Agent
-											固定使用隔离的远程工作桌，并与房间产物同步
-										</span>
-									</span>
-								</div>
-							) : (
-								<>
-									<Choice
-										name={`${id}-backing`}
-										checked={backing.kind === "remote-desk"}
-										onChoose={() => setSelectedMount(null)}
-										icon={<LayersIcon />}
-										title="Pupa 远程工作桌"
-										detail="默认隔离工作区，与 Pupa 远程工作桌及房间产物同步，可自主控制同步时机"
-									/>
-									{host.machine.mounts.map((mount) => (
-										<Choice
-											key={mount.name}
-											name={`${id}-backing`}
-											checked={
-												backing.kind === "host-mount" &&
-												backing.mountName === mount.name
-											}
-											onChoose={() => setSelectedMount(mount.name)}
-											icon={<FolderIcon />}
-											title={mount.label}
-											detail={
-												<span>
-													本机挂载目录 · <code>{mount.name}</code>
-												</span>
-											}
-										/>
-									))}
-									{host.machine.mounts.length === 0 && (
-										<p className="field-hint">
-											这台机器尚未声明本机挂载目录。如需授权本机目录，请在启动机器时添加{" "}
-											<code>--mount 名称=目录</code>。
-										</p>
-									)}
-								</>
+					<details className="agent-settings">
+						<summary className="field-label">
+							高级设置
+							{backing && (
+								<span className="settings-current">
+									{backing.kind === "host-mount"
+										? `本机 · ${backing.mountName}`
+										: "远程工作桌"}
+									{" · "}
+									{syncMode === "auto" ? "自动同步" : "手动同步"}
+								</span>
 							)}
-							<div
-								className="sync-mode-group"
-								role="radiogroup"
-								aria-label="同步方式"
-							>
-								<label className="sync-mode-option">
-									<input
-										type="radio"
-										name={`${id}-sync-mode`}
-										checked={syncMode === "auto"}
-										onChange={() => setSyncMode("auto")}
-									/>
-									<span className="sync-mode-text">
-										<span className="sync-mode-title">自动同步</span>
-										<span className="sync-mode-detail">
-											每轮自动同步工作桌与产物
-										</span>
-									</span>
-								</label>
-								<label className="sync-mode-option">
-									<input
-										type="radio"
-										name={`${id}-sync-mode`}
-										checked={syncMode === "manual"}
-										onChange={() => setSyncMode("manual")}
-									/>
-									<span className="sync-mode-text">
-										<span className="sync-mode-title">手动按需同步</span>
-										<span className="sync-mode-detail">
-											手动按需同步，或由 Agent 自主触发
-										</span>
-									</span>
-								</label>
-							</div>
-						</fieldset>
-					)}
+							{permissions.highRisk ? (
+								<Tag label="高风险" tone="danger" />
+							) : (
+								permissions.permissions === null && (
+									<Tag label="请检查权限" tone="unavailable" />
+								)
+							)}
+						</summary>
+						<div className="form">
+							<ThinkingControls
+								model={model}
+								thinking={thinking}
+								notice={thinkingNotice}
+								open={thinkingOpen}
+								onOpen={setThinkingOpen}
+								onChange={(next) => {
+									setThinking(next);
+									setThinkingNotice(null);
+								}}
+							/>
+							<AddAgentPermissions
+								runner={runner}
+								onServer={host?.kind === "server"}
+								confirmed={confirmed === permissions}
+								onConfirm={(checked) =>
+									setConfirmed(checked ? permissions : null)
+								}
+								onChange={onPermissions}
+							/>
+							{host !== null && backing !== null && (
+								<fieldset className="field choices">
+									<legend className="field-label">工作区与同步</legend>
+									{host.kind === "server" ? (
+										<div className="workspace-fixed">
+											<span className="choice-icon" aria-hidden="true">
+												<LayersIcon />
+											</span>
+											<span className="choice-text">
+												<span className="choice-title">Pupa 远程工作桌</span>
+												<span className="choice-detail">
+													独立工作区，与交付文件同步
+												</span>
+											</span>
+										</div>
+									) : (
+										<>
+											<Choice
+												name={`${id}-backing`}
+												checked={backing.kind === "remote-desk"}
+												onChoose={() => setSelectedMount(null)}
+												icon={<LayersIcon />}
+												title="Pupa 远程工作桌"
+												detail="独立工作区，与交付文件同步"
+											/>
+											{host.machine.mounts.map((mount) => (
+												<Choice
+													key={mount.name}
+													name={`${id}-backing`}
+													checked={
+														backing.kind === "host-mount" &&
+														backing.mountName === mount.name
+													}
+													onChoose={() => setSelectedMount(mount.name)}
+													icon={<FolderIcon />}
+													title={mount.label}
+													detail={
+														<span>
+															本机挂载目录 · <code>{mount.name}</code>
+														</span>
+													}
+												/>
+											))}
+											{host.machine.mounts.length === 0 && (
+												<p className="field-hint">
+													授权本机目录时，启动命令需加{" "}
+													<code>--mount 名称=目录</code>。
+												</p>
+											)}
+										</>
+									)}
+									<div
+										className="sync-mode-group"
+										role="radiogroup"
+										aria-label="同步方式"
+									>
+										<Choice
+											name={`${id}-sync-mode`}
+											checked={syncMode === "auto"}
+											onChoose={() => setSyncMode("auto")}
+											title="自动同步"
+											detail="每轮运行时同步"
+										/>
+										<Choice
+											name={`${id}-sync-mode`}
+											checked={syncMode === "manual"}
+											onChoose={() => setSyncMode("manual")}
+											title="手动同步"
+											detail="由成员或 Agent 触发"
+										/>
+									</div>
+								</fieldset>
+							)}
+						</div>
+					</details>
 					{programHint !== null && (
 						<p
 							className={
@@ -718,7 +716,15 @@ export const AddAgentDialog = ({
 					</p>
 				)}
 				{reason !== null && !pending && (
-					<p className="form-status" id={`${id}-reason`} role="status">
+					<p
+						className={
+							host === null || programHint !== null || placement === null
+								? "sr-only"
+								: "form-status"
+						}
+						id={`${id}-reason`}
+						role="status"
+					>
 						{reason}
 					</p>
 				)}

@@ -5,10 +5,10 @@ import {
 } from "../runtime/loopback.ts";
 
 export const unencryptedWarning =
-	"这个地址是明文 HTTP。密码、登录 cookie 和机器令牌会以明文在网络上传输。";
+	"明文 HTTP 会暴露密码、登录 Cookie 和机器令牌。";
 
 export const tailnetHttpWarning =
-	"此地址通过 WireGuard 加密传输，但没有 TLS 与 Secure Cookie。仅在受信任的私有 Tailnet 中显式启用。";
+	"仅限可信的私有 Tailnet。WireGuard 加密传输，但没有 TLS 和 Secure Cookie。";
 
 export const defaultCloudOrigin = "https://pupa.neosober.tech";
 
@@ -79,8 +79,7 @@ export const parseServerUrl = (
 		}
 		return {
 			ok: false,
-			message:
-				"Tailnet 默认仅允许 https://*.ts.net。若确需通过 WireGuard 使用 http://，请勾选允许选项。",
+			message: "请使用 https://*.ts.net，或勾选允许通过 WireGuard 使用 HTTP。",
 		};
 	}
 	if (options?.tailnetOnly === true && !isTailnetHost(url.hostname)) {

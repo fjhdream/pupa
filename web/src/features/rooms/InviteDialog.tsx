@@ -8,6 +8,7 @@ import { type FormEvent, useId, useState } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
+import { fullTimestamp, listDate } from "../../format.ts";
 import { MailOffIcon } from "../../icons.tsx";
 
 const inviteErrorText = (error: ClientError, email: string) => {
@@ -15,7 +16,7 @@ const inviteErrorText = (error: ClientError, email: string) => {
 		return `${email} 已经是这个交付的成员了。`;
 	}
 	if (isApiError(error, "forbidden")) {
-		return "你现在不能邀请成员。交付里有在服务器上运行的 Agent 时只有管理员能邀请，其他时候只有所有者能邀请。";
+		return "请联系交付所有者邀请。有服务器 Agent 时，仅管理员可邀请。";
 	}
 	if (isApiError(error, "invalid_request")) return "请输入有效的邮箱地址。";
 	return errorText(error);
@@ -60,7 +61,6 @@ const InviteForm = ({
 					className="input"
 					type="email"
 					value={email}
-					placeholder="name@example.com"
 					spellCheck={false}
 					autoCapitalize="off"
 					autoComplete="off"
@@ -79,7 +79,7 @@ const InviteForm = ({
 					{problem === null ? (
 						<>
 							<MailOffIcon />
-							<span>不发邮件，请把链接发给对方</span>
+							<span>仅生成链接，不发邮件</span>
 						</>
 					) : (
 						problem
@@ -121,8 +121,11 @@ const InviteLink = ({
 			copyLabel="复制邀请链接"
 		/>
 		<p className="invite-note">
-			这个链接 7 天内有效，只能由 <strong>{invite.email}</strong> 使用一次。Pupa
-			不会替你发送，请把它发给对方。
+			请转发给 <strong>{invite.email}</strong>，仅限该邮箱在{" "}
+			<time dateTime={invite.expiresAt} title={fullTimestamp(invite.expiresAt)}>
+				{listDate(invite.expiresAt, new Date())}
+			</time>{" "}
+			前使用一次。
 		</p>
 		<div className="dialog-actions">
 			<button type="button" className="button" onClick={onAnother}>
