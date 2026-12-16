@@ -61,6 +61,7 @@ import {
 	type WorkspaceBacking,
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
+import { handedOver, runThinking } from "./agent-handoff.ts";
 import { agreementPatchesIn } from "./context-reply.ts";
 import {
 	buildDeliverableRunEvents,
@@ -529,21 +530,6 @@ const contextEvent = (
 	return [{ kind: "context.patched", authorId, patches: [...patches] }];
 };
 
-const runThinking = (
-	state: RoomState,
-	agentId: MemberId,
-	sent: readonly { agentId: MemberId; thinking: Thinking }[],
-): Thinking | undefined => {
-	const member = state.members.find((candidate) => candidate.id === agentId);
-	if (member?.kind !== "agent") return undefined;
-	const chosen = sent.findLast((item) => item.agentId === agentId)?.thinking;
-	return concreteThinking(
-		member.agent.runner,
-		member.agent.model,
-		chosen ?? member.agent.thinking,
-	);
-};
-
 export const postMessage = (
 	state: RoomState,
 	by: HumanMember,
@@ -752,6 +738,7 @@ export const finishRun = (
 					runId: run.id,
 					outcome: { kind: "succeeded", replyMessageId: id },
 				},
+				...handedOver(state, run, controls.handoff, id),
 			];
 		}
 		default: {
