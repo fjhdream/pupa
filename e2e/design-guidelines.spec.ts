@@ -18,6 +18,36 @@ async function fits(control: Locator) {
 	);
 }
 
+test("icon motion follows hover, keyboard focus and reduced motion", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "图标动效");
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.goto(`/d/${delivery.id}`);
+	const send = page.getByRole("button", { name: "发送", exact: true });
+	await expect(send).toBeDisabled();
+	await send.hover();
+	await expect(send.locator("use")).toHaveCSS("animation-name", "none");
+
+	const discussion = page.getByRole("button", { name: "讨论", exact: true });
+	const bubble = discussion.locator(".ink-bubble");
+	await discussion.hover();
+	await expect(bubble).toHaveCSS("animation-name", "ink-lift");
+	await page.mouse.move(0, 0);
+	await expect(bubble).toHaveCSS("animation-name", "none");
+	await discussion.focus();
+	await page.keyboard.press("Tab");
+	const files = page.getByRole("button", { name: /交付文件/ });
+	await expect(files).toBeFocused();
+	const fold = files.locator(".ink-draw");
+	await expect(fold).toHaveCSS("animation-name", "ink-write");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await expect(fold).toHaveCSS("animation-name", "none");
+	await discussion.hover();
+	await expect(bubble).toHaveCSS("animation-name", "none");
+});
+
 test("compact member actions retain permissions and return focus to the roster", async ({
 	page,
 	request,
@@ -122,6 +152,8 @@ test("folding an agreement preserves work and explicit cancellation returns focu
 	await expect(input).toBeFocused();
 	await input.fill("先核对归属");
 	await card.getByRole("button", { name: "收起" }).click();
+	await fits(page.locator(".context-slot"));
+	await touchTarget(page.getByRole("button", { name: "讨论", exact: true }));
 	await card.getByRole("button", { name: "继续编辑共享约定" }).click();
 	await expect(input).toHaveValue("先核对归属");
 	await expect(input).toBeFocused();
@@ -222,10 +254,14 @@ test("split review aligns with the discussion and defers to an active edit", asy
 	const proof = page.getByRole("complementary", { name: /文件预览/ });
 	const accept = proof.getByRole("button", { name: "采纳为终稿" });
 	await expect(accept).toBeEnabled();
+	await expect(
+		accept.locator('svg[aria-hidden="true"] use[href$="#approve-stamp"]'),
+	).toBeVisible();
 	expect(await fill(accept)).toBe(accent);
 	expect(await fill(send)).not.toBe(accent);
 	for (const width of [1100, 1280, 1920, 2560]) {
 		await page.setViewportSize({ width, height: 820 });
+		await fits(page.locator(".context-slot"));
 		const heading = await page.locator(".room-title").boundingBox();
 		const compose = await page.locator(".composer-box").boundingBox();
 		expect(Math.abs((heading?.x ?? -100) - (compose?.x ?? 0))).toBeLessThan(1);

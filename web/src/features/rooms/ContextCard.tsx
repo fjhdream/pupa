@@ -17,12 +17,12 @@ import {
 import { api, errorText } from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
 import {
+	AgreementIcon,
+	AskIcon,
 	BanIcon,
-	ChevronIcon,
-	DocumentIcon,
+	DecisionIcon,
+	DraftIcon,
 	FlagIcon,
-	HelpIcon,
-	LockIcon,
 	PencilIcon,
 	TargetIcon,
 } from "../../icons.tsx";
@@ -46,8 +46,8 @@ const listLabels = {
 const sectionIcons = {
 	goal: <TargetIcon />,
 	constraints: <BanIcon />,
-	decisions: <LockIcon />,
-	openQuestions: <HelpIcon />,
+	decisions: <DecisionIcon />,
+	openQuestions: <AskIcon />,
 } satisfies Record<SectionId, ReactNode>;
 
 const tooLong = "最多 40 条，每条不超过 500 字。";
@@ -88,6 +88,7 @@ export const ContextCard = ({
 	// delivery may have no patch at all. Only auto-edit a known empty step.
 	const quickEdit = context !== emptyContext && !written;
 	const sections = agreementSections(context);
+	const foldedDraft = !open && editor.kind !== "closed";
 	const actionLabel = !loaded
 		? "正在加载共享约定"
 		: open
@@ -253,42 +254,32 @@ export const ContextCard = ({
 			aria-label="共享约定"
 			data-expanded={open ? "true" : "false"}
 		>
-			<div className="context-compact" data-busy={saving ? "true" : "false"}>
-				<span className="context-compact-label">共享约定</span>
-				{!open && editor.kind !== "closed" && (
-					<span className="file-count">编辑中</span>
-				)}
-				<span
-					className="context-compact-text sr-only"
-					data-empty={written ? "false" : "true"}
-					aria-live="polite"
-				>
-					{!loaded ? "" : written ? preview : "还没写眼前这一步"}
-				</span>
-				<button
-					ref={toggleRef}
-					type="button"
-					className="context-compact-action"
-					aria-expanded={open}
-					aria-controls={open ? panelId : undefined}
-					aria-label={actionLabel}
-					disabled={!loaded || saving}
-					title={actionTitle}
-					onClick={() => {
-						if (saving) return;
-						if (open) closePanel();
-						else openPanel();
-					}}
-				>
-					{open ? (
-						<ChevronIcon className="icon-up" />
-					) : quickEdit ? (
-						<PencilIcon />
-					) : (
-						<DocumentIcon />
-					)}
-				</button>
-			</div>
+			<button
+				ref={toggleRef}
+				type="button"
+				className="context-compact"
+				aria-expanded={open}
+				aria-controls={open ? panelId : undefined}
+				aria-label={actionLabel}
+				disabled={!loaded || saving}
+				title={actionTitle}
+				onClick={() => {
+					if (saving) return;
+					if (open) closePanel();
+					else openPanel();
+				}}
+			>
+				{foldedDraft ? <DraftIcon /> : <AgreementIcon />}
+				共享约定
+				{foldedDraft && <span className="file-count">编辑中</span>}
+			</button>
+			<span
+				className="context-compact-text sr-only"
+				data-empty={written ? "false" : "true"}
+				aria-live="polite"
+			>
+				{!loaded ? "" : written ? preview : "还没写眼前这一步"}
+			</span>
 			{open && (
 				<div className="context-body" id={panelId} ref={bodyRef}>
 					{error !== null && (

@@ -11,7 +11,12 @@ import {
 import Markdown from "react-markdown";
 import { api, errorText } from "../../api.ts";
 import { formatBytes, fullTimestamp } from "../../format.ts";
-import { ChevronIcon, CrossIcon, DocumentIcon } from "../../icons.tsx";
+import {
+	ChevronIcon,
+	CrossIcon,
+	DocumentIcon,
+	VersionsIcon,
+} from "../../icons.tsx";
 import { AcceptButton, CurrentFinal, Download } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
 import "./artifact-proof.css";
@@ -251,7 +256,7 @@ export const ArtifactProof = ({
 	const body = (
 		<>
 			<div className="proof-head">
-				<DocumentIcon />
+				{versions.length > 1 ? <VersionsIcon /> : <DocumentIcon />}
 				<strong title={artifact.name}>{artifact.name}</strong>
 				{versions.length === 1 ? (
 					<span className="artifact-version">v{artifact.version}</span>

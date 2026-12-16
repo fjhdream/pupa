@@ -38,7 +38,7 @@ import {
 	rememberOrg,
 } from "./features/orgs/index.ts";
 import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
-import { MenuIcon, PlusIcon } from "./icons.tsx";
+import { MenuIcon, NewDeliveryIcon } from "./icons.tsx";
 import { mark, measure } from "./perf.ts";
 import type { Review } from "./review.ts";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
@@ -360,7 +360,7 @@ export const Workspace = ({
 			className="button button-primary"
 			onClick={startCreating}
 		>
-			<PlusIcon />
+			<NewDeliveryIcon />
 			新建交付
 		</button>
 	);

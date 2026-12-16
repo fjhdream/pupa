@@ -3484,6 +3484,7 @@ textarea.input {
 /* The active disclosure spans the strip so its editor can use the full width.
    The controls keep their own grid column and stay in keyboard order. */
 .context-slot {
+	container-type: inline-size;
 	display: grid;
 	grid-template-columns: max-content max-content minmax(0, 1fr);
 	column-gap: clamp(15px, 2vw, 26px);
@@ -3566,22 +3567,16 @@ textarea.input {
 	background: var(--surface-sunken);
 }
 
-.context-compact[data-busy="true"] {
+.context-compact:disabled {
 	cursor: default;
 	opacity: 0.6;
 }
 
-.context-compact-action {
-	position: absolute;
-	inset: 0;
-	padding: 0;
-	border: 0;
-	background: none;
-	cursor: inherit;
-}
-
-.context-compact-action > .icon {
-	display: none;
+/* Reserve room for the file count and editing label in a narrow column. */
+@container (width < 400px) {
+	:is(.discussion-toggle, .artifact-compact-toggle, .context-compact) > .icon {
+		display: none;
+	}
 }
 
 .context-body {
@@ -3677,10 +3672,6 @@ textarea.input {
 .context-label-row .icon {
 	width: 14px;
 	height: 14px;
-}
-
-.icon-up {
-	transform: rotate(-90deg);
 }
 
 .link-button.is-icon {

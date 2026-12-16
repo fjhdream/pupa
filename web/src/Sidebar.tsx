@@ -30,6 +30,7 @@ import {
 	LaptopIcon,
 	MonitorIcon,
 	MoonIcon,
+	NewDeliveryIcon,
 	PaletteIcon,
 	PlusIcon,
 	SignOutIcon,
@@ -543,7 +544,7 @@ export const Sidebar = ({
 		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
 		{onNew !== null && (
 			<button type="button" className="nav-button" onClick={onNew}>
-				<PlusIcon />
+				<NewDeliveryIcon />
 				新建交付
 			</button>
 		)}

@@ -11,9 +11,10 @@ import { api, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { formatBytes } from "../../format.ts";
 import {
-	CheckIcon,
+	ApproveIcon,
 	DocumentIcon,
 	DownloadIcon,
+	ProofreadIcon,
 	Spinner,
 	UploadIcon,
 } from "../../icons.tsx";
@@ -55,7 +56,7 @@ function ArtifactLink({
 			aria-describedby={metaId}
 			onClick={() => onPreview(artifact)}
 		>
-			<DocumentIcon />
+			<ProofreadIcon />
 			<span className="artifact-identity">
 				<span className="artifact-title">
 					<strong>{artifact.name}</strong>
@@ -186,7 +187,7 @@ export const AcceptButton = ({
 						: onAccept(artifact.id, null)
 				}
 			>
-				{pending ? <Spinner /> : <CheckIcon />}
+				{pending ? <Spinner /> : <ApproveIcon />}
 				{pending
 					? "采纳中…"
 					: confirm
@@ -359,6 +360,7 @@ export const ArtifactPanel = ({
 					aria-controls={open ? panelId : undefined}
 					onClick={() => setOpen(!open)}
 				>
+					<DocumentIcon />
 					交付文件
 					{artifacts.length > 0 && (
 						<span className="file-count">{artifacts.length}</span>
