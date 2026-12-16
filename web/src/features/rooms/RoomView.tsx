@@ -418,9 +418,9 @@ export const RoomView = ({
 							onSelect={selectProof}
 							onPreviewResult={onPreviewResult}
 							onOpenColophon={() => openColophon()}
-							onFinalized={() => {
+							onFinalized={(editionId) => {
 								setColophonDraft(emptyColophonDraft);
-								openColophon();
+								openColophon(editionId);
 							}}
 							onReturnToColophon={
 								proofPane.returnToColophon !== undefined

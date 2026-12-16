@@ -14,6 +14,7 @@ import {
 	deliverableKindLabel,
 	detectDeliverableFromUrl,
 	externalUrlOf,
+	linkLineageKey,
 	safeHttpUrl,
 } from "./deliverables.ts";
 
@@ -82,6 +83,31 @@ test("detectDeliverableFromUrl parses GitHub PR, commit, GitLab MR, and typed li
 	);
 	assert.ok(issue !== undefined && issue.kind === "link");
 	assert.equal(issue.category, "issue");
+
+	const docA = detectDeliverableFromUrl(
+		"https://docs.example.com/product-a/overview",
+	);
+	const docB = detectDeliverableFromUrl(
+		"https://docs.example.com/product-b/overview",
+	);
+	const docQuery = detectDeliverableFromUrl(
+		"https://docs.example.com/product-a/overview?v=2",
+	);
+	assert.ok(
+		docA?.kind === "link" && docB?.kind === "link" && docQuery?.kind === "link",
+	);
+	assert.notEqual(docA.suggestedLineageKey, docB.suggestedLineageKey);
+	assert.notEqual(docA.suggestedLineageKey, docQuery.suggestedLineageKey);
+	assert.equal(
+		docA.suggestedLineageKey,
+		linkLineageKey("https://docs.example.com/product-a/overview"),
+	);
+	for (const item of [docA, docB, docQuery]) {
+		assert.equal(
+			ArtifactName.safeParse(item.suggestedLineageKey).success,
+			true,
+		);
+	}
 });
 
 test("safeHttpUrl and detectDeliverableFromUrl reject non-http(s) protocols", () => {

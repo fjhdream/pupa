@@ -1,5 +1,10 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { ArtifactId, DeliveryId, MemberId } from "@pupa/contract/ids.ts";
+import type {
+	ArtifactId,
+	DeliveryId,
+	EditionId,
+	MemberId,
+} from "@pupa/contract/ids.ts";
 import {
 	latestArtifactSeq,
 	latestEdition,
@@ -64,7 +69,7 @@ interface Props {
 	onSelect: (artifact: RoomArtifactRecord) => void;
 	onPreviewResult: (id: ArtifactId, unavailable: boolean) => void;
 	onOpenColophon?: () => void;
-	onFinalized?: () => void;
+	onFinalized?: (editionId: EditionId) => void;
 	onReturnToColophon?: () => void;
 	onClose: () => void;
 	modal: boolean;
@@ -346,7 +351,7 @@ interface SingleFileFinalizeProps {
 	readonly alreadyAccepted: boolean;
 	readonly primary: boolean;
 	readonly onError: (message: string | null) => void;
-	readonly onFinalized?: () => void;
+	readonly onFinalized?: (editionId: EditionId) => void;
 }
 
 function SingleFileFinalizeButton({
@@ -398,7 +403,7 @@ function SingleFileFinalizeButton({
 			onError(errorText(finalized.error));
 			return;
 		}
-		onFinalized?.();
+		onFinalized?.(finalized.value.edition.id);
 	}
 
 	function startFinalize() {
@@ -727,7 +732,13 @@ export function ArtifactProof({
 											: { artifactId: artifact.id, message },
 									)
 								}
-								onFinalized={onFinalized ?? onOpenColophon}
+								onFinalized={(editionId) => {
+									if (onFinalized !== undefined) {
+										onFinalized(editionId);
+									} else {
+										onOpenColophon?.();
+									}
+								}}
 							/>
 						) : (
 							onOpenColophon && (

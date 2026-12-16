@@ -544,6 +544,13 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 	await proof.getByRole("button", { name: "采纳并定稿" }).click();
 	await confirm1.getByRole("button", { name: "定稿第 1 版" }).click();
 	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
+	await expect(colophonAside(page).locator(".proof-stamp")).toHaveText("定稿");
+	await expect(
+		colophonAside(page).getByRole("button", { name: "发起修订" }),
+	).toBeVisible();
+	await expect(
+		colophonAside(page).getByRole("button", { name: "定稿盖章" }),
+	).toHaveCount(0);
 	await expect(timeline(page)).toContainText("从 v1 改为 v2");
 	await expect(
 		timeline(page).getByRole("button", { name: /第 1 版定稿/ }),
@@ -680,4 +687,47 @@ test("colophon preserves draft across artifact preview and distinguishes same PR
 	await expect(colophon.getByLabel("印本交付物")).not.toContainText(
 		"org/repo-b",
 	);
+
+	let failOnce = true;
+	await page.route(`**/api/deliveries/${delivery.id}/reopen`, async (route) => {
+		if (failOnce) {
+			failOnce = false;
+			await route.fulfill({
+				status: 500,
+				contentType: "application/json",
+				body: JSON.stringify({ error: "internal", message: "临时错误" }),
+			});
+			return;
+		}
+		await route.continue();
+	});
+	await colophon.getByRole("button", { name: "发起修订" }).click();
+	const reopenDialog = page.getByRole("dialog", { name: "发起新一轮修订？" });
+	await reopenDialog.getByLabel("修订说明（可选）").fill("补充两份文档链接");
+	await reopenDialog.getByRole("button", { name: "确认发起修订" }).click();
+	await expect(reopenDialog.getByRole("alert")).toBeVisible();
+	await expect(reopenDialog.getByLabel("修订说明（可选）")).toHaveValue(
+		"补充两份文档链接",
+	);
+	await reopenDialog.getByRole("button", { name: "确认发起修订" }).click();
+	await expect(reopenDialog).not.toBeAttached();
+	await expect(headerStatus(page)).toHaveText("待确认");
+
+	await colophon.getByRole("button", { name: "关闭印本" }).click();
+	await ensureFilesPanelOpen(page);
+	for (const [label, url] of [
+		["文档 A 概览", "https://docs.example.com/product-a/overview"],
+		["文档 B 概览", "https://docs.example.com/product-b/overview"],
+	] as const) {
+		await files.getByRole("button", { name: "登记交付物" }).click();
+		const dialog = page.getByRole("dialog", { name: "登记交付物" });
+		await dialog.getByRole("radio", { name: "外部链接" }).check();
+		await dialog.getByLabel("链接地址").fill(url);
+		await dialog.getByLabel("名称").fill(label);
+		await dialog.getByRole("button", { name: "登记", exact: true }).click();
+		await expect(dialog).not.toBeAttached();
+	}
+	await colophonToggle(page).click();
+	await expect(colophon.getByLabel("印本交付物")).toContainText("文档 A 概览");
+	await expect(colophon.getByLabel("印本交付物")).toContainText("文档 B 概览");
 });

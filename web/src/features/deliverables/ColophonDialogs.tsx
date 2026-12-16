@@ -188,6 +188,7 @@ export function FinalizeEditionDialog({
 interface ReopenDeliveryDialogProps {
 	readonly editionNumber: number;
 	readonly reason: string;
+	readonly error: string | null;
 	readonly busy: boolean;
 	readonly reopening: boolean;
 	readonly onReasonChange: (reason: string) => void;
@@ -198,6 +199,7 @@ interface ReopenDeliveryDialogProps {
 export function ReopenDeliveryDialog({
 	editionNumber,
 	reason,
+	error,
 	busy,
 	reopening,
 	onReasonChange,
@@ -205,14 +207,7 @@ export function ReopenDeliveryDialog({
 	onConfirm,
 }: ReopenDeliveryDialogProps) {
 	return (
-		<Dialog
-			title="发起新一轮修订？"
-			onClose={() => {
-				if (!busy) {
-					onClose();
-				}
-			}}
-		>
+		<Dialog title="发起新一轮修订？" onClose={onClose}>
 			<div className="proof-change">
 				<p>第 {editionNumber} 版印本将永久保留。</p>
 				<label className="field">
@@ -227,6 +222,11 @@ export function ReopenDeliveryDialog({
 						onChange={(event) => onReasonChange(event.target.value)}
 					/>
 				</label>
+				{error !== null && (
+					<p className="field-error" role="alert">
+						{error}
+					</p>
+				)}
 			</div>
 			<form method="dialog" className="dialog-actions">
 				<button type="submit" className="button" disabled={busy}>
@@ -236,10 +236,7 @@ export function ReopenDeliveryDialog({
 					type="button"
 					className="button button-primary"
 					disabled={busy}
-					onClick={(event) => {
-						event.currentTarget.closest("dialog")?.close();
-						onConfirm();
-					}}
+					onClick={onConfirm}
 				>
 					{reopening && <Spinner />}
 					确认发起修订

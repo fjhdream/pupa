@@ -254,6 +254,7 @@ export function DeliveryColophon({
 		useState<ConfirmFinalizeSnapshot | null>(null);
 	const [reopenOpen, setReopenOpen] = useState(false);
 	const [reopenReason, setReopenReason] = useState("");
+	const [reopenError, setReopenError] = useState<string | null>(null);
 	const focusOutcomeNext = useRef(false);
 
 	useLayoutEffect(() => {
@@ -374,6 +375,7 @@ export function DeliveryColophon({
 	async function submitReopen() {
 		if (busyAction !== null || selectedEdition === undefined) return;
 		setError(null);
+		setReopenError(null);
 		setBusyAction("reopen");
 		const trimmed = reopenReason.trim();
 		const result = await api.reopenDelivery(delivery.id, {
@@ -382,11 +384,12 @@ export function DeliveryColophon({
 		});
 		setBusyAction(null);
 		if (!result.ok) {
-			setError(errorText(result.error));
+			setReopenError(errorText(result.error));
 			return;
 		}
 		setReopenOpen(false);
 		setReopenReason("");
+		setReopenError(null);
 		onSelectEdition(undefined);
 	}
 
@@ -698,10 +701,14 @@ export function DeliveryColophon({
 				<ReopenDeliveryDialog
 					editionNumber={selectedEdition.number}
 					reason={reopenReason}
+					error={reopenError}
 					busy={busyAction !== null}
 					reopening={busyAction === "reopen"}
 					onReasonChange={setReopenReason}
-					onClose={() => setReopenOpen(false)}
+					onClose={() => {
+						setReopenOpen(false);
+						setReopenError(null);
+					}}
 					onConfirm={() => {
 						void submitReopen();
 					}}

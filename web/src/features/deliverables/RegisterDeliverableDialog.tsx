@@ -18,6 +18,7 @@ import {
 	type LinkCategory,
 	linkCategories,
 	linkCategoryLabel,
+	linkLineageKey,
 	type NonFileKind,
 	nonFileKinds,
 	safeHttpUrl,
@@ -352,7 +353,7 @@ export function RegisterDeliverableDialog({
 			}
 			source = { kind: "link", url, category: form.linkCategory };
 			defaultName = url;
-			lineageSeed = url;
+			computedLineageKey = linkLineageKey(url);
 		} else {
 			const statement = form.statement.trim();
 			if (statement === "" || statement.length > 1200) {

@@ -253,6 +253,35 @@ function guessLinkCategory(host: string, pathname: string): LinkCategory {
 	return "other";
 }
 
+function urlHash8(value: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < value.length; i += 1) {
+		h ^= value.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+export function linkLineageKey(rawUrl: string): string {
+	const parsed = URL.parse(rawUrl);
+	if (parsed === null) {
+		return buildDeliverableLineageKey("link", rawUrl);
+	}
+	const host = slugSegment(parsed.hostname, "host");
+	const pathPart = parsed.pathname
+		.split("/")
+		.map((seg) => slugSegment(seg, ""))
+		.filter((seg) => seg !== "")
+		.join("/")
+		.slice(0, 80)
+		.replace(/\/+$/, "");
+	const canonical = `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}${parsed.hash}`;
+	const tag = urlHash8(canonical);
+	return cleanArtifactName(
+		pathPart === "" ? `link/${host}/${tag}` : `link/${host}/${pathPart}/${tag}`,
+	);
+}
+
 export function codeRefLineageKey(
 	provider: CodeProvider,
 	repo: string,
@@ -364,9 +393,7 @@ export function detectDeliverableFromUrl(
 		url,
 		category: guessLinkCategory(host, path),
 		suggestedName: cleanArtifactName(tail ? `${host} · ${tail}` : host),
-		suggestedLineageKey: cleanArtifactName(
-			`link/${slugSegment(tail ?? host, "item")}`,
-		),
+		suggestedLineageKey: linkLineageKey(url),
 	};
 }
 
