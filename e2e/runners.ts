@@ -87,6 +87,17 @@ const writing: AgentRunner = async () => ({
 	].join("\n"),
 });
 
+const proposing: AgentRunner = async () => ({
+	reply: [
+		e2e.checkReplyText,
+		"```pupa-check",
+		JSON.stringify({
+			checks: [{ title: e2e.checkTitle, command: e2e.checkCommand }],
+		}),
+		"```",
+	].join("\n"),
+});
+
 const hold = createScriptedRunner({
 	steps: [{ kind: "note", text: "我还在看。" }],
 	reply: "看完了。",
@@ -100,6 +111,7 @@ const runnerFor = (request: string): AgentRunner => {
 	if (request.includes(e2e.longStepsTrigger)) return longSteps;
 	if (request.includes(e2e.contextReadTrigger)) return reading;
 	if (request.includes(e2e.contextWriteTrigger)) return writing;
+	if (request.includes(e2e.checkProposeTrigger)) return proposing;
 	return scripted;
 };
 

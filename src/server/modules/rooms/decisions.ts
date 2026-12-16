@@ -62,6 +62,7 @@ import {
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
 import { handedOver, runThinking } from "./agent-handoff.ts";
+import { proposeChecks } from "./checks.ts";
 import { agreementPatchesIn } from "./context-reply.ts";
 import {
 	buildDeliverableRunEvents,
@@ -712,12 +713,14 @@ export const finishRun = (
 				run,
 				controls.deliverable,
 			);
+			const checks = proposeChecks(state, run.agentId, controls.checks);
 			const body = resolveRepliedBody({
 				body: controls.body,
 				contextChanged: changed,
 				contextAccepted: accepted,
 				contextRejectedOrDrifted: drifted || rejected,
 				deliverables,
+				proposedChecks: checks.length,
 			});
 			if (body === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
@@ -733,6 +736,7 @@ export const finishRun = (
 				},
 				...patches,
 				...deliverables.events,
+				...checks,
 				{
 					kind: "run.finished",
 					runId: run.id,

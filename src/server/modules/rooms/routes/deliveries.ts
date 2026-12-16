@@ -6,6 +6,7 @@ import type {
 	Member,
 } from "../../../../../packages/contract/src/events.ts";
 import {
+	CheckId,
 	DeliveryId,
 	ImageId,
 	type MachineId,
@@ -42,6 +43,7 @@ import {
 	CreateDeliveryRequest,
 	type CreatedImageUpload,
 	CreateImageUploadRequest,
+	DecideCheckRequest,
 	type DeliveryList,
 	PatchContextRequest,
 	PostMessageRequest,
@@ -77,6 +79,7 @@ import {
 	sha256OfStream,
 } from "../../images/index.ts";
 import type { DurableRunCoordinator } from "../../runs/index.ts";
+import { decideCheck } from "../checks.ts";
 import { addAgent, admit, patchContext, postMessage } from "../decisions.ts";
 import { imageMentionBlock, mentionBlock } from "../mention-block.ts";
 import {
@@ -963,6 +966,36 @@ export const deliveryRoutes = (
 				return c.body(null, 204);
 			},
 		),
+	);
+
+	mount(
+		app,
+		webApi.decideCheck,
+		withBody(seated, DecideCheckRequest, async (c, { agreed }, ctx) => {
+			const checkId = CheckId.safeParse(c.req.param("checkId"));
+			if (!checkId.success) return notFound(c);
+			const decision = await ctx.room.transaction(async () => {
+				const made = decideCheck(
+					ctx.room.state(),
+					ctx.member,
+					checkId.data,
+					agreed,
+				);
+				if (made.ok && made.events.length > 0) {
+					await ctx.room.append(made.events);
+				}
+				return made;
+			});
+			if (decision.ok) return c.body(null, 204);
+			return decision.reason === "not_found"
+				? notFound(c)
+				: fail(
+						c,
+						403,
+						"forbidden",
+						"Only a person in this room decides a check. An agent proposes one.",
+					);
+		}),
 	);
 
 	mount(

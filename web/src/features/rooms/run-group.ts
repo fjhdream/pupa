@@ -390,6 +390,7 @@ export const feedEntries = (
 			case "acceptance":
 			case "edition":
 			case "reopened":
+			case "check":
 				entries.push(item);
 				previous = null;
 				break;

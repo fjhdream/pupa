@@ -294,6 +294,12 @@ const webRecipes: {
 			},
 		},
 	],
+	decideCheck: (s) => [
+		{
+			params: { id: s.b.deliveryId, checkId: newId.check() },
+			body: { agreed: true },
+		},
+	],
 	createInvite: (s) => [
 		{ params: { id: s.b.deliveryId }, body: { email: s.me.user.email } },
 	],

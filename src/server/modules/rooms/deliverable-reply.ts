@@ -1,3 +1,5 @@
+import type { CheckDraft } from "../../../../packages/contract/src/checks.ts";
+import { readCheckProposal } from "../../../../packages/contract/src/checks.ts";
 import type { ContextPatch } from "../../../../packages/contract/src/context.ts";
 import type { EventBody } from "../../../../packages/contract/src/events.ts";
 import { readHandoffFence } from "../../../../packages/contract/src/handoff.ts";
@@ -29,6 +31,8 @@ export interface ParsedReplyControls {
 	readonly deliverable: DeliverableDirective | null;
 	// The handle a pupa-handoff fence names, if the reply ends with one.
 	readonly handoff: string | null;
+	// What a pupa-check fence proposes as this delivery's acceptance.
+	readonly checks: CheckDraft[];
 }
 
 export interface DeliverableRunEvents {
@@ -152,9 +156,10 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 	let patches: ContextPatch[] = [];
 	let deliverable: DeliverableDirective | null = null;
 	let handoff: string | null = null;
+	let checks: CheckDraft[] = [];
 	let strippedSync = false;
 
-	for (let pass = 0; pass < 5; pass += 1) {
+	for (let pass = 0; pass < 6; pass += 1) {
 		let changed = false;
 		if (deliverable === null) {
 			const nextDeliverable = readDeliverableReply(current);
@@ -188,6 +193,14 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 				changed = true;
 			}
 		}
+		if (checks.length === 0) {
+			const nextChecks = readCheckProposal(current);
+			if (nextChecks.checks.length > 0) {
+				checks = nextChecks.checks;
+				current = nextChecks.body;
+				changed = true;
+			}
+		}
 		if (!changed) {
 			break;
 		}
@@ -198,6 +211,7 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 		patches,
 		deliverable,
 		handoff,
+		checks,
 	};
 }
 
@@ -274,6 +288,7 @@ export function resolveRepliedBody(input: {
 	readonly contextAccepted: boolean;
 	readonly contextRejectedOrDrifted: boolean;
 	readonly deliverables: DeliverableRunEvents;
+	readonly proposedChecks: number;
 }): string {
 	let body = input.body;
 	if (body === "" && input.contextChanged) {
@@ -289,6 +304,8 @@ export function resolveRepliedBody(input: {
 		body = "我登记了本次交付物。";
 	} else if (body === "" && input.deliverables.requestedReview) {
 		body = "我发起了交付确认。";
+	} else if (body === "" && input.proposedChecks > 0) {
+		body = "我提了这次交付的验收标准，等你确认。";
 	}
 	return body;
 }

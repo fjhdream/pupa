@@ -142,6 +142,26 @@ test("a handoff fence after the sync fence keeps the sync terminal", () => {
 	assert.ok(!parsed.text.includes("pupa-sync"));
 });
 
+test("a check fence after the sync fence keeps the sync terminal", () => {
+	const reply = [
+		"Wrote the exporter.",
+		"",
+		"```pupa-sync",
+		'{ "publishOutbox": true }',
+		"```",
+		"",
+		"```pupa-check",
+		'{ "checks": [{ "title": "导出有 24 行", "command": "wc -l out.csv" }] }',
+		"```",
+	].join("\n");
+
+	const parsed = parseSyncDirective(reply);
+
+	assert.deepEqual(parsed.directive, { publishOutbox: true });
+	assert.ok(parsed.text.includes("pupa-check"));
+	assert.ok(!parsed.text.includes("pupa-sync"));
+});
+
 test("parseSyncDirective ignores code samples, mid-reply fences, invalid JSON, and schema mismatches", () => {
 	const plain = "Done with no directive.";
 	assert.deepEqual(parseSyncDirective(plain), {

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { checkLimits, ProposedCheck } from "./checks.ts";
 import { ContextPatch } from "./context.ts";
 import {
 	ArtifactId,
+	CheckId,
 	DeliveryId,
 	EditionId,
 	MachineId,
@@ -394,6 +396,21 @@ export const EventBody = z.discriminatedUnion("kind", [
 		acceptedBy: MemberId,
 		strategy: AcceptanceStrategy,
 		note: z.string().trim().max(400).optional(),
+	}),
+	z.object({
+		// Since contract 3.2.0. An agent proposing what "done" means for this
+		// delivery. It changes nothing until a human agrees.
+		kind: z.literal("check.proposed"),
+		proposedBy: MemberId,
+		checks: z.array(ProposedCheck).min(1).max(checkLimits.perReply),
+	}),
+	z.object({
+		// Since contract 3.2.0. A human freezing or dropping one proposed
+		// check. Only a human decides, so an agent cannot grade itself.
+		kind: z.literal("check.decided"),
+		checkId: CheckId,
+		by: MemberId,
+		agreed: z.boolean(),
 	}),
 	z.object({
 		kind: z.literal("workspace.updated"),

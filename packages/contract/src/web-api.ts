@@ -18,6 +18,7 @@ import {
 } from "./events.ts";
 import {
 	ArtifactId,
+	CheckId,
 	ClientMessageId,
 	DeliveryId,
 	EditionId,
@@ -500,6 +501,10 @@ export const PatchContextRequest = z.object({
 });
 export type PatchContextRequest = z.infer<typeof PatchContextRequest>;
 
+// A human freezing or dropping one proposed check. Since web 3.2.0.
+export const DecideCheckRequest = z.object({ agreed: z.boolean() });
+export type DecideCheckRequest = z.infer<typeof DecideCheckRequest>;
+
 export const CreateInviteRequest = z.object({ email: Email });
 export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
 
@@ -893,6 +898,13 @@ export const webApi = {
 		params: inDelivery,
 		body: PatchContextRequest,
 	}),
+	decideCheck: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/checks/:checkId",
+		access: "session",
+		params: z.object({ id: DeliveryId, checkId: CheckId }),
+		body: DecideCheckRequest,
+	}),
 	createInvite: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/invites",
@@ -1092,6 +1104,8 @@ export const paths = {
 	syncWorkspace: (id: DeliveryId, workspaceId: WorkspaceId) =>
 		pathOf(webApi.syncWorkspace, { id, workspaceId }),
 	context: (id: DeliveryId) => pathOf(webApi.patchContext, { id }),
+	decideCheck: (id: DeliveryId, checkId: CheckId) =>
+		pathOf(webApi.decideCheck, { id, checkId }),
 	invites: (id: DeliveryId) => pathOf(webApi.createInvite, { id }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		pathOf(webApi.cancelRun, { id, runId }),

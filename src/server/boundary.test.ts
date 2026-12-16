@@ -99,6 +99,7 @@ test("every route that needs a session answers 401 without a valid one", async (
 		updateWorkspacePolicy: { id, workspaceId: newId.workspace() },
 		syncWorkspace: { id, workspaceId: newId.workspace() },
 		patchContext: { id },
+		decideCheck: { id, checkId: newId.check() },
 		createInvite: { id },
 		cancelRun: { id, runId: newId.run() },
 		retryRun: { id, runId: newId.run() },

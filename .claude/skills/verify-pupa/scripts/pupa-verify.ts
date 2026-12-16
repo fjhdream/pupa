@@ -654,6 +654,10 @@ const summarize = (event: TimelineEvent) => {
 			return `${event.artifact.id} ${event.artifact.name} v${event.artifact.version}`;
 		case "artifact.accepted":
 			return `${event.artifactId} ${event.lineageKey} (${event.strategy})`;
+		case "check.proposed":
+			return `${event.checks.length} check(s) proposed by ${event.proposedBy}`;
+		case "check.decided":
+			return `${event.checkId} ${event.agreed ? "agreed" : "dropped"} by ${event.by}`;
 		case "workspace.updated":
 			return `${event.workspaceId} ${event.syncMode}`;
 		case "delivery.review_requested":

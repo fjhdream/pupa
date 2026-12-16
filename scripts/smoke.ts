@@ -79,6 +79,10 @@ const summarize = (event: TimelineEvent): string => {
 			})`;
 		case "artifact.accepted":
 			return `${event.lineageKey} (${event.strategy})`;
+		case "check.proposed":
+			return `${event.checks.length} check(s) proposed`;
+		case "check.decided":
+			return `${event.checkId} agreed=${event.agreed}`;
 		case "workspace.updated":
 			return `${event.workspaceId} sync=${event.syncMode}${event.remoteRevision === undefined ? "" : ` rev=${event.remoteRevision}`}`;
 		case "delivery.review_requested":
