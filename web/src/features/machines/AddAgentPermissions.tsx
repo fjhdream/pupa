@@ -2,17 +2,13 @@ import type { RunnerKind } from "@pupa/contract/events.ts";
 import {
 	AllowedDomain,
 	type AntigravityMode,
-	AntigravityMode as AntigravityModeSchema,
 	type AntigravityPermissions,
 	type ClaudePermissionMode,
-	ClaudePermissionMode as ClaudePermissionModeSchema,
 	type ClaudePermissions,
 	type CodexPermissions,
 	type CodexSandboxMode,
-	CodexSandboxMode as CodexSandboxModeSchema,
 	type CursorPermissions,
 	type CursorSandboxMode,
-	CursorSandboxMode as CursorSandboxModeSchema,
 	defaultAntigravityPermissions,
 	defaultClaudePermissions,
 	defaultCodexPermissions,
@@ -31,11 +27,11 @@ import {
 	useState,
 } from "react";
 import {
-	type Choice,
+	ChoiceRow,
+	type Choices,
 	FlagRow,
-	Options,
 	RowValue,
-	Tag,
+	ToggleRow,
 } from "./permission-row.tsx";
 
 export type PermissionGate =
@@ -66,25 +62,11 @@ type ClaudeDraft = {
 	allowRead: string;
 	allowDomain: string;
 	allowEnv: string;
-	open: { mode: boolean; prompts: boolean; widen: boolean };
 };
 
 type CodexDraft = {
 	askForApproval: "never" | "on-request";
 	sandbox: CodexSandboxMode;
-	open: { approval: boolean; sandbox: boolean };
-};
-
-type CursorDraft = {
-	sandbox: CursorSandboxMode;
-	force: boolean;
-	open: { sandbox: boolean; force: boolean };
-};
-
-type AntigravityDraft = {
-	mode: AntigravityMode;
-	dangerouslySkipPermissions: boolean;
-	open: { mode: boolean; skip: boolean };
 };
 
 export function riskSummary(gate: PermissionGate) {
@@ -112,61 +94,40 @@ export function riskSummary(gate: PermissionGate) {
 	}
 }
 
-const antigravityModes: readonly Choice[] = [
-	{ value: "auto", label: "auto" },
-	{ value: "accept-edits", label: "accept-edits" },
+const antigravityModes: Choices<AntigravityMode> = [
+	{ value: "auto" },
+	{ value: "accept-edits" },
 ];
 
-const claudeModes: readonly Choice[] = [
-	{ value: "auto", label: "auto" },
+const claudeModes: Choices<ClaudePermissionMode> = [
+	{ value: "auto" },
 	{ value: "default", label: "default（也称 Manual）" },
-	{ value: "acceptEdits", label: "acceptEdits" },
-	{ value: "plan", label: "plan" },
-	{ value: "dontAsk", label: "dontAsk" },
-	{
-		value: "bypassPermissions",
-		label: "bypassPermissions",
-		badge: "高风险",
-		tone: "danger",
-	},
+	{ value: "acceptEdits" },
+	{ value: "plan" },
+	{ value: "dontAsk" },
+	{ value: "bypassPermissions", tone: "danger" },
 ];
 
-const claudePrompts: readonly Choice[] = [
-	{ value: "none", label: "none" },
-	{ value: "host", label: "host", badge: "暂不可用", tone: "unavailable" },
+const claudePrompts: Choices<ClaudeDraft["permissionPrompts"]> = [
+	{ value: "none" },
+	{ value: "host", tone: "unavailable" },
 ];
 
-const codexApprovals: readonly Choice[] = [
-	{ value: "never", label: "never" },
-	{
-		value: "on-request",
-		label: "on-request",
-		badge: "暂不可用",
-		tone: "unavailable",
-	},
+const codexApprovals: Choices<CodexDraft["askForApproval"]> = [
+	{ value: "never" },
+	{ value: "on-request", tone: "unavailable" },
 ];
 
-const codexSandboxes: readonly Choice[] = [
-	{
-		value: "workspace-write",
-		label: "workspace-write",
-	},
-	{ value: "read-only", label: "read-only" },
-	{
-		value: "danger-full-access",
-		label: "danger-full-access",
-		badge: "高风险",
-		tone: "danger",
-	},
+const codexSandboxes: Choices<CodexSandboxMode> = [
+	{ value: "workspace-write" },
+	{ value: "read-only" },
+	{ value: "danger-full-access", tone: "danger" },
 ];
 
-const cursorSandboxes: readonly Choice[] = [
-	{ value: "enabled", label: "enabled" },
-	{ value: "disabled", label: "disabled", badge: "高风险", tone: "danger" },
+const cursorSandboxes: Choices<CursorSandboxMode> = [
+	{ value: "enabled" },
+	{ value: "disabled", tone: "danger" },
 ];
-
-const badgeOf = (options: readonly Choice[], value: string) =>
-	options.find((option) => option.value === value);
 
 const listError = (
 	value: string,
@@ -263,25 +224,6 @@ const initialClaude = (): ClaudeDraft => ({
 	allowRead: "",
 	allowDomain: "",
 	allowEnv: "",
-	open: { mode: false, prompts: false, widen: false },
-});
-
-const initialCodex = (): CodexDraft => ({
-	askForApproval: "never",
-	sandbox: defaultCodexPermissions.sandbox,
-	open: { approval: false, sandbox: false },
-});
-
-const initialCursor = (): CursorDraft => ({
-	sandbox: defaultCursorPermissions.sandbox,
-	force: false,
-	open: { sandbox: false, force: false },
-});
-
-const initialAntigravity = (): AntigravityDraft => ({
-	mode: defaultAntigravityPermissions.mode,
-	dangerouslySkipPermissions: false,
-	open: { mode: false, skip: false },
 });
 
 export const AddAgentPermissions = ({
@@ -297,27 +239,29 @@ export const AddAgentPermissions = ({
 	onConfirm: (confirmed: boolean) => void;
 	onChange: (gate: PermissionGate) => void;
 }) => {
-	const name = useId();
+	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const [claude, setClaude] = useState(initialClaude);
-	const [codex, setCodex] = useState(initialCodex);
-	const [cursor, setCursor] = useState(initialCursor);
-	const [antigravity, setAntigravity] = useState(initialAntigravity);
+	const [codex, setCodex] = useState<CodexDraft>(defaultCodexPermissions);
+	const [cursor, setCursor] = useState(defaultCursorPermissions);
+	const [antigravity, setAntigravity] = useState(defaultAntigravityPermissions);
 	const readError = pathError(claude.allowRead);
 	const domainProblem = domainError(claude.allowDomain);
 	const envProblem = envError(claude.allowEnv);
 
+	const widenFilled =
+		splitPermissionList(claude.allowRead).length > 0 ||
+		splitPermissionList(claude.allowDomain).length > 0 ||
+		splitPermissionList(claude.allowEnv).length > 0;
+
+	const invalid =
+		readError !== null || domainProblem !== null || envProblem !== null;
+	const claudeRisk =
+		claude.permissionMode === "bypassPermissions" || (widenFilled && !invalid);
+
 	const gate = useMemo((): PermissionGate => {
 		switch (runner) {
 			case "claude-code": {
-				const errors =
-					readError !== null || domainProblem !== null || envProblem !== null;
-				const loosened =
-					claude.permissionMode === "bypassPermissions" ||
-					(!errors &&
-						(splitPermissionList(claude.allowRead).length > 0 ||
-							splitPermissionList(claude.allowDomain).length > 0 ||
-							splitPermissionList(claude.allowEnv).length > 0));
-				if (claude.permissionPrompts === "host" || errors) {
+				if (claude.permissionPrompts === "host" || invalid) {
 					return {
 						runner,
 						highRisk: false,
@@ -339,7 +283,7 @@ export const AddAgentPermissions = ({
 				};
 				return {
 					runner,
-					highRisk: loosened,
+					highRisk: claudeRisk,
 					permissions,
 				};
 			}
@@ -362,144 +306,65 @@ export const AddAgentPermissions = ({
 					permissions,
 				};
 			}
-			case "cursor": {
-				const loosened = cursor.sandbox === "disabled" || cursor.force;
-				const permissions: CursorPermissions = {
-					sandbox: cursor.sandbox,
-					force: cursor.force,
-				};
+			case "cursor":
 				return {
 					runner,
-					highRisk: loosened,
-					permissions,
+					highRisk: cursor.sandbox === "disabled" || cursor.force,
+					permissions: cursor,
 				};
-			}
-			case "antigravity": {
-				const loosened = antigravity.dangerouslySkipPermissions;
-				const permissions: AntigravityPermissions = {
-					mode: antigravity.mode,
-					dangerouslySkipPermissions: antigravity.dangerouslySkipPermissions,
-				};
+			case "antigravity":
 				return {
 					runner,
-					highRisk: loosened,
-					permissions,
+					highRisk: antigravity.dangerouslySkipPermissions,
+					permissions: antigravity,
 				};
-			}
 			default: {
 				const _exhaustive: never = runner;
 				return _exhaustive;
 			}
 		}
-	}, [
-		antigravity,
-		claude,
-		codex,
-		cursor,
-		domainProblem,
-		envProblem,
-		readError,
-		runner,
-	]);
+	}, [antigravity, claude, codex, cursor, claudeRisk, invalid, runner]);
 
 	useLayoutEffect(() => {
 		onChange(gate);
 	}, [gate, onChange]);
 
-	const modeBadge = badgeOf(claudeModes, claude.permissionMode);
-	const promptBadge = badgeOf(claudePrompts, claude.permissionPrompts);
-	const approvalBadge = badgeOf(codexApprovals, codex.askForApproval);
-	const codexSandboxBadge = badgeOf(codexSandboxes, codex.sandbox);
-	const cursorSandboxBadge = badgeOf(cursorSandboxes, cursor.sandbox);
-	const widenFilled =
-		splitPermissionList(claude.allowRead).length > 0 ||
-		splitPermissionList(claude.allowDomain).length > 0 ||
-		splitPermissionList(claude.allowEnv).length > 0;
-
+	function row(name: string, title: string) {
+		const key = `${runner}:${name}`;
+		return {
+			name,
+			title,
+			open: expanded[key] ?? false,
+			onToggle: () => setExpanded((prev) => ({ ...prev, [key]: !prev[key] })),
+		};
+	}
 	const body = (() => {
 		switch (runner) {
 			case "claude-code":
 				return (
 					<>
 						<div className="perm-rows">
+							<ChoiceRow
+								{...row("--permission-mode", "权限模式")}
+								options={claudeModes}
+								value={claude.permissionMode}
+								onChange={(permissionMode) =>
+									setClaude((current) => ({ ...current, permissionMode }))
+								}
+							/>
+							<ChoiceRow
+								{...row("--permission-prompts", "权限询问")}
+								options={claudePrompts}
+								value={claude.permissionPrompts}
+								onChange={(permissionPrompts) =>
+									setClaude((current) => ({ ...current, permissionPrompts }))
+								}
+							/>
 							<FlagRow
-								name="--permission-mode"
-								title="权限模式"
-								open={claude.open.mode}
-								onToggle={() =>
-									setClaude((current) => ({
-										...current,
-										open: { ...current.open, mode: !current.open.mode },
-									}))
-								}
-								value={
-									<RowValue
-										badge={modeBadge?.badge}
-										tone={modeBadge?.tone}
-										text={claude.permissionMode}
-									/>
-								}
-							>
-								<Options
-									legend="--permission-mode"
-									name={`${name}-mode`}
-									options={claudeModes}
-									value={claude.permissionMode}
-									onChange={(value) => {
-										const parsed = ClaudePermissionModeSchema.safeParse(value);
-										if (!parsed.success) return;
-										setClaude((current) => ({
-											...current,
-											permissionMode: parsed.data,
-										}));
-									}}
-								/>
-							</FlagRow>
-							<FlagRow
-								name="--permission-prompts"
-								title="权限询问"
-								open={claude.open.prompts}
-								onToggle={() =>
-									setClaude((current) => ({
-										...current,
-										open: {
-											...current.open,
-											prompts: !current.open.prompts,
-										},
-									}))
-								}
-								value={
-									<RowValue
-										badge={promptBadge?.badge}
-										tone={promptBadge?.tone}
-										text={claude.permissionPrompts}
-									/>
-								}
-							>
-								<Options
-									legend="--permission-prompts"
-									name={`${name}-prompts`}
-									options={claudePrompts}
-									value={claude.permissionPrompts}
-									onChange={(value) => {
-										if (value !== "none" && value !== "host") return;
-										setClaude((current) => ({
-											...current,
-											permissionPrompts: value,
-										}));
-									}}
-								/>
-							</FlagRow>
-							<FlagRow
-								name="--allow-read / --allow-domain / --allow-env"
-								title="额外授权"
-								open={claude.open.widen}
-								onToggle={() =>
-									setClaude((current) => ({
-										...current,
-										open: { ...current.open, widen: !current.open.widen },
-									}))
-								}
+								{...row(
+									"--allow-read / --allow-domain / --allow-env",
+									"额外授权",
+								)}
 								value={widenFilled && <RowValue text="已填写" />}
 							>
 								<div className="perm-widen">
@@ -536,11 +401,7 @@ export const AddAgentPermissions = ({
 								</div>
 							</FlagRow>
 						</div>
-						{claude.permissionMode === "bypassPermissions" ||
-						(widenFilled &&
-							readError === null &&
-							domainProblem === null &&
-							envProblem === null) ? (
+						{claudeRisk ? (
 							<Risk
 								checked={confirmed}
 								onChange={onConfirm}
@@ -580,77 +441,22 @@ export const AddAgentPermissions = ({
 				return (
 					<>
 						<div className="perm-rows">
-							<FlagRow
-								name="--ask-for-approval"
-								title="何时要求批准"
-								open={codex.open.approval}
-								onToggle={() =>
-									setCodex((current) => ({
-										...current,
-										open: {
-											...current.open,
-											approval: !current.open.approval,
-										},
-									}))
+							<ChoiceRow
+								{...row("--ask-for-approval", "何时要求批准")}
+								options={codexApprovals}
+								value={codex.askForApproval}
+								onChange={(askForApproval) =>
+									setCodex((current) => ({ ...current, askForApproval }))
 								}
-								value={
-									<RowValue
-										badge={approvalBadge?.badge}
-										tone={approvalBadge?.tone}
-										text={codex.askForApproval}
-									/>
+							/>
+							<ChoiceRow
+								{...row("--sandbox", "沙箱范围")}
+								options={codexSandboxes}
+								value={codex.sandbox}
+								onChange={(sandbox) =>
+									setCodex((current) => ({ ...current, sandbox }))
 								}
-							>
-								<Options
-									legend="--ask-for-approval"
-									name={`${name}-approval`}
-									options={codexApprovals}
-									value={codex.askForApproval}
-									onChange={(value) => {
-										if (value !== "never" && value !== "on-request") return;
-										setCodex((current) => ({
-											...current,
-											askForApproval: value,
-										}));
-									}}
-								/>
-							</FlagRow>
-							<FlagRow
-								name="--sandbox"
-								title="沙箱范围"
-								open={codex.open.sandbox}
-								onToggle={() =>
-									setCodex((current) => ({
-										...current,
-										open: {
-											...current.open,
-											sandbox: !current.open.sandbox,
-										},
-									}))
-								}
-								value={
-									<RowValue
-										badge={codexSandboxBadge?.badge}
-										tone={codexSandboxBadge?.tone}
-										text={codex.sandbox}
-									/>
-								}
-							>
-								<Options
-									legend="--sandbox"
-									name={`${name}-sandbox`}
-									options={codexSandboxes}
-									value={codex.sandbox}
-									onChange={(value) => {
-										const parsed = CodexSandboxModeSchema.safeParse(value);
-										if (!parsed.success) return;
-										setCodex((current) => ({
-											...current,
-											sandbox: parsed.data,
-										}));
-									}}
-								/>
-							</FlagRow>
+							/>
 						</div>
 						{codex.sandbox === "danger-full-access" ? (
 							<Risk
@@ -671,6 +477,8 @@ export const AddAgentPermissions = ({
 					</>
 				);
 			case "cursor": {
+				const sandboxRow = row("--sandbox", "是否启用沙箱");
+				const forceRow = row("--force", "跳过确认");
 				const action =
 					cursor.sandbox === "disabled" && cursor.force ? (
 						<>
@@ -691,86 +499,23 @@ export const AddAgentPermissions = ({
 				return (
 					<>
 						<div className="perm-rows">
-							<FlagRow
-								name="--sandbox"
-								title="是否启用沙箱"
-								open={cursor.open.sandbox}
-								onToggle={() =>
-									setCursor((current) => ({
-										...current,
-										open: {
-											...current.open,
-											sandbox: !current.open.sandbox,
-										},
-									}))
+							<ChoiceRow
+								{...sandboxRow}
+								options={cursorSandboxes}
+								value={cursor.sandbox}
+								onChange={(sandbox) =>
+									setCursor((current) => ({ ...current, sandbox }))
 								}
-								value={
-									<RowValue
-										badge={cursorSandboxBadge?.badge}
-										tone={cursorSandboxBadge?.tone}
-										text={cursor.sandbox}
-									/>
+							/>
+							<ToggleRow
+								{...forceRow}
+								checked={cursor.force}
+								onChange={(force) =>
+									setCursor((current) => ({ ...current, force }))
 								}
-							>
-								<Options
-									legend="--sandbox"
-									name={`${name}-cursor-sandbox`}
-									options={cursorSandboxes}
-									value={cursor.sandbox}
-									onChange={(value) => {
-										const parsed = CursorSandboxModeSchema.safeParse(value);
-										if (!parsed.success) return;
-										setCursor((current) => ({
-											...current,
-											sandbox: parsed.data,
-										}));
-									}}
-								/>
-							</FlagRow>
-							<FlagRow
-								name="--force"
-								title="跳过确认"
-								open={cursor.open.force}
-								onToggle={() =>
-									setCursor((current) => ({
-										...current,
-										open: { ...current.open, force: !current.open.force },
-									}))
-								}
-								value={
-									<RowValue
-										badge={cursor.force ? "高风险" : undefined}
-										tone={cursor.force ? "danger" : undefined}
-										text={cursor.force ? "传入" : "不传"}
-									/>
-								}
-							>
-								<fieldset className="perm-options">
-									<legend className="sr-only">--force</legend>
-									<label
-										className="perm-option"
-										data-tone={cursor.force ? "danger" : undefined}
-									>
-										<input
-											type="checkbox"
-											checked={cursor.force}
-											onChange={(event) => {
-												const force = event.target.checked;
-												setCursor((current) => ({
-													...current,
-													force,
-												}));
-											}}
-										/>
-										<span>
-											{cursor.force ? "传入 --force" : "不传 --force"}
-										</span>
-										{cursor.force && <Tag label="高风险" tone="danger" />}
-									</label>
-								</fieldset>
-							</FlagRow>
+							/>
 						</div>
-						{(cursor.open.sandbox || cursor.open.force) && (
+						{(sandboxRow.open || forceRow.open) && (
 							<p className="field-hint">
 								Grok CLI 不支持 Pupa 在工具调用前检查路径。
 							</p>
@@ -785,95 +530,24 @@ export const AddAgentPermissions = ({
 				return (
 					<>
 						<div className="perm-rows">
-							<FlagRow
-								name="--mode"
-								title="运行模式"
-								open={antigravity.open.mode}
-								onToggle={() =>
+							<ChoiceRow
+								{...row("--mode", "运行模式")}
+								options={antigravityModes}
+								value={antigravity.mode}
+								onChange={(mode) =>
+									setAntigravity((current) => ({ ...current, mode }))
+								}
+							/>
+							<ToggleRow
+								{...row("--dangerously-skip-permissions", "跳过权限检查")}
+								checked={antigravity.dangerouslySkipPermissions}
+								onChange={(dangerouslySkipPermissions) =>
 									setAntigravity((current) => ({
 										...current,
-										open: { ...current.open, mode: !current.open.mode },
+										dangerouslySkipPermissions,
 									}))
 								}
-								value={<RowValue text={antigravity.mode} />}
-							>
-								<Options
-									legend="--mode"
-									name={`${name}-agy-mode`}
-									options={antigravityModes}
-									value={antigravity.mode}
-									onChange={(value) => {
-										const parsed = AntigravityModeSchema.safeParse(value);
-										if (!parsed.success) return;
-										setAntigravity((current) => ({
-											...current,
-											mode: parsed.data,
-										}));
-									}}
-								/>
-							</FlagRow>
-							<FlagRow
-								name="--dangerously-skip-permissions"
-								title="跳过权限检查"
-								open={antigravity.open.skip}
-								onToggle={() =>
-									setAntigravity((current) => ({
-										...current,
-										open: { ...current.open, skip: !current.open.skip },
-									}))
-								}
-								value={
-									<RowValue
-										badge={
-											antigravity.dangerouslySkipPermissions
-												? "高风险"
-												: undefined
-										}
-										tone={
-											antigravity.dangerouslySkipPermissions
-												? "danger"
-												: undefined
-										}
-										text={
-											antigravity.dangerouslySkipPermissions ? "传入" : "不传"
-										}
-									/>
-								}
-							>
-								<fieldset className="perm-options">
-									<legend className="sr-only">
-										--dangerously-skip-permissions
-									</legend>
-									<label
-										className="perm-option"
-										data-tone={
-											antigravity.dangerouslySkipPermissions
-												? "danger"
-												: undefined
-										}
-									>
-										<input
-											type="checkbox"
-											checked={antigravity.dangerouslySkipPermissions}
-											onChange={(event) => {
-												const dangerouslySkipPermissions = event.target.checked;
-												setAntigravity((current) => ({
-													...current,
-													dangerouslySkipPermissions,
-												}));
-											}}
-										/>
-										<span>
-											{antigravity.dangerouslySkipPermissions
-												? "传入 --dangerously-skip-permissions"
-												: "不传 --dangerously-skip-permissions"}
-										</span>
-										{antigravity.dangerouslySkipPermissions ? (
-											<Tag label="高风险" tone="danger" />
-										) : null}
-									</label>
-								</fieldset>
-							</FlagRow>
+							/>
 						</div>
 						{antigravity.dangerouslySkipPermissions ? (
 							<Risk

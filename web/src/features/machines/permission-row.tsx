@@ -1,35 +1,37 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import { ArrowDownIcon } from "../../icons.tsx";
 
 export type Tone = "danger" | "unavailable";
 
-export type Choice = {
-	value: string;
-	label: string;
-	badge?: string;
+export type Choices<Value extends string> = ReadonlyArray<{
+	value: Value;
+	label?: string;
 	tone?: Tone;
-};
+}>;
 
-export const Tag = ({ label, tone }: { label: string; tone: Tone }) => (
-	<span className={`perm-tag perm-tag-${tone}`}>{label}</span>
-);
+export function Tag({ label, tone }: { label?: string; tone: Tone }) {
+	return (
+		<span className={`perm-tag perm-tag-${tone}`}>
+			{label ?? (tone === "danger" ? "高风险" : "暂不可用")}
+		</span>
+	);
+}
 
-export const RowValue = ({
-	badge,
-	tone,
-	text,
-}: {
-	badge?: string;
-	tone?: Tone;
-	text: string;
-}) => (
-	<span className="perm-row-value">
-		{badge !== undefined && tone !== undefined ? (
-			<Tag label={badge} tone={tone} />
-		) : null}
-		<span>{text}</span>
-	</span>
-);
+export function RowValue({ tone, text }: { tone?: Tone; text: string }) {
+	return (
+		<span className="perm-row-value">
+			{tone && <Tag tone={tone} />}
+			<span>{text}</span>
+		</span>
+	);
+}
+
+interface RowProps {
+	name: string;
+	title: string;
+	open: boolean;
+	onToggle: () => void;
+}
 
 export const FlagRow = ({
 	name,
@@ -38,12 +40,8 @@ export const FlagRow = ({
 	open,
 	onToggle,
 	children,
-}: {
-	name: string;
-	title: string;
+}: RowProps & {
 	value: ReactNode;
-	open: boolean;
-	onToggle: () => void;
 	children: ReactNode;
 }) => (
 	<>
@@ -62,35 +60,70 @@ export const FlagRow = ({
 	</>
 );
 
-export const Options = ({
-	legend,
-	name,
+export function ChoiceRow<Value extends string>({
 	options,
 	value,
 	onChange,
-}: {
-	legend: string;
-	name: string;
-	options: readonly Choice[];
-	value: string;
-	onChange: (value: string) => void;
-}) => (
-	<fieldset className="perm-options">
-		<legend className="sr-only">{legend}</legend>
-		{options.map((option) => (
-			<label key={option.value} className="perm-option" data-tone={option.tone}>
-				<input
-					type="radio"
-					name={name}
-					value={option.value}
-					checked={value === option.value}
-					onChange={() => onChange(option.value)}
-				/>
-				<span>{option.label}</span>
-				{option.badge !== undefined && option.tone !== undefined ? (
-					<Tag label={option.badge} tone={option.tone} />
-				) : null}
-			</label>
-		))}
-	</fieldset>
-);
+	...row
+}: RowProps & {
+	options: Choices<Value>;
+	value: Value;
+	onChange: (value: Value) => void;
+}) {
+	const name = useId();
+	const selected = options.find((option) => option.value === value);
+	return (
+		<FlagRow {...row} value={<RowValue text={value} tone={selected?.tone} />}>
+			<fieldset className="perm-options">
+				<legend className="sr-only">{row.name}</legend>
+				{options.map((option) => (
+					<label
+						key={option.value}
+						className="perm-option"
+						data-tone={option.tone}
+					>
+						<input
+							type="radio"
+							name={name}
+							value={option.value}
+							checked={value === option.value}
+							onChange={() => onChange(option.value)}
+						/>
+						<span>{option.label ?? option.value}</span>
+						{option.tone && <Tag tone={option.tone} />}
+					</label>
+				))}
+			</fieldset>
+		</FlagRow>
+	);
+}
+
+export function ToggleRow({
+	checked,
+	onChange,
+	...row
+}: RowProps & {
+	checked: boolean;
+	onChange: (checked: boolean) => void;
+}) {
+	const tone = checked ? "danger" : undefined;
+	const text = checked ? "传入" : "不传";
+	return (
+		<FlagRow {...row} value={<RowValue text={text} tone={tone} />}>
+			<fieldset className="perm-options">
+				<legend className="sr-only">{row.name}</legend>
+				<label className="perm-option" data-tone={tone}>
+					<input
+						type="checkbox"
+						checked={checked}
+						onChange={(e) => onChange(e.target.checked)}
+					/>
+					<span>
+						{text} {row.name}
+					</span>
+					{checked && <Tag tone="danger" />}
+				</label>
+			</fieldset>
+		</FlagRow>
+	);
+}

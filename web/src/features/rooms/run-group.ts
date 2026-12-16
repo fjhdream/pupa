@@ -54,30 +54,15 @@ const groupWindowMs = 5 * 60_000;
 export const latestStepCount = 3;
 
 export const runState = (status: RunStatus): RunState => {
-	switch (status.kind) {
-		case "finished":
-			return status.outcome.kind;
-		case "running":
-			return status.resumedAt === undefined ? "running" : "resumed";
-		case "queued":
-		case "waiting":
-		case "recovering":
-			return status.kind;
-		default: {
-			const _exhaustive: never = status;
-			return _exhaustive;
-		}
+	if (status.kind === "finished") return status.outcome.kind;
+	if (status.kind === "running" && status.resumedAt !== undefined) {
+		return "resumed";
 	}
+	return status.kind;
 };
 
 export const groupIsActive = (runs: readonly Run[]): boolean =>
-	runs.some(
-		(run) =>
-			run.status.kind === "running" ||
-			run.status.kind === "queued" ||
-			run.status.kind === "waiting" ||
-			run.status.kind === "recovering",
-	);
+	runs.some((run) => run.status.kind !== "finished");
 
 /** Another run of the same ask is still going, or already succeeded, so this one must not be queued again. */
 export const followUpRun = (runs: readonly Run[], run: Run) =>
@@ -131,38 +116,24 @@ function currentAttempts(runs: readonly Run[]) {
 	return [...current.values()];
 }
 
+const statePriority = [
+	"running",
+	"recovering",
+	"waiting",
+	"queued",
+	"failed",
+	"succeeded",
+] as const;
+
 export const groupAppearance = (
 	runs: readonly Run[],
 ): { state: RunState; icon: RunState } => {
-	const states = currentAttempts(runs).map((run) => runState(run.status));
-	if (
-		states.some(
-			(state) =>
-				state === "running" ||
-				state === "resumed" ||
-				state === "recovering" ||
-				state === "waiting" ||
-				state === "queued",
-		)
-	) {
-		const icon = states.some(
-			(state) => state === "running" || state === "resumed",
-		)
-			? "running"
-			: states.some((state) => state === "recovering")
-				? "recovering"
-				: states.some((state) => state === "waiting")
-					? "waiting"
-					: "queued";
-		return { state: icon, icon };
-	}
-	if (states.some((state) => state === "failed")) {
-		return { state: "failed", icon: "failed" };
-	}
-	if (states.some((state) => state === "succeeded")) {
-		return { state: "succeeded", icon: "succeeded" };
-	}
-	return { state: "cancelled", icon: "cancelled" };
+	const states = currentAttempts(runs).map(({ status }) =>
+		status.kind === "finished" ? status.outcome.kind : status.kind,
+	);
+	const state =
+		statePriority.find((value) => states.includes(value)) ?? "cancelled";
+	return { state, icon: state };
 };
 
 // The title and accessible summary share counts without retaining paired views.

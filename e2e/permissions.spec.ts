@@ -167,6 +167,19 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(
 		permissions.getByRole("button", { name: /沙箱范围/ }),
 	).toContainText("workspace-write");
+	await permissions.getByRole("button", { name: /沙箱范围/ }).click();
+	const readOnly = permissions.getByRole("radio", { name: "read-only" });
+	await readOnly.check();
+	await dialog.getByRole("radio", { name: "Grok CLI", exact: true }).check();
+	await expect(
+		permissions.getByRole("button", { name: /是否启用沙箱/ }),
+	).toHaveAttribute("aria-expanded", "false");
+	await permissions.getByRole("button", { name: /跳过确认/ }).click();
+	await permissions.getByRole("checkbox", { name: /--force/ }).check();
+	await expect(risk).not.toBeChecked();
+	await dialog.getByRole("radio", { name: "Codex", exact: true }).check();
+	await expect(readOnly).toBeChecked();
+	await expect(risk).toHaveCount(0);
 	await dialog.getByRole("radio", { name: "Claude Code", exact: true }).check();
 	await expect(
 		permissions.getByRole("button", { name: /权限模式/ }),
