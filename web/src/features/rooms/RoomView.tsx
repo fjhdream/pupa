@@ -1,10 +1,11 @@
-import type { ArtifactId } from "@pupa/contract/ids.ts";
+import type { ArtifactId, EditionId } from "@pupa/contract/ids.ts";
 import type { MessageImage } from "@pupa/contract/images.ts";
 import { type Caller, may } from "@pupa/contract/orgs.ts";
 import {
 	humanOf,
 	invitePermission,
 	latestArtifacts,
+	latestEdition,
 	type RoomArtifactRecord,
 } from "@pupa/contract/room.ts";
 import type { Delivery, User } from "@pupa/contract/web-api.ts";
@@ -17,13 +18,21 @@ import {
 	useState,
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { DiscussionIcon, MenuIcon, Spinner } from "../../icons.tsx";
+import {
+	DiscussionIcon,
+	MenuIcon,
+	Spinner,
+	VersionsIcon,
+} from "../../icons.tsx";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
-import { type Review, reviewLabels, reviewOf } from "../../review.ts";
+import { formatReviewLabel, type Review, reviewOf } from "../../review.ts";
+import {
+	ArtifactPanel,
+	ArtifactProof,
+	DeliveryColophon,
+} from "../deliverables/index.ts";
 import { AddAgentDialog } from "../machines/index.ts";
-import { ArtifactPanel } from "./ArtifactPanel.tsx";
-import { ArtifactProof } from "./ArtifactProof.tsx";
 import { Composer } from "./Composer.tsx";
 import { ContextCard } from "./ContextCard.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
@@ -34,6 +43,14 @@ import { useRoomFeed } from "./room-feed.ts";
 import { Timeline } from "./Timeline.tsx";
 
 type RoomDialog = "none" | "add-agent" | "invite";
+
+type ProofPane =
+	| { kind: "colophon"; editionId?: EditionId }
+	| {
+			kind: "artifact";
+			artifactId: ArtifactId;
+			returnToColophon?: { editionId?: EditionId };
+	  };
 
 const actionStart = reconnectingBanner.indexOf("，") + 1;
 
@@ -122,7 +139,7 @@ export const RoomView = ({
 	const [panel, setPanel] = useState<"discussion" | "files" | "agreement">(
 		"discussion",
 	);
-	const [previewId, setPreviewId] = useState<ArtifactId | null>(null);
+	const [proofPane, setProofPane] = useState<ProofPane | null>(null);
 	const [unavailable, setUnavailable] = useState<ReadonlySet<ArtifactId>>(
 		() => new Set(),
 	);
@@ -138,14 +155,47 @@ export const RoomView = ({
 			return next;
 		});
 	}, []);
+	const previewId =
+		proofPane?.kind === "artifact" ? proofPane.artifactId : null;
+	const selectedEditionId =
+		proofPane?.kind === "colophon" ? (proofPane.editionId ?? null) : null;
 	const preview =
 		previewId === null ? undefined : state.artifacts.get(previewId);
 	const selectProof = (artifact: RoomArtifactRecord) => {
 		if (rail.open) rail.toggle();
-		setPreviewId(artifact.id);
+		setProofPane((current) => ({
+			kind: "artifact",
+			artifactId: artifact.id,
+			...(current?.kind === "artifact" && current.returnToColophon !== undefined
+				? { returnToColophon: current.returnToColophon }
+				: {}),
+		}));
 	};
 	const latest = latestArtifacts(state);
-	const review = reviewOf(latest, state.acceptedArtifacts);
+	const review = reviewOf(state);
+	const currentEdition = latestEdition(state);
+	const statusText = formatReviewLabel(review, currentEdition?.number);
+	function openColophon(editionId?: EditionId) {
+		if (rail.open) {
+			rail.toggle();
+		}
+		if (editionId !== undefined) {
+			setProofPane({ kind: "colophon", editionId });
+			return;
+		}
+		if (review === "final" && currentEdition !== undefined) {
+			setProofPane({ kind: "colophon", editionId: currentEdition.id });
+			return;
+		}
+		setProofPane({ kind: "colophon" });
+	}
+	function toggleColophon() {
+		if (proofPane?.kind === "colophon") {
+			setProofPane(null);
+			return;
+		}
+		openColophon();
+	}
 	const loaded = state.lastSeq > 0;
 	useEffect(() => {
 		if (loaded) onReview(delivery.id, review);
@@ -198,7 +248,7 @@ export const RoomView = ({
 									role="status"
 								>
 									<span aria-hidden="true" className="review-dot" />
-									{reviewLabels[review]}
+									{statusText}
 								</span>
 							)}
 						</div>
@@ -218,7 +268,7 @@ export const RoomView = ({
 							open={showRail}
 							railId={rail.railId}
 							onToggle={() => {
-								setPreviewId(null);
+								setProofPane(null);
 								rail.toggle();
 							}}
 						/>
@@ -296,6 +346,18 @@ export const RoomView = ({
 										setPanel(value ? "agreement" : "discussion")
 									}
 								/>
+								<button
+									type="button"
+									className="colophon-toggle"
+									aria-label="交付印本"
+									aria-expanded={proofPane?.kind === "colophon"}
+									onClick={toggleColophon}
+								>
+									<VersionsIcon />
+									<span>
+										<span className="colophon-toggle-prefix">交付</span>印本
+									</span>
+								</button>
 								{briefReconnect && (
 									<div
 										className="banner banner-brief"
@@ -317,10 +379,12 @@ export const RoomView = ({
 						<HistoryPages value={pages}>
 							<Timeline
 								previewId={previewId}
+								selectedEditionId={selectedEditionId}
 								delivery={delivery}
 								state={state}
 								memberById={memberById}
 								onPreview={selectProof}
+								onOpenEdition={openColophon}
 								followSignal={followSignal}
 								blocked={blocked}
 								onCiteAttachment={citeAttachment}
@@ -337,16 +401,51 @@ export const RoomView = ({
 							onSent={() => setFollowSignal((count) => count + 1)}
 						/>
 					</div>
-					{preview && (
+					{proofPane?.kind === "artifact" && preview && (
 						<ArtifactProof
 							deliveryId={delivery.id}
 							state={state}
 							artifact={preview}
 							memberById={memberById}
 							canAccept={self !== undefined}
+							latestCount={latest.length}
+							review={review}
 							onSelect={selectProof}
 							onPreviewResult={onPreviewResult}
-							onClose={() => setPreviewId(null)}
+							onOpenColophon={() => openColophon()}
+							onReturnToColophon={
+								proofPane.returnToColophon !== undefined
+									? () => openColophon(proofPane.returnToColophon?.editionId)
+									: undefined
+							}
+							onClose={() => setProofPane(null)}
+							modal={!rail.wide}
+						/>
+					)}
+					{proofPane?.kind === "colophon" && (
+						<DeliveryColophon
+							delivery={delivery}
+							state={state}
+							memberById={memberById}
+							canAccept={self !== undefined}
+							editionId={proofPane.editionId}
+							onSelectEdition={(editionId) =>
+								setProofPane({
+									kind: "colophon",
+									...(editionId === undefined ? {} : { editionId }),
+								})
+							}
+							onOpenArtifact={(artifact) => {
+								if (rail.open) {
+									rail.toggle();
+								}
+								setProofPane({
+									kind: "artifact",
+									artifactId: artifact.id,
+									returnToColophon: { editionId: proofPane.editionId },
+								});
+							}}
+							onClose={() => setProofPane(null)}
 							modal={!rail.wide}
 						/>
 					)}

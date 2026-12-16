@@ -596,3 +596,164 @@ test("api.uploadImage records direct_put stage and x-amz-request-id on S3 503 fa
 	assert.ok(putEvent !== undefined);
 	assert.equal(putEvent.fields.amzRequestId, "AMZREQ998877");
 });
+
+test("deliverable, review-request, edition, and reopen endpoints match v3.1 web contract", async (t) => {
+	const deliveryId = newId.delivery();
+	const artifactId = newId.artifact();
+	const editionId = newId.edition();
+	const memberId = newId.member();
+	const observed: Record<string, unknown> = {};
+
+	const server = createServer(async (req, res) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of req) {
+			chunks.push(chunk as Buffer);
+		}
+		const body = Buffer.concat(chunks);
+		const path = req.url ?? "";
+
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/deliverables`
+		) {
+			observed.deliverableBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(201, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					artifact: {
+						id: artifactId,
+						lineageKey: "code/pr-418",
+						name: "PR #418",
+						version: 1,
+						parentArtifactId: null,
+						source: {
+							kind: "code-ref",
+							provider: "github",
+							repo: "org/pupa",
+							ref: "fix/lease",
+							prNumber: 418,
+							url: "https://github.com/org/pupa/pull/418",
+						},
+						createdBy: memberId,
+						runId: null,
+						workspaceId: null,
+					},
+				}),
+			);
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/review-request`
+		) {
+			observed.reviewRequestBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ status: "review" }));
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/editions`
+		) {
+			observed.finalizeBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(201, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					edition: {
+						id: editionId,
+						number: 1,
+						summary: "完成首版交付",
+						artifactIds: [artifactId],
+						basedOnEditionId: null,
+						finalizedBy: memberId,
+						finalizedAt: "2026-01-01T00:00:10.000Z",
+						seq: 10,
+					},
+				}),
+			);
+			return;
+		}
+		if (
+			req.method === "POST" &&
+			path === `/api/deliveries/${deliveryId}/reopen`
+		) {
+			observed.reopenBody = JSON.parse(body.toString("utf8"));
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ status: "review" }));
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (input, init) => {
+		const target =
+			typeof input === "string" && input.startsWith("/")
+				? `${baseUrl}${input}`
+				: input;
+		return realFetch(target, init);
+	};
+	t.after(async () => {
+		globalThis.fetch = realFetch;
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+
+	const created = await api.createDeliverable(deliveryId, {
+		lineageKey: "code/pr-418",
+		name: "PR #418",
+		source: {
+			kind: "code-ref",
+			provider: "github",
+			repo: "org/pupa",
+			ref: "fix/lease",
+			prNumber: 418,
+			url: "https://github.com/org/pupa/pull/418",
+		},
+	});
+	assert.equal(created.ok, true);
+	if (created.ok) {
+		assert.equal(created.value.artifact.id, artifactId);
+	}
+
+	const reviewReq = await api.requestReview(deliveryId, {
+		summary: "请核对 PR #418",
+	});
+	assert.equal(reviewReq.ok, true);
+	assert.deepEqual(observed.reviewRequestBody, { summary: "请核对 PR #418" });
+
+	const finalized = await api.finalizeEdition(deliveryId, {
+		summary: "完成首版交付",
+		artifactIds: [artifactId],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [artifactId],
+	});
+	assert.equal(finalized.ok, true);
+	if (finalized.ok) {
+		assert.equal(finalized.value.edition.id, editionId);
+		assert.equal(finalized.value.edition.number, 1);
+	}
+	assert.deepEqual(observed.finalizeBody, {
+		summary: "完成首版交付",
+		artifactIds: [artifactId],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [artifactId],
+	});
+
+	const reopened = await api.reopenDelivery(deliveryId, {
+		fromEditionId: editionId,
+		reason: "补充性能验证",
+	});
+	assert.equal(reopened.ok, true);
+	assert.deepEqual(observed.reopenBody, {
+		fromEditionId: editionId,
+		reason: "补充性能验证",
+	});
+
+	assert.equal(
+		errorText({ kind: "api", code: "stale_edition", message: "raw" }),
+		"交付物或定稿版次已变更，请核对最新印本后重新确认。",
+	);
+});

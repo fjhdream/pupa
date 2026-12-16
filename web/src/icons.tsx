@@ -77,6 +77,8 @@ export const ImageIcon = icon("image", "base", "draw", "sun");
 export const UploadIcon = icon("upload", "base", "up");
 export const FolderIcon = icon("project-folder", "folder", "draw");
 export const LayersIcon = icon("layers");
+export const LinkIcon = icon("link");
+export const ExternalLinkIcon = icon("external-link", "base", "arrow");
 
 export const NewDeliveryIcon = icon("new-delivery", "base", "badge");
 export const DraftIcon = icon("draft", "base", "draw", "next");

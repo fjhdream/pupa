@@ -3,6 +3,7 @@ import {
 	ApiError,
 	type ApiErrorCode,
 	staleAcceptanceMessage,
+	staleEditionMessage,
 } from "@pupa/contract/errors.ts";
 import {
 	type ArtifactId,
@@ -712,6 +713,22 @@ export const api = {
 			params: { id, artifactId },
 			body,
 		}),
+	createDeliverable: (
+		id: DeliveryId,
+		body: BodyOf<typeof webApi.createDeliverable>,
+	) => call(webApi.createDeliverable, { params: { id }, body }),
+	requestReview: (
+		id: DeliveryId,
+		body: BodyOf<typeof webApi.requestReview> = {},
+	) => call(webApi.requestReview, { params: { id }, body }),
+	finalizeEdition: (
+		id: DeliveryId,
+		body: BodyOf<typeof webApi.finalizeEdition>,
+	) => call(webApi.finalizeEdition, { params: { id }, body }),
+	reopenDelivery: (
+		id: DeliveryId,
+		body: BodyOf<typeof webApi.reopenDelivery>,
+	) => call(webApi.reopenDelivery, { params: { id }, body }),
 	updateWorkspacePolicy: (
 		id: DeliveryId,
 		workspaceId: WorkspaceId,
@@ -782,6 +799,7 @@ const apiErrorText = {
 	forbidden_origin:
 		"Pupa 不接受来自这个网址的请求。请用服务器配置的地址打开它。",
 	stale_acceptance: staleAcceptanceMessage,
+	stale_edition: staleEditionMessage,
 	stale_context:
 		"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。",
 	internal: "Pupa 服务出错了，请稍后重试。",

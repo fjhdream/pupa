@@ -3,16 +3,10 @@ import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import { imagesOf, type MessageImage } from "@pupa/contract/images.ts";
 import { memo } from "react";
 import { Avatar } from "../../Avatar.tsx";
-import { clockTime, fullTimestamp } from "../../format.ts";
+import { Time } from "../../Time.tsx";
 import { MessageImages } from "../attachments/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { useMessage } from "./message-pages.ts";
-
-export const Time = ({ at }: { at: string }) => (
-	<time className="time" dateTime={at} title={fullTimestamp(at)}>
-		{clockTime(at)}
-	</time>
-);
 
 export const MessageRow = memo(
 	({
