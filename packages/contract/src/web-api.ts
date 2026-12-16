@@ -7,6 +7,7 @@ import {
 	ClaudeModel,
 	CodexModel,
 	CursorModel,
+	EditionSnapshot,
 	EventEnvelope,
 	Handle,
 	Message,
@@ -19,6 +20,7 @@ import {
 	ArtifactId,
 	ClientMessageId,
 	DeliveryId,
+	EditionId,
 	ImageId,
 	MachineId,
 	MachineToken,
@@ -59,6 +61,7 @@ import {
 	ArtifactName,
 	MachineMount,
 	MessageSyncOverride,
+	NonFileArtifactSource,
 	RoomArtifact,
 	SyncDirection,
 	SyncMode,
@@ -147,6 +150,7 @@ export const Delivery = z.object({
 	// Every delivery belongs to one org.
 	orgId: OrgId.optional(),
 	reviewStatus: z.enum(["working", "review", "final"]).optional(),
+	latestEditionNumber: z.number().int().nonnegative().optional(),
 });
 export type Delivery = z.infer<typeof Delivery>;
 
@@ -366,6 +370,52 @@ export const AcceptedArtifactResponse = z.object({
 	strategy: AcceptanceStrategy,
 });
 export type AcceptedArtifactResponse = z.infer<typeof AcceptedArtifactResponse>;
+
+export const CreateDeliverableRequest = z.object({
+	lineageKey: ArtifactName.optional(),
+	name: ArtifactName,
+	source: NonFileArtifactSource,
+	summary: z.string().trim().max(400).optional(),
+});
+export type CreateDeliverableRequest = z.infer<typeof CreateDeliverableRequest>;
+
+export const RequestReviewRequest = z.object({
+	summary: z.string().trim().max(400).optional(),
+});
+export type RequestReviewRequest = z.infer<typeof RequestReviewRequest>;
+
+export const ReviewRequestedResponse = z.object({
+	status: z.literal("review"),
+});
+export type ReviewRequestedResponse = z.infer<typeof ReviewRequestedResponse>;
+
+export const FinalizeEditionRequest = z.object({
+	summary: z.string().trim().max(400),
+	artifactIds: z.array(ArtifactId).max(64),
+	expectedEditionNumber: z.number().int().nonnegative(),
+	expectedLatestArtifactIds: z.array(ArtifactId).max(128).optional(),
+});
+export type FinalizeEditionRequest = z.infer<typeof FinalizeEditionRequest>;
+
+export const EditionResponse = z.object({
+	edition: EditionSnapshot.extend({
+		finalizedBy: MemberId,
+		finalizedAt: z.iso.datetime(),
+		seq: z.number().int().positive(),
+	}),
+});
+export type EditionResponse = z.infer<typeof EditionResponse>;
+
+export const ReopenDeliveryRequest = z.object({
+	fromEditionId: EditionId,
+	reason: z.string().trim().max(400).optional(),
+});
+export type ReopenDeliveryRequest = z.infer<typeof ReopenDeliveryRequest>;
+
+export const ReopenDeliveryResponse = z.object({
+	status: z.literal("review"),
+});
+export type ReopenDeliveryResponse = z.infer<typeof ReopenDeliveryResponse>;
 
 export const UpdateWorkspacePolicyRequest = z.object({
 	syncMode: SyncMode,
@@ -777,6 +827,38 @@ export const webApi = {
 		body: AcceptArtifactRequest,
 		reply: AcceptedArtifactResponse,
 	}),
+	createDeliverable: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/deliverables",
+		access: "session",
+		params: inDelivery,
+		body: CreateDeliverableRequest,
+		reply: UploadedArtifact,
+	}),
+	requestReview: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/review-request",
+		access: "session",
+		params: inDelivery,
+		body: RequestReviewRequest,
+		reply: ReviewRequestedResponse,
+	}),
+	finalizeEdition: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/editions",
+		access: "session",
+		params: inDelivery,
+		body: FinalizeEditionRequest,
+		reply: EditionResponse,
+	}),
+	reopenDelivery: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/reopen",
+		access: "session",
+		params: inDelivery,
+		body: ReopenDeliveryRequest,
+		reply: ReopenDeliveryResponse,
+	}),
 	updateWorkspacePolicy: route({
 		method: "POST",
 		pattern: "/api/deliveries/:id/workspaces/:workspaceId/policy",
@@ -989,6 +1071,11 @@ export const paths = {
 		pathOf(webApi.downloadArtifact, { id, artifactId }),
 	acceptArtifact: (id: DeliveryId, artifactId: ArtifactId) =>
 		pathOf(webApi.acceptArtifact, { id, artifactId }),
+	createDeliverable: (id: DeliveryId) =>
+		pathOf(webApi.createDeliverable, { id }),
+	requestReview: (id: DeliveryId) => pathOf(webApi.requestReview, { id }),
+	finalizeEdition: (id: DeliveryId) => pathOf(webApi.finalizeEdition, { id }),
+	reopenDelivery: (id: DeliveryId) => pathOf(webApi.reopenDelivery, { id }),
 	updateWorkspacePolicy: (id: DeliveryId, workspaceId: WorkspaceId) =>
 		pathOf(webApi.updateWorkspacePolicy, { id, workspaceId }),
 	syncWorkspace: (id: DeliveryId, workspaceId: WorkspaceId) =>

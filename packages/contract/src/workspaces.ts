@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ArtifactId, MemberId, RunId, WorkspaceId } from "./ids.ts";
+import { ArtifactId, MemberId, MessageId, RunId, WorkspaceId } from "./ids.ts";
 
 export const artifactLimits = {
 	maxBytes: 100 * 1024 * 1024,
@@ -104,18 +104,96 @@ export const artifactNameFromHeader = (header: string | undefined): string => {
 	}
 };
 
-// Extensible discriminated union: "file" covers text, PPT, Word, PDF, audio,
-// video, images, and code patches. Future capability-tiered workflows (4.4 C)
-// can add a "git-ref" variant without breaking stored events or ObjectStore.
+export const HttpUrl = z
+	.string()
+	.trim()
+	.max(500)
+	.pipe(z.url())
+	.refine((raw) => /^https?:\/\//i.test(raw), "only http(s) URLs allowed");
+export type HttpUrl = z.infer<typeof HttpUrl>;
+
+const fileArtifactSource = z.object({
+	kind: z.literal("file"),
+	mediaType: z.string().trim().min(1).max(160),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	sha256: Sha256,
+});
+
+const codeRefArtifactSource = z.object({
+	kind: z.literal("code-ref"),
+	provider: z.enum(["github", "gitlab", "git"]),
+	repo: z.string().trim().min(1).max(160),
+	ref: z.string().trim().min(1).max(120),
+	commitSha: z
+		.string()
+		.regex(/^[0-9a-f]{7,40}$/)
+		.optional(),
+	prNumber: z.number().int().positive().optional(),
+	url: HttpUrl.optional(),
+	diffStat: z
+		.object({
+			files: z.number().int().nonnegative(),
+			additions: z.number().int().nonnegative(),
+			deletions: z.number().int().nonnegative(),
+		})
+		.optional(),
+	excerpt: z.string().max(2000).optional(),
+});
+
+const checkArtifactSource = z.object({
+	kind: z.literal("check"),
+	command: z.string().trim().min(1).max(240),
+	status: z.enum(["passed", "failed"]),
+	summary: z.string().trim().min(1).max(400),
+	excerpt: z.string().max(2000).optional(),
+});
+
+const linkArtifactSource = z.object({
+	kind: z.literal("link"),
+	url: HttpUrl,
+	category: z
+		.enum(["deploy", "design", "doc", "issue", "release", "other"])
+		.default("other"),
+});
+
+const decisionArtifactSource = z.object({
+	kind: z.literal("decision"),
+	statement: z.string().trim().min(1).max(1200),
+	sourceMessageId: MessageId.optional(),
+});
+
+export const NonFileArtifactSource = z.discriminatedUnion("kind", [
+	codeRefArtifactSource,
+	checkArtifactSource,
+	linkArtifactSource,
+	decisionArtifactSource,
+]);
+export type NonFileArtifactSource = z.infer<typeof NonFileArtifactSource>;
+
 export const ArtifactSource = z.discriminatedUnion("kind", [
-	z.object({
-		kind: z.literal("file"),
-		mediaType: z.string().trim().min(1).max(160),
-		bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
-		sha256: Sha256,
-	}),
+	fileArtifactSource,
+	codeRefArtifactSource,
+	checkArtifactSource,
+	linkArtifactSource,
+	decisionArtifactSource,
 ]);
 export type ArtifactSource = z.infer<typeof ArtifactSource>;
+
+export const DeliverableDirective = z.object({
+	deliverables: z
+		.array(
+			z.object({
+				lineageKey: ArtifactName,
+				name: ArtifactName,
+				source: NonFileArtifactSource,
+				summary: z.string().trim().max(400).optional(),
+			}),
+		)
+		.max(8)
+		.default([]),
+	requestReview: z.boolean().optional(),
+});
+export type DeliverableDirective = z.infer<typeof DeliverableDirective>;
 
 export const RoomArtifact = z.object({
 	id: ArtifactId,

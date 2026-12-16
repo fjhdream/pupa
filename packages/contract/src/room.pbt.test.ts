@@ -13,6 +13,7 @@ import {
 import {
 	ArtifactId,
 	DeliveryId,
+	EditionId,
 	ImageId,
 	MachineId,
 	MemberId,
@@ -24,8 +25,12 @@ import {
 import { pbtOptions } from "./pbt.ts";
 import { defaultClaudePermissions } from "./permissions.ts";
 import {
+	editionContributors,
+	effectiveReviewStatus,
 	emptyRoom,
 	latestArtifacts,
+	latestEdition,
+	orderedEditions,
 	type RoomState,
 	reduceRoom,
 	resumeNote,
@@ -34,6 +39,7 @@ import {
 } from "./room.ts";
 import {
 	ArtifactName,
+	type ArtifactSource,
 	MountName,
 	Sha256,
 	type SyncMode,
@@ -51,6 +57,7 @@ const idOf = {
 	mch: (n: number) => MachineId.parse(`mch_${pad(n)}`),
 	wsp: (n: number) => WorkspaceId.parse(`wsp_${pad(n)}`),
 	art: (n: number) => ArtifactId.parse(`art_${pad(n)}`),
+	edn: (n: number) => EditionId.parse(`edn_${pad(n)}`),
 	img: (n: number) => ImageId.parse(`img_${pad(n)}`),
 };
 const sha256Of = (n: number) =>
@@ -78,6 +85,9 @@ const roundTripSnapshot = (s: RoomState): RoomState => {
 			artifacts: [...s.artifacts.entries()],
 			acceptedArtifacts: [...s.acceptedArtifacts.entries()],
 			workspaces: [...s.workspaces.entries()],
+			editions: [...s.editions.entries()],
+			deliveryReview: s.deliveryReview,
+			hasEditionLifecycle: s.hasEditionLifecycle,
 		}),
 	);
 	return {
@@ -89,6 +99,9 @@ const roundTripSnapshot = (s: RoomState): RoomState => {
 		artifacts: new Map(p.artifacts),
 		acceptedArtifacts: new Map(p.acceptedArtifacts),
 		workspaces: new Map(p.workspaces),
+		editions: new Map(p.editions),
+		deliveryReview: p.deliveryReview,
+		hasEditionLifecycle: p.hasEditionLifecycle,
 	};
 };
 
@@ -289,10 +302,50 @@ const lineageAt = (li: number) => {
 	assert.ok(lineage !== undefined);
 	return lineage;
 };
+function artifactSourceOf(idx: number, kindIdx: number): ArtifactSource {
+	switch (kindIdx) {
+		case 1:
+			return {
+				kind: "code-ref",
+				provider: "github",
+				repo: "org/pupa",
+				ref: `branch-${idx}`,
+				prNumber: idx,
+				url: `https://github.com/org/pupa/pull/${idx}`,
+			};
+		case 2:
+			return {
+				kind: "check",
+				command: "pnpm test",
+				status: idx % 2 === 0 ? "passed" : "failed",
+				summary: `check-${idx}`,
+			};
+		case 3:
+			return {
+				kind: "link",
+				url: `https://staging.example.com/${idx}`,
+				category: "deploy",
+			};
+		case 4:
+			return {
+				kind: "decision",
+				statement: `decision-${idx}`,
+			};
+		default:
+			return {
+				kind: "file",
+				mediaType: "text/markdown",
+				bytes: 42,
+				sha256: sha256Of(idx),
+			};
+	}
+}
+
 const artifactPublishedOf = (
 	idx: number,
 	li: number,
 	version: number,
+	kindIdx = 0,
 ): EventBody => ({
 	kind: "artifact.published",
 	artifact: {
@@ -301,12 +354,7 @@ const artifactPublishedOf = (
 		name: lineageAt(li),
 		version,
 		parentArtifactId: null,
-		source: {
-			kind: "file",
-			mediaType: "text/markdown",
-			bytes: 42,
-			sha256: sha256Of(idx),
-		},
+		source: artifactSourceOf(idx, kindIdx),
 		createdBy: owner.id,
 		runId: null,
 		workspaceId: null,
@@ -414,8 +462,8 @@ const eventBodyArb: fc.Arbitrary<EventBody> = fc.oneof(
 			}),
 		),
 	fc
-		.tuple(int(1, 15), int(0, lineages.length - 1), int(1, 6))
-		.map(([i, l, v]) => artifactPublishedOf(i, l, v)),
+		.tuple(int(1, 15), int(0, lineages.length - 1), int(1, 6), int(0, 4))
+		.map(([i, l, v, k]) => artifactPublishedOf(i, l, v, k)),
 	fc
 		.tuple(
 			int(1, 15),
@@ -433,6 +481,42 @@ const eventBodyArb: fc.Arbitrary<EventBody> = fc.oneof(
 			opt(fc.constantFrom(null, isoAt(500))),
 		)
 		.map(([ws, b, m, r, t]) => workspaceUpdatedOf(ws, b, m, r, t)),
+	opt(textArb).map(
+		(summary): EventBody => ({
+			kind: "delivery.review_requested",
+			requestedBy: owner.id,
+			...(summary === undefined ? {} : { summary }),
+		}),
+	),
+	fc
+		.tuple(
+			int(1, 8),
+			textArb,
+			fc.array(int(1, 15), { maxLength: 3 }),
+			strategyChoice,
+		)
+		.map(
+			([edIdx, summary, artIdxs, strategy]): EventBody => ({
+				kind: "edition.finalized",
+				edition: {
+					id: idOf.edn(edIdx),
+					number: edIdx,
+					summary,
+					artifactIds: [...new Set(artIdxs)].map(idOf.art),
+					basedOnEditionId: null,
+				},
+				finalizedBy: owner.id,
+				strategy,
+			}),
+		),
+	fc.tuple(int(1, 8), opt(textArb)).map(
+		([edIdx, reason]): EventBody => ({
+			kind: "delivery.reopened",
+			reopenedBy: owner.id,
+			fromEditionId: idOf.edn(edIdx),
+			...(reason === undefined ? {} : { reason }),
+		}),
+	),
 );
 
 const runKinds = new Set([
@@ -449,6 +533,8 @@ const buildValidTimeline = (
 	const bodies: EventBody[] = [{ kind: "member.joined", member: owner }];
 	const joined = new Set<string>([owner.id]);
 	const queued = new Set<string>();
+	let editionCount = 0;
+	let lastEditionId: EditionId | null = null;
 	for (const body of rawBodies) {
 		if (body.kind === "member.joined") {
 			if (joined.has(body.member.id)) continue;
@@ -461,6 +547,29 @@ const buildValidTimeline = (
 			"runId" in body &&
 			!queued.has(body.runId)
 		) {
+			continue;
+		} else if (body.kind === "edition.finalized") {
+			editionCount += 1;
+			const editionId = idOf.edn(editionCount);
+			bodies.push({
+				...body,
+				edition: {
+					...body.edition,
+					id: editionId,
+					number: editionCount,
+					basedOnEditionId: lastEditionId,
+				},
+			});
+			lastEditionId = editionId;
+			continue;
+		} else if (body.kind === "delivery.reopened") {
+			if (lastEditionId === null) {
+				continue;
+			}
+			bodies.push({
+				...body,
+				fromEditionId: lastEditionId,
+			});
 			continue;
 		}
 		bodies.push(body);
@@ -487,6 +596,25 @@ test("Property: fold associativity and snapshot hydration equivalence (fold(all)
 		resumedOf(targetRun, 4000, true),
 		{ kind: "run.finished", runId: targetRun, outcome: { kind: "cancelled" } },
 		workspaceUpdatedOf(1, undefined, "manual", 3, isoAt(99)),
+		{ kind: "delivery.review_requested", requestedBy: owner.id },
+		{
+			kind: "edition.finalized",
+			edition: {
+				id: idOf.edn(1),
+				number: 1,
+				summary: "shipped",
+				artifactIds: [],
+				basedOnEditionId: null,
+			},
+			finalizedBy: owner.id,
+			strategy: "manual",
+		},
+		{
+			kind: "delivery.reopened",
+			reopenedBy: owner.id,
+			fromEditionId: idOf.edn(1),
+			reason: "round2",
+		},
 	];
 
 	fc.assert(
@@ -721,8 +849,62 @@ test("Property: latestArtifacts, context.patched, workspaceOfMember, and runsRea
 							applied.ok ? applied.context : before.context,
 						);
 					}
+					if (
+						before.deliveryReview.kind === "final" &&
+						(event.kind === "message.posted" ||
+							event.kind === "context.patched" ||
+							event.kind === "delivery.review_requested" ||
+							runKinds.has(event.kind) ||
+							event.kind === "run.queued")
+					) {
+						assert.deepEqual(state.deliveryReview, before.deliveryReview);
+					}
 				}
 				const latest = latestArtifacts(state);
+				const expectedReview = state.hasEditionLifecycle
+					? state.deliveryReview.kind
+					: latest.length === 0
+						? "working"
+						: latest.every(
+									(item) =>
+										state.acceptedArtifacts.get(item.lineageKey)?.artifactId ===
+										item.id,
+								)
+							? "final"
+							: "review";
+				assert.equal(effectiveReviewStatus(state), expectedReview);
+				const editions = orderedEditions(state);
+				for (let i = 1; i < editions.length; i += 1) {
+					const prev = editions[i - 1];
+					const cur = editions[i];
+					assert.ok(prev !== undefined && cur !== undefined);
+					assert.ok(
+						prev.number < cur.number ||
+							(prev.number === cur.number && prev.seq <= cur.seq),
+					);
+				}
+				assert.equal(latestEdition(state), editions.at(-1));
+				const contributors = editionContributors(state);
+				assert.deepEqual(
+					contributors,
+					editionContributors(state, state.lastSeq),
+				);
+				assert.equal(
+					contributors.authoredBy.reduce((sum, entry) => sum + entry.count, 0),
+					state.artifacts.size,
+				);
+				assert.equal(
+					contributors.discussedBy.reduce((sum, entry) => sum + entry.count, 0),
+					state.items.filter((item) => item.kind === "message").length,
+				);
+				assert.equal(
+					contributors.agentRunBy.reduce((sum, entry) => sum + entry.count, 0),
+					[...state.runs.values()].filter(
+						(run) =>
+							run.status.kind === "finished" &&
+							run.status.outcome.kind === "succeeded",
+					).length,
+				);
 				const seen = new Set<string>();
 				for (let i = 0; i < latest.length; i += 1) {
 					const cur = latest[i];
