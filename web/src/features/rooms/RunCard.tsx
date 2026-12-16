@@ -19,6 +19,7 @@ import {
 	EyeIcon,
 	RefreshIcon,
 	RepeatIcon,
+	RunLogIcon,
 	Spinner,
 	StopIcon,
 } from "../../icons.tsx";
@@ -768,7 +769,11 @@ export const RunGroup = memo(
 							onClick={() => setOverride(!expanded)}
 						>
 							<span className="run-icon">
-								<StatusIcon state={appearance.icon} animate />
+								{compact ? (
+									<RunLogIcon />
+								) : (
+									<StatusIcon state={appearance.icon} animate />
+								)}
 							</span>
 							<span className="run-title">{title}</span>
 							<span className="run-chevron">

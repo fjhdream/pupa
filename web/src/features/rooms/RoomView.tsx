@@ -17,7 +17,7 @@ import {
 	useState,
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
-import { MenuIcon, Spinner } from "../../icons.tsx";
+import { DiscussionIcon, MenuIcon, Spinner } from "../../icons.tsx";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
 import { type Review, reviewLabels, reviewOf } from "../../review.ts";
@@ -273,6 +273,7 @@ export const RoomView = ({
 									aria-pressed={panel === "discussion"}
 									onClick={() => setPanel("discussion")}
 								>
+									<DiscussionIcon />
 									讨论
 								</button>
 								<ArtifactPanel
