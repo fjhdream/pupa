@@ -175,6 +175,23 @@ test("type uses approved system stacks through font tokens", () => {
 	for (const kind of ["sans", "mono", "serif"])
 		assert.ok(light.get(`--font-${kind}`), `Missing --font-${kind}`);
 });
+test("the wordmark uses the shared mask and the illustration stays in the welcome story", () => {
+	for (const file of globSync("**/*.{css,jsx,tsx}", { cwd: src })) {
+		const source = readFileSync(new URL(file, src), "utf8");
+		if (file === "styles.css") {
+			assert.match(source, /mask:\s*url\([^)]*pupa\.svg/);
+		} else {
+			assert.doesNotMatch(source, /\bpupa\.svg\b/, `${file} 请复用 BrandMark`);
+		}
+		if (file !== "Welcome.tsx" && file !== "Story.tsx") {
+			assert.doesNotMatch(
+				source,
+				/seven-and-a-half\.webp/,
+				`${file} 七张半插画仅限欢迎页和故事页`,
+			);
+		}
+	}
+});
 test("keyboard focus has a visible treatment", () => assert.ok(focus));
 test("reduced motion disables nonessential effects", () =>
 	assert.ok(reducedMotion));

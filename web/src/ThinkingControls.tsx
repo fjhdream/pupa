@@ -53,7 +53,7 @@ const Row = ({
 			aria-expanded={open}
 			onClick={onToggle}
 		>
-			<span className="perm-row-name thinking-name">{name}</span>
+			<span className="perm-row-name">{name}</span>
 			<Value kind={value.kind} text={value.text} />
 			<ArrowDownIcon />
 		</button>

@@ -25,7 +25,7 @@ const signIn = async (page: Page, email: string, password: string) => {
 
 const refused = (page: Page) =>
 	expect(
-		page.getByRole("region", { name: "登录 Pupa" }).getByRole("alert"),
+		page.getByRole("region", { name: "登录" }).getByRole("alert"),
 	).toHaveText("邮箱或密码不对。");
 
 const boxOf = async (locator: ReturnType<Page["locator"]>) => {
@@ -201,9 +201,7 @@ test("an administrator resets a member's password, the member signs in with it a
 	await expect(users).not.toContainText(temporary);
 
 	await ben.page.reload();
-	await expect(
-		ben.page.getByRole("region", { name: "登录 Pupa" }),
-	).toBeVisible();
+	await expect(ben.page.getByRole("region", { name: "登录" })).toBeVisible();
 	await signIn(ben.page, ben.email, e2e.password);
 	await refused(ben.page);
 	await signIn(ben.page, ben.email, temporary);
@@ -215,7 +213,9 @@ test("an administrator resets a member's password, the member signs in with it a
 	await change.getByLabel("当前密码").fill(temporary);
 	await change.getByLabel("新密码").fill("a password Ben chose");
 	await change.getByRole("button", { name: "修改密码" }).click();
-	await expect(change.getByRole("status")).toContainText("密码已经改好了");
+	await expect(change.getByRole("status")).toContainText(
+		"密码已修改，其他设备和浏览器均已退出登录",
+	);
 	await shot(ben.page, "users-02-password-changed");
 	await change.getByRole("button", { name: "完成" }).click();
 	await expect(change).toBeHidden();
@@ -281,7 +281,7 @@ test("an administrator revokes a member's machines, the machine program exits, a
 	const row = users.getByRole("listitem").filter({ hasText: ben.email });
 	await row.getByRole("button", { name: "撤销 Ben Okafor 的机器" }).click();
 	await expect(row).toContainText(
-		"撤销后，Ben Okafor 名下所有机器的令牌立即失效，正在运行的机器程序会退出。放在这些机器上的 Agent 还留在交付里，但不能再 @ 它们。TA 要重新添加机器，再添加一个放在新机器上的 Agent。这一步不能撤回。",
+		"Ben Okafor 的所有机器令牌将立即失效，机器程序会退出。原 Agent 留在交付中，无法再 @。需重新添加机器和 Agent。撤销不可恢复。",
 	);
 	await expect(
 		row.getByRole("button", { name: "重置 Ben Okafor 的密码" }),

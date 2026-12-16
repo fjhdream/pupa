@@ -188,10 +188,7 @@ const MachineRow = ({
 			)}
 			{confirming && (
 				<div className="machine-confirm">
-					<p>
-						撤销后，这台机器的令牌立即失效，放在它上面的 Agent
-						都不能再运行。这一步不能撤回。
-					</p>
+					<p>撤销不可恢复，令牌立即失效，机器上的 Agent 将无法运行。</p>
 					{error !== null && (
 						<p className="form-error" role="alert">
 							{revokeErrorText(error)}
@@ -241,12 +238,7 @@ const MachineList = ({
 			);
 		case "ready":
 			return state.machines.length === 0 ? (
-				<div className="machines-empty-block">
-					<span className="empty-glyph" aria-hidden="true">
-						<LaptopIcon />
-					</span>
-					<p className="machines-empty">还没有机器</p>
-				</div>
+				<p className="machines-empty">还没有机器</p>
 			) : (
 				<ul className="machines" aria-label="机器">
 					{state.machines.map((machine) => (
@@ -295,7 +287,6 @@ const AddMachineForm = ({
 					className="input"
 					value={name}
 					maxLength={60}
-					placeholder="例如：我的 MacBook"
 					onChange={(event) => setName(event.target.value)}
 				/>
 				<button
@@ -325,10 +316,8 @@ const NewMachine = ({
 	<section className="new-machine" aria-label="新机器的令牌">
 		<h3 className="new-machine-title">「{created.machine.name}」已添加</h3>
 		<p className="field-hint">
-			在那台电脑上运行下面的命令。默认使用 Pupa
-			远程工作桌；如需授权本机目录，可附加 <code>--mount 名称=路径</code>{" "}
-			参数。先把 &lt;Pupa 的代码目录&gt; 换成那台电脑上 Pupa
-			代码所在的目录，那里要先运行过 pnpm install。
+			在目标电脑的 Pupa 目录先运行 <code>pnpm install</code>
+			，再替换命令中的目录。
 		</p>
 		<CopyBlock
 			label="启动命令"
@@ -336,12 +325,14 @@ const NewMachine = ({
 			copyLabel="复制命令"
 		/>
 		<p className="field-hint">
-			程序显示 Machine token
-			时，粘贴下面的令牌并按回车。粘贴的内容不会显示出来。程序连上后，这台机器显示为在线，并开始检查上面的程序。
+			默认使用远程工作桌，附加 <code>--mount 名称=路径</code> 可授权本机目录。
+		</p>
+		<p className="field-hint">
+			看到 <code>Machine token</code> 时粘贴令牌并回车，输入不会显示。
 		</p>
 		<CopyField label="令牌" value={created.token} copyLabel="复制令牌" />
 		<p className="new-machine-warning">
-			令牌只显示这一次，关掉对话框后就看不到了。弄丢了就撤销这台机器，再添加一台。
+			令牌只显示这一次，丢失后需撤销并重新添加机器。
 		</p>
 		<button type="button" className="link-button" onClick={onDone}>
 			再添加一台机器
@@ -355,9 +346,6 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 	return (
 		<Dialog title="我的机器" onClose={onClose}>
 			<div className="form">
-				<p className="dialog-lead">
-					Agent 可在你的电脑上运行。只有「可用」的程序才能被添加和 @。
-				</p>
 				<MachineList
 					state={machines}
 					onRevoked={(id) => {

@@ -1,6 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 
+set -- web/src web/package.json src/desktop/ask-mode.ts src/desktop/ask-server.ts
+if ! git diff --cached --quiet -- "$@"; then
+	snapshot=$(mktemp -d "$PWD/web/.print-XXXXXX")
+	trap 'rm -rf "$snapshot"' EXIT
+	git ls-files -z -- "$@" | git checkout-index --prefix="$snapshot/" --stdin -z
+	pnpm --dir "$snapshot/web" run check:print
+fi
+
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 if [ -z "$staged" ]; then
 	exit 0

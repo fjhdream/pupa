@@ -542,7 +542,7 @@ export const Sidebar = ({
 		</div>
 		<OrgSlot menu={orgMenu} onSwitch={onSwitchOrg} onOpen={onOpen} />
 		{onNew !== null && (
-			<button type="button" className="button button-block" onClick={onNew}>
+			<button type="button" className="nav-button" onClick={onNew}>
 				<PlusIcon />
 				新建交付
 			</button>

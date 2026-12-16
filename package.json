@@ -23,6 +23,7 @@
 		"test": "node scripts/with-test-postgres.ts -- --test \"src/**/*.test.ts\" \"packages/*/src/**/*.test.ts\" \"web/src/**/*.test.ts\" web/vite.proxy.test.ts \"scripts/**/*.test.ts\"",
 		"check": "pnpm typecheck && pnpm lint && pnpm test",
 		"check:contract": "node --test \"packages/contract/src/**/*.test.ts\"",
+		"check:print": "pnpm --filter @pupa/web check:print",
 		"check:web": "pnpm --filter @pupa/web check",
 		"check:server": "tsc -p tsconfig.json && tsc -p tsconfig.ctl.json && pnpm test:server",
 		"test:server": "node scripts/with-test-postgres.ts -- --test \"src/runtime/**/*.test.ts\" \"src/server/**/*.test.ts\" \"src/machine/**/*.test.ts\" \"src/desktop/**/*.test.ts\" \"scripts/**/*.test.ts\"",

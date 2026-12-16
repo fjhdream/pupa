@@ -591,7 +591,7 @@ const snapshot = async (instance: Instance, route: string) => {
 				.locator('.timeline[data-last-seq]:not([data-last-seq="0"])')
 				.or(
 					page.getByRole("heading", {
-						name: /^(找不到这个交付|载入交付失败|登录 Pupa|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
+						name: /^(找不到这个交付|载入交付失败|登录(?: Pupa)?|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
 					}),
 				)
 				.waitFor();
@@ -604,7 +604,7 @@ const snapshot = async (instance: Instance, route: string) => {
 		} else {
 			await page
 				.getByRole("heading", {
-					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录 Pupa|创建管理员账号|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
+					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录(?: Pupa)?|创建管理员账号|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
 				})
 				.waitFor();
 		}

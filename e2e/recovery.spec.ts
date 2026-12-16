@@ -106,7 +106,9 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await expectWaiting(ben.page);
 	const card = timeline(ben.page).getByRole("region", { name: "无法恢复" });
 	await expect(card).toBeVisible({ timeout: 15_000 });
-	await expect(card).toContainText("断开后没有在两分钟内恢复");
+	await expect(card).toContainText("1 条任务没能恢复");
+	await expect(card).toContainText("重新发起可能重复上次的修改。");
+	await expect(card).not.toContainText("两分钟");
 	await expect(card).toContainText("还没连上");
 	const reconnect = card.getByRole("button", { name: "立即重试连接" });
 	await expect(reconnect).toBeEnabled();

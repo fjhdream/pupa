@@ -1,7 +1,28 @@
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
 import { PostMessageRequest, paths } from "../packages/contract/src/web-api.ts";
-import { addAgent, composer, createRoomWithAgent, timeline } from "./room.ts";
+import {
+	addAgent,
+	composer,
+	createDelivery,
+	createRoomWithAgent,
+	timeline,
+} from "./room.ts";
+
+test("a long handle stays complete in the menu and out of the placeholder", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "长提及名");
+	const handle = "editor-for-long-form-publication";
+	await addAgent(request, delivery.id, { handle, displayName: "Editor" });
+	await page.goto(`/d/${delivery.id}`);
+	await expect(composer(page)).toHaveAttribute("placeholder", "用 @ 交办");
+	await composer(page).fill("@");
+	await expect(page.getByRole("listbox", { name: "提及成员" })).toContainText(
+		`@${handle}`,
+	);
+});
 
 test("the @ menu lists agents first and works from the keyboard", async ({
 	page,

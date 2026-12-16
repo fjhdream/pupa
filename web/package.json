@@ -4,7 +4,8 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "vite build",
+		"build": "pnpm check:print && vite build",
+		"check:print": "node --test src/design-rules.test.ts src/contrast.test.ts src/print-copy.test.ts",
 		"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
 		"check": "pnpm typecheck && node --test \"src/**/*.test.ts\" vite.proxy.test.ts"
 	},

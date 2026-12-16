@@ -69,10 +69,6 @@
 			<circle cx="10" cy="4.7" r=".95" />
 		</g>
 	</g>
-	<g id="terminal">
-		<rect x="2.5" y="3" width="11" height="10" rx="1.5" />
-		<path d="m5 7 2 1.5L5 10M8.5 10h2.5" />
-	</g>
 	<g id="server">
 		<rect x="2.5" y="2.5" width="11" height="4.5" rx="1.25" />
 		<rect x="2.5" y="9" width="11" height="4.5" rx="1.25" />
@@ -122,9 +118,6 @@
 		<path d="M6.3 6.4a1.7 1.7 0 1 1 2.4 1.55c-.45.25-.7.65-.7 1.1" />
 		<path d="M8 11.4h.01" />
 	</g>
-	<g id="chat">
-		<path d="M3.25 3.75h9.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7.2L4.25 13v-2.25h-1a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z" />
-	</g>
 	<g id="info">
 		<circle cx="8" cy="8" r="5.25" />
 		<path d="M8 7.2v3.8" />
@@ -167,12 +160,6 @@
 	<g id="bot-plus">
 		<rect x="1.25" y="6" width="10" height="7.25" rx="2" />
 		<path d="M6.25 6V3.5M4.4 9.5h.01M8.1 9.5h.01M13 1.5v4M11 3.5h4" />
-	</g>
-	<g id="bot">
-		<rect x="3" y="5.25" width="10" height="7.25" rx="2" />
-		<path d="M8 5.25V3.2" />
-		<circle cx="8" cy="2.7" r="0.7" fill="currentColor" stroke="none" />
-		<path d="M6.1 8.7h.01M9.9 8.7h.01" />
 	</g>
 	<g id="dot">
 		<circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" />

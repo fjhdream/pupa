@@ -108,9 +108,9 @@ test("a runner failure shows its error without a click", async ({
 	const conclusion = timeline(page).locator(".run-conclusion");
 	await expect(conclusion).toBeVisible();
 	await expect(conclusion).toContainText("Claude 运行失败");
-	await expect(conclusion).toContainText(
-		"Agent 运行出错，下面是它报告的原因。",
-	);
+	await expect(
+		conclusion.getByText(e2e.failureText, { exact: true }),
+	).toHaveCount(1);
 	await expect(conclusion).toContainText(e2e.failureText);
 	await page.screenshot({
 		path: "e2e/screenshots/scripted-13-runner-failure.png",

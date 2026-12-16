@@ -154,7 +154,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 <input id="url" type="url" autofocus value=${JSON.stringify(current)} placeholder=${JSON.stringify(placeholder)} autocomplete="off">
 <label id="tailnet-http-row" class="check-row" for="allow-tailnet-http"${showCheckboxInitially ? "" : " hidden"}>
   <input id="allow-tailnet-http" type="checkbox"${initialAllowTailnetHttp ? " checked" : ""}>
-  <span>允许通过 WireGuard 使用 http://（无 TLS 与 Secure Cookie）</span>
+  <span>允许通过 WireGuard 使用 HTTP（无 TLS 和 Secure Cookie）</span>
 </label>
 <p id="warn" aria-live="polite" hidden></p>
 <p id="error" role="alert"></p>

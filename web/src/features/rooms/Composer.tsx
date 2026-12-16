@@ -98,9 +98,9 @@ const placeholderFor = (members: readonly Member[], blocked: BlockedAgents) => {
 	const agent = members.find(
 		(member) => member.kind === "agent" && !blocked.has(member.id),
 	);
-	return agent === undefined
-		? "写点什么… 用 @ 交办"
-		: `用 @${agent.handle} 交办`;
+	if (agent === undefined) return "写消息…";
+	const prompt = `用 @${agent.handle} 交办`;
+	return prompt.replaceAll(" ", "").length <= 16 ? prompt : "用 @ 交办";
 };
 
 const revokeUrl = (url: string | null) => {
@@ -712,7 +712,7 @@ export const Composer = ({
 							type="submit"
 							className="send"
 							aria-label="发送"
-							title="发送"
+							title="发送 (Enter)"
 							aria-busy={sending}
 							disabled={!canSend}
 						>
@@ -727,37 +727,19 @@ export const Composer = ({
 						<span>放到这条消息里</span>
 					</div>
 				</div>
-				<p
-					id={`${menuId}-status`}
-					className={status !== null ? "composer-error" : "composer-hint"}
-				>
-					{status !== null ? (
-						<>
-							<span role="alert">{status}</span>
-							<CopyDiagnosticsAction
-								clientError={error}
-								uiMessageShown={status}
-							/>
-						</>
-					) : (
-						<>
-							<span className="sr-only">
-								Enter 发送，Shift+Enter 换行，@ 提及成员
-							</span>
-							<span className="composer-hint-row" aria-hidden="true">
-								<span className="hint-chip">
-									<kbd>↵</kbd> 发送
-								</span>
-								<span className="hint-chip">
-									<kbd>⇧↵</kbd> 换行
-								</span>
-								<span className="hint-chip">
-									<kbd>@</kbd> 提及
-								</span>
-							</span>
-						</>
-					)}
-				</p>
+				{status !== null ? (
+					<p id={`${menuId}-status`} className="composer-error">
+						<span role="alert">{status}</span>
+						<CopyDiagnosticsAction
+							clientError={error}
+							uiMessageShown={status}
+						/>
+					</p>
+				) : (
+					<span className="sr-only" id={`${menuId}-status`}>
+						Enter 发送，Shift+Enter 换行，@ 提及成员
+					</span>
+				)}
 			</form>
 		</div>
 	);

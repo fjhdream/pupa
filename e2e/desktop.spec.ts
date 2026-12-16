@@ -137,8 +137,7 @@ const createDeliveryHere = async (page: Page, title: string) => {
 	return deliveryIdOf(page);
 };
 
-const signInForm = (page: Page) =>
-	page.getByRole("region", { name: "登录 Pupa" });
+const signInForm = (page: Page) => page.getByRole("region", { name: "登录" });
 
 const signInAsAdmin = async (page: Page) => {
 	await expect(signInForm(page)).toBeVisible();

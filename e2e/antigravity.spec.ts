@@ -61,6 +61,7 @@ test("Antigravity cannot be added until agy models lists a row", async ({
 	await expect(add.getByRole("button", { name: "添加 Agent" })).toBeDisabled();
 	await expect(add).toContainText("还不能用");
 	await add.getByRole("radio", { name: "Grok CLI", exact: true }).check();
+	await add.getByText("高级设置").click();
 	await expect(add.getByRole("button", { name: /思考强度/ })).toHaveCount(0);
 	await expect(add.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(add.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
@@ -123,17 +124,18 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 	await expect(dialog.getByLabel("模型")).toContainText(
 		"Gemini 4 Hydrogen（默认）",
 	);
+	await dialog.getByText("高级设置").click();
 	await expect(dialog.getByRole("button", { name: /速度/ })).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: /超级编码/ })).toHaveCount(0);
 	const permissions = dialog.getByRole("group", { name: "运行权限" });
 	await expect(
-		permissions.getByRole("button", { name: /--mode/ }),
+		permissions.getByRole("button", { name: /运行模式/ }),
 	).toContainText("auto");
+	await expect(permissions.getByRole("button", { name: /沙箱/ })).toHaveCount(
+		0,
+	);
 	await expect(
-		permissions.getByRole("button", { name: /--sandbox/ }),
-	).toHaveCount(0);
-	await expect(
-		permissions.getByRole("button", { name: /--allow-read/ }),
+		permissions.getByRole("button", { name: /额外授权/ }),
 	).toHaveCount(0);
 
 	await dialog.getByLabel("模型").selectOption({ label: "Claude Sonnet 5.5" });
@@ -155,9 +157,7 @@ test("a ready Antigravity agent keeps base flags, confirms the risky flag, sends
 	}
 	await dialog.getByRole("radio", { name: "xhigh", exact: true }).check();
 
-	await permissions
-		.getByRole("button", { name: /--dangerously-skip-permissions/ })
-		.click();
+	await permissions.getByRole("button", { name: /跳过权限检查/ }).click();
 	await permissions
 		.getByRole("checkbox", { name: /--dangerously-skip-permissions/ })
 		.check();

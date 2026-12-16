@@ -46,7 +46,6 @@ export const NewDeliveryDialog = ({
 						value={title}
 						maxLength={120}
 						required
-						placeholder="例如：Q3 产品发布方案 / 官网暗色模式改版"
 						onChange={(event) => setTitle(event.target.value)}
 					/>
 				</label>
@@ -56,10 +55,10 @@ export const NewDeliveryDialog = ({
 					</span>
 					<textarea
 						className="input"
-						rows={4}
+						rows={3}
 						value={brief}
 						maxLength={4000}
-						placeholder="要交付什么、怎样算完成。Agent 每次工作前都会读到它。"
+						placeholder="Agent 每次运行前都会读到"
 						onChange={(event) => setBrief(event.target.value)}
 					/>
 				</label>

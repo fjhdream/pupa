@@ -61,12 +61,11 @@ const deliveryInvites: InviteKind<OpenDeliveryInvite> = {
 	name: (invite) => invite.deliveryTitle,
 	invitation: (invite) => (
 		<>
-			<strong>{invite.inviterName}</strong> 邀请你加入交付「
-			{invite.deliveryTitle}」。
+			<strong>{invite.inviterName}</strong> 邀请你加入交付。
 		</>
 	),
 	joinLabel: "加入交付",
-	usedHint: "如果是你接受的，登录后就能在交付列表里找到那个交付。",
+	usedHint: "如已加入，登录后查看交付列表。",
 	missingHint: "请向交付的所有者要一个新的邀请链接。",
 };
 
@@ -82,15 +81,12 @@ const orgInvites: InviteKind<OpenOrgInvite> = {
 	name: (invite) => invite.orgName,
 	invitation: (invite) => (
 		<>
-			<strong>{invite.inviterName}</strong> 邀请你加入团队「{invite.orgName}」
-			{invite.role === "member"
-				? ""
-				: `，成为团队的${orgRoleLabels[invite.role]}`}
-			。
+			<strong>{invite.inviterName}</strong> 邀请你加入团队
+			{invite.role === "member" ? "" : `，担任${orgRoleLabels[invite.role]}`}。
 		</>
 	),
 	joinLabel: "加入团队",
-	usedHint: "如果是你接受的，登录后就能在团队菜单里找到那个团队。",
+	usedHint: "如已加入，登录后查看团队菜单。",
 	missingHint: "请向团队的所有者或管理员要一个新的邀请链接。",
 };
 
@@ -121,7 +117,7 @@ const HomeLink = ({ goHome }: { goHome: () => void }) => (
 );
 
 const Missing = ({ hint, goHome }: { hint: string; goHome: () => void }) => (
-	<AuthPage title="找不到这个邀请" lead={<p>链接可能不完整。{hint}</p>}>
+	<AuthPage title="找不到这个邀请" lead={<p>{hint}</p>}>
 		<HomeLink goHome={goHome} />
 	</AuthPage>
 );
@@ -254,12 +250,7 @@ const InviteScreen = <Open extends OpenView>({
 			return (
 				<AuthPage
 					title={`加入「${kind.name(step.invite)}」`}
-					lead={
-						<p>
-							{kind.invitation(step.invite)}
-							创建你的 Pupa 账号后就能进入。
-						</p>
-					}
+					lead={<p>{kind.invitation(step.invite)}</p>}
 				>
 					<AccountForm
 						fixedEmail={step.invite.email}
@@ -285,12 +276,7 @@ const InviteScreen = <Open extends OpenView>({
 			return (
 				<AuthPage
 					title={`加入「${kind.name(step.invite)}」`}
-					lead={
-						<p>
-							{kind.invitation(step.invite)}
-							这个邮箱已经有 Pupa 账号，登录后就会加入。
-						</p>
-					}
+					lead={<p>{kind.invitation(step.invite)}</p>}
 				>
 					<SignInForm
 						fixedEmail={step.invite.email}
@@ -341,10 +327,9 @@ const InviteScreen = <Open extends OpenView>({
 					title="这个邀请发给了另一个邮箱"
 					lead={
 						<p>
-							邀请是发给 <strong>{step.invite.email}</strong> 的，你现在登录的是{" "}
-							<strong>{step.user.email}</strong>。退出登录后，用{" "}
-							{step.invite.email} {step.invite.hasAccount ? "登录" : "创建账号"}
-							，就能加入「
+							当前账号为 <strong>{step.user.email}</strong>，请退出后用{" "}
+							<strong>{step.invite.email}</strong>{" "}
+							{step.invite.hasAccount ? "登录" : "创建账号"}，加入「
 							{kind.name(step.invite)}」。
 						</p>
 					}
@@ -357,17 +342,11 @@ const InviteScreen = <Open extends OpenView>({
 			);
 		case "closed":
 			return step.reason === "expired" ? (
-				<AuthPage
-					title="邀请已过期"
-					lead={<p>这个邀请链接已经失效了。请向邀请你的人要一个新的。</p>}
-				>
+				<AuthPage title="邀请已过期" lead={<p>请联系邀请人重新生成链接。</p>}>
 					<HomeLink goHome={goHome} />
 				</AuthPage>
 			) : (
-				<AuthPage
-					title="邀请已经用过了"
-					lead={<p>这个邀请链接已经被用过，不能再用了。{kind.usedHint}</p>}
-				>
+				<AuthPage title="邀请已经用过了" lead={<p>{kind.usedHint}</p>}>
 					<HomeLink goHome={goHome} />
 				</AuthPage>
 			);

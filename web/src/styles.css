@@ -139,7 +139,7 @@ select {
 	color: inherit;
 }
 
-:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 }
@@ -804,8 +804,10 @@ a.button {
 	color: var(--text-faint);
 }
 
-.sidebar > .button {
-	height: 37px;
+.sidebar > .nav-button {
+	min-height: 38px;
+	color: var(--text);
+	font-weight: 500;
 }
 
 .delivery-link-title {
@@ -1721,28 +1723,6 @@ button.run-toggle:hover {
 	text-decoration: underline;
 }
 
-.callout {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 8px;
-	margin: 16px 0 0 var(--gutter);
-	padding: 16px;
-	border: 1px dashed var(--border-strong);
-	border-radius: var(--radius-lg);
-}
-
-.callout-title {
-	margin: 0;
-	font-size: 14px;
-	font-weight: 600;
-}
-
-.callout p {
-	margin: 0 0 4px;
-	color: var(--text-muted);
-}
-
 .new-pill {
 	position: absolute;
 	bottom: 12px;
@@ -2305,14 +2285,9 @@ button.run-toggle:hover {
 	color: var(--on-accent);
 }
 
-.composer-hint,
 .composer-error {
 	margin: 6px 4px 0;
-	color: var(--text-faint);
 	font-size: 12px;
-}
-
-.composer-error {
 	color: var(--danger);
 }
 
@@ -2395,7 +2370,7 @@ button.run-toggle:hover {
 	width: min(500px, calc(100vw - 32px));
 	padding: 20px;
 	border: 1px solid var(--border);
-	border-radius: 16px;
+	border-radius: var(--radius-lg);
 	background: var(--surface-raised);
 	color: var(--text);
 	box-shadow: var(--shadow-pop);
@@ -2422,15 +2397,13 @@ button.run-toggle:hover {
 	flex-direction: column;
 	gap: 4px;
 	margin: 0;
-	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--surface-sunken);
+	padding-top: 12px;
+	border-top: 1px solid var(--border);
 }
 
 .opening-focus-text {
-	font-size: 14px;
-	font-weight: 600;
+	font-size: 13px;
+	color: var(--text-muted);
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 }
@@ -2530,6 +2503,27 @@ button.run-toggle:hover {
 	flex: none;
 }
 
+.agent-settings summary {
+	padding-block: 8px;
+	cursor: pointer;
+}
+
+:where(.agent-settings summary) .perm-tag,
+.settings-current {
+	margin-inline-start: 10px;
+}
+
+.settings-current {
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 400;
+	overflow-wrap: anywhere;
+}
+
+.agent-settings[open] .settings-current {
+	display: none;
+}
+
 .add-agent-scroll .field-row {
 	align-items: start;
 	overflow-wrap: anywhere;
@@ -2539,14 +2533,15 @@ button.run-toggle:hover {
 	scroll-margin-block: 28px 12px;
 }
 
-@media (min-width: 460px) {
-	.add-agent-scroll .agent-runners {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
+.add-agent-scroll .agent-runners {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 
-	.agent-runners .field-hint {
-		grid-column: 1 / -1;
+@media (max-width: 370px) {
+	.agent-runners .choice {
+		gap: 5px;
+		padding-inline: 2px;
 	}
 }
 
@@ -2801,21 +2796,14 @@ textarea.input {
 	justify-content: center;
 	min-height: 100dvh;
 	padding: 40px 16px;
-	background: var(--bg-sidebar);
+	background: var(--bg);
 }
 
 .auth-card {
 	display: flex;
 	flex-direction: column;
 	gap: 18px;
-	width: min(400px, 100%);
-	padding: 28px 28px 24px;
-	border: 1px solid var(--border);
-	border-radius: 16px;
-	background: var(--surface);
-	box-shadow:
-		var(--shadow-sm),
-		0 12px 32px var(--hover);
+	width: min(352px, 100%);
 }
 
 .auth-brand {
@@ -2846,15 +2834,6 @@ textarea.input {
 	overflow-wrap: anywhere;
 }
 
-.setup-code-line {
-	padding: 1px 5px;
-	border-radius: 4px;
-	background: var(--surface-sunken);
-	color: var(--text);
-	font-family: var(--font-mono);
-	font-size: 12px;
-}
-
 .auth-lead strong {
 	color: var(--text);
 	font-weight: 600;
@@ -2862,10 +2841,17 @@ textarea.input {
 
 .auth-foot {
 	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	padding-top: 14px;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	padding-top: 8px;
 	border-top: 1px solid var(--border);
+}
+
+.auth-foot .link-button {
+	min-height: 36px;
+	font-size: 13px;
 }
 
 .auth-foot p {
@@ -2921,9 +2907,6 @@ textarea.input {
 
 .invite-note {
 	margin: 0;
-	padding: 10px 12px;
-	border-radius: var(--radius);
-	background: var(--accent-soft);
 	color: var(--text-muted);
 	font-size: 13px;
 	line-height: 1.65;
@@ -3134,9 +3117,7 @@ textarea.input {
 
 .machines-empty {
 	margin: 0;
-	padding: 14px;
-	border: 1px dashed var(--border-strong);
-	border-radius: var(--radius-lg);
+	padding-block: 8px;
 	color: var(--text-faint);
 	font-size: 13px;
 	text-align: center;
@@ -3146,10 +3127,8 @@ textarea.input {
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 14px;
-	border: 1px solid color-mix(in srgb, var(--success) 30%, var(--border));
-	border-radius: var(--radius-lg);
-	background: color-mix(in srgb, var(--success) 4%, var(--surface-raised));
+	padding-top: 12px;
+	border-top: 1px solid var(--border);
 }
 
 .new-machine-title {
@@ -3189,25 +3168,14 @@ textarea.input {
 .choice {
 	display: flex;
 	align-items: flex-start;
-	gap: 10px;
-	padding: 10px 12px;
-	border: 1px solid var(--control-border);
-	border-radius: var(--radius);
-	background: var(--surface);
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: var(--radius-sm);
 	cursor: pointer;
-}
-
-.add-agent-scroll .choice {
-	padding-block: 7px;
 }
 
 .choice:hover {
 	background: color-mix(in srgb, var(--surface) 100%, var(--text) 3%);
-}
-
-.choice:has(input:checked) {
-	border-color: var(--accent);
-	background: var(--accent-soft);
 }
 
 .choice:has(input:focus-visible) {
@@ -3215,7 +3183,8 @@ textarea.input {
 	outline-offset: 2px;
 }
 
-.choice input {
+.choice input,
+.perm-option input {
 	flex: none;
 	margin: 3px 0 0;
 	accent-color: var(--accent-fill);
@@ -3241,11 +3210,13 @@ textarea.input {
 }
 
 .choice-title {
-	overflow: hidden;
 	font-size: 13px;
-	font-weight: 600;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.choice:has(input:checked) .choice-title {
+	color: var(--accent);
 }
 
 .choice-detail {
@@ -3263,9 +3234,6 @@ textarea.input {
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 10px;
-	padding: 12px 14px;
-	border: 1px dashed var(--border-strong);
-	border-radius: var(--radius);
 }
 
 .choice-empty p {
@@ -3388,10 +3356,6 @@ textarea.input {
 		padding-left: max(14px, calc(env(titlebar-area-x, 0px) + 6px));
 	}
 
-	.field-row {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
 	.mention-menu {
 		left: 14px;
 		width: calc(100% - 28px);
@@ -3454,10 +3418,6 @@ textarea.input {
 		clip: rect(0 0 0 0);
 		white-space: nowrap;
 		border: 0;
-	}
-
-	.auth-card {
-		padding: 24px 20px 20px;
 	}
 
 	.user-row .machine-main {
@@ -3729,56 +3689,6 @@ textarea.input {
 	color: var(--text-faint);
 }
 
-.machines-empty-block {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 8px;
-	padding: 18px 14px;
-	border: 1px dashed var(--border-strong);
-	border-radius: var(--radius-lg);
-}
-
-.machines-empty-block .machines-empty {
-	padding: 0;
-	border: 0;
-}
-
-.empty-glyph {
-	display: grid;
-	place-items: center;
-	width: 36px;
-	height: 36px;
-	border-radius: var(--radius);
-	background: var(--surface-sunken);
-	color: var(--text-muted);
-}
-
-.composer-hint-row {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px 12px;
-}
-
-.hint-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-
-.hint-chip kbd {
-	display: inline-grid;
-	place-items: center;
-	min-width: 16px;
-	padding: 0 4px;
-	border: 1px solid var(--border-strong);
-	border-radius: 4px;
-	background: var(--surface-sunken);
-	font-family: var(--font-mono);
-	font-size: 11px;
-	line-height: 16px;
-}
-
 fieldset.field {
 	min-width: 0;
 	margin: 0;
@@ -3835,23 +3745,13 @@ fieldset.field > legend {
 
 .perm-row-name {
 	flex: 1 1 auto;
-	font-family: var(--font-mono);
 	font-size: 12.5px;
 	font-weight: 650;
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
 
-.field
-	:is(
-		.perm-row-name,
-		.perm-note,
-		.perm-risk,
-		.perm-cannot,
-		.perm-help,
-		.perm-widen
-	)
-	code {
+.field :is(.perm-note, .perm-risk, .perm-widen) code {
 	font-family: var(--font-mono);
 	font-size: 0.92em;
 }
@@ -3869,12 +3769,6 @@ fieldset.field > legend {
 	white-space: nowrap;
 }
 
-.perm-row-text {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
 .perm-row .icon {
 	flex: none;
 	color: var(--text-faint);
@@ -3885,7 +3779,6 @@ fieldset.field > legend {
 	transform: rotate(180deg);
 }
 
-.thinking-name,
 .thinking-value,
 .thinking-choice {
 	font-family: var(--font-sans);
@@ -3924,7 +3817,7 @@ fieldset.field > legend {
 	background: var(--danger-soft);
 }
 
-.perm-option[data-tone="new"]:has(input:checked) {
+.perm-option[data-tone="unavailable"]:has(input:checked) {
 	background: var(--warning-soft);
 }
 
@@ -3938,34 +3831,21 @@ fieldset.field > legend {
 	line-height: 1.4;
 }
 
-.perm-tag-ok {
-	background: var(--accent-soft);
-	color: var(--accent);
-}
-
 .perm-tag-danger {
 	background: var(--danger-soft);
 	color: var(--danger);
 }
 
-.perm-tag-new {
+.perm-tag-unavailable {
 	background: var(--warning-soft);
 	color: var(--warning);
 }
 
-.perm-help,
-.perm-cannot,
-.perm-widen-note,
 .perm-note,
 .perm-risk {
 	margin: 0;
 	font-size: 12.5px;
 	line-height: 1.55;
-}
-
-.perm-help,
-.perm-cannot {
-	color: var(--text-muted);
 }
 
 .perm-widen {
@@ -3976,8 +3856,6 @@ fieldset.field > legend {
 
 .perm-risk,
 .perm-note,
-.perm-widen-note,
-.perm-cannot,
 .consent-check[data-tone="danger"] {
 	margin-top: 8px;
 }
@@ -3987,6 +3865,11 @@ fieldset.field > legend {
 	border: 1px solid var(--border-strong);
 	border-radius: var(--radius);
 	background: var(--danger-soft);
+}
+
+.perm-risk p {
+	margin: 0;
+	overflow-wrap: anywhere;
 }
 
 .perm-risk p + p {
@@ -4058,10 +3941,11 @@ fieldset.field > legend {
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px 12px;
-	padding: 8px 10px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--surface-sunken);
+	padding: 8px 0;
+}
+
+.artifact-row + .artifact-row {
+	border-top: 1px solid var(--border);
 }
 
 .artifact-row-main {
@@ -4097,9 +3981,7 @@ fieldset.field > legend {
 .artifact-event {
 	margin: 10px 0 4px var(--gutter);
 	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
-	background: var(--surface);
+	border-left: 2px solid var(--border);
 }
 
 .artifact-event-main {
@@ -4397,60 +4279,13 @@ fieldset.field > legend {
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
-	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--surface-sunken);
+	padding: 4px 8px;
 }
 
 .sync-mode-group {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 8px;
-}
-
-.sync-mode-option {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	padding: 8px 10px;
-	border: 1px solid var(--control-border);
-	border-radius: var(--radius);
-	background: var(--surface);
-	cursor: pointer;
-}
-
-.sync-mode-option:hover {
-	background: color-mix(in srgb, var(--surface) 100%, var(--text) 3%);
-}
-
-.sync-mode-option:has(input:checked) {
-	border-color: var(--accent);
-	background: var(--accent-soft);
-}
-
-.sync-mode-option input {
-	flex: none;
-	margin: 3px 0 0;
-	accent-color: var(--accent-fill);
-}
-
-.sync-mode-text {
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
-	min-width: 0;
-}
-
-.sync-mode-title {
-	font-size: 12.5px;
-	font-weight: 600;
-}
-
-.sync-mode-detail {
-	color: var(--text-muted);
-	font-size: 11.5px;
-	line-height: 1.45;
 }
 
 @media (max-width: 520px) {

@@ -170,6 +170,8 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await benAdd.getByLabel("名称").fill("Ben 的 Codex");
 		await expect(benAdd.getByLabel("提及名")).toHaveValue("ben-codex");
 		await benAdd.getByRole("radio", { name: machine1Name }).check();
+		const settings = benAdd.locator("summary", { hasText: "高级设置" });
+		await settings.click();
 		// Also verify `studio` mount is visible in AddAgentDialog.
 		await expect(
 			benAdd.getByRole("radio", { name: "Pupa 远程工作桌" }),
@@ -182,8 +184,10 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		).toBeVisible();
 		await benAdd
 			.getByRole("radiogroup", { name: "同步方式" })
-			.getByRole("radio", { name: /手动按需同步/ })
+			.getByRole("radio", { name: "手动同步" })
 			.check();
+		await settings.click();
+		await expect(settings).toContainText("远程工作桌 · 手动同步");
 		await benAdd
 			.getByRole("checkbox", {
 				name: `我同意交付里的所有人让它在「${machine1Name}」上运行命令`,
@@ -202,6 +206,7 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await anaAdd.getByLabel("名称").fill("Ana 的 Codex");
 		await expect(anaAdd.getByLabel("提及名")).toHaveValue("ana-codex");
 		await anaAdd.getByRole("radio", { name: machine2Name }).check();
+		await anaAdd.getByText("高级设置").click();
 		await expect(
 			anaAdd.getByRole("radio", { name: "Pupa 远程工作桌" }),
 		).toBeChecked();
@@ -387,12 +392,15 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 		await mountAdd.getByLabel("名称").fill("Ben 的素材助手");
 		await mountAdd.getByLabel("提及名").fill("ben-studio");
 		await mountAdd.getByRole("radio", { name: machine1Name }).check();
+		await settings.click();
 		await mountAdd
 			.getByRole("radio", {
 				name: "studio",
 				description: /本机挂载目录.*studio/,
 			})
 			.check();
+		await settings.click();
+		await expect(settings).toContainText("本机 · studio · 自动同步");
 		await mountAdd
 			.getByRole("checkbox", {
 				name: `我同意交付里的所有人让它在「${machine1Name}」上运行命令`,

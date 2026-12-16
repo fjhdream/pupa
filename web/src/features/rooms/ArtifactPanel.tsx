@@ -229,7 +229,7 @@ export const ArtifactPanel = ({
 	).length;
 	const previewText =
 		artifacts.length === 0
-			? "还没有产物，可上传任意文件"
+			? "还没有产物"
 			: acceptedCount > 0
 				? `${artifacts.length} 份产物 · ${acceptedCount} 份已采纳`
 				: `${artifacts.length} 份产物`;
@@ -310,7 +310,7 @@ export const ArtifactPanel = ({
 							value={summary}
 							maxLength={400}
 							disabled={uploading}
-							placeholder="上传说明（可选，例如：第三版评审稿）"
+							placeholder="上传说明（可选）"
 							aria-label="产物上传说明"
 							onChange={(event) => setSummary(event.target.value)}
 						/>
@@ -330,11 +330,7 @@ export const ArtifactPanel = ({
 						</p>
 					)}
 					{artifacts.length === 0 ? (
-						<p className="artifact-empty">
-							还没有产物。支持上传
-							PPT、Word、PDF、音视频、图片、代码压缩包等任意文件，Agent
-							也可以发布产物到这里。
-						</p>
+						<p className="artifact-empty">还没有产物</p>
 					) : (
 						<ul className="artifact-list" aria-label="最新产物列表">
 							{artifacts.map((artifact) => {

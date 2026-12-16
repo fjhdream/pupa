@@ -32,9 +32,6 @@ export const NewOrgDialog = ({
 	return (
 		<Dialog title="创建团队" onClose={onClose}>
 			<form className="form" onSubmit={submit}>
-				<p className="dialog-lead">
-					团队有自己的交付和成员。创建后你是它的所有者，可以邀请别人加入。
-				</p>
 				<label className="field">
 					<span className="field-label">团队名称</span>
 					<input
@@ -42,7 +39,6 @@ export const NewOrgDialog = ({
 						value={name}
 						maxLength={60}
 						required
-						placeholder="例如：设计组"
 						onChange={(event) => setName(event.target.value)}
 					/>
 				</label>

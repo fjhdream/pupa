@@ -7,6 +7,10 @@ test("adding an agent configures that program's own flags", async ({
 	request,
 }) => {
 	const delivery = await createDelivery(request, "配置运行权限");
+	const machine = await request.post(paths.machines, {
+		data: { name: "权限测试电脑" },
+	});
+	expect(machine.status()).toBe(201);
 	await page.setViewportSize({ width: 1280, height: 1800 });
 	await page.goto(`/d/${delivery.id}`);
 	await page
@@ -15,19 +19,57 @@ test("adding an agent configures that program's own flags", async ({
 		.click();
 	const dialog = page.getByRole("dialog", { name: "添加 Agent" });
 	const permissions = dialog.getByRole("group", { name: "运行权限" });
+	const settings = dialog.locator("summary", { hasText: "高级设置" });
+	await expect(permissions).toBeHidden();
+	await expect(settings).toContainText("远程工作桌 · 自动同步");
+	await page.setViewportSize({ width: 320, height: 640 });
+	await dialog.getByRole("button", { name: "管理我的机器" }).focus();
+	await page.keyboard.press("Tab");
+	await expect(settings).toBeFocused();
+	await expect(settings).toBeInViewport();
+	await expect(settings).toHaveCSS("outline-style", "solid");
+	await settings.press("Enter");
+	await expect(permissions).toBeVisible();
+	await expect
+		.poll(() =>
+			dialog
+				.locator(".add-agent-scroll")
+				.evaluate((el) => el.scrollWidth - el.clientWidth),
+		)
+		.toBe(0);
+	await page.setViewportSize({ width: 1280, height: 1800 });
+	await expect(
+		permissions.getByRole("button", { name: /权限模式/ }),
+	).toHaveAccessibleDescription("--permission-mode");
 
 	await expect(
-		permissions.getByRole("button", { name: /--permission-mode/ }),
+		permissions.getByRole("button", { name: /权限模式/ }),
 	).toContainText("auto");
 	await expect(
-		permissions.getByRole("button", { name: /--permission-prompts/ }),
+		permissions.getByRole("button", { name: /权限询问/ }),
 	).toContainText("none");
 	await expect(permissions.getByRole("radio")).toHaveCount(0);
 	await dialog.screenshot({
 		path: "e2e/screenshots/permissions-collapsed.png",
 	});
 
-	await permissions.getByRole("button", { name: /--permission-mode/ }).click();
+	const extra = permissions.getByRole("button", { name: "额外授权" });
+	await extra.click();
+	const domains = permissions.getByRole("textbox", { name: /--allow-domain/ });
+	await domains.fill("https://example.com");
+	await expect(domains).toHaveAccessibleDescription(
+		/registry\.example\.com 或 \*\.example\.com/,
+	);
+	await expect(
+		dialog.getByRole("button", { name: "添加 Agent" }),
+	).toBeDisabled();
+	await domains.clear();
+	await expect(domains).toHaveAccessibleDescription(
+		"主机名，每行一个，可用通配符。",
+	);
+	await extra.click();
+
+	await permissions.getByRole("button", { name: /权限模式/ }).click();
 	await expect(permissions.getByRole("radio", { name: /^auto/ })).toBeVisible();
 	await expect(
 		permissions.getByRole("radio", { name: /^plan$/ }),
@@ -39,12 +81,10 @@ test("adding an agent configures that program's own flags", async ({
 		path: "e2e/screenshots/permissions-one-row.png",
 	});
 
-	await permissions
-		.getByRole("button", { name: /--permission-prompts/ })
-		.click();
+	await permissions.getByRole("button", { name: /权限询问/ }).click();
 	await permissions.getByRole("radio", { name: /^host/ }).check();
-	await expect(dialog).toContainText("这是新能力，不是今天已经存在的开关");
-	await expect(dialog).toContainText("群里目前没有审批入口");
+	await expect(dialog).toContainText("暂不可用");
+	await expect(dialog).toContainText("房间暂不支持审批");
 	await expect(
 		dialog.getByRole("button", { name: "添加 Agent" }),
 	).toBeDisabled();
@@ -66,17 +106,38 @@ test("adding an agent configures that program's own flags", async ({
 	await expect(dialog).not.toContainText("文件工具仍然只能用工作目录");
 	await expect(dialog).not.toContainText("安全检查会被跳过");
 	await expect(dialog).toContainText(
-		"会影响到这个交付里所有能 @ 这个 Agent 的人，包括以后加入的人",
+		"放宽的权限适用于所有成员，包括以后加入的人",
 	);
 	const submit = dialog.getByRole("button", { name: "添加 Agent" });
 	await expect(submit).toBeDisabled();
+	await settings.press("Space");
+	await expect(permissions).toBeHidden();
+	await expect(settings.getByText("高风险")).toBeVisible();
+	await expect(submit).toBeDisabled();
+	await settings.press("Enter");
 	await dialog.screenshot({
 		path: "e2e/screenshots/permissions-risk.png",
 	});
-	await dialog
-		.getByRole("checkbox", { name: /我了解放宽或关闭这些限制/ })
-		.check();
+	const risk = dialog.getByRole("checkbox", {
+		name: /我了解放宽或关闭这些限制/,
+	});
+	await dialog.getByRole("radio", { name: "权限测试电脑" }).check();
+	await expect(dialog.getByText(/整个 Pupa 数据库/)).toHaveCount(0);
+	await risk.check();
+	await settings.click();
+	await dialog.getByRole("radio", { name: "服务器", exact: true }).check();
+	await expect(submit).toBeDisabled();
+	await settings.click();
+	await expect(risk).not.toBeChecked();
+	await expect(dialog.getByText(/整个 Pupa 数据库/)).toBeVisible();
+	await risk.check();
 	await expect(submit).toBeEnabled();
+	await extra.click();
+	await domains.fill("registry.example.com");
+	await expect(risk).not.toBeChecked();
+	await expect(submit).toBeDisabled();
+	await domains.clear();
+	await extra.click();
 	await permissions.getByRole("radio", { name: /^plan$/ }).check();
 	await expect(
 		dialog.getByRole("checkbox", { name: /我了解放宽或关闭这些限制/ }),
@@ -84,17 +145,17 @@ test("adding an agent configures that program's own flags", async ({
 
 	await dialog.getByRole("radio", { name: "Codex", exact: true }).check();
 	await expect(
-		permissions.getByRole("button", { name: /--permission-mode/ }),
+		permissions.getByRole("button", { name: /权限模式/ }),
 	).toHaveCount(0);
 	await expect(
-		permissions.getByRole("button", { name: /--ask-for-approval/ }),
+		permissions.getByRole("button", { name: /何时要求批准/ }),
 	).toContainText("never");
 	await expect(
-		permissions.getByRole("button", { name: /^--sandbox/ }),
+		permissions.getByRole("button", { name: /沙箱范围/ }),
 	).toContainText("workspace-write");
 	await dialog.getByRole("radio", { name: "Claude Code", exact: true }).check();
 	await expect(
-		permissions.getByRole("button", { name: /--permission-mode/ }),
+		permissions.getByRole("button", { name: /权限模式/ }),
 	).toContainText("plan");
 
 	const sent = page.waitForRequest(

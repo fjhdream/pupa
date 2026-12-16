@@ -154,7 +154,7 @@ export const RoomView = ({
 	const close = () => setDialog("none");
 	const inviteNote =
 		permission.kind === "admin-only" && permission.isOwner
-			? "这个交付里有在服务器上运行的 Agent，所以只有管理员能邀请新成员。你发出的、还没用掉的邀请链接也已失效。需要加人时，请管理员来邀请。"
+			? "已有服务器 Agent，仅管理员可邀请。你发出的未用链接已失效。"
 			: null;
 	const showRail = rail.open && state.members.length > 0;
 
@@ -321,7 +321,6 @@ export const RoomView = ({
 								memberById={memberById}
 								onPreview={selectProof}
 								followSignal={followSignal}
-								onAddAgent={() => setDialog("add-agent")}
 								blocked={blocked}
 								onCiteAttachment={citeAttachment}
 							/>

@@ -18,7 +18,6 @@ import { api, errorText } from "../../api.ts";
 import { usePanelEscape } from "../../Dialog.tsx";
 import {
 	BanIcon,
-	ChatIcon,
 	ChevronIcon,
 	DocumentIcon,
 	FlagIcon,
@@ -51,7 +50,7 @@ const sectionIcons = {
 	openQuestions: <HelpIcon />,
 } satisfies Record<SectionId, ReactNode>;
 
-const tooLong = "这条没有写进去。请把每条写在 500 字以内，并且不要超过 40 条。";
+const tooLong = "最多 40 条，每条不超过 500 字。";
 const conflicted =
 	"约定刚被更新了。请先取消，再按最新内容修改，以免盖掉别人的改动。";
 
@@ -319,12 +318,6 @@ export const ContextCard = ({
 								data-empty={written ? "false" : "true"}
 							>
 								{written ? context.focus : "还没写"}
-							</p>
-						)}
-						{!written && (
-							<p className="hint-inline">
-								<ChatIcon />
-								<span>聊天里发「下一步：…」也可以改</span>
 							</p>
 						)}
 					</div>

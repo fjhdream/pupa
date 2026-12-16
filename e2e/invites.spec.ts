@@ -14,7 +14,8 @@ test("someone who has an account accepts an invite by signing in, and the link i
 	const page = await people.open();
 	await page.goto(link);
 	const card = page.getByRole("region", { name: "加入「第二次合作」" });
-	await expect(card).toContainText("这个邮箱已经有 Pupa 账号，登录后就会加入");
+	await expect(card).toContainText(`${e2e.ana.displayName} 邀请你加入交付`);
+	await expect(card.getByRole("button", { name: "登录并加入" })).toBeVisible();
 	await expect(page.getByLabel("邮箱")).toHaveValue(ben.email);
 	await expect(page.getByLabel("邮箱")).not.toBeEditable();
 	await expect(page.getByLabel("名字")).toHaveCount(0);
@@ -46,7 +47,7 @@ test("someone who has an account accepts an invite by signing in, and the link i
 	await shot(later, "invite-03-used");
 	await later.getByRole("link", { name: "回到首页" }).click();
 	await expect(later).toHaveURL("/");
-	await expect(later.getByRole("region", { name: "登录 Pupa" })).toBeVisible();
+	await expect(later.getByRole("region", { name: "登录" })).toBeVisible();
 });
 
 test("a signed-in invitee joins with one button", async ({
@@ -76,8 +77,8 @@ test("an invite opened under another account names both emails and offers to sig
 
 	await page.goto(link);
 	const card = page.getByRole("region", { name: "这个邀请发给了另一个邮箱" });
-	await expect(card).toContainText(`邀请是发给 ${carol} 的`);
-	await expect(card).toContainText(`你现在登录的是 ${e2e.ana.email}`);
+	await expect(card).toContainText(`请退出后用 ${carol} 创建账号`);
+	await expect(card).toContainText(`当前账号为 ${e2e.ana.email}`);
 	await shot(page, "invite-05-wrong-account");
 
 	await card.getByRole("button", { name: "退出登录" }).click();

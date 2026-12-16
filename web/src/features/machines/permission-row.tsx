@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowDownIcon } from "../../icons.tsx";
 
-export type Tone = "ok" | "danger" | "new";
+export type Tone = "danger" | "unavailable";
 
 export type Choice = {
 	value: string;
@@ -51,12 +51,10 @@ export const FlagRow = ({
 			type="button"
 			className="perm-row"
 			aria-expanded={open}
-			title={title}
+			title={name}
 			onClick={onToggle}
 		>
-			<span className="perm-row-name">
-				<code>{name}</code>
-			</span>
+			<span className="perm-row-name">{title}</span>
 			{value}
 			<ArrowDownIcon />
 		</button>

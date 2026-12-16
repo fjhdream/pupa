@@ -18,14 +18,13 @@ import {
 	useState,
 } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
+import { ArrowDownIcon, RefreshIcon, RepeatIcon } from "../../icons.tsx";
 import {
-	ArrowDownIcon,
-	BotIcon,
-	PlusIcon,
-	RefreshIcon,
-	RepeatIcon,
-} from "../../icons.tsx";
-import { modelLabel, runsWhere } from "../../labels.ts";
+	failureSentence,
+	modelLabel,
+	retryWarning,
+	runsWhere,
+} from "../../labels.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
 import type { BlockedAgents } from "../../readiness.ts";
 import { FormError } from "../accounts/index.ts";
@@ -65,8 +64,11 @@ const RecoveryCard = ({
 	const [error, setError] = useState<ClientError | null>(null);
 	const revoked = entry.cause === "revoked";
 	const sentence = revoked
-		? `「${entry.machineName}」的凭证已经撤销。重新连接会换成一台新机器，原来的 Agent 还绑在旧机器上，不能在这里重新发起。`
-		: `「${entry.machineName}」断开后没有在两分钟内恢复。重新发起会把上次做过的修改再做一遍。`;
+		? failureSentence({
+				reason: "machine-revoked",
+				machineName: entry.machineName,
+			})
+		: retryWarning;
 	const retryAll = async () => {
 		setError(null);
 		for (const runId of entry.runIds) {
@@ -149,7 +151,6 @@ export const Timeline = ({
 	previewId,
 	onPreview,
 	followSignal,
-	onAddAgent,
 	blocked,
 	onCiteAttachment,
 }: {
@@ -159,7 +160,6 @@ export const Timeline = ({
 	previewId: ArtifactId | null;
 	onPreview: (artifact: RoomArtifactRecord) => void;
 	followSignal: number;
-	onAddAgent: () => void;
 	blocked: BlockedAgents;
 	onCiteAttachment?: (image: MessageImage) => void;
 }) => {
@@ -455,9 +455,6 @@ export const Timeline = ({
 		}
 	};
 
-	const loaded = state.lastSeq > 0;
-	const hasAgent = state.members.some((member) => member.kind === "agent");
-
 	return (
 		<div className="timeline-frame">
 			<div
@@ -518,26 +515,6 @@ export const Timeline = ({
 							</div>
 						))}
 					</div>
-					{loaded &&
-						!hasAgent &&
-						state.artifacts.size === 0 &&
-						!state.items.some((item) => item.kind === "message") && (
-							<section className="callout">
-								<span className="empty-glyph" aria-hidden="true">
-									<BotIcon />
-								</span>
-								<h2 className="callout-title">还没有 Agent</h2>
-								<p>添加 Agent 后，输入 @ 选择要交办的成员。</p>
-								<button
-									type="button"
-									className="button button-primary"
-									onClick={onAddAgent}
-								>
-									<PlusIcon />
-									添加 Agent
-								</button>
-							</section>
-						)}
 				</div>
 			</div>
 			{unseen && (
