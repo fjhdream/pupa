@@ -96,7 +96,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </head>
 <body>
 <svg class="logo" viewBox="-10 -2 80 80" fill="currentColor" fill-rule="evenodd" role="img" aria-label="Pupa">
-	<path d="M0 5 13 1v8C17 3 23 0 31 0c14 0 24 11 24 27C55 44 44 56 28 56c-6 0-11-2-15-5v20L0 75Zm13 29c0 7 6 12 13 12 10 0 15-8 15-18 0-11-5-17-14-17-8 0-14 7-14 16Z" />
+	<path d="M0 6Q8 4.5 15.5 0V7.5C19.5 2.5 25 0 31.5 0C45.5 0 55 11 55 27C55 44 44.5 56 29 56C23.5 56 19 54.5 15.5 51.5V56C15.5 67 9 73.5 0 75ZM27.5 11C19.5 11 14 16.5 14 24C14 31 19 36 25.5 36.5C24 40.5 20.5 43.5 15.5 46.5C30.5 46.5 41 38 41 25.5C41 17 35.5 11 27.5 11Z" />
 </svg>
 <div class="choices">
 ${tile("online", "连接默认服务", cloud)}

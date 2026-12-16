@@ -201,6 +201,20 @@ test("the wordmark uses the shared mask and the illustration stays in the welcom
 		}
 	}
 });
+test("both p letters, browser icons and the mode screen share one outline", () => {
+	const mark = readFileSync(new URL("pupa.svg", src), "utf8");
+	const outline = mark.match(/<path id="p" d="([^"]+)"/)?.[1];
+	assert.ok(outline);
+	assert.match(mark, /<use href="#p"/);
+	for (const file of [
+		"public/icon.svg",
+		"public/icon-dark.svg",
+		"../../src/desktop/ask-mode.ts",
+	]) {
+		const source = readFileSync(new URL(file, src), "utf8");
+		assert.ok(source.includes(`d="${outline}"`), file);
+	}
+});
 test("keyboard focus has a visible treatment", () => assert.ok(focus));
 test("reduced motion disables nonessential effects", () =>
 	assert.ok(reducedMotion));

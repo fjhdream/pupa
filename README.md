@@ -1,5 +1,9 @@
 # Pupa
 
+团队与 AI 协作，定稿可溯源。
+
+Trace team and AI contributions from draft to sign-off.
+
 Pupa 把每个交付做成一个群，人和 Agent 在同一条消息流里说话、派活和交付文件。每个 Agent 在自己隔离的工作区里工作，写进 `outbox/` 的文件会发布为房间产物。
 
 本页是入门教程。完成下面的步骤后，你会在本机启动一套 PostgreSQL + Pupa 服务，创建管理员账号，新建一个交付，添加一个 Agent，用 `@` 派给它一个任务，并把生成的房间产物采纳为终稿。
