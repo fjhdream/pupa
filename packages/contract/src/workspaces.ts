@@ -107,9 +107,16 @@ export const artifactNameFromHeader = (header: string | undefined): string => {
 export const HttpUrl = z
 	.string()
 	.trim()
+	.min(1)
 	.max(500)
-	.pipe(z.url())
-	.refine((raw) => /^https?:\/\//i.test(raw), "only http(s) URLs allowed");
+	.refine((raw) => {
+		if (!/^https?:\/\//i.test(raw)) return false;
+		const parsed = URL.parse(raw);
+		return (
+			parsed !== null &&
+			(parsed.protocol === "http:" || parsed.protocol === "https:")
+		);
+	}, "only http(s) URLs allowed");
 export type HttpUrl = z.infer<typeof HttpUrl>;
 
 const fileArtifactSource = z.object({
