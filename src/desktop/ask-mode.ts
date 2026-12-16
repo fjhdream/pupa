@@ -1,6 +1,6 @@
 import { BrowserWindow } from "electron";
 
-export type DesktopModeChoice = "offline" | "online" | "tailnet";
+export type DesktopModeChoice = "online" | "tailnet";
 
 const tile = (
 	id: DesktopModeChoice,
@@ -10,8 +10,6 @@ const tile = (
 ${icon}
 <span>${label}</span>
 </button>`;
-
-const laptop = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.75" y="3" width="10.5" height="7.5" rx="1.25"/><path d="M1.25 13h13.5"/></svg>`;
 
 const cloud = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 12.2h6.3a2.4 2.4 0 0 0 .3-4.78 3.1 3.1 0 0 0-5.9-.55 2.2 2.2 0 0 0-.7 5.33z"/></svg>`;
 
@@ -104,13 +102,11 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 	<path d="M0 5 13 1v8C17 3 23 0 31 0c14 0 24 11 24 27C55 44 44 56 28 56c-6 0-11-2-15-5v20L0 75Zm13 29c0 7 6 12 13 12 10 0 15-8 15-18 0-11-5-17-14-17-8 0-14 7-14 16Z" />
 </svg>
 <div class="choices">
-${tile("offline", "本地", laptop)}
 ${tile("online", "联网", cloud)}
 ${tile("tailnet", "Tailnet", mesh)}
 </div>
 <script>
 const send = (mode) => console.log("pupa-mode\\t" + mode);
-document.getElementById("offline").addEventListener("click", () => send("offline"));
 document.getElementById("online").addEventListener("click", () => send("online"));
 document.getElementById("tailnet").addEventListener("click", () => send("tailnet"));
 document.addEventListener("keydown", (event) => {
@@ -159,7 +155,7 @@ export const askMode = (): Promise<DesktopModeChoice | undefined> =>
 				finish(undefined);
 				return;
 			}
-			if (mode === "offline" || mode === "online" || mode === "tailnet") {
+			if (mode === "online" || mode === "tailnet") {
 				finish(mode);
 			}
 		});

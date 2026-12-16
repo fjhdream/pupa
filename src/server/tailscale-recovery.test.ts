@@ -22,8 +22,8 @@ import {
 	createUntrustedLoopbackPeerResolver,
 	type TailscaleServeConfig,
 } from "../runtime/tailscale/index.ts";
-import { newToken } from "./modules/accounts/index.ts";
 import { startServer } from "./start.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 
 const tempDirs: string[] = [];
 const makeTempDir = (prefix = "pupa-ts-recovery-") => {
@@ -193,19 +193,13 @@ test("Serve exposure automatically recovers Foreground route after watch-ipn-bus
 		port: 0,
 		exposureHealthCheckMs: 40,
 		mode: {
-			kind: "local",
-			person: { displayName: "Ana" },
-			entryKey: newToken.entry(),
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
 			tailscale: {
 				mode: "serve",
 				httpsPort: 443,
 				localApi,
-			},
-			computer: {
-				bindingDir: join(dir, "machine"),
-				workspacesRoot: join(dir, "ws"),
-				machineName: "recover",
-				connect: async () => "stopped",
 			},
 		},
 		runners: { "claude-code": createScriptedRunner() },
@@ -279,15 +273,9 @@ test("Direct HTTPS server hot-swaps renewed TLS certificates via setSecureContex
 		port: 0,
 		exposureHealthCheckMs: 40,
 		mode: {
-			kind: "local",
-			person: { displayName: "TLS Rotator" },
-			entryKey: newToken.entry(),
-			computer: {
-				bindingDir: join(dir, "tm"),
-				workspacesRoot: join(dir, "tw"),
-				machineName: "tls-rotate",
-				connect: async () => "stopped",
-			},
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
 		},
 		exposure: {
 			kind: "tailscale-direct",

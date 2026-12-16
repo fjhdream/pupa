@@ -32,7 +32,6 @@ export type MachineFenceKind =
 
 export type MachineDiagnosticsOptions = Readonly<{
 	appVersion?: string;
-	mode?: "local" | "shared";
 	mountCount?: number;
 	identityMode?: DiagnosticIdentityMode;
 	env?: NodeJS.ProcessEnv;
@@ -111,7 +110,6 @@ export const createMachineDiagnostics = (
 	options: MachineDiagnosticsOptions = {},
 ): MachineDiagnostics => {
 	const appVersion = options.appVersion ?? defaultAppVersion;
-	const mode = options.mode ?? "shared";
 	const identityMode =
 		options.identityMode ?? diagnosticIdentityModeFromEnv(options.env);
 
@@ -154,7 +152,6 @@ export const createMachineDiagnostics = (
 			contractMachine: contractVersion.machine,
 			os: `${process.platform}-${process.arch}`,
 			engine: `node ${process.version}`,
-			mode,
 		}),
 		defaultPolicy: {
 			identityMode,

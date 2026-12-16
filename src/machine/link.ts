@@ -1,3 +1,5 @@
+import type { MachineToken } from "../../packages/contract/src/machine-api.ts";
+import type { Logger } from "../runtime/log.ts";
 import {
 	type MachineOptions,
 	MachineReplacedError,
@@ -5,9 +7,15 @@ import {
 	runMachine,
 } from "./run-machine.ts";
 
-// Connects this computer as a machine from inside the desktop app. It turns
-// the machine program's ways of stopping into the outcomes the server's
-// local-computer link expects, so the server never imports this program.
+export type LocalMachineLink = (link: {
+	serverUrl: string;
+	token: MachineToken;
+	workspacesRoot: string;
+	log: Logger;
+	signal: AbortSignal;
+}) => Promise<"stopped" | "token-rejected" | "replaced">;
+
+// Connects this computer as a machine from inside the desktop app.
 export const linkLocalMachine =
 	({
 		runners,
@@ -18,7 +26,7 @@ export const linkLocalMachine =
 	}: Pick<
 		MachineOptions,
 		"runners" | "probe" | "mounts" | "allowTailnetHttp" | "transport"
-	>) =>
+	>): LocalMachineLink =>
 	async (
 		link: Pick<
 			MachineOptions,

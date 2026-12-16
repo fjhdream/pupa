@@ -45,7 +45,6 @@ import {
 	quotaLabels,
 	runnerLabels,
 } from "../../labels.ts";
-import { useOffers } from "../../mode.ts";
 import { ThinkingControls } from "../../ThinkingControls.tsx";
 import {
 	AddAgentPermissions,
@@ -149,7 +148,6 @@ const NoPlacement = ({
 	machines: MachinesState;
 	onOpenMachines: () => void;
 }) => {
-	const offers = useOffers();
 	switch (machines.kind) {
 		case "loading":
 			return <p className="field-hint">正在载入你的机器…</p>;
@@ -165,9 +163,8 @@ const NoPlacement = ({
 					<p className="hint-inline">
 						<LaptopIcon />
 						<span>
-							{offers.otherComputers
-								? "你还没有可以运行 Agent 的机器。只有管理员能把 Agent 放在服务器上，其他人要先在「我的机器」里添加自己的电脑。"
-								: "这台电脑还没有连上，连上后才能添加 Agent。"}
+							你还没有可以运行 Agent 的机器。只有管理员能把 Agent
+							放在服务器上，其他人要先在「我的机器」里添加自己的电脑。
 						</span>
 					</p>
 					<button
@@ -201,7 +198,6 @@ export const AddAgentDialog = ({
 	onClose: () => void;
 }) => {
 	const id = useId();
-	const offers = useOffers();
 	const handleInput = useRef<HTMLInputElement>(null);
 	const { machines } = useMachines();
 	const [runner, setRunner] = useState<RunnerKind>("claude-code");
@@ -250,8 +246,7 @@ export const AddAgentDialog = ({
 	}
 	const backing =
 		host === null ? null : resolveWorkspaceBacking(host, selectedMount);
-	const placement =
-		host === null ? null : placementOf(host, offers, consentedTo);
+	const placement = host === null ? null : placementOf(host, consentedTo);
 	const admission =
 		host?.kind === "machine"
 			? admissionOf(
@@ -706,7 +701,7 @@ export const AddAgentDialog = ({
 							{programHint}
 						</p>
 					)}
-					{offers.otherPeople && host?.kind === "machine" && (
+					{host?.kind === "machine" && (
 						<MachineConsent
 							label={machineLabel(host.machine, myMachines)}
 							quota={quotaLabels[runner]}

@@ -2,9 +2,9 @@
 
 本页提供部署服务、管理账号和团队、使用工作区与房间产物、连接机器、运行 macOS 桌面应用和调试的操作步骤。第一次上手 Pupa，先完成[入门教程](../README.md)。权限表、环境变量、限制和代码结构见[参考](reference.md)。Agent 的运行位置、连接门禁、会话行为和沙箱边界见[Agent 怎么工作](agents.md)。
 
-## 启动共享服务
+## 启动服务
 
-启动共享服务前，先准备好下面三项：
+启动服务前，先准备好下面三项：
 
 - Node.js 24 或更高版本。
 - pnpm。
@@ -28,40 +28,9 @@ Pupa 把账号、会话、交付、事件、邀请和机器记录在 PostgreSQL 
 
 运行测试时，直接执行 `pnpm test`。测试命令会自动启动一个临时的 PostgreSQL，不读取你的 `DATABASE_URL`。
 
-## 本地模式单独运行
-
-本地模式在一台电脑上运行整套 Pupa，数据、服务和 Agent 都在这台电脑上，只供当前用户使用。macOS 桌面应用的 **只用这台电脑** 同样运行本地模式，见[使用 macOS 桌面应用](#使用-macos-桌面应用)。
-
-不用桌面应用时，在 Pupa 的代码目录里运行：
-
-```sh
-pnpm install
-pnpm local
-```
-
-`pnpm local` 先构建前端界面，再启动本地服务。日志里 `local.open` 一行会输出登录链接：
-
-```text
-{"at":"...","level":"info","event":"local.open","url":"http://127.0.0.1:8787/enter?key=pek_...","hint":"..."}
-```
-
-在这台电脑的浏览器里打开这个链接，即可进入 Pupa。每次启动都会生成新链接。浏览器已经处于登录状态时，再次打开链接不会创建新的登录会话。按 Ctrl-C 停止服务。
-
-本地模式有以下行为特征：
-
-- 数据存放在数据目录里的 `pupa.sqlite` 文件中，不需要 `DATABASE_URL`、PostgreSQL、账号密码或设置码。
-- 你的显示名取自这台电脑的登录用户名，且自动成为这份 Pupa 的管理员。
-- 服务只监听 `127.0.0.1`，其他电脑上的浏览器和机器程序都无法连接。
-- 服务启动后会自动把这台电脑连成一台机器，名称取自主机名，不需要手动添加机器或复制令牌。令牌保存在数据目录的 `machine/` 下，界面和日志都不显示。你在 **我的机器** 里撤销这台电脑后，它不会自动重连，要点对话框里的 **重新连接这台电脑** 才会重新连接。
-- Agent 的远程工作桌目录存放在数据目录的 `machine-workspaces/` 下。添加 Agent 时选这台电脑即可。Claude Code、Codex、Grok CLI 和 Antigravity CLI 都能用，消耗你在这台电脑上登录的对应额度。要使用哪个程序，先在这台电脑上装好并登录，见[在自己的电脑上运行 Agent](#在自己的电脑上运行-agent)。
-- 页面隐藏登录、退出登录、修改密码、**用户**、邀请和 **添加机器** 入口。需要多人协作时，改用 `pnpm start`，见[让其他电脑访问](#让其他电脑访问)。
-- 设了 `DATABASE_URL`、`PUPA_PUBLIC_URL`、`PUPA_ROLE`、`PUPA_ORG_SIGNUP`、任何 `PUPA_S3_*` 变量，或把 `PUPA_HOST` 设为非本机地址时，`pnpm local` 会在日志里输出 `local.invalid_config` 并退出。`PORT` 默认是 `8787`。
-- 默认数据目录是 `./data/local`，设置 `PUPA_DATA_DIR` 可以更换。
-- 同一个数据目录同一时间只能由一个 Pupa 实例打开。第二个实例会在日志里输出 `local.data_in_use` 并退出。
-
 ## 创建管理员账号
 
-新部署的共享服务还没有任何账号。第一次打开页面时，浏览器会显示 **创建管理员账号**。
+新部署的服务还没有任何账号。第一次打开页面时，浏览器会显示 **创建管理员账号**。
 
 1. 如果其他电脑可以访问这台服务，先从服务启动日志的 `server.setup_code` 一行复制设置码。`PUPA_HOST` 不是本机地址或设置了 `PUPA_PUBLIC_URL` 时，都属于这种情况。用 `pnpm start` 启动时，日志直接输出在终端里：
 
@@ -158,7 +127,7 @@ pnpm local
 
 启动服务时设置 `PUPA_ORG_SIGNUP=open`。设置后，登录页会多出 **创建团队**，任何人都可以填入邮箱、名字、密码和 **团队名称**，点 **创建团队并进入**，成为新团队的所有者。已登录的人也可以在团队菜单里点 **创建团队**。
 
-新团队默认不能使用服务器上运行的 Agent，只能使用自己电脑上的 Agent，见[在自己的电脑上运行 Agent](#在自己的电脑上运行-agent)。平台管理员可以为指定团队开通服务器 Agent 权限，见[谁能做什么](reference.md#谁能做什么)。本地模式不接受 `PUPA_ORG_SIGNUP`。
+新团队默认不能使用服务器上运行的 Agent，只能使用自己电脑上的 Agent，见[在自己的电脑上运行 Agent](#在自己的电脑上运行-agent)。平台管理员可以为指定团队开通服务器 Agent 权限，见[谁能做什么](reference.md#谁能做什么)。
 
 ## 使用工作区与房间产物
 
@@ -189,7 +158,7 @@ pnpm local
 
 ## 在自己的电脑上运行 Agent
 
-下面的步骤把一台电脑连到一个用 `pnpm start` 启动的共享 Pupa 服务。[本地模式单独运行](#本地模式单独运行)和[使用 macOS 桌面应用](#使用-macos-桌面应用)会自动把本机连成机器，不需要下面这些步骤。
+下面的步骤把一台电脑连到一个用 `pnpm start` 启动的 Pupa 服务。[使用 macOS 桌面应用](#使用-macos-桌面应用)登录后会自动把本机连成机器，不需要下面这些步骤。
 
 那台电脑需要 Node.js 24 或更高版本、pnpm 和 Pupa 的代码。要在那台电脑上运行哪种程序，先在它的 `PATH` 上装好并登录对应的 CLI：
 
@@ -231,22 +200,20 @@ pnpm local
 
 ## 使用 macOS 桌面应用
 
-Pupa 的 macOS 应用在本地和联网时都使用安装包里的界面。联网只切换数据服务，不下载服务器的网页。服务地址、登录状态和界面偏好沿用原来的设置，不同服务之间互相隔离。选择 **只用这台电脑** 时，服务在应用自己的进程里运行，只有本机可以访问。
+Pupa 的 macOS 应用是纯远程客户端，使用安装包里的界面直接连接指定的 Pupa 服务，不内置服务端，也不打开数据库。不同服务之间的登录状态和界面偏好互相隔离。
 
 - **更新界面**：在 **Pupa → 检查更新…** 中下载新版，然后重启安装。刷新窗口只重载当前安装包，不会升级桌面版。浏览器仍使用服务器提供的网页。
-- **连不上服务**：确认服务地址和网络后点击 **重试**。若显示 **需要更新 Pupa 桌面版**，说明当前接口版本已不受支持，请更新应用。联网模式不会自动切换为本地数据。
+- **连不上服务**：确认服务地址和网络后点击 **重试**。若显示 **需要更新 Pupa 桌面版**，说明当前接口版本已不受支持，请更新应用。
 
-在菜单栏的 **数据** 里可以切换下面三项：
+在菜单栏的 **数据** 里可以操作：
 
-- 选 **只用这台电脑**，运行[本地模式](#本地模式单独运行)。数据保存在 SQLite 文件里，不需要 `DATABASE_URL`、账号、登录或设置码。
-- 选 **连接到服务**，没有保存过地址时直接连接 `https://pupa.neosober.tech`，保存过地址时连接已保存的地址。应用不打开数据库。登录后，这台电脑自动连成当前登录账号的一台机器。地址使用 `http://` 且不是本机时，日志里会记一条 `desktop.unencrypted_server`。
-- 选 **更改服务地址**，不在切换中且地址框未打开时会弹出地址输入框，默认填入已保存的地址或 `https://pupa.neosober.tech`。
+- **更改服务地址**：不在切换中且地址框未打开时会弹出地址输入框，默认填入已保存的地址或 `https://pupa.neosober.tech`。登录后，这台电脑自动连成当前登录账号的一台机器。地址使用 `http://` 且不是本机时，日志里会记一条 `desktop.unencrypted_server`。
+- **重新连接这台电脑**：当前账号在这台电脑上的机器令牌被撤销时出现，点击后重新领取令牌并连上。
 
-首次打开时的默认选择规则如下：
+首次打开时的选择规则如下：
 
-- 没有保存过选择、环境里没有 `DATABASE_URL`、数据目录里也没有 `pupa.sqlite` 时，应用并排显示 **本地** 和 **联网**。点 **本地** 留在本机并记住选择。点 **联网** 连接 `https://pupa.neosober.tech` 并记住选择。未选择直接关掉窗口时，这一次用本机，下次打开还会再问。
-- 数据目录里已有 `pupa.sqlite` 且没有保存过选择时，直接用本机，不再询问。
-- 以前在旧版 **已有的数据库** 里打开过，或者未保存过选择但环境里存在非空 `DATABASE_URL` 时，下次打开会要求输入服务地址。取消则改用本机并记住选择。共享数据必须由独立进程跑 `pnpm start`，`DATABASE_URL` 只放在那台服务机器上，桌面应用不再直接打开数据库。本机工作区里的文件不会自动搬到新的服务上。
+- 没有保存过服务地址（或升级自旧版 **只用这台电脑** 配置）时，应用显示 **联网**（连接 `https://pupa.neosober.tech`）与 **Tailnet**（通过 Tailscale 发现并连接服务）选项，选择后会记住服务地址；未选择直接关掉窗口时退出应用。
+- 以前在旧版 **已有的数据库** 里打开过，或者未保存过选择但环境里存在非空 `DATABASE_URL` 时，打开会弹出服务地址输入框（如曾保存过服务地址会预先填入）。共享数据必须由独立进程跑 `pnpm start`，`DATABASE_URL` 只放在那台服务机器上。
 
 ### 启动、打包与发布桌面应用
 
@@ -276,12 +243,11 @@ node scripts/pack-desktop.ts --release --version v0.2.0
 
 - 打包后的 `Pupa.app` 在启动后和之后每 4 小时会在后台检查 GitHub Releases，默认仓库是 `H-AI-data/pupa`，也可以在菜单栏 **Pupa** 里点 **检查更新…**。仓库为私有时，应用依次读取 `PUPA_GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_TOKEN` 或 `gh auth token --hostname github.com` 重试，不把令牌写进日志。
 - 下载更新包后，应用核对 `pupa-release.json` 里的 SHA-256、`Info.plist` 和 `codesign` 签名，再把新版本放进 `Pupa.app` 所在目录的隐藏暂存目录，不打断正在运行的 Agent。就绪后在 **Pupa** 菜单点 **重启以更新到 v…** 会退出、原子替换 `Pupa.app` 并重新打开。直接退出应用时只完成替换，不重新打开。在磁盘镜像、隔离目录或无写权限目录里运行时，应用不做原地替换。
-- 只用这台电脑时，应用只监听 `127.0.0.1`，每次启动自动选一个空闲端口，地址写在日志的 `server.listening` 一行里。它不读取 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。
 - 连接到服务时，机器令牌保存在 `~/Library/Application Support/Pupa/server-machines/<编码后的服务来源>/<用户 id>.json`，权限为 `0600`，其中目录名是服务来源做 `encodeURIComponent` 的结果，例如 `http%3A%2F%2F127.0.0.1%3A8787`。服务拒绝令牌时，应用会把文件标为已撤销，不再自动重连。点对话框或 **数据** 菜单里的 **重新连接这台电脑** 才会重新领取令牌并连上。
-- 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的数据目录是 `~/Library/Application Support/Pupa/data/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，数据模式和服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。
+- 这台电脑上使用远程工作桌的 Agent，工作区存放在 `~/Documents/Pupa/workspaces/` 下。应用的配置目录是 `~/Library/Application Support/Pupa/`，日志在 `~/Library/Application Support/Pupa/logs/pupa.log`，服务地址记在 `~/Library/Application Support/Pupa/data-choice.json`。
 - 从 Finder 或 Dock 打开时，应用先读取登录 shell 的环境变量，让 Agent 能找到 `PATH` 上的 `claude`、`codex`、`grok`、`agy`、`node` 和 `pnpm`，但不会把 shell 里的 API 密钥暴露给 Agent 的命令，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。从终端启动时，应用直接使用当前终端的环境。
 - `PUPA_DATA_DIR`、`PUPA_AGENT_ALLOW_READ`、`PUPA_AGENT_ALLOW_DOMAINS` 和 `PUPA_AGENT_ALLOW_ENV` 同样生效，其中 `PUPA_DATA_DIR` 必须写绝对路径。从 Finder 打开时，这些变量要写在登录 shell 的配置文件里。
-- 关闭窗口不会退出应用，正在运行的 Agent 会继续工作，点 Dock 图标可以重新打开窗口。退出应用会停止本地服务和正在运行的任务。如果另一个 Pupa 正在使用同一个数据目录，应用会弹窗提示并退出。
+- 关闭窗口不会退出应用，正在运行的本机 Agent 会继续工作，点 Dock 图标可以重新打开窗口。退出应用会停止本机机器连接与正在运行的任务。
 
 ## 让其他电脑访问
 

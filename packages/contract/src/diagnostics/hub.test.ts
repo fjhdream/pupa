@@ -14,11 +14,10 @@ import type {
 
 const runtime: DiagnosticRuntime = {
 	appVersion: "0.1.6",
-	contractWeb: "2.1.0",
-	contractMachine: "2.0.0",
+	contractWeb: "3.0.0",
+	contractMachine: "2.2.0",
 	os: "macOS 15.2 (arm64)",
 	engine: "Node v26.10.0",
-	mode: "local",
 };
 
 const sampleFault: DiagnosticFault = {
@@ -156,25 +155,21 @@ test("DiagnosticHub isolates failing/slow contributors, unsubscribes cleanly, an
 });
 
 test("createDiagnosticHub resolves dynamic surface getter per capture", () => {
-	let currentSurface: "desktop-local" | "desktop-remote" = "desktop-local";
+	let currentSurface: "web" | "desktop" = "web";
 	const hub = createDiagnosticHub({
 		surface: () => currentSurface,
 		runtime: {
 			appVersion: "1.0.0",
-			contractWeb: "1",
-			contractMachine: "1",
+			contractWeb: "3.0.0",
+			contractMachine: "2.2.0",
 			os: "darwin",
 			engine: "electron",
-			mode: "local",
 		},
 	});
+	assert.equal(hub.captureSync({ fault: sampleFault }).redacted.surface, "web");
+	currentSurface = "desktop";
 	assert.equal(
 		hub.captureSync({ fault: sampleFault }).redacted.surface,
-		"desktop-local",
-	);
-	currentSurface = "desktop-remote";
-	assert.equal(
-		hub.captureSync({ fault: sampleFault }).redacted.surface,
-		"desktop-remote",
+		"desktop",
 	);
 });

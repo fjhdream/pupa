@@ -90,7 +90,6 @@ const makeLargeBundle = (
 			contractSkew: "ok",
 			os: "macOS 15.2 (arm64)",
 			engine: "Chrome 158",
-			mode: "shared",
 		},
 		causal: {
 			traceId: newId.trace(),

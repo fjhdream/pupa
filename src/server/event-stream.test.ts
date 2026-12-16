@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, type TestContext, test } from "node:test";
+import { type TestContext, test } from "node:test";
 import type {
 	RunStep,
 	TimelineEvent,
@@ -26,7 +23,6 @@ import {
 } from "./event-stream.ts";
 import { defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 import { stores } from "./store-test-helpers.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import {
@@ -37,13 +33,7 @@ import {
 	openEvents,
 	setUpAdmin,
 	startPupa,
-	tempDir,
 } from "./testing.ts";
-
-const tempDirs: string[] = [];
-after(() => {
-	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
 
 const silent = createLogger(() => {});
 
@@ -149,10 +139,8 @@ test("PostgreSQL event stream broadcasts across nodes, heals gaps, and resumes f
 	assert.deepEqual(revokedOnB, [["sess_1", "sess_2"]]);
 });
 
-test("SQLite local event stream replays after cursor and delivers live appends", async (t) => {
-	const dir = mkdtempSync(join(tmpdir(), "pupa-local-stream-"));
-	tempDirs.push(dir);
-	const store = await openSqliteStore(join(dir, "pupa.sqlite"));
+test("in-process event stream replays after cursor and delivers live appends", async (t) => {
+	const store = await openPostgresStore(await createTestDatabase());
 	const stream = createLocalEventStream({ store });
 	t.after(async () => {
 		await stream.close();
@@ -189,9 +177,7 @@ test("SQLite local event stream replays after cursor and delivers live appends",
 });
 
 test("EventStream isolates subscriber ALS traces from publishers on direct delivery and gap catch-up", async (t) => {
-	const dir = mkdtempSync(join(tmpdir(), "pupa-trace-stream-"));
-	tempDirs.push(dir);
-	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const rawStore = await openPostgresStore(await createTestDatabase());
 	const catchUpQueryTraces: Array<string | undefined> = [];
 	const store = {
 		...rawStore,
@@ -344,7 +330,7 @@ test("PostgreSQL event stream propagates traceId across control signals while is
 });
 
 test("SSE only reads the next history page as the client drains the stream", async (t) => {
-	const store = await openSqliteStore(join(tempDir(), "stream.sqlite"));
+	const store = await openPostgresStore(await createTestDatabase());
 	const pupa = await startPupa({ sharedStore: store });
 	t.after(() => pupa.close());
 	const { client } = await setUpAdmin(pupa.app);
@@ -357,26 +343,43 @@ test("SSE only reads the next history page as the client drains the stream", asy
 
 	const read = store.eventsAfter;
 	let rows = 0;
-	store.eventsAfter = async (...args) => {
-		const events = await read(...args);
-		rows += events.length;
-		return events;
+	const pendingReads = new Set<Promise<unknown>>();
+	store.eventsAfter = (...args) => {
+		const call = read(...args).then((events) => {
+			rows += events.length;
+			return events;
+		});
+		pendingReads.add(call);
+		void call.finally(() => pendingReads.delete(call));
+		return call;
 	};
+	async function settleReads() {
+		while (pendingReads.size > 0) {
+			await Promise.all([...pendingReads]);
+		}
+	}
 	const paused = await openEvents(client, id, { after });
 	const firstPage = rows;
 	assert.ok(firstPage > 0 && firstPage < history.length);
 	await paused.body?.cancel();
+	await settleReads();
+	const pausedRows = rows;
+	assert.ok(pausedRows >= firstPage && pausedRows <= 2 * firstPage);
+	assert.ok(pausedRows < history.length);
 	const resumed = await openEvents(client, id, {
 		after: 0,
 		lastEventId: after,
 	});
-	assert.equal(rows, 2 * firstPage);
+	const resumedInitial = rows - pausedRows;
+	assert.ok(resumedInitial > 0 && resumedInitial <= 2 * firstPage);
+	assert.ok(resumedInitial < history.length);
 	const seen = await collect(
 		resumed,
 		(events) => events.length === history.length,
 	);
+	await settleReads();
 	assert.deepEqual(seen, history);
-	assert.equal(rows, firstPage + history.length);
+	assert.equal(rows, pausedRows + history.length);
 });
 
 const readFrame = (t: TestContext, raw: Response) => {

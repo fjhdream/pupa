@@ -21,7 +21,6 @@ import {
 } from "../../packages/contract/src/web-api.ts";
 import { runMachine } from "../machine/run-machine.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
-import { newToken } from "./modules/accounts/auth.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { startFakeS3Server } from "./test-s3.ts";
@@ -123,7 +122,6 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 		dataDir: sharedDir,
 		runner: forbidOnGateway,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -134,7 +132,6 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 		dataDir: sharedDir,
 		runner: forbidOnGateway,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -145,7 +142,6 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 		dataDir: sharedDir,
 		runner: workerRunner,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -269,7 +265,6 @@ test("virtual actors boot with zero rooms in memory, serve CQRS reads without wa
 		dataDir: sharedDir,
 		limits: { roomSnapshotEveryEvents: 4, roomIdleEvictMs: 20 },
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -298,7 +293,6 @@ test("virtual actors boot with zero rooms in memory, serve CQRS reads without wa
 		dataDir: sharedDir,
 		limits: { roomSnapshotEveryEvents: 4, roomIdleEvictMs: 20 },
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -371,7 +365,6 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -382,7 +375,6 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -396,7 +388,6 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 			return { reply: "Recovered from transactional outbox." };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -649,7 +640,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 	);
 });
 
-test("claim-check transfers images directly to S3 with staging lifecycle expiration and preserves local SQLite directory adapter", async (t) => {
+test("claim-check transfers images directly to S3 with staging lifecycle expiration and preserves local directory adapter", async (t) => {
 	const s3 = await startFakeS3Server();
 	const databaseUrl = await createTestDatabase();
 	const sharedDir = tempDir();
@@ -668,7 +659,6 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 		databaseUrl,
 		dataDir: sharedDir,
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
@@ -686,7 +676,6 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 			return { reply: "Worker inspected S3 image." };
 		},
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "worker",
@@ -849,75 +838,54 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 	assert.equal(s3BytesRes.status, 200);
 	assert.deepEqual(Buffer.from(await s3BytesRes.arrayBuffer()), tinyPng);
 
-	const localDir = tempDir();
-	const entryKey = newToken.entry();
-	const localPupa = await startPupa({
-		dataDir: localDir,
-		mode: {
-			kind: "local",
-			entryKey,
-			person: { displayName: "Local User" },
-			computer: {
-				bindingDir: localDir,
-				workspacesRoot: localDir,
-				machineName: "This Mac",
-				connect: async () => "stopped",
-			},
-		},
+	const dirStoreDir = tempDir();
+	const dirPupa = await startPupa({
+		dataDir: dirStoreDir,
 	});
-	const localServer = await listen(localPupa.app);
+	const dirServer = await listen(dirPupa.app);
 	t.after(async () => {
-		localServer.close();
-		await localPupa.close();
+		dirServer.close();
+		await dirPupa.close();
 	});
 
-	const entryRes = await fetch(
-		new URL(`/enter?key=${entryKey}`, localServer.url),
-		{ redirect: "manual" },
-	);
-	assert.equal(entryRes.status, 302);
-	const localCookie = entryRes.headers.get("set-cookie")?.split(";")[0];
-	assert.ok(localCookie);
-	const localClient = clientAt(localServer.url, localCookie);
-	const localDelivery = await createDelivery(localClient, {
-		title: "SQLite local",
+	const dirAdmin = await setUpAdmin(dirPupa.app);
+	const dirClient = clientAt(dirServer.url, dirAdmin.client.cookie);
+	const dirDelivery = await createDelivery(dirClient, {
+		title: "Directory object store",
 	});
-	const localClaimRes = await localClient.post(
-		paths.createImageUpload(localDelivery.id),
+	const dirClaimRes = await dirClient.post(
+		paths.createImageUpload(dirDelivery.id),
 		{
 			name: "local.png",
 			mediaType: "image/png",
 			bytes: tinyPng.byteLength,
 		},
 	);
-	assert.equal(localClaimRes.status, 201);
-	const localClaim = CreatedImageUpload.parse(await json(localClaimRes));
-	assert.equal(localClaim.upload.url.startsWith("/object-transfer/"), true);
+	assert.equal(dirClaimRes.status, 201);
+	const dirClaim = CreatedImageUpload.parse(await json(dirClaimRes));
+	assert.equal(dirClaim.upload.url.startsWith("/object-transfer/"), true);
 
-	const localPut = await fetch(
-		new URL(localClaim.upload.url, localServer.url),
-		{
-			method: localClaim.upload.method,
-			headers: localClaim.upload.headers,
-			body: tinyPng,
-		},
-	);
-	assert.equal(localPut.status, 200);
-
-	const localComplete = await localClient.post(
-		paths.completeImageUpload(localDelivery.id, localClaim.image.id),
-	);
-	assert.equal(localComplete.status, 200);
-
-	const localPost = await localClient.post(paths.messages(localDelivery.id), {
-		body: "Attached in local SQLite mode",
-		images: [localClaim.image.id],
+	const dirPut = await fetch(new URL(dirClaim.upload.url, dirServer.url), {
+		method: dirClaim.upload.method,
+		headers: dirClaim.upload.headers,
+		body: tinyPng,
 	});
-	assert.equal(localPost.status, 201);
+	assert.equal(dirPut.status, 200);
 
-	const localImg = await localClient.get(
-		paths.image(localDelivery.id, localClaim.image.id),
+	const dirComplete = await dirClient.post(
+		paths.completeImageUpload(dirDelivery.id, dirClaim.image.id),
 	);
-	assert.equal(localImg.status, 200);
-	assert.deepEqual(Buffer.from(await localImg.arrayBuffer()), tinyPng);
+	assert.equal(dirComplete.status, 200);
+
+	const dirPost = await dirClient.post(paths.messages(dirDelivery.id), {
+		body: "Attached via directory object store",
+		images: [dirClaim.image.id],
+	});
+	assert.equal(dirPost.status, 201);
+
+	const dirImg = await dirClient.get(
+		paths.image(dirDelivery.id, dirClaim.image.id),
+	);
+	assert.equal(dirImg.status, 200);
+	assert.deepEqual(Buffer.from(await dirImg.arrayBuffer()), tinyPng);
 });

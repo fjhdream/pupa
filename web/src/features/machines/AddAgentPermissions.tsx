@@ -24,7 +24,6 @@ import {
 	VariableName,
 } from "@pupa/contract/permissions.ts";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { useOffers } from "../../mode.ts";
 import {
 	type Choice,
 	FlagRow,
@@ -147,12 +146,6 @@ const roomRisk = {
 		"我了解放宽或关闭这些限制，会让这个交付里的所有人，包括以后加入的人，都按更宽松的权限使用这个 Agent",
 };
 
-const ownRisk = {
-	blast:
-		"放宽或关闭这些限制后，这个 Agent 在这台电脑上能做的事更多。请只在你清楚它要做什么时再选。",
-	accept: "我了解放宽或关闭这些限制，会让这个 Agent 按更宽松的权限运行",
-};
-
 const badgeOf = (options: readonly Choice[], value: string) =>
 	options.find((option) => option.value === value);
 
@@ -226,27 +219,24 @@ const Risk = ({
 	action: ReactNode;
 	checked: boolean;
 	onChange: (checked: boolean) => void;
-}) => {
-	const risk = useOffers().otherPeople ? roomRisk : ownRisk;
-	return (
-		<>
-			<div className="perm-risk" role="alert">
-				<p>
-					<strong>这是高风险选项。</strong> {action}
-				</p>
-				<p>{risk.blast}</p>
-			</div>
-			<label className="consent-check" data-tone="danger">
-				<input
-					type="checkbox"
-					checked={checked}
-					onChange={(event) => onChange(event.target.checked)}
-				/>
-				<span>{risk.accept}</span>
-			</label>
-		</>
-	);
-};
+}) => (
+	<>
+		<div className="perm-risk" role="alert">
+			<p>
+				<strong>这是高风险选项。</strong> {action}
+			</p>
+			<p>{roomRisk.blast}</p>
+		</div>
+		<label className="consent-check" data-tone="danger">
+			<input
+				type="checkbox"
+				checked={checked}
+				onChange={(event) => onChange(event.target.checked)}
+			/>
+			<span>{roomRisk.accept}</span>
+		</label>
+	</>
+);
 
 const NewCapability = ({ which }: { which: ReactNode }) => (
 	<p className="perm-note">

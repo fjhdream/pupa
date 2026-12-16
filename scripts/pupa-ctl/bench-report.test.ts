@@ -250,17 +250,16 @@ test("compareBaselines suppresses sub-3% overlapping shifts and handles overlapp
 
 test("evaluateSlo enforces Option A targets and profile-scoped heavy frame rate SLOs", () => {
 	const standardReport = makeReport("std", {
-		"desktop.local.cold.total_to_interactive_ms": summarizeSamples([460, 470]),
 		"desktop.remote.cold.total_to_interactive_ms": summarizeSamples([420, 430]),
-		"desktop.local.stream.total_rss_mb": summarizeSamples([750, 760]),
+		"desktop.remote.stream.total_rss_mb": summarizeSamples([750, 760]),
 		"web.stream.raf_p95_ms": summarizeSamples([35, 36]),
 		"web.switch.heap_growth_mb": summarizeSamples([0.4, 0.45]),
 	});
 	const stdSlo = evaluateSlo(standardReport);
 	assert.equal(stdSlo.passed, false);
 	const byId = new Map(stdSlo.checks.map((entry) => [entry.id, entry]));
-	assert.equal(byId.get("desktop-local-cold")?.status, "pass");
-	assert.equal(byId.get("desktop-local-total-rss")?.status, "fail");
+	assert.equal(byId.get("desktop-remote-cold")?.status, "pass");
+	assert.equal(byId.get("desktop-remote-total-rss")?.status, "fail");
 	assert.equal(byId.get("web-switch-heap-growth")?.status, "pass");
 	assert.equal(byId.get("web-heavy-stream-raf-p95")?.status, "skipped");
 
@@ -268,7 +267,7 @@ test("evaluateSlo enforces Option A targets and profile-scoped heavy frame rate 
 		"heavy",
 		{
 			"web.stream.raf_p95_ms": summarizeSamples([35, 36]),
-			"desktop.local.stream.raf_p95_ms": summarizeSamples([18, 19]),
+			"desktop.remote.stream.raf_p95_ms": summarizeSamples([18, 19]),
 		},
 		{
 			profile: fixturePresets.heavy,
@@ -286,7 +285,7 @@ test("evaluateSlo enforces Option A targets and profile-scoped heavy frame rate 
 	const heavyById = new Map(heavySlo.checks.map((entry) => [entry.id, entry]));
 	assert.equal(heavyById.get("web-heavy-stream-raf-p95")?.status, "fail");
 	assert.equal(
-		heavyById.get("desktop-local-heavy-stream-raf-p95")?.status,
+		heavyById.get("desktop-remote-heavy-stream-raf-p95")?.status,
 		"pass",
 	);
 	assert.equal(heavyById.get("web-bundle-js-gzip")?.status, "pass");

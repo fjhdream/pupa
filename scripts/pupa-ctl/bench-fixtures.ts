@@ -25,7 +25,6 @@ import {
 } from "../../src/server/modules/accounts/index.ts";
 import { defaultOrgId, type Store } from "../../src/server/store.ts";
 import { openPostgresStore } from "../../src/server/store-postgres.ts";
-import { openSqliteStore } from "../../src/server/store-sqlite.ts";
 import { buildBenchReply, buildBenchStep } from "./bench-runner.ts";
 
 export const FixtureProfile = z.object({
@@ -99,7 +98,6 @@ export type SeededDataset = {
 
 export type SeedStoreOptions = {
 	profile: FixtureProfile;
-	mode: "local" | "shared";
 	machineId?: MachineId;
 	machineName?: string;
 };
@@ -222,16 +220,15 @@ const pickTriggerMessageIndices = (
 };
 
 const buildAgentConfig = (
-	mode: "local" | "shared",
-	machineId: MachineId,
-	machineName: string,
+	machineId?: MachineId,
+	machineName?: string,
 ): AgentConfig => ({
 	runner: "claude-code",
 	model: "claude-opus-5-5",
 	host:
-		mode === "shared"
-			? { kind: "server" }
-			: { kind: "machine", machineId, machineName },
+		machineId !== undefined && machineName !== undefined
+			? { kind: "machine", machineId, machineName }
+			: { kind: "server" },
 	permissions: claudePermissionsDefault(),
 });
 
@@ -240,10 +237,8 @@ export const seedStore = async (
 	options: SeedStoreOptions,
 ): Promise<SeededDataset> => {
 	const profile = FixtureProfile.parse(options.profile);
-	const userId = deterministicId.user(`bench:user:${options.mode}`);
-	const email = Email.parse(
-		options.mode === "local" ? "local@pupa.localhost" : "bench@pupa.example",
-	);
+	const userId = deterministicId.user("bench:user:shared");
+	const email = Email.parse("bench@pupa.example");
 	const user: User = {
 		id: userId,
 		email,
@@ -257,26 +252,22 @@ export const seedStore = async (
 	);
 	if (!created) throw new Error("seedStore needs a store with no accounts.");
 
-	let sessionToken = "";
-	if (options.mode === "shared") {
-		const token = newToken.session();
-		const now = new Date();
-		const expiresAt = new Date(
-			now.getTime() + 24 * 60 * 60 * 1000,
-		).toISOString();
-		await store.insertSession({
-			tokenHash: hashToken(token),
-			userId,
-			createdAt: now.toISOString(),
-			expiresAt,
-		});
-		sessionToken = token;
-	}
+	const token = newToken.session();
+	const now = new Date();
+	const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+	await store.insertSession({
+		tokenHash: hashToken(token),
+		userId,
+		createdAt: now.toISOString(),
+		expiresAt,
+	});
+	const sessionToken = token;
 
-	const resolvedMachineId =
-		options.machineId ??
-		deterministicId.machine(`bench:machine:${options.mode}`);
-	const resolvedMachineName = options.machineName ?? "Bench Machine";
+	const resolvedMachineId = options.machineId;
+	const resolvedMachineName =
+		options.machineId === undefined
+			? undefined
+			: (options.machineName ?? "Bench Machine");
 	const agentHandles = Array.from(
 		{ length: profile.concurrentAgents },
 		(_, index) => `bench${index + 1}`,
@@ -325,11 +316,7 @@ export const seedStore = async (
 				),
 				handle: Handle.parse(handle),
 				displayName: `Bench Agent ${agentIndex + 1}`,
-				agent: buildAgentConfig(
-					options.mode,
-					resolvedMachineId,
-					resolvedMachineName,
-				),
+				agent: buildAgentConfig(resolvedMachineId, resolvedMachineName),
 			}),
 		);
 
@@ -469,24 +456,7 @@ export const seedStore = async (
 	};
 };
 
-export type SeedFileOptions = Omit<SeedStoreOptions, "mode"> & {
-	mode?: "local" | "shared";
-};
-
-export const seedSqliteFile = async (
-	sqlitePath: string,
-	options: SeedFileOptions,
-): Promise<SeededDataset> => {
-	const store = await openSqliteStore(sqlitePath);
-	try {
-		return await seedStore(store, {
-			...options,
-			mode: options.mode ?? "local",
-		});
-	} finally {
-		await store.close();
-	}
-};
+export type SeedFileOptions = SeedStoreOptions;
 
 export const seedPostgresDatabase = async (
 	databaseUrl: string,
@@ -494,10 +464,7 @@ export const seedPostgresDatabase = async (
 ): Promise<SeededDataset> => {
 	const store = await openPostgresStore(databaseUrl);
 	try {
-		return await seedStore(store, {
-			...options,
-			mode: options.mode ?? "shared",
-		});
+		return await seedStore(store, options);
 	} finally {
 		await store.close();
 	}

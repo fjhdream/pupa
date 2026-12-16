@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import fc from "fast-check";
 import type { TimelineEvent } from "../../packages/contract/src/events.ts";
 import {
@@ -19,23 +16,11 @@ import {
 } from "./event-stream.ts";
 import { defaultOrgId, type Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import { eventually } from "./testing.ts";
 
 const hasTestPostgres = Boolean(process.env.PUPA_TEST_ADMIN_URL?.trim());
 const silent = createLogger(() => {});
-const tempDirs: string[] = [];
-
-after(() => {
-	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
-
-const makeTempDir = (prefix: string) => {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
-	tempDirs.push(dir);
-	return dir;
-};
 
 let idCounter = 0;
 const nextId = <T>(prefix: string, parse: (raw: string) => T): T =>
@@ -466,9 +451,8 @@ const insertTwoRooms = async (
 	return { roomIds, authorId };
 };
 
-test("PBT 1 (SQLite LocalEventStream): interleaved appends, arbitrary Last-Event-ID subscribes, replay races, gap healing, and unsubscribes preserve gap-free monotonic delivery", async (t) => {
-	const dir = makeTempDir("pupa-pbt-stream-sqlite-");
-	const baseStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+test("PBT 1 (In-process LocalEventStream): interleaved appends, arbitrary Last-Event-ID subscribes, replay races, gap healing, and unsubscribes preserve gap-free monotonic delivery", async (t) => {
+	const baseStore = await openPostgresStore(await createTestDatabase());
 	const { store: gatedStore, gate } = wrapStoreWithPauseGate(baseStore);
 	t.after(() => baseStore.close());
 
@@ -508,8 +492,7 @@ test("PBT 1 (SQLite LocalEventStream): interleaved appends, arbitrary Last-Event
 });
 
 test("Historical bugs 3fae9ba & c702dbf (PBT): subscribe catches up events published/notified during paused eventsAfter replay and survives room churn without stale state", async (t) => {
-	const dir = makeTempDir("pupa-pbt-stream-race-");
-	const baseStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const baseStore = await openPostgresStore(await createTestDatabase());
 	const { store: gatedStore, gate } = wrapStoreWithPauseGate(baseStore);
 	const stream = createLocalEventStream({ store: gatedStore });
 	t.after(async () => {

@@ -1,9 +1,5 @@
 import { z } from "zod";
 import {
-	type RunnerKind,
-	runnerOrder,
-} from "../../../../packages/contract/src/events.ts";
-import {
 	DeliveryId,
 	MachineConnectionId,
 	MachineId,
@@ -49,7 +45,6 @@ export type RunsStore = WorkspacesStore &
 		| "machineState"
 		| "machineStatesOf"
 		| "markMachineRunsDispatched"
-		| "markMachineStopped"
 		| "noteMachineGrace"
 		| "peekClaimableMachineRuns"
 		| "recordDurableRunSteps"
@@ -124,7 +119,6 @@ export const runsStoreOver = ({
 	| "heartbeatMachine"
 	| "requestMachineReconnect"
 	| "takeMachineReconnect"
-	| "markMachineStopped"
 	| "noteMachineGrace"
 	| "clearMachineGrace"
 > => ({
@@ -298,11 +292,11 @@ export const runsStoreOver = ({
 				// Lock the agent's workspace row first (global lock order:
 				// workspaces -> workspace_syncs -> durable_runs) so concurrent
 				// server run and workspace sync claims serialize atomically across
-				// workers in both PostgreSQL READ COMMITTED and SQLite.
+				// workers under PostgreSQL READ COMMITTED.
 				await query(
-					`UPDATE workspaces
-					SET updated_at = updated_at
-					WHERE delivery_id = $1 AND member_id = $2`,
+					`SELECT 1 FROM workspaces
+					WHERE delivery_id = $1 AND member_id = $2
+					FOR UPDATE`,
 					[deliveryId, agentId],
 				);
 				return await one(
@@ -316,7 +310,7 @@ export const runsStoreOver = ({
 					WHERE id = $1
 					  AND host_kind = 'server'
 					  AND status = 'queued'
-					  AND cancel_requested = $5
+					  AND NOT cancel_requested
 					  AND NOT EXISTS (
 						SELECT 1 FROM durable_runs earlier
 						WHERE earlier.agent_id = durable_runs.agent_id
@@ -350,7 +344,7 @@ export const runsStoreOver = ({
 						  AND ws.status = 'running'
 					  )
 					RETURNING ${durableRunColumns}`,
-					[id, workerId, leaseExpiresAtIso, nowIso, false],
+					[id, workerId, leaseExpiresAtIso, nowIso],
 					(row) => DurableRunRow.parse(row),
 				);
 			};
@@ -368,14 +362,14 @@ export const runsStoreOver = ({
 		nowIso,
 	}) => {
 		if (limit <= 0 || readyRunners.length === 0) return [];
-		const allowed = new Set<RunnerKind>(readyRunners);
-		const rows = await many(
+		return many(
 			`SELECT ${durableRunColumns} FROM durable_runs
 			WHERE host_kind = 'machine'
 			  AND machine_id = $1
-			  AND cancel_requested = $2
-			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
-			  AND (grace_deadline IS NULL OR grace_deadline > $5)
+			  AND runner = ANY($2::text[])
+			  AND NOT cancel_requested
+			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
+			  AND (grace_deadline IS NULL OR grace_deadline > $4)
 			  AND NOT EXISTS (
 				SELECT 1 FROM durable_runs earlier
 				WHERE earlier.agent_id = durable_runs.agent_id
@@ -401,11 +395,10 @@ export const runsStoreOver = ({
 				  )
 			  )
 			ORDER BY queued_seq ASC, row_id ASC
-			LIMIT $4`,
-			[machineId, false, true, Math.max(limit * 2, 8), nowIso],
+			LIMIT $3`,
+			[machineId, readyRunners, limit, nowIso],
 			(row) => DurableRunRow.parse(row),
 		);
-		return rows.filter((row) => allowed.has(row.runner)).slice(0, limit);
 	},
 	claimMachineRuns: async ({
 		machineId,
@@ -417,22 +410,25 @@ export const runsStoreOver = ({
 		leaseExpiresAtIso,
 	}) => {
 		if (limit <= 0 || readyRunners.length === 0) return [];
-		const allowed = new Set<RunnerKind>(readyRunners);
 		const candidates =
 			onlyRunId !== undefined
 				? await many(
-						`SELECT id, runner FROM durable_runs WHERE id = $1 AND host_kind = 'machine' AND machine_id = $2`,
-						[onlyRunId, machineId],
-						(row) =>
-							z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+						`SELECT id FROM durable_runs
+						WHERE id = $1
+						  AND host_kind = 'machine'
+						  AND machine_id = $2
+						  AND runner = ANY($3::text[])`,
+						[onlyRunId, machineId, readyRunners],
+						(row) => z.object({ id: RunId }).parse(row).id,
 					)
 				: await many(
-						`SELECT id, runner FROM durable_runs
+						`SELECT id FROM durable_runs
 			WHERE host_kind = 'machine'
 			  AND machine_id = $1
-			  AND cancel_requested = $2
-			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $3 OR started_at IS NULL)))
-			  AND (grace_deadline IS NULL OR grace_deadline > $5)
+			  AND runner = ANY($2::text[])
+			  AND NOT cancel_requested
+			  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
+			  AND (grace_deadline IS NULL OR grace_deadline > $4)
 			  AND NOT EXISTS (
 				SELECT 1 FROM durable_runs earlier
 				WHERE earlier.agent_id = durable_runs.agent_id
@@ -458,15 +454,13 @@ export const runsStoreOver = ({
 				  )
 			  )
 			ORDER BY queued_seq ASC, row_id ASC
-			LIMIT $4`,
-						[machineId, false, true, Math.max(limit * 2, 8), nowIso],
-						(row) =>
-							z.object({ id: RunId, runner: z.enum(runnerOrder) }).parse(row),
+			LIMIT $3`,
+						[machineId, readyRunners, Math.max(limit * 2, 8), nowIso],
+						(row) => z.object({ id: RunId }).parse(row).id,
 					);
 		const claimed: DurableRunRecord[] = [];
-		for (const candidate of candidates) {
+		for (const candidateId of candidates) {
 			if (claimed.length >= limit) break;
-			if (!allowed.has(candidate.runner)) continue;
 			const row = await one(
 				`UPDATE durable_runs
 				SET status = 'leased',
@@ -478,14 +472,13 @@ export const runsStoreOver = ({
 				WHERE id = $1
 				  AND host_kind = 'machine'
 				  AND machine_id = $5
-				  AND cancel_requested = $6
-				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending = $7 OR started_at IS NULL)))
+				  AND NOT cancel_requested
+				  AND (status = 'queued' OR (status = 'waiting' AND (reran_pending OR started_at IS NULL)))
 				  AND (grace_deadline IS NULL OR grace_deadline > $4)
 				  AND EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = $5
 					  AND current_machine.revoked_at IS NULL
-					  AND current_machine.intentional_stop = $6
 					  AND current_machine.connection_id = $2
 				  )
 				  AND NOT EXISTS (
@@ -513,15 +506,7 @@ export const runsStoreOver = ({
 					  )
 				  )
 				RETURNING ${durableRunColumns}`,
-				[
-					candidate.id,
-					connectionId,
-					leaseExpiresAtIso,
-					nowIso,
-					machineId,
-					false,
-					true,
-				],
+				[candidateId, connectionId, leaseExpiresAtIso, nowIso, machineId],
 				(item) => DurableRunRow.parse(item),
 			);
 			if (row !== undefined) claimed.push(row);
@@ -545,44 +530,40 @@ export const runsStoreOver = ({
 			startedAt,
 			serializeContext(seenContext),
 			job === undefined ? null : JSON.stringify(job),
-			false,
-			true,
 			updatedAt,
-			overwriteSeenContext === true ? 1 : 0,
-			1,
-			preserveGrace === true ? 1 : 0,
+			overwriteSeenContext === true,
+			preserveGrace === true,
 		];
 		if (connectionId !== undefined) params.push(connectionId);
 		return changed(
 			`UPDATE durable_runs
 			SET started_at = COALESCE(started_at, $3),
 				seen_context_json = CASE
-					WHEN $9 = $10 OR reran_pending = $7 THEN $4
+					WHEN $7::boolean OR reran_pending THEN $4
 					ELSE COALESCE(seen_context_json, $4)
 				END,
 				job_json = COALESCE($5, job_json),
-				reran_pending = $6,
-				grace_since = CASE WHEN $11 = $10 THEN grace_since ELSE NULL END,
-				grace_deadline = CASE WHEN $11 = $10 THEN grace_deadline ELSE NULL END,
-				next_batch = CASE WHEN reran_pending = $7 THEN 0 ELSE next_batch END,
-				updated_at = $8
+				reran_pending = FALSE,
+				grace_since = CASE WHEN $8::boolean THEN grace_since ELSE NULL END,
+				grace_deadline = CASE WHEN $8::boolean THEN grace_deadline ELSE NULL END,
+				next_batch = CASE WHEN reran_pending THEN 0 ELSE next_batch END,
+				updated_at = $6
 			WHERE id = $1
 			  AND lease_epoch = $2
 			  AND status ${preserveGrace === true && connectionId === undefined ? "!= 'finished'" : "= 'leased'"}
 			  ${
 					preserveGrace === true && connectionId === undefined
 						? ""
-						: `AND cancel_requested = $6
+						: `AND NOT cancel_requested
 			  ${
 					connectionId === undefined
 						? ""
-						: `AND lease_holder = $12
+						: `AND lease_holder = $9
 			  AND EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = durable_runs.machine_id
 					  AND current_machine.revoked_at IS NULL
-					  AND current_machine.intentional_stop = $6
-					  AND current_machine.connection_id = $12
+					  AND current_machine.connection_id = $9
 				  )`
 				}`
 				}`,
@@ -599,23 +580,22 @@ export const runsStoreOver = ({
 		for (const item of runs) {
 			const ok = await changed(
 				`UPDATE durable_runs
-				SET dispatched_at = CASE WHEN $7 = $8 THEN NULL ELSE $3 END,
+				SET dispatched_at = CASE WHEN $6::boolean THEN NULL ELSE $3 END,
 					lease_expires_at = $4,
 					grace_since = NULL,
 					grace_deadline = NULL,
-					full_restarts = CASE WHEN $7 = $8 THEN full_restarts + 1 ELSE full_restarts END,
+					full_restarts = CASE WHEN $6::boolean THEN full_restarts + 1 ELSE full_restarts END,
 					updated_at = $3
 				WHERE id = $1
 				  AND lease_epoch = $2
 				  AND lease_holder = $5
 				  AND status = 'leased'
-				  AND cancel_requested = $6
-				  AND ($7 != $8 OR full_restarts = 0)
+				  AND NOT cancel_requested
+				  AND (NOT $6::boolean OR full_restarts = 0)
 				  AND EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = durable_runs.machine_id
 					  AND current_machine.revoked_at IS NULL
-					  AND current_machine.intentional_stop = $6
 					  AND current_machine.connection_id = $5
 				  )`,
 				[
@@ -624,9 +604,7 @@ export const runsStoreOver = ({
 					dispatchedAt,
 					leaseExpiresAt,
 					connectionId,
-					false,
-					item.restarting === true ? 1 : 0,
-					1,
+					item.restarting === true,
 				],
 			);
 			if (ok) dispatched.add(item.runId);
@@ -669,14 +647,12 @@ export const runsStoreOver = ({
 			leaseExpiresAt,
 			status ?? null,
 			reranPending ?? null,
-			graceSince !== undefined ? 1 : 0,
-			1,
+			graceSince !== undefined,
 			graceSince ?? null,
-			graceDeadline !== undefined ? 1 : 0,
-			1,
+			graceDeadline !== undefined,
 			graceDeadline ?? null,
 			updatedAt,
-			dispatchedAt !== undefined ? 1 : 0,
+			dispatchedAt !== undefined,
 			dispatchedAt ?? null,
 			fullRestarts ?? null,
 		];
@@ -700,15 +676,13 @@ export const runsStoreOver = ({
 			conditions.push("dispatched_at IS NULL");
 		}
 		if (requireConnectionId !== undefined) {
-			params.push(requireConnectionId, false);
-			const connIdx = params.length - 1;
-			const falseIdx = params.length;
+			params.push(requireConnectionId);
+			const connIdx = params.length;
 			conditions.push(
 				`EXISTS (
 					SELECT 1 FROM machines current_machine
 					WHERE current_machine.id = durable_runs.machine_id
 					  AND current_machine.revoked_at IS NULL
-					  AND current_machine.intentional_stop = $${falseIdx}
 					  AND current_machine.connection_id = $${connIdx}
 				)`,
 			);
@@ -719,11 +693,11 @@ export const runsStoreOver = ({
 				lease_expires_at = $4,
 				status = COALESCE($5, status),
 				reran_pending = COALESCE($6, reran_pending),
-				grace_since = CASE WHEN $7 = $8 THEN $9 ELSE grace_since END,
-				grace_deadline = CASE WHEN $10 = $11 THEN $12 ELSE grace_deadline END,
-				dispatched_at = CASE WHEN $14 = $8 THEN $15 ELSE dispatched_at END,
-				full_restarts = COALESCE($16, full_restarts),
-				updated_at = $13
+				grace_since = CASE WHEN $7::boolean THEN $8 ELSE grace_since END,
+				grace_deadline = CASE WHEN $9::boolean THEN $10 ELSE grace_deadline END,
+				dispatched_at = CASE WHEN $12::boolean THEN $13 ELSE dispatched_at END,
+				full_restarts = COALESCE($14, full_restarts),
+				updated_at = $11
 			WHERE ${conditions.join(" AND ")}
 			RETURNING ${durableRunColumns}`,
 			params,
@@ -762,7 +736,7 @@ export const runsStoreOver = ({
 	}) => {
 		const write = async () => {
 			const current = await one(
-				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
+				`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1 FOR UPDATE`,
 				[runId],
 				(row) => DurableRunRow.parse(row),
 			);
@@ -789,47 +763,12 @@ export const runsStoreOver = ({
 				batch === undefined
 					? current.nextBatch
 					: Math.max(current.nextBatch, batch + 1);
-			const updated = await changed(
+			await query(
 				`UPDATE durable_runs
 				SET step_count = $2, next_batch = $3, updated_at = $4
-				WHERE id = $1
-				  AND lease_epoch = $5
-				  AND next_batch = $6
-				  AND status != 'finished'
-				  AND cancel_requested = $7
-				  AND reran_pending = $8`,
-				[
-					runId,
-					nextStepCount,
-					nextBatch,
-					updatedAt,
-					current.leaseEpoch,
-					current.nextBatch,
-					false,
-					false,
-				],
+				WHERE id = $1`,
+				[runId, nextStepCount, nextBatch, updatedAt],
 			);
-			if (!updated) {
-				const latest = await one(
-					`SELECT ${durableRunColumns} FROM durable_runs WHERE id = $1`,
-					[runId],
-					(row) => DurableRunRow.parse(row),
-				);
-				if (
-					latest !== undefined &&
-					latest.status !== "finished" &&
-					!latest.cancelRequested &&
-					!latest.reranPending &&
-					batch !== undefined &&
-					batch < latest.nextBatch &&
-					(epoch === undefined ||
-						latest.leaseEpoch === 0 ||
-						latest.leaseEpoch === epoch)
-				) {
-					return { kind: "duplicate_batch" as const };
-				}
-				return { kind: "fenced" as const };
-			}
 			return { kind: "ok" as const, acceptCount, addCutNote };
 		};
 		return inTransaction() ? write() : transaction("runs", write);
@@ -964,45 +903,30 @@ export const runsStoreOver = ({
 		),
 	connectMachineSession: async ({ id, connectionId, contractVersion, at }) =>
 		transaction("machines", async () => {
-			for (;;) {
-				const existing = await one(
-					"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL",
-					[id],
-					(row) =>
-						z.object({ connection_id: z.string().nullable() }).parse(row),
-				);
-				if (existing === undefined) {
-					return { previousConnectionId: null };
-				}
-				const previous = existing.connection_id;
-				const updated = await changed(
-					previous === null
-						? `UPDATE machines
-							SET connection_id = $2,
-								contract_version = $3,
-								programs_json = NULL,
-								last_seen_at = $4,
-								intentional_stop = $5
-							WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
-						: `UPDATE machines
-							SET connection_id = $2,
-								contract_version = $3,
-								programs_json = NULL,
-								last_seen_at = $4,
-								intentional_stop = $5
-							WHERE id = $1 AND revoked_at IS NULL AND connection_id = $6`,
-					previous === null
-						? [id, connectionId, contractVersion, at, false]
-						: [id, connectionId, contractVersion, at, false, previous],
-				);
-				if (!updated) continue;
-				return {
-					previousConnectionId:
-						previous === null || previous === connectionId
-							? null
-							: (MachineConnectionId.safeParse(previous).data ?? null),
-				};
+			const existing = await one(
+				"SELECT connection_id FROM machines WHERE id = $1 AND revoked_at IS NULL FOR UPDATE",
+				[id],
+				(row) => z.object({ connection_id: z.string().nullable() }).parse(row),
+			);
+			if (existing === undefined) {
+				return { previousConnectionId: null };
 			}
+			await query(
+				`UPDATE machines
+				SET connection_id = $2,
+					contract_version = $3,
+					programs_json = NULL,
+					last_seen_at = $4
+				WHERE id = $1`,
+				[id, connectionId, contractVersion, at],
+			);
+			const previous = existing.connection_id;
+			return {
+				previousConnectionId:
+					previous === null || previous === connectionId
+						? null
+						: (MachineConnectionId.safeParse(previous).data ?? null),
+			};
 		}),
 	disconnectMachineSession: ({
 		id,
@@ -1013,21 +937,12 @@ export const runsStoreOver = ({
 	}) =>
 		transaction("machines", async () => {
 			const current = await one(
-				`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
+				`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL FOR UPDATE`,
 				[id],
 				(row) => MachineStateRow.parse(row),
 			);
 			if (current === undefined || current.connectionId !== connectionId) {
 				return undefined;
-			}
-			if (current.intentionalStop) {
-				await query(
-					`UPDATE machines
-					SET connection_id = NULL, programs_json = NULL, grace_until = NULL, intentional_stop = $2
-					WHERE id = $1 AND connection_id = $3`,
-					[id, false, connectionId],
-				);
-				return { intentional: true, graceUntil: null };
 			}
 			const baseMs =
 				anchorAtDisconnect === true || current.lastSeenAt === null
@@ -1041,10 +956,10 @@ export const runsStoreOver = ({
 			await query(
 				`UPDATE machines
 				SET connection_id = NULL, programs_json = NULL, grace_until = $2
-				WHERE id = $1 AND connection_id = $3`,
-				[id, graceUntil, connectionId],
+				WHERE id = $1`,
+				[id, graceUntil],
 			);
-			return { intentional: false, graceUntil };
+			return { graceUntil };
 		}),
 	recordMachinePrograms: ({ id, connectionId, programs, at }) =>
 		changed(
@@ -1063,122 +978,69 @@ export const runsStoreOver = ({
 		at,
 	}) =>
 		transaction("machines", async () => {
-			for (;;) {
-				const current = await one(
-					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
-					[id],
-					(row) => MachineStateRow.parse(row),
-				);
-				if (current === undefined) return null;
-				if (!register && current.connectionId !== connectionId) {
-					if (current.connectionId === null && !current.intentionalStop) {
-						return {
-							replaced: false,
-							expired: true,
-							previousConnectionId: null,
-							hurry: false,
-						};
-					}
+			const current = await one(
+				`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL FOR UPDATE`,
+				[id],
+				(row) => MachineStateRow.parse(row),
+			);
+			if (current === undefined) return null;
+			if (!register && current.connectionId !== connectionId) {
+				if (current.connectionId === null) {
 					return {
-						replaced: true,
+						replaced: false,
+						expired: true,
 						previousConnectionId: null,
 						hurry: false,
 					};
 				}
-				if (!register && current.intentionalStop) {
-					return {
-						replaced: true,
-						previousConnectionId: null,
-						hurry: false,
-					};
-				}
-				const previousConnectionId =
-					current.connectionId !== null && current.connectionId !== connectionId
-						? current.connectionId
-						: null;
-				const baseParams = [
+				return {
+					replaced: true,
+					previousConnectionId: null,
+					hurry: false,
+				};
+			}
+			const previousConnectionId =
+				current.connectionId !== null && current.connectionId !== connectionId
+					? current.connectionId
+					: null;
+			await query(
+				`UPDATE machines
+				SET connection_id = $2,
+					contract_version = COALESCE($3, contract_version),
+					programs_json = CASE
+						WHEN $4::boolean THEN NULL
+						ELSE COALESCE($5, programs_json)
+					END,
+					mounts_json = COALESCE($7, mounts_json),
+					last_seen_at = $6
+				WHERE id = $1`,
+				[
 					id,
 					connectionId,
 					contractVersion ?? null,
-					register && programs === undefined ? 1 : 0,
-					1,
+					register && programs === undefined,
 					programs === undefined ? null : JSON.stringify(programs),
 					at,
-					false,
 					mounts === undefined ? null : JSON.stringify(mounts),
-				];
-				const whereClause =
-					current.connectionId === null
-						? "WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL"
-						: register
-							? "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $10"
-							: "WHERE id = $1 AND revoked_at IS NULL AND connection_id = $10 AND intentional_stop = $8";
-				const updated = await changed(
-					`UPDATE machines
-					SET connection_id = $2,
-						contract_version = COALESCE($3, contract_version),
-						programs_json = CASE
-							WHEN $4 = $5 THEN NULL
-							ELSE COALESCE($6, programs_json)
-						END,
-						mounts_json = COALESCE($9, mounts_json),
-						last_seen_at = $7,
-						intentional_stop = $8
-					${whereClause}`,
-					current.connectionId === null
-						? baseParams
-						: [...baseParams, current.connectionId],
-				);
-				if (!updated) continue;
-				return {
-					replaced: false,
-					previousConnectionId,
-					hurry: current.hurry,
-				};
-			}
+				],
+			);
+			return {
+				replaced: false,
+				previousConnectionId,
+				hurry: current.hurry,
+			};
 		}),
 	requestMachineReconnect: async (id) => {
 		await query(
-			"UPDATE machines SET hurry = $2 WHERE id = $1 AND revoked_at IS NULL",
-			[id, true],
+			"UPDATE machines SET hurry = TRUE WHERE id = $1 AND revoked_at IS NULL",
+			[id],
 		);
 	},
 	takeMachineReconnect: async (id) =>
 		changed(
-			"UPDATE machines SET hurry = $2 WHERE id = $1 AND hurry = $3 AND revoked_at IS NULL",
-			[id, false, true],
+			"UPDATE machines SET hurry = FALSE WHERE id = $1 AND hurry AND revoked_at IS NULL",
+			[id],
 		),
-	markMachineStopped: async (id) =>
-		transaction("machines", async () => {
-			for (;;) {
-				const current = await one(
-					`SELECT ${machineStateColumns} FROM machines WHERE id = $1 AND revoked_at IS NULL`,
-					[id],
-					(row) => MachineStateRow.parse(row),
-				);
-				if (current === undefined) return null;
-				const updated = await changed(
-					current.connectionId === null
-						? `UPDATE machines
-							SET grace_until = NULL,
-								programs_json = NULL,
-								connection_id = NULL,
-								intentional_stop = $2
-							WHERE id = $1 AND revoked_at IS NULL AND connection_id IS NULL`
-						: `UPDATE machines
-							SET grace_until = NULL,
-								programs_json = NULL,
-								connection_id = NULL,
-								intentional_stop = $2
-							WHERE id = $1 AND revoked_at IS NULL AND connection_id = $3`,
-					current.connectionId === null
-						? [id, false]
-						: [id, true, current.connectionId],
-				);
-				if (!updated) continue;
-				return current.connectionId;
-			}
-		}),
 	noteMachineGrace: async (id, graceUntil, nowIso) => {
 		if (nowIso >= graceUntil) return;
 		await query(

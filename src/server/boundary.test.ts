@@ -106,8 +106,6 @@ test("every route that needs a session answers 401 without a valid one", async (
 		createMachine: {},
 		revokeMachine: { id: machine.id },
 		updateMachineTailscaleBinding: { id: machine.id },
-		desktopReconnect: {},
-		reconnectDesktop: {},
 		orgs: {},
 		createOrg: {},
 		orgDeliveries: { orgId: defaultOrgId },
@@ -285,7 +283,7 @@ test("a foreign origin, a foreign host, and a non-JSON write are refused", async
 test("a request for the public URL's host is accepted", async (t) => {
 	const publicUrl = new URL("https://pupa.example.com");
 	const pupa = await startPupa({
-		mode: { kind: "shared", host: "127.0.0.1", publicUrl },
+		mode: { host: "127.0.0.1", publicUrl },
 	});
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app, {

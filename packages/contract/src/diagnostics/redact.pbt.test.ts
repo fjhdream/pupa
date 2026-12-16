@@ -636,7 +636,6 @@ test("sensitive fields redact nested object arrays, cyclic arrays, oversized arr
 				contractMachine: "2.0.0",
 				os: "macOS",
 				engine: "Chrome",
-				mode: "shared",
 			},
 			causal: { traceId: newId.trace() },
 			fault: {
@@ -868,7 +867,6 @@ test("JSON structural scrubber redacts HAR/CDP headers regardless of property or
 				contractMachine: "2.0.0",
 				os: "macOS",
 				engine: "Chrome",
-				mode: "shared",
 			},
 			causal: { traceId: newId.trace() },
 			fault: {
@@ -992,7 +990,6 @@ test("P6: structure-preserving redactDiagnosticBundle preserves slices and 256 e
 					contractMachine: "2.0.0",
 					os: "macOS 15.2",
 					engine: "Chrome 158",
-					mode: "shared",
 				},
 				causal: {
 					traceId: newId.trace(),

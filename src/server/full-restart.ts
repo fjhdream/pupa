@@ -213,7 +213,6 @@ export const dispatchMachineJobs = async <
 				const currentMachine = await store.machineState(machineId);
 				if (
 					currentMachine === undefined ||
-					currentMachine.intentionalStop ||
 					currentMachine.connectionId !== connectionId
 				) {
 					return "fenced" as const;

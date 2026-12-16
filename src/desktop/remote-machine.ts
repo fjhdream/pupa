@@ -17,13 +17,13 @@ import {
 	paths,
 	Session,
 } from "../../packages/contract/src/web-api.ts";
+import type { LocalMachineLink } from "../machine/link.ts";
 import {
 	createFetchMachineTransport,
 	createPooledMachineTransport,
 	type MachineTransport,
 } from "../machine/transport.ts";
 import type { Logger } from "../runtime/log.ts";
-import type { LocalMachineLink } from "../server/local-computer.ts";
 
 const CredentialFile = z.object({
 	userId: UserId,

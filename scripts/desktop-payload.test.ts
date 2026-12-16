@@ -6,20 +6,27 @@ import { test } from "node:test";
 import { buildDesktop, withoutImporter } from "./desktop-payload.ts";
 import { closureOf, repo, toRepoPath } from "./import-graph.ts";
 
-test("desktop ships JavaScript, the sandbox preload, database migrations and the separate Claude hook", (t) => {
+test("desktop ships JavaScript, the sandbox preload and the separate Claude hook without server code or migrations", (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	buildDesktop(dir);
 	assert.throws(() => buildDesktop(dir));
 	const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 	assert.equal(manifest.main, "src/desktop/main.js");
-	for (const file of closureOf(join(repo, "src/desktop/main.ts"))) {
-		const emitted = toRepoPath(file).replace(/\.ts$/, ".js");
+	const closure = [...closureOf(join(repo, "src/desktop/main.ts"))].map(
+		toRepoPath,
+	);
+	assert.deepEqual(
+		closure.filter((path) => path.startsWith("src/server/")),
+		[],
+		"Desktop thin client must not pull server code into its bundle.",
+	);
+	for (const path of closure) {
+		const emitted = path.replace(/\.ts$/, ".js");
 		assert.ok(existsSync(join(dir, emitted)), emitted);
 	}
+	assert.equal(existsSync(join(dir, "src/server/migrations")), false);
 	for (const file of [
-		"src/server/migrations/sqlite/001_initial.sql",
-		"src/server/migrations/postgres/001_initial.sql",
 		"src/desktop/preload.cjs",
 		"src/runtime/runners/confine-hook.ts",
 		"src/runtime/runners/confine.ts",

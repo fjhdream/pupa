@@ -28,7 +28,6 @@ import {
 	MountName,
 	Sha256,
 } from "../packages/contract/src/workspaces.ts";
-import { entryUrl, newToken } from "../src/server/modules/accounts/index.ts";
 import {
 	clientFor,
 	collect,
@@ -72,40 +71,10 @@ const recorded = async (
 	return answer;
 };
 
-const recordLocalSessions = async () => {
-	const entryKey = newToken.entry();
-	const root = tempDir();
-	const local = await startPupa({
-		mode: {
-			kind: "local",
-			person: { displayName: "Ana Lima" },
-			entryKey,
-			computer: {
-				bindingDir: join(root, "machine"),
-				workspacesRoot: join(root, "Pupa"),
-				machineName: "laptop",
-				connect: async () => "stopped",
-			},
-		},
-	});
-	try {
-		await recorded("session", clientFor(local.app).get(paths.session));
-		const entry = new URL(entryUrl("http://127.0.0.1", entryKey));
-		const entered = await local.app.request(`${entry.pathname}${entry.search}`);
-		await recorded(
-			"session",
-			clientFor(local.app, sessionCookieOf(entered)).get(paths.session),
-		);
-	} finally {
-		await local.close();
-	}
-};
-
 const dataDir = tempDir();
 const pupa = await startPupa({
 	dataDir,
 	mode: {
-		kind: "shared",
 		host: "127.0.0.1",
 		publicUrl: undefined,
 		orgSignup: true,
@@ -543,8 +512,6 @@ try {
 	);
 	await recorded("messagePage", ana.get(paths.messagePage(delivery.id)));
 	await recorded("stepPage", ana.get(paths.stepPage(delivery.id)));
-	await recorded("desktopReconnect", ana.get(paths.desktopReconnect));
-	await recordLocalSessions();
 	const change = { current: password, next: `${password} again` };
 	await recorded("changePassword", ana.post(paths.password, change), change);
 

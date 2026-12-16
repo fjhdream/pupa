@@ -10,7 +10,6 @@ export type DesktopMilestoneName =
 	| "config_loaded"
 	| "choice_resolved"
 	| "open_data_start"
-	| "start_local_done"
 	| "app_ready"
 	| "window_created"
 	| "load_url_start"
@@ -28,7 +27,6 @@ export type ProcessMetricSnapshot = {
 };
 
 export type DesktopStartupSummary = {
-	mode: "this-computer" | "server" | "unknown";
 	shellEnvMode: "inherited" | "probed" | "failed" | "unknown";
 	spawnEpochMs: number | null;
 	entryEpochMs: number;
@@ -37,7 +35,6 @@ export type DesktopStartupSummary = {
 		Record<
 			| "preEntry"
 			| "shellEnv"
-			| "startLocal"
 			| "appReadyWait"
 			| "windowCreate"
 			| "loadToReadyToShow"
@@ -76,7 +73,6 @@ export const createStartupPerf = (options?: {
 	const originOffsetMs =
 		spawnEpochMs !== null ? Math.max(0, entryEpochMs - spawnEpochMs) : 0;
 
-	let mode: DesktopStartupSummary["mode"] = "unknown";
 	let shellEnvMode: DesktopStartupSummary["shellEnvMode"] = "unknown";
 	const milestonesMs: Partial<Record<DesktopMilestoneName, number>> = {};
 	let appMetricsAtReady: ProcessMetricSnapshot[] | undefined;
@@ -88,10 +84,6 @@ export const createStartupPerf = (options?: {
 		const elapsed = originOffsetMs + (now() - entryPerfMs);
 		milestonesMs[name] = elapsed;
 		return elapsed;
-	};
-
-	const setMode = (next: "this-computer" | "server"): void => {
-		mode = next;
 	};
 
 	const setShellEnvMode = (next: "inherited" | "probed" | "failed"): void => {
@@ -122,16 +114,7 @@ export const createStartupPerf = (options?: {
 			phasesMs.preEntry = Math.max(0, entryEpochMs - spawnEpochMs);
 		}
 		span("shellEnv", milestonesMs.shell_env_start, milestonesMs.shell_env_done);
-		span(
-			"startLocal",
-			milestonesMs.open_data_start,
-			milestonesMs.start_local_done,
-		);
-		span(
-			"appReadyWait",
-			milestonesMs.start_local_done ?? milestonesMs.open_data_start,
-			milestonesMs.app_ready,
-		);
+		span("appReadyWait", milestonesMs.open_data_start, milestonesMs.app_ready);
 		span("windowCreate", milestonesMs.app_ready, milestonesMs.window_created);
 		span(
 			"loadToReadyToShow",
@@ -151,7 +134,6 @@ export const createStartupPerf = (options?: {
 		}
 
 		return {
-			mode,
 			shellEnvMode,
 			spawnEpochMs,
 			entryEpochMs,
@@ -177,7 +159,6 @@ export const createStartupPerf = (options?: {
 
 	return {
 		mark,
-		setMode,
 		setShellEnvMode,
 		setAppMetrics,
 		setWebPerf,

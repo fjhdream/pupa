@@ -325,11 +325,6 @@ export const startServer = async ({
 	const scheme = exposure?.tls !== undefined ? "https" : "http";
 	const url = `${scheme}://${formatUrlHost(host)}:${address.port}`;
 	const effectivePublicUrl = exposure?.publicUrl?.href ?? publicUrl?.href;
-	pupa.listening(
-		exposure?.tls !== undefined && effectivePublicUrl !== undefined
-			? effectivePublicUrl
-			: url,
-	);
 	log.info("server.listening", {
 		url: effectivePublicUrl ?? url,
 		dataDir: options.dataDir,

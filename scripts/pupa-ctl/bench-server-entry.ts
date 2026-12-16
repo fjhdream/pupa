@@ -94,7 +94,6 @@ try {
 	server = await startServer({
 		dataDir,
 		mode: {
-			kind: "shared",
 			databaseUrl,
 			host: "127.0.0.1",
 			publicUrl: undefined,

@@ -73,15 +73,10 @@ export const quietLog = createLogger(() => {});
 const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
-type SharedMode = Extract<ServerMode, { kind: "shared" }>;
-
-// A shared mode's database is the test database unless the test names one.
-export type TestMode =
-	| Omit<SharedMode, "databaseUrl">
-	| Exclude<ServerMode, SharedMode>;
+// The test server's database is the test database unless the test names one.
+export type TestMode = Omit<ServerMode, "databaseUrl">;
 
 const onThisComputer: TestMode = {
-	kind: "shared",
 	host: "127.0.0.1",
 	publicUrl: undefined,
 };
@@ -112,15 +107,14 @@ export const startPupa = async ({
 	sharedStore?: AppOptions["sharedStore"];
 } = {}) => {
 	const logged: LogEntry[] = [];
-	// A local server keeps its own SQLite file in dataDir.
 	const url =
-		mode.kind === "local" || sharedStore !== undefined
+		sharedStore !== undefined
 			? ""
 			: await (databaseUrl ?? createTestDatabase());
 	const pupa = await createApp({
 		dataDir,
 		runners: { "claude-code": runner },
-		mode: mode.kind === "local" ? mode : { ...mode, databaseUrl: url },
+		mode: { ...mode, databaseUrl: url },
 		limits,
 		passwords,
 		contract,

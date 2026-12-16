@@ -59,7 +59,6 @@ export type BlindLocalizationGateReport = Readonly<{
 type FaultScenario = Readonly<{
 	id: string;
 	surface: DiagnosticSurface;
-	mode: "local" | "shared";
 	causal: CausalContext;
 	fault: DiagnosticFault;
 	policy?: RedactionPolicy;
@@ -165,7 +164,6 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		{
 			id: "F1",
 			surface: "web",
-			mode: "shared",
 			causal: {
 				traceId: f1Trace,
 				requestId: f1Req,
@@ -258,7 +256,6 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		{
 			id: "F2",
 			surface: "web",
-			mode: "shared",
 			causal: {
 				traceId: f2Trace,
 				deliveryId: f2Dlv,
@@ -339,7 +336,6 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		{
 			id: "F3",
 			surface: "machine",
-			mode: "shared",
 			causal: {
 				traceId: f3Trace,
 				machineId: f3Machine,
@@ -422,7 +418,6 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		{
 			id: "F4",
 			surface: "machine",
-			mode: "shared",
 			causal: {
 				traceId: f4Trace,
 				workspaceId: f4Workspace,
@@ -503,7 +498,6 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		{
 			id: "F5",
 			surface: "web",
-			mode: "shared",
 			causal: {
 				traceId: f5Trace,
 				deliveryId: f5Dlv,
@@ -575,8 +569,7 @@ const buildScenarios = (): readonly FaultScenario[] => {
 		},
 		{
 			id: "F6",
-			surface: "desktop-local",
-			mode: "local",
+			surface: "desktop",
 			causal: {
 				traceId: f6Trace,
 			},
@@ -595,7 +588,7 @@ const buildScenarios = (): readonly FaultScenario[] => {
 					id: "desktop",
 					priority: 95,
 					collectAsync: async () => ({
-						mode: "this-computer",
+						serverHost: "pupa.example",
 						shellEnvMode: "failed",
 						pathEntries: 4,
 						isPackaged: true,
@@ -677,7 +670,6 @@ const evaluateScenario = async (
 			contractSkew: "ok",
 			os: "darwin-arm64",
 			engine: "Node v24",
-			mode: scenario.mode,
 		},
 		defaultPolicy: scenario.policy ?? { identityMode: "strict" },
 		ringBuffer: {

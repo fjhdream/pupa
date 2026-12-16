@@ -10,11 +10,6 @@ test("offline wins over a reconnect and over a live room", () => {
 	assert.equal(roomBanner("live", true, true), offline);
 });
 
-test("a local server does not claim that an offline browser cannot send", () => {
-	assert.equal(roomBanner("live", false, true, true), null);
-	assert.equal(roomBanner("reconnecting", false, true, true), reconnecting);
-});
-
 test("an online room keeps the reconnect, broken, and stale sentences", () => {
 	assert.equal(roomBanner("reconnecting", false, false), reconnecting);
 	assert.equal(

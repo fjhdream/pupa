@@ -36,7 +36,6 @@ import {
 	SunIcon,
 	UsersIcon,
 } from "./icons.tsx";
-import { useOffers } from "./mode.ts";
 import { type Review, reviewLabels } from "./review.ts";
 import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
@@ -207,7 +206,6 @@ const Account = ({
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
-	const offers = useOffers();
 	const hasSilentAlert = useHasSilentAlert();
 	const menuId = useId();
 	const menuRef = useRef<HTMLDivElement>(null);
@@ -255,11 +253,9 @@ const Account = ({
 					<Avatar member={person} />
 					<div className="account-text">
 						<span className="account-name">{me.displayName}</span>
-						{offers.accounts && (
-							<span className="account-email" title={me.email}>
-								{me.email}
-							</span>
-						)}
+						<span className="account-email" title={me.email}>
+							{me.email}
+						</span>
 					</div>
 				</div>
 				<button
@@ -270,7 +266,7 @@ const Account = ({
 					<LaptopIcon />
 					我的机器
 				</button>
-				{offers.accounts && canListAccounts && (
+				{canListAccounts && (
 					<button
 						type="button"
 						className="nav-button"
@@ -283,32 +279,28 @@ const Account = ({
 				<hr className="account-menu-rule" />
 				<ThemePicker />
 				<CopyDiagnosticsAction variant="menu" showDot={hasSilentAlert} />
-				{offers.accounts && (
-					<>
-						<hr className="account-menu-rule" />
-						<button
-							type="button"
-							className="nav-button"
-							onClick={() => choose("password")}
-						>
-							<KeyIcon />
-							修改密码
-						</button>
-						<button
-							type="button"
-							className="nav-button nav-button-danger"
-							disabled={signingOut}
-							onClick={signOut}
-						>
-							<SignOutIcon />
-							{signingOut ? "正在退出…" : "退出登录"}
-						</button>
-						{error !== null && (
-							<p className="account-error" role="alert">
-								没能退出：{errorText(error)}
-							</p>
-						)}
-					</>
+				<hr className="account-menu-rule" />
+				<button
+					type="button"
+					className="nav-button"
+					onClick={() => choose("password")}
+				>
+					<KeyIcon />
+					修改密码
+				</button>
+				<button
+					type="button"
+					className="nav-button nav-button-danger"
+					disabled={signingOut}
+					onClick={signOut}
+				>
+					<SignOutIcon />
+					{signingOut ? "正在退出…" : "退出登录"}
+				</button>
+				{error !== null && (
+					<p className="account-error" role="alert">
+						没能退出：{errorText(error)}
+					</p>
 				)}
 			</div>
 		</section>

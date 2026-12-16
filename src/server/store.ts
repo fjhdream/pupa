@@ -82,7 +82,7 @@ import {
 	artifactReviewSql,
 	workspacesStoreOver,
 } from "./modules/workspaces/store.ts";
-import { IdRow, parseJson } from "./sql-values.ts";
+import { parseJson } from "./sql-values.ts";
 
 export type Invite = {
 	tokenHash: string;
@@ -137,7 +137,6 @@ export type MachineStateRecord = MachineRecord & {
 	programs: MachineProgramsReport["programs"] | null;
 	mounts: readonly MachineMount[];
 	graceUntil: string | null;
-	intentionalStop: boolean;
 	hurry: boolean;
 };
 
@@ -209,8 +208,6 @@ const OutboxRow = z
 			createdAt: row.created_at,
 		}),
 	);
-
-export { DatabaseInUseError } from "./database-in-use.ts";
 
 export class StaleRoomLeaseError extends Error {
 	override name = "StaleRoomLeaseError";
@@ -550,7 +547,7 @@ export type Store = MachineTailscaleStore & {
 		at: string;
 		graceMs: number;
 		anchorAtDisconnect?: boolean;
-	}): Promise<{ intentional: boolean; graceUntil: string | null } | undefined>;
+	}): Promise<{ graceUntil: string } | undefined>;
 	recordMachinePrograms(input: {
 		id: MachineId;
 		connectionId: MachineConnectionId;
@@ -573,7 +570,6 @@ export type Store = MachineTailscaleStore & {
 	} | null>;
 	requestMachineReconnect(id: MachineId): Promise<void>;
 	takeMachineReconnect(id: MachineId): Promise<boolean>;
-	markMachineStopped(id: MachineId): Promise<MachineConnectionId | null>;
 	noteMachineGrace(
 		id: MachineId,
 		graceUntil: string,
@@ -747,11 +743,7 @@ const migrationsOf = (dir: string) =>
 
 const VersionRow = z.object({ version: z.number() });
 
-export const migrate = async (
-	sql: Sql,
-	dir: string,
-	check: (sql: Sql) => Promise<void> = async () => {},
-) => {
+export const migrate = async (sql: Sql, dir: string) => {
 	await sql.script(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version integer PRIMARY KEY,
@@ -768,7 +760,6 @@ export const migrate = async (
 		await sql.script("BEGIN");
 		try {
 			await sql.script(migration.sql);
-			await check(sql);
 			await sql.query(
 				"INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)",
 				[migration.version, new Date().toISOString()],
@@ -873,27 +864,37 @@ export const storeOver = (database: Database): Store => {
 		...accountsStoreOver(sql),
 		...imagesStoreOver(sql),
 		claimOutbox: async (holderId, nowIso, claimUntilIso, limit) => {
-			const candidates = await many(
-				`SELECT id FROM outbox
-				WHERE processed_at IS NULL AND (claimed_until IS NULL OR claimed_until <= $1)
-				ORDER BY row_id ASC
-				LIMIT $2`,
-				[nowIso, limit],
-				(row) => IdRow.parse(row).id,
+			if (limit <= 0) return [];
+			const claimed = await many(
+				`WITH picked AS (
+					SELECT id
+					FROM outbox
+					WHERE processed_at IS NULL
+					  AND (claimed_until IS NULL OR claimed_until <= $1)
+					ORDER BY row_id ASC
+					LIMIT $2
+					FOR UPDATE SKIP LOCKED
+				)
+				UPDATE outbox
+				SET claimed_by = $3, claimed_until = $4
+				FROM picked
+				WHERE outbox.id = picked.id
+				RETURNING outbox.row_id, outbox.id, outbox.topic, outbox.delivery_id,
+					outbox.run_id, outbox.agent_id, outbox.event_seq, outbox.payload, outbox.created_at`,
+				[nowIso, limit, holderId, claimUntilIso],
+				(item) => {
+					const rowId = z
+						.object({
+							row_id: z.union([z.bigint(), z.number(), z.string()]),
+						})
+						.parse(item).row_id;
+					return { rowId: BigInt(rowId), record: OutboxRow.parse(item) };
+				},
 			);
-			const claimed: OutboxRecord[] = [];
-			for (const id of candidates) {
-				const row = await one(
-					`UPDATE outbox
-					SET claimed_by = $2, claimed_until = $3
-					WHERE id = $1 AND processed_at IS NULL AND (claimed_until IS NULL OR claimed_until <= $4)
-					RETURNING id, topic, delivery_id, run_id, agent_id, event_seq, payload, created_at`,
-					[id, holderId, claimUntilIso, nowIso],
-					(item) => OutboxRow.parse(item),
-				);
-				if (row !== undefined) claimed.push(row);
-			}
-			return claimed;
+			claimed.sort((a, b) =>
+				a.rowId < b.rowId ? -1 : a.rowId > b.rowId ? 1 : 0,
+			);
+			return claimed.map((row) => row.record);
 		},
 		completeOutbox: async (id, processedAtIso) => {
 			await query(

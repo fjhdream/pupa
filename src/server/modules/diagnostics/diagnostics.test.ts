@@ -7,7 +7,6 @@ import {
 import { ApiError } from "../../../../packages/contract/src/errors.ts";
 import { newId, TraceId } from "../../../../packages/contract/src/ids.ts";
 import { machinePaths } from "../../../../packages/contract/src/machine-api.ts";
-import { offlinePrograms } from "../../../../packages/contract/src/programs.ts";
 import {
 	fenceReasonHeader,
 	traceIdHeader,
@@ -43,19 +42,11 @@ const sampleFault: DiagnosticFault = {
 	primarySlice: "http",
 };
 
-const fakeRooms = {
-	activeCount: () => 3,
-	recoveries: [],
-	graces: [],
-};
-
 test("server_runtime contributor exposes safe process metadata and isolates throwing contributors", () => {
 	const diag = createServerDiagnostics({
-		mode: "local",
 		appVersion: "0.1.6-test",
 		nodeId: "node_test_01",
 		log: quietLog,
-		rooms: fakeRooms,
 		startedAtMs: Date.now() - 2500,
 		env: {},
 	});
@@ -76,12 +67,10 @@ test("server_runtime contributor exposes safe process metadata and isolates thro
 	const { redacted } = diag.captureServerFault({ fault: sampleFault });
 	assert.equal(redacted.surface, "server");
 	assert.equal(redacted.runtime.appVersion, "0.1.6-test");
-	assert.equal(redacted.runtime.mode, "local");
 
 	const rt = redacted.slices.server_runtime;
 	assert.ok(rt !== undefined);
 	assert.equal(rt.nodeId, "node_test_01");
-	assert.equal(rt.mode, "local");
 	assert.equal(rt.identityMode, "strict");
 	assert.equal(typeof rt.uptimeMs, "number");
 	assert.ok((rt.uptimeMs as number) >= 2000);
@@ -96,7 +85,6 @@ test("server_runtime contributor exposes safe process metadata and isolates thro
 
 test("serverHub redaction barrier strips secrets injected into contributors and events", () => {
 	const diag = createServerDiagnostics({
-		mode: "local",
 		nodeId: "node_redact_01",
 		log: quietLog,
 		env: {},
@@ -140,29 +128,16 @@ test("serverHub redaction barrier strips secrets injected into contributors and 
 	assert.equal(serialized.includes("alice@company.example"), false);
 });
 
-test("shared mode enforces multi-tenant isolation while local mode allows local room inspection", async () => {
+test("server diagnostics enforce multi-tenant isolation", async () => {
 	const shared = createServerDiagnostics({
-		mode: "shared",
 		nodeId: "node_shared_01",
 		log: quietLog,
-		rooms: fakeRooms,
 		env: { PUPA_DIAG_IDENTITY_MODE: "internal-team" },
-	});
-	const local = createServerDiagnostics({
-		mode: "local",
-		nodeId: "node_local_01",
-		log: quietLog,
-		rooms: fakeRooms,
-		env: {},
 	});
 
 	assert.equal(shared.scope, "shared-admin-only");
 	assert.equal(shared.allowsClientPull, false);
 	assert.equal(shared.identityMode, "internal-team");
-
-	assert.equal(local.scope, "local-single-tenant");
-	assert.equal(local.allowsClientPull, true);
-	assert.equal(local.identityMode, "strict");
 
 	const traceId = TraceId.parse("trc_diag_shared_001");
 	const sharedCapture = await runWithRequestTrace(
@@ -170,99 +145,26 @@ test("shared mode enforces multi-tenant isolation while local mode allows local 
 		{ incomingTraceId: traceId, route: "/api/deliveries", method: "POST" },
 		async () => shared.captureServerFault({ fault: sampleFault }),
 	);
-	const localCapture = local.captureServerFault({ fault: sampleFault });
 
 	assert.equal(sharedCapture.redacted.causal.traceId, traceId);
 	assert.ok(sharedCapture.redacted.causal.requestId !== undefined);
-	assert.equal("local_rooms" in sharedCapture.redacted.slices, false);
 	assert.deepEqual(Object.keys(sharedCapture.redacted.slices), [
 		"server_runtime",
 		"machine_runs",
 		"workspaces",
 	]);
-
-	assert.deepEqual(localCapture.redacted.slices.local_rooms, {
-		activeRooms: 3,
-		pendingRecoveries: 0,
-		pendingGraces: 0,
-	});
 });
 
-test("machine_runs and workspaces contributors enforce local vs shared tenant isolation", async () => {
-	const onlineMachineId = newId.machine();
-	const offlineMachineId = newId.machine();
-	const userId = newId.user();
+test("machine_runs and workspaces contributors enforce tenant isolation", async () => {
 	const fakeCoordinator = {
 		machineLeaseTtlMs: 30_000,
 		graceWindowMs: 120_000,
-		machineView: (machine: { id: string }) => ({
-			online: machine.id === onlineMachineId,
-			programs: offlinePrograms(),
-		}),
 	} as unknown as DurableRunCoordinator;
-	const fakeStore = {
-		users: async () => [
-			{
-				id: userId,
-				email: "alice@example.com",
-				displayName: "Alice",
-				isAdmin: true,
-			},
-		],
-		machineStatesOf: async () => [
-			{
-				id: onlineMachineId,
-				ownerId: userId,
-				name: "Alice Secret Laptop",
-				mounts: [],
-				createdAt: "2026-12-01T00:00:00.000Z",
-				revokedAt: null,
-				connectionId: newId.machineConnection(),
-				connectedAt: "2026-12-01T00:00:00.000Z",
-				lastSeenAt: "2026-12-01T00:00:00.000Z",
-				disconnectedAt: null,
-				stoppedAt: null,
-				leaseExpiresAt: null,
-				contractVersion: "2.0.0",
-				programs: null,
-				reconnectRequestedAt: null,
-			},
-			{
-				id: offlineMachineId,
-				ownerId: userId,
-				name: "Bob Private Workstation",
-				mounts: [],
-				createdAt: "2026-12-01T00:00:00.000Z",
-				revokedAt: null,
-				connectionId: null,
-				connectedAt: null,
-				lastSeenAt: null,
-				disconnectedAt: null,
-				stoppedAt: null,
-				leaseExpiresAt: null,
-				contractVersion: null,
-				programs: null,
-				reconnectRequestedAt: null,
-			},
-		],
-	} as unknown as NonNullable<
-		Parameters<typeof createServerDiagnostics>[0]["store"]
-	>;
 
 	const shared = createServerDiagnostics({
-		mode: "shared",
 		nodeId: "node_shared_iso",
 		log: quietLog,
 		coordinator: fakeCoordinator,
-		store: fakeStore,
-		env: {},
-	});
-	const local = createServerDiagnostics({
-		mode: "local",
-		nodeId: "node_local_iso",
-		log: quietLog,
-		coordinator: fakeCoordinator,
-		store: fakeStore,
 		env: {},
 	});
 
@@ -271,43 +173,41 @@ test("machine_runs and workspaces contributors enforce local vs shared tenant is
 	const workspaceId = newId.workspace();
 	const syncId = newId.workspaceSync();
 
-	for (const diag of [shared, local]) {
-		diag.recordMachineFence({
-			reason: "session_expired",
-			status: 409,
-			traceId: fenceTrace,
-		});
-		diag.recordMachineFence({
-			reason: "steps_fenced",
-			status: 404,
-			traceId: fenceTrace,
-		});
-		diag.recordMachineFence({
-			reason: "result_fenced",
-			status: 404,
-			traceId: fenceTrace,
-		});
-		diag.recordWorkspaceSyncFailure({
-			workspaceId,
-			syncId,
-			reason: "manifest_conflict",
-			status: 409,
-			traceId: syncTrace,
-		});
-		diag.recordWorkspaceSyncFailure({
-			workspaceId,
-			reason: "scan_limit",
-			status: 413,
-			traceId: syncTrace,
-		});
-		diag.recordWorkspaceSyncFailure({
-			workspaceId,
-			syncId,
-			reason: "blob_unavailable",
-			status: 503,
-			traceId: syncTrace,
-		});
-	}
+	shared.recordMachineFence({
+		reason: "session_expired",
+		status: 409,
+		traceId: fenceTrace,
+	});
+	shared.recordMachineFence({
+		reason: "steps_fenced",
+		status: 404,
+		traceId: fenceTrace,
+	});
+	shared.recordMachineFence({
+		reason: "result_fenced",
+		status: 404,
+		traceId: fenceTrace,
+	});
+	shared.recordWorkspaceSyncFailure({
+		workspaceId,
+		syncId,
+		reason: "manifest_conflict",
+		status: 409,
+		traceId: syncTrace,
+	});
+	shared.recordWorkspaceSyncFailure({
+		workspaceId,
+		reason: "scan_limit",
+		status: 413,
+		traceId: syncTrace,
+	});
+	shared.recordWorkspaceSyncFailure({
+		workspaceId,
+		syncId,
+		reason: "blob_unavailable",
+		status: 503,
+		traceId: syncTrace,
+	});
 
 	const sharedBundle = (
 		await shared.hub.capture({
@@ -337,52 +237,6 @@ test("machine_runs and workspaces contributors enforce local vs shared tenant is
 	assert.equal(sharedText.includes(syncId), false);
 	assert.equal(sharedText.includes(fenceTrace), false);
 	assert.equal(sharedText.includes(syncTrace), false);
-	assert.equal(sharedText.includes("Alice Secret Laptop"), false);
-	assert.equal(sharedText.includes("Bob Private Workstation"), false);
-
-	const localBundle = (await local.hub.capture({ fault: sampleFault }))
-		.redacted;
-	const localRuns = localBundle.slices.machine_runs;
-	assert.ok(localRuns !== undefined);
-	assert.equal(localRuns.totalFences, 3);
-	assert.equal(localRuns.sessionExpiredCount, 1);
-	assert.equal(localRuns.fencedStepsCount, 1);
-	assert.equal(localRuns.fencedResultCount, 1);
-	assert.equal(localRuns.lastFenceReason, "result_fenced");
-	assert.equal(localRuns.lastFenceStatus, 404);
-	assert.equal(localRuns.lastFenceTraceId, fenceTrace);
-	assert.equal(localRuns.registeredMachineCount, 2);
-	assert.equal(localRuns.onlineMachineCount, 1);
-
-	const localWs = localBundle.slices.workspaces;
-	assert.ok(localWs !== undefined);
-	assert.equal(localWs.failedSyncCount, 3);
-	assert.deepEqual(localWs.failureReasonCounts, {
-		manifest_conflict: 1,
-		scan_limit: 1,
-		blob_unavailable: 1,
-	});
-	assert.equal(localWs.lastFailureReason, "blob_unavailable");
-	assert.equal(localWs.lastFailureStatus, 503);
-	assert.equal(localWs.lastFailureWorkspaceId, workspaceId);
-	assert.equal(localWs.lastFailureSyncId, syncId);
-	assert.equal(localWs.lastFailureTraceId, syncTrace);
-	assert.equal(localBundle.ringStats.totalRecorded, 6);
-	assert.equal(localBundle.ringStats.collapsedByRateLimit, 4);
-	assert.equal(localBundle.events.length, 2);
-	assert.ok(
-		localBundle.events.some(
-			(e) => e.event === "machine.fenced" && e.repeatCount === 3,
-		),
-	);
-	assert.ok(
-		localBundle.events.some(
-			(e) => e.event === "workspace.sync_failed" && e.repeatCount === 3,
-		),
-	);
-	const localText = JSON.stringify(localBundle);
-	assert.equal(localText.includes("Alice Secret Laptop"), false);
-	assert.equal(localText.includes("Bob Private Workstation"), false);
 });
 
 test("classifyWorkspaceSyncError preserves exact HTTP status, code, and message for every sync failure", () => {

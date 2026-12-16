@@ -28,7 +28,6 @@ import {
 import {
 	type CreatedMachine,
 	CreateMachineRequest,
-	type DesktopReconnect,
 	type Machine,
 	type MachineList,
 	webApi,
@@ -44,7 +43,6 @@ import {
 	unauthenticated,
 	withBody,
 } from "../../../http.ts";
-import type { LocalComputer } from "../../../local-computer.ts";
 import {
 	createMachineAuthenticator,
 	type MachineFenceEvent,
@@ -75,16 +73,30 @@ const viewStateIn =
 		};
 	};
 
-export const addMachineRoutes = (
+export const machineRoutes = (
 	app: Hono,
 	{
 		store,
 		sessions,
+		coordinator,
+		objectStore,
+		heartbeatMs,
 		log,
+		closing,
+		dataDir,
+		peerIdentityResolver,
+		onFence,
 	}: {
 		store: RunsStore;
 		sessions: Sessions;
+		coordinator: DurableRunCoordinator;
+		objectStore: ObjectStore;
+		heartbeatMs: number;
 		log: Logger;
+		closing: AbortSignal;
+		dataDir: string;
+		peerIdentityResolver?: PeerIdentityResolver;
+		onFence?: (event: MachineFenceEvent) => void;
 	},
 ) => {
 	mount(
@@ -120,36 +132,6 @@ export const addMachineRoutes = (
 			},
 		),
 	);
-};
-
-export const machineRoutes = (
-	app: Hono,
-	{
-		store,
-		sessions,
-		coordinator,
-		objectStore,
-		localComputer,
-		heartbeatMs,
-		log,
-		closing,
-		dataDir,
-		peerIdentityResolver,
-		onFence,
-	}: {
-		store: RunsStore;
-		sessions: Sessions;
-		coordinator: DurableRunCoordinator;
-		objectStore: ObjectStore;
-		localComputer: LocalComputer | undefined;
-		heartbeatMs: number;
-		log: Logger;
-		closing: AbortSignal;
-		dataDir: string;
-		peerIdentityResolver?: PeerIdentityResolver;
-		onFence?: (event: MachineFenceEvent) => void;
-	},
-) => {
 	const view = viewStateIn(coordinator);
 	const logPrograms = (
 		machineId: MachineId,
@@ -221,24 +203,6 @@ export const machineRoutes = (
 		machineApi.hurry,
 		authenticated(async (c, machine) =>
 			c.json({ hurry: await store.takeMachineReconnect(machine.id) }),
-		),
-	);
-
-	mount(
-		app,
-		webApi.desktopReconnect,
-		sessions.required((c, user) =>
-			c.json({
-				needed: localComputer?.reconnectNeeded(user) ?? false,
-			} satisfies DesktopReconnect),
-		),
-	);
-
-	mount(
-		app,
-		webApi.reconnectDesktop,
-		sessions.required((c, user) =>
-			localComputer?.reconnect(user) ? c.body(null, 204) : notFound(c),
 		),
 	);
 

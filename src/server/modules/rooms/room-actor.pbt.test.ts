@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import fc from "fast-check";
 import pg from "pg";
 import type {
@@ -29,50 +26,26 @@ import {
 	type Store,
 } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
 import { createTestDatabase } from "../../test-postgres.ts";
 import { openRoom } from "./room.ts";
 import { openRooms, type Rooms } from "./rooms.ts";
 
-const hasPg = Boolean(process.env.PUPA_TEST_ADMIN_URL?.trim());
 const silent = createLogger(() => {});
 const baseClock = Date.UTC(2026, 11, 9);
-const tempDirs: string[] = [];
-after(() => {
-	for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
-});
 
-const openTempSqlite = () => {
-	const dir = mkdtempSync(join(tmpdir(), "pupa-pbt-"));
-	tempDirs.push(dir);
-	return openSqliteStore(join(dir, "pupa.sqlite"));
-};
-
-const testBoth = (
+const testPostgres = (
 	name: string,
-	sqlN: number,
 	pgN: number,
-	fn: (
-		k: "sqlite" | "postgres",
-		n: number,
-		a: Store,
-		b: Store,
-	) => Promise<void>,
+	fn: (n: number, a: Store, b: Store) => Promise<void>,
 ) => {
-	test(`${name} (SQLite)`, async (t) => {
-		const s = await openTempSqlite();
-		t.after(() => s.close());
-		await fn("sqlite", sqlN, s, s);
-	});
 	test(`${name} (PostgreSQL)`, async (t) => {
-		if (!hasPg) return t.skip("PUPA_TEST_ADMIN_URL is not set");
 		const url = await createTestDatabase();
 		const [a, b] = await Promise.all([
 			openPostgresStore(url),
 			openPostgresStore(url),
 		]);
 		t.after(() => Promise.all([a.close(), b.close()]));
-		await fn("postgres", pgN, a, b);
+		await fn(pgN, a, b);
 	});
 };
 
@@ -367,11 +340,7 @@ const actorCmds = fc.commands(
 );
 
 // Historical repros: e27f0b3 (cold sync), 3fae9ba (delayed park), bea9c27 (PG row lock)
-const verifyRepros = async (
-	kind: "sqlite" | "postgres",
-	a: Store,
-	b: Store,
-) => {
+const verifyRepros = async (a: Store, b: Store) => {
 	const d1 = await seedRoom(a, baseClock);
 	let arm = false;
 	const p1 = Promise.withResolvers<void>();
@@ -408,7 +377,7 @@ const verifyRepros = async (
 		await Promise.all([rA.close(), rB.close()]);
 	}
 
-	if (kind === "sqlite") {
+	{
 		const d2 = await seedRoom(a, baseClock);
 		let delayPark = true;
 		let probe = false;
@@ -448,7 +417,6 @@ const verifyRepros = async (
 			g2.resolve();
 			await rooms.close();
 		}
-		return;
 	}
 
 	const d3 = await seedRoom(a, baseClock);
@@ -477,12 +445,11 @@ const verifyRepros = async (
 	assert.equal((await b.eventsAfter(d3.id, 0)).length, 1);
 };
 
-testBoth(
+testPostgres(
 	"PBT 1: multi-gateway room actors preserve seq, rollback, warm/cold sync, fencing, and snapshots",
-	25,
 	20,
-	async (kind, runs, storeA, storeB) => {
-		await verifyRepros(kind, storeA, storeB);
+	async (runs, storeA, storeB) => {
+		await verifyRepros(storeA, storeB);
 		await fc.assert(
 			fc.asyncProperty(
 				fc.integer({ min: 2, max: 4 }),
@@ -527,7 +494,7 @@ testBoth(
 					}
 				},
 			),
-			pbtOptions(`room-actor.multi-gateway.${kind}`, { runs }),
+			pbtOptions("room-actor.multi-gateway.postgres", { runs }),
 		);
 	},
 );
@@ -667,14 +634,13 @@ const runIdemWaves = async (
 	}
 };
 
-testBoth(
+testPostgres(
 	"PBT 2 (bug 24e25ff): clientMessageId exact-once, retry identity, rollback reuse, isolation",
-	30,
 	20,
-	(kind, runs, a, b) =>
+	(runs, a, b) =>
 		fc.assert(
 			fc.asyncProperty(postWavesArb, (waves) => runIdemWaves(a, b, waves)),
-			pbtOptions(`room-actor.client-message-id.${kind}`, {
+			pbtOptions("room-actor.client-message-id.postgres", {
 				runs,
 				examples: [[idemEx]],
 			}),
@@ -740,18 +706,7 @@ const assertAdminPbt = (
 		}),
 	);
 
-test("PBT 3 (SQLite, bug 5993363): concurrent k in [2..6] initial admin setups elect one admin", () =>
-	assertAdminPbt("room-actor.initial-admin.sqlite", 25, async (k, dup) => {
-		const s = await openTempSqlite();
-		try {
-			await runAdminBurst([s], k, dup);
-		} finally {
-			await s.close();
-		}
-	}));
-
 test("PBT 3 (PostgreSQL, bug 5993363): concurrent cross-gateway k in [2..6] initial admin setups elect one admin", async (t) => {
-	if (!hasPg) return t.skip("PUPA_TEST_ADMIN_URL is not set");
 	const url = await createTestDatabase();
 	const [a, b] = await Promise.all([
 		openPostgresStore(url),

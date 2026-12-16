@@ -37,7 +37,6 @@ export const DEFAULT_LOG_TAIL_LINES = 25;
 export const DEFAULT_LOG_TAIL_READ_BYTES = 32 * 1024;
 export const SEVERE_ALERT_WINDOW_MS = 300_000;
 
-export type DesktopMode = "this-computer" | "server" | "unknown";
 export type DesktopShellEnvMode = "inherited" | "probed" | "failed" | "unknown";
 
 export type BootFailureCode = Extract<
@@ -115,7 +114,6 @@ export type DesktopDiagnosticsOptions = Readonly<{
 	electronVersion?: string;
 	userData?: string;
 	logPath?: string;
-	mode?: DesktopMode;
 	shellEnvMode?: DesktopShellEnvMode;
 	pathEntries?: number;
 	startupPerf?: StartupPerf;
@@ -412,7 +410,6 @@ export const createDesktopDiagnostics = (
 		(userData !== undefined && userData !== ""
 			? join(userData, "logs", "pupa.log")
 			: undefined);
-	let mode: DesktopMode = options.mode ?? "unknown";
 	let shellEnvMode: DesktopShellEnvMode = options.shellEnvMode ?? "unknown";
 	let pathEntriesCount: number | null = options.pathEntries ?? null;
 	let startupPerf = options.startupPerf;
@@ -445,7 +442,6 @@ export const createDesktopDiagnostics = (
 						milestonesMs: perf.milestonesMs,
 					};
 		return {
-			mode,
 			shellEnvMode,
 			pathEntries: pathEntriesCount,
 			isPackaged,
@@ -457,14 +453,13 @@ export const createDesktopDiagnostics = (
 	};
 
 	const baseHub = createDiagnosticHub({
-		surface: () => (mode === "server" ? "desktop-remote" : "desktop-local"),
+		surface: "desktop",
 		runtime: () => ({
 			appVersion,
 			contractWeb: contractVersion.web,
 			contractMachine: contractVersion.machine,
 			os: `${process.platform}-${process.arch}`,
 			engine: `electron ${electronVersion} / node ${process.version}`,
-			mode: mode === "server" ? "shared" : "local",
 		}),
 		defaultPolicy,
 		ringBuffer: { now, ...(options.clock ? { clock: options.clock } : {}) },
@@ -763,9 +758,6 @@ export const createDesktopDiagnostics = (
 		},
 		setLogPath(path: string) {
 			logPath = path;
-		},
-		setMode(next: DesktopMode) {
-			mode = next;
 		},
 		setShellEnvMode(next: DesktopShellEnvMode) {
 			shellEnvMode = next;

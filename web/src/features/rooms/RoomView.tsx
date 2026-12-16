@@ -18,7 +18,6 @@ import {
 } from "react";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { BotPlusIcon, MenuIcon, Spinner, UserPlusIcon } from "../../icons.tsx";
-import { useOffers } from "../../mode.ts";
 import { mark, perfNow, recordPhase, resetRoomPerf } from "../../perf.ts";
 import { useBlockedAgents } from "../../readiness.ts";
 import { type Review, reviewLabels, reviewOf } from "../../review.ts";
@@ -69,7 +68,6 @@ export const RoomView = ({
 			renderStart.current = null;
 		}
 	});
-	const offers = useOffers();
 	const {
 		state,
 		connection,
@@ -147,7 +145,7 @@ export const RoomView = ({
 		id: me.id,
 		mayRunServerAgents,
 	});
-	const notice = roomBanner(connection, stale, offline, !offers.otherComputers);
+	const notice = roomBanner(connection, stale, offline);
 	const showBannerDiag =
 		connection === "broken" ||
 		(notice === reconnectingBanner &&
@@ -203,7 +201,7 @@ export const RoomView = ({
 								rail.toggle();
 							}}
 						/>
-						{offers.otherPeople && permission.kind === "allowed" && (
+						{permission.kind === "allowed" && (
 							<button
 								type="button"
 								className="button room-action"
@@ -367,7 +365,7 @@ export const RoomView = ({
 				<AddAgentDialog
 					members={state.members}
 					deliveryId={delivery.id}
-					canUseServer={offers.serverAgents && mayRunServerAgents}
+					canUseServer={mayRunServerAgents}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

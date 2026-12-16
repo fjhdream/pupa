@@ -38,7 +38,6 @@ import {
 import { createPasswords } from "../accounts/auth.ts";
 
 const signupOpen: TestMode = {
-	kind: "shared",
 	host: "127.0.0.1",
 	publicUrl: undefined,
 	orgSignup: true,
@@ -419,13 +418,11 @@ test("the session says whether the server takes sign-ups, and who may start a te
 	});
 	assert.deepEqual(await sessionOf(clientFor(closed.app)), {
 		state: "anonymous",
-		mode: "shared",
 		orgSignup: false,
 	});
 	assert.deepEqual(await sessionOf(bo.client), {
 		state: "signed-in",
 		user: bo.user,
-		mode: "shared",
 		orgSignup: false,
 	});
 	await expectError(await signup(closed, emailOf("New")), 403, "forbidden");
@@ -450,7 +447,6 @@ test("the session says whether the server takes sign-ups, and who may start a te
 	await setUpAdmin(open.app);
 	assert.deepEqual(await sessionOf(clientFor(open.app)), {
 		state: "anonymous",
-		mode: "shared",
 		orgSignup: true,
 	});
 	assert.equal((await signup(open, emailOf("New"))).status, 201);

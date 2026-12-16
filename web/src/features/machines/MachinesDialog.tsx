@@ -5,7 +5,7 @@ import type {
 	Machine,
 	ProgramStatus,
 } from "@pupa/contract/web-api.ts";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { CopyBlock, CopyField } from "../../CopyField.tsx";
 import { Dialog } from "../../Dialog.tsx";
@@ -18,7 +18,6 @@ import {
 	FolderIcon,
 	InfoIcon,
 	LaptopIcon,
-	RefreshIcon,
 	Spinner,
 	UserCheckIcon,
 } from "../../icons.tsx";
@@ -31,8 +30,6 @@ import {
 	programStateShort,
 	runnerLabels,
 } from "../../labels.ts";
-import { useOffers } from "../../mode.ts";
-import { pollWhileVisible } from "../../visibility.ts";
 import { machineLabel } from "./agent-host.ts";
 import { type MachinesState, useMachines } from "./machines.ts";
 
@@ -352,67 +349,7 @@ const NewMachine = ({
 	</section>
 );
 
-const ReconnectComputer = ({
-	onReconnected,
-}: {
-	onReconnected: () => void;
-}) => {
-	const [needed, setNeeded] = useState(false);
-	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<ClientError | null>(null);
-	useEffect(() => {
-		let stop = false;
-		const load = async () => {
-			const result = await api.desktopReconnect();
-			if (!stop && result.ok) setNeeded(result.value.needed);
-		};
-		const cancel = pollWhileVisible(load);
-		return () => {
-			stop = true;
-			cancel();
-		};
-	}, []);
-	if (!needed) return null;
-	const reconnect = async () => {
-		setPending(true);
-		setError(null);
-		const result = await api.reconnectDesktop();
-		setPending(false);
-		if (!result.ok) {
-			setError(result.error);
-			return;
-		}
-		setNeeded(false);
-		onReconnected();
-	};
-	return (
-		<div className="field">
-			<p className="hint-inline">
-				<AlertIcon />
-				这台电脑的自动连接已经撤销。
-			</p>
-			<button
-				type="button"
-				className="button"
-				disabled={pending}
-				onClick={() => void reconnect()}
-			>
-				<RefreshIcon />
-				{pending ? "正在重新连接…" : "重新连接这台电脑"}
-			</button>
-			{error !== null && (
-				<p className="form-error" role="alert">
-					{isApiError(error, "not_found")
-						? "现在不需要重新连接。"
-						: errorText(error)}
-				</p>
-			)}
-		</div>
-	);
-};
-
 export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
-	const offers = useOffers();
 	const { machines, refresh } = useMachines();
 	const [created, setCreated] = useState<CreatedMachine | null>(null);
 	return (
@@ -428,18 +365,16 @@ export const MachinesDialog = ({ onClose }: { onClose: () => void }) => {
 						void refresh();
 					}}
 				/>
-				<ReconnectComputer onReconnected={() => void refresh()} />
-				{offers.otherComputers &&
-					(created === null ? (
-						<AddMachineForm
-							onCreated={(next) => {
-								setCreated(next);
-								void refresh();
-							}}
-						/>
-					) : (
-						<NewMachine created={created} onDone={() => setCreated(null)} />
-					))}
+				{created === null ? (
+					<AddMachineForm
+						onCreated={(next) => {
+							setCreated(next);
+							void refresh();
+						}}
+					/>
+				) : (
+					<NewMachine created={created} onDone={() => setCreated(null)} />
+				)}
 				<div className="dialog-actions">
 					<button type="button" className="button" onClick={onClose}>
 						完成

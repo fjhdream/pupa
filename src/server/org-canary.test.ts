@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Hono } from "hono";
@@ -54,7 +53,6 @@ import { createScriptedRunner } from "../runtime/runners/scripted.ts";
 import { hashToken, newToken } from "./modules/accounts/auth.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
 import {
 	addAgent,
 	clientFor,
@@ -71,7 +69,6 @@ import {
 	setUpAdmin,
 	startPupa,
 	type TestMode,
-	tempDir,
 } from "./testing.ts";
 
 const markerKinds = [
@@ -107,7 +104,6 @@ const png = Buffer.from(
 );
 
 const signupOpen: TestMode = {
-	kind: "shared",
 	host: "127.0.0.1",
 	publicUrl: undefined,
 	orgSignup: true,
@@ -316,8 +312,6 @@ const webRecipes: {
 	updateMachineTailscaleBinding: (s) => [
 		{ params: { id: s.b.machineId }, body: { mode: "off" as const } },
 	],
-	desktopReconnect: () => [{}],
-	reconnectDesktop: () => [{}],
 	orgs: () => [{}],
 	createOrg: () => [{ body: { name: ink } }],
 	orgDeliveries: (s) => [{ params: { orgId: s.b.orgId } }],
@@ -798,18 +792,6 @@ const drivers: ReadonlyArray<{
 					await pupa.close();
 				},
 			};
-		},
-	},
-	{
-		name: "SQLite",
-		start: async (runner) => {
-			const store = await openSqliteStore(join(tempDir(), "pupa.sqlite"));
-			const pupa = await startPupa({
-				mode: signupOpen,
-				runner,
-				sharedStore: store,
-			});
-			return { pupa, store, close: () => pupa.close() };
 		},
 	},
 ];

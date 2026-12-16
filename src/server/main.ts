@@ -24,15 +24,11 @@ const refuseToStart = async (
 
 const readConfig = async () => {
 	try {
-		return loadConfig(
-			process.env,
-			{
-				port: 8787,
-				dataDir: "./data",
-				webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
-			},
-			"shared",
-		);
+		return loadConfig(process.env, {
+			port: 8787,
+			dataDir: "./data",
+			webDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+		});
 	} catch (error) {
 		if (!(error instanceof ConfigError)) throw error;
 		return refuseToStart("server.invalid_config", { hint: error.message });

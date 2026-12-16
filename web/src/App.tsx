@@ -23,17 +23,14 @@ import { desktopUpdate } from "./desktop-update.ts";
 import {
 	CopyDiagnosticsAction,
 	resetAccountDiagnostics,
-	setDiagnosticRuntimeMode,
 } from "./diagnostics/index.ts";
 import {
 	AuthPage,
 	InvitePage,
-	OpenLinkScreen,
 	SetupScreen,
 	SignInScreen,
 } from "./features/accounts/index.ts";
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
-import { OffersContext, offersByMode, offersForSession } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import { type Navigate, parseRoute } from "./route.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -74,9 +71,6 @@ const useSession = () => {
 	});
 	const sessionMarked = useRef(false);
 	const setSession = useCallback((next: SessionState) => {
-		if (next.state === "anonymous" || next.state === "signed-in") {
-			setDiagnosticRuntimeMode(next.mode);
-		}
 		if (switchAccount(accountOf(next))) {
 			resetAccountDiagnostics();
 		}
@@ -121,7 +115,6 @@ const useSession = () => {
 			setSession({
 				state: "signed-in",
 				user,
-				mode: "shared",
 				orgSignup: takesSignups(session),
 			});
 			otherTabs.current?.postMessage("changed");
@@ -133,7 +126,6 @@ const useSession = () => {
 		if (!result.ok) return result.error;
 		setSession({
 			state: "anonymous",
-			mode: "shared",
 			orgSignup: takesSignups(session),
 		});
 		otherTabs.current?.postMessage("changed");
@@ -220,7 +212,7 @@ export const App = () => {
 				/>
 			);
 		case "anonymous":
-			return offersByMode[session.mode].accounts ? (
+			return (
 				<SignInScreen
 					orgSignup={session.orgSignup}
 					onSignedIn={signIn}
@@ -229,25 +221,21 @@ export const App = () => {
 						go(orgPagePath(orgId), "replace");
 					}}
 				/>
-			) : (
-				<OpenLinkScreen />
 			);
 		case "signed-in":
 			return (
-				<OffersContext value={offersForSession(session)}>
-					<Workspace
-						key={session.user.id}
-						me={session.user}
-						selfServe={session.orgSignup}
-						route={route}
-						go={go}
-						onSignOut={async () => {
-							const failure = await signOut();
-							if (failure === null) go("/", "replace");
-							return failure;
-						}}
-					/>
-				</OffersContext>
+				<Workspace
+					key={session.user.id}
+					me={session.user}
+					selfServe={session.orgSignup}
+					route={route}
+					go={go}
+					onSignOut={async () => {
+						const failure = await signOut();
+						if (failure === null) go("/", "replace");
+						return failure;
+					}}
+				/>
 			);
 		default: {
 			const _exhaustive: never = session;

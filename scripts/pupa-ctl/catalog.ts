@@ -422,7 +422,7 @@ export const catalog = {
 			"json",
 		],
 		effect: "local",
-		note: "This runs isolated benchmark processes without starting a pupa-ctl dev session, and writes baseline.json and report.md under .verify/bench/<label> (or --out). Flags: --profile standard|heavy, --rounds n, --label name, --mode local|remote|both, --scenarios cold,stream,switch, --trace, --pftrace, --profile-cpu, --shell-env-probe, --real-main, --enforce-slo, --enforce-bundle-slo, --rooms, --messages, --completed-runs, --run-steps, --stream-steps, --stream-interval, --agents, --json. There is no --dry-run.",
+		note: "This runs isolated benchmark processes without starting a pupa-ctl dev session, and writes baseline.json and report.md under .verify/bench/<label> (or --out). Flags: --profile standard|heavy, --rounds n, --label name, --mode remote, --scenarios cold,stream,switch, --trace, --pftrace, --profile-cpu, --shell-env-probe, --real-main, --enforce-slo, --enforce-bundle-slo, --rooms, --messages, --completed-runs, --run-steps, --stream-steps, --stream-interval, --agents, --json. There is no --dry-run.",
 		instead:
 			"Run `pnpm build` first so dist/web/index.html exists. Inspect checks in baseline.json when bench exits 1.",
 	},

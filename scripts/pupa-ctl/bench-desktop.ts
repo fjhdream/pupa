@@ -26,10 +26,8 @@ import {
 	contractVersion,
 } from "../../packages/contract/src/version.ts";
 import {
-	MachineList,
 	PostMessageResponse,
 	paths,
-	Session,
 } from "../../packages/contract/src/web-api.ts";
 import { sessionPartition } from "../../src/desktop/session-partition.ts";
 import type {
@@ -58,12 +56,11 @@ import {
 	FixtureProfile,
 	type SeededDataset,
 	seedPostgresDatabase,
-	seedSqliteFile,
 } from "./bench-fixtures.ts";
 import { sanitizeJsonValue, sanitizeText } from "./sanitize.ts";
 import { repoRoot } from "./session.ts";
 
-export type DesktopBenchMode = "local" | "remote";
+export type DesktopBenchMode = "remote";
 export type DesktopBenchScenario = "cold" | "stream";
 
 export type DesktopBenchOptions = {
@@ -99,7 +96,6 @@ const ProcessMetricSnapshotSchema = z.object({
 });
 
 const DesktopStartupSummarySchema = z.object({
-	mode: z.enum(["this-computer", "server", "unknown"]),
 	shellEnvMode: z.enum(["inherited", "probed", "failed", "unknown"]),
 	spawnEpochMs: z.number().nullable(),
 	entryEpochMs: z.number(),
@@ -107,7 +103,6 @@ const DesktopStartupSummarySchema = z.object({
 	phasesMs: z.object({
 		preEntry: z.number().optional(),
 		shellEnv: z.number().optional(),
-		startLocal: z.number().optional(),
 		appReadyWait: z.number().optional(),
 		windowCreate: z.number().optional(),
 		loadToReadyToShow: z.number().optional(),
@@ -149,7 +144,6 @@ type RoleTotals = {
 const COLD_EXIT_TIMEOUT_MS = 25_000;
 const WINDOW_TIMEOUT_MS = 25_000;
 const SERVER_START_TIMEOUT_MS = 20_000;
-const MACHINE_READY_TIMEOUT_MS = 20_000;
 const ROOM_READY_TIMEOUT_MS = 45_000;
 const APP_METRICS_SAMPLE_MS = 250;
 
@@ -476,7 +470,7 @@ const startRemoteBenchServer = async (options: {
 
 const writeDataChoice = (
 	profileDir: string,
-	choice: { data: "this-computer" } | { data: "server"; serverUrl: string },
+	choice: { data: "server"; serverUrl: string },
 ): void => {
 	mkdirSync(profileDir, { recursive: true });
 	writeFileSync(
@@ -714,58 +708,6 @@ const pageFetchJson = async (
 	);
 };
 
-const waitForSignedInSession = async (
-	page: Page,
-	timeoutMs = WINDOW_TIMEOUT_MS,
-): Promise<void> => {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const url = page.url();
-		if (
-			(url.startsWith("http://") || url.startsWith("https://")) &&
-			!url.includes("/enter?")
-		) {
-			try {
-				const res = await pageFetchJson(page, { path: paths.session });
-				if (res.ok) {
-					const parsed = Session.safeParse(res.data);
-					if (parsed.success && parsed.data.state === "signed-in") {
-						return;
-					}
-				}
-			} catch {}
-		}
-		await delay(80);
-	}
-	throw new Error(
-		`Timed out waiting for signed-in desktop session (url=${sanitizeText(page.url())}).`,
-	);
-};
-
-const waitForReadyLocalMachineId = async (
-	page: Page,
-	timeoutMs = MACHINE_READY_TIMEOUT_MS,
-): Promise<string> => {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const res = await pageFetchJson(page, { path: paths.machines });
-		if (res.ok) {
-			const parsed = MachineList.safeParse(res.data);
-			if (parsed.success) {
-				const ready = parsed.data.machines.find(
-					(machine) =>
-						machine.online && machine.programs["claude-code"].state === "ready",
-				);
-				if (ready !== undefined) return ready.id;
-			}
-		}
-		await delay(100);
-	}
-	throw new Error(
-		`Timed out waiting for local desktop machine to come online (${timeoutMs}ms).`,
-	);
-};
-
 const waitForRoomTimeline = async (
 	page: Page,
 	expectedSeq: number,
@@ -818,25 +760,13 @@ const runColdScenario = async (options: {
 	let profileDir: string | undefined;
 
 	try {
-		if (options.mode === "local") {
-			profileDir = mkdtempSync(
-				join(tmpdir(), "pupa-bench-desktop-local-cold-"),
-			);
-			writeDataChoice(profileDir, { data: "this-computer" });
-			const dataDir = join(profileDir, "data");
-			mkdirSync(dataDir, { recursive: true });
-			await seedSqliteFile(join(dataDir, "pupa.sqlite"), {
-				profile: options.profile,
-			});
-		} else {
-			if (options.remoteTemplateDir === undefined) {
-				throw new Error("Remote cold template profile is missing.");
-			}
-			profileDir = cloneProfileTemplate(
-				options.remoteTemplateDir,
-				"pupa-bench-desktop-remote-cold-",
-			);
+		if (options.remoteTemplateDir === undefined) {
+			throw new Error("Remote cold template profile is missing.");
 		}
+		profileDir = cloneProfileTemplate(
+			options.remoteTemplateDir,
+			"pupa-bench-desktop-remote-cold-",
+		);
 
 		const entryScript = options.entryScript;
 		const spawnEpochMs = Date.now();
@@ -896,9 +826,6 @@ const runColdScenario = async (options: {
 			["total_to_ready_to_show_ms", phases.totalToReadyToShow, "ms"],
 			["pre_entry_ms", phases.preEntry, "ms"],
 			["shell_env_ms", phases.shellEnv, "ms"],
-			...(options.mode === "local"
-				? ([["start_local_ms", phases.startLocal, "ms"]] as const)
-				: []),
 			["app_ready_wait_ms", phases.appReadyWait, "ms"],
 			["window_create_ms", phases.windowCreate, "ms"],
 			["load_to_ready_to_show_ms", phases.loadToReadyToShow, "ms"],
@@ -917,7 +844,6 @@ const runColdScenario = async (options: {
 			metrics,
 			units,
 			detail: sanitizeJsonValue({
-				mode: summary.mode,
 				shellEnvMode: summary.shellEnvMode,
 				processCount: summary.appMetricsAtReady?.length ?? 0,
 				webPerfMarks:
@@ -1053,30 +979,18 @@ const runStreamScenario = async (options: {
 	let cdp: CDPSession | undefined;
 
 	try {
-		let dataset: SeededDataset;
-		let serverUrl: string | undefined;
-
-		if (options.mode === "local") {
-			writeDataChoice(profileDir, { data: "this-computer" });
-			const dataDir = join(profileDir, "data");
-			mkdirSync(dataDir, { recursive: true });
-			dataset = await seedSqliteFile(join(dataDir, "pupa.sqlite"), {
-				profile: options.profile,
-			});
-		} else {
-			options.onPostgresStarted();
-			const dbUrl = await createTestDatabase();
-			dataset = await seedPostgresDatabase(dbUrl, {
-				profile: options.profile,
-			});
-			remoteServer = await startRemoteBenchServer({
-				databaseUrl: dbUrl,
-				webRoot: options.webRoot,
-				profile: options.profile,
-			});
-			serverUrl = remoteServer.url;
-			writeDataChoice(profileDir, { data: "server", serverUrl });
-		}
+		options.onPostgresStarted();
+		const dbUrl = await createTestDatabase();
+		const dataset: SeededDataset = await seedPostgresDatabase(dbUrl, {
+			profile: options.profile,
+		});
+		remoteServer = await startRemoteBenchServer({
+			databaseUrl: dbUrl,
+			webRoot: options.webRoot,
+			profile: options.profile,
+		});
+		const serverUrl = remoteServer.url;
+		writeDataChoice(profileDir, { data: "server", serverUrl });
 
 		const env = buildCleanEnv({
 			shellEnvProbe: false,
@@ -1106,49 +1020,9 @@ const runStreamScenario = async (options: {
 			}
 		});
 
-		let activeHandles: string[];
-		let targetOrigin: string;
-
-		if (options.mode === "local") {
-			await waitForSignedInSession(page, WINDOW_TIMEOUT_MS);
-			targetOrigin = new URL(page.url()).origin;
-			const machineId = await waitForReadyLocalMachineId(
-				page,
-				MACHINE_READY_TIMEOUT_MS,
-			);
-			activeHandles = [];
-			for (let idx = 0; idx < options.profile.concurrentAgents; idx += 1) {
-				const handle = `benchlive${idx + 1}`;
-				const addRes = await pageFetchJson(page, {
-					path: paths.agents(dataset.primaryDeliveryId),
-					method: "POST",
-					body: {
-						handle,
-						displayName: `Bench Live ${idx + 1}`,
-						runner: "claude-code",
-						model: "claude-sonnet-5-5",
-						host: {
-							kind: "machine",
-							machineId,
-							acceptsRoomCommands: true,
-						},
-					},
-				});
-				if (!addRes.ok) {
-					throw new Error(
-						`Failed to add live local bench agent ${handle} (status=${addRes.status}): ${sanitizeText(JSON.stringify(addRes.data))}`,
-					);
-				}
-				activeHandles.push(handle);
-			}
-		} else {
-			if (serverUrl === undefined) {
-				throw new Error("Remote server URL missing during stream prep.");
-			}
-			targetOrigin = serverUrl;
-			await injectRemoteSessionCookie(app, serverUrl, dataset.sessionToken);
-			activeHandles = [...dataset.agentHandles];
-		}
+		const targetOrigin = serverUrl;
+		await injectRemoteSessionCookie(app, serverUrl, dataset.sessionToken);
+		const activeHandles = [...dataset.agentHandles];
 
 		await page.goto(`${targetOrigin}/d/${dataset.primaryDeliveryId}`, {
 			waitUntil: "domcontentloaded",
@@ -1161,11 +1035,7 @@ const runStreamScenario = async (options: {
 			);
 		}
 
-		await waitForRoomTimeline(
-			page,
-			dataset.eventCountPerRoom +
-				(options.mode === "local" ? activeHandles.length : 0),
-		);
+		await waitForRoomTimeline(page, dataset.eventCountPerRoom);
 
 		cdp = await page.context().newCDPSession(page);
 		await cdp.send("Performance.enable");
@@ -1425,10 +1295,7 @@ export const runDesktopBench = async (
 	}
 
 	const profile = FixtureProfile.parse(options.profile);
-	const modes: readonly DesktopBenchMode[] = options.modes ?? [
-		"local",
-		"remote",
-	];
+	const modes: readonly DesktopBenchMode[] = options.modes ?? ["remote"];
 	const scenarios: readonly DesktopBenchScenario[] = options.scenarios ?? [
 		"cold",
 		"stream",

@@ -17,7 +17,8 @@ import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
 import { openRooms } from "../rooms/rooms.ts";
 import { createDurableRunCoordinator } from "./durable-runs.ts";
@@ -75,16 +76,10 @@ const wrapStore = (rawStore: Store): Store =>
 		},
 	});
 
-const flushAsync = async (turns = 16) => {
-	for (let i = 0; i < turns; i += 1) {
-		await new Promise<void>((resolve) => setImmediate(resolve));
-	}
-};
-
 const opened = async () => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-rerun-stop-"));
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
-	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const rawStore = await openPostgresStore(await createTestDatabase());
 	const store = wrapStore(rawStore);
 	const eventStream = createLocalEventStream({ store });
 	const objectStore = createDirectoryObjectStore({
@@ -343,7 +338,7 @@ test("a claim released before it starts does not spend the one restart", async (
 	}
 });
 
-test("markMachineStopped racing restart dispatch never appends recovery events after run.finished", async () => {
+test("revokeMachine racing restart dispatch never appends recovery events after run.finished", async () => {
 	const world = await opened();
 	try {
 		const conn1 = newId.machineConnection();
@@ -370,7 +365,7 @@ test("markMachineStopped racing restart dispatch never appends recovery events a
 		);
 		await afterDispatch.reached;
 
-		await world.coordinator.markMachineStopped(world.machineId);
+		await world.coordinator.revokeMachine(world.machineId);
 		afterDispatch.release();
 		const res = await restartPull;
 		assert.equal(res?.jobs.length, 0);
@@ -506,7 +501,15 @@ test("legacy SSE cancelRun racing restart dispatch never delivers job after canc
 
 			await world.coordinator.cancelRun(world.deliveryId, world.runId);
 			afterDispatch.release();
-			await flushAsync(24);
+			const deadline = Date.now() + 5_000;
+			let events = await world.store.eventsAfter(world.deliveryId, 0);
+			while (
+				!events.some((event) => event.kind === "run.finished") &&
+				Date.now() < deadline
+			) {
+				await new Promise<void>((resolve) => setTimeout(resolve, 10));
+				events = await world.store.eventsAfter(world.deliveryId, 0);
+			}
 
 			assert.equal(
 				sent.some((event) => event.kind === "cancel"),
@@ -516,7 +519,6 @@ test("legacy SSE cancelRun racing restart dispatch never delivers job after canc
 				sent.some((event) => event.kind === "job"),
 				false,
 			);
-			const events = await world.store.eventsAfter(world.deliveryId, 0);
 			assert.equal(
 				events.filter((event) => event.kind === "run.resumed" && event.reran)
 					.length,

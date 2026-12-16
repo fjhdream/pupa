@@ -19,7 +19,6 @@ import {
 
 export const SILENT_ALERT_WINDOW_MS = 300_000;
 
-let runtimeMode: "local" | "shared" = "shared";
 let accountEpoch = 0;
 let acknowledgedMonoMs = -1;
 let manualCopyText: string | null = null;
@@ -36,10 +35,6 @@ const notify = (set: Set<() => void>) => {
 
 export const scrubRoutePath = (pathname: string): string =>
 	pathname.replace(/\/(invite|join|entry)\/[^/?#]+/gi, "/$1/[REDACTED]");
-
-export const setDiagnosticRuntimeMode = (mode: "local" | "shared"): void => {
-	runtimeMode = mode;
-};
 
 const summarizePerf = (): Record<string, unknown> | undefined => {
 	try {
@@ -70,12 +65,7 @@ const summarizePerf = (): Record<string, unknown> | undefined => {
 };
 
 const baseHub = createDiagnosticHub({
-	surface: () =>
-		getDesktopDiagBridge()
-			? runtimeMode === "shared"
-				? "desktop-remote"
-				: "desktop-local"
-			: "web",
+	surface: () => (getDesktopDiagBridge() ? "desktop" : "web"),
 	defaultAsyncTimeoutMs: 750,
 	runtime: (): DiagnosticRuntime => ({
 		appVersion: "web",
@@ -83,7 +73,6 @@ const baseHub = createDiagnosticHub({
 		contractMachine: contractVersion.machine,
 		os: webGlobals.navigator?.platform || "unknown",
 		engine: webGlobals.navigator?.userAgent || "browser",
-		mode: runtimeMode,
 	}),
 });
 

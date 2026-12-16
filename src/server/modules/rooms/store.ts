@@ -410,14 +410,17 @@ export const roomsStoreOver = (
 			snapshot,
 		}) => {
 			const write = async () => {
-				const locked = await changed(
-					`UPDATE room_leases
-					SET epoch = epoch
-					WHERE delivery_id = $1
-					  AND epoch = $2
-					  AND (holder_id = $3 OR holder_id = $4)`,
-					[deliveryId, epoch, holderId, `idle:${holderId}`],
-				);
+				const locked =
+					(
+						await query(
+							`SELECT 1 FROM room_leases
+							WHERE delivery_id = $1
+							  AND epoch = $2
+							  AND (holder_id = $3 OR holder_id = $4)
+							FOR UPDATE`,
+							[deliveryId, epoch, holderId, `idle:${holderId}`],
+						)
+					).rows.length > 0;
 				if (!locked) {
 					throw new StaleRoomLeaseError(deliveryId, epoch);
 				}

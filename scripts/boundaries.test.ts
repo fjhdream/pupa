@@ -19,27 +19,16 @@ const mayImport = {
 	"web/src": [],
 	"src/server": ["packages/contract/src", "src/runtime"],
 	"src/machine": ["packages/contract/src", "src/runtime"],
-	"src/local": [
-		"packages/contract/src",
-		"src/runtime",
-		"src/server",
-		"src/machine",
-	],
-	"src/desktop": [
-		"packages/contract/src",
-		"src/runtime",
-		"src/server",
-		"src/machine",
-		"src/local",
-	],
+	"src/desktop": ["packages/contract/src", "src/runtime", "src/machine"],
 } as const satisfies Record<string, readonly string[]>;
 
 type Area = keyof typeof mayImport;
 
-// Integration tests run the server and the machine program together.
+// Integration tests run the server, machine, and desktop together.
 const testsMayAlsoImport: Partial<Record<Area, readonly Area[]>> = {
 	"src/server": ["src/machine"],
 	"src/machine": ["src/server"],
+	"src/desktop": ["src/server"],
 };
 
 const isArea = (name: string): name is Area => Object.hasOwn(mayImport, name);

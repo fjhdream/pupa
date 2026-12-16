@@ -39,7 +39,6 @@ import {
 } from "./features/orgs/index.ts";
 import { NewDeliveryDialog, RoomView } from "./features/rooms/index.ts";
 import { MenuIcon, PlusIcon } from "./icons.tsx";
-import { useOffers } from "./mode.ts";
 import { mark, measure } from "./perf.ts";
 import type { Review } from "./review.ts";
 import { deliveryHref, type Navigate, type WorkspaceRoute } from "./route.ts";
@@ -277,7 +276,6 @@ export const Workspace = ({
 	go: Navigate;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
-	const offers = useOffers();
 	const callerOf = (org: Org | null) => callerIn(me, org, selfServe);
 	const directory = useDirectory();
 	const ready =
@@ -393,7 +391,7 @@ export const Workspace = ({
 			case "welcome":
 				return (
 					<Notice title="还没有交付" onOpenNav={openNav} mark>
-						<Welcome otherPeople={offers.otherPeople} newButton={newButton} />
+						<Welcome newButton={newButton} />
 					</Notice>
 				);
 			case "pick":
@@ -411,9 +409,7 @@ export const Workspace = ({
 				return (
 					<Notice title="找不到这个交付" onOpenNav={openNav}>
 						<p>
-							{offers.otherPeople
-								? "链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。"
-								: "链接里的交付不存在。"}
+							链接里的交付不存在，或者你还不是它的成员。请交付的所有者邀请你。
 						</p>
 						<button type="button" className="button" onClick={() => go("/")}>
 							回到首页
@@ -459,7 +455,7 @@ export const Workspace = ({
 				me={me}
 				canListAccounts={may("listAccounts", callerOf(null))}
 				orgMenu={
-					offers.orgs && page !== null
+					page !== null
 						? {
 								orgs: page.orgs,
 								current: page.current,

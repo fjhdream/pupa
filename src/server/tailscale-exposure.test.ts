@@ -29,14 +29,11 @@ import {
 	TailscaleFunnelForbiddenError,
 	type TailscaleServeConfig,
 } from "../runtime/tailscale/index.ts";
-import { entryUrl, newToken } from "./modules/accounts/index.ts";
 import { startServer } from "./start.ts";
-import { openSqliteStore } from "./store-sqlite.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 import {
 	clientFor,
 	createDelivery,
-	createMachine,
-	expectError,
 	json,
 	password,
 	sessionCookieOf,
@@ -183,26 +180,20 @@ test("external Funnel detection fails closed at startup, during periodic runtime
 	t.after(() => mock.close());
 
 	// 1. Startup fails closed when Funnel is active.
+	const startupDb = await createTestDatabase();
 	await assert.rejects(
 		() =>
 			startServer({
 				dataDir: join(dir, "startup-fail"),
 				port: 0,
-				sharedStore: undefined,
 				mode: {
-					kind: "local",
-					person: { displayName: "Ana" },
-					entryKey: newToken.entry(),
+					databaseUrl: startupDb,
+					host: "127.0.0.1",
+					publicUrl: undefined,
 					tailscale: {
 						mode: "serve",
 						httpsPort: 443,
 						localApi: mock.localApi,
-					},
-					computer: {
-						bindingDir: join(dir, "m1"),
-						workspacesRoot: join(dir, "w1"),
-						machineName: "box",
-						connect: async () => "stopped",
 					},
 				},
 				runners: { "claude-code": createScriptedRunner() },
@@ -218,19 +209,13 @@ test("external Funnel detection fails closed at startup, during periodic runtime
 		port: 0,
 		exposureHealthCheckMs: 40,
 		mode: {
-			kind: "local",
-			person: { displayName: "Ana" },
-			entryKey: newToken.entry(),
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
 			tailscale: {
 				mode: "serve",
 				httpsPort: 443,
 				localApi: mock.localApi,
-			},
-			computer: {
-				bindingDir: join(dir, "m2"),
-				workspacesRoot: join(dir, "w2"),
-				machineName: "box",
-				connect: async () => "stopped",
 			},
 		},
 		runners: { "claude-code": createScriptedRunner() },
@@ -289,19 +274,13 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 		dataDir: join(dir, "graceful"),
 		port: 0,
 		mode: {
-			kind: "local",
-			person: { displayName: "Ana" },
-			entryKey: newToken.entry(),
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
 			tailscale: {
 				mode: "serve",
 				httpsPort: 443,
 				localApi: mock.localApi,
-			},
-			computer: {
-				bindingDir: join(dir, "mg"),
-				workspacesRoot: join(dir, "wg"),
-				machineName: "clean",
-				connect: async () => "stopped",
 			},
 		},
 		runners: { "claude-code": createScriptedRunner() },
@@ -331,11 +310,11 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 	});
 	t.after(() => unixMock.close());
 
+	const childDb = await createTestDatabase();
 	const childScript = `
 		import { join } from "node:path";
 		import { createLogger } from "./src/runtime/log.ts";
 		import { createScriptedRunner } from "./src/runtime/runners/scripted.ts";
-		import { newToken } from "./src/server/modules/accounts/index.ts";
 		import { startServer } from "./src/server/start.ts";
 
 		const dir = process.env.TEST_CHILD_DIR;
@@ -343,16 +322,10 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 			dataDir: join(dir, "data"),
 			port: 0,
 			mode: {
-				kind: "local",
-				person: { displayName: "Crash Test" },
-				entryKey: newToken.entry(),
+				databaseUrl: process.env.TEST_CHILD_DB,
+				host: "127.0.0.1",
+				publicUrl: undefined,
 				tailscale: { mode: "serve", httpsPort: 443 },
-				computer: {
-					bindingDir: join(dir, "machine"),
-					workspacesRoot: join(dir, "ws"),
-					machineName: "crash",
-					connect: async () => "stopped",
-				},
 			},
 			runners: { "claude-code": createScriptedRunner() },
 			log: createLogger(() => {}),
@@ -369,6 +342,7 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 				...process.env,
 				TAILSCALE_SOCKET: socketPath,
 				TEST_CHILD_DIR: join(dir, "child"),
+				TEST_CHILD_DB: childDb,
 			},
 			stdio: ["ignore", "pipe", "pipe"],
 		},
@@ -430,14 +404,14 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 	assert.equal(unixMock.activeSessionCount(), 0);
 });
 
-test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /object-transfer URLs, local remoteMachines, and direct HTTPS TLS", async (t) => {
+test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /object-transfer URLs, and direct HTTPS TLS", async (t) => {
 	const dir = makeTempDir();
 	const png = Buffer.from(
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 		"base64",
 	);
 
-	// 1. Shared mode over Tailscale HTTPS: setupCode, Secure cookie, Tailnet /object-transfer URL.
+	// 1. Over Tailscale HTTPS: setupCode, Secure cookie, Tailnet /object-transfer URL.
 	const httpsExposure: ServerExposure = {
 		kind: "tailscale-serve",
 		bindHost: "127.0.0.1",
@@ -448,9 +422,7 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	};
 	const sharedHttps = await startPupa({
 		dataDir: join(dir, "shared-https"),
-		sharedStore: await openSqliteStore(join(dir, "shared-https.sqlite")),
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			exposure: httpsExposure,
@@ -536,9 +508,7 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	};
 	const sharedHttp = await startPupa({
 		dataDir: join(dir, "shared-http"),
-		sharedStore: await openSqliteStore(join(dir, "shared-http.sqlite")),
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			exposure: httpExposure,
@@ -577,106 +547,7 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 		"opt-in HTTP Tailnet cookie must omit Secure",
 	);
 
-	// 3. Local mode WITH Tailscale overlay mounts createMachine, sets remoteMachines: true, and presigns Tailnet /object-transfer URLs.
-	const localKey = newToken.entry();
-	const localExposure: ServerExposure = {
-		kind: "tailscale-serve",
-		bindHost: "127.0.0.1",
-		publicUrl: new URL("https://laptop.tail1234.ts.net"),
-		allowedHosts: ["laptop.tail1234.ts.net", "100.64.0.7"],
-		peerIdentityResolver: createUntrustedLoopbackPeerResolver("loopback-proxy"),
-		close: async () => {},
-	};
-	const localTailnet = await startPupa({
-		dataDir: join(dir, "local-ts"),
-		mode: {
-			kind: "local",
-			person: { displayName: "Ana Lima" },
-			entryKey: localKey,
-			exposure: localExposure,
-			computer: {
-				bindingDir: join(dir, "lm"),
-				workspacesRoot: join(dir, "lw"),
-				machineName: "laptop",
-				connect: async () => "stopped",
-			},
-		},
-	});
-	t.after(() => localTailnet.close());
-
-	const entry = new URL(entryUrl("https://laptop.tail1234.ts.net", localKey));
-	const entered = await localTailnet.app.request(
-		`https://laptop.tail1234.ts.net${entry.pathname}${entry.search}`,
-	);
-	assert.equal(entered.status, 302);
-	const localCookie = sessionCookieOf(entered);
-	const localClient = clientFor(localTailnet.app, localCookie);
-
-	const localSession = Session.parse(
-		await json(await localClient.get(paths.session)),
-	);
-	assert.equal(localSession.state, "signed-in");
-	if (localSession.state === "signed-in") {
-		assert.equal(localSession.mode, "local");
-		assert.equal(localSession.remoteMachines, true);
-	}
-
-	const remoteMachine = await createMachine(localClient, "office-gpu");
-	assert.equal(remoteMachine.machine.name, "office-gpu");
-	const localDelivery = await createDelivery(localClient, {
-		title: "Local Tailnet Delivery",
-	});
-	const localClaim = CreatedImageUpload.parse(
-		await json(
-			await localClient.post(paths.createImageUpload(localDelivery.id), {
-				name: "dot.png",
-				mediaType: "image/png",
-				bytes: png.byteLength,
-			}),
-		),
-	);
-	assert.ok(
-		localClaim.upload.url.startsWith(
-			"https://laptop.tail1234.ts.net/object-transfer/",
-		),
-	);
-
-	// 4. Plain local mode WITHOUT Tailscale keeps remoteMachines absent and POST /api/machines 404.
-	const plainKey = newToken.entry();
-	const plainLocal = await startPupa({
-		dataDir: join(dir, "local-plain"),
-		mode: {
-			kind: "local",
-			person: { displayName: "Ana Lima" },
-			entryKey: plainKey,
-			computer: {
-				bindingDir: join(dir, "pm"),
-				workspacesRoot: join(dir, "pw"),
-				machineName: "laptop",
-				connect: async () => "stopped",
-			},
-		},
-	});
-	t.after(() => plainLocal.close());
-	const plainEntry = new URL(entryUrl("http://127.0.0.1", plainKey));
-	const plainEntered = await plainLocal.app.request(
-		`${plainEntry.pathname}${plainEntry.search}`,
-	);
-	const plainClient = clientFor(plainLocal.app, sessionCookieOf(plainEntered));
-	const plainSession = Session.parse(
-		await json(await plainClient.get(paths.session)),
-	);
-	assert.equal(plainSession.state, "signed-in");
-	if (plainSession.state === "signed-in") {
-		assert.equal(plainSession.remoteMachines, undefined);
-	}
-	await expectError(
-		await plainClient.post(paths.machines, { name: "nope" }),
-		404,
-		"not_found",
-	);
-
-	// 5. Direct HTTPS TLS listener via startServer({ exposure: { tls } }).
+	// 3. Direct HTTPS TLS listener via startServer({ exposure: { tls } }).
 	const keyPath = join(dir, "test.key");
 	const certPath = join(dir, "test.crt");
 	execFileSync(
@@ -702,15 +573,9 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 		dataDir: join(dir, "tls-direct"),
 		port: 0,
 		mode: {
-			kind: "local",
-			person: { displayName: "TLS User" },
-			entryKey: newToken.entry(),
-			computer: {
-				bindingDir: join(dir, "tm"),
-				workspacesRoot: join(dir, "tw"),
-				machineName: "tls-box",
-				connect: async () => "stopped",
-			},
+			databaseUrl: await createTestDatabase(),
+			host: "127.0.0.1",
+			publicUrl: undefined,
 		},
 		exposure: {
 			kind: "tailscale-direct",
@@ -759,8 +624,5 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	);
 	assert.equal(tlsResponse.status, 200);
 	const tlsSession = Session.parse(JSON.parse(tlsResponse.body));
-	assert.equal(tlsSession.state, "anonymous");
-	if (tlsSession.state === "anonymous") {
-		assert.equal(tlsSession.remoteMachines, true);
-	}
+	assert.equal(tlsSession.state, "setup");
 });

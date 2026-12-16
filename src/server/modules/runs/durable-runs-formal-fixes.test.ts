@@ -27,7 +27,8 @@ import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
 import { openRooms, type Rooms } from "../rooms/rooms.ts";
 import {
@@ -196,7 +197,7 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 	const graceMs = 10_000;
 	let clock = Date.parse("2026-12-03T00:00:00.000Z");
 
-	const rawStore = await openSqliteStore(join(dir, "pupa.sqlite"));
+	const rawStore = await openPostgresStore(await createTestDatabase());
 	const store = wrapStore(rawStore);
 	const eventStream = createLocalEventStream({ store: rawStore });
 	const objectStore = createDirectoryObjectStore({
@@ -394,48 +395,6 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 
 	return harness;
 };
-
-test("Bug 1A (ValidLeaseOwnership): non-register heartbeat after markMachineStopped returns replaced and does not resurrect stopped machine", async (t) => {
-	const h = await createHarness(t);
-	const conn1 = newId.machineConnection();
-
-	const registered = await h.coordinator.heartbeatMachine(h.machineId, {
-		connectionId: conn1,
-		register: true,
-		contractVersion: pullContract,
-		programs: readyReport(),
-		runs: [],
-	});
-	assert.equal(registered?.replaced, false);
-
-	await h.coordinator.markMachineStopped(h.machineId);
-	const afterStop = await h.rawStore.machineState(h.machineId);
-	assert.equal(afterStop?.connectionId, null);
-	assert.equal(afterStop?.intentionalStop, true);
-
-	const staleBeat = await h.coordinator.heartbeatMachine(h.machineId, {
-		connectionId: conn1,
-		register: false,
-		runs: [],
-	});
-	const afterBeat = await h.rawStore.machineState(h.machineId);
-
-	assert.equal(
-		staleBeat?.replaced,
-		true,
-		"in-flight non-register heartbeat must be rejected as replaced after markMachineStopped",
-	);
-	assert.equal(
-		afterBeat?.connectionId,
-		null,
-		"stopped machine must keep connectionId === null",
-	);
-	assert.equal(
-		afterBeat?.intentionalStop,
-		true,
-		"stopped machine must keep intentionalStop === true",
-	);
-});
 
 test("Bug 1B (ValidLeaseOwnership): stale disconnect paused before renewDurableRunLease does not overwrite newer connection's leased run or append spurious run.waiting", async (t) => {
 	const h = await createHarness(t);
@@ -1059,7 +1018,7 @@ test("Bug 5C (TerminalAndCancelHonored): heartbeatMachine(alive) paused before r
 	assert.equal(leasedBeforeStop?.status, "leased");
 	assert.equal(leasedBeforeStop?.leaseHolder, conn2);
 
-	await h.coordinator.markMachineStopped(h.machineId);
+	await h.coordinator.revokeMachine(h.machineId);
 
 	pauseBeforeResumedAppend.release();
 	await hbPromise;

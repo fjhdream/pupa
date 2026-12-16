@@ -1,7 +1,6 @@
 import type { MachineId } from "@pupa/contract/ids.ts";
 import type { AgentPlacement, Machine } from "@pupa/contract/web-api.ts";
 import type { MountName, WorkspaceBacking } from "@pupa/contract/workspaces.ts";
-import type { Offers } from "../../mode.ts";
 
 export const machineLabel = (
 	machine: Machine,
@@ -56,14 +55,13 @@ export const chooseHost = ({
 
 export const placementOf = (
 	host: Host,
-	offers: Pick<Offers, "otherPeople">,
 	consentedTo: MachineId | null,
 ): AgentPlacement | null => {
 	switch (host.kind) {
 		case "server":
 			return { kind: "server" };
 		case "machine":
-			return !offers.otherPeople || consentedTo === host.machine.id
+			return consentedTo === host.machine.id
 				? {
 						kind: "machine",
 						machineId: host.machine.id,

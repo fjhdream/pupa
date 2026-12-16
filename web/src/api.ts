@@ -749,8 +749,6 @@ export const api = {
 	acceptOrgInvite: (token: InviteToken) =>
 		call(webApi.acceptOrgInvite, { params: { token } }),
 	machines: () => call(webApi.machines),
-	desktopReconnect: () => call(webApi.desktopReconnect),
-	reconnectDesktop: () => call(webApi.reconnectDesktop),
 	createMachine: (body: BodyOf<typeof webApi.createMachine>) =>
 		call(webApi.createMachine, { body }),
 	revokeMachine: (id: MachineId) =>

@@ -11,8 +11,6 @@ import {
 	createScriptedRunner,
 	defaultScript,
 } from "../runtime/runners/scripted.ts";
-import { newToken } from "./modules/accounts/auth.ts";
-import { DatabaseInUseError } from "./store.ts";
 import { cloneDatabase, createTestDatabase } from "./test-postgres.ts";
 import {
 	addAgent,
@@ -384,7 +382,7 @@ test("mentions of two agents run at the same time", {
 	}
 });
 
-test("a second shared server starts alongside the first without disturbing active runs, while local SQLite still locks", async (t) => {
+test("a second server starts alongside the first without disturbing active runs", async (t) => {
 	const dataDir = tempDir();
 	const databaseUrl = await createTestDatabase();
 	const first = await startPupa({
@@ -414,25 +412,6 @@ test("a second shared server starts alongside the first without disturbing activ
 	assert.deepEqual(
 		after.map((event) => event.kind),
 		[...before.map((event) => event.kind), "message.posted"],
-	);
-
-	const localRoot = tempDir();
-	const localMode = {
-		kind: "local" as const,
-		person: { displayName: "Ana Lima" },
-		entryKey: newToken.entry(),
-		computer: {
-			bindingDir: join(localRoot, "machine"),
-			workspacesRoot: join(localRoot, "work"),
-			machineName: "laptop",
-			connect: async () => "stopped" as const,
-		},
-	};
-	const localFirst = await startPupa({ dataDir: localRoot, mode: localMode });
-	t.after(() => localFirst.close());
-	await assert.rejects(
-		() => startPupa({ dataDir: localRoot, mode: localMode }),
-		DatabaseInUseError,
 	);
 });
 

@@ -25,7 +25,8 @@ import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { createLogger } from "../../../runtime/log.ts";
 import { createLocalEventStream } from "../../event-stream.ts";
 import { defaultOrgId, type Store } from "../../store.ts";
-import { openSqliteStore } from "../../store-sqlite.ts";
+import { openPostgresStore } from "../../store-postgres.ts";
+import { createTestDatabase } from "../../test-postgres.ts";
 import { createDirectoryObjectStore } from "../images/object-store.ts";
 import { openRooms, type Rooms } from "../rooms/rooms.ts";
 import {
@@ -509,7 +510,7 @@ test("PBT: multi-run per-agent FIFO, cancel finality, stale epoch fencing & reco
 		fc.asyncProperty(opCommands, async (commands) => {
 			const dir = mkdtempSync(join(tmpdir(), "pupa-pbt-fifo-"));
 			let clock = baseMs;
-			const store = await openSqliteStore(join(dir, "pupa.sqlite"));
+			const store = await openPostgresStore(await createTestDatabase());
 			const eventStream = createLocalEventStream({ store });
 			const objectStore = createDirectoryObjectStore({
 				dataDir: dir,
@@ -622,7 +623,7 @@ test("PBT: SQL outbox barrier preserves per-agent queued_seq FIFO under arbitrar
 	await fc.assert(
 		fc.asyncProperty(planArb, async ([hostKind, nA, nB, cancelA, order]) => {
 			const dir = mkdtempSync(join(tmpdir(), "pupa-pbt-perm-fifo-"));
-			const store = await openSqliteStore(join(dir, "pupa.sqlite"));
+			const store = await openPostgresStore(await createTestDatabase());
 			try {
 				const at = iso(baseMs);
 				const exp = iso(baseMs + 60_000);

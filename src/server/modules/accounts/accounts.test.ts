@@ -75,12 +75,10 @@ test("setup creates the administrator once and signs them in", async (t) => {
 	assert.deepEqual(await sessionOf(await admin.get(paths.session)), {
 		state: "signed-in",
 		user,
-		mode: "shared",
 		orgSignup: false,
 	});
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "anonymous",
-		mode: "shared",
 		orgSignup: false,
 	});
 	for (const client of [anonymous, admin]) {
@@ -99,7 +97,6 @@ test("setup creates the administrator once and signs them in", async (t) => {
 test("the session cookie is Secure when the public URL is https", async (t) => {
 	const pupa = await startPupa({
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: new URL("https://pupa.example.com"),
 		},
@@ -193,7 +190,6 @@ test("signing in from a browser that is already signed in ends the session it ha
 	assert.deepEqual(await sessionOf(await browser.get(paths.session)), {
 		state: "signed-in",
 		user: bo.user,
-		mode: "shared",
 		orgSignup: false,
 	});
 });
@@ -254,7 +250,6 @@ test("a wrong password and an unknown email look the same", async (t) => {
 });
 
 const reachable = {
-	kind: "shared",
 	host: "0.0.0.0",
 	publicUrl: undefined,
 } as const;
@@ -307,7 +302,6 @@ test("a server that other computers can reach asks for the setup code from its l
 test("a public URL alone makes setup ask for the code", async (t) => {
 	const pupa = await startPupa({
 		mode: {
-			kind: "shared",
 			host: "127.0.0.1",
 			publicUrl: new URL("http://192.168.1.20:8787"),
 		},

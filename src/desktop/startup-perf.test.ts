@@ -9,7 +9,7 @@ import {
 	parseSpawnEpoch,
 } from "./startup-perf.ts";
 
-test("records milestones relative to spawnEpochMs and computes all local phases", () => {
+test("records milestones relative to spawnEpochMs and computes all startup phases", () => {
 	let clock = 50;
 	const perf = createStartupPerf({
 		spawnEpochMs: 1_000,
@@ -17,7 +17,6 @@ test("records milestones relative to spawnEpochMs and computes all local phases"
 		now: () => clock,
 	});
 
-	perf.setMode("this-computer");
 	perf.setShellEnvMode("inherited");
 	assert.equal(perf.mark("entry"), 120);
 
@@ -36,8 +35,6 @@ test("records milestones relative to spawnEpochMs and computes all local phases"
 
 	clock = 75;
 	perf.mark("open_data_start");
-	clock = 175;
-	perf.mark("start_local_done");
 
 	clock = 190;
 	perf.mark("app_ready");
@@ -53,15 +50,13 @@ test("records milestones relative to spawnEpochMs and computes all local phases"
 	perf.mark("renderer_interactive");
 
 	const summary = perf.summary();
-	assert.equal(summary.mode, "this-computer");
 	assert.equal(summary.shellEnvMode, "inherited");
 	assert.equal(summary.spawnEpochMs, 1_000);
 	assert.equal(summary.entryEpochMs, 1_120);
 	assert.deepEqual(summary.phasesMs, {
 		preEntry: 120,
 		shellEnv: 10,
-		startLocal: 100,
-		appReadyWait: 15,
+		appReadyWait: 115,
 		windowCreate: 40,
 		loadToReadyToShow: 150,
 		readyToShowToInteractive: 60,
@@ -87,14 +82,13 @@ test("mark is idempotent on duplicate calls", () => {
 	assert.equal(perf.summary().milestonesMs.window_created, 15);
 });
 
-test("omits preEntry and startLocal when spawnEpochMs is absent in server mode", () => {
+test("omits preEntry when spawnEpochMs is absent", () => {
 	let clock = 100;
 	const perf = createStartupPerf({
 		now: () => clock,
 		epochNow: () => 2_000,
 	});
 
-	perf.setMode("server");
 	perf.setShellEnvMode("probed");
 	perf.mark("entry");
 
@@ -117,7 +111,6 @@ test("omits preEntry and startLocal when spawnEpochMs is absent in server mode",
 	const summary = perf.summary();
 	assert.equal(summary.spawnEpochMs, null);
 	assert.equal("preEntry" in summary.phasesMs, false);
-	assert.equal("startLocal" in summary.phasesMs, false);
 	assert.equal("readyToShowToInteractive" in summary.phasesMs, false);
 	assert.equal("totalToInteractive" in summary.phasesMs, false);
 	assert.deepEqual(summary.phasesMs, {
@@ -152,7 +145,6 @@ test("writeSummaryFile writes atomically, creates parent dirs, and overwrites cl
 			epochNow: () => 10_080,
 			now: () => clock,
 		});
-		perf.setMode("this-computer");
 		perf.setShellEnvMode("failed");
 		perf.mark("entry");
 		clock = 200;
@@ -165,7 +157,6 @@ test("writeSummaryFile writes atomically, creates parent dirs, and overwrites cl
 		const initial = JSON.parse(
 			readFileSync(outPath, "utf8"),
 		) as DesktopStartupSummary;
-		assert.equal(initial.mode, "this-computer");
 		assert.equal(initial.shellEnvMode, "failed");
 		assert.equal(initial.milestonesMs.did_finish_load, 280);
 		assert.equal(initial.appMetricsAtReady, undefined);

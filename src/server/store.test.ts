@@ -19,12 +19,7 @@ import {
 	type WorkspaceFileEntry,
 } from "../../packages/contract/src/workspaces.ts";
 import { deserializeRoomState, serializeRoomState } from "./room-snapshot.ts";
-import {
-	DatabaseInUseError,
-	defaultOrgId,
-	StaleRoomLeaseError,
-	type Store,
-} from "./store.ts";
+import { defaultOrgId, StaleRoomLeaseError, type Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { at, delivery, person, stores } from "./store-test-helpers.ts";
 import { createTestDatabase } from "./test-postgres.ts";
@@ -48,7 +43,7 @@ const started = (deliveryId: DeliveryId, seq: number): TimelineEvent => ({
 	runId: newId.run(),
 });
 
-for (const { name, connections, open } of stores) {
+for (const { name, open } of stores) {
 	describe(`the ${name} store`, () => {
 		test("keeps people, finds them by email and id, and lists them in the order they joined", async (t) => {
 			const { store } = await open();
@@ -324,42 +319,40 @@ for (const { name, connections, open } of stores) {
 			assert.deepEqual(await store.users(), [ana.user]);
 		});
 
-		if (connections === "pool") {
-			test("while a transaction is held open, another lane's transaction and single statements finish", async (t) => {
-				const { store } = await open();
-				t.after(() => store.close());
-				const ana = person("ana");
-				const bo = person("bo");
-				await store.insertUser(ana, at(1));
-				await store.insertSession({
-					tokenHash: "kept",
-					userId: ana.user.id,
-					createdAt: at(1),
-					expiresAt: at(30),
-				});
-				const opened = Promise.withResolvers<void>();
-				const release = Promise.withResolvers<void>();
-				const held = store.transaction(newId.delivery(), async () => {
-					opened.resolve();
-					await release.promise;
-				});
-				await opened.promise;
-				const others = Promise.all([
-					store.transaction("accounts", () => store.insertUser(bo, at(2))),
-					store.hasUsers(),
-					store.userBySession("kept", at(10)),
-				]);
-				const outcome = await Promise.race([
-					others.then(() => "finished"),
-					delay(2_000, "held up", { ref: false }),
-				]);
-				release.resolve();
-				await held;
-				assert.equal(outcome, "finished");
-				assert.deepEqual(await others, [undefined, true, ana.user]);
-				assert.deepEqual(await store.users(), [ana.user, bo.user]);
+		test("while a transaction is held open, another lane's transaction and single statements finish", async (t) => {
+			const { store } = await open();
+			t.after(() => store.close());
+			const ana = person("ana");
+			const bo = person("bo");
+			await store.insertUser(ana, at(1));
+			await store.insertSession({
+				tokenHash: "kept",
+				userId: ana.user.id,
+				createdAt: at(1),
+				expiresAt: at(30),
 			});
-		}
+			const opened = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const held = store.transaction(newId.delivery(), async () => {
+				opened.resolve();
+				await release.promise;
+			});
+			await opened.promise;
+			const others = Promise.all([
+				store.transaction("accounts", () => store.insertUser(bo, at(2))),
+				store.hasUsers(),
+				store.userBySession("kept", at(10)),
+			]);
+			const outcome = await Promise.race([
+				others.then(() => "finished"),
+				delay(2_000, "held up", { ref: false }),
+			]);
+			release.resolve();
+			await held;
+			assert.equal(outcome, "finished");
+			assert.deepEqual(await others, [undefined, true, ana.user]);
+			assert.deepEqual(await store.users(), [ana.user, bo.user]);
+		});
 
 		test("an invite is accepted once, and closing keeps open only invites from makers the rule names", async (t) => {
 			const { store } = await open();
@@ -699,17 +692,13 @@ for (const { name, connections, open } of stores) {
 			assert.deepEqual(await store.machinesOf(ana.user.id), [second]);
 		});
 
-		test("keeps everything across a reopen, and only SQLite locks out a second opener", async (t) => {
+		test("keeps everything across a reopen and serves concurrent openers", async (t) => {
 			const { store, reopen } = await open();
 			const ana = person("ana", true);
 			await store.insertUser(ana, at(1));
-			if (connections === "one") {
-				await assert.rejects(reopen(), DatabaseInUseError);
-			} else {
-				const peer = await reopen();
-				assert.deepEqual(await peer.users(), [ana.user]);
-				await peer.close();
-			}
+			const peer = await reopen();
+			assert.deepEqual(await peer.users(), [ana.user]);
+			await peer.close();
 			await store.close();
 
 			const again = await reopen();
@@ -928,74 +917,6 @@ for (const { name, connections, open } of stores) {
 			assert.equal(claimed2?.leaseEpoch, 1);
 		});
 
-		test("heartbeatMachine({ register: false }) refuses to resurrect a stopped machine", async (t) => {
-			const { store } = await open();
-			t.after(() => store.close());
-			const ana = person("ana", true);
-			await store.insertUser(ana, at(1));
-			const machineId = newId.machine();
-			await store.insertMachine(
-				{
-					id: machineId,
-					ownerId: ana.user.id,
-					name: "Laptop",
-					createdAt: at(1),
-				},
-				"tok-stop",
-			);
-
-			const conn1 = newId.machineConnection();
-			const registered = await store.heartbeatMachine({
-				id: machineId,
-				connectionId: conn1,
-				register: true,
-				contractVersion: "1.10.0",
-				at: at(2),
-			});
-			assert.deepEqual(registered, {
-				replaced: false,
-				previousConnectionId: null,
-				hurry: false,
-			});
-
-			assert.equal(await store.markMachineStopped(machineId), conn1);
-
-			const staleBeat = await store.heartbeatMachine({
-				id: machineId,
-				connectionId: conn1,
-				register: false,
-				at: at(3),
-			});
-			assert.deepEqual(staleBeat, {
-				replaced: true,
-				previousConnectionId: null,
-				hurry: false,
-			});
-
-			const stoppedState = await store.machineState(machineId);
-			assert.equal(stoppedState?.connectionId, null);
-			assert.equal(stoppedState?.intentionalStop, true);
-			assert.equal(stoppedState?.lastSeenAt, at(2));
-
-			const conn2 = newId.machineConnection();
-			const reregistered = await store.heartbeatMachine({
-				id: machineId,
-				connectionId: conn2,
-				register: true,
-				contractVersion: "1.10.0",
-				at: at(4),
-			});
-			assert.deepEqual(reregistered, {
-				replaced: false,
-				previousConnectionId: null,
-				hurry: false,
-			});
-			const liveState = await store.machineState(machineId);
-			assert.equal(liveState?.connectionId, conn2);
-			assert.equal(liveState?.intentionalStop, false);
-			assert.equal(liveState?.lastSeenAt, at(4));
-		});
-
 		test("heartbeatMachine({ register: false }) rejects a replaced connection after the replacement disconnects", async (t) => {
 			const { store } = await open();
 			t.after(() => store.close());
@@ -1040,7 +961,7 @@ for (const { name, connections, open } of stores) {
 				at: at(4),
 				graceMs: 30_000,
 			});
-			assert.equal(disconnected?.intentional, false);
+			assert.ok(disconnected !== undefined);
 
 			const hijackAttempt = await store.heartbeatMachine({
 				id: machineId,

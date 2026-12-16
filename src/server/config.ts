@@ -1,9 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import {
-	evaluateTailnetUrlPolicy,
-	isLoopbackHostname,
-} from "../runtime/loopback.ts";
+import { evaluateTailnetUrlPolicy } from "../runtime/loopback.ts";
 import {
 	AllowedDomain,
 	type Isolation,
@@ -55,7 +52,7 @@ const common = {
 	PUPA_TAILSCALE_PREFER_IPV6: z.enum(["1", "true", "0", "false"]).optional(),
 };
 
-const SharedEnvironment = z.object({
+const Environment = z.object({
 	...common,
 	DATABASE_URL: postgresUrl,
 	PUPA_HOST: z.string().trim().min(1).default("127.0.0.1"),
@@ -71,26 +68,6 @@ const SharedEnvironment = z.object({
 	PUPA_S3_REGION: z.string().trim().min(1).optional(),
 	PUPA_S3_ACCESS_KEY_ID: z.string().trim().min(1).optional(),
 	PUPA_S3_SECRET_ACCESS_KEY: z.string().trim().min(1).optional(),
-});
-
-const unset = z.string().trim().max(0).optional();
-const LocalEnvironment = z.object({
-	...common,
-	DATABASE_URL: unset,
-	PUPA_HOST: z
-		.string()
-		.trim()
-		.refine((host) => host === "" || isLoopbackHostname(host))
-		.optional(),
-	PUPA_PUBLIC_URL: unset,
-	PUPA_ROLE: unset,
-	PUPA_ORG_SIGNUP: unset,
-	PUPA_S3_ENDPOINT: unset,
-	PUPA_S3_PUBLIC_ENDPOINT: unset,
-	PUPA_S3_BUCKET: unset,
-	PUPA_S3_REGION: unset,
-	PUPA_S3_ACCESS_KEY_ID: unset,
-	PUPA_S3_SECRET_ACCESS_KEY: unset,
 });
 
 const expected = {
@@ -119,27 +96,7 @@ const expected = {
 	PUPA_TAILSCALE_HTTPS_PORT: "a whole number from 1 to 65535",
 	PUPA_TAILSCALE_ALLOW_HTTP: "1, true, 0, or false",
 	PUPA_TAILSCALE_PREFER_IPV6: "1, true, 0, or false",
-} satisfies Record<keyof z.infer<typeof SharedEnvironment>, string>;
-
-const expectedLocally = {
-	...expected,
-	DATABASE_URL:
-		"unset, because local mode keeps its own database on this computer",
-	PUPA_HOST:
-		"unset or a loopback address such as 127.0.0.1, because local mode serves only this computer",
-	PUPA_PUBLIC_URL: "unset, because local mode serves only this computer",
-	PUPA_ROLE: "unset, because local mode runs in a single process",
-	PUPA_ORG_SIGNUP: "unset, because local mode serves one person",
-	PUPA_S3_ENDPOINT: "unset, because local mode stores files in its data folder",
-	PUPA_S3_PUBLIC_ENDPOINT:
-		"unset, because local mode stores files in its data folder",
-	PUPA_S3_BUCKET: "unset, because local mode stores files in its data folder",
-	PUPA_S3_REGION: "unset, because local mode stores files in its data folder",
-	PUPA_S3_ACCESS_KEY_ID:
-		"unset, because local mode stores files in its data folder",
-	PUPA_S3_SECRET_ACCESS_KEY:
-		"unset, because local mode stores files in its data folder",
-} satisfies Record<keyof z.infer<typeof LocalEnvironment>, string>;
+} satisfies Record<keyof z.infer<typeof Environment>, string>;
 
 export class ConfigError extends Error {
 	override name = "ConfigError";
@@ -154,22 +111,14 @@ type Common = {
 	isolation: Isolation;
 };
 
-export type SharedConfig = Common & {
+export type ServerConfig = Common & {
 	mode: {
-		kind: "shared";
 		databaseUrl: string;
 		host: string;
 		publicUrl: URL | undefined;
 		role?: CoordinatorRole;
 		s3?: S3ObjectStoreOptions;
 		orgSignup: boolean;
-		tailscale?: TailscaleOverlayConfig;
-	};
-};
-
-export type LocalConfig = Common & {
-	mode: {
-		kind: "local";
 		tailscale?: TailscaleOverlayConfig;
 	};
 };
@@ -211,7 +160,7 @@ const commonOf = (
 };
 
 const parseS3Options = (
-	parsed: z.output<typeof SharedEnvironment>,
+	parsed: z.output<typeof Environment>,
 ): S3ObjectStoreOptions | undefined => {
 	const anySet =
 		parsed.PUPA_S3_ENDPOINT !== undefined ||
@@ -293,37 +242,8 @@ const validateTailnetUrl = (
 export function loadConfig(
 	env: NodeJS.ProcessEnv,
 	defaults: Defaults,
-	mode: "shared",
-): SharedConfig;
-export function loadConfig(
-	env: NodeJS.ProcessEnv,
-	defaults: Defaults,
-	mode: "local",
-): LocalConfig;
-export function loadConfig(
-	env: NodeJS.ProcessEnv,
-	defaults: Defaults,
-	mode: "shared" | "local",
-): SharedConfig | LocalConfig {
-	if (mode === "local") {
-		const parsed = parse(LocalEnvironment, expectedLocally, env);
-		const tailscale = parseTailscaleConfig(parsed);
-		return {
-			...commonOf(parsed, defaults),
-			mode: {
-				kind: "local",
-				...(tailscale === undefined ? {} : { tailscale }),
-			},
-		};
-	}
-	const parsed = parse(
-		SharedEnvironment,
-		expected,
-		env,
-		(env.DATABASE_URL ?? "").trim() === ""
-			? "Without one, pnpm local runs Pupa on this computer alone."
-			: "",
-	);
+): ServerConfig {
+	const parsed = parse(Environment, expected, env);
 	const allowTailnetHttp = parseEnvBoolean(parsed.PUPA_TAILSCALE_ALLOW_HTTP);
 	if (parsed.PUPA_PUBLIC_URL !== undefined) {
 		validateTailnetUrl(
@@ -344,7 +264,6 @@ export function loadConfig(
 	return {
 		...commonOf(parsed, defaults),
 		mode: {
-			kind: "shared",
 			databaseUrl: parsed.DATABASE_URL,
 			host: parsed.PUPA_HOST,
 			publicUrl: parsed.PUPA_PUBLIC_URL,
