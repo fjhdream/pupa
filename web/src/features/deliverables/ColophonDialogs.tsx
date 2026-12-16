@@ -11,7 +11,7 @@ import { Spinner } from "../../icons.tsx";
 
 export interface ConfirmFinalizeSnapshot {
 	readonly expectedEditionNumber: number;
-	readonly expectedLatestArtifactIds: ArtifactId[];
+	readonly expectedLatestArtifactSeq: number;
 	readonly artifactIds: ArtifactId[];
 	readonly summary: string;
 	readonly previousEditionNumber?: number;

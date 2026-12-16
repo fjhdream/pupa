@@ -393,6 +393,7 @@ export const FinalizeEditionRequest = z.object({
 	summary: z.string().trim().max(400),
 	artifactIds: z.array(ArtifactId).max(64),
 	expectedEditionNumber: z.number().int().nonnegative(),
+	expectedLatestArtifactSeq: z.number().int().nonnegative().optional(),
 	expectedLatestArtifactIds: z.array(ArtifactId).max(128).optional(),
 	acceptArtifacts: z
 		.array(

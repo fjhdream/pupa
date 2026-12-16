@@ -1,6 +1,7 @@
 import type { Member } from "@pupa/contract/events.ts";
 import type { ArtifactId, DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import {
+	latestArtifactSeq,
 	latestEdition,
 	type RoomArtifactRecord,
 	type RoomState,
@@ -387,7 +388,7 @@ function SingleFileFinalizeButton({
 			summary: job.snapshot.summary,
 			artifactIds: job.snapshot.artifactIds,
 			expectedEditionNumber: job.snapshot.expectedEditionNumber,
-			expectedLatestArtifactIds: job.snapshot.expectedLatestArtifactIds,
+			expectedLatestArtifactSeq: job.snapshot.expectedLatestArtifactSeq,
 			...(job.acceptTarget === undefined
 				? {}
 				: { acceptArtifacts: [job.acceptTarget] }),
@@ -415,7 +416,7 @@ function SingleFileFinalizeButton({
 			!alreadyAccepted && existingAccepted !== undefined;
 		const snapshot: ConfirmFinalizeSnapshot = {
 			expectedEditionNumber: currentEdition?.number ?? 0,
-			expectedLatestArtifactIds: [artifact.id],
+			expectedLatestArtifactSeq: latestArtifactSeq(state),
 			artifactIds: [artifact.id],
 			summary: defaultEditionSummary(state.context.focus),
 			...(currentEdition === undefined

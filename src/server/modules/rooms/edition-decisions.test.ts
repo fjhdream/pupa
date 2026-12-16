@@ -11,6 +11,7 @@ import { defaultClaudePermissions } from "../../../../packages/contract/src/perm
 import {
 	effectiveReviewStatus,
 	emptyRoom,
+	latestArtifactSeq,
 	latestArtifacts,
 	latestEdition,
 	type RoomState,
@@ -594,4 +595,50 @@ test("finalizeEdition validates edition and acceptance CAS atomically before emi
 		v3.artifact.id,
 	);
 	assert.equal(latestEdition(state)?.number, 1);
+});
+
+test("finalizeEdition guards deliveries with >128 lineages via expectedLatestArtifactSeq", () => {
+	let state = applyEvents(emptyRoom, [{ kind: "member.joined", member: ana }]);
+	const ids = [];
+	for (let i = 1; i <= 130; i += 1) {
+		const item = registerDeliverable(state, ana, {
+			lineageKey: ArtifactName.parse(`decision/item-${i}`),
+			name: ArtifactName.parse(`Item ${i}`),
+			source: { kind: "decision", statement: `结论 ${i}` },
+		});
+		ids.push(item.artifact.id);
+		state = applyEvents(state, item.events);
+	}
+	assert.equal(latestArtifacts(state).length, 130);
+	const watermark = latestArtifactSeq(state);
+	assert.ok(watermark >= 130);
+
+	const extra = registerDeliverable(state, ana, {
+		lineageKey: ArtifactName.parse("decision/item-131"),
+		name: ArtifactName.parse("Item 131"),
+		source: { kind: "decision", statement: "结论 131" },
+	});
+	const updated = applyEvents(state, extra.events);
+	assert.deepEqual(
+		finalizeEdition(updated, ana, {
+			summary: "过期水印",
+			artifactIds: ids.slice(0, 10),
+			expectedEditionNumber: 0,
+			expectedLatestArtifactSeq: watermark,
+		}),
+		{ ok: false, rejection: { kind: "stale_edition" } },
+	);
+
+	const finalized = finalizeEdition(updated, ana, {
+		summary: "超过 128 项交付物仍可定稿",
+		artifactIds: ids.slice(0, 10),
+		expectedEditionNumber: 0,
+		expectedLatestArtifactSeq: latestArtifactSeq(updated),
+	});
+	assert.equal(finalized.ok, true);
+	if (!finalized.ok) {
+		assert.fail("expected finalizeEdition ok for >128 lineages");
+	}
+	assert.equal(finalized.edition.number, 1);
+	assert.equal(finalized.edition.artifactIds.length, 10);
 });

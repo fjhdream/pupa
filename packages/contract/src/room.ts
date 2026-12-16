@@ -594,6 +594,14 @@ export const latestArtifacts = (
 	return [...byLineage.values()].sort((a, b) => a.seq - b.seq);
 };
 
+export function latestArtifactSeq(state: RoomState): number {
+	let max = 0;
+	for (const artifact of state.artifacts.values()) {
+		if (artifact.seq > max) max = artifact.seq;
+	}
+	return max;
+}
+
 export const workspaceOfMember = (
 	state: RoomState,
 	memberId: MemberId,

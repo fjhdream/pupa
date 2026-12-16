@@ -2,6 +2,7 @@ import type { Member } from "@pupa/contract/events.ts";
 import type { ArtifactId, EditionId, MemberId } from "@pupa/contract/ids.ts";
 import {
 	editionContributors,
+	latestArtifactSeq,
 	latestArtifacts,
 	latestEdition,
 	type MemberContributionCount,
@@ -320,7 +321,7 @@ export function DeliveryColophon({
 			summary: snapshot.summary,
 			artifactIds: snapshot.artifactIds,
 			expectedEditionNumber: snapshot.expectedEditionNumber,
-			expectedLatestArtifactIds: snapshot.expectedLatestArtifactIds,
+			expectedLatestArtifactSeq: snapshot.expectedLatestArtifactSeq,
 		});
 		setBusyAction(null);
 		if (!result.ok) {
@@ -334,9 +335,13 @@ export function DeliveryColophon({
 
 	function startFinalize() {
 		setError(null);
+		if (selectedDraftArtifacts.length > 64) {
+			setError("单版最多纳入 64 项交付物，请取消部分勾选。");
+			return;
+		}
 		const snapshot: ConfirmFinalizeSnapshot = {
 			expectedEditionNumber: currentLatestEdition?.number ?? 0,
-			expectedLatestArtifactIds: latest.map((item) => item.id),
+			expectedLatestArtifactSeq: latestArtifactSeq(state),
 			artifactIds: selectedDraftArtifacts.map((item) => item.id),
 			summary: defaultEditionSummary(effectiveSummary),
 			...(currentLatestEdition === undefined

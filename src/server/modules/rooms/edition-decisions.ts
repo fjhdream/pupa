@@ -10,6 +10,7 @@ import {
 } from "../../../../packages/contract/src/ids.ts";
 import {
 	effectiveReviewStatus,
+	latestArtifactSeq,
 	latestArtifacts,
 	latestEdition,
 	type RoomArtifactRecord,
@@ -156,6 +157,12 @@ export function finalizeEdition(
 	}
 	if (state.deliveryReview.kind === "final") {
 		return { ok: false, rejection: { kind: "already_final" } };
+	}
+	if (
+		input.expectedLatestArtifactSeq !== undefined &&
+		latestArtifactSeq(state) !== input.expectedLatestArtifactSeq
+	) {
+		return { ok: false, rejection: { kind: "stale_edition" } };
 	}
 	if (input.expectedLatestArtifactIds !== undefined) {
 		const actualIds = latestArtifacts(state)
