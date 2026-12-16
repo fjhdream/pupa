@@ -63,6 +63,7 @@ interface Props {
 	onSelect: (artifact: RoomArtifactRecord) => void;
 	onPreviewResult: (id: ArtifactId, unavailable: boolean) => void;
 	onOpenColophon?: () => void;
+	onFinalized?: () => void;
 	onReturnToColophon?: () => void;
 	onClose: () => void;
 	modal: boolean;
@@ -343,6 +344,7 @@ interface SingleFileFinalizeProps {
 	readonly state: RoomState;
 	readonly alreadyAccepted: boolean;
 	readonly primary: boolean;
+	readonly onError: (message: string | null) => void;
 	readonly onFinalized?: () => void;
 }
 
@@ -353,44 +355,46 @@ function SingleFileFinalizeButton({
 	state,
 	alreadyAccepted,
 	primary,
+	onError,
 	onFinalized,
 }: SingleFileFinalizeProps) {
 	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<string | null>(null);
 	const [confirmJob, setConfirmJob] = useState<PendingSingleFinalize | null>(
 		null,
 	);
+	const currentEditionNumber = latestEdition(state)?.number ?? 0;
+	const currentAcceptedId =
+		state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
+	useEffect(() => {
+		if (confirmJob === null) return;
+		const staleEdition =
+			confirmJob.snapshot.expectedEditionNumber !== currentEditionNumber;
+		const staleAccepted =
+			confirmJob.acceptTarget !== undefined &&
+			confirmJob.acceptTarget.expectedAcceptedArtifactId !== currentAcceptedId;
+		if (staleEdition || staleAccepted) {
+			setConfirmJob(null);
+		}
+	}, [confirmJob, currentEditionNumber, currentAcceptedId]);
 
 	async function runFinalize(job: PendingSingleFinalize) {
 		if (pending) {
 			return;
 		}
-		setError(null);
+		onError(null);
 		setPending(true);
-		if (job.acceptTarget !== undefined) {
-			const accepted = await api.acceptArtifact(
-				deliveryId,
-				job.acceptTarget.artifactId,
-				{
-					expectedAcceptedArtifactId:
-						job.acceptTarget.expectedAcceptedArtifactId,
-				},
-			);
-			if (!accepted.ok) {
-				setPending(false);
-				setError(errorText(accepted.error));
-				return;
-			}
-		}
 		const finalized = await api.finalizeEdition(deliveryId, {
 			summary: job.snapshot.summary,
 			artifactIds: job.snapshot.artifactIds,
 			expectedEditionNumber: job.snapshot.expectedEditionNumber,
 			expectedLatestArtifactIds: job.snapshot.expectedLatestArtifactIds,
+			...(job.acceptTarget === undefined
+				? {}
+				: { acceptArtifacts: [job.acceptTarget] }),
 		});
 		setPending(false);
 		if (!finalized.ok) {
-			setError(errorText(finalized.error));
+			onError(errorText(finalized.error));
 			return;
 		}
 		onFinalized?.();
@@ -400,7 +404,7 @@ function SingleFileFinalizeButton({
 		if (pending) {
 			return;
 		}
-		setError(null);
+		onError(null);
 		const currentEdition = latestEdition(state);
 		const existingAccepted = state.acceptedArtifacts.get(artifact.lineageKey);
 		const existingArtifact =
@@ -449,11 +453,6 @@ function SingleFileFinalizeButton({
 
 	return (
 		<>
-			{error !== null && (
-				<span className="form-error" role="alert">
-					{error}
-				</span>
-			)}
 			<button
 				type="button"
 				className={primary ? "button button-primary" : "button"}
@@ -498,6 +497,7 @@ export function ArtifactProof({
 	onSelect,
 	onPreviewResult,
 	onOpenColophon,
+	onFinalized,
 	onReturnToColophon,
 	onClose,
 	modal,
@@ -532,6 +532,12 @@ export function ArtifactProof({
 		artifact.id === latest.id &&
 		!unavailable &&
 		preview !== null;
+	const [finalizeError, setFinalizeError] = useState<{
+		readonly artifactId: ArtifactId;
+		readonly message: string;
+	} | null>(null);
+	const visibleFinalizeError =
+		finalizeError?.artifactId === artifact.id ? finalizeError.message : null;
 	const outcome = useRef<HTMLSpanElement>(null);
 	const previous = useRef({ id: artifact.id, final });
 	useLayoutEffect(() => {
@@ -699,6 +705,11 @@ export function ArtifactProof({
 								/>
 							)
 						)}
+						{visibleFinalizeError !== null && (
+							<span className="form-error" role="alert">
+								{visibleFinalizeError}
+							</span>
+						)}
 						{canSingleFileBridge ? (
 							<SingleFileFinalizeButton
 								key={`finalize:${artifact.id}`}
@@ -708,7 +719,14 @@ export function ArtifactProof({
 								state={state}
 								alreadyAccepted={final}
 								primary={final}
-								onFinalized={onOpenColophon}
+								onError={(message) =>
+									setFinalizeError(
+										message === null
+											? null
+											: { artifactId: artifact.id, message },
+									)
+								}
+								onFinalized={onFinalized ?? onOpenColophon}
 							/>
 						) : (
 							onOpenColophon && (

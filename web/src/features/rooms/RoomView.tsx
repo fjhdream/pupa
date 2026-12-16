@@ -30,7 +30,9 @@ import { formatReviewLabel, type Review, reviewOf } from "../../review.ts";
 import {
 	ArtifactPanel,
 	ArtifactProof,
+	type ColophonDraft,
 	DeliveryColophon,
+	emptyColophonDraft,
 } from "../deliverables/index.ts";
 import { AddAgentDialog } from "../machines/index.ts";
 import { Composer } from "./Composer.tsx";
@@ -140,6 +142,8 @@ export const RoomView = ({
 		"discussion",
 	);
 	const [proofPane, setProofPane] = useState<ProofPane | null>(null);
+	const [colophonDraft, setColophonDraft] =
+		useState<ColophonDraft>(emptyColophonDraft);
 	const [unavailable, setUnavailable] = useState<ReadonlySet<ArtifactId>>(
 		() => new Set(),
 	);
@@ -414,6 +418,10 @@ export const RoomView = ({
 							onSelect={selectProof}
 							onPreviewResult={onPreviewResult}
 							onOpenColophon={() => openColophon()}
+							onFinalized={() => {
+								setColophonDraft(emptyColophonDraft);
+								openColophon();
+							}}
 							onReturnToColophon={
 								proofPane.returnToColophon !== undefined
 									? () => openColophon(proofPane.returnToColophon?.editionId)
@@ -430,6 +438,8 @@ export const RoomView = ({
 							memberById={memberById}
 							canAccept={self !== undefined}
 							editionId={proofPane.editionId}
+							draft={colophonDraft}
+							onDraftChange={setColophonDraft}
 							onSelectEdition={(editionId) =>
 								setProofPane({
 									kind: "colophon",

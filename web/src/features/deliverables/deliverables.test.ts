@@ -9,6 +9,7 @@ import {
 	artifactMetaLine,
 	artifactSecondaryExcerpt,
 	buildDeliverableLineageKey,
+	codeRefLineageKey,
 	defaultEditionSummary,
 	deliverableKindLabel,
 	detectDeliverableFromUrl,
@@ -25,8 +26,26 @@ test("detectDeliverableFromUrl parses GitHub PR, commit, GitLab MR, and typed li
 	assert.equal(pr.repo, "org/pupa");
 	assert.equal(pr.prNumber, 418);
 	assert.equal(pr.ref, "pr-418");
-	assert.equal(pr.suggestedLineageKey, "code/pr-418");
+	assert.equal(pr.suggestedLineageKey, "code/github/org/pupa/pr-418");
 	assert.equal(ArtifactName.safeParse(pr.suggestedName).success, true);
+	assert.equal(ArtifactName.safeParse(pr.suggestedLineageKey).success, true);
+
+	const prRepoA = detectDeliverableFromUrl(
+		"https://github.com/org/repo-a/pull/1",
+	);
+	const prRepoB = detectDeliverableFromUrl(
+		"https://github.com/org/repo-b/pull/1",
+	);
+	assert.ok(prRepoA?.kind === "code-ref" && prRepoB?.kind === "code-ref");
+	assert.notEqual(prRepoA.suggestedLineageKey, prRepoB.suggestedLineageKey);
+	assert.equal(
+		prRepoA.suggestedLineageKey,
+		codeRefLineageKey("github", "org/repo-a", "pr-1"),
+	);
+	assert.equal(
+		prRepoB.suggestedLineageKey,
+		codeRefLineageKey("github", "org/repo-b", "pr-1"),
+	);
 
 	const commit = detectDeliverableFromUrl(
 		"https://github.com/org/pupa/commit/8f3a1c2d4e",
@@ -34,7 +53,7 @@ test("detectDeliverableFromUrl parses GitHub PR, commit, GitLab MR, and typed li
 	assert.ok(commit !== undefined && commit.kind === "code-ref");
 	assert.equal(commit.commitSha, "8f3a1c2d4e");
 	assert.equal(commit.ref, "8f3a1c2");
-	assert.equal(commit.suggestedLineageKey, "code/8f3a1c2");
+	assert.equal(commit.suggestedLineageKey, "code/github/org/pupa/8f3a1c2");
 
 	const mr = detectDeliverableFromUrl(
 		"https://gitlab.com/team/core/pupa/-/merge_requests/92",
@@ -43,7 +62,8 @@ test("detectDeliverableFromUrl parses GitHub PR, commit, GitLab MR, and typed li
 	assert.equal(mr.provider, "gitlab");
 	assert.equal(mr.repo, "team/core/pupa");
 	assert.equal(mr.prNumber, 92);
-	assert.equal(mr.suggestedLineageKey, "code/mr-92");
+	assert.equal(mr.suggestedLineageKey, "code/gitlab/team/core/pupa/mr-92");
+	assert.equal(ArtifactName.safeParse(mr.suggestedLineageKey).success, true);
 
 	const figma = detectDeliverableFromUrl(
 		"https://www.figma.com/file/abc123/Colophon",

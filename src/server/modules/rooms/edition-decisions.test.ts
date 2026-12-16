@@ -481,3 +481,117 @@ test("registerDeliverable, requestDeliveryReview, finalizeEdition, and reopenDel
 	state = applyEvents(state, reopened.events);
 	assert.equal(effectiveReviewStatus(state), "review");
 });
+
+test("finalizeEdition validates edition and acceptance CAS atomically before emitting artifact.accepted", () => {
+	let state = applyEvents(emptyRoom, [{ kind: "member.joined", member: ana }]);
+
+	const v1 = registerDeliverable(state, ana, {
+		lineageKey: ArtifactName.parse("spec.md"),
+		name: ArtifactName.parse("spec.md"),
+		source: { kind: "decision", statement: "初稿" },
+	});
+	state = applyEvents(state, v1.events);
+	state = applyEvents(state, [
+		{
+			kind: "artifact.accepted",
+			artifactId: v1.artifact.id,
+			lineageKey: v1.artifact.lineageKey,
+			acceptedBy: ana.id,
+			strategy: "manual",
+		},
+	]);
+
+	const v2 = registerDeliverable(state, ana, {
+		lineageKey: ArtifactName.parse("spec.md"),
+		name: ArtifactName.parse("spec.md"),
+		source: { kind: "decision", statement: "二稿" },
+	});
+	state = applyEvents(state, v2.events);
+
+	const v3 = registerDeliverable(state, ana, {
+		lineageKey: ArtifactName.parse("spec.md"),
+		name: ArtifactName.parse("spec.md"),
+		source: { kind: "decision", statement: "三稿" },
+	});
+	state = applyEvents(state, v3.events);
+
+	assert.deepEqual(
+		finalizeEdition(state, ana, {
+			summary: "过期的二稿定稿",
+			artifactIds: [v2.artifact.id],
+			expectedEditionNumber: 0,
+			expectedLatestArtifactIds: [v2.artifact.id],
+			acceptArtifacts: [
+				{
+					artifactId: v2.artifact.id,
+					expectedAcceptedArtifactId: v1.artifact.id,
+				},
+			],
+		}),
+		{ ok: false, rejection: { kind: "stale_edition" } },
+	);
+	assert.equal(
+		state.acceptedArtifacts.get(v1.artifact.lineageKey)?.artifactId,
+		v1.artifact.id,
+	);
+
+	assert.deepEqual(
+		finalizeEdition(state, ana, {
+			summary: "过期的采纳期望",
+			artifactIds: [v3.artifact.id],
+			expectedEditionNumber: 0,
+			expectedLatestArtifactIds: [v3.artifact.id],
+			acceptArtifacts: [
+				{
+					artifactId: v3.artifact.id,
+					expectedAcceptedArtifactId: v2.artifact.id,
+				},
+			],
+		}),
+		{ ok: false, rejection: { kind: "stale_acceptance" } },
+	);
+
+	const notIncluded = finalizeEdition(state, ana, {
+		summary: "未包含的采纳目标",
+		artifactIds: [v3.artifact.id],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [v3.artifact.id],
+		acceptArtifacts: [
+			{
+				artifactId: v2.artifact.id,
+				expectedAcceptedArtifactId: v1.artifact.id,
+			},
+		],
+	});
+	assert.equal(notIncluded.ok, false);
+	if (!notIncluded.ok) {
+		assert.equal(notIncluded.rejection.kind, "invalid_edition_artifacts");
+	}
+
+	const atomicOk = finalizeEdition(state, ana, {
+		summary: "原子采纳并定稿三稿",
+		artifactIds: [v3.artifact.id],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [v3.artifact.id],
+		acceptArtifacts: [
+			{
+				artifactId: v3.artifact.id,
+				expectedAcceptedArtifactId: v1.artifact.id,
+			},
+		],
+	});
+	assert.equal(atomicOk.ok, true);
+	if (!atomicOk.ok) {
+		assert.fail("expected atomic accept + finalize ok");
+	}
+	assert.deepEqual(
+		atomicOk.events.map((event) => event.kind),
+		["artifact.accepted", "edition.finalized"],
+	);
+	state = applyEvents(state, atomicOk.events);
+	assert.equal(
+		state.acceptedArtifacts.get(v1.artifact.lineageKey)?.artifactId,
+		v3.artifact.id,
+	);
+	assert.equal(latestEdition(state)?.number, 1);
+});

@@ -10,7 +10,13 @@ import {
 	type RoomState,
 } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+	type Dispatch,
+	type SetStateAction,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, errorText } from "../../api.ts";
 import { fullTimestamp } from "../../format.ts";
@@ -46,12 +52,24 @@ import {
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 
+export interface ColophonDraft {
+	readonly summary: string | null;
+	readonly excludedIds: ReadonlySet<ArtifactId>;
+}
+
+export const emptyColophonDraft: ColophonDraft = {
+	summary: null,
+	excludedIds: new Set(),
+};
+
 interface DeliveryColophonProps {
 	readonly delivery: Delivery;
 	readonly state: RoomState;
 	readonly memberById: ReadonlyMap<MemberId, Member>;
 	readonly canAccept: boolean;
 	readonly editionId?: EditionId;
+	readonly draft: ColophonDraft;
+	readonly onDraftChange: Dispatch<SetStateAction<ColophonDraft>>;
 	readonly onSelectEdition: (editionId?: EditionId) => void;
 	readonly onOpenArtifact: (artifact: RoomArtifactRecord) => void;
 	readonly onClose: () => void;
@@ -202,6 +220,8 @@ export function DeliveryColophon({
 	memberById,
 	canAccept,
 	editionId,
+	draft,
+	onDraftChange,
 	onSelectEdition,
 	onOpenArtifact,
 	onClose,
@@ -222,12 +242,9 @@ export function DeliveryColophon({
 	const nextEditionNumber = (currentLatestEdition?.number ?? 0) + 1;
 
 	const latest = latestArtifacts(state);
-	const [draftSummary, setDraftSummary] = useState<string | null>(null);
 	const effectiveSummary =
-		draftSummary ?? defaultEditionSummary(state.context.focus);
-	const [excludedIds, setExcludedIds] = useState<ReadonlySet<ArtifactId>>(
-		() => new Set(),
-	);
+		draft.summary ?? defaultEditionSummary(state.context.focus);
+	const { excludedIds } = draft;
 	const [busyAction, setBusyAction] = useState<
 		"finalize" | "review" | "reopen" | null
 	>(null);
@@ -284,14 +301,14 @@ export function DeliveryColophon({
 	}
 
 	function toggleIncluded(id: ArtifactId) {
-		setExcludedIds((prev) => {
-			const next = new Set(prev);
+		onDraftChange((prev) => {
+			const next = new Set(prev.excludedIds);
 			if (next.has(id)) {
 				next.delete(id);
 			} else {
 				next.add(id);
 			}
-			return next;
+			return { ...prev, excludedIds: next };
 		});
 	}
 
@@ -310,8 +327,7 @@ export function DeliveryColophon({
 			setError(errorText(result.error));
 			return;
 		}
-		setDraftSummary(null);
-		setExcludedIds(new Set());
+		onDraftChange(emptyColophonDraft);
 		focusOutcomeNext.current = true;
 		onSelectEdition(result.value.edition.id);
 	}
@@ -478,7 +494,10 @@ export function DeliveryColophon({
 										disabled={busyAction !== null}
 										placeholder="一句交付摘要（可选）"
 										aria-label="交付摘要"
-										onChange={(event) => setDraftSummary(event.target.value)}
+										onChange={(event) => {
+											const summary = event.target.value;
+											onDraftChange((prev) => ({ ...prev, summary }));
+										}}
 									/>
 								</label>
 							) : (

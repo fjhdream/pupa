@@ -12,6 +12,7 @@ import { Spinner } from "../../icons.tsx";
 import {
 	buildDeliverableLineageKey,
 	type CodeProvider,
+	codeRefLineageKey,
 	deliverableFormLabel,
 	detectDeliverableFromUrl,
 	type LinkCategory,
@@ -272,6 +273,7 @@ export function RegisterDeliverableDialog({
 		let source: NonFileArtifactSource;
 		let defaultName = "";
 		let lineageSeed = "";
+		let computedLineageKey = "";
 
 		if (form.kind === "code-ref") {
 			const repo = form.repo.trim();
@@ -312,8 +314,13 @@ export function RegisterDeliverableDialog({
 				prNumber !== undefined
 					? `PR #${prNumber} · ${repo}`
 					: `${repo} (${ref})`;
-			lineageSeed =
-				prNumber !== undefined ? `pr-${prNumber}` : `${repo}-${ref}`;
+			computedLineageKey = codeRefLineageKey(
+				form.provider,
+				repo,
+				prNumber !== undefined
+					? `${form.provider === "gitlab" ? "mr" : "pr"}-${prNumber}`
+					: ref,
+			);
 		} else if (form.kind === "check") {
 			const command = form.command.trim();
 			const checkSummary = form.checkSummary.trim();
@@ -364,9 +371,11 @@ export function RegisterDeliverableDialog({
 		}
 		const finalName = cleanArtifactName(form.name.trim() || defaultName);
 		const finalLineageKey =
-			form.lineageKey.trim() !== ""
-				? cleanArtifactName(form.lineageKey.trim())
-				: buildDeliverableLineageKey(form.kind, lineageSeed || finalName);
+			computedLineageKey !== ""
+				? computedLineageKey
+				: form.lineageKey.trim() !== ""
+					? cleanArtifactName(form.lineageKey.trim())
+					: buildDeliverableLineageKey(form.kind, lineageSeed || finalName);
 		const body: CreateDeliverableRequest = {
 			lineageKey: finalLineageKey,
 			name: finalName,

@@ -340,3 +340,81 @@ test("zero-file review request, multi-form deliverables, edition CAS, reopen, an
 	);
 	assert.ok(replyMsg !== undefined);
 });
+
+test("finalizeEdition atomically rejects stale latest artifacts without committing artifact.accepted", async (t) => {
+	const pupa = await startPupa();
+	t.after(() => pupa.close());
+	const ana = await setUpAdmin(pupa.app);
+	const delivery = await createDelivery(ana.client, {
+		title: "原子采纳定稿测试",
+	});
+
+	async function upload(body: string) {
+		const res = await pupa.app.request(paths.uploadArtifact(delivery.id), {
+			method: "POST",
+			headers: {
+				cookie: ana.client.cookie ?? "",
+				[contractHeader]: contractVersion.web,
+				[artifactNameHeader]: "spec.md",
+				"content-type": "text/markdown",
+			},
+			body,
+		});
+		assert.equal(res.status, 201);
+		return UploadedArtifact.parse(await json(res)).artifact;
+	}
+
+	const v1 = await upload("# v1\n");
+	assert.equal(
+		(await ana.client.post(paths.acceptArtifact(delivery.id, v1.id), {}))
+			.status,
+		200,
+	);
+	const v2 = await upload("# v2\n");
+	const v3 = await upload("# v3\n");
+
+	await expectError(
+		await ana.client.post(paths.finalizeEdition(delivery.id), {
+			summary: "过期的 v2 采纳定稿",
+			artifactIds: [v2.id],
+			expectedEditionNumber: 0,
+			expectedLatestArtifactIds: [v2.id],
+			acceptArtifacts: [
+				{ artifactId: v2.id, expectedAcceptedArtifactId: v1.id },
+			],
+		}),
+		409,
+		"stale_edition",
+	);
+
+	const staleEvents = await readEvents(ana.client, delivery.id, (list) =>
+		list.some(
+			(event) =>
+				event.kind === "artifact.published" && event.artifact.id === v3.id,
+		),
+	);
+	const staleState = staleEvents.reduce(reduceRoom, emptyRoom);
+	assert.equal(
+		staleState.acceptedArtifacts.get(v1.lineageKey)?.artifactId,
+		v1.id,
+	);
+	assert.equal(latestEdition(staleState), undefined);
+
+	const okRes = await ana.client.post(paths.finalizeEdition(delivery.id), {
+		summary: "v3 原子采纳并定稿",
+		artifactIds: [v3.id],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [v3.id],
+		acceptArtifacts: [{ artifactId: v3.id, expectedAcceptedArtifactId: v1.id }],
+	});
+	assert.equal(okRes.status, 201);
+	const finalEvents = await readEvents(ana.client, delivery.id, (list) =>
+		list.some((event) => event.kind === "edition.finalized"),
+	);
+	const finalState = finalEvents.reduce(reduceRoom, emptyRoom);
+	assert.equal(
+		finalState.acceptedArtifacts.get(v1.lineageKey)?.artifactId,
+		v3.id,
+	);
+	assert.equal(latestEdition(finalState)?.number, 1);
+});

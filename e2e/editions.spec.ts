@@ -573,3 +573,111 @@ test("single-file shortcut clamps >400-char focus, confirms replacement/new edit
 		timeline(page).getByRole("button", { name: /第 2 版定稿/ }),
 	).toBeVisible();
 });
+
+test("stale single-file shortcut confirmation rejects without accepting superseded version", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "单文件过期确认原子性");
+	async function upload(body: string) {
+		const res = await request.post(paths.uploadArtifact(delivery.id), {
+			headers: {
+				[artifactNameHeader]: "spec.md",
+				"content-type": "text/markdown",
+			},
+			data: body,
+		});
+		expect(res.status()).toBe(201);
+		return UploadedArtifact.parse(await res.json()).artifact;
+	}
+
+	const v1 = await upload("# v1\n");
+	await expect(
+		await request.post(paths.acceptArtifact(delivery.id, v1.id), { data: {} }),
+	).toBeOK();
+	await upload("# v2\n");
+
+	await page.goto(`/d/${delivery.id}`);
+	const files = await ensureFilesPanelOpen(page);
+	await files.getByRole("button", { name: "预览 spec.md v2" }).click();
+	const proof = page.getByRole("complementary", {
+		name: /文件预览 · spec\.md/,
+	});
+	await proof.getByRole("button", { name: "采纳并定稿" }).click();
+	const confirm = page.getByRole("dialog", { name: "定稿第 1 版？" });
+	await expect(confirm).toBeVisible();
+
+	await page.route(
+		`**/api/deliveries/${delivery.id}/editions`,
+		async (route) => {
+			await upload("# v3\n");
+			await route.continue();
+		},
+	);
+	await confirm.getByRole("button", { name: "定稿第 1 版" }).click();
+	await expect(proof.getByRole("alert")).toContainText(
+		"交付物或定稿版次已变更",
+	);
+	await expect(headerStatus(page)).toHaveText("待确认");
+	await expect(proof).toContainText("当前终稿 v1");
+	await expect(
+		proof.getByRole("button", { name: "查看最新版 v3" }),
+	).toBeVisible();
+	await expect(timeline(page)).not.toContainText("从 v1 改为 v2");
+});
+
+test("colophon preserves draft across artifact preview and distinguishes same PR numbers across repos", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "印本草稿与多仓 PR 隔离");
+	await page.goto(`/d/${delivery.id}`);
+
+	const files = await ensureFilesPanelOpen(page);
+	for (const url of [
+		"https://github.com/org/repo-a/pull/1",
+		"https://github.com/org/repo-b/pull/1",
+	]) {
+		await files.getByRole("button", { name: "登记交付物" }).click();
+		const dialog = page.getByRole("dialog", { name: "登记交付物" });
+		await dialog.getByLabel("链接（可选）").fill(url);
+		await dialog.getByRole("button", { name: "登记", exact: true }).click();
+		await expect(dialog).not.toBeAttached();
+	}
+
+	await colophonToggle(page).click();
+	const colophon = colophonAside(page);
+	await expect(colophon.getByLabel("印本交付物")).toContainText("org/repo-a");
+	await expect(colophon.getByLabel("印本交付物")).toContainText("org/repo-b");
+
+	const customSummary = "仅纳入 repo-a PR #1，repo-b 留待下版";
+	await colophon.getByLabel("交付摘要").fill(customSummary);
+	await colophon
+		.getByRole("checkbox", { name: /包含 PR #1 · org\/repo-b/ })
+		.uncheck();
+
+	await colophon
+		.getByRole("button", { name: /查看 PR #1 · org\/repo-a v1/ })
+		.click();
+	const proof = page.getByRole("complementary", {
+		name: /文件预览 · PR #1 · org\/repo-a/,
+	});
+	await expect(proof).toBeVisible();
+	await proof.getByRole("button", { name: "返回印本" }).click();
+
+	await expect(colophon.getByLabel("交付摘要")).toHaveValue(customSummary);
+	await expect(
+		colophon.getByRole("checkbox", { name: /包含 PR #1 · org\/repo-b/ }),
+	).not.toBeChecked();
+	await expect(
+		colophon.getByRole("checkbox", { name: /包含 PR #1 · org\/repo-a/ }),
+	).toBeChecked();
+
+	await colophon.getByRole("button", { name: "定稿盖章" }).click();
+	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
+	await expect(colophon).toContainText(customSummary);
+	await expect(colophon.getByLabel("印本交付物")).toContainText("org/repo-a");
+	await expect(colophon.getByLabel("印本交付物")).not.toContainText(
+		"org/repo-b",
+	);
+});

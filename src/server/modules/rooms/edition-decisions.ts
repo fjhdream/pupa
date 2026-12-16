@@ -171,6 +171,7 @@ export function finalizeEdition(
 	}
 
 	const seenLineages = new Set<ArtifactName>();
+	const includedIds = new Set<ArtifactId>();
 	for (const artifactId of input.artifactIds) {
 		const artifact = state.artifacts.get(artifactId);
 		if (artifact === undefined) {
@@ -194,6 +195,48 @@ export function finalizeEdition(
 			};
 		}
 		seenLineages.add(artifact.lineageKey);
+		includedIds.add(artifact.id);
+	}
+
+	const acceptEvents: EventBody[] = [];
+	const seenAcceptedLineages = new Set<ArtifactName>();
+	for (const target of input.acceptArtifacts ?? []) {
+		const artifact = state.artifacts.get(target.artifactId);
+		if (artifact === undefined || !includedIds.has(artifact.id)) {
+			return {
+				ok: false,
+				rejection: {
+					kind: "invalid_edition_artifacts",
+					reason: "Accepted artifacts must be included in the edition.",
+				},
+			};
+		}
+		if (seenAcceptedLineages.has(artifact.lineageKey)) {
+			return {
+				ok: false,
+				rejection: {
+					kind: "invalid_edition_artifacts",
+					reason:
+						"An edition may accept at most one version per deliverable lineage.",
+				},
+			};
+		}
+		seenAcceptedLineages.add(artifact.lineageKey);
+		const currentAccepted =
+			state.acceptedArtifacts.get(artifact.lineageKey)?.artifactId ?? null;
+		if (
+			target.expectedAcceptedArtifactId !== undefined &&
+			target.expectedAcceptedArtifactId !== currentAccepted
+		) {
+			return { ok: false, rejection: { kind: "stale_acceptance" } };
+		}
+		acceptEvents.push({
+			kind: "artifact.accepted",
+			artifactId: artifact.id,
+			lineageKey: artifact.lineageKey,
+			acceptedBy: actor.id,
+			strategy,
+		});
 	}
 
 	const edition: EditionSnapshot = {
@@ -208,6 +251,7 @@ export function finalizeEdition(
 		id: edition.id,
 		edition,
 		events: [
+			...acceptEvents,
 			{
 				kind: "edition.finalized",
 				edition,

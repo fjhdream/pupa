@@ -394,6 +394,15 @@ export const FinalizeEditionRequest = z.object({
 	artifactIds: z.array(ArtifactId).max(64),
 	expectedEditionNumber: z.number().int().nonnegative(),
 	expectedLatestArtifactIds: z.array(ArtifactId).max(128).optional(),
+	acceptArtifacts: z
+		.array(
+			z.object({
+				artifactId: ArtifactId,
+				expectedAcceptedArtifactId: ArtifactId.nullable().optional(),
+			}),
+		)
+		.max(64)
+		.optional(),
 });
 export type FinalizeEditionRequest = z.infer<typeof FinalizeEditionRequest>;
 

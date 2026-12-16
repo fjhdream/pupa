@@ -253,6 +253,23 @@ function guessLinkCategory(host: string, pathname: string): LinkCategory {
 	return "other";
 }
 
+export function codeRefLineageKey(
+	provider: CodeProvider,
+	repo: string,
+	ref: string,
+): string {
+	const repoPath = repo
+		.split("/")
+		.map((seg) => slugSegment(seg, ""))
+		.filter((seg) => seg !== "")
+		.join("/")
+		.slice(0, 72)
+		.replace(/\/+$/, "");
+	return cleanArtifactName(
+		`code/${provider}/${repoPath || "repo"}/${slugSegment(ref, "ref")}`,
+	);
+}
+
 function detectedPr(
 	provider: CodeProvider,
 	repo: string,
@@ -271,7 +288,7 @@ function detectedPr(
 		suggestedName: cleanArtifactName(
 			`${prefix === "pr" ? "PR #" : "MR !"}${num} · ${repo}`,
 		),
-		suggestedLineageKey: cleanArtifactName(`code/${ref}`),
+		suggestedLineageKey: codeRefLineageKey(provider, repo, ref),
 	};
 }
 
@@ -290,7 +307,7 @@ function detectedCommit(
 		commitSha: sha,
 		url,
 		suggestedName: cleanArtifactName(`Commit ${shortSha} · ${repo}`),
-		suggestedLineageKey: cleanArtifactName(`code/${shortSha}`),
+		suggestedLineageKey: codeRefLineageKey(provider, repo, shortSha),
 	};
 }
 
