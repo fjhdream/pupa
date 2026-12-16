@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { paths, UploadedArtifact } from "../packages/contract/src/web-api.ts";
+import { artifactNameHeader } from "../packages/contract/src/workspaces.ts";
 import { e2e } from "./contract.ts";
 import { createDelivery, send, timeline } from "./room.ts";
 
@@ -489,4 +490,86 @@ test("colophon sheet handles 320px narrow modal, dark mode, and Escape focus res
 	await expect(modal).not.toBeAttached();
 	await expect(toggle).toBeFocused();
 	await expect(timeline(page)).toBeVisible();
+});
+
+test("single-file shortcut clamps >400-char focus, confirms replacement/new edition, and updates accepted version", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "单文件定稿确认");
+	async function upload(body: string) {
+		const res = await request.post(paths.uploadArtifact(delivery.id), {
+			headers: {
+				[artifactNameHeader]: "spec.md",
+				"content-type": "text/markdown",
+			},
+			data: body,
+		});
+		expect(res.status()).toBe(201);
+		return UploadedArtifact.parse(await res.json()).artifact;
+	}
+
+	const longFocus = `${"核对单文件交付说明".repeat(50)}末尾`;
+	expect([...longFocus].length).toBeGreaterThan(400);
+	const patchRes = await request.post(paths.context(delivery.id), {
+		data: {
+			patches: [{ op: "set", field: "focus", value: longFocus }],
+			base: { focus: delivery.title },
+		},
+	});
+	expect(patchRes.status()).toBe(204);
+
+	const v1 = await upload("# 初稿\n");
+	await expect(
+		await request.post(paths.acceptArtifact(delivery.id, v1.id), { data: {} }),
+	).toBeOK();
+	await upload("# 二稿\n");
+
+	await page.goto(`/d/${delivery.id}`);
+	const files = await ensureFilesPanelOpen(page);
+	await files.getByRole("button", { name: "预览 spec.md v2" }).click();
+	const proof = page.getByRole("complementary", {
+		name: /文件预览 · spec\.md/,
+	});
+	await expect(proof.getByRole("button", { name: "采纳并定稿" })).toBeVisible();
+
+	await proof.getByRole("button", { name: "采纳并定稿" }).click();
+	const confirm1 = page.getByRole("dialog", { name: "定稿第 1 版？" });
+	await expect(confirm1).toContainText(/当前终稿 v1.*新终稿 v2/);
+	await expect(confirm1.getByRole("button", { name: "取消" })).toBeFocused();
+	await confirm1.getByRole("button", { name: "取消" }).click();
+	await expect(confirm1).not.toBeAttached();
+	await expect(headerStatus(page)).toHaveText("待确认");
+
+	await proof.getByRole("button", { name: "采纳并定稿" }).click();
+	await confirm1.getByRole("button", { name: "定稿第 1 版" }).click();
+	await expect(headerStatus(page)).toHaveText("已定稿 · 第 1 版");
+	await expect(timeline(page)).toContainText("从 v1 改为 v2");
+	await expect(
+		timeline(page).getByRole("button", { name: /第 1 版定稿/ }),
+	).toBeVisible();
+
+	await upload("# 三稿\n");
+	await expect(headerStatus(page)).toHaveText("待确认");
+	await colophonAside(page).getByRole("button", { name: "关闭印本" }).click();
+	await ensureFilesPanelOpen(page);
+	await files.getByRole("button", { name: "预览 spec.md v3" }).click();
+	await expect(proof.getByRole("button", { name: "采纳并定稿" })).toBeVisible();
+
+	await proof.getByRole("button", { name: "采纳并定稿" }).click();
+	const confirm2 = page.getByRole("dialog", { name: "定稿第 2 版？" });
+	await expect(confirm2).toContainText(/当前版次 第 1 版.*新版次 第 2 版/);
+	await expect(confirm2).toContainText(/当前终稿 v2.*新终稿 v3/);
+	await expect(confirm2.getByRole("button", { name: "取消" })).toBeFocused();
+	await confirm2.getByRole("button", { name: "取消" }).click();
+	await expect(confirm2).not.toBeAttached();
+	await expect(headerStatus(page)).toHaveText("待确认");
+
+	await proof.getByRole("button", { name: "采纳并定稿" }).click();
+	await confirm2.getByRole("button", { name: "定稿第 2 版" }).click();
+	await expect(headerStatus(page)).toHaveText("已定稿 · 第 2 版");
+	await expect(timeline(page)).toContainText("从 v2 改为 v3");
+	await expect(
+		timeline(page).getByRole("button", { name: /第 2 版定稿/ }),
+	).toBeVisible();
 });

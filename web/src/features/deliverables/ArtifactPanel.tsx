@@ -34,6 +34,7 @@ import {
 	artifactSecondaryExcerpt,
 	deliverableKindLabel,
 	externalUrlOf,
+	memberDisplayName,
 } from "./deliverables.ts";
 import { RegisterDeliverableDialog } from "./RegisterDeliverableDialog.tsx";
 
@@ -51,6 +52,20 @@ interface ArtifactProps {
 	accepted: AcceptedArtifact | undefined;
 	selected?: boolean;
 	onPreview: (artifact: RoomArtifactRecord) => void;
+}
+
+export function DeliverableKindBadge({ source }: { source: ArtifactSource }) {
+	return (
+		<span
+			className={
+				source.kind === "check" && source.status === "failed"
+					? "badge badge-kind badge-kind-failed"
+					: "badge badge-kind"
+			}
+		>
+			{deliverableKindLabel(source.kind)}
+		</span>
+	);
 }
 
 export function ArtifactKindIcon({ source }: { source: ArtifactSource }) {
@@ -103,7 +118,6 @@ function ArtifactLink({
 	onPreview,
 }: ArtifactProps) {
 	const metaId = useId();
-	const creator = memberById.get(artifact.createdBy);
 	const excerpt = artifactSecondaryExcerpt(artifact.source, artifact.summary);
 	const metaText = artifactMetaLine(artifact.source);
 	const metaTitle =
@@ -127,16 +141,7 @@ function ArtifactLink({
 				<span className="artifact-title">
 					<strong>{artifact.name}</strong>
 					{artifact.source.kind !== "file" && (
-						<span
-							className={
-								artifact.source.kind === "check" &&
-								artifact.source.status === "failed"
-									? "badge badge-kind badge-kind-failed"
-									: "badge badge-kind"
-							}
-						>
-							{deliverableKindLabel(artifact.source.kind)}
-						</span>
+						<DeliverableKindBadge source={artifact.source} />
 					)}
 					<span className="artifact-version">v{artifact.version}</span>
 					{accepted?.artifactId === artifact.id && (
@@ -149,7 +154,7 @@ function ArtifactLink({
 					)}
 				</span>
 				<span className="artifact-meta" id={metaId}>
-					<span>{creator?.displayName ?? "未知成员"} 发布</span>
+					<span>{memberDisplayName(memberById, artifact.createdBy)} 发布</span>
 					<Time at={artifact.publishedAt} />
 					<span title={metaTitle}>{metaText}</span>
 					{accepted?.artifactId === artifact.id && (

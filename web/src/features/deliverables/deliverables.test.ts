@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "@pupa/contract/ids.ts";
 import { emptyRoom, reduceRoom } from "@pupa/contract/room.ts";
+import { FinalizeEditionRequest } from "@pupa/contract/web-api.ts";
 import { ArtifactName } from "@pupa/contract/workspaces.ts";
 import { feedEntries } from "../rooms/run-group.ts";
 import {
 	artifactMetaLine,
 	artifactSecondaryExcerpt,
 	buildDeliverableLineageKey,
+	defaultEditionSummary,
 	deliverableKindLabel,
 	detectDeliverableFromUrl,
 	externalUrlOf,
@@ -67,12 +69,56 @@ test("safeHttpUrl and detectDeliverableFromUrl reject non-http(s) protocols", ()
 		"javascript:alert(1)",
 		"data:text/html,<script>alert(1)</script>",
 		"file:///etc/passwd",
+		"http:not-a-slash-url",
 		"not-a-url",
 	]) {
 		assert.equal(safeHttpUrl(bad), undefined);
 		assert.equal(detectDeliverableFromUrl(bad), undefined);
 	}
 	assert.equal(safeHttpUrl("https://example.com/ok"), "https://example.com/ok");
+	assert.equal(
+		safeHttpUrl("  https://example.com/trimmed  "),
+		"https://example.com/trimmed",
+	);
+	assert.equal(
+		safeHttpUrl(`https://example.com/${"a".repeat(490)}`),
+		undefined,
+	);
+});
+
+test("defaultEditionSummary trims and clamps >400-unit focus without splitting surrogate pairs", () => {
+	assert.equal(defaultEditionSummary("  核对定稿  "), "核对定稿");
+	const longFocus = `  ${"核对PR#418与单元测试 ".repeat(40)}  `;
+	assert.ok(longFocus.trim().length > 450);
+	const clamped = defaultEditionSummary(longFocus);
+	assert.ok(clamped.length <= 400);
+	assert.ok(clamped.length >= 399);
+	assert.equal(
+		FinalizeEditionRequest.safeParse({
+			summary: clamped,
+			artifactIds: [],
+			expectedEditionNumber: 0,
+		}).success,
+		true,
+	);
+	const exact450 = `${"中".repeat(225)}${"A".repeat(225)}`;
+	assert.equal(defaultEditionSummary(exact450).length, 400);
+	assert.equal(
+		defaultEditionSummary(exact450),
+		`${"中".repeat(225)}${"A".repeat(175)}`,
+	);
+	const emojis = `a${"🚀".repeat(210)}`;
+	const clampedEmojis = defaultEditionSummary(emojis);
+	assert.equal(clampedEmojis.length, 399);
+	assert.equal(clampedEmojis.isWellFormed(), true);
+	assert.equal(
+		FinalizeEditionRequest.safeParse({
+			summary: clampedEmojis,
+			artifactIds: [],
+			expectedEditionNumber: 0,
+		}).success,
+		true,
+	);
 });
 
 test("artifactMetaLine, excerpt, externalUrlOf, and lineage key handle all 5 deliverable forms", () => {

@@ -404,6 +404,7 @@ export const RoomView = ({
 					{proofPane?.kind === "artifact" && preview && (
 						<ArtifactProof
 							deliveryId={delivery.id}
+							deliveryTitle={delivery.title}
 							state={state}
 							artifact={preview}
 							memberById={memberById}

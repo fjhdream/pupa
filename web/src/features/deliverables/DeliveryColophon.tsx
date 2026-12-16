@@ -1,7 +1,6 @@
 import type { Member } from "@pupa/contract/events.ts";
 import type { ArtifactId, EditionId, MemberId } from "@pupa/contract/ids.ts";
 import {
-	type DeliveryEditionRecord,
 	editionContributors,
 	latestArtifacts,
 	latestEdition,
@@ -11,7 +10,7 @@ import {
 	type RoomState,
 } from "@pupa/contract/room.ts";
 import type { Delivery } from "@pupa/contract/web-api.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar.tsx";
 import { api, errorText } from "../../api.ts";
 import { fullTimestamp } from "../../format.ts";
@@ -26,17 +25,24 @@ import {
 	VersionsIcon,
 } from "../../icons.tsx";
 import { reviewLabels, reviewOf } from "../../review.ts";
-import { ArtifactKindIcon, ExternalOpen } from "./ArtifactPanel.tsx";
+import {
+	ArtifactKindIcon,
+	DeliverableKindBadge,
+	ExternalOpen,
+} from "./ArtifactPanel.tsx";
 import {
 	type ConfirmFinalizeSnapshot,
 	FinalizeEditionDialog,
+	ProofSheet,
 	ReopenDeliveryDialog,
 } from "./ColophonDialogs.tsx";
 import {
 	artifactMetaLine,
 	artifactSecondaryExcerpt,
-	deliverableKindLabel,
+	defaultEditionSummary,
 	externalUrlOf,
+	memberDisplayName,
+	proofDate,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 
@@ -52,107 +58,80 @@ interface DeliveryColophonProps {
 	readonly modal: boolean;
 }
 
-const dateFormat = new Intl.DateTimeFormat("zh-CN", {
-	dateStyle: "medium",
-	timeStyle: "short",
-	hourCycle: "h23",
-});
+const unknownMember = { kind: "human" as const, displayName: "未知成员" };
 
-function formatMemberName(
-	memberById: ReadonlyMap<MemberId, Member>,
-	id: MemberId,
-): string {
-	return memberById.get(id)?.displayName ?? "未知成员";
-}
-
-interface ContributorChipsProps {
-	readonly label: string;
-	readonly items: readonly MemberContributionCount[];
-	readonly unit: string;
-	readonly memberById: ReadonlyMap<MemberId, Member>;
+function ContribChip({
+	member,
+	count,
+	unit,
+}: {
+	readonly member: Pick<Member, "kind" | "displayName">;
+	readonly count?: number;
+	readonly unit?: string;
+}) {
+	return (
+		<>
+			<Avatar member={member} size="sm" />
+			<span className="colophon-contrib-name">{member.displayName}</span>
+			{member.kind === "agent" && <span className="badge">Agent</span>}
+			{count !== undefined && unit !== undefined && (
+				<span className="colophon-contrib-count">
+					{count} {unit}
+				</span>
+			)}
+		</>
+	);
 }
 
 function ContributorRow({
 	label,
+	memberId,
 	items,
 	unit,
 	memberById,
-}: ContributorChipsProps) {
-	if (items.length === 0) {
-		return null;
-	}
-	return (
-		<div className="colophon-contrib-row">
-			<dt>{label}</dt>
-			<dd>
-				<ul className="colophon-contrib-list">
-					{items.map(({ memberId, count }) => {
-						const member = memberById.get(memberId);
-						const fallback = {
-							kind: "human" as const,
-							displayName: "未知成员",
-						};
-						const identity = member ?? fallback;
-						return (
-							<li key={memberId} className="colophon-contrib-chip">
-								<Avatar member={identity} size="sm" />
-								<span className="colophon-contrib-name">
-									{identity.displayName}
-								</span>
-								{member?.kind === "agent" && (
-									<span className="badge">Agent</span>
-								)}
-								<span className="colophon-contrib-count">
-									{count} {unit}
-								</span>
-							</li>
-						);
-					})}
-				</ul>
-			</dd>
-		</div>
-	);
-}
-
-interface SingleMemberRowProps {
+}: {
 	readonly label: string;
-	readonly memberId: MemberId | null;
+	readonly memberId?: MemberId | null;
+	readonly items?: readonly MemberContributionCount[];
+	readonly unit?: string;
 	readonly memberById: ReadonlyMap<MemberId, Member>;
-}
-
-function SingleContributorRow({
-	label,
-	memberId,
-	memberById,
-}: SingleMemberRowProps) {
-	if (memberId === null) {
-		return null;
+}) {
+	if (items !== undefined) {
+		if (items.length === 0) return null;
+		return (
+			<div className="colophon-contrib-row">
+				<dt>{label}</dt>
+				<dd>
+					<ul className="colophon-contrib-list">
+						{items.map(({ memberId: id, count }) => (
+							<li key={id} className="colophon-contrib-chip">
+								<ContribChip
+									member={memberById.get(id) ?? unknownMember}
+									count={count}
+									unit={unit}
+								/>
+							</li>
+						))}
+					</ul>
+				</dd>
+			</div>
+		);
 	}
-	const member = memberById.get(memberId);
-	if (member === undefined) {
-		return null;
-	}
+	const member =
+		memberId !== undefined && memberId !== null
+			? memberById.get(memberId)
+			: undefined;
+	if (member === undefined) return null;
 	return (
 		<div className="colophon-contrib-row">
 			<dt>{label}</dt>
 			<dd>
 				<span className="colophon-contrib-chip">
-					<Avatar member={member} size="sm" />
-					<span className="colophon-contrib-name">{member.displayName}</span>
-					{member.kind === "agent" && <span className="badge">Agent</span>}
+					<ContribChip member={member} />
 				</span>
 			</dd>
 		</div>
 	);
-}
-
-interface ManifestItemProps {
-	readonly artifact: RoomArtifactRecord;
-	readonly memberById: ReadonlyMap<MemberId, Member>;
-	readonly selectable: boolean;
-	readonly included: boolean;
-	readonly onToggle?: (id: ArtifactId) => void;
-	readonly onOpen: (artifact: RoomArtifactRecord) => void;
 }
 
 function ManifestItem({
@@ -162,11 +141,16 @@ function ManifestItem({
 	included,
 	onToggle,
 	onOpen,
-}: ManifestItemProps) {
+}: {
+	readonly artifact: RoomArtifactRecord;
+	readonly memberById: ReadonlyMap<MemberId, Member>;
+	readonly selectable: boolean;
+	readonly included: boolean;
+	readonly onToggle?: (id: ArtifactId) => void;
+	readonly onOpen: (artifact: RoomArtifactRecord) => void;
+}) {
 	const externalUrl = externalUrlOf(artifact.source);
 	const excerpt = artifactSecondaryExcerpt(artifact.source, artifact.summary);
-	const metaText = artifactMetaLine(artifact.source);
-	const authorName = formatMemberName(memberById, artifact.createdBy);
 	return (
 		<li
 			className="colophon-manifest-item"
@@ -193,21 +177,12 @@ function ManifestItem({
 				<span className="colophon-item-body">
 					<span className="colophon-item-head">
 						<strong>{artifact.name}</strong>
-						<span
-							className={
-								artifact.source.kind === "check" &&
-								artifact.source.status === "failed"
-									? "badge badge-kind badge-kind-failed"
-									: "badge badge-kind"
-							}
-						>
-							{deliverableKindLabel(artifact.source.kind)}
-						</span>
+						<DeliverableKindBadge source={artifact.source} />
 						<span className="artifact-version">v{artifact.version}</span>
 					</span>
 					<span className="colophon-item-meta">
-						<span>{authorName}</span>
-						<span>{metaText}</span>
+						<span>{memberDisplayName(memberById, artifact.createdBy)}</span>
+						<span>{artifactMetaLine(artifact.source)}</span>
 					</span>
 					{excerpt !== undefined && (
 						<span className="colophon-item-excerpt">{excerpt}</span>
@@ -232,55 +207,15 @@ export function DeliveryColophon({
 	onClose,
 	modal,
 }: DeliveryColophonProps) {
-	const dialogRef = useRef<HTMLDialogElement>(null);
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const outcomeRef = useRef<HTMLSpanElement>(null);
-
-	useLayoutEffect(() => {
-		const opener = document.activeElement;
-		const element = modal ? dialogRef.current : null;
-		if (element !== null) {
-			element.showModal();
-		} else {
-			closeRef.current?.focus({ preventScroll: true });
-		}
-		return () => {
-			element?.close();
-			if (opener instanceof HTMLElement && opener.isConnected) {
-				opener.focus({ preventScroll: true });
-			}
-		};
-	}, [modal]);
-
-	useEffect(() => {
-		if (modal) {
-			return;
-		}
-		function handleEscape(event: KeyboardEvent) {
-			if (
-				event.key !== "Escape" ||
-				event.defaultPrevented ||
-				event.isComposing ||
-				event.keyCode === 229 ||
-				document.querySelector(
-					'dialog[open], :popover-open, .member-rail, .app[data-nav="open"]',
-				) !== null
-			) {
-				return;
-			}
-			event.preventDefault();
-			onClose();
-		}
-		document.addEventListener("keydown", handleEscape);
-		return () => document.removeEventListener("keydown", handleEscape);
-	}, [modal, onClose]);
 
 	const editions = orderedEditions(state);
 	const editionsDesc = [...editions].reverse();
 	const currentLatestEdition = latestEdition(state);
 	const review = reviewOf(state);
 	const hasLiveDraft = review !== "final" || editions.length === 0;
-	const selectedEdition: DeliveryEditionRecord | undefined =
+	const selectedEdition =
 		editionId !== undefined ? state.editions.get(editionId) : undefined;
 	const viewingDraft = selectedEdition === undefined;
 	const showDraftOption = hasLiveDraft || viewingDraft;
@@ -288,7 +223,8 @@ export function DeliveryColophon({
 
 	const latest = latestArtifacts(state);
 	const [draftSummary, setDraftSummary] = useState<string | null>(null);
-	const effectiveSummary = draftSummary ?? state.context.focus.trim();
+	const effectiveSummary =
+		draftSummary ?? defaultEditionSummary(state.context.focus);
 	const [excludedIds, setExcludedIds] = useState<ReadonlySet<ArtifactId>>(
 		() => new Set(),
 	);
@@ -317,7 +253,7 @@ export function DeliveryColophon({
 	const selectedDraftArtifacts = latest.filter(
 		(item) => !excludedIds.has(item.id),
 	);
-	const displayedArtifacts: readonly RoomArtifactRecord[] = viewingDraft
+	const displayedArtifacts = viewingDraft
 		? latest
 		: selectedEdition.artifactIds.flatMap((id) => {
 				const found = state.artifacts.get(id);
@@ -342,6 +278,11 @@ export function DeliveryColophon({
 			? state.editions.get(selectedEdition.basedOnEditionId)
 			: undefined;
 
+	function selectView(next?: EditionId) {
+		setError(null);
+		onSelectEdition(next);
+	}
+
 	function toggleIncluded(id: ArtifactId) {
 		setExcludedIds((prev) => {
 			const next = new Set(prev);
@@ -355,9 +296,7 @@ export function DeliveryColophon({
 	}
 
 	async function submitFinalize(snapshot: ConfirmFinalizeSnapshot) {
-		if (busyAction !== null) {
-			return;
-		}
+		if (busyAction !== null) return;
 		setError(null);
 		setBusyAction("finalize");
 		const result = await api.finalizeEdition(delivery.id, {
@@ -383,7 +322,7 @@ export function DeliveryColophon({
 			expectedEditionNumber: currentLatestEdition?.number ?? 0,
 			expectedLatestArtifactIds: latest.map((item) => item.id),
 			artifactIds: selectedDraftArtifacts.map((item) => item.id),
-			summary: effectiveSummary.trim(),
+			summary: defaultEditionSummary(effectiveSummary),
 			...(currentLatestEdition === undefined
 				? {}
 				: { previousEditionNumber: currentLatestEdition.number }),
@@ -399,26 +338,20 @@ export function DeliveryColophon({
 	}
 
 	async function submitReviewRequest() {
-		if (busyAction !== null) {
-			return;
-		}
+		if (busyAction !== null) return;
 		setError(null);
 		setBusyAction("review");
-		const trimmed = effectiveSummary.trim();
+		const trimmed = defaultEditionSummary(effectiveSummary);
 		const result = await api.requestReview(
 			delivery.id,
 			trimmed === "" ? {} : { summary: trimmed },
 		);
 		setBusyAction(null);
-		if (!result.ok) {
-			setError(errorText(result.error));
-		}
+		if (!result.ok) setError(errorText(result.error));
 	}
 
 	async function submitReopen() {
-		if (busyAction !== null || selectedEdition === undefined) {
-			return;
-		}
+		if (busyAction !== null || selectedEdition === undefined) return;
 		setError(null);
 		setBusyAction("reopen");
 		const trimmed = reopenReason.trim();
@@ -445,9 +378,19 @@ export function DeliveryColophon({
 	const panelLabel = viewingDraft
 		? `交付印本 · ${delivery.title}`
 		: `交付印本 · 第 ${selectedEdition.number} 版 · ${delivery.title}`;
+	const showSummaryInput = viewingDraft && canAccept;
+	const readonlySummary = viewingDraft
+		? effectiveSummary
+		: selectedEdition.summary;
 
-	const content = (
-		<>
+	return (
+		<ProofSheet
+			modal={modal}
+			className="artifact-proof colophon-sheet"
+			label={panelLabel}
+			onClose={onClose}
+			closeRef={closeRef}
+		>
 			<div className="proof-head">
 				{viewingDraft ? <DraftIcon /> : <VersionsIcon />}
 				<strong>交付印本</strong>
@@ -462,10 +405,7 @@ export function DeliveryColophon({
 							value={selectedEdition?.id ?? ""}
 							onChange={(event) => {
 								const nextVal = event.currentTarget.value;
-								setError(null);
-								onSelectEdition(
-									nextVal === "" ? undefined : (nextVal as EditionId),
-								);
+								selectView(nextVal === "" ? undefined : (nextVal as EditionId));
 							}}
 						>
 							{showDraftOption && (
@@ -474,8 +414,8 @@ export function DeliveryColophon({
 							{editionsDesc.map((edition) => (
 								<option key={edition.id} value={edition.id}>
 									第 {edition.number} 版 ·{" "}
-									{formatMemberName(memberById, edition.finalizedBy)} ·{" "}
-									{dateFormat.format(new Date(edition.finalizedAt))}
+									{memberDisplayName(memberById, edition.finalizedBy)} ·{" "}
+									{proofDate.format(new Date(edition.finalizedAt))}
 								</option>
 							))}
 						</select>
@@ -508,7 +448,7 @@ export function DeliveryColophon({
 										dateTime={selectedEdition.finalizedAt}
 										title={fullTimestamp(selectedEdition.finalizedAt)}
 									>
-										{dateFormat.format(new Date(selectedEdition.finalizedAt))}
+										{proofDate.format(new Date(selectedEdition.finalizedAt))}
 									</time>
 									<span className="proof-stamp">定稿</span>
 								</>
@@ -521,10 +461,13 @@ export function DeliveryColophon({
 						</div>
 					</div>
 
-					{viewingDraft ? (
-						canAccept ? (
-							<section className="colophon-section">
-								<h2 className="colophon-heading">交付摘要</h2>
+					{(showSummaryInput || readonlySummary !== "") && (
+						<section
+							className="colophon-section"
+							aria-label={showSummaryInput ? undefined : "交付摘要"}
+						>
+							<h2 className="colophon-heading">交付摘要</h2>
+							{showSummaryInput ? (
 								<label className="field">
 									<span className="sr-only">交付摘要</span>
 									<input
@@ -538,24 +481,10 @@ export function DeliveryColophon({
 										onChange={(event) => setDraftSummary(event.target.value)}
 									/>
 								</label>
-							</section>
-						) : (
-							effectiveSummary !== "" && (
-								<section className="colophon-section" aria-label="交付摘要">
-									<h2 className="colophon-heading">交付摘要</h2>
-									<p className="colophon-summary-text">{effectiveSummary}</p>
-								</section>
-							)
-						)
-					) : (
-						selectedEdition.summary !== "" && (
-							<section className="colophon-section" aria-label="交付摘要">
-								<h2 className="colophon-heading">交付摘要</h2>
-								<p className="colophon-summary-text">
-									{selectedEdition.summary}
-								</p>
-							</section>
-						)
+							) : (
+								<p className="colophon-summary-text">{readonlySummary}</p>
+							)}
+						</section>
 					)}
 
 					<section className="colophon-section" aria-label="交付物清单">
@@ -592,7 +521,7 @@ export function DeliveryColophon({
 						<section className="colophon-section" aria-label="贡献溯源">
 							<h2 className="colophon-heading">贡献溯源</h2>
 							<dl className="colophon-contrib">
-								<SingleContributorRow
+								<ContributorRow
 									label="发起"
 									memberId={contributors.ownerId}
 									memberById={memberById}
@@ -615,7 +544,7 @@ export function DeliveryColophon({
 									unit="次"
 									memberById={memberById}
 								/>
-								<SingleContributorRow
+								<ContributorRow
 									label="定稿"
 									memberId={contributors.finalizedBy}
 									memberById={memberById}
@@ -649,10 +578,7 @@ export function DeliveryColophon({
 							<button
 								type="button"
 								className="link-button proof-current"
-								onClick={() => {
-									setError(null);
-									onSelectEdition(undefined);
-								}}
+								onClick={() => selectView(undefined)}
 							>
 								查看当前草稿
 							</button>
@@ -663,10 +589,7 @@ export function DeliveryColophon({
 								<button
 									type="button"
 									className="link-button proof-current"
-									onClick={() => {
-										setError(null);
-										onSelectEdition(currentLatestEdition.id);
-									}}
+									onClick={() => selectView(currentLatestEdition.id)}
 								>
 									查看第 {currentLatestEdition.number} 版
 								</button>
@@ -677,7 +600,7 @@ export function DeliveryColophon({
 							ref={outcomeRef}
 							title={fullTimestamp(selectedEdition.finalizedAt)}
 						>
-							{formatMemberName(memberById, selectedEdition.finalizedBy)}{" "}
+							{memberDisplayName(memberById, selectedEdition.finalizedBy)}{" "}
 							已定稿第 {selectedEdition.number} 版
 						</span>
 						{selectedEdition.id === currentLatestEdition?.id &&
@@ -703,10 +626,7 @@ export function DeliveryColophon({
 							<button
 								type="button"
 								className="link-button proof-current"
-								onClick={() => {
-									setError(null);
-									onSelectEdition(currentLatestEdition.id);
-								}}
+								onClick={() => selectView(currentLatestEdition.id)}
 							>
 								查看第 {currentLatestEdition.number} 版
 							</button>
@@ -763,27 +683,6 @@ export function DeliveryColophon({
 					}}
 				/>
 			)}
-		</>
-	);
-
-	return modal ? (
-		<dialog
-			className="artifact-proof colophon-sheet"
-			aria-label={panelLabel}
-			ref={dialogRef}
-			onCancel={(event) => {
-				if (event.target !== event.currentTarget) {
-					return;
-				}
-				event.preventDefault();
-				onClose();
-			}}
-		>
-			{content}
-		</dialog>
-	) : (
-		<aside className="artifact-proof colophon-sheet" aria-label={panelLabel}>
-			{content}
-		</aside>
+		</ProofSheet>
 	);
 }

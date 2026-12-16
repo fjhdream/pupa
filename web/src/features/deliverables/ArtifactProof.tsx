@@ -8,6 +8,7 @@ import {
 import type { NonFileArtifactSource } from "@pupa/contract/workspaces.ts";
 import {
 	PureComponent,
+	type ReactNode,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -33,17 +34,26 @@ import {
 } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
 import {
+	type ConfirmFinalizeSnapshot,
+	FinalizeEditionDialog,
+	ProofSheet,
+} from "./ColophonDialogs.tsx";
+import {
 	codeProviderLabel,
+	defaultEditionSummary,
 	deliverableKindLabel,
 	externalUrlOf,
 	formatDiffStat,
 	linkCategoryLabel,
+	memberDisplayName,
+	proofDate,
 	safeHttpUrl,
 } from "./deliverables.ts";
 import "./artifact-proof.css";
 
 interface Props {
 	deliveryId: DeliveryId;
+	deliveryTitle?: string;
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
 	canAccept: boolean;
@@ -57,12 +67,6 @@ interface Props {
 	onClose: () => void;
 	modal: boolean;
 }
-
-const date = new Intl.DateTimeFormat("zh-CN", {
-	dateStyle: "medium",
-	timeStyle: "short",
-	hourCycle: "h23",
-});
 
 function original(text: string, reason: string) {
 	return (
@@ -117,6 +121,36 @@ function usePreview(url: string, artifact: RoomArtifactRecord) {
 	return { preview, retry: () => setResult(null) };
 }
 
+function ProofExtLink({ url }: { url: string }) {
+	return (
+		<a
+			className="proof-ext-link"
+			href={url}
+			target="_blank"
+			rel="noopener noreferrer"
+		>
+			<bdi>{url}</bdi>
+		</a>
+	);
+}
+
+function KvRow({
+	label,
+	mono,
+	children,
+}: {
+	label: string;
+	mono?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<div>
+			<dt>{label}</dt>
+			<dd className={mono ? "proof-mono" : undefined}>{children}</dd>
+		</div>
+	);
+}
+
 function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 	switch (source.kind) {
 		case "code-ref": {
@@ -124,55 +158,35 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 			return (
 				<div className="proof-content proof-deliverable">
 					<dl className="proof-kv">
-						<div>
-							<dt>平台</dt>
-							<dd>{codeProviderLabel(source.provider)}</dd>
-						</div>
-						<div>
-							<dt>仓库</dt>
-							<dd className="proof-mono">{source.repo}</dd>
-						</div>
-						<div>
-							<dt>引用</dt>
-							<dd className="proof-mono">{source.ref}</dd>
-						</div>
+						<KvRow label="平台">{codeProviderLabel(source.provider)}</KvRow>
+						<KvRow label="仓库" mono>
+							{source.repo}
+						</KvRow>
+						<KvRow label="引用" mono>
+							{source.ref}
+						</KvRow>
 						{source.prNumber !== undefined && (
-							<div>
-								<dt>PR</dt>
-								<dd className="proof-mono">#{source.prNumber}</dd>
-							</div>
+							<KvRow label="PR" mono>
+								#{source.prNumber}
+							</KvRow>
 						)}
 						{source.commitSha !== undefined && (
-							<div>
-								<dt>提交</dt>
-								<dd className="proof-mono">{source.commitSha}</dd>
-							</div>
+							<KvRow label="提交" mono>
+								{source.commitSha}
+							</KvRow>
 						)}
 						{source.diffStat !== undefined && (
-							<div>
-								<dt>变更</dt>
-								<dd className="proof-mono">
-									{formatDiffStat(source.diffStat)}
-								</dd>
-							</div>
+							<KvRow label="变更" mono>
+								{formatDiffStat(source.diffStat)}
+							</KvRow>
 						)}
 						{url !== undefined && (
-							<div>
-								<dt>链接</dt>
-								<dd>
-									<a
-										className="proof-ext-link"
-										href={url}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										<bdi>{url}</bdi>
-									</a>
-								</dd>
-							</div>
+							<KvRow label="链接">
+								<ProofExtLink url={url} />
+							</KvRow>
 						)}
 					</dl>
-					{source.excerpt !== undefined && source.excerpt !== "" && (
+					{source.excerpt && (
 						<pre className="proof-excerpt">{source.excerpt}</pre>
 					)}
 				</div>
@@ -194,7 +208,7 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 					</div>
 					<pre className="proof-command">{source.command}</pre>
 					<p className="proof-check-summary">{source.summary}</p>
-					{source.excerpt !== undefined && source.excerpt !== "" && (
+					{source.excerpt && (
 						<pre className="proof-excerpt">{source.excerpt}</pre>
 					)}
 				</div>
@@ -204,27 +218,14 @@ function DeliverableProofBody({ source }: { source: NonFileArtifactSource }) {
 			return (
 				<div className="proof-content proof-deliverable">
 					<dl className="proof-kv">
-						<div>
-							<dt>类别</dt>
-							<dd>{linkCategoryLabel(source.category)}</dd>
-						</div>
-						<div>
-							<dt>地址</dt>
-							<dd>
-								{url !== undefined ? (
-									<a
-										className="proof-ext-link"
-										href={url}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										<bdi>{url}</bdi>
-									</a>
-								) : (
-									<bdi>{source.url}</bdi>
-								)}
-							</dd>
-						</div>
+						<KvRow label="类别">{linkCategoryLabel(source.category)}</KvRow>
+						<KvRow label="地址">
+							{url !== undefined ? (
+								<ProofExtLink url={url} />
+							) : (
+								<bdi>{source.url}</bdi>
+							)}
+						</KvRow>
 					</dl>
 				</div>
 			);
@@ -327,8 +328,17 @@ function Accept({
 	);
 }
 
+interface PendingSingleFinalize {
+	readonly snapshot: ConfirmFinalizeSnapshot;
+	readonly acceptTarget?: {
+		readonly artifactId: ArtifactId;
+		readonly expectedAcceptedArtifactId: ArtifactId | null;
+	};
+}
+
 interface SingleFileFinalizeProps {
 	readonly deliveryId: DeliveryId;
+	readonly deliveryTitle: string;
 	readonly artifact: RoomArtifactRecord;
 	readonly state: RoomState;
 	readonly alreadyAccepted: boolean;
@@ -338,6 +348,7 @@ interface SingleFileFinalizeProps {
 
 function SingleFileFinalizeButton({
 	deliveryId,
+	deliveryTitle,
 	artifact,
 	state,
 	alreadyAccepted,
@@ -346,34 +357,36 @@ function SingleFileFinalizeButton({
 }: SingleFileFinalizeProps) {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [confirmJob, setConfirmJob] = useState<PendingSingleFinalize | null>(
+		null,
+	);
 
-	async function finalize() {
+	async function runFinalize(job: PendingSingleFinalize) {
 		if (pending) {
 			return;
 		}
 		setError(null);
 		setPending(true);
-		const existingAccepted = state.acceptedArtifacts.get(artifact.lineageKey);
-		if (
-			!alreadyAccepted &&
-			artifact.source.kind === "file" &&
-			existingAccepted === undefined
-		) {
-			const accepted = await api.acceptArtifact(deliveryId, artifact.id, {
-				expectedAcceptedArtifactId: null,
-			});
+		if (job.acceptTarget !== undefined) {
+			const accepted = await api.acceptArtifact(
+				deliveryId,
+				job.acceptTarget.artifactId,
+				{
+					expectedAcceptedArtifactId:
+						job.acceptTarget.expectedAcceptedArtifactId,
+				},
+			);
 			if (!accepted.ok) {
 				setPending(false);
 				setError(errorText(accepted.error));
 				return;
 			}
 		}
-		const currentEdition = latestEdition(state);
 		const finalized = await api.finalizeEdition(deliveryId, {
-			summary: state.context.focus.trim(),
-			artifactIds: [artifact.id],
-			expectedEditionNumber: currentEdition?.number ?? 0,
-			expectedLatestArtifactIds: [artifact.id],
+			summary: job.snapshot.summary,
+			artifactIds: job.snapshot.artifactIds,
+			expectedEditionNumber: job.snapshot.expectedEditionNumber,
+			expectedLatestArtifactIds: job.snapshot.expectedLatestArtifactIds,
 		});
 		setPending(false);
 		if (!finalized.ok) {
@@ -381,6 +394,57 @@ function SingleFileFinalizeButton({
 			return;
 		}
 		onFinalized?.();
+	}
+
+	function startFinalize() {
+		if (pending) {
+			return;
+		}
+		setError(null);
+		const currentEdition = latestEdition(state);
+		const existingAccepted = state.acceptedArtifacts.get(artifact.lineageKey);
+		const existingArtifact =
+			existingAccepted === undefined
+				? undefined
+				: state.artifacts.get(existingAccepted.artifactId);
+		const replacingAccepted =
+			!alreadyAccepted && existingAccepted !== undefined;
+		const snapshot: ConfirmFinalizeSnapshot = {
+			expectedEditionNumber: currentEdition?.number ?? 0,
+			expectedLatestArtifactIds: [artifact.id],
+			artifactIds: [artifact.id],
+			summary: defaultEditionSummary(state.context.focus),
+			...(currentEdition === undefined
+				? {}
+				: { previousEditionNumber: currentEdition.number }),
+			...(replacingAccepted
+				? {
+						replaceArtifact: {
+							name: artifact.name,
+							...(existingArtifact === undefined
+								? {}
+								: { previousVersion: existingArtifact.version }),
+							nextVersion: artifact.version,
+						},
+					}
+				: {}),
+		};
+		const job: PendingSingleFinalize = {
+			snapshot,
+			...(!alreadyAccepted && artifact.source.kind === "file"
+				? {
+						acceptTarget: {
+							artifactId: artifact.id,
+							expectedAcceptedArtifactId: existingAccepted?.artifactId ?? null,
+						},
+					}
+				: {}),
+		};
+		if (currentEdition !== undefined || replacingAccepted) {
+			setConfirmJob(job);
+		} else {
+			void runFinalize(job);
+		}
 	}
 
 	return (
@@ -394,7 +458,7 @@ function SingleFileFinalizeButton({
 				type="button"
 				className={primary ? "button button-primary" : "button"}
 				disabled={pending}
-				onClick={() => void finalize()}
+				onClick={startFinalize}
 			>
 				{pending ? (
 					<Spinner />
@@ -405,12 +469,26 @@ function SingleFileFinalizeButton({
 				)}
 				{pending ? "定稿中…" : alreadyAccepted ? "定稿盖章" : "采纳并定稿"}
 			</button>
+			{confirmJob !== null && (
+				<FinalizeEditionDialog
+					deliveryTitle={deliveryTitle}
+					snapshot={confirmJob.snapshot}
+					busy={pending}
+					onClose={() => setConfirmJob(null)}
+					onConfirm={() => {
+						const job = confirmJob;
+						setConfirmJob(null);
+						void runFinalize(job);
+					}}
+				/>
+			)}
 		</>
 	);
 }
 
 export function ArtifactProof({
 	deliveryId,
+	deliveryTitle,
 	state,
 	memberById,
 	canAccept,
@@ -427,50 +505,10 @@ export function ArtifactProof({
 	const dialog = useRef<HTMLDialogElement>(null);
 	const close = useRef<HTMLButtonElement>(null);
 
-	useLayoutEffect(() => {
-		const opener = document.activeElement;
-		const element = modal ? dialog.current : null;
-		if (element) {
-			element.showModal();
-		} else {
-			close.current?.focus({ preventScroll: true });
-		}
-		return () => {
-			element?.close();
-			if (opener instanceof HTMLElement && opener.isConnected) {
-				opener.focus({ preventScroll: true });
-			}
-		};
-	}, [modal]);
-
-	useEffect(() => {
-		if (modal) return;
-		function handleEscape(event: KeyboardEvent) {
-			if (
-				event.key !== "Escape" ||
-				event.defaultPrevented ||
-				event.isComposing ||
-				event.keyCode === 229 ||
-				document.querySelector(
-					'dialog[open], :popover-open, .member-rail, .app[data-nav="open"]',
-				)
-			) {
-				return;
-			}
-			event.preventDefault();
-			onClose();
-		}
-		document.addEventListener("keydown", handleEscape);
-		return () => document.removeEventListener("keydown", handleEscape);
-	}, [modal, onClose]);
-
 	const versions = [...state.artifacts.values()]
 		.filter((item) => item.lineageKey === artifact.lineageKey)
 		.sort((a, b) => b.version - a.version || b.seq - a.seq);
 	const latest = versions[0] ?? artifact;
-	function author(id: MemberId) {
-		return memberById.get(id)?.displayName ?? "未知成员";
-	}
 	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
 	const final = accepted?.artifactId === artifact.id;
 	const current =
@@ -508,9 +546,16 @@ export function ArtifactProof({
 		}
 		previous.current = { id: artifact.id, final };
 	}, [artifact.id, final]);
-	const label = `文件预览 · ${artifact.name} v${artifact.version}`;
-	const body = (
-		<>
+
+	return (
+		<ProofSheet
+			modal={modal}
+			className="artifact-proof"
+			label={`文件预览 · ${artifact.name} v${artifact.version}`}
+			onClose={onClose}
+			dialogRef={dialog}
+			closeRef={close}
+		>
 			<div className="proof-head">
 				{onReturnToColophon && (
 					<button
@@ -545,8 +590,9 @@ export function ArtifactProof({
 						>
 							{versions.map((item) => (
 								<option key={item.id} value={item.id}>
-									v{item.version} · {author(item.createdBy)} ·{" "}
-									{date.format(new Date(item.publishedAt))}
+									v{item.version} ·{" "}
+									{memberDisplayName(memberById, item.createdBy)} ·{" "}
+									{proofDate.format(new Date(item.publishedAt))}
 									{accepted?.artifactId === item.id ? " · 终稿" : ""}
 								</option>
 							))}
@@ -585,12 +631,12 @@ export function ArtifactProof({
 			>
 				<article className="proof-page">
 					<div className="proof-meta">
-						<bdi>{author(artifact.createdBy)} 发布</bdi>
+						<bdi>{memberDisplayName(memberById, artifact.createdBy)} 发布</bdi>
 						<time
 							dateTime={artifact.publishedAt}
 							title={fullTimestamp(artifact.publishedAt)}
 						>
-							{date.format(new Date(artifact.publishedAt))}
+							{proofDate.format(new Date(artifact.publishedAt))}
 						</time>
 					</div>
 					{artifact.summary && (
@@ -637,12 +683,13 @@ export function ArtifactProof({
 								ref={outcome}
 								title={fullTimestamp(accepted.acceptedAt)}
 							>
-								{author(accepted.acceptedBy)} 已采纳 v{artifact.version}
+								{memberDisplayName(memberById, accepted.acceptedBy)} 已采纳 v
+								{artifact.version}
 							</span>
 						) : (
 							canAccept && (
 								<Accept
-									key={artifact.id}
+									key={`accept:${artifact.id}`}
 									latest={latest}
 									loading={preview === null}
 									unavailable={unavailable}
@@ -654,7 +701,9 @@ export function ArtifactProof({
 						)}
 						{canSingleFileBridge ? (
 							<SingleFileFinalizeButton
+								key={`finalize:${artifact.id}`}
 								deliveryId={deliveryId}
+								deliveryTitle={deliveryTitle ?? artifact.name}
 								artifact={artifact}
 								state={state}
 								alreadyAccepted={final}
@@ -700,24 +749,6 @@ export function ArtifactProof({
 					</>
 				)}
 			</div>
-		</>
-	);
-	return modal ? (
-		<dialog
-			className="artifact-proof"
-			aria-label={label}
-			ref={dialog}
-			onCancel={(event) => {
-				if (event.target !== event.currentTarget) return;
-				event.preventDefault();
-				onClose();
-			}}
-		>
-			{body}
-		</dialog>
-	) : (
-		<aside className="artifact-proof" aria-label={label}>
-			{body}
-		</aside>
+		</ProofSheet>
 	);
 }

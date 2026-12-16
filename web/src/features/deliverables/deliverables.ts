@@ -1,7 +1,8 @@
+import type { Member } from "@pupa/contract/events.ts";
+import type { MemberId } from "@pupa/contract/ids.ts";
 import {
 	type ArtifactSource,
 	cleanArtifactName,
-	HttpUrl,
 	type NonFileArtifactSource,
 } from "@pupa/contract/workspaces.ts";
 import { formatBytes } from "../../format.ts";
@@ -33,102 +34,101 @@ export const linkCategories: readonly LinkCategory[] = [
 	"other",
 ];
 
-export function deliverableKindLabel(kind: DeliverableKind): string {
-	switch (kind) {
-		case "file":
-			return "文件";
-		case "code-ref":
-			return "代码";
-		case "check":
-			return "验证";
-		case "link":
-			return "链接";
-		case "decision":
-			return "结论";
-		default: {
-			const exhaustive: never = kind;
-			return exhaustive;
-		}
+export const proofDate = new Intl.DateTimeFormat("zh-CN", {
+	dateStyle: "medium",
+	timeStyle: "short",
+	hourCycle: "h23",
+});
+
+export function memberDisplayName(
+	memberById: ReadonlyMap<MemberId, Member>,
+	id: MemberId,
+): string {
+	return memberById.get(id)?.displayName ?? "未知成员";
+}
+
+export function defaultEditionSummary(focus: string): string {
+	const trimmed = focus.trim();
+	if (trimmed.length <= 400) return trimmed;
+	let out = "";
+	for (const ch of trimmed) {
+		if (out.length + ch.length > 400) break;
+		out += ch;
 	}
+	return out.trim();
+}
+
+const kindLabels: Record<DeliverableKind, string> = {
+	file: "文件",
+	"code-ref": "代码",
+	check: "验证",
+	link: "链接",
+	decision: "结论",
+};
+
+const formLabels: Record<NonFileKind, string> = {
+	"code-ref": "代码 PR",
+	check: "验证记录",
+	link: "外部链接",
+	decision: "决策结论",
+};
+
+const providerLabels: Record<CodeProvider, string> = {
+	github: "GitHub",
+	gitlab: "GitLab",
+	git: "Git",
+};
+
+const categoryLabels: Record<LinkCategory, string> = {
+	deploy: "部署",
+	design: "设计",
+	doc: "文档",
+	issue: "工单",
+	release: "发布",
+	other: "外部链接",
+};
+
+export function deliverableKindLabel(kind: DeliverableKind): string {
+	return kindLabels[kind];
 }
 
 export function deliverableFormLabel(kind: NonFileKind): string {
-	switch (kind) {
-		case "code-ref":
-			return "代码 PR";
-		case "check":
-			return "验证记录";
-		case "link":
-			return "外部链接";
-		case "decision":
-			return "决策结论";
-		default: {
-			const exhaustive: never = kind;
-			return exhaustive;
-		}
-	}
+	return formLabels[kind];
 }
 
 export function codeProviderLabel(provider: CodeProvider): string {
-	switch (provider) {
-		case "github":
-			return "GitHub";
-		case "gitlab":
-			return "GitLab";
-		case "git":
-			return "Git";
-		default: {
-			const exhaustive: never = provider;
-			return exhaustive;
-		}
-	}
+	return providerLabels[provider];
 }
 
 export function linkCategoryLabel(category: LinkCategory): string {
-	switch (category) {
-		case "deploy":
-			return "部署";
-		case "design":
-			return "设计";
-		case "doc":
-			return "文档";
-		case "issue":
-			return "工单";
-		case "release":
-			return "发布";
-		case "other":
-			return "外部链接";
-		default: {
-			const exhaustive: never = category;
-			return exhaustive;
-		}
-	}
+	return categoryLabels[category];
 }
 
 export function safeHttpUrl(raw: string | undefined): string | undefined {
-	if (raw === undefined) {
+	const trimmed = raw?.trim();
+	if (
+		trimmed === undefined ||
+		trimmed === "" ||
+		trimmed.length > 500 ||
+		!/^https?:\/\//i.test(trimmed)
+	) {
 		return undefined;
 	}
-	const parsed = HttpUrl.safeParse(raw);
-	return parsed.success ? parsed.data : undefined;
+	const parsed = URL.parse(trimmed);
+	return parsed !== null &&
+		(parsed.protocol === "http:" || parsed.protocol === "https:")
+		? trimmed
+		: undefined;
 }
 
 export function externalUrlOf(source: ArtifactSource): string | undefined {
-	if (source.kind === "code-ref") {
-		return safeHttpUrl(source.url);
-	}
-	if (source.kind === "link") {
-		return safeHttpUrl(source.url);
-	}
-	return undefined;
+	return source.kind === "code-ref" || source.kind === "link"
+		? safeHttpUrl(source.url)
+		: undefined;
 }
 
 export function hostOfUrl(raw: string): string {
-	try {
-		return new URL(raw).host;
-	} catch {
-		return raw;
-	}
+	return URL.parse(raw)?.host ?? raw;
 }
 
 export function formatDiffStat(
@@ -144,7 +144,7 @@ export function artifactMetaLine(source: ArtifactSource): string {
 		case "file":
 			return formatBytes(source.bytes);
 		case "code-ref": {
-			const parts: string[] = [
+			const parts = [
 				source.prNumber !== undefined
 					? `${source.repo} #${source.prNumber}`
 					: source.repo,
@@ -161,7 +161,7 @@ export function artifactMetaLine(source: ArtifactSource): string {
 		case "check":
 			return `${source.status === "passed" ? "通过" : "失败"} · ${source.command}`;
 		case "link":
-			return `${linkCategoryLabel(source.category)} · ${hostOfUrl(source.url)}`;
+			return `${categoryLabels[source.category]} · ${hostOfUrl(source.url)}`;
 		case "decision":
 			return "决策结论";
 		default: {
@@ -219,160 +219,137 @@ function slugSegment(raw: string, fallback: string): string {
 }
 
 function guessLinkCategory(host: string, pathname: string): LinkCategory {
-	const lowerHost = host.toLowerCase();
-	const lowerPath = pathname.toLowerCase();
+	const h = host.toLowerCase();
+	const p = pathname.toLowerCase();
 	if (
-		(lowerHost === "github.com" && /\/issues\/\d+/.test(lowerPath)) ||
-		lowerHost.includes("linear.app") ||
-		lowerHost.includes("jira")
+		(h === "github.com" && /\/issues\/\d+/.test(p)) ||
+		h.includes("linear.app") ||
+		h.includes("jira")
 	) {
 		return "issue";
 	}
-	if (lowerHost === "github.com" && lowerPath.includes("/releases")) {
+	if (h === "github.com" && p.includes("/releases")) {
 		return "release";
 	}
-	if (lowerHost.includes("figma.com")) {
+	if (h.includes("figma.com")) {
 		return "design";
 	}
 	if (
-		lowerHost.startsWith("docs.") ||
-		lowerHost.includes("notion.so") ||
-		lowerHost.includes("notion.site") ||
-		lowerHost.includes("confluence")
+		h.startsWith("docs.") ||
+		h.includes("notion.so") ||
+		h.includes("notion.site") ||
+		h.includes("confluence")
 	) {
 		return "doc";
 	}
 	if (
-		lowerHost.includes("vercel.app") ||
-		lowerHost.includes("netlify.app") ||
-		lowerHost.startsWith("staging.") ||
-		lowerHost.startsWith("preview.")
+		h.includes("vercel.app") ||
+		h.includes("netlify.app") ||
+		h.startsWith("staging.") ||
+		h.startsWith("preview.")
 	) {
 		return "deploy";
 	}
 	return "other";
 }
 
-function parseHttpUrl(
-	raw: string,
-): { readonly url: string; readonly parsed: URL } | undefined {
-	const url = safeHttpUrl(raw);
-	if (url === undefined) {
-		return undefined;
-	}
-	const parsed = URL.parse(url);
-	return parsed === null ? undefined : { url, parsed };
+function detectedPr(
+	provider: CodeProvider,
+	repo: string,
+	num: number,
+	url: string,
+	prefix: "pr" | "mr",
+): DetectedCodeRef {
+	const ref = `${prefix}-${num}`;
+	return {
+		kind: "code-ref",
+		provider,
+		repo,
+		ref,
+		prNumber: num,
+		url,
+		suggestedName: cleanArtifactName(
+			`${prefix === "pr" ? "PR #" : "MR !"}${num} · ${repo}`,
+		),
+		suggestedLineageKey: cleanArtifactName(`code/${ref}`),
+	};
+}
+
+function detectedCommit(
+	provider: CodeProvider,
+	repo: string,
+	sha: string,
+	url: string,
+): DetectedCodeRef {
+	const shortSha = sha.slice(0, 7);
+	return {
+		kind: "code-ref",
+		provider,
+		repo,
+		ref: shortSha,
+		commitSha: sha,
+		url,
+		suggestedName: cleanArtifactName(`Commit ${shortSha} · ${repo}`),
+		suggestedLineageKey: cleanArtifactName(`code/${shortSha}`),
+	};
 }
 
 export function detectDeliverableFromUrl(
 	raw: string,
 ): DetectedDeliverable | undefined {
-	const valid = parseHttpUrl(raw);
-	if (valid === undefined) {
+	const url = safeHttpUrl(raw);
+	const parsed = url === undefined ? null : URL.parse(url);
+	if (url === undefined || parsed === null) {
 		return undefined;
 	}
-	const { url, parsed } = valid;
 	const host = parsed.hostname.toLowerCase();
 	const path = parsed.pathname.replace(/\/+$/, "");
 
 	if (host === "github.com" || host === "www.github.com") {
-		const prMatch = path.match(/^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/.*)?$/);
-		if (prMatch !== null) {
-			const owner = prMatch[1] ?? "";
-			const repoName = prMatch[2] ?? "";
-			const num = Number(prMatch[3]);
-			if (owner !== "" && repoName !== "" && Number.isInteger(num) && num > 0) {
-				const repo = `${owner}/${repoName}`;
-				return {
-					kind: "code-ref",
-					provider: "github",
-					repo,
-					ref: `pr-${num}`,
-					prNumber: num,
-					url,
-					suggestedName: cleanArtifactName(`PR #${num} · ${repo}`),
-					suggestedLineageKey: cleanArtifactName(`code/pr-${num}`),
-				};
-			}
+		const pr = path.match(/^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/.*)?$/);
+		const prNum = Number(pr?.[3]);
+		if (pr?.[1] && pr[2] && Number.isInteger(prNum) && prNum > 0) {
+			return detectedPr("github", `${pr[1]}/${pr[2]}`, prNum, url, "pr");
 		}
-		const commitMatch = path.match(
+		const commit = path.match(
 			/^\/([^/]+)\/([^/]+)\/commit\/([0-9a-f]{7,40})(?:\/.*)?$/i,
 		);
-		if (commitMatch !== null) {
-			const owner = commitMatch[1] ?? "";
-			const repoName = commitMatch[2] ?? "";
-			const sha = (commitMatch[3] ?? "").toLowerCase();
-			if (owner !== "" && repoName !== "" && sha.length >= 7) {
-				const repo = `${owner}/${repoName}`;
-				const shortSha = sha.slice(0, 7);
-				return {
-					kind: "code-ref",
-					provider: "github",
-					repo,
-					ref: shortSha,
-					commitSha: sha,
-					url,
-					suggestedName: cleanArtifactName(`Commit ${shortSha} · ${repo}`),
-					suggestedLineageKey: cleanArtifactName(`code/${shortSha}`),
-				};
-			}
+		if (commit?.[1] && commit[2] && commit[3]) {
+			return detectedCommit(
+				"github",
+				`${commit[1]}/${commit[2]}`,
+				commit[3].toLowerCase(),
+				url,
+			);
 		}
 	}
 
 	if (host === "gitlab.com" || host.endsWith(".gitlab.com")) {
-		const mrMatch = path.match(/^\/(.+?)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
-		if (mrMatch !== null) {
-			const repo = mrMatch[1] ?? "";
-			const num = Number(mrMatch[2]);
-			if (repo !== "" && Number.isInteger(num) && num > 0) {
-				return {
-					kind: "code-ref",
-					provider: "gitlab",
-					repo,
-					ref: `mr-${num}`,
-					prNumber: num,
-					url,
-					suggestedName: cleanArtifactName(`MR !${num} · ${repo}`),
-					suggestedLineageKey: cleanArtifactName(`code/mr-${num}`),
-				};
-			}
+		const mr = path.match(/^\/(.+?)\/-\/merge_requests\/(\d+)(?:\/.*)?$/);
+		const mrNum = Number(mr?.[2]);
+		if (mr?.[1] && Number.isInteger(mrNum) && mrNum > 0) {
+			return detectedPr("gitlab", mr[1], mrNum, url, "mr");
 		}
-		const commitMatch = path.match(
+		const commit = path.match(
 			/^\/(.+?)\/-\/commit\/([0-9a-f]{7,40})(?:\/.*)?$/i,
 		);
-		if (commitMatch !== null) {
-			const repo = commitMatch[1] ?? "";
-			const sha = (commitMatch[2] ?? "").toLowerCase();
-			if (repo !== "" && sha.length >= 7) {
-				const shortSha = sha.slice(0, 7);
-				return {
-					kind: "code-ref",
-					provider: "gitlab",
-					repo,
-					ref: shortSha,
-					commitSha: sha,
-					url,
-					suggestedName: cleanArtifactName(`Commit ${shortSha} · ${repo}`),
-					suggestedLineageKey: cleanArtifactName(`code/${shortSha}`),
-				};
-			}
+		if (commit?.[1] && commit[2]) {
+			return detectedCommit("gitlab", commit[1], commit[2].toLowerCase(), url);
 		}
 	}
 
-	const category = guessLinkCategory(host, path);
 	const tail = path
 		.split("/")
 		.filter((segment) => segment !== "")
 		.at(-1);
-	const nameBase =
-		tail !== undefined && tail !== "" ? `${host} · ${tail}` : host;
-	const slug = slugSegment(tail ?? host, "item");
 	return {
 		kind: "link",
 		url,
-		category,
-		suggestedName: cleanArtifactName(nameBase),
-		suggestedLineageKey: cleanArtifactName(`link/${slug}`),
+		category: guessLinkCategory(host, path),
+		suggestedName: cleanArtifactName(tail ? `${host} · ${tail}` : host),
+		suggestedLineageKey: cleanArtifactName(
+			`link/${slugSegment(tail ?? host, "item")}`,
+		),
 	};
 }
 
