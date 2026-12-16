@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AgentConfig, EventBody, handleFromName } from "./events.ts";
-import { newId } from "./ids.ts";
+import {
+	AgentConfig,
+	EditionSnapshot,
+	EventBody,
+	handleFromName,
+} from "./events.ts";
+import { EditionId, idPrefix, newId } from "./ids.ts";
 import {
 	antigravityNotInstalled,
 	MachineJob,
@@ -16,7 +21,17 @@ import {
 	loosensAccess,
 	runPermissions,
 } from "./permissions.ts";
-import { AddAgentRequest, MachinePrograms } from "./web-api.ts";
+import {
+	AddAgentRequest,
+	CreateDeliverableRequest,
+	Delivery,
+	EditionResponse,
+	FinalizeEditionRequest,
+	MachinePrograms,
+	paths,
+	ReopenDeliveryRequest,
+	RequestReviewRequest,
+} from "./web-api.ts";
 
 test("derives a handle from a display name", () => {
 	assert.equal(handleFromName("Claude"), "claude");
@@ -338,4 +353,113 @@ test("an old programs report without antigravity still parses", () => {
 	assert.equal(page.antigravity.installed, false);
 	assert.equal(page.antigravity.problem, "missing");
 	assert.equal(page.antigravity.hint, antigravityNotInstalled().hint);
+});
+
+test("EditionId, EditionSnapshot, edition events, and web-api routes validate cleanly", () => {
+	const editionId = newId.edition();
+	assert.ok(editionId.startsWith(`${idPrefix.edition}_`));
+	assert.equal(EditionId.safeParse(editionId).success, true);
+	assert.equal(EditionId.safeParse(newId.artifact()).success, false);
+
+	const memberId = newId.member();
+	const deliveryId = newId.delivery();
+	const art1 = newId.artifact();
+
+	const snapshot = EditionSnapshot.parse({
+		id: editionId,
+		number: 1,
+		summary: "  Zero-file signoff  ",
+		artifactIds: [],
+		basedOnEditionId: null,
+	});
+	assert.equal(snapshot.summary, "Zero-file signoff");
+	assert.deepEqual(snapshot.artifactIds, []);
+
+	const reviewReq = EventBody.parse({
+		kind: "delivery.review_requested",
+		requestedBy: memberId,
+		summary: "Ready to review",
+	});
+	assert.equal(reviewReq.kind, "delivery.review_requested");
+
+	const finalized = EventBody.parse({
+		kind: "edition.finalized",
+		edition: snapshot,
+		finalizedBy: memberId,
+		strategy: "manual",
+	});
+	assert.equal(finalized.kind, "edition.finalized");
+
+	const reopened = EventBody.parse({
+		kind: "delivery.reopened",
+		reopenedBy: memberId,
+		fromEditionId: editionId,
+		reason: "Follow-up fix",
+	});
+	assert.equal(reopened.kind, "delivery.reopened");
+
+	const delivery = Delivery.parse({
+		id: deliveryId,
+		title: "Ship v3.1",
+		brief: "",
+		ownerId: memberId,
+		createdAt: "2026-12-16T08:00:00.000Z",
+		reviewStatus: "final",
+		latestEditionNumber: 2,
+	});
+	assert.equal(delivery.latestEditionNumber, 2);
+
+	const createDeliverable = CreateDeliverableRequest.parse({
+		name: "Staging URL",
+		source: {
+			kind: "link",
+			url: "https://staging.pupa.example",
+			category: "deploy",
+		},
+	});
+	assert.equal(createDeliverable.lineageKey, undefined);
+
+	const reqReview = RequestReviewRequest.parse({ summary: "Check PR" });
+	assert.equal(reqReview.summary, "Check PR");
+
+	const finalizeReq = FinalizeEditionRequest.parse({
+		summary: "Edition 1",
+		artifactIds: [art1],
+		expectedEditionNumber: 0,
+		expectedLatestArtifactIds: [art1],
+	});
+	assert.equal(finalizeReq.expectedEditionNumber, 0);
+
+	const editionReply = EditionResponse.parse({
+		edition: {
+			...snapshot,
+			finalizedBy: memberId,
+			finalizedAt: "2026-12-16T08:05:00.000Z",
+			seq: 4,
+		},
+	});
+	assert.equal(editionReply.edition.id, editionId);
+
+	const reopenReq = ReopenDeliveryRequest.parse({
+		fromEditionId: editionId,
+		reason: "Add regression test",
+	});
+	assert.equal(reopenReq.fromEditionId, editionId);
+
+	assert.equal(
+		paths.createDeliverable(deliveryId),
+		`/api/deliveries/${deliveryId}/deliverables`,
+	);
+	assert.equal(
+		paths.requestReview(deliveryId),
+		`/api/deliveries/${deliveryId}/review-request`,
+	);
+	assert.equal(
+		paths.finalizeEdition(deliveryId),
+		`/api/deliveries/${deliveryId}/editions`,
+	);
+	assert.equal(
+		paths.reopenDelivery(deliveryId),
+		`/api/deliveries/${deliveryId}/reopen`,
+	);
 });

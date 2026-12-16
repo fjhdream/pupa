@@ -292,6 +292,114 @@ try {
 		acceptRequest,
 	);
 
+	const codeDeliverableRequest = {
+		lineageKey: "code/pr-418",
+		name: "PR #418",
+		source: {
+			kind: "code-ref" as const,
+			provider: "github" as const,
+			repo: "org/pupa",
+			ref: "feat/delivery-editions",
+			commitSha: "8f3a1c2",
+			prNumber: 418,
+			url: "https://github.com/org/pupa/pull/418",
+			diffStat: { files: 11, additions: 342, deletions: 89 },
+		},
+		summary: "补齐显式版次定稿与多形态交付物",
+	};
+	const codeDeliverable = webApi.createDeliverable.reply.parse(
+		await json(
+			await recorded(
+				"createDeliverable",
+				ana.post(paths.createDeliverable(delivery.id), codeDeliverableRequest),
+				codeDeliverableRequest,
+			),
+		),
+	);
+	const checkDeliverableRequest = {
+		lineageKey: "check/server-tests",
+		name: "Server tests",
+		source: {
+			kind: "check" as const,
+			command: "pnpm test:server",
+			status: "passed" as const,
+			summary: "All tests passed",
+		},
+	};
+	const checkDeliverable = webApi.createDeliverable.reply.parse(
+		await json(
+			await recorded(
+				"createDeliverable",
+				ana.post(paths.createDeliverable(delivery.id), checkDeliverableRequest),
+				checkDeliverableRequest,
+			),
+		),
+	);
+	const linkDeliverableRequest = {
+		lineageKey: "link/staging",
+		name: "Staging preview",
+		source: {
+			kind: "link" as const,
+			url: "https://staging.example.com/beta",
+			category: "deploy" as const,
+		},
+	};
+	await recorded(
+		"createDeliverable",
+		ana.post(paths.createDeliverable(delivery.id), linkDeliverableRequest),
+		linkDeliverableRequest,
+	);
+	const decisionDeliverableRequest = {
+		lineageKey: "decision/release-window",
+		name: "Release window",
+		source: {
+			kind: "decision" as const,
+			statement: "周五中午前面向内部 20 人开启内测。",
+		},
+	};
+	await recorded(
+		"createDeliverable",
+		ana.post(paths.createDeliverable(delivery.id), decisionDeliverableRequest),
+		decisionDeliverableRequest,
+	);
+
+	const reviewReq = { summary: "请核对首版交付印本" };
+	await recorded(
+		"requestReview",
+		ana.post(paths.requestReview(delivery.id), reviewReq),
+		reviewReq,
+	);
+
+	const finalizeReq = {
+		summary: "内测首版正式定稿",
+		artifactIds: [
+			uploadedArtifact.artifact.id,
+			codeDeliverable.artifact.id,
+			checkDeliverable.artifact.id,
+		],
+		expectedEditionNumber: 0,
+	};
+	const finalized = webApi.finalizeEdition.reply.parse(
+		await json(
+			await recorded(
+				"finalizeEdition",
+				ana.post(paths.finalizeEdition(delivery.id), finalizeReq),
+				finalizeReq,
+			),
+		),
+	);
+	await recorded("deliveries", ana.get(paths.deliveries));
+
+	const reopenReq = {
+		fromEditionId: finalized.edition.id,
+		reason: "根据内测反馈准备第 2 版修订",
+	};
+	await recorded(
+		"reopenDelivery",
+		ana.post(paths.reopenDelivery(delivery.id), reopenReq),
+		reopenReq,
+	);
+
 	const policyRequest = { syncMode: "manual" as const };
 	await recorded(
 		"updateWorkspacePolicy",
@@ -525,7 +633,10 @@ try {
 			) &&
 			events.some((event) => event.kind === "artifact.published") &&
 			events.some((event) => event.kind === "artifact.accepted") &&
-			events.some((event) => event.kind === "workspace.updated"),
+			events.some((event) => event.kind === "workspace.updated") &&
+			events.some((event) => event.kind === "delivery.review_requested") &&
+			events.some((event) => event.kind === "edition.finalized") &&
+			events.some((event) => event.kind === "delivery.reopened"),
 	);
 
 	const deliveryId = lived[0]?.deliveryId ?? delivery.id;
@@ -573,6 +684,11 @@ try {
 		event.kind === "run.progress" ? [event.step] : [],
 	);
 	const runId = newId.run();
+	const uploadedSource = uploadedArtifact.artifact.source;
+	assert.equal(uploadedSource.kind, "file");
+	if (uploadedSource.kind !== "file") {
+		throw new Error("Expected uploaded artifact to have a file source.");
+	}
 	const machineSamples = {
 		requests: {
 			heartbeat: [
@@ -671,9 +787,9 @@ try {
 								lineageKey: uploadedArtifact.artifact.lineageKey,
 								name: uploadedArtifact.artifact.name,
 								version: uploadedArtifact.artifact.version,
-								mediaType: uploadedArtifact.artifact.source.mediaType,
-								bytes: uploadedArtifact.artifact.source.bytes,
-								sha256: uploadedArtifact.artifact.source.sha256,
+								mediaType: uploadedSource.mediaType,
+								bytes: uploadedSource.bytes,
+								sha256: uploadedSource.sha256,
 							},
 						],
 					},

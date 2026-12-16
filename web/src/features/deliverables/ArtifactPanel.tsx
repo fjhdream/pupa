@@ -5,29 +5,46 @@ import type {
 	RoomArtifactRecord,
 	RoomState,
 } from "@pupa/contract/room.ts";
-import { artifactLimits } from "@pupa/contract/workspaces.ts";
+import {
+	type ArtifactSource,
+	artifactLimits,
+} from "@pupa/contract/workspaces.ts";
 import { type ChangeEvent, useId, useRef, useState } from "react";
 import { api, errorText } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
-import { formatBytes } from "../../format.ts";
 import {
+	AlertIcon,
 	ApproveIcon,
+	BracketsIcon,
+	CheckIcon,
+	DecisionIcon,
 	DocumentIcon,
 	DownloadIcon,
+	ExternalLinkIcon,
+	LinkIcon,
+	PlusIcon,
 	ProofreadIcon,
 	Spinner,
 	UploadIcon,
 } from "../../icons.tsx";
+import { Time } from "../../Time.tsx";
 import { proofFormat } from "./artifact-proof.ts";
-import { Time } from "./MessageRow.tsx";
+import {
+	artifactMetaLine,
+	artifactSecondaryExcerpt,
+	deliverableKindLabel,
+	externalUrlOf,
+	memberDisplayName,
+} from "./deliverables.ts";
+import { RegisterDeliverableDialog } from "./RegisterDeliverableDialog.tsx";
 
-const acceptedTitle = (
+function acceptedTitle(
 	accepted: AcceptedArtifact,
 	memberById: ReadonlyMap<MemberId, Member>,
-) => {
+) {
 	const who = memberById.get(accepted.acceptedBy)?.displayName;
 	return who === undefined ? "已采纳为终稿" : `${who} 已采纳为终稿`;
-};
+}
 
 interface ArtifactProps {
 	artifact: RoomArtifactRecord;
@@ -35,6 +52,62 @@ interface ArtifactProps {
 	accepted: AcceptedArtifact | undefined;
 	selected?: boolean;
 	onPreview: (artifact: RoomArtifactRecord) => void;
+}
+
+export function DeliverableKindBadge({ source }: { source: ArtifactSource }) {
+	return (
+		<span
+			className={
+				source.kind === "check" && source.status === "failed"
+					? "badge badge-kind badge-kind-failed"
+					: "badge badge-kind"
+			}
+		>
+			{deliverableKindLabel(source.kind)}
+		</span>
+	);
+}
+
+export function ArtifactKindIcon({ source }: { source: ArtifactSource }) {
+	switch (source.kind) {
+		case "file":
+			return <DocumentIcon />;
+		case "code-ref":
+			return <BracketsIcon />;
+		case "check":
+			return source.status === "passed" ? <CheckIcon /> : <AlertIcon />;
+		case "link":
+			return <LinkIcon />;
+		case "decision":
+			return <DecisionIcon />;
+		default: {
+			const exhaustive: never = source;
+			return exhaustive;
+		}
+	}
+}
+
+export function ExternalOpen({
+	url,
+	name,
+	compact = true,
+}: {
+	url: string;
+	name: string;
+	compact?: boolean;
+}) {
+	return (
+		<a
+			className={compact ? "button button-small" : "button"}
+			href={url}
+			target="_blank"
+			rel="noopener noreferrer"
+			aria-label={`打开 ${name}`}
+		>
+			<ExternalLinkIcon />
+			打开链接
+		</a>
+	);
 }
 
 function ArtifactLink({
@@ -45,7 +118,10 @@ function ArtifactLink({
 	onPreview,
 }: ArtifactProps) {
 	const metaId = useId();
-	const creator = memberById.get(artifact.createdBy);
+	const excerpt = artifactSecondaryExcerpt(artifact.source, artifact.summary);
+	const metaText = artifactMetaLine(artifact.source);
+	const metaTitle =
+		artifact.source.kind === "file" ? artifact.source.mediaType : undefined;
 	return (
 		<button
 			type="button"
@@ -56,10 +132,17 @@ function ArtifactLink({
 			aria-describedby={metaId}
 			onClick={() => onPreview(artifact)}
 		>
-			<ProofreadIcon />
+			{artifact.source.kind === "file" ? (
+				<ProofreadIcon />
+			) : (
+				<ArtifactKindIcon source={artifact.source} />
+			)}
 			<span className="artifact-identity">
 				<span className="artifact-title">
 					<strong>{artifact.name}</strong>
+					{artifact.source.kind !== "file" && (
+						<DeliverableKindBadge source={artifact.source} />
+					)}
 					<span className="artifact-version">v{artifact.version}</span>
 					{accepted?.artifactId === artifact.id && (
 						<span
@@ -71,20 +154,16 @@ function ArtifactLink({
 					)}
 				</span>
 				<span className="artifact-meta" id={metaId}>
-					<span>{creator?.displayName ?? "未知成员"} 发布</span>
+					<span>{memberDisplayName(memberById, artifact.createdBy)} 发布</span>
 					<Time at={artifact.publishedAt} />
-					<span title={artifact.source.mediaType}>
-						{formatBytes(artifact.source.bytes)}
-					</span>
+					<span title={metaTitle}>{metaText}</span>
 					{accepted?.artifactId === artifact.id && (
 						<span className="sr-only">
 							{acceptedTitle(accepted, memberById)}
 						</span>
 					)}
 				</span>
-				{artifact.summary && (
-					<span className="artifact-summary">{artifact.summary}</span>
-				)}
+				{excerpt && <span className="artifact-summary">{excerpt}</span>}
 			</span>
 		</button>
 	);
@@ -112,20 +191,29 @@ export function Download({
 	);
 }
 
-export const ArtifactTimelineCard = ({
+export function ArtifactTimelineCard({
 	deliveryId,
 	...props
-}: ArtifactProps & { deliveryId: DeliveryId }) => (
-	<article
-		className="artifact-event"
-		aria-label={`产物 ${props.artifact.name}`}
-	>
-		<ArtifactLink {...props} />
-		<Download deliveryId={deliveryId} artifact={props.artifact} />
-	</article>
-);
+}: ArtifactProps & { deliveryId: DeliveryId }) {
+	const externalUrl = externalUrlOf(props.artifact.source);
+	return (
+		<article
+			className="artifact-event"
+			aria-label={`产物 ${props.artifact.name}`}
+		>
+			<ArtifactLink {...props} />
+			{props.artifact.source.kind === "file" ? (
+				<Download deliveryId={deliveryId} artifact={props.artifact} />
+			) : (
+				externalUrl !== undefined && (
+					<ExternalOpen url={externalUrl} name={props.artifact.name} />
+				)
+			)}
+		</article>
+	);
+}
 
-export const CurrentFinal = ({
+export function CurrentFinal({
 	artifact,
 	onPreview,
 	latest,
@@ -133,18 +221,20 @@ export const CurrentFinal = ({
 	artifact: RoomArtifactRecord;
 	onPreview: (artifact: RoomArtifactRecord) => void;
 	latest?: boolean;
-}) => (
-	<button
-		type="button"
-		className="link-button proof-current"
-		onClick={() => onPreview(artifact)}
-	>
-		查看当前终稿 v{artifact.version}
-		{latest && "（最新）"}
-	</button>
-);
+}) {
+	return (
+		<button
+			type="button"
+			className="link-button proof-current"
+			onClick={() => onPreview(artifact)}
+		>
+			查看当前终稿 v{artifact.version}
+			{latest && "（最新）"}
+		</button>
+	);
+}
 
-export const AcceptButton = ({
+export function AcceptButton({
 	artifact,
 	latest = artifact,
 	unavailable,
@@ -165,7 +255,7 @@ export const AcceptButton = ({
 		artifactId: ArtifactId,
 		expectedAcceptedArtifactId: ArtifactId | null,
 	) => void;
-}) => {
+}) {
 	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
 	const current = accepted && state.artifacts.get(accepted.artifactId);
 	const older = latest.id !== artifact.id;
@@ -241,9 +331,9 @@ export const AcceptButton = ({
 				)}
 		</>
 	);
-};
+}
 
-export const ArtifactPanel = ({
+export function ArtifactPanel({
 	artifacts,
 	unavailable,
 	open,
@@ -263,12 +353,13 @@ export const ArtifactPanel = ({
 	open: boolean;
 	setOpen: (value: boolean) => void;
 	onPreview: (artifact: RoomArtifactRecord) => void;
-}) => {
+}) {
 	const panelId = useId();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const [summary, setSummary] = useState("");
 	const [uploading, setUploading] = useState(false);
+	const [registerOpen, setRegisterOpen] = useState(false);
 	const returnTo = useRef<ArtifactId | null>(null);
 	function focusAccepted(row: HTMLLIElement | null, id: ArtifactId) {
 		if (!row || returnTo.current !== id) return;
@@ -293,12 +384,12 @@ export const ArtifactPanel = ({
 				? `${artifacts.length} 份产物 · ${acceptedCount} 份已采纳`
 				: `${artifacts.length} 份产物`;
 
-	const triggerUpload = () => {
+	function triggerUpload() {
 		if (uploading) return;
 		fileInputRef.current?.click();
-	};
+	}
 
-	const onFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+	async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
 		const file = event.target.files?.[0];
 		event.target.value = "";
 		if (file === undefined) return;
@@ -317,12 +408,12 @@ export const ArtifactPanel = ({
 			return;
 		}
 		setSummary("");
-	};
+	}
 
-	const accept = async (
+	async function accept(
 		artifactId: ArtifactId,
 		expectedAcceptedArtifactId: ArtifactId | null,
-	) => {
+	) {
 		returnTo.current = artifactId;
 		setAcceptingId(artifactId);
 		setError(null);
@@ -334,7 +425,7 @@ export const ArtifactPanel = ({
 			returnTo.current = null;
 			setError(errorText(result.error));
 		}
-	};
+	}
 
 	return (
 		<section
@@ -390,7 +481,24 @@ export const ArtifactPanel = ({
 							{uploading ? <Spinner /> : <UploadIcon />}
 							{uploading ? "上传中…" : "上传文件"}
 						</button>
+						{canAccept && (
+							<button
+								type="button"
+								className="button button-small"
+								disabled={uploading}
+								onClick={() => setRegisterOpen(true)}
+							>
+								<PlusIcon />
+								登记交付物
+							</button>
+						)}
 					</div>
+					{registerOpen && (
+						<RegisterDeliverableDialog
+							deliveryId={deliveryId}
+							onClose={() => setRegisterOpen(false)}
+						/>
+					)}
 					{error !== null && (
 						<p className="field-error" role="alert">
 							{error}
@@ -411,11 +519,11 @@ export const ArtifactPanel = ({
 										: undefined;
 								const accepting = acceptingId === artifact.id;
 								const { name, source } = artifact;
-								const format = proofFormat(
-									name,
-									source.mediaType,
-									source.bytes,
-								);
+								const fileFormat =
+									source.kind === "file"
+										? proofFormat(name, source.mediaType, source.bytes)
+										: null;
+								const externalUrl = externalUrlOf(source);
 								return (
 									<li
 										key={artifact.id}
@@ -439,19 +547,34 @@ export const ArtifactPanel = ({
 											/>
 										)}
 										<div className="artifact-actions">
-											<Download deliveryId={deliveryId} artifact={artifact} />
-											{!isAccepted && canAccept && (
-												<AcceptButton
-													className="button button-small"
-													artifact={artifact}
-													state={state}
-													unavailable={
-														unavailable.has(artifact.id) || "message" in format
-													}
-													pending={accepting}
-													disabled={acceptingId !== null}
-													onAccept={accept}
-												/>
+											{source.kind === "file" ? (
+												<>
+													<Download
+														deliveryId={deliveryId}
+														artifact={artifact}
+													/>
+													{!isAccepted && canAccept && (
+														<AcceptButton
+															className="button button-small"
+															artifact={artifact}
+															state={state}
+															unavailable={
+																unavailable.has(artifact.id) ||
+																(fileFormat !== null && "message" in fileFormat)
+															}
+															pending={accepting}
+															disabled={acceptingId !== null}
+															onAccept={accept}
+														/>
+													)}
+												</>
+											) : (
+												externalUrl !== undefined && (
+													<ExternalOpen
+														url={externalUrl}
+														name={artifact.name}
+													/>
+												)
 											)}
 										</div>
 									</li>
@@ -463,4 +586,4 @@ export const ArtifactPanel = ({
 			)}
 		</section>
 	);
-};
+}

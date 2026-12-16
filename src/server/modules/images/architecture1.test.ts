@@ -170,6 +170,7 @@ test("content-addressed dedup, zero-copy promote (3.A), and re-citation (1.A)", 
 	const art1 = UploadedArtifact.parse(await json(p1)).artifact;
 	assert.equal(art1.name, "spec.pdf");
 	assert.equal(art1.version, 1);
+	if (art1.source.kind !== "file") assert.fail("expected file artifact");
 	assert.equal(art1.source.sha256, sha);
 	assert.equal(art1.source.bytes, pdfBytes.byteLength);
 
@@ -186,6 +187,7 @@ test("content-addressed dedup, zero-copy promote (3.A), and re-citation (1.A)", 
 	assert.equal(p2.status, 201);
 	const art2 = UploadedArtifact.parse(await json(p2)).artifact;
 	assert.equal(art2.version, 2);
+	if (art2.source.kind !== "file") assert.fail("expected file artifact");
 	assert.equal(art2.source.sha256, sha);
 
 	// Re-citing img1 via reusedImages (1.A) works without re-upload; single-use images still returns 409

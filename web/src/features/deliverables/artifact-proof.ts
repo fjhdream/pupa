@@ -115,8 +115,9 @@ export function proofFormat(name: string, mediaType: string, bytes: number) {
 		mime !== "text/csv" &&
 		mime !== "application/json" &&
 		!/\.(txt|csv|json|log)$/i.test(name)
-	)
+	) {
 		return unsupported;
+	}
 	if (bytes === 0) return { message: "文件为空。" };
 
 	return { markdown };

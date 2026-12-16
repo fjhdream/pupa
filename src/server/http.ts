@@ -6,6 +6,7 @@ import {
 	type ApiError,
 	type ApiErrorCode,
 	staleAcceptanceMessage,
+	staleEditionMessage,
 } from "../../packages/contract/src/errors.ts";
 import type { AnyRoute } from "../../packages/contract/src/route.ts";
 import {
@@ -267,6 +268,17 @@ export const refuse = (c: Context, rejection: Rejection) => {
 			return notFound(c);
 		case "stale_acceptance":
 			return fail(c, 409, "stale_acceptance", staleAcceptanceMessage);
+		case "stale_edition":
+			return fail(c, 409, "stale_edition", staleEditionMessage);
+		case "already_final":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"This delivery is already finalized.",
+			);
+		case "invalid_edition_artifacts":
+			return fail(c, 400, "invalid_request", rejection.reason);
 		case "acceptance_forbidden":
 			return fail(
 				c,

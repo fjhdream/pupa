@@ -72,11 +72,21 @@ const summarize = (event: TimelineEvent): string => {
 		case "context.patched":
 			return `${event.patches.length} field patch(es)`;
 		case "artifact.published":
-			return `${event.artifact.name} v${event.artifact.version} (${event.artifact.source.bytes} B)`;
+			return `${event.artifact.name} v${event.artifact.version} (${
+				event.artifact.source.kind === "file"
+					? `${event.artifact.source.bytes} B`
+					: event.artifact.source.kind
+			})`;
 		case "artifact.accepted":
 			return `${event.lineageKey} (${event.strategy})`;
 		case "workspace.updated":
 			return `${event.workspaceId} sync=${event.syncMode}${event.remoteRevision === undefined ? "" : ` rev=${event.remoteRevision}`}`;
+		case "delivery.review_requested":
+			return `review requested by @${handles.get(event.requestedBy)}${event.summary === undefined ? "" : `: ${JSON.stringify(event.summary)}`}`;
+		case "edition.finalized":
+			return `edition #${event.edition.number} (${event.edition.artifactIds.length} artifact(s)) by @${handles.get(event.finalizedBy)}`;
+		case "delivery.reopened":
+			return `reopened from ${event.fromEditionId} by @${handles.get(event.reopenedBy)}${event.reason === undefined ? "" : `: ${JSON.stringify(event.reason)}`}`;
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;

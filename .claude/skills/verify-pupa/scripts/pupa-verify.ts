@@ -656,6 +656,12 @@ const summarize = (event: TimelineEvent) => {
 			return `${event.artifactId} ${event.lineageKey} (${event.strategy})`;
 		case "workspace.updated":
 			return `${event.workspaceId} ${event.syncMode}`;
+		case "delivery.review_requested":
+			return `review requested by ${event.requestedBy}${event.summary === undefined ? "" : ` ${JSON.stringify(event.summary)}`}`;
+		case "edition.finalized":
+			return `${event.edition.id} #${event.edition.number} (${event.edition.artifactIds.length}) by ${event.finalizedBy}`;
+		case "delivery.reopened":
+			return `reopened from ${event.fromEditionId} by ${event.reopenedBy}${event.reason === undefined ? "" : ` ${JSON.stringify(event.reason)}`}`;
 		default: {
 			const _exhaustive: never = event;
 			return _exhaustive;

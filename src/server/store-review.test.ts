@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Handle } from "../../packages/contract/src/events.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
+import { emptyRoom, reduceRoom } from "../../packages/contract/src/room.ts";
 import {
 	ArtifactName,
 	Sha256,
 } from "../../packages/contract/src/workspaces.ts";
+import { deserializeRoomState, serializeRoomState } from "./room-snapshot.ts";
 import { defaultOrgId } from "./store.ts";
 import { at, delivery, person, stores } from "./store-test-helpers.ts";
 
@@ -117,5 +119,188 @@ for (const { name, open } of stores) {
 			working,
 			final,
 		]);
+	});
+
+	test(`${name} projects edition lifecycle, non-file artifacts, snapshots, and backfillReadModels`, async (t) => {
+		const { store } = await open();
+		t.after(() => store.close());
+		const ana = person("ana", true);
+		await store.createInitialAdmin(ana, at(1));
+		const room = delivery("editions-room", at(2));
+		await store.insertDelivery(room);
+		const anaMemberId = room.ownerId;
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 1,
+				at: at(3),
+				kind: "member.joined",
+				member: {
+					id: anaMemberId,
+					kind: "human",
+					userId: ana.user.id,
+					handle: Handle.parse("ana"),
+					displayName: "Ana",
+					role: "owner",
+				},
+			},
+		]);
+
+		async function listed() {
+			return (await store.deliveriesForUser(ana.user.id)).find(
+				(item) => item.id === room.id,
+			);
+		}
+		assert.equal((await listed())?.reviewStatus, "working");
+		assert.equal((await listed())?.latestEditionNumber, undefined);
+
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 2,
+				at: at(4),
+				kind: "delivery.review_requested",
+				requestedBy: anaMemberId,
+				summary: "Ready for sign-off",
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "review");
+
+		const edition1Id = newId.edition();
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 3,
+				at: at(5),
+				kind: "edition.finalized",
+				edition: {
+					id: edition1Id,
+					number: 1,
+					summary: "First edition",
+					artifactIds: [],
+					basedOnEditionId: null,
+				},
+				finalizedBy: anaMemberId,
+				strategy: "manual",
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "final");
+		assert.equal((await listed())?.latestEditionNumber, 1);
+
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 4,
+				at: at(6),
+				kind: "message.posted",
+				message: {
+					id: newId.message(),
+					authorId: anaMemberId,
+					body: "Thanks everyone!",
+					mentions: [],
+				},
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "final");
+
+		const prArtifactId = newId.artifact();
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 5,
+				at: at(7),
+				kind: "artifact.published",
+				artifact: {
+					id: prArtifactId,
+					lineageKey: ArtifactName.parse("code/pr-99"),
+					name: ArtifactName.parse("PR #99"),
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "code-ref",
+						provider: "github",
+						repo: "org/pupa",
+						ref: "feat/editions",
+						prNumber: 99,
+						url: "https://github.com/org/pupa/pull/99",
+					},
+					createdBy: anaMemberId,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "review");
+		assert.equal((await listed())?.latestEditionNumber, 1);
+		const storedArtifact = await store.roomArtifact(room.id, prArtifactId);
+		assert.equal(storedArtifact?.source.kind, "code-ref");
+		assert.equal(storedArtifact?.objectKey, null);
+		assert.deepEqual(await store.latestRoomArtifacts(room.id), []);
+
+		const edition2Id = newId.edition();
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 6,
+				at: at(8),
+				kind: "edition.finalized",
+				edition: {
+					id: edition2Id,
+					number: 2,
+					summary: "Second edition with PR",
+					artifactIds: [prArtifactId],
+					basedOnEditionId: edition1Id,
+				},
+				finalizedBy: anaMemberId,
+				strategy: "manual",
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "final");
+		assert.equal((await listed())?.latestEditionNumber, 2);
+
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 7,
+				at: at(9),
+				kind: "artifact.accepted",
+				artifactId: prArtifactId,
+				lineageKey: ArtifactName.parse("code/pr-99"),
+				acceptedBy: anaMemberId,
+				strategy: "manual",
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "final");
+
+		await store.insertEvents([
+			{
+				deliveryId: room.id,
+				seq: 8,
+				at: at(10),
+				kind: "delivery.reopened",
+				reopenedBy: anaMemberId,
+				fromEditionId: edition2Id,
+				reason: "Need follow-up check",
+			},
+		]);
+		assert.equal((await listed())?.reviewStatus, "review");
+		assert.equal((await listed())?.latestEditionNumber, 2);
+
+		const allEvents = await store.eventsAfter(room.id, 0);
+		const reduced = allEvents.reduce(reduceRoom, emptyRoom);
+		const roundTripped = deserializeRoomState(serializeRoomState(reduced));
+		assert.deepEqual(roundTripped, reduced);
+
+		const legacyPayload = JSON.stringify({
+			version: 1,
+			lastSeq: 1,
+			members: reduced.members,
+			items: [reduced.items[0]],
+			runs: [],
+		});
+		const legacyState = deserializeRoomState(legacyPayload);
+		assert.equal(legacyState.editions.size, 0);
+		assert.deepEqual(legacyState.deliveryReview, { kind: "working" });
+		assert.equal(legacyState.hasEditionLifecycle, false);
 	});
 }

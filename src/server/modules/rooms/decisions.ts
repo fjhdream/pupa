@@ -60,9 +60,13 @@ import {
 	type SyncMode,
 	type WorkspaceBacking,
 } from "../../../../packages/contract/src/workspaces.ts";
-import { parseSyncDirective } from "../../../runtime/workspace.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
-import { agreementPatchesIn, readContextReply } from "./context-reply.ts";
+import { agreementPatchesIn } from "./context-reply.ts";
+import {
+	buildDeliverableRunEvents,
+	parseReplyControlFences,
+	resolveRepliedBody,
+} from "./deliverable-reply.ts";
 
 export type Rejection =
 	| { kind: "not_member" }
@@ -88,6 +92,9 @@ export type Rejection =
 	| { kind: "server_mount_forbidden" }
 	| { kind: "artifact_not_found" }
 	| { kind: "stale_acceptance" }
+	| { kind: "stale_edition" }
+	| { kind: "already_final" }
+	| { kind: "invalid_edition_artifacts"; reason: string }
 	| { kind: "workspace_not_found" }
 	| { kind: "acceptance_forbidden"; policy: AcceptancePolicy["kind"] };
 
@@ -702,30 +709,31 @@ export const finishRun = (
 		case "failed":
 			return [failed(run, end.failure)];
 		case "replied": {
-			const syncParsed = parseSyncDirective(end.reply);
-			const extracted = readContextReply(syncParsed.text);
-			const drifted = driftedFrom(seen, state.context, extracted.patches);
+			const controls = parseReplyControlFences(end.reply);
+			const drifted = driftedFrom(seen, state.context, controls.patches);
 			const applied =
-				drifted || extracted.patches.length === 0
+				drifted || controls.patches.length === 0
 					? null
-					: applyContext(state.context, extracted.patches);
+					: applyContext(state.context, controls.patches);
 			const accepted = drifted || applied?.ok === true;
 			const rejected = applied !== null && !applied.ok;
 			const changed = applied?.ok === true && applied.context !== state.context;
 			const patches = changed
-				? contextEvent(state, run.agentId, extracted.patches)
+				? contextEvent(state, run.agentId, controls.patches)
 				: [];
-			const stripped = extracted.patches.length > 0;
-			let body = (stripped ? extracted.body : syncParsed.text).trim();
-			if (body === "" && changed) body = "我更新了房间里的约定。";
-			if (drifted || rejected) {
-				const notice = "这次没有改约定。";
-				body = body === "" ? notice : `${body}\n\n${notice}`;
-			} else if (body === "" && accepted) {
-				body = "没有要改的约定。";
-			}
-			const visible = body;
-			if (visible === "") return [failed(run, { reason: "no-reply" })];
+			const deliverables = buildDeliverableRunEvents(
+				state,
+				run,
+				controls.deliverable,
+			);
+			const body = resolveRepliedBody({
+				body: controls.body,
+				contextChanged: changed,
+				contextAccepted: accepted,
+				contextRejectedOrDrifted: drifted || rejected,
+				deliverables,
+			});
+			if (body === "") return [failed(run, { reason: "no-reply" })];
 			const id = newId.message();
 			return [
 				{
@@ -733,11 +741,12 @@ export const finishRun = (
 					message: {
 						id,
 						authorId: run.agentId,
-						body: visible,
-						mentions: parseMentions(visible, state.members),
+						body,
+						mentions: parseMentions(body, state.members),
 					},
 				},
 				...patches,
+				...deliverables.events,
 				{
 					kind: "run.finished",
 					runId: run.id,

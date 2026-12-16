@@ -155,7 +155,8 @@ const copiedTables = [
 	},
 	{
 		name: "deliveries",
-		columns: "id, title, brief, owner_id, created_at, org_id, row_id",
+		columns:
+			"id, title, brief, owner_id, created_at, org_id, review_status, latest_edition_number, has_edition_lifecycle, row_id",
 		identity: true,
 	},
 	{
@@ -239,7 +240,13 @@ const copiedTables = [
 	{
 		name: "room_artifacts",
 		columns:
-			"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at",
+			"id, delivery_id, lineage_key, name, version, parent_artifact_id, source_kind, source_json, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at",
+		identity: false,
+	},
+	{
+		name: "delivery_editions",
+		columns:
+			"id, delivery_id, edition_number, summary, artifact_ids_json, finalized_by, based_on_edition_id, seq, finalized_at",
 		identity: false,
 	},
 ] as const;

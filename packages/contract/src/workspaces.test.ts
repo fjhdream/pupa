@@ -11,9 +11,14 @@ import {
 import {
 	AgentWorkspace,
 	ArtifactName,
+	ArtifactSource,
 	artifactNameFromHeader,
 	cleanArtifactName,
+	DeliverableDirective,
+	HttpUrl,
 	MountName,
+	NonFileArtifactSource,
+	RoomArtifact,
 	WorkspaceFileEntry,
 	WorkspaceSyncDirective,
 } from "./workspaces.ts";
@@ -228,4 +233,200 @@ test("workspace and room artifact events fold cleanly into RoomState", () => {
 		executable: true,
 	});
 	assert.equal(execEntry.executable, true);
+});
+
+test("ArtifactSource validates all 5 deliverable forms and rejects non-http(s) URLs", () => {
+	const fileSource = ArtifactSource.parse({
+		kind: "file",
+		mediaType: "text/markdown",
+		bytes: 128,
+		sha256: sha("e"),
+	});
+	assert.equal(fileSource.kind, "file");
+	assert.equal(NonFileArtifactSource.safeParse(fileSource).success, false);
+
+	const codeRef = ArtifactSource.parse({
+		kind: "code-ref",
+		provider: "github",
+		repo: "org/pupa",
+		ref: "fix/lease-epoch",
+		commitSha: "8f3a1c2",
+		prNumber: 418,
+		url: "  https://github.com/org/pupa/pull/418  ",
+		diffStat: { files: 11, additions: 342, deletions: 89 },
+		excerpt: "lease epoch CAS fencing",
+	});
+	assert.equal(codeRef.kind, "code-ref");
+	if (codeRef.kind === "code-ref") {
+		assert.equal(codeRef.url, "https://github.com/org/pupa/pull/418");
+	}
+	assert.equal(NonFileArtifactSource.safeParse(codeRef).success, true);
+
+	assert.equal(
+		ArtifactSource.safeParse({
+			kind: "code-ref",
+			provider: "git",
+			repo: "org/pupa",
+			ref: "main",
+			commitSha: "ZZZZZZZ",
+		}).success,
+		false,
+	);
+	assert.equal(
+		ArtifactSource.safeParse({
+			kind: "code-ref",
+			provider: "git",
+			repo: "org/pupa",
+			ref: "main",
+			commitSha: "123456",
+		}).success,
+		false,
+	);
+
+	const check = ArtifactSource.parse({
+		kind: "check",
+		command: "pnpm check:contract",
+		status: "passed",
+		summary: "All 42 contract tests passed",
+		excerpt: "ok 42",
+	});
+	assert.equal(check.kind, "check");
+	assert.equal(NonFileArtifactSource.safeParse(check).success, true);
+
+	const linkDefault = ArtifactSource.parse({
+		kind: "link",
+		url: "http://staging.example.com/preview",
+	});
+	assert.equal(linkDefault.kind, "link");
+	if (linkDefault.kind === "link") {
+		assert.equal(linkDefault.category, "other");
+	}
+
+	const linkDesign = ArtifactSource.parse({
+		kind: "link",
+		url: "https://www.figma.com/file/abc",
+		category: "design",
+	});
+	assert.equal(linkDesign.kind, "link");
+	if (linkDesign.kind === "link") {
+		assert.equal(linkDesign.category, "design");
+	}
+
+	const messageId = newId.message();
+	const decision = ArtifactSource.parse({
+		kind: "decision",
+		statement: "Keep SSE timeout at 30s and retry with exponential backoff",
+		sourceMessageId: messageId,
+	});
+	assert.equal(decision.kind, "decision");
+	if (decision.kind === "decision") {
+		assert.equal(decision.sourceMessageId, messageId);
+	}
+
+	for (const badUrl of [
+		"javascript:alert(1)",
+		"JAVASCRIPT:alert(1)",
+		"file:///etc/passwd",
+		"data:text/html,<script>alert(1)</script>",
+		"ftp://example.com/file.zip",
+		"http:not-a-slash-url",
+		`https://example.com/${"a".repeat(500)}`,
+	]) {
+		assert.equal(HttpUrl.safeParse(badUrl).success, false, badUrl);
+		assert.equal(
+			ArtifactSource.safeParse({ kind: "link", url: badUrl }).success,
+			false,
+			badUrl,
+		);
+		assert.equal(
+			ArtifactSource.safeParse({
+				kind: "code-ref",
+				provider: "github",
+				repo: "org/pupa",
+				ref: "main",
+				url: badUrl,
+			}).success,
+			false,
+			badUrl,
+		);
+	}
+
+	const artifact = RoomArtifact.parse({
+		id: newId.artifact(),
+		lineageKey: "code/pr-418",
+		name: "PR #418",
+		version: 1,
+		parentArtifactId: null,
+		source: codeRef,
+		createdBy: newId.member(),
+		runId: newId.run(),
+		workspaceId: null,
+		summary: "Add lease epoch CAS check",
+	});
+	assert.equal(artifact.source.kind, "code-ref");
+});
+
+test("DeliverableDirective validates agent deliverable fences and enforces limits", () => {
+	const empty = DeliverableDirective.parse({});
+	assert.deepEqual(empty, { deliverables: [] });
+
+	const parsed = DeliverableDirective.parse({
+		deliverables: [
+			{
+				lineageKey: "code/pr-418",
+				name: "PR #418",
+				source: {
+					kind: "code-ref",
+					provider: "github",
+					repo: "org/pupa",
+					ref: "fix/lease-epoch",
+					commitSha: "8f3a1c2",
+					prNumber: 418,
+					url: "https://github.com/org/pupa/pull/418",
+				},
+				summary: "Lease fencing fix",
+			},
+			{
+				lineageKey: "check/unit",
+				name: "pnpm test",
+				source: {
+					kind: "check",
+					command: "pnpm test",
+					status: "passed",
+					summary: "120 passed",
+				},
+			},
+		],
+		requestReview: true,
+	});
+	assert.equal(parsed.deliverables.length, 2);
+	assert.equal(parsed.requestReview, true);
+
+	assert.equal(
+		DeliverableDirective.safeParse({
+			deliverables: [
+				{
+					lineageKey: "deck.pptx",
+					name: "deck.pptx",
+					source: {
+						kind: "file",
+						mediaType: "application/pdf",
+						bytes: 100,
+						sha256: sha("f"),
+					},
+				},
+			],
+		}).success,
+		false,
+	);
+
+	const tooMany = Array.from({ length: 9 }, (_, i) => ({
+		lineageKey: `decision/d-${i}`,
+		name: `Decision ${i}`,
+		source: { kind: "decision" as const, statement: `Statement ${i}` },
+	}));
+	assert.equal(
+		DeliverableDirective.safeParse({ deliverables: tooMany }).success,
+		false,
+	);
 });

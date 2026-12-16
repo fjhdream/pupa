@@ -217,6 +217,7 @@ const tablesOf: Record<string, readonly string[]> = {
 	],
 	"src/server/modules/rooms": [
 		"deliveries",
+		"delivery_editions",
 		"events",
 		"room_members",
 		"room_snapshots",

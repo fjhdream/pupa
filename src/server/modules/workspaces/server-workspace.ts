@@ -50,7 +50,12 @@ import {
 	type WorkspaceScanOptions,
 } from "../../../runtime/workspace.ts";
 import type { ObjectStore } from "../images/index.ts";
-import type { RoomArtifactRowRecord, WorkspaceRecord } from "./rows.ts";
+import {
+	type FileRoomArtifactRowRecord,
+	isFileRoomArtifactRow,
+	type RoomArtifactRowRecord,
+	type WorkspaceRecord,
+} from "./rows.ts";
 import type { WorkspacesStore } from "./store.ts";
 
 export class WorkspaceNotInitializedError extends Error {
@@ -230,12 +235,7 @@ export const artifactRowToRoomArtifact = (
 	name: row.name,
 	version: row.version,
 	parentArtifactId: row.parentArtifactId,
-	source: {
-		kind: "file",
-		mediaType: row.mediaType,
-		bytes: row.bytes,
-		sha256: row.sha256,
-	},
+	source: row.source,
 	createdBy: row.createdBy,
 	runId: row.runId,
 	workspaceId: row.workspaceId,
@@ -243,7 +243,7 @@ export const artifactRowToRoomArtifact = (
 });
 
 export const artifactRowToJobInput = (
-	row: RoomArtifactRowRecord,
+	row: FileRoomArtifactRowRecord,
 ): JobArtifactInput => ({
 	id: row.id,
 	lineageKey: row.lineageKey,
@@ -568,6 +568,7 @@ export const publishRoomArtifact = async ({
 			: newId.artifact();
 	const matchCommitted = (existing: RoomArtifactRowRecord): RoomArtifact => {
 		if (
+			!isFileRoomArtifactRow(existing) ||
 			existing.workspaceId !== workspaceId ||
 			existing.name !== cleanName ||
 			existing.sha256 !== sha256
@@ -760,7 +761,7 @@ export const pullServerWorkspace = async ({
 			}
 			cleanInboxArtifacts(executionWs.inboxPath);
 
-			const rows: RoomArtifactRowRecord[] =
+			const rows: FileRoomArtifactRowRecord[] =
 				pullArtifacts === "latest"
 					? await store.latestRoomArtifacts(workspace.deliveryId)
 					: (
@@ -769,7 +770,10 @@ export const pullServerWorkspace = async ({
 									store.roomArtifact(workspace.deliveryId, artifactId),
 								),
 							)
-						).filter((row): row is RoomArtifactRowRecord => row !== undefined);
+						).filter(
+							(row): row is FileRoomArtifactRowRecord =>
+								row !== undefined && isFileRoomArtifactRow(row),
+						);
 
 			for (const { artifact: row, stagePath } of resolveArtifactStagingPaths(
 				rows,

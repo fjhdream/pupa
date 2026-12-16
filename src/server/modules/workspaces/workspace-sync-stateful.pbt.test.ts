@@ -494,7 +494,13 @@ const checkManifest = async (m: CM, r: CR) => {
 			const e = list[i];
 			const row = e && (await store.roomArtifact(dId, e[0]));
 			const par = i ? (list[i - 1]?.[0] ?? null) : null;
-			assert.ok(e && row && row.lineageKey === lk && row.version === i + 1);
+			assert.ok(
+				e &&
+					row &&
+					row.objectKey !== null &&
+					row.lineageKey === lk &&
+					row.version === i + 1,
+			);
 			assert.equal(row.parentArtifactId, par);
 			const blob = await os.readObject(row.objectKey);
 			assert.ok(blob && sha(blob) === e[2]);

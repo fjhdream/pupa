@@ -36,6 +36,7 @@ import {
 import {
 	ArtifactName,
 	artifactLimits,
+	DeliverableDirective,
 	Sha256,
 	WorkspaceSyncDirective,
 } from "../../packages/contract/src/workspaces.ts";
@@ -126,6 +127,30 @@ const readFence = (lines: readonly string[], start: number, marker: string) => {
 	return { closed, end: closed ? index + 1 : lines.length };
 };
 
+const deliverableDirectiveKeys = new Set(
+	Object.keys(DeliverableDirective.shape),
+);
+
+function isDeliverableDirective(json: string): boolean {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json.trim());
+	} catch {
+		return false;
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return false;
+	}
+	const keys = Object.keys(parsed);
+	if (
+		keys.length === 0 ||
+		!keys.every((key) => deliverableDirectiveKeys.has(key))
+	) {
+		return false;
+	}
+	return DeliverableDirective.safeParse(parsed).success;
+}
+
 const isTrailingControl = (
 	lines: readonly string[],
 	start: number,
@@ -140,10 +165,20 @@ const isTrailingControl = (
 		const marker = openFence(line);
 		if (marker !== "```") return false;
 		const info = fenceInfo(line, marker);
-		if (!info.startsWith("pupa-context")) return false;
 		const block = readFence(lines, index, marker);
 		if (!block.closed) return false;
-		index = block.end;
+		if (info.startsWith("pupa-context")) {
+			index = block.end;
+			continue;
+		}
+		if (
+			info === "pupa-deliverable" &&
+			isDeliverableDirective(lines.slice(index + 1, block.end - 1).join("\n"))
+		) {
+			index = block.end;
+			continue;
+		}
+		return false;
 	}
 	return true;
 };

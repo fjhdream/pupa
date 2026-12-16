@@ -66,7 +66,11 @@ import type {
 	RoomLease,
 	StoredRule,
 } from "./modules/rooms/rows.ts";
-import { type EventsAfter, roomsStoreOver } from "./modules/rooms/store.ts";
+import {
+	deliveryReviewMarker,
+	type EventsAfter,
+	roomsStoreOver,
+} from "./modules/rooms/store.ts";
 import type {
 	DurableRunExpiryGuard,
 	DurableRunInsert,
@@ -75,11 +79,12 @@ import type {
 } from "./modules/runs/rows.ts";
 import { runsStoreOver } from "./modules/runs/store.ts";
 import type {
+	FileRoomArtifactRowRecord,
 	RoomArtifactRowRecord,
 	WorkspaceRecord,
 } from "./modules/workspaces/rows.ts";
 import {
-	artifactReviewSql,
+	workspaceArtifactProjector,
 	workspacesStoreOver,
 } from "./modules/workspaces/store.ts";
 import { parseJson } from "./sql-values.ts";
@@ -693,12 +698,14 @@ export type Store = MachineTailscaleStore & {
 		workspaceId: WorkspaceId | null;
 		summary?: string;
 		createdAt: string;
-	}): Promise<RoomArtifactRowRecord>;
+	}): Promise<FileRoomArtifactRowRecord>;
 	roomArtifact(
 		deliveryId: DeliveryId,
 		artifactId: ArtifactId,
 	): Promise<RoomArtifactRowRecord | undefined>;
-	latestRoomArtifacts(deliveryId: DeliveryId): Promise<RoomArtifactRowRecord[]>;
+	latestRoomArtifacts(
+		deliveryId: DeliveryId,
+	): Promise<FileRoomArtifactRowRecord[]>;
 	close(): Promise<void>;
 };
 
@@ -860,7 +867,7 @@ export const storeOver = (database: Database): Store => {
 
 	return {
 		transaction,
-		...roomsStoreOver(sql, artifactReviewSql),
+		...roomsStoreOver(sql, workspaceArtifactProjector(sql)),
 		...accountsStoreOver(sql),
 		...imagesStoreOver(sql),
 		claimOutbox: async (holderId, nowIso, claimUntilIso, limit) => {
@@ -922,7 +929,7 @@ export const storeOver = (database: Database): Store => {
 		...runsStoreOver(sql),
 		...machineTailscaleStoreOver(sql),
 		...orgsStoreOver(sql),
-		...workspacesStoreOver(sql),
+		...workspacesStoreOver(sql, deliveryReviewMarker(sql)),
 		close: async () => {
 			if (closed) return;
 			closed = true;

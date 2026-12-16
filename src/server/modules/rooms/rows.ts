@@ -49,6 +49,7 @@ export const DeliveryRow = z
 		created_at: z.string(),
 		org_id: z.string(),
 		review_status: z.string().optional(),
+		latest_edition_number: z.number().int().nonnegative().optional(),
 	})
 	.transform((row) =>
 		DeliveryRecord.parse({
@@ -61,6 +62,10 @@ export const DeliveryRow = z
 			...(row.review_status === undefined
 				? {}
 				: { reviewStatus: row.review_status }),
+			...(row.latest_edition_number === undefined ||
+			row.latest_edition_number === 0
+				? {}
+				: { latestEditionNumber: row.latest_edition_number }),
 		}),
 	);
 

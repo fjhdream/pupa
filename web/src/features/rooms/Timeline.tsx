@@ -2,6 +2,7 @@ import type { Member } from "@pupa/contract/events.ts";
 import type {
 	ArtifactId,
 	DeliveryId,
+	EditionId,
 	MachineId,
 	MemberId,
 } from "@pupa/contract/ids.ts";
@@ -27,10 +28,11 @@ import {
 } from "../../labels.ts";
 import { mark, measure, perfNow, recordPhase } from "../../perf.ts";
 import type { BlockedAgents } from "../../readiness.ts";
+import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
-import { ArtifactTimelineCard } from "./ArtifactPanel.tsx";
+import { ArtifactTimelineCard } from "../deliverables/index.ts";
 import { MessageBody } from "./MessageBody.tsx";
-import { MessageRow, Time } from "./MessageRow.tsx";
+import { MessageRow } from "./MessageRow.tsx";
 import { RunGroup } from "./RunCard.tsx";
 import {
 	type FeedEntry,
@@ -149,7 +151,9 @@ export const Timeline = ({
 	state,
 	memberById,
 	previewId,
+	selectedEditionId,
 	onPreview,
+	onOpenEdition,
 	followSignal,
 	blocked,
 	onCiteAttachment,
@@ -158,7 +162,9 @@ export const Timeline = ({
 	state: RoomState;
 	memberById: ReadonlyMap<MemberId, Member>;
 	previewId: ArtifactId | null;
+	selectedEditionId?: EditionId | null;
 	onPreview: (artifact: RoomArtifactRecord) => void;
+	onOpenEdition?: (editionId: EditionId) => void;
 	followSignal: number;
 	blocked: BlockedAgents;
 	onCiteAttachment?: (image: MessageImage) => void;
@@ -445,6 +451,57 @@ export const Timeline = ({
 							);
 						})}
 					/>
+				);
+			}
+			case "edition": {
+				const edition = state.editions.get(entry.editionId);
+				if (edition === undefined) {
+					return null;
+				}
+				const who =
+					memberById.get(edition.finalizedBy)?.displayName ?? "未知成员";
+				const selected = selectedEditionId === edition.id;
+				return (
+					<div
+						className="edition-milestone"
+						data-selected={selected ? "true" : undefined}
+					>
+						<button
+							type="button"
+							className="edition-milestone-button"
+							aria-current={selected ? "true" : undefined}
+							onClick={() => onOpenEdition?.(edition.id)}
+						>
+							<span className="badge badge-accepted">
+								第 {edition.number} 版定稿
+							</span>
+							<span className="edition-milestone-meta">
+								<bdi>{who}</bdi> 落印 · {edition.artifactIds.length} 项交付物
+							</span>
+							{edition.summary !== "" && (
+								<span className="edition-milestone-summary">
+									{edition.summary}
+								</span>
+							)}
+						</button>
+						<Time at={entry.at} />
+					</div>
+				);
+			}
+			case "reopened": {
+				const fromEdition = state.editions.get(entry.fromEditionId);
+				const who = memberById.get(entry.reopenedBy)?.displayName ?? "未知成员";
+				return (
+					<p className="join">
+						<span>
+							<bdi>{who}</bdi>{" "}
+							{fromEdition === undefined
+								? "发起了新一轮修订"
+								: `基于第 ${fromEdition.number} 版发起了修订`}
+							{entry.reason ? `：${entry.reason}` : ""}
+						</span>
+						<Time at={entry.at} />
+					</p>
 				);
 			}
 			default: {

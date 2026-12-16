@@ -6,8 +6,9 @@ import Markdown from "react-markdown";
 import { loadProof, proofMarkdown } from "./artifact-proof.ts";
 
 const signal = new AbortController().signal;
-const load = (bytes: number, name = "说明.md") =>
-	loadProof("/local", name, "application/octet-stream", bytes, signal);
+function load(bytes: number, name = "说明.md") {
+	return loadProof("/local", name, "application/octet-stream", bytes, signal);
+}
 
 test("skips downloads for empty, unsupported and oversized files", async (t) => {
 	const fetch = t.mock.method(globalThis, "fetch", () => assert.fail());
@@ -67,7 +68,9 @@ test("rejects invalid UTF-8 and binary control characters", async (t) => {
 		"fetch",
 		() => new Response(Uint8Array.of(inputs.pop() ?? 65)),
 	);
-	while (inputs.length) assert.ok("message" in (await load(1)));
+	while (inputs.length) {
+		assert.ok("message" in (await load(1)));
+	}
 });
 
 test("Markdown preserves text without active HTML, links or image requests", () => {
@@ -118,8 +121,9 @@ test("inline references leave the sentence intact, with local notes after it", (
 
 test("Markdown limits expanded link and image destinations per render", () => {
 	const source = `[稿][a] ![图][a]\n\n[a]: ${"x".repeat(16 * 1024)}`;
-	const render = (text: string) =>
-		renderToStaticMarkup(createElement(Markdown, proofMarkdown, text));
+	function render(text: string) {
+		return renderToStaticMarkup(createElement(Markdown, proofMarkdown, text));
+	}
 	assert.match(render(source), /图片/);
 	assert.throws(() => render(`[甲](x) ${source}`), /引用地址总长度超限/);
 	assert.match(render(source), /链接/);

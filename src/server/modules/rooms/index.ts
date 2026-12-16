@@ -6,6 +6,12 @@ export {
 	joinOrg,
 	updateWorkspacePolicy,
 } from "./decisions.ts";
+export {
+	finalizeEdition,
+	registerDeliverable,
+	reopenDelivery,
+	requestDeliveryReview,
+} from "./edition-decisions.ts";
 export type { EventBodies } from "./room.ts";
 export type { Rooms } from "./rooms.ts";
 export { openRooms } from "./rooms.ts";

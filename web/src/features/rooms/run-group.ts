@@ -361,6 +361,8 @@ export const feedEntries = (
 			case "recovery":
 			case "artifact":
 			case "acceptance":
+			case "edition":
+			case "reopened":
 				entries.push(item);
 				previous = null;
 				break;

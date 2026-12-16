@@ -3,7 +3,16 @@ import { test } from "node:test";
 import { type EventBody, Handle, type TimelineEvent } from "./events.ts";
 import { newId } from "./ids.ts";
 import { defaultClaudePermissions } from "./permissions.ts";
-import { emptyRoom, type RoomState, reduceRoom, runsReadBy } from "./room.ts";
+import {
+	editionContributors,
+	effectiveReviewStatus,
+	emptyRoom,
+	latestEdition,
+	orderedEditions,
+	type RoomState,
+	reduceRoom,
+	runsReadBy,
+} from "./room.ts";
 
 const deliveryId = newId.delivery();
 const owner = {
@@ -264,4 +273,565 @@ test("a run reads other agents that were still going when it started", () => {
 	const late = doneBefore.runs.get(asker);
 	assert.ok(late);
 	assert.deepEqual(runsReadBy(doneBefore, late), []);
+});
+
+test("edition lifecycle supports zero-file review, direct finalization, post-final chat, reopening, and versioned editions", () => {
+	assert.equal(effectiveReviewStatus(emptyRoom), "working");
+	assert.deepEqual(orderedEditions(emptyRoom), []);
+	assert.equal(latestEdition(emptyRoom), undefined);
+
+	const edition1Id = newId.edition();
+	const edition2Id = newId.edition();
+	const art1 = newId.artifact();
+	const msgAfterFinal = newId.message();
+	const lateRunId = newId.run();
+	const lateReplyId = newId.message();
+
+	const requested = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{ kind: "member.joined", member: agent },
+			{
+				kind: "delivery.review_requested",
+				requestedBy: owner.id,
+				summary: "Decision ready for signoff",
+			},
+		]),
+	);
+	assert.equal(requested.hasEditionLifecycle, true);
+	assert.deepEqual(requested.deliveryReview, {
+		kind: "review",
+		sinceSeq: 3,
+		requestedBy: owner.id,
+	});
+	assert.equal(effectiveReviewStatus(requested), "review");
+
+	const directFinal = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{
+				kind: "edition.finalized",
+				edition: {
+					id: edition1Id,
+					number: 1,
+					summary: "Agreed via chat",
+					artifactIds: [],
+					basedOnEditionId: null,
+				},
+				finalizedBy: owner.id,
+				strategy: "manual",
+			},
+		]),
+	);
+	assert.equal(directFinal.hasEditionLifecycle, true);
+	assert.deepEqual(directFinal.deliveryReview, {
+		kind: "final",
+		editionId: edition1Id,
+	});
+	assert.equal(effectiveReviewStatus(directFinal), "final");
+	assert.equal(latestEdition(directFinal)?.id, edition1Id);
+	assert.deepEqual(
+		directFinal.items.filter((item) => item.kind === "edition"),
+		[
+			{
+				kind: "edition",
+				seq: 2,
+				at: "2026-11-24T00:00:01.000Z",
+				editionId: edition1Id,
+			},
+		],
+	);
+
+	const afterPostFinalChatter = fold(
+		[
+			{
+				deliveryId,
+				seq: 3,
+				at: "2026-11-24T00:00:02.000Z",
+				kind: "message.posted",
+				message: {
+					id: msgAfterFinal,
+					authorId: owner.id,
+					body: "Thanks everyone!",
+					mentions: [],
+				},
+			},
+			{
+				deliveryId,
+				seq: 4,
+				at: "2026-11-24T00:00:03.000Z",
+				kind: "context.patched",
+				authorId: owner.id,
+				patches: [{ op: "set", field: "summary", value: "Shipped Edition 1" }],
+			},
+			{
+				deliveryId,
+				seq: 5,
+				at: "2026-11-24T00:00:04.000Z",
+				kind: "run.queued",
+				run: {
+					id: lateRunId,
+					agentId: agent.id,
+					triggerMessageId: msgAfterFinal,
+				},
+			},
+			{
+				deliveryId,
+				seq: 6,
+				at: "2026-11-24T00:00:05.000Z",
+				kind: "message.posted",
+				message: {
+					id: lateReplyId,
+					authorId: agent.id,
+					body: "Glad to help.",
+					mentions: [],
+				},
+			},
+			{
+				deliveryId,
+				seq: 7,
+				at: "2026-11-24T00:00:06.000Z",
+				kind: "run.finished",
+				runId: lateRunId,
+				outcome: { kind: "succeeded", replyMessageId: lateReplyId },
+			},
+			{
+				deliveryId,
+				seq: 8,
+				at: "2026-11-24T00:00:07.000Z",
+				kind: "delivery.review_requested",
+				requestedBy: agent.id,
+			},
+		],
+		directFinal,
+	);
+	assert.deepEqual(afterPostFinalChatter.deliveryReview, {
+		kind: "final",
+		editionId: edition1Id,
+	});
+	assert.equal(effectiveReviewStatus(afterPostFinalChatter), "final");
+
+	const edition1Before = afterPostFinalChatter.editions.get(edition1Id);
+	const afterNewArtifact = fold(
+		[
+			{
+				deliveryId,
+				seq: 9,
+				at: "2026-11-24T00:00:08.000Z",
+				kind: "artifact.published",
+				artifact: {
+					id: art1,
+					lineageKey: "code/pr-418",
+					name: "PR #418",
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "code-ref",
+						provider: "github",
+						repo: "org/pupa",
+						ref: "fix/lease",
+						prNumber: 418,
+					},
+					createdBy: agent.id,
+					runId: lateRunId,
+					workspaceId: null,
+				},
+			},
+		],
+		afterPostFinalChatter,
+	);
+	assert.deepEqual(afterNewArtifact.deliveryReview, {
+		kind: "review",
+		sinceSeq: 9,
+	});
+	assert.equal(effectiveReviewStatus(afterNewArtifact), "review");
+	assert.deepEqual(afterNewArtifact.editions.get(edition1Id), edition1Before);
+
+	const reopened = fold(
+		[
+			{
+				deliveryId,
+				seq: 9,
+				at: "2026-11-24T00:00:08.000Z",
+				kind: "delivery.reopened",
+				reopenedBy: owner.id,
+				fromEditionId: edition1Id,
+				reason: "Need follow-up patch",
+			},
+		],
+		afterPostFinalChatter,
+	);
+	assert.deepEqual(reopened.deliveryReview, { kind: "review", sinceSeq: 9 });
+	assert.equal(effectiveReviewStatus(reopened), "review");
+	assert.deepEqual(reopened.items.at(-1), {
+		kind: "reopened",
+		seq: 9,
+		at: "2026-11-24T00:00:08.000Z",
+		reopenedBy: owner.id,
+		fromEditionId: edition1Id,
+		reason: "Need follow-up patch",
+	});
+
+	const edition2 = fold(
+		[
+			{
+				deliveryId,
+				seq: 10,
+				at: "2026-11-24T00:00:09.000Z",
+				kind: "edition.finalized",
+				edition: {
+					id: edition2Id,
+					number: 2,
+					summary: "Includes PR #418",
+					artifactIds: [art1],
+					basedOnEditionId: edition1Id,
+				},
+				finalizedBy: owner.id,
+				strategy: "manual",
+			},
+		],
+		afterNewArtifact,
+	);
+	assert.equal(effectiveReviewStatus(edition2), "final");
+	assert.deepEqual(
+		orderedEditions(edition2).map((edition) => [edition.number, edition.id]),
+		[
+			[1, edition1Id],
+			[2, edition2Id],
+		],
+	);
+	assert.equal(latestEdition(edition2)?.id, edition2Id);
+});
+
+test("legacy rooms without edition events preserve file-acceptance review status fallback", () => {
+	const art1 = newId.artifact();
+	const art2 = newId.artifact();
+	const edition1Id = newId.edition();
+	const sha = "a".repeat(64);
+
+	const withV1 = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: art1,
+					lineageKey: "doc.md",
+					name: "doc.md",
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "file",
+						mediaType: "text/markdown",
+						bytes: 10,
+						sha256: sha,
+					},
+					createdBy: owner.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+		]),
+	);
+	assert.equal(withV1.hasEditionLifecycle, false);
+	assert.equal(effectiveReviewStatus(withV1), "review");
+
+	const acceptedV1 = fold(
+		[
+			{
+				deliveryId,
+				seq: 3,
+				at: "2026-11-24T00:00:02.000Z",
+				kind: "artifact.accepted",
+				artifactId: art1,
+				lineageKey: "doc.md",
+				acceptedBy: owner.id,
+				strategy: "manual",
+			},
+		],
+		withV1,
+	);
+	assert.equal(acceptedV1.hasEditionLifecycle, false);
+	assert.equal(effectiveReviewStatus(acceptedV1), "final");
+
+	const withV2 = fold(
+		[
+			{
+				deliveryId,
+				seq: 4,
+				at: "2026-11-24T00:00:03.000Z",
+				kind: "artifact.published",
+				artifact: {
+					id: art2,
+					lineageKey: "doc.md",
+					name: "doc.md",
+					version: 2,
+					parentArtifactId: art1,
+					source: {
+						kind: "file",
+						mediaType: "text/markdown",
+						bytes: 20,
+						sha256: "b".repeat(64),
+					},
+					createdBy: owner.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+		],
+		acceptedV1,
+	);
+	assert.equal(withV2.hasEditionLifecycle, false);
+	assert.equal(effectiveReviewStatus(withV2), "review");
+
+	const upgraded = fold(
+		[
+			{
+				deliveryId,
+				seq: 5,
+				at: "2026-11-24T00:00:04.000Z",
+				kind: "edition.finalized",
+				edition: {
+					id: edition1Id,
+					number: 1,
+					summary: "Stamped Edition 1",
+					artifactIds: [art2],
+					basedOnEditionId: null,
+				},
+				finalizedBy: owner.id,
+				strategy: "manual",
+			},
+		],
+		withV2,
+	);
+	assert.equal(upgraded.hasEditionLifecycle, true);
+	assert.equal(effectiveReviewStatus(upgraded), "final");
+});
+
+test("editionContributors derives strictly factual attribution across all versions up to upToSeq", () => {
+	const reviewer = {
+		id: newId.member(),
+		kind: "human",
+		handle: Handle.parse("bo"),
+		displayName: "Bo",
+		userId: newId.user(),
+		role: "member",
+	} as const;
+	const msg1 = newId.message();
+	const msg2 = newId.message();
+	const reply1 = newId.message();
+	const msg3 = newId.message();
+	const reply2 = newId.message();
+	const run1 = newId.run();
+	const failedRun = newId.run();
+	const run2 = newId.run();
+	const artV1 = newId.artifact();
+	const artV2 = newId.artifact();
+	const artV3 = newId.artifact();
+	const edition1Id = newId.edition();
+	const edition2Id = newId.edition();
+
+	const state = fold(
+		timeline([
+			{ kind: "member.joined", member: owner },
+			{ kind: "member.joined", member: reviewer },
+			{ kind: "member.joined", member: agent },
+			{
+				kind: "message.posted",
+				message: {
+					id: msg1,
+					authorId: owner.id,
+					body: "Start draft",
+					mentions: [],
+				},
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: msg2,
+					authorId: reviewer.id,
+					body: "@claude check edge cases",
+					mentions: [agent.id],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: run1, agentId: agent.id, triggerMessageId: msg2 },
+			},
+			{ kind: "run.started", runId: run1 },
+			{
+				kind: "message.posted",
+				message: {
+					id: reply1,
+					authorId: agent.id,
+					body: "Drafted v2",
+					mentions: [],
+				},
+			},
+			{
+				kind: "run.finished",
+				runId: run1,
+				outcome: { kind: "succeeded", replyMessageId: reply1 },
+			},
+			{
+				kind: "run.queued",
+				run: { id: failedRun, agentId: agent.id, triggerMessageId: msg2 },
+			},
+			{
+				kind: "run.finished",
+				runId: failedRun,
+				outcome: { kind: "failed", failure: { reason: "no-reply" } },
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: artV1,
+					lineageKey: "decision/timeout",
+					name: "Timeout policy",
+					version: 1,
+					parentArtifactId: null,
+					source: { kind: "decision", statement: "Initial 15s timeout" },
+					createdBy: owner.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: artV2,
+					lineageKey: "decision/timeout",
+					name: "Timeout policy",
+					version: 2,
+					parentArtifactId: artV1,
+					source: { kind: "decision", statement: "30s timeout with jitter" },
+					createdBy: agent.id,
+					runId: run1,
+					workspaceId: null,
+				},
+			},
+			{
+				kind: "edition.finalized",
+				edition: {
+					id: edition1Id,
+					number: 1,
+					summary: "Edition 1",
+					artifactIds: [artV2],
+					basedOnEditionId: null,
+				},
+				finalizedBy: reviewer.id,
+				strategy: "manual",
+			},
+			{
+				kind: "delivery.reopened",
+				reopenedBy: owner.id,
+				fromEditionId: edition1Id,
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: msg3,
+					authorId: owner.id,
+					body: "Add check",
+					mentions: [agent.id],
+				},
+			},
+			{
+				kind: "run.queued",
+				run: { id: run2, agentId: agent.id, triggerMessageId: msg3 },
+			},
+			{
+				kind: "message.posted",
+				message: {
+					id: reply2,
+					authorId: agent.id,
+					body: "Tests passed",
+					mentions: [],
+				},
+			},
+			{
+				kind: "run.finished",
+				runId: run2,
+				outcome: { kind: "succeeded", replyMessageId: reply2 },
+			},
+			{
+				kind: "artifact.published",
+				artifact: {
+					id: artV3,
+					lineageKey: "check/tests",
+					name: "pnpm test",
+					version: 1,
+					parentArtifactId: null,
+					source: {
+						kind: "check",
+						command: "pnpm test",
+						status: "passed",
+						summary: "all green",
+					},
+					createdBy: reviewer.id,
+					runId: null,
+					workspaceId: null,
+				},
+			},
+		]),
+	);
+
+	const ed1 = state.editions.get(edition1Id);
+	assert.ok(ed1);
+	assert.deepEqual(editionContributors(state, ed1.seq), {
+		ownerId: owner.id,
+		discussedBy: [
+			{ memberId: owner.id, count: 1 },
+			{ memberId: reviewer.id, count: 1 },
+			{ memberId: agent.id, count: 1 },
+		],
+		authoredBy: [
+			{ memberId: owner.id, count: 1 },
+			{ memberId: agent.id, count: 1 },
+		],
+		agentRunBy: [{ memberId: agent.id, count: 1 }],
+		finalizedBy: reviewer.id,
+	});
+
+	const draft = editionContributors(state);
+	assert.deepEqual(draft, editionContributors(state, state.lastSeq));
+	assert.equal(draft.finalizedBy, null);
+	assert.deepEqual(draft.agentRunBy, [{ memberId: agent.id, count: 2 }]);
+	assert.deepEqual(draft.authoredBy, [
+		{ memberId: owner.id, count: 1 },
+		{ memberId: agent.id, count: 1 },
+		{ memberId: reviewer.id, count: 1 },
+	]);
+	assert.deepEqual(draft.discussedBy, [
+		{ memberId: owner.id, count: 2 },
+		{ memberId: agent.id, count: 2 },
+		{ memberId: reviewer.id, count: 1 },
+	]);
+
+	const withEd2 = fold(
+		[
+			{
+				deliveryId,
+				seq: state.lastSeq + 1,
+				at: "2026-11-24T00:00:30.000Z",
+				kind: "edition.finalized",
+				edition: {
+					id: edition2Id,
+					number: 2,
+					summary: "Edition 2",
+					artifactIds: [artV2, artV3],
+					basedOnEditionId: edition1Id,
+				},
+				finalizedBy: owner.id,
+				strategy: "manual",
+			},
+		],
+		state,
+	);
+	assert.equal(
+		editionContributors(withEd2, undefined, reviewer.id).ownerId,
+		reviewer.id,
+	);
+	assert.equal(editionContributors(withEd2).finalizedBy, owner.id);
+	assert.equal(editionContributors(withEd2, ed1.seq).finalizedBy, reviewer.id);
 });

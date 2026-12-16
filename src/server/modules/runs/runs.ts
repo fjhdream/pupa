@@ -348,16 +348,22 @@ export const createRunScheduler = ({
 					const configuredWs = config.workspace;
 					const syncMode = roomWs?.syncMode ?? configuredWs?.syncMode ?? "auto";
 					const artifacts: JobArtifactInput[] = latestArtifacts(state)
-						.slice(0, inlineJobArtifactsLimit)
-						.map((artifact) => ({
-							id: artifact.id,
-							lineageKey: artifact.lineageKey,
-							name: artifact.name,
-							version: artifact.version,
-							mediaType: artifact.source.mediaType,
-							bytes: artifact.source.bytes,
-							sha256: artifact.source.sha256,
-						}));
+						.flatMap((artifact) =>
+							artifact.source.kind === "file"
+								? [
+										{
+											id: artifact.id,
+											lineageKey: artifact.lineageKey,
+											name: artifact.name,
+											version: artifact.version,
+											mediaType: artifact.source.mediaType,
+											bytes: artifact.source.bytes,
+											sha256: artifact.source.sha256,
+										},
+									]
+								: [],
+						)
+						.slice(0, inlineJobArtifactsLimit);
 					const jobWorkspace: MachineJobWorkspace = {
 						id: roomWs?.id ?? configuredWs?.id ?? newId.workspace(),
 						backing: roomWs?.backing ??

@@ -28,10 +28,73 @@ const remarkGfmParseOnly = (): Plugin => ({
 	},
 });
 
-// The browser only validates contracts with Zod and never emits JSON Schema.
-// Dropping Zod's unused toJSONSchema/processJSONSchema hooks lets Rolldown
-// tree-shake to-json-schema and its schema processors out of dist/web while
-// keeping aggregateChecks intact for schema metadata getters.
+const unusedZodMethods = [
+	"register",
+	"superRefine",
+	"exactOptional",
+	"nullish",
+	"nonoptional",
+	"array",
+	"or",
+	"and",
+	"transform",
+	"prefault",
+	"readonly",
+	"describe",
+	"meta",
+	"isOptional",
+	"isNullable",
+	"apply",
+	'get "~standard"',
+	'set "~standard"',
+	"get description",
+	"includes",
+	"startsWith",
+	"endsWith",
+	"length",
+	"nonempty",
+	"lowercase",
+	"uppercase",
+	"normalize",
+	"toUpperCase",
+	"slugify",
+	"gt",
+	"gte",
+	"lt",
+	"lte",
+	"multipleOf",
+	"step",
+	"finite",
+	"safe",
+	"negative",
+	"nonpositive",
+	"keyof",
+	"catchall",
+	"passthrough",
+	"loose",
+	"strip",
+	"safeExtend",
+	"merge",
+	"pick",
+	"omit",
+	"partial",
+	"exactPartial",
+	"required",
+	"unwrap",
+] as const;
+
+function stripProtoMethods(source: string, names: readonly string[]): string {
+	const pattern = new RegExp(
+		`^ {4}(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\([^)]*\\) \\{[\\s\\S]*?^ {4}\\},\\n`,
+		"gm",
+	);
+	return source.replace(pattern, "");
+}
+
+// The browser only validates contracts with Zod and never emits JSON Schema
+// or reads schema metadata getters. Dropping Zod's unused JSON Schema hooks,
+// aggregateChecks getters, and unreferenced schema prototype methods lets
+// Rolldown tree-shake those helpers out of dist/web.
 const zodParseOnly = (): Plugin => ({
 	name: "pupa-zod-parse-only",
 	transform(code, id) {
@@ -42,8 +105,37 @@ const zodParseOnly = (): Plugin => ({
 			return 'export default function () { return { localeError: () => "Invalid input" }; }\n';
 		}
 		if (norm.endsWith("/zod/v4/classic/errors.js")) {
+			return [
+				'import * as core from "../core/index.js";',
+				'import { $ZodError } from "../core/index.js";',
+				'const initializer = (inst, issues) => { $ZodError.init(inst, issues); inst.name = "ZodError"; };',
+				'export const ZodError = /*@__PURE__*/ core.$constructor("ZodError", initializer);',
+				'export const ZodRealError = /*@__PURE__*/ core.$constructor("ZodError", initializer, undefined, { Parent: Error });\n',
+			].join("\n");
+		}
+		if (norm.endsWith("/zod/v4/core/errors.js")) {
+			return [
+				'import { $constructor } from "./core.js";',
+				"const initializer = (inst, def) => {",
+				'\tinst.name = "$ZodError";',
+				"\tinst.issues = def;",
+				'\tinst.message = "Invalid input";',
+				"};",
+				'export const $ZodError = $constructor("$ZodError", initializer);',
+				'export const $ZodRealError = $constructor("$ZodError", initializer, undefined, { Parent: Error });',
+				"export const flattenError = undefined;",
+				"export const formatError = undefined;",
+				"export const treeifyError = undefined;",
+				"export const prettifyError = undefined;",
+				"export const toDotPath = () => '';\n",
+			].join("\n");
+		}
+		if (
+			norm.endsWith("/zod/v4/classic/external.js") ||
+			norm.endsWith("/zod/v4/core/index.js")
+		) {
 			const trimmed = code.replace(
-				/^\s*_lazyMethod\(proto,\s*"(?:format|flatten)"[^\n]+\n/gm,
+				/^export \{ toJSONSchema \} from ["'][^"']+json-schema-processors\.js["'];?\n?/gm,
 				"",
 			);
 			return trimmed !== code ? trimmed : null;
@@ -51,19 +143,24 @@ const zodParseOnly = (): Plugin => ({
 		if (!norm.endsWith("/zod/v4/classic/schemas.js")) {
 			return null;
 		}
-		const withoutImport = code.replace(
-			/import\s*\{[^}]*createToJSONSchemaMethod[^}]*\}\s*from\s*["']\.\.\/core\/to-json-schema\.js["'];?\n?/,
-			"",
+		const withoutImport = code
+			.replace(
+				/import\s*\{[^}]*createToJSONSchemaMethod[^}]*\}\s*from\s*["']\.\.\/core\/to-json-schema\.js["'];?\n?/,
+				"",
+			)
+			.replace(
+				/import\s*\*\s*as\s+processors\s+from\s*["']\.\.\/core\/json-schema-processors\.js["'];?\n?/,
+				"",
+			);
+		const withoutDerived = withoutImport.replace(
+			/\/\*@__PURE__\*\/ util\.derived\(\{[\s\S]*?\n\}, /g,
+			"/*@__PURE__*/ ((m) => m)(",
 		);
-		const withoutProcessors = withoutImport.replace(
+		const withoutProcessors = withoutDerived.replace(
 			/^\s*inst\._zod\.processJSONSchema\s*=.*$/gm,
 			"",
 		);
-		const withoutStandardJson = withoutProcessors.replace(
-			/jsonSchema:\s*\{\s*input:\s*createStandardJSONSchemaMethod\([^)]*\),\s*output:\s*createStandardJSONSchemaMethod\([^)]*\),?\s*\},?/,
-			"",
-		);
-		const withoutMethod = withoutStandardJson.replace(
+		const withoutMethod = withoutProcessors.replace(
 			/toJSONSchema\(params\)\s*\{\s*return\s+createToJSONSchemaMethod\(this,\s*\{\}\)\(params\);\s*\},?/,
 			"",
 		);
@@ -80,15 +177,26 @@ const zodParseOnly = (): Plugin => ({
 			/function _ensureDefaultMemoizer\(\)\s*\{\s*if \(!core\.globalConfig\.memoizer\)\s*core\.config\(\{ memoizer: core\.memoizer\(\) \}\);\s*\}/,
 			"function _ensureDefaultMemoizer() {}",
 		);
+		const withoutUnusedMethods = stripProtoMethods(
+			withoutMemoizer,
+			unusedZodMethods,
+		)
+			// Skip runtime new Function() object JIT codegen so core/doc.js and
+			// $ZodObjectJIT shake out while interpreted $ZodObject parses identically.
+			.replace(
+				"core.$ZodObjectJIT.init(inst, def);",
+				"core.$ZodObject.init(inst, def);",
+			);
 		// Contracts use z.email() and z.iso.datetime(). The deprecated string
 		// methods such as z.string().email() pull in all formats, even unused ones.
 		return withoutImport !== code &&
-			withoutProcessors !== withoutImport &&
-			withoutStandardJson !== withoutProcessors &&
-			withoutMethod !== withoutStandardJson &&
+			withoutDerived !== withoutImport &&
+			withoutProcessors !== withoutDerived &&
+			withoutMethod !== withoutProcessors &&
 			withoutUnusedParse !== withoutMethod &&
-			withoutMemoizer !== withoutUnusedParse
-			? withoutMemoizer.replace(
+			withoutMemoizer !== withoutUnusedParse &&
+			withoutUnusedMethods !== withoutMemoizer
+			? withoutUnusedMethods.replace(
 					/^ {4}\w+\(params\) \{\n {8}return this\.check\(core\._\w+\(Zod\w+, params\)\);\n {4}\},\n/gm,
 					"",
 				)
@@ -122,15 +230,19 @@ const hastHtmlOnly = (): Plugin => ({
 				"",
 			);
 			// Neither Markdown nor our mention/reference handlers emit CSS
-			// strings. GFM table alignment is assigned as a style object.
-			const withoutCssParser = withoutMdx.replace(
-				": parseStyle(state, String(value))",
-				": undefined",
-			);
+			// strings, development jsxDEV nodes, or CSS-cased style objects.
+			const withoutCssParser = withoutMdx
+				.replace(": parseStyle(state, String(value))", ": undefined")
+				.replace(
+					"create = developmentCreate(filePath, options.jsxDEV)",
+					"create = productionCreate(filePath, options.jsx, options.jsxs)",
+				)
+				.replace(": transformStylesToCssCasing(value)", ": value");
 			return withoutImport !== code &&
 				withoutOption !== withoutImport &&
 				withoutAssign !== withoutOption &&
-				withoutMdx !== withoutAssign
+				withoutMdx !== withoutAssign &&
+				withoutCssParser !== withoutMdx
 				? withoutCssParser
 				: null;
 		}
@@ -179,6 +291,96 @@ const nativeStructuredClone = (): Plugin => ({
 	},
 });
 
+// react-markdown only parses in-memory Markdown strings and never sets file
+// paths or reads VFileMessage diagnostics. Using a minimal in-memory VFile and
+// dropping react-markdown's legacy prop deprecation table drops POSIX minpath
+// and vfile-message formatting from dist/web.
+function markdownRuntimeSlim(): Plugin {
+	return {
+		name: "pupa-markdown-runtime-slim",
+		transform(code, id) {
+			const norm = id.replaceAll("\\", "/");
+			if (norm.endsWith("/vfile/lib/index.js")) {
+				return [
+					"export class VFile {",
+					"\tconstructor(value) {",
+					'\t\tthis.cwd = "/";',
+					"\t\tthis.data = {};",
+					"\t\tthis.history = [];",
+					"\t\tthis.messages = [];",
+					'\t\tthis.value = typeof value === "string" ? value : value?.value;',
+					"\t}",
+					"\tmessage(reason) {",
+					"\t\tconst err = new Error(String(reason));",
+					"\t\tthis.messages.push(err);",
+					"\t\treturn err;",
+					"\t}",
+					"\ttoString() {",
+					'\t\treturn typeof this.value === "string" ? this.value : "";',
+					"\t}",
+					"}\n",
+				].join("\n");
+			}
+			if (norm.endsWith("/vfile-message/lib/index.js")) {
+				return "export class VFileMessage extends Error { constructor(reason) { super(String(reason)); } }\n";
+			}
+			if (norm.endsWith("/unified/lib/index.js")) {
+				return [
+					"export function unified() {",
+					"\tconst store = {};",
+					"\tconst transformers = [];",
+					"\tconst add = (plugin, args) => {",
+					'\t\tif (typeof plugin !== "function") return;',
+					"\t\tconst fn = plugin.apply(proc, args);",
+					'\t\tif (typeof fn === "function") transformers.push(fn);',
+					"\t};",
+					"\tconst proc = {",
+					"\t\tparser: undefined,",
+					"\t\tdata(key, value) {",
+					"\t\t\tif (key === undefined) return store;",
+					"\t\t\tif (arguments.length === 1) return store[key];",
+					"\t\t\tstore[key] = value;",
+					"\t\t\treturn proc;",
+					"\t\t},",
+					"\t\tuse(plugin, ...args) {",
+					"\t\t\tif (Array.isArray(plugin)) {",
+					"\t\t\t\tfor (const item of plugin) {",
+					"\t\t\t\t\tif (Array.isArray(item)) add(item[0], item.slice(1));",
+					"\t\t\t\t\telse add(item, []);",
+					"\t\t\t\t}",
+					"\t\t\t} else {",
+					"\t\t\t\tadd(plugin, args);",
+					"\t\t\t}",
+					"\t\t\treturn proc;",
+					"\t\t},",
+					"\t\tparse(file) {",
+					"\t\t\treturn proc.parser(String(file), file);",
+					"\t\t},",
+					"\t\trunSync(tree, file) {",
+					"\t\t\tlet cur = tree;",
+					"\t\t\tfor (const fn of transformers) {",
+					"\t\t\t\tconst next = fn(cur, file);",
+					"\t\t\t\tif (next !== undefined) cur = next;",
+					"\t\t\t}",
+					"\t\t\treturn cur;",
+					"\t\t},",
+					"\t};",
+					"\treturn proc;",
+					"}\n",
+				].join("\n");
+			}
+			if (norm.endsWith("/react-markdown/lib/index.js")) {
+				const trimmed = code.replace(
+					/const deprecations = \[[\s\S]*?\n\]/,
+					"const deprecations = []",
+				);
+				return trimmed !== code ? trimmed : null;
+			}
+			return null;
+		},
+	};
+}
+
 const serverOnlyWebApiSchemas = [
 	"SetupRequest",
 	"LoginRequest",
@@ -192,11 +394,16 @@ const serverOnlyWebApiSchemas = [
 	"CreateImageUploadRequest",
 	"PromoteImageRequest",
 	"AcceptArtifactRequest",
+	"CreateDeliverableRequest",
+	"RequestReviewRequest",
+	"FinalizeEditionRequest",
+	"ReopenDeliveryRequest",
 	"UpdateWorkspacePolicyRequest",
 	"RequestWorkspaceSyncRequest",
 	"CreateInviteRequest",
 	"SignupWithInviteRequest",
 	"CreateMachineRequest",
+	"UpdateMachineTailscaleBindingRequest",
 	"CreateOrgRequest",
 	"CreateOrgInviteRequest",
 	"SetCapabilityRequest",
@@ -206,8 +413,22 @@ const serverOnlyWebApiSchemas = [
 	"byToken",
 ] as const;
 
+const serverOnlyWorkspaceSchemas = [
+	"AddAgentWorkspace",
+	"SyncDirection",
+	"NonFileArtifactSource",
+	"DeliverableDirective",
+	"AcceptancePolicy",
+	"defaultAcceptancePolicy",
+	"WorkspaceFileEntry",
+	"WorkspaceManifest",
+	"WorkspaceSyncDirective",
+] as const;
+
 const stripDeclaration = (source: string, name: string): string => {
-	const match = new RegExp(`^(export )?const ${name} = `, "m").exec(source);
+	const match = new RegExp(`^(export )?const ${name}(?::[^=]+)? = `, "m").exec(
+		source,
+	);
 	if (match === null) return source;
 	const start = match.index;
 	let i = start + match[0].length;
@@ -218,6 +439,18 @@ const stripDeclaration = (source: string, name: string): string => {
 		if (quote !== null) {
 			if (ch === "\\") i += 1;
 			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === "/" && source[i + 1] === "/") {
+			const eol = source.indexOf("\n", i + 2);
+			if (eol === -1) break;
+			i = eol;
+			continue;
+		}
+		if (ch === "/" && source[i + 1] === "*") {
+			const close = source.indexOf("*/", i + 2);
+			if (close === -1) break;
+			i = close + 1;
 			continue;
 		}
 		if (ch === '"' || ch === "'" || ch === "`") {
@@ -241,9 +474,24 @@ const webApiReplyOnly = (): Plugin => ({
 	name: "pupa-web-api-reply-only",
 	enforce: "pre",
 	transform(code, id) {
-		if (
-			!id.replaceAll("\\", "/").endsWith("/packages/contract/src/web-api.ts")
-		) {
+		const norm = id.replaceAll("\\", "/");
+		if (norm.endsWith("/packages/contract/src/workspaces.ts")) {
+			let next = code;
+			for (const name of serverOnlyWorkspaceSchemas) {
+				next = stripDeclaration(next, name);
+			}
+			return next !== code ? next : null;
+		}
+		if (norm.endsWith("/packages/contract/src/events.ts")) {
+			// Flatten the sole browser `.and(...)` intersection so $ZodIntersection
+			// (3.5 KB) tree-shakes out of dist/web while validating identically.
+			const next = code.replace(
+				"export const TimelineEvent = EventEnvelope.and(EventBody);",
+				'export const TimelineEvent = z.discriminatedUnion("kind", EventBody.options.map((o) => EventEnvelope.extend(o.shape)));',
+			);
+			return next !== code ? next : null;
+		}
+		if (!norm.endsWith("/packages/contract/src/web-api.ts")) {
 			return null;
 		}
 		const marker = "export const webApi = {";
@@ -255,6 +503,12 @@ const webApiReplyOnly = (): Plugin => ({
 		for (const name of serverOnlyWebApiSchemas) {
 			head = stripDeclaration(head, name);
 		}
+		// Replace the sole browser `z.record(z.string(), z.string())` so
+		// $ZodRecord (5 KB) tree-shakes out while validating plain string maps.
+		head = head.replace(
+			"headers: z.record(z.string(), z.string()),",
+			'headers: z.custom<Record<string, string>>((v) => typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string")),',
+		);
 		const block = code
 			.slice(start, end)
 			.replace(/^\t\t(?:body|params):\s*[^\n]+\n/gm, "");
@@ -276,6 +530,7 @@ export default defineConfig({
 		hastHtmlOnly(),
 		zodParseOnly(),
 		nativeStructuredClone(),
+		markdownRuntimeSlim(),
 		webApiReplyOnly(),
 	],
 	build: {

@@ -8,10 +8,14 @@ import {
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "../../../../packages/contract/src/ids.ts";
-import type { WorkspaceBacking } from "../../../../packages/contract/src/workspaces.ts";
+import type {
+	ArtifactSource,
+	WorkspaceBacking,
+} from "../../../../packages/contract/src/workspaces.ts";
 import {
 	ArtifactName,
 	MountName,
+	NonFileArtifactSource,
 	Sha256,
 	SyncDirection,
 	SyncMode,
@@ -34,23 +38,36 @@ export type WorkspaceRecord = {
 	updatedAt: string;
 };
 
-export type RoomArtifactRowRecord = {
+type RoomArtifactRowBase = {
 	id: ArtifactId;
 	deliveryId: DeliveryId;
 	lineageKey: ArtifactName;
 	name: ArtifactName;
 	version: number;
 	parentArtifactId: ArtifactId | null;
-	mediaType: string;
-	bytes: number;
-	sha256: Sha256;
-	objectKey: string;
 	createdBy: MemberId;
 	runId: RunId | null;
 	workspaceId: WorkspaceId | null;
 	summary?: string;
 	createdAt: string;
 };
+
+export type FileRoomArtifactRowRecord = RoomArtifactRowBase & {
+	source: Extract<ArtifactSource, { kind: "file" }>;
+	mediaType: string;
+	bytes: number;
+	sha256: Sha256;
+	objectKey: string;
+};
+
+export type NonFileRoomArtifactRowRecord = RoomArtifactRowBase & {
+	source: NonFileArtifactSource;
+	objectKey: null;
+};
+
+export type RoomArtifactRowRecord =
+	| FileRoomArtifactRowRecord
+	| NonFileRoomArtifactRowRecord;
 
 export const WorkspaceManifestFiles = z.array(WorkspaceFileEntry);
 
@@ -141,18 +158,20 @@ export const RoomArtifactRow = z
 		name: ArtifactName,
 		version: z.number().int().positive(),
 		parent_artifact_id: z.string().nullable(),
-		media_type: z.string(),
-		bytes: z.number().int().nonnegative(),
-		sha256: Sha256,
-		object_key: z.string(),
+		source_kind: z.enum(["file", "code-ref", "check", "link", "decision"]),
+		source_json: z.string().nullable(),
+		media_type: z.string().nullable(),
+		bytes: z.number().int().nonnegative().nullable(),
+		sha256: z.string().nullable(),
+		object_key: z.string().nullable(),
 		created_by: MemberId,
 		run_id: z.string().nullable(),
 		workspace_id: z.string().nullable(),
 		summary: z.string().nullable(),
 		created_at: z.string(),
 	})
-	.transform(
-		(row): RoomArtifactRowRecord => ({
+	.transform((row): RoomArtifactRowRecord => {
+		const base: RoomArtifactRowBase = {
 			id: row.id,
 			deliveryId: row.delivery_id,
 			lineageKey: row.lineage_key,
@@ -162,18 +181,57 @@ export const RoomArtifactRow = z
 				row.parent_artifact_id === null
 					? null
 					: ArtifactId.parse(row.parent_artifact_id),
-			mediaType: row.media_type,
-			bytes: row.bytes,
-			sha256: row.sha256,
-			objectKey: row.object_key,
 			createdBy: row.created_by,
 			runId: row.run_id === null ? null : RunId.parse(row.run_id),
 			workspaceId:
 				row.workspace_id === null ? null : WorkspaceId.parse(row.workspace_id),
 			...(row.summary === null ? {} : { summary: row.summary }),
 			createdAt: row.created_at,
-		}),
-	);
+		};
+		if (row.source_kind === "file") {
+			const mediaType = z.string().trim().min(1).max(160).parse(row.media_type);
+			const bytes = z.number().int().nonnegative().parse(row.bytes);
+			const sha256 = Sha256.parse(row.sha256);
+			const objectKey = z.string().min(1).parse(row.object_key);
+			return {
+				...base,
+				source: { kind: "file", mediaType, bytes, sha256 },
+				mediaType,
+				bytes,
+				sha256,
+				objectKey,
+			};
+		}
+		const source = NonFileArtifactSource.parse(
+			parseJson(row.source_json ?? "null"),
+		);
+		if (source.kind !== row.source_kind) {
+			throw new Error(
+				`Artifact ${row.id} source_kind "${row.source_kind}" does not match source_json kind "${source.kind}".`,
+			);
+		}
+		return {
+			...base,
+			source,
+			objectKey: null,
+		};
+	});
+
+export function isFileRoomArtifactRow(
+	row: RoomArtifactRowRecord,
+): row is FileRoomArtifactRowRecord {
+	return row.source.kind === "file";
+}
+
+export function parseFileRoomArtifactRow(
+	raw: unknown,
+): FileRoomArtifactRowRecord {
+	const parsed = RoomArtifactRow.parse(raw);
+	if (!isFileRoomArtifactRow(parsed)) {
+		throw new Error(`Expected file artifact row for ${parsed.id}.`);
+	}
+	return parsed;
+}
 
 export const workspaceColumns =
 	"id, delivery_id, member_id, host_kind, machine_id, backing_kind, mount_name, sync_mode, remote_revision, manifest_json, last_synced_at, created_at, updated_at";
@@ -182,4 +240,4 @@ export const workspaceSyncColumns =
 	"id, workspace_id, delivery_id, machine_id, direction, status, claim_owner, claim_epoch, error_text, requested_by, created_at, updated_at";
 
 export const roomArtifactColumns =
-	"id, delivery_id, lineage_key, name, version, parent_artifact_id, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at";
+	"id, delivery_id, lineage_key, name, version, parent_artifact_id, source_kind, source_json, media_type, bytes, sha256, object_key, created_by, run_id, workspace_id, summary, created_at";

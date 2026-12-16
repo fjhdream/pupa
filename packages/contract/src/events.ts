@@ -3,6 +3,7 @@ import { ContextPatch } from "./context.ts";
 import {
 	ArtifactId,
 	DeliveryId,
+	EditionId,
 	MachineId,
 	MemberId,
 	MessageId,
@@ -315,6 +316,15 @@ export const RunOutcome = z.discriminatedUnion("kind", [
 ]);
 export type RunOutcome = z.infer<typeof RunOutcome>;
 
+export const EditionSnapshot = z.object({
+	id: EditionId,
+	number: z.number().int().positive(),
+	summary: z.string().trim().max(400),
+	artifactIds: z.array(ArtifactId).max(64),
+	basedOnEditionId: EditionId.nullable(),
+});
+export type EditionSnapshot = z.infer<typeof EditionSnapshot>;
+
 export const EventBody = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("member.joined"), member: Member }),
 	z.object({ kind: z.literal("message.posted"), message: Message }),
@@ -389,6 +399,23 @@ export const EventBody = z.discriminatedUnion("kind", [
 		syncMode: SyncMode,
 		remoteRevision: z.number().int().nonnegative().optional(),
 		lastSyncedAt: z.iso.datetime().nullable().optional(),
+	}),
+	z.object({
+		kind: z.literal("delivery.review_requested"),
+		requestedBy: MemberId,
+		summary: z.string().trim().max(400).optional(),
+	}),
+	z.object({
+		kind: z.literal("edition.finalized"),
+		edition: EditionSnapshot,
+		finalizedBy: MemberId,
+		strategy: AcceptanceStrategy,
+	}),
+	z.object({
+		kind: z.literal("delivery.reopened"),
+		reopenedBy: MemberId,
+		fromEditionId: EditionId,
+		reason: z.string().trim().max(400).optional(),
 	}),
 ]);
 export type EventBody = z.infer<typeof EventBody>;
