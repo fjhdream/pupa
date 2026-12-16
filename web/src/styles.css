@@ -61,6 +61,9 @@
 	--sidebar: clamp(208px, 17.8vw, 272px);
 	--column: 880px;
 	--rail: 300px;
+	--proof-width: clamp(370px, 43%, 740px);
+	--touch-target: 44px;
+	--composer-control: 40px;
 	--gutter: 46px;
 	--duration-fast: 0.15s;
 	--duration: 0.2s;
@@ -873,7 +876,7 @@ a.button {
 }
 
 .room-workbench > aside.artifact-proof {
-	flex: 0 0 clamp(370px, 43%, 740px);
+	flex: 0 0 var(--proof-width);
 }
 
 .room-header {
@@ -885,9 +888,12 @@ a.button {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	max-width: none;
 	min-height: max(72px, env(titlebar-area-height, 0px));
 	padding-block: 10px;
+}
+
+.room:has(.room-workbench > aside.artifact-proof) .room-header-inner {
+	max-width: calc(var(--column) + var(--proof-width));
 }
 
 .room-heading {
@@ -922,7 +928,8 @@ a.button {
 	white-space: nowrap;
 }
 
-.room-header .room-action {
+.room-header-inner > .room-action {
+	background: transparent;
 	border: 0;
 	box-shadow: none;
 	padding-inline: 8px;
@@ -997,6 +1004,10 @@ a.button {
 
 .avatar[data-kind="agent"][data-size="sm"] {
 	border-radius: 6px;
+}
+
+.mention-option .avatar {
+	grid-row: span 2;
 }
 
 .member-stack .avatar {
@@ -1778,9 +1789,10 @@ button.run-toggle:hover {
 	min-width: 0;
 }
 
-.attach {
-	width: 40px;
-	height: 40px;
+.attach,
+.send {
+	width: var(--composer-control);
+	height: var(--composer-control);
 	border-radius: var(--radius);
 }
 
@@ -2237,9 +2249,10 @@ button.run-toggle:hover {
 
 .composer-input {
 	flex: 1;
-	min-height: 32px;
-	max-height: 40vh;
-	padding: 5px 0;
+	min-height: var(--composer-control);
+	min-width: 0;
+	max-height: 35dvh;
+	padding: calc((var(--composer-control) - 1lh) / 2) 0;
 	overflow-y: auto;
 	border: 0;
 	background: none;
@@ -2260,8 +2273,6 @@ button.run-toggle:hover {
 	display: grid;
 	flex: none;
 	place-items: center;
-	width: 40px;
-	height: 40px;
 	padding: 0;
 	border: 0;
 	border-radius: var(--radius);
@@ -2278,6 +2289,18 @@ button.run-toggle:hover {
 	background: var(--hover);
 	color: var(--text-faint);
 	cursor: default;
+}
+
+.room-workbench:has(.context-editor, .proof-actions .button-primary)
+	.send:enabled {
+	background: var(--surface-sunken);
+	color: var(--text);
+}
+
+.room-workbench:has(.context-editor) > aside .proof-actions .button-primary {
+	background: var(--surface);
+	color: var(--text);
+	border-color: var(--control-border);
 }
 
 .send[aria-busy="true"] {
@@ -2297,7 +2320,8 @@ button.run-toggle:hover {
 	left: 24px;
 	z-index: 10;
 	width: min(340px, calc(100% - 48px));
-	max-height: 264px;
+	max-height: min(264px, 40dvh);
+	scroll-padding: 4px;
 	margin: 0;
 	padding: 4px;
 	overflow-y: auto;
@@ -2309,9 +2333,10 @@ button.run-toggle:hover {
 }
 
 .mention-option {
-	display: flex;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
 	align-items: center;
-	gap: 8px;
+	gap: 0 8px;
 	padding: 6px 8px;
 	border-radius: var(--radius-sm);
 	cursor: pointer;
@@ -2322,10 +2347,15 @@ button.run-toggle:hover {
 }
 
 .mention-option-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font-weight: 500;
 }
 
 .mention-option-handle {
+	grid-area: 2 / 2 / 3 / -1;
+	overflow-wrap: anywhere;
 	color: var(--text-faint);
 	font-family: var(--font-mono);
 	font-size: 12px;
@@ -2361,6 +2391,7 @@ button.run-toggle:hover {
 }
 
 .mention-blocked-handle {
+	overflow-wrap: anywhere;
 	color: var(--text);
 	font-family: var(--font-mono);
 	font-weight: 600;
@@ -2762,8 +2793,24 @@ textarea.input {
 	height: 14px;
 }
 
+.mention-settings summary {
+	cursor: pointer;
+	color: var(--text-muted);
+	font-size: 13px;
+	padding-block: 8px;
+}
+
+.mention-once > .field {
+	flex: none;
+}
+
 .mention-once {
 	display: flex;
+	max-height: min(240px, 24dvh);
+	overflow: auto;
+	scroll-padding: 4px;
+	padding: 4px;
+	margin-inline: -4px;
 	flex-direction: column;
 	gap: 8px;
 	margin-bottom: 8px;
@@ -3391,33 +3438,29 @@ textarea.input {
 		padding-right: 8px;
 	}
 
-	.room-header :is(.nav-toggle, .member-button, .room-action) {
-		min-width: 44px;
-		height: 44px;
+	.room-heading {
+		display: grid;
+		gap: 0;
 	}
 
-	.room-status {
-		display: none;
+	.room-title {
+		min-width: 0;
 	}
+
 	.member-stack > :nth-child(n + 2) {
 		display: none;
 	}
 
-	.room-action {
-		width: 44px;
-		padding: 0;
+	.member-actions {
+		display: flex;
+		gap: 8px;
+		padding-bottom: 10px;
+		margin-bottom: 10px;
+		border-bottom: 1px solid var(--border);
 	}
 
-	.room-action .button-label {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: -1px;
-		padding: 0;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
-		border: 0;
+	.member-actions .room-action {
+		flex: 1;
 	}
 
 	.user-row .machine-main {
@@ -3544,9 +3587,9 @@ textarea.input {
 .context-body {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 4px;
 	min-height: 0;
-	padding: 12px 14px 14px;
+	padding: 6px 12px;
 	overflow-y: auto;
 }
 
@@ -3591,7 +3634,7 @@ textarea.input {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	padding-top: 10px;
+	padding-top: 4px;
 	border-top: 1px solid var(--border);
 }
 
@@ -3644,8 +3687,8 @@ textarea.input {
 	display: inline-grid;
 	flex: none;
 	place-items: center;
-	width: 24px;
-	height: 24px;
+	width: 32px;
+	height: 32px;
 	border-radius: var(--radius-sm);
 	text-decoration: none;
 }
@@ -3913,7 +3956,7 @@ fieldset.field > legend {
 }
 
 .artifact-summary-input {
-	flex: 1 1 auto;
+	flex: 1;
 	height: 30px;
 	min-width: 0;
 	font-size: 13px;
@@ -3940,7 +3983,7 @@ fieldset.field > legend {
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px 12px;
+	gap: 8px;
 	padding: 8px 0;
 }
 
@@ -3948,98 +3991,82 @@ fieldset.field > legend {
 	border-top: 1px solid var(--border);
 }
 
-.artifact-row-main {
-	display: flex;
-	flex: 1 1 220px;
-	align-items: flex-start;
-	gap: 8px;
-	min-width: 0;
-}
-
-.artifact-row-icon,
-.artifact-event-icon {
-	display: grid;
-	flex: none;
-	place-items: center;
-	width: 28px;
-	height: 28px;
-	border-radius: var(--radius-sm);
-	background: var(--surface);
-	border: 1px solid var(--border);
-	color: var(--text-muted);
-}
-
-.artifact-row-text,
-.artifact-event-body {
-	display: flex;
-	flex: 1 1 auto;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-
 .artifact-event {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
 	margin: 10px 0 4px var(--gutter);
-	padding: 10px 12px;
+	padding: 8px 10px;
 	border-left: 2px solid var(--border);
-}
-
-.artifact-event-main {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 10px;
-}
-
-.artifact-event-title-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-}
-
-.artifact-name {
-	min-width: 0;
-	border: none;
-	padding: 2px 0;
-	background: none;
-	text-align: left;
-	cursor: pointer;
-	overflow: hidden;
-	font-size: 13px;
-	font-weight: 600;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .artifact-event:has(.artifact-name[aria-current]) {
 	border-color: var(--accent);
 }
 
-.artifact-name[aria-current],
-.artifact-name:hover {
-	color: var(--accent);
+.artifact-name {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: var(--touch-target);
+	border: none;
+	padding: 0;
+	background: none;
+	text-align: left;
+	cursor: pointer;
+}
+
+.artifact-name > .icon {
+	color: var(--text-muted);
+}
+
+.artifact-identity {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.artifact-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.artifact-title strong {
+	overflow: hidden;
+	font-size: 13px;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	text-decoration: underline;
+	text-underline-offset: 3px;
+	text-decoration-color: var(--border-strong);
 }
-.artifact-event {
-	position: relative;
+
+.artifact-name:is([aria-current], :hover, :focus-visible)
+	.artifact-title
+	strong {
+	color: var(--accent);
+	text-decoration-color: currentColor;
 }
-.artifact-event .artifact-name::after {
-	content: "";
-	position: absolute;
-	inset: 0;
+
+.artifact-row .artifact-name {
+	flex-basis: min(100%, 160px);
 }
-:where(.artifact-event) .artifact-actions {
-	position: relative;
+
+.artifact-row .proof-current {
+	align-self: center;
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }
 
 .artifact-version {
 	flex: none;
-	padding: 0 5px;
-	border: 1px solid var(--border-strong);
-	border-radius: 4px;
-	background: var(--surface);
 	color: var(--text-muted);
 	font-family: var(--font-mono);
 	font-size: 11px;
@@ -4047,27 +4074,13 @@ fieldset.field > legend {
 	line-height: 17px;
 }
 
-.artifact-note-tag {
-	color: var(--text-faint);
-	font-size: 11px;
-}
-
 .artifact-meta {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 2px 8px;
+	gap: 2px 6px;
 	color: var(--text-faint);
 	font-size: 12px;
-}
-
-.artifact-media-type {
-	max-width: 180px;
-	overflow: hidden;
-	font-family: var(--font-mono);
-	font-size: 11px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .artifact-summary {
@@ -4376,4 +4389,62 @@ fieldset.field > legend {
 	font-size: 12px;
 	line-height: 1.5;
 	resize: vertical;
+}
+
+@media (max-width: 650px), (pointer: coarse) {
+	:root {
+		--composer-control: var(--touch-target);
+	}
+
+	:is(
+		.button,
+		.icon-button,
+		.member-button,
+		.nav-toggle,
+		.agent-settings summary,
+		.mention-settings summary,
+		.context-body .link-button,
+		.proof-current,
+		.artifact-summary-input,
+		.agent-runners .choice,
+		.perm-row
+	) {
+		min-height: var(--touch-target);
+	}
+
+	:is(
+		.icon-button,
+		.context-body .link-button,
+		.member-button,
+		.discussion-toggle
+	) {
+		min-width: var(--touch-target);
+	}
+
+	.discussion-toggle {
+		justify-content: center;
+		margin-inline: -8px;
+	}
+
+	.context-body {
+		max-height: min(50dvh, 430px);
+		gap: 2px;
+		padding-block: 4px;
+	}
+
+	.context-section {
+		padding-top: 2px;
+	}
+
+	.agent-runners .choice {
+		align-items: center;
+	}
+
+	.dialog-actions {
+		flex-wrap: wrap;
+	}
+
+	.mention-settings summary {
+		padding-block: 11px;
+	}
 }

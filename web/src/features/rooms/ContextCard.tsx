@@ -9,8 +9,8 @@ import { PatchContextRequest } from "@pupa/contract/web-api.ts";
 import {
 	type FormEvent,
 	type ReactNode,
-	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -74,7 +74,8 @@ export const ContextCard = ({
 	const [error, setError] = useState<string | null>(null);
 	const rows = useRef(0);
 	const toggleRef = useRef<HTMLButtonElement>(null);
-	const focusFieldRef = useRef<HTMLTextAreaElement>(null);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const lastSection = useRef<string | null>(null);
 	const panelId = useId();
 	const nextRow = (value = ""): Row => {
 		rows.current += 1;
@@ -91,10 +92,15 @@ export const ContextCard = ({
 		? "正在加载共享约定"
 		: open
 			? "收起"
-			: quickEdit
-				? "写一下"
-				: "完整约定";
-	const actionTitle = !open && written ? `完整约定 · ${preview}` : actionLabel;
+			: editor.kind !== "closed"
+				? "继续编辑共享约定"
+				: quickEdit
+					? "写一下"
+					: "完整约定";
+	const actionTitle =
+		!open && written && editor.kind === "closed"
+			? `完整约定 · ${preview}`
+			: actionLabel;
 	const closeEditor = () => {
 		setEditor({ kind: "closed" });
 		setError(null);
@@ -111,17 +117,15 @@ export const ContextCard = ({
 
 	const closePanel = () => {
 		setOpen(false);
-		setEditor({ kind: "closed" });
-		setError(null);
 		toggleRef.current?.focus();
 	};
 
 	const openPanel = () => {
-		setError(null);
 		if (editor.kind !== "closed") {
 			setOpen(true);
 			return;
 		}
+		setError(null);
 		if (quickEdit) {
 			setEditor({
 				kind: "focus",
@@ -134,9 +138,24 @@ export const ContextCard = ({
 		setOpen(true);
 	};
 
-	useEffect(() => {
-		if (open && editor.kind === "focus") focusFieldRef.current?.focus();
-	}, [open, editor.kind]);
+	const editing = editor.kind === "list" ? editor.field : editor.kind;
+	useLayoutEffect(() => {
+		const body = bodyRef.current;
+		if (!open || !body) return;
+		if (editing !== "closed") {
+			lastSection.current = editing;
+			body.querySelector<HTMLElement>(".context-editor .input")?.focus();
+		} else if (lastSection.current) {
+			if (document.activeElement === document.body) {
+				body
+					.querySelector<HTMLButtonElement>(
+						`[data-section="${lastSection.current}"] button`,
+					)
+					?.focus();
+			}
+			lastSection.current = null;
+		}
+	}, [open, editing]);
 
 	usePanelEscape(open && !saving, "agreement", () => {
 		if (editor.kind === "closed") setOpen(false);
@@ -236,6 +255,9 @@ export const ContextCard = ({
 		>
 			<div className="context-compact" data-busy={saving ? "true" : "false"}>
 				<span className="context-compact-label">共享约定</span>
+				{!open && editor.kind !== "closed" && (
+					<span className="file-count">编辑中</span>
+				)}
 				<span
 					className="context-compact-text sr-only"
 					data-empty={written ? "false" : "true"}
@@ -268,13 +290,13 @@ export const ContextCard = ({
 				</button>
 			</div>
 			{open && (
-				<div className="context-body" id={panelId}>
+				<div className="context-body" id={panelId} ref={bodyRef}>
 					{error !== null && (
 						<p className="field-error" role="alert">
 							{error}
 						</p>
 					)}
-					<div className="context-focus-block">
+					<div className="context-focus-block" data-section="focus">
 						<div className="context-section-head">
 							<span className="context-label-row">
 								<FlagIcon />
@@ -298,7 +320,6 @@ export const ContextCard = ({
 								<label className="field">
 									<span className="sr-only">眼前这一步</span>
 									<textarea
-										ref={focusFieldRef}
 										className="input"
 										rows={3}
 										value={editor.value}
@@ -322,7 +343,11 @@ export const ContextCard = ({
 						)}
 					</div>
 					{sections.map((section) => (
-						<div className="context-section" key={section.id}>
+						<div
+							className="context-section"
+							key={section.id}
+							data-section={section.id}
+						>
 							<div className="context-section-head">
 								<span className="context-label-row">
 									{sectionIcons[section.id]}
@@ -431,7 +456,7 @@ export const ContextCard = ({
 									<EditorActions saving={saving} onCancel={closeEditor} />
 								</form>
 							) : (
-								<p className="context-prose">
+								<p className={section.text ? "context-prose" : "sr-only"}>
 									{section.text === "" ? "还没有" : section.text}
 								</p>
 							)}

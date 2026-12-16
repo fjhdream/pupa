@@ -168,6 +168,15 @@ test("print paper, sidebar, ink and primary fill have light and dark tokens", ()
 	);
 });
 
+test("the shared touch target is at least 44 CSS pixels in both themes", () => {
+	for (const theme of [light, dark]) {
+		const target =
+			theme.get("--touch-target") ?? light.get("--touch-target") ?? "";
+		assert.match(target, /^\d+px$/);
+		assert.ok(Number(target.slice(0, -2)) >= 44, target);
+	}
+});
+
 test("only root theme tokens contain literal colours", () =>
 	assert.deepEqual(colors, []));
 test("type uses approved system stacks through font tokens", () => {

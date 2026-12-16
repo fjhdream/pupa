@@ -11,13 +11,8 @@ import {
 import Markdown from "react-markdown";
 import { api, errorText } from "../../api.ts";
 import { formatBytes, fullTimestamp } from "../../format.ts";
-import {
-	ChevronIcon,
-	CrossIcon,
-	DocumentIcon,
-	DownloadIcon,
-} from "../../icons.tsx";
-import { AcceptButton, CurrentFinal } from "./ArtifactPanel.tsx";
+import { ChevronIcon, CrossIcon, DocumentIcon } from "../../icons.tsx";
+import { AcceptButton, CurrentFinal, Download } from "./ArtifactPanel.tsx";
 import { loadProof, type Preview, proofMarkdown } from "./artifact-proof.ts";
 import "./artifact-proof.css";
 
@@ -28,6 +23,7 @@ type Props = {
 	canAccept: boolean;
 	artifact: RoomArtifactRecord;
 	onSelect: (artifact: RoomArtifactRecord) => void;
+	onPreviewResult: (id: ArtifactId, unavailable: boolean) => void;
 	onClose: () => void;
 	modal: boolean;
 };
@@ -62,39 +58,57 @@ class ProofMarkdown extends PureComponent<{ text: string }> {
 	}
 }
 
-const PreviewBody = ({
-	url,
-	artifact,
-}: {
-	url: string;
-	artifact: RoomArtifactRecord;
-}) => {
-	const [preview, setPreview] = useState<Preview | null>(null);
+type Proof = Preview | "failed";
+
+function usePreview(url: string, artifact: RoomArtifactRecord) {
+	const [result, setResult] = useState<{ url: string; body: Proof } | null>(
+		null,
+	);
+	const preview = result?.url === url ? result.body : null;
 	const {
 		name,
 		source: { bytes, mediaType },
 	} = artifact;
 	useEffect(() => {
+		if (preview !== null) return;
 		const controller = new AbortController();
 		const { signal } = controller;
-		loadProof(url, name, mediaType, bytes, signal).then(
-			(result) => {
-				if (!signal.aborted) setPreview(result);
-			},
-			() => {
-				if (!signal.aborted)
-					setPreview({ message: "预览加载失败，请下载后查看。" });
-			},
+		const finish = (body: Proof) => {
+			if (!signal.aborted) setResult({ url, body });
+		};
+		loadProof(url, name, mediaType, bytes, signal).then(finish, () =>
+			finish("failed"),
 		);
 		return () => controller.abort();
-	}, [url, name, mediaType, bytes]);
+	}, [url, name, mediaType, bytes, preview]);
+	return { preview, retry: () => setResult(null) };
+}
 
-	if (!preview || "message" in preview)
+function PreviewBody({ preview, retry }: ReturnType<typeof usePreview>) {
+	if (preview === "failed") {
+		return (
+			<div className="proof-notice">
+				<p role="status">预览加载失败，可重试或下载原文件。</p>
+				<button
+					className="button"
+					type="button"
+					onClick={(event) => {
+						event.currentTarget.closest("section")?.focus();
+						retry();
+					}}
+				>
+					重新加载
+				</button>
+			</div>
+		);
+	}
+	if (!preview || "message" in preview) {
 		return (
 			<p role="status" className="proof-notice">
 				{preview?.message ?? "正在加载预览…"}
 			</p>
 		);
+	}
 	return (
 		<div className="proof-content">
 			{preview.format === "oversized" ? (
@@ -106,13 +120,20 @@ const PreviewBody = ({
 			)}
 		</div>
 	);
-};
+}
 
 const Accept = ({
 	deliveryId,
 	artifact,
 	state,
-}: Pick<Props, "deliveryId" | "artifact" | "state">) => {
+	latest,
+	loading,
+	unavailable,
+}: Pick<Props, "deliveryId" | "artifact" | "state"> & {
+	latest: RoomArtifactRecord;
+	loading: boolean;
+	unavailable: boolean;
+}) => {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const accept = async (
@@ -137,9 +158,11 @@ const Accept = ({
 			<AcceptButton
 				className="button button-primary"
 				artifact={artifact}
+				latest={latest}
+				unavailable={unavailable}
 				state={state}
 				pending={pending}
-				disabled={pending}
+				disabled={pending || loading}
 				onAccept={accept}
 			/>
 		</>
@@ -153,6 +176,7 @@ export const ArtifactProof = ({
 	canAccept,
 	artifact,
 	onSelect,
+	onPreviewResult,
 	onClose,
 	modal,
 }: Props) => {
@@ -193,42 +217,81 @@ export const ArtifactProof = ({
 
 	const versions = [...state.artifacts.values()]
 		.filter((item) => item.lineageKey === artifact.lineageKey)
-		.sort((a, b) => b.version - a.version);
+		.sort((a, b) => b.version - a.version || b.seq - a.seq);
+	const latest = versions[0] ?? artifact;
 	const author = (id: MemberId) =>
 		memberById.get(id)?.displayName ?? "未知成员";
 	const accepted = state.acceptedArtifacts.get(artifact.lineageKey);
 	const final = accepted?.artifactId === artifact.id;
 	const current =
-		accepted && !final && state.artifacts.get(accepted.artifactId);
+		accepted && !final ? state.artifacts.get(accepted.artifactId) : undefined;
 	const url = api.artifactUrl(deliveryId, artifact.id);
+	const proof = usePreview(url, artifact);
+	const { preview } = proof;
+	const unavailable =
+		preview === "failed" || (preview !== null && "message" in preview);
+	useLayoutEffect(() => {
+		if (preview !== null) onPreviewResult(artifact.id, unavailable);
+	}, [preview, artifact.id, unavailable, onPreviewResult]);
+	const outcome = useRef<HTMLSpanElement>(null);
+	const previous = useRef({ id: artifact.id, final });
+	useLayoutEffect(() => {
+		if (
+			final &&
+			!previous.current.final &&
+			previous.current.id === artifact.id &&
+			(document.activeElement === document.body ||
+				document.activeElement === dialog.current)
+		) {
+			outcome.current?.focus({ preventScroll: true });
+		}
+		previous.current = { id: artifact.id, final };
+	}, [artifact.id, final]);
 	const label = `文件预览 · ${artifact.name} v${artifact.version}`;
 	const body = (
 		<>
 			<div className="proof-head">
 				<DocumentIcon />
 				<strong title={artifact.name}>{artifact.name}</strong>
-				<span className="proof-version">
-					<span aria-hidden="true">v{artifact.version}</span>
-					<ChevronIcon />
-					<select
-						aria-label="选择文件版本"
-						value={artifact.id}
-						onChange={(event) => {
-							const next = versions.find(
-								(item) => item.id === event.currentTarget.value,
-							);
-							if (next) onSelect(next);
+				{versions.length === 1 ? (
+					<span className="artifact-version">v{artifact.version}</span>
+				) : (
+					<span className="proof-version">
+						<span aria-hidden="true">v{artifact.version}</span>
+						<ChevronIcon />
+						<select
+							aria-label="选择文件版本"
+							value={artifact.id}
+							onChange={(event) => {
+								const next = versions.find(
+									(item) => item.id === event.currentTarget.value,
+								);
+								if (next) onSelect(next);
+							}}
+						>
+							{versions.map((item) => (
+								<option key={item.id} value={item.id}>
+									v{item.version} · {author(item.createdBy)} ·{" "}
+									{date.format(new Date(item.publishedAt))}
+									{accepted?.artifactId === item.id ? " · 终稿" : ""}
+								</option>
+							))}
+						</select>
+					</span>
+				)}
+				{latest.id !== artifact.id && current?.id !== latest.id && (
+					<button
+						type="button"
+						className="link-button proof-latest"
+						aria-label={`查看最新版 v${latest.version}`}
+						onClick={() => {
+							close.current?.focus();
+							onSelect(latest);
 						}}
 					>
-						{versions.map((item) => (
-							<option key={item.id} value={item.id}>
-								v{item.version} · {author(item.createdBy)} ·{" "}
-								{date.format(new Date(item.publishedAt))}
-								{accepted?.artifactId === item.id ? " · 终稿" : ""}
-							</option>
-						))}
-					</select>
-				</span>
+						最新 v{latest.version}
+					</button>
+				)}
 				<button
 					type="button"
 					ref={close}
@@ -259,7 +322,7 @@ export const ArtifactProof = ({
 					{artifact.summary && (
 						<p className="proof-summary">{artifact.summary}</p>
 					)}
-					<PreviewBody artifact={artifact} url={url} />
+					<PreviewBody {...proof} />
 					<div className="proof-foot">
 						<span>
 							v{artifact.version} · {formatBytes(artifact.source.bytes)}
@@ -272,24 +335,30 @@ export const ArtifactProof = ({
 				{current && (
 					<CurrentFinal
 						artifact={current}
+						latest={current.id === latest.id}
 						onPreview={(item) => {
 							close.current?.focus();
 							onSelect(item);
 						}}
 					/>
 				)}
-				<a className="button" href={url} download={artifact.name}>
-					<DownloadIcon />
-					下载
-				</a>
+				<Download deliveryId={deliveryId} artifact={artifact} compact={false} />
 				{final ? (
-					<span role="status" title={fullTimestamp(accepted.acceptedAt)}>
+					<span
+						role="status"
+						tabIndex={-1}
+						ref={outcome}
+						title={fullTimestamp(accepted.acceptedAt)}
+					>
 						{author(accepted.acceptedBy)} 已采纳 v{artifact.version}
 					</span>
 				) : (
 					canAccept && (
 						<Accept
 							key={artifact.id}
+							latest={latest}
+							loading={preview === null}
+							unavailable={unavailable}
 							state={state}
 							deliveryId={deliveryId}
 							artifact={artifact}

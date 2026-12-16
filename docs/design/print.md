@@ -2,6 +2,8 @@
 
 佛经「七张半煎饼」里，吃到最后半张才饱的人，忘了前七张的功劳。交付也是如此。读者要能从成稿回看谁提出问题、谁起草、谁修改、谁采纳。没有记录就留空，不能把最后上传者写成唯一作者。
 
+交互改动同时遵循[交互设计规范与 18 项验收场景](guidelines.md)。
+
 ## 版面与字色
 
 像校样室一样让内容占主位。桌面侧栏放交付列表，正文按时间展开讨论，文件与对应版本、贡献相连。用留白、对齐和细线分层，少用卡片、阴影和徽章。七张半的故事体现在保留贡献和历史版本，插画限欢迎页和故事页。禁用昆虫、蛹或破茧意象。
@@ -61,10 +63,10 @@
 ```sh
 pnpm check:print
 pnpm check:web
-pnpm build && pnpm exec playwright test e2e/acceptance.spec.ts e2e/print.spec.ts e2e/permissions.spec.ts e2e/contrast.spec.ts
+pnpm build && pnpm exec playwright test e2e/design-guidelines.spec.ts e2e/acceptance.spec.ts e2e/print.spec.ts e2e/permissions.spec.ts e2e/contrast.spec.ts
 ```
 
-- `pnpm check:print` 检查字标和插画的引用位置、主题色、字栈、明暗对比度、焦点和减少动态效果。桌面端模式与服务地址窗口也检查浅深两套配色的对比度。它同时解析 `web/src` 的 JSX，检查原生文本元素及 `hint`、`detail`、`label`、`title`、`placeholder` 中的静态文案。按非空白字符计数，识别中文句号和中英文问号、叹号。警报、读屏专用文本和运行时数据不计入常驻正文。
+- `pnpm check:print` 检查字标和插画的引用位置、主题色、字栈、明暗对比度、触控尺寸令牌、焦点和减少动态效果。桌面端模式与服务地址窗口也检查浅深两套配色的对比度。它同时解析 `web/src` 的 JSX，检查原生文本元素及 `hint`、`detail`、`label`、`title`、`placeholder` 中的静态文案。按非空白字符计数，识别中文句号和中英文问号、叹号。警报、读屏专用文本和运行时数据不计入常驻正文。
 - 修改 `web/src`、`web/package.json` 或桌面端模式与服务地址窗口时，提交钩子使用 Git 暂存区快照执行上述检查。构建前也会执行。CI 的 `pnpm check:web` 覆盖同一批测试和 Web 类型检查。
 - 浏览器回归覆盖欢迎页、讨论区、权限确认与审阅。提交前仍需按清单核对文案语义、真实数据与交互。
 

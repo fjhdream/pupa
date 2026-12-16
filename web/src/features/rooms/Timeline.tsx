@@ -414,7 +414,6 @@ export const Timeline = ({
 						deliveryId={delivery.id}
 						artifact={artifact}
 						selected={previewId === artifact.id}
-						at={entry.at}
 						memberById={memberById}
 						accepted={state.acceptedArtifacts.get(artifact.lineageKey)}
 						onPreview={onPreview}

@@ -17,8 +17,8 @@ A person in a delivery adds an agent by giving it a name, a handle to mention it
 
 ## How to get to it (user POV)
 
-- Choose `添加 Agent` in the room header.
-- In a room with no agent, no posted messages, and no artifacts, choose `添加 Agent` in the callout titled `还没有 Agent`. The line under it reads `添加 Agent 后，输入 @ 选择要交办的成员。`.
+- Above 650 CSS pixels, choose `添加 Agent` in the room header.
+- At 650 CSS pixels or narrower, open `成员` and choose `添加 Agent`.
 
 ## Driving it with pupa-verify
 
@@ -29,8 +29,8 @@ Preconditions:
 In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })` and `programs` is `dialog.getByRole("group", { name: "程序" })`.
 
 - **Open from the header.** Call `page.locator(".room-header").getByRole("button", { name: "添加 Agent" }).click()`. `dialog` appears.
-- **Open from the callout.** Call `page.locator(".callout").getByRole("button", { name: "添加 Agent" }).click()`. The same dialog appears.
-- **Check the defaults.** `dialog.getByLabel("名称")` has `Claude`, `dialog.getByLabel("提及名")` has `claude`, `programs.getByRole("radio", { name: "Claude Code", exact: true })` is checked, `programs` contains `只有 Claude Code 可以在服务器上运行，其他程序需用自己的机器。`, `dialog.getByLabel("模型")` has `claude-opus-5-5` (option label `Opus 5.5（默认）`), `dialog.getByRole("button", { name: "思考强度 medium" })` and `dialog.getByRole("button", { name: "超级编码 off" })` are visible, `dialog.getByRole("radio", { name: "服务器" })` is checked, and `dialog.getByRole("group", { name: "工作区与同步" })` shows `Pupa 远程工作桌` with `dialog.getByRole("radiogroup", { name: "同步方式" }).getByRole("radio", { name: /自动同步/ })` checked.
+- **Open on a phone.** Set the viewport to 320 × 640. Open the button named `成员（N）`, then choose `添加 Agent`. Press Escape and verify that focus returns to the members button.
+- **Check the defaults.** Claude Code is selected. The name is `Claude`, the handle is `claude`, and the default model is `Opus 5.5（默认）`. With the server selected, check that the closed `高级设置` summary shows `远程工作桌 · 自动同步`. Expand it to inspect thinking, workspace and permissions.
 - **Switch programs and check thinking.**
   - Check `programs.getByRole("radio", { name: "Codex", exact: true })` before editing name or handle: name becomes `Codex`, handle `codex`, model `gpt-6.2-sol`, `服务器` disappears, `工作区与同步` hides when no machine exists, `dialog.getByRole("status")` shows `暂无可用的运行位置。`, and thinking shows `思考强度` and `速度` (no `超级编码`).
   - Check `programs.getByRole("radio", { name: "Grok CLI", exact: true })`: name becomes `Grok`, handle `grok`, model `grok-4.7`, and `思考强度` has count 0.
@@ -54,6 +54,6 @@ In every step `dialog` is `page.getByRole("dialog", { name: "添加 Agent" })` a
 - Adding an agent on the server closes the open invite links of every inviter in the delivery who lacks `runServerAgents` in that team, as [Invite a member](./invite-a-member.md) shows.
 - Scope program radio locators to `dialog.getByRole("group", { name: "程序" })` with `{ exact: true }` so they cannot collide with machine names containing `Codex` or `Grok CLI`.
 - The dialog keeps what you typed until it closes, and permission drafts persist per program across switches. Reset `--permission-mode` back to `auto` after checking `bypassPermissions`, or add the agent later steps rely on from a newly opened dialog.
-- An empty room with no agent, no messages, and no artifacts has two `添加 Agent` buttons (header and `.callout`), and the dialog's submit button has the same name; once any message or artifact exists, `.callout` disappears. Scope each locator to `.room-header`, `.callout`, or the dialog.
+- The room has one entry for adding an Agent. Scope the submit button to the open dialog. The same name is used for both.
 - When sending `POST /api/deliveries/:id/agents` over HTTP for preconditions, the request fields are `displayName`, `handle`, `runner` (`"claude-code"`, `"codex"`, `"cursor"` for Grok CLI, or `"antigravity"`), `model`, and `host` (optional `workspace`, `thinking`, `permissions`).
 - The handle is what `@` matches. Recipes in the other feature files assume the handle `claude` and the name `Claude`.

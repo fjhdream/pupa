@@ -847,7 +847,7 @@
 		"web/src/features/machines/MachinesDialog.tsx": 4,
 		"web/src/features/machines/agent-handle.ts": 1,
 		"web/src/features/orgs/OrgMembersDialog.tsx": 2,
-		"web/src/features/rooms/ArtifactProof.tsx": 6,
+		"web/src/features/rooms/ArtifactProof.tsx": 4,
 		"web/src/features/rooms/Composer.tsx": 3,
 		"web/src/features/rooms/ContextCard.tsx": 2,
 		"web/src/features/rooms/InviteDialog.tsx": 2,

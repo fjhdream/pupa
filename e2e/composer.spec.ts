@@ -81,7 +81,7 @@ test("a failed send keeps the text and says why", async ({ page, request }) => {
 	await composer(page).fill("这条消息第一次发不出去");
 	await composer(page).press("Enter");
 	await expect(page.getByRole("alert")).toHaveText(
-		"没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。",
+		"连接中断，发送结果未确认。恢复连接后可原样重试。",
 	);
 	await expect(composer(page)).toHaveValue("这条消息第一次发不出去");
 
@@ -118,7 +118,7 @@ test("a send whose answer was lost is stored once when sent again", async ({
 	await composer(page).fill(text);
 	await composer(page).press("Enter");
 	await expect(page.getByRole("alert")).toHaveText(
-		"没有发出去：连不上 Pupa 服务。请确认它正在运行，然后重试。",
+		"连接中断，发送结果未确认。恢复连接后可原样重试。",
 	);
 	await expect(composer(page)).toHaveValue(text);
 
@@ -195,3 +195,104 @@ test("a message shows the line breaks it was typed with", async ({
 	);
 	expect(lines).toBe(2);
 });
+
+for (const timing of [
+	"reply while away",
+	"reply after return",
+	"lost reply",
+	"lost reply with a file",
+	"lost reply with thinking",
+]) {
+	test(`a pending post stays with its delivery on a switch (${timing})`, async ({
+		page,
+		request,
+	}) => {
+		const first = await createDelivery(request, `发送中 ${timing}`);
+		const other = await createDelivery(request, `另一份交付 ${timing}`);
+		const withThinking = timing === "lost reply with thinking";
+		if (withThinking) {
+			await addAgent(request, first.id, { model: "claude-opus-5-5" });
+		}
+		const body = withThinking ? "@claude 核对" : "已经通过验收，安排归档";
+		const posted = timeline(page)
+			.getByRole("article")
+			.filter({ hasText: body });
+		const path = `**${paths.messages(first.id)}`;
+		const hold = Promise.withResolvers<void>();
+		await page.route(
+			path,
+			async (route) => {
+				const response = await route.fetch();
+				await hold.promise;
+				if (timing.startsWith("lost reply")) {
+					return route.abort("connectionreset");
+				}
+				await route.fulfill({ response });
+			},
+			{ times: 1 },
+		);
+		await page.goto(`/d/${first.id}`);
+		const field = composer(page);
+		async function openRoom(name: string) {
+			await page.getByRole("link", { name }).click();
+			await expect(page.getByRole("heading", { name })).toBeVisible();
+		}
+		await field.fill(body);
+		if (withThinking) {
+			await page
+				.locator(".mention-once")
+				.getByRole("button", { name: /思考强度/ })
+				.click();
+			await page.getByRole("radio", { name: "high", exact: true }).check();
+		}
+		if (timing === "lost reply with a file") {
+			await page.locator('.composer input[type="file"]').setInputFiles({
+				name: "记录.txt",
+				mimeType: "text/plain",
+				buffer: Buffer.from("已核对"),
+			});
+			await expect(
+				page.locator('.attach-tray [data-status="ready"]'),
+			).toHaveCount(1);
+		}
+		const original = page.waitForRequest(path);
+		await field.press("Enter");
+		await expect(posted).toHaveCount(1);
+		await openRoom(other.title);
+		await field.fill(body);
+		if (timing === "reply while away") {
+			const reply = page.waitForResponse(path);
+			hold.resolve();
+			await reply;
+			await openRoom(first.title);
+		} else {
+			await openRoom(first.title);
+			await expect(field).toHaveValue(body);
+			await expect(field).not.toBeEditable();
+			hold.resolve();
+		}
+		if (timing.startsWith("lost reply")) {
+			await expect(page.getByRole("alert")).toContainText("发送结果未确认");
+			if (timing === "lost reply with a file") {
+				await expect(page.locator(".attach-tray")).toContainText("记录.txt");
+			}
+			if (withThinking) {
+				await expect(
+					page
+						.locator(".mention-once")
+						.getByRole("button", { name: /思考强度/ }),
+				).toHaveAccessibleName("思考强度 high");
+			}
+			const retry = page.waitForRequest(path);
+			await field.press("Enter");
+			expect((await retry).postDataJSON()).toEqual(
+				(await original).postDataJSON(),
+			);
+		}
+		await expect(field).toBeEditable();
+		await expect(field).toHaveValue("");
+		await expect(posted).toHaveCount(1);
+		await openRoom(other.title);
+		await expect(field).toHaveValue(body);
+	});
+}

@@ -24,6 +24,7 @@ import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
 import {
+	BotPlusIcon,
 	DownloadIcon,
 	FolderIcon,
 	LaptopIcon,
@@ -33,6 +34,7 @@ import {
 	ServerIcon,
 	Spinner,
 	UploadIcon,
+	UserPlusIcon,
 } from "../../icons.tsx";
 import {
 	agentBlockLabels,
@@ -45,14 +47,20 @@ import { ThinkingMark } from "../../ThinkingControls.tsx";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";
+const compactQuery = "(max-width: 650px)";
 const feedbackTimeoutMs = 3500;
 
-const subscribeToRail = (onChange: () => void) => {
-	const media = window.matchMedia(memberRailQuery);
+const subscribeTo = (query: string) => (onChange: () => void) => {
+	const media = window.matchMedia(query);
 	media.addEventListener("change", onChange);
 	return () => media.removeEventListener("change", onChange);
 };
 
+const subscribeToRail = subscribeTo(memberRailQuery);
+const subscribeToCompact = subscribeTo(compactQuery);
+function compactMatches() {
+	return window.matchMedia(compactQuery).matches;
+}
 const railMatches = () => window.matchMedia(memberRailQuery).matches;
 
 type MemberRosterProps = {
@@ -384,19 +392,60 @@ export const MemberPanel = ({
 	open,
 	railId,
 	onToggle,
+	onInvite,
+	onAddAgent,
 }: MemberRosterProps & {
 	wide: boolean;
 	open: boolean;
 	railId: string;
 	onToggle: () => void;
+	onInvite: (() => void) | undefined;
+	onAddAgent: () => void;
 }) => {
 	const panelId = useId();
+	const compact = useSyncExternalStore(
+		subscribeToCompact,
+		compactMatches,
+		() => false,
+	);
+	const trigger = useRef<HTMLButtonElement>(null);
 	if (state.members.length === 0) return null;
+	function launch(action: () => void) {
+		if (compact) {
+			document.getElementById(panelId)?.hidePopover();
+			trigger.current?.focus();
+		}
+		action();
+	}
+	const actions = (
+		<>
+			{onInvite && (
+				<button
+					type="button"
+					className="button room-action"
+					onClick={() => launch(onInvite)}
+				>
+					<UserPlusIcon />
+					邀请成员
+				</button>
+			)}
+			<button
+				type="button"
+				className="button room-action"
+				onClick={() => launch(onAddAgent)}
+			>
+				<BotPlusIcon />
+				添加 Agent
+			</button>
+		</>
+	);
 	return (
 		<>
 			<button
 				type="button"
 				className="member-button"
+				ref={trigger}
+				aria-haspopup="dialog"
 				popoverTarget={wide ? undefined : panelId}
 				aria-expanded={wide ? open : undefined}
 				aria-controls={wide && open ? railId : undefined}
@@ -409,9 +458,11 @@ export const MemberPanel = ({
 					))}
 				</span>
 				<span className="member-count" aria-hidden="true">
+					{compact && "成员 "}
 					{state.members.length}
 				</span>
 			</button>
+			{!compact && actions}
 			{!wide && (
 				<div
 					id={panelId}
@@ -420,6 +471,7 @@ export const MemberPanel = ({
 					role="dialog"
 					aria-label="成员"
 				>
+					{compact && <div className="member-actions">{actions}</div>}
 					<MemberRoster
 						deliveryId={deliveryId}
 						state={state}

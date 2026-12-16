@@ -1,0 +1,290 @@
+import { expect, type Locator } from "@playwright/test";
+import { test } from "./people.ts";
+import { addAgent, composer, createDelivery, timeline } from "./room.ts";
+
+const phone = { width: 320, height: 640 };
+
+async function touchTarget(control: Locator) {
+	await expect(control).toBeVisible();
+	const box = await control.boundingBox();
+	expect(box?.width).toBeGreaterThanOrEqual(44);
+	expect(box?.height).toBeGreaterThanOrEqual(44);
+}
+
+async function fits(control: Locator) {
+	await expect(control).toBeVisible();
+	expect(await control.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+		0,
+	);
+}
+
+test("compact member actions retain permissions and return focus to the roster", async ({
+	page,
+	request,
+	people,
+}) => {
+	const delivery = await createDelivery(request, "Pupa 2.0 发布说明");
+	const guest = await people.join(delivery, "Ning");
+	await page.goto(`/d/${delivery.id}`);
+	for (const viewer of [page, guest.page]) {
+		await viewer.setViewportSize(phone);
+		await viewer.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+		const members = viewer.getByRole("button", { name: /^成员（2/ });
+		await touchTarget(members);
+		await fits(viewer.getByRole("heading", { name: delivery.title }));
+		await expect(viewer.locator("header button:visible")).toHaveCount(2);
+		await members.press("Enter");
+		const roster = viewer.getByRole("dialog", { name: "成员", exact: true });
+		await expect(roster.getByRole("button", { name: "邀请成员" })).toHaveCount(
+			viewer === page ? 1 : 0,
+		);
+		const add = roster.getByRole("button", { name: "添加 Agent" });
+		await touchTarget(add);
+		await add.click();
+		const dialog = viewer.getByRole("dialog", { name: "添加 Agent" });
+		await touchTarget(dialog.getByRole("button", { name: "取消" }));
+		await viewer.keyboard.press("Escape");
+		await expect(members).toBeFocused();
+		await expect(roster).toBeHidden();
+	}
+});
+
+test("cycling a long mention list keeps the selected identity and send control in view", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "多人交办");
+	const handle = "x".repeat(32);
+	for (let i = 0; i < 9; i++) {
+		await addAgent(request, delivery.id, {
+			handle: i === 0 ? handle : `writer${i}`,
+			displayName: i === 0 ? "甲".repeat(60) : `撰稿人 ${i}`,
+		});
+	}
+	await page.setViewportSize({ ...phone, height: 420 });
+	await page.goto(`/d/${delivery.id}`);
+	const input = composer(page);
+	await input.fill("@");
+	const menu = page.getByRole("listbox");
+	const selected = menu.getByRole("option", { selected: true });
+	await expect(menu.getByRole("option")).toHaveCount(9);
+	await fits(page.locator(".mention-menu"));
+	for (const [key, match] of [
+		["ArrowUp", "writer8"],
+		["ArrowDown", handle],
+	] as const) {
+		await input.press(key);
+		await expect(selected).toContainText(`@${match}`);
+		await expect(selected).toBeInViewport({ ratio: 1 });
+	}
+	await input.press("Shift+Enter");
+	await expect(input).toHaveValue("@\n");
+	await input.fill(
+		"@writer1 @writer2 @writer3 @writer4 @writer5 @writer6 请核对 @",
+	);
+	await expect(selected).toBeInViewport({ ratio: 1 });
+	await input.press("Escape");
+	const summary = page.locator("summary").filter({ hasText: "本次设置" });
+	await expect(summary).toContainText("6 位 Agent");
+	await summary.click();
+	const send = page.getByRole("button", { name: "发送", exact: true });
+	await touchTarget(send);
+	await expect(send).toBeInViewport({ ratio: 1 });
+	await expect(input).toBeInViewport({ ratio: 1 });
+});
+
+test("folding an agreement preserves work and explicit cancellation returns focus", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "Pupa 2.0 发布说明", {
+		brief: "准备一个可直接发布的版本。",
+	});
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	const card = page.getByRole("region", { name: "共享约定" });
+	const expand = card.getByRole("button", { name: "完整约定" });
+	await touchTarget(expand);
+	await expand.click();
+	const panel = card.locator(".context-body");
+	expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(
+		0,
+	);
+	const fields = card.getByRole("button", { name: /^修改/ });
+	await expect(fields).toHaveCount(5);
+	for (const edit of await fields.all()) {
+		await touchTarget(edit);
+		await expect(edit).toBeInViewport({ ratio: 1 });
+	}
+	const edit = card.getByRole("button", { name: "修改不能做" });
+	await edit.press("Enter");
+	const input = card.getByRole("textbox");
+	await expect(input).toBeFocused();
+	await input.fill("先核对归属");
+	await card.getByRole("button", { name: "收起" }).click();
+	await card.getByRole("button", { name: "继续编辑共享约定" }).click();
+	await expect(input).toHaveValue("先核对归属");
+	await expect(input).toBeFocused();
+	await card.getByRole("button", { name: "取消" }).click();
+	await expect(edit).toBeFocused();
+	await expect(card).not.toContainText("先核对归属");
+});
+
+test("an old or unavailable proof cannot silently become final", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "审阅与定稿");
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	const files = page.getByRole("region", { name: "房间产物" });
+	const showFiles = files.getByRole("button", { name: /交付文件/ });
+	await touchTarget(showFiles);
+	await showFiles.click();
+	await touchTarget(files.getByRole("button", { name: "上传文件" }));
+	for (const version of [1, 2]) {
+		await files.locator('input[type="file"]').setInputFiles({
+			name: "a.md",
+			mimeType: "text/markdown",
+			buffer: Buffer.from(`第 ${version} 版`),
+		});
+		await touchTarget(
+			files.getByRole("button", { name: `预览 a.md v${version}` }),
+		);
+	}
+	await expect(page.locator(".room-status")).toHaveText("待确认");
+	await expect(page.locator(".room-status")).toBeVisible();
+	const discussion = page.getByRole("button", { name: "讨论", exact: true });
+	await touchTarget(discussion);
+	await fits(page.locator(".context-slot"));
+	await discussion.click();
+	await page.route(
+		"**/artifacts/*",
+		(route) => route.abort("connectionfailed"),
+		{ times: 1 },
+	);
+	const first = timeline(page).getByRole("button", { name: "预览 a.md v1" });
+	await first.click();
+	const proof = page.getByRole("dialog", { name: /文件预览/ });
+	await touchTarget(proof.getByLabel("选择文件版本"));
+	await touchTarget(proof.getByRole("button", { name: "查看最新版 v2" }));
+	await touchTarget(proof.getByRole("button", { name: "关闭预览" }));
+	const retry = proof.getByRole("button", { name: "重新加载" });
+	await touchTarget(retry);
+	await touchTarget(proof.getByRole("link", { name: /下载/ }));
+	const accept = proof.getByRole("button", {
+		name: "将 v1 设为终稿",
+		exact: true,
+	});
+	await accept.click();
+	const confirm = page.getByRole("dialog", { name: "将 v1 设为终稿？" });
+	await expect(confirm).toContainText("预览不可用");
+	await expect(confirm).toContainText("已有新版 v2");
+	await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(accept).toBeFocused();
+	await retry.click();
+	await expect(proof).toContainText("第 1 版");
+	await proof.getByRole("button", { name: "查看最新版 v2" }).click();
+	await expect(proof).toContainText("第 2 版");
+	await proof.getByRole("button", { name: "采纳为终稿" }).click();
+	await expect(proof.getByText(/已采纳 v2/)).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(first).toBeFocused();
+	await expect(page.locator(".room-status")).toHaveText("已定稿");
+});
+
+test("split review aligns with the discussion and defers to an active edit", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "标题对齐");
+	await page.goto(`/d/${delivery.id}`);
+	const files = page.getByRole("region", { name: "房间产物" });
+	await files.getByRole("button", { name: /交付文件/ }).click();
+	await files.locator('input[type="file"]').setInputFiles({
+		name: "a.md",
+		mimeType: "text/markdown",
+		buffer: Buffer.from("# 签样"),
+	});
+	await composer(page).fill("还没发出的修改");
+	const send = page.getByRole("button", { name: "发送", exact: true });
+	function fill(button: Locator) {
+		return button.evaluate(
+			(el) => el.ownerDocument.defaultView.getComputedStyle(el).backgroundColor,
+		);
+	}
+	const accent = await fill(send);
+	await files
+		.getByRole("button", { name: "预览 a.md v1" })
+		.locator("svg")
+		.click();
+	const proof = page.getByRole("complementary", { name: /文件预览/ });
+	const accept = proof.getByRole("button", { name: "采纳为终稿" });
+	await expect(accept).toBeEnabled();
+	expect(await fill(accept)).toBe(accent);
+	expect(await fill(send)).not.toBe(accent);
+	for (const width of [1100, 1280, 1920, 2560]) {
+		await page.setViewportSize({ width, height: 820 });
+		const heading = await page.locator(".room-title").boundingBox();
+		const compose = await page.locator(".composer-box").boundingBox();
+		expect(Math.abs((heading?.x ?? -100) - (compose?.x ?? 0))).toBeLessThan(1);
+	}
+	await page.getByRole("button", { name: "完整约定" }).click();
+	await page.getByRole("button", { name: "修改我们要做" }).click();
+	await expect(page.getByRole("textbox", { name: "我们要做" })).toBeFocused();
+	expect(
+		await fill(page.getByRole("button", { name: "保存", exact: true })),
+	).toBe(accent);
+	expect(await fill(accept)).not.toBe(accent);
+	expect(await fill(send)).not.toBe(accent);
+	await expect(send).toBeEnabled();
+	await expect(composer(page)).toHaveValue("还没发出的修改");
+});
+
+test("the file list remembers a failed preview until recovery and retains focus on acceptance", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "列表核对");
+	await page.goto(`/d/${delivery.id}`);
+	const files = page.getByRole("region", { name: "房间产物" });
+	await files.getByRole("button", { name: /交付文件/ }).click();
+	await files.locator('input[type="file"]').setInputFiles({
+		name: "a.md",
+		mimeType: "text/markdown",
+		buffer: Buffer.from("# 签样"),
+	});
+	const file = files.getByRole("button", { name: "预览 a.md v1" });
+	await expect(file).toBeVisible();
+	await page.route(
+		"**/artifacts/*",
+		(route) => route.abort("connectionfailed"),
+		{ times: 1 },
+	);
+	const proof = page.getByRole("complementary", { name: /文件预览/ });
+	await file.click();
+	await expect(proof.getByRole("button", { name: "重新加载" })).toBeVisible();
+	await proof.getByRole("button", { name: "关闭预览" }).click();
+	await files.getByRole("button", { name: "将 v1 设为终稿" }).click();
+	const confirm = page.getByRole("dialog", { name: "将 v1 设为终稿？" });
+	await expect(confirm).toContainText("预览不可用");
+	await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(page.locator(".room-status")).toHaveText("待确认");
+	await file.click();
+	await expect(proof).toContainText("签样");
+	await proof.getByRole("button", { name: "关闭预览" }).click();
+	await files.getByRole("button", { name: "采纳为终稿" }).click();
+	await expect(file).toHaveAccessibleDescription(/已采纳为终稿/);
+	await expect(file).toBeFocused();
+
+	await files.locator('input[type="file"]').setInputFiles({
+		name: "超长.txt",
+		mimeType: "text/plain",
+		buffer: Buffer.alloc(128 * 1024 + 1, "x"),
+	});
+	await files.getByRole("button", { name: "将 v1 设为终稿" }).click();
+	await expect(confirm).toContainText("超长.txt");
+	await expect(confirm).toContainText("预览不可用");
+});
