@@ -2,6 +2,11 @@ import type { Member } from "@pupa/contract/events.ts";
 import { initial } from "./format.ts";
 import { AgentIcon, PersonIcon } from "./icons.tsx";
 
+const kinds = {
+	human: { Icon: PersonIcon, label: "真人" },
+	agent: { Icon: AgentIcon, label: "Agent" },
+};
+
 export const Avatar = ({
 	member,
 	size = "md",
@@ -11,15 +16,22 @@ export const Avatar = ({
 	size?: "sm" | "md";
 	showKind?: boolean;
 }) => {
-	const KindIcon = member.kind === "human" ? PersonIcon : AgentIcon;
+	const avatar = {
+		className: "avatar",
+		"data-kind": member.kind,
+		"data-size": size,
+	};
+	if (showKind) {
+		const { Icon, label } = kinds[member.kind];
+		return (
+			<span {...avatar} role="img" aria-label={label} title={label}>
+				<Icon />
+			</span>
+		);
+	}
 	return (
-		<span
-			className="avatar"
-			data-kind={member.kind}
-			data-size={size}
-			aria-hidden="true"
-		>
-			{showKind ? <KindIcon /> : initial(member.displayName)}
+		<span {...avatar} aria-hidden="true">
+			{initial(member.displayName)}
 		</span>
 	);
 };

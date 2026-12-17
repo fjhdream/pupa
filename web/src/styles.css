@@ -2884,12 +2884,6 @@ textarea.input {
 	color: var(--text-muted);
 }
 
-.member-row-handle {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0 6px;
-}
-
 .member-row-handle,
 .member-row-me {
 	color: var(--text-faint);

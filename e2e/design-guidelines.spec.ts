@@ -98,7 +98,11 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 	await expect(roster.getByRole("list")).toHaveCount(1);
 	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
 	await expect(rows).toContainText([e2e.ana.displayName, displayName]);
-	await expect(rows).toContainText(["真人", "Agent"]);
+	for (const [index, label] of ["真人", "Agent"].entries()) {
+		const row = rows.nth(index);
+		await expect(row.getByRole("img")).toHaveAccessibleName(label);
+		await expect(row).not.toContainText(label);
+	}
 	const agent = rows.nth(1);
 	await expect(agent.getByText(`@${handle}`, { exact: true })).toBeVisible();
 	for (const name of ["自动同步", "手动同步", "拉取", "推送"]) {

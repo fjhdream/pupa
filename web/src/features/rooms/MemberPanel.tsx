@@ -261,10 +261,7 @@ const MemberRoster = ({
 						</>
 					)}
 				</div>
-				<span className="member-row-handle">
-					<span>@{member.handle}</span>
-					<span>{agent ? "Agent" : "真人"}</span>
-				</span>
+				<span className="member-row-handle">@{member.handle}</span>
 				{agent && (
 					<div className="member-row-detail">
 						<span className="member-row-fact">
