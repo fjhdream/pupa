@@ -190,15 +190,16 @@ test("the session, setup, login, sign-up, and invite routes need no sign-in", as
 		).status,
 		201,
 	);
-	await expectError(
-		await anonymous.post(paths.signup, {
-			email: "eve@example.com",
-			displayName: "Eve",
-			password,
-			orgName: "Eve 的团队",
-		}),
-		403,
-		"forbidden",
+	assert.equal(
+		(
+			await anonymous.post(paths.signup, {
+				email: "opal@example.com",
+				displayName: "Opal",
+				password,
+				orgName: "Opal 的团队",
+			})
+		).status,
+		201,
 	);
 	await expectError(
 		await anonymous.post(paths.setup, {

@@ -43,6 +43,12 @@ const signupOpen: TestMode = {
 	orgSignup: true,
 };
 
+const signupClosed: TestMode = {
+	host: "127.0.0.1",
+	publicUrl: undefined,
+	orgSignup: false,
+};
+
 type Pupa = Awaited<ReturnType<typeof startPupa>>;
 
 const openServer = async (t: TestContext) => {
@@ -408,7 +414,7 @@ test("the session says whether the server takes sign-ups, and who may start a te
 			orgName: "Acme",
 		});
 
-	const closed = await startPupa();
+	const closed = await startPupa({ mode: signupClosed });
 	t.after(() => closed.close());
 	const root = await setUpAdmin(closed.app);
 	const delivery = await createDelivery(root.client);
@@ -436,15 +442,22 @@ test("the session says whether the server takes sign-ups, and who may start a te
 		201,
 	);
 
-	const open = await startPupa({ mode: signupOpen });
+	const open = await startPupa();
 	t.after(() => open.close());
-	await expectError(await signup(open, emailOf("Early")), 403, "forbidden");
 	assert.deepEqual(await sessionOf(clientFor(open.app)), {
 		state: "setup",
 		needsCode: false,
 		orgSignup: true,
 	});
-	await setUpAdmin(open.app);
+	const firstRes = await signup(open, emailOf("First"));
+	assert.equal(firstRes.status, 201);
+	const first = SignedUp.parse(await json(firstRes));
+	const firstClient = clientFor(open.app, sessionCookieOf(firstRes));
+	const { orgs } = OrgList.parse(await json(await firstClient.get(paths.orgs)));
+	assert.deepEqual(
+		orgs.map((org) => ({ id: org.id, name: org.name, role: org.role })),
+		[{ id: first.orgId, name: "Acme", role: "owner" }],
+	);
 	assert.deepEqual(await sessionOf(clientFor(open.app)), {
 		state: "anonymous",
 		orgSignup: true,

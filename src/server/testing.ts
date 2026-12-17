@@ -23,6 +23,7 @@ import {
 	type DeliveryId,
 	MachineConnectionId,
 	type MemberId,
+	type OrgId,
 	type RunId,
 } from "../../packages/contract/src/ids.ts";
 import {
@@ -46,6 +47,7 @@ import {
 	PostMessageResponse,
 	paths,
 	SignedIn,
+	SignedUp,
 	SignedUpWithInvite,
 	type User,
 } from "../../packages/contract/src/web-api.ts";
@@ -254,6 +256,26 @@ export const setUpAdmin = async (
 	const { user } = SignedIn.parse(await json(response));
 	return { client: clientFor(app, cookie), user, password };
 };
+
+export async function signUpOwner(
+	app: Hono,
+	{
+		email = "ana@example.com",
+		displayName = "Ana Lima",
+		orgName = "Acme",
+	}: { email?: string; displayName?: string; orgName?: string } = {},
+): Promise<Person & { orgId: OrgId }> {
+	const response = await clientFor(app).post(paths.signup, {
+		email,
+		displayName,
+		password,
+		orgName,
+	});
+	assert.equal(response.status, 201);
+	const cookie = sessionCookieOf(response);
+	const { user, orgId } = SignedUp.parse(await json(response));
+	return { client: clientFor(app, cookie), user, password, orgId };
+}
 
 export const createDelivery = async (
 	client: Client,

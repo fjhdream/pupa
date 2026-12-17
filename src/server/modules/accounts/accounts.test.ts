@@ -43,7 +43,7 @@ test("setup creates the administrator once and signs them in", async (t) => {
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "setup",
 		needsCode: false,
-		orgSignup: false,
+		orgSignup: true,
 	});
 	assert.deepEqual(setupCodesIn(pupa.logged), []);
 
@@ -75,11 +75,11 @@ test("setup creates the administrator once and signs them in", async (t) => {
 	assert.deepEqual(await sessionOf(await admin.get(paths.session)), {
 		state: "signed-in",
 		user,
-		orgSignup: false,
+		orgSignup: true,
 	});
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "anonymous",
-		orgSignup: false,
+		orgSignup: true,
 	});
 	for (const client of [anonymous, admin]) {
 		await expectError(
@@ -190,7 +190,7 @@ test("signing in from a browser that is already signed in ends the session it ha
 	assert.deepEqual(await sessionOf(await browser.get(paths.session)), {
 		state: "signed-in",
 		user: bo.user,
-		orgSignup: false,
+		orgSignup: true,
 	});
 });
 
@@ -268,7 +268,7 @@ test("a server that other computers can reach asks for the setup code from its l
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
 		state: "setup",
 		needsCode: true,
-		orgSignup: false,
+		orgSignup: true,
 	});
 	await first.close();
 	const second = await startPupa({ mode: reachable, dataDir, databaseUrl });

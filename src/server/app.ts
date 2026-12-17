@@ -402,7 +402,7 @@ const build = async (
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
-		callers: callersOver(store, options.mode.orgSignup === true),
+		callers: callersOver(store, options.mode.orgSignup !== false),
 		deliveryInvitesAdmitGuests:
 			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
 		deliveryInviteSignupJoinsOrg:

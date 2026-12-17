@@ -445,7 +445,7 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	assert.deepEqual(anonSession, {
 		state: "setup",
 		needsCode: true,
-		orgSignup: false,
+		orgSignup: true,
 	});
 
 	const setupRes = await sharedHttps.app.request(

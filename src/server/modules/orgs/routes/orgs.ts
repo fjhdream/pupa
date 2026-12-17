@@ -436,7 +436,7 @@ export const orgInviteRoutes = (
 	);
 
 	mount(app, webApi.signup, async (c) => {
-		if (!(await store.hasUsers()) || !may("createOrg", callers.of(undefined))) {
+		if (!may("createOrg", callers.of(undefined))) {
 			return refuse(c, { kind: "signup_closed" });
 		}
 		const body = await parseBody(c, SignupRequest);
