@@ -70,8 +70,12 @@ export function checkRunEvents(
 				...(failed?.hop === undefined ? {} : { hop: failed.hop }),
 				// The repair works the way the run that failed worked. A person
 				// who held this turn's files back did not ask for them to go out
-				// because a check went red.
+				// because a check went red, and a turn someone paid to think
+				// harder about is repaired with the same thinking.
 				...(failed?.sync === undefined ? {} : { sync: failed.sync }),
+				...(failed?.thinking === undefined
+					? {}
+					: { thinking: failed.thinking }),
 			},
 		},
 	];

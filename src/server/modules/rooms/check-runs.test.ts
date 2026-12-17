@@ -13,6 +13,7 @@ import {
 	type RoomState,
 	reduceRoom,
 } from "../../../../packages/contract/src/room.ts";
+import type { Thinking } from "../../../../packages/contract/src/thinking.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
 import { agreedChecks, checkRunEvents } from "./check-runs.ts";
 import { decideCheck } from "./checks.ts";
@@ -91,11 +92,13 @@ function roomWithAgreedCheck({
 	agreed = true,
 	authorizesRun = true,
 	sync,
+	thinking,
 }: {
 	repair?: boolean;
 	agreed?: boolean;
 	authorizesRun?: boolean;
 	sync?: { push?: boolean; pull?: boolean };
+	thinking?: Thinking;
 } = {}) {
 	const joined = joinAgent(room, "claude");
 	const proposed = apply(joined.state, [
@@ -123,7 +126,7 @@ function roomWithAgreedCheck({
 	)[0];
 	assert.ok(runId);
 	const started = apply(withMessage, [
-		...(repair || sync !== undefined
+		...(repair || sync !== undefined || thinking !== undefined
 			? [
 					{
 						kind: "run.queued" as const,
@@ -133,6 +136,7 @@ function roomWithAgreedCheck({
 							triggerMessageId: posted.id,
 							...(repair ? { repair: true } : {}),
 							...(sync === undefined ? {} : { sync }),
+							...(thinking === undefined ? {} : { thinking }),
 						},
 					},
 				]
@@ -201,6 +205,27 @@ test("the repair run keeps the sync the person chose", () => {
 
 	const queued = events.find((event) => event.kind === "run.queued");
 	assert.deepEqual(queued?.run.sync, { push: false });
+});
+
+test("the repair run thinks the way the run that failed thought", () => {
+	const thinking: Thinking = {
+		runner: "claude-code",
+		effort: "high",
+		ultracode: false,
+	};
+	const { state, agentId, runId, checkId, messageId } = roomWithAgreedCheck({
+		thinking,
+	});
+
+	const events = checkRunEvents(
+		state,
+		{ id: runId, agentId },
+		[{ checkId, outcome: failed }],
+		messageId,
+	);
+
+	const queued = events.find((event) => event.kind === "run.queued");
+	assert.deepEqual(queued?.run.thinking, thinking);
 });
 
 test("a repair run that fails the same check buys no second repair", () => {
