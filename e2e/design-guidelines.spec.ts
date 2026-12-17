@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { e2e } from "./contract.ts";
 import { test } from "./people.ts";
 import { addAgent, composer, createDelivery, send, timeline } from "./room.ts";
 
@@ -65,6 +66,7 @@ test("compact member actions retain permissions and return focus to the roster",
 		await expect(viewer.locator("header button:visible")).toHaveCount(2);
 		await members.press("Enter");
 		const roster = viewer.getByRole("dialog", { name: "成员", exact: true });
+		await expect(roster.getByText(/表示 Agent/)).toHaveCount(0);
 		await expect(roster.getByRole("button", { name: "邀请成员" })).toHaveCount(
 			viewer === page ? 1 : 0,
 		);
@@ -77,6 +79,47 @@ test("compact member actions retain permissions and return focus to the roster",
 		await expect(members).toBeFocused();
 		await expect(roster).toBeHidden();
 	}
+});
+
+test("the narrow roster keeps identities and sync controls readable", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "成员名册");
+	const handle = "w".repeat(32);
+	const displayName = "校对".repeat(30);
+	await addAgent(request, delivery.id, { handle, displayName });
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	const trigger = page.getByRole("button", { name: "成员（2）" });
+	await trigger.press("Enter");
+	const roster = page.getByRole("dialog", { name: "成员", exact: true });
+	await fits(roster);
+	await expect(roster.getByText("表示 Agent，其余为真人")).toBeVisible();
+	await expect(roster.getByRole("heading")).toHaveCount(0);
+	await expect(roster.getByRole("list")).toHaveCount(1);
+	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
+	await expect(rows).toContainText([e2e.ana.displayName, displayName]);
+	const person = rows.first();
+	await expect(person.getByText("A", { exact: true })).toBeVisible();
+	await expect(person.getByRole("img")).toHaveCount(0);
+	await expect(person.getByText("真人")).toHaveClass("sr-only");
+	const agent = rows.nth(1);
+	await expect(agent.getByText("校", { exact: true })).toBeVisible();
+	await expect(agent.getByRole("img")).toHaveAccessibleName("Agent");
+	await expect(agent.getByRole("img")).toBeVisible();
+	await expect(agent).not.toContainText("Agent");
+	await expect(agent.getByText(`@${handle}`, { exact: true })).toBeVisible();
+	for (const name of ["自动同步", "手动同步", "拉取", "推送"]) {
+		await touchTarget(agent.getByRole("button", { name }));
+	}
+	const manual = agent.getByRole("button", { name: "手动同步" });
+	await manual.press("Enter");
+	await expect(manual).toHaveAttribute("aria-pressed", "true");
+	await expect(manual).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(roster).toBeHidden();
+	await expect(trigger).toBeFocused();
 });
 
 test("cycling a long mention list keeps the selected identity and send control in view", async ({

@@ -1,9 +1,4 @@
-import type {
-	AgentHost,
-	AgentMember,
-	HumanMember,
-	Member,
-} from "@pupa/contract/events.ts";
+import type { AgentHost, Member } from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import {
 	type RoomState,
@@ -12,6 +7,7 @@ import {
 } from "@pupa/contract/room.ts";
 import type { SyncDirection, SyncMode } from "@pupa/contract/workspaces.ts";
 import {
+	type ReactNode,
 	useEffect,
 	useId,
 	useRef,
@@ -24,13 +20,13 @@ import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
 import {
+	AgentIcon,
 	BotPlusIcon,
 	DownloadIcon,
 	FolderIcon,
 	LaptopIcon,
 	LayersIcon,
-	PencilIcon,
-	RefreshIcon,
+	ModelIcon,
 	ServerIcon,
 	Spinner,
 	UploadIcon,
@@ -42,7 +38,7 @@ import {
 	modelLabel,
 	workspaceBackingLabel,
 } from "../../labels.ts";
-import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
+import type { BlockedAgents } from "../../readiness.ts";
 import { ThinkingMark } from "../../ThinkingControls.tsx";
 
 const stackSize = 4;
@@ -71,24 +67,10 @@ type MemberRosterProps = {
 	inviteNote: string | null;
 };
 
-const isHuman = (member: Member): member is HumanMember =>
-	member.kind === "human";
-
-const isAgent = (member: Member): member is AgentMember =>
-	member.kind === "agent";
-
-const HostIcon = ({ host }: { host: AgentHost }) => {
-	switch (host.kind) {
-		case "server":
-			return <ServerIcon />;
-		case "machine":
-			return <LaptopIcon />;
-		default: {
-			const _exhaustive: never = host;
-			return _exhaustive;
-		}
-	}
-};
+const hostIcons = {
+	server: <ServerIcon />,
+	machine: <LaptopIcon />,
+} satisfies Record<AgentHost["kind"], ReactNode>;
 
 type WorkspaceFeedback = {
 	tone: "ok" | "error";
@@ -172,14 +154,14 @@ const AgentWorkspaceControls = ({
 
 	return (
 		<div className="agent-workspace" title={syncedTitle}>
-			<div className="agent-workspace-info">
-				<span className="workspace-backing-badge">
+			<div className="member-row-meta">
+				<span className="member-row-fact">
 					{workspace.backing.kind === "remote-desk" ? (
 						<LayersIcon />
 					) : (
 						<FolderIcon />
 					)}
-					<span>{workspaceBackingLabel(workspace.backing)}</span>
+					{workspaceBackingLabel(workspace.backing)}
 				</span>
 				{workspace.backing.kind === "remote-desk" && (
 					<span className="workspace-rev">r{workspace.remoteRevision}</span>
@@ -189,7 +171,8 @@ const AgentWorkspaceControls = ({
 				<fieldset className="workspace-mode-toggle">
 					<legend className="sr-only">同步模式</legend>
 					{(["auto", "manual"] as const).map((mode) => {
-						const label = mode === "auto" ? "自动同步" : "手动同步";
+						const name = mode === "auto" ? "自动" : "手动";
+						const label = `${name}同步`;
 						return (
 							<button
 								key={mode}
@@ -198,10 +181,10 @@ const AgentWorkspaceControls = ({
 								aria-pressed={workspace.syncMode === mode}
 								aria-label={label}
 								title={label}
-								disabled={savingMode}
+								aria-disabled={savingMode}
 								onClick={() => void setMode(mode)}
 							>
-								{mode === "auto" ? <RefreshIcon /> : <PencilIcon />}
+								{name}
 							</button>
 						);
 					})}
@@ -211,7 +194,7 @@ const AgentWorkspaceControls = ({
 					className="workspace-sync-btn"
 					aria-label="拉取"
 					title="拉取"
-					disabled={syncing !== null}
+					aria-disabled={syncing !== null}
 					onClick={() => void sync("pull")}
 				>
 					{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
@@ -221,7 +204,7 @@ const AgentWorkspaceControls = ({
 					className="workspace-sync-btn"
 					aria-label="推送"
 					title="推送"
-					disabled={syncing !== null}
+					aria-disabled={syncing !== null}
 					onClick={() => void sync("push")}
 				>
 					{syncing === "push" ? <Spinner /> : <UploadIcon />}
@@ -244,78 +227,6 @@ const AgentWorkspaceControls = ({
 	);
 };
 
-const PersonRow = ({
-	person,
-	isMe,
-}: {
-	person: HumanMember;
-	isMe: boolean;
-}) => (
-	<li className="member-row">
-		<Avatar member={person} />
-		<span className="member-row-text">
-			<span className="member-row-name">
-				{person.displayName}
-				{isMe && <span className="member-row-me">（你）</span>}
-			</span>
-			<span className="member-row-detail">@{person.handle}</span>
-		</span>
-		{person.role === "owner" && (
-			<span className="badge badge-owner">所有者</span>
-		)}
-	</li>
-);
-
-const AgentRow = ({
-	deliveryId,
-	agent,
-	workspace,
-	block,
-}: {
-	deliveryId: DeliveryId;
-	agent: AgentMember;
-	workspace: RoomWorkspaceState | undefined;
-	block: AgentBlock | undefined;
-}) => (
-	<li className="member-row member-row-agent">
-		<div className="member-row-main">
-			<Avatar member={agent} />
-			<span className="member-row-text">
-				<span className="member-row-name">{agent.displayName}</span>
-				<span className="member-row-detail">
-					<span>@{agent.handle}</span>
-					<span className="member-row-host">
-						<HostIcon host={agent.agent.host} />
-						<span className="sr-only">运行位置：</span>
-						{hostLabel(agent.agent.host)}
-					</span>
-					<span>{modelLabel(agent.agent.runner, agent.agent.model)}</span>
-					<ThinkingMark
-						runner={agent.agent.runner}
-						model={agent.agent.model}
-						thinking={agent.agent.thinking}
-					/>
-				</span>
-			</span>
-			{block !== undefined && (
-				<>
-					<span
-						className="badge badge-blocked"
-						data-state={block.state}
-						title={block.hint}
-					>
-						{agentBlockLabels[block.state]}
-					</span>
-					<span className="sr-only">{block.hint}</span>
-				</>
-			)}
-		</div>
-		{workspace !== undefined && (
-			<AgentWorkspaceControls deliveryId={deliveryId} workspace={workspace} />
-		)}
-	</li>
-);
-
 const MemberRoster = ({
 	deliveryId,
 	state,
@@ -323,37 +234,90 @@ const MemberRoster = ({
 	selfId,
 	inviteNote,
 }: MemberRosterProps) => {
-	const people = state.members.filter(isHuman);
-	const agents = state.members.filter(isAgent);
+	function renderMember(member: Member) {
+		const agent = member.kind === "agent" ? member.agent : undefined;
+		const block = agent && blocked.get(member.id);
+		const workspace = agent && workspaceOfMember(state, member.id);
+		return (
+			<li className="member-row" key={member.id}>
+				<Avatar member={member} />
+				<div className="member-row-name">
+					<span title={member.displayName}>{member.displayName}</span>
+					{agent ? (
+						<span
+							className="member-row-kind"
+							role="img"
+							aria-label="Agent"
+							title="Agent"
+						>
+							<AgentIcon />
+						</span>
+					) : (
+						<span className="sr-only">真人</span>
+					)}
+					{member.kind === "human" && member.id === selfId && (
+						<span className="member-row-me">（你）</span>
+					)}
+					{member.kind === "human" && member.role === "owner" && (
+						<span className="badge badge-owner">所有者</span>
+					)}
+					{block !== undefined && (
+						<>
+							<span
+								className="badge badge-blocked"
+								data-state={block.state}
+								title={block.hint}
+							>
+								{agentBlockLabels[block.state]}
+							</span>
+							<span className="sr-only">{block.hint}</span>
+						</>
+					)}
+				</div>
+				<span className="member-row-handle">@{member.handle}</span>
+				{agent && (
+					<div className="member-row-detail">
+						<span className="member-row-fact">
+							{hostIcons[agent.host.kind]}
+							<span className="sr-only">运行位置：</span>
+							{hostLabel(agent.host)}
+						</span>
+						<div className="member-row-meta">
+							<span className="member-row-fact">
+								<ModelIcon />
+								<span className="sr-only">模型：</span>
+								{modelLabel(agent.runner, agent.model)}
+							</span>
+							<ThinkingMark
+								runner={agent.runner}
+								model={agent.model}
+								thinking={agent.thinking}
+							/>
+						</div>
+						{workspace !== undefined && (
+							<AgentWorkspaceControls
+								deliveryId={deliveryId}
+								workspace={workspace}
+							/>
+						)}
+					</div>
+				)}
+			</li>
+		);
+	}
+
 	return (
 		<>
-			<h2 className="member-group-title">人 · {people.length}</h2>
 			{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
-			<ul className="member-group" aria-label="人">
-				{people.map((person) => (
-					<PersonRow
-						key={person.id}
-						person={person}
-						isMe={person.id === selfId}
-					/>
-				))}
-			</ul>
-			<h2 className="member-group-title">Agent · {agents.length}</h2>
-			{agents.length === 0 ? (
-				<p className="member-group-empty">还没有 Agent。</p>
-			) : (
-				<ul className="member-group" aria-label="Agent">
-					{agents.map((agent) => (
-						<AgentRow
-							key={agent.id}
-							deliveryId={deliveryId}
-							agent={agent}
-							workspace={workspaceOfMember(state, agent.id)}
-							block={blocked.get(agent.id)}
-						/>
-					))}
-				</ul>
+			{state.members.some((member) => member.kind === "agent") && (
+				<p className="member-legend" aria-hidden="true">
+					<AgentIcon />
+					表示 Agent，其余为真人
+				</p>
 			)}
+			<ul className="member-list" aria-label="成员">
+				{state.members.map(renderMember)}
+			</ul>
 		</>
 	);
 };

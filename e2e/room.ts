@@ -107,7 +107,7 @@ export const expectUnmentionable = async (
 	await page.getByRole("button", { name: /^成员（/ }).click();
 	const row = page
 		.getByRole("dialog", { name: "成员" })
-		.getByRole("list", { name: "Agent" })
+		.getByRole("list", { name: "成员" })
 		.getByRole("listitem")
 		.filter({ hasText: `@${agent.handle}` });
 	await expect(row.getByText(agent.badge, { exact: true })).toHaveAttribute(
