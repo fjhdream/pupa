@@ -79,6 +79,40 @@ test("compact member actions retain permissions and return focus to the roster",
 	}
 });
 
+test("the narrow roster keeps identities and sync controls readable", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "成员名册");
+	const handle = "w".repeat(32);
+	await addAgent(request, delivery.id, {
+		handle,
+		displayName: "校对".repeat(30),
+	});
+	await page.setViewportSize(phone);
+	await page.goto(`/d/${delivery.id}`);
+	const trigger = page.getByRole("button", { name: "成员（2）" });
+	await trigger.press("Enter");
+	const roster = page.getByRole("dialog", { name: "成员", exact: true });
+	await fits(roster);
+	await expect(roster.getByRole("heading")).toHaveText([
+		/真人\s*1/,
+		/Agent\s*1/,
+	]);
+	const agent = roster.getByRole("list", { name: "Agent" });
+	await expect(agent.getByText(`@${handle}`, { exact: true })).toBeVisible();
+	for (const name of ["自动同步", "手动同步", "拉取", "推送"]) {
+		await touchTarget(agent.getByRole("button", { name }));
+	}
+	const manual = agent.getByRole("button", { name: "手动同步" });
+	await manual.press("Enter");
+	await expect(manual).toHaveAttribute("aria-pressed", "true");
+	await expect(manual).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(roster).toBeHidden();
+	await expect(trigger).toBeFocused();
+});
+
 test("cycling a long mention list keeps the selected identity and send control in view", async ({
 	page,
 	request,
