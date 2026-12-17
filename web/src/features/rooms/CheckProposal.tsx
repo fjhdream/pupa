@@ -3,6 +3,7 @@ import type { CheckId, DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import type { RoomCheck } from "@pupa/contract/room.ts";
 import { useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
+import { duration } from "../../format.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 
@@ -13,13 +14,13 @@ function CheckResult({ check }: { check: RoomCheck }) {
 	const last = check.lastRun;
 	if (check.decision?.agreed !== true || last === undefined) return null;
 	const passed = last.status === "passed";
-	const seconds = Math.max(1, Math.round(last.durationMs / 1000));
+	const took = duration(last.durationMs);
 	return (
 		<div className={passed ? "check-result" : "check-result check-result-red"}>
 			<p className="check-result-line">
 				{passed
-					? `上次运行通过，用时 ${seconds} 秒`
-					: `上次运行没通过，退出码 ${String(last.exitCode ?? "无")}，用时 ${seconds} 秒`}
+					? `上次运行通过 · ${took}`
+					: `上次运行没通过，退出码 ${String(last.exitCode ?? "无")} · ${took}`}
 				{passed ? null : " · 不影响交付，Agent 会再修一次"}
 			</p>
 			{last.excerpt === "" ? null : (
