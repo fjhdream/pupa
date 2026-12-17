@@ -93,6 +93,9 @@ export function ProofSheet({
 				event.preventDefault();
 				onClose();
 			}}
+			onClose={(event) => {
+				if (!event.currentTarget.open) onClose();
+			}}
 		>
 			{children}
 		</dialog>

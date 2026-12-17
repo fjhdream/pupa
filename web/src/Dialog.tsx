@@ -48,7 +48,7 @@ export function openModal(dialog: HTMLDialogElement | null) {
 	for (const node of document.querySelectorAll<HTMLDialogElement>(
 		"dialog[open]",
 	)) {
-		if (node !== dialog && !node.contains(dialog)) node.close();
+		if (!node.contains(dialog)) node.close();
 	}
 	if (!dialog.open) dialog.showModal();
 }
