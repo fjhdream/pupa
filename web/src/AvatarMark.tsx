@@ -394,7 +394,7 @@ export function agentMark(
 		return (
 			<path
 				d={path}
-				fill="var(--avatar-ink)"
+				fill="var(--avatar-edge)"
 				transform={`rotate(${sides[index]} 50 50) translate(${flip ? 100 : 0} 0) scale(${flip ? -1 : 1} 1)`}
 			/>
 		);

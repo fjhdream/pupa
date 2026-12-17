@@ -1014,6 +1014,11 @@ a.button {
 }
 
 .avatar[data-ink][data-kind="agent"] {
+	--avatar-edge: color-mix(
+		in srgb,
+		var(--avatar-ink) 32%,
+		var(--control-border)
+	);
 	background: color-mix(in srgb, var(--surface-sunken) 55%, var(--agent-fill));
 }
 
