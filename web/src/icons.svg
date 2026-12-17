@@ -43,7 +43,6 @@
 	<g id="brackets">
 		<path d="M6 4.5 3.5 8 6 11.5M10 4.5 12.5 8 10 11.5" />
 	</g>
-	<path id="person-base" d="M8 7.25a4 4 0 1 1 8 0 4 4 0 1 1-8 0ZM4 20c0-3.45 3.6-5.5 8-5.5s8 2.05 8 5.5" />
 	<path id="agent-base" d="M12 3v3M2 11v4m20-4v4M9 11.5v2m6-2v2M9 6h6q5 0 5 5v4q0 5-5 5H9q-5 0-5-5v-4q0-5 5-5Z" />
 	<path id="model-base" d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7ZM3.5 7 12 11.5 20.5 7M12 11.5v10" />
 	<g id="invite-base">

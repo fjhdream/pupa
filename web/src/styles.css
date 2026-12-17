@@ -1021,11 +1021,6 @@ a.button {
 	grid-row: span 2;
 }
 
-.avatar .icon {
-	width: 20px;
-	height: 20px;
-}
-
 .member-stack .avatar {
 	box-shadow: 0 0 0 2px var(--bg);
 }
@@ -2873,6 +2868,19 @@ textarea.input {
 .member-row-name > :first-child {
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+.member-row-kind {
+	display: inline-flex;
+	flex: none;
+	margin-left: 5px;
+	color: var(--agent);
+}
+
+.member-row-kind .icon {
+	width: 17px;
+	height: 17px;
+	stroke-width: 1.85;
 }
 
 .member-row-name .badge {

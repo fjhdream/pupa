@@ -44,7 +44,6 @@ export const ArrowDownIcon = icon("arrow-down");
 export const GaugeIcon = icon("gauge");
 export const BoltIcon = icon("bolt");
 export const BracketsIcon = icon("brackets");
-export const PersonIcon = icon("person", "base");
 export const AgentIcon = icon("agent", "base");
 export const ModelIcon = icon("model", "base");
 export const UserPlusIcon = icon("invite", "base", "badge");

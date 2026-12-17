@@ -20,6 +20,7 @@ import { usePanelEscape } from "../../Dialog.tsx";
 import { CopyDiagnosticsAction } from "../../diagnostics/index.ts";
 import { fullTimestamp } from "../../format.ts";
 import {
+	AgentIcon,
 	BotPlusIcon,
 	DownloadIcon,
 	FolderIcon,
@@ -239,9 +240,21 @@ const MemberRoster = ({
 		const workspace = agent && workspaceOfMember(state, member.id);
 		return (
 			<li className="member-row" key={member.id}>
-				<Avatar member={member} showKind />
+				<Avatar member={member} />
 				<div className="member-row-name">
 					<span title={member.displayName}>{member.displayName}</span>
+					{agent ? (
+						<span
+							className="member-row-kind"
+							role="img"
+							aria-label="Agent"
+							title="Agent"
+						>
+							<AgentIcon />
+						</span>
+					) : (
+						<span className="sr-only">真人</span>
+					)}
 					{member.kind === "human" && member.id === selfId && (
 						<span className="member-row-me">（你）</span>
 					)}
