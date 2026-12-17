@@ -2,6 +2,10 @@ name: Perf
 
 on:
   pull_request:
+  # A push to main measures the bundle too, so the change that grows it owns
+  # the red check instead of the next pull request that opens.
+  push:
+    branches: [main]
   schedule:
     - cron: "0 20 * * *"
   release:
@@ -16,9 +20,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  web-pr:
+  web:
     name: web-perf
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'schedule' && github.event_name != 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,27 +38,27 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Enforce JS gzip bundle SLO (<= 200 KiB)
-        run: node scripts/pupa-ctl.ts bench bundle --enforce-bundle-slo --label pr-bundle --out .verify/bench/pr-bundle
+      - name: Enforce JS gzip bundle SLO (<= 208 KiB)
+        run: node scripts/pupa-ctl.ts bench bundle --enforce-bundle-slo --label bundle --out .verify/bench/bundle
       - name: Run web benchmark (advisory report)
         continue-on-error: true
-        run: pnpm bench web --profile standard --rounds 3 --label "pr-${{ github.event.pull_request.number || github.run_number }}" --out .verify/bench/pr-web
+        run: pnpm bench web --profile standard --rounds 3 --label "${{ github.ref_name }}-${{ github.run_number }}" --out .verify/bench/web
       - name: Publish summary
         if: always()
         run: |
-          if [ -f .verify/bench/pr-web/report.md ]; then
-            cat .verify/bench/pr-web/report.md >> "$GITHUB_STEP_SUMMARY"
-          elif [ -f .verify/bench/pr-bundle/report.md ]; then
-            cat .verify/bench/pr-bundle/report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f .verify/bench/web/report.md ]; then
+            cat .verify/bench/web/report.md >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f .verify/bench/bundle/report.md ]; then
+            cat .verify/bench/bundle/report.md >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload web benchmark report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: perf-web-pr
+          name: perf-web
           path: |
-            .verify/bench/pr-bundle/
-            .verify/bench/pr-web/
+            .verify/bench/bundle/
+            .verify/bench/web/
           if-no-files-found: ignore
           retention-days: 14
 
