@@ -88,6 +88,13 @@ test("a legacy this-computer choice prompts for a server mode instead of failing
 });
 
 test("a previously saved service address opens directly unless askAgain is set", () => {
+	assert.deepEqual(startupChoice({ data: "tailnet" }, {}), {
+		kind: "open",
+		choice: { data: "tailnet" },
+	});
+	assert.deepEqual(startupChoice({ data: "tailnet" }, {}, true), {
+		kind: "ask-mode",
+	});
 	assert.deepEqual(
 		startupChoice({ data: "server", serverUrl: "https://pupa-ai.com" }, {}),
 		{
@@ -148,6 +155,8 @@ test("a pick is remembered in its file, and legacy or damaged files are handled 
 		data: "server",
 		serverUrl: "https://pupa.example.com",
 	});
+	rememberChoice(file, { data: "tailnet" });
+	assert.deepEqual(rememberedChoice(file), { data: "tailnet" });
 	writeFileSync(file, `${JSON.stringify({ data: "this-computer" })}\n`);
 	assert.deepEqual(rememberedChoice(file), { data: "this-computer" });
 	writeFileSync(file, `${JSON.stringify({ data: "database" })}\n`);

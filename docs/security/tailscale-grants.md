@@ -43,6 +43,14 @@ Tailscale Funnel 会把节点端口直接暴露到公网。公网流量绕过 Ta
 
 不要在策略的 `nodeAttrs` 中为 `tag:pupa-server` 或 `tag:pupa-machine` 添加 `"funnel"` 属性。Pupa 启动前台 Tailscale Serve 时会调用 `detectFunnelExposures` 检查现存配置，一旦检测到任意 Funnel 暴露就会抛出 `TailscaleFunnelForbiddenError` 并拒绝启动。
 
+## Tailscale 联机（无独立中央服务器 / P2P Mesh）模式
+
+若使用 **Tailscale 联机**（`pnpm tailnet` 或桌面端「Tailscale 联机」），各主机作为对等节点直接在 Tailnet 内通讯，不再区分 `tag:pupa-server` 与 `tag:pupa-machine`。
+
+- 节点默认在 Tailnet 网卡监听同步端口 `tcp:8797`（可用 `--mesh-port` 或 `PUPA_MESH_PORT` 调整），具备 Tailnet HTTPS 证书时自动启用 TLS，否则仅在 Tailnet IP 上通过 WireGuard L3 加密传输。
+- 同 Tailnet 内参与联机的成员或受邀节点只需放通彼此的 `tcp:8797` 端口（仍不要放开 `"*"` 全端口，避免暴露 SSH 或其他本机服务）。
+- 每个节点在收到 `/mesh/v1/*` 请求时都会通过本地 LocalAPI `/localapi/v0/whois` 校验对端 WireGuard 身份，防止伪造节点 ID；同时在本地支持撤销单个对端机器（`DELETE /api/machines/:id`），且启动时同样严格禁止任意 Tailscale Funnel 暴露。
+
 ## 应用与验证策略
 
 1. 打开 Tailscale Admin Console，进入 **Access Controls** 的 JSON 编辑器。

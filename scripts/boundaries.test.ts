@@ -19,7 +19,13 @@ const mayImport = {
 	"web/src": [],
 	"src/server": ["packages/contract/src", "src/runtime"],
 	"src/machine": ["packages/contract/src", "src/runtime"],
-	"src/desktop": ["packages/contract/src", "src/runtime", "src/machine"],
+	"src/mesh": ["packages/contract/src", "src/runtime", "src/machine"],
+	"src/desktop": [
+		"packages/contract/src",
+		"src/runtime",
+		"src/machine",
+		"src/mesh",
+	],
 } as const satisfies Record<string, readonly string[]>;
 
 type Area = keyof typeof mayImport;

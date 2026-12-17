@@ -8,12 +8,16 @@ export type UpdateMenu = {
 };
 
 export type DataMenu = {
+	currentMode?: "server" | "tailnet";
 	reconnectNeeded: boolean;
+	useTailnet?: () => void;
 	changeServer(): void;
 	reconnect(): void;
 	update?: UpdateMenu;
 	copyDiagnostics?: () => void;
 };
+
+export const tailnetMenuId = "data-tailnet";
 
 export const changeServerMenuId = "data-server-change";
 
@@ -71,7 +75,9 @@ export const updateMenuItem = ({
 };
 
 export const applicationMenuTemplate = ({
+	currentMode,
 	reconnectNeeded,
+	useTailnet,
 	changeServer,
 	reconnect,
 	update,
@@ -100,6 +106,17 @@ export const applicationMenuTemplate = ({
 	{
 		label: "数据",
 		submenu: [
+			...(useTailnet === undefined
+				? []
+				: [
+						{
+							id: tailnetMenuId,
+							label: "Tailscale 联机",
+							type: "checkbox" as const,
+							checked: currentMode === "tailnet",
+							click: () => useTailnet(),
+						},
+					]),
 			{
 				id: changeServerMenuId,
 				label: "更改服务地址",

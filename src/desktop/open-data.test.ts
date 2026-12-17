@@ -24,3 +24,23 @@ test("a database URL is refused", async () => {
 		}),
 	);
 });
+
+test("tailnet mode starts the embedded mesh node and closes cleanly", async () => {
+	let closed = false;
+	const session = await openDesktopData(
+		{ data: "tailnet" },
+		{
+			startTailnet: async () => ({
+				url: "http://127.0.0.1:49999/",
+				close: async () => {
+					closed = true;
+				},
+			}),
+		},
+	);
+
+	assert.equal(session.url, "http://127.0.0.1:49999/");
+	assert.deepEqual(session.choice, { data: "tailnet" });
+	await session.close();
+	assert.equal(closed, true);
+});

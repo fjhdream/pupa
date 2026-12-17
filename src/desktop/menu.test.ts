@@ -6,6 +6,7 @@ import {
 	changeServerMenuId,
 	copyDiagnosticsMenuId,
 	reconnectMenuId,
+	tailnetMenuId,
 	updateMenuId,
 	updateMenuItem,
 } from "./menu-template.ts";
@@ -83,8 +84,13 @@ test("renders update menu item across idle, checking, downloading, ready, and er
 });
 
 test("places update item under Pupa submenu while preserving data menu items", () => {
+	let switchedToTailnet = 0;
 	const template = applicationMenuTemplate({
+		currentMode: "tailnet",
 		reconnectNeeded: true,
+		useTailnet: () => {
+			switchedToTailnet += 1;
+		},
 		changeServer: () => {},
 		reconnect: () => {},
 		update: {
@@ -102,6 +108,11 @@ test("places update item under Pupa submenu while preserving data menu items", (
 	assert.equal(pupaMenu.at(-1)?.label, "退出 Pupa");
 
 	const dataMenu = findSubmenu(template, "数据");
+	const tailnetItem = dataMenu.find((item) => item.id === tailnetMenuId);
+	assert.ok(tailnetItem !== undefined);
+	assert.equal(tailnetItem.checked, true);
+	(tailnetItem.click as (() => void) | undefined)?.();
+	assert.equal(switchedToTailnet, 1);
 	assert.equal(
 		dataMenu.some((item) => item.id === changeServerMenuId),
 		true,

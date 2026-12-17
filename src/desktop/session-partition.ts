@@ -1,4 +1,6 @@
 import type { OpenChoice } from "./data-choice.ts";
 
 export const sessionPartition = (choice: OpenChoice): string =>
-	`persist:${encodeURIComponent(choice.serverUrl)}`;
+	choice.data === "tailnet"
+		? "persist:tailnet-mesh"
+		: `persist:${encodeURIComponent(choice.serverUrl)}`;
