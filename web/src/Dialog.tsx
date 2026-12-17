@@ -45,10 +45,10 @@ export const usePanelEscape = (
 // already open is another modal, so close it before showing this one.
 export function openModal(dialog: HTMLDialogElement | null) {
 	if (dialog === null) return;
-	for (const node of document.querySelectorAll("dialog[open]")) {
-		if (!(node instanceof HTMLDialogElement)) continue;
-		if (node === dialog || node.contains(dialog)) continue;
-		node.close();
+	for (const node of document.querySelectorAll<HTMLDialogElement>(
+		"dialog[open]",
+	)) {
+		if (node !== dialog && !node.contains(dialog)) node.close();
 	}
 	if (!dialog.open) dialog.showModal();
 }
