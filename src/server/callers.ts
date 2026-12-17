@@ -3,14 +3,20 @@ import type { Caller } from "../../packages/contract/src/orgs.ts";
 import type { User } from "../../packages/contract/src/web-api.ts";
 import type { OrgStanding, Store } from "./store.ts";
 
-export const callersOver = (store: Store, selfServe: boolean) => {
+export const callersOver = (
+	store: Store,
+	selfServe: boolean,
+	serverAgents = true,
+) => {
 	const of = (
-		user: User | undefined,
+		_user: User | undefined,
 		standing?: Pick<OrgStanding, "role" | "capabilities">,
 	): Caller => ({
-		platform: user?.isAdmin === true,
 		role: standing?.role ?? null,
-		capabilities: standing?.capabilities ?? [],
+		capabilities:
+			serverAgents && standing?.role !== undefined && standing.role !== null
+				? ["server_agents"]
+				: [],
 		selfServe,
 	});
 	return {

@@ -5,7 +5,6 @@ import { ApiError } from "../../../../packages/contract/src/errors.ts";
 import type {
 	DeliveryId,
 	OrgId,
-	UserId,
 } from "../../../../packages/contract/src/ids.ts";
 import type { OrgRole } from "../../../../packages/contract/src/orgs.ts";
 import {
@@ -18,7 +17,6 @@ import {
 	SignedUpWithOrgInvite,
 	type User,
 } from "../../../../packages/contract/src/web-api.ts";
-import { defaultOrgId } from "../../store.ts";
 import {
 	type Client,
 	clientFor,
@@ -26,20 +24,12 @@ import {
 	json,
 	password,
 	sessionCookieOf,
-	setUpAdmin,
 	signUp,
 	startPupa,
 	type TestMode,
 } from "../../testing.ts";
 
-const standings = [
-	"platform",
-	"owner",
-	"admin",
-	"member",
-	"guest",
-	"outsider",
-] as const;
+const standings = ["owner", "admin", "member", "guest", "outsider"] as const;
 type Standing = (typeof standings)[number];
 
 type Scope = "own" | "other" | "none";
@@ -50,6 +40,8 @@ const signupOpen: TestMode = {
 	orgSignup: true,
 };
 const signupClosed: TestMode = { ...signupOpen, orgSignup: false };
+const serverAgentsDisabled: TestMode = { ...signupOpen, serverAgents: false };
+const serverAgentsEnabled: TestMode = { ...signupOpen, serverAgents: true };
 
 type Person = { client: Client; user: User };
 
@@ -117,28 +109,15 @@ const orgsOf = async (client: Client) =>
 	);
 
 const buildWorld = async (app: Hono) => {
-	const platform = await setUpAdmin(app, {
-		email: emailOf("Root"),
-		displayName: "Root",
-	});
 	const owner = await startTeam(app, "Owen", "Acme");
 	const otherOwner = await startTeam(app, "Quinn", "Globex");
 	const admin = await joinOrg(app, owner.client, owner.orgId, "Ada", "admin");
 	const member = await joinOrg(app, owner.client, owner.orgId, "Mia", "member");
-	const victim = await joinOrg(app, owner.client, owner.orgId, "Vic", "member");
-	const otherVictim = await joinOrg(
-		app,
-		otherOwner.client,
-		otherOwner.orgId,
-		"Val",
-		"member",
-	);
 	const guest = await startTeam(app, "Gus", "Gus's team");
 	const outsider = await startTeam(app, "Xia", "Xia's team");
 
 	const inA = paths.orgDeliveries(owner.orgId);
 	const seats = {
-		platform: await startDelivery(owner.client, inA, "Root's visit"),
 		owner: await startDelivery(owner.client, inA, "Owen's launch"),
 		admin: await startDelivery(admin.client, inA, "Ada's audit"),
 		member: await startDelivery(member.client, inA, "Mia's migration"),
@@ -146,7 +125,6 @@ const buildWorld = async (app: Hono) => {
 		outsider: undefined,
 	};
 	await seat(owner.client, seats.guest, guest);
-	await seat(owner.client, seats.platform, platform);
 	const inB = await startDelivery(
 		otherOwner.client,
 		paths.orgDeliveries(otherOwner.orgId),
@@ -154,7 +132,6 @@ const buildWorld = async (app: Hono) => {
 	);
 
 	const callers: Record<Standing, Client> = {
-		platform: platform.client,
 		owner: owner.client,
 		admin: admin.client,
 		member: member.client,
@@ -163,14 +140,12 @@ const buildWorld = async (app: Hono) => {
 	};
 	const target = (standing: Standing, scope: Scope): Target =>
 		scope === "other"
-			? { org: otherOwner.orgId, delivery: inB, victim: otherVictim.user.id }
+			? { org: otherOwner.orgId, delivery: inB }
 			: {
 					org: owner.orgId,
 					delivery: seats[standing] ?? seats.owner,
-					victim: victim.user.id,
 				};
 	return {
-		platform,
 		owner,
 		otherOwner,
 		admin,
@@ -181,7 +156,7 @@ const buildWorld = async (app: Hono) => {
 	};
 };
 
-type Target = { org: OrgId; delivery: DeliveryId; victim: UserId };
+type Target = { org: OrgId; delivery: DeliveryId };
 type Act = (caller: Client, target: Target) => Promise<string>;
 
 const outcome = async (response: Response) => {
@@ -214,20 +189,6 @@ const inviteToOrgAs =
 		caller
 			.post(paths.orgInvites(org), { email: emailOf(fresh("invitee")), role })
 			.then(outcome);
-const setServerAgents =
-	(granted: boolean): Act =>
-	(caller, { org }) =>
-		caller
-			.post(paths.orgCapabilities(org), {
-				capability: "server_agents",
-				granted,
-			})
-			.then(outcome);
-const listAccounts: Act = (caller) => caller.get(paths.users).then(outcome);
-const resetPassword: Act = (caller, { victim }) =>
-	caller.post(paths.passwordReset(victim)).then(outcome);
-const revokeMachines: Act = (caller, { victim }) =>
-	caller.post(paths.revokeMachinesOf(victim)).then(outcome);
 const openDelivery: Act = (caller, { delivery }) =>
 	caller.get(paths.events(delivery)).then(outcome);
 const addServerAgent: Act = (caller, { delivery }) =>
@@ -244,7 +205,6 @@ const createOrg: Act = (caller) =>
 	caller.post(paths.orgs, { name: fresh("Team") }).then(outcome);
 
 type Cells = readonly [
-	platform: string,
 	owner: string,
 	admin: string,
 	member: string,
@@ -257,50 +217,41 @@ const ok = "200";
 const made = "201";
 const refused = "403 forbidden";
 const hidden = "404 not_found";
-const nowhere: Cells = [hidden, hidden, hidden, hidden, hidden, hidden];
+const nowhere: Cells = [hidden, hidden, hidden, hidden, hidden];
 
 // biome-ignore format: the matrix reads as a table
-const beforeGrant: readonly Row[] = [
-	["list my orgs", "own", listMyOrgs,       ["200 absent", "200 owner",   "200 admin",   "200 member",   "200 absent",  "200 absent"]],
-	["list my orgs", "other", listMyOrgs,     ["200 absent", "200 absent",  "200 absent",  "200 absent",   "200 absent",  "200 absent"]],
-	["list org deliveries", "own", listOrgDeliveries,      [hidden, ok,      ok,      ok,      hidden,  hidden]],
+const withoutServerAgents: readonly Row[] = [
+	["list my orgs", "own", listMyOrgs,       ["200 owner",   "200 admin",   "200 member",   "200 absent",  "200 absent"]],
+	["list my orgs", "other", listMyOrgs,     ["200 absent",  "200 absent",  "200 absent",   "200 absent",  "200 absent"]],
+	["list org deliveries", "own", listOrgDeliveries,      [ok,      ok,      ok,      hidden,  hidden]],
 	["list org deliveries", "other", listOrgDeliveries,    nowhere],
-	["list org members", "own", listOrgMembers,            [hidden, ok,      ok,      refused, hidden,  hidden]],
+	["list org members", "own", listOrgMembers,            [ok,      ok,      refused, hidden,  hidden]],
 	["list org members", "other", listOrgMembers,          nowhere],
-	["create a delivery in the org", "own", createOrgDelivery,   [hidden, made, made, made, hidden, hidden]],
+	["create a delivery in the org", "own", createOrgDelivery,   [made, made, made, hidden, hidden]],
 	["create a delivery in the org", "other", createOrgDelivery, nowhere],
-	["create a delivery in my first org", "none", createDelivery, [made,   made,    made,    made,    made,    made]],
-	["invite to the org as member", "own", inviteToOrgAs("member"),   [hidden, made,    made,    refused, hidden,  hidden]],
+	["create a delivery in my first org", "none", createDelivery, [made,    made,    made,    made,    made]],
+	["invite to the org as member", "own", inviteToOrgAs("member"),   [made,    made,    refused, hidden,  hidden]],
 	["invite to the org as member", "other", inviteToOrgAs("member"), nowhere],
-	["invite to the org as admin", "own", inviteToOrgAs("admin"),     [hidden, made,    made,    refused, hidden,  hidden]],
+	["invite to the org as admin", "own", inviteToOrgAs("admin"),     [made,    made,    refused, hidden,  hidden]],
 	["invite to the org as admin", "other", inviteToOrgAs("admin"),   nowhere],
-	["invite to the org as owner", "own", inviteToOrgAs("owner"),     [hidden, made,    refused, refused, hidden,  hidden]],
+	["invite to the org as owner", "own", inviteToOrgAs("owner"),     [made,    refused, refused, hidden,  hidden]],
 	["invite to the org as owner", "other", inviteToOrgAs("owner"),   nowhere],
-	["revoke server_agents", "own", setServerAgents(false),           [ok,     refused, refused, refused, hidden,  hidden]],
-	["revoke server_agents", "other", setServerAgents(false),         [ok,     hidden,  hidden,  hidden,  hidden,  hidden]],
-	["list all accounts", "none", listAccounts,                       [ok,     refused, refused, refused, refused, refused]],
-	["reset a password", "own", resetPassword,                        [ok,     refused, refused, refused, refused, refused]],
-	["reset a password", "other", resetPassword,                      [ok,     refused, refused, refused, refused, refused]],
-	["revoke someone's machines", "own", revokeMachines,              [ok,     refused, refused, refused, refused, refused]],
-	["revoke someone's machines", "other", revokeMachines,            [ok,     refused, refused, refused, refused, refused]],
-	["open a delivery", "own", openDelivery,                          [ok,     ok,      ok,      ok,      ok,      hidden]],
+	["open a delivery", "own", openDelivery,                          [ok,      ok,      ok,      ok,      hidden]],
 	["open a delivery", "other", openDelivery,                        nowhere],
-	["add a server agent, org without server_agents", "own", addServerAgent,   [made, refused, refused, refused, refused, hidden]],
-	["add a server agent, org without server_agents", "other", addServerAgent, nowhere],
+	["add a server agent, server agents disabled", "own", addServerAgent,   [refused, refused, refused, refused, hidden]],
+	["add a server agent, server agents disabled", "other", addServerAgent, nowhere],
 ];
 
 // biome-ignore format: the matrix reads as a table
-const afterGrant: readonly Row[] = [
-	["grant server_agents", "own", setServerAgents(true),     [ok,     refused, refused, refused, hidden,  hidden]],
-	["grant server_agents", "other", setServerAgents(true),   [ok,     hidden,  hidden,  hidden,  hidden,  hidden]],
-	["add a server agent, org with server_agents", "own", addServerAgent,   [made, made, made, refused, refused, hidden]],
-	["add a server agent, org with server_agents", "other", addServerAgent, nowhere],
-	["create an org, sign-up open", "none", createOrg,        [made,   made,    made,    made,    made,    made]],
+const withServerAgents: readonly Row[] = [
+	["add a server agent, server agents enabled", "own", addServerAgent,   [made, made, refused, refused, hidden]],
+	["add a server agent, server agents enabled", "other", addServerAgent, nowhere],
+	["create an org, sign-up open", "none", createOrg,        [made,    made,    made,    made,    made]],
 ];
 
 // biome-ignore format: the matrix reads as a table
 const signupClosedRows: readonly Row[] = [
-	["create an org, sign-up closed", "none", createOrg,      [made,   refused, refused, refused, refused, refused]],
+	["create an org, sign-up closed", "none", createOrg,      [refused, refused, refused, refused, refused]],
 ];
 
 const differences = async (
@@ -330,11 +281,11 @@ const signupBody = (name: string) => ({
 	orgName: `${name}'s team`,
 });
 
-test("each standing gets what the brief says at every org and platform action", async (t: TestContext) => {
-	const pupa = await startPupa({ mode: signupOpen });
+test("each standing gets what the brief says at every org action", async (t: TestContext) => {
+	const pupa = await startPupa({ mode: serverAgentsDisabled });
 	t.after(() => pupa.close());
 	const world = await buildWorld(pupa.app);
-	const { owner, admin, member, platform } = world;
+	const { owner, admin, member } = world;
 
 	assert.deepEqual(
 		OrgList.parse(await json(await owner.client.get(paths.orgs))).orgs.map(
@@ -346,23 +297,10 @@ test("each standing gets what the brief says at every org and platform action", 
 	assert.deepEqual((await titlesIn(owner.client, owner.orgId)).sort(), [
 		"Gus's review",
 		"Owen's launch",
-		"Root's visit",
 	]);
 	assert.deepEqual(await titlesIn(admin.client, owner.orgId), ["Ada's audit"]);
 	assert.deepEqual(await titlesIn(member.client, owner.orgId), [
 		"Mia's migration",
-	]);
-	const zed = await joinOrg(
-		pupa.app,
-		platform.client,
-		defaultOrgId,
-		"Zed",
-		"member",
-	);
-	await startDelivery(zed.client, paths.deliveries, "Zed's plan");
-	await startDelivery(platform.client, paths.deliveries, "Root's plan");
-	assert.deepEqual(await titlesIn(platform.client, defaultOrgId), [
-		"Root's plan",
 	]);
 
 	const { token } = await invite(
@@ -376,18 +314,33 @@ test("each standing gets what the brief says at every org and platform action", 
 	]);
 	assert.deepEqual(await titlesIn(nell.client, owner.orgId), ["Owen's launch"]);
 
-	const found = await differences(beforeGrant, world.callers, world.target);
-	for (const orgId of [owner.orgId, world.otherOwner.orgId]) {
-		const granted = await platform.client.post(paths.orgCapabilities(orgId), {
-			capability: "server_agents",
-			granted: true,
-		});
-		assert.equal(granted.status, 200);
-	}
-	found.push(...(await differences(afterGrant, world.callers, world.target)));
+	const found = await differences(
+		withoutServerAgents,
+		world.callers,
+		world.target,
+	);
+
+	const enabled = await startPupa({
+		mode: serverAgentsEnabled,
+		databaseUrl: pupa.databaseUrl,
+	});
+	t.after(() => enabled.close());
+	const onEnabled = Object.fromEntries(
+		standings.map((standing) => [
+			standing,
+			clientFor(enabled.app, world.callers[standing].cookie),
+		]),
+	) as Record<Standing, Client>;
+	assert.deepEqual(
+		OrgList.parse(await json(await onEnabled.owner.get(paths.orgs))).orgs.map(
+			({ id, capabilities }) => ({ id, capabilities }),
+		),
+		[{ id: owner.orgId, capabilities: ["server_agents"] }],
+	);
+	found.push(...(await differences(withServerAgents, onEnabled, world.target)));
 	assert.equal(
 		await outcome(
-			await clientFor(pupa.app).post(paths.signup, signupBody("Opal")),
+			await clientFor(enabled.app).post(paths.signup, signupBody("Opal")),
 		),
 		made,
 	);
@@ -424,7 +377,6 @@ test("with delivery invites admitting no guests, an existing account outside the
 		deliveryInvitesAdmitGuests: false,
 	});
 	t.after(() => pupa.close());
-	await setUpAdmin(pupa.app, { email: emailOf("Root") });
 	const owner = await startTeam(pupa.app, "Owen", "Acme");
 	const delivery = await startDelivery(
 		owner.client,
@@ -463,7 +415,6 @@ test("with delivery invites admitting no guests, an existing account outside the
 test("with sign-ups kept out of the org and no guests, an invite made before the switch signs no one up", async (t) => {
 	const before = await startPupa({ mode: signupOpen });
 	t.after(() => before.close());
-	await setUpAdmin(before.app, { email: emailOf("Root") });
 	const owner = await startTeam(before.app, "Owen", "Acme");
 	const delivery = await startDelivery(
 		owner.client,

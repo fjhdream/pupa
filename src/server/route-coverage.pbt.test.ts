@@ -588,15 +588,7 @@ test("PBT: org policy table satisfies monotonicity, isolation, capability gating
 		"inviteMemberOrAdmin",
 		"inviteOrgOwner",
 	];
-	const platformOnlyActions: readonly Action[] = [
-		"listAccounts",
-		"resetPassword",
-		"revokeMachinesOf",
-		"setOrgCapability",
-	];
-
 	const callerArb: fc.Arbitrary<Caller> = fc.record({
-		platform: fc.boolean(),
 		role: fc.constantFrom<OrgRole | null>(null, "member", "admin", "owner"),
 		capabilities: fc.constantFrom<readonly Capability[]>([], ["server_agents"]),
 		selfServe: fc.boolean(),
@@ -612,7 +604,6 @@ test("PBT: org policy table satisfies monotonicity, isolation, capability gating
 				}
 			}
 			if (baseAllowed) {
-				assert.equal(may(action, { ...caller, platform: true }), true);
 				assert.equal(
 					may(action, { ...caller, capabilities: ["server_agents"] }),
 					true,
@@ -625,10 +616,7 @@ test("PBT: org policy table satisfies monotonicity, isolation, capability gating
 					assert.equal(may(a, caller), false);
 				}
 			}
-			for (const a of platformOnlyActions) {
-				assert.equal(may(a, caller), caller.platform);
-			}
-			if (!caller.platform && !caller.capabilities.includes("server_agents")) {
+			if (!caller.capabilities.includes("server_agents")) {
 				assert.equal(may("runServerAgents", caller), false);
 			}
 			assert.equal(

@@ -25,13 +25,12 @@ export const at = (second: number) =>
 
 export const person = (
 	name: string,
-	isAdmin = false,
+	_isAdmin = false,
 ): { user: User; passwordHash: string } => ({
 	user: {
 		id: newId.user(),
 		email: Email.parse(`${name}@example.com`),
 		displayName: name,
-		isAdmin,
 	},
 	passwordHash: `hash-of-${name}`,
 });

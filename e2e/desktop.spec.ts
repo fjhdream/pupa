@@ -263,13 +263,17 @@ const startTestService = async (prefix: string) => {
 			publicUrl: undefined,
 		},
 	});
-	const created = await fetch(new URL(paths.setup, server.url), {
+	const created = await fetch(new URL(paths.signup, server.url), {
 		method: "POST",
 		headers: {
 			...versionHeaders("web"),
 			"content-type": "application/json",
 		},
-		body: JSON.stringify({ ...admin, password: e2e.password }),
+		body: JSON.stringify({
+			...admin,
+			password: e2e.password,
+			orgName: "Desk Team",
+		}),
 	});
 	expect(created.status).toBe(201);
 	const cookie = created.headers.get("set-cookie")?.split(";")[0] ?? "";

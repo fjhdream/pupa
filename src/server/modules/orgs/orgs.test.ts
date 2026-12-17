@@ -8,7 +8,6 @@ import {
 	DeliveryList,
 	Email,
 	Org,
-	OrgCapabilities,
 	OrgInviteView,
 	OrgList,
 	OrgMemberList,
@@ -18,7 +17,6 @@ import {
 	SignedUp,
 	SignedUpWithOrgInvite,
 } from "../../../../packages/contract/src/web-api.ts";
-import { defaultOrgId } from "../../store.ts";
 import { openPostgresStore } from "../../store-postgres.ts";
 import {
 	type Client,
@@ -126,7 +124,7 @@ test("with sign-up open, a team signs up, brings a colleague in by link, and nei
 	assert.deepEqual(created, {
 		name: "Acme Labs",
 		role: "owner",
-		capabilities: [],
+		capabilities: ["server_agents"],
 	});
 	assert.deepEqual(await orgsOf(acme.client), [
 		{ id: acme.orgId, role: "owner" },
@@ -319,7 +317,6 @@ test("a delivery started without naming a team lands in the person's first team,
 		id: newId.user(),
 		email: Email.parse(emailOf("Lo")),
 		displayName: "Lo",
-		isAdmin: false,
 	};
 	const passwords = createPasswords({ concurrency: 1, queue: 1 });
 	await store.insertUser(
@@ -342,7 +339,7 @@ test("a delivery started without naming a team lands in the person's first team,
 });
 
 test("an org route answers someone outside the team as if it did not exist, and refuses a role that falls short with 403", async (t) => {
-	const { pupa, admin } = await openServer(t);
+	const { pupa } = await openServer(t);
 	const acme = await signUpTeam(pupa, "Ana", "Acme");
 	const globex = await signUpTeam(pupa, "Bea", "Globex");
 	const cy = await joinByLink(pupa, acme.client, acme.orgId, "Cy");
@@ -373,34 +370,6 @@ test("an org route answers someone outside the team as if it did not exist, and 
 		"forbidden",
 	);
 	await inviteToOrg(ed, acme.orgId, emailOf("Zed"), "admin");
-
-	const grant = { capability: "server_agents", granted: true };
-	assert.deepEqual(await orgsOf(admin.client), [
-		{ id: defaultOrgId, role: "owner" },
-	]);
-	assert.deepEqual(
-		OrgCapabilities.parse(
-			await json(
-				await admin.client.post(paths.orgCapabilities(acme.orgId), grant),
-			),
-		),
-		{ capabilities: ["server_agents"] },
-	);
-	await expectError(
-		await admin.client.get(paths.orgDeliveries(acme.orgId)),
-		404,
-		"not_found",
-	);
-	await expectError(
-		await acme.client.post(paths.orgCapabilities(acme.orgId), grant),
-		403,
-		"forbidden",
-	);
-	await expectError(
-		await globex.client.post(paths.orgCapabilities(acme.orgId), grant),
-		404,
-		"not_found",
-	);
 });
 
 test("the session says whether the server takes sign-ups, and who may start a team follows it", async (t) => {
@@ -414,39 +383,10 @@ test("the session says whether the server takes sign-ups, and who may start a te
 			orgName: "Acme",
 		});
 
-	const closed = await startPupa({ mode: signupClosed });
-	t.after(() => closed.close());
-	const root = await setUpAdmin(closed.app);
-	const delivery = await createDelivery(root.client);
-	const bo = await inviteToJoin(closed.app, root.client, delivery.id, {
-		email: emailOf("Bo"),
-		displayName: "Bo",
-	});
-	assert.deepEqual(await sessionOf(clientFor(closed.app)), {
-		state: "anonymous",
-		orgSignup: false,
-	});
-	assert.deepEqual(await sessionOf(bo.client), {
-		state: "signed-in",
-		user: bo.user,
-		orgSignup: false,
-	});
-	await expectError(await signup(closed, emailOf("New")), 403, "forbidden");
-	await expectError(
-		await bo.client.post(paths.orgs, { name: "Bo's" }),
-		403,
-		"forbidden",
-	);
-	assert.equal(
-		(await root.client.post(paths.orgs, { name: "Root's" })).status,
-		201,
-	);
-
 	const open = await startPupa();
 	t.after(() => open.close());
 	assert.deepEqual(await sessionOf(clientFor(open.app)), {
-		state: "setup",
-		needsCode: false,
+		state: "anonymous",
 		orgSignup: true,
 	});
 	const firstRes = await signup(open, emailOf("First"));
@@ -464,4 +404,38 @@ test("the session says whether the server takes sign-ups, and who may start a te
 	});
 	assert.equal((await signup(open, emailOf("New"))).status, 201);
 	await expectError(await signup(open, emailOf("New")), 409, "email_taken");
+
+	const delivery = await createDelivery(firstClient);
+	const bo = await inviteToJoin(open.app, firstClient, delivery.id, {
+		email: emailOf("Bo"),
+		displayName: "Bo",
+	});
+
+	const closed = await startPupa({
+		mode: signupClosed,
+		databaseUrl: open.databaseUrl,
+	});
+	t.after(() => closed.close());
+	assert.deepEqual(await sessionOf(clientFor(closed.app)), {
+		state: "anonymous",
+		orgSignup: false,
+	});
+	const boClosed = clientFor(closed.app, bo.client.cookie);
+	const firstClosed = clientFor(closed.app, firstClient.cookie);
+	assert.deepEqual(await sessionOf(boClosed), {
+		state: "signed-in",
+		user: bo.user,
+		orgSignup: false,
+	});
+	await expectError(await signup(closed, emailOf("Another")), 403, "forbidden");
+	await expectError(
+		await boClosed.post(paths.orgs, { name: "Bo's" }),
+		403,
+		"forbidden",
+	);
+	await expectError(
+		await firstClosed.post(paths.orgs, { name: "First's" }),
+		403,
+		"forbidden",
+	);
 });

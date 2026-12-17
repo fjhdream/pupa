@@ -234,7 +234,6 @@ const createHarness = async (
 		id: newId.user(),
 		email: Email.parse("pbt@example.com"),
 		displayName: "PBT",
-		isAdmin: true,
 	};
 	await store.insertUser(
 		{ user, passwordHash: "unused" },

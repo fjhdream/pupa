@@ -77,19 +77,19 @@ test("pupa-ctl help for one command and a dry-run plan", async () => {
 	assert.equal(parsed.dryRun, true);
 	assert.equal(parsed.changed, false);
 
-	const reset = await command("scripts/pupa-ctl.ts", [
-		"reset-password",
-		"ben@example.com",
+	const changePassword = await command("scripts/pupa-ctl.ts", [
+		"change-password",
+		"new-password-123",
 		"--dry-run",
 	]);
-	assert.equal(reset.code, 0, reset.stderr);
-	assert.equal(reset.stderr.includes("starting session"), false);
-	const resetPlan = JSON.parse(reset.stdout) as {
+	assert.equal(changePassword.code, 0, changePassword.stderr);
+	assert.equal(changePassword.stderr.includes("starting session"), false);
+	const changePlan = JSON.parse(changePassword.stdout) as {
 		changed: boolean;
 		arguments: string[];
 	};
-	assert.equal(resetPlan.changed, false);
-	assert.deepEqual(resetPlan.arguments, ["ben@example.com"]);
+	assert.equal(changePlan.changed, false);
+	assert.deepEqual(changePlan.arguments, ["<redacted>"]);
 
 	const absent = await command("scripts/pupa-ctl.ts", [
 		"doctor",

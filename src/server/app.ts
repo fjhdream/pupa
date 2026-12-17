@@ -44,11 +44,7 @@ import {
 	createPostgresEventStream,
 	type EventStream,
 } from "./event-stream.ts";
-import {
-	createGuard,
-	isMachinePath,
-	reachableFromOtherComputers,
-} from "./guard.ts";
+import { createGuard, isMachinePath } from "./guard.ts";
 import { fail, notFound } from "./http.ts";
 import type { ServerMode } from "./mode.ts";
 import {
@@ -57,12 +53,10 @@ import {
 	createPasswords,
 	createSessions,
 	createThrottle,
-	newSetupCode,
 	type Passwords,
 	type Sessions,
 	sessionRoutes,
 	type Throttle,
-	userRoutes,
 } from "./modules/accounts/index.ts";
 import {
 	createServerDiagnostics,
@@ -105,7 +99,6 @@ export type Limits = {
 	roomSnapshotEveryEvents: number;
 	roomIdleEvictMs: number;
 	stagingTtlMs: number;
-	setupCodeTtlMs: number;
 };
 
 const defaultLimits: Limits = {
@@ -116,7 +109,6 @@ const defaultLimits: Limits = {
 	roomSnapshotEveryEvents: 50,
 	roomIdleEvictMs: 60_000,
 	stagingTtlMs: 24 * 60 * 60 * 1000,
-	setupCodeTtlMs: 90_000,
 };
 
 export type AppOptions = {
@@ -158,12 +150,11 @@ type Services = {
 	objectStore: ObjectStore;
 	passwords: Passwords;
 	throttle: Throttle;
-	setupCode: string | undefined;
-	setupCodeTtlMs: number;
 	heartbeatMs: number;
 	log: Logger;
 	closing: AbortSignal;
 	callers: Callers;
+	serverAgents: boolean;
 	deliveryInvitesAdmitGuests: boolean;
 	deliveryInviteSignupJoinsOrg: boolean;
 };
@@ -173,8 +164,6 @@ type Served = {
 	eventStream: EventStream;
 	objectStore: ObjectStore;
 	listen: PupaApp["listen"];
-	setupCode: string | undefined;
-	stopSetupCodeRefresh?: () => void;
 };
 
 const closingOnFailure = async (
@@ -197,14 +186,12 @@ const serve = async (
 		log,
 		sharedStore,
 		exposure,
-		tailscaleActive,
 	}: {
 		dataDir: string;
 		limits: Limits;
 		log: Logger;
 		sharedStore: Store | undefined;
 		exposure: ServerExposure | undefined;
-		tailscaleActive: boolean;
 	},
 ): Promise<Served> => {
 	const effectiveHost = exposure?.bindHost ?? mode.host;
@@ -235,58 +222,10 @@ const serve = async (
 								? {}
 								: { allowedOrigins: [effectivePublicUrl.origin] }),
 						});
-			const setupCode =
-				reachableFromOtherComputers(
-					effectiveHost,
-					effectivePublicUrl,
-					tailscaleActive,
-				) && !(await store.hasUsers())
-					? newSetupCode()
-					: undefined;
-			let setupCodeTimer: ReturnType<typeof setInterval> | undefined;
-			if (setupCode !== undefined) {
-				await store.registerSetupCode(
-					eventStream.nodeId,
-					setupCode,
-					new Date().toISOString(),
-				);
-				const refreshEveryMs = Math.max(
-					25,
-					Math.floor(limits.setupCodeTtlMs / 3),
-				);
-				setupCodeTimer = setInterval(() => {
-					void (async () => {
-						if (await store.hasUsers()) {
-							if (setupCodeTimer !== undefined) {
-								clearInterval(setupCodeTimer);
-								setupCodeTimer = undefined;
-							}
-							return;
-						}
-						await store.registerSetupCode(
-							eventStream.nodeId,
-							setupCode,
-							new Date().toISOString(),
-						);
-					})().catch(() => undefined);
-				}, refreshEveryMs);
-				setupCodeTimer.unref();
-				log.info("server.setup_code", {
-					code: setupCode,
-					hint: "Other computers can reach this server, so creating the administrator needs this code. Enter it on the first page. A new code is made at each start until the administrator exists.",
-				});
-			}
 			return {
 				eventStream,
 				objectStore,
 				listen: { host: effectiveHost, publicUrl: effectivePublicUrl },
-				setupCode,
-				stopSetupCodeRefresh: () => {
-					if (setupCodeTimer !== undefined) {
-						clearInterval(setupCodeTimer);
-						setupCodeTimer = undefined;
-					}
-				},
 			};
 		} catch (error) {
 			await objectStore?.close();
@@ -302,21 +241,16 @@ export const createApp = async (options: AppOptions): Promise<PupaApp> => {
 	mkdirSync(options.dataDir, { recursive: true });
 	const passwords = options.passwords ?? createPasswords(limits.hashing);
 	const exposure = options.exposure ?? options.mode.exposure;
-	const tailscaleActive =
-		(exposure !== undefined && exposure.kind !== "loopback") ||
-		options.mode.tailscale !== undefined;
 	const served = await serve(options.mode, {
 		dataDir: options.dataDir,
 		limits,
 		log,
 		sharedStore: options.sharedStore,
 		exposure,
-		tailscaleActive,
 	});
 	try {
 		return await build(options, log, limits, passwords, served, exposure);
 	} catch (error) {
-		served.stopSetupCodeRefresh?.();
 		await served.objectStore.close();
 		await served.eventStream.close();
 		await served.store.close();
@@ -385,6 +319,7 @@ const build = async (
 		secure: served.listen.publicUrl?.protocol === "https:",
 		eventStream,
 	});
+	const serverAgents = options.mode.serverAgents ?? role !== "control";
 	const services: Services = {
 		store,
 		rooms,
@@ -397,12 +332,11 @@ const build = async (
 			firstDelayMs: limits.signInDelayMs.first,
 			maxDelayMs: limits.signInDelayMs.max,
 		}),
-		setupCode: served.setupCode,
-		setupCodeTtlMs: limits.setupCodeTtlMs,
 		heartbeatMs: limits.heartbeatMs,
 		log,
 		closing: closing.signal,
-		callers: callersOver(store, options.mode.orgSignup !== false),
+		callers: callersOver(store, options.mode.orgSignup !== false, serverAgents),
+		serverAgents,
 		deliveryInvitesAdmitGuests:
 			options.deliveryInvitesAdmitGuests ?? deliveryInvitesAdmitGuests,
 		deliveryInviteSignupJoinsOrg:
@@ -654,7 +588,6 @@ const build = async (
 	accountRoutes(app, services);
 	inviteRoutes(app, services);
 	orgInviteRoutes(app, services);
-	userRoutes(app, services);
 	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
 	workspaceRoutes(app, {
 		...services,
@@ -690,12 +623,6 @@ const build = async (
 		await coordinator.shutdown();
 		await rooms.close();
 		sessions.close();
-		served.stopSetupCodeRefresh?.();
-		if (served.setupCode !== undefined) {
-			await store
-				.unregisterSetupCode(eventStream.nodeId)
-				.catch(() => undefined);
-		}
 		await eventStream.close();
 		await objectStore.close();
 		await store.close();

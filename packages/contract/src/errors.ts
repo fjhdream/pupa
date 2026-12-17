@@ -6,7 +6,6 @@ export const ApiErrorCode = z.enum([
 	"unauthenticated",
 	"forbidden",
 	"not_found",
-	"setup_done",
 	"invalid_credentials",
 	"too_many_attempts",
 	"email_taken",
@@ -44,7 +43,6 @@ const expectedValidationCodes = new Set<ApiErrorCode>([
 	"email_taken",
 	"handle_taken",
 	"invite_not_usable",
-	"setup_done",
 ]);
 
 export const isExpectedValidationError = (

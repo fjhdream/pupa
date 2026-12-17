@@ -12,13 +12,20 @@ import {
 import {
 	CreatedOrgInvite,
 	Org,
-	OrgList,
 	orgInvitePagePath,
 	orgPagePath,
 	paths,
+	SignedUp,
 } from "../packages/contract/src/web-api.ts";
+import { createLogger } from "../src/runtime/log.ts";
+import { startServer } from "../src/server/start.ts";
+import {
+	createTestDatabase,
+	stopTestPostgres,
+} from "../src/server/test-postgres.ts";
 import { e2e } from "./contract.ts";
 import { expect, test, uniqueEmail } from "./people.ts";
+import { scriptedRunners } from "./runners.ts";
 
 const port = 8791;
 const url = `http://127.0.0.1:${port}`;
@@ -33,14 +40,23 @@ let ownerState: Awaited<ReturnType<APIRequestContext["storageState"]>>;
 let memberState: Awaited<ReturnType<APIRequestContext["storageState"]>>;
 let teamId: OrgId | undefined;
 let teamName = "";
+let secondTeamId: OrgId | undefined;
+let secondTeamName = "";
 let memberEmail = "";
 
 const currentTeamId = (): OrgId => {
-	if (teamId === undefined) throw new Error("setup created no team");
+	if (teamId === undefined) throw new Error("signup created no team");
 	return teamId;
 };
 
-const closedEnv = () => {
+function currentSecondTeamId(): OrgId {
+	if (secondTeamId === undefined) {
+		throw new Error("seed created no second team");
+	}
+	return secondTeamId;
+}
+
+function closedEnv(databaseUrl: string) {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(process.env)) {
 		if (
@@ -53,8 +69,9 @@ const closedEnv = () => {
 		env[key] = value;
 	}
 	env.PORT = String(port);
+	env.DATABASE_URL = databaseUrl;
 	return env;
-};
+}
 
 const waitUntil = async (child: ChildProcess, log: () => string) => {
 	const deadline = Date.now() + 30_000;
@@ -96,7 +113,56 @@ test.describe("team menu when sign-up is closed", () => {
 	test.describe.configure({ timeout: 90_000 });
 
 	test.beforeAll(async ({ playwright, browser }) => {
+		const databaseUrl = await createTestDatabase();
 		const dataDir = mkdtempSync(join(tmpdir(), "pupa-org-menu-"));
+		const ownerEmail = uniqueEmail("Owner");
+		memberEmail = uniqueEmail("Mate");
+
+		const seedServer = await startServer({
+			dataDir,
+			mode: {
+				databaseUrl,
+				host: "127.0.0.1",
+				publicUrl: undefined,
+				orgSignup: true,
+			},
+			port: 0,
+			runners: scriptedRunners,
+			log: createLogger(() => {}),
+		});
+		try {
+			const seedApi = await playwright.request.newContext({
+				baseURL: seedServer.url,
+				extraHTTPHeaders: headers,
+			});
+			try {
+				const signedUp = await seedApi.post(paths.signup, {
+					data: {
+						email: ownerEmail,
+						displayName: "Owner",
+						password: e2e.password,
+						orgName: "封闭团队",
+					},
+				});
+				expect(signedUp.status()).toBe(201);
+				const { orgId } = SignedUp.parse(await signedUp.json());
+				teamId = orgId;
+				teamName = "封闭团队";
+
+				const createdSecond = await seedApi.post(paths.orgs, {
+					data: { name: "第二团队" },
+				});
+				expect(createdSecond.status()).toBe(201);
+				const second = Org.parse(await createdSecond.json());
+				secondTeamId = second.id;
+				secondTeamName = second.name;
+			} finally {
+				await seedApi.dispose();
+			}
+		} finally {
+			await seedServer.close();
+		}
+
 		let shown = "";
 		const child = spawn(
 			process.execPath,
@@ -108,7 +174,7 @@ test.describe("team menu when sign-up is closed", () => {
 				dataDir,
 				"--log",
 			],
-			{ env: closedEnv(), stdio: ["ignore", "pipe", "pipe"] },
+			{ env: closedEnv(databaseUrl), stdio: ["ignore", "pipe", "pipe"] },
 		);
 		child.stdout?.setEncoding("utf8");
 		child.stderr?.setEncoding("utf8");
@@ -135,22 +201,11 @@ test.describe("team menu when sign-up is closed", () => {
 			baseURL: url,
 			extraHTTPHeaders: headers,
 		});
-		const ownerEmail = uniqueEmail("Owner");
-		memberEmail = uniqueEmail("Mate");
-		const setup = await api.post(paths.setup, {
-			data: {
-				email: ownerEmail,
-				displayName: "Owner",
-				password: e2e.password,
-			},
+		const loggedIn = await api.post(paths.login, {
+			data: { email: ownerEmail, password: e2e.password },
 		});
-		expect(setup.ok()).toBeTruthy();
-		const listed = OrgList.parse(await (await api.get(paths.orgs)).json());
-		const team = listed.orgs[0];
-		if (team === undefined) throw new Error("setup created no team");
-		teamId = team.id;
-		teamName = team.name;
-		const invited = await api.post(paths.orgInvites(team.id), {
+		expect(loggedIn.status()).toBe(200);
+		const invited = await api.post(paths.orgInvites(currentTeamId()), {
 			data: { email: memberEmail, role: "member" },
 		});
 		expect(invited.status()).toBe(201);
@@ -167,7 +222,7 @@ test.describe("team menu when sign-up is closed", () => {
 		await page.getByLabel("名字", { exact: true }).fill("Mate");
 		await page.getByLabel("密码", { exact: true }).fill(e2e.password);
 		await page.getByRole("button", { name: "创建账号并加入" }).click();
-		await expect(page).toHaveURL(orgPagePath(team.id));
+		await expect(page).toHaveURL(orgPagePath(currentTeamId()));
 		memberState = await context.storageState();
 		await context.close();
 	});
@@ -175,14 +230,24 @@ test.describe("team menu when sign-up is closed", () => {
 	test.afterAll(async () => {
 		await api?.dispose();
 		await stopServer?.();
+		await stopTestPostgres();
 	});
 
-	test("the owner still opens 团队成员 and 创建团队", async ({ browser }) => {
+	test("the owner still opens 团队成员 and cannot create a team", async ({
+		browser,
+	}) => {
 		const owner = await pageAs(browser, ownerState);
 		await orgRegion(owner).getByRole("button", { name: teamName }).click();
 		const menu = owner.getByRole("dialog", { name: "团队菜单" });
 		await expect(menu.getByRole("button", { name: "团队成员" })).toBeVisible();
-		await expect(menu.getByRole("button", { name: "创建团队" })).toBeVisible();
+		await expect(menu.getByRole("button", { name: "创建团队" })).toHaveCount(0);
+		expect(
+			(
+				await owner.request.post(paths.orgs, {
+					data: { name: "第三团队" },
+				})
+			).status(),
+		).toBe(403);
 		await owner.context().close();
 	});
 
@@ -219,10 +284,7 @@ test.describe("team menu when sign-up is closed", () => {
 		browser,
 	}) => {
 		if (api === undefined) throw new Error("closed-signup server is not up");
-		const created = await api.post(paths.orgs, { data: { name: "第二团队" } });
-		expect(created.status()).toBe(201);
-		const second = Org.parse(await created.json());
-		const invited = await api.post(paths.orgInvites(second.id), {
+		const invited = await api.post(paths.orgInvites(currentSecondTeamId()), {
 			data: { email: memberEmail, role: "member" },
 		});
 		expect(invited.status()).toBe(201);
@@ -238,12 +300,16 @@ test.describe("team menu when sign-up is closed", () => {
 		const member = await context.newPage();
 		await member.goto(orgInvitePagePath(token));
 		await member.getByRole("button", { name: "加入团队" }).click();
-		await expect(member).toHaveURL(orgPagePath(second.id));
-		await orgRegion(member).getByRole("button", { name: second.name }).click();
+		await expect(member).toHaveURL(orgPagePath(currentSecondTeamId()));
+		await orgRegion(member)
+			.getByRole("button", { name: secondTeamName })
+			.click();
 		const menu = member.getByRole("dialog", { name: "团队菜单" });
 		await expect(menu.getByRole("heading", { name: "切换团队" })).toBeVisible();
 		await expect(menu.getByRole("link", { name: teamName })).toBeVisible();
-		await expect(menu.getByRole("link", { name: second.name })).toBeVisible();
+		await expect(
+			menu.getByRole("link", { name: secondTeamName }),
+		).toBeVisible();
 		await expect(menu.getByRole("button", { name: "团队成员" })).toHaveCount(0);
 		await expect(menu.getByRole("button", { name: "创建团队" })).toHaveCount(0);
 		await context.close();

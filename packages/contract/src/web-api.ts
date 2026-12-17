@@ -91,16 +91,13 @@ export const User = z.object({
 	id: UserId,
 	email: Email,
 	displayName: DisplayName,
-	isAdmin: z.boolean(),
 });
 export type User = z.infer<typeof User>;
 
-// Since web contract 1.13.0: whether anyone may sign up and start an org
-// (PUPA_ORG_SIGNUP=open).
-const orgSignup = z.boolean().default(false);
+// Whether anyone may sign up and start an org (PUPA_ORG_SIGNUP, open by default).
+const orgSignup = z.boolean().default(true);
 
 export const Session = z.discriminatedUnion("state", [
-	z.object({ state: z.literal("setup"), needsCode: z.boolean(), orgSignup }),
 	z.object({
 		state: z.literal("anonymous"),
 		orgSignup,
@@ -113,14 +110,6 @@ export const Session = z.discriminatedUnion("state", [
 ]);
 export type Session = z.infer<typeof Session>;
 
-export const SetupRequest = z.object({
-	email: Email,
-	displayName: DisplayName,
-	password: NewPassword,
-	code: z.string().trim().min(1).max(100).optional(),
-});
-export type SetupRequest = z.infer<typeof SetupRequest>;
-
 export const LoginRequest = z.object({
 	email: Email,
 	password: z.string().min(1).max(200),
@@ -128,14 +117,6 @@ export const LoginRequest = z.object({
 export type LoginRequest = z.infer<typeof LoginRequest>;
 
 export const SignedIn = z.object({ user: User });
-
-export const UserList = z.object({ users: z.array(User) });
-
-export const PasswordReset = z.object({ temporaryPassword: NewPassword });
-export type PasswordReset = z.infer<typeof PasswordReset>;
-
-export const RevokedMachines = z.object({ revoked: z.number().int().min(0) });
-export type RevokedMachines = z.infer<typeof RevokedMachines>;
 
 export const ChangePasswordRequest = z.object({
 	current: z.string().min(1).max(200),
@@ -187,14 +168,6 @@ export const OrgMember = z.object({
 export type OrgMember = z.infer<typeof OrgMember>;
 
 export const OrgMemberList = z.object({ members: z.array(OrgMember) });
-
-export const SetCapabilityRequest = z.object({
-	capability: Capability,
-	granted: z.boolean(),
-});
-export type SetCapabilityRequest = z.infer<typeof SetCapabilityRequest>;
-
-export const OrgCapabilities = z.object({ capabilities: z.array(Capability) });
 
 export const SignupRequest = z.object({
 	email: Email,
@@ -687,13 +660,6 @@ export const webApi = {
 		access: "public",
 		reply: Session,
 	}),
-	setup: route({
-		method: "POST",
-		pattern: "/api/setup",
-		access: "public",
-		body: SetupRequest,
-		reply: SignedIn,
-	}),
 	login: route({
 		method: "POST",
 		pattern: "/api/login",
@@ -707,26 +673,6 @@ export const webApi = {
 		pattern: "/api/password",
 		access: "session",
 		body: ChangePasswordRequest,
-	}),
-	users: route({
-		method: "GET",
-		pattern: "/api/users",
-		access: "session",
-		reply: UserList,
-	}),
-	resetPassword: route({
-		method: "POST",
-		pattern: "/api/users/:id/password-reset",
-		access: "session",
-		params: z.object({ id: UserId }),
-		reply: PasswordReset,
-	}),
-	revokeMachinesOf: route({
-		method: "POST",
-		pattern: "/api/users/:id/machines/revoke",
-		access: "session",
-		params: z.object({ id: UserId }),
-		reply: RevokedMachines,
 	}),
 	deliveries: route({
 		method: "GET",
@@ -1029,14 +975,6 @@ export const webApi = {
 		body: CreateOrgInviteRequest,
 		reply: CreatedOrgInvite,
 	}),
-	setOrgCapability: route({
-		method: "POST",
-		pattern: "/api/orgs/:orgId/capabilities",
-		access: "session",
-		params: inOrg,
-		body: SetCapabilityRequest,
-		reply: OrgCapabilities,
-	}),
 	orgInvite: route({
 		method: "GET",
 		pattern: "/api/org-invites/:token",
@@ -1071,13 +1009,9 @@ export const webApi = {
 // Paths built from webApi, for tests and scripts that send raw requests.
 export const paths = {
 	session: pathOf(webApi.session),
-	setup: pathOf(webApi.setup),
 	login: pathOf(webApi.login),
 	logout: pathOf(webApi.logout),
 	password: pathOf(webApi.changePassword),
-	users: pathOf(webApi.users),
-	passwordReset: (id: UserId) => pathOf(webApi.resetPassword, { id }),
-	revokeMachinesOf: (id: UserId) => pathOf(webApi.revokeMachinesOf, { id }),
 	deliveries: pathOf(webApi.deliveries),
 	events: (id: DeliveryId) => pathOf(webApi.events, { id }),
 	agents: (id: DeliveryId) => pathOf(webApi.addAgent, { id }),
@@ -1131,7 +1065,6 @@ export const paths = {
 	orgDeliveries: (orgId: OrgId) => pathOf(webApi.orgDeliveries, { orgId }),
 	orgMembers: (orgId: OrgId) => pathOf(webApi.orgMembers, { orgId }),
 	orgInvites: (orgId: OrgId) => pathOf(webApi.createOrgInvite, { orgId }),
-	orgCapabilities: (orgId: OrgId) => pathOf(webApi.setOrgCapability, { orgId }),
 	orgInvite: (token: InviteToken) => pathOf(webApi.orgInvite, { token }),
 	signupWithOrgInvite: (token: InviteToken) =>
 		pathOf(webApi.signupWithOrgInvite, { token }),

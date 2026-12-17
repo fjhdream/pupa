@@ -12,7 +12,6 @@ const person = (
 	id: newId.user(),
 	email: Email.parse(`${newId.user()}@example.com`),
 	displayName: "Someone",
-	isAdmin: false,
 	mayRunServerAgents,
 });
 

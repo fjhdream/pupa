@@ -246,7 +246,6 @@ const foreignTables: Record<string, readonly string[]> = {
 	"src/server/modules/rooms": [
 		"durable_runs",
 		"image_claims",
-		"org_capabilities",
 		"org_members",
 		"room_image_refs",
 		"users",

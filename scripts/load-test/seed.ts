@@ -62,8 +62,13 @@ export const apiAt = (url: string) => {
 	};
 	return {
 		setup: async () => {
-			const { cookie } = await call(paths.setup, {
-				body: { email: "admin@load.test", displayName: "Admin", password },
+			const { cookie } = await call(paths.signup, {
+				body: {
+					email: "admin@load.test",
+					displayName: "Admin",
+					password,
+					orgName: "Load Test",
+				},
 			});
 			return cookie ?? "";
 		},

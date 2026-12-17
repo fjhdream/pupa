@@ -243,7 +243,6 @@ export const seedStore = async (
 		id: userId,
 		email,
 		displayName: "Bench Owner",
-		isAdmin: true,
 	};
 	const userCreatedAt = new Date(seedEpochMs).toISOString();
 	const created = await store.createInitialAdmin(

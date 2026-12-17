@@ -42,7 +42,7 @@ import { deliveryHref } from "./route.ts";
 import { chooseTheme, useThemeChoice } from "./theme.ts";
 import { type ThemeChoice, themeChoices } from "./theme-choice.ts";
 
-export type AccountDialog = "machines" | "password" | "users";
+export type AccountDialog = "machines" | "password";
 
 export type OrgDialog = "members" | "new-org";
 
@@ -198,12 +198,10 @@ const ThemePicker = () => {
 
 const Account = ({
 	me,
-	canListAccounts,
 	onOpen,
 	onSignOut,
 }: {
 	me: User;
-	canListAccounts: boolean;
 	onOpen: (dialog: AccountDialog) => void;
 	onSignOut: () => Promise<ClientError | null>;
 }) => {
@@ -274,16 +272,6 @@ const Account = ({
 					<LaptopIcon />
 					我的机器
 				</button>
-				{canListAccounts && (
-					<button
-						type="button"
-						className="nav-button"
-						onClick={() => choose("users")}
-					>
-						<UsersIcon />
-						用户
-					</button>
-				)}
 				<hr className="account-menu-rule" />
 				<ThemePicker />
 				<CopyDiagnosticsAction variant="menu" showDot={hasSilentAlert} />
@@ -501,7 +489,6 @@ export const Sidebar = ({
 	navOpen,
 	me,
 	statuses,
-	canListAccounts,
 	orgMenu,
 	deliveries,
 	elsewhere,
@@ -516,7 +503,6 @@ export const Sidebar = ({
 	navOpen: boolean;
 	me: User;
 	statuses: ReadonlyMap<DeliveryId, Review>;
-	canListAccounts: boolean;
 	orgMenu: OrgMenuState;
 	deliveries: DeliveryList;
 	elsewhere: readonly Delivery[];
@@ -584,11 +570,6 @@ export const Sidebar = ({
 				</>
 			)}
 		</nav>
-		<Account
-			me={me}
-			canListAccounts={canListAccounts}
-			onOpen={onOpen}
-			onSignOut={onSignOut}
-		/>
+		<Account me={me} onOpen={onOpen} onSignOut={onSignOut} />
 	</aside>
 );

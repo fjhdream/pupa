@@ -27,6 +27,7 @@ export interface ServerMode {
 	role?: CoordinatorRole;
 	s3?: S3ObjectStoreOptions;
 	orgSignup?: boolean;
+	serverAgents?: boolean;
 	tailscale?: TailscaleOverlayConfig;
 	exposure?: ServerExposure;
 }

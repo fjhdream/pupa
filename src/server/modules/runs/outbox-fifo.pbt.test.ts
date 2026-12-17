@@ -73,7 +73,6 @@ const seedMachine = async (
 		id: ids.user(1),
 		email: Email.parse("fifo@example.com"),
 		displayName: "Fifo",
-		isAdmin: true,
 	};
 	await store.insertUser({ user, passwordHash: "u" }, at);
 	const machineId = ids.machine(1);

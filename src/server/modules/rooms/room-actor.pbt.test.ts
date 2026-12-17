@@ -662,7 +662,6 @@ const runAdminBurst = async (
 			id: newId.user(),
 			email: Email.parse(dupEmail ? "admin@example.com" : `a-${i}@example.com`),
 			displayName: `A${i}`,
-			isAdmin: true,
 		},
 		passwordHash: `h-${i}`,
 	}));
@@ -678,8 +677,8 @@ const runAdminBurst = async (
 	const winner = cands[res.indexOf(true)]?.user;
 	assert.ok(winner);
 	assert.deepEqual(
-		(await primary.users()).map((u) => [u.id, u.isAdmin]),
-		[[winner.id, true]],
+		(await primary.users()).map((u) => u.id),
+		[winner.id],
 	);
 	assert.deepEqual(await primary.activeSetupCodes(at), []);
 	assert.equal(

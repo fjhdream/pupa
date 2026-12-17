@@ -5,28 +5,32 @@ import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { shot } from "./room.ts";
 
-test("the first visitor creates the administrator and lands in the app", async ({
+test("the first visitor creates a team and lands in the app", async ({
 	page,
 }) => {
 	await page.goto("/");
-	const setup = page.getByRole("region", { name: "创建管理员账号" });
-	await expect(setup).toBeVisible();
+	const signIn = page.getByRole("region", { name: "登录" });
+	await expect(signIn).toBeVisible();
+	await signIn.getByRole("button", { name: "创建团队" }).click();
+
+	const signup = page.getByRole("region", { name: "创建团队" });
+	await expect(signup).toBeVisible();
 	const wordmark = page.getByRole("img", { name: "Pupa", exact: true });
 	await expect(wordmark).toHaveCSS("width", "84px");
 	await expect(page.getByLabel("邮箱")).toBeEditable();
-	await expect(page.getByLabel("设置码")).toHaveCount(0);
 
+	await page.getByLabel("团队名称").fill("默认团队");
 	await page.getByLabel("邮箱").fill(e2e.ana.email);
 	await page.getByLabel("名字", { exact: true }).fill(e2e.ana.displayName);
 	await page.getByLabel("密码", { exact: true }).fill("short");
-	await page.getByRole("button", { name: "创建并进入" }).click();
-	await expect(setup.getByRole("alert")).toHaveText(
+	await page.getByRole("button", { name: "创建团队并进入" }).click();
+	await expect(signup.getByRole("alert")).toHaveText(
 		"密码要有 8 到 200 个字符。",
 	);
 	await shot(page, "auth-01-first-run");
 
 	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-	await page.getByRole("button", { name: "创建并进入" }).click();
+	await page.getByRole("button", { name: "创建团队并进入" }).click();
 
 	await expect(page.getByRole("heading", { name: "还没有交付" })).toBeVisible();
 	const account = page.getByRole("region", { name: "当前账号" });

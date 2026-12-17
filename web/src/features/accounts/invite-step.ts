@@ -19,7 +19,6 @@ const openStep = <Open extends OpenView>(
 			return session.user.email === invite.email
 				? { kind: "join", invite, user: session.user }
 				: { kind: "wrong-account", invite, user: session.user };
-		case "setup":
 		case "anonymous":
 			return invite.hasAccount
 				? { kind: "sign-in", invite }

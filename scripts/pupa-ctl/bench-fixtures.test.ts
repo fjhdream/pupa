@@ -68,7 +68,6 @@ test("seedPostgresDatabase seeds deterministic rooms, valid events, room members
 		const users = await store.users();
 		assert.equal(users.length, 1);
 		assert.equal(users[0]?.id, dataset.userId);
-		assert.equal(users[0]?.isAdmin, true);
 
 		const deliveries = await store.deliveriesForUser(dataset.userId);
 		assert.equal(deliveries.length, 2);

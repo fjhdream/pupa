@@ -32,7 +32,7 @@ import {
 import { startServer } from "./start.ts";
 import { openPostgresStore } from "./store-postgres.ts";
 import { createTestDatabase } from "./test-postgres.ts";
-import { password, sessionCookieOf, setupCodesIn } from "./testing.ts";
+import { password, sessionCookieOf } from "./testing.ts";
 
 const tempDirs: string[] = [];
 const makeTempDir = (prefix = "pupa-ts-whois-") => {
@@ -125,10 +125,7 @@ test("spoofed Tailscale headers on loopback fail closed when WhoIs binding is ac
 	});
 	t.after(() => server.close());
 
-	const [code] = setupCodesIn(logged);
-	assert.ok(code, "setup code must be generated for Tailscale shared server");
-
-	const setupRes = await fetch(`${server.url}${paths.setup}`, {
+	const signupRes = await fetch(`${server.url}${paths.signup}`, {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
@@ -138,11 +135,11 @@ test("spoofed Tailscale headers on loopback fail closed when WhoIs binding is ac
 			email: "ana@example.com",
 			displayName: "Ana",
 			password,
-			code,
+			orgName: "Ana Team",
 		}),
 	});
-	assert.equal(setupRes.status, 201);
-	const cookie = sessionCookieOf(setupRes);
+	assert.equal(signupRes.status, 201);
+	const cookie = sessionCookieOf(signupRes);
 
 	const created = CreatedMachine.parse(
 		await (
@@ -256,9 +253,7 @@ test("WhoIs node binding enforces TOFU, manual binding, cross-node rejection acr
 	});
 	t.after(() => server.close());
 
-	const [code] = setupCodesIn(logged);
-	assert.ok(code);
-	const setupRes = await fetch(`${server.url}${paths.setup}`, {
+	const signupRes = await fetch(`${server.url}${paths.signup}`, {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
@@ -268,10 +263,11 @@ test("WhoIs node binding enforces TOFU, manual binding, cross-node rejection acr
 			email: "ana@example.com",
 			displayName: "Ana",
 			password,
-			code,
+			orgName: "Ana Team",
 		}),
 	});
-	const cookie = sessionCookieOf(setupRes);
+	assert.equal(signupRes.status, 201);
+	const cookie = sessionCookieOf(signupRes);
 	const authedHeaders = {
 		cookie,
 		"content-type": "application/json",

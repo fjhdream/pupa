@@ -17,6 +17,7 @@ test("uses the host's defaults when the environment sets nothing but the databas
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			orgSignup: true,
+			serverAgents: true,
 		},
 		isolation: {
 			denyRead: [resolve("./data")],
@@ -45,6 +46,7 @@ test("lets the environment override every default", () => {
 				PUPA_HOST: "0.0.0.0",
 				PUPA_PUBLIC_URL: "https://pupa.example.com",
 				PUPA_ORG_SIGNUP: "closed",
+				PUPA_SERVER_AGENTS: "none",
 				PUPA_AGENT_ALLOW_READ: "/opt/shared, ~/notes",
 				PUPA_AGENT_ALLOW_DOMAINS: "registry.example.com,*.Example.org",
 				PUPA_AGENT_ALLOW_ENV: "NPM_TOKEN",
@@ -60,6 +62,7 @@ test("lets the environment override every default", () => {
 				host: "0.0.0.0",
 				publicUrl: new URL("https://pupa.example.com"),
 				orgSignup: false,
+				serverAgents: false,
 			},
 			isolation: {
 				denyRead: ["/tmp/pupa-elsewhere"],
@@ -190,6 +193,54 @@ test("parses PUPA_ROLE and S3 object store settings and rejects partial S3 confi
 			name: "ConfigError",
 			message:
 				"PUPA_ORG_SIGNUP must be open, so that anyone may sign up and start a team, or closed to take no sign-ups.",
+		},
+	);
+	assert.equal(
+		loadConfig({ DATABASE_URL: databaseUrl }, defaults).mode.serverAgents,
+		true,
+	);
+	assert.equal(
+		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "control" }, defaults)
+			.mode.serverAgents,
+		false,
+	);
+	assert.equal(
+		loadConfig({ DATABASE_URL: databaseUrl, PUPA_ROLE: "worker" }, defaults)
+			.mode.serverAgents,
+		true,
+	);
+	assert.equal(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_ROLE: "control",
+				PUPA_SERVER_AGENTS: "all",
+			},
+			defaults,
+		).mode.serverAgents,
+		true,
+	);
+	assert.equal(
+		loadConfig(
+			{
+				DATABASE_URL: databaseUrl,
+				PUPA_ROLE: "all",
+				PUPA_SERVER_AGENTS: "none",
+			},
+			defaults,
+		).mode.serverAgents,
+		false,
+	);
+	assert.throws(
+		() =>
+			loadConfig(
+				{ DATABASE_URL: databaseUrl, PUPA_SERVER_AGENTS: "some" },
+				defaults,
+			),
+		{
+			name: "ConfigError",
+			message:
+				"PUPA_SERVER_AGENTS must be all, so that team owners and admins may run server agents, or none to disable server agents.",
 		},
 	);
 

@@ -197,7 +197,6 @@ export const inviteRoutes = (
 			id: newId.user(),
 			email: invite.email,
 			displayName: body.value.displayName,
-			isAdmin: false,
 		};
 		const blocker = await rooms
 			.withRoom(invite.deliveryId, (activeRoom) =>

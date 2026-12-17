@@ -86,11 +86,10 @@ export const orgOf = (orgs: readonly Org[], delivery: Delivery): Org | null =>
 	orgs.find(({ id }) => id === delivery.orgId) ?? null;
 
 export const callerIn = (
-	me: User,
+	_me: User,
 	org: Org | null,
 	selfServe: boolean,
 ): Caller => ({
-	platform: me.isAdmin,
 	role: org?.role ?? null,
 	capabilities: org?.capabilities ?? [],
 	selfServe,

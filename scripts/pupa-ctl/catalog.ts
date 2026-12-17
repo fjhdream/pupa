@@ -235,28 +235,6 @@ export const catalog = {
 		instead:
 			"Pass the new password, and `--password` when the current one is not `pupa-ctl-password`. Pass `--dry-run` before you change it.",
 	},
-	"reset-password": {
-		group: "People",
-		usage: "reset-password <email> [--dry-run]",
-		summary:
-			"as the administrator, reset an account's password in 用户 and print the temporary one",
-		args: [1, 1],
-		flags: ["dry-run"],
-		effect: "destroy",
-		instead:
-			"Sign in as the administrator. The email has to belong to an account. Pass `--dry-run` before you reset it.",
-	},
-	"revoke-machines": {
-		group: "People",
-		usage: "revoke-machines <email> [--dry-run]",
-		summary:
-			"as the administrator, revoke every machine of an account in 用户 and print how many",
-		args: [1, 1],
-		flags: ["dry-run"],
-		effect: "destroy",
-		instead:
-			"Sign in as the administrator. This does not remove agents from deliveries. Pass `--dry-run` before you revoke.",
-	},
 	scroll: {
 		group: "Navigation",
 		usage: "scroll <top|bottom|up|down|selector> [--by px]",
@@ -594,7 +572,7 @@ export const help = () => {
 		"",
 		...sections.flatMap((section) => [section, ""]),
 		"The first command starts a session: a managed dev server on 127.0.0.1 with a",
-		"scripted agent, and a headless Chrome on it, signed in as the administrator",
+		"scripted agent, and a headless Chrome on it, signed in as the team owner",
 		`${administrator.displayName} <${administrator.email}>. Accounts that pupa-ctl creates or signs`,
 		`in to use the password ${defaultPassword} unless you pass --password.`,
 		"These flags choose another session:",
@@ -611,8 +589,8 @@ export const help = () => {
 		"that command changes and what to do when it fails. `--help` on a command does the same.",
 		"`info --json`, `perf-metrics --json`, and `doctor --json` print one JSON object.",
 		"Other commands print prose.",
-		"`cleanup`, `change-password`, `reset-password`, `revoke-machines`, and `eval` accept",
-		"`--dry-run`. It prints one JSON object and changes nothing.",
+		"`cleanup`, `change-password`, and `eval` accept `--dry-run`. It prints one JSON",
+		"object and changes nothing.",
 	].join("\n");
 };
 

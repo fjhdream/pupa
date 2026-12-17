@@ -662,14 +662,9 @@ export const roomsStoreOver = (
 				params.push(value);
 				return `$${params.length}`;
 			};
-			const capability = () =>
-				rule.rolesNeed === undefined
-					? ""
-					: ` AND EXISTS (SELECT 1 FROM org_capabilities c WHERE c.org_id = d.org_id AND c.capability = ${bound(rule.rolesNeed)})`;
-			const keeps = rule.by.map((standing) =>
-				standing === "platform"
-					? `created_by IN (SELECT id FROM users WHERE is_admin = ${bound(true)})`
-					: `created_by IN (SELECT m.user_id FROM deliveries d JOIN org_members m ON m.org_id = d.org_id WHERE d.id = $2 AND m.role = ${bound(standing)}${capability()})`,
+			const keeps = rule.by.map(
+				(standing) =>
+					`created_by IN (SELECT m.user_id FROM deliveries d JOIN org_members m ON m.org_id = d.org_id WHERE d.id = $2 AND m.role = ${bound(standing)})`,
 			);
 			await query(
 				`UPDATE invites SET expires_at = $1

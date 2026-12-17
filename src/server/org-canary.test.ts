@@ -117,7 +117,7 @@ type StandingName =
 	| "A admin"
 	| "A member"
 	| "guest of A"
-	| "platform admin"
+	| "other org owner"
 	| "B owner";
 
 type Standing = {
@@ -143,9 +143,7 @@ type Target = {
 
 const allowed: Partial<
 	Record<StandingName, Partial<Record<string, readonly MarkerKind[]>>>
-> = {
-	"platform admin": { users: ["accountName"] },
-};
+> = {};
 
 type Sweep = {
 	me: Standing;
@@ -215,17 +213,11 @@ const webRecipes: {
 	[K in WebName]: (s: Sweep) => WebShot<(typeof webApi)[K]>[];
 } = {
 	session: () => [{}],
-	setup: () => [
-		{ body: { email: "late@example.com", displayName: ink, password } },
-	],
 	login: (s) => [
 		{ freshSession: true, body: { email: s.me.user.email, password } },
 	],
 	logout: () => [{ freshSession: true }],
 	changePassword: () => [{ body: { current: password, next: password } }],
-	users: () => [{}],
-	resetPassword: (s) => [{ params: { id: s.b.memberId } }],
-	revokeMachinesOf: (s) => [{ params: { id: s.b.memberId } }],
 	deliveries: () => [{}],
 	createDelivery: () => [{ body: { title: ink } }],
 	events: (s) => bothDeliveries(s).map((id) => ({ params: { id } })),
@@ -331,12 +323,6 @@ const webRecipes: {
 		{
 			params: { orgId: s.b.orgId },
 			body: { email: s.me.user.email, role: "member" },
-		},
-	],
-	setOrgCapability: (s) => [
-		{
-			params: { orgId: s.b.orgId },
-			body: { capability: "server_agents", granted: true },
 		},
 	],
 	orgInvite: (s) => s.inviteTokens.map((token) => ({ params: { token } })),
@@ -836,15 +822,6 @@ describe("organization isolation", { concurrency: 2 }, () => {
 				plant("orgName"),
 			);
 			const bClient = clientFor(app, bOwner.cookie);
-			assert.equal(
-				(
-					await root.client.post(paths.orgCapabilities(bOwner.orgId), {
-						capability: "server_agents",
-						granted: true,
-					})
-				).status,
-				200,
-			);
 			await joinOrg(app, bOwner, bOwner.orgId, plant("accountName"), "admin");
 			const bMember = await joinOrg(
 				app,
@@ -1027,7 +1004,7 @@ describe("organization isolation", { concurrency: 2 }, () => {
 				});
 			}
 			standings.push({
-				name: "platform admin",
+				name: "other org owner",
 				...rootPerson,
 				deliveryId: rootRoom.id,
 				machineToken: await machineOf(app, rootPerson),

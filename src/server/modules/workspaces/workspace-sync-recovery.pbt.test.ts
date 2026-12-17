@@ -39,7 +39,6 @@ const seedWorkspace = async (store: Store) => {
 				id: uId,
 				email: Email.parse(`${uId}@pbt.test`),
 				displayName: DisplayName.parse("Recovery"),
-				isAdmin: false,
 			},
 			passwordHash: "x",
 		},

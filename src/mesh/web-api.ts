@@ -47,7 +47,6 @@ function collectMeshUsers(ctx: MeshWebApiContext): readonly User[] {
 				id: peer.userId,
 				email: normalizeMeshEmail(peer.userEmail, peer.machineName),
 				displayName: peer.userDisplayName,
-				isAdmin: false,
 			});
 		}
 	}

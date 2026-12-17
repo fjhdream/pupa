@@ -59,7 +59,6 @@ test("TraceId, RequestId, ApiError backward compatibility, and D1 expected-valid
 	assert.equal(isExpectedValidationError("email_taken", 409), true);
 	assert.equal(isExpectedValidationError("invalid_credentials", 401), true);
 	assert.equal(isExpectedValidationError("invite_not_usable", 409), true);
-	assert.equal(isExpectedValidationError("setup_done", 409), true);
 
 	assert.equal(isExpectedValidationError("invalid_request", 409), false);
 	assert.equal(isExpectedValidationError("invalid_request", 413), false);

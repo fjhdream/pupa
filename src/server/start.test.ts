@@ -64,8 +64,7 @@ test("serves the API at the URL it resolves with", async (t) => {
 
 	assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+$/);
 	assert.deepEqual(await sessionAt(server.url), {
-		state: "setup",
-		needsCode: false,
+		state: "anonymous",
 		orgSignup: true,
 	});
 });
@@ -75,22 +74,19 @@ test("listens on the host it is given", async (t) => {
 	t.after(() => server.close());
 
 	assert.match(server.url, /^http:\/\/localhost:\d+$/);
-	assert.equal((await sessionAt(server.url)).state, "setup");
+	assert.equal((await sessionAt(server.url)).state, "anonymous");
 });
 
-test("with a public URL, the log names that URL and gives the setup code the first page asks for", async (t) => {
+test("with a public URL, the log names that URL", async (t) => {
 	const logged: z.infer<typeof LogEntry>[] = [];
 	const publicUrl = new URL("https://pupa.example.com/");
 	const server = await start(tempDir(), { publicUrl, logged });
 	t.after(() => server.close());
 
 	assert.deepEqual(await sessionAt(server.url), {
-		state: "setup",
-		needsCode: true,
+		state: "anonymous",
 		orgSignup: true,
 	});
-	const events = logged.map((entry) => entry.event);
-	assert.ok(events.includes("server.setup_code"));
 	assert.deepEqual(
 		logged.find((entry) => entry.event === "server.listening")?.url,
 		publicUrl.href,
@@ -105,7 +101,7 @@ test("close stops serving and frees the database for the next server", async (t)
 	await assert.rejects(fetch(`${first.url}${paths.session}`));
 	const second = await start(tempDir(), { databaseUrl });
 	t.after(() => second.close());
-	assert.equal((await sessionAt(second.url)).state, "setup");
+	assert.equal((await sessionAt(second.url)).state, "anonymous");
 });
 
 test("two shared servers serve the same PostgreSQL database concurrently", async (t) => {
@@ -115,8 +111,8 @@ test("two shared servers serve the same PostgreSQL database concurrently", async
 	const second = await start(tempDir(), { databaseUrl });
 	t.after(() => second.close());
 
-	assert.equal((await sessionAt(first.url)).state, "setup");
-	assert.equal((await sessionAt(second.url)).state, "setup");
+	assert.equal((await sessionAt(first.url)).state, "anonymous");
+	assert.equal((await sessionAt(second.url)).state, "anonymous");
 });
 
 test("a taken port rejects and frees the database", async (t) => {
@@ -131,7 +127,7 @@ test("a taken port rejects and frees the database", async (t) => {
 
 	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
-	assert.equal((await sessionAt(retry.url)).state, "setup");
+	assert.equal((await sessionAt(retry.url)).state, "anonymous");
 });
 
 test("a port outside the valid range rejects and frees the database", async (t) => {
@@ -144,5 +140,5 @@ test("a port outside the valid range rejects and frees the database", async (t) 
 
 	const retry = await start(tempDir(), { databaseUrl });
 	t.after(() => retry.close());
-	assert.equal((await sessionAt(retry.url)).state, "setup");
+	assert.equal((await sessionAt(retry.url)).state, "anonymous");
 });

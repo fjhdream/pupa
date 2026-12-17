@@ -19,7 +19,7 @@ import {
 	MachineList,
 	PostMessageResponse,
 	paths,
-	SignedIn,
+	SignedUp,
 } from "../packages/contract/src/web-api.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
@@ -300,11 +300,12 @@ const waitUntilOnline = async (program: ChildProcess) => {
 let stopMachine = async () => {};
 let passed = false;
 try {
-	const { user } = SignedIn.parse(
-		await send(paths.setup, {
+	const { user } = SignedUp.parse(
+		await send(paths.signup, {
 			email: "smoke@example.com",
 			displayName: "Smoke Test",
 			password: "smoke test password",
+			orgName: "Smoke Test",
 		}),
 	);
 	print(`signed in as ${user.email}`);

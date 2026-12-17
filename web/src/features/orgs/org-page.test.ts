@@ -47,11 +47,10 @@ const directory: Directory = {
 	rooms: [designRoom, researchRoom, guestRoom],
 };
 
-const me = (isAdmin: boolean): User => ({
+const me = (): User => ({
 	id: newId.user(),
 	email: Email.parse("ana@example.com"),
 	displayName: "Ana Lima",
-	isAdmin,
 });
 
 test("/ lands on the org used last while the person is still in it", () => {
@@ -125,7 +124,7 @@ test("someone in no org sees every delivery they sit in as one list", () => {
 	});
 });
 
-test("in a guest delivery only the platform admin runs server agents", () => {
+test("a guest delivery outside the user's orgs cannot run server agents", () => {
 	const granted = org("服务器组", {
 		role: "owner",
 		capabilities: ["server_agents"],
@@ -133,15 +132,11 @@ test("in a guest delivery only the platform admin runs server agents", () => {
 	const orgs = [granted];
 	const own = delivery("自己的交付", granted.id);
 	assert.equal(
-		may("runServerAgents", callerIn(me(false), orgOf(orgs, own), false)),
+		may("runServerAgents", callerIn(me(), orgOf(orgs, own), false)),
 		true,
 	);
 	assert.equal(
-		may("runServerAgents", callerIn(me(false), orgOf(orgs, guestRoom), false)),
+		may("runServerAgents", callerIn(me(), orgOf(orgs, guestRoom), false)),
 		false,
-	);
-	assert.equal(
-		may("runServerAgents", callerIn(me(true), orgOf(orgs, guestRoom), false)),
-		true,
 	);
 });

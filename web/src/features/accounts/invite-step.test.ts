@@ -36,7 +36,6 @@ const userWith = (email: string): User => ({
 	id: newId.user(),
 	email: Email.parse(email),
 	displayName: "Someone",
-	isAdmin: false,
 });
 
 test("asks a stranger to create the account the invite names", () => {

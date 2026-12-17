@@ -27,7 +27,6 @@ import {
 import {
 	AuthPage,
 	InvitePage,
-	SetupScreen,
 	SignInScreen,
 } from "./features/accounts/index.ts";
 import { currentAccount, switchAccount } from "./features/rooms/index.ts";
@@ -198,14 +197,6 @@ export const App = () => {
 	}
 
 	switch (session.state) {
-		case "setup":
-			return (
-				<SetupScreen
-					needsCode={session.needsCode}
-					onSignedIn={signIn}
-					onStale={() => void reload()}
-				/>
-			);
 		case "anonymous":
 			return (
 				<SignInScreen

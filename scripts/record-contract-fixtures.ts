@@ -121,18 +121,25 @@ try {
 	const anonymous = clientFor(app);
 	await recorded("session", anonymous.get(paths.session));
 
-	const setup = { email: "ana@example.com", displayName: "Ana Lima", password };
+	const firstTeam = {
+		email: "ana@example.com",
+		displayName: "Ana Lima",
+		password,
+		orgName: "Ana 的团队",
+	};
 	const ana = clientFor(
 		app,
 		sessionCookieOf(
-			await recorded("setup", anonymous.post(paths.setup, setup), setup),
+			await recorded(
+				"signup",
+				anonymous.post(paths.signup, firstTeam),
+				firstTeam,
+			),
 		),
 	);
 	await recorded("session", ana.get(paths.session));
-	await recorded("session", clientFor(app).get(paths.session));
 	const login = { email: "ana@example.com", password };
 	await recorded("login", anonymous.post(paths.login, login), login);
-	await recorded("users", ana.get(paths.users));
 
 	const deliveryRequest = { title: "Ship the beta", brief: "周五前发布内测版" };
 	const delivery = await createDelivery(ana, deliveryRequest);
@@ -529,12 +536,6 @@ try {
 	await recorded("acceptOrgInvite", bo.post(paths.acceptOrgInvite(boToken)));
 	await recorded("orgs", bo.get(paths.orgs));
 	await recorded("orgMembers", ana.get(paths.orgMembers(org.id)));
-	const grant = { capability: "server_agents", granted: true };
-	await recorded(
-		"setOrgCapability",
-		ana.post(paths.orgCapabilities(org.id), grant),
-		grant,
-	);
 	const newTeam = {
 		email: "dee@example.com",
 		displayName: "Dee",
@@ -631,19 +632,6 @@ try {
 		return readiness.blocked.length > 0;
 	}, "the laptop's agent shows as blocked");
 	await recorded("agentReadiness", ana.get(paths.agentReadiness(delivery.id)));
-	const boSession = webApi.session.reply.parse(
-		await json(await bo.get(paths.session)),
-	);
-	assert.equal(boSession.state, "signed-in");
-	if (boSession.state !== "signed-in") throw new Error("Bo is not signed in.");
-	await recorded(
-		"resetPassword",
-		ana.post(paths.passwordReset(boSession.user.id)),
-	);
-	await recorded(
-		"revokeMachinesOf",
-		ana.post(paths.revokeMachinesOf(boSession.user.id)),
-	);
 	await recorded("messagePage", ana.get(paths.messagePage(delivery.id)));
 	await recorded("stepPage", ana.get(paths.stepPage(delivery.id)));
 	const change = { current: password, next: `${password} again` };

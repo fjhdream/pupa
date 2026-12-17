@@ -17,11 +17,7 @@ import {
 import { api, type ClientError, errorText } from "./api.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { CopyDiagnosticsAction } from "./diagnostics/index.ts";
-import {
-	PasswordDialog,
-	UsersDialog,
-	useDocumentTitle,
-} from "./features/accounts/index.ts";
+import { PasswordDialog, useDocumentTitle } from "./features/accounts/index.ts";
 import { MachinesDialog } from "./features/machines/index.ts";
 import {
 	callerIn,
@@ -325,8 +321,6 @@ export const Workspace = ({
 				return <MachinesDialog onClose={closeDialog} />;
 			case "password":
 				return <PasswordDialog email={me.email} onClose={closeDialog} />;
-			case "users":
-				return <UsersDialog me={me} onClose={closeDialog} />;
 			case "members":
 				return current === null ? null : (
 					<OrgMembersDialog
@@ -444,7 +438,6 @@ export const Workspace = ({
 				navOpen={navOpen}
 				statuses={statuses}
 				me={me}
-				canListAccounts={may("listAccounts", callerOf(null))}
 				orgMenu={
 					page !== null
 						? {

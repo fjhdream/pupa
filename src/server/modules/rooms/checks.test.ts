@@ -41,7 +41,6 @@ const owner: User & { mayRunServerAgents: boolean } = {
 	id: newId.user(),
 	email: Email.parse("ana@example.com"),
 	displayName: "Ana",
-	isAdmin: false,
 	mayRunServerAgents: false,
 };
 

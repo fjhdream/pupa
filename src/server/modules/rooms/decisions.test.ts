@@ -67,7 +67,6 @@ const user = (
 	id: newId.user(),
 	email: Email.parse(email),
 	displayName,
-	isAdmin: false,
 	mayRunServerAgents: false,
 });
 

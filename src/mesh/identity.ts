@@ -223,7 +223,6 @@ export function userFromNodeIdentity(identity: LocalNodeIdentity): User {
 		id: identity.userId,
 		email: identity.userEmail,
 		displayName: identity.userDisplayName,
-		isAdmin: true,
 	};
 }
 

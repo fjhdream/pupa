@@ -102,6 +102,7 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const gatewayB = await startPupa({
@@ -111,6 +112,7 @@ test("1. warm room actors synchronize tail events across gateways for member adm
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const worker = await startPupa({
@@ -260,6 +262,7 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const gatewayB = await startPupa({
@@ -269,6 +272,7 @@ test("2. pull-consumer machine on Gateway A executes second and subsequent runs 
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const serverA = await listen(gatewayA.app);
@@ -390,7 +394,6 @@ test("3. concurrent room.transaction turns keep lastSeq monotonic on rollback an
 		id: newId.user(),
 		email: Email.parse("owner@example.com"),
 		displayName: "Owner",
-		isAdmin: true,
 	};
 	const created = await roomsA.create(
 		userObj,
@@ -795,7 +798,6 @@ test("7. freeing a slot on a full runMachine claims queued jobs across gateways 
 		objectStore: objectStoreA,
 		passwords: createPasswords({ concurrency: 4, queue: 64 }),
 		throttle: createThrottle({ firstDelayMs: 10, maxDelayMs: 50 }),
-		setupCode: undefined,
 		heartbeatMs: 25_000,
 		log: quietLog,
 		closing: closingA.signal,
@@ -2495,7 +2497,6 @@ test("21. cross-gateway heartbeatMachine row lock serializes concurrent replacem
 				id: ownerId,
 				email: Email.parse("owner@example.com"),
 				displayName: "Owner",
-				isAdmin: true,
 			},
 			passwordHash: "hash",
 		},
@@ -2605,7 +2606,7 @@ test("21. cross-gateway heartbeatMachine row lock serializes concurrent replacem
 	assert.equal(nextBeatConn3?.replaced, false);
 });
 
-test("22. concurrent setup requests across gateways create only one administrator and return 409 setup_done to losers", async (t) => {
+test("22. concurrent signup requests for the same email across gateways create only one user and return 409 to losers", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const sharedDir = tempDir();
 
@@ -2648,34 +2649,31 @@ test("22. concurrent setup requests across gateways create only one administrato
 		await directStore.close();
 	});
 
-	const codes = await directStore.activeSetupCodes();
-	const code = codes[0];
-
 	const [resA, resB] = await Promise.all([
-		gatewayA.app.request(paths.setup, {
+		gatewayA.app.request(paths.signup, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				[contractHeader]: contractVersion.web,
 			},
 			body: JSON.stringify({
-				...(code === undefined ? {} : { code }),
-				email: "admin-a@example.com",
-				displayName: "Admin A",
+				email: "same@example.com",
+				displayName: "Owner A",
 				password: "correct-horse-battery",
+				orgName: "Team A",
 			}),
 		}),
-		gatewayB.app.request(paths.setup, {
+		gatewayB.app.request(paths.signup, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				[contractHeader]: contractVersion.web,
 			},
 			body: JSON.stringify({
-				...(code === undefined ? {} : { code }),
-				email: "admin-b@example.com",
-				displayName: "Admin B",
+				email: "same@example.com",
+				displayName: "Owner B",
 				password: "correct-horse-battery",
+				orgName: "Team B",
 			}),
 		}),
 	]);
@@ -2685,7 +2683,6 @@ test("22. concurrent setup requests across gateways create only one administrato
 
 	const users = await directStore.users();
 	assert.equal(users.length, 1);
-	assert.equal(users[0]?.isAdmin, true);
 });
 
 test("24. restarting during machine grace keeps a started waiting run recoverable", async (t) => {
@@ -2705,7 +2702,6 @@ test("24. restarting during machine grace keeps a started waiting run recoverabl
 		id: newId.user(),
 		email: Email.parse("grace@example.com"),
 		displayName: "Grace",
-		isAdmin: true,
 	};
 
 	const firstStore = await openPostgresStore(databaseUrl);
@@ -2893,7 +2889,6 @@ test("23. an offline sweep does not fail a queued run a reconnecting pull alread
 			id: newId.user(),
 			email: Email.parse("offline@example.com"),
 			displayName: "Offline",
-			isAdmin: true,
 		} satisfies User,
 		passwordHash: "hash",
 	};
@@ -3061,24 +3056,21 @@ test("24. createS3ObjectStore preserves existing bucket lifecycle and CORS polic
 		true,
 	);
 
-	const tmpStore = await openPostgresStore(databaseUrl);
-	const codes = await tmpStore.activeSetupCodes();
-	await tmpStore.close();
-	const setupRes = await gateway.app.request(paths.setup, {
+	const signupRes = await gateway.app.request(paths.signup, {
 		method: "POST",
 		headers: {
 			"content-type": "application/json",
 			[contractHeader]: contractVersion.web,
 		},
 		body: JSON.stringify({
-			code: codes[0],
 			email: "ana@example.com",
 			displayName: "Ana",
 			password: "correct-horse-battery",
+			orgName: "Ana Team",
 		}),
 	});
-	assert.equal(setupRes.status, 201);
-	const cookie = setupRes.headers.get("set-cookie")?.split(";")[0];
+	assert.equal(signupRes.status, 201);
+	const cookie = signupRes.headers.get("set-cookie")?.split(";")[0];
 	assert.ok(cookie);
 
 	const createDelRes = await gateway.app.request(paths.deliveries, {
@@ -3595,75 +3587,6 @@ test("28. pullMachineJobs refuses to dispatch a job cancelled while buildMachine
 	assert.equal(outcomeOf(events, runId)?.kind, "cancelled");
 });
 
-test("29. stale setup codes left by crashed gateways expire while live gateways refresh their setup codes", async (t) => {
-	const databaseUrl = await createTestDatabase();
-	const sharedDir = tempDir();
-	const directStore = await openPostgresStore(databaseUrl);
-
-	const staleCode = "stale-crashed-gateway-code";
-	await directStore.registerSetupCode(
-		"crashed-gateway-node",
-		staleCode,
-		new Date(Date.now() - 10 * 60_000).toISOString(),
-	);
-
-	const liveGateway = await startPupa({
-		databaseUrl,
-		dataDir: sharedDir,
-		mode: {
-			host: "0.0.0.0",
-			publicUrl: new URL("https://pupa.example.com"),
-			role: "control",
-		},
-	});
-
-	t.after(async () => {
-		await liveGateway.close();
-		await directStore.close();
-	});
-
-	const allCodes = await directStore.activeSetupCodes(
-		new Date(Date.now() - 20 * 60_000).toISOString(),
-		60 * 60_000,
-	);
-	void allCodes;
-	const initialCodes = await directStore.activeSetupCodes();
-	const liveCode = initialCodes.find((code) => code !== staleCode);
-	assert.ok(liveCode);
-
-	const rejected = await liveGateway.app.request(paths.setup, {
-		method: "POST",
-		headers: {
-			origin: "https://pupa.example.com",
-			"content-type": "application/json",
-			[contractHeader]: contractVersion.web,
-		},
-		body: JSON.stringify({
-			email: "intruder@example.com",
-			displayName: "Intruder",
-			password: "correct-horse-battery",
-			code: staleCode,
-		}),
-	});
-	assert.equal(rejected.status, 403);
-
-	const accepted = await liveGateway.app.request(paths.setup, {
-		method: "POST",
-		headers: {
-			origin: "https://pupa.example.com",
-			"content-type": "application/json",
-			[contractHeader]: contractVersion.web,
-		},
-		body: JSON.stringify({
-			email: "admin@example.com",
-			displayName: "Admin",
-			password: "correct-horse-battery",
-			code: liveCode,
-		}),
-	});
-	assert.equal(accepted.status, 201);
-});
-
 test("30. cold room activation synchronizes concurrent cross-gateway invite acceptance before seatedIn checks membership", async (t) => {
 	const databaseUrl = await createTestDatabase();
 	const sharedDir = tempDir();
@@ -3745,7 +3668,6 @@ test("30. cold room activation synchronizes concurrent cross-gateway invite acce
 		objectStore: objectsB,
 		passwords: createPasswords({ concurrency: 2, queue: 8 }),
 		throttle: createThrottle({ firstDelayMs: 10, maxDelayMs: 50 }),
-		setupCode: undefined,
 		heartbeatMs: 25_000,
 		log: silent,
 		closing: new AbortController().signal,
@@ -4091,7 +4013,6 @@ test("32. concurrent cross-gateway image deletion and postMessage never commit a
 		objectStore: objectsA,
 		passwords: createPasswords({ concurrency: 2, queue: 8 }),
 		throttle: createThrottle({ firstDelayMs: 10, maxDelayMs: 50 }),
-		setupCode: undefined,
 		heartbeatMs: 25_000,
 		log: silent,
 		closing: new AbortController().signal,
@@ -4339,7 +4260,6 @@ test("34. appendRoomEvents locks room_leases through commit so a stalled gateway
 			id: newId.user(),
 			email: Email.parse("lease-lock@example.com"),
 			displayName: "Lease Lock",
-			isAdmin: true,
 		} satisfies User,
 		passwordHash: "hash",
 	};
@@ -4717,7 +4637,6 @@ test("37. reconnecting machine after graceDeadline expiry before sweep settles o
 		id: newId.user(),
 		email: Email.parse("grace@example.com"),
 		displayName: "Grace",
-		isAdmin: true,
 	};
 	await store.insertUser(
 		{ user, passwordHash: "unused" },
@@ -5172,7 +5091,6 @@ test("39. cross-gateway stale heartbeat paused after heartbeatMachine CAS cannot
 		id: newId.user(),
 		email: Email.parse("fencedhb@example.com"),
 		displayName: "Fenced HB",
-		isAdmin: true,
 	};
 	await rawStoreA.insertUser(
 		{ user, passwordHash: "unused" },

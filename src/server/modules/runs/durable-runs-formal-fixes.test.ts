@@ -239,7 +239,6 @@ const createHarness = async (t: TestContext): Promise<Harness> => {
 		id: newId.user(),
 		email: Email.parse("formal@example.com"),
 		displayName: "Formal Tester",
-		isAdmin: true,
 	};
 	await rawStore.insertUser(
 		{ user, passwordHash: "unused" },

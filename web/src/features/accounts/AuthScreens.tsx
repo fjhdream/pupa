@@ -212,7 +212,6 @@ export const SignInForm = ({
 
 type NewAccount = Credentials & {
 	displayName: string;
-	code: string;
 	orgName: string;
 };
 
@@ -231,7 +230,6 @@ const accountProblem = (
 
 export const AccountForm = ({
 	fixedEmail,
-	needsCode,
 	needsOrgName = false,
 	submitLabel,
 	pendingLabel,
@@ -239,7 +237,6 @@ export const AccountForm = ({
 	onSubmit,
 }: {
 	fixedEmail: string | null;
-	needsCode: boolean;
 	needsOrgName?: boolean;
 	submitLabel: string;
 	pendingLabel: string;
@@ -249,7 +246,6 @@ export const AccountForm = ({
 	const [email, setEmail] = useState(fixedEmail ?? "");
 	const [displayName, setDisplayName] = useState("");
 	const [password, setPassword] = useState("");
-	const [code, setCode] = useState("");
 	const [orgName, setOrgName] = useState("");
 	const [pending, setPending] = useState(false);
 	const [problem, setProblem] = useState<{
@@ -259,7 +255,7 @@ export const AccountForm = ({
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		const account = { email, displayName, password, code, orgName };
+		const account = { email, displayName, password, orgName };
 		const invalid = accountProblem(account, needsOrgName);
 		if (invalid !== null) {
 			setProblem({ text: invalid });
@@ -274,20 +270,6 @@ export const AccountForm = ({
 
 	return (
 		<form className="form" noValidate onSubmit={submit}>
-			{needsCode && (
-				<TextField
-					label="设置码"
-					value={code}
-					maxLength={100}
-					autoComplete="off"
-					spellCheck={false}
-					autoCapitalize="characters"
-					mono
-					placeholder="XXXX-XXXX-XXXX"
-					hint="取自最近一次启动日志的 server.setup_code"
-					onValue={setCode}
-				/>
-			)}
 			{needsOrgName && (
 				<TextField
 					label="团队名称"
@@ -323,7 +305,6 @@ export const AccountForm = ({
 				type="submit"
 				className="button button-primary button-block button-large"
 				disabled={
-					(needsCode && code.trim() === "") ||
 					(needsOrgName && orgName.trim() === "") ||
 					email.trim() === "" ||
 					displayName.trim() === "" ||
@@ -337,53 +318,9 @@ export const AccountForm = ({
 	);
 };
 
-const setupErrorText = (error: ClientError) =>
-	isApiError(error, "forbidden")
-		? "设置码不对，请复制最近一次启动日志中的设置码。"
-		: errorText(error);
-
-export const SetupScreen = ({
-	needsCode,
-	onSignedIn,
-	onStale,
-}: {
-	needsCode: boolean;
-	onSignedIn: (user: User) => void;
-	onStale: () => void;
-}) => (
-	<AuthPage title="创建管理员账号">
-		<AccountForm
-			fixedEmail={null}
-			needsCode={needsCode}
-			submitLabel="创建并进入"
-			pendingLabel="正在创建…"
-			describeError={setupErrorText}
-			onSubmit={async ({ email, displayName, password, code }) => {
-				const result = await api.setup({
-					email,
-					displayName,
-					password,
-					code: needsCode ? code : undefined,
-				});
-				if (result.ok) {
-					onSignedIn(result.value.user);
-					return null;
-				}
-				if (
-					isApiError(result.error, "setup_done") ||
-					(!needsCode && isApiError(result.error, "forbidden"))
-				) {
-					onStale();
-				}
-				return result.error;
-			}}
-		/>
-	</AuthPage>
-);
-
 const signupErrorText = (error: ClientError) =>
 	isApiError(error, "forbidden")
-		? "这台服务器现在不开放创建团队。请服务器的管理员为你创建。"
+		? "这台服务器暂未开放新建团队，请通过邀请链接加入。"
 		: errorText(error);
 
 const SignupScreen = ({
@@ -406,7 +343,6 @@ const SignupScreen = ({
 	>
 		<AccountForm
 			fixedEmail={null}
-			needsCode={false}
 			needsOrgName
 			submitLabel="创建团队并进入"
 			pendingLabel="正在创建…"

@@ -125,6 +125,7 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const gatewayB = await startPupa({
@@ -135,6 +136,7 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const worker = await startPupa({
@@ -227,8 +229,8 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 	const boStreamOnB = await openEvents(boOnB, delivery.id);
 	const boClosed = readUntilClosed(boStreamOnB, 3_000);
 
-	const resetRes = await clientA.post(paths.passwordReset(bo.user.id));
-	assert.equal(resetRes.status, 200);
+	const logoutRes = await bo.client.post(paths.logout);
+	assert.equal(logoutRes.status, 204);
 	await boClosed;
 
 	const sharedClaimRes = await clientA.post(
@@ -268,6 +270,7 @@ test("virtual actors boot with zero rooms in memory, serve CQRS reads without wa
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	t.after(() => gatewayA.close());
@@ -368,6 +371,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const gatewayB = await startPupa({
@@ -378,6 +382,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 		},
 	});
 	const worker = await startPupa({
@@ -662,6 +667,7 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 			host: "127.0.0.1",
 			publicUrl: undefined,
 			role: "control",
+			serverAgents: true,
 			s3: s3Config,
 		},
 	});

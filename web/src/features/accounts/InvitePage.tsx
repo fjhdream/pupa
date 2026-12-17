@@ -254,7 +254,6 @@ const InviteScreen = <Open extends OpenView>({
 				>
 					<AccountForm
 						fixedEmail={step.invite.email}
-						needsCode={false}
 						submitLabel="创建账号并加入"
 						pendingLabel="正在创建…"
 						onSubmit={async ({ displayName, password }) => {

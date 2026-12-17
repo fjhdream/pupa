@@ -243,8 +243,6 @@ const answers = async (url: string) => {
 const describeAccount = (session: Session | null) => {
 	if (session === null) return "account unknown";
 	switch (session.state) {
-		case "setup":
-			return "no account yet";
 		case "anonymous":
 			return "signed out";
 		case "signed-in":
@@ -697,16 +695,19 @@ export const runDaemon = async (options: DaemonOptions) => {
 	const signInAdministrator = async () => {
 		const session = await readSession();
 		if (session?.state === "signed-in") return;
-		const response =
-			session?.state === "setup"
-				? await context.request.post(`${appUrl}${paths.setup}`, {
-						headers: versionHeaders("web"),
-						data: { ...administrator, password: defaultPassword },
-					})
-				: await context.request.post(`${appUrl}${paths.login}`, {
-						headers: versionHeaders("web"),
-						data: { email: administrator.email, password: defaultPassword },
-					});
+		const signedUp = await context.request.post(`${appUrl}${paths.signup}`, {
+			headers: versionHeaders("web"),
+			data: {
+				...administrator,
+				password: defaultPassword,
+				orgName: "默认团队",
+			},
+		});
+		if (signedUp.ok()) return;
+		const response = await context.request.post(`${appUrl}${paths.login}`, {
+			headers: versionHeaders("web"),
+			data: { email: administrator.email, password: defaultPassword },
+		});
 		if (!response.ok()) {
 			throw new Error(
 				`Could not sign in as ${administrator.email}: ${response.status()} ${await response.text()}`,
@@ -857,9 +858,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 			out(`app        ${appUrl}`);
 			out(
 				`account    ${describeAccount(session)}${
-					session?.state === "signed-in"
-						? `, ${session.user.displayName}${session.user.isAdmin ? ", administrator" : ""}`
-						: ""
+					session?.state === "signed-in" ? `, ${session.user.displayName}` : ""
 				}`,
 			);
 			out(
@@ -1133,7 +1132,7 @@ export const runDaemon = async (options: DaemonOptions) => {
 				.getByRole("button", { name: "邀请成员" });
 			if ((await opener.count()) === 0) {
 				throw new Failure(
-					"The page shows no 邀请成员 button. Open a room where you may invite: its owner invites, but once it has an agent on the server only an administrator does.",
+					"The page shows no 邀请成员 button. Open a room where you may invite: its owner invites, but once it has an agent on the server only a team owner or admin does.",
 				);
 			}
 			const dialog = page.getByRole("dialog", { name: "邀请成员" });
@@ -1228,94 +1227,6 @@ export const runDaemon = async (options: DaemonOptions) => {
 			if (outcome.kind !== "done") {
 				throw new Failure("The password was not changed.");
 			}
-		},
-
-		"reset-password": async (io) => {
-			const account = await openAccountMenu();
-			const opener = account.getByRole("button", { name: "用户", exact: true });
-			if ((await opener.count()) === 0) {
-				throw new Failure(
-					"The page shows no 用户 button. Only an administrator resets a password.",
-				);
-			}
-			const email = io.args[0] ?? "";
-			const dialog = page.getByRole("dialog", { name: "用户" });
-			const made = { password: "", problem: "" };
-			await act(io, async () => {
-				await opener.click();
-				const list = dialog.getByRole("list", { name: "用户" });
-				await list.waitFor();
-				const row = list
-					.getByRole("listitem")
-					.filter({ has: page.getByText(email, { exact: true }) });
-				const reset = row.getByRole("button", { name: /^重置 .+ 的密码$/ });
-				if ((await reset.count()) !== 1) {
-					made.problem = `No other account has the email ${email}. Reset your own password with change-password.`;
-					await page.keyboard.press("Escape");
-					return;
-				}
-				await reset.click();
-				await row.getByRole("button", { name: "确认重置" }).click();
-				made.password = await row
-					.getByRole("textbox")
-					.inputValue({ timeout: 5000 })
-					.catch(() => "");
-				if (made.password !== "") {
-					await row.getByRole("button", { name: "我已记下" }).click();
-					await dialog.getByRole("button", { name: "关闭用户列表" }).click();
-				}
-			});
-			if (made.problem !== "") throw new Failure(made.problem);
-			if (made.password === "") {
-				throw new Failure("No temporary password was made.");
-			}
-			io.out(`temporary password ${made.password}`);
-		},
-
-		"revoke-machines": async (io) => {
-			const account = await openAccountMenu();
-			const opener = account.getByRole("button", { name: "用户", exact: true });
-			if ((await opener.count()) === 0) {
-				throw new Failure(
-					"The page shows no 用户 button. Only an administrator revokes someone's machines.",
-				);
-			}
-			const email = io.args[0] ?? "";
-			const dialog = page.getByRole("dialog", { name: "用户" });
-			const made = { said: "", problem: "" };
-			await act(io, async () => {
-				await opener.click();
-				const list = dialog.getByRole("list", { name: "用户" });
-				await list.waitFor();
-				const row = list
-					.getByRole("listitem")
-					.filter({ has: page.getByText(email, { exact: true }) });
-				const revoke = row.getByRole("button", { name: /^撤销 .+ 的机器$/ });
-				if ((await revoke.count()) !== 1) {
-					made.problem = `No other account has the email ${email}. Revoke your own machines with 我的机器.`;
-					await page.keyboard.press("Escape");
-					return;
-				}
-				await revoke.click();
-				await row.getByRole("button", { name: "确认撤销" }).click();
-				made.said =
-					(await row
-						.getByRole("status")
-						.textContent({ timeout: 5000 })
-						.catch(() => null)) ?? "";
-				if (made.said !== "") {
-					await row.getByRole("button", { name: "知道了" }).click();
-					await dialog.getByRole("button", { name: "关闭用户列表" }).click();
-				}
-			});
-			if (made.problem !== "") throw new Failure(made.problem);
-			const count = made.said.includes("没有机器")
-				? 0
-				: Number(/的 (\d+) 台机器/.exec(made.said)?.[1] ?? Number.NaN);
-			if (!Number.isInteger(count)) {
-				throw new Failure("The machines were not revoked.");
-			}
-			io.out(`revoked ${count} machine(s)`);
 		},
 
 		scroll: async ({ args, flags, out }) => {

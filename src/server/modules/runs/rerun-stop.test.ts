@@ -115,7 +115,6 @@ const opened = async () => {
 		id: newId.user(),
 		email: Email.parse("rerun@example.com"),
 		displayName: "Rerun",
-		isAdmin: true,
 	};
 	const at = new Date(clock).toISOString();
 	await store.insertUser({ user, passwordHash: "unused" }, at);

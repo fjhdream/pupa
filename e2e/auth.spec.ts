@@ -84,42 +84,18 @@ test("wrong passwords in a row make the next sign-in wait, the form says it is c
 	).toBeVisible();
 });
 
-test("when other computers can reach the server, first run asks for the setup code and sends it", async ({
+test("when org sign-up is closed, sign-in hides 创建团队 and explains that invites are required", async ({
 	page,
 }) => {
 	await page.route(paths.session, (route) =>
-		route.fulfill({ json: { state: "setup", needsCode: true } }),
+		route.fulfill({ json: { state: "anonymous", orgSignup: false } }),
 	);
-	const sent: unknown[] = [];
-	await page.route(paths.setup, async (route) => {
-		sent.push(route.request().postDataJSON());
-		await route.fulfill({
-			status: 403,
-			json: { error: { code: "forbidden", message: "Wrong setup code." } },
-		});
-	});
 
 	await page.goto("/");
-	const setup = page.getByRole("region", { name: "创建管理员账号" });
-	await expect(setup).toContainText("server.setup_code");
-	await page.getByLabel("邮箱").fill("first@example.com");
-	await page.getByLabel("名字", { exact: true }).fill("First Admin");
-	await page.getByLabel("密码", { exact: true }).fill(e2e.password);
-	const submit = page.getByRole("button", { name: "创建并进入" });
-	await expect(submit).toBeDisabled();
-
-	await page.getByLabel("设置码").fill("ABCD-EFGH-JKLM");
-	await submit.click();
-	await expect(setup.getByRole("alert")).toHaveText(
-		"设置码不对，请复制最近一次启动日志中的设置码。",
-	);
-	expect(sent).toEqual([
-		expect.objectContaining({
-			email: "first@example.com",
-			code: "ABCD-EFGH-JKLM",
-		}),
-	]);
-	await shot(page, "auth-07-setup-code");
+	const card = signInCard(page);
+	await expect(card).toBeVisible();
+	await expect(card.getByRole("button", { name: "创建团队" })).toHaveCount(0);
+	await expect(card).toContainText("注册仅限邀请，请联系交付所有者或管理员。");
 });
 
 test("a session that ends elsewhere sends the next action back to sign-in", async ({

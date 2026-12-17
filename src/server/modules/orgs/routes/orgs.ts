@@ -10,7 +10,6 @@ import {
 	type Caller,
 	inviteAction,
 	may,
-	newOrgCapabilities,
 } from "../../../../../packages/contract/src/orgs.ts";
 import {
 	type AcceptedOrgInvite,
@@ -21,11 +20,9 @@ import {
 	type DeliveryList,
 	InviteToken,
 	type Org,
-	type OrgCapabilities,
 	type OrgInviteView,
 	type OrgList,
 	type OrgMemberList,
-	SetCapabilityRequest,
 	type SignedUp,
 	type SignedUpWithOrgInvite,
 	SignupRequest,
@@ -65,7 +62,6 @@ const refusedAction = {
 	listOrgMembers: "list this team's members",
 	inviteMemberOrAdmin: "invite people to this team",
 	inviteOrgOwner: "invite an owner to this team",
-	setOrgCapability: "change what this team may use",
 } as const satisfies Partial<Record<Action, string>>;
 
 type OrgAction = keyof typeof refusedAction;
@@ -118,17 +114,21 @@ export const orgRoutes = (
 		rooms: Rooms;
 		sessions: Sessions;
 		callers: Callers;
+		serverAgents: boolean;
 		log: Logger;
 	},
 ) => {
-	const { store, rooms, sessions, callers, log } = services;
+	const { store, rooms, sessions, callers, serverAgents, log } = services;
 	const { inOrg } = orgGate(services);
+	const effectiveCapabilities = serverAgents
+		? (["server_agents"] as const)
+		: [];
 
 	const mayStartOrg: Gate<[User]> = (handler) =>
 		sessions.required((c, user) =>
 			may("createOrg", callers.of(user))
 				? handler(c, user)
-				: refuse(c, { kind: "admin_only", action: "start a team" }),
+				: refuse(c, { kind: "signup_closed" }),
 		);
 
 	mount(
@@ -136,7 +136,10 @@ export const orgRoutes = (
 		webApi.orgs,
 		sessions.required(async (c, user) =>
 			c.json({
-				orgs: await store.orgsOf(user.id),
+				orgs: (await store.orgsOf(user.id)).map((org) => ({
+					...org,
+					capabilities: [...effectiveCapabilities],
+				})),
 			} satisfies z.infer<typeof OrgList>),
 		),
 	);
@@ -157,7 +160,7 @@ export const orgRoutes = (
 					id: org.id,
 					name,
 					role: "owner",
-					capabilities: [...newOrgCapabilities],
+					capabilities: [...effectiveCapabilities],
 				} satisfies Org,
 				201,
 			);
@@ -193,32 +196,6 @@ export const orgRoutes = (
 			c.json({
 				members: await store.orgMembers(org.id),
 			} satisfies z.infer<typeof OrgMemberList>),
-		),
-	);
-
-	mount(
-		app,
-		webApi.setOrgCapability,
-		withBody(
-			inOrg("setOrgCapability"),
-			SetCapabilityRequest,
-			async (c, { capability, granted }, { user, org }) => {
-				const capabilities = await store.setOrgCapability(
-					org.id,
-					capability,
-					granted,
-					new Date().toISOString(),
-				);
-				log.info("org.capability_set", {
-					orgId: org.id,
-					capability,
-					granted,
-					by: user.id,
-				});
-				return c.json({ capabilities } satisfies z.infer<
-					typeof OrgCapabilities
-				>);
-			},
 		),
 	);
 };
@@ -360,7 +337,6 @@ export const orgInviteRoutes = (
 			id: newId.user(),
 			email: invite.email,
 			displayName: body.value.displayName,
-			isAdmin: false,
 		};
 		const blocker = await settled(async () => {
 			const late = await signupBlocker((await read(tokenHash)) ?? match);
@@ -446,7 +422,7 @@ export const orgInviteRoutes = (
 			return refuse(c, { kind: "account_exists" });
 		}
 		const passwordHash = await passwords.hash(password);
-		const user: User = { id: newId.user(), email, displayName, isAdmin: false };
+		const user: User = { id: newId.user(), email, displayName };
 		const now = new Date().toISOString();
 		const org = { id: newId.org(), name: orgName, createdAt: now };
 		const blocker = await settled(async () => {

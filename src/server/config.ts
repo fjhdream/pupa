@@ -62,6 +62,7 @@ const Environment = z.object({
 		.optional(),
 	PUPA_ROLE: z.enum(["all", "control", "worker"]).optional(),
 	PUPA_ORG_SIGNUP: z.enum(["open", "closed"]).optional(),
+	PUPA_SERVER_AGENTS: z.enum(["all", "none"]).optional(),
 	PUPA_S3_ENDPOINT: httpUrlString.optional(),
 	PUPA_S3_PUBLIC_ENDPOINT: httpUrlString.optional(),
 	PUPA_S3_BUCKET: z.string().trim().min(1).optional(),
@@ -80,6 +81,8 @@ const expected = {
 	PUPA_ROLE: "all, control, or worker",
 	PUPA_ORG_SIGNUP:
 		"open, so that anyone may sign up and start a team, or closed to take no sign-ups",
+	PUPA_SERVER_AGENTS:
+		"all, so that team owners and admins may run server agents, or none to disable server agents",
 	PUPA_S3_ENDPOINT: "an http or https S3 endpoint URL",
 	PUPA_S3_PUBLIC_ENDPOINT: "an http or https S3 endpoint URL",
 	PUPA_S3_BUCKET: "a non-empty S3 bucket name",
@@ -119,6 +122,7 @@ export type ServerConfig = Common & {
 		role?: CoordinatorRole;
 		s3?: S3ObjectStoreOptions;
 		orgSignup: boolean;
+		serverAgents: boolean;
 		tailscale?: TailscaleOverlayConfig;
 	};
 };
@@ -270,6 +274,12 @@ export function loadConfig(
 			...(parsed.PUPA_ROLE === undefined ? {} : { role: parsed.PUPA_ROLE }),
 			...(s3 === undefined ? {} : { s3 }),
 			orgSignup: parsed.PUPA_ORG_SIGNUP !== "closed",
+			serverAgents:
+				parsed.PUPA_SERVER_AGENTS === "all"
+					? true
+					: parsed.PUPA_SERVER_AGENTS === "none"
+						? false
+						: parsed.PUPA_ROLE !== "control",
 			...(tailscale === undefined ? {} : { tailscale }),
 		},
 	};

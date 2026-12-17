@@ -658,7 +658,6 @@ const replayTraceOnRealCode = async (
 		id: newId.user(),
 		email: Email.parse("verify@example.com"),
 		displayName: "Verifier",
-		isAdmin: true,
 	};
 	await rawStore.insertUser(
 		{ user, passwordHash: "unused" },
@@ -1910,7 +1909,6 @@ const runDirectLiveScenario = async (
 		id: newId.user(),
 		email: Email.parse("curated@example.com"),
 		displayName: "Curated",
-		isAdmin: true,
 	};
 	await rawStore.insertUser(
 		{ user, passwordHash: "unused" },

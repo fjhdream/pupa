@@ -46,7 +46,6 @@ import {
 	type InviteToken,
 	PostMessageResponse,
 	paths,
-	SignedIn,
 	SignedUp,
 	SignedUpWithInvite,
 	type User,
@@ -166,11 +165,6 @@ export const pausablePasswords = () => {
 	};
 };
 
-export const setupCodesIn = (logged: readonly LogEntry[]) =>
-	logged.flatMap((entry) =>
-		entry.event === "server.setup_code" ? [z.string().parse(entry.code)] : [],
-	);
-
 export const json = async (response: Response): Promise<unknown> =>
 	response.json();
 
@@ -242,20 +236,10 @@ export const setUpAdmin = async (
 	{
 		email = "ana@example.com",
 		displayName = "Ana Lima",
-		code,
-	}: { email?: string; displayName?: string; code?: string } = {},
-): Promise<Person> => {
-	const response = await clientFor(app).post(paths.setup, {
-		email,
-		displayName,
-		password,
-		code,
-	});
-	assert.equal(response.status, 201);
-	const cookie = sessionCookieOf(response);
-	const { user } = SignedIn.parse(await json(response));
-	return { client: clientFor(app, cookie), user, password };
-};
+		orgName = "默认团队",
+	}: { email?: string; displayName?: string; orgName?: string } = {},
+): Promise<Person & { orgId: OrgId }> =>
+	signUpOwner(app, { email, displayName, orgName });
 
 export async function signUpOwner(
 	app: Hono,

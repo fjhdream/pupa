@@ -639,16 +639,11 @@ const mediaUrl = (path: string) =>
 
 export const api = {
 	session: () => call(webApi.session),
-	setup: (body: BodyOf<typeof webApi.setup>) => call(webApi.setup, { body }),
 	login: (body: BodyOf<typeof webApi.login>) => call(webApi.login, { body }),
 	logout: () => call(webApi.logout),
 	signup: (body: BodyOf<typeof webApi.signup>) => call(webApi.signup, { body }),
 	changePassword: (body: BodyOf<typeof webApi.changePassword>) =>
 		call(webApi.changePassword, { body }),
-	users: () => call(webApi.users),
-	resetPassword: (id: UserId) => call(webApi.resetPassword, { params: { id } }),
-	revokeMachinesOf: (id: UserId) =>
-		call(webApi.revokeMachinesOf, { params: { id } }),
 	listDeliveries: () => call(webApi.deliveries),
 	orgs: () => call(webApi.orgs),
 	createOrg: (body: BodyOf<typeof webApi.createOrg>) =>
@@ -796,7 +791,6 @@ const apiErrorText = {
 	unauthenticated: "登录已失效，请重新登录。",
 	forbidden: "你没有权限做这件事。",
 	not_found: "找不到这个交付，或者你不是它的成员。",
-	setup_done: "这个服务器已经有管理员了，请直接登录。",
 	invalid_credentials: "邮箱或密码不对。",
 	too_many_attempts: "等待核对的密码太多了，请稍等片刻再试。",
 	email_taken: "这个邮箱已经有账号了，请登录。",

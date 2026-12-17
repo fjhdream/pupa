@@ -37,7 +37,6 @@ import {
 	json,
 	password,
 	sessionCookieOf,
-	setupCodesIn,
 	startPupa,
 } from "./testing.ts";
 
@@ -404,14 +403,14 @@ test("Foreground Serve exposure cleans up on graceful close() AND on abrupt chil
 	assert.equal(unixMock.activeSessionCount(), 0);
 });
 
-test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /object-transfer URLs, and direct HTTPS TLS", async (t) => {
+test("pure Tailnet end-to-end loop: signup, Secure vs opt-in HTTP cookies, /object-transfer URLs, and direct HTTPS TLS", async (t) => {
 	const dir = makeTempDir();
 	const png = Buffer.from(
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 		"base64",
 	);
 
-	// 1. Over Tailscale HTTPS: setupCode, Secure cookie, Tailnet /object-transfer URL.
+	// 1. Over Tailscale HTTPS: signup, Secure cookie, Tailnet /object-transfer URL.
 	const httpsExposure: ServerExposure = {
 		kind: "tailscale-serve",
 		bindHost: "127.0.0.1",
@@ -430,8 +429,6 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	});
 	t.after(() => sharedHttps.close());
 
-	const setupCodes = setupCodesIn(sharedHttps.logged);
-	assert.equal(setupCodes.length, 1);
 	const anonSession = Session.parse(
 		await json(
 			await sharedHttps.app.request(
@@ -443,13 +440,12 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 		),
 	);
 	assert.deepEqual(anonSession, {
-		state: "setup",
-		needsCode: true,
+		state: "anonymous",
 		orgSignup: true,
 	});
 
-	const setupRes = await sharedHttps.app.request(
-		`https://team.tail1234.ts.net${paths.setup}`,
+	const signupRes = await sharedHttps.app.request(
+		`https://team.tail1234.ts.net${paths.signup}`,
 		{
 			method: "POST",
 			headers: {
@@ -461,16 +457,16 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 				email: "ana@example.com",
 				displayName: "Ana",
 				password,
-				code: setupCodes[0],
+				orgName: "Ana Team",
 			}),
 		},
 	);
-	assert.equal(setupRes.status, 201);
+	assert.equal(signupRes.status, 201);
 	assert.ok(
-		(setupRes.headers.get("set-cookie") ?? "").includes("Secure"),
+		(signupRes.headers.get("set-cookie") ?? "").includes("Secure"),
 		"HTTPS Tailnet session cookie must include Secure",
 	);
-	const cookie = sessionCookieOf(setupRes);
+	const cookie = sessionCookieOf(signupRes);
 	const ana = clientFor(sharedHttps.app, cookie);
 	const delivery = await createDelivery(ana, { title: "Pure Tailnet Assets" });
 	const claimRes = await ana.post(paths.createImageUpload(delivery.id), {
@@ -521,10 +517,8 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 		),
 		"must warn when serving Tailnet over HTTP without TLS",
 	);
-	const [httpCode] = setupCodesIn(sharedHttp.logged);
-	assert.ok(httpCode);
-	const httpSetupRes = await sharedHttp.app.request(
-		`http://100.64.0.9:8787${paths.setup}`,
+	const httpSignupRes = await sharedHttp.app.request(
+		`http://100.64.0.9:8787${paths.signup}`,
 		{
 			method: "POST",
 			headers: {
@@ -536,13 +530,13 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 				email: "bo@example.com",
 				displayName: "Bo",
 				password,
-				code: httpCode,
+				orgName: "Bo Team",
 			}),
 		},
 	);
-	assert.equal(httpSetupRes.status, 201);
+	assert.equal(httpSignupRes.status, 201);
 	assert.equal(
-		(httpSetupRes.headers.get("set-cookie") ?? "").includes("Secure"),
+		(httpSignupRes.headers.get("set-cookie") ?? "").includes("Secure"),
 		false,
 		"opt-in HTTP Tailnet cookie must omit Secure",
 	);
@@ -624,5 +618,5 @@ test("pure Tailnet end-to-end loop: setupCode, Secure vs opt-in HTTP cookies, /o
 	);
 	assert.equal(tlsResponse.status, 200);
 	const tlsSession = Session.parse(JSON.parse(tlsResponse.body));
-	assert.equal(tlsSession.state, "setup");
+	assert.equal(tlsSession.state, "anonymous");
 });

@@ -28,11 +28,10 @@ const tempDir = () => {
 
 const silent = createLogger(() => {});
 
-const person = (name: string, isAdmin: boolean): User => ({
+const person = (name: string, _isAdmin?: boolean): User => ({
 	id: newId.user(),
 	email: Email.parse(`${name}@example.com`),
 	displayName: name,
-	isAdmin,
 });
 
 const open = async () => {

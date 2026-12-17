@@ -130,7 +130,7 @@ export const accountsStoreOver = ({
 				account.user.email,
 				account.user.displayName,
 				account.passwordHash,
-				account.user.isAdmin,
+				false,
 				createdAt,
 			],
 		);
@@ -143,7 +143,7 @@ export const accountsStoreOver = ({
 				account.user.email,
 				account.user.displayName,
 				account.passwordHash,
-				account.user.isAdmin,
+				false,
 				createdAt,
 			],
 		);

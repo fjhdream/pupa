@@ -22,7 +22,6 @@ import {
 	paths,
 	webApi,
 } from "../../packages/contract/src/web-api.ts";
-import { defaultOrgId } from "./store.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -32,7 +31,6 @@ import {
 	json,
 	password,
 	setUpAdmin,
-	setupCodesIn,
 	startPupa,
 } from "./testing.ts";
 
@@ -68,13 +66,9 @@ test("every route that needs a session answers 401 without a valid one", async (
 		[K in keyof typeof webApi]: z.input<(typeof webApi)[K]["params"]>;
 	} = {
 		session: {},
-		setup: {},
 		login: {},
 		logout: {},
 		changePassword: {},
-		users: {},
-		resetPassword: { id: ana.user.id },
-		revokeMachinesOf: { id: ana.user.id },
 		deliveries: {},
 		createDelivery: {},
 		events: { id },
@@ -113,11 +107,10 @@ test("every route that needs a session answers 401 without a valid one", async (
 		updateMachineTailscaleBinding: { id: machine.id },
 		orgs: {},
 		createOrg: {},
-		orgDeliveries: { orgId: defaultOrgId },
-		createOrgDelivery: { orgId: defaultOrgId },
-		orgMembers: { orgId: defaultOrgId },
-		createOrgInvite: { orgId: defaultOrgId },
-		setOrgCapability: { orgId: defaultOrgId },
+		orgDeliveries: { orgId: ana.orgId },
+		createOrgDelivery: { orgId: ana.orgId },
+		orgMembers: { orgId: ana.orgId },
+		createOrgInvite: { orgId: ana.orgId },
 		orgInvite: { token },
 		signupWithOrgInvite: { token },
 		acceptOrgInvite: { token },
@@ -146,7 +139,7 @@ test("every route that needs a session answers 401 without a valid one", async (
 	}
 });
 
-test("the session, setup, login, sign-up, and invite routes need no sign-in", async (t) => {
+test("the session, login, sign-up, and invite routes need no sign-in", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
@@ -154,7 +147,7 @@ test("the session, setup, login, sign-up, and invite routes need no sign-in", as
 	const { token } = await invite(ana.client, delivery.id, "bo@example.com");
 	const toTeam = CreatedOrgInvite.parse(
 		await json(
-			await ana.client.post(paths.orgInvites(defaultOrgId), {
+			await ana.client.post(paths.orgInvites(ana.orgId), {
 				email: "cy@example.com",
 				role: "member",
 			}),
@@ -200,15 +193,6 @@ test("the session, setup, login, sign-up, and invite routes need no sign-in", as
 			})
 		).status,
 		201,
-	);
-	await expectError(
-		await anonymous.post(paths.setup, {
-			email: "eve@example.com",
-			displayName: "Eve",
-			password,
-		}),
-		409,
-		"setup_done",
 	);
 	await expectError(
 		await anonymous.post(paths.login, {
@@ -292,9 +276,7 @@ test("a request for the public URL's host is accepted", async (t) => {
 		mode: { host: "127.0.0.1", publicUrl },
 	});
 	t.after(() => pupa.close());
-	const ana = await setUpAdmin(pupa.app, {
-		code: setupCodesIn(pupa.logged)[0],
-	});
+	const ana = await setUpAdmin(pupa.app);
 	const at = (path: string) => new URL(path, publicUrl).href;
 
 	assert.equal(

@@ -7,8 +7,8 @@ import {
 	DeliveryList,
 	MachineList,
 	OrgList,
+	OrgMemberList,
 	paths,
-	UserList,
 } from "../../packages/contract/src/web-api.ts";
 import { type DeliveryRecord, defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
@@ -28,7 +28,7 @@ async function rejected(response: Response) {
 test("a NUL in a title, name, or brief is rejected and nothing is stored", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
-	const { client } = await setUpAdmin(pupa.app);
+	const { client, orgId } = await setUpAdmin(pupa.app);
 	async function deliveries() {
 		const response = await client.get(paths.deliveries);
 		assert.equal(response.status, 200);
@@ -42,11 +42,9 @@ test("a NUL in a title, name, or brief is rejected and nothing is stored", async
 	const beforeDeliveries = await deliveries();
 	const beforeOrgs = await orgs();
 
+	await rejected(await client.post(paths.orgDeliveries(orgId), { title: nul }));
 	await rejected(
-		await client.post(paths.orgDeliveries(defaultOrgId), { title: nul }),
-	);
-	await rejected(
-		await client.post(paths.orgDeliveries(defaultOrgId), {
+		await client.post(paths.orgDeliveries(orgId), {
 			title: "Visible",
 			brief: nul,
 		}),
@@ -62,7 +60,7 @@ test("a NUL in a title, name, or brief is rejected and nothing is stored", async
 		0,
 	);
 
-	const created = await client.post(paths.orgDeliveries(defaultOrgId), {
+	const created = await client.post(paths.orgDeliveries(orgId), {
 		title: "Visible title",
 	});
 	assert.equal(created.status, 201);
@@ -78,9 +76,11 @@ test("a NUL in a title, name, or brief is rejected and nothing is stored", async
 			password,
 		}),
 	);
-	const users = UserList.parse(await json(await client.get(paths.users)));
+	const members = OrgMemberList.parse(
+		await json(await client.get(paths.orgMembers(orgId))),
+	);
 	assert.equal(
-		users.users.some((user) => user.email === "nul@example.com"),
+		members.members.some((member) => member.email === "nul@example.com"),
 		false,
 	);
 

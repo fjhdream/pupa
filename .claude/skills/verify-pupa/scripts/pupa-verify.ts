@@ -74,6 +74,7 @@ const admin = {
 	email: "operator@example.com",
 	displayName: "Operator",
 	password: "operator-password",
+	orgName: "默认团队",
 };
 
 const RunId = z.string().regex(/^\d{14}-[0-9a-f]{4}$/);
@@ -487,7 +488,7 @@ const launch = async (live: boolean) => {
 	try {
 		for (let attempt = 0; attempt < 200 && isOurs(instance); attempt += 1) {
 			if (await answers(url)) {
-				await saveSignIn(instance, paths.setup, admin);
+				await saveSignIn(instance, paths.signup, admin);
 				say(`run       ${runId}`);
 				say(`mode      ${mode}`);
 				say(`url       ${url}`);
@@ -604,7 +605,7 @@ const snapshot = async (instance: Instance, route: string) => {
 		} else {
 			await page
 				.getByRole("heading", {
-					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录(?: Pupa)?|创建管理员账号|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
+					name: /^(还没有交付|选择一个交付|找不到这个交付|找不到这个团队|载入交付失败|登录(?: Pupa)?|创建团队|Pupa 已经更新|连不上 Pupa|页面出现异常)$/,
 				})
 				.waitFor();
 		}

@@ -12,8 +12,8 @@ import {
 	paths,
 	Session,
 	SignedIn,
+	SignedUp,
 } from "../../../../packages/contract/src/web-api.ts";
-import { createTestDatabase } from "../../test-postgres.ts";
 import {
 	clientFor,
 	createDelivery,
@@ -27,39 +27,35 @@ import {
 	readUntilClosed,
 	sessionCookieOf,
 	setUpAdmin,
-	setupCodesIn,
 	startPupa,
-	tempDir,
 } from "../../testing.ts";
 
 const sessionOf = async (response: Response) =>
 	Session.parse(await json(response));
 
-test("setup creates the administrator once and signs them in", async (t) => {
+test("signup creates an account and team and signs the person in", async (t) => {
 	const pupa = await startPupa();
 	t.after(() => pupa.close());
 	const anonymous = clientFor(pupa.app);
 
 	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
-		state: "setup",
-		needsCode: false,
+		state: "anonymous",
 		orgSignup: true,
 	});
-	assert.deepEqual(setupCodesIn(pupa.logged), []);
 
-	const response = await anonymous.post(paths.setup, {
+	const response = await anonymous.post(paths.signup, {
 		email: "  Ana@Example.com ",
 		displayName: "Ana Lima",
 		password,
+		orgName: "Acme",
 	});
 
 	assert.equal(response.status, 201);
-	const { user } = SignedIn.parse(await json(response));
+	const { user } = SignedUp.parse(await json(response));
 	assert.deepEqual(user, {
 		id: user.id,
 		email: "ana@example.com",
 		displayName: "Ana Lima",
-		isAdmin: true,
 	});
 	const setCookie = response.headers.get("set-cookie") ?? "";
 	for (const attribute of [
@@ -71,8 +67,8 @@ test("setup creates the administrator once and signs them in", async (t) => {
 		assert.ok(setCookie.includes(attribute), `${attribute} in ${setCookie}`);
 	}
 	assert.ok(!setCookie.includes("Secure"));
-	const admin = clientFor(pupa.app, sessionCookieOf(response));
-	assert.deepEqual(await sessionOf(await admin.get(paths.session)), {
+	const owner = clientFor(pupa.app, sessionCookieOf(response));
+	assert.deepEqual(await sessionOf(await owner.get(paths.session)), {
 		state: "signed-in",
 		user,
 		orgSignup: true,
@@ -81,17 +77,16 @@ test("setup creates the administrator once and signs them in", async (t) => {
 		state: "anonymous",
 		orgSignup: true,
 	});
-	for (const client of [anonymous, admin]) {
-		await expectError(
-			await client.post(paths.setup, {
-				email: "eve@example.com",
-				displayName: "Eve",
-				password,
-			}),
-			409,
-			"setup_done",
-		);
-	}
+	await expectError(
+		await anonymous.post(paths.signup, {
+			email: "ana@example.com",
+			displayName: "Ana Again",
+			password,
+			orgName: "Other",
+		}),
+		409,
+		"email_taken",
+	);
 });
 
 test("the session cookie is Secure when the public URL is https", async (t) => {
@@ -102,10 +97,9 @@ test("the session cookie is Secure when the public URL is https", async (t) => {
 		},
 	});
 	t.after(() => pupa.close());
-	const [code] = setupCodesIn(pupa.logged);
 
 	const response = await pupa.app.request(
-		`https://pupa.example.com${paths.setup}`,
+		`https://pupa.example.com${paths.signup}`,
 		{
 			method: "POST",
 			headers: {
@@ -117,7 +111,7 @@ test("the session cookie is Secure when the public URL is https", async (t) => {
 				email: "ana@example.com",
 				displayName: "Ana",
 				password,
-				code,
+				orgName: "Acme",
 			}),
 		},
 	);
@@ -246,77 +240,6 @@ test("a wrong password and an unknown email look the same", async (t) => {
 	assert.ok(
 		unknown > known / 3,
 		`an unknown email took ${unknown}ms, a wrong password ${known}ms`,
-	);
-});
-
-const reachable = {
-	host: "0.0.0.0",
-	publicUrl: undefined,
-} as const;
-
-test("a server that other computers can reach asks for the setup code from its log", async (t) => {
-	const dataDir = tempDir();
-	const databaseUrl = await createTestDatabase();
-	const first = await startPupa({ mode: reachable, dataDir, databaseUrl });
-	const anonymous = clientFor(first.app);
-	const admin = {
-		email: "ana@example.com",
-		displayName: "Ana Lima",
-		password,
-	};
-
-	assert.deepEqual(await sessionOf(await anonymous.get(paths.session)), {
-		state: "setup",
-		needsCode: true,
-		orgSignup: true,
-	});
-	await first.close();
-	const second = await startPupa({ mode: reachable, dataDir, databaseUrl });
-	t.after(() => second.close());
-	const [old] = setupCodesIn(first.logged);
-	const codes = setupCodesIn(second.logged);
-	assert.equal(codes.length, 1);
-	const [code] = codes;
-	assert.ok(old !== undefined && code !== undefined && old !== code);
-	assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-	const client = clientFor(second.app);
-
-	for (const attempt of [{}, { code: old }, { code: "AAAA-BBBB-CCCC" }]) {
-		await expectError(
-			await client.post(paths.setup, { ...admin, ...attempt }),
-			403,
-			"forbidden",
-		);
-	}
-	const typed = code.toLowerCase().replaceAll("-", " ");
-	assert.equal(
-		(await client.post(paths.setup, { ...admin, code: typed })).status,
-		201,
-	);
-	await second.close();
-	const third = await startPupa({ mode: reachable, dataDir, databaseUrl });
-	t.after(() => third.close());
-	assert.deepEqual(setupCodesIn(third.logged), []);
-});
-
-test("a public URL alone makes setup ask for the code", async (t) => {
-	const pupa = await startPupa({
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: new URL("http://192.168.1.20:8787"),
-		},
-	});
-	t.after(() => pupa.close());
-
-	assert.equal(setupCodesIn(pupa.logged).length, 1);
-	await expectError(
-		await clientFor(pupa.app).post(paths.setup, {
-			email: "ana@example.com",
-			displayName: "Ana",
-			password,
-		}),
-		403,
-		"forbidden",
 	);
 });
 

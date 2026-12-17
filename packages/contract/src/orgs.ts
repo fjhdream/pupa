@@ -10,17 +10,16 @@ export type Capability = z.infer<typeof Capability>;
 export const OrgName = noNul(z.string().trim().min(1).max(60));
 
 export type Caller = {
-	platform: boolean;
 	role: OrgRole | null;
 	capabilities: readonly Capability[];
 	selfServe: boolean;
 };
 
-export type Standing = "platform" | OrgRole | "self-serve";
+export type Standing = OrgRole | "self-serve";
 
 export const standingsOn = {
-	server: ["platform", "self-serve"],
-	org: ["platform", "self-serve", ...OrgRole.options],
+	server: ["self-serve"],
+	org: ["self-serve", ...OrgRole.options],
 } as const satisfies Record<string, readonly Standing[]>;
 
 export type Rule =
@@ -35,20 +34,16 @@ export type Rule =
 	  };
 
 export const policy = {
-	createOrg: { on: "server", by: ["platform", "self-serve"] },
-	listAccounts: { on: "server", by: ["platform"] },
-	resetPassword: { on: "server", by: ["platform"] },
-	revokeMachinesOf: { on: "server", by: ["platform"] },
+	createOrg: { on: "server", by: ["self-serve"] },
 	listOrgDeliveries: { on: "org", by: ["owner", "admin", "member"] },
 	createOrgDelivery: { on: "org", by: ["owner", "admin", "member"] },
 	readEveryOrgDelivery: { on: "org", by: [] },
 	listOrgMembers: { on: "org", by: ["owner", "admin"] },
 	inviteMemberOrAdmin: { on: "org", by: ["owner", "admin"] },
 	inviteOrgOwner: { on: "org", by: ["owner"] },
-	setOrgCapability: { on: "org", by: ["platform"] },
 	runServerAgents: {
 		on: "org",
-		by: ["platform", "owner", "admin"],
+		by: ["owner", "admin"],
 		rolesNeed: "server_agents",
 	},
 } as const satisfies Record<string, Rule>;
@@ -57,8 +52,6 @@ export type Action = keyof typeof policy;
 
 const holds = (standing: Standing, rule: Rule, caller: Caller): boolean => {
 	switch (standing) {
-		case "platform":
-			return caller.platform;
 		case "self-serve":
 			return caller.selfServe;
 		default: {
