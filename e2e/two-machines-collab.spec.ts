@@ -257,20 +257,34 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 			),
 		).toHaveCount(0);
 
-		// Click "推送" on @ben-codex's workspace controls in the Member panel.
 		const benPanel = await openMemberPanel(ben.page);
+		const anaCodexRow = agentMemberRow(benPanel, "ana-codex");
+		await expect(anaCodexRow.getByRole("button", { name: "拉取" })).toHaveCount(
+			0,
+		);
+		await expect(anaCodexRow.getByRole("button", { name: "推送" })).toHaveCount(
+			0,
+		);
+		await expect(anaCodexRow.locator(".workspace-rev")).toHaveCount(0);
+
 		const benCodexRow = agentMemberRow(benPanel, "ben-codex");
+		await expect(benCodexRow).toContainText("手动同步");
+		await expect(benCodexRow.getByRole("button", { name: "推送" })).toHaveCount(
+			0,
+		);
+		await expect(benCodexRow.locator(".workspace-rev")).toHaveCount(0);
+		const benCodexToggle = benCodexRow.getByRole("button", {
+			name: /^工作区与同步/,
+		});
+		await expect(benCodexToggle).toHaveAttribute("aria-expanded", "false");
+		await benCodexToggle.click();
+		await expect(benCodexToggle).toHaveAttribute("aria-expanded", "true");
 		await expect(benCodexRow).toContainText("远程工作桌");
-		await expect(benCodexRow.locator(".workspace-rev")).toHaveText("r0");
 		await expect(
-			benCodexRow.getByRole("button", { name: "手动同步", exact: true }),
-		).toHaveAttribute("aria-pressed", "true");
+			benCodexRow.getByRole("button", { name: "恢复自动" }),
+		).toBeVisible();
 		await benCodexRow.getByRole("button", { name: "推送" }).click();
 
-		// Standalone sync publishes report.md v1 and updates remote desk revision to r1.
-		await expect(benCodexRow.locator(".workspace-rev")).toHaveText("r1", {
-			timeout: 20_000,
-		});
 		for (const viewer of [ben.page, page]) {
 			const panel = viewer.getByRole("region", { name: "房间产物" });
 			await expect(panel).toContainText("1 份产物", { timeout: 20_000 });
@@ -280,6 +294,10 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 			await expect(reportCard).toHaveCount(1);
 			await expect(reportCard.first()).toContainText("v1");
 		}
+		await expect(benCodexRow.locator(".workspace-synced-at")).toContainText(
+			"上次同步",
+			{ timeout: 20_000 },
+		);
 		expect(existsSync(join(m1WsPath, "outbox", e2e.collabReportName))).toBe(
 			false,
 		);
@@ -305,10 +323,9 @@ test("two isolated machines collaborate via remote-desk, manual/auto sync, artif
 				),
 			).toHaveCount(1);
 		}
-		await expect(benCodexRow.locator(".workspace-rev")).toHaveText("r2", {
+		await expect(anaArtifactPanel).toContainText("2 份产物", {
 			timeout: 20_000,
 		});
-		await expect(anaArtifactPanel).toContainText("2 份产物");
 
 		// 8. Step B: Cross-machine handoff to Machine 2 (zero shared filesystem).
 		await send(

@@ -1,4 +1,8 @@
-import type { AgentHost, Member } from "@pupa/contract/events.ts";
+import type {
+	AgentHost,
+	AgentMember,
+	HumanMember,
+} from "@pupa/contract/events.ts";
 import type { DeliveryId, MemberId } from "@pupa/contract/ids.ts";
 import {
 	type RoomState,
@@ -22,6 +26,7 @@ import { fullTimestamp } from "../../format.ts";
 import {
 	AgentIcon,
 	BotPlusIcon,
+	ChevronIcon,
 	DownloadIcon,
 	FolderIcon,
 	LaptopIcon,
@@ -38,8 +43,15 @@ import {
 	modelLabel,
 	workspaceBackingLabel,
 } from "../../labels.ts";
-import type { BlockedAgents } from "../../readiness.ts";
+import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
 import { ThinkingMark } from "../../ThinkingControls.tsx";
+import {
+	defaultWorkspaceOpen,
+	formatLastSynced,
+	hasWorkspaceSyncError,
+	workspaceStatus,
+	workspaceSyncFault,
+} from "./workspace-view.ts";
 
 const stackSize = 4;
 const memberRailQuery = "(min-width: 1100px)";
@@ -59,35 +71,68 @@ function compactMatches() {
 }
 const railMatches = () => window.matchMedia(memberRailQuery).matches;
 
-type MemberRosterProps = {
+interface MemberRosterProps {
 	deliveryId: DeliveryId;
 	state: RoomState;
 	blocked: BlockedAgents;
 	selfId: MemberId | undefined;
 	inviteNote: string | null;
-};
+}
 
 const hostIcons = {
 	server: <ServerIcon />,
 	machine: <LaptopIcon />,
 } satisfies Record<AgentHost["kind"], ReactNode>;
 
-type WorkspaceFeedback = {
+interface WorkspaceFeedback {
 	tone: "ok" | "error";
 	text: string;
 	error?: ClientError;
-};
+}
 
-const AgentWorkspaceControls = ({
+function HumanRow({ person, isMe }: { person: HumanMember; isMe: boolean }) {
+	return (
+		<li className="member-row">
+			<Avatar member={person} />
+			<div className="member-row-name">
+				<span title={person.displayName}>{person.displayName}</span>
+				<span className="sr-only">真人</span>
+				{isMe && <span className="member-row-me">（你）</span>}
+				{person.role === "owner" && (
+					<span className="badge badge-owner">所有者</span>
+				)}
+			</div>
+			<span className="member-row-handle">@{person.handle}</span>
+		</li>
+	);
+}
+
+function AgentRow({
 	deliveryId,
+	agent,
 	workspace,
+	block,
 }: {
 	deliveryId: DeliveryId;
-	workspace: RoomWorkspaceState;
-}) => {
+	agent: AgentMember;
+	workspace: RoomWorkspaceState | undefined;
+	block: AgentBlock | undefined;
+}) {
+	const controlsId = useId();
+	const toggleRef = useRef<HTMLButtonElement>(null);
 	const [savingMode, setSavingMode] = useState(false);
 	const [syncing, setSyncing] = useState<"pull" | "push" | null>(null);
 	const [feedback, setFeedback] = useState<WorkspaceFeedback | null>(null);
+	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	const [prevServerError, setPrevServerError] = useState<string | null>(
+		workspace?.lastSyncError ?? null,
+	);
+	const [prevSyncMode, setPrevSyncMode] = useState<SyncMode | undefined>(
+		workspace?.syncMode,
+	);
+	const [prevSyncedAt, setPrevSyncedAt] = useState<string | null>(
+		workspace?.lastSyncedAt ?? null,
+	);
 	const clearTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
 		undefined,
 	);
@@ -96,7 +141,43 @@ const AgentWorkspaceControls = ({
 		return () => clearTimeout(clearTimer.current);
 	}, []);
 
-	const showStatus = (next: WorkspaceFeedback) => {
+	const serverError = workspace?.lastSyncError ?? null;
+	if (serverError !== prevServerError) {
+		setPrevServerError(serverError);
+		if (serverError !== null) {
+			setManualOpen(null);
+		}
+	}
+
+	const syncMode = workspace?.syncMode;
+	if (syncMode !== prevSyncMode) {
+		setPrevSyncMode(syncMode);
+		if (syncMode === "auto") {
+			setManualOpen(null);
+		}
+	}
+
+	const syncedAt = workspace?.lastSyncedAt ?? null;
+	if (syncedAt !== prevSyncedAt) {
+		setPrevSyncedAt(syncedAt);
+		if (
+			syncedAt !== null &&
+			serverError === null &&
+			feedback?.tone === "error"
+		) {
+			setFeedback(null);
+		}
+	}
+
+	const localError = feedback?.tone === "error" ? feedback.text : null;
+	const status =
+		workspace === undefined
+			? undefined
+			: workspaceStatus(workspace, localError);
+	const expanded =
+		status !== undefined && (manualOpen ?? defaultWorkspaceOpen(status));
+
+	function showStatus(next: WorkspaceFeedback) {
 		clearTimeout(clearTimer.current);
 		setFeedback(next);
 		if (next.tone === "ok") {
@@ -105,24 +186,40 @@ const AgentWorkspaceControls = ({
 				feedbackTimeoutMs,
 			);
 		}
-	};
+	}
 
-	const showError = (error: ClientError) =>
+	function showError(error: ClientError) {
 		showStatus({ tone: "error", text: errorText(error), error });
+	}
 
-	const setMode = async (syncMode: SyncMode) => {
-		if (savingMode || workspace.syncMode === syncMode) return;
+	async function setMode(nextMode: SyncMode) {
+		if (
+			workspace === undefined ||
+			savingMode ||
+			workspace.syncMode === nextMode
+		) {
+			return;
+		}
 		setSavingMode(true);
 		setFeedback(null);
 		const result = await api.updateWorkspacePolicy(deliveryId, workspace.id, {
-			syncMode,
+			syncMode: nextMode,
 		});
 		setSavingMode(false);
-		if (!result.ok) showError(result.error);
-	};
+		if (!result.ok) {
+			showError(result.error);
+			return;
+		}
+		if (nextMode === "auto" && workspace.lastSyncError === null) {
+			setManualOpen(null);
+			toggleRef.current?.focus();
+		}
+	}
 
-	const sync = async (direction: Extract<SyncDirection, "pull" | "push">) => {
-		if (syncing !== null) return;
+	async function sync(direction: Extract<SyncDirection, "pull" | "push">) {
+		if (workspace === undefined || syncing !== null) {
+			return;
+		}
 		setSyncing(direction);
 		setFeedback(null);
 		const result = await api.syncWorkspace(deliveryId, workspace.id, {
@@ -134,178 +231,202 @@ const AgentWorkspaceControls = ({
 			return;
 		}
 		const verb = direction === "pull" ? "拉取" : "推送";
-		const rev =
-			result.value.remoteRevision === undefined
-				? ""
-				: ` · r${result.value.remoteRevision}`;
 		showStatus({
 			tone: "ok",
-			text:
-				result.value.status === "completed"
-					? `已${verb}${rev}`
-					: `已请求${verb}`,
+			text: result.value.status === "completed" ? `已${verb}` : `已请求${verb}`,
 		});
-	};
+	}
 
 	const syncedTitle =
-		workspace.lastSyncedAt === null
+		workspace === undefined || workspace.lastSyncedAt === null
 			? "尚未同步"
 			: `上次同步：${fullTimestamp(workspace.lastSyncedAt)}`;
 
 	return (
-		<div className="agent-workspace" title={syncedTitle}>
-			<div className="member-row-meta">
-				<span className="member-row-fact">
-					{workspace.backing.kind === "remote-desk" ? (
-						<LayersIcon />
-					) : (
-						<FolderIcon />
-					)}
-					{workspaceBackingLabel(workspace.backing)}
+		<li
+			className={
+				workspace !== undefined ? "member-row member-row-agent" : "member-row"
+			}
+		>
+			<Avatar member={agent} />
+			<div className="member-row-name">
+				<span title={agent.displayName}>{agent.displayName}</span>
+				<span
+					className="member-row-kind"
+					role="img"
+					aria-label="Agent"
+					title="Agent"
+				>
+					<AgentIcon />
 				</span>
-				{workspace.backing.kind === "remote-desk" && (
-					<span className="workspace-rev">r{workspace.remoteRevision}</span>
+				{(block !== undefined || status?.kind === "error") && (
+					<span className="member-row-badges">
+						{block !== undefined && (
+							<>
+								<span
+									className="badge badge-blocked"
+									data-state={block.state}
+									title={block.hint}
+								>
+									{agentBlockLabels[block.state]}
+								</span>
+								<span className="sr-only">{block.hint}</span>
+							</>
+						)}
+						{status?.kind === "error" && (
+							<span className="badge badge-sync-error">同步异常</span>
+						)}
+					</span>
 				)}
 			</div>
-			<div className="agent-workspace-controls">
-				<fieldset className="workspace-mode-toggle">
-					<legend className="sr-only">同步模式</legend>
-					{(["auto", "manual"] as const).map((mode) => {
-						const name = mode === "auto" ? "自动" : "手动";
-						const label = `${name}同步`;
-						return (
-							<button
-								key={mode}
-								type="button"
-								className="workspace-mode-btn"
-								aria-pressed={workspace.syncMode === mode}
-								aria-label={label}
-								title={label}
-								aria-disabled={savingMode}
-								onClick={() => void setMode(mode)}
-							>
-								{name}
-							</button>
-						);
-					})}
-				</fieldset>
+			<span className="member-row-handle">@{agent.handle}</span>
+			{workspace !== undefined && (
 				<button
+					ref={toggleRef}
 					type="button"
-					className="workspace-sync-btn"
-					aria-label="拉取"
-					title="拉取"
-					aria-disabled={syncing !== null}
-					onClick={() => void sync("pull")}
+					className="workspace-toggle"
+					aria-expanded={expanded}
+					aria-controls={controlsId}
+					aria-label={`工作区与同步（${agent.displayName}）`}
+					title="工作区与同步"
+					onClick={() => setManualOpen(!expanded)}
 				>
-					{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
+					<ChevronIcon />
 				</button>
-				<button
-					type="button"
-					className="workspace-sync-btn"
-					aria-label="推送"
-					title="推送"
-					aria-disabled={syncing !== null}
-					onClick={() => void sync("push")}
-				>
-					{syncing === "push" ? <Spinner /> : <UploadIcon />}
-				</button>
-			</div>
-			{feedback !== null && (
-				<p className="workspace-feedback" data-tone={feedback.tone}>
-					<span role={feedback.tone === "error" ? "alert" : "status"}>
-						{feedback.text}
-					</span>
-					<CopyDiagnosticsAction
-						clientError={feedback.error}
-						primarySlice="workspaces"
-						uiMessageShown={feedback.text}
-						causal={{ deliveryId, workspaceId: workspace.id }}
-					/>
-				</p>
 			)}
-		</div>
+			<div className="member-row-detail">
+				<span className="member-row-fact">
+					{hostIcons[agent.agent.host.kind]}
+					<span className="sr-only">运行位置：</span>
+					{hostLabel(agent.agent.host)}
+				</span>
+				<div className="member-row-meta">
+					<span className="member-row-fact">
+						<ModelIcon />
+						<span className="sr-only">模型：</span>
+						{modelLabel(agent.agent.runner, agent.agent.model)}
+					</span>
+					<ThinkingMark
+						runner={agent.agent.runner}
+						model={agent.agent.model}
+						thinking={agent.agent.thinking}
+					/>
+				</div>
+				{workspace !== undefined &&
+					(workspace.backing.kind === "host-mount" ||
+						(!expanded &&
+							workspace.syncMode === "manual" &&
+							status?.kind !== "error")) && (
+						<div className="member-row-meta">
+							{workspace.backing.kind === "host-mount" && (
+								<span className="member-row-workspace">
+									<FolderIcon />
+									<span>{workspaceBackingLabel(workspace.backing)}</span>
+								</span>
+							)}
+							{!expanded &&
+								workspace.syncMode === "manual" &&
+								status?.kind !== "error" && (
+									<span className="member-row-sync-mode">手动同步</span>
+								)}
+						</div>
+					)}
+			</div>
+			{workspace !== undefined && status !== undefined && expanded && (
+				<div
+					id={controlsId}
+					className="agent-workspace"
+					data-state={status.kind}
+					title={syncedTitle}
+				>
+					<div className="agent-workspace-info">
+						{workspace.backing.kind === "remote-desk" && (
+							<>
+								<span className="workspace-backing-badge">
+									<LayersIcon />
+									<span>{workspaceBackingLabel(workspace.backing)}</span>
+								</span>
+								<span className="workspace-meta-sep" aria-hidden="true">
+									·
+								</span>
+							</>
+						)}
+						<span className="workspace-mode-label">
+							{workspace.syncMode === "auto" ? "自动同步" : "手动同步"}
+						</span>
+						<span className="workspace-meta-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="workspace-synced-at">
+							{formatLastSynced(workspace.lastSyncedAt)}
+						</span>
+					</div>
+					{status.kind === "error" && (
+						<p className="workspace-feedback" data-tone="error">
+							<span role="alert">{status.message}</span>
+							<CopyDiagnosticsAction
+								clientError={
+									feedback?.tone === "error" ? feedback.error : undefined
+								}
+								fault={
+									feedback?.tone === "error" && feedback.error !== undefined
+										? undefined
+										: workspaceSyncFault(status.message)
+								}
+								primarySlice="workspaces"
+								uiMessageShown={status.message}
+								causal={{ deliveryId, workspaceId: workspace.id }}
+							/>
+						</p>
+					)}
+					<div className="agent-workspace-controls">
+						<button
+							type="button"
+							className="workspace-action-btn"
+							aria-disabled={syncing !== null}
+							onClick={() => void sync("pull")}
+						>
+							{syncing === "pull" ? <Spinner /> : <DownloadIcon />}
+							<span>拉取</span>
+						</button>
+						<button
+							type="button"
+							className="workspace-action-btn"
+							aria-disabled={syncing !== null}
+							onClick={() => void sync("push")}
+						>
+							{syncing === "push" ? <Spinner /> : <UploadIcon />}
+							<span>推送</span>
+						</button>
+						<button
+							type="button"
+							className="workspace-mode-link"
+							aria-disabled={savingMode}
+							onClick={() =>
+								void setMode(workspace.syncMode === "auto" ? "manual" : "auto")
+							}
+						>
+							{workspace.syncMode === "auto" ? "改为手动" : "恢复自动"}
+						</button>
+					</div>
+					{feedback?.tone === "ok" && status.kind !== "error" && (
+						<p className="workspace-feedback" data-tone="ok">
+							<span role="status">{feedback.text}</span>
+						</p>
+					)}
+				</div>
+			)}
+		</li>
 	);
-};
+}
 
-const MemberRoster = ({
+function MemberRoster({
 	deliveryId,
 	state,
 	blocked,
 	selfId,
 	inviteNote,
-}: MemberRosterProps) => {
-	function renderMember(member: Member) {
-		const agent = member.kind === "agent" ? member.agent : undefined;
-		const block = agent && blocked.get(member.id);
-		const workspace = agent && workspaceOfMember(state, member.id);
-		return (
-			<li className="member-row" key={member.id}>
-				<Avatar member={member} />
-				<div className="member-row-name">
-					<span title={member.displayName}>{member.displayName}</span>
-					{agent ? (
-						<span
-							className="member-row-kind"
-							role="img"
-							aria-label="Agent"
-							title="Agent"
-						>
-							<AgentIcon />
-						</span>
-					) : (
-						<span className="sr-only">真人</span>
-					)}
-					{member.kind === "human" && member.id === selfId && (
-						<span className="member-row-me">（你）</span>
-					)}
-					{member.kind === "human" && member.role === "owner" && (
-						<span className="badge badge-owner">所有者</span>
-					)}
-					{block !== undefined && (
-						<>
-							<span
-								className="badge badge-blocked"
-								data-state={block.state}
-								title={block.hint}
-							>
-								{agentBlockLabels[block.state]}
-							</span>
-							<span className="sr-only">{block.hint}</span>
-						</>
-					)}
-				</div>
-				<span className="member-row-handle">@{member.handle}</span>
-				{agent && (
-					<div className="member-row-detail">
-						<span className="member-row-fact">
-							{hostIcons[agent.host.kind]}
-							<span className="sr-only">运行位置：</span>
-							{hostLabel(agent.host)}
-						</span>
-						<div className="member-row-meta">
-							<span className="member-row-fact">
-								<ModelIcon />
-								<span className="sr-only">模型：</span>
-								{modelLabel(agent.runner, agent.model)}
-							</span>
-							<ThinkingMark
-								runner={agent.runner}
-								model={agent.model}
-								thinking={agent.thinking}
-							/>
-						</div>
-						{workspace !== undefined && (
-							<AgentWorkspaceControls
-								deliveryId={deliveryId}
-								workspace={workspace}
-							/>
-						)}
-					</div>
-				)}
-			</li>
-		);
-	}
-
+}: MemberRosterProps) {
 	return (
 		<>
 			{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
@@ -316,20 +437,38 @@ const MemberRoster = ({
 				</p>
 			)}
 			<ul className="member-list" aria-label="成员">
-				{state.members.map(renderMember)}
+				{state.members.map((member) =>
+					member.kind === "human" ? (
+						<HumanRow
+							key={member.id}
+							person={member}
+							isMe={member.id === selfId}
+						/>
+					) : (
+						<AgentRow
+							key={member.id}
+							deliveryId={deliveryId}
+							agent={member}
+							workspace={workspaceOfMember(state, member.id)}
+							block={blocked.get(member.id)}
+						/>
+					),
+				)}
 			</ul>
 		</>
 	);
-};
+}
 
-export const useMemberRail = () => {
+export function useMemberRail() {
 	const wide = useSyncExternalStore(subscribeToRail, railMatches, () => false);
 	const railId = useId();
 	const [open, setOpen] = useState(false);
 	const [trackedWide, setTrackedWide] = useState(wide);
 	if (wide !== trackedWide) {
 		setTrackedWide(wide);
-		if (!wide) setOpen(false);
+		if (!wide) {
+			setOpen(false);
+		}
 	}
 	const shown = wide && open;
 
@@ -344,9 +483,9 @@ export const useMemberRail = () => {
 		railId,
 		toggle: () => setOpen((value) => !value),
 	};
-};
+}
 
-export const MemberPanel = ({
+export function MemberPanel({
 	deliveryId,
 	state,
 	blocked,
@@ -365,7 +504,7 @@ export const MemberPanel = ({
 	onToggle: () => void;
 	onInvite: (() => void) | undefined;
 	onAddAgent: () => void;
-}) => {
+}) {
 	const panelId = useId();
 	const compact = useSyncExternalStore(
 		subscribeToCompact,
@@ -373,7 +512,10 @@ export const MemberPanel = ({
 		() => false,
 	);
 	const trigger = useRef<HTMLButtonElement>(null);
-	if (state.members.length === 0) return null;
+	if (state.members.length === 0) {
+		return null;
+	}
+	const syncAlert = hasWorkspaceSyncError(state);
 	function launch(action: () => void) {
 		if (compact) {
 			document.getElementById(panelId)?.hidePopover();
@@ -413,7 +555,11 @@ export const MemberPanel = ({
 				popoverTarget={wide ? undefined : panelId}
 				aria-expanded={wide ? open : undefined}
 				aria-controls={wide && open ? railId : undefined}
-				aria-label={`成员（${state.members.length}）`}
+				aria-label={
+					syncAlert
+						? `成员（${state.members.length}，工作区同步异常）`
+						: `成员（${state.members.length}）`
+				}
 				onClick={wide ? onToggle : undefined}
 			>
 				<span className="member-stack" aria-hidden="true">
@@ -425,6 +571,7 @@ export const MemberPanel = ({
 					{compact && "成员 "}
 					{state.members.length}
 				</span>
+				{syncAlert && <span className="member-alert-dot" aria-hidden="true" />}
 			</button>
 			{!compact && actions}
 			{!wide && (
@@ -447,17 +594,19 @@ export const MemberPanel = ({
 			)}
 		</>
 	);
-};
+}
 
-export const MemberRail = ({
+export function MemberRail({
 	id,
 	deliveryId,
 	state,
 	blocked,
 	selfId,
 	inviteNote,
-}: MemberRosterProps & { id: string }) => {
-	if (state.members.length === 0) return null;
+}: MemberRosterProps & { id: string }) {
+	if (state.members.length === 0) {
+		return null;
+	}
 	return (
 		<aside id={id} className="member-rail" role="dialog" aria-label="成员">
 			<div className="member-rail-drag" aria-hidden="true" />
@@ -472,4 +621,4 @@ export const MemberRail = ({
 			</div>
 		</aside>
 	);
-};
+}

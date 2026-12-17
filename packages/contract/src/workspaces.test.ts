@@ -156,6 +156,7 @@ test("workspace and room artifact events fold cleanly into RoomState", () => {
 	assert.equal(memberWorkspace.syncMode, "auto");
 	assert.equal(memberWorkspace.remoteRevision, 3);
 	assert.equal(memberWorkspace.lastSyncedAt, "2026-12-05T10:04:00.000Z");
+	assert.equal(memberWorkspace.lastSyncError, null);
 
 	const latest = latestArtifacts(state);
 	assert.equal(latest.length, 1);
@@ -429,4 +430,211 @@ test("DeliverableDirective validates agent deliverable fences and enforces limit
 		DeliverableDirective.safeParse({ deliverables: tooMany }).success,
 		false,
 	);
+});
+
+test("RoomWorkspaceState lastSyncError tracks workspace.updated and run.finished sync transitions", () => {
+	const deliveryId = newId.delivery();
+	const agentId = newId.member();
+	const workspaceId = newId.workspace();
+	const triggerMessageId = newId.message();
+	let seq = 0;
+	function push(
+		state: ReturnType<typeof reduceRoom>,
+		body: Record<string, unknown>,
+	) {
+		seq += 1;
+		return reduceRoom(
+			state,
+			TimelineEvent.parse({
+				deliveryId,
+				seq,
+				at: `2026-12-05T10:${String(seq).padStart(2, "0")}:00.000Z`,
+				...body,
+			}),
+		);
+	}
+
+	let state = push(emptyRoom, {
+		kind: "member.joined",
+		member: {
+			id: agentId,
+			kind: "agent",
+			handle: Handle.parse("writer"),
+			displayName: "Writer",
+			agent: {
+				runner: "claude-code",
+				model: "claude-sonnet-5-5",
+				host: { kind: "server" },
+				workspace: {
+					id: workspaceId,
+					backing: { kind: "remote-desk" },
+					syncMode: "auto",
+				},
+			},
+		},
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncedAt, null);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "auto",
+		remoteRevision: 1,
+		lastSyncedAt: "2026-12-05T10:02:00.000Z",
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncedAt,
+		"2026-12-05T10:02:00.000Z",
+	);
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "auto",
+		lastSyncError: "远程清单版本冲突",
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		"远程清单版本冲突",
+	);
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncedAt,
+		"2026-12-05T10:02:00.000Z",
+	);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "manual",
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.syncMode, "manual");
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		"远程清单版本冲突",
+	);
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncedAt,
+		"2026-12-05T10:02:00.000Z",
+	);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "manual",
+		remoteRevision: 2,
+		lastSyncedAt: "2026-12-05T10:05:00.000Z",
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncedAt,
+		"2026-12-05T10:05:00.000Z",
+	);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "manual",
+		lastSyncError: "网络超时",
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, "网络超时");
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "manual",
+		lastSyncError: null,
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncedAt,
+		"2026-12-05T10:05:00.000Z",
+	);
+
+	const longDetail = `工作区同步失败：${"x".repeat(450)}`;
+	const syncFailRun = newId.run();
+	state = push(state, {
+		kind: "run.queued",
+		run: { id: syncFailRun, agentId, triggerMessageId },
+	});
+	state = push(state, {
+		kind: "run.finished",
+		runId: syncFailRun,
+		outcome: {
+			kind: "failed",
+			failure: { reason: "agent", detail: longDetail },
+		},
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		longDetail.slice(0, 400),
+	);
+
+	const otherFailRun = newId.run();
+	state = push(state, {
+		kind: "run.queued",
+		run: { id: otherFailRun, agentId, triggerMessageId },
+	});
+	state = push(state, {
+		kind: "run.finished",
+		runId: otherFailRun,
+		outcome: {
+			kind: "failed",
+			failure: { reason: "agent", detail: "普通运行错误" },
+		},
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		longDetail.slice(0, 400),
+	);
+
+	const midRunSwitched = newId.run();
+	state = push(state, {
+		kind: "run.queued",
+		run: { id: midRunSwitched, agentId, triggerMessageId },
+	});
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "auto",
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		longDetail.slice(0, 400),
+	);
+	state = push(state, {
+		kind: "run.finished",
+		runId: midRunSwitched,
+		outcome: { kind: "succeeded", replyMessageId: newId.message() },
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		longDetail.slice(0, 400),
+	);
+
+	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "auto",
+		lastSyncError: null,
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
+
+	state = push(state, {
+		kind: "run.finished",
+		runId: midRunSwitched,
+		outcome: {
+			kind: "failed",
+			failure: { reason: "agent", detail: "工作区同步失败：重复完成事件" },
+		},
+	});
+	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
 });

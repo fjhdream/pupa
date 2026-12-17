@@ -1,5 +1,15 @@
 import type { Page } from "@playwright/test";
-import { paths } from "../packages/contract/src/web-api.ts";
+import { newId } from "../packages/contract/src/ids.ts";
+import {
+	MachinePullResponse,
+	machinePaths,
+} from "../packages/contract/src/machine-api.ts";
+import { readyReport } from "../packages/contract/src/programs.ts";
+import {
+	contractHeader,
+	contractVersion,
+} from "../packages/contract/src/version.ts";
+import { CreatedMachine, paths } from "../packages/contract/src/web-api.ts";
 import { openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, inviteLink, test, uniqueEmail } from "./people.ts";
@@ -269,4 +279,136 @@ test("with an agent on the server, the owner who is not an administrator reads w
 	await expect(dialog.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
 		/\/invite\/inv_/,
 	);
+});
+
+test("auto-sync stays quiet until a workspace sync error arrives, then surfaces recovery and clears on success", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createDelivery(request, "工作区异常恢复");
+	const machineRes = await request.post(paths.machines, {
+		data: { name: "同步验证机" },
+	});
+	expect(machineRes.status()).toBe(201);
+	const { machine, token } = CreatedMachine.parse(await machineRes.json());
+	const connectionId = newId.machineConnection();
+	const machineHeaders = {
+		[contractHeader]: contractVersion.machine,
+		authorization: `Bearer ${token}`,
+	};
+	const hbRes = await request.post(machinePaths.heartbeat, {
+		headers: machineHeaders,
+		data: {
+			connectionId,
+			register: true,
+			contractVersion: contractVersion.machine,
+			programs: readyReport(),
+			runs: [],
+		},
+	});
+	expect(hbRes.status()).toBe(200);
+
+	await addAgent(request, delivery.id, {
+		handle: "sync-bot",
+		displayName: "Sync Bot",
+		host: {
+			kind: "machine",
+			machineId: machine.id,
+			acceptsRoomCommands: true,
+		},
+	});
+
+	await page.goto(`/d/${delivery.id}`);
+	const membersButton = page.getByRole("button", { name: /^成员（2/ });
+	await expect(membersButton).toHaveAttribute("aria-label", "成员（2）");
+	await expect(membersButton.locator(".member-alert-dot")).toHaveCount(0);
+
+	await membersButton.click();
+	const panel = page.getByRole("dialog", { name: "成员" });
+	const botRow = panel
+		.getByRole("list", { name: "成员" })
+		.getByRole("listitem")
+		.filter({ hasText: "@sync-bot" });
+	await expect(botRow.getByRole("button", { name: "拉取" })).toHaveCount(0);
+	await expect(botRow.getByRole("button", { name: "推送" })).toHaveCount(0);
+	await expect(botRow).not.toContainText("r0");
+
+	const toggle = botRow.getByRole("button", {
+		name: "工作区与同步（Sync Bot）",
+	});
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await expect(botRow).toContainText("远程工作桌");
+	await expect(botRow).toContainText("自动同步");
+	await expect(botRow).toContainText("尚未同步");
+
+	await botRow.getByRole("button", { name: "推送" }).click();
+	await expect(botRow.getByRole("status")).toContainText("已请求推送");
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await page.keyboard.press("Escape");
+	await expect(panel).toBeHidden();
+
+	const pullFail = await request.post(machinePaths.pull, {
+		headers: machineHeaders,
+		data: { connectionId, freeSlots: 0, waitMs: 5_000 },
+	});
+	expect(pullFail.status()).toBe(200);
+	const failedSyncId = MachinePullResponse.parse(await pullFail.json())
+		.syncTasks[0]?.syncId;
+	expect(failedSyncId).toBeDefined();
+	if (failedSyncId === undefined) {
+		throw new Error("Expected queued sync task for failure case.");
+	}
+	const completeFail = await request.post(
+		machinePaths.completeWorkspaceSync(failedSyncId),
+		{
+			headers: machineHeaders,
+			data: { ok: false, error: "远端工作桌写入冲突" },
+		},
+	);
+	expect(completeFail.status()).toBe(204);
+
+	await expect(membersButton).toHaveAttribute(
+		"aria-label",
+		"成员（2，工作区同步异常）",
+	);
+	await expect(membersButton.locator(".member-alert-dot")).toBeVisible();
+	await membersButton.click();
+	await expect(panel).toBeVisible();
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await expect(botRow).toContainText("同步异常");
+	await expect(botRow.getByRole("alert")).toContainText("远端工作桌写入冲突");
+	await expect(botRow.locator('button[data-diag-copy="inline"]')).toBeVisible();
+	await expect(botRow.getByRole("button", { name: "拉取" })).toBeVisible();
+	await expect(botRow.getByRole("button", { name: "推送" })).toBeVisible();
+
+	await botRow.getByRole("button", { name: "推送" }).click();
+	const pullRecover = await request.post(machinePaths.pull, {
+		headers: machineHeaders,
+		data: { connectionId, freeSlots: 0, waitMs: 5_000 },
+	});
+	expect(pullRecover.status()).toBe(200);
+	const recoverSyncId = MachinePullResponse.parse(await pullRecover.json())
+		.syncTasks[0]?.syncId;
+	expect(recoverSyncId).toBeDefined();
+	if (recoverSyncId === undefined) {
+		throw new Error("Expected queued sync task for recovery case.");
+	}
+	const completeRecover = await request.post(
+		machinePaths.completeWorkspaceSync(recoverSyncId),
+		{
+			headers: machineHeaders,
+			data: { ok: true, remoteRevision: 1 },
+		},
+	);
+	expect(completeRecover.status()).toBe(204);
+
+	await expect(botRow.getByRole("alert")).toHaveCount(0);
+	await expect(botRow).not.toContainText("同步异常");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(botRow.getByRole("button", { name: "推送" })).toHaveCount(0);
+	await expect(membersButton).toHaveAttribute("aria-label", "成员（2）");
+	await expect(membersButton.locator(".member-alert-dot")).toHaveCount(0);
 });
