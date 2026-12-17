@@ -200,7 +200,13 @@ const UserRow = ({
 	return (
 		<li className="machine user-row">
 			<div className="machine-main">
-				<Avatar member={{ kind: "human", displayName: user.displayName }} />
+				<Avatar
+					member={{
+						kind: "human",
+						userId: user.id,
+						displayName: user.displayName,
+					}}
+				/>
 				<span className="machine-text">
 					<span className="machine-name">
 						{user.displayName}

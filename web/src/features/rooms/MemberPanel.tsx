@@ -41,6 +41,7 @@ import {
 	agentBlockLabels,
 	hostLabel,
 	modelLabel,
+	runnerLabels,
 	workspaceBackingLabel,
 } from "../../labels.ts";
 import type { AgentBlock, BlockedAgents } from "../../readiness.ts";
@@ -279,7 +280,9 @@ function AgentRow({
 					</span>
 				)}
 			</div>
-			<span className="member-row-handle">@{agent.handle}</span>
+			<span className="member-row-handle">
+				<span>@{agent.handle}</span>　{runnerLabels[agent.agent.runner]}
+			</span>
 			{workspace !== undefined && (
 				<button
 					ref={toggleRef}

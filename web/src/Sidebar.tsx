@@ -229,7 +229,11 @@ const Account = ({
 			menu.showPopover();
 		}
 	};
-	const person = { kind: "human" as const, displayName: me.displayName };
+	const person = {
+		kind: "human" as const,
+		userId: me.id,
+		displayName: me.displayName,
+	};
 	return (
 		<section className="account" aria-label="当前账号">
 			<button

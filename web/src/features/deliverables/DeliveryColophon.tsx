@@ -83,14 +83,18 @@ interface DeliveryColophonProps {
 	readonly modal: boolean;
 }
 
-const unknownMember = { kind: "human" as const, displayName: "未知成员" };
+const unknownMember = {
+	kind: "human" as const,
+	userId: undefined,
+	displayName: "未知成员",
+};
 
 function ContribChip({
 	member,
 	count,
 	unit,
 }: {
-	readonly member: Pick<Member, "kind" | "displayName">;
+	readonly member: Member | typeof unknownMember;
 	readonly count?: number;
 	readonly unit?: string;
 }) {
