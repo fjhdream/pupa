@@ -31,6 +31,7 @@ import type { BlockedAgents } from "../../readiness.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 import { ArtifactTimelineCard } from "../deliverables/index.ts";
+import { CheckProposalRow } from "./CheckProposal.tsx";
 import { MessageBody } from "./MessageBody.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import { useMessage } from "./message-pages.ts";
@@ -469,6 +470,20 @@ export const Timeline = ({
 						</span>
 						<Time at={entry.at} />
 					</p>
+				);
+			}
+			case "check": {
+				const proposed = entry.checkIds.flatMap((checkId) => {
+					const check = state.checks.get(checkId);
+					return check === undefined ? [] : [check];
+				});
+				return proposed.length === 0 ? null : (
+					<CheckProposalRow
+						deliveryId={delivery.id}
+						at={entry.at}
+						checks={proposed}
+						memberById={memberById}
+					/>
 				);
 			}
 			case "artifact": {

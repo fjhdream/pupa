@@ -28,6 +28,8 @@ import {
 	MountName,
 	Sha256,
 } from "../packages/contract/src/workspaces.ts";
+import type { AgentRunner } from "../src/runtime/runner.ts";
+import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
 import {
 	clientFor,
 	collect,
@@ -71,8 +73,30 @@ const recorded = async (
 	return answer;
 };
 
+// One check a person can agree to, proposed the way an agent proposes one.
+const checkFence = [
+	"先把验收写下来，再动手。",
+	"```pupa-check",
+	JSON.stringify({
+		checks: [
+			{
+				title: "每小时一行，error_rate 保留三位小数",
+				command: "node scripts/accept.mjs build/hourly.json",
+			},
+		],
+	}),
+	"```",
+].join("\n");
+
+const scripted = createScriptedRunner();
+const runner: AgentRunner = async (request, emit) =>
+	request.prompt.includes("验收")
+		? { reply: checkFence }
+		: scripted(request, emit);
+
 const dataDir = tempDir();
 const pupa = await startPupa({
+	runner,
 	dataDir,
 	mode: {
 		host: "127.0.0.1",
@@ -623,9 +647,34 @@ try {
 	const change = { current: password, next: `${password} again` };
 	await recorded("changePassword", ana.post(paths.password, change), change);
 
+	const askChecks = {
+		body: "@claude 先写下这次交付的验收标准",
+		clientMessageId: newId.clientMessage(),
+	};
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), askChecks),
+		askChecks,
+	);
+	const proposed = await collect(await openEvents(ana, delivery.id), (events) =>
+		events.some((event) => event.kind === "check.proposed"),
+	);
+	const proposal = proposed.find((event) => event.kind === "check.proposed");
+	assert.ok(proposal?.kind === "check.proposed");
+	const checkId = proposal.checks[0]?.id;
+	assert.ok(checkId);
+	const decision = { agreed: true };
+	await recorded(
+		"decideCheck",
+		ana.post(paths.decideCheck(delivery.id, checkId), decision),
+		decision,
+	);
+
 	const lived = await collect(
 		await openEvents(ana, delivery.id),
 		(events) =>
+			events.some((event) => event.kind === "check.proposed") &&
+			events.some((event) => event.kind === "check.decided") &&
 			events.some((event) => event.kind === "context.patched") &&
 			events.some(
 				(event) =>

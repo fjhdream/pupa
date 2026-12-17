@@ -4639,6 +4639,50 @@ fieldset.field > legend {
 	resize: vertical;
 }
 
+.check-proposal {
+	margin: 12px 0 4px;
+	padding: 12px 16px;
+	border-radius: var(--radius-lg);
+	background: var(--bg-sidebar);
+}
+
+.check-proposal > .join {
+	margin-top: 0;
+}
+
+.check-proposal ul {
+	display: grid;
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.check-title {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.check-command {
+	margin: 2px 0 0;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.check-state {
+	margin: 6px 0 0;
+	color: var(--text-faint);
+	font-size: 12px;
+}
+
+.check-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 6px;
+}
+
 @media (max-width: 650px), (pointer: coarse) {
 	:root {
 		--composer-control: var(--touch-target);

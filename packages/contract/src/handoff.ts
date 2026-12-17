@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Member } from "./events.ts";
+import { readTerminalFence } from "./fence.ts";
 import type { MemberId } from "./ids.ts";
 
 // An agent hands the delivery to one other agent by ending its reply with a
@@ -16,22 +17,6 @@ export const handoffLimits = {
 } as const;
 
 const Payload = z.object({ to: z.string().min(1).max(64) });
-
-const fencePattern = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
-
-function fenceAt(line: string): RegExpExecArray | undefined {
-	return fencePattern.exec(line) ?? undefined;
-}
-
-function closes(line: string, marker: string): boolean {
-	const found = fenceAt(line);
-	return (
-		found !== undefined &&
-		found[1]?.[0] === marker[0] &&
-		(found[1]?.length ?? 0) >= marker.length &&
-		(found[2] ?? "").trim() === ""
-	);
-}
 
 function handleIn(json: string): string | undefined {
 	let parsed: unknown;
@@ -64,33 +49,10 @@ export interface HandoffFence {
 // be the last thing in the reply, so a fence quoted mid-reply as an example
 // hands nothing over.
 export function readHandoffFence(reply: string): HandoffFence | undefined {
-	const lines = reply.split("\n");
-	let index = 0;
-	let found: HandoffFence | undefined;
-	while (index < lines.length) {
-		const open = fenceAt(lines[index] ?? "");
-		if (open === undefined) {
-			index += 1;
-			continue;
-		}
-		const marker = open[1] ?? "```";
-		let end = index + 1;
-		while (end < lines.length && !closes(lines[end] ?? "", marker)) {
-			end += 1;
-		}
-		const closed = end < lines.length;
-		if (closed && (open[2] ?? "").trim() === "pupa-handoff") {
-			const handle = lines.slice(end + 1).every((line) => line.trim() === "")
-				? handleIn(lines.slice(index + 1, end).join("\n"))
-				: undefined;
-			found =
-				handle === undefined
-					? undefined
-					: { handle, body: lines.slice(0, index).join("\n").trim() };
-		}
-		index = closed ? end + 1 : lines.length;
-	}
-	return found;
+	const fence = readTerminalFence(reply, "pupa-handoff");
+	if (fence === undefined) return undefined;
+	const handle = handleIn(fence.json);
+	return handle === undefined ? undefined : { handle, body: fence.body };
 }
 
 // The handle a reply hands the delivery to, or undefined.

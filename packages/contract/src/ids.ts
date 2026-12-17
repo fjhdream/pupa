@@ -39,6 +39,9 @@ export type WorkspaceId = z.infer<typeof WorkspaceId>;
 export const ArtifactId = prefixed<"ArtifactId">("art");
 export type ArtifactId = z.infer<typeof ArtifactId>;
 
+export const CheckId = prefixed<"CheckId">("chk");
+export type CheckId = z.infer<typeof CheckId>;
+
 export const EditionId = prefixed<"EditionId">("edn");
 export type EditionId = z.infer<typeof EditionId>;
 
@@ -78,6 +81,7 @@ export const idPrefix = {
 	machineConnection: "mcn",
 	workspace: "wsp",
 	artifact: "art",
+	check: "chk",
 	edition: "edn",
 	workspaceSync: "wsy",
 	org: "org",
@@ -106,6 +110,7 @@ export const newId = {
 		),
 	workspace: () => WorkspaceId.parse(`${idPrefix.workspace}_${randomSuffix()}`),
 	artifact: () => ArtifactId.parse(`${idPrefix.artifact}_${randomSuffix()}`),
+	check: () => CheckId.parse(`${idPrefix.check}_${randomSuffix()}`),
 	edition: () => EditionId.parse(`${idPrefix.edition}_${randomSuffix()}`),
 	workspaceSync: () =>
 		WorkspaceSyncId.parse(`${idPrefix.workspaceSync}_${randomSuffix()}`),

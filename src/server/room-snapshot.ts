@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ProposedCheck } from "../../packages/contract/src/checks.ts";
 import {
 	ContextPatch,
 	emptyContext,
@@ -13,6 +14,7 @@ import {
 } from "../../packages/contract/src/events.ts";
 import {
 	ArtifactId,
+	CheckId,
 	EditionId,
 	MachineId,
 	MemberId,
@@ -25,6 +27,7 @@ import type {
 	DeliveryEditionRecord,
 	DeliveryReviewState,
 	RoomArtifactRecord,
+	RoomCheck,
 	RoomState,
 	RoomWorkspaceState,
 	Run,
@@ -124,6 +127,12 @@ const TimelineItemSnapshot: z.ZodType<TimelineItem> = z.discriminatedUnion(
 			previousId: ArtifactId.nullable(),
 		}),
 		z.object({
+			kind: z.literal("check"),
+			seq: z.number().int().positive(),
+			at: z.string(),
+			checkIds: z.array(CheckId),
+		}),
+		z.object({
 			kind: z.literal("recovery"),
 			seq: z.number().int().positive(),
 			at: z.string(),
@@ -164,6 +173,14 @@ const AcceptedArtifactSnapshot: z.ZodType<AcceptedArtifact> = z.object({
 	note: z.string().trim().max(400).optional(),
 });
 
+const RoomCheckSnapshot: z.ZodType<RoomCheck> = ProposedCheck.extend({
+	proposedBy: MemberId,
+	proposedAt: z.string(),
+	decision: z
+		.object({ by: MemberId, at: z.string(), agreed: z.boolean() })
+		.optional(),
+});
+
 const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =
 	AgentWorkspace.extend({
 		memberId: MemberId,
@@ -202,6 +219,8 @@ const RoomSnapshotPayload = z.object({
 	acceptedArtifacts: z
 		.array(z.tuple([ArtifactName, AcceptedArtifactSnapshot]))
 		.default([]),
+	// Absent in snapshots written before checks existed.
+	checks: z.array(z.tuple([CheckId, RoomCheckSnapshot])).default([]),
 	workspaces: z
 		.array(z.tuple([WorkspaceId, RoomWorkspaceStateSnapshot]))
 		.default([]),
@@ -228,6 +247,7 @@ export const serializeRoomState = (state: RoomState): string =>
 		context: state.context,
 		artifacts: [...state.artifacts.entries()],
 		acceptedArtifacts: [...state.acceptedArtifacts.entries()],
+		checks: [...state.checks.entries()],
 		workspaces: [...state.workspaces.entries()],
 		editions: [...state.editions.entries()],
 		deliveryReview: state.deliveryReview,
@@ -244,6 +264,7 @@ export const deserializeRoomState = (raw: string): RoomState => {
 		context: parsed.context,
 		artifacts: new Map(parsed.artifacts),
 		acceptedArtifacts: new Map(parsed.acceptedArtifacts),
+		checks: new Map(parsed.checks),
 		workspaces: new Map(parsed.workspaces),
 		editions: new Map(parsed.editions),
 		deliveryReview: parsed.deliveryReview,

@@ -24,6 +24,7 @@ import {
 	resolve,
 	sep,
 } from "node:path";
+import { isCheckPayload } from "../../packages/contract/src/checks.ts";
 import {
 	chatAssetsSubdir,
 	isChatAssetInboxPath,
@@ -182,6 +183,13 @@ const isTrailingControl = (
 		if (
 			info === "pupa-handoff" &&
 			isHandoffPayload(lines.slice(index + 1, block.end - 1).join("\n"))
+		) {
+			index = block.end;
+			continue;
+		}
+		if (
+			info === "pupa-check" &&
+			isCheckPayload(lines.slice(index + 1, block.end - 1).join("\n"))
 		) {
 			index = block.end;
 			continue;

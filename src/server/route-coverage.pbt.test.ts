@@ -9,6 +9,7 @@ import { ApiError } from "../../packages/contract/src/errors.ts";
 import { defaultModel, Handle } from "../../packages/contract/src/events.ts";
 import {
 	ArtifactId,
+	CheckId,
 	DeliveryId,
 	ImageId,
 	MachineId,
@@ -341,6 +342,7 @@ const sampleBySchema = (schema: z.ZodType): fc.Arbitrary<string> => {
 	if (schema === RunId) return idArb("run");
 	if (schema === ImageId) return idArb("img");
 	if (schema === ArtifactId) return idArb("art");
+	if (schema === CheckId) return idArb("chk");
 	if (schema === WorkspaceId) return idArb("wsp");
 	if (schema === WorkspaceSyncId) return idArb("wsy");
 	if (schema === InviteToken) {

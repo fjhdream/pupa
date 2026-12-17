@@ -1,3 +1,4 @@
+import type { ProposedCheck } from "./checks.ts";
 import { applyContext, emptyContext, type SharedContext } from "./context.ts";
 import type {
 	EditionSnapshot,
@@ -10,6 +11,7 @@ import type {
 } from "./events.ts";
 import type {
 	ArtifactId,
+	CheckId,
 	EditionId,
 	MachineId,
 	MemberId,
@@ -73,6 +75,15 @@ export type RoomArtifactRecord = RoomArtifact & {
 	seq: number;
 };
 
+// A check an agent proposed for this delivery. It counts only once a human
+// has agreed to it, and the human's answer is final: an agent that could
+// decide its own checks would be grading itself.
+export type RoomCheck = ProposedCheck & {
+	proposedBy: MemberId;
+	proposedAt: string;
+	decision?: { by: MemberId; at: string; agreed: boolean };
+};
+
 export type AcceptedArtifact = {
 	artifactId: ArtifactId;
 	lineageKey: ArtifactName;
@@ -118,6 +129,12 @@ export type TimelineItem =
 	| { kind: "run"; seq: number; at: string; runId: RunId }
 	| { kind: "artifact"; seq: number; at: string; artifactId: ArtifactId }
 	| {
+			kind: "check";
+			seq: number;
+			at: string;
+			checkIds: readonly CheckId[];
+	  }
+	| {
 			kind: "acceptance";
 			seq: number;
 			at: string;
@@ -152,6 +169,7 @@ export type RoomState = {
 	context: SharedContext;
 	artifacts: ReadonlyMap<ArtifactId, RoomArtifactRecord>;
 	acceptedArtifacts: ReadonlyMap<ArtifactName, AcceptedArtifact>;
+	checks: ReadonlyMap<CheckId, RoomCheck>;
 	workspaces: ReadonlyMap<WorkspaceId, RoomWorkspaceState>;
 	editions: ReadonlyMap<EditionId, DeliveryEditionRecord>;
 	deliveryReview: DeliveryReviewState;
@@ -166,6 +184,7 @@ export const emptyRoom: RoomState = {
 	context: emptyContext,
 	artifacts: new Map(),
 	acceptedArtifacts: new Map(),
+	checks: new Map(),
 	workspaces: new Map(),
 	editions: new Map(),
 	deliveryReview: { kind: "working" },
@@ -420,6 +439,40 @@ export const reduceRoom = (
 					},
 				),
 			};
+		case "check.proposed": {
+			const checks = new Map(state.checks);
+			for (const check of event.checks) {
+				checks.set(check.id, {
+					...check,
+					proposedBy: event.proposedBy,
+					proposedAt: at,
+				});
+			}
+			return {
+				...next,
+				items: [
+					...state.items,
+					{
+						kind: "check",
+						seq,
+						at,
+						checkIds: event.checks.map((check) => check.id),
+					},
+				],
+				checks,
+			};
+		}
+		case "check.decided": {
+			const check = state.checks.get(event.checkId);
+			if (check === undefined) return next;
+			return {
+				...next,
+				checks: new Map(state.checks).set(event.checkId, {
+					...check,
+					decision: { by: event.by, at, agreed: event.agreed },
+				}),
+			};
+		}
 		case "workspace.updated": {
 			const existing = state.workspaces.get(event.workspaceId);
 			const updated: RoomWorkspaceState | undefined =
