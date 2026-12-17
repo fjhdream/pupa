@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { noNul } from "./text.ts";
 
 export const OrgRole = z.enum(["owner", "admin", "member"]);
 export type OrgRole = z.infer<typeof OrgRole>;
@@ -6,7 +7,7 @@ export type OrgRole = z.infer<typeof OrgRole>;
 export const Capability = z.enum(["server_agents"]);
 export type Capability = z.infer<typeof Capability>;
 
-export const OrgName = z.string().trim().min(1).max(60);
+export const OrgName = noNul(z.string().trim().min(1).max(60));
 
 export type Caller = {
 	platform: boolean;

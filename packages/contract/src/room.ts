@@ -63,6 +63,9 @@ export type Run = {
 	status: RunStatus;
 	thinking?: Thinking;
 	sync?: MessageSyncOverride;
+	// 1 for a run a human triggered, one more than the handing run for a run
+	// an agent handed over.
+	hop?: number;
 };
 
 export type RoomArtifactRecord = RoomArtifact & {

@@ -2175,25 +2175,29 @@ test("inline HTTP server sync enqueues behind a remotely leased server run and r
 	// Simulate another worker holding a leased server run in the DB (without holding
 	// this process's local tryWithServerWorkspaceLock). Inline HTTP pull must enqueue
 	// (202 queued) rather than writing to the shared workspace directory immediately.
+	// Insert and claim share one transaction. This process's server sweep claims any
+	// committed queued server run, so the committed row is already leased.
 	const remoteRunId = newId.run();
 	const nowMs = Date.now();
-	await store.insertDurableRun({
-		id: remoteRunId,
-		deliveryId: delivery.id,
-		agentId: memberId,
-		triggerMessageId: newId.message(),
-		queuedSeq: 99,
-		hostKind: "server",
-		machineId: null,
-		machineName: null,
-		runner: "claude-code",
-		createdAt: new Date(nowMs).toISOString(),
+	const leased = await store.transaction("runs", async () => {
+		await store.insertDurableRun({
+			id: remoteRunId,
+			deliveryId: delivery.id,
+			agentId: memberId,
+			triggerMessageId: newId.message(),
+			queuedSeq: 99,
+			hostKind: "server",
+			machineId: null,
+			machineName: null,
+			runner: "claude-code",
+			createdAt: new Date(nowMs).toISOString(),
+		});
+		return store.claimServerRun(
+			"remote-worker-node",
+			new Date(nowMs).toISOString(),
+			new Date(nowMs + 30_000).toISOString(),
+		);
 	});
-	const leased = await store.claimServerRun(
-		"remote-worker-node",
-		new Date(nowMs).toISOString(),
-		new Date(nowMs + 30_000).toISOString(),
-	);
 	assert.equal(leased?.id, remoteRunId);
 
 	const pullWhileRemoteRun = await ana.client.post(

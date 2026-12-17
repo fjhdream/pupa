@@ -82,6 +82,7 @@ const RunSnapshot: z.ZodType<Run> = z.object({
 	queuedAt: z.string(),
 	steps: z.array(RunStep),
 	nextBatch: z.number().int().nonnegative(),
+	hop: z.number().int().min(1).optional(),
 	status: RunStatusSnapshot,
 	thinking: Thinking.optional(),
 	sync: MessageSyncOverride.optional(),

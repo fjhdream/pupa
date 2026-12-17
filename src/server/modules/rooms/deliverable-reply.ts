@@ -1,5 +1,6 @@
 import type { ContextPatch } from "../../../../packages/contract/src/context.ts";
 import type { EventBody } from "../../../../packages/contract/src/events.ts";
+import { readHandoffFence } from "../../../../packages/contract/src/handoff.ts";
 import {
 	type ArtifactId,
 	newId,
@@ -26,6 +27,8 @@ export interface ParsedReplyControls {
 	readonly body: string;
 	readonly patches: ContextPatch[];
 	readonly deliverable: DeliverableDirective | null;
+	// The handle a pupa-handoff fence names, if the reply ends with one.
+	readonly handoff: string | null;
 }
 
 export interface DeliverableRunEvents {
@@ -148,9 +151,10 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 	let current = reply;
 	let patches: ContextPatch[] = [];
 	let deliverable: DeliverableDirective | null = null;
+	let handoff: string | null = null;
 	let strippedSync = false;
 
-	for (let pass = 0; pass < 4; pass += 1) {
+	for (let pass = 0; pass < 5; pass += 1) {
 		let changed = false;
 		if (deliverable === null) {
 			const nextDeliverable = readDeliverableReply(current);
@@ -176,6 +180,14 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 				changed = true;
 			}
 		}
+		if (handoff === null) {
+			const nextHandoff = readHandoffFence(current);
+			if (nextHandoff !== undefined) {
+				handoff = nextHandoff.handle;
+				current = nextHandoff.body;
+				changed = true;
+			}
+		}
 		if (!changed) {
 			break;
 		}
@@ -185,6 +197,7 @@ export function parseReplyControlFences(reply: string): ParsedReplyControls {
 		body: current.trim(),
 		patches,
 		deliverable,
+		handoff,
 	};
 }
 

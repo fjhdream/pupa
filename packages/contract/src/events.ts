@@ -338,6 +338,10 @@ export const EventBody = z.discriminatedUnion("kind", [
 			// before this field existed.
 			thinking: Thinking.optional(),
 			sync: MessageSyncOverride.optional(),
+			// How far this run sits from the human message that started the
+			// chain. A run a human triggered is hop 1 and stores nothing;
+			// a run an agent handed over carries its hop. Since contract 3.1.0.
+			hop: z.number().int().min(1).optional(),
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),

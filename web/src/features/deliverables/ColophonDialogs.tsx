@@ -6,7 +6,7 @@ import {
 	useLayoutEffect,
 	useRef,
 } from "react";
-import { Dialog } from "../../Dialog.tsx";
+import { Dialog, openModal } from "../../Dialog.tsx";
 import { Spinner } from "../../icons.tsx";
 
 export interface ConfirmFinalizeSnapshot {
@@ -46,7 +46,7 @@ export function ProofSheet({
 		const opener = document.activeElement;
 		const element = modal ? activeDialogRef.current : null;
 		if (element !== null) {
-			element.showModal();
+			openModal(element);
 		} else {
 			closeRef.current?.focus({ preventScroll: true });
 		}
@@ -92,6 +92,9 @@ export function ProofSheet({
 				}
 				event.preventDefault();
 				onClose();
+			}}
+			onClose={(event) => {
+				if (!event.currentTarget.open) onClose();
 			}}
 		>
 			{children}
