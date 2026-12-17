@@ -1104,11 +1104,19 @@ export const createDurableRunCoordinator = ({
 						// The checks judge the workspace the agent left behind.
 						// Publishing moves a deliverable out of the outbox, so a
 						// check that reads one has to run before that.
+						// Read the agreements again here, not from the snapshot the
+						// turn started with: a person can take one back while the
+						// agent works, and then the command does not run.
+						const toRun = await rooms.withRoom(
+							claimed.deliveryId,
+							async (room) =>
+								agreedChecks(room.state()).map((check) => ({
+									id: check.id,
+									command: check.command,
+								})),
+						);
 						const ranChecks = await runAgreedChecks({
-							checks: agreedChecks(prepared.state).map((check) => ({
-								id: check.id,
-								command: check.command,
-							})),
+							checks: toRun ?? [],
 							workspace: executionWs,
 							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
 							signal: controller.signal,

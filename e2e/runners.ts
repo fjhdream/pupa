@@ -170,6 +170,32 @@ const stuck: AgentRunner = async (request) => {
 	return { reply: e2e.checkStuckReply };
 };
 
+// Says something, then works long enough for the test to change the room's
+// mind about a check while the turn is still running.
+const slowChecking: AgentRunner = async (request, emit) => {
+	const { signal } = request;
+	if (requestSection(request.prompt).includes(e2e.checkWithdrawTrigger)) {
+		return {
+			reply: [
+				e2e.checkReplyText,
+				"```pupa-check",
+				JSON.stringify({
+					checks: [
+						{
+							title: e2e.checkWithdrawTitle,
+							command: e2e.checkWithdrawCommand,
+						},
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	}
+	emit({ kind: "note", text: e2e.checkSlowNote });
+	await delay(2_000, undefined, { signal });
+	return { reply: e2e.checkSlowReply };
+};
+
 const hold = createScriptedRunner({
 	steps: [{ kind: "note", text: "我还在看。" }],
 	reply: "看完了。",
@@ -189,6 +215,8 @@ const runnerFor = (request: string): AgentRunner => {
 	if (request.includes(e2e.checkStuckTrigger)) return stuck;
 	if (request.includes(e2e.checkStuckBuildTrigger)) return stuck;
 	if (request.includes(e2e.checkStuckReply)) return stuck;
+	if (request.includes(e2e.checkSlowTrigger)) return slowChecking;
+	if (request.includes(e2e.checkWithdrawTrigger)) return slowChecking;
 	if (request.includes(e2e.checkOutboxTrigger)) return publishing;
 	if (request.includes(e2e.checkOutboxBuildTrigger)) return publishing;
 	// A repair run's request is the agent's own last reply.

@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export const e2e = {
 	scriptedPort: 4317,
 	livePort: 4318,
@@ -37,6 +40,15 @@ export const e2e = {
 	checkStuckTitle: "有 never.txt",
 	checkStuckCommand: "test -f never.txt",
 	checkStuckReply: "我交了，但这条我修不好。",
+	checkWithdrawTrigger: "#撤回验收",
+	checkWithdrawTitle: "撤回后不该跑",
+	// Writing outside the workspace is what makes running observable to the
+	// test: the file appears only if the command ran.
+	checkWithdrawMark: join(tmpdir(), "pupa-e2e-withdrawn-check.mark"),
+	checkSlowTrigger: "#慢一版",
+	checkSlowNote: "我在做，等我一下。",
+	checkSlowReply: "慢慢做完了。",
+	checkWithdrawCommand: `printf ran >> ${join(tmpdir(), "pupa-e2e-withdrawn-check.mark")}`,
 	ana: { email: "ana@example.com", displayName: "Ana Lima" },
 	password: "correct horse battery",
 	anaState: "e2e/.auth/ana.json",

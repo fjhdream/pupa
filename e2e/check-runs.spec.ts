@@ -1,3 +1,4 @@
+import { existsSync, rmSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { e2e } from "./contract.ts";
 import { createRoomWithAgent, runGroup, send, timeline } from "./room.ts";
@@ -141,4 +142,45 @@ test("a check that stays red stays red, and still buys one repair", async ({
 
 	// Red blocks nothing: the room still takes the next message.
 	await expect(page.getByRole("textbox", { name: "消息" })).toBeEnabled();
+});
+
+test("a check taken back during the turn does not run", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "中途反悔的验收");
+	await page.goto(`/d/${delivery.id}`);
+
+	rmSync(e2e.checkWithdrawMark, { force: true });
+	await send(page, `@claude ${e2e.checkWithdrawTrigger}`);
+	const card = proposal(page);
+	const checkId = await card
+		.getByRole("button", { name: /^采用验收标准/ })
+		.getAttribute("data-check-id");
+	await card
+		.getByRole("button", {
+			name: `采用验收标准：${e2e.checkWithdrawTitle}`,
+			exact: true,
+		})
+		.click();
+	await expect(card.getByText("已采用")).toBeVisible();
+
+	// The turn is under way when the room changes its mind, so the snapshot
+	// the run started from still says the check was agreed.
+	await send(page, `@claude ${e2e.checkSlowTrigger}`);
+	await expect(timeline(page).getByText(e2e.checkSlowNote)).toBeVisible();
+	const dropped = await request.post(
+		`/api/deliveries/${delivery.id}/checks/${checkId}`,
+		{ data: { agreed: false } },
+	);
+	expect(dropped.status()).toBe(204);
+
+	await expect(timeline(page).getByText(e2e.checkSlowReply)).toBeVisible({
+		timeout: 30_000,
+	});
+	await expect(card.getByText("未采用")).toBeVisible();
+	await expect(page.getByText(/上次运行/)).toHaveCount(0);
+	// The command writes this file when it runs, so an empty place proves it
+	// never ran, not merely that the room did not record it.
+	expect(existsSync(e2e.checkWithdrawMark)).toBe(false);
 });
