@@ -594,14 +594,24 @@ test("RoomWorkspaceState lastSyncError tracks workspace.updated and run.finished
 		longDetail.slice(0, 400),
 	);
 
-	const manualRun = newId.run();
+	const midRunSwitched = newId.run();
 	state = push(state, {
 		kind: "run.queued",
-		run: { id: manualRun, agentId, triggerMessageId },
+		run: { id: midRunSwitched, agentId, triggerMessageId },
 	});
 	state = push(state, {
+		kind: "workspace.updated",
+		workspaceId,
+		memberId: agentId,
+		syncMode: "auto",
+	});
+	assert.equal(
+		workspaceOfMember(state, agentId)?.lastSyncError,
+		longDetail.slice(0, 400),
+	);
+	state = push(state, {
 		kind: "run.finished",
-		runId: manualRun,
+		runId: midRunSwitched,
 		outcome: { kind: "succeeded", replyMessageId: newId.message() },
 	});
 	assert.equal(
@@ -614,44 +624,13 @@ test("RoomWorkspaceState lastSyncError tracks workspace.updated and run.finished
 		workspaceId,
 		memberId: agentId,
 		syncMode: "auto",
-	});
-	assert.equal(
-		workspaceOfMember(state, agentId)?.lastSyncError,
-		longDetail.slice(0, 400),
-	);
-
-	for (const sync of [{ pull: false }, { push: false }]) {
-		const skippedRun = newId.run();
-		state = push(state, {
-			kind: "run.queued",
-			run: { id: skippedRun, agentId, triggerMessageId, sync },
-		});
-		state = push(state, {
-			kind: "run.finished",
-			runId: skippedRun,
-			outcome: { kind: "succeeded", replyMessageId: newId.message() },
-		});
-		assert.equal(
-			workspaceOfMember(state, agentId)?.lastSyncError,
-			longDetail.slice(0, 400),
-		);
-	}
-
-	const recoveredRun = newId.run();
-	state = push(state, {
-		kind: "run.queued",
-		run: { id: recoveredRun, agentId, triggerMessageId },
-	});
-	state = push(state, {
-		kind: "run.finished",
-		runId: recoveredRun,
-		outcome: { kind: "succeeded", replyMessageId: newId.message() },
+		lastSyncError: null,
 	});
 	assert.equal(workspaceOfMember(state, agentId)?.lastSyncError, null);
 
 	state = push(state, {
 		kind: "run.finished",
-		runId: recoveredRun,
+		runId: midRunSwitched,
 		outcome: {
 			kind: "failed",
 			failure: { reason: "agent", detail: "工作区同步失败：重复完成事件" },

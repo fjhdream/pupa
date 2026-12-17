@@ -382,28 +382,16 @@ export const reduceRoom = (
 			});
 			let workspaces = state.workspaces;
 			const workspace = workspaceOfMember(state, run.agentId);
-			if (workspace !== undefined) {
-				if (
-					event.outcome.kind === "failed" &&
-					event.outcome.failure.reason === "agent" &&
-					event.outcome.failure.detail.startsWith(workspaceSyncFailurePrefix)
-				) {
-					workspaces = new Map(state.workspaces).set(workspace.id, {
-						...workspace,
-						lastSyncError: event.outcome.failure.detail.trim().slice(0, 400),
-					});
-				} else if (
-					event.outcome.kind === "succeeded" &&
-					workspace.lastSyncError !== null &&
-					workspace.syncMode === "auto" &&
-					run.sync?.pull !== false &&
-					run.sync?.push !== false
-				) {
-					workspaces = new Map(state.workspaces).set(workspace.id, {
-						...workspace,
-						lastSyncError: null,
-					});
-				}
+			if (
+				workspace !== undefined &&
+				event.outcome.kind === "failed" &&
+				event.outcome.failure.reason === "agent" &&
+				event.outcome.failure.detail.startsWith(workspaceSyncFailurePrefix)
+			) {
+				workspaces = new Map(state.workspaces).set(workspace.id, {
+					...workspace,
+					lastSyncError: event.outcome.failure.detail.trim().slice(0, 400),
+				});
 			}
 			return {
 				...next,

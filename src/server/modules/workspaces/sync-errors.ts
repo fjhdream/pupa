@@ -2,13 +2,22 @@ import type { Context } from "hono";
 import type { ApiErrorCode } from "../../../../packages/contract/src/errors.ts";
 import type { EventBody } from "../../../../packages/contract/src/events.ts";
 import type {
+	MemberId,
 	TraceId,
 	WorkspaceId,
 	WorkspaceSyncId,
 } from "../../../../packages/contract/src/ids.ts";
+import type { MachineJob } from "../../../../packages/contract/src/machine-api.ts";
+import {
+	type RoomState,
+	workspaceOfMember,
+} from "../../../../packages/contract/src/room.ts";
 import { currentTraceContext } from "../../../runtime/diagnostics/index.ts";
 import type { Logger } from "../../../runtime/log.ts";
-import { WorkspaceScanLimitError } from "../../../runtime/workspace.ts";
+import {
+	parseSyncDirective,
+	WorkspaceScanLimitError,
+} from "../../../runtime/workspace.ts";
 import { fail } from "../../http.ts";
 import type { WorkspaceRecord } from "./rows.ts";
 import {
@@ -130,6 +139,41 @@ export function formatSyncError(error: unknown): string {
 			.trim()
 			.slice(0, 400) || "工作区同步失败"
 	);
+}
+
+export function didMachineRunSyncWorkspace(
+	job: MachineJob | undefined,
+	reply: string,
+): boolean {
+	const ws = job?.workspace;
+	if (ws === undefined || !ws.pullBeforeRun) return false;
+	const { directive } = parseSyncDirective(reply);
+	const didPublish = directive?.publishOutbox ?? ws.pushAfterRun;
+	const didPush =
+		ws.backing.kind !== "remote-desk" ||
+		(directive?.pushDesk ?? ws.pushAfterRun);
+	return didPublish && didPush;
+}
+
+export function clearWorkspaceSyncErrorOnRunSuccess(
+	state: RoomState,
+	agentId: MemberId,
+	events: readonly EventBody[],
+	synced: boolean,
+): EventBody[] {
+	if (
+		!synced ||
+		!events.some(
+			(e) => e.kind === "run.finished" && e.outcome.kind === "succeeded",
+		)
+	) {
+		return [...events];
+	}
+	const workspace = workspaceOfMember(state, agentId);
+	if (workspace === undefined || workspace.lastSyncError === null) {
+		return [...events];
+	}
+	return [...events, workspaceUpdatedEvent(workspace, { lastSyncError: null })];
 }
 
 export function workspaceUpdatedEvent(

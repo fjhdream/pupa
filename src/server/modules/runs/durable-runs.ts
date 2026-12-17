@@ -94,6 +94,8 @@ import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
 	artifactRowToJobInput,
 	classifyWorkspaceSyncError,
+	clearWorkspaceSyncErrorOnRunSuccess,
+	didMachineRunSyncWorkspace,
 	ensureWorkspaceRecord,
 	formatSyncError,
 	publishOutboxAndPushServerWorkspace,
@@ -432,6 +434,7 @@ export const createDurableRunCoordinator = ({
 			requireUncancelled?: boolean;
 			requireNotReranPending?: boolean;
 			recoveryCard?: boolean;
+			clearWorkspaceSyncError?: boolean;
 		},
 	): Promise<boolean> => {
 		const nowIso = new Date(now()).toISOString();
@@ -454,11 +457,22 @@ export const createDurableRunCoordinator = ({
 				await room.append((state) => {
 					const existing = state.runs.get(settled.id);
 					if (existing?.status.kind === "finished") return [];
-					return finishRun(
+					const events = finishRun(
 						state,
 						{ id: settled.id, agentId: settled.agentId },
 						end,
 						settled.seenContext,
+					);
+					const synced =
+						end.kind === "replied" &&
+						(options?.clearWorkspaceSyncError === true ||
+							(settled.hostKind === "machine" &&
+								didMachineRunSyncWorkspace(settled.job, end.reply)));
+					return clearWorkspaceSyncErrorOnRunSuccess(
+						state,
+						settled.agentId,
+						events,
+						synced,
 					);
 				});
 				return settled;
@@ -869,6 +883,7 @@ export const createDurableRunCoordinator = ({
 					| {
 							workspace: Awaited<ReturnType<typeof ensureWorkspaceRecord>>;
 							executionWs: ExecutionWorkspace;
+							pullBeforeRun: boolean;
 							pushAfterRun: boolean;
 					  }
 					| undefined;
@@ -894,7 +909,12 @@ export const createDurableRunCoordinator = ({
 						} else {
 							ensureExecutionWorkspace(executionWs);
 						}
-						preparedWorkspace = { workspace, executionWs, pushAfterRun };
+						preparedWorkspace = {
+							workspace,
+							executionWs,
+							pullBeforeRun,
+							pushAfterRun,
+						};
 					} catch (error) {
 						workspacePrepError = error;
 					}
@@ -1034,11 +1054,13 @@ export const createDurableRunCoordinator = ({
 					stepPump ??= drainSteps();
 				};
 
+				let serverWorkspaceSynced = false;
 				const invokePromise = (async (): Promise<RunEnd> => {
 					try {
 						if (workspacePrepError !== undefined) throw workspacePrepError;
 						let workspace = preparedWorkspace?.workspace;
 						let executionWs = preparedWorkspace?.executionWs;
+						let didPrePull = preparedWorkspace?.pullBeforeRun ?? false;
 						let pushAfterRun = preparedWorkspace?.pushAfterRun;
 						if (
 							workspace === undefined ||
@@ -1067,6 +1089,7 @@ export const createDurableRunCoordinator = ({
 									executionWs,
 									signal: controller.signal,
 								});
+								didPrePull = true;
 							} else {
 								ensureExecutionWorkspace(executionWs);
 							}
@@ -1177,6 +1200,7 @@ export const createDurableRunCoordinator = ({
 								assertActive: assertRunActive,
 							});
 						}
+						serverWorkspaceSynced = didPrePull && doPublish && doPush;
 						return {
 							kind: "replied",
 							reply,
@@ -1221,7 +1245,12 @@ export const createDurableRunCoordinator = ({
 					end,
 					claimed.leaseEpoch,
 					undefined,
-					end.kind === "aborted" ? undefined : { requireUncancelled: true },
+					end.kind === "aborted"
+						? undefined
+						: {
+								requireUncancelled: true,
+								clearWorkspaceSyncError: serverWorkspaceSynced,
+							},
 				);
 				if (!settledOk && end.kind !== "aborted") {
 					const latest = await store.durableRun(claimed.id);

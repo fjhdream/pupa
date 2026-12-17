@@ -11,6 +11,8 @@ export {
 export type { WorkspacesStore } from "./store.ts";
 export {
 	classifyWorkspaceSyncError,
+	clearWorkspaceSyncErrorOnRunSuccess,
+	didMachineRunSyncWorkspace,
 	formatSyncError,
 	type WorkspaceSyncErrorReason,
 	type WorkspaceSyncFailureRecord,
