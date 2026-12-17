@@ -34,7 +34,6 @@ import { paths } from "../packages/contract/src/web-api.ts";
 import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
-	copyDiagnosticsMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
 import {
@@ -152,16 +151,6 @@ const signInAsAdmin = async (page: Page) => {
 
 const earlierDelivery = (page: Page) =>
 	page.getByRole("navigation", { name: "交付" }).getByText(earlierTitle);
-
-const MenuItemState = z.object({ checked: z.boolean(), enabled: z.boolean() });
-
-const menuItem = async ({ app }: Launched, id: string) =>
-	MenuItemState.parse(
-		await app.evaluate(({ Menu }, id) => {
-			const item = Menu.getApplicationMenu()?.getMenuItemById(id);
-			return item && { checked: item.checked, enabled: item.enabled };
-		}, id),
-	);
 
 const choose = ({ app }: Launched, id: string) =>
 	app.evaluate(({ Menu }, id) => {
@@ -1311,38 +1300,11 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	await machinesDialog.getByRole("button", { name: "完成" }).click();
 	await expect(machinesDialog).toBeHidden();
 
-	await clearClipboard();
 	await openAccountMenu(window);
-	const copyBtn = accountMenu(window).locator('button[data-diag-copy="menu"]');
-	await expect(copyBtn).toBeVisible();
-	await copyBtn.click();
-	await expect(copyBtn).toHaveText("已复制");
+	await expect(
+		accountMenu(window).locator('button[data-diag-copy="menu"]'),
+	).toHaveCount(0);
 	await window.keyboard.press("Escape");
-
-	const accountReport = await readClipboard();
-	expect(accountReport).toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	expect(Buffer.byteLength(accountReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(accountReport)).toEqual([]);
-	expect(accountReport).toContain("[slice:desktop]");
-	expect(accountReport).toContain("shellEnvMode:");
-	expect(accountReport).toContain("pathEntries:");
-
-	await clearClipboard();
-	expect(await menuItem(desktop, copyDiagnosticsMenuId)).toEqual({
-		checked: false,
-		enabled: true,
-	});
-	await choose(desktop, copyDiagnosticsMenuId);
-	await expect
-		.poll(readClipboard)
-		.toContain("=== PUPA DIAGNOSTIC REPORT v1 ===");
-	const menuReport = await readClipboard();
-	expect(Buffer.byteLength(menuReport, "utf8")).toBeLessThanOrEqual(16_384);
-	expect(findLeakedSecrets(menuReport)).toEqual([]);
-	expect(menuReport).toContain("surface: desktop");
-	expect(menuReport).toContain("[slice:desktop PRIMARY]");
-	expect(menuReport).toContain("shellEnvMode:");
-	expect(menuReport).toContain("pathEntries:");
 
 	const snapshotPair = z
 		.object({

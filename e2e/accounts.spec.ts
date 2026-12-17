@@ -63,7 +63,6 @@ test("the account footer is one row, and its menu opens upward", async ({
 	await expect(menu.getByRole("button")).toHaveText([
 		"我的机器",
 		"用户",
-		"复制诊断信息",
 		"修改密码",
 		"退出登录",
 	]);
@@ -392,7 +391,6 @@ test("a person who is not an administrator has no 用户 entry and cannot revoke
 	).toBeVisible();
 	await expect(accountMenu(ben.page).getByRole("button")).toHaveText([
 		"我的机器",
-		"复制诊断信息",
 		"修改密码",
 		"退出登录",
 	]);

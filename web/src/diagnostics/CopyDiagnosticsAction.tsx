@@ -51,8 +51,9 @@ export const CopyDiagnosticsAction = ({
 			? buildHttpFault(clientError, { primarySlice, uiMessageShown })
 			: undefined);
 	if (
-		variant !== "menu" &&
-		(!resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant))
+		variant === "menu"
+			? !showDot && state === "idle" && !resolvedFault
+			: !resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant)
 	) {
 		return null;
 	}

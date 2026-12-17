@@ -84,7 +84,7 @@
 		"e2e/auth.spec.ts": 2,
 		"e2e/context.spec.ts": 17,
 		"e2e/contrast.spec.ts": 1,
-		"e2e/desktop.spec.ts": 39,
+		"e2e/desktop.spec.ts": 38,
 		"e2e/diagnostics-web.spec.ts": 2,
 		"e2e/fake-programs.ts": 6,
 		"e2e/lightbox.spec.ts": 3,

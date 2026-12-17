@@ -755,7 +755,6 @@ const startDesktop = async (
 					remoteFollow?.reconnect();
 				},
 				changeServer: () => void useServer(),
-				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
 				...(updater === undefined
 					? {}
 					: {

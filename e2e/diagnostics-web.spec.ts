@@ -55,8 +55,19 @@ test("silent background failure lights the account menu dot, copies redacted dia
 
 test("denied clipboard falls back to execCommand and then to ManualCopyDialog when both fail", async ({
 	page,
+	request,
 }) => {
-	await page.goto("/");
+	const delivery = await createDelivery(request, "剪贴板降级诊断");
+	await page.route("**/api/deliveries/*/agent-readiness", async (route) => {
+		await route.fulfill({
+			status: 503,
+			contentType: "application/json",
+			body: JSON.stringify({
+				error: { code: "internal", message: "Readiness store unavailable" },
+			}),
+		});
+	});
+	await page.goto(`/d/${delivery.id}`);
 	await page.evaluate(`(() => {
 		navigator.clipboard.writeText = () =>
 			Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
@@ -270,13 +281,29 @@ test("signing out and signing into another account without reload clears previou
 	const bobCopy = accountMenu(alice.page).locator(
 		'button[data-diag-copy="menu"]',
 	);
-	await expect(bobCopy).not.toHaveAttribute("data-silent-alert", "true");
+	await expect(bobCopy).toHaveCount(0);
+
+	await alice.page.route(
+		`**/api/deliveries/${deliveryB.id}/agent-readiness`,
+		async (route) => {
+			await route.fulfill({
+				status: 503,
+				contentType: "application/json",
+				body: JSON.stringify({
+					error: { code: "internal", message: "Bob readiness fault" },
+				}),
+			});
+		},
+	);
+	await alice.page.goto(`/d/${deliveryB.id}`);
+	await openAccountMenu(alice.page);
+	await expect(bobCopy).toHaveAttribute("data-silent-alert", "true");
 	await bobCopy.click();
 	await expect(bobCopy).toHaveText("已复制");
 
 	const copied = await readClipboard(alice.page);
 	assertValidReport(copied);
-	expect(copied).toContain("code=manual_snapshot");
+	expect(copied).toContain("Bob readiness fault");
 	expect(copied).not.toContain(silentTrace);
 	expect(copied).not.toContain(deliveryA.id);
 	expect(copied).not.toContain("Alice readiness fault");
