@@ -73,7 +73,7 @@ const openMemberPanel = async (page: Page) => {
 
 const agentMemberRow = (panel: Locator, handle: string) =>
 	panel
-		.getByRole("list", { name: "Agent" })
+		.getByRole("list", { name: "成员" })
 		.getByRole("listitem")
 		.filter({ hasText: `@${handle}` });
 

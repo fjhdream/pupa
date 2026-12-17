@@ -233,9 +233,6 @@ const MemberRoster = ({
 	selfId,
 	inviteNote,
 }: MemberRosterProps) => {
-	const people = state.members.filter((member) => member.kind === "human");
-	const agents = state.members.filter((member) => member.kind === "agent");
-
 	function renderMember(member: Member) {
 		const agent = member.kind === "agent" ? member.agent : undefined;
 		const block = agent && blocked.get(member.id);
@@ -264,7 +261,10 @@ const MemberRoster = ({
 						</>
 					)}
 				</div>
-				<span className="member-row-handle">@{member.handle}</span>
+				<span className="member-row-handle">
+					<span>@{member.handle}</span>
+					<span>{agent ? "Agent" : "真人"}</span>
+				</span>
 				{agent && (
 					<div className="member-row-detail">
 						<span className="member-row-fact">
@@ -298,23 +298,10 @@ const MemberRoster = ({
 
 	return (
 		<>
-			<h2 className="member-group-title">
-				真人 <span>{people.length}</span>
-			</h2>
 			{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
-			<ul className="member-group" aria-label="真人">
-				{people.map(renderMember)}
+			<ul className="member-list" aria-label="成员">
+				{state.members.map(renderMember)}
 			</ul>
-			<h2 className="member-group-title">
-				Agent <span>{agents.length}</span>
-			</h2>
-			{agents.length === 0 ? (
-				<p className="member-group-empty">还没有 Agent。</p>
-			) : (
-				<ul className="member-group" aria-label="Agent">
-					{agents.map(renderMember)}
-				</ul>
-			)}
 		</>
 	);
 };

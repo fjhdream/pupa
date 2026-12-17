@@ -200,7 +200,7 @@ test("F4 workspace sync failure shows inline copy diagnostics with workspaces pr
 	}
 
 	const agentRow = membersDialog
-		.getByRole("list", { name: "Agent" })
+		.getByRole("list", { name: "成员" })
 		.getByRole("listitem")
 		.filter({ hasText: "@claude" });
 	await agentRow.getByRole("button", { name: "推送" }).click();

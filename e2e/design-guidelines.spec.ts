@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { e2e } from "./contract.ts";
 import { test } from "./people.ts";
 import { addAgent, composer, createDelivery, send, timeline } from "./room.ts";
 
@@ -85,21 +86,20 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 }) => {
 	const delivery = await createDelivery(request, "成员名册");
 	const handle = "w".repeat(32);
-	await addAgent(request, delivery.id, {
-		handle,
-		displayName: "校对".repeat(30),
-	});
+	const displayName = "校对".repeat(30);
+	await addAgent(request, delivery.id, { handle, displayName });
 	await page.setViewportSize(phone);
 	await page.goto(`/d/${delivery.id}`);
 	const trigger = page.getByRole("button", { name: "成员（2）" });
 	await trigger.press("Enter");
 	const roster = page.getByRole("dialog", { name: "成员", exact: true });
 	await fits(roster);
-	await expect(roster.getByRole("heading")).toHaveText([
-		/真人\s*1/,
-		/Agent\s*1/,
-	]);
-	const agent = roster.getByRole("list", { name: "Agent" });
+	await expect(roster.getByRole("heading")).toHaveCount(0);
+	await expect(roster.getByRole("list")).toHaveCount(1);
+	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
+	await expect(rows).toContainText([e2e.ana.displayName, displayName]);
+	await expect(rows).toContainText(["真人", "Agent"]);
+	const agent = rows.nth(1);
 	await expect(agent.getByText(`@${handle}`, { exact: true })).toBeVisible();
 	for (const name of ["自动同步", "手动同步", "拉取", "推送"]) {
 		await touchTarget(agent.getByRole("button", { name }));

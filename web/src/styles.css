@@ -2833,31 +2833,8 @@ textarea.input {
 	-webkit-app-region: no-drag;
 }
 
-.member-group-title {
-	display: flex;
-	align-items: center;
-	gap: 7px;
-	margin: 6px 8px 4px;
-	color: var(--text-muted);
-	font-size: 13px;
-	font-weight: 600;
-}
-
-.member-group-title span {
-	color: var(--text-faint);
-	font-size: 12px;
-	font-weight: 400;
-}
-
-.member-group-title::after {
-	content: "";
-	flex: 1;
-	height: 1px;
-	background: var(--border);
-}
-
-.member-group {
-	margin: 0 0 14px;
+.member-list {
+	margin: 0;
 	padding: 0;
 	list-style: none;
 }
@@ -2870,12 +2847,6 @@ textarea.input {
 	color: var(--warning);
 	font-size: 12px;
 	line-height: 1.6;
-}
-
-.member-group-empty {
-	margin: 2px 8px 8px;
-	color: var(--text-faint);
-	font-size: 13px;
 }
 
 .member-row {
@@ -2911,6 +2882,12 @@ textarea.input {
 .member-row-name .badge-owner {
 	background: var(--hover);
 	color: var(--text-muted);
+}
+
+.member-row-handle {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 6px;
 }
 
 .member-row-handle,

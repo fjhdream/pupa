@@ -122,6 +122,11 @@ test("only the owner invites people, and only an administrator places agents on 
 
 	await page.getByRole("button", { name: "成员（3）" }).click();
 	const panel = page.getByRole("dialog", { name: "成员" });
+	await expect(panel.getByRole("listitem")).toContainText([
+		e2e.ana.displayName,
+		"Claude",
+		"Ben Okafor",
+	]);
 	const row = (name: string) =>
 		panel.getByRole("listitem").filter({ hasText: name });
 	await expect(row(e2e.ana.displayName)).toContainText("所有者");
