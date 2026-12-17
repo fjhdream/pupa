@@ -67,7 +67,7 @@ export function checkGuidance(state: RoomState): string[] {
 	}
 	if (state.checks.size < checkLimits.perRoom) {
 		lines.push(
-			`Before doing the work, say what finishing it means: end your reply with one \`\`\`pupa-check fence containing JSON {"checks":[{"title":"...","command":"..."}]}, at most ${checkLimits.perReply}. Each check is one thing a command decides, so give the command you would run and a title the person can agree with. Only a person in this room agrees to a check, and proposing one runs nothing.`,
+			`Before doing the work, say what finishing it means: put one \`\`\`pupa-check fence in your reply, as close to the end as you can, containing JSON {"checks":[{"title":"...","command":"..."}]}, at most ${checkLimits.perReply}. Each check is one thing a command decides, so give the command you would run and a title the person can agree with. Only a person in this room agrees to a check, and proposing one runs nothing.`,
 		);
 	}
 	return lines;

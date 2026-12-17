@@ -22,9 +22,31 @@ test("a terminal fence proposes its checks and leaves the reply clean", () => {
 	);
 });
 
-test("a fence that is not last, is unclosed, or is malformed proposes nothing", () => {
+test("一条收尾的话不会让提议作废，提议之外的字都还在", () => {
+	const proposal = readCheckProposal(`${fence(two)}\n\n还有一句话。`);
+
+	assert.equal(proposal.checks.length, 2);
+	assert.equal(proposal.body, "做完了。\n\n还有一句话。");
+});
+
+test("读最后一条围栏，前面那条是它改主意之前写的", () => {
+	const later = JSON.stringify({
+		checks: [{ title: "后来这条", command: "true" }],
+	});
+
+	const proposal = readCheckProposal(
+		`${fence(two)}\n\n再想了想。\n\n${fence(later)}`,
+	);
+
+	assert.deepEqual(
+		proposal.checks.map((check) => check.title),
+		["后来这条"],
+	);
+	assert.equal(proposal.body.includes("再想了想。"), true);
+});
+
+test("a fence that is unclosed or malformed proposes nothing", () => {
 	for (const reply of [
-		`${fence(two)}\n\n还有一句话。`,
 		["```pupa-check", two].join("\n"),
 		fence("{ not json"),
 		fence(JSON.stringify({ checks: [] })),

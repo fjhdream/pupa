@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readTerminalFence } from "./fence.ts";
+import { readLastFence } from "./fence.ts";
 import { CheckId } from "./ids.ts";
 
 // A check is one machine-decidable statement of what finishing this delivery
@@ -89,7 +89,7 @@ export function isCheckPayload(json: string): boolean {
 // The checks a reply proposes. An agent proposes; only a human freezes one,
 // so a proposal changes nothing on its own.
 export function readCheckProposal(reply: string): CheckProposal {
-	const fence = readTerminalFence(reply, "pupa-check");
+	const fence = readLastFence(reply, "pupa-check");
 	if (fence === undefined) return { body: reply, checks: [] };
 	const checks = draftsIn(fence.json);
 	return checks === undefined
