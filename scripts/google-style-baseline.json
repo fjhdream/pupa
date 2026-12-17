@@ -453,7 +453,7 @@
 		"web/src/features/rooms/Composer.tsx": 19,
 		"web/src/features/rooms/ContextCard.tsx": 11,
 		"web/src/features/rooms/InviteDialog.tsx": 5,
-		"web/src/features/rooms/MemberPanel.tsx": 16,
+		"web/src/features/rooms/MemberPanel.tsx": 11,
 		"web/src/features/rooms/MessageBody.tsx": 1,
 		"web/src/features/rooms/NewDeliveryDialog.tsx": 2,
 		"web/src/features/rooms/RoomView.tsx": 5,
