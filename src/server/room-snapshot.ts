@@ -196,6 +196,7 @@ const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =
 		memberId: MemberId,
 		remoteRevision: z.number().int().nonnegative(),
 		lastSyncedAt: z.string().nullable(),
+		lastSyncError: z.string().nullable().default(null),
 	});
 
 const DeliveryEditionRecordSnapshot: z.ZodType<DeliveryEditionRecord> =

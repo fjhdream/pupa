@@ -203,6 +203,7 @@ test("F4 workspace sync failure shows inline copy diagnostics with workspaces pr
 		.getByRole("list", { name: "成员" })
 		.getByRole("listitem")
 		.filter({ hasText: "@claude" });
+	await agentRow.getByRole("button", { name: /^工作区与同步/ }).click();
 	await agentRow.getByRole("button", { name: "推送" }).click();
 
 	const feedback = agentRow.locator('.workspace-feedback[data-tone="error"]');

@@ -438,6 +438,7 @@ export const EventBody = z.discriminatedUnion("kind", [
 		syncMode: SyncMode,
 		remoteRevision: z.number().int().nonnegative().optional(),
 		lastSyncedAt: z.iso.datetime().nullable().optional(),
+		lastSyncError: z.string().trim().max(400).nullable().optional(),
 	}),
 	z.object({
 		kind: z.literal("delivery.review_requested"),

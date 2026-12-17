@@ -1031,6 +1031,7 @@ export const publishOutboxAndPushServerWorkspace = async ({
 							syncMode: committed.workspace.syncMode,
 							remoteRevision: committed.workspace.remoteRevision,
 							lastSyncedAt: committed.workspace.lastSyncedAt,
+							lastSyncError: null,
 						},
 					]);
 					return committed.workspace;

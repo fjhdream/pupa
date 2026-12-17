@@ -12,6 +12,7 @@ export const artifactNameHeader = "x-pupa-artifact-name";
 export const artifactRunHeader = "x-pupa-run-id";
 export const artifactWorkspaceHeader = "x-pupa-workspace-id";
 export const artifactSummaryHeader = "x-pupa-artifact-summary";
+export const workspaceSyncFailurePrefix = "工作区同步失败：";
 
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 export type Sha256 = z.infer<typeof Sha256>;

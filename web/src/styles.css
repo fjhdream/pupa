@@ -205,6 +205,10 @@ select {
 	.pulse {
 		animation: none;
 	}
+
+	.workspace-toggle .icon {
+		transition: none;
+	}
 }
 
 .button {
@@ -2904,9 +2908,14 @@ textarea.input {
 	overflow-wrap: anywhere;
 }
 
+.member-row-agent {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
 .member-row-name {
 	display: flex;
 	align-items: center;
+	min-width: 0;
 	color: var(--text);
 	font-size: 14px;
 	font-weight: 600;
@@ -2932,13 +2941,39 @@ textarea.input {
 	stroke-width: 1.85;
 }
 
-.member-row-name .badge {
+.member-row-name .badge,
+.member-row-badges {
 	margin-left: auto;
+}
+
+.member-row-badges {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	padding-left: 6px;
+}
+
+.member-row-badges .badge {
+	margin-left: 0;
 }
 
 .member-row-name .badge-owner {
 	background: var(--hover);
 	color: var(--text-muted);
+}
+
+.badge-sync-error {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.member-alert-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--danger);
 }
 
 .member-row-handle,
@@ -3007,6 +3042,63 @@ textarea.input {
 .member-row-fact .icon {
 	width: 14px;
 	height: 14px;
+}
+
+.member-row-workspace {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	color: var(--text-muted);
+}
+
+.member-row-workspace .icon {
+	flex: none;
+	width: 14px;
+	height: 14px;
+}
+
+.member-row-workspace span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.member-row-sync-mode {
+	color: var(--text-muted);
+}
+
+.workspace-toggle {
+	grid-column: 3;
+	grid-row: 1 / span 2;
+	align-self: center;
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--text-faint);
+	cursor: pointer;
+}
+
+.workspace-toggle:hover {
+	background: var(--hover);
+	color: var(--text);
+}
+
+.workspace-toggle .icon {
+	width: 14px;
+	height: 14px;
+	transform: rotate(90deg);
+	transition: transform var(--duration-fast) ease;
+}
+
+.workspace-toggle:where([aria-expanded="true"]) .icon {
+	transform: rotate(-90deg);
 }
 
 .auth {
@@ -4415,77 +4507,121 @@ fieldset.field > legend {
 }
 
 .agent-workspace {
+	grid-column: 2 / -1;
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	margin-top: 8px;
+	padding: 8px 0 2px;
+	border-top: 1px solid var(--border);
 }
 
-.agent-workspace .member-row-fact {
+.agent-workspace[data-state="error"] {
+	border-top-color: var(--danger);
+}
+
+.agent-workspace-info {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 6px;
+	min-width: 0;
+	color: var(--text-muted);
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.workspace-backing-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	color: var(--text-muted);
 	font-weight: 500;
 }
 
-.workspace-rev {
+.workspace-backing-badge .icon {
 	flex: none;
-	padding: 0 5px;
-	border-radius: 4px;
-	background: var(--surface-sunken);
+	width: 13px;
+	height: 13px;
+}
+
+.workspace-backing-badge span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.workspace-meta-sep {
 	color: var(--text-faint);
-	font-family: var(--font-mono);
-	font-size: 11px;
-	line-height: 17px;
+}
+
+.workspace-mode-label {
+	color: var(--text-muted);
+}
+
+.workspace-synced-at {
+	color: var(--text-faint);
 }
 
 .agent-workspace-controls {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 }
 
-.workspace-mode-toggle {
+.workspace-action-btn {
 	display: inline-flex;
-	margin: 0;
-	padding: 1px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius-sm);
-	background: var(--surface-sunken);
-}
-
-.workspace-mode-btn,
-.workspace-sync-btn {
-	display: inline-grid;
-	place-items: center;
-	width: 32px;
-	height: 32px;
-	padding: 0;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 28px;
+	padding: 0 9px;
 	border: 1px solid var(--control-border);
 	border-radius: var(--radius-sm);
 	background: var(--surface);
-	color: var(--text-muted);
+	color: var(--text);
+	font: 500 12px / 1 var(--font-sans);
 	cursor: pointer;
 }
 
-.workspace-mode-btn {
-	width: 46px;
-	border-color: transparent;
-	border-radius: 4px;
+.workspace-action-btn .icon {
+	flex: none;
+	width: 14px;
+	height: 14px;
+}
+
+.workspace-action-btn:hover:not(:disabled, [aria-disabled="true"]) {
+	background: var(--hover);
+}
+
+.workspace-action-btn:is(:disabled, [aria-disabled="true"]) {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.workspace-mode-link {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 28px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: var(--radius-sm);
 	background: transparent;
+	color: var(--text-muted);
+	font: 400 12px / 1 var(--font-sans);
+	cursor: pointer;
 }
 
-.workspace-mode-btn[aria-pressed="true"] {
-	border-color: var(--control-border);
-	background: var(--surface-raised);
-	color: var(--text);
-	font-weight: 600;
-}
-
-.agent-workspace-controls
-	button[aria-disabled="false"]:hover:not([aria-pressed="true"]) {
+.workspace-mode-link:hover:not(:disabled, [aria-disabled="true"]) {
 	background: var(--hover);
 	color: var(--text);
 }
 
-.agent-workspace-controls button[aria-disabled="true"] {
+.workspace-mode-link:is(:disabled, [aria-disabled="true"]) {
 	opacity: 0.55;
 	cursor: not-allowed;
 }
@@ -4493,7 +4629,7 @@ fieldset.field > legend {
 .workspace-feedback {
 	margin: 0;
 	color: var(--success);
-	font-size: 11.5px;
+	font-size: 12px;
 	line-height: 1.45;
 }
 
@@ -4577,6 +4713,18 @@ fieldset.field > legend {
 
 .diag-copy-btn[data-state="copied"] {
 	color: var(--success);
+}
+
+.workspace-feedback .diag-copy-btn {
+	min-height: 28px;
+	padding: 0 9px;
+	border-color: var(--border-strong);
+	color: var(--text-muted);
+	font-size: 12px;
+}
+
+.workspace-feedback .diag-copy-btn:hover {
+	color: var(--text);
 }
 
 .workspace-feedback:has(.diag-copy-btn),
@@ -4740,10 +4888,22 @@ fieldset.field > legend {
 
 	.msg-file-open,
 	.msg-file-btn,
-	.workspace-mode-btn,
-	.workspace-sync-btn {
+	.workspace-toggle {
 		min-width: var(--touch-target);
 		min-height: var(--touch-target);
+	}
+
+	.agent-workspace {
+		grid-column: 1 / -1;
+		margin-left: 0;
+	}
+
+	.workspace-action-btn,
+	.workspace-mode-link,
+	.workspace-feedback .diag-copy-btn {
+		min-width: var(--touch-target);
+		min-height: var(--touch-target);
+		padding-inline: 12px;
 	}
 
 	:is(

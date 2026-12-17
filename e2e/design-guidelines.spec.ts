@@ -133,13 +133,23 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 	await expect(agent.getByRole("img")).toBeVisible();
 	await expect(agent).not.toContainText("Agent");
 	await expect(agent.getByText(`@${handle}`, { exact: true })).toBeVisible();
-	for (const name of ["自动同步", "手动同步", "拉取", "推送"]) {
+	await expect(agent.getByRole("button", { name: "推送" })).toHaveCount(0);
+	const toggle = agent.getByRole("button", { name: /^工作区与同步/ });
+	await touchTarget(toggle);
+	await toggle.press("Enter");
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	await fits(roster);
+	for (const name of ["拉取", "推送", "改为手动"]) {
 		await touchTarget(agent.getByRole("button", { name }));
 	}
-	const manual = agent.getByRole("button", { name: "手动同步" });
-	await manual.press("Enter");
-	await expect(manual).toHaveAttribute("aria-pressed", "true");
-	await expect(manual).toBeFocused();
+	const toManual = agent.getByRole("button", { name: "改为手动" });
+	await toManual.press("Enter");
+	const toAuto = agent.getByRole("button", { name: "恢复自动" });
+	await expect(toAuto).toBeVisible();
+	await expect(toAuto).toBeFocused();
+	await toAuto.press("Enter");
+	await expect(toggle).toHaveAttribute("aria-expanded", "false");
+	await expect(toggle).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(roster).toBeHidden();
 	await expect(trigger).toBeFocused();
