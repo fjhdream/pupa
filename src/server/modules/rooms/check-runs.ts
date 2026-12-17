@@ -16,7 +16,8 @@ import type {
 // agent wrote it.
 export function agreedChecks(state: RoomState): RoomCheck[] {
 	return [...state.checks.values()].filter(
-		(check) => check.decision?.agreed === true,
+		(check) =>
+			check.decision?.agreed === true && check.decision.authorizesRun === true,
 	);
 }
 

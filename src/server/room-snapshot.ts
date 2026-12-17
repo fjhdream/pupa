@@ -181,7 +181,12 @@ const RoomCheckSnapshot: z.ZodType<RoomCheck> = ProposedCheck.extend({
 	proposedBy: MemberId,
 	proposedAt: z.string(),
 	decision: z
-		.object({ by: MemberId, at: z.string(), agreed: z.boolean() })
+		.object({
+			by: MemberId,
+			at: z.string(),
+			agreed: z.boolean(),
+			authorizesRun: z.boolean().optional(),
+		})
 		.optional(),
 	lastRun: CheckOutcome.extend({ runId: RunId, at: z.string() }).optional(),
 });

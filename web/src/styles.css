@@ -4677,6 +4677,12 @@ fieldset.field > legend {
 	font-size: 12px;
 }
 
+.check-note {
+	margin: 4px 0 0;
+	color: var(--text-faint);
+	font-size: 12px;
+}
+
 .check-result {
 	margin-top: 6px;
 	color: var(--text-muted);

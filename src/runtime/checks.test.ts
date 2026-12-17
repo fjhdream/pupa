@@ -51,6 +51,23 @@ test("a command that outlives its timeout is failed, not left running", async ()
 	assert.match(outcome.excerpt, /秒/);
 });
 
+test("stopping a check stops what the command started", async () => {
+	const rootPath = workspace();
+
+	const started = Date.now();
+	const outcome = await runCheckCommand({
+		command: "sleep 30 & echo started; wait",
+		rootPath,
+		timeoutMs: 200,
+	});
+
+	assert.equal(outcome.status, "failed");
+	assert.ok(
+		Date.now() - started < 5_000,
+		"the check waited for a process the command left running",
+	);
+});
+
 test("a cancelled run cancels the check it was running", async () => {
 	const rootPath = workspace();
 	const controller = new AbortController();

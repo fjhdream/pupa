@@ -54,7 +54,11 @@ export function CheckProposalRow({
 	async function decide(checkId: CheckId, agreed: boolean) {
 		setPending(checkId);
 		setFailure(null);
-		const result = await api.decideCheck(deliveryId, checkId, { agreed });
+		// Agreeing here authorizes the run: this page says what that means.
+		const result = await api.decideCheck(deliveryId, checkId, {
+			agreed,
+			authorizesRun: agreed,
+		});
 		setPending(null);
 		if (!result.ok) setFailure(result.error);
 	}
@@ -79,31 +83,54 @@ export function CheckProposalRow({
 							<p className="check-title">{check.title}</p>
 							<p className="check-command">{check.command}</p>
 							{decision === undefined ? (
-								<div className="check-actions">
-									<button
-										type="button"
-										className="button button-small"
-										aria-label={`采用验收标准：${check.title}`}
-										disabled={pending === check.id}
-										onClick={() => void decide(check.id, true)}
-									>
-										采用
-									</button>
-									<button
-										type="button"
-										className="button button-small"
-										aria-label={`不采用验收标准：${check.title}`}
-										disabled={pending === check.id}
-										onClick={() => void decide(check.id, false)}
-									>
-										不采用
-									</button>
-								</div>
+								<>
+									<p className="check-note">
+										采用后每轮都在服务器上跑这条命令。
+									</p>
+									<p className="check-note">失败不挡交付，只多给一次修复。</p>
+									<div className="check-actions">
+										<button
+											type="button"
+											className="button button-small"
+											aria-label={`采用验收标准：${check.title}`}
+											data-check-id={check.id}
+											disabled={pending === check.id}
+											onClick={() => void decide(check.id, true)}
+										>
+											采用
+										</button>
+										<button
+											type="button"
+											className="button button-small"
+											aria-label={`不采用验收标准：${check.title}`}
+											disabled={pending === check.id}
+											onClick={() => void decide(check.id, false)}
+										>
+											不采用
+										</button>
+									</div>
+								</>
 							) : (
-								<p className="check-state">
-									{decision.agreed ? "已采用" : "未采用"} · 由{" "}
-									<bdi>{decider}</bdi> 决定
-								</p>
+								<>
+									<p className="check-state">
+										{decision.agreed ? "已采用" : "未采用"} · 由{" "}
+										<bdi>{decider}</bdi> 决定
+									</p>
+									{decision.agreed && decision.authorizesRun !== true ? (
+										<div className="check-actions">
+											<p className="check-note">这条还不会自动运行。</p>
+											<button
+												type="button"
+												className="button button-small"
+												aria-label={`允许在服务器上运行：${check.title}`}
+												disabled={pending === check.id}
+												onClick={() => void decide(check.id, true)}
+											>
+												允许运行
+											</button>
+										</div>
+									) : null}
+								</>
 							)}
 							<CheckResult check={check} />
 						</li>

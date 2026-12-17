@@ -4,6 +4,7 @@ import {
 	checkRunLimits,
 } from "../../packages/contract/src/checks.ts";
 import type { CheckId } from "../../packages/contract/src/ids.ts";
+import type { RunPermissions } from "../../packages/contract/src/permissions.ts";
 import { envWithSafePath, withoutNodeStartup } from "./runners/command.ts";
 import {
 	agentEnvironment,
@@ -53,6 +54,15 @@ export function clipOutput(
 	const half = Math.floor((limit - 1) / 2);
 	const dropped = text.length - half * 2;
 	return `${text.slice(0, half)}\n… 省略 ${dropped} 个字符 …\n${text.slice(-half)}`;
+}
+
+// Only the Claude Code permissions name environment variables an agent may
+// read. Another runner's checks see the command variables and nothing else.
+export function allowedEnvOf(
+	permissions: RunPermissions | undefined,
+): readonly string[] {
+	if (permissions === undefined) return [];
+	return "allowEnv" in permissions ? permissions.allowEnv : [];
 }
 
 export interface AgreedCheck {
@@ -155,6 +165,11 @@ export async function runCheckCommand({
 				cwd: rootPath,
 				env: checkEnvironment(env, { rootPath, scratchDir, allowEnv }),
 				stdio: ["ignore", "pipe", "pipe"],
+				// Its own process group, so stopping the check stops what the
+				// command started. A command's child holds the output pipe open,
+				// and signalling the shell alone would leave the check waiting
+				// for it, past every budget.
+				detached: true,
 			});
 		} catch (error) {
 			resolve(finish(null, String(error), "命令没能启动。"));
@@ -169,10 +184,22 @@ export async function runCheckCommand({
 		child.stderr?.on("data", keep);
 		let note: string | undefined;
 		let killer: NodeJS.Timeout | undefined;
+		function signalGroup(signal: NodeJS.Signals) {
+			const pid = child.pid;
+			try {
+				if (pid === undefined) {
+					child.kill(signal);
+				} else {
+					process.kill(-pid, signal);
+				}
+			} catch {
+				// Gone already, or never started.
+			}
+		}
 		function stop(why: string) {
 			note ??= why;
-			child.kill("SIGTERM");
-			killer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+			signalGroup("SIGTERM");
+			killer = setTimeout(() => signalGroup("SIGKILL"), 2_000);
 			killer.unref?.();
 		}
 		const timer = setTimeout(

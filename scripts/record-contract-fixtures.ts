@@ -665,7 +665,7 @@ try {
 	assert.ok(proposal?.kind === "check.proposed");
 	const checkId = proposal.checks[0]?.id;
 	assert.ok(checkId);
-	const decision = { agreed: true };
+	const decision = { agreed: true, authorizesRun: true };
 	await recorded(
 		"decideCheck",
 		ana.post(paths.decideCheck(delivery.id, checkId), decision),

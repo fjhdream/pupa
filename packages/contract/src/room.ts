@@ -82,7 +82,12 @@ export type RoomArtifactRecord = RoomArtifact & {
 export type RoomCheck = ProposedCheck & {
 	proposedBy: MemberId;
 	proposedAt: string;
-	decision?: { by: MemberId; at: string; agreed: boolean };
+	decision?: {
+		by: MemberId;
+		at: string;
+		agreed: boolean;
+		authorizesRun?: boolean;
+	};
 	// The last time the room ran this check, absent until it ran once.
 	lastRun?: CheckOutcome & { runId: RunId; at: string };
 };
@@ -472,7 +477,14 @@ export const reduceRoom = (
 				...next,
 				checks: new Map(state.checks).set(event.checkId, {
 					...check,
-					decision: { by: event.by, at, agreed: event.agreed },
+					decision: {
+						by: event.by,
+						at,
+						agreed: event.agreed,
+						...(event.authorizesRun === undefined
+							? {}
+							: { authorizesRun: event.authorizesRun }),
+					},
 				}),
 			};
 		}

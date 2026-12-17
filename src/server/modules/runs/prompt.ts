@@ -231,19 +231,20 @@ function checkGuidance(state: RoomState): string[] {
 	const agreed = [...state.checks.values()].filter(
 		(check) => check.decision?.agreed === true,
 	);
+	const run = agreed.filter((check) => check.decision?.authorizesRun === true);
 	const lines: string[] = [];
 	if (agreed.length > 0) {
 		lines.push(
 			[
-				`This delivery is judged by ${agreed.length} check(s) a person has agreed to. Pupa runs each command in your workspace after your turn and shows the result in the room, so claiming a check passed does not make it pass.`,
+				`This delivery is judged by ${agreed.length} check(s) a person has agreed to. Pupa runs ${run.length} of them in your workspace after your turn and shows the result in the room, so claiming a check passed does not make it pass. A check Pupa does not run is still the bar; verify it yourself and say how.`,
 				...agreed.map(
 					(check) =>
-						`- ${check.title} (${check.command})${lastRunLabel(check)}`,
+						`- ${check.title} (${check.command})${check.decision?.authorizesRun === true ? lastRunLabel(check) : " — the room shows this one, Pupa does not run it"}`,
 				),
 			].join("\n"),
 		);
 	}
-	const failing = agreed.filter((check) => check.lastRun?.status === "failed");
+	const failing = run.filter((check) => check.lastRun?.status === "failed");
 	if (failing.length > 0) {
 		lines.push(
 			[

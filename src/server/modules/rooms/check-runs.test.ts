@@ -14,7 +14,7 @@ import {
 	reduceRoom,
 } from "../../../../packages/contract/src/room.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
-import { checkRunEvents } from "./check-runs.ts";
+import { agreedChecks, checkRunEvents } from "./check-runs.ts";
 import { decideCheck } from "./checks.ts";
 import { addAgent, foundDelivery, postMessage } from "./decisions.ts";
 
@@ -86,7 +86,11 @@ const failed: CheckOutcome = {
 
 // A room where Ana agreed to one check and the agent has just replied, with
 // the reply's run still open so the check outcome can land on it.
-function roomWithAgreedCheck({ repair = false, agreed = true } = {}) {
+function roomWithAgreedCheck({
+	repair = false,
+	agreed = true,
+	authorizesRun = true,
+} = {}) {
 	const joined = joinAgent(room, "claude");
 	const proposed = apply(joined.state, [
 		{
@@ -102,7 +106,7 @@ function roomWithAgreedCheck({ repair = false, agreed = true } = {}) {
 		},
 	]);
 	const checkId = [...proposed.checks.keys()][0] as CheckId;
-	const decided = decideCheck(proposed, ana, checkId, agreed);
+	const decided = decideCheck(proposed, ana, checkId, agreed, authorizesRun);
 	assert.ok(decided.ok);
 	const withDecision = apply(proposed, decided.events);
 	const posted = postMessage(withDecision, ana, "@claude 跑一遍");
@@ -192,6 +196,13 @@ test("a repair run that fails the same check buys no second repair", () => {
 		events.map((event) => event.kind),
 		["check.ran"],
 	);
+});
+
+test("a check agreed without authorizing the run is shown, not run", () => {
+	const { state, checkId } = roomWithAgreedCheck({ authorizesRun: false });
+
+	assert.equal(state.checks.get(checkId)?.decision?.agreed, true);
+	assert.deepEqual(agreedChecks(state), []);
 });
 
 test("a check the room did not agree to is not run and not recorded", () => {

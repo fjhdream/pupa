@@ -415,6 +415,10 @@ export const EventBody = z.discriminatedUnion("kind", [
 		checkId: CheckId,
 		by: MemberId,
 		agreed: z.boolean(),
+		// Since contract 3.4.0. The person agreed on a page that says Pupa
+		// runs this command on the server after every turn. A check agreed
+		// without it stays a criterion the room shows and never runs.
+		authorizesRun: z.boolean().optional(),
 	}),
 	z.object({
 		// Since contract 3.3.0. What happened when the room ran one agreed
