@@ -48,6 +48,7 @@ import {
 } from "./permissions.ts";
 import { antigravityNotInstalled } from "./programs.ts";
 import { pathOf, route } from "./route.ts";
+import { noNul } from "./text.ts";
 import {
 	AntigravityThinking,
 	ClaudeThinking,
@@ -76,7 +77,7 @@ export const Email = z
 	.brand<"Email">();
 export type Email = z.infer<typeof Email>;
 
-export const DisplayName = z.string().trim().min(1).max(60);
+export const DisplayName = noNul(z.string().trim().min(1).max(60));
 export const NewPassword = z.string().min(8).max(200);
 
 export const InviteToken = z
@@ -155,8 +156,8 @@ export const Delivery = z.object({
 export type Delivery = z.infer<typeof Delivery>;
 
 export const CreateDeliveryRequest = z.object({
-	title: z.string().overwrite(blankAsEmpty).min(1).max(120),
-	brief: z.string().trim().max(4000).default(""),
+	title: noNul(z.string().overwrite(blankAsEmpty).min(1).max(120)),
+	brief: noNul(z.string().trim().max(4000).default("")),
 });
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;
 
@@ -456,7 +457,7 @@ export type WorkspaceSyncResponse = z.infer<typeof WorkspaceSyncResponse>;
 
 export const CreateImageUploadRequest = z
 	.object({
-		name: z.string().min(1).max(200),
+		name: noNul(z.string().min(1).max(200)),
 		mediaType: AttachmentMediaType,
 		bytes: z.number().int().positive().max(attachmentLimits.maxBytes),
 	})
@@ -637,7 +638,7 @@ export type Machine = z.infer<typeof Machine>;
 export const MachineList = z.object({ machines: z.array(Machine) });
 
 export const CreateMachineRequest = z.object({
-	name: z.string().trim().min(1).max(60),
+	name: noNul(z.string().trim().min(1).max(60)),
 });
 export type CreateMachineRequest = z.infer<typeof CreateMachineRequest>;
 

@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../packages/contract/src/errors.ts";
+import { newId } from "../../packages/contract/src/ids.ts";
 import {
+	CreatedMachine,
 	DeliveryList,
 	MachineList,
 	OrgList,
 	paths,
 	UserList,
 } from "../../packages/contract/src/web-api.ts";
-import { defaultOrgId } from "./store.ts";
+import { type DeliveryRecord, defaultOrgId } from "./store.ts";
+import { openPostgresStore } from "./store-postgres.ts";
+import { InvalidStoredTextError } from "./stored-text.ts";
+import { createTestDatabase } from "./test-postgres.ts";
 import { invite, json, password, setUpAdmin, startPupa } from "./testing.ts";
 
 const nul = "a\u0000b";
@@ -86,4 +91,37 @@ test("a NUL in a title, name, or brief is rejected and nothing is stored", async
 			bytes: 8,
 		}),
 	);
+
+	const machine = await client.post(paths.machines, { name: "Desk" });
+	assert.equal(machine.status, 201);
+	const desk = CreatedMachine.parse(await json(machine)).machine;
+	await rejected(
+		await client.post(paths.machineTailscaleBinding(desk.id), {
+			mode: "manual",
+			stableId: nul,
+		}),
+	);
+});
+
+test("the store rejects a NUL title before PostgreSQL stores it", async () => {
+	const store = await openPostgresStore(await createTestDatabase());
+	const id = newId.delivery();
+	const delivery: DeliveryRecord = {
+		id,
+		title: nul,
+		brief: "",
+		ownerId: newId.member(),
+		createdAt: new Date().toISOString(),
+		orgId: defaultOrgId,
+	};
+	try {
+		await assert.rejects(store.insertDelivery(delivery), (error: unknown) => {
+			assert.ok(error instanceof InvalidStoredTextError);
+			assert.match(error.message, /NUL/);
+			return true;
+		});
+		assert.equal(await store.delivery(id), undefined);
+	} finally {
+		await store.close();
+	}
 });

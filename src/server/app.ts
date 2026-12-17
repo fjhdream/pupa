@@ -89,6 +89,7 @@ import {
 import { workspaceRoutes } from "./modules/workspaces/index.ts";
 import type { Store } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
+import { isInvalidStoredText } from "./stored-text.ts";
 import {
 	formatServerTiming,
 	initRequestTiming,
@@ -432,6 +433,21 @@ const build = async (
 			);
 		}
 		const path = withoutSecrets(c.req.path);
+		if (isInvalidStoredText(error)) {
+			log.warn("http.invalid_text", {
+				method: c.req.method,
+				path,
+				...(trace === undefined
+					? {}
+					: { traceId: trace.traceId, requestId: trace.requestId }),
+			});
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"This text cannot contain a NUL character.",
+			);
+		}
 		log.error("http.unhandled", {
 			method: c.req.method,
 			path,
