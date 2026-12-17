@@ -9,13 +9,14 @@ import {
 	useState,
 } from "react";
 import { api, errorText } from "../../api.ts";
+import { openModal } from "../../Dialog.tsx";
 import { DownloadLink } from "../../DownloadLink.tsx";
 import { formatBytes } from "../../format.ts";
 import { ChevronIcon, CrossIcon } from "../../icons.tsx";
 import { modalityBadge, partitionAttachments } from "./attachments.ts";
 
 const showImage = (dialog: HTMLDialogElement | null) => {
-	dialog?.showModal();
+	openModal(dialog);
 };
 
 const cycleTab = (event: KeyboardEvent<HTMLDialogElement>) => {

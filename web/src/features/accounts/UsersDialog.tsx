@@ -315,29 +315,28 @@ export const UsersDialog = ({
 	})();
 
 	return (
-		<>
-			<Dialog
-				title="用户"
-				onClose={onClose}
-				onCancel={(event) => {
-					event.preventDefault();
-					requestClose();
-				}}
-			>
-				<div className="form">
-					{body}
-					<div className="dialog-actions">
-						<button
-							type="button"
-							className="button"
-							disabled={working}
-							onClick={requestClose}
-						>
-							关闭用户列表
-						</button>
-					</div>
+		<Dialog
+			title="用户"
+			onClose={onClose}
+			onCancel={(event) => {
+				if (event.target !== event.currentTarget) return;
+				event.preventDefault();
+				requestClose();
+			}}
+		>
+			<div className="form">
+				{body}
+				<div className="dialog-actions">
+					<button
+						type="button"
+						className="button"
+						disabled={working}
+						onClick={requestClose}
+					>
+						关闭用户列表
+					</button>
 				</div>
-			</Dialog>
+			</div>
 			{leaving && (
 				<Dialog title="关闭用户列表？" onClose={() => setLeaving(false)}>
 					<div className="form">
@@ -367,6 +366,6 @@ export const UsersDialog = ({
 					</div>
 				</Dialog>
 			)}
-		</>
+		</Dialog>
 	);
 };

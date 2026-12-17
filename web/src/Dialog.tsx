@@ -41,6 +41,18 @@ export const usePanelEscape = (
 	}, [active, layer]);
 };
 
+// A confirm dialog is a descendant of the dialog it confirms. Anything else
+// already open is another modal, so close it before showing this one.
+export function openModal(dialog: HTMLDialogElement | null) {
+	if (dialog === null) return;
+	for (const node of document.querySelectorAll("dialog[open]")) {
+		if (!(node instanceof HTMLDialogElement)) continue;
+		if (node === dialog || node.contains(dialog)) continue;
+		node.close();
+	}
+	if (!dialog.open) dialog.showModal();
+}
+
 export const Dialog = ({
 	title,
 	onCancel,
@@ -55,12 +67,13 @@ export const Dialog = ({
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	// Close before React removes the element so the browser restores focus.
+	// Show after layout so a closing drawer can focus its toggle first.
 	useLayoutEffect(() => {
 		const dialog = ref.current;
 		return () => dialog?.close();
 	}, []);
 	useEffect(() => {
-		ref.current?.showModal();
+		openModal(ref.current);
 	}, []);
 	return (
 		<dialog
