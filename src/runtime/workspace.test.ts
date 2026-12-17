@@ -122,6 +122,26 @@ test("parseSyncDirective extracts valid terminal pupa-sync fence and strips it c
 	});
 });
 
+test("a handoff fence after the sync fence keeps the sync terminal", () => {
+	const reply = [
+		"Pulled the review notes.",
+		"",
+		"```pupa-sync",
+		'{ "publishOutbox": true }',
+		"```",
+		"",
+		"```pupa-handoff",
+		'{ "to": "@codex" }',
+		"```",
+	].join("\n");
+
+	const parsed = parseSyncDirective(reply);
+
+	assert.deepEqual(parsed.directive, { publishOutbox: true });
+	assert.ok(parsed.text.includes("pupa-handoff"));
+	assert.ok(!parsed.text.includes("pupa-sync"));
+});
+
 test("parseSyncDirective ignores code samples, mid-reply fences, invalid JSON, and schema mismatches", () => {
 	const plain = "Done with no directive.";
 	assert.deepEqual(parseSyncDirective(plain), {
