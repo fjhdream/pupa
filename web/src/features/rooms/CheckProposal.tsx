@@ -6,6 +6,32 @@ import { api, type ClientError, errorText } from "../../api.ts";
 import { Time } from "../../Time.tsx";
 import { FormError } from "../accounts/index.ts";
 
+// What the room saw when it ran this check in the agent's workspace. A
+// failing check is red and stops nothing: the delivery goes on, and the agent
+// gets one run to fix it.
+function CheckResult({ check }: { check: RoomCheck }) {
+	const last = check.lastRun;
+	if (check.decision?.agreed !== true || last === undefined) return null;
+	const passed = last.status === "passed";
+	const seconds = Math.max(1, Math.round(last.durationMs / 1000));
+	return (
+		<div className={passed ? "check-result" : "check-result check-result-red"}>
+			<p className="check-result-line">
+				{passed
+					? `上次运行通过，用时 ${seconds} 秒`
+					: `上次运行没通过，退出码 ${String(last.exitCode ?? "无")}，用时 ${seconds} 秒`}
+				{passed ? null : " · 不影响交付，Agent 会再修一次"}
+			</p>
+			{last.excerpt === "" ? null : (
+				<details>
+					<summary>命令输出</summary>
+					<pre className="check-output">{last.excerpt}</pre>
+				</details>
+			)}
+		</div>
+	);
+}
+
 // What an agent proposed this delivery must satisfy. An agent writes the
 // check; only a person in the room agrees to one, so the bar the work is
 // judged by never comes from the work's own author.
@@ -79,6 +105,7 @@ export function CheckProposalRow({
 									<bdi>{decider}</bdi> 决定
 								</p>
 							)}
+							<CheckResult check={check} />
 						</li>
 					);
 				})}

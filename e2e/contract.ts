@@ -19,6 +19,14 @@ export const e2e = {
 	checkTitle: "每小时一行，error_rate 保留三位小数",
 	checkCommand: "node scripts/accept.mjs build/hourly.json",
 	checkReplyText: "先把验收写下来，再动手。",
+	checkRunTrigger: "#跑验收",
+	checkBuildTrigger: "#做一版",
+	checkRunTitle: "构建产出 built.txt",
+	// The room runs this for real, in the delivery's workspace. It fails until
+	// the agent writes the file, which is what the repair run is for.
+	checkRunCommand: "test -f built.txt",
+	checkRunReply: "这一版我先交给你看。",
+	checkRepairReply: "我补上了 built.txt。",
 	ana: { email: "ana@example.com", displayName: "Ana Lima" },
 	password: "correct horse battery",
 	anaState: "e2e/.auth/ana.json",

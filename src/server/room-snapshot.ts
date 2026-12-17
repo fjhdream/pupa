@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ProposedCheck } from "../../packages/contract/src/checks.ts";
+import {
+	CheckOutcome,
+	ProposedCheck,
+} from "../../packages/contract/src/checks.ts";
 import {
 	ContextPatch,
 	emptyContext,
@@ -86,6 +89,7 @@ const RunSnapshot: z.ZodType<Run> = z.object({
 	steps: z.array(RunStep),
 	nextBatch: z.number().int().nonnegative(),
 	hop: z.number().int().min(1).optional(),
+	repair: z.boolean().optional(),
 	status: RunStatusSnapshot,
 	thinking: Thinking.optional(),
 	sync: MessageSyncOverride.optional(),
@@ -179,6 +183,7 @@ const RoomCheckSnapshot: z.ZodType<RoomCheck> = ProposedCheck.extend({
 	decision: z
 		.object({ by: MemberId, at: z.string(), agreed: z.boolean() })
 		.optional(),
+	lastRun: CheckOutcome.extend({ runId: RunId, at: z.string() }).optional(),
 });
 
 const RoomWorkspaceStateSnapshot: z.ZodType<RoomWorkspaceState> =

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkLimits, ProposedCheck } from "./checks.ts";
+import { CheckOutcome, checkLimits, ProposedCheck } from "./checks.ts";
 import { ContextPatch } from "./context.ts";
 import {
 	ArtifactId,
@@ -344,6 +344,10 @@ export const EventBody = z.discriminatedUnion("kind", [
 			// chain. A run a human triggered is hop 1 and stores nothing;
 			// a run an agent handed over carries its hop. Since contract 3.1.0.
 			hop: z.number().int().min(1).optional(),
+			// Since contract 3.3.0. A run the room started itself to fix a
+			// failing agreed check. One per failure, and a repair run never
+			// asks for another, so a red check costs at most one extra run.
+			repair: z.boolean().optional(),
 		}),
 	}),
 	z.object({ kind: z.literal("run.started"), runId: RunId }),
@@ -411,6 +415,16 @@ export const EventBody = z.discriminatedUnion("kind", [
 		checkId: CheckId,
 		by: MemberId,
 		agreed: z.boolean(),
+	}),
+	z.object({
+		// Since contract 3.3.0. What happened when the room ran one agreed
+		// check in the delivery's workspace after a run. A failing check is
+		// red in the room and blocks nothing; it asks for one repair run.
+		kind: z.literal("check.ran"),
+		checkId: CheckId,
+		// The run whose reply the check was run against.
+		runId: RunId,
+		outcome: CheckOutcome,
 	}),
 	z.object({
 		kind: z.literal("workspace.updated"),

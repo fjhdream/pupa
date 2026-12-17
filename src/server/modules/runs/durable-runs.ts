@@ -41,7 +41,10 @@ import {
 	type MachineStepsRequest,
 	type MachineSyncTask,
 } from "../../../../packages/contract/src/machine-api.ts";
-import { runPermissions } from "../../../../packages/contract/src/permissions.ts";
+import {
+	type RunPermissions,
+	runPermissions,
+} from "../../../../packages/contract/src/permissions.ts";
 import {
 	type Admission,
 	admissionOf,
@@ -60,6 +63,7 @@ import {
 } from "../../../../packages/contract/src/version.ts";
 import type { MachinePrograms } from "../../../../packages/contract/src/web-api.ts";
 import { MessageSyncOverride } from "../../../../packages/contract/src/workspaces.ts";
+import { runAgreedChecks } from "../../../runtime/checks.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import { hidingWorkspace, type Runners } from "../../../runtime/runner.ts";
 import { runnerFailureOf } from "../../../runtime/runner-failure.ts";
@@ -86,7 +90,7 @@ import {
 	promoteCommittedClaim,
 } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
-import { finishRun, type RunEnd } from "../rooms/index.ts";
+import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
 	artifactRowToJobInput,
 	ensureWorkspaceRecord,
@@ -98,8 +102,15 @@ import {
 } from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
+
 import type { DurableRunExpiryGuard, DurableRunRecord } from "./rows.ts";
 import type { RunsStore } from "./store.ts";
+
+// Only the Claude Code permissions name environment variables an agent may
+// read. Another runner's checks see the command variables and nothing else.
+function allowedEnvOf(permissions: RunPermissions): readonly string[] {
+	return "allowEnv" in permissions ? permissions.allowEnv : [];
+}
 
 const maxStepsPerRun = 2000;
 
@@ -1149,7 +1160,20 @@ export const createDurableRunCoordinator = ({
 								assertActive: assertRunActive,
 							});
 						}
-						return { kind: "replied", reply };
+						const ranChecks = await runAgreedChecks({
+							checks: agreedChecks(prepared.state).map((check) => ({
+								id: check.id,
+								command: check.command,
+							})),
+							workspace: executionWs,
+							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
+							signal: controller.signal,
+						});
+						return {
+							kind: "replied",
+							reply,
+							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
+						};
 					} catch (error) {
 						if (
 							error instanceof WorkspaceSyncAbortedError ||

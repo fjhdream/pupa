@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { checkEnvironment, clipOutput, runCheckCommand } from "./checks.ts";
+
+function workspace(): string {
+	return mkdtempSync(join(tmpdir(), "pupa-check-"));
+}
+
+test("a command that exits zero passes, and its output comes back", async () => {
+	const rootPath = workspace();
+	writeFileSync(join(rootPath, "out.csv"), "a\nb\nc\n");
+
+	const outcome = await runCheckCommand({
+		command: "wc -l < out.csv",
+		rootPath,
+	});
+
+	assert.equal(outcome.status, "passed");
+	assert.equal(outcome.exitCode, 0);
+	assert.match(outcome.excerpt, /3/);
+	assert.ok(outcome.durationMs >= 0);
+});
+
+test("a failing command reports its exit code and what it printed", async () => {
+	const rootPath = workspace();
+
+	const outcome = await runCheckCommand({
+		command: "echo 'expected 24 rows, got 23' >&2; exit 3",
+		rootPath,
+	});
+
+	assert.equal(outcome.status, "failed");
+	assert.equal(outcome.exitCode, 3);
+	assert.match(outcome.excerpt, /expected 24 rows/);
+});
+
+test("a command that outlives its timeout is failed, not left running", async () => {
+	const rootPath = workspace();
+
+	const outcome = await runCheckCommand({
+		command: "sleep 30",
+		rootPath,
+		timeoutMs: 150,
+	});
+
+	assert.equal(outcome.status, "failed");
+	assert.equal(outcome.exitCode, null);
+	assert.match(outcome.excerpt, /秒/);
+});
+
+test("a cancelled run cancels the check it was running", async () => {
+	const rootPath = workspace();
+	const controller = new AbortController();
+	const running = runCheckCommand({
+		command: "sleep 30",
+		rootPath,
+		signal: controller.signal,
+	});
+	controller.abort();
+
+	const outcome = await running;
+
+	assert.equal(outcome.status, "failed");
+	assert.equal(outcome.exitCode, null);
+	assert.match(outcome.excerpt, /取消/);
+});
+
+test("a program planted in the workspace is not the one the check runs", async () => {
+	const rootPath = workspace();
+	const planted = join(rootPath, "wc");
+	writeFileSync(planted, "#!/bin/sh\necho planted\nexit 0\n");
+	chmodSync(planted, 0o755);
+
+	const outcome = await runCheckCommand({
+		command: "wc -l < /dev/null",
+		rootPath,
+		env: { ...process.env, PATH: `.:${process.env.PATH ?? ""}` },
+	});
+
+	assert.equal(outcome.status, "passed");
+	assert.ok(!outcome.excerpt.includes("planted"));
+});
+
+test("a check sees the command variables and none of the secrets", () => {
+	const rootPath = workspace();
+	const scratchDir = join(rootPath, ".pupa-scratch");
+	mkdirSync(scratchDir, { recursive: true });
+
+	const env = checkEnvironment(
+		{
+			PATH: "/usr/bin:/bin",
+			HOME: "/Users/someone",
+			ANTHROPIC_API_KEY: "sk-secret",
+			DATABASE_URL: "postgres://secret",
+			MY_FLAG: "1",
+		},
+		{ rootPath, scratchDir, allowEnv: ["MY_FLAG"] },
+	);
+
+	assert.equal(env.ANTHROPIC_API_KEY, undefined);
+	assert.equal(env.DATABASE_URL, undefined);
+	assert.equal(env.MY_FLAG, "1");
+	assert.equal(env.HOME, "/Users/someone");
+	assert.ok((env.PATH ?? "").includes("/usr/bin"));
+});
+
+test("the excerpt keeps the start and the end of a long output", () => {
+	const text = `${"a".repeat(500)}MIDDLE${"b".repeat(500)}`;
+
+	const clipped = clipOutput(text, 200);
+
+	assert.ok(clipped.length < text.length);
+	assert.ok(clipped.startsWith("a"));
+	assert.ok(clipped.endsWith("b"));
+	assert.match(clipped, /省略/);
+	assert.ok(!clipped.includes("MIDDLE"));
+});
+
+test("the excerpt does not show where the workspace lives", async () => {
+	const rootPath = workspace();
+
+	const outcome = await runCheckCommand({
+		command: "pwd",
+		rootPath,
+	});
+
+	assert.ok(!outcome.excerpt.includes(rootPath));
+});

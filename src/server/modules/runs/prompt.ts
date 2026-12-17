@@ -23,6 +23,7 @@ import {
 import {
 	latestArtifacts,
 	type RoomArtifactRecord,
+	type RoomCheck,
 	type RoomState,
 	type Run,
 	runsReadBy,
@@ -208,6 +209,24 @@ const artifactsText = (state: RoomState): string => {
 // What the room has agreed this delivery must satisfy, and how to propose
 // more. A check decides itself, so the agent sees the bar it is judged by
 // instead of guessing from prose.
+// What the room last saw this check do, so the agent reads the same result
+// the person reads.
+function lastRunLabel(check: RoomCheck): string {
+	const last = check.lastRun;
+	if (last === undefined) return " — not run yet";
+	return last.status === "passed"
+		? " — passed on the last run"
+		: ` — failed on the last run (exit ${String(last.exitCode)})`;
+}
+
+function indent(text: string): string {
+	return text
+		.split("\n")
+		.slice(0, 20)
+		.map((line) => `  ${line}`)
+		.join("\n");
+}
+
 function checkGuidance(state: RoomState): string[] {
 	const agreed = [...state.checks.values()].filter(
 		(check) => check.decision?.agreed === true,
@@ -216,8 +235,27 @@ function checkGuidance(state: RoomState): string[] {
 	if (agreed.length > 0) {
 		lines.push(
 			[
-				`This delivery is judged by ${agreed.length} check(s) a person has agreed to. Meet every one of them, and say in your reply which ones you verified and how.`,
-				...agreed.map((check) => `- ${check.title} (${check.command})`),
+				`This delivery is judged by ${agreed.length} check(s) a person has agreed to. Pupa runs each command in your workspace after your turn and shows the result in the room, so claiming a check passed does not make it pass.`,
+				...agreed.map(
+					(check) =>
+						`- ${check.title} (${check.command})${lastRunLabel(check)}`,
+				),
+			].join("\n"),
+		);
+	}
+	const failing = agreed.filter((check) => check.lastRun?.status === "failed");
+	if (failing.length > 0) {
+		lines.push(
+			[
+				`${failing.length} agreed check(s) failed on the last run. Fix the work so they pass, and do not change what a check means: only a person can.`,
+				...failing.map((check) =>
+					[
+						`- ${check.title} (${check.command})`,
+						indent(check.lastRun?.excerpt ?? ""),
+					]
+						.filter((part) => part !== "")
+						.join("\n"),
+				),
 			].join("\n"),
 		);
 	}

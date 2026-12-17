@@ -28,6 +28,27 @@ export type CheckDraft = z.infer<typeof CheckDraft>;
 export const ProposedCheck = CheckDraft.extend({ id: CheckId });
 export type ProposedCheck = z.infer<typeof ProposedCheck>;
 
+// What one agreed check costs when the room runs it. A check is meant to be
+// cheap enough to run after every turn, so a slow one is a failed one.
+export const checkRunLimits = {
+	// One command.
+	timeoutMs: 60_000,
+	// Every agreed check of one run together.
+	totalMs: 180_000,
+	// What the room keeps of the command's output, head and tail.
+	excerpt: 2_000,
+} as const;
+
+export const CheckOutcome = z.object({
+	status: z.enum(["passed", "failed"]),
+	// null when the command was killed, by the timeout or by a cancelled run.
+	exitCode: z.number().int().nullable(),
+	// The command's output, workspace paths scrubbed, cut to checkRunLimits.
+	excerpt: z.string().max(checkRunLimits.excerpt + 80),
+	durationMs: z.number().int().nonnegative(),
+});
+export type CheckOutcome = z.infer<typeof CheckOutcome>;
+
 const Payload = z.object({
 	checks: z.array(CheckDraft).min(1).max(checkLimits.perReply),
 });

@@ -62,6 +62,7 @@ import {
 } from "../../../../packages/contract/src/workspaces.ts";
 import type { Invite, MachineRecord, OrgInvite } from "../../store.ts";
 import { handedOver, runThinking } from "./agent-handoff.ts";
+import { type CheckRunOutcome, checkRunEvents } from "./check-runs.ts";
 import { proposeChecks } from "./checks.ts";
 import { agreementPatchesIn } from "./context-reply.ts";
 import {
@@ -662,7 +663,13 @@ export const patchContext = (
 };
 
 export type RunEnd =
-	| { kind: "replied"; reply: string }
+	| {
+			kind: "replied";
+			reply: string;
+			// What the agreed checks did when the room ran them against this
+			// reply. Absent when the room ran none, as on a member's machine.
+			checks?: readonly CheckRunOutcome[];
+	  }
 	| { kind: "failed"; failure: RunFailure }
 	| { kind: "aborted" };
 
@@ -743,6 +750,7 @@ export const finishRun = (
 					outcome: { kind: "succeeded", replyMessageId: id },
 				},
 				...handedOver(state, run, controls.handoff, id),
+				...checkRunEvents(state, run, end.checks ?? [], id),
 			];
 		}
 		default: {
