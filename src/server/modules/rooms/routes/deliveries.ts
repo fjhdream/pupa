@@ -971,31 +971,36 @@ export const deliveryRoutes = (
 	mount(
 		app,
 		webApi.decideCheck,
-		withBody(seated, DecideCheckRequest, async (c, { agreed }, ctx) => {
-			const checkId = CheckId.safeParse(c.req.param("checkId"));
-			if (!checkId.success) return notFound(c);
-			const decision = await ctx.room.transaction(async () => {
-				const made = decideCheck(
-					ctx.room.state(),
-					ctx.member,
-					checkId.data,
-					agreed,
-				);
-				if (made.ok && made.events.length > 0) {
-					await ctx.room.append(made.events);
-				}
-				return made;
-			});
-			if (decision.ok) return c.body(null, 204);
-			return decision.reason === "not_found"
-				? notFound(c)
-				: fail(
-						c,
-						403,
-						"forbidden",
-						"Only a person in this room decides a check. An agent proposes one.",
+		withBody(
+			seated,
+			DecideCheckRequest,
+			async (c, { agreed, authorizesRun }, ctx) => {
+				const checkId = CheckId.safeParse(c.req.param("checkId"));
+				if (!checkId.success) return notFound(c);
+				const decision = await ctx.room.transaction(async () => {
+					const made = decideCheck(
+						ctx.room.state(),
+						ctx.member,
+						checkId.data,
+						agreed,
+						authorizesRun === true,
 					);
-		}),
+					if (made.ok && made.events.length > 0) {
+						await ctx.room.append(made.events);
+					}
+					return made;
+				});
+				if (decision.ok) return c.body(null, 204);
+				return decision.reason === "not_found"
+					? notFound(c)
+					: fail(
+							c,
+							403,
+							"forbidden",
+							"Only a person in this room decides a check. An agent proposes one.",
+						);
+			},
+		),
 	);
 
 	mount(

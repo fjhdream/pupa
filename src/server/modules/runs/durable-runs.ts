@@ -60,6 +60,7 @@ import {
 } from "../../../../packages/contract/src/version.ts";
 import type { MachinePrograms } from "../../../../packages/contract/src/web-api.ts";
 import { MessageSyncOverride } from "../../../../packages/contract/src/workspaces.ts";
+import { allowedEnvOf, runAgreedChecks } from "../../../runtime/checks.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import { hidingWorkspace, type Runners } from "../../../runtime/runner.ts";
 import { runnerFailureOf } from "../../../runtime/runner-failure.ts";
@@ -86,7 +87,7 @@ import {
 	promoteCommittedClaim,
 } from "../images/index.ts";
 import type { Rooms } from "../rooms/index.ts";
-import { finishRun, type RunEnd } from "../rooms/index.ts";
+import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
 	artifactRowToJobInput,
 	ensureWorkspaceRecord,
@@ -98,6 +99,7 @@ import {
 } from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
+
 import type { DurableRunExpiryGuard, DurableRunRecord } from "./rows.ts";
 import type { RunsStore } from "./store.ts";
 
@@ -1099,6 +1101,26 @@ export const createDurableRunCoordinator = ({
 							emit,
 						);
 						if (controller.signal.aborted) return { kind: "aborted" };
+						// The checks judge the workspace the agent left behind.
+						// Publishing moves a deliverable out of the outbox, so a
+						// check that reads one has to run before that.
+						// Read the agreements again here, not from the snapshot the
+						// turn started with: a person can take one back while the
+						// agent works, and then the command does not run.
+						const toRun = await rooms.withRoom(
+							claimed.deliveryId,
+							async (room) =>
+								agreedChecks(room.state()).map((check) => ({
+									id: check.id,
+									command: check.command,
+								})),
+						);
+						const ranChecks = await runAgreedChecks({
+							checks: toRun ?? [],
+							workspace: executionWs,
+							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
+							signal: controller.signal,
+						});
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
@@ -1149,7 +1171,11 @@ export const createDurableRunCoordinator = ({
 								assertActive: assertRunActive,
 							});
 						}
-						return { kind: "replied", reply };
+						return {
+							kind: "replied",
+							reply,
+							...(ranChecks.length === 0 ? {} : { checks: ranChecks }),
+						};
 					} catch (error) {
 						if (
 							error instanceof WorkspaceSyncAbortedError ||

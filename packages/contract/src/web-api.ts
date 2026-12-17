@@ -502,7 +502,13 @@ export const PatchContextRequest = z.object({
 export type PatchContextRequest = z.infer<typeof PatchContextRequest>;
 
 // A human freezing or dropping one proposed check. Since web 3.2.0.
-export const DecideCheckRequest = z.object({ agreed: z.boolean() });
+export const DecideCheckRequest = z.object({
+	agreed: z.boolean(),
+	// Since contract 3.4.0. Agreeing on a client that says the command runs
+	// on the server after every turn. Without it the check is a criterion the
+	// room shows and never runs, so an older page cannot hand out that right.
+	authorizesRun: z.boolean().optional(),
+});
 export type DecideCheckRequest = z.infer<typeof DecideCheckRequest>;
 
 export const CreateInviteRequest = z.object({ email: Email });

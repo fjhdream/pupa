@@ -80,8 +80,10 @@ const checkFence = [
 	JSON.stringify({
 		checks: [
 			{
-				title: "每小时一行，error_rate 保留三位小数",
-				command: "node scripts/accept.mjs build/hourly.json",
+				// The sample runs for real when the room agrees to it, so it names
+				// a command that decides the same thing on every machine.
+				title: "工作区里有交付目录",
+				command: "test -d .",
 			},
 		],
 	}),
@@ -663,11 +665,23 @@ try {
 	assert.ok(proposal?.kind === "check.proposed");
 	const checkId = proposal.checks[0]?.id;
 	assert.ok(checkId);
-	const decision = { agreed: true };
+	const decision = { agreed: true, authorizesRun: true };
 	await recorded(
 		"decideCheck",
 		ana.post(paths.decideCheck(delivery.id, checkId), decision),
 		decision,
+	);
+
+	// The room runs an agreed check after the next turn, so the sample of
+	// check.ran comes from a real command in a real workspace.
+	const afterChecks = {
+		body: "@claude 按验收标准做一版",
+		clientMessageId: newId.clientMessage(),
+	};
+	await recorded(
+		"postMessage",
+		ana.post(paths.messages(delivery.id), afterChecks),
+		afterChecks,
 	);
 
 	const lived = await collect(
@@ -675,6 +689,7 @@ try {
 		(events) =>
 			events.some((event) => event.kind === "check.proposed") &&
 			events.some((event) => event.kind === "check.decided") &&
+			events.some((event) => event.kind === "check.ran") &&
 			events.some((event) => event.kind === "context.patched") &&
 			events.some(
 				(event) =>

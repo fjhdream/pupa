@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export const e2e = {
 	scriptedPort: 4317,
 	livePort: 4318,
@@ -19,6 +22,33 @@ export const e2e = {
 	checkTitle: "每小时一行，error_rate 保留三位小数",
 	checkCommand: "node scripts/accept.mjs build/hourly.json",
 	checkReplyText: "先把验收写下来，再动手。",
+	checkRunTrigger: "#跑验收",
+	checkBuildTrigger: "#做一版",
+	checkRunTitle: "构建产出 built.txt",
+	// The room runs this for real, in the delivery's workspace. It fails until
+	// the agent writes the file, which is what the repair run is for.
+	checkRunCommand: "test -f built.txt",
+	checkRunReply: "这一版我先交给你看。",
+	checkRepairReply: "我补上了 built.txt。",
+	checkOutboxTrigger: "#产物验收",
+	checkOutboxBuildTrigger: "#发产物",
+	checkOutboxTitle: "产物里有 report.csv",
+	checkOutboxCommand: "test -s outbox/report.csv",
+	checkOutboxReply: "报表放进产物目录了。",
+	checkStuckTrigger: "#一直红",
+	checkStuckBuildTrigger: "#还是红",
+	checkStuckTitle: "有 never.txt",
+	checkStuckCommand: "test -f never.txt",
+	checkStuckReply: "我交了，但这条我修不好。",
+	checkWithdrawTrigger: "#撤回验收",
+	checkWithdrawTitle: "撤回后不该跑",
+	// Writing outside the workspace is what makes running observable to the
+	// test: the file appears only if the command ran.
+	checkWithdrawMark: join(tmpdir(), "pupa-e2e-withdrawn-check.mark"),
+	checkSlowTrigger: "#慢一版",
+	checkSlowNote: "我在做，等我一下。",
+	checkSlowReply: "慢慢做完了。",
+	checkWithdrawCommand: `printf ran >> ${join(tmpdir(), "pupa-e2e-withdrawn-check.mark")}`,
 	ana: { email: "ana@example.com", displayName: "Ana Lima" },
 	password: "correct horse battery",
 	anaState: "e2e/.auth/ana.json",

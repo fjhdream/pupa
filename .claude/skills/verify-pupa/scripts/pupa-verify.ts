@@ -658,6 +658,8 @@ const summarize = (event: TimelineEvent) => {
 			return `${event.checks.length} check(s) proposed by ${event.proposedBy}`;
 		case "check.decided":
 			return `${event.checkId} ${event.agreed ? "agreed" : "dropped"} by ${event.by}`;
+		case "check.ran":
+			return `${event.checkId} ${event.outcome.status} (exit ${String(event.outcome.exitCode)}) on ${event.runId}`;
 		case "workspace.updated":
 			return `${event.workspaceId} ${event.syncMode}`;
 		case "delivery.review_requested":

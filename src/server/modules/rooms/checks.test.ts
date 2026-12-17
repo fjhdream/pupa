@@ -14,7 +14,7 @@ import {
 	reduceRoom,
 } from "../../../../packages/contract/src/room.ts";
 import { Email, type User } from "../../../../packages/contract/src/web-api.ts";
-import { decideCheck } from "./checks.ts";
+import { decideCheck, proposeChecks } from "./checks.ts";
 import {
 	addAgent,
 	finishRun,
@@ -176,6 +176,25 @@ test("only a person decides a check, and the same answer twice writes nothing", 
 	assert.equal(now.items.filter((item) => item.kind === "check").length, 1);
 });
 
+test("the same command proposed again adds nothing to the room", () => {
+	const agent = joinAgent(room, "claude");
+	const state = started(agent.state, "@claude 开始").state;
+	const once = apply(
+		state,
+		proposeChecks(state, agent.id, [
+			{ title: "built.txt 存在且非空", command: "test -s built.txt" },
+		]),
+	);
+
+	// A second reply says the same thing, with a different title and spacing.
+	const again = proposeChecks(once, agent.id, [
+		{ title: "换个说法", command: " test -s built.txt " },
+	]);
+
+	assert.deepEqual(again, []);
+	assert.equal(once.checks.size, 1);
+});
+
 test("a room holds at most the cap, and later proposals are dropped", () => {
 	const agent = joinAgent(room, "claude");
 	let state = started(agent.state, "@claude 开始").state;
@@ -185,7 +204,7 @@ test("a room holds at most the cap, and later proposals are dropped", () => {
 	for (let round = 0; round < rounds; round += 1) {
 		const batch = Array.from({ length: checkLimits.perReply }, (_, index) => ({
 			title: `第 ${round}-${index} 条`,
-			command: "true",
+			command: `true # ${round}-${index}`,
 		}));
 		state = apply(
 			state,

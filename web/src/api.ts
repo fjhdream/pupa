@@ -743,8 +743,11 @@ export const api = {
 	) => call(webApi.syncWorkspace, { params: { id, workspaceId }, body }),
 	patchContext: (id: DeliveryId, body: BodyOf<typeof webApi.patchContext>) =>
 		call(webApi.patchContext, { params: { id }, body }),
-	decideCheck: (id: DeliveryId, checkId: CheckId, body: { agreed: boolean }) =>
-		call(webApi.decideCheck, { params: { id, checkId }, body }),
+	decideCheck: (
+		id: DeliveryId,
+		checkId: CheckId,
+		body: { agreed: boolean; authorizesRun?: boolean },
+	) => call(webApi.decideCheck, { params: { id, checkId }, body }),
 	cancelRun: (id: DeliveryId, runId: RunId) =>
 		call(webApi.cancelRun, { params: { id, runId } }),
 	retryRun: (id: DeliveryId, runId: RunId) =>

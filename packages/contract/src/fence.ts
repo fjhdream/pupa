@@ -19,6 +19,48 @@ function closes(line: string, marker: string): boolean {
 	);
 }
 
+// The last closed fence of this name wherever it sits, with the rest of the
+// reply around it kept. A real agent often writes one more sentence after
+// the fence, and losing what it asked for because of that sentence costs
+// more than reading a fence it only meant to show.
+export function readLastFence(
+	reply: string,
+	name: string,
+): TerminalFence | undefined {
+	const lines = reply.split("\n");
+	let index = 0;
+	let found: TerminalFence | undefined;
+	while (index < lines.length) {
+		const open = fenceAt(lines[index] ?? "");
+		if (open === undefined) {
+			index += 1;
+			continue;
+		}
+		const marker = open[1] ?? "```";
+		let end = index + 1;
+		while (end < lines.length && !closes(lines[end] ?? "", marker)) {
+			end += 1;
+		}
+		const closed = end < lines.length;
+		if (closed && (open[2] ?? "").trim() === name) {
+			const before = lines.slice(0, index).join("\n").trim();
+			const after = lines
+				.slice(end + 1)
+				.join("\n")
+				.trim();
+			found = {
+				json: lines.slice(index + 1, end).join("\n"),
+				body:
+					before === "" || after === ""
+						? `${before}${after}`
+						: `${before}\n\n${after}`,
+			};
+		}
+		index = closed ? end + 1 : lines.length;
+	}
+	return found;
+}
+
 export interface TerminalFence {
 	// What the fence holds, unparsed.
 	json: string;

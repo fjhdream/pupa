@@ -1,4 +1,4 @@
-import type { ProposedCheck } from "./checks.ts";
+import type { CheckOutcome, ProposedCheck } from "./checks.ts";
 import { applyContext, emptyContext, type SharedContext } from "./context.ts";
 import type {
 	EditionSnapshot,
@@ -68,6 +68,7 @@ export type Run = {
 	// 1 for a run a human triggered, one more than the handing run for a run
 	// an agent handed over.
 	hop?: number;
+	repair?: boolean;
 };
 
 export type RoomArtifactRecord = RoomArtifact & {
@@ -81,7 +82,14 @@ export type RoomArtifactRecord = RoomArtifact & {
 export type RoomCheck = ProposedCheck & {
 	proposedBy: MemberId;
 	proposedAt: string;
-	decision?: { by: MemberId; at: string; agreed: boolean };
+	decision?: {
+		by: MemberId;
+		at: string;
+		agreed: boolean;
+		authorizesRun?: boolean;
+	};
+	// The last time the room ran this check, absent until it ran once.
+	lastRun?: CheckOutcome & { runId: RunId; at: string };
 };
 
 export type AcceptedArtifact = {
@@ -469,7 +477,25 @@ export const reduceRoom = (
 				...next,
 				checks: new Map(state.checks).set(event.checkId, {
 					...check,
-					decision: { by: event.by, at, agreed: event.agreed },
+					decision: {
+						by: event.by,
+						at,
+						agreed: event.agreed,
+						...(event.authorizesRun === undefined
+							? {}
+							: { authorizesRun: event.authorizesRun }),
+					},
+				}),
+			};
+		}
+		case "check.ran": {
+			const check = state.checks.get(event.checkId);
+			if (check === undefined) return next;
+			return {
+				...next,
+				checks: new Map(state.checks).set(event.checkId, {
+					...check,
+					lastRun: { ...event.outcome, runId: event.runId, at },
 				}),
 			};
 		}

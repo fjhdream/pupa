@@ -741,3 +741,58 @@ test("the digest keeps the latest steps and clips a long note", () => {
 	);
 	assert.doesNotMatch(prompt, new RegExp(`a{${digestNoteLimit}}`));
 });
+
+test("the repair prompt keeps the end of a long check output, where the failure is", () => {
+	const trigger = message(ana, "@claude 修一下");
+	const checkId = newId.check();
+	const title = "行数对得上";
+	const excerpt = [
+		...Array.from({ length: 60 }, (_, index) => `行 ${String(index)} 进度`),
+		"最后一行：期望 24，实际 23",
+	].join("\n");
+	const state = [
+		{
+			kind: "check.proposed" as const,
+			proposedBy: claude.id,
+			checks: [{ id: checkId, title, command: "wc -l out.txt" }],
+		},
+		{
+			kind: "check.decided" as const,
+			checkId,
+			by: ana.id,
+			agreed: true,
+			authorizesRun: true,
+		},
+		{
+			kind: "check.ran" as const,
+			checkId,
+			runId: newId.run(),
+			outcome: {
+				status: "failed" as const,
+				exitCode: 1,
+				excerpt,
+				durationMs: 120,
+			},
+		},
+	].reduce(
+		(room, body) =>
+			reduceRoom(room, {
+				deliveryId: delivery.id,
+				seq: room.lastSeq + 1,
+				at: new Date().toISOString(),
+				...body,
+			}),
+		roomWith([trigger]),
+	);
+
+	const { systemPrompt } = buildRunPrompt({
+		delivery,
+		state,
+		agent: claude,
+		trigger,
+	});
+
+	assert.match(systemPrompt, /最后一行：期望 24，实际 23/);
+	assert.match(systemPrompt, /行 0 进度/);
+	assert.match(systemPrompt, /more lines/);
+});

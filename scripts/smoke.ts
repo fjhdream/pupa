@@ -83,6 +83,8 @@ const summarize = (event: TimelineEvent): string => {
 			return `${event.checks.length} check(s) proposed`;
 		case "check.decided":
 			return `${event.checkId} agreed=${event.agreed}`;
+		case "check.ran":
+			return `${event.checkId} ${event.outcome.status}`;
 		case "workspace.updated":
 			return `${event.workspaceId} sync=${event.syncMode}${event.remoteRevision === undefined ? "" : ` rev=${event.remoteRevision}`}`;
 		case "delivery.review_requested":

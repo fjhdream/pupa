@@ -1,3 +1,6 @@
+export { checkGuidance } from "./check-prompt.ts";
+export type { CheckRunOutcome } from "./check-runs.ts";
+export { agreedChecks } from "./check-runs.ts";
 export type { InviteState, Rejection, RunEnd } from "./decisions.ts";
 export {
 	acceptArtifact,

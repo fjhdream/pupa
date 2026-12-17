@@ -1,4 +1,3 @@
-import { checkLimits } from "../../../../packages/contract/src/checks.ts";
 import type { SharedContext } from "../../../../packages/contract/src/context.ts";
 import {
 	formatAssetTranscriptRef,
@@ -30,6 +29,7 @@ import {
 } from "../../../../packages/contract/src/room.ts";
 import type { Delivery } from "../../../../packages/contract/src/web-api.ts";
 import { resolveArtifactStagingPaths } from "../../../runtime/workspace.ts";
+import { checkGuidance } from "../rooms/index.ts";
 
 const transcriptLength = 40;
 export const digestStepLimit = 30;
@@ -204,30 +204,6 @@ const artifactsText = (state: RoomState): string => {
 	];
 	return lines.join("\n");
 };
-
-// What the room has agreed this delivery must satisfy, and how to propose
-// more. A check decides itself, so the agent sees the bar it is judged by
-// instead of guessing from prose.
-function checkGuidance(state: RoomState): string[] {
-	const agreed = [...state.checks.values()].filter(
-		(check) => check.decision?.agreed === true,
-	);
-	const lines: string[] = [];
-	if (agreed.length > 0) {
-		lines.push(
-			[
-				`This delivery is judged by ${agreed.length} check(s) a person has agreed to. Meet every one of them, and say in your reply which ones you verified and how.`,
-				...agreed.map((check) => `- ${check.title} (${check.command})`),
-			].join("\n"),
-		);
-	}
-	if (state.checks.size < checkLimits.perRoom) {
-		lines.push(
-			`Before doing the work, say what finishing it means: end your reply with one \`\`\`pupa-check fence containing JSON {"checks":[{"title":"...","command":"..."}]}, at most ${checkLimits.perReply}. Each check is one thing a command decides, so give the command you would run and a title the person can agree with. Only a person in this room agrees to a check, and proposing one runs nothing.`,
-		);
-	}
-	return lines;
-}
 
 const workspaceGuidance = (agent: AgentMember, state: RoomState): string[] => {
 	const workspace = workspaceOfMember(state, agent.id) ?? agent.agent.workspace;

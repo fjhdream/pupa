@@ -19,8 +19,15 @@ export function proposeChecks(
 	proposedBy: MemberId,
 	drafts: readonly CheckDraft[],
 ): EventBody[] {
+	// An agent that says the same check again in a later reply is repeating
+	// itself, not asking for a second one. The room already holds that check,
+	// with whatever the person decided about it.
+	const held = new Set(
+		[...state.checks.values()].map((check) => check.command.trim()),
+	);
 	const room = checkLimits.perRoom - state.checks.size;
 	const checks = drafts
+		.filter((draft) => !held.has(draft.command.trim()))
 		.slice(0, Math.max(0, room))
 		.map((draft) => ({ ...draft, id: newId.check() }));
 	return checks.length === 0
@@ -40,13 +47,30 @@ export function decideCheck(
 	actor: Member,
 	checkId: CheckId,
 	agreed: boolean,
+	authorizesRun = false,
 ): CheckDecision {
 	if (actor.kind !== "human") return { ok: false, reason: "forbidden" };
 	const check = state.checks.get(checkId);
 	if (check === undefined) return { ok: false, reason: "not_found" };
-	if (check.decision?.agreed === agreed) return { ok: true, events: [] };
+	const decided = check.decision;
+	// Saying the same thing again writes nothing, but letting the room run a
+	// check it was only showing is a new answer.
+	if (
+		decided?.agreed === agreed &&
+		(decided.authorizesRun === true || !authorizesRun)
+	) {
+		return { ok: true, events: [] };
+	}
 	return {
 		ok: true,
-		events: [{ kind: "check.decided", checkId, by: actor.id, agreed }],
+		events: [
+			{
+				kind: "check.decided",
+				checkId,
+				by: actor.id,
+				agreed,
+				...(authorizesRun ? { authorizesRun: true } : {}),
+			},
+		],
 	};
 }

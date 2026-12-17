@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AgentRunner, Runners } from "../src/runtime/runner.ts";
 import { createScriptedRunner } from "../src/runtime/runners/scripted.ts";
@@ -98,6 +100,102 @@ const proposing: AgentRunner = async () => ({
 	].join("\n"),
 });
 
+// Proposes a check the room will really run, fails it once, and fixes it on
+// the repair run the failure buys.
+const checking: AgentRunner = async (request) => {
+	// A repair run comes with the failing check in its system prompt. That
+	// branch comes first: the room's whole transcript is in the prompt, so the
+	// trigger that asked for the proposal is still in it.
+	if (request.systemPrompt.includes("failed on the last run")) {
+		writeFileSync(join(request.workspace.rootPath, "built.txt"), "built\n");
+		return { reply: e2e.checkRepairReply };
+	}
+	if (requestSection(request.prompt).includes(e2e.checkRunTrigger)) {
+		return {
+			reply: [
+				e2e.checkReplyText,
+				"```pupa-check",
+				JSON.stringify({
+					checks: [{ title: e2e.checkRunTitle, command: e2e.checkRunCommand }],
+				}),
+				"```",
+			].join("\n"),
+		};
+	}
+	return { reply: e2e.checkRunReply };
+};
+
+// Puts a deliverable in the outbox and proposes a check that reads it, so a
+// check that runs after publishing would see a file that is no longer there.
+const publishing: AgentRunner = async (request) => {
+	if (requestSection(request.prompt).includes(e2e.checkOutboxTrigger)) {
+		return {
+			reply: [
+				e2e.checkReplyText,
+				"```pupa-check",
+				JSON.stringify({
+					checks: [
+						{ title: e2e.checkOutboxTitle, command: e2e.checkOutboxCommand },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	}
+	mkdirSync(request.workspace.outboxPath, { recursive: true });
+	writeFileSync(
+		join(request.workspace.outboxPath, "report.csv"),
+		"hour,error_rate\n0,0.015\n",
+	);
+	return { reply: e2e.checkOutboxReply };
+};
+
+// Proposes a check it never satisfies, so the room keeps showing it red and
+// still buys only one repair run.
+const stuck: AgentRunner = async (request) => {
+	if (requestSection(request.prompt).includes(e2e.checkStuckTrigger)) {
+		return {
+			reply: [
+				e2e.checkReplyText,
+				"```pupa-check",
+				JSON.stringify({
+					checks: [
+						{ title: e2e.checkStuckTitle, command: e2e.checkStuckCommand },
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	}
+	return { reply: e2e.checkStuckReply };
+};
+
+// Says something, then works long enough for the test to change the room's
+// mind about a check while the turn is still running.
+const slowChecking: AgentRunner = async (request, emit) => {
+	const { signal } = request;
+	if (requestSection(request.prompt).includes(e2e.checkWithdrawTrigger)) {
+		return {
+			reply: [
+				e2e.checkReplyText,
+				"```pupa-check",
+				JSON.stringify({
+					checks: [
+						{
+							title: e2e.checkWithdrawTitle,
+							command: e2e.checkWithdrawCommand,
+						},
+					],
+				}),
+				"```",
+			].join("\n"),
+		};
+	}
+	emit({ kind: "note", text: e2e.checkSlowNote });
+	await delay(2_000, undefined, { signal });
+	return { reply: e2e.checkSlowReply };
+};
+
 const hold = createScriptedRunner({
 	steps: [{ kind: "note", text: "我还在看。" }],
 	reply: "看完了。",
@@ -112,6 +210,17 @@ const runnerFor = (request: string): AgentRunner => {
 	if (request.includes(e2e.contextReadTrigger)) return reading;
 	if (request.includes(e2e.contextWriteTrigger)) return writing;
 	if (request.includes(e2e.checkProposeTrigger)) return proposing;
+	if (request.includes(e2e.checkRunTrigger)) return checking;
+	if (request.includes(e2e.checkBuildTrigger)) return checking;
+	if (request.includes(e2e.checkStuckTrigger)) return stuck;
+	if (request.includes(e2e.checkStuckBuildTrigger)) return stuck;
+	if (request.includes(e2e.checkStuckReply)) return stuck;
+	if (request.includes(e2e.checkSlowTrigger)) return slowChecking;
+	if (request.includes(e2e.checkWithdrawTrigger)) return slowChecking;
+	if (request.includes(e2e.checkOutboxTrigger)) return publishing;
+	if (request.includes(e2e.checkOutboxBuildTrigger)) return publishing;
+	// A repair run's request is the agent's own last reply.
+	if (request.includes(e2e.checkRunReply)) return checking;
 	return scripted;
 };
 
