@@ -100,7 +100,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </svg>
 <div class="choices">
 ${tile("online", "连接默认服务", cloud)}
-${tile("tailnet", "填写 Tailnet 地址", mesh)}
+${tile("tailnet", "Tailscale 联机", mesh)}
 </div>
 <script>
 const send = (mode) => console.log("pupa-mode\\t" + mode);

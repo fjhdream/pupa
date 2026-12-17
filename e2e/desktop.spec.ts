@@ -35,6 +35,7 @@ import { bundleInfo, desktopIdentity } from "../src/desktop/identity.ts";
 import {
 	changeServerMenuId,
 	copyDiagnosticsMenuId,
+	tailnetMenuId,
 	updateMenuId,
 } from "../src/desktop/menu-template.ts";
 import {
@@ -44,6 +45,7 @@ import {
 	releaseManifestName,
 } from "../src/desktop/release.ts";
 import { sessionPartition } from "../src/desktop/session-partition.ts";
+import { startMeshNode } from "../src/mesh/index.ts";
 import { createLogger } from "../src/runtime/log.ts";
 import { startServer } from "../src/server/start.ts";
 import {
@@ -906,7 +908,7 @@ test("连接默认服务 opens https://pupa.neosober.tech and the next launch do
 			picker.getByRole("button", { name: "连接默认服务", exact: true }),
 		).toBeVisible();
 		await expect(
-			picker.getByRole("button", { name: "填写 Tailnet 地址", exact: true }),
+			picker.getByRole("button", { name: "Tailscale 联机", exact: true }),
 		).toBeVisible();
 		await expect(picker.getByRole("button", { name: "本地" })).toHaveCount(0);
 		await expect(picker.getByLabel("服务地址")).toHaveCount(0);
@@ -1374,4 +1376,122 @@ test("sandbox preload preserves isolation, writes exact 16 KB UTF-8 via IPC, rej
 	expect(snapshotPair.routineIncluded).toBe(false);
 	expect(snapshotPair.severeIncluded).toBe(true);
 	expect(findLeakedSecrets(snapshotPair.severeTailText)).toEqual([]);
+});
+
+test("Tailscale 联机 starts embedded multi-master mesh node without central server, discovers remote peer, and runs remote agent", async () => {
+	const profile = createProfile("pupa-desktop-e2e-tailnet-");
+	const peerDir = createProfile("pupa-desktop-e2e-tailnet-peer-");
+	const silentLog = createLogger(() => {});
+	const remotePeer = await startMeshNode({
+		dataDir: join(peerDir.dir, "data"),
+		workspacesRoot: join(peerDir.dir, "workspaces"),
+		machineName: "Remote Linux Box",
+		userEmail: "tailnet@example.com",
+		userDisplayName: "Tailnet User",
+		meshHost: "127.0.0.1",
+		meshPort: 0,
+		enableUi: false,
+		localApi: false,
+		discoveryPollMs: 0,
+		antiEntropyIntervalMs: 1_000,
+		probe: async () => ({
+			"claude-code": { installed: true, loggedIn: true, hint: null },
+			codex: { installed: true, loggedIn: true, hint: null },
+			cursor: { installed: true, loggedIn: true, hint: null },
+			antigravity: { installed: true, loggedIn: true, hint: null },
+		}),
+		runners: {
+			"claude-code": async () => ({ reply: "remote claude" }),
+			codex: async (_req, emit) => {
+				emit({ kind: "note", text: "running on Remote Linux Box" });
+				return { reply: "来自远程 Tailscale 节点的回复" };
+			},
+			cursor: async () => ({ reply: "remote grok" }),
+			antigravity: async () => ({ reply: "remote agy" }),
+		},
+		log: silentLog,
+	});
+
+	async function launchMeshDesktop(): Promise<Launched> {
+		const app = await _electron.launch({
+			args: launchArgs(profile),
+			colorScheme: null,
+			env: {
+				...launchEnv(),
+				PUPA_MESH_PEERS: remotePeer.meshUrl,
+				PUPA_MESH_PORT: "0",
+				PUPA_MESH_DISABLE_TAILSCALE: "1",
+			},
+		});
+		return { app, child: app.process() };
+	}
+
+	let started: Launched | undefined;
+	let relaunched: Launched | undefined;
+	try {
+		started = await launchMeshDesktop();
+		const picker = await started.app.firstWindow();
+		await expect(
+			picker.getByRole("button", { name: "Tailscale 联机", exact: true }),
+		).toBeVisible();
+		const opened = started.app.waitForEvent("window");
+		await picker
+			.getByRole("button", { name: "Tailscale 联机", exact: true })
+			.click();
+		const page = await opened;
+
+		// No login wall or server address dialog: straight into the workspace.
+		await expect(readyButton(page)).toBeVisible();
+		await expect(page.getByLabel("服务地址")).toHaveCount(0);
+		expect(
+			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
+		).toEqual({ data: "tailnet" });
+		expect(await menuItem(started, tailnetMenuId)).toEqual({
+			checked: true,
+			enabled: true,
+		});
+
+		// Remote peer appears in "我的机器".
+		const machines = await openMachinesDialog(page);
+		await expect(machines).toContainText("Remote Linux Box");
+		await machines.getByRole("button", { name: "完成" }).click();
+		await expect(machines).toBeHidden();
+
+		// Create a delivery and add Codex on the remote Tailscale peer.
+		await createDeliveryHere(page, "Tailscale 双机联机");
+		await page.getByRole("button", { name: "添加 Agent" }).click();
+		const addDialog = page.getByRole("dialog", { name: "添加 Agent" });
+		await addDialog.getByRole("radio", { name: "Codex" }).check();
+		await addDialog.getByRole("radio", { name: /Remote Linux Box/ }).check();
+		await addDialog
+			.getByRole("checkbox", { name: /我同意交付里的所有人让它在/ })
+			.check();
+		await addDialog.getByRole("button", { name: "添加 Agent" }).click();
+		await expect(addDialog).toBeHidden();
+
+		// Send @codex -> remote Linux box runs it and streams the reply back to Electron!
+		await send(page, "@codex 请汇报远程节点状态");
+		await expect(timeline(page)).toContainText(
+			"来自远程 Tailscale 节点的回复",
+			{
+				timeout: 15_000,
+			},
+		);
+
+		await close(started);
+		started = undefined;
+
+		// Relaunch remembers { data: "tailnet" } and restores the replicated delivery!
+		relaunched = await launchMeshDesktop();
+		const secondPage = await relaunched.app.firstWindow();
+		await expect(
+			secondPage.getByRole("navigation", { name: "交付" }),
+		).toContainText("Tailscale 双机联机");
+	} finally {
+		if (started !== undefined) await close(started);
+		if (relaunched !== undefined) await close(relaunched);
+		await remotePeer.close();
+		await removeProfile(profile);
+		await removeProfile(peerDir);
+	}
 });

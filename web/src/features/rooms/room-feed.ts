@@ -279,6 +279,17 @@ const connect = (id: DeliveryId): (() => void) => {
 			const end = Number(event.data);
 			if (Number.isSafeInteger(end) && end >= 0) replayEnd = end;
 		});
+		current.addEventListener("reset", (event: MessageEvent<string>) => {
+			if (born !== generation) return;
+			cancelAnimationFrame(frame);
+			frame = 0;
+			pending = [];
+			cursor = 0;
+			nextToArchive = 0;
+			const end = Number(event.data);
+			replayEnd = Number.isSafeInteger(end) && end >= 0 ? end : undefined;
+			update((feed) => ({ ...feed, state: emptyRoom, stale: false }));
+		});
 		current.onopen = () => {
 			if (born !== generation) return;
 			replayEnd = undefined;

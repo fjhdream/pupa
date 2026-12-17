@@ -7,10 +7,26 @@ export type DesktopSession = {
 	close(): Promise<void>;
 };
 
+export interface OpenDesktopDataOptions {
+	allowTailnetHttp?: boolean;
+	startTailnet?: () => Promise<{ url: string; close(): Promise<void> }>;
+}
+
 export const openDesktopData = async (
 	choice: OpenChoice,
-	options?: { allowTailnetHttp?: boolean },
+	options?: OpenDesktopDataOptions,
 ): Promise<DesktopSession> => {
+	if (choice.data === "tailnet") {
+		if (options?.startTailnet === undefined) {
+			throw new Error("未配置 Tailscale 联机节点启动器。");
+		}
+		const started = await options.startTailnet();
+		return {
+			choice: { data: "tailnet" },
+			url: started.url,
+			close: started.close,
+		};
+	}
 	const parsed = parseServerUrl(choice.serverUrl, options);
 	if (!parsed.ok) throw new Error(parsed.message);
 	return {

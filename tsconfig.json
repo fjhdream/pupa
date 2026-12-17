@@ -22,6 +22,7 @@
 		"src/runtime",
 		"src/server",
 		"src/machine",
+		"src/mesh",
 		"src/desktop",
 		"e2e",
 		"scripts",

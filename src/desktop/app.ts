@@ -45,7 +45,6 @@ import {
 	cloudOrigin,
 	defaultCloudOrigin,
 	isTailnetHttpOrigin,
-	isTailnetServerOrigin,
 	parseServerUrl,
 } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
@@ -309,7 +308,8 @@ export type DesktopOptions = {
 	update?: DesktopUpdateOptions | false;
 };
 
-const choiceKey = (choice: OpenChoice) => `server\t${choice.serverUrl}`;
+const choiceKey = (choice: OpenChoice) =>
+	choice.data === "tailnet" ? "tailnet" : `server\t${choice.serverUrl}`;
 
 const readExplicitTailnetHttpChoice = (
 	file: string,
@@ -445,6 +445,7 @@ const startDesktop = async (
 	};
 	const saveChoice = (choice: OpenChoice) => {
 		if (
+			choice.data === "server" &&
 			isTailnetHttpOrigin(choice.serverUrl) &&
 			tailnetHttpAllowedOrigins.has(choice.serverUrl)
 		) {
@@ -557,6 +558,7 @@ const startDesktop = async (
 	};
 
 	const noteUnencrypted = (choice: OpenChoice) => {
+		if (choice.data !== "server") return;
 		const parsed = parseServerUrl(choice.serverUrl, {
 			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
 		});
@@ -576,10 +578,54 @@ const startDesktop = async (
 		}
 		noteUnencrypted(choice);
 		const openedData = openDesktopData(choice, {
-			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
+			allowTailnetHttp:
+				choice.data === "server" &&
+				tailnetHttpAllowedOrigins.has(choice.serverUrl),
+			startTailnet: async () => {
+				const { startMeshNode } = await import("../mesh/index.ts");
+				const seedPeers = (process.env.PUPA_MESH_PEERS ?? "")
+					.split(/[\n,]/)
+					.map((item) => item.trim())
+					.filter((item) => item !== "");
+				const rawMeshPort = process.env.PUPA_MESH_PORT?.trim();
+				const parsedMeshPort =
+					rawMeshPort !== undefined && rawMeshPort !== ""
+						? Number(rawMeshPort)
+						: undefined;
+				const meshPort =
+					parsedMeshPort !== undefined &&
+					Number.isInteger(parsedMeshPort) &&
+					parsedMeshPort >= 0 &&
+					parsedMeshPort <= 65535
+						? parsedMeshPort
+						: undefined;
+				const mesh = await startMeshNode({
+					dataDir: join(desktopConfig.dataDir, "tailnet-mesh"),
+					workspacesRoot,
+					webDir: desktopConfig.webDir,
+					runners: agents,
+					...probed,
+					machineName,
+					...(meshPort !== undefined ? { meshPort } : {}),
+					...(seedPeers.length > 0 ? { seedPeers } : {}),
+					...(process.env.PUPA_MESH_DISABLE_TAILSCALE === "1"
+						? { localApi: false as const }
+						: {}),
+					log,
+				});
+				if (mesh.uiUrl === undefined) {
+					await mesh.close();
+					throw new Error("Tailscale 联机节点的本机界面未能启动。");
+				}
+				return { url: `${mesh.uiUrl}/`, close: mesh.close };
+			},
 		});
 		return openedData
 			.then(async (opened) => {
+				if (opened.choice.data !== "server") {
+					remoteFollow = undefined;
+					return opened;
+				}
 				await app.whenReady();
 				const origin = opened.choice.serverUrl;
 				const [
@@ -711,27 +757,8 @@ const startDesktop = async (
 			clearAskAgain();
 			saveChoice(running.choice);
 		} else if (mode === "tailnet") {
-			const tailnetCurrent =
-				keptServerUrl !== undefined && isTailnetServerOrigin(keptServerUrl)
-					? keptServerUrl
-					: undefined;
-			const origin = await askServerUrl(tailnetCurrent, {
-				tailnet: true,
-				allowTailnetHttp:
-					tailnetCurrent !== undefined &&
-					tailnetHttpAllowedOrigins.has(tailnetCurrent),
-			});
-			if (origin === undefined) {
-				app.quit();
-				return;
-			}
 			startupPerf.mark("choice_resolved");
-			recordConfirmedOrigin(origin);
-			keptServerUrl = origin;
-			running = await open({
-				data: "server",
-				serverUrl: origin,
-			});
+			running = await open({ data: "tailnet" });
 			clearAskAgain();
 			saveChoice(running.choice);
 		} else {
@@ -750,7 +777,9 @@ const startDesktop = async (
 	const showMenu = () =>
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
+				currentMode: running.choice.data,
 				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
+				useTailnet: () => void switchTo({ data: "tailnet" }),
 				reconnect: () => {
 					remoteFollow?.reconnect();
 				},
@@ -780,7 +809,7 @@ const startDesktop = async (
 			const next = await open(choice);
 			const previous = running;
 			running = next;
-			keptServerUrl = next.choice.serverUrl;
+			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
 			saveChoice(next.choice);
 			log.info("desktop.data_opened", { data: next.choice.data });
 			present();
