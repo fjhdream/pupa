@@ -101,6 +101,21 @@ test("a program planted in the workspace is not the one the check runs", async (
 	assert.ok(!outcome.excerpt.includes("planted"));
 });
 
+test("a long output keeps the end, where a failure says why", async () => {
+	const rootPath = workspace();
+
+	const outcome = await runCheckCommand({
+		command:
+			"i=0; while [ $i -lt 400 ]; do echo 行 $i 填充填充填充填充填充填充填充填充; i=$((i+1)); done; echo 最后一行：期望 24 行，实际 23 行; exit 1",
+		rootPath,
+	});
+
+	assert.equal(outcome.status, "failed");
+	assert.match(outcome.excerpt, /最后一行：期望 24 行，实际 23 行/);
+	assert.match(outcome.excerpt, /行 0 /);
+	assert.match(outcome.excerpt, /省略/);
+});
+
 test("a check sees the command variables and none of the secrets", () => {
 	const rootPath = workspace();
 	const scratchDir = join(rootPath, ".pupa-scratch");

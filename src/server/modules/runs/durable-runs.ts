@@ -1101,6 +1101,18 @@ export const createDurableRunCoordinator = ({
 							emit,
 						);
 						if (controller.signal.aborted) return { kind: "aborted" };
+						// The checks judge the workspace the agent left behind.
+						// Publishing moves a deliverable out of the outbox, so a
+						// check that reads one has to run before that.
+						const ranChecks = await runAgreedChecks({
+							checks: agreedChecks(prepared.state).map((check) => ({
+								id: check.id,
+								command: check.command,
+							})),
+							workspace: executionWs,
+							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
+							signal: controller.signal,
+						});
 						const { directive } = parseSyncDirective(reply);
 						const doPublish = directive?.publishOutbox ?? pushAfterRun;
 						const doPush = directive?.pushDesk ?? pushAfterRun;
@@ -1151,15 +1163,6 @@ export const createDurableRunCoordinator = ({
 								assertActive: assertRunActive,
 							});
 						}
-						const ranChecks = await runAgreedChecks({
-							checks: agreedChecks(prepared.state).map((check) => ({
-								id: check.id,
-								command: check.command,
-							})),
-							workspace: executionWs,
-							allowEnv: allowedEnvOf(runPermissions(agent.agent)),
-							signal: controller.signal,
-						});
 						return {
 							kind: "replied",
 							reply,

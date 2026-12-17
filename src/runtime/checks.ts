@@ -117,6 +117,36 @@ export async function runAgreedChecks({
 	return outcomes;
 }
 
+// Keeps the start and the end of what a command prints, without holding the
+// middle. A build or a test suite says why it failed on its last lines, so
+// dropping every chunk after the first ones would drop the answer.
+function outputSink(limit: number) {
+	const half = Math.max(1, Math.floor((limit - 1) / 2));
+	let head = "";
+	let tail = "";
+	let dropped = 0;
+	return {
+		push(text: string) {
+			let rest = text;
+			if (head.length < half) {
+				const room = half - head.length;
+				head += rest.slice(0, room);
+				rest = rest.slice(room);
+			}
+			if (rest === "") return;
+			tail += rest;
+			if (tail.length > half) {
+				dropped += tail.length - half;
+				tail = tail.slice(-half);
+			}
+		},
+		text(): string {
+			if (tail === "") return head;
+			return `${head}\n… 省略 ${dropped} 个字符 …\n${tail}`;
+		},
+	};
+}
+
 export interface CheckCommandOptions {
 	command: string;
 	rootPath: string;
@@ -175,10 +205,9 @@ export async function runCheckCommand({
 			resolve(finish(null, String(error), "命令没能启动。"));
 			return;
 		}
-		let output = "";
+		const sink = outputSink(checkRunLimits.excerpt);
 		function keep(chunk: Buffer) {
-			if (output.length > checkRunLimits.excerpt * 4) return;
-			output += chunk.toString("utf8");
+			sink.push(chunk.toString("utf8"));
 		}
 		child.stdout?.on("data", keep);
 		child.stderr?.on("data", keep);
@@ -215,7 +244,7 @@ export async function runCheckCommand({
 			clearTimeout(timer);
 			if (killer !== undefined) clearTimeout(killer);
 			signal?.removeEventListener("abort", onAbort);
-			resolve(finish(note === undefined ? exitCode : null, output, note));
+			resolve(finish(note === undefined ? exitCode : null, sink.text(), note));
 		}
 		child.on("error", (error) => {
 			note ??= "命令没能启动。";

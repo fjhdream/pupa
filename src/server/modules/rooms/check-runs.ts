@@ -57,6 +57,7 @@ export function checkRunEvents(
 		(candidate) => candidate.id === run.agentId,
 	);
 	if (member?.kind !== "agent") return ran;
+	const failed = state.runs.get(run.id);
 	return [
 		...ran,
 		{
@@ -66,9 +67,11 @@ export function checkRunEvents(
 				agentId: run.agentId,
 				triggerMessageId: replyMessageId,
 				repair: true,
-				...(state.runs.get(run.id)?.hop === undefined
-					? {}
-					: { hop: state.runs.get(run.id)?.hop }),
+				...(failed?.hop === undefined ? {} : { hop: failed.hop }),
+				// The repair works the way the run that failed worked. A person
+				// who held this turn's files back did not ask for them to go out
+				// because a check went red.
+				...(failed?.sync === undefined ? {} : { sync: failed.sync }),
 			},
 		},
 	];

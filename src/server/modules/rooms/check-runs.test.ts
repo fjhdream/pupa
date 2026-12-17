@@ -90,6 +90,12 @@ function roomWithAgreedCheck({
 	repair = false,
 	agreed = true,
 	authorizesRun = true,
+	sync,
+}: {
+	repair?: boolean;
+	agreed?: boolean;
+	authorizesRun?: boolean;
+	sync?: { push?: boolean; pull?: boolean };
 } = {}) {
 	const joined = joinAgent(room, "claude");
 	const proposed = apply(joined.state, [
@@ -117,7 +123,7 @@ function roomWithAgreedCheck({
 	)[0];
 	assert.ok(runId);
 	const started = apply(withMessage, [
-		...(repair
+		...(repair || sync !== undefined
 			? [
 					{
 						kind: "run.queued" as const,
@@ -125,7 +131,8 @@ function roomWithAgreedCheck({
 							id: runId,
 							agentId: joined.id,
 							triggerMessageId: posted.id,
-							repair: true,
+							...(repair ? { repair: true } : {}),
+							...(sync === undefined ? {} : { sync }),
 						},
 					},
 				]
@@ -178,6 +185,22 @@ test("a failing check is recorded and buys exactly one repair run", () => {
 	const after = apply(state, events);
 	assert.equal(after.checks.get(checkId)?.lastRun?.status, "failed");
 	assert.equal(after.checks.get(checkId)?.lastRun?.runId, runId);
+});
+
+test("the repair run keeps the sync the person chose", () => {
+	const { state, agentId, runId, checkId, messageId } = roomWithAgreedCheck({
+		sync: { push: false },
+	});
+
+	const events = checkRunEvents(
+		state,
+		{ id: runId, agentId },
+		[{ checkId, outcome: failed }],
+		messageId,
+	);
+
+	const queued = events.find((event) => event.kind === "run.queued");
+	assert.deepEqual(queued?.run.sync, { push: false });
 });
 
 test("a repair run that fails the same check buys no second repair", () => {

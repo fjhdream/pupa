@@ -27,14 +27,10 @@ test("an agreed check runs after the turn, and a red one buys one repair", async
 		.click();
 	await expect(card.getByText("已采用")).toBeVisible();
 
-	// The next turn makes the room run the command. It fails, which is red in
-	// the room and blocks nothing, and it buys exactly one repair run.
+	// The next turn makes the room run the command. It fails, which buys one
+	// repair run, and the repair writes the missing file, so the same command
+	// passes and the row turns green without anyone deciding again.
 	await send(page, `@claude ${e2e.checkBuildTrigger}`);
-	await expect(card.getByText(/上次运行没通过/)).toBeVisible();
-	await expect(card.getByText(/不影响交付/)).toBeVisible();
-
-	// The repair run writes the missing file, so the same command passes and
-	// the row turns green without anyone deciding again.
 	await expect(timeline(page).getByText(e2e.checkRepairReply)).toBeVisible({
 		timeout: 30_000,
 	});
@@ -91,4 +87,58 @@ test("a check agreed on an older page does not run until it is allowed", async (
 		timeout: 30_000,
 	});
 	await expect(card.getByText(/上次运行通过/)).toBeVisible();
+});
+
+test("a check reads the deliverable before publishing moves it", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "产物的验收");
+	await page.goto(`/d/${delivery.id}`);
+
+	await send(page, `@claude ${e2e.checkOutboxTrigger}`);
+	const card = proposal(page);
+	await card
+		.getByRole("button", {
+			name: `采用验收标准：${e2e.checkOutboxTitle}`,
+			exact: true,
+		})
+		.click();
+	await expect(card.getByText("已采用")).toBeVisible();
+
+	// The agent writes the report into the outbox. Publishing moves it out of
+	// the workspace, so the check has to read it first.
+	await send(page, `@claude ${e2e.checkOutboxBuildTrigger}`);
+	await expect(timeline(page).getByText(e2e.checkOutboxReply)).toBeVisible();
+	await expect(card.getByText(/上次运行通过/)).toBeVisible();
+});
+
+test("a check that stays red stays red, and still buys one repair", async ({
+	page,
+	request,
+}) => {
+	const delivery = await createRoomWithAgent(request, "修不好的验收");
+	await page.goto(`/d/${delivery.id}`);
+
+	await send(page, `@claude ${e2e.checkStuckTrigger}`);
+	const card = proposal(page);
+	await card
+		.getByRole("button", {
+			name: `采用验收标准：${e2e.checkStuckTitle}`,
+			exact: true,
+		})
+		.click();
+	await expect(card.getByText("已采用")).toBeVisible();
+
+	await send(page, `@claude ${e2e.checkStuckBuildTrigger}`);
+	await expect(card.getByText(/上次运行没通过/)).toBeVisible();
+	await expect(card.getByText(/不影响交付/)).toBeVisible();
+
+	// The turn and its one repair, and nothing after: a red check never loops.
+	await expect(timeline(page).getByText(e2e.checkStuckReply)).toHaveCount(2);
+	await page.waitForTimeout(2_000);
+	await expect(timeline(page).getByText(e2e.checkStuckReply)).toHaveCount(2);
+
+	// Red blocks nothing: the room still takes the next message.
+	await expect(page.getByRole("textbox", { name: "消息" })).toBeEnabled();
 });
