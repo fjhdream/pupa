@@ -1006,6 +1006,34 @@ a.button {
 	color: var(--on-agent);
 }
 
+.avatar[data-ink] {
+	--avatar-ink: var(--text);
+	overflow: hidden;
+	background: color-mix(in srgb, var(--human-fill) 58%, var(--bg-sidebar));
+	color: var(--text);
+}
+
+.avatar[data-ink][data-kind="agent"] {
+	background: color-mix(in srgb, var(--surface-sunken) 55%, var(--agent-fill));
+}
+
+.avatar > svg {
+	--avatar-paper: color-mix(in srgb, var(--border) 70%, var(--bg-sidebar));
+	background: var(--avatar-paper);
+}
+
+.avatar[data-ink="muted"] {
+	--avatar-ink: var(--text-muted);
+}
+
+.avatar[data-ink="umber"] {
+	--avatar-ink: var(--on-human);
+}
+
+.avatar[data-ink="rust"] {
+	--avatar-ink: color-mix(in srgb, var(--agent) 78%, var(--text));
+}
+
 .avatar[data-size="sm"] {
 	width: 26px;
 	height: 26px;

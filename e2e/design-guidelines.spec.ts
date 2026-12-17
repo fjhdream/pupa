@@ -81,6 +81,28 @@ test("compact member actions retain permissions and return focus to the roster",
 	}
 });
 
+test("the same person keeps their mark in the sidebar, stack and discussion", async ({
+	page,
+	request,
+}) => {
+	const first = await createDelivery(request, "核对署名");
+	const second = await createDelivery(request, "下一期");
+	await page.goto(`/d/${first.id}`);
+	const stack = page.locator(".member-stack .avatar").first();
+	const sidebar = page.locator(".account-trigger .avatar");
+	await expect(sidebar.locator("svg")).toBeVisible();
+	const mark = await sidebar.innerHTML();
+	expect(await stack.innerHTML()).toBe(mark);
+	await send(page, "请保留我的提问。");
+	const author = timeline(page).locator(".message .avatar").first();
+	await expect(author.locator("svg")).toBeVisible();
+	expect(await author.innerHTML()).toBe(mark);
+	await page.emulateMedia({ colorScheme: "dark" });
+	await page.goto(`/d/${second.id}`);
+	await expect(stack.locator("svg")).toBeVisible();
+	expect(await stack.innerHTML()).toBe(mark);
+});
+
 test("the narrow roster keeps identities and sync controls readable", async ({
 	page,
 	request,
@@ -101,11 +123,12 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
 	await expect(rows).toContainText([e2e.ana.displayName, displayName]);
 	const person = rows.first();
-	await expect(person.getByText("A", { exact: true })).toBeVisible();
+	await expect(person.locator('.avatar[data-kind="human"] svg')).toBeVisible();
 	await expect(person.getByRole("img")).toHaveCount(0);
 	await expect(person.getByText("真人")).toHaveClass("sr-only");
 	const agent = rows.nth(1);
-	await expect(agent.getByText("校", { exact: true })).toBeVisible();
+	await expect(agent.locator('.avatar[data-kind="agent"] svg')).toBeVisible();
+	await expect(agent).toContainText("Claude Code");
 	await expect(agent.getByRole("img")).toHaveAccessibleName("Agent");
 	await expect(agent.getByRole("img")).toBeVisible();
 	await expect(agent).not.toContainText("Agent");

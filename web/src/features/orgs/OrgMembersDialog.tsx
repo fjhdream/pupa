@@ -54,7 +54,13 @@ const inviteErrorText = (error: ClientError, email: string) => {
 const MemberRow = ({ member, isMe }: { member: OrgMember; isMe: boolean }) => (
 	<li className="machine user-row">
 		<div className="machine-main">
-			<Avatar member={{ kind: "human", displayName: member.displayName }} />
+			<Avatar
+				member={{
+					kind: "human",
+					userId: member.id,
+					displayName: member.displayName,
+				}}
+			/>
 			<span className="machine-text">
 				<span className="machine-name">
 					{member.displayName}

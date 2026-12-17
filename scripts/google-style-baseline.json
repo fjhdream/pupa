@@ -412,7 +412,6 @@
 		"src/server/timing.ts": 9,
 		"src/server/web-root.test.ts": 1,
 		"web/src/App.tsx": 7,
-		"web/src/Avatar.tsx": 1,
 		"web/src/BrandMark.tsx": 1,
 		"web/src/CopyField.tsx": 5,
 		"web/src/Dialog.tsx": 3,

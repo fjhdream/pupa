@@ -36,6 +36,7 @@ import {
 	agentBlockLabels,
 	hostLabel,
 	modelLabel,
+	runnerLabels,
 	workspaceBackingLabel,
 } from "../../labels.ts";
 import type { BlockedAgents } from "../../readiness.ts";
@@ -274,7 +275,10 @@ const MemberRoster = ({
 						</>
 					)}
 				</div>
-				<span className="member-row-handle">@{member.handle}</span>
+				<span className="member-row-handle">
+					<span>@{member.handle}</span>
+					{agent && `　${runnerLabels[agent.runner]}`}
+				</span>
 				{agent && (
 					<div className="member-row-detail">
 						<span className="member-row-fact">
