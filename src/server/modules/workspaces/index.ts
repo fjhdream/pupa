@@ -9,8 +9,11 @@ export {
 	withServerWorkspaceLock,
 } from "./server-workspace.ts";
 export type { WorkspacesStore } from "./store.ts";
-export type {
-	WorkspaceSyncErrorReason,
-	WorkspaceSyncFailureRecord,
-	WorkspaceSyncFailureStatus,
+export {
+	classifyWorkspaceSyncError,
+	formatSyncError,
+	type WorkspaceSyncErrorReason,
+	type WorkspaceSyncFailureRecord,
+	type WorkspaceSyncFailureStatus,
+	workspaceUpdatedEvent,
 } from "./sync-errors.ts";

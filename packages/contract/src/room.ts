@@ -21,12 +21,13 @@ import type {
 	WorkspaceId,
 } from "./ids.ts";
 import type { Thinking } from "./thinking.ts";
-import type {
-	AcceptanceStrategy,
-	AgentWorkspace,
-	ArtifactName,
-	MessageSyncOverride,
-	RoomArtifact,
+import {
+	type AcceptanceStrategy,
+	type AgentWorkspace,
+	type ArtifactName,
+	type MessageSyncOverride,
+	type RoomArtifact,
+	workspaceSyncFailurePrefix,
 } from "./workspaces.ts";
 
 export type RunStatus =
@@ -105,6 +106,7 @@ export type RoomWorkspaceState = AgentWorkspace & {
 	memberId: MemberId;
 	remoteRevision: number;
 	lastSyncedAt: string | null;
+	lastSyncError: string | null;
 };
 
 export type DeliveryEditionRecord = EditionSnapshot & {
@@ -242,6 +244,7 @@ export const reduceRoom = (
 							memberId: event.member.id,
 							remoteRevision: 0,
 							lastSyncedAt: null,
+							lastSyncError: null,
 						})
 					: state.workspaces;
 			return {
@@ -363,23 +366,51 @@ export const reduceRoom = (
 							: run.status,
 				})),
 			};
-		case "run.finished":
+		case "run.finished": {
+			const run = state.runs.get(event.runId);
+			if (run === undefined || run.status.kind === "finished") {
+				return next;
+			}
+			const runs = new Map(state.runs).set(event.runId, {
+				...run,
+				status: {
+					kind: "finished",
+					startedAt: startedAtOf(run.status),
+					finishedAt: at,
+					outcome: event.outcome,
+				},
+			});
+			let workspaces = state.workspaces;
+			const workspace = workspaceOfMember(state, run.agentId);
+			if (workspace !== undefined) {
+				if (
+					event.outcome.kind === "failed" &&
+					event.outcome.failure.reason === "agent" &&
+					event.outcome.failure.detail.startsWith(workspaceSyncFailurePrefix)
+				) {
+					workspaces = new Map(state.workspaces).set(workspace.id, {
+						...workspace,
+						lastSyncError: event.outcome.failure.detail.trim().slice(0, 400),
+					});
+				} else if (
+					event.outcome.kind === "succeeded" &&
+					workspace.lastSyncError !== null &&
+					workspace.syncMode === "auto" &&
+					run.sync?.pull !== false &&
+					run.sync?.push !== false
+				) {
+					workspaces = new Map(state.workspaces).set(workspace.id, {
+						...workspace,
+						lastSyncError: null,
+					});
+				}
+			}
 			return {
 				...next,
-				runs: withRun(state.runs, event.runId, (run) =>
-					run.status.kind === "finished"
-						? run
-						: {
-								...run,
-								status: {
-									kind: "finished",
-									startedAt: startedAtOf(run.status),
-									finishedAt: at,
-									outcome: event.outcome,
-								},
-							},
-				),
+				runs,
+				workspaces,
 			};
+		}
 		case "recovery.failed":
 			return {
 				...next,
@@ -501,6 +532,12 @@ export const reduceRoom = (
 		}
 		case "workspace.updated": {
 			const existing = state.workspaces.get(event.workspaceId);
+			const lastSyncError =
+				event.lastSyncError !== undefined
+					? event.lastSyncError
+					: event.lastSyncedAt !== undefined && event.lastSyncedAt !== null
+						? null
+						: (existing?.lastSyncError ?? null);
 			const updated: RoomWorkspaceState | undefined =
 				existing !== undefined
 					? {
@@ -512,6 +549,7 @@ export const reduceRoom = (
 								event.lastSyncedAt === undefined
 									? existing.lastSyncedAt
 									: event.lastSyncedAt,
+							lastSyncError,
 						}
 					: event.backing !== undefined
 						? {
@@ -521,6 +559,7 @@ export const reduceRoom = (
 								syncMode: event.syncMode,
 								remoteRevision: event.remoteRevision ?? 0,
 								lastSyncedAt: event.lastSyncedAt ?? null,
+								lastSyncError,
 							}
 						: undefined;
 			return {

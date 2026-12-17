@@ -84,7 +84,9 @@ import {
 import type { WorkspacesStore } from "../store.ts";
 import {
 	createWorkspaceSyncErrorResponder,
+	formatSyncError,
 	type WorkspaceSyncFailureRecord,
+	workspaceUpdatedEvent,
 } from "../sync-errors.ts";
 import { mountEditionRoutes } from "./editions.ts";
 
@@ -339,15 +341,9 @@ export const workspaceRoutes = (
 						await room.append(decision.events);
 					} else {
 						await room.append([
-							{
-								kind: "workspace.updated",
-								workspaceId: updated.id,
-								memberId: updated.memberId,
-								backing: updated.backing,
-								syncMode: updated.syncMode,
-								remoteRevision: updated.remoteRevision,
+							workspaceUpdatedEvent(updated, {
 								lastSyncedAt: updated.lastSyncedAt,
-							},
+							}),
 						]);
 					}
 					return {
@@ -477,6 +473,23 @@ export const workspaceRoutes = (
 									})
 									.catch(() => undefined);
 								if (settled !== undefined) {
+									if (!ok && error !== undefined) {
+										const latest = await store
+											.workspace(workspace.id)
+											.catch(() => undefined);
+										if (
+											latest !== undefined &&
+											latest.deliveryId === room.delivery.id
+										) {
+											await room
+												.append([
+													workspaceUpdatedEvent(latest, {
+														lastSyncError: formatSyncError(error),
+													}),
+												])
+												.catch(() => undefined);
+										}
+									}
 									await publishWakeup();
 								}
 							};
@@ -544,15 +557,10 @@ export const workspaceRoutes = (
 									await room.transaction(async () => {
 										await assertSyncClaimActive();
 										await room.append([
-											{
-												kind: "workspace.updated",
-												workspaceId: current.id,
-												memberId: current.memberId,
-												backing: current.backing,
-												syncMode: current.syncMode,
-												remoteRevision: current.remoteRevision,
+											workspaceUpdatedEvent(current, {
 												lastSyncedAt: syncIso,
-											},
+												lastSyncError: null,
+											}),
 										]);
 									});
 								}
@@ -723,15 +731,10 @@ export const workspaceRoutes = (
 						if (!committed.ok) return committed;
 						const updated = committed.workspace;
 						await room.append([
-							{
-								kind: "workspace.updated",
-								workspaceId: updated.id,
-								memberId: updated.memberId,
-								backing: updated.backing,
-								syncMode: updated.syncMode,
-								remoteRevision: updated.remoteRevision,
+							workspaceUpdatedEvent(updated, {
 								lastSyncedAt: updated.lastSyncedAt,
-							},
+								lastSyncError: null,
+							}),
 						]);
 						return committed;
 					}),
@@ -959,24 +962,21 @@ export const workspaceRoutes = (
 				updatedAt: nowIso,
 			});
 			if (completed === undefined) return notFound(c);
-			if (body.value.ok) {
-				const reportedRevision = body.value.remoteRevision;
-				const workspace = await store.workspace(completed.workspaceId);
-				if (workspace !== undefined) {
-					await rooms.withRoom(workspace.deliveryId, (room) =>
-						room.append([
-							{
-								kind: "workspace.updated",
-								workspaceId: workspace.id,
-								memberId: workspace.memberId,
-								backing: workspace.backing,
-								syncMode: workspace.syncMode,
-								remoteRevision: reportedRevision ?? workspace.remoteRevision,
-								lastSyncedAt: nowIso,
-							},
-						]),
-					);
-				}
+			const workspace = await store.workspace(completed.workspaceId);
+			if (workspace !== undefined) {
+				const event = body.value.ok
+					? workspaceUpdatedEvent(workspace, {
+							remoteRevision:
+								body.value.remoteRevision ?? workspace.remoteRevision,
+							lastSyncedAt: nowIso,
+							lastSyncError: null,
+						})
+					: workspaceUpdatedEvent(workspace, {
+							lastSyncError: formatSyncError(body.value.error),
+						});
+				await rooms.withRoom(workspace.deliveryId, (room) =>
+					room.append([event]),
+				);
 			}
 			return c.body(null, 204);
 		}),

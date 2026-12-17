@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { ApiErrorCode } from "../../../../packages/contract/src/errors.ts";
+import type { EventBody } from "../../../../packages/contract/src/events.ts";
 import type {
 	TraceId,
 	WorkspaceId,
@@ -9,6 +10,7 @@ import { currentTraceContext } from "../../../runtime/diagnostics/index.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import { WorkspaceScanLimitError } from "../../../runtime/workspace.ts";
 import { fail } from "../../http.ts";
+import type { WorkspaceRecord } from "./rows.ts";
 import {
 	WorkspaceBlobUnavailableError,
 	WorkspaceFileChangedError,
@@ -121,6 +123,41 @@ export const classifyWorkspaceSyncError = (
 	}
 	return undefined;
 };
+
+export function formatSyncError(error: unknown): string {
+	return (
+		(error instanceof Error ? error.message : String(error))
+			.trim()
+			.slice(0, 400) || "工作区同步失败"
+	);
+}
+
+export function workspaceUpdatedEvent(
+	workspace: Pick<
+		WorkspaceRecord,
+		"id" | "memberId" | "backing" | "syncMode" | "remoteRevision"
+	>,
+	fields: {
+		remoteRevision?: number;
+		lastSyncedAt?: string | null;
+		lastSyncError?: string | null;
+	},
+): Extract<EventBody, { kind: "workspace.updated" }> {
+	return {
+		kind: "workspace.updated",
+		workspaceId: workspace.id,
+		memberId: workspace.memberId,
+		backing: workspace.backing,
+		syncMode: workspace.syncMode,
+		remoteRevision: fields.remoteRevision ?? workspace.remoteRevision,
+		...(fields.lastSyncedAt === undefined
+			? {}
+			: { lastSyncedAt: fields.lastSyncedAt }),
+		...(fields.lastSyncError === undefined
+			? {}
+			: { lastSyncError: fields.lastSyncError }),
+	};
+}
 
 export const createWorkspaceSyncErrorResponder = (
 	hooks: WorkspaceSyncErrorHooks,

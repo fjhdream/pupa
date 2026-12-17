@@ -59,7 +59,10 @@ import {
 	versionOf,
 } from "../../../../packages/contract/src/version.ts";
 import type { MachinePrograms } from "../../../../packages/contract/src/web-api.ts";
-import { MessageSyncOverride } from "../../../../packages/contract/src/workspaces.ts";
+import {
+	MessageSyncOverride,
+	workspaceSyncFailurePrefix,
+} from "../../../../packages/contract/src/workspaces.ts";
 import { allowedEnvOf, runAgreedChecks } from "../../../runtime/checks.ts";
 import type { Logger } from "../../../runtime/log.ts";
 import { hidingWorkspace, type Runners } from "../../../runtime/runner.ts";
@@ -90,12 +93,15 @@ import type { Rooms } from "../rooms/index.ts";
 import { agreedChecks, finishRun, type RunEnd } from "../rooms/index.ts";
 import {
 	artifactRowToJobInput,
+	classifyWorkspaceSyncError,
 	ensureWorkspaceRecord,
+	formatSyncError,
 	publishOutboxAndPushServerWorkspace,
 	pullServerWorkspace,
 	serverWorkspaceRoot,
 	WorkspaceSyncAbortedError,
 	withServerWorkspaceLock,
+	workspaceUpdatedEvent,
 } from "../workspaces/index.ts";
 import { disconnectGraceMs, type MachineConnection } from "./machines.ts";
 import { buildRunPrompt } from "./prompt.ts";
@@ -1183,6 +1189,16 @@ export const createDurableRunCoordinator = ({
 						) {
 							return { kind: "aborted" };
 						}
+						const classifiedSync = classifyWorkspaceSyncError(error);
+						if (classifiedSync !== undefined && !classifiedSync.superseded) {
+							return {
+								kind: "failed",
+								failure: {
+									reason: "agent",
+									detail: `${workspaceSyncFailurePrefix}${classifiedSync.message}`,
+								},
+							};
+						}
 						return { kind: "failed", failure: runnerFailureOf(error) };
 					}
 				})();
@@ -1377,15 +1393,10 @@ export const createDurableRunCoordinator = ({
 							room.transaction(async () => {
 								await assertSyncClaimActive();
 								await room.append([
-									{
-										kind: "workspace.updated",
-										workspaceId: current.id,
-										memberId: current.memberId,
-										backing: current.backing,
-										syncMode: current.syncMode,
-										remoteRevision: current.remoteRevision,
+									workspaceUpdatedEvent(current, {
 										lastSyncedAt: syncIso,
-									},
+										lastSyncError: null,
+									}),
 								]);
 							}),
 						);
@@ -1416,8 +1427,7 @@ export const createDurableRunCoordinator = ({
 					}
 					return;
 				}
-				const message =
-					error instanceof Error ? error.message.slice(0, 400) : String(error);
+				const message = formatSyncError(error);
 				const failed = await store
 					.completeServerWorkspaceSync({
 						syncId: sync.id,
@@ -1428,7 +1438,23 @@ export const createDurableRunCoordinator = ({
 						updatedAt: new Date(now()).toISOString(),
 					})
 					.catch(() => undefined);
-				if (failed !== undefined) notifyServerWakeup();
+				if (failed !== undefined) {
+					if (!stopping) {
+						const latest = await store
+							.workspace(sync.workspaceId)
+							.catch(() => undefined);
+						if (latest !== undefined && latest.deliveryId === sync.deliveryId) {
+							await rooms
+								.withRoom(sync.deliveryId, (room) =>
+									room.append([
+										workspaceUpdatedEvent(latest, { lastSyncError: message }),
+									]),
+								)
+								.catch(() => undefined);
+						}
+					}
+					notifyServerWakeup();
+				}
 				log.error("workspace.server_sync_failed", {
 					syncId: sync.id,
 					workspaceId: sync.workspaceId,
