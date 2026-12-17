@@ -245,9 +245,10 @@ export const seedStore = async (
 		displayName: "Bench Owner",
 	};
 	const userCreatedAt = new Date(seedEpochMs).toISOString();
-	const created = await store.createInitialAdmin(
+	const created = await store.insertUserIfAbsent(
 		{ user, passwordHash: dummyPasswordHash },
 		userCreatedAt,
+		{ orgId: defaultOrgId, role: "owner" },
 	);
 	if (!created) throw new Error("seedStore needs a store with no accounts.");
 

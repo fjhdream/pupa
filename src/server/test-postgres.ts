@@ -122,14 +122,8 @@ export const createTestDatabase = async (): Promise<string> => {
 
 const copiedTables = [
 	{
-		name: "cluster_setup",
-		columns: "id, code, created_at",
-		identity: false,
-	},
-	{
 		name: "users",
-		columns:
-			"id, email, display_name, password_hash, is_admin, created_at, row_id",
+		columns: "id, email, display_name, password_hash, created_at, row_id",
 		identity: true,
 	},
 	{

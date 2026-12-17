@@ -43,12 +43,6 @@ export const orgsFrom = <Row extends { id: OrgId; capability: string | null }>(
 	return [...orgs.values()];
 };
 
-export const knownCapabilities = (rows: readonly unknown[]) =>
-	rows.flatMap((row) => {
-		const known = z.object({ capability: Capability }).safeParse(row);
-		return known.success ? [known.data.capability] : [];
-	});
-
 export const OrgMemberRow = z
 	.object({
 		id: UserId,

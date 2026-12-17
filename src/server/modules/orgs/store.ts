@@ -4,7 +4,6 @@ import {
 } from "../../../../packages/contract/src/orgs.ts";
 import type { Store, StoreSql } from "../../store.ts";
 import {
-	knownCapabilities,
 	OrgInviteRow,
 	OrgMemberRow,
 	OrgRow,
@@ -23,13 +22,11 @@ export type OrgsStore = Pick<
 	| "orgMembers"
 	| "orgStanding"
 	| "orgsOf"
-	| "setOrgCapability"
 	| "transaction"
 	| "accountByEmail"
 	| "accountById"
 	| "deliveriesInOrg"
 	| "deliveriesInOrgFor"
-	| "hasUsers"
 >;
 
 export const orgsStoreOver = ({
@@ -45,7 +42,6 @@ export const orgsStoreOver = ({
 	| "createOrg"
 	| "addOrgMember"
 	| "orgMembers"
-	| "setOrgCapability"
 	| "insertOrgInvite"
 	| "orgInvite"
 	| "acceptOrgInvite"
@@ -110,23 +106,6 @@ export const orgsStoreOver = ({
 			[orgId],
 			(row) => OrgMemberRow.parse(row),
 		),
-	setOrgCapability: (orgId, capability, granted, at) =>
-		transaction("accounts", async () => {
-			await query(
-				granted
-					? "INSERT INTO org_capabilities (org_id, capability, granted_at) VALUES ($1, $2, $3) ON CONFLICT (org_id, capability) DO NOTHING"
-					: "DELETE FROM org_capabilities WHERE org_id = $1 AND capability = $2",
-				granted ? [orgId, capability, at] : [orgId, capability],
-			);
-			return knownCapabilities(
-				(
-					await query(
-						"SELECT capability FROM org_capabilities WHERE org_id = $1 ORDER BY capability",
-						[orgId],
-					)
-				).rows,
-			);
-		}),
 	insertOrgInvite: (invite) =>
 		transaction("accounts", async () => {
 			await query(

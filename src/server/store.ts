@@ -240,17 +240,6 @@ export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 export type Store = MachineTailscaleStore & {
 	transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
 	backfillReadModels(): Promise<void>;
-	ensureSetupCode(code: string, createdAt: string): Promise<string>;
-	registerSetupCode(
-		nodeId: string,
-		code: string,
-		createdAt: string,
-	): Promise<void>;
-	unregisterSetupCode(nodeId: string): Promise<void>;
-	activeSetupCodes(nowIso?: string, ttlMs?: number): Promise<string[]>;
-	clearSetupCode(): Promise<void>;
-	hasUsers(): Promise<boolean>;
-	createInitialAdmin(account: Account, createdAt: string): Promise<boolean>;
 	insertUser(account: Account, createdAt: string): Promise<void>;
 	insertUserIfAbsent(
 		account: Account,
@@ -522,12 +511,6 @@ export type Store = MachineTailscaleStore & {
 		at: string,
 	): Promise<boolean>;
 	orgMembers(orgId: OrgId): Promise<OrgMemberRecord[]>;
-	setOrgCapability(
-		orgId: OrgId,
-		capability: Capability,
-		granted: boolean,
-		at: string,
-	): Promise<Capability[]>;
 	insertOrgInvite(invite: OrgInviteInsert): Promise<void>;
 	orgInvite(tokenHash: string): Promise<OrgInvite | undefined>;
 	acceptOrgInvite(tokenHash: string, at: string): Promise<boolean>;

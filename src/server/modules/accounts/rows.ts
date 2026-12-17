@@ -27,7 +27,5 @@ export const UserRow = z
 
 export const TokenHashRow = z.object({ token_hash: z.string() });
 
-export const CountRow = z.object({ count: z.number() });
-
 export const userColumns =
 	"users.id, users.email, users.display_name, users.password_hash";

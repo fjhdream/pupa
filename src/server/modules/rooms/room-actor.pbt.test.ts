@@ -647,21 +647,16 @@ testPostgres(
 		),
 );
 
-// --- PBT 3 (5993363): createInitialAdmin Concurrent Race ---
-const runAdminBurst = async (
-	stores: readonly Store[],
-	k: number,
-	dupEmail: boolean,
-) => {
+// --- PBT 3: insertUserIfAbsent Concurrent Same-Email Race ---
+const runSignupBurst = async (stores: readonly Store[], k: number) => {
 	const at = atMs();
 	const primary = stores[0];
 	assert.ok(primary);
-	await primary.registerSetupCode("gw-a", "123456", at);
 	const cands = Array.from({ length: k }, (_, i) => ({
 		user: {
 			id: newId.user(),
-			email: Email.parse(dupEmail ? "admin@example.com" : `a-${i}@example.com`),
-			displayName: `A${i}`,
+			email: Email.parse("owner@example.com"),
+			displayName: `O${i}`,
 		},
 		passwordHash: `h-${i}`,
 	}));
@@ -669,7 +664,10 @@ const runAdminBurst = async (
 		cands.map((acc, i) => {
 			const s = stores[i % stores.length];
 			assert.ok(s);
-			return s.createInitialAdmin(acc, at);
+			return s.insertUserIfAbsent(acc, at, {
+				orgId: defaultOrgId,
+				role: "owner",
+			});
 		}),
 	);
 	assert.equal(res.filter(Boolean).length, 1);
@@ -680,7 +678,6 @@ const runAdminBurst = async (
 		(await primary.users()).map((u) => u.id),
 		[winner.id],
 	);
-	assert.deepEqual(await primary.activeSetupCodes(at), []);
 	assert.equal(
 		(await primary.orgsOf(winner.id)).some(
 			(org) => org.id === defaultOrgId && org.role === "owner",
@@ -689,23 +686,7 @@ const runAdminBurst = async (
 	);
 };
 
-const assertAdminPbt = (
-	label: string,
-	runs: number,
-	run: (k: number, dup: boolean) => Promise<void>,
-) =>
-	fc.assert(
-		fc.asyncProperty(fc.integer({ min: 2, max: 6 }), fc.boolean(), run),
-		pbtOptions(label, {
-			runs,
-			examples: [
-				[2, false],
-				[6, true],
-			],
-		}),
-	);
-
-test("PBT 3 (PostgreSQL, bug 5993363): concurrent cross-gateway k in [2..6] initial admin setups elect one admin", async (t) => {
+test("PBT 3 (PostgreSQL): concurrent cross-gateway k in [2..6] same-email signups admit exactly one account", async (t) => {
 	const url = await createTestDatabase();
 	const [a, b] = await Promise.all([
 		openPostgresStore(url),
@@ -717,14 +698,16 @@ test("PBT 3 (PostgreSQL, bug 5993363): concurrent cross-gateway k in [2..6] init
 		await cleaner.end();
 		await Promise.all([a.close(), b.close()]);
 	});
-	await assertAdminPbt(
-		"room-actor.initial-admin.postgres",
-		20,
-		async (k, dup) => {
+	await fc.assert(
+		fc.asyncProperty(fc.integer({ min: 2, max: 6 }), async (k) => {
 			await cleaner.query(
-				"DELETE FROM sessions; DELETE FROM org_members; DELETE FROM users; DELETE FROM cluster_setup;",
+				"DELETE FROM sessions; DELETE FROM org_members; DELETE FROM users;",
 			);
-			await runAdminBurst([a, b], k, dup);
-		},
+			await runSignupBurst([a, b], k);
+		}),
+		pbtOptions("room-actor.concurrent-signup.postgres", {
+			runs: 20,
+			examples: [[2], [6]],
+		}),
 	);
 });

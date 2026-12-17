@@ -213,7 +213,7 @@ test("modules stay small enough for an agent to hold whole", () => {
 });
 
 const tablesOf: Record<string, readonly string[]> = {
-	"src/server/modules/accounts": ["users", "sessions", "cluster_setup"],
+	"src/server/modules/accounts": ["users", "sessions"],
 	"src/server/modules/orgs": [
 		"orgs",
 		"org_members",

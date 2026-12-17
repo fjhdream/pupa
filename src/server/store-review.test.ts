@@ -17,7 +17,8 @@ for (const { name, open } of stores) {
 		t.after(() => store.close());
 		const ana = person("ana", true);
 		const bo = person("bo");
-		await store.createInitialAdmin(ana, at(1));
+		await store.insertUser(ana, at(1));
+		await store.addOrgMember(defaultOrgId, ana.user.id, "owner", at(1));
 		await store.insertUser(bo, at(1));
 		const team = { id: newId.org(), name: "team", createdAt: at(1) };
 		await store.createOrg(team, bo.user.id);
@@ -125,7 +126,8 @@ for (const { name, open } of stores) {
 		const { store } = await open();
 		t.after(() => store.close());
 		const ana = person("ana", true);
-		await store.createInitialAdmin(ana, at(1));
+		await store.insertUser(ana, at(1));
+		await store.addOrgMember(defaultOrgId, ana.user.id, "owner", at(1));
 		const room = delivery("editions-room", at(2));
 		await store.insertDelivery(room);
 		const anaMemberId = room.ownerId;

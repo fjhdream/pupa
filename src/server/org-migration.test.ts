@@ -318,6 +318,21 @@ for (const driver of drivers) {
 			);
 			await raw.close();
 
+			const beforeDrop = await driver.open(
+				where,
+				migrationsFolder(driver, { before: 16 }),
+			);
+			await beforeDrop.close();
+
+			const preDropRaw = await driver.raw(where);
+			try {
+				const rows = await orgRows(preDropRaw);
+				await preDropRaw.script(driver.backfill);
+				assert.deepEqual(await orgRows(preDropRaw), rows);
+			} finally {
+				await preDropRaw.close();
+			}
+
 			const store = await driver.open(where);
 			assert.deepEqual(await differences(store, people, before), noDifferences);
 			await store.close();
@@ -328,9 +343,6 @@ for (const driver of drivers) {
 					await migrated.rows("SELECT * FROM invites ORDER BY token_hash"),
 					invites,
 				);
-				const rows = await orgRows(migrated);
-				await migrated.script(driver.backfill);
-				assert.deepEqual(await orgRows(migrated), rows);
 			} finally {
 				await migrated.close();
 			}
@@ -480,11 +492,11 @@ for (const driver of drivers) {
 				id: newId.user(),
 				email: Email.parse("owner@example.com"),
 				displayName: "owner",
-				isAdmin: true,
 			};
-			await first.createInitialAdmin(
+			await first.insertUserIfAbsent(
 				{ user: owner, passwordHash: "hash" },
 				at(1),
+				{ orgId: defaultOrgId, role: "owner" },
 			);
 			await first.close();
 			const raw = await driver.raw(where);
@@ -499,15 +511,6 @@ for (const driver of drivers) {
 					(await store.orgsOf(owner.id)).map((org) => org.capabilities),
 					[["server_agents"]],
 				);
-				assert.deepEqual(
-					await store.setOrgCapability(
-						defaultOrgId,
-						"server_agents",
-						true,
-						at(3),
-					),
-					["server_agents"],
-				);
 			} finally {
 				await store.close();
 			}
@@ -520,28 +523,13 @@ for (const driver of drivers) {
 					id: newId.user(),
 					email: Email.parse("ivy@example.com"),
 					displayName: "ivy",
-					isAdmin: false,
 				};
 				const acme = { id: newId.org(), name: "acme", createdAt: at(50) };
 				const released = await driver.open(
 					where,
 					migrationsFolder(driver, { before: 8 }),
 				);
-				try {
-					await released.insertUserIfAbsent(
-						{ user: ivy, passwordHash: "hash" },
-						at(50),
-					);
-					await released.createOrg(acme, ivy.id);
-					await released.setOrgCapability(
-						defaultOrgId,
-						"server_agents",
-						false,
-						at(51),
-					);
-				} finally {
-					await released.close();
-				}
+				await released.close();
 
 				const kit = newId.user();
 				const stray = newId.delivery();
@@ -549,6 +537,13 @@ for (const driver of drivers) {
 				try {
 					await old.script(
 						`INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at)
+						VALUES ('${ivy.id}', 'ivy@example.com', 'ivy', 'hash', FALSE, '${at(50)}');
+						INSERT INTO orgs (id, name, created_at)
+						VALUES ('${acme.id}', 'acme', '${at(50)}');
+						INSERT INTO org_members (org_id, user_id, role, created_at)
+						VALUES ('${acme.id}', '${ivy.id}', 'owner', '${at(50)}');
+						DELETE FROM org_capabilities WHERE org_id = '${defaultOrgId}' AND capability = 'server_agents';
+						INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at)
 						VALUES ('${kit}', 'kit@example.com', 'kit', 'hash', FALSE, '${at(52)}');
 						INSERT INTO deliveries (id, title, brief, workspace_dir, owner_id, created_at)
 						VALUES ('${stray}', 'stray', '', '/work/stray', '${newId.member()}', '${at(53)}');`,
@@ -585,9 +580,65 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 15);
+					assert.equal(await highestMigration(raw), 16);
 				} finally {
 					await raw.close();
+				}
+			});
+
+			test("016 drops cluster_setup and users.is_admin while preserving existing accounts and team memberships", async () => {
+				const where = await driver.create();
+				const prior = await driver.open(
+					where,
+					migrationsFolder(driver, { before: 16 }),
+				);
+				await prior.close();
+				const ownerId = newId.user();
+				const orgId = newId.org();
+				const rawBefore = await driver.raw(where);
+				try {
+					await rawBefore.script(
+						`INSERT INTO cluster_setup (id, code, created_at) VALUES ('gw-1', 'ABCD-EFGH-JKLM', '${at(1)}');
+						INSERT INTO users (id, email, display_name, password_hash, is_admin, created_at)
+						VALUES ('${ownerId}', 'keep@example.com', 'Keep Owner', 'hash-keep', TRUE, '${at(2)}');
+						INSERT INTO orgs (id, name, created_at) VALUES ('${orgId}', 'Keep Team', '${at(2)}');
+						INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ('${orgId}', '${ownerId}', 'owner', '${at(2)}');`,
+					);
+				} finally {
+					await rawBefore.close();
+				}
+
+				const upgraded = await driver.open(where);
+				try {
+					const account = await upgraded.accountById(ownerId);
+					assert.deepEqual(account, {
+						user: {
+							id: ownerId,
+							email: Email.parse("keep@example.com"),
+							displayName: "Keep Owner",
+						},
+						passwordHash: "hash-keep",
+					});
+					assert.deepEqual(await upgraded.orgsOf(ownerId), [
+						{ id: orgId, name: "Keep Team", role: "owner", capabilities: [] },
+					]);
+				} finally {
+					await upgraded.close();
+				}
+
+				const rawAfter = await driver.raw(where);
+				try {
+					assert.equal(await highestMigration(rawAfter), 16);
+					const setupTable = await rawAfter.rows(
+						"SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'cluster_setup'",
+					);
+					assert.deepEqual(setupTable, []);
+					const isAdminCol = await rawAfter.rows(
+						"SELECT column_name FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'is_admin'",
+					);
+					assert.deepEqual(isAdminCol, []);
+				} finally {
+					await rawAfter.close();
 				}
 			});
 		}
