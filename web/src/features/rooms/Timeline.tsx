@@ -483,6 +483,7 @@ export const Timeline = ({
 						at={entry.at}
 						checks={proposed}
 						memberById={memberById}
+						runs={state.runs}
 					/>
 				);
 			}

@@ -139,6 +139,9 @@ test("a check that stays red stays red, and still buys one repair", async ({
 	await expect(timeline(page).getByText(e2e.checkStuckReply)).toHaveCount(2);
 	await page.waitForTimeout(2_000);
 	await expect(timeline(page).getByText(e2e.checkStuckReply)).toHaveCount(2);
+	// The repair is spent, so the row stops promising another one.
+	await expect(card.getByText("不影响交付，这次没修好")).toBeVisible();
+	await expect(card.getByText(/会再修一次/)).toHaveCount(0);
 
 	// Red blocks nothing: the room still takes the next message.
 	await expect(page.getByRole("textbox", { name: "消息" })).toBeEnabled();

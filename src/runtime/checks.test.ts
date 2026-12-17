@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { checkEnvironment, clipOutput, runCheckCommand } from "./checks.ts";
 
 function workspace(): string {
@@ -160,4 +167,23 @@ test("the excerpt does not show where the workspace lives", async () => {
 	});
 
 	assert.ok(!outcome.excerpt.includes(rootPath));
+});
+
+test("stopping a check also stops a child that ignores the first signal", async () => {
+	const rootPath = workspace();
+
+	const started = Date.now();
+	const outcome = await runCheckCommand({
+		command:
+			"/bin/sh -c 'trap \"\" TERM; sleep 3; touch survived.txt' </dev/null >/dev/null 2>&1 & wait",
+		rootPath,
+		timeoutMs: 200,
+	});
+
+	assert.equal(outcome.status, "failed");
+	// The check waits for the group, so it returns after the SIGKILL, not on
+	// the shell's close.
+	assert.ok(Date.now() - started >= 2_000);
+	await delay(1_500);
+	assert.equal(existsSync(join(rootPath, "survived.txt")), false);
 });

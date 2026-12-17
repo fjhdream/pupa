@@ -31,6 +31,9 @@ export type ProposedCheck = z.infer<typeof ProposedCheck>;
 // What one agreed check costs when the room runs it. A check is meant to be
 // cheap enough to run after every turn, so a slow one is a failed one.
 export const checkRunLimits = {
+	// How long to wait for a stopped command's process group to go, before
+	// SIGKILL is sent a second time.
+	stopMs: 3_000,
 	// One command.
 	timeoutMs: 60_000,
 	// Every agreed check of one run together.

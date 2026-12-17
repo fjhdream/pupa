@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	type CheckOutcome,
 	checkRunLimits,
@@ -240,11 +241,51 @@ export async function runCheckCommand({
 			stop("这次运行被取消了，检查没跑完。");
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });
+		function groupAlive(): boolean {
+			const pid = child.pid;
+			if (pid === undefined) return false;
+			try {
+				process.kill(-pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+		// A command we stopped is not over when its shell closes: a child that
+		// ignores SIGTERM and holds no pipe outlives it, and would still be in
+		// the workspace while the room publishes it. Wait for the group, and
+		// send SIGKILL again if the first one was not enough.
+		async function groupGone(): Promise<boolean> {
+			const deadline = Date.now() + checkRunLimits.stopMs;
+			while (Date.now() < deadline) {
+				if (!groupAlive()) return true;
+				await delay(100);
+			}
+			signalGroup("SIGKILL");
+			for (let tries = 0; tries < 20; tries += 1) {
+				if (!groupAlive()) return true;
+				await delay(100);
+			}
+			return false;
+		}
 		function done(exitCode: number | null) {
 			clearTimeout(timer);
-			if (killer !== undefined) clearTimeout(killer);
 			signal?.removeEventListener("abort", onAbort);
-			resolve(finish(note === undefined ? exitCode : null, sink.text(), note));
+			if (note === undefined) {
+				if (killer !== undefined) clearTimeout(killer);
+				resolve(finish(exitCode, sink.text()));
+				return;
+			}
+			void groupGone().then((gone) => {
+				if (killer !== undefined) clearTimeout(killer);
+				resolve(
+					finish(
+						null,
+						sink.text(),
+						gone ? note : `${note}（有进程没能停下。）`,
+					),
+				);
+			});
 		}
 		child.on("error", (error) => {
 			note ??= "命令没能启动。";

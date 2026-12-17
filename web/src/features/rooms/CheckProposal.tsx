@@ -1,6 +1,11 @@
 import type { Member } from "@pupa/contract/events.ts";
-import type { CheckId, DeliveryId, MemberId } from "@pupa/contract/ids.ts";
-import type { RoomCheck } from "@pupa/contract/room.ts";
+import type {
+	CheckId,
+	DeliveryId,
+	MemberId,
+	RunId,
+} from "@pupa/contract/ids.ts";
+import type { RoomCheck, Run } from "@pupa/contract/room.ts";
 import { useState } from "react";
 import { api, type ClientError, errorText } from "../../api.ts";
 import { duration } from "../../format.ts";
@@ -10,18 +15,35 @@ import { FormError } from "../accounts/index.ts";
 // What the room saw when it ran this check in the agent's workspace. A
 // failing check is red and stops nothing: the delivery goes on, and the agent
 // gets one run to fix it.
-function CheckResult({ check }: { check: RoomCheck }) {
+function CheckResult({
+	check,
+	runs,
+}: {
+	check: RoomCheck;
+	runs: ReadonlyMap<RunId, Run>;
+}) {
 	const last = check.lastRun;
 	if (check.decision?.agreed !== true || last === undefined) return null;
 	const passed = last.status === "passed";
 	const took = duration(last.durationMs);
+	// What the room will actually do next, read from its runs: a repair that
+	// is still queued or running, a repair that already failed, or neither.
+	const repairing = [...runs.values()].some(
+		(run) => run.repair === true && run.status.kind !== "finished",
+	);
+	const afterRepair = runs.get(last.runId)?.repair === true;
+	const note = repairing
+		? " · 不影响交付，Agent 正在再修一次"
+		: afterRepair
+			? " · 不影响交付，这次没修好"
+			: " · 不影响交付";
 	return (
 		<div className={passed ? "check-result" : "check-result check-result-red"}>
 			<p className="check-result-line">
 				{passed
 					? `上次运行通过 · ${took}`
 					: `上次运行没通过，退出码 ${String(last.exitCode ?? "无")} · ${took}`}
-				{passed ? null : " · 不影响交付，Agent 会再修一次"}
+				{passed ? null : note}
 			</p>
 			{last.excerpt === "" ? null : (
 				<details>
@@ -41,11 +63,13 @@ export function CheckProposalRow({
 	at,
 	checks,
 	memberById,
+	runs,
 }: {
 	deliveryId: DeliveryId;
 	at: string;
 	checks: readonly RoomCheck[];
 	memberById: ReadonlyMap<MemberId, Member>;
+	runs: ReadonlyMap<RunId, Run>;
 }) {
 	const [pending, setPending] = useState<CheckId | null>(null);
 	const [failure, setFailure] = useState<ClientError | null>(null);
@@ -133,7 +157,7 @@ export function CheckProposalRow({
 									) : null}
 								</>
 							)}
-							<CheckResult check={check} />
+							<CheckResult check={check} runs={runs} />
 						</li>
 					);
 				})}
