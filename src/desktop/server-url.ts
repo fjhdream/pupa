@@ -10,7 +10,7 @@ export const unencryptedWarning =
 export const tailnetHttpWarning =
 	"仅限可信的私有 Tailnet。WireGuard 加密传输，但没有 TLS 和 Secure Cookie。";
 
-export const defaultCloudOrigin = "https://pupa.neosober.tech";
+export const defaultCloudOrigin = "https://app.pupa-ai.com";
 
 export const cloudOrigin = (saved: string | undefined): string =>
 	saved ?? defaultCloudOrigin;

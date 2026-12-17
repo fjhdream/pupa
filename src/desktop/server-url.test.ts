@@ -9,14 +9,14 @@ import {
 	tailnetHttpWarning,
 } from "./server-url.ts";
 
-test("the cloud default is https://pupa.neosober.tech, and a saved address is not overwritten", () => {
-	assert.equal(defaultCloudOrigin, "https://pupa.neosober.tech");
+test("the cloud default is https://app.pupa-ai.com, and a saved address is not overwritten", () => {
+	assert.equal(defaultCloudOrigin, "https://app.pupa-ai.com");
 	assert.deepEqual(parseServerUrl(defaultCloudOrigin), {
 		ok: true,
-		origin: "https://pupa.neosober.tech",
+		origin: "https://app.pupa-ai.com",
 		unencrypted: false,
 	});
-	assert.equal(cloudOrigin(undefined), "https://pupa.neosober.tech");
+	assert.equal(cloudOrigin(undefined), "https://app.pupa-ai.com");
 	assert.equal(cloudOrigin("https://pupa-ai.com"), "https://pupa-ai.com");
 	assert.equal(
 		cloudOrigin("https://pupa.example.com"),
@@ -128,7 +128,7 @@ test("Tailnet addresses require https:// by default and accept http:// only with
 test("tailnetOnly rejects non-Tailnet hosts with a Tailnet-specific message", () => {
 	for (const input of [
 		"https://pupa.example.com",
-		"https://pupa.neosober.tech",
+		"https://app.pupa-ai.com",
 		"http://127.0.0.1:8787",
 		"http://203.0.113.10:8787",
 	]) {

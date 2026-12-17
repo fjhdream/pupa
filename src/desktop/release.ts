@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { desktopIdentity } from "./identity.ts";
 
-export const defaultReleaseRepo = "H-AI-data/pupa";
+export const defaultReleaseRepo = "fjhdream/pupa";
 export const defaultUpdateUrl = `https://api.github.com/repos/${defaultReleaseRepo}/releases/latest`;
 export const releaseManifestName = "pupa-release.json";
 

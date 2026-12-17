@@ -4,27 +4,23 @@
 
 ## 谁能做什么
 
-一份 Pupa 服务可以给几个团队用。每个团队有自己的交付、成员和团队邀请。一个团队的人看不到别的团队的交付、成员和邀请。
-
-服务的第一个账号是平台管理员。它管整份服务，不是哪个团队里的角色。下文说的「管理员」是团队里的角色，页面上也这样写。
+一份 Pupa 服务可以给几个团队用。每个团队有自己的交付、成员和团队邀请。一个团队的人看不到别的团队的交付、成员和邀请。服务里没有跨团队的全局管理员，权限全部按团队和交付角色计算。
 
 ### 团队
 
 团队里的人是所有者、管理员或成员。
 
-| 在一个团队里                         | 所有者 | 管理员 | 成员 | 不在团队里的平台管理员 |
-| ------------------------------------ | ------ | ------ | ---- | ---------------------- |
-| 看团队成员名单（名字和邮箱）         | 能     | 能     | 不能 | 不能                   |
-| 在团队里新建交付                     | 能     | 能     | 能   | 不能                   |
-| 邀请别人做成员或管理员               | 能     | 能     | 不能 | 不能                   |
-| 邀请别人做所有者                     | 能     | 不能   | 不能 | 不能                   |
-| 给团队开通或收回服务器上运行的 Agent | 不能   | 不能   | 不能 | 能                     |
+| 在一个团队里                 | 所有者 | 管理员 | 成员 |
+| ---------------------------- | ------ | ------ | ---- |
+| 看团队成员名单（名字和邮箱） | 能     | 能     | 不能 |
+| 在团队里新建交付             | 能     | 能     | 能   |
+| 邀请别人做成员或管理员       | 能     | 能     | 不能 |
+| 邀请别人做所有者             | 能     | 不能   | 不能 |
 
-- 每个人只看到自己加入的交付。所有者、管理员和平台管理员也看不到团队里自己没加入的交付。
-- 平台管理员随时能新建团队。设了 `PUPA_ORG_SIGNUP=open` 时，任何人都能在登录页点「创建团队」，注册账号并新建自己的团队。登录的人也能在「团队菜单」里新建团队。新建团队的人是它的所有者。
-- 新团队不能用服务器上运行的 Agent。平台管理员调用 `POST /api/orgs/<团队 id>/capabilities` 开通，页面上没有这个开关。
-- 平台管理员能看全部账号、重置别人的密码、撤销某个人的所有机器。账号和机器不属于哪个团队。
-- 升级前已有的账号和交付都在「默认团队」里。每个已有账号都是它的成员，平台管理员是所有者。默认团队能用服务器上运行的 Agent。
+- 每个人只看到自己加入的交付。所有者和管理员也看不到团队里自己没加入的交付。
+- 默认开放团队自助注册（`PUPA_ORG_SIGNUP=open`），任何人都能在登录页点「创建团队」，注册账号并新建自己的团队。登录的人也能在「团队菜单」里新建团队。新建团队的人是它的所有者。设为 `PUPA_ORG_SIGNUP=closed` 后，只能通过邀请链接加入。
+- 是否允许添加服务器上运行的 Agent 由部署配置 `PUPA_SERVER_AGENTS` 决定（单进程 `PUPA_ROLE=all` 默认 `all`，纯控制面网关 `PUPA_ROLE=control` 默认 `none`）。
+- 从早期版本升级上来的已有账号和交付保留在「默认团队」里，原团队成员角色不变。
 
 ### 交付
 
@@ -39,7 +35,7 @@
 | 添加在服务器上运行的 Agent                 | 只有能添加服务器上 Agent 的人能 | 只有能添加服务器上 Agent 的人能 |
 | 添加在自己机器上运行的 Agent               | 能                              | 能                              |
 
-- 能添加服务器上 Agent 的人，是平台管理员，以及交付所在团队有这项权限时，这个团队的所有者和管理员。
+- 能添加服务器上 Agent 的人，是交付所在团队的所有者和管理员（前提是当前部署启用了服务器 Agent，或该团队已有服务器 Agent 权限）。
 - 交付邀请能把团队外的人带进交付。用交付邀请链接新建的账号，同时成为这个交付所在团队的成员。已有账号接受别的团队的交付邀请时，只加入这个交付，不加入那个团队。这样的交付在侧栏「其他团队的交付」下面。
 - 服务器上的 Agent 在服务器上运行命令。交付里的每个人都能 @ 它。所以交付里有它时，只有能添加它的人能邀请新成员。有人添加服务器上的 Agent 时，不能添加它的人发出、还没用掉的邀请链接立即失效。所有者在「成员」面板里能看到这个原因。
 - 添加在机器上运行的 Agent 时，这台机器要连着，而且所选程序要显示「可以正常使用」，见[连接门禁](agents.md#连接门禁)。还要先勾选同意框，同意交付里的所有人让它在这台机器上运行命令，否则不能添加。交付里的每个人，包括以后加入的人，都能 @ 它在那台电脑上运行命令。花的是机器主人在所选程序上的额度。Claude Code 用 Claude 的额度。Codex 用 Codex 的额度。Grok CLI 用 Grok 的额度。Antigravity CLI 用这台电脑上已经登录的额度。登录留在这台电脑上，Pupa 不收集密钥。程序还在检查或还不能用时，@ 它的消息发不出去。
@@ -47,41 +43,41 @@
 
 ## 配置
 
-| 环境变量                    | 默认值                                                        | 含义                                                                                                                                                                                           |
-| --------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                      | `8787`                                                        | 服务端口。                                                                                                                                                                                     |
-| `DATABASE_URL`              | 无                                                            | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。`pnpm start` 必须设置。只放在运行服务的那台机器上，桌面应用不读它。                                                          |
-| `PUPA_DATA_DIR`             | `./data`                                                      | 数据目录。服务器 Agent 的工作区在 `workspaces/` 下，本地对象存储在 `objects/` 下，都不进数据库。                                                                                               |
-| `PUPA_WEB_DIR`              | 代码目录里的 `dist/web`                                       | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。                                                               |
-| `PUPA_HOST`                 | `127.0.0.1`                                                   | 服务监听的地址。默认只有本机能访问。                                                                                                                                                           |
-| `PUPA_PUBLIC_URL`           | 无                                                            | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。                                                                                                        |
-| `PUPA_ROLE`                 | `all`                                                         | 服务进程的职责，可设为 `all`、`control` 或 `worker`。`control` 只运行无状态 HTTP 与 SSE 网关，不在本进程跑服务器 Agent。`worker` 不监听 HTTP 端口，只执行服务器 Agent 任务。                   |
-| `PUPA_ORG_SIGNUP`           | 无                                                            | 设为 `open` 时，任何人都能注册账号并新建自己的团队。不设时只有平台管理员能新建团队，别人要被邀请才能加入。                                                                                     |
-| `PUPA_S3_ENDPOINT`          | 无                                                            | S3 兼容对象存储的服务端地址，例如 `http://s3.internal:9000`。配置后图片走 Claim-Check 直传与预签名重定向下载，并在保留桶内既有规则的前提下合并 `staging/` 过期回收规则与浏览器直传 CORS 规则。 |
-| `PUPA_S3_PUBLIC_ENDPOINT`   | 同 `PUPA_S3_ENDPOINT`                                         | 浏览器和机器程序直连对象存储用的地址，例如 `https://objects.example.com`。不设时使用 `PUPA_S3_ENDPOINT`。                                                                                      |
-| `PUPA_S3_BUCKET`            | 无                                                            | S3 存储桶名称。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                                |
-| `PUPA_S3_REGION`            | `us-east-1`                                                   | S3 区域名称，用于 SigV4 签名。                                                                                                                                                                 |
-| `PUPA_S3_ACCESS_KEY_ID`     | 无                                                            | S3 访问密钥 ID。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                               |
-| `PUPA_S3_SECRET_ACCESS_KEY` | 无                                                            | S3 访问密钥 Secret。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                           |
-| `PUPA_AGENT_ALLOW_READ`     | 无                                                            | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                            |
-| `PUPA_AGENT_ALLOW_DOMAINS`  | 无                                                            | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                            |
-| `PUPA_AGENT_ALLOW_ENV`      | 无                                                            | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                  |
-| `PUPA_UPDATE_URL`           | `https://api.github.com/repos/H-AI-data/pupa/releases/latest` | 桌面应用检查更新时请求的发布接口地址。                                                                                                                                                         |
-| `PUPA_GITHUB_TOKEN`         | 无                                                            | 桌面应用访问私有 GitHub Release 用的令牌。未设置时依次读 `GH_TOKEN`、`GITHUB_TOKEN` 和 `gh auth token --hostname github.com`。不写进日志。                                                     |
-| `PUPA_CODESIGN_IDENTITY`    | `-`                                                           | `scripts/pack-desktop.ts` 调用 `codesign --sign` 时的签名身份。                                                                                                                                |
+| 环境变量                    | 默认值                                                       | 含义                                                                                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                      | `8787`                                                       | 服务端口。                                                                                                                                                                                     |
+| `DATABASE_URL`              | 无                                                           | PostgreSQL 地址，例如 `postgres://pupa:pupa@127.0.0.1:5432/pupa`。`pnpm start` 必须设置。只放在运行服务的那台机器上，桌面应用不读它。                                                          |
+| `PUPA_DATA_DIR`             | `./data`                                                     | 数据目录。服务器 Agent 的工作区在 `workspaces/` 下，本地对象存储在 `objects/` 下，都不进数据库。                                                                                               |
+| `PUPA_WEB_DIR`              | 代码目录里的 `dist/web`                                      | 服务提供的界面所在的目录，也就是 `pnpm build` 的产物。在这里换上新构建的界面，不用重启服务，刷新页面就是新界面。桌面应用不读它。                                                               |
+| `PUPA_HOST`                 | `127.0.0.1`                                                  | 服务监听的地址。默认只有本机能访问。                                                                                                                                                           |
+| `PUPA_PUBLIC_URL`           | 无                                                           | 别人打开 Pupa 用的地址，例如 `http://192.168.1.20:8787` 或 `https://pupa.example.com`。                                                                                                        |
+| `PUPA_ROLE`                 | `all`                                                        | 服务进程的职责，可设为 `all`、`control` 或 `worker`。`control` 只运行无状态 HTTP 与 SSE 网关，不在本进程跑服务器 Agent。`worker` 不监听 HTTP 端口，只执行服务器 Agent 任务。                   |
+| `PUPA_ORG_SIGNUP`           | `open`                                                       | 设为 `open` 时，任何人都能注册账号并新建自己的团队。设为 `closed` 时关闭自助注册，其他人要通过邀请链接加入。                                                                                   |
+| `PUPA_SERVER_AGENTS`        | `control` 角色为 `none`，其余为 `all`                        | 设为 `all` 时，团队所有者和管理员可以添加服务器上运行的 Agent。设为 `none` 时不允许新增服务器 Agent。                                                                                          |
+| `PUPA_S3_ENDPOINT`          | 无                                                           | S3 兼容对象存储的服务端地址，例如 `http://s3.internal:9000`。配置后图片走 Claim-Check 直传与预签名重定向下载，并在保留桶内既有规则的前提下合并 `staging/` 过期回收规则与浏览器直传 CORS 规则。 |
+| `PUPA_S3_PUBLIC_ENDPOINT`   | 同 `PUPA_S3_ENDPOINT`                                        | 浏览器和机器程序直连对象存储用的地址，例如 `https://objects.example.com`。不设时使用 `PUPA_S3_ENDPOINT`。                                                                                      |
+| `PUPA_S3_BUCKET`            | 无                                                           | S3 存储桶名称。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                                |
+| `PUPA_S3_REGION`            | `us-east-1`                                                  | S3 区域名称，用于 SigV4 签名。                                                                                                                                                                 |
+| `PUPA_S3_ACCESS_KEY_ID`     | 无                                                           | S3 访问密钥 ID。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                               |
+| `PUPA_S3_SECRET_ACCESS_KEY` | 无                                                           | S3 访问密钥 Secret。启用 `PUPA_S3_ENDPOINT` 时必填。                                                                                                                                           |
+| `PUPA_AGENT_ALLOW_READ`     | 无                                                           | Agent 的 shell 命令还能读的路径，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                            |
+| `PUPA_AGENT_ALLOW_DOMAINS`  | 无                                                           | Agent 的 shell 命令还能连的域名，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                            |
+| `PUPA_AGENT_ALLOW_ENV`      | 无                                                           | Agent 的 shell 命令还能读的环境变量的名字，见[Agent 能碰到什么](agents.md#agent-能碰到什么)。                                                                                                  |
+| `PUPA_UPDATE_URL`           | `https://api.github.com/repos/fjhdream/pupa/releases/latest` | 桌面应用检查更新时请求的发布接口地址。                                                                                                                                                         |
+| `PUPA_GITHUB_TOKEN`         | 无                                                           | 桌面应用访问私有 GitHub Release 用的令牌。未设置时依次读 `GH_TOKEN`、`GITHUB_TOKEN` 和 `gh auth token --hostname github.com`。不写进日志。                                                     |
+| `PUPA_CODESIGN_IDENTITY`    | `-`                                                          | `scripts/pack-desktop.ts` 调用 `codesign --sign` 时的签名身份。                                                                                                                                |
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](how-to.md#让其他电脑访问)。
 
-桌面应用是纯远程客户端，不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过服务地址时，第一次打开显示「联网」（连接 `https://pupa.neosober.tech`）与「Tailnet」入口，选择后会记下来。菜单栏的「更改服务地址」默认填入已保存的地址或 `https://pupa.neosober.tech`。旧配置文件里若留有已退役的「只用这台电脑」或「已有的数据库」记录，下次打开会提示重新选择或填写服务地址。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)。
+桌面应用是纯远程客户端，不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过服务地址时，第一次打开显示「联网」（连接 `https://app.pupa-ai.com`）与「Tailnet」入口，选择后会记下来。菜单栏的「更改服务地址」默认填入已保存的地址或 `https://app.pupa-ai.com`。旧配置文件里若留有已退役的「只用这台电脑」或「已有的数据库」记录，下次打开会提示重新选择或填写服务地址。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)。
 
 ## 限制
 
-- 不能把人或 Agent 移出交付，不能删除账号或交付，也不能转让所有者。平台管理员只有第一个账号一个，不能再添加。
+- 不能把人或 Agent 移出交付，不能删除账号或交付，也不能转让所有者。
 - 不能把人移出团队，不能改团队里的角色，也不能删除团队或给团队改名。
-- 没有列出全部团队的页面或接口。平台管理员要先从团队的人那里拿到团队 id，才能给团队开通服务器上运行的 Agent。
-- 收回一个团队的服务器上运行的 Agent 后，交付里已经有的这类 Agent 还在，交付里的人还能 @ 它们运行。
-- 设了 `PUPA_ORG_SIGNUP=open` 时，注册账号和新建团队都不限次数，也不按来源地址限流。
-- Pupa 不发邮件，也没有自助找回密码。邀请链接和临时密码都要你自己交给对方。忘了密码的人要找平台管理员重置。平台管理员自己忘了密码时，没有办法重置。
+- 关闭 `PUPA_SERVER_AGENTS` 后，交付里已经有的服务器 Agent 还在，交付里的人还能 @ 它们运行。
+- 默认开放自助注册（`PUPA_ORG_SIGNUP=open`）时，注册账号和新建团队都不限次数，也不按来源地址限流。需要限制时设为 `PUPA_ORG_SIGNUP=closed`。
+- Pupa 不发邮件，也没有自助找回密码。邀请链接要你自己交给对方。
 - 有人一直在猜某个邮箱的密码时，这个邮箱的主人登录也要排队。同一个邮箱最多有 16 次核对在排队，每次最多等 8 秒。排到最后一个时，最坏要等两分钟左右，再加上核对密码本身的时间。
 - 队满时新的请求直接被拒绝，要稍后再试。攻击不停时，主人多半会被拒绝。Pupa 不按来源地址限流。
 - 文件工具的路径检查和工具的实际读写是先后两步。如果在两步之间，路径被换成了指向工作目录外的链接，钩子发现不了。shell 命令不受这个影响。它们始终在沙箱里。

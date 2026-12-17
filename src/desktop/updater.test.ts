@@ -391,7 +391,7 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 				return;
 			}
 
-			if (req.url === "/repos/H-AI-data/pupa/releases/latest") {
+			if (req.url === "/repos/fjhdream/pupa/releases/latest") {
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end(
 					JSON.stringify({
@@ -400,13 +400,13 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 						assets: [
 							{
 								name: releaseManifestName,
-								url: `${origin}/repos/H-AI-data/pupa/releases/assets/1`,
+								url: `${origin}/repos/fjhdream/pupa/releases/assets/1`,
 								browser_download_url: `${origin}/private-browser-blocked/manifest`,
 								size: fixtureManifestBytes.length,
 							},
 							{
 								name: archiveName,
-								url: `${origin}/repos/H-AI-data/pupa/releases/assets/2`,
+								url: `${origin}/repos/fjhdream/pupa/releases/assets/2`,
 								browser_download_url: `${origin}/private-browser-blocked/zip`,
 								size: fixtureZipBytes.length,
 								digest: `sha256:${fixtureZipSha256}`,
@@ -416,13 +416,13 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 				);
 				return;
 			}
-			if (req.url === "/repos/H-AI-data/pupa/releases/assets/1") {
+			if (req.url === "/repos/fjhdream/pupa/releases/assets/1") {
 				assert.equal(req.headers.accept, "application/octet-stream");
 				res.writeHead(302, { location: `${origin}/cdn/manifest` });
 				res.end();
 				return;
 			}
-			if (req.url === "/repos/H-AI-data/pupa/releases/assets/2") {
+			if (req.url === "/repos/fjhdream/pupa/releases/assets/2") {
 				assert.equal(req.headers.accept, "application/octet-stream");
 				res.writeHead(302, { location: `${origin}/cdn/zip` });
 				res.end();
@@ -439,7 +439,7 @@ test("private repository 404 retries with gh auth token, uses API asset.url, str
 				isPackaged: true,
 				bundlePath: targetApp,
 				env: {
-					PUPA_UPDATE_URL: `${origin}/repos/H-AI-data/pupa/releases/latest`,
+					PUPA_UPDATE_URL: `${origin}/repos/fjhdream/pupa/releases/latest`,
 					PATH: process.env.PATH,
 				},
 				ghCommand: ghShim,

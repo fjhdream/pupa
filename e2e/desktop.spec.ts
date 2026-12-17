@@ -903,7 +903,7 @@ test("signing out of a service takes this computer offline and drops pupa_sessio
 	}
 });
 
-test("连接默认服务 opens https://pupa.neosober.tech and the next launch does not ask", async () => {
+test("连接默认服务 opens https://app.pupa-ai.com and the next launch does not ask", async () => {
 	const profile = createProfile("pupa-desktop-e2e-online-");
 	const started = await launch(profile);
 	try {
@@ -923,17 +923,17 @@ test("连接默认服务 opens https://pupa.neosober.tech and the next launch do
 		const page = await opened;
 		await expect
 			.poll(() => openedServerUrl(started.app))
-			.toBe("https://pupa.neosober.tech/");
+			.toBe("https://app.pupa-ai.com/");
 		await expect(page.getByLabel("服务地址")).toHaveCount(0);
 		expect(
 			JSON.parse(readFileSync(join(profile.dir, "data-choice.json"), "utf8")),
-		).toEqual({ data: "server", serverUrl: "https://pupa.neosober.tech" });
+		).toEqual({ data: "server", serverUrl: "https://app.pupa-ai.com" });
 		await close(started);
 		const again = await launch(profile);
 		try {
 			await expect
 				.poll(() => openedServerUrl(again.app))
-				.toBe("https://pupa.neosober.tech/");
+				.toBe("https://app.pupa-ai.com/");
 			expect(again.app.windows()).toHaveLength(1);
 		} finally {
 			await close(again);
