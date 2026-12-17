@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId } from "./ids.ts";
-import { CreateDeliveryRequest, PostMessageRequest } from "./web-api.ts";
+import { OrgName } from "./orgs.ts";
+import {
+	CreateDeliveryRequest,
+	CreateImageUploadRequest,
+	CreateMachineRequest,
+	DisplayName,
+	PostMessageRequest,
+} from "./web-api.ts";
+
+const nul = "a\u0000b";
 
 const codes = (value: string) =>
 	[...value].map((char) => char.codePointAt(0)?.toString(16)).join(" ");
@@ -30,6 +39,27 @@ test("a message or delivery title made only of invisible characters is refused",
 			codes(body),
 		);
 	}
+});
+
+test("a NUL in user text is invalid", () => {
+	assert.equal(CreateDeliveryRequest.safeParse({ title: nul }).success, false);
+	assert.equal(
+		CreateDeliveryRequest.safeParse({ title: "ok", brief: nul }).success,
+		false,
+	);
+	assert.equal(CreateDeliveryRequest.safeParse({ title: "ok" }).success, true);
+	assert.equal(DisplayName.safeParse(nul).success, false);
+	assert.equal(OrgName.safeParse(nul).success, false);
+	assert.equal(CreateMachineRequest.safeParse({ name: nul }).success, false);
+	assert.equal(
+		CreateImageUploadRequest.safeParse({
+			name: nul,
+			mediaType: "image/png",
+			bytes: 8,
+		}).success,
+		false,
+	);
+	assert.equal(DisplayName.safeParse("Ada").success, true);
 });
 
 test("visible text keeps joiners and variation selectors, and blank padding is dropped", () => {
