@@ -7,6 +7,7 @@ import {
 	type Store,
 	storeOver,
 } from "./store.ts";
+import { assertStoredText } from "./stored-text.ts";
 
 const migrationLockKey1 = 1_482_186_561;
 const migrationLockKey2 = 2;
@@ -26,7 +27,9 @@ export const databaseName = (databaseUrl: string) => {
 
 const sqlOf = (client: pg.Pool | pg.PoolClient | pg.Client): Sql => ({
 	query: async (sql, params = []) => {
-		const result = await client.query(sql, [...params]);
+		const values = [...params];
+		assertStoredText(values);
+		const result = await client.query(sql, values);
 		return { rows: result.rows, changes: result.rowCount ?? 0 };
 	},
 	script: async (sql) => {
