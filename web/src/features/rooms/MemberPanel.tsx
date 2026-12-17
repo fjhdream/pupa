@@ -309,6 +309,12 @@ const MemberRoster = ({
 	return (
 		<>
 			{inviteNote !== null && <p className="member-note">{inviteNote}</p>}
+			{state.members.some((member) => member.kind === "agent") && (
+				<p className="member-legend" aria-hidden="true">
+					<AgentIcon />
+					表示 Agent，其余为真人
+				</p>
+			)}
 			<ul className="member-list" aria-label="成员">
 				{state.members.map(renderMember)}
 			</ul>

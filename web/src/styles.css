@@ -2834,6 +2834,21 @@ textarea.input {
 	list-style: none;
 }
 
+.member-legend {
+	display: none;
+}
+
+@media (max-width: 650px), (any-pointer: coarse), (hover: none) {
+	.member-legend {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		margin: 6px 8px;
+		color: var(--text-muted);
+		font-size: 12px;
+	}
+}
+
 .member-note {
 	margin: 2px 8px 8px;
 	padding: 8px 10px;
@@ -2874,12 +2889,13 @@ textarea.input {
 	display: inline-flex;
 	flex: none;
 	margin-left: 5px;
-	color: var(--agent);
 }
 
+.member-legend .icon,
 .member-row-kind .icon {
 	width: 17px;
 	height: 17px;
+	color: var(--agent);
 	stroke-width: 1.85;
 }
 

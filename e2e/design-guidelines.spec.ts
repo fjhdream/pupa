@@ -66,6 +66,7 @@ test("compact member actions retain permissions and return focus to the roster",
 		await expect(viewer.locator("header button:visible")).toHaveCount(2);
 		await members.press("Enter");
 		const roster = viewer.getByRole("dialog", { name: "成员", exact: true });
+		await expect(roster.getByText(/表示 Agent/)).toHaveCount(0);
 		await expect(roster.getByRole("button", { name: "邀请成员" })).toHaveCount(
 			viewer === page ? 1 : 0,
 		);
@@ -94,6 +95,7 @@ test("the narrow roster keeps identities and sync controls readable", async ({
 	await trigger.press("Enter");
 	const roster = page.getByRole("dialog", { name: "成员", exact: true });
 	await fits(roster);
+	await expect(roster.getByText("表示 Agent，其余为真人")).toBeVisible();
 	await expect(roster.getByRole("heading")).toHaveCount(0);
 	await expect(roster.getByRole("list")).toHaveCount(1);
 	const rows = roster.getByRole("list", { name: "成员" }).getByRole("listitem");
