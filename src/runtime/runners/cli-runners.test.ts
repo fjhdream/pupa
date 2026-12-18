@@ -26,6 +26,7 @@ import type { RunRequest } from "../runner.ts";
 import { RunnerFailedError } from "../runner-failure.ts";
 import { executionWorkspace } from "../workspace.ts";
 import type { AcpSpawn, AcpTransport } from "./acp.ts";
+import { createAntigravityRunner } from "./antigravity.ts";
 import { createClaudeCodeRunner } from "./claude-code.ts";
 import { createCodexRunner } from "./codex.ts";
 import type { CommandRun } from "./command.ts";
@@ -1988,6 +1989,110 @@ test("grok routes PDF and text attachments through ACP with GROK_SANDBOX=workspa
 				);
 				return true;
 			},
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+function assertMissingFileNotMissingCommand(
+	error: unknown,
+	program: string,
+): true {
+	assert.equal(
+		error instanceof RunnerFailedError,
+		false,
+		error instanceof RunnerFailedError ? error.failure.detail : "",
+	);
+	assert.ok(error instanceof Error);
+	assert.equal((error as NodeJS.ErrnoException).code, "ENOENT");
+	assert.equal(error.message.includes(`找不到 ${program}`), false);
+	return true;
+}
+
+test("claude does not misreport a missing attachment file as a missing Claude Code command", async () => {
+	const root = workspace();
+	const run: CommandRun = async () => {
+		throw new Error("should not run");
+	};
+	try {
+		await assert.rejects(
+			createClaudeCodeRunner(isolation, { run })(
+				{
+					...request("claude-haiku-5-5"),
+					workspace: ws(root),
+					systemPrompt: "",
+					images: [
+						{
+							path: join(root, "missing.png"),
+							mediaType: "image/png",
+							name: "missing.png",
+						},
+					],
+				},
+				() => {},
+			),
+			(error: unknown) =>
+				assertMissingFileNotMissingCommand(error, "Claude Code"),
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("antigravity does not misreport a missing attachment file as a missing Antigravity CLI command", async () => {
+	const root = workspace();
+	const acpSpawn: AcpSpawn = () => {
+		throw new Error("should not spawn");
+	};
+	try {
+		await assert.rejects(
+			createAntigravityRunner({ acpSpawn })(
+				{
+					...request("gemini-4-hydrogen"),
+					workspace: ws(root),
+					systemPrompt: "",
+					images: [
+						{
+							path: join(root, "missing.png"),
+							mediaType: "image/png",
+							name: "missing.png",
+						},
+					],
+				},
+				() => {},
+			),
+			(error: unknown) =>
+				assertMissingFileNotMissingCommand(error, "Antigravity CLI"),
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("cursor does not misreport a missing attachment file as a missing Grok CLI command", async () => {
+	const root = workspace();
+	const acpSpawn: AcpSpawn = () => {
+		throw new Error("should not spawn");
+	};
+	try {
+		await assert.rejects(
+			createCursorRunner({ acpSpawn })(
+				{
+					...request("grok-4.7"),
+					workspace: ws(root),
+					systemPrompt: "",
+					images: [
+						{
+							path: join(root, "missing.pdf"),
+							mediaType: "application/pdf",
+							name: "missing.pdf",
+						},
+					],
+				},
+				() => {},
+			),
+			(error: unknown) => assertMissingFileNotMissingCommand(error, "Grok CLI"),
 		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });

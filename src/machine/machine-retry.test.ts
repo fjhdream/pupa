@@ -25,19 +25,25 @@ import { readHeartbeat, setUp, waitUntil } from "./machine-test-helpers.ts";
 
 test("retry queues a failed run once, and only its owner can ask the machine to hurry", async (t) => {
 	let calls = 0;
+	const lines: string[] = [];
+	let firstRoot = "";
 	const { pupa, ana, delivery, connect, online, machineAgent, token, machine } =
 		await setUp(t);
-	connect(async (request) => {
-		calls += 1;
-		if (calls > 1) {
-			await new Promise((resolve) => {
-				request.signal.addEventListener("abort", () => resolve(undefined), {
-					once: true,
+	connect(
+		async (request) => {
+			calls += 1;
+			if (calls > 1) {
+				await new Promise((resolve) => {
+					request.signal.addEventListener("abort", () => resolve(undefined), {
+						once: true,
+					});
 				});
-			});
-		}
-		throw new Error("boom");
-	});
+			}
+			firstRoot = request.workspace.rootPath;
+			throw new Error(`boom at ${request.workspace.rootPath}`);
+		},
+		{ log: createLogger((line) => lines.push(line)) },
+	);
 	await online(true);
 	await machineAgent();
 	const missing = await ana.client.post(
@@ -49,6 +55,20 @@ test("retry queues a failed run once, and only its owner can ask the machine to 
 	const failed = await readEvents(ana.client, delivery.id, finishedRuns(1));
 	const runId = queuedRunIds(failed)[0];
 	assert.ok(runId);
+	const finishedLine = lines
+		.map((line) => JSON.parse(line) as Record<string, unknown>)
+		.find(
+			(entry) =>
+				entry.event === "machine.job_finished" && entry.runId === runId,
+		);
+	assert.ok(finishedLine);
+	assert.equal(finishedLine.result, "failed");
+	assert.equal(finishedLine.reason, "agent");
+	assert.equal(typeof finishedLine.detail, "string");
+	const detail = finishedLine.detail as string;
+	assert.match(detail, /boom/);
+	assert.notEqual(firstRoot, "");
+	assert.equal(detail.includes(firstRoot), false);
 	const [first, second] = await Promise.all([
 		ana.client.post(paths.retryRun(delivery.id, runId)),
 		ana.client.post(paths.retryRun(delivery.id, runId)),
