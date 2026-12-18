@@ -131,7 +131,7 @@ Grok CLI 默认用 `grok --print --output-format stream-json --sandbox enabled`�
 
 ### Antigravity CLI
 
-Antigravity CLI 每次运行都是一个新进程，在 Agent 的工作目录里执行。不传 `--continue`、`-c`、`--conversation`、`--resume` 或 `-r`。任务写进标准输入，同时带 `--input-format text` 和 `--output-format stream-json`，并带 `--disable-slash-commands`。不传 `-p` 或 `--print`。`--print` 把提示当成这个参数的值，空值不会去读标准输入。
+Antigravity CLI 每次运行都从新会话开始，在 Agent 的工作目录里执行。首轮不传 `--continue`、`-c`、`--conversation`、`--resume` 或 `-r`。只有工具调用因权限被自动拒绝、导致这一轮在写出答复前提前结束时，Pupa 才会用本次运行返回的 `conversation_id` 传 `--conversation` 续跑最多两轮，让模型改用允许的操作或直接说明情况。ACP 路径遇到同样情况时，会在同一个会话里补发最多两轮提示。任务写进标准输入，同时带 `--input-format text` 和 `--output-format stream-json`，并带 `--disable-slash-commands`。不传 `-p` 或 `--print`。`--print` 把提示当成这个参数的值，空值不会去读标准输入。
 
 `--mode` 只能是 `auto` 或 `accept-edits`。默认 `auto`，这时带上 `--sandbox`。`accept-edits` 不带 `--sandbox`。`default` 和 `plan` 不能保存。勾选 `--dangerously-skip-permissions` 才传这个参数。它会自动批准每一次工具调用，包括写文件和执行命令。添加时要再确认一次。没有单独的关掉沙箱开关，也没有 `--allow-read` 这一类名单。
 
