@@ -12,6 +12,8 @@ import type { Skew } from "../version.ts";
 export { RequestId, TraceId } from "../ids.ts";
 export {
 	fenceReasonHeader,
+	railwayRequestIdHeader,
+	railwayTraceIdHeader,
 	requestIdHeader,
 	traceIdHeader,
 	traceIdQuery,
@@ -20,6 +22,8 @@ export {
 export type CausalContext = Readonly<{
 	traceId: TraceId;
 	requestId?: RequestId;
+	otelTraceId?: string;
+	edgeRequestId?: string;
 	parentTraceId?: TraceId;
 	deliveryId?: DeliveryId;
 	runId?: RunId;

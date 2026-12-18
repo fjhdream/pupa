@@ -37,4 +37,4 @@ RUN mkdir -p /app/data && chown -R node:node /app
 USER node
 
 EXPOSE 8787
-CMD ["node", "src/server/main.ts"]
+CMD ["node", "--optimize-for-size", "--import", "./src/server/instrumentation.ts", "src/server/main.ts"]

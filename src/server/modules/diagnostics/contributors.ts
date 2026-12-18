@@ -166,6 +166,12 @@ export const createServerDiagnostics = (
 				: {
 						traceId: trace.traceId,
 						requestId: trace.requestId,
+						...(trace.otelTraceId === undefined
+							? {}
+							: { otelTraceId: trace.otelTraceId }),
+						...(trace.edgeRequestId === undefined
+							? {}
+							: { edgeRequestId: trace.edgeRequestId }),
 						...input.causal,
 					};
 		return hub.captureSync({

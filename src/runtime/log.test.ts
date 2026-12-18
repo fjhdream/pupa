@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newId, RequestId, TraceId } from "../../packages/contract/src/ids.ts";
 import {
+	registerOtelContextReader,
 	runWithExplicitTrace,
 	runWithRequestTrace,
 } from "./diagnostics/index.ts";
@@ -23,11 +24,48 @@ test("logger emits NDJSON with standard fields and omits trace outside request c
 	assert.equal(entries.length, 2);
 	assert.equal(entries[0]?.level, "info");
 	assert.equal(entries[0]?.event, "server.boot");
+	assert.equal(entries[0]?.message, "server.boot");
 	assert.equal(entries[0]?.port, 3000);
 	assert.equal(typeof entries[0]?.at, "string");
 	assert.equal("traceId" in (entries[0] ?? {}), false);
 	assert.equal("requestId" in (entries[0] ?? {}), false);
 	assert.equal(entries[1]?.level, "warn");
+});
+
+test("logger attaches Railway edgeRequestId, otelTraceId, spanId, and allows explicit message", async (t) => {
+	const { entries, log } = captureLog();
+	const incoming = TraceId.parse("trc_log_otel_0001");
+	const otelTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+	const spanId = "00f067aa0ba902b7";
+	const edgeRequestId = "cYMBh5RDRvq6azb6JH0Vcg";
+
+	t.after(() => registerOtelContextReader(undefined));
+	registerOtelContextReader(() => ({ traceId: otelTraceId, spanId }));
+
+	await runWithRequestTrace(
+		new Request("http://127.0.0.1/api/deliveries"),
+		{
+			incomingTraceId: incoming,
+			edgeRequestId,
+			route: "/api/deliveries",
+			method: "GET",
+		},
+		async (ctx) => {
+			log.info("http.request", {
+				message: `GET /api/deliveries 200 12.3ms [${ctx.requestId}]`,
+				status: 200,
+			});
+			assert.equal(entries[0]?.traceId, ctx.traceId);
+			assert.equal(entries[0]?.requestId, ctx.requestId);
+			assert.equal(entries[0]?.edgeRequestId, edgeRequestId);
+			assert.equal(entries[0]?.otelTraceId, otelTraceId);
+			assert.equal(entries[0]?.spanId, spanId);
+			assert.equal(
+				entries[0]?.message,
+				`GET /api/deliveries 200 12.3ms [${ctx.requestId}]`,
+			);
+		},
+	);
 });
 
 test("logger auto-attaches traceId and requestId from active trace context unless explicitly overridden", async () => {

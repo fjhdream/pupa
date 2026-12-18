@@ -15,7 +15,10 @@ import {
 	type DiagnosticFault,
 	type DiagnosticHub,
 	encodeClipboardMarkdownKv16KB,
+	parseEdgeRequestId,
+	parseOtelTraceId,
 	type RedactionPolicy,
+	RequestId,
 	redactValue,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import { contractVersion } from "../../packages/contract/src/version.ts";
@@ -328,8 +331,31 @@ const toMachineLeaseCode = (raw: unknown): MachineLeaseCode =>
 const faultFromAlert = (
 	alert: DiagnosticEventRecord,
 ): { fault: DiagnosticFault; causal?: Partial<CausalContext> } => {
+	const parsedReq =
+		typeof alert.fields.requestId === "string"
+			? RequestId.safeParse(alert.fields.requestId)
+			: undefined;
+	const requestId = parsedReq?.success ? parsedReq.data : undefined;
+	const otelTraceId =
+		typeof alert.fields.otelTraceId === "string"
+			? parseOtelTraceId(alert.fields.otelTraceId)
+			: undefined;
+	const edgeRequestId =
+		typeof alert.fields.edgeRequestId === "string"
+			? parseEdgeRequestId(alert.fields.edgeRequestId)
+			: undefined;
 	const causal =
-		alert.traceId !== undefined ? { traceId: alert.traceId } : undefined;
+		alert.traceId !== undefined ||
+		requestId !== undefined ||
+		otelTraceId !== undefined ||
+		edgeRequestId !== undefined
+			? {
+					...(alert.traceId !== undefined ? { traceId: alert.traceId } : {}),
+					...(requestId !== undefined ? { requestId } : {}),
+					...(otelTraceId !== undefined ? { otelTraceId } : {}),
+					...(edgeRequestId !== undefined ? { edgeRequestId } : {}),
+				}
+			: undefined;
 	if (
 		alert.domain === "desktop" ||
 		alert.domain === "desktop_boot_sandbox" ||

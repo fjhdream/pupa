@@ -19,6 +19,8 @@ export const contractHeader = "x-pupa-contract";
 export const contractQuery = "contract";
 export const traceIdHeader = "x-pupa-trace-id";
 export const requestIdHeader = "x-pupa-request-id";
+export const railwayTraceIdHeader = "x-railway-trace-id";
+export const railwayRequestIdHeader = "x-railway-request-id";
 export const traceIdQuery = "trace";
 export const fenceReasonHeader = "x-pupa-fence-reason";
 

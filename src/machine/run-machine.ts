@@ -70,7 +70,7 @@ import {
 	createMachineDiagnostics,
 	type MachineDiagnostics,
 	type MachineFenceKind,
-	responseTraceId,
+	responseCorrelation,
 } from "./diagnostics.ts";
 import { ProbeAbortedError, probePrograms, runProbeCommand } from "./probe.ts";
 import {
@@ -477,9 +477,10 @@ export const runMachine = async ({
 				requestClass: "control-post",
 				...(cancel === undefined ? {} : { signal: cancel }),
 			});
-			const echoedTraceId = responseTraceId(response, sentTraceId);
+			const corr = responseCorrelation(response, sentTraceId);
+			const echoedTraceId = corr.traceId;
 			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
-			diag.recordTrace(echoedTraceId);
+			diag.recordTrace(echoedTraceId, corr);
 			const code = await errorCodeOf(response);
 			const { status } = response;
 			if (response.ok) return { kind: "delivered" };
@@ -500,13 +501,13 @@ export const runMachine = async ({
 						kind: inferredKind,
 						status,
 						reason: resolvedReason ?? inferredKind,
-						traceId: echoedTraceId,
+						...corr,
 						path,
 					});
 				}
 				log.info("machine.post_not_awaited", {
 					path,
-					traceId: echoedTraceId,
+					...corr,
 					...(resolvedReason === undefined
 						? {}
 						: { fenceReason: resolvedReason }),
@@ -635,7 +636,8 @@ export const runMachine = async ({
 					requestClass: "blob-transfer",
 					signal: AbortSignal.any([cancel, signal]),
 				});
-				diag.recordTrace(responseTraceId(response, sentTraceId));
+				const imgCorr = responseCorrelation(response, sentTraceId);
+				diag.recordTrace(imgCorr.traceId, imgCorr);
 				if (!response.ok) {
 					await response.body?.cancel();
 					return undefined;
@@ -1341,9 +1343,10 @@ export const runMachine = async ({
 					throw firstError;
 				}
 			}
-			const echoedTraceId = responseTraceId(response, activeTraceId);
+			const corr = responseCorrelation(response, activeTraceId);
+			const echoedTraceId = corr.traceId;
 			const fenceReason = response.headers.get(fenceReasonHeader) ?? undefined;
-			diag.recordHeartbeat({ status: response.status, traceId: echoedTraceId });
+			diag.recordHeartbeat({ status: response.status, ...corr });
 			if (response.status === 401) {
 				await response.body?.cancel();
 				diag.hub.recordEvent({
@@ -1351,7 +1354,18 @@ export const runMachine = async ({
 					domain: "machine_runs",
 					event: "machine.token_rejected",
 					traceId: echoedTraceId,
-					fields: { status: 401 },
+					fields: {
+						status: 401,
+						...(corr.requestId === undefined
+							? {}
+							: { requestId: corr.requestId }),
+						...(corr.otelTraceId === undefined
+							? {}
+							: { otelTraceId: corr.otelTraceId }),
+						...(corr.edgeRequestId === undefined
+							? {}
+							: { edgeRequestId: corr.edgeRequestId }),
+					},
 				});
 				return { kind: "rejected", traceId: echoedTraceId };
 			}
@@ -1362,7 +1376,18 @@ export const runMachine = async ({
 					domain: "machine_runs",
 					event: "machine.outdated",
 					traceId: echoedTraceId,
-					fields: { status: 426 },
+					fields: {
+						status: 426,
+						...(corr.requestId === undefined
+							? {}
+							: { requestId: corr.requestId }),
+						...(corr.otelTraceId === undefined
+							? {}
+							: { otelTraceId: corr.otelTraceId }),
+						...(corr.edgeRequestId === undefined
+							? {}
+							: { edgeRequestId: corr.edgeRequestId }),
+					},
 				});
 				return { kind: "outdated", traceId: echoedTraceId };
 			}
@@ -1374,13 +1399,13 @@ export const runMachine = async ({
 						kind: "session_expired",
 						status: 409,
 						reason: resolvedReason,
-						traceId: echoedTraceId,
+						...corr,
 					});
 					log.warn("machine.session_expired", {
 						connectionId,
 						status: 409,
 						fenceReason: resolvedReason,
-						traceId: echoedTraceId,
+						...corr,
 					});
 				}
 				return {
@@ -1657,10 +1682,11 @@ export const runMachine = async ({
 						signal: stop,
 					},
 				);
-				const echoedTraceId = responseTraceId(response, sentTraceId);
+				const pullCorr = responseCorrelation(response, sentTraceId);
+				const echoedTraceId = pullCorr.traceId;
 				const fenceReason =
 					response.headers.get(fenceReasonHeader) ?? undefined;
-				diag.recordTrace(echoedTraceId);
+				diag.recordTrace(echoedTraceId, pullCorr);
 				if (response.status === 401) {
 					await response.body?.cancel();
 					if (!stop.aborted) sessionEnding.abort();
@@ -1836,7 +1862,8 @@ export const runMachine = async ({
 						signal,
 					},
 				);
-				diag.recordTrace(responseTraceId(response, sentTraceId));
+				const hurryCorr = responseCorrelation(response, sentTraceId);
+				diag.recordTrace(hurryCorr.traceId, hurryCorr);
 				if (response.ok) {
 					const body = (await response.json()) as { hurry?: boolean };
 					if (body.hurry === true) return;

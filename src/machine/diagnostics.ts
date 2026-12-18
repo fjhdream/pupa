@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import {
 	createDiagnosticHub,
 	type DiagnosticHub,
+	extractResponseCorrelation,
+	type ResponseCorrelation,
 } from "../../packages/contract/src/diagnostics/index.ts";
 import {
 	type MachineConnectionId,
+	type RequestId,
 	type RunId,
 	TraceId,
 	type WorkspaceId,
@@ -46,13 +49,25 @@ export type MachineDiagnostics = Readonly<{
 		connectionId?: MachineConnectionId | null;
 		online?: boolean;
 	}) => void;
-	recordTrace: (traceId: TraceId) => void;
-	recordHeartbeat: (update: { status: number; traceId?: TraceId }) => void;
+	recordTrace: (
+		traceId: TraceId,
+		correlation?: Omit<ResponseCorrelation, "traceId">,
+	) => void;
+	recordHeartbeat: (update: {
+		status: number;
+		traceId?: TraceId;
+		requestId?: RequestId;
+		otelTraceId?: string;
+		edgeRequestId?: string;
+	}) => void;
 	recordFence: (update: {
 		kind: MachineFenceKind;
 		status: number;
 		reason: string;
 		traceId?: TraceId;
+		requestId?: RequestId;
+		otelTraceId?: string;
+		edgeRequestId?: string;
 		runId?: RunId;
 		path?: string;
 	}) => void;
@@ -64,6 +79,9 @@ export type MachineDiagnostics = Readonly<{
 		httpStatus?: number;
 		errorCode?: string;
 		traceId?: TraceId;
+		requestId?: RequestId;
+		otelTraceId?: string;
+		edgeRequestId?: string;
 		phase?: string;
 	}) => void;
 	setTransportKind: (kind: MachineTransport["kind"]) => void;
@@ -106,6 +124,14 @@ export const responseTraceId = (
 	return parsed.success ? parsed.data : fallback;
 };
 
+export function responseCorrelation(
+	response: Response,
+	fallback: TraceId,
+): ResponseCorrelation & { traceId: TraceId } {
+	const corr = extractResponseCorrelation(response.headers);
+	return { ...corr, traceId: corr.traceId ?? fallback };
+}
+
 export const createMachineDiagnostics = (
 	options: MachineDiagnosticsOptions = {},
 ): MachineDiagnostics => {
@@ -119,6 +145,9 @@ export const createMachineDiagnostics = (
 	let lastHeartbeatStatus: number | null = null;
 	let lastFenceReason: string | null = null;
 	let lastTraceId: TraceId | null = null;
+	let lastRequestId: RequestId | null = null;
+	let lastOtelTraceId: string | null = null;
+	let lastEdgeRequestId: string | null = null;
 	let reconnectCount = 0;
 	let sessionExpiredCount = 0;
 	let fencedStepsCount = 0;
@@ -130,6 +159,7 @@ export const createMachineDiagnostics = (
 	let lastSyncStatus: "ok" | "failed" | null = null;
 	let lastSyncError: string | null = null;
 	let lastSyncTraceId: TraceId | null = null;
+	let lastSyncRequestId: RequestId | null = null;
 	let failedSyncCount = 0;
 
 	let transportKind: MachineTransport["kind"] = "http-pool";
@@ -171,6 +201,9 @@ export const createMachineDiagnostics = (
 			lastHeartbeatStatus,
 			lastFenceReason,
 			lastTraceId,
+			lastRequestId,
+			lastOtelTraceId,
+			lastEdgeRequestId,
 			reconnectCount,
 			sessionExpiredCount,
 			fencedStepsCount,
@@ -206,6 +239,7 @@ export const createMachineDiagnostics = (
 			lastSyncStatus,
 			lastSyncError,
 			lastSyncTraceId,
+			lastSyncRequestId,
 			failedSyncCount,
 		}),
 	});
@@ -226,17 +260,48 @@ export const createMachineDiagnostics = (
 				online = update.online;
 			}
 		},
-		recordTrace(traceId) {
+		recordTrace(traceId, correlation) {
 			lastTraceId = traceId;
+			if (correlation?.requestId !== undefined) {
+				lastRequestId = correlation.requestId;
+			}
+			if (correlation?.otelTraceId !== undefined) {
+				lastOtelTraceId = correlation.otelTraceId;
+			}
+			if (correlation?.edgeRequestId !== undefined) {
+				lastEdgeRequestId = correlation.edgeRequestId;
+			}
 		},
-		recordHeartbeat({ status, traceId }) {
+		recordHeartbeat({
+			status,
+			traceId,
+			requestId,
+			otelTraceId,
+			edgeRequestId,
+		}) {
 			lastHeartbeatStatus = status;
 			if (traceId !== undefined) lastTraceId = traceId;
+			if (requestId !== undefined) lastRequestId = requestId;
+			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
+			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
 		},
-		recordFence({ kind, status, reason, traceId, runId, path }) {
+		recordFence({
+			kind,
+			status,
+			reason,
+			traceId,
+			requestId,
+			otelTraceId,
+			edgeRequestId,
+			runId,
+			path,
+		}) {
 			const cleanReason = safeCode(reason) ?? kind;
 			lastFenceReason = cleanReason;
 			if (traceId !== undefined) lastTraceId = traceId;
+			if (requestId !== undefined) lastRequestId = requestId;
+			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
+			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
 			if (kind === "session_expired") sessionExpiredCount += 1;
 			else if (kind === "steps_fenced") fencedStepsCount += 1;
 			else if (kind === "result_fenced") fencedResultCount += 1;
@@ -252,6 +317,9 @@ export const createMachineDiagnostics = (
 					kind,
 					reason: cleanReason,
 					status,
+					...(requestId === undefined ? {} : { requestId }),
+					...(otelTraceId === undefined ? {} : { otelTraceId }),
+					...(edgeRequestId === undefined ? {} : { edgeRequestId }),
 					...(runId === undefined ? {} : { runId }),
 					...(path === undefined ? {} : { path }),
 				},
@@ -278,6 +346,9 @@ export const createMachineDiagnostics = (
 			httpStatus,
 			errorCode,
 			traceId,
+			requestId,
+			otelTraceId,
+			edgeRequestId,
 			phase,
 		}) {
 			lastWorkspaceId = workspaceId;
@@ -287,6 +358,12 @@ export const createMachineDiagnostics = (
 				lastSyncTraceId = traceId;
 				lastTraceId = traceId;
 			}
+			if (requestId !== undefined) {
+				lastSyncRequestId = requestId;
+				lastRequestId = requestId;
+			}
+			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
+			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
 			if (status === "ok") {
 				lastSyncError = null;
 				hub.recordEvent({
@@ -297,6 +374,9 @@ export const createMachineDiagnostics = (
 					fields: {
 						workspaceId,
 						...(syncId === undefined ? {} : { syncId }),
+						...(requestId === undefined ? {} : { requestId }),
+						...(otelTraceId === undefined ? {} : { otelTraceId }),
+						...(edgeRequestId === undefined ? {} : { edgeRequestId }),
 						...(phase === undefined ? {} : { phase }),
 					},
 				});
@@ -312,6 +392,9 @@ export const createMachineDiagnostics = (
 					fields: {
 						workspaceId,
 						...(syncId === undefined ? {} : { syncId }),
+						...(requestId === undefined ? {} : { requestId }),
+						...(otelTraceId === undefined ? {} : { otelTraceId }),
+						...(edgeRequestId === undefined ? {} : { edgeRequestId }),
 						...(phase === undefined ? {} : { phase }),
 						...(httpStatus === undefined ? {} : { httpStatus }),
 						errorCode: cleanError,
