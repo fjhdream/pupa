@@ -8,7 +8,8 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import manifest from "../package.json" with { type: "json" };
-import { closureOf, repo, toRepoPath } from "./import-graph.ts";
+import { closureOf } from "../src/runtime/import-closure.ts";
+import { repo } from "./import-graph.ts";
 
 export const compileDesktop = (dir: string, extraEntry?: string) => {
 	if (readdirSync(dir).length)
@@ -45,9 +46,7 @@ export const compileDesktop = (dir: string, extraEntry?: string) => {
 			main,
 		}),
 	);
-	const hookSources = [
-		...closureOf(join(repo, "src/runtime/runners/confine-hook.ts")),
-	].map(toRepoPath);
+	const hookSources = closureOf(repo, "src/runtime/runners/confine-hook.ts");
 	for (const file of [
 		...hookSources,
 		"packages/contract/package.json",

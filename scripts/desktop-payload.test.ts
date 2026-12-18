@@ -11,10 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { closureOf } from "../src/runtime/import-closure.ts";
 import type { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
 import type { executionWorkspace } from "../src/runtime/workspace.ts";
 import { buildDesktop, desktopLockfile } from "./desktop-payload.ts";
-import { closureOf, repo, toRepoPath } from "./import-graph.ts";
+import { repo } from "./import-graph.ts";
 
 test("desktop ships JavaScript, the sandbox preload and the separate Claude hook without server code or migrations", (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "pupa-desktop-"));
@@ -25,9 +26,7 @@ test("desktop ships JavaScript, the sandbox preload and the separate Claude hook
 	assert.equal(manifest.main, "src/desktop/main.js");
 	assert.equal(manifest.dependencies, undefined);
 	assert.equal(manifest.scripts, undefined);
-	const closure = [...closureOf(join(repo, "src/desktop/main.ts"))].map(
-		toRepoPath,
-	);
+	const closure = [...closureOf(repo, "src/desktop/main.ts")];
 	assert.deepEqual(
 		closure.filter((path) => path.startsWith("src/server/")),
 		[],
@@ -38,9 +37,7 @@ test("desktop ships JavaScript, the sandbox preload and the separate Claude hook
 		assert.ok(existsSync(join(dir, emitted)), emitted);
 	}
 	assert.equal(existsSync(join(dir, "src/server/migrations")), false);
-	const hookFiles = [
-		...closureOf(join(repo, "src/runtime/runners/confine-hook.ts")),
-	].map(toRepoPath);
+	const hookFiles = [...closureOf(repo, "src/runtime/runners/confine-hook.ts")];
 	assert.ok(hookFiles.length > 0);
 	for (const file of ["src/desktop/preload.cjs", ...hookFiles]) {
 		assert.deepEqual(
