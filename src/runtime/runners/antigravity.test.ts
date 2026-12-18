@@ -483,3 +483,404 @@ test("Antigravity ACP falls back max thought_level to high on Claude and rejects
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+interface ScriptedTurn {
+	readonly lines: readonly string[];
+	readonly code?: number;
+	readonly stderr?: string;
+}
+
+interface CapturedCall {
+	readonly args: readonly string[];
+	readonly cwd: string;
+	readonly input: string;
+}
+
+function scriptedTurns(turns: readonly ScriptedTurn[]) {
+	const calls: CapturedCall[] = [];
+	return {
+		calls,
+		run: async ({ args, cwd, input, onLine }: Parameters<CommandRun>[0]) => {
+			const index = calls.length;
+			calls.push({ args, cwd, input });
+			const turn = turns[index];
+			assert.ok(turn !== undefined, `unexpected invocation #${index + 1}`);
+			for (const line of turn.lines) {
+				onLine(line);
+			}
+			return { code: turn.code ?? 0, stderr: turn.stderr ?? "" };
+		},
+	};
+}
+
+function conversationArgOf(args: readonly string[]): string | undefined {
+	const index = args.indexOf("--conversation");
+	return index === -1 ? undefined : args[index + 1];
+}
+
+test("headless run resumes with --conversation after permission-denied empty success and preserves steps", async () => {
+	const agy = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "init",
+					conversation_id: "conv-1",
+					init: { cwd: "/work/app" },
+				}),
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 4,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: {
+							name: "run_command",
+							parameters: { CommandLine: "curl https://example.com" },
+							error: { type: "denied", message: "Permission denied" },
+						},
+					},
+				}),
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-1",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+		{
+			lines: [
+				JSON.stringify({
+					event: "init",
+					conversation_id: "conv-1",
+					init: { cwd: "/work/app" },
+				}),
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 4,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: {
+							name: "run_command",
+							parameters: { CommandLine: "curl https://example.com" },
+							error: { type: "denied", message: "Permission denied" },
+						},
+					},
+				}),
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 7,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "read_file",
+						tool_info: {
+							name: "read_file",
+							parameters: { Path: "README.md" },
+							output: "hello",
+							error: null,
+						},
+					},
+				}),
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response:
+							"Checked README.md; could not run curl due to permissions.",
+						conversation_id: "conv-1",
+					},
+				}),
+			],
+		},
+	]);
+
+	const steps: unknown[] = [];
+	const reply = await createAntigravityRunner({ run: agy.run })(
+		request(),
+		(step) => steps.push(step),
+	);
+
+	assert.deepEqual(reply, {
+		reply: "Checked README.md; could not run curl due to permissions.",
+	});
+	assert.equal(agy.calls.length, 2);
+	assert.equal(conversationArgOf(agy.calls[0]?.args ?? []), undefined);
+	assert.equal(agy.calls[0]?.input, taskText(request()));
+	assert.equal(conversationArgOf(agy.calls[1]?.args ?? []), "conv-1");
+	assert.match(agy.calls[1]?.input ?? "", /denied/i);
+	assert.doesNotMatch(agy.calls[1]?.input ?? "", /do not call any more tools/i);
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "antigravity-4",
+			tool: "run_command",
+			summary: '{"CommandLine":"curl https://example.com"}',
+		},
+		{ kind: "tool-result", callId: "antigravity-4", ok: false },
+		{
+			kind: "tool",
+			callId: "antigravity-7",
+			tool: "read_file",
+			summary: '{"Path":"README.md"}',
+		},
+		{ kind: "tool-result", callId: "antigravity-7", ok: true },
+	]);
+});
+
+test("headless run resumes when pre-tool prose precedes a denied tool, but not when post-denial text already replied", async () => {
+	const stale = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "step_update",
+					conversation_id: "conv-stale",
+					step_update: {
+						step_index: 1,
+						state: "ACTIVE",
+						step_type: "agent_response",
+						text_delta: "Let me run a check first.",
+					},
+				}),
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 2,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: {
+							name: "run_command",
+							parameters: { CommandLine: "uname -a" },
+							error: "Permission denied",
+						},
+					},
+				}),
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "Let me run a check first.",
+						conversation_id: "conv-stale",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+		{
+			lines: [
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 5,
+						state: "ACTIVE",
+						step_type: "agent_response",
+						text_delta: "Could not run uname; summarized from workspace files.",
+					},
+				}),
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "Could not run uname; summarized from workspace files.",
+						conversation_id: "conv-stale",
+					},
+				}),
+			],
+		},
+	]);
+
+	const staleReply = await createAntigravityRunner({ run: stale.run })(
+		request(),
+		() => {},
+	);
+	assert.deepEqual(staleReply, {
+		reply: "Could not run uname; summarized from workspace files.",
+	});
+	assert.equal(stale.calls.length, 2);
+	assert.equal(conversationArgOf(stale.calls[1]?.args ?? []), "conv-stale");
+
+	const recovered = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 1,
+						state: "DONE",
+						step_type: "tool",
+						tool_name: "run_command",
+						tool_info: {
+							name: "run_command",
+							parameters: { CommandLine: "uname -a" },
+							error: "Permission denied",
+						},
+					},
+				}),
+				JSON.stringify({
+					event: "step_update",
+					step_update: {
+						step_index: 2,
+						state: "ACTIVE",
+						step_type: "agent_response",
+						text_delta: "Handled after denial.",
+					},
+				}),
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "Handled after denial.",
+						conversation_id: "conv-recovered",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+	]);
+
+	const recoveredReply = await createAntigravityRunner({ run: recovered.run })(
+		request(),
+		() => {},
+	);
+	assert.deepEqual(recoveredReply, { reply: "Handled after denial." });
+	assert.equal(recovered.calls.length, 1);
+});
+
+test("headless run bounds permission follow-ups and skips resume on non-zero exit, no denied_actions, or missing conversation_id", async () => {
+	const repeatedDenial = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-loop",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+		{
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-loop",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+		{
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-loop",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+	]);
+
+	await assert.rejects(
+		createAntigravityRunner({ run: repeatedDenial.run })(request(), () => {}),
+		/Antigravity CLI 结束了，但没有写出回复/,
+	);
+	assert.equal(repeatedDenial.calls.length, 3);
+	assert.equal(
+		conversationArgOf(repeatedDenial.calls[1]?.args ?? []),
+		"conv-loop",
+	);
+	assert.equal(
+		conversationArgOf(repeatedDenial.calls[2]?.args ?? []),
+		"conv-loop",
+	);
+	assert.doesNotMatch(
+		repeatedDenial.calls[1]?.input ?? "",
+		/do not call any more tools/i,
+	);
+	assert.match(
+		repeatedDenial.calls[2]?.input ?? "",
+		/do not call any more tools/i,
+	);
+
+	const nonZero = scriptedTurns([
+		{
+			code: 1,
+			stderr: "process failed",
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-nonzero",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+	]);
+	await assert.rejects(
+		createAntigravityRunner({ run: nonZero.run })(request(), () => {}),
+		/退出码 1/,
+	);
+	assert.equal(nonZero.calls.length, 1);
+
+	const noDeniedActions = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						conversation_id: "conv-empty",
+					},
+				}),
+			],
+		},
+	]);
+	await assert.rejects(
+		createAntigravityRunner({ run: noDeniedActions.run })(request(), () => {}),
+		/Antigravity CLI 结束了，但没有写出回复/,
+	);
+	assert.equal(noDeniedActions.calls.length, 1);
+
+	const missingConversation = scriptedTurns([
+		{
+			lines: [
+				JSON.stringify({
+					event: "result",
+					result: {
+						status: "SUCCESS",
+						response: "",
+						denied_actions: [{ action: "command", display_name: "Bash" }],
+					},
+				}),
+			],
+		},
+	]);
+	await assert.rejects(
+		createAntigravityRunner({ run: missingConversation.run })(
+			request(),
+			() => {},
+		),
+		/Antigravity CLI 结束了，但没有写出回复/,
+	);
+	assert.equal(missingConversation.calls.length, 1);
+});

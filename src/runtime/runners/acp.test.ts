@@ -396,3 +396,319 @@ test("runAcpSession communicates with a real stdio subprocess and honors AbortSi
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+interface PromptBlock {
+	readonly type?: string;
+	readonly text?: string;
+}
+
+interface PromptParams {
+	readonly sessionId?: string;
+	readonly prompt?: readonly PromptBlock[];
+}
+
+function promptTextOf(message: Record<string, unknown>): string {
+	const params = message.params as PromptParams | undefined;
+	return params?.prompt?.map((block) => block.text ?? "").join("") ?? "";
+}
+
+test("runAcpSession sends a follow-up prompt on the same session after permission rejection ends a turn without post-rejection text", async () => {
+	const steps: RunStep[] = [];
+	let promptTurn = 0;
+	const mock = makeMockAcp((msg, reply) => {
+		if (msg.method === "initialize") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+		} else if (msg.method === "session/new") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-perm" } });
+		} else if (msg.method === "session/prompt") {
+			promptTurn += 1;
+			if (promptTurn === 1) {
+				reply({
+					jsonrpc: "2.0",
+					method: "session/update",
+					params: {
+						sessionId: "sess-perm",
+						update: {
+							sessionUpdate: "agent_message_chunk",
+							content: { type: "text", text: "Let me run a command first." },
+						},
+					},
+				});
+				reply({
+					jsonrpc: "2.0",
+					method: "session/update",
+					params: {
+						sessionId: "sess-perm",
+						update: {
+							sessionUpdate: "tool_call",
+							toolCallId: "tc-denied",
+							name: "bash",
+							rawInput: { cmd: "git push" },
+							status: "in_progress",
+						},
+					},
+				});
+				reply({
+					jsonrpc: "2.0",
+					id: 201,
+					method: "session/request_permission",
+					params: {
+						options: [
+							{ optionId: "allow-1", kind: "allow_once" },
+							{ optionId: "deny-1", kind: "reject_once" },
+						],
+					},
+				});
+				reply({
+					jsonrpc: "2.0",
+					method: "session/update",
+					params: {
+						sessionId: "sess-perm",
+						update: {
+							sessionUpdate: "tool_call_update",
+							toolCallId: "tc-denied",
+							status: "cancelled",
+						},
+					},
+				});
+				reply({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: { stopReason: "end_turn" },
+				});
+				return;
+			}
+			reply({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: "sess-perm",
+					update: {
+						sessionUpdate: "tool_call",
+						toolCallId: "tc-denied",
+						status: "cancelled",
+					},
+				},
+			});
+			reply({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: "sess-perm",
+					update: {
+						sessionUpdate: "tool_call",
+						toolCallId: "tc-read",
+						name: "read_file",
+						args: { Path: "package.json" },
+						status: "completed",
+					},
+				},
+			});
+			reply({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: "sess-perm",
+					update: {
+						sessionUpdate: "agent_message_chunk",
+						content: {
+							type: "text",
+							text: "Push was denied; I checked package.json instead.",
+						},
+					},
+				},
+			});
+			reply({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: { stopReason: "end_turn" },
+			});
+		}
+	});
+
+	const result = await runAcpSession({
+		program: "Test ACP",
+		command: "fake-acp",
+		args: ["acp", "--stdio"],
+		cwd: "/work/app",
+		signal: new AbortController().signal,
+		prompt: [{ type: "text", text: "Ship it" }],
+		emit: (step) => steps.push(step),
+		spawn: mock.spawn,
+	});
+
+	assert.deepEqual(result, {
+		reply: "Push was denied; I checked package.json instead.",
+	});
+	const prompts = mock.sent.filter((msg) => msg.method === "session/prompt");
+	assert.equal(prompts.length, 2);
+	assert.equal(
+		(prompts[0]?.params as PromptParams | undefined)?.sessionId,
+		"sess-perm",
+	);
+	assert.equal(
+		(prompts[1]?.params as PromptParams | undefined)?.sessionId,
+		"sess-perm",
+	);
+	assert.match(promptTextOf(prompts[1] ?? {}), /denied/i);
+	assert.doesNotMatch(
+		promptTextOf(prompts[1] ?? {}),
+		/do not call any more tools/i,
+	);
+	assert.deepEqual(steps, [
+		{
+			kind: "tool",
+			callId: "tc-denied",
+			tool: "bash",
+			summary: '{"cmd":"git push"}',
+		},
+		{ kind: "tool-result", callId: "tc-denied", ok: false },
+		{
+			kind: "tool",
+			callId: "tc-read",
+			tool: "read_file",
+			summary: '{"Path":"package.json"}',
+		},
+		{ kind: "tool-result", callId: "tc-read", ok: true },
+	]);
+
+	let emptyTurn = 0;
+	const emptyFirst = makeMockAcp((msg, reply) => {
+		if (msg.method === "initialize") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+		} else if (msg.method === "session/new") {
+			reply({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: { sessionId: "sess-empty" },
+			});
+		} else if (msg.method === "session/prompt") {
+			emptyTurn += 1;
+			if (emptyTurn === 1) {
+				reply({
+					jsonrpc: "2.0",
+					id: 301,
+					method: "session/request_permission",
+					params: {
+						options: [{ optionId: "deny-1", kind: "reject_once" }],
+					},
+				});
+				reply({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: { stopReason: "end_turn" },
+				});
+				return;
+			}
+			reply({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: "sess-empty",
+					update: {
+						sessionUpdate: "agent_message_chunk",
+						content: { type: "text", text: "Recovered on turn 2." },
+					},
+				},
+			});
+			reply({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: { stopReason: "end_turn" },
+			});
+		}
+	});
+	const emptyResult = await runAcpSession({
+		program: "Test ACP",
+		command: "fake-acp",
+		args: ["acp", "--stdio"],
+		cwd: "/work/app",
+		signal: new AbortController().signal,
+		prompt: [{ type: "text", text: "Run check" }],
+		emit: () => {},
+		spawn: emptyFirst.spawn,
+	});
+	assert.deepEqual(emptyResult, { reply: "Recovered on turn 2." });
+});
+
+test("runAcpSession bounds permission follow-ups and throws empty-reply error when no text is ever produced", async () => {
+	let permissionId = 400;
+	const repeated = makeMockAcp((msg, reply) => {
+		if (msg.method === "initialize") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+		} else if (msg.method === "session/new") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-loop" } });
+		} else if (msg.method === "session/prompt") {
+			permissionId += 1;
+			reply({
+				jsonrpc: "2.0",
+				id: permissionId,
+				method: "session/request_permission",
+				params: {
+					options: [{ optionId: "deny-1", kind: "reject_once" }],
+				},
+			});
+			reply({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: { stopReason: "end_turn" },
+			});
+		}
+	});
+
+	await assert.rejects(
+		runAcpSession({
+			program: "Test ACP",
+			command: "fake-acp",
+			args: ["acp", "--stdio"],
+			cwd: "/work/app",
+			signal: new AbortController().signal,
+			prompt: [{ type: "text", text: "Try tool" }],
+			emit: () => {},
+			spawn: repeated.spawn,
+		}),
+		/Test ACP 结束了，但没有写出回复/,
+	);
+
+	const prompts = repeated.sent.filter(
+		(msg) => msg.method === "session/prompt",
+	);
+	assert.equal(prompts.length, 3);
+	assert.doesNotMatch(
+		promptTextOf(prompts[1] ?? {}),
+		/do not call any more tools/i,
+	);
+	assert.match(promptTextOf(prompts[2] ?? {}), /do not call any more tools/i);
+
+	const noPermission = makeMockAcp((msg, reply) => {
+		if (msg.method === "initialize") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+		} else if (msg.method === "session/new") {
+			reply({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-none" } });
+		} else if (msg.method === "session/prompt") {
+			reply({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: { stopReason: "end_turn" },
+			});
+		}
+	});
+
+	await assert.rejects(
+		runAcpSession({
+			program: "Test ACP",
+			command: "fake-acp",
+			args: ["acp", "--stdio"],
+			cwd: "/work/app",
+			signal: new AbortController().signal,
+			prompt: [{ type: "text", text: "Say hi" }],
+			emit: () => {},
+			spawn: noPermission.spawn,
+		}),
+		/Test ACP 结束了，但没有写出回复/,
+	);
+	assert.equal(
+		noPermission.sent.filter((msg) => msg.method === "session/prompt").length,
+		1,
+	);
+});

@@ -19,6 +19,15 @@ import {
 const stderrLimit = 8_000;
 const closeGraceMs = 1_000;
 
+export const MAX_PERMISSION_FOLLOW_UPS = 2;
+
+export function permissionDeniedFollowUpPrompt(finalTurn: boolean): string {
+	if (finalTurn) {
+		return "Your previous tool call was denied because this non-interactive session cannot prompt for permission. Do not retry the denied action. Do not call any more tools. Reply now in the language of the message that mentioned you, summarizing what you completed and what could not be run due to permissions.";
+	}
+	return "Your previous tool call was denied because this non-interactive session cannot prompt for permission. Do not retry the denied action. Continue with allowed alternatives if possible, or reply directly in the language of the message that mentioned you, summarizing what you completed and what could not be run due to permissions.";
+}
+
 export type AcpContentBlock =
 	| { type: "text"; text: string }
 	| { type: "image"; mimeType: string; data: string }
@@ -237,6 +246,7 @@ const chunkText = (content: unknown): string => {
 export const createAcpUpdateMapper = () => {
 	let reply = "";
 	let sequence = 0;
+	let messageTextVersion = 0;
 	const opened = new Set<string>();
 	const closed = new Set<string>();
 	const push = (params: unknown): RunStep[] => {
@@ -244,7 +254,11 @@ export const createAcpUpdateMapper = () => {
 		if (!parsed.success) return [];
 		const update = parsed.data.update;
 		if (update.sessionUpdate === "agent_message_chunk") {
-			reply += chunkText(update.content);
+			const text = chunkText(update.content);
+			reply += text;
+			if (text.trim() !== "") {
+				messageTextVersion += 1;
+			}
 			return [];
 		}
 		if (
@@ -286,6 +300,10 @@ export const createAcpUpdateMapper = () => {
 	return {
 		push,
 		reply: () => reply,
+		resetReply: () => {
+			reply = "";
+		},
+		textVersion: () => messageTextVersion,
 	};
 };
 
@@ -517,6 +535,7 @@ export const runAcpSession = async ({
 	>();
 	let exitedError: unknown;
 	const updates = createAcpUpdateMapper();
+	let permissionRejectedAtTextVersion = -1;
 
 	const rejectAll = (error: unknown) => {
 		exitedError ??= error;
@@ -555,6 +574,7 @@ export const runAcpSession = async ({
 					id: message.id,
 					result: { outcome: rejectPermissionOutcome(message.params) },
 				});
+				permissionRejectedAtTextVersion = updates.textVersion();
 				return;
 			}
 			transport.send({
@@ -635,12 +655,32 @@ export const runAcpSession = async ({
 				},
 			});
 		}
-		await requestRpc("session/prompt", {
-			sessionId,
-			prompt,
-		});
-		if (signal.aborted) {
-			throw signal.reason ?? new Error("aborted");
+		for (let attempt = 0; attempt <= MAX_PERMISSION_FOLLOW_UPS; attempt += 1) {
+			updates.resetReply();
+			permissionRejectedAtTextVersion = -1;
+			await requestRpc("session/prompt", {
+				sessionId,
+				prompt:
+					attempt === 0
+						? prompt
+						: [
+								{
+									type: "text",
+									text: permissionDeniedFollowUpPrompt(
+										attempt === MAX_PERMISSION_FOLLOW_UPS,
+									),
+								},
+							],
+			});
+			if (signal.aborted) {
+				throw signal.reason ?? new Error("aborted");
+			}
+			const interruptedByPermission =
+				permissionRejectedAtTextVersion !== -1 &&
+				permissionRejectedAtTextVersion === updates.textVersion();
+			if (!interruptedByPermission || attempt === MAX_PERMISSION_FOLLOW_UPS) {
+				break;
+			}
 		}
 		const reply = updates.reply();
 		if (reply.trim() === "") {

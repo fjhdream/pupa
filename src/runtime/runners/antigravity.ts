@@ -11,6 +11,8 @@ import {
 	type AcpSpawn,
 	acpContentBlocks,
 	configOptionValues,
+	MAX_PERMISSION_FOLLOW_UPS,
+	permissionDeniedFollowUpPrompt,
 	runAcpSession,
 } from "./acp.ts";
 import {
@@ -35,23 +37,41 @@ const StepUpdate = z.object({
 	step_index: z.number().optional(),
 	state: z.string().optional(),
 	step_type: z.string().optional(),
+	text_delta: z.string().optional(),
 	tool_name: z.string().optional(),
 	tool_info: ToolInfo.optional(),
+});
+
+const DeniedAction = z.object({
+	action: z.string().optional(),
+	display_name: z.string().optional(),
 });
 
 const ResultBody = z.object({
 	status: z.string().optional(),
 	response: z.string().optional(),
 	error: z.unknown().optional(),
+	conversation_id: z.string().optional(),
+	denied_actions: z.array(DeniedAction).optional(),
 });
 
 // Headless stream-json names the line with `event` and nests the payload.
 // https://antigravity.google/docs/cli/headless/
 const AntigravityLine = z.object({
 	event: z.string(),
+	conversation_id: z.string().optional(),
 	step_update: StepUpdate.optional(),
 	result: ResultBody.optional(),
 });
+
+export type AntigravityTurnOutcome =
+	| { kind: "reply"; reply: string }
+	| {
+			kind: "permission-interrupted";
+			conversationId?: string;
+			fallbackReply?: string;
+	  }
+	| { kind: "error"; error: string };
 
 const emptyReply = "Antigravity CLI 结束了，但没有写出回复。";
 const failedRun = "Antigravity CLI 这次运行失败了。";
@@ -86,11 +106,67 @@ const errorText = (value: unknown): string | undefined => {
 	return undefined;
 };
 
+function nonEmptyString(value: string | undefined): string | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	const trimmed = value.trim();
+	return trimmed === "" ? undefined : trimmed;
+}
+
+function turnToCliResult(turn: AntigravityTurnOutcome): {
+	reply?: string;
+	error?: string;
+} {
+	switch (turn.kind) {
+		case "reply":
+			return { reply: turn.reply };
+		case "error":
+			return { error: turn.error };
+		case "permission-interrupted":
+			return turn.fallbackReply !== undefined
+				? { reply: turn.fallbackReply }
+				: { error: emptyReply };
+		default: {
+			const _exhaustive: never = turn;
+			return _exhaustive;
+		}
+	}
+}
+
 export const createAntigravityTranscript = () => {
 	let reply = "";
 	let failure: string | undefined;
+	let deniedCount = 0;
+	let toolErrorAfterResponseText = false;
 	let sequence = 0;
+	let conversationId: string | undefined;
 	const opened = new Set<string>();
+	function beginTurn() {
+		reply = "";
+		failure = undefined;
+		deniedCount = 0;
+		toolErrorAfterResponseText = false;
+	}
+	function finishTurn(): AntigravityTurnOutcome {
+		if (failure !== undefined) {
+			return { kind: "error", error: failure };
+		}
+		if (
+			deniedCount > 0 &&
+			(reply.trim() === "" || toolErrorAfterResponseText)
+		) {
+			return {
+				kind: "permission-interrupted",
+				...(conversationId === undefined ? {} : { conversationId }),
+				...(reply.trim() === "" ? {} : { fallbackReply: reply }),
+			};
+		}
+		if (reply.trim() === "") {
+			return { kind: "error", error: emptyReply };
+		}
+		return { kind: "reply", reply };
+	}
 	const push = (line: string): RunStep[] => {
 		let parsed: unknown;
 		try {
@@ -100,9 +176,22 @@ export const createAntigravityTranscript = () => {
 		}
 		const event = AntigravityLine.safeParse(parsed);
 		if (!event.success) return [];
+		const lineConversationId = nonEmptyString(event.data.conversation_id);
+		if (lineConversationId !== undefined) {
+			conversationId = lineConversationId;
+		}
 		if (event.data.event === "init") return [];
 		if (event.data.event === "step_update") {
 			const step = event.data.step_update;
+			if (step?.step_type === "agent_response") {
+				if (
+					typeof step.text_delta === "string" &&
+					step.text_delta.trim() !== ""
+				) {
+					toolErrorAfterResponseText = false;
+				}
+				return [];
+			}
 			if (step?.step_type !== "tool") return [];
 			if (step.state === "ACTIVE") return [];
 			sequence += 1;
@@ -110,6 +199,10 @@ export const createAntigravityTranscript = () => {
 			if (opened.has(callId)) return [];
 			opened.add(callId);
 			const info = step.tool_info;
+			const failed = toolFailed(info?.error);
+			if (failed) {
+				toolErrorAfterResponseText = true;
+			}
 			const tool = info?.name || step.tool_name || "tool";
 			return [
 				{
@@ -121,15 +214,22 @@ export const createAntigravityTranscript = () => {
 				{
 					kind: "tool-result",
 					callId,
-					ok: !toolFailed(info?.error),
+					ok: !failed,
 				},
 			];
 		}
 		if (event.data.event !== "result") return [];
+		const resultConversationId = nonEmptyString(
+			event.data.result?.conversation_id,
+		);
+		if (resultConversationId !== undefined) {
+			conversationId = resultConversationId;
+		}
 		const status = event.data.result?.status;
 		if (status === "SUCCESS") {
-			const response = event.data.result?.response;
-			if (response === undefined || response.trim() === "") {
+			const response = event.data.result?.response ?? "";
+			deniedCount = event.data.result?.denied_actions?.length ?? 0;
+			if (deniedCount === 0 && response.trim() === "") {
 				reply = "";
 				failure = emptyReply;
 				return [];
@@ -138,21 +238,24 @@ export const createAntigravityTranscript = () => {
 			failure = undefined;
 			return [];
 		}
+		deniedCount = 0;
 		reply = "";
 		failure = errorText(event.data.result?.error) ?? failedRun;
 		return [];
 	};
 	return {
 		push,
-		finish: (): { reply?: string; error?: string } => {
-			if (failure !== undefined) return { error: failure };
-			if (reply.trim() === "") return { error: emptyReply };
-			return { reply };
-		},
+		beginTurn,
+		finishTurn,
+		finish: (): { reply?: string; error?: string } =>
+			turnToCliResult(finishTurn()),
 	};
 };
 
-export const antigravityArgs = (request: RunRequest): string[] => {
+export const antigravityArgs = (
+	request: RunRequest,
+	conversationId?: string,
+): string[] => {
 	const permissions = antigravityPermissionsOf(request.permissions);
 	const effort =
 		request.model.startsWith("gemini-pro-orchestrator") ||
@@ -166,6 +269,7 @@ export const antigravityArgs = (request: RunRequest): string[] => {
 		"--input-format",
 		"text",
 		"--disable-slash-commands",
+		...(conversationId === undefined ? [] : ["--conversation", conversationId]),
 		"--mode",
 		permissions.mode,
 		...(permissions.mode === "auto" ? ["--sandbox"] : []),
@@ -281,7 +385,12 @@ export const createAntigravityRunner =
 			}
 		}
 		const transcript = createAntigravityTranscript();
-		let outcome: CommandResult;
+		let resumeConversationId: string | undefined;
+		let finalTurn: AntigravityTurnOutcome = {
+			kind: "error",
+			error: emptyReply,
+		};
+		let finalOutcome: CommandResult = { code: 0, stderr: "" };
 		try {
 			const launch =
 				run === runCommand
@@ -294,19 +403,50 @@ export const createAntigravityRunner =
 							request.workspace.scratchDir,
 						)
 					: undefined;
-			outcome = await run({
-				command: launch?.command ?? command,
-				args: antigravityArgs(request),
-				cwd: request.workspace.rootPath,
-				input: taskText(request),
-				signal: request.signal,
-				env: launch?.env,
-				blocked: launch?.blocked,
-				childrenDir,
-				onLine: (line) => {
-					for (const step of transcript.push(line)) emit(step);
-				},
-			});
+			for (
+				let attempt = 0;
+				attempt <= MAX_PERMISSION_FOLLOW_UPS;
+				attempt += 1
+			) {
+				if (attempt > 0) {
+					transcript.beginTurn();
+				}
+				finalOutcome = await run({
+					command: launch?.command ?? command,
+					args: antigravityArgs(
+						request,
+						attempt === 0 ? undefined : resumeConversationId,
+					),
+					cwd: request.workspace.rootPath,
+					input:
+						attempt === 0
+							? taskText(request)
+							: permissionDeniedFollowUpPrompt(
+									attempt === MAX_PERMISSION_FOLLOW_UPS,
+								),
+					signal: request.signal,
+					env: launch?.env,
+					blocked: launch?.blocked,
+					childrenDir,
+					onLine: (line) => {
+						for (const step of transcript.push(line)) emit(step);
+					},
+				});
+				if (request.signal.aborted) {
+					throw request.signal.reason ?? new Error("aborted");
+				}
+				finalTurn = transcript.finishTurn();
+				if (
+					finalOutcome.code === 0 &&
+					finalTurn.kind === "permission-interrupted" &&
+					finalTurn.conversationId !== undefined &&
+					attempt < MAX_PERMISSION_FOLLOW_UPS
+				) {
+					resumeConversationId = finalTurn.conversationId;
+					continue;
+				}
+				break;
+			}
 		} catch (error) {
 			if (isMissingCommand(error)) {
 				throw new RunnerFailedError({
@@ -316,8 +456,9 @@ export const createAntigravityRunner =
 			}
 			throw error;
 		}
-		if (request.signal.aborted) {
-			throw request.signal.reason ?? new Error("aborted");
-		}
-		return finishCli("Antigravity CLI", transcript.finish(), outcome);
+		return finishCli(
+			"Antigravity CLI",
+			turnToCliResult(finalTurn),
+			finalOutcome,
+		);
 	};
