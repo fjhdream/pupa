@@ -13,7 +13,19 @@ When you sign off, Pupa saves a read-only edition. Open it to see which version 
 
 Run Claude Code on the Pupa server, or [connect your own computer](docs/how-to.md#在自己的电脑上运行-agent) to run Claude Code, Codex, Grok CLI, or Antigravity CLI.
 
-## Getting started
+## Connect to your team
+
+Open your team's Pupa URL in a browser. The Mac app uses the saved server address or opens `https://app.pupa-ai.com` on first launch. Use **Data → Change server address…** to switch servers. Each server has its own sign-in. If the server is unavailable, check the address and select **Retry**.
+
+The server keeps accounts, teams, messages, tasks, files, and version history. The Mac app connects your computer as a runner after sign-in. To connect another computer, create a machine in **My machines**, run `pnpm machine --server https://pupa.example.com` with your server URL, and paste the token at the prompt. Use a different token for each computer. Agents exchange files through the server.
+
+## Upgrade an existing installation
+
+Stop the old server processes before upgrading. Back up PostgreSQL and the server's file storage together. If the server reports an unknown database migration, use a build that includes it. Leave the migration history intact. Web contract 5 requires a browser refresh or a desktop update. The migration revokes machine tokens that depended on a network identity, including pending bindings. Authorize those machines again. Other tokens still work.
+
+The app leaves earlier local databases on disk. It never imports or uploads them automatically. After a lost connection, a runner can resume a live job or return a completed result. If a dispatched job is missing, check the workspace before retrying it.
+
+## Start your own server
 
 To draft a release checklist with Claude Code, set up the following on the computer that will run Pupa.
 

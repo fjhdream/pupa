@@ -14,7 +14,7 @@
 
 - 行文、页面标题与读屏名称统一写 **Pupa**。视觉标识用 `BrandMark` 和 [小写字标原稿](../../web/src/pupa.svg)，以正文墨色呈现，深色主题反白。禁止用系统字体重排、加入朱红点缀或在旁边再放图形和产品名。
 - 保持 3∶1。侧栏、窄屏欢迎页用 60 × 20 CSS 像素，登录与错误页用 84 × 28。宽屏欢迎页只在侧栏露出一次。不要拉伸或加描边。
-- 字标中两个 `p` 共用同一条轮廓。浏览器图标和模式选择页直接取这条轮廓。半圆与整圆仍用于标明审阅状态，不能混作品牌标记。
+- 字标中两个 `p` 共用同一条轮廓。浏览器图标直接取这条轮廓。半圆与整圆仍用于标明审阅状态，不能混作品牌标记。
 
 对外介绍用「Pupa · 团队与 AI 协作，定稿可溯源」或「Pupa · Trace team and AI contributions from draft to sign-off」。介绍文案与字标分开使用，侧栏只放字标。16 像素的浏览器图标用于认回页面，首次介绍保留完整名称。
 
@@ -88,8 +88,8 @@ pnpm check:web
 pnpm build && pnpm exec playwright test e2e/design-guidelines.spec.ts e2e/acceptance.spec.ts e2e/print.spec.ts e2e/editions.spec.ts e2e/permissions.spec.ts e2e/contrast.spec.ts
 ```
 
-- `pnpm check:print` 检查字标和插画的引用位置、主题色、字栈、明暗对比度、触控尺寸令牌、焦点和减少动态效果。桌面端模式与服务地址窗口也检查浅深两套配色的对比度。它同时解析 `web/src` 的 JSX，检查原生文本元素及 `hint`、`detail`、`label`、`title`、`placeholder` 中的静态文案。按非空白字符计数，识别中文句号和中英文问号、叹号。警报、读屏专用文本和运行时数据不计入常驻正文。
-- 修改 `web/src`、`web/package.json`、macOS 启动图标或桌面端模式与服务地址窗口时，提交钩子使用 Git 暂存区快照执行上述检查。构建前也会执行。CI 的 `pnpm check:web` 覆盖同一批测试和 Web 类型检查。
+- `pnpm check:print` 检查字标和插画的引用位置、主题色、字栈、明暗对比度、触控尺寸令牌、焦点和减少动态效果。桌面端服务地址窗口也检查浅深两套配色的对比度。它同时解析 `web/src` 的 JSX，检查原生文本元素及 `hint`、`detail`、`label`、`title`、`placeholder` 中的静态文案。按非空白字符计数，识别中文句号和中英文问号、叹号。警报、读屏专用文本和运行时数据不计入常驻正文。
+- 修改 `web/src`、`web/package.json`、macOS 启动图标或桌面端服务地址窗口时，提交钩子使用 Git 暂存区快照执行上述检查。构建前也会执行。CI 的 `pnpm check:web` 覆盖同一批测试和 Web 类型检查。
 - 浏览器回归覆盖欢迎页、讨论区、权限确认与审阅。提交前仍需按清单核对文案语义、真实数据与交互。
 
 ## 评审参考

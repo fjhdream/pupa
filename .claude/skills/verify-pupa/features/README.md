@@ -9,7 +9,7 @@ This directory is the maintained source for verifying what a user can do in Pupa
 - `launch` creates the instance's platform administrator, `Operator`, with the handle `@operator`, the email `operator@example.com`, and the password `operator-password`, who starts as `owner` of the default team `默认团队` (`org_0000000000000000`, which has `server_agents` granted). A new instance has no other account and no deliveries.
 - The instance listens on `127.0.0.1` only, so it never asks for a setup code.
 - Every journey starts signed in as Operator. `page` and the `request` fixture carry Operator's session cookie, saved in `.verify/<run>/admin.json`.
-- Use scripted mode unless the feature file says live. Scripted instances enable self-serve team sign-up (`orgSignup: true`) and shorten the machine disconnect grace window to 4 seconds; live instances keep team sign-up closed (`orgSignup: false`) and use the 2-minute grace window. Local SQLite mode (`pnpm local`) and the desktop app are outside `pupa-verify` (`e2e/local.spec.ts`, `e2e/desktop.spec.ts`).
+- Use scripted mode unless the feature file says live. Scripted instances enable self-serve team sign-up (`orgSignup: true`) and shorten the machine disconnect grace window to 4 seconds; live instances keep team sign-up closed (`orgSignup: false`) and use the 2-minute grace window. The desktop client is covered by `e2e/desktop.spec.ts`.
 
 ## Driving conventions
 

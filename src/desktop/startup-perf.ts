@@ -8,8 +8,6 @@ export type DesktopMilestoneName =
 	| "shell_env_start"
 	| "shell_env_done"
 	| "config_loaded"
-	| "choice_resolved"
-	| "open_data_start"
 	| "app_ready"
 	| "window_created"
 	| "load_url_start"
@@ -114,7 +112,7 @@ export const createStartupPerf = (options?: {
 			phasesMs.preEntry = Math.max(0, entryEpochMs - spawnEpochMs);
 		}
 		span("shellEnv", milestonesMs.shell_env_start, milestonesMs.shell_env_done);
-		span("appReadyWait", milestonesMs.open_data_start, milestonesMs.app_ready);
+		span("appReadyWait", milestonesMs.config_loaded, milestonesMs.app_ready);
 		span("windowCreate", milestonesMs.app_ready, milestonesMs.window_created);
 		span(
 			"loadToReadyToShow",

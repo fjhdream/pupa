@@ -9,7 +9,7 @@ A room shows the same timeline to every page that has it open, for every person 
 - `sync-live` shows a new message on a second page of the same room without a reload (and shows a `新消息` button when scrolled up instead of yanking the viewport).
 - `sync-people` shows each person's messages on the other person's page without a reload, under the author's name (consecutive messages by the same author within 5 minutes collapse the repeated author header with `data-continued="true"`).
 - `sync-reconnect` shows a transient inline indicator (`连接已断开，正在重新连接…`, escalating to `.banner` with `复制诊断` after 3 failures or 15 seconds) while the stream is down, then delivers what was posted meanwhile once and refreshes sidebar review statuses.
-- `sync-offline` shows `.banner` `网络已断开，发送会失败。` when the browser goes offline in shared mode, overriding reconnecting/stale/broken banners, and clears on `online`.
+- `sync-offline` shows `.banner` `网络已断开，发送会失败。` when the browser goes offline, overriding reconnecting/stale/broken banners, and clears on `online`.
 - `sync-skew` shows `Pupa 已经更新` (`刷新页面`) on a `426 client_outdated` API response, `Pupa 已更新，刷新页面后才能看到全部内容。` (`data-stale="true"`) on an unrecognized event envelope, and `收到了无法识别的更新，实时同步已停止。请刷新页面。` (`data-connection="broken"` with `复制诊断`) on a malformed SSE frame.
 
 ## How to get to it (user POV)

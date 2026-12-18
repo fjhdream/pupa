@@ -11,16 +11,12 @@ export type UpdateMenu = {
 
 export type DataMenu = {
 	language?: Pick<DesktopLanguage, "choice" | "set">;
-	currentMode?: "server" | "tailnet";
 	reconnectNeeded: boolean;
-	useTailnet?: () => void;
 	changeServer(): void;
 	reconnect(): void;
 	update?: UpdateMenu;
 	copyDiagnostics?: () => void;
 };
-
-export const tailnetMenuId = "data-tailnet";
 
 export const changeServerMenuId = "data-server-change";
 
@@ -104,10 +100,8 @@ function languageMenu(
 }
 
 export const applicationMenuTemplate = ({
-	currentMode,
 	language,
 	reconnectNeeded,
-	useTailnet,
 	changeServer,
 	reconnect,
 	update,
@@ -136,19 +130,7 @@ export const applicationMenuTemplate = ({
 	},
 	{
 		label: t("数据", "Data"),
-		visible: currentMode !== undefined,
 		submenu: [
-			...(useTailnet === undefined
-				? []
-				: [
-						{
-							id: tailnetMenuId,
-							label: t("Tailscale 联机", "Connect via Tailscale"),
-							type: "checkbox" as const,
-							checked: currentMode === "tailnet",
-							click: () => useTailnet(),
-						},
-					]),
 			{
 				id: changeServerMenuId,
 				label: t("更改服务地址", "Change server address…"),

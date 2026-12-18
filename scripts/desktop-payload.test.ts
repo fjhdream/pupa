@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { createClaudeCodeRunner } from "../src/runtime/runners/claude-code.ts";
 import type { executionWorkspace } from "../src/runtime/workspace.ts";
-import { buildDesktop, withoutImporter } from "./desktop-payload.ts";
+import { buildDesktop, desktopLockfile } from "./desktop-payload.ts";
 import { closureOf, repo, toRepoPath } from "./import-graph.ts";
 
 test("desktop ships JavaScript, the sandbox preload and the separate Claude hook without server code or migrations", (t) => {
@@ -23,6 +23,8 @@ test("desktop ships JavaScript, the sandbox preload and the separate Claude hook
 	assert.throws(() => buildDesktop(dir));
 	const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 	assert.equal(manifest.main, "src/desktop/main.js");
+	assert.equal(manifest.dependencies, undefined);
+	assert.equal(manifest.scripts, undefined);
 	const closure = [...closureOf(join(repo, "src/desktop/main.ts"))].map(
 		toRepoPath,
 	);
@@ -161,12 +163,12 @@ test("compiled desktop Claude runner stages and runs its confinement hook", asyn
 	}
 });
 
-test("the payload's lockfile keeps the server's packages and drops the page's", () => {
+test("only the contract installs dependencies in the desktop app", () => {
 	const lockfile = readFileSync(join(repo, "pnpm-lock.yaml"), "utf8");
-	const pruned = withoutImporter(lockfile, "web");
+	const pruned = desktopLockfile(lockfile);
 	assert.match(lockfile, /^ {2}web:$/m);
 	assert.doesNotMatch(pruned, /^ {2}web:$/m);
-	assert.match(pruned, /^ {2}\.:$/m);
+	assert.doesNotMatch(pruned, /^ {2}\.:$/m);
 	assert.match(pruned, /^ {2}packages\/contract:$/m);
 	assert.match(pruned, /^packages:$/m);
 });

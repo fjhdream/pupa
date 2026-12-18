@@ -121,7 +121,8 @@ test("the local grace stops a child the server did not claim back", async (t) =>
 });
 
 test("a claim leaves out a child that was aborted and has not exited", async (t) => {
-	const claimed: string[] = [];
+	const exit = Promise.withResolvers<void>();
+	let claimed: string[] | undefined;
 	let started = false;
 	let aborted = false;
 	const { ana, delivery, connect, online, machineAgent, dropConnections } =
@@ -129,8 +130,8 @@ test("a claim leaves out a child that was aborted and has not exited", async (t)
 			t,
 			async (request) => {
 				const hb = await readHeartbeat(request);
-				if (hb !== undefined) {
-					for (const run of hb.runs ?? []) claimed.push(run.runId);
+				if (aborted && hb?.register) {
+					claimed ??= hb.runs?.map((run) => run.runId) ?? [];
 				}
 				return undefined;
 			},
@@ -142,26 +143,30 @@ test("a claim leaves out a child that was aborted and has not exited", async (t)
 			request.signal.addEventListener("abort", () => {
 				aborted = true;
 			});
-			await new Promise((resolve) => {
-				request.signal.addEventListener("abort", () => resolve(undefined), {
-					once: true,
-				});
-			});
+			await exit.promise;
 			return { reply: "不该写完" };
 		},
 		{ graceMs: 400 },
 	);
-	await online(true);
-	await machineAgent();
-	const reading = readEvents(ana.client, delivery.id, startedRuns(1));
-	await say(ana.client, delivery.id, "@claude 中止");
-	await eventually(async () => started, "the child started");
-	const runId = queuedRunIds(await reading)[0];
-	assert.ok(runId);
-	dropConnections();
-	await eventually(async () => aborted, "the grace aborted the child");
-	await online(true);
-	assert.equal(claimed.includes(runId), false);
+	try {
+		await online(true);
+		await machineAgent();
+		const reading = readEvents(ana.client, delivery.id, startedRuns(1));
+		await say(ana.client, delivery.id, "@claude 中止");
+		await eventually(() => started, "the child started");
+		const runId = queuedRunIds(await reading)[0];
+		assert.ok(runId);
+		dropConnections();
+		await eventually(() => aborted, "the grace aborted the child");
+		await eventually(
+			() => claimed !== undefined,
+			"the machine registered again",
+		);
+		assert.equal(claimed?.includes(runId), false);
+		await online(true);
+	} finally {
+		exit.resolve();
+	}
 });
 
 test("a result delivered during a drop does not kill the next job", {

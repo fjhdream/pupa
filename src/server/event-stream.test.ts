@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
+import { describe, type TestContext, test } from "node:test";
 import type {
 	RunStep,
 	TimelineEvent,
@@ -23,7 +23,6 @@ import {
 } from "./event-stream.ts";
 import { defaultOrgId } from "./store.ts";
 import { openPostgresStore } from "./store-postgres.ts";
-import { stores } from "./store-test-helpers.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 import {
 	collect,
@@ -330,8 +329,8 @@ test("PostgreSQL event stream propagates traceId across control signals while is
 });
 
 test("SSE only reads the next history page as the client drains the stream", async (t) => {
-	const store = await openPostgresStore(await createTestDatabase());
-	const pupa = await startPupa({ sharedStore: store });
+	const pupa = await startPupa();
+	const { store } = pupa;
 	t.after(() => pupa.close());
 	const { client } = await setUpAdmin(pupa.app);
 	const { id } = await createDelivery(client);
@@ -401,10 +400,10 @@ const readFrame = (t: TestContext, raw: Response) => {
 	};
 };
 
-for (const backend of stores) {
-	test(`${backend.name} full paged reopens skip archived reads without crossing rooms or losing appends`, async (t) => {
-		const { store } = await backend.open();
-		const pupa = await startPupa({ sharedStore: store });
+describe("PostgreSQL event replay", () => {
+	test("full paged reopens skip archived reads without crossing rooms or losing appends", async (t) => {
+		const pupa = await startPupa();
+		const { store } = pupa;
 		t.after(() => pupa.close());
 		const { client } = await setUpAdmin(pupa.app);
 		const { id } = await createDelivery(client);
@@ -474,9 +473,9 @@ for (const backend of stores) {
 		);
 		assert.match(await reopen(), /"body":"live".*\nid: 194/);
 	});
-	test(`${backend.name} only opted-in replay defers old long step text, preserving batch and tool identity`, async (t) => {
-		const { store } = await backend.open();
-		const pupa = await startPupa({ sharedStore: store });
+	test("only opted-in replay defers old long step text, preserving batch and tool identity", async (t) => {
+		const pupa = await startPupa();
+		const { store } = pupa;
 		t.after(() => pupa.close());
 		const { client } = await setUpAdmin(pupa.app);
 		const { id } = await createDelivery(client);
@@ -546,9 +545,9 @@ for (const backend of stores) {
 			{ steps: [] },
 		);
 	});
-	test(`${backend.name} paged replay references only old messages and preserves every cursor, page and live reply`, async (t) => {
-		const { store } = await backend.open();
-		const pupa = await startPupa({ sharedStore: store });
+	test("paged replay references only old messages and preserves every cursor, page and live reply", async (t) => {
+		const pupa = await startPupa();
+		const { store } = pupa;
 		t.after(() => pupa.close());
 		const { client } = await setUpAdmin(pupa.app);
 		const { id } = await createDelivery(client);
@@ -612,4 +611,4 @@ for (const backend of stores) {
 		);
 		assert.deepEqual(plain.slice(0, messages.length), messages);
 	});
-}
+});

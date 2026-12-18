@@ -45,7 +45,9 @@ const start = async (
 	startServer({
 		dataDir,
 		port,
-		mode: { databaseUrl: await databaseUrl, host, publicUrl },
+		databaseUrl: await databaseUrl,
+		host,
+		publicUrl,
 		runners: { "claude-code": createScriptedRunner() },
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});

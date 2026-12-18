@@ -620,21 +620,13 @@ test("split control/worker deployment dispatches server workspace syncs to the w
 	const control = await startPupa({
 		databaseUrl,
 		dataDir: controlDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const worker = await startPupa({
 		databaseUrl,
 		dataDir: workerDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 		runner: async (request) => {
 			writeFileSync(
 				join(request.workspace.rootPath, "worker-file.txt"),
@@ -1610,10 +1602,11 @@ test("machine artifact publication fences stale epochs/cancelled runs and handle
 	assert.ok(memberId);
 });
 
-test("server workspace sync renews long-running claims, fences stale workers, and deduplicates outbox artifacts across reclaims", async (t) => {
+test("server workspace sync renews long-running claims, fences stale workers, and deduplicates outbox artifacts across reclaims", async () => {
+	await using cleanup = new AsyncDisposableStack();
 	const dir = tempDir();
 	const store = await openPostgresStore(await createTestDatabase());
-	t.after(() => store.close());
+	cleanup.defer(() => store.close());
 	const baseObjectStore = createDirectoryObjectStore({ dataDir: dir });
 
 	const deliveryId = newId.delivery();
@@ -1804,7 +1797,7 @@ test("server workspace sync renews long-running claims, fences stale workers, an
 		eventStream: streamA,
 		reconcileStartup: false,
 	});
-	t.after(() => rooms.close());
+	cleanup.defer(() => rooms.close());
 
 	const emptyRunners = {
 		"claude-code": async () => ({ reply: "" }),
@@ -1824,7 +1817,7 @@ test("server workspace sync renews long-running claims, fences stale workers, an
 		graceMs: 300,
 		serverSyncLeaseTtlMs: 200,
 	});
-	t.after(() => workerA.shutdown());
+	cleanup.defer(() => workerA.shutdown());
 	const workerB = createDurableRunCoordinator({
 		store,
 		rooms,
@@ -1837,7 +1830,7 @@ test("server workspace sync renews long-running claims, fences stale workers, an
 		graceMs: 300,
 		serverSyncLeaseTtlMs: 200,
 	});
-	t.after(() => workerB.shutdown());
+	cleanup.defer(() => workerB.shutdown());
 
 	writeFileSync(join(sharedWs.outboxPath, "long-sync.txt"), "slow-payload");
 	const longSync = await store.enqueueWorkspaceSync({
@@ -2103,12 +2096,9 @@ test("server workspace push and pull preserve executable bits across fresh worke
 
 test("inline HTTP server sync enqueues behind a remotely leased server run and rejects stale local cache pushes with 409", async (t) => {
 	const dataDir = tempDir();
-	const store = await openPostgresStore(await createTestDatabase());
-	const pupa = await startPupa({ dataDir, sharedStore: store });
-	t.after(async () => {
-		await pupa.close();
-		await store.close();
-	});
+	const pupa = await startPupa({ dataDir });
+	const { store } = pupa;
+	t.after(() => pupa.close());
 	const ana = await setUpAdmin(pupa.app);
 	const delivery = await createDelivery(ana.client, {
 		title: "Inline Sync Distributed Claim",

@@ -17,31 +17,12 @@ export type LocalMachineLink = (link: {
 
 // Connects this computer as a machine from inside the desktop app.
 export const linkLocalMachine =
-	({
-		runners,
-		probe,
-		mounts,
-		allowTailnetHttp,
-		transport,
-	}: Pick<
-		MachineOptions,
-		"runners" | "probe" | "mounts" | "allowTailnetHttp" | "transport"
-	>): LocalMachineLink =>
-	async (
-		link: Pick<
-			MachineOptions,
-			"serverUrl" | "token" | "workspacesRoot" | "log" | "signal"
-		>,
-	): Promise<"stopped" | "token-rejected" | "replaced"> => {
+	(
+		options: Pick<MachineOptions, "runners" | "probe" | "mounts" | "transport">,
+	): LocalMachineLink =>
+	async (link) => {
 		try {
-			await runMachine({
-				...link,
-				runners,
-				...(probe === undefined ? {} : { probe }),
-				...(mounts === undefined ? {} : { mounts }),
-				...(allowTailnetHttp === undefined ? {} : { allowTailnetHttp }),
-				...(transport === undefined ? {} : { transport }),
-			});
+			await runMachine({ ...options, ...link });
 			return "stopped";
 		} catch (error) {
 			if (error instanceof MachineTokenRejectedError) return "token-rejected";

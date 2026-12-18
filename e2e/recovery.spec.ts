@@ -113,7 +113,9 @@ test("a machine that stays away shows a failure card and retry actions", async (
 	await expect(card.locator("summary")).toHaveText("@ben-codex 这次等不到");
 	const reconnect = card.getByRole("button", { name: "重连机器" });
 	await expect(reconnect).toBeEnabled();
+	const confirmed = ben.page.waitForResponse("**/api/machines/*/reconnect");
 	await reconnect.click();
+	expect((await confirmed).ok()).toBeTruthy();
 	const hurry = await request.post("/api/machine/hurry", {
 		headers: {
 			authorization: `Bearer ${token}`,

@@ -201,7 +201,7 @@ test("the wordmark uses the shared mask and the illustration stays in the welcom
 		}
 	}
 });
-test("the wordmark, app icons and mode screen share one p outline", () => {
+test("the wordmark and app icons share one p outline", () => {
 	const mark = readFileSync(new URL("pupa.svg", src), "utf8");
 	const outline = mark.match(/<path id="p" d="([^"]+)"/)?.[1];
 	assert.ok(outline);
@@ -210,7 +210,6 @@ test("the wordmark, app icons and mode screen share one p outline", () => {
 		"public/icon.svg",
 		"public/icon-dark.svg",
 		"../../src/desktop/app-icon.svg",
-		"../../src/desktop/ask-mode.ts",
 	]) {
 		const source = readFileSync(new URL(file, src), "utf8");
 		assert.ok(source.includes(`d="${outline}"`), file);

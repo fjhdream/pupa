@@ -7,7 +7,6 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
-	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -29,6 +28,7 @@ import {
 	PostMessageResponse,
 	paths,
 } from "../../packages/contract/src/web-api.ts";
+import { saveServerAddress } from "../../src/desktop/config.ts";
 import { sessionPartition } from "../../src/desktop/session-partition.ts";
 import type {
 	DesktopStartupSummary,
@@ -60,13 +60,11 @@ import {
 import { sanitizeJsonValue, sanitizeText } from "./sanitize.ts";
 import { repoRoot } from "./session.ts";
 
-export type DesktopBenchMode = "remote";
 export type DesktopBenchScenario = "cold" | "stream";
 
 export type DesktopBenchOptions = {
 	profile: FixtureProfile;
 	rounds: number;
-	modes?: readonly DesktopBenchMode[];
 	scenarios?: readonly DesktopBenchScenario[];
 	webRoot?: string;
 	artifactsDir?: string;
@@ -468,24 +466,12 @@ const startRemoteBenchServer = async (options: {
 	};
 };
 
-const writeDataChoice = (
-	profileDir: string,
-	choice: { data: "server"; serverUrl: string },
-): void => {
-	mkdirSync(profileDir, { recursive: true });
-	writeFileSync(
-		join(profileDir, "data-choice.json"),
-		`${JSON.stringify(choice)}\n`,
-		"utf8",
-	);
-};
-
 const injectRemoteSessionCookie = async (
 	app: ElectronApplication,
 	serverUrl: string,
 	sessionToken: string,
 ): Promise<void> => {
-	const partition = sessionPartition({ data: "server", serverUrl });
+	const partition = sessionPartition(serverUrl);
 	const expirationDate = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
 	await app.evaluate(
 		async ({ session }, payload) => {
@@ -535,10 +521,7 @@ const prepareRemoteColdProfileTemplate = async (options: {
 	const templateDir = mkdtempSync(
 		join(tmpdir(), "pupa-bench-desktop-remote-tpl-"),
 	);
-	writeDataChoice(templateDir, {
-		data: "server",
-		serverUrl: options.serverUrl,
-	});
+	saveServerAddress(templateDir, options.serverUrl);
 	const app = await _electron.launch({
 		args: [options.entryScript, `--user-data-dir=${templateDir}`],
 		cwd: repoRoot,
@@ -741,7 +724,6 @@ const waitForRoomTimeline = async (
 };
 
 const runColdScenario = async (options: {
-	mode: DesktopBenchMode;
 	profile: FixtureProfile;
 	electronBin: string;
 	shellEnvProbe: boolean;
@@ -752,10 +734,8 @@ const runColdScenario = async (options: {
 	units: Record<string, string>;
 	detail: Record<string, unknown>;
 }> => {
-	const prefix = `desktop.${options.mode}.cold`;
-	const perfDir = mkdtempSync(
-		join(tmpdir(), `pupa-bench-perf-${options.mode}-`),
-	);
+	const prefix = "desktop.remote.cold";
+	const perfDir = mkdtempSync(join(tmpdir(), "pupa-bench-perf-remote-"));
 	const perfOutPath = join(perfDir, "startup-perf.json");
 	let profileDir: string | undefined;
 
@@ -793,17 +773,17 @@ const runColdScenario = async (options: {
 		if (exited === null) {
 			await terminateChild(child, 3_000);
 			throw new Error(
-				`Electron ${options.mode} cold startup timed out after ${COLD_EXIT_TIMEOUT_MS}ms.`,
+				`Electron remote cold startup timed out after ${COLD_EXIT_TIMEOUT_MS}ms.`,
 			);
 		}
 		if (exited.code !== 0) {
 			throw new Error(
-				`Electron ${options.mode} cold startup exited abnormally (code=${exited.code}, signal=${exited.signal}).`,
+				`Electron remote cold startup exited abnormally (code=${exited.code}, signal=${exited.signal}).`,
 			);
 		}
 		if (!existsSync(perfOutPath)) {
 			throw new Error(
-				`Electron ${options.mode} cold startup did not write ${perfOutPath}.`,
+				`Electron remote cold startup did not write ${perfOutPath}.`,
 			);
 		}
 
@@ -812,7 +792,7 @@ const runColdScenario = async (options: {
 		) as DesktopStartupSummary;
 		if (summary.phasesMs.totalToInteractive === undefined) {
 			throw new Error(
-				`Electron ${options.mode} cold startup missing renderer_interactive milestone.`,
+				"Electron remote cold startup missing renderer_interactive milestone.",
 			);
 		}
 
@@ -951,7 +931,6 @@ const runSingleStreamPass = async (options: {
 
 const runStreamScenario = async (options: {
 	entryScript: string;
-	mode: DesktopBenchMode;
 	profile: FixtureProfile;
 	webRoot: string;
 	round: number;
@@ -968,10 +947,10 @@ const runStreamScenario = async (options: {
 	artifacts: Array<{ kind: string; scenario: string; path: string }>;
 	detail: Record<string, unknown>;
 }> => {
-	const prefix = `desktop.${options.mode}.stream`;
+	const prefix = "desktop.remote.stream";
 	const artifacts: Array<{ kind: string; scenario: string; path: string }> = [];
 	const profileDir = mkdtempSync(
-		join(tmpdir(), `pupa-bench-desktop-${options.mode}-stream-`),
+		join(tmpdir(), "pupa-bench-desktop-remote-stream-"),
 	);
 
 	let remoteServer: RemoteServerHandle | undefined;
@@ -990,7 +969,7 @@ const runStreamScenario = async (options: {
 			profile: options.profile,
 		});
 		const serverUrl = remoteServer.url;
-		writeDataChoice(profileDir, { data: "server", serverUrl });
+		saveServerAddress(profileDir, serverUrl);
 
 		const env = buildCleanEnv({
 			shellEnvProbe: false,
@@ -1031,7 +1010,7 @@ const runStreamScenario = async (options: {
 		const prodCheck = await verifyProdBuildOnPage(page);
 		if (!prodCheck.ok) {
 			throw new Error(
-				`Production build verification failed (${options.mode}): ${prodCheck.reason ?? "unknown reason"}`,
+				`Production build verification failed (remote): ${prodCheck.reason ?? "unknown reason"}`,
 			);
 		}
 
@@ -1091,7 +1070,7 @@ const runStreamScenario = async (options: {
 				deliveryId: dataset.primaryDeliveryId,
 				handles: activeHandles,
 				profile: options.profile,
-				roundLabel: `${options.mode}-r${options.round}`,
+				roundLabel: `remote-r${options.round}`,
 				sampleMetrics: true,
 			});
 			jank = await stopJankMonitors(page);
@@ -1101,7 +1080,7 @@ const runStreamScenario = async (options: {
 			if (cdpTracer !== undefined && options.artifactsDir !== undefined) {
 				const tracePath = join(
 					options.artifactsDir,
-					`desktop-${options.mode}-stream.trace.json`,
+					"desktop-remote-stream.trace.json",
 				);
 				try {
 					traceSummary = await cdpTracer.stop(tracePath);
@@ -1115,7 +1094,7 @@ const runStreamScenario = async (options: {
 			if (pftraceRunningInline && options.artifactsDir !== undefined) {
 				const pftracePath = join(
 					options.artifactsDir,
-					`desktop-${options.mode}-stream.pftrace`,
+					"desktop-remote-stream.pftrace",
 				);
 				mkdirSync(options.artifactsDir, { recursive: true });
 				try {
@@ -1132,7 +1111,7 @@ const runStreamScenario = async (options: {
 			if (cpuProfiler !== undefined && options.artifactsDir !== undefined) {
 				const profilePath = join(
 					options.artifactsDir,
-					`desktop-${options.mode}-stream.cpuprofile`,
+					"desktop-remote-stream.cpuprofile",
 				);
 				try {
 					cpuProfileSummary = await cpuProfiler.stop(profilePath);
@@ -1155,7 +1134,7 @@ const runStreamScenario = async (options: {
 		) {
 			const pftracePath = join(
 				options.artifactsDir,
-				`desktop-${options.mode}-stream.pftrace`,
+				"desktop-remote-stream.pftrace",
 			);
 			mkdirSync(options.artifactsDir, { recursive: true });
 			await app.evaluate(
@@ -1173,7 +1152,7 @@ const runStreamScenario = async (options: {
 					deliveryId: dataset.primaryDeliveryId,
 					handles: activeHandles,
 					profile: options.profile,
-					roundLabel: `${options.mode}-r${options.round}-pftrace`,
+					roundLabel: `remote-r${options.round}-pftrace`,
 					sampleMetrics: false,
 				});
 			} finally {
@@ -1295,7 +1274,6 @@ export const runDesktopBench = async (
 	}
 
 	const profile = FixtureProfile.parse(options.profile);
-	const modes: readonly DesktopBenchMode[] = options.modes ?? ["remote"];
 	const scenarios: readonly DesktopBenchScenario[] = options.scenarios ?? [
 		"cold",
 		"stream",
@@ -1338,7 +1316,7 @@ export const runDesktopBench = async (
 			"scripts/pupa-ctl/bench-desktop-entry.js",
 		);
 		const realDesktopEntry = join(buildDir, "src/desktop/main.js");
-		if (modes.includes("remote") && scenarios.includes("cold")) {
+		if (scenarios.includes("cold")) {
 			progress(
 				"desktop.remote.cold: preparing remote server and cookie template",
 			);
@@ -1375,76 +1353,71 @@ export const runDesktopBench = async (
 			const roundDetail: Record<string, unknown> = {};
 			let roundProdOk = true;
 
-			for (const mode of modes) {
-				if (scenarios.includes("cold")) {
-					progress(`desktop.${mode}.cold (${roundLabel})`);
-					try {
-						const cold = await runColdScenario({
-							mode,
-							profile,
-							electronBin,
-							shellEnvProbe,
-							entryScript: realMainEntry ? realDesktopEntry : benchDesktopEntry,
-							remoteTemplateDir:
-								mode === "remote" ? remoteColdTemplateDir : undefined,
-						});
-						if (!isWarmup) {
-							Object.assign(roundMetrics, cold.metrics);
-							Object.assign(roundUnits, cold.units);
-							roundDetail[`desktop.${mode}.cold`] = cold.detail;
-						}
-					} catch (error) {
-						const msg = `desktop.${mode}.cold (${roundLabel}): ${formatError(error)}`;
-						progress(`error: ${msg}`);
-						if (!isWarmup) {
-							roundErrors.push(msg);
-							allErrors.push(msg);
-						}
+			if (scenarios.includes("cold")) {
+				progress(`desktop.remote.cold (${roundLabel})`);
+				try {
+					const cold = await runColdScenario({
+						profile,
+						electronBin,
+						shellEnvProbe,
+						entryScript: realMainEntry ? realDesktopEntry : benchDesktopEntry,
+						remoteTemplateDir: remoteColdTemplateDir,
+					});
+					if (!isWarmup) {
+						Object.assign(roundMetrics, cold.metrics);
+						Object.assign(roundUnits, cold.units);
+						roundDetail["desktop.remote.cold"] = cold.detail;
+					}
+				} catch (error) {
+					const msg = `desktop.remote.cold (${roundLabel}): ${formatError(error)}`;
+					progress(`error: ${msg}`);
+					if (!isWarmup) {
+						roundErrors.push(msg);
+						allErrors.push(msg);
 					}
 				}
+			}
 
-				if (scenarios.includes("stream")) {
-					progress(`desktop.${mode}.stream (${roundLabel})`);
-					try {
-						const stream = await runStreamScenario({
-							entryScript: benchDesktopEntry,
-							mode,
-							profile,
-							webRoot,
-							round,
-							captureArtifacts: round === 1,
-							artifactsDir: options.artifactsDir,
-							trace,
-							pftrace,
-							profileCpu,
-							onPostgresStarted: () => {
-								startedPostgres = true;
-							},
-						});
+			if (scenarios.includes("stream")) {
+				progress(`desktop.remote.stream (${roundLabel})`);
+				try {
+					const stream = await runStreamScenario({
+						entryScript: benchDesktopEntry,
+						profile,
+						webRoot,
+						round,
+						captureArtifacts: round === 1,
+						artifactsDir: options.artifactsDir,
+						trace,
+						pftrace,
+						profileCpu,
+						onPostgresStarted: () => {
+							startedPostgres = true;
+						},
+					});
+					sawStreamProdCheck = true;
+					if (!stream.prodBuildVerified) {
+						prodBuildVerified = false;
+						roundProdOk = false;
+					}
+					if (!isWarmup) {
+						Object.assign(roundMetrics, stream.metrics);
+						Object.assign(roundUnits, stream.units);
+						roundArtifacts.push(...stream.artifacts);
+						allArtifacts.push(...stream.artifacts);
+						roundDetail["desktop.remote.stream"] = stream.detail;
+					}
+				} catch (error) {
+					const msg = `desktop.remote.stream (${roundLabel}): ${formatError(error)}`;
+					progress(`error: ${msg}`);
+					if (msg.includes("Production build verification failed")) {
 						sawStreamProdCheck = true;
-						if (!stream.prodBuildVerified) {
-							prodBuildVerified = false;
-							roundProdOk = false;
-						}
-						if (!isWarmup) {
-							Object.assign(roundMetrics, stream.metrics);
-							Object.assign(roundUnits, stream.units);
-							roundArtifacts.push(...stream.artifacts);
-							allArtifacts.push(...stream.artifacts);
-							roundDetail[`desktop.${mode}.stream`] = stream.detail;
-						}
-					} catch (error) {
-						const msg = `desktop.${mode}.stream (${roundLabel}): ${formatError(error)}`;
-						progress(`error: ${msg}`);
-						if (msg.includes("Production build verification failed")) {
-							sawStreamProdCheck = true;
-							prodBuildVerified = false;
-							roundProdOk = false;
-						}
-						if (!isWarmup) {
-							roundErrors.push(msg);
-							allErrors.push(msg);
-						}
+						prodBuildVerified = false;
+						roundProdOk = false;
+					}
+					if (!isWarmup) {
+						roundErrors.push(msg);
+						allErrors.push(msg);
 					}
 				}
 			}

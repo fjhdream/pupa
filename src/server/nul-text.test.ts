@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { ApiError } from "../../packages/contract/src/errors.ts";
 import { newId } from "../../packages/contract/src/ids.ts";
 import {
-	CreatedMachine,
 	DeliveryList,
 	MachineList,
 	OrgList,
@@ -89,16 +88,6 @@ test("a NUL in a title, name, or brief is rejected and nothing is stored", async
 			name: nul,
 			mediaType: "image/png",
 			bytes: 8,
-		}),
-	);
-
-	const machine = await client.post(paths.machines, { name: "Desk" });
-	assert.equal(machine.status, 201);
-	const desk = CreatedMachine.parse(await json(machine)).machine;
-	await rejected(
-		await client.post(paths.machineTailscaleBinding(desk.id), {
-			mode: "manual",
-			stableId: nul,
 		}),
 	);
 });

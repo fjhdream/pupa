@@ -247,7 +247,9 @@ const networkFailure = (
 		method,
 		...(stage !== undefined ? { stage } : {}),
 	};
-	if (!signal?.aborted) recordClientError(error, undefined, epoch);
+	if (!signal?.aborted || signal.reason?.name === "TimeoutError") {
+		recordClientError(error, undefined, epoch);
+	}
 	return { ok: false, error };
 };
 
@@ -619,7 +621,13 @@ const mediaUrl = (path: string) =>
 	`${path}?${contractQuery}=${contractVersion.web}`;
 
 export const api = {
-	session: () => call(webApi.session),
+	session: () =>
+		request(
+			webApi.session.pattern,
+			webApi.session.reply,
+			undefined,
+			AbortSignal.timeout(10_000),
+		),
 	login: (body: BodyOf<typeof webApi.login>) => call(webApi.login, { body }),
 	logout: () => call(webApi.logout),
 	signup: (body: BodyOf<typeof webApi.signup>) => call(webApi.signup, { body }),

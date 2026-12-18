@@ -76,6 +76,7 @@ import {
 } from "../../../runtime/workspace.ts";
 import type { ControlSignal, EventStream } from "../../event-stream.ts";
 import {
+	disconnectedRun,
 	dispatchMachineJobs,
 	type PreparedMachineJob,
 	releaseUndeliveredMachineJob,
@@ -554,6 +555,18 @@ export const createDurableRunCoordinator = ({
 		}
 		return false;
 	};
+
+	function failMissingDispatch(
+		run: DurableRunRecord,
+		connectionId: MachineConnectionId,
+	) {
+		return settleFailureOrAbort(
+			run,
+			disconnectedRun(run.machineName ?? "这台机器"),
+			run.leaseEpoch,
+			{ kind: "omitted", connectionId },
+		);
+	}
 
 	const pullerAt = version("1.10.0");
 
@@ -1317,7 +1330,7 @@ export const createDurableRunCoordinator = ({
 		}
 	};
 
-	let pumpingWorker = false;
+	let pumpingWorker: Promise<void> | undefined;
 	let pumpWorkerAgain = false;
 	const pumpServerWorker = () => {
 		if (!enableWorker || stopping) return;
@@ -1510,8 +1523,7 @@ export const createDurableRunCoordinator = ({
 			}
 		};
 
-		pumpingWorker = true;
-		void (async () => {
+		pumpingWorker = (async () => {
 			try {
 				do {
 					pumpWorkerAgain = false;
@@ -1572,8 +1584,10 @@ export const createDurableRunCoordinator = ({
 						activeServerWork.add(work);
 					}
 				} while (pumpWorkerAgain && !stopping);
+			} catch (error) {
+				log.error("coordinator.worker_failed", { error });
 			} finally {
-				pumpingWorker = false;
+				pumpingWorker = undefined;
 			}
 		})();
 	};
@@ -2954,19 +2968,6 @@ export const createDurableRunCoordinator = ({
 					updatedAt: nowIso,
 				});
 				if (renewedAlive === undefined) {
-					const latestRun = await store.durableRun(run.id);
-					if (
-						latestRun === undefined ||
-						latestRun.status === "finished" ||
-						latestRun.cancelRequested ||
-						(latestRun.leaseEpoch > 0 && latestRun.leaseEpoch !== report.epoch)
-					) {
-						abortRunIds.push(report.runId);
-						if (latestRun?.cancelRequested) {
-							await settleRunOutcome(latestRun, { kind: "aborted" });
-						}
-						continue;
-					}
 					const currentMachine = await store.machineState(machineId);
 					if (currentMachine === undefined) return undefined;
 					if (currentMachine.connectionId !== body.connectionId) {
@@ -2987,6 +2988,18 @@ export const createDurableRunCoordinator = ({
 							keepRunIds: [],
 							abortRunIds: [],
 						};
+					}
+					const latestRun = await store.durableRun(run.id);
+					if (
+						latestRun === undefined ||
+						latestRun.status === "finished" ||
+						latestRun.cancelRequested ||
+						(latestRun.leaseEpoch > 0 && latestRun.leaseEpoch !== report.epoch)
+					) {
+						abortRunIds.push(report.runId);
+						if (latestRun?.cancelRequested) {
+							await settleRunOutcome(latestRun, { kind: "aborted" });
+						}
 					}
 					continue;
 				}
@@ -3030,20 +3043,7 @@ export const createDurableRunCoordinator = ({
 					) {
 						continue;
 					}
-					if (run.fullRestarts > 0) {
-						await stopRepeatedRestart(
-							settleFailureOrAbort,
-							run,
-							run.machineName ?? "这台机器",
-						);
-					} else {
-						await store.releaseDroppedMachineRun({
-							runId: run.id,
-							epoch: run.leaseEpoch,
-							connectionId: body.connectionId,
-							updatedAt: nowIso,
-						});
-					}
+					await failMissingDispatch(run, body.connectionId);
 				}
 			}
 
@@ -3113,6 +3113,10 @@ export const createDurableRunCoordinator = ({
 						run.leaseHolder !== body.connectionId &&
 						run.status !== "settling"
 					) {
+						if (run.dispatchedAt !== null) {
+							await failMissingDispatch(run, body.connectionId);
+							continue;
+						}
 						const sinceIso =
 							run.graceSince ?? new Date(previousSeenMs).toISOString();
 						const deadlineIso =
@@ -3150,6 +3154,7 @@ export const createDurableRunCoordinator = ({
 							leaseHolder: body.connectionId,
 							leaseExpiresAt: null,
 							status: "waiting",
+							requireUndispatched: true,
 							reranPending: true,
 							graceSince: sinceIso,
 							graceDeadline: deadlineIso,
@@ -3981,6 +3986,10 @@ export const createDurableRunCoordinator = ({
 					run.leaseHolder !== connectionId &&
 					run.status !== "settling"
 				) {
+					if (run.dispatchedAt !== null) {
+						await failMissingDispatch(run, connectionId);
+						continue;
+					}
 					const sinceIso = run.graceSince ?? nowIso;
 					const deadlineIso =
 						run.graceDeadline ?? new Date(nowMs + graceMs).toISOString();
@@ -4016,6 +4025,7 @@ export const createDurableRunCoordinator = ({
 						leaseHolder: connectionId,
 						leaseExpiresAt: null,
 						status: "waiting",
+						requireUndispatched: true,
 						reranPending: true,
 						graceSince: sinceIso,
 						graceDeadline: deadlineIso,
@@ -4051,6 +4061,7 @@ export const createDurableRunCoordinator = ({
 				stream.connection.close();
 			}
 			legacyStreams.clear();
+			await pumpingWorker;
 			for (const controller of activeServerControllers.values()) {
 				controller.abort();
 			}

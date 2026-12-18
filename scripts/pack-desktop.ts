@@ -39,8 +39,8 @@ import {
 } from "./brand-mac-app.ts";
 import {
 	compileDesktop,
+	desktopLockfile,
 	payloadWorkspace,
-	withoutImporter,
 } from "./desktop-payload.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -251,7 +251,7 @@ const writePayload = (dir: string, version: string) => {
 	writeFileSync(join(dir, "pnpm-workspace.yaml"), payloadWorkspace);
 	writeFileSync(
 		join(dir, "pnpm-lock.yaml"),
-		withoutImporter(readFileSync(join(root, "pnpm-lock.yaml"), "utf8"), "web"),
+		desktopLockfile(readFileSync(join(root, "pnpm-lock.yaml"), "utf8")),
 	);
 	run(
 		"pnpm",

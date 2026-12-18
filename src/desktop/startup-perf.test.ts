@@ -28,13 +28,8 @@ test("records milestones relative to spawnEpochMs and computes all startup phase
 	clock = 65;
 	assert.equal(perf.mark("shell_env_done"), 135);
 
-	clock = 70;
-	perf.mark("config_loaded");
-	clock = 72;
-	perf.mark("choice_resolved");
-
 	clock = 75;
-	perf.mark("open_data_start");
+	perf.mark("config_loaded");
 
 	clock = 190;
 	perf.mark("app_ready");
@@ -98,7 +93,7 @@ test("omits preEntry when spawnEpochMs is absent", () => {
 	perf.mark("shell_env_done");
 
 	clock = 170;
-	perf.mark("open_data_start");
+	perf.mark("config_loaded");
 	clock = 210;
 	perf.mark("app_ready");
 	clock = 245;

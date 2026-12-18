@@ -21,9 +21,9 @@ import {
 	hiddenFromCommands,
 	isBlockedSandboxDomain,
 	prepareScratchDir,
+	protectedDaemonPaths,
 	sandboxFor,
 	scratchDirFor,
-	tailscaleProtectedPaths,
 	VariableName,
 } from "./confine.ts";
 
@@ -305,7 +305,7 @@ test("the sandbox hides the home and data directories, reopens the working direc
 	assert.equal(sandbox.allowUnsandboxedCommands, false);
 	assert.ok(sandbox.filesystem?.denyRead.includes(home));
 	assert.ok(sandbox.filesystem?.denyRead.includes(dataDir));
-	for (const protectedPath of tailscaleProtectedPaths(home)) {
+	for (const protectedPath of protectedDaemonPaths(home)) {
 		assert.ok(
 			sandbox.filesystem?.denyRead.includes(protectedPath),
 			`expected denyRead to include ${protectedPath}`,
@@ -549,16 +549,16 @@ test("inbox reads and outbox writes are allowed inside workspace root, and custo
 	);
 });
 
-test("tailscaleProtectedPaths covers daemon sockets, macOS proof paths, and absolute TAILSCALE_SOCKET", () => {
+test("protected daemon paths cover sockets, macOS credentials, and custom socket directories", () => {
 	const root = realpathSync(tempDir());
 	const home = join(root, "home");
 	const customSocketDir = join(root, "custom-ts");
 	const customSocket = join(customSocketDir, "tailscaled.sock");
 
-	const prev = process.env.TAILSCALE_SOCKET;
+	const prev = process.env.TS_SOCKET;
 	try {
-		delete process.env.TAILSCALE_SOCKET;
-		const defaults = tailscaleProtectedPaths(home);
+		delete process.env.TS_SOCKET;
+		const defaults = protectedDaemonPaths(home);
 		for (const required of [
 			"/Library/Tailscale",
 			join(home, "Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos"),
@@ -571,26 +571,26 @@ test("tailscaleProtectedPaths covers daemon sockets, macOS proof paths, and abso
 			assert.ok(defaults.includes(required), `missing ${required}`);
 		}
 
-		process.env.TAILSCALE_SOCKET = customSocket;
-		const withCustom = tailscaleProtectedPaths(home);
+		process.env.TS_SOCKET = customSocket;
+		const withCustom = protectedDaemonPaths(home);
 		assert.ok(withCustom.includes(customSocketDir));
 		assert.ok(withCustom.includes(customSocket));
 
-		process.env.TAILSCALE_SOCKET = "relative/tailscaled.sock";
-		const withRelative = tailscaleProtectedPaths(home);
-		assert.equal(withRelative.includes("relative/tailscaled.sock"), false);
+		process.env.TS_SOCKET = "relative/daemon.sock";
+		const withRelative = protectedDaemonPaths(home);
+		assert.equal(withRelative.includes("relative/daemon.sock"), false);
 
-		process.env.TAILSCALE_SOCKET = "/tmp/tailscaled.sock";
-		const inSharedTmp = tailscaleProtectedPaths(home);
-		assert.ok(inSharedTmp.includes("/tmp/tailscaled.sock"));
+		process.env.TS_SOCKET = "/tmp/daemon.sock";
+		const inSharedTmp = protectedDaemonPaths(home);
+		assert.ok(inSharedTmp.includes("/tmp/daemon.sock"));
 		assert.equal(inSharedTmp.includes("/tmp"), false);
 	} finally {
-		if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
-		else process.env.TAILSCALE_SOCKET = prev;
+		if (prev === undefined) delete process.env.TS_SOCKET;
+		else process.env.TS_SOCKET = prev;
 	}
 });
 
-test("Tailscale paths cannot be reopened by isolation.allowRead, agentAllowRead, or bypass file tools", () => {
+test("Daemon paths cannot be reopened by isolation.allowRead, agentAllowRead, or bypass file tools", () => {
 	const root = realpathSync(tempDir());
 	const home = join(root, "home");
 	const workspace = join(root, "work");
@@ -609,9 +609,9 @@ test("Tailscale paths cannot be reopened by isolation.allowRead, agentAllowRead,
 		join(workspace, "dangling-ts-sock"),
 	);
 
-	const prev = process.env.TAILSCALE_SOCKET;
+	const prev = process.env.TS_SOCKET;
 	try {
-		process.env.TAILSCALE_SOCKET = customSocket;
+		process.env.TS_SOCKET = customSocket;
 		const macGroup = join(
 			home,
 			"Library/Group Containers/W5364U7YZB.io.tailscale.ipn.macos",
@@ -751,12 +751,12 @@ test("Tailscale paths cannot be reopened by isolation.allowRead, agentAllowRead,
 			);
 		}
 	} finally {
-		if (prev === undefined) delete process.env.TAILSCALE_SOCKET;
-		else process.env.TAILSCALE_SOCKET = prev;
+		if (prev === undefined) delete process.env.TS_SOCKET;
+		else process.env.TS_SOCKET = prev;
 	}
 });
 
-test("Tailscale daemon and auth env vars are stripped and cannot be allowed back", () => {
+test("Daemon and auth env vars are stripped and cannot be allowed back", () => {
 	const hostEnv = {
 		PATH: "/usr/bin",
 		TZ: "UTC",
@@ -816,7 +816,7 @@ test("Tailscale daemon and auth env vars are stripped and cannot be allowed back
 	assert.equal(hidden.has("TERM"), false);
 });
 
-test("isBlockedSandboxDomain and sandboxFor block Quad100, loopback, LocalAPI, and Tailnet addresses", () => {
+test("isBlockedSandboxDomain and sandboxFor block local services and private addresses", () => {
 	const blocked = [
 		"100.100.100.100",
 		"100.100.100.100:80",
@@ -834,8 +834,9 @@ test("isBlockedSandboxDomain and sandboxFor block Quad100, loopback, LocalAPI, a
 		"100.64.0.1",
 		"100.127.255.254",
 		"[::ffff:100.64.1.2]",
-		"fd7a:115c:a1e0::1",
-		"[fd7a:115c:a1e0::1]:443",
+		"fd00::1",
+		"[fc00::1]:443",
+		"[fdff::1]:443",
 		"*.ts.net",
 		"ts.net",
 		"pupa.tail1234.ts.net",

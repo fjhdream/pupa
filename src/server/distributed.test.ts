@@ -121,33 +121,21 @@ test("stateless HTTP and SSE gateways separate control plane from headless data-
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: forbidOnGateway,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: forbidOnGateway,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const worker = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
 		runner: workerRunner,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 	const serverA = await listen(gatewayA.app);
 	const serverB = await listen(gatewayB.app);
@@ -266,12 +254,8 @@ test("virtual actors boot with zero rooms in memory, serve CQRS reads without wa
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { roomSnapshotEveryEvents: 4, roomIdleEvictMs: 20 },
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	t.after(() => gatewayA.close());
 
@@ -295,11 +279,7 @@ test("virtual actors boot with zero rooms in memory, serve CQRS reads without wa
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { roomSnapshotEveryEvents: 4, roomIdleEvictMs: 20 },
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-		},
+		role: "control",
 	});
 	t.after(() => gatewayB.close());
 
@@ -367,23 +347,15 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const gatewayB = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
 		limits: { disconnectGraceMs: 10_000 },
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-		},
+		role: "control",
+		serverAgents: true,
 	});
 	const worker = await startPupa({
 		databaseUrl,
@@ -392,11 +364,7 @@ test("transactional outbox recovers stranded run.queued rows and pull-consumer m
 			serverRuns += 1;
 			return { reply: "Recovered from transactional outbox." };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-		},
+		role: "worker",
 	});
 
 	const serverA = await listen(gatewayA.app);
@@ -663,13 +631,9 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 	const gateway = await startPupa({
 		databaseUrl,
 		dataDir: sharedDir,
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "control",
-			serverAgents: true,
-			s3: s3Config,
-		},
+		role: "control",
+		s3: s3Config,
+		serverAgents: true,
 	});
 	const worker = await startPupa({
 		databaseUrl,
@@ -681,12 +645,8 @@ test("claim-check transfers images directly to S3 with staging lifecycle expirat
 			}
 			return { reply: "Worker inspected S3 image." };
 		},
-		mode: {
-			host: "127.0.0.1",
-			publicUrl: undefined,
-			role: "worker",
-			s3: s3Config,
-		},
+		role: "worker",
+		s3: s3Config,
 	});
 	const server = await listen(gateway.app);
 	t.after(async () => {

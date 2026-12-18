@@ -214,69 +214,26 @@ const register = (
 		runs: [],
 	});
 
-test("a second full restart fails the run", async () => {
-	const world = await opened();
-	try {
-		const conn1 = newId.machineConnection();
-		await register(world.coordinator, world.machineId, conn1);
-		await world.queue();
-		const first = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{
-				connectionId: conn1,
-				freeSlots: 1,
-				waitMs: 0,
-			},
-		);
-		assert.equal(first?.jobs[0]?.epoch, 1);
-		const conn2 = newId.machineConnection();
-		await register(world.coordinator, world.machineId, conn2);
-		const restart = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{
-				connectionId: conn2,
-				freeSlots: 1,
-				waitMs: 0,
-			},
-		);
-		assert.equal(restart?.jobs.length, 1);
-		const kept = await world.coordinator.heartbeatMachine(world.machineId, {
-			connectionId: conn2,
-			register: false,
-			runs: [{ runId: world.runId, epoch: 2, phase: "alive" }],
-		});
-		assert.deepEqual(kept?.keepRunIds, [world.runId]);
-		const conn3 = newId.machineConnection();
-		await register(world.coordinator, world.machineId, conn3);
-		const again = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{
-				connectionId: conn3,
-				freeSlots: 1,
-				waitMs: 0,
-			},
-		);
-		assert.equal(again?.jobs.length, 0);
-		const events = await world.store.eventsAfter(world.deliveryId, 0);
-		assert.equal(
-			events.filter((event) => event.kind === "run.resumed" && event.reran)
-				.length,
-			1,
-		);
-		const finished = events.find((event) => event.kind === "run.finished");
-		assert.equal(finished?.kind, "run.finished");
-		if (finished?.kind !== "run.finished" || finished.outcome.kind !== "failed")
-			return;
-		assert.equal(finished.outcome.failure.reason, "machine-disconnected");
-	} finally {
-		await world.close();
-	}
-});
+async function interruptBeforeDispatch(
+	world: Awaited<ReturnType<typeof opened>>,
+	connectionId: ReturnType<typeof newId.machineConnection>,
+) {
+	const abort = new AbortController();
+	const pull = await gateScope.run(
+		{ afterStore: { updateDurableRunStart: async () => abort.abort() } },
+		() =>
+			world.coordinator.pullMachineJobs(
+				world.machineId,
+				world.machineName,
+				{ connectionId, freeSlots: 1, waitMs: 0 },
+				{ signal: abort.signal },
+			),
+	);
+	assert.deepEqual(pull?.jobs, []);
+	assert.equal((await world.store.durableRun(world.runId))?.dispatchedAt, null);
+}
 
-test("a claim released before it starts does not spend the one restart", async () => {
+test("a dispatched job omitted on reconnect fails once and cannot be claimed again", async () => {
 	const world = await opened();
 	try {
 		const conn1 = newId.machineConnection();
@@ -285,53 +242,43 @@ test("a claim released before it starts does not spend the one restart", async (
 		const first = await world.coordinator.pullMachineJobs(
 			world.machineId,
 			world.machineName,
-			{
-				connectionId: conn1,
-				freeSlots: 1,
-				waitMs: 0,
-			},
+			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
 		);
 		assert.equal(first?.jobs[0]?.epoch, 1);
-		const at = new Date(0).toISOString();
-		await world.store.releaseDroppedMachineRun({
-			runId: world.runId,
-			epoch: 1,
-			connectionId: conn1,
-			updatedAt: at,
-		});
-		const started = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{
+		assert.equal(
+			await world.store.releaseDroppedMachineRun({
+				runId: world.runId,
+				epoch: 1,
 				connectionId: conn1,
-				freeSlots: 1,
-				waitMs: 0,
-			},
-		);
-		assert.equal(started?.jobs.length, 1);
-		assert.equal(started?.jobs[0]?.epoch, 2);
-		const conn2 = newId.machineConnection();
-		await register(world.coordinator, world.machineId, conn2);
-		const restart = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{
-				connectionId: conn2,
-				freeSlots: 1,
-				waitMs: 0,
-			},
-		);
-		assert.equal(restart?.jobs.length, 1);
-		const events = await world.store.eventsAfter(world.deliveryId, 0);
-		assert.equal(
-			events.filter((event) => event.kind === "run.resumed" && event.reran)
-				.length,
-			1,
-		);
-		assert.equal(
-			events.some((event) => event.kind === "run.finished"),
+				updatedAt: new Date(world.nowMs()).toISOString(),
+			}),
 			false,
 		);
+		for (const connectionId of [
+			newId.machineConnection(),
+			newId.machineConnection(),
+		]) {
+			await register(world.coordinator, world.machineId, connectionId);
+			const next = await world.coordinator.pullMachineJobs(
+				world.machineId,
+				world.machineName,
+				{ connectionId, freeSlots: 1, waitMs: 0 },
+			);
+			assert.deepEqual(next?.jobs, []);
+		}
+		const events = await world.store.eventsAfter(world.deliveryId, 0);
+		assert.ok(
+			!events.some((event) => event.kind === "run.resumed" && event.reran),
+		);
+		const finished = events.filter((event) => event.kind === "run.finished");
+		assert.equal(finished.length, 1);
+		assert.deepEqual(finished[0]?.outcome, {
+			kind: "failed",
+			failure: {
+				reason: "machine-disconnected",
+				machineName: world.machineName,
+			},
+		});
 	} finally {
 		await world.close();
 	}
@@ -343,12 +290,7 @@ test("revokeMachine racing restart dispatch never appends recovery events after 
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		const first = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
-		assert.equal(first?.jobs.length, 1);
+		await interruptBeforeDispatch(world, conn1);
 
 		const conn2 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn2);
@@ -389,12 +331,7 @@ test("restarted run clears stale grace deadline on dispatch so settling survives
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		const first = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
-		assert.equal(first?.jobs[0]?.epoch, 1);
+		await interruptBeforeDispatch(world, conn1);
 
 		// Simulate conn1 disconnect at T=0 -> graceDeadline = T + 10_000.
 		const abort1 = new AbortController();
@@ -464,12 +401,7 @@ test("legacy SSE cancelRun racing restart dispatch never delivers job after canc
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		const first = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
-		assert.equal(first?.jobs.length, 1);
+		await interruptBeforeDispatch(world, conn1);
 
 		const conn2 = newId.machineConnection();
 		const sent: MachineEvent[] = [];
@@ -542,11 +474,7 @@ test("concurrent multi-gateway pull restarts never dispatch more than one full r
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
+		await interruptBeforeDispatch(world, conn1);
 
 		const conn2 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn2);
@@ -594,11 +522,7 @@ test("client abort after markMachineRunsDispatched and before noteDispatchedRest
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
+		await interruptBeforeDispatch(world, conn1);
 
 		const conn2 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn2);
@@ -654,11 +578,7 @@ test("omit_drop does not fire before noteDispatchedRestart commits and fails ins
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
+		await interruptBeforeDispatch(world, conn1);
 
 		// conn2 pulls the 1 full restart, paused right after markMachineRunsDispatched (before noteDispatchedRestart).
 		const conn2 = newId.machineConnection();
@@ -722,12 +642,16 @@ test("reconcileOnce queued_wait does not overwrite a concurrently claimed leased
 		const conn1 = newId.machineConnection();
 		await register(world.coordinator, world.machineId, conn1);
 		await world.queue();
-		const first = await world.coordinator.pullMachineJobs(
-			world.machineId,
-			world.machineName,
-			{ connectionId: conn1, freeSlots: 1, waitMs: 0 },
-		);
-		const ep1 = first?.jobs[0]?.epoch ?? 1;
+		const [claim] = await world.store.claimMachineRuns({
+			machineId: world.machineId,
+			connectionId: conn1,
+			readyRunners: ["claude-code"],
+			limit: 1,
+			nowIso: new Date(world.nowMs()).toISOString(),
+			leaseExpiresAtIso: new Date(world.nowMs() + 4500).toISOString(),
+		});
+		assert.ok(claim);
+		const ep1 = claim.leaseEpoch;
 		await world.store.releaseDroppedMachineRun({
 			runId: world.runId,
 			epoch: ep1,

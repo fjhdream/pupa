@@ -4,7 +4,7 @@ import {
 	traceIdHeader,
 	traceIdQuery,
 } from "../packages/contract/src/version.ts";
-import { accountMenu, openAccountMenu } from "./account.ts";
+import { accountMenu, accountRegion, openAccountMenu } from "./account.ts";
 import { e2e } from "./contract.ts";
 import { expect, test } from "./people.ts";
 import { createDelivery, createRoomWithAgent, runGroup, send } from "./room.ts";
@@ -117,6 +117,17 @@ test("malformed SSE frame sends ?trace=, shows broken banner copy button, and co
 	expect(copied).toContain("code=malformed_frame");
 	expect(copied).toContain("[slice:sse PRIMARY]");
 	expect(copied).toContain(seenTrace);
+});
+
+test("a server that accepts a connection but never answers can be retried in place", async ({
+	page,
+}) => {
+	await page.route("**/api/session", () => {}, { times: 1 });
+	await page.goto("/");
+	const error = page.getByRole("region", { name: "连不上 Pupa" });
+	await expect(error).toBeVisible({ timeout: 15_000 });
+	await error.getByRole("button", { name: "重试" }).click();
+	await expect(accountRegion(page)).toBeVisible();
 });
 
 test("unreachable session page offers copy diagnostics with server traceId", async ({

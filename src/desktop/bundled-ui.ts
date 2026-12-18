@@ -56,8 +56,7 @@ const documentResponse = (index: string) => {
 
 // The URL seen by Chromium is still the selected service's real origin. This
 // preserves the existing HttpOnly cookie jar, invite URLs and relative API/SSE
-// requests. Only this origin's private partition installs a handler, not the
-// picker, the local server, or the machine program.
+// requests. Only this origin's private partition installs a handler.
 export const installBundledUi = async (
 	jar: Session,
 	origin: string,

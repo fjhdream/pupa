@@ -1,7 +1,6 @@
 import http from "node:http";
 import https from "node:https";
 import type net from "node:net";
-import type { Duplex } from "node:stream";
 
 export type MachineRequestClass =
 	| "heartbeat"
@@ -116,22 +115,16 @@ export type MachineFetchInit = Omit<RequestInit, "redirect"> & {
 };
 
 export type MachineTransport = Readonly<{
-	kind: "http-pool" | "tailscale-http" | "custom";
+	kind: "http-pool" | "custom";
 	fetch(input: string | URL, init?: MachineFetchInit): Promise<Response>;
 	resetPool(reason: string): void;
 	close(): Promise<void>;
 }>;
 
-export type MachineCreateConnection = NonNullable<
-	http.ClientRequestArgs["createConnection"]
->;
-
 export type PooledMachineTransportOptions = Readonly<{
-	kind?: "http-pool" | "tailscale-http";
 	timeouts?: Partial<MachineTimeoutTable>;
 	keepAliveTimeoutMs?: number;
 	maxSockets?: number;
-	createConnection?: MachineCreateConnection;
 	onPoolReset?: (reason: string) => void;
 }>;
 
@@ -275,65 +268,19 @@ const prepareRequestBody = async (
 	throw new TypeError("Unsupported request body type for MachineTransport.");
 };
 
-class PooledHttpAgent extends http.Agent {
-	private readonly customCreateConnection: MachineCreateConnection | undefined;
-
-	constructor(
-		options: http.AgentOptions,
-		customCreateConnection?: MachineCreateConnection,
-	) {
-		super(options);
-		this.customCreateConnection = customCreateConnection;
-	}
-
-	override createConnection(
-		options: http.ClientRequestArgs,
-		callback?: (err: Error | null, stream: Duplex) => void,
-	): Duplex | null | undefined {
-		if (this.customCreateConnection !== undefined) {
-			return this.customCreateConnection(options, callback ?? (() => {}));
-		}
-		return super.createConnection(options, callback);
-	}
-}
-
-class PooledHttpsAgent extends https.Agent {
-	private readonly customCreateConnection: MachineCreateConnection | undefined;
-
-	constructor(
-		options: https.AgentOptions,
-		customCreateConnection?: MachineCreateConnection,
-	) {
-		super(options);
-		this.customCreateConnection = customCreateConnection;
-	}
-
-	override createConnection(
-		options: https.RequestOptions,
-		callback?: (err: Error | null, stream: Duplex) => void,
-	): Duplex | null | undefined {
-		if (this.customCreateConnection !== undefined) {
-			return this.customCreateConnection(options, callback ?? (() => {}));
-		}
-		return super.createConnection(options, callback);
-	}
-}
-
 export const createPooledMachineTransport = (
 	options?: PooledMachineTransportOptions,
 ): MachineTransport => {
-	const kind = options?.kind ?? "http-pool";
 	const timeouts = mergeTimeouts(options?.timeouts);
 	const hasCustomPullProfile = options?.timeouts?.pull !== undefined;
 	const maxSockets = options?.maxSockets ?? 16;
 	const keepAliveTimeoutMs = options?.keepAliveTimeoutMs;
-	const customCreateConnection = options?.createConnection;
 	const onPoolReset = options?.onPoolReset;
 
 	type TransportLane = "control" | "data";
 	type LanePool = {
 		readonly maxSockets: number;
-		agents: { httpAgent: PooledHttpAgent; httpsAgent: PooledHttpsAgent };
+		agents: { httpAgent: http.Agent; httpsAgent: https.Agent };
 		generation: number;
 		lastResetReason: string;
 	};
@@ -351,8 +298,8 @@ export const createPooledMachineTransport = (
 				: { timeout: keepAliveTimeoutMs }),
 		};
 		return {
-			httpAgent: new PooledHttpAgent(agentOptions, customCreateConnection),
-			httpsAgent: new PooledHttpsAgent(agentOptions, customCreateConnection),
+			httpAgent: new http.Agent(agentOptions),
+			httpsAgent: new https.Agent(agentOptions),
 		};
 	};
 
@@ -1093,7 +1040,7 @@ export const createPooledMachineTransport = (
 	};
 
 	return Object.freeze({
-		kind,
+		kind: "http-pool" as const,
 		fetch: transportFetch,
 		resetPool,
 		close,

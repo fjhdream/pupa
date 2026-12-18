@@ -31,26 +31,13 @@ import {
 	setUpAdmin,
 	signUp,
 	startPupa,
-	type TestMode,
 } from "../../testing.ts";
 import { createPasswords } from "../accounts/auth.ts";
-
-const signupOpen: TestMode = {
-	host: "127.0.0.1",
-	publicUrl: undefined,
-	orgSignup: true,
-};
-
-const signupClosed: TestMode = {
-	host: "127.0.0.1",
-	publicUrl: undefined,
-	orgSignup: false,
-};
 
 type Pupa = Awaited<ReturnType<typeof startPupa>>;
 
 const openServer = async (t: TestContext) => {
-	const pupa = await startPupa({ mode: signupOpen });
+	const pupa = await startPupa({ orgSignup: true });
 	t.after(() => pupa.close());
 	const admin = await setUpAdmin(pupa.app, { email: "root@example.com" });
 	return { pupa, admin };
@@ -412,7 +399,7 @@ test("the session says whether the server takes sign-ups, and who may start a te
 	});
 
 	const closed = await startPupa({
-		mode: signupClosed,
+		orgSignup: false,
 		databaseUrl: open.databaseUrl,
 	});
 	t.after(() => closed.close());

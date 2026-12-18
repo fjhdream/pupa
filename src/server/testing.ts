@@ -53,8 +53,7 @@ import {
 import { createLogger } from "../runtime/log.ts";
 import type { AgentRunner } from "../runtime/runner.ts";
 import { createScriptedRunner } from "../runtime/runners/scripted.ts";
-import { type AppOptions, createApp, type Limits } from "./app.ts";
-import type { ServerMode } from "./mode.ts";
+import { type AppOptions, createApp } from "./app.ts";
 import { createPasswords, type Passwords } from "./modules/accounts/index.ts";
 import { createTestDatabase } from "./test-postgres.ts";
 
@@ -74,55 +73,26 @@ export const quietLog = createLogger(() => {});
 const LogEntry = z.looseObject({ level: z.string(), event: z.string() });
 export type LogEntry = z.infer<typeof LogEntry>;
 
-// The test server's database is the test database unless the test names one.
-export type TestMode = Omit<ServerMode, "databaseUrl">;
-
-const onThisComputer: TestMode = {
-	host: "127.0.0.1",
-	publicUrl: undefined,
-};
-
 export const startPupa = async ({
 	runner = createScriptedRunner(),
 	dataDir = tempDir(),
-	databaseUrl,
-	mode = onThisComputer,
-	limits,
-	passwords,
-	contract,
-	web,
-	deliveryInvitesAdmitGuests,
-	deliveryInviteSignupJoinsOrg,
-	sharedStore,
-}: {
+	databaseUrl = createTestDatabase(),
+	host = "127.0.0.1",
+	publicUrl,
+	...options
+}: Partial<Omit<AppOptions, "databaseUrl" | "runners" | "log">> & {
 	runner?: AgentRunner;
-	dataDir?: string;
 	databaseUrl?: string | Promise<string>;
-	mode?: TestMode;
-	limits?: Partial<Limits>;
-	passwords?: Passwords;
-	contract?: AppOptions["contract"];
-	web?: AppOptions["web"];
-	deliveryInvitesAdmitGuests?: boolean;
-	deliveryInviteSignupJoinsOrg?: boolean;
-	sharedStore?: AppOptions["sharedStore"];
 } = {}) => {
 	const logged: LogEntry[] = [];
-	const url =
-		sharedStore !== undefined
-			? ""
-			: await (databaseUrl ?? createTestDatabase());
+	const url = await databaseUrl;
 	const pupa = await createApp({
+		...options,
 		dataDir,
 		runners: { "claude-code": runner },
-		mode: { ...mode, databaseUrl: url },
-		limits,
-		passwords,
-		contract,
-		web,
-		deliveryInvitesAdmitGuests,
-		deliveryInviteSignupJoinsOrg,
-		sharedStore,
+		databaseUrl: url,
+		host,
+		publicUrl,
 		log: createLogger((line) => logged.push(LogEntry.parse(JSON.parse(line)))),
 	});
 	return { ...pupa, logged, databaseUrl: url };

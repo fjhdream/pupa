@@ -75,7 +75,7 @@
 
 把服务开放给其他电脑的步骤见[让其他电脑访问](how-to.md#让其他电脑访问)。
 
-桌面应用是纯远程客户端，不读 `PORT`、`PUPA_HOST`、`PUPA_PUBLIC_URL`、`PUPA_WEB_DIR`、`DATABASE_URL`、`PUPA_ROLE`、`PUPA_S3_*` 和 `PUPA_SERVER`。没有保存过服务地址时，第一次打开显示「联网」（连接 `https://app.pupa-ai.com`）与「Tailnet」入口，选择后会记下来。菜单栏的「更改服务地址」默认填入已保存的地址或 `https://app.pupa-ai.com`。旧配置文件里若留有已退役的「只用这台电脑」或「已有的数据库」记录，下次打开会提示重新选择或填写服务地址。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)。
+桌面应用只连接 HTTP(S) 服务，不读取服务器的数据库或对象存储配置。`data-choice.json` 只保存 `serverUrl`。没有指定地址时使用 `https://app.pupa-ai.com`。登录会话按服务来源隔离，机器令牌再按账号隔离。见[使用 macOS 桌面应用](how-to.md#使用-macos-桌面应用)和[升级已有部署](how-to.md#升级已有部署)。
 
 ## 限制
 
@@ -83,7 +83,7 @@
 - 不能把人移出团队，不能改团队里的角色，也不能删除团队或给团队改名。
 - 关闭 `PUPA_SERVER_AGENTS` 后，交付里已经有的服务器 Agent 还在，交付里的人还能 @ 它们运行。
 - 默认开放自助注册（`PUPA_ORG_SIGNUP=open`）且设置 `PUPA_PUBLIC_URL` 时，注册账号和新建团队默认按来源地址/账号限流（`PUPA_SIGNUP_RATE_LIMIT`，默认每小时 20 次，跨副本存储在 PostgreSQL）。完全禁止自助注册时设为 `PUPA_ORG_SIGNUP=closed`。
-- `GET /healthz` 供反向代理和部署平台（如 Railway）探测服务与数据库连通性；排空停机或数据库不可达时返回 `503`，并拒绝带 `Tailscale-Funnel-Request` 头的公网 Funnel 探测。
+- `GET /healthz` 供反向代理和部署平台（如 Railway）探测服务与数据库连通性；排空停机或数据库不可达时返回 `503`。
 - Pupa 不发邮件，也没有自助找回密码。邀请链接要你自己交给对方。
 - 有人一直在猜某个邮箱的密码时，这个邮箱的主人登录也要排队。同一个邮箱最多有 16 次核对在排队，每次最多等 8 秒。排到最后一个时，最坏要等两分钟左右，再加上核对密码本身的时间。
 - 队满时新的请求直接被拒绝，要稍后再试。攻击不停时，主人多半会被拒绝。Pupa 不按来源地址限流。
@@ -121,7 +121,7 @@
 
 ## 压测
 
-`pnpm load-test <场景>` 把共享模式的服务作为单独的进程启动，用另外几个进程当客户端去压它。服务跑的是 `node src/server/main.ts`，就是 `pnpm start` 构建完界面之后运行的那个。不带 `--database-url` 时，它自己起一个嵌入式 PostgreSQL，`fsync` 和 `synchronous_commit` 都保持默认的开着，结束时停掉。报告和服务日志写在 `.load-test/<场景>-<时间>/`。`pnpm load-test --help` 列出全部参数。
+`pnpm load-test <场景>` 把 Pupa 服务作为单独的进程启动，用另外几个进程当客户端去压它。服务跑的是 `node src/server/main.ts`，就是 `pnpm start` 构建完界面之后运行的那个。不带 `--database-url` 时，它自己起一个嵌入式 PostgreSQL，`fsync` 和 `synchronous_commit` 都保持默认的开着，结束时停掉。报告和服务日志写在 `.load-test/<场景>-<时间>/`。`pnpm load-test --help` 列出全部参数。
 
 | 场景                                         | 测什么                                                                                                                                                           |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -151,6 +151,8 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 
 ## 契约版本
 
+Web 5.0 移除了机器网络身份绑定接口和相应的响应字段。升级服务后，3.x 和 4.x 页面需要刷新，旧桌面应用需要更新。Machine 协议仍为 2.4。
+
 页面、服务和机器程序之间的约定写在 `packages/contract/src/` 里。服务升级以后，没刷新的旧页面和没更新的机器程序还会连上来，所以约定按下面的规则变。
 
 `packages/contract/src/version.ts` 里有两个 SemVer 版本号：`contractVersion.web` 给页面，`contractVersion.machine` 给机器程序。两者分开升，机器程序的破坏性改动不会让所有页面都刷新，页面的破坏性改动也不会让成员去更新机器程序。
@@ -163,24 +165,24 @@ Pupa 只有一个产品版本号，写在根目录 `package.json` 的 `version` 
 
 `pnpm contract:record` 把当前版本的样本录进 `packages/contract/src/fixtures/<客户端>/<MAJOR>.<MINOR>.json`。录好的样本不再改。`pnpm check` 会用今天的代码去读还在服务范围内的每个版本的样本，并读所有版本里存进库的事件。
 
-页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：浏览器显示「Pupa 已经更新」和「刷新页面」按钮，联网桌面版提示在 Pupa 菜单中检查更新，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。e2e 里用 Playwright 的 `request` 直接发的请求不带版本号，按 `1.0.0` 算。所以抬高 `oldestMajor.web` 的那个 PR 里 e2e 会失败，到时候给它们一起加上。
+页面和机器程序的每个请求都带着自己的版本号。请求头是 `x-pupa-contract`，页面的实时连接用查询参数 `contract`。没带版本号的请求按 `1.0.0` 算。`version.ts` 里的 `oldestMajor` 是服务还接受的最老 MAJOR。MAJOR 更老的请求得到 426 和错误码 `client_outdated`：浏览器显示「Pupa 已经更新」和「刷新页面」按钮，桌面版提示在 Pupa 菜单中检查更新，机器程序记一条 `machine.outdated` 并退出。比服务新的版本照常接受，因为服务判断不了它缺什么。`pupa-ctl` 和 verify-pupa 直接发出的请求用 `versionHeaders` 带上这份代码的版本号。Playwright 在 `playwright.config.ts` 中给请求加上当前页面的契约版本。
 
 1. 只做加法时，旧版本照常能用。
-2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。联网桌面版遇到这种事件时提示更新应用，而不是刷新。页面收到不认识的错误码时，显示服务给的说明。
+2. 读的一方要宽容。页面跳过它读不懂的事件，接着收后面的事件，并在房间顶部提示「Pupa 已更新，刷新页面后才能看到全部内容」。桌面版遇到这种事件时提示更新应用，而不是刷新。页面收到不认识的错误码时，显示服务给的说明。
 3. 破坏性的改动分三步：先加新的形状，新旧都接受，升 MINOR；再改页面和机器程序；最后删掉旧的形状，升 MAJOR，并把 `oldestMajor` 抬到新的 MAJOR。
 4. 事件按写进数据库时的样子保存，以后不改写。读库都经过 `src/server/stored-event.ts`，旧的形状在那里转成新的。已经存进库的事件种类和字段不能删，不管 `oldestMajor` 是多少。
 
 ## 代码结构
 
-- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约，只依赖 zod。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
+- `packages/contract/` 是 pnpm workspace 里的 `@pupa/contract` 包，是服务端、浏览器和机器程序共用的契约。界面按包名 `@pupa/contract/…` 引用它，服务端、机器程序和桌面应用按相对路径引用 `packages/contract/src/`，这样 Node 不用到 `node_modules` 里去读 `.ts` 文件。`web-api.ts` 是浏览器调用的接口，`machine-api.ts` 是机器程序的协议，`errors.ts` 是两者共用的错误码。每条路由只在 `webApi` 或 `machineApi` 路由表里写一次，形状由 `route.ts` 定义：服务端用 `mount` 挂载它，页面用 `call` 调用它。`events.ts` 定义时间线事件。`context.ts` 定义房间约定的字段和字段补丁。`room.ts` 的 `reduceRoom` 把事件折叠成房间状态。`scripts/boundaries.test.ts` 规定 `src/` 下各目录可以 import 哪些目录。
 - `src/server/` 是服务端。每个交付有一条只追加的时间线，存在 PostgreSQL 里。`store.ts` 定义 `Store` 边界，包含事件、快照、CQRS 读模型、事务发件箱、房间租约、持久运行、工作区与产物和图片凭据。每个模块的方法写在 `modules/<模块>/store.ts` 里，它的表长什么样（zod 行结构和记录类型）写在同目录的 `rows.ts` 里。`storeOver` 把各模块的方法拼成一个 `Store`，自己只留连接、事务、迁移和发件箱。`sql-values.ts` 是各模块共用的 SQL 取值解析。`store-postgres.ts` 打开 PostgreSQL 连接池并执行 `migrations/postgres/` 里的迁移。`event-stream.ts` 实现基于 PostgreSQL `LISTEN/NOTIFY` 的跨节点只追加事件流与测试用内存流适配器。`modules/images/object-store.ts` 实现 S3 SigV4 直传存储与本地签名目录存储适配器。
 - `src/server/modules/` 按限界上下文分模块。`accounts` 是账号和会话，`orgs` 是团队，`rooms` 是交付、时间线、邀请和 `decisions.ts`，`runs` 是持久运行和机器，`workspaces` 是 Agent 工作区与产物，`images` 是图片和对象存储。模块外的代码只能 import 模块的 `index.ts`，测试可以直接 import 模块内部。组合根 `app.ts`、`start.ts` 和共享基础设施（`store.ts`、`http.ts`、`event-stream.ts` 等）留在 `src/server/` 根目录。`scripts/boundaries.test.ts` 检查这条规则和每个模块的 SQL 只命名自己的表，还要求每个文件不超过 800 行（import 不算）、每个模块的源码不超过 160 KB。已经超过的文件记在基线里，只能缩不能涨。搬文件用 `node scripts/move-files.ts <旧路径>=<新路径> …`，它改写所有相对路径、补齐模块的 `index.ts`，再跑 `pnpm format`。`node scripts/move-only-check.ts <基准提交>` 检查改动只是搬家：去掉类型后的代码、import 绑定和路径指向都和基准相同。
 - `src/server/modules/rooms/decisions.ts` 是决定「发生什么事件」以及谁能做什么的纯函数。`modules/rooms/room.ts` 和 `modules/rooms/rooms.ts` 把每个交付建模为按需激活、快照恢复、空闲驱逐并受单调 `epoch` 租约保护的虚拟 Actor。`modules/runs/durable-runs.ts` 负责发件箱投递、持久运行租约续期与回收、服务器 worker 拉取以及机器心跳调谐。
 - `src/runtime/` 是服务和机器程序共用的 Agent 运行时。`runner.ts` 定义一次运行的接口，`log.ts` 是日志，`runners/` 是各个程序的对接。`runners/claude-code.ts` 对接 PATH 上的 Claude Code CLI，命令为 `claude`。`runners/codex.ts`、`runners/cursor.ts` 和 `runners/antigravity.ts` 对接机器上的 Codex CLI、Grok CLI 和 Antigravity CLI。`runners/confine.ts` 定义 Claude Code 的沙箱，`runners/confine-hook.ts` 在每次文件工具调用前检查路径。
-- `src/server/start.ts` 的 `startServer` 是服务和测试共用的启动入口。`mode.ts` 定义 `ServerMode`。`app.ts` 的 `createApp` 组装网关、虚拟 Actor、事件流、对象存储和持久运行协调器。
+- `src/server/start.ts` 的 `startServer` 是服务和测试共用的启动入口。`config.ts` 读取并校验服务配置。`app.ts` 的 `createApp` 组装网关、虚拟 Actor、事件流、对象存储和持久运行协调器。
 - `src/machine/` 是在成员电脑上运行 Agent 的机器程序。它按本地空闲槽位主动拉取任务，并通过心跳汇报存活运行与重连状态。`link.ts` 的 `linkLocalMachine` 供桌面应用将本机连接为当前登录用户的远程机器。
 - `web/` 是 pnpm workspace 里的 `@pupa/web` 包，也就是 React 界面。它自己声明依赖，只通过 `@pupa/contract` 和服务端打交道。`web/src/features/` 按业务模块组织（`accounts`、`orgs`、`rooms`、`machines`），对外只暴露各自的 `index.ts`，共享组件与基础设施留在 `web/src/` 根目录。`pnpm build` 把它构建到代码目录的 `dist/web`，服务、桌面应用和 e2e 都从那里取。房间状态全部来自事件流。 提示语由界面自己写：机器上的程序为什么还不能用、Agent 为什么不能 @，都由 `web/src/labels.ts` 按服务给的事实（状态、机器名、程序、`problem`）拼成句子。服务和机器程序另外附带 `hint`，给 1.2.0 之前的页面和更早存进库的事件用，契约升到 2.0.0 时停发。
-- `src/desktop/` 是 macOS 桌面应用（纯远程客户端，不依赖 `src/server/`），从应用自带的 `dist/web` 读取界面。`data-choice.ts` 记住已选择的服务地址。`bundled-ui.ts` 只在所选服务的持久化会话分区内处理 HTTP(S)：页面和资源由安装包提供，缺失资源返回 404；`/api/`（含事件流）和 `/object-transfer/` 走服务，签名上传和图片重定向可访问对象存储。窗口保留服务原本的来源和 HttpOnly 登录 Cookie，不向其他来源转交凭证，也不允许其他来源写入服务 Cookie。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装桌面应用与机器程序要用的依赖，服务端和界面的依赖不进 `Pupa.app`。
+- `src/desktop/` 是 macOS 桌面应用（纯远程客户端，不依赖 `src/server/`），从应用自带的 `dist/web` 读取界面。`config.ts` 读写服务地址。`bundled-ui.ts` 只在所选服务的持久化会话分区内处理 HTTP(S)：页面和资源由安装包提供，缺失资源返回 404；`/api/`（含事件流）和 `/object-transfer/` 走服务，签名上传和图片重定向可访问对象存储。窗口保留服务原本的来源和 HttpOnly 登录 Cookie，不向其他来源转交凭证，也不允许其他来源写入服务 Cookie。登录之后 `remote-machine.ts` 用现有的机器接口把这台电脑连上去。`scripts/pack-desktop.ts` 把它打包成 `Pupa.app`。打包时只装桌面应用与机器程序要用的依赖，服务端和界面的依赖不进 `Pupa.app`。
 - `e2e/` 是浏览器测试。
 - `scripts/pupa-ctl.ts` 和 `scripts/pupa-ctl/` 是调试用的命令行。
 - `scripts/load-test.ts` 和 `scripts/load-test/` 是压测，见[压测](#压测)。

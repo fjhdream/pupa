@@ -1,10 +1,4 @@
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import {
@@ -23,14 +17,8 @@ import type { Logger } from "../runtime/log.ts";
 import type { Runners } from "../runtime/runner.ts";
 import type { Isolation } from "../runtime/runners/confine.ts";
 import { askServerUrl } from "./ask-server.ts";
-import { loadDesktopConfig } from "./config.ts";
-import {
-	type OpenChoice,
-	type RememberedChoice,
-	rememberChoice,
-	rememberedChoice,
-	startupChoice,
-} from "./data-choice.ts";
+import { installBundledUi } from "./bundled-ui.ts";
+import { loadDesktopConfig, saveServerAddress } from "./config.ts";
 import {
 	createDesktopDiagnostics,
 	createRotatingFileLogger,
@@ -46,13 +34,12 @@ import {
 } from "./language-bridge.ts";
 import { classifyLink } from "./links.ts";
 import { buildApplicationMenu } from "./menu.ts";
-import { openDesktopData } from "./open-data.ts";
 import {
-	cloudOrigin,
-	defaultCloudOrigin,
-	isTailnetHttpOrigin,
-	parseServerUrl,
-} from "./server-url.ts";
+	connectRemoteMachine,
+	followRemoteSignIn,
+	serverSession,
+} from "./remote-machine.ts";
+import { type ServerOrigin, unencryptedWarning } from "./server-url.ts";
 import { sessionPartition } from "./session-partition.ts";
 import { readLoginShellEnvironment, startedFromShell } from "./shell-env.ts";
 import {
@@ -154,17 +141,15 @@ const denyPermissions = (target: Electron.Session) => {
 };
 
 const openWindow = (
-	url: string,
+	origin: string,
 	show: boolean,
 	log: Logger,
-	// The data on show can change, and with it the server's origin.
-	currentOrigin: () => string,
 	language: DesktopLanguage,
-	partition: string,
+	jar: Electron.Session,
 	desktopDiag: DesktopDiagnostics,
 	startupPerf?: StartupPerf,
 ) => {
-	denyPermissions(session.fromPartition(partition));
+	denyPermissions(jar);
 	const win = new BrowserWindow({
 		width: 1280,
 		height: 820,
@@ -175,19 +160,17 @@ const openWindow = (
 		titleBarOverlay: true,
 		trafficLightPosition: { x: 18, y: 21 },
 		webPreferences: {
-			partition,
+			session: jar,
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
 			preload: preloadScript,
 		},
 	});
-	language.bind(win, (target) =>
-		isAllowedDiagSenderUrl(target, currentOrigin()),
-	);
+	language.bind(win, (target) => isAllowedDiagSenderUrl(target, origin));
 	startupPerf?.mark("window_created");
 	const follow = (target: string) => {
-		const action = classifyLink(target, currentOrigin());
+		const action = classifyLink(target, origin);
 		if (action === "open-in-browser") {
 			shell.openExternal(target).catch((error: unknown) => {
 				log.error("desktop.open_link_failed", { error });
@@ -304,48 +287,15 @@ const openWindow = (
 		});
 	}
 	startupPerf?.mark("load_url_start");
-	void win.loadURL(url);
+	void win.loadURL(`${origin}/`);
 	return win;
 };
 
 export type DesktopOptions = {
-	// Run agents on this computer, for the server and for its machine.
 	runners: (isolation: Isolation, workspacesRoot: string) => Runners;
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	show: boolean;
 	update?: DesktopUpdateOptions | false;
-};
-
-const choiceKey = (choice: OpenChoice) =>
-	choice.data === "tailnet" ? "tailnet" : `server\t${choice.serverUrl}`;
-
-const readExplicitTailnetHttpChoice = (
-	file: string,
-): { choice: RememberedChoice; origin: string } | undefined => {
-	try {
-		const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
-		if (raw === null || typeof raw !== "object") return undefined;
-		const record = raw as Record<string, unknown>;
-		if (record.allowTailnetHttp !== true) return undefined;
-		if (typeof record.serverUrl !== "string") return undefined;
-		const parsed = parseServerUrl(record.serverUrl, {
-			allowTailnetHttp: true,
-		});
-		if (!parsed.ok || !isTailnetHttpOrigin(parsed.origin)) return undefined;
-		const data =
-			record.data === "server" ||
-			record.data === "database" ||
-			record.data === "this-computer"
-				? record.data
-				: undefined;
-		if (data === undefined) return undefined;
-		return {
-			choice: { data, serverUrl: parsed.origin },
-			origin: parsed.origin,
-		};
-	} catch {
-		return undefined;
-	}
 };
 
 const showWindowMessageBox = (options: Electron.MessageBoxOptions) => {
@@ -379,8 +329,7 @@ const startDesktop = async (
 	startupPerf: StartupPerf,
 	desktopDiag: DesktopDiagnostics,
 ) => {
-	// A startup dialog can be the only window. Without this, closing it quits
-	// the app before this computer's own window exists.
+	// On macOS, closing the last window leaves the runner and menu available.
 	app.on("window-all-closed", () => {});
 	const userData = app.getPath("userData");
 	let refreshMenu = () => {};
@@ -420,8 +369,6 @@ const startDesktop = async (
 		} catch {}
 		app.exit(1);
 	});
-	let activeOrigin = (): string | undefined => undefined;
-	desktopDiag.registerDesktopDiagIpc(ipcMain, clipboard, () => activeOrigin());
 	startupPerf.mark("shell_env_start");
 	const shellEnvMode = await loadShellEnvironment(log);
 	startupPerf.setShellEnvMode(shellEnvMode);
@@ -434,51 +381,23 @@ const startDesktop = async (
 	}
 	startupPerf.mark("shell_env_done");
 	const desktopConfig = loadDesktopConfig(process.env, userData);
-	const choiceFile = join(userData, "data-choice.json");
-	const askAgainFile = join(userData, "ask-again");
-	const explicitTailnetHttp = readExplicitTailnetHttpChoice(choiceFile);
-	const remembered =
-		explicitTailnetHttp?.choice ?? rememberedChoice(choiceFile);
-	const tailnetHttpAllowedOrigins = new Set<string>(
-		explicitTailnetHttp === undefined ? [] : [explicitTailnetHttp.origin],
-	);
 	startupPerf.mark("config_loaded");
-	const clearAskAgain = () => {
-		try {
-			unlinkSync(askAgainFile);
-		} catch {}
-	};
-	const recordConfirmedOrigin = (origin: string) => {
-		if (isTailnetHttpOrigin(origin)) {
-			tailnetHttpAllowedOrigins.add(origin);
-		}
-	};
-	const saveChoice = (choice: OpenChoice) => {
-		if (
-			choice.data === "server" &&
-			isTailnetHttpOrigin(choice.serverUrl) &&
-			tailnetHttpAllowedOrigins.has(choice.serverUrl)
-		) {
-			writeFileSync(
-				choiceFile,
-				`${JSON.stringify({ ...choice, allowTailnetHttp: true })}\n`,
-			);
-			return;
-		}
-		rememberChoice(choiceFile, choice);
-	};
+	await app.whenReady();
+	startupPerf.mark("app_ready");
+	denyPermissions(session.defaultSession);
+	const initial = desktopConfig.server.ok
+		? desktopConfig.server
+		: await askServerUrl(language, desktopConfig.server);
+	if (!initial) {
+		app.quit();
+		return;
+	}
 	const workspacesRoot = join(app.getPath("documents"), "Pupa", "workspaces");
 	const agents = runners(desktopConfig.isolation, workspacesRoot);
 	const machineName = machineNameOfThisComputer();
-	const probed = probe === undefined ? {} : { probe };
-	let keptServerUrl = remembered?.serverUrl;
-	let switching = false;
-	let asking = false;
+	let changingServer = false;
 	let quitting = false;
 	let manualCheckDialog: Promise<void> | undefined;
-	let remoteFollow:
-		| { reconnectNeeded(): boolean; reconnect(): boolean }
-		| undefined;
 
 	const updater =
 		update === false
@@ -574,164 +493,61 @@ const startDesktop = async (
 		return manualCheckDialog;
 	};
 
-	const noteUnencrypted = (choice: OpenChoice) => {
-		if (choice.data !== "server") return;
-		const parsed = parseServerUrl(choice.serverUrl, {
-			allowTailnetHttp: tailnetHttpAllowedOrigins.has(choice.serverUrl),
-		});
-		if (!parsed.ok || !parsed.unencrypted) return;
-		log.warn("desktop.unencrypted_server", {
-			serverUrl: parsed.origin,
-			hint: isTailnetHttpOrigin(parsed.origin)
-				? "Traffic is encrypted by WireGuard, but HTTP carries no TLS and no Secure cookie. Use the server's https://*.ts.net address when available."
-				: "The password, session cookie, and machine token cross the network unencrypted. Use the server's https:// address if it has one.",
-		});
-	};
-
-	const open = (choice: OpenChoice) => {
-		const initial = !sessionReady;
-		if (initial) {
-			startupPerf.mark("open_data_start");
+	const openServer = async (
+		server: ServerOrigin,
+		previous?: ReturnType<typeof followRemoteSignIn>,
+	) => {
+		const { origin } = server;
+		if (server.unencrypted) {
+			log.warn("desktop.unencrypted_server", {
+				serverUrl: origin,
+				hint: t(...unencryptedWarning),
+			});
 		}
-		noteUnencrypted(choice);
-		const openedData = openDesktopData(choice, {
-			allowTailnetHttp:
-				choice.data === "server" &&
-				tailnetHttpAllowedOrigins.has(choice.serverUrl),
-			startTailnet: async () => {
-				const { startMeshNode } = await import("../mesh/index.ts");
-				const seedPeers = (process.env.PUPA_MESH_PEERS ?? "")
-					.split(/[\n,]/)
-					.map((item) => item.trim())
-					.filter((item) => item !== "");
-				const rawMeshPort = process.env.PUPA_MESH_PORT?.trim();
-				const parsedMeshPort =
-					rawMeshPort !== undefined && rawMeshPort !== ""
-						? Number(rawMeshPort)
-						: undefined;
-				const meshPort =
-					parsedMeshPort !== undefined &&
-					Number.isInteger(parsedMeshPort) &&
-					parsedMeshPort >= 0 &&
-					parsedMeshPort <= 65535
-						? parsedMeshPort
-						: undefined;
-				const mesh = await startMeshNode({
-					dataDir: join(desktopConfig.dataDir, "tailnet-mesh"),
-					workspacesRoot,
-					webDir: desktopConfig.webDir,
-					runners: agents,
-					...probed,
+		const jar = session.fromPartition(sessionPartition(origin));
+		await installBundledUi(jar, origin, desktopConfig.webDir);
+		if (previous || !desktopConfig.server.ok) {
+			saveServerAddress(userData, origin);
+		}
+		await previous?.stop();
+		const machine = followRemoteSignIn({
+			log,
+			...serverSession(jar, origin),
+			onChange: () => refreshMenu(),
+			start: async (cookie, signal, confirmRevoked) => {
+				const { linkLocalMachine } = await import("../machine/link.ts");
+				return connectRemoteMachine({
+					serverUrl: origin,
+					cookie,
 					machineName,
-					...(meshPort !== undefined ? { meshPort } : {}),
-					...(seedPeers.length > 0 ? { seedPeers } : {}),
-					...(process.env.PUPA_MESH_DISABLE_TAILSCALE === "1"
-						? { localApi: false as const }
-						: {}),
+					workspacesRoot,
+					bindingDir: join(
+						userData,
+						"server-machines",
+						encodeURIComponent(origin),
+					),
 					log,
+					signal,
+					confirmRevoked,
+					connect: linkLocalMachine({ runners: agents, probe }),
 				});
-				if (mesh.uiUrl === undefined) {
-					await mesh.close();
-					throw new Error(
-						t(
-							"Tailscale 联机节点的本机界面未能启动。",
-							"The local interface for the Tailscale node failed to start.",
-						),
-					);
-				}
-				return { url: `${mesh.uiUrl}/`, close: mesh.close };
 			},
 		});
-		return openedData
-			.then(async (opened) => {
-				if (opened.choice.data !== "server") {
-					remoteFollow = undefined;
-					return opened;
-				}
-				await app.whenReady();
-				const origin = opened.choice.serverUrl;
-				const [
-					{ installBundledUi },
-					{
-						connectRemoteMachine,
-						followRemoteSignIn,
-						serverSessionInPartition,
-					},
-				] = await Promise.all([
-					import("./bundled-ui.ts"),
-					import("./remote-machine.ts"),
-				]);
-				const partition = sessionPartition(opened.choice);
-				await installBundledUi(
-					session.fromPartition(partition),
-					origin,
-					desktopConfig.webDir,
-				);
-				const attached = await serverSessionInPartition(partition, origin);
-				const followed = followRemoteSignIn({
-					log,
-					readCookie: attached.readCookie,
-					watch: attached.watch,
-					onChange: () => refreshMenu(),
-					start: async (cookie, signal, confirmRevoked) => {
-						const { linkLocalMachine } = await import("../machine/link.ts");
-						return connectRemoteMachine({
-							serverUrl: origin,
-							cookie,
-							machineName,
-							workspacesRoot,
-							bindingDir: join(
-								userData,
-								"server-machines",
-								encodeURIComponent(origin),
-							),
-							log,
-							signal,
-							confirmRevoked,
-							connect: linkLocalMachine({
-								runners: agents,
-								...probed,
-								allowTailnetHttp: tailnetHttpAllowedOrigins.has(origin),
-							}),
-						});
-					},
-				});
-				remoteFollow = followed;
-				return {
-					...opened,
-					close: async () => {
-						if (remoteFollow === followed) remoteFollow = undefined;
-						refreshMenu();
-						await followed.stop();
-						await opened.close();
-					},
-				};
-			})
-			.catch((error: unknown) => {
-				log.error("desktop.start_failed", { data: choice.data, error });
-				desktopDiag.recordAlert("desktop.start_failed", "boot_failed", {
-					data: choice.data,
-					error,
-				});
-				throw error;
-			});
+		return { server, jar, machine };
 	};
 
-	let running!: Awaited<ReturnType<typeof open>>;
-	let sessionReady = false;
-	// Closing the startup picker can open another window before will-quit.
-	app.on("before-quit", () => {
-		if (!sessionReady) {
-			updater?.stop();
-			return app.exit(0);
-		}
-	});
+	let running = await openServer(initial);
+	desktopDiag.registerDesktopDiagIpc(
+		ipcMain,
+		clipboard,
+		() => running.server.origin,
+	);
 	app.on("will-quit", (event) => {
 		event.preventDefault();
 		if (quitting) return;
 		quitting = true;
 		updater?.stop();
-		void running.close().then(
+		void running.machine.stop().then(
 			() => {
 				updater?.applyStagedOnExit();
 				app.exit(0);
@@ -747,17 +563,11 @@ const startDesktop = async (
 		Menu.setApplicationMenu(
 			buildApplicationMenu({
 				language,
-				currentMode: running?.choice.data,
-				reconnectNeeded: remoteFollow?.reconnectNeeded() ?? false,
-				useTailnet: () => void switchTo({ data: "tailnet" }),
-				reconnect: () => {
-					remoteFollow?.reconnect();
-				},
-				changeServer: () => void useServer(),
-				copyDiagnostics: sessionReady
-					? () => void desktopDiag.copyDiagnosticsNow(clipboard)
-					: undefined,
-				...(!sessionReady || updater === undefined
+				reconnectNeeded: running.machine.reconnectNeeded(),
+				reconnect: running.machine.reconnect,
+				changeServer: () => void changeServer(),
+				copyDiagnostics: () => void desktopDiag.copyDiagnosticsNow(clipboard),
+				...(updater === undefined
 					? {}
 					: {
 							update: {
@@ -769,110 +579,31 @@ const startDesktop = async (
 			}),
 		);
 
-	const startup = startupChoice(
-		remembered,
-		process.env,
-		existsSync(askAgainFile),
-	);
-	if (startup.kind !== "open") {
-		await app.whenReady();
-		refreshMenu();
-	}
-	if (startup.kind === "ask-address") {
-		const origin = await askServerUrl(language, startup.current, {
-			allowTailnetHttp:
-				startup.current !== undefined &&
-				tailnetHttpAllowedOrigins.has(startup.current),
-		});
-		if (origin === undefined) {
-			app.quit();
-			return;
-		}
-		startupPerf.mark("choice_resolved");
-		recordConfirmedOrigin(origin);
-		keptServerUrl = origin;
-		running = await open({ data: "server", serverUrl: origin });
-		clearAskAgain();
-		saveChoice(running.choice);
-	} else if (startup.kind === "ask-mode") {
-		const { askMode } = await import("./ask-mode.ts");
-		const mode = await askMode(language);
-		if (mode === "online") {
-			startupPerf.mark("choice_resolved");
-			keptServerUrl = defaultCloudOrigin;
-			running = await open({
-				data: "server",
-				serverUrl: defaultCloudOrigin,
-			});
-			clearAskAgain();
-			saveChoice(running.choice);
-		} else if (mode === "tailnet") {
-			startupPerf.mark("choice_resolved");
-			running = await open({ data: "tailnet" });
-			clearAskAgain();
-			saveChoice(running.choice);
-		} else {
-			app.quit();
-			return;
-		}
-	} else {
-		startupPerf.mark("choice_resolved");
-		running = await open(startup.choice);
-	}
-	sessionReady = true;
-
-	const currentOrigin = () => new URL(running.url).origin;
-	activeOrigin = currentOrigin;
-
-	// The other server starts first, so a failure leaves the current one open.
-	const switchTo = async (choice: OpenChoice) => {
-		if (switching || choiceKey(choice) === choiceKey(running.choice)) {
-			refreshMenu();
-			return;
-		}
-		switching = true;
+	const changeServer = async () => {
+		if (changingServer || quitting) return;
+		changingServer = true;
 		try {
-			const next = await open(choice);
-			const previous = running;
-			running = next;
-			if (next.choice.data === "server") keptServerUrl = next.choice.serverUrl;
-			saveChoice(next.choice);
-			log.info("desktop.data_opened", { data: next.choice.data });
-			present();
-			await previous.close();
+			const server = await askServerUrl(language, running.server);
+			if (!server || server.origin === running.server.origin || quitting) {
+				return;
+			}
+			running = await openServer(server, running.machine);
+			if (!quitting) present();
 		} catch (error) {
 			await reportDesktopFailure(
 				desktopDiag,
-				t("没能打开这份数据", "Could not open this data"),
+				t("无法更改服务地址", "Could not change the server address"),
 				error,
 			);
 		} finally {
-			switching = false;
+			changingServer = false;
 			refreshMenu();
 		}
-	};
-
-	const useServer = async () => {
-		if (switching || asking) return;
-		const current = cloudOrigin(keptServerUrl);
-		asking = true;
-		const origin = await askServerUrl(language, current, {
-			allowTailnetHttp: tailnetHttpAllowedOrigins.has(current),
-		}).finally(() => {
-			asking = false;
-		});
-		if (origin === undefined) {
-			refreshMenu();
-			return;
-		}
-		recordConfirmedOrigin(origin);
-		await switchTo({ data: "server", serverUrl: origin });
 	};
 
 	let trackedFirstWindow = false;
 	const present = () => {
-		const partition = sessionPartition(running.choice);
-		const jar = session.fromPartition(partition);
+		const { jar, server } = running;
 		const existing = BrowserWindow.getAllWindows().find(
 			(win) =>
 				!win.isDestroyed() && !win.isModal() && win.webContents.session === jar,
@@ -886,12 +617,11 @@ const startDesktop = async (
 		const perfForWindow = trackedFirstWindow ? undefined : startupPerf;
 		trackedFirstWindow = true;
 		const opened = openWindow(
-			running.url,
+			server.origin,
 			show,
 			log,
-			currentOrigin,
 			language,
-			partition,
+			jar,
 			desktopDiag,
 			perfForWindow,
 		);
@@ -901,20 +631,13 @@ const startDesktop = async (
 		return opened;
 	};
 
-	// Quitting closes the server, which ends runs as cancelled and releases
-	// the data. A signal would otherwise end the app at once.
 	process.once("SIGINT", () => app.quit());
 	process.once("SIGTERM", () => app.quit());
-	app.on("second-instance", () => void app.whenReady().then(present));
-
-	void app.whenReady().then(() => {
-		startupPerf.mark("app_ready");
-		refreshMenu();
-		if (autoCheckEnabled) updater?.startSchedule();
-		denyPermissions(session.defaultSession);
-		app.on("activate", present);
-		present();
-	});
+	app.on("second-instance", present);
+	refreshMenu();
+	if (autoCheckEnabled) updater?.startSchedule();
+	app.on("activate", present);
+	present();
 };
 
 export const runDesktop = async (options: DesktopOptions) => {

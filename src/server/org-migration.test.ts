@@ -282,6 +282,11 @@ test("008 repeats only the catch-up, and Postgres locks invites before deliverie
 });
 
 for (const driver of drivers) {
+	const latestVersion = Math.max(
+		...readdirSync(driver.migrations)
+			.filter((file) => file.endsWith(".sql"))
+			.map(versionOf),
+	);
 	describe(`the org migration on ${driver.name}`, () => {
 		const beforeOrgs = async (people: Team) => {
 			const where = await driver.create();
@@ -580,7 +585,7 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 17);
+					assert.equal(await highestMigration(raw), latestVersion);
 				} finally {
 					await raw.close();
 				}
@@ -628,7 +633,7 @@ for (const driver of drivers) {
 
 				const rawAfter = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(rawAfter), 17);
+					assert.equal(await highestMigration(rawAfter), latestVersion);
 					const setupTable = await rawAfter.rows(
 						"SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'cluster_setup'",
 					);

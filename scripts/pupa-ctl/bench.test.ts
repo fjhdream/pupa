@@ -125,7 +125,10 @@ test("pupa-ctl bench rejects unknown targets and invalid flags without starting 
 			args: ["bench", "web", "--profile", "ultra"],
 			pattern: /Unknown fixture profile "ultra"/,
 		},
-		{ args: ["bench", "web", "--mode", "hybrid"], pattern: /Invalid --mode/ },
+		{
+			args: ["bench", "desktop", "--mode", "remote"],
+			pattern: /[Uu]nknown.*--mode/,
+		},
 		{
 			args: ["bench", "web", "--scenarios", "cold,bogus"],
 			pattern: /Invalid scenario "bogus"/,
