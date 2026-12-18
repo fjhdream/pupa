@@ -492,7 +492,7 @@ const launch = async (live: boolean) => {
 				say(`run       ${runId}`);
 				say(`mode      ${mode}`);
 				say(`url       ${url}`);
-				say(`admin     ${admin.email}, password ${admin.password}`);
+				say(`operator  ${admin.email}, password ${admin.password}`);
 				say(`signed in ${rel(signInFile(runId))}`);
 				say(`artifacts ${rel(artifactsOf(runId))}`);
 				return;
@@ -1238,11 +1238,11 @@ const stop = async (instance: Instance) => {
 
 const usage = `pupa-verify <command>
 
-  launch [--live]                build, start an isolated instance on 127.0.0.1, create its administrator
+  launch [--live]                build, start an isolated instance on 127.0.0.1, sign up Operator
   doctor [--run id] [--json]     read-only. Is this instance worth driving?
-  rooms [--run id] [--json]      list the route and title of each delivery the administrator is in
+  rooms [--run id] [--json]      list the route and title of each delivery Operator is in
   snapshot <route> [--run id]    print the ARIA tree of a route and save a screenshot
-  drive <spec…> [--run id]       run Playwright specs against the instance, signed in as the administrator
+  drive <spec…> [--run id]       run Playwright specs against the instance, signed in as Operator
   timeline <dlv_id> [--run id]   print and save a delivery's events so far. The saved file is JSON lines
   machine [--dir d] [--mount name=dir] [--ready p] [--run id]
                                  read a machine token on stdin, start the machine program, wait until it connects
@@ -1251,7 +1251,7 @@ const usage = `pupa-verify <command>
 
 stop --dry-run prints one JSON object and deletes nothing. When it cannot pick one instance, that object has ok false. Evidence under .verify/<run>/artifacts stays either way.
 doctor --json and rooms --json print one JSON object. Other commands print prose.
-launch creates a database and an administrator. It has no --dry-run, because skipping the build would not be the launch you run.
+launch creates a database and signs up Operator. It has no --dry-run, because skipping the build would not be the launch you run.
 Pass --help to print this text and do nothing else.`;
 
 const positionalCounts = {
@@ -1322,7 +1322,7 @@ const main = async () => {
 	}
 	if (values["dry-run"] && command !== "stop") {
 		throw new Refusal(
-			`\`${command}\` has no --dry-run.\n\`stop --dry-run\` prints one JSON object and deletes nothing.\n\`launch\` creates a database and an administrator. A plan that skips the build would not be that launch.\n\n${usage}`,
+			`\`${command}\` has no --dry-run.\n\`stop --dry-run\` prints one JSON object and deletes nothing.\n\`launch\` creates a database and signs up Operator. A plan that skips the build would not be that launch.\n\n${usage}`,
 		);
 	}
 	if (values.json && command !== "doctor" && command !== "rooms") {
