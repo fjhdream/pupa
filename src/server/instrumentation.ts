@@ -2,7 +2,12 @@ import { register } from "node:module";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { registerOtelContextReader } from "../runtime/diagnostics/index.ts";
-import { readActiveOtelContext } from "./telemetry.ts";
+import {
+	readActiveOtelContext,
+	sanitizedIncomingHttpSpanAttributes,
+	sanitizedOutgoingHttpSpanAttributes,
+	sanitizedUndiciSpanAttributes,
+} from "./telemetry.ts";
 
 export function isTelemetryEnabled(
 	env: NodeJS.ProcessEnv = process.env,
@@ -34,6 +39,13 @@ function startTelemetry(): void {
 				"@opentelemetry/instrumentation-http": {
 					ignoreIncomingRequestHook: (req) =>
 						req.url === "/healthz" || req.url?.startsWith("/healthz?") === true,
+					startIncomingSpanHook: (req) =>
+						sanitizedIncomingHttpSpanAttributes(req),
+					startOutgoingSpanHook: (req) =>
+						sanitizedOutgoingHttpSpanAttributes(req),
+				},
+				"@opentelemetry/instrumentation-undici": {
+					startSpanHook: (req) => sanitizedUndiciSpanAttributes(req),
 				},
 			}),
 		],
