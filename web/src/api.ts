@@ -510,7 +510,7 @@ const uploadImage = async (
 		if (!signal?.aborted && /^https?:\/\//i.test(created.value.upload.url)) {
 			if (epoch === getDiagnosticAccountEpoch()) {
 				webDiagnostics.recordEvent({
-					level: "warn",
+					level: "info",
 					domain: "images",
 					event: "upload.direct_put_fallback",
 					traceId: claimTraceId,

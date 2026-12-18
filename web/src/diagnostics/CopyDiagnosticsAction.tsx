@@ -39,9 +39,11 @@ export const CopyDiagnosticsAction = ({
 	showDot = false,
 	className,
 }: CopyDiagnosticsActionProps) => {
-	const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+	const [state, setState] = useState<"idle" | "copying" | "copied" | "manual">(
+		"idle",
+	);
 	useEffect(() => {
-		if (state === "idle") return;
+		if (state !== "copied" && state !== "manual") return;
 		const timer = setTimeout(() => setState("idle"), 2000);
 		return () => clearTimeout(timer);
 	}, [state]);
@@ -51,9 +53,15 @@ export const CopyDiagnosticsAction = ({
 		(clientError != null
 			? buildHttpFault(clientError, { primarySlice, uiMessageShown })
 			: undefined);
+	const actionableFault =
+		resolvedFault !== undefined &&
+		shouldShowCopyDiagnostics(resolvedFault, variant)
+			? resolvedFault
+			: undefined;
 	if (
-		variant !== "menu" &&
-		(!resolvedFault || !shouldShowCopyDiagnostics(resolvedFault, variant))
+		variant === "menu"
+			? !showDot && state === "idle" && !actionableFault
+			: !actionableFault
 	) {
 		return null;
 	}
@@ -69,8 +77,10 @@ export const CopyDiagnosticsAction = ({
 						: t("复制诊断", "Copy diagnostics")));
 
 	const onClick = async (e: MouseEvent<HTMLButtonElement>) => {
-		const r = resolvedFault
-			? { fault: resolvedFault }
+		if (state === "copying") return;
+		const anchorElement = e.currentTarget;
+		const r = actionableFault
+			? { fault: actionableFault }
 			: buildManualDiagnosticFault();
 		const merged =
 			clientError != null || causal || r.causal
@@ -82,13 +92,18 @@ export const CopyDiagnosticsAction = ({
 						...causal,
 					}
 				: undefined;
-		const res = await copyDiagnostics(r.fault, {
-			causal: merged,
-			anchorElement: e.currentTarget,
-		});
-		setState(
-			res.ok ? "copied" : res.fallbackText !== undefined ? "manual" : "idle",
-		);
+		setState("copying");
+		try {
+			const res = await copyDiagnostics(r.fault, {
+				causal: merged,
+				anchorElement,
+			});
+			setState(
+				res.ok ? "copied" : res.fallbackText !== undefined ? "manual" : "idle",
+			);
+		} catch {
+			setState("idle");
+		}
 	};
 
 	const base =
@@ -103,6 +118,7 @@ export const CopyDiagnosticsAction = ({
 			data-diag-copy={variant}
 			data-state={state}
 			data-silent-alert={showDot ? "true" : undefined}
+			aria-busy={state === "copying" || undefined}
 			onClick={(e) => void onClick(e)}
 		>
 			{state === "copied" ? <CheckIcon /> : <CopyIcon />}
