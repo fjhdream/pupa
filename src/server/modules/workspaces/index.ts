@@ -1,6 +1,9 @@
-export { workspaceRoutes } from "./routes/workspaces.ts";
 export {
 	artifactRowToJobInput,
+	resolveJobArtifactsWithUrls,
+} from "./routes/direct-transfer.ts";
+export { workspaceRoutes } from "./routes/workspaces.ts";
+export {
 	ensureWorkspaceRecord,
 	publishOutboxAndPushServerWorkspace,
 	pullServerWorkspace,

@@ -62,6 +62,7 @@ import {
 	AcceptanceStrategy,
 	AddAgentWorkspace,
 	ArtifactName,
+	artifactLimits,
 	MachineMount,
 	MessageSyncOverride,
 	NonFileArtifactSource,
@@ -452,6 +453,42 @@ export const CreatedImageUpload = z.object({
 });
 export type CreatedImageUpload = z.infer<typeof CreatedImageUpload>;
 
+export const CreateArtifactUploadRequest = z.object({
+	name: noNul(z.string().trim().min(1).max(artifactLimits.maxNameChars)),
+	mediaType: z
+		.string()
+		.trim()
+		.min(1)
+		.max(160)
+		.default("application/octet-stream"),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	summary: noNul(z.string().trim().max(400)).optional(),
+});
+export type CreateArtifactUploadRequest = z.infer<
+	typeof CreateArtifactUploadRequest
+>;
+
+export const CreatedArtifactUpload = z.object({
+	artifactId: ArtifactId,
+	upload: DirectUploadTarget.nullable(),
+});
+export type CreatedArtifactUpload = z.infer<typeof CreatedArtifactUpload>;
+
+export const CompleteArtifactUploadRequest = z.object({
+	name: noNul(z.string().trim().min(1).max(artifactLimits.maxNameChars)),
+	mediaType: z
+		.string()
+		.trim()
+		.min(1)
+		.max(160)
+		.default("application/octet-stream"),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	summary: noNul(z.string().trim().max(400)).optional(),
+});
+export type CompleteArtifactUploadRequest = z.infer<
+	typeof CompleteArtifactUploadRequest
+>;
+
 const contextBaseText = z.string().max(contextLimits.text);
 const contextBaseList = z
 	.array(z.string().max(contextLimits.text))
@@ -783,6 +820,22 @@ export const webApi = {
 		params: inDelivery,
 		reply: UploadedArtifact,
 	}),
+	createArtifactUpload: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/artifacts/uploads",
+		access: "session",
+		params: inDelivery,
+		body: CreateArtifactUploadRequest,
+		reply: CreatedArtifactUpload,
+	}),
+	completeArtifactUpload: route({
+		method: "POST",
+		pattern: "/api/deliveries/:id/artifacts/:artifactId/complete",
+		access: "session",
+		params: z.object({ id: DeliveryId, artifactId: ArtifactId }),
+		body: CompleteArtifactUploadRequest,
+		reply: UploadedArtifact,
+	}),
 	downloadArtifact: route({
 		method: "GET",
 		pattern: "/api/deliveries/:id/artifacts/:artifactId",
@@ -1032,6 +1085,10 @@ export const paths = {
 	promoteImage: (id: DeliveryId, imageId: ImageId) =>
 		pathOf(webApi.promoteImage, { id, imageId }),
 	uploadArtifact: (id: DeliveryId) => pathOf(webApi.uploadArtifact, { id }),
+	createArtifactUpload: (id: DeliveryId) =>
+		pathOf(webApi.createArtifactUpload, { id }),
+	completeArtifactUpload: (id: DeliveryId, artifactId: ArtifactId) =>
+		pathOf(webApi.completeArtifactUpload, { id, artifactId }),
 	downloadArtifact: (id: DeliveryId, artifactId: ArtifactId) =>
 		pathOf(webApi.downloadArtifact, { id, artifactId }),
 	acceptArtifact: (id: DeliveryId, artifactId: ArtifactId) =>

@@ -357,18 +357,20 @@ export const createPostgresEventStream = async ({
 	store,
 	log,
 	nodeId = `node_${randomBytes(6).toString("hex")}`,
+	publisherPoolMax = 4,
 }: {
 	databaseUrl: string;
 	store: Store;
 	log: Logger;
 	nodeId?: string;
+	publisherPoolMax?: number;
 }): Promise<EventStream> => {
 	const hub = createDeliveryHub(store);
 	const control = createControlHub();
 	const { default: postgres } = await import("pg");
 	const publisher = new postgres.Pool({
 		connectionString: databaseUrl,
-		max: 4,
+		max: Math.max(1, publisherPoolMax),
 		application_name: "pupa-stream-pub",
 	});
 	publisher.on("error", () => undefined);

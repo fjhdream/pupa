@@ -28,6 +28,11 @@ export interface ServerMode {
 	s3?: S3ObjectStoreOptions;
 	orgSignup?: boolean;
 	serverAgents?: boolean;
+	pgPoolMax?: number;
+	pgStreamPoolMax?: number;
+	reconcileIntervalMs?: number;
+	shutdownDrainMs?: number;
+	signupRateLimitPerHour?: number;
 	tailscale?: TailscaleOverlayConfig;
 	exposure?: ServerExposure;
 }

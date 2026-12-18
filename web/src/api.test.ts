@@ -29,7 +29,9 @@ test("api.uploadImage executes the three-step claim-check flow against direct ob
 
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
-		for await (const chunk of req) chunks.push(chunk as Buffer);
+		for await (const chunk of req) {
+			chunks.push(chunk as Buffer);
+		}
 		const body = Buffer.concat(chunks);
 		const path = req.url ?? "";
 
@@ -119,7 +121,9 @@ test("api.uploadImage falls back to same-origin upload when cross-origin direct 
 
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
-		for await (const chunk of req) chunks.push(chunk as Buffer);
+		for await (const chunk of req) {
+			chunks.push(chunk as Buffer);
+		}
 		const body = Buffer.concat(chunks);
 		const path = req.url ?? "";
 
@@ -220,7 +224,9 @@ test("artifact and workspace client methods match the v2 web contract", async (t
 
 	const server = createServer(async (req, res) => {
 		const chunks: Buffer[] = [];
-		for await (const chunk of req) chunks.push(chunk as Buffer);
+		for await (const chunk of req) {
+			chunks.push(chunk as Buffer);
+		}
 		const body = Buffer.concat(chunks);
 		const path = req.url ?? "";
 

@@ -68,6 +68,8 @@ export type TransferTicket =
 export type ObjectStore = {
 	readonly kind: "s3" | "directory";
 	stagingKey(deliveryId: DeliveryId, imageId: ImageId): string;
+	stagingArtifactKey(deliveryId: DeliveryId, artifactId: ArtifactId): string;
+	stagingWorkspaceBlobKey(workspaceId: WorkspaceId, sha256: Sha256): string;
 	committedKey(deliveryId: DeliveryId, imageId: ImageId): string;
 	assetBlobKey(deliveryId: DeliveryId, sha256: Sha256): string;
 	artifactKey(deliveryId: DeliveryId, artifactId: ArtifactId): string;
@@ -78,6 +80,12 @@ export type ObjectStore = {
 		bytes: number;
 		expiresInSeconds?: number;
 	}): Promise<PresignedUpload>;
+	presignObjectUpload(input: {
+		objectKey: string;
+		mediaType: string;
+		bytes: number;
+		expiresInSeconds?: number;
+	}): Promise<PresignedUpload | undefined>;
 	presignDownload(input: {
 		objectKey: string;
 		image: MessageImage;
@@ -85,6 +93,12 @@ export type ObjectStore = {
 		directUrl?: boolean;
 		expiresInSeconds?: number;
 	}): Promise<DownloadResolution | undefined>;
+	presignObjectDownload(input: {
+		objectKey: string;
+		contentType?: string;
+		contentDisposition?: string;
+		expiresInSeconds?: number;
+	}): Promise<string | undefined>;
 	putObject(
 		objectKey: string,
 		bytes: Uint8Array,
@@ -296,12 +310,18 @@ export const createDirectoryObjectStore = ({
 	return {
 		kind: "directory",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
+		stagingArtifactKey: (deliveryId, artifactId) =>
+			`staging/${deliveryId}/${artifactId}`,
+		stagingWorkspaceBlobKey: (workspaceId, sha256) =>
+			`staging/${workspaceId}/${sha256}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
 		assetBlobKey: (deliveryId, sha256) => `assets/${deliveryId}/${sha256}`,
 		artifactKey: (deliveryId, artifactId) =>
 			`artifacts/${deliveryId}/${artifactId}`,
 		workspaceBlobKey: (workspaceId, sha256) =>
 			`workspaces/${workspaceId}/blobs/${sha256}`,
+		presignObjectUpload: async () => undefined,
+		presignObjectDownload: async () => undefined,
 		presignUpload: async ({
 			objectKey,
 			mediaType,
@@ -676,12 +696,64 @@ export const createS3ObjectStore = async ({
 	return {
 		kind: "s3",
 		stagingKey: (deliveryId, imageId) => `staging/${deliveryId}/${imageId}`,
+		stagingArtifactKey: (deliveryId, artifactId) =>
+			`staging/${deliveryId}/${artifactId}`,
+		stagingWorkspaceBlobKey: (workspaceId, sha256) =>
+			`staging/${workspaceId}/${sha256}`,
 		committedKey: (deliveryId, imageId) => `committed/${deliveryId}/${imageId}`,
 		assetBlobKey: (deliveryId, sha256) => `assets/${deliveryId}/${sha256}`,
 		artifactKey: (deliveryId, artifactId) =>
 			`artifacts/${deliveryId}/${artifactId}`,
 		workspaceBlobKey: (workspaceId, sha256) =>
 			`workspaces/${workspaceId}/blobs/${sha256}`,
+		presignObjectUpload: async ({
+			objectKey,
+			mediaType,
+			expiresInSeconds = 900,
+		}) => ({
+			method: "PUT",
+			url: presignS3Url({
+				method: "PUT",
+				endpoint: publicEndpoint,
+				bucket,
+				objectKey,
+				region,
+				accessKeyId,
+				secretAccessKey,
+				date: now(),
+				expiresInSeconds,
+				signedHeaders: { "content-type": mediaType },
+			}),
+			headers: { "content-type": mediaType },
+		}),
+		presignObjectDownload: async ({
+			objectKey,
+			contentType,
+			contentDisposition,
+			expiresInSeconds = 900,
+		}) =>
+			presignS3Url({
+				method: "GET",
+				endpoint: publicEndpoint,
+				bucket,
+				objectKey,
+				region,
+				accessKeyId,
+				secretAccessKey,
+				date: now(),
+				expiresInSeconds,
+				extraQuery: [
+					["response-cache-control", "private"],
+					...(contentDisposition === undefined
+						? []
+						: ([
+								["response-content-disposition", contentDisposition],
+							] as const)),
+					...(contentType === undefined
+						? []
+						: ([["response-content-type", contentType]] as const)),
+				],
+			}),
 		presignUpload: async ({
 			objectKey,
 			mediaType,

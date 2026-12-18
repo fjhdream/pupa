@@ -20,6 +20,13 @@ import {
 	type UploadedWorkspaceBlob,
 } from "../../../../../packages/contract/src/machine-api.ts";
 import {
+	compareVersions,
+	contractHeader,
+	contractQuery,
+	version,
+	versionOf,
+} from "../../../../../packages/contract/src/version.ts";
+import {
 	AcceptArtifactRequest,
 	type AcceptedArtifactResponse,
 	RequestWorkspaceSyncRequest,
@@ -73,7 +80,6 @@ import {
 	type WorkspaceRecord,
 } from "../rows.ts";
 import {
-	artifactRowToJobInput,
 	publishOutboxAndPushServerWorkspace,
 	publishRoomArtifact,
 	pullServerWorkspace,
@@ -88,6 +94,11 @@ import {
 	type WorkspaceSyncFailureRecord,
 	workspaceUpdatedEvent,
 } from "../sync-errors.ts";
+import {
+	mountDirectTransferRoutes,
+	presignManifestBlobUrls,
+	resolveJobArtifactsWithUrls,
+} from "./direct-transfer.ts";
 import { mountEditionRoutes } from "./editions.ts";
 
 const mediaTypeFromHeader = (header: string | undefined): string => {
@@ -166,14 +177,29 @@ export const workspaceRoutes = (
 		});
 	};
 
-	const downloadArtifact = async (c: Context, deliveryId: DeliveryId) => {
+	const artifactRedirectAt = version("4.2.0");
+
+	const downloadArtifact = async (
+		c: Context,
+		deliveryId: DeliveryId,
+		allowRedirect = false,
+	) => {
 		const artifactId = ArtifactId.safeParse(c.req.param("artifactId"));
 		if (!artifactId.success) return notFound(c);
 		const row = await store.roomArtifact(deliveryId, artifactId.data);
 		if (row === undefined || !isFileRoomArtifactRow(row)) return notFound(c);
+		const disposition = contentDispositionAttachment(row.name);
+		if (allowRedirect) {
+			const url = await objectStore.presignObjectDownload({
+				objectKey: row.objectKey,
+				contentType: row.mediaType,
+				contentDisposition: disposition,
+			});
+			if (url !== undefined) return c.redirect(url, 307);
+		}
 		return downloadObject(c, row.objectKey, {
 			"content-type": row.mediaType,
-			"content-disposition": contentDispositionAttachment(row.name),
+			"content-disposition": disposition,
 		});
 	};
 
@@ -248,7 +274,12 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		webApi.downloadArtifact,
-		readSeated((c, { delivery }) => downloadArtifact(c, delivery.id)),
+		readSeated((c, { delivery }) => {
+			const sent = c.req.header(contractHeader) ?? c.req.query(contractQuery);
+			const allowRedirect =
+				compareVersions(versionOf(sent), artifactRedirectAt) >= 0;
+			return downloadArtifact(c, delivery.id, allowRedirect);
+		}),
 	);
 
 	mountPromoteImageRoute(app, { store, objectStore, dataDir, seated });
@@ -623,14 +654,19 @@ export const workspaceRoutes = (
 	mount(
 		app,
 		machineApi.workspaceManifest,
-		ownedWorkspace(async (c, _machine, workspace) =>
-			c.json({
+		ownedWorkspace(async (c, _machine, workspace) => {
+			const blobDownloadUrls = await presignManifestBlobUrls(
+				objectStore,
+				workspace,
+			);
+			return c.json({
 				workspaceId: workspace.id,
 				revision: workspace.remoteRevision,
 				files: [...workspace.manifest],
 				updatedAt: workspace.updatedAt,
-			} satisfies WorkspaceManifest),
-		),
+				...(blobDownloadUrls === undefined ? {} : { blobDownloadUrls }),
+			} satisfies WorkspaceManifest);
+		}),
 	);
 
 	const parseRunFenceHeaders = (
@@ -859,12 +895,12 @@ export const workspaceRoutes = (
 					if (row !== undefined && isFileRoomArtifactRow(row)) rows.push(row);
 				}
 				return c.json({
-					artifacts: rows.map(artifactRowToJobInput),
+					artifacts: await resolveJobArtifactsWithUrls(objectStore, rows),
 				} satisfies JobArtifactList);
 			}
 			const rows = await store.latestRoomArtifacts(workspace.deliveryId);
 			return c.json({
-				artifacts: rows.map(artifactRowToJobInput),
+				artifacts: await resolveJobArtifactsWithUrls(objectStore, rows),
 			} satisfies JobArtifactList);
 		}),
 	);
@@ -944,6 +980,17 @@ export const workspaceRoutes = (
 			}
 		}),
 	);
+
+	mountDirectTransferRoutes(app, {
+		store,
+		rooms,
+		objectStore,
+		seated,
+		ownedWorkspace,
+		parseRunFenceHeaders,
+		assertMachineRunActive,
+		syncErrors,
+	});
 
 	mount(
 		app,

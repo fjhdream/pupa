@@ -46,6 +46,10 @@ import type {
 import type { TailscaleMachineBinding } from "../runtime/tailscale/index.ts";
 import type { MachineTailscaleStore } from "./machine-tailscale.ts";
 import { machineTailscaleStoreOver } from "./machine-tailscale-store.ts";
+import {
+	type MaintenanceStore,
+	maintenanceStoreOver,
+} from "./maintenance-store.ts";
 import type { Account } from "./modules/accounts/rows.ts";
 import { accountsStoreOver } from "./modules/accounts/store.ts";
 import type {
@@ -237,460 +241,464 @@ type Session = {
 
 export type Lane = DeliveryId | "accounts" | "outbox" | "runs" | "machines";
 
-export type Store = MachineTailscaleStore & {
-	transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
-	backfillReadModels(): Promise<void>;
-	insertUser(account: Account, createdAt: string): Promise<void>;
-	insertUserIfAbsent(
-		account: Account,
-		createdAt: string,
-		membership?: { orgId: OrgId; role: OrgRole },
-	): Promise<boolean>;
-	accountByEmail(email: Email): Promise<Account | undefined>;
-	accountById(id: UserId): Promise<Account | undefined>;
-	users(): Promise<User[]>;
-	setPasswordHash(id: UserId, passwordHash: string): Promise<void>;
-	replacePasswordHash(
-		id: UserId,
-		verified: string,
-		next: string,
-	): Promise<boolean>;
-	insertSession(session: Session): Promise<void>;
-	userBySession(tokenHash: string, now: string): Promise<User | undefined>;
-	deleteSession(tokenHash: string): Promise<void>;
-	deleteSessionsOf(userId: UserId, keep: string | null): Promise<string[]>;
-	insertDelivery(delivery: DeliveryRecord): Promise<void>;
-	delivery(id: DeliveryId): Promise<DeliveryRecord | undefined>;
-	deliveries(): Promise<DeliveryRecord[]>;
-	deliveriesForUser(userId: UserId): Promise<DeliveryRecord[]>;
-	deliveriesInOrgFor(orgId: OrgId, userId: UserId): Promise<DeliveryRecord[]>;
-	deliveriesInOrg(orgId: OrgId): Promise<DeliveryRecord[]>;
-	deliveriesWithUnfinishedRuns(): Promise<DeliveryId[]>;
-	roomSeat(
-		deliveryId: DeliveryId,
-		userId: UserId,
-	): Promise<
-		| { delivery: DeliveryRecord; member: HumanMember }
-		| "not_member"
-		| "not_found"
-	>;
-	roomMembers(deliveryId: DeliveryId): Promise<Member[]>;
-	hasImageRef(deliveryId: DeliveryId, imageId: ImageId): Promise<boolean>;
-	insertImageClaim(claim: ImageClaimInsert): Promise<void>;
-	claimPendingImageCompletion(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		expectedObjectKey: string,
-		completingObjectKey: string,
-		nowMs?: number,
-	): Promise<boolean>;
-	releasePendingImageCompletion(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		completingObjectKey: string,
-		restoredObjectKey: string,
-	): Promise<boolean>;
-	deletePendingImageClaim(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-	): Promise<boolean>;
-	markImageClaimStaged(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		objectKey?: string,
-		expectedPendingKey?: string,
-		sha256?: Sha256,
-	): Promise<ImageClaimRecord | undefined>;
-	imageClaim(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-	): Promise<ImageClaimRecord | undefined>;
-	bindImageClaimToMessage(input: {
-		deliveryId: DeliveryId;
-		imageId: ImageId;
-		messageId: MessageId;
-		nowIso: string;
-	}): Promise<ImageClaimRecord | undefined>;
-	deleteUnboundImageClaim(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-	): Promise<
-		| { kind: "deleted"; objectKey: string }
-		| { kind: "bound" }
-		| { kind: "missing" }
-	>;
-	expiredImageClaims(
-		nowIso: string,
-		limit: number,
-	): Promise<ImageClaimRecord[]>;
-	unpromotedCommittedImageClaims(limit: number): Promise<ImageClaimRecord[]>;
-	updateImageClaimObjectKey(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		objectKey: string,
-	): Promise<boolean>;
-	updateImageClaimContent(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		objectKey: string,
-		sha256: Sha256,
-	): Promise<boolean>;
-	deleteExpiredImageClaim(
-		deliveryId: DeliveryId,
-		imageId: ImageId,
-		nowIso: string,
-	): Promise<string | undefined>;
-	jobImageAccess(
-		runId: RunId,
-		imageId: ImageId,
-		machineId: MachineId,
-	): Promise<
-		| {
-				deliveryId: DeliveryId;
-				image: MessageImage;
-				objectKey: string | undefined;
-				sha256?: Sha256;
-		  }
-		| undefined
-	>;
-	acquireRoomLease(
-		deliveryId: DeliveryId,
-		holderId: string,
-		nowIso: string,
-		expiresAtIso: string,
-	): Promise<RoomLease | undefined>;
-	renewRoomLease(
-		deliveryId: DeliveryId,
-		holderId: string,
-		epoch: number,
-		expiresAtIso: string,
-	): Promise<boolean>;
-	parkRoomLease(
-		deliveryId: DeliveryId,
-		holderId: string,
-		epoch: number,
-	): Promise<void>;
-	releaseRoomLease(
-		deliveryId: DeliveryId,
-		holderId: string,
-		epoch: number,
-	): Promise<void>;
-	roomLease(deliveryId: DeliveryId): Promise<RoomLease | undefined>;
-	roomSnapshot(
-		deliveryId: DeliveryId,
-	): Promise<{ seq: number; state: RoomState } | undefined>;
-	saveRoomSnapshot(
-		deliveryId: DeliveryId,
-		seq: number,
-		state: RoomState,
-		updatedAt: string,
-	): Promise<void>;
-	appendRoomEvents(input: {
-		deliveryId: DeliveryId;
-		holderId: string;
-		epoch: number;
-		events: readonly TimelineEvent[];
-		outboxItems?: readonly OutboxInsert[];
-		snapshot?: { seq: number; state: RoomState; updatedAt: string };
-	}): Promise<void>;
-	insertEvents(events: readonly TimelineEvent[]): Promise<void>;
-	eventsAfter: EventsAfter;
-	latestEventSeq(deliveryId: DeliveryId): Promise<number>;
-	claimOutbox(
-		holderId: string,
-		nowIso: string,
-		claimUntilIso: string,
-		limit: number,
-	): Promise<OutboxRecord[]>;
-	pendingOutboxRunIds(): Promise<RunId[]>;
-	completeOutbox(id: string, processedAtIso: string): Promise<void>;
-	insertDurableRun(run: DurableRunInsert): Promise<boolean>;
-	tombstoneDurableRunCancel(
-		run: DurableRunInsert,
-		updatedAt: string,
-	): Promise<void>;
-	durableRun(runId: RunId): Promise<DurableRunRecord | undefined>;
-	durableRunsOfMachine(machineId: MachineId): Promise<DurableRunRecord[]>;
-	unfinishedDurableRuns(): Promise<DurableRunRecord[]>;
-	claimServerRun(
-		workerId: string,
-		nowIso: string,
-		leaseExpiresAtIso: string,
-	): Promise<DurableRunRecord | undefined>;
-	peekClaimableMachineRuns(input: {
-		machineId: MachineId;
-		readyRunners: readonly RunnerKind[];
-		limit: number;
-		nowIso: string;
-	}): Promise<DurableRunRecord[]>;
-	claimMachineRuns(input: {
-		machineId: MachineId;
-		connectionId: string;
-		readyRunners: readonly RunnerKind[];
-		limit: number;
-		onlyRunId?: RunId;
-		nowIso: string;
-		leaseExpiresAtIso: string;
-	}): Promise<DurableRunRecord[]>;
-	updateDurableRunStart(input: {
-		runId: RunId;
-		epoch: number;
-		connectionId?: string;
-		startedAt: string;
-		seenContext: SharedContext;
-		overwriteSeenContext?: boolean;
-		preserveGrace?: boolean;
-		job?: MachineJob;
-		updatedAt: string;
-	}): Promise<boolean>;
-	markMachineRunsDispatched(input: {
-		runs: readonly { runId: RunId; epoch: number; restarting?: boolean }[];
-		connectionId: string;
-		dispatchedAt: string;
-		leaseExpiresAt: string;
-	}): Promise<Set<RunId>>;
-	renewDurableRunLease(
-		input: RenewDurableRunLeaseInput,
-	): Promise<DurableRunRecord | undefined>;
-	releaseDroppedMachineRun(input: {
-		runId: RunId;
-		epoch: number;
-		connectionId: string;
-		updatedAt: string;
-	}): Promise<boolean>;
-	requestDurableRunCancel(
-		runId: RunId,
-		updatedAt: string,
-	): Promise<DurableRunRecord | undefined>;
-	recordDurableRunSteps(input: {
-		runId: RunId;
-		epoch?: number;
-		batch?: number;
-		count: number;
-		maxSteps: number;
-		updatedAt: string;
-	}): Promise<
-		| { kind: "ok"; acceptCount: number; addCutNote: boolean }
-		| { kind: "duplicate_batch" }
-		| { kind: "fenced" }
-	>;
-	settleDurableRun(input: {
-		runId: RunId;
-		epoch?: number;
-		ifExpired?: DurableRunExpiryGuard;
-		requireUncancelled?: boolean;
-		requireNotReranPending?: boolean;
-		updatedAt: string;
-	}): Promise<DurableRunRecord | "fenced">;
-	expiredLeasedRuns(nowIso: string, limit: number): Promise<DurableRunRecord[]>;
-	expiredWaitingRuns(
-		nowIso: string,
-		limit: number,
-	): Promise<DurableRunRecord[]>;
-	messageByClientId(key: ClientMessageKey): Promise<MessageId | undefined>;
-	claimClientMessageId(
-		key: ClientMessageKey,
-		messageId: MessageId,
-	): Promise<MessageId>;
-	insertInvite(invite: InviteInsert): Promise<void>;
-	invite(tokenHash: string): Promise<Invite | undefined>;
-	inviterOf(tokenHash: string): Promise<Account | undefined>;
-	acceptInvite(tokenHash: string, at: string): Promise<boolean>;
-	closeInvitesNotAllowedBy(
-		deliveryId: DeliveryId,
-		rule: StoredRule,
-		at: string,
-	): Promise<void>;
-	orgsOf(userId: UserId): Promise<OrgMembership[]>;
-	orgStanding(orgId: OrgId, userId: UserId): Promise<OrgStanding | undefined>;
-	createOrg(org: OrgRecord, ownerId: UserId): Promise<void>;
-	addOrgMember(
-		orgId: OrgId,
-		userId: UserId,
-		role: OrgRole,
-		at: string,
-	): Promise<boolean>;
-	orgMembers(orgId: OrgId): Promise<OrgMemberRecord[]>;
-	insertOrgInvite(invite: OrgInviteInsert): Promise<void>;
-	orgInvite(tokenHash: string): Promise<OrgInvite | undefined>;
-	acceptOrgInvite(tokenHash: string, at: string): Promise<boolean>;
-	insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
-	touchMachine(id: MachineId, at: string): Promise<void>;
-	machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
-	machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
-	machineStatesOf(ownerId: UserId): Promise<MachineStateRecord[]>;
-	machine(id: MachineId): Promise<MachineRecord | undefined>;
-	machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
-	machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
-	revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
-	connectMachineSession(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		contractVersion: string;
-		at: string;
-	}): Promise<{ previousConnectionId: MachineConnectionId | null }>;
-	disconnectMachineSession(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		at: string;
-		graceMs: number;
-		anchorAtDisconnect?: boolean;
-	}): Promise<{ graceUntil: string } | undefined>;
-	recordMachinePrograms(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		programs: MachineProgramsReport["programs"];
-		at: string;
-	}): Promise<boolean>;
-	heartbeatMachine(input: {
-		id: MachineId;
-		connectionId: MachineConnectionId;
-		register?: boolean;
-		contractVersion?: string;
-		programs?: MachineProgramsReport["programs"];
-		mounts?: readonly MachineMount[];
-		at: string;
-	}): Promise<{
-		replaced: boolean;
-		expired?: boolean;
-		previousConnectionId: MachineConnectionId | null;
-		hurry: boolean;
-	} | null>;
-	requestMachineReconnect(id: MachineId): Promise<void>;
-	takeMachineReconnect(id: MachineId): Promise<boolean>;
-	noteMachineGrace(
-		id: MachineId,
-		graceUntil: string,
-		nowIso: string,
-	): Promise<void>;
-	clearMachineGrace(id: MachineId, connectionId?: string): Promise<void>;
-	insertWorkspace(
-		record: Omit<
-			WorkspaceRecord,
-			"remoteRevision" | "manifest" | "lastSyncedAt"
-		> & {
-			remoteRevision?: number;
-			manifest?: readonly WorkspaceFileEntry[];
-			lastSyncedAt?: string | null;
-		},
-	): Promise<WorkspaceRecord>;
-	workspace(id: WorkspaceId): Promise<WorkspaceRecord | undefined>;
-	workspaceByMember(
-		deliveryId: DeliveryId,
-		memberId: MemberId,
-	): Promise<WorkspaceRecord | undefined>;
-	workspacesOfDelivery(deliveryId: DeliveryId): Promise<WorkspaceRecord[]>;
-	updateWorkspacePolicy(input: {
-		id: WorkspaceId;
-		syncMode: SyncMode;
-		updatedAt: string;
-	}): Promise<WorkspaceRecord | undefined>;
-	commitWorkspaceManifest(input: {
-		id: WorkspaceId;
-		expectedRevision: number;
-		files: readonly WorkspaceFileEntry[];
-		syncedAt: string;
-	}): Promise<
-		| { ok: true; workspace: WorkspaceRecord }
-		| { ok: false; kind: "not-found" | "conflict"; currentRevision?: number }
-	>;
-	enqueueWorkspaceSync(input: {
-		id: WorkspaceSyncId;
-		workspaceId: WorkspaceId;
-		deliveryId: DeliveryId;
-		machineId: MachineId | null;
-		direction: SyncDirection;
-		requestedBy: MemberId | null;
-		createdAt: string;
-	}): Promise<WorkspaceSyncRecord>;
-	claimPendingWorkspaceSyncs(
-		machineId: MachineId,
-		updatedAt: string,
-		staleBeforeIso?: string,
-	): Promise<WorkspaceSyncRecord[]>;
-	releaseWorkspaceSyncs(
-		machineId: MachineId,
-		syncIds: readonly WorkspaceSyncId[],
-		updatedAt: string,
-	): Promise<number>;
-	requeueRunningWorkspaceSyncs(
-		machineId: MachineId,
-		updatedAt: string,
-	): Promise<number>;
-	workspaceSync(
-		syncId: WorkspaceSyncId,
-	): Promise<WorkspaceSyncRecord | undefined>;
-	enqueueOrClaimServerWorkspaceSync(input: {
-		id: WorkspaceSyncId;
-		workspaceId: WorkspaceId;
-		deliveryId: DeliveryId;
-		direction: SyncDirection;
-		requestedBy: MemberId | null;
-		claimOwner: string;
-		createdAt: string;
-		claimImmediately: boolean;
-	}): Promise<
-		| { kind: "not_found" }
-		| { kind: "claimed"; sync: WorkspaceSyncRecord }
-		| { kind: "queued"; sync: WorkspaceSyncRecord }
-	>;
-	claimPendingServerWorkspaceSyncs(
-		owner: string,
-		updatedAt: string,
-		staleBeforeIso?: string,
-		excludeWorkspaceIds?: readonly WorkspaceId[],
-	): Promise<WorkspaceSyncRecord[]>;
-	renewServerWorkspaceSync(input: {
-		syncId: WorkspaceSyncId;
-		claimOwner: string;
-		claimEpoch: number;
-		updatedAt: string;
-	}): Promise<WorkspaceSyncRecord | undefined>;
-	releaseServerWorkspaceSync(input: {
-		syncId: WorkspaceSyncId;
-		claimOwner: string;
-		claimEpoch: number;
-		updatedAt: string;
-	}): Promise<WorkspaceSyncRecord | undefined>;
-	completeServerWorkspaceSync(input: {
-		syncId: WorkspaceSyncId;
-		claimOwner: string;
-		claimEpoch: number;
-		ok: boolean;
-		error?: string;
-		updatedAt: string;
-	}): Promise<WorkspaceSyncRecord | undefined>;
-	completeWorkspaceSync(input: {
-		syncId: WorkspaceSyncId;
-		machineId: MachineId;
-		ok: boolean;
-		error?: string;
-		updatedAt: string;
-	}): Promise<WorkspaceSyncRecord | undefined>;
-	insertRoomArtifact(input: {
-		id: ArtifactId;
-		deliveryId: DeliveryId;
-		lineageKey: ArtifactName;
-		name: ArtifactName;
-		mediaType: string;
-		bytes: number;
-		sha256: Sha256;
-		objectKey: string;
-		createdBy: MemberId;
-		runId: RunId | null;
-		workspaceId: WorkspaceId | null;
-		summary?: string;
-		createdAt: string;
-	}): Promise<FileRoomArtifactRowRecord>;
-	roomArtifact(
-		deliveryId: DeliveryId,
-		artifactId: ArtifactId,
-	): Promise<RoomArtifactRowRecord | undefined>;
-	latestRoomArtifacts(
-		deliveryId: DeliveryId,
-	): Promise<FileRoomArtifactRowRecord[]>;
-	close(): Promise<void>;
-};
+export type Store = MachineTailscaleStore &
+	MaintenanceStore & {
+		transaction<T>(lane: Lane, work: () => Promise<T>): Promise<T>;
+		backfillReadModels(): Promise<void>;
+		insertUser(account: Account, createdAt: string): Promise<void>;
+		insertUserIfAbsent(
+			account: Account,
+			createdAt: string,
+			membership?: { orgId: OrgId; role: OrgRole },
+		): Promise<boolean>;
+		accountByEmail(email: Email): Promise<Account | undefined>;
+		accountById(id: UserId): Promise<Account | undefined>;
+		users(): Promise<User[]>;
+		setPasswordHash(id: UserId, passwordHash: string): Promise<void>;
+		replacePasswordHash(
+			id: UserId,
+			verified: string,
+			next: string,
+		): Promise<boolean>;
+		insertSession(session: Session): Promise<void>;
+		userBySession(tokenHash: string, now: string): Promise<User | undefined>;
+		deleteSession(tokenHash: string): Promise<void>;
+		deleteSessionsOf(userId: UserId, keep: string | null): Promise<string[]>;
+		insertDelivery(delivery: DeliveryRecord): Promise<void>;
+		delivery(id: DeliveryId): Promise<DeliveryRecord | undefined>;
+		deliveries(): Promise<DeliveryRecord[]>;
+		deliveriesForUser(userId: UserId): Promise<DeliveryRecord[]>;
+		deliveriesInOrgFor(orgId: OrgId, userId: UserId): Promise<DeliveryRecord[]>;
+		deliveriesInOrg(orgId: OrgId): Promise<DeliveryRecord[]>;
+		deliveriesWithUnfinishedRuns(): Promise<DeliveryId[]>;
+		roomSeat(
+			deliveryId: DeliveryId,
+			userId: UserId,
+		): Promise<
+			| { delivery: DeliveryRecord; member: HumanMember }
+			| "not_member"
+			| "not_found"
+		>;
+		roomMembers(deliveryId: DeliveryId): Promise<Member[]>;
+		hasImageRef(deliveryId: DeliveryId, imageId: ImageId): Promise<boolean>;
+		insertImageClaim(claim: ImageClaimInsert): Promise<void>;
+		claimPendingImageCompletion(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			expectedObjectKey: string,
+			completingObjectKey: string,
+			nowMs?: number,
+		): Promise<boolean>;
+		releasePendingImageCompletion(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			completingObjectKey: string,
+			restoredObjectKey: string,
+		): Promise<boolean>;
+		deletePendingImageClaim(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+		): Promise<boolean>;
+		markImageClaimStaged(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			objectKey?: string,
+			expectedPendingKey?: string,
+			sha256?: Sha256,
+		): Promise<ImageClaimRecord | undefined>;
+		imageClaim(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+		): Promise<ImageClaimRecord | undefined>;
+		bindImageClaimToMessage(input: {
+			deliveryId: DeliveryId;
+			imageId: ImageId;
+			messageId: MessageId;
+			nowIso: string;
+		}): Promise<ImageClaimRecord | undefined>;
+		deleteUnboundImageClaim(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+		): Promise<
+			| { kind: "deleted"; objectKey: string }
+			| { kind: "bound" }
+			| { kind: "missing" }
+		>;
+		expiredImageClaims(
+			nowIso: string,
+			limit: number,
+		): Promise<ImageClaimRecord[]>;
+		unpromotedCommittedImageClaims(limit: number): Promise<ImageClaimRecord[]>;
+		updateImageClaimObjectKey(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			objectKey: string,
+		): Promise<boolean>;
+		updateImageClaimContent(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			objectKey: string,
+			sha256: Sha256,
+		): Promise<boolean>;
+		deleteExpiredImageClaim(
+			deliveryId: DeliveryId,
+			imageId: ImageId,
+			nowIso: string,
+		): Promise<string | undefined>;
+		jobImageAccess(
+			runId: RunId,
+			imageId: ImageId,
+			machineId: MachineId,
+		): Promise<
+			| {
+					deliveryId: DeliveryId;
+					image: MessageImage;
+					objectKey: string | undefined;
+					sha256?: Sha256;
+			  }
+			| undefined
+		>;
+		acquireRoomLease(
+			deliveryId: DeliveryId,
+			holderId: string,
+			nowIso: string,
+			expiresAtIso: string,
+		): Promise<RoomLease | undefined>;
+		renewRoomLease(
+			deliveryId: DeliveryId,
+			holderId: string,
+			epoch: number,
+			expiresAtIso: string,
+		): Promise<boolean>;
+		parkRoomLease(
+			deliveryId: DeliveryId,
+			holderId: string,
+			epoch: number,
+		): Promise<void>;
+		releaseRoomLease(
+			deliveryId: DeliveryId,
+			holderId: string,
+			epoch: number,
+		): Promise<void>;
+		roomLease(deliveryId: DeliveryId): Promise<RoomLease | undefined>;
+		roomSnapshot(
+			deliveryId: DeliveryId,
+		): Promise<{ seq: number; state: RoomState } | undefined>;
+		saveRoomSnapshot(
+			deliveryId: DeliveryId,
+			seq: number,
+			state: RoomState,
+			updatedAt: string,
+		): Promise<void>;
+		appendRoomEvents(input: {
+			deliveryId: DeliveryId;
+			holderId: string;
+			epoch: number;
+			events: readonly TimelineEvent[];
+			outboxItems?: readonly OutboxInsert[];
+			snapshot?: { seq: number; state: RoomState; updatedAt: string };
+		}): Promise<void>;
+		insertEvents(events: readonly TimelineEvent[]): Promise<void>;
+		eventsAfter: EventsAfter;
+		latestEventSeq(deliveryId: DeliveryId): Promise<number>;
+		claimOutbox(
+			holderId: string,
+			nowIso: string,
+			claimUntilIso: string,
+			limit: number,
+		): Promise<OutboxRecord[]>;
+		pendingOutboxRunIds(): Promise<RunId[]>;
+		completeOutbox(id: string, processedAtIso: string): Promise<void>;
+		insertDurableRun(run: DurableRunInsert): Promise<boolean>;
+		tombstoneDurableRunCancel(
+			run: DurableRunInsert,
+			updatedAt: string,
+		): Promise<void>;
+		durableRun(runId: RunId): Promise<DurableRunRecord | undefined>;
+		durableRunsOfMachine(machineId: MachineId): Promise<DurableRunRecord[]>;
+		unfinishedDurableRuns(): Promise<DurableRunRecord[]>;
+		claimServerRun(
+			workerId: string,
+			nowIso: string,
+			leaseExpiresAtIso: string,
+		): Promise<DurableRunRecord | undefined>;
+		peekClaimableMachineRuns(input: {
+			machineId: MachineId;
+			readyRunners: readonly RunnerKind[];
+			limit: number;
+			nowIso: string;
+		}): Promise<DurableRunRecord[]>;
+		claimMachineRuns(input: {
+			machineId: MachineId;
+			connectionId: string;
+			readyRunners: readonly RunnerKind[];
+			limit: number;
+			onlyRunId?: RunId;
+			nowIso: string;
+			leaseExpiresAtIso: string;
+		}): Promise<DurableRunRecord[]>;
+		updateDurableRunStart(input: {
+			runId: RunId;
+			epoch: number;
+			connectionId?: string;
+			startedAt: string;
+			seenContext: SharedContext;
+			overwriteSeenContext?: boolean;
+			preserveGrace?: boolean;
+			job?: MachineJob;
+			updatedAt: string;
+		}): Promise<boolean>;
+		markMachineRunsDispatched(input: {
+			runs: readonly { runId: RunId; epoch: number; restarting?: boolean }[];
+			connectionId: string;
+			dispatchedAt: string;
+			leaseExpiresAt: string;
+		}): Promise<Set<RunId>>;
+		renewDurableRunLease(
+			input: RenewDurableRunLeaseInput,
+		): Promise<DurableRunRecord | undefined>;
+		releaseDroppedMachineRun(input: {
+			runId: RunId;
+			epoch: number;
+			connectionId: string;
+			updatedAt: string;
+		}): Promise<boolean>;
+		requestDurableRunCancel(
+			runId: RunId,
+			updatedAt: string,
+		): Promise<DurableRunRecord | undefined>;
+		recordDurableRunSteps(input: {
+			runId: RunId;
+			epoch?: number;
+			batch?: number;
+			count: number;
+			maxSteps: number;
+			updatedAt: string;
+		}): Promise<
+			| { kind: "ok"; acceptCount: number; addCutNote: boolean }
+			| { kind: "duplicate_batch" }
+			| { kind: "fenced" }
+		>;
+		settleDurableRun(input: {
+			runId: RunId;
+			epoch?: number;
+			ifExpired?: DurableRunExpiryGuard;
+			requireUncancelled?: boolean;
+			requireNotReranPending?: boolean;
+			updatedAt: string;
+		}): Promise<DurableRunRecord | "fenced">;
+		expiredLeasedRuns(
+			nowIso: string,
+			limit: number,
+		): Promise<DurableRunRecord[]>;
+		expiredWaitingRuns(
+			nowIso: string,
+			limit: number,
+		): Promise<DurableRunRecord[]>;
+		messageByClientId(key: ClientMessageKey): Promise<MessageId | undefined>;
+		claimClientMessageId(
+			key: ClientMessageKey,
+			messageId: MessageId,
+		): Promise<MessageId>;
+		insertInvite(invite: InviteInsert): Promise<void>;
+		invite(tokenHash: string): Promise<Invite | undefined>;
+		inviterOf(tokenHash: string): Promise<Account | undefined>;
+		acceptInvite(tokenHash: string, at: string): Promise<boolean>;
+		closeInvitesNotAllowedBy(
+			deliveryId: DeliveryId,
+			rule: StoredRule,
+			at: string,
+		): Promise<void>;
+		orgsOf(userId: UserId): Promise<OrgMembership[]>;
+		orgStanding(orgId: OrgId, userId: UserId): Promise<OrgStanding | undefined>;
+		createOrg(org: OrgRecord, ownerId: UserId): Promise<void>;
+		addOrgMember(
+			orgId: OrgId,
+			userId: UserId,
+			role: OrgRole,
+			at: string,
+		): Promise<boolean>;
+		orgMembers(orgId: OrgId): Promise<OrgMemberRecord[]>;
+		insertOrgInvite(invite: OrgInviteInsert): Promise<void>;
+		orgInvite(tokenHash: string): Promise<OrgInvite | undefined>;
+		acceptOrgInvite(tokenHash: string, at: string): Promise<boolean>;
+		insertMachine(machine: MachineRecord, tokenHash: string): Promise<void>;
+		touchMachine(id: MachineId, at: string): Promise<void>;
+		machineLastSeen(): Promise<ReadonlyMap<MachineId, string>>;
+		machinesOf(ownerId: UserId): Promise<MachineRecord[]>;
+		machineStatesOf(ownerId: UserId): Promise<MachineStateRecord[]>;
+		machine(id: MachineId): Promise<MachineRecord | undefined>;
+		machineState(id: MachineId): Promise<MachineStateRecord | undefined>;
+		machineByToken(tokenHash: string): Promise<MachineRecord | undefined>;
+		revokeMachine(id: MachineId, ownerId: UserId, at: string): Promise<boolean>;
+		connectMachineSession(input: {
+			id: MachineId;
+			connectionId: MachineConnectionId;
+			contractVersion: string;
+			at: string;
+		}): Promise<{ previousConnectionId: MachineConnectionId | null }>;
+		disconnectMachineSession(input: {
+			id: MachineId;
+			connectionId: MachineConnectionId;
+			at: string;
+			graceMs: number;
+			anchorAtDisconnect?: boolean;
+		}): Promise<{ graceUntil: string } | undefined>;
+		recordMachinePrograms(input: {
+			id: MachineId;
+			connectionId: MachineConnectionId;
+			programs: MachineProgramsReport["programs"];
+			at: string;
+		}): Promise<boolean>;
+		heartbeatMachine(input: {
+			id: MachineId;
+			connectionId: MachineConnectionId;
+			register?: boolean;
+			contractVersion?: string;
+			programs?: MachineProgramsReport["programs"];
+			mounts?: readonly MachineMount[];
+			at: string;
+		}): Promise<{
+			replaced: boolean;
+			expired?: boolean;
+			previousConnectionId: MachineConnectionId | null;
+			hurry: boolean;
+		} | null>;
+		requestMachineReconnect(id: MachineId): Promise<void>;
+		takeMachineReconnect(id: MachineId): Promise<boolean>;
+		noteMachineGrace(
+			id: MachineId,
+			graceUntil: string,
+			nowIso: string,
+		): Promise<void>;
+		clearMachineGrace(id: MachineId, connectionId?: string): Promise<void>;
+		insertWorkspace(
+			record: Omit<
+				WorkspaceRecord,
+				"remoteRevision" | "manifest" | "lastSyncedAt"
+			> & {
+				remoteRevision?: number;
+				manifest?: readonly WorkspaceFileEntry[];
+				lastSyncedAt?: string | null;
+			},
+		): Promise<WorkspaceRecord>;
+		workspace(id: WorkspaceId): Promise<WorkspaceRecord | undefined>;
+		workspaceByMember(
+			deliveryId: DeliveryId,
+			memberId: MemberId,
+		): Promise<WorkspaceRecord | undefined>;
+		workspacesOfDelivery(deliveryId: DeliveryId): Promise<WorkspaceRecord[]>;
+		updateWorkspacePolicy(input: {
+			id: WorkspaceId;
+			syncMode: SyncMode;
+			updatedAt: string;
+		}): Promise<WorkspaceRecord | undefined>;
+		commitWorkspaceManifest(input: {
+			id: WorkspaceId;
+			expectedRevision: number;
+			files: readonly WorkspaceFileEntry[];
+			syncedAt: string;
+		}): Promise<
+			| { ok: true; workspace: WorkspaceRecord }
+			| { ok: false; kind: "not-found" | "conflict"; currentRevision?: number }
+		>;
+		enqueueWorkspaceSync(input: {
+			id: WorkspaceSyncId;
+			workspaceId: WorkspaceId;
+			deliveryId: DeliveryId;
+			machineId: MachineId | null;
+			direction: SyncDirection;
+			requestedBy: MemberId | null;
+			createdAt: string;
+		}): Promise<WorkspaceSyncRecord>;
+		claimPendingWorkspaceSyncs(
+			machineId: MachineId,
+			updatedAt: string,
+			staleBeforeIso?: string,
+		): Promise<WorkspaceSyncRecord[]>;
+		releaseWorkspaceSyncs(
+			machineId: MachineId,
+			syncIds: readonly WorkspaceSyncId[],
+			updatedAt: string,
+		): Promise<number>;
+		requeueRunningWorkspaceSyncs(
+			machineId: MachineId,
+			updatedAt: string,
+		): Promise<number>;
+		workspaceSync(
+			syncId: WorkspaceSyncId,
+		): Promise<WorkspaceSyncRecord | undefined>;
+		enqueueOrClaimServerWorkspaceSync(input: {
+			id: WorkspaceSyncId;
+			workspaceId: WorkspaceId;
+			deliveryId: DeliveryId;
+			direction: SyncDirection;
+			requestedBy: MemberId | null;
+			claimOwner: string;
+			createdAt: string;
+			claimImmediately: boolean;
+		}): Promise<
+			| { kind: "not_found" }
+			| { kind: "claimed"; sync: WorkspaceSyncRecord }
+			| { kind: "queued"; sync: WorkspaceSyncRecord }
+		>;
+		claimPendingServerWorkspaceSyncs(
+			owner: string,
+			updatedAt: string,
+			staleBeforeIso?: string,
+			excludeWorkspaceIds?: readonly WorkspaceId[],
+		): Promise<WorkspaceSyncRecord[]>;
+		renewServerWorkspaceSync(input: {
+			syncId: WorkspaceSyncId;
+			claimOwner: string;
+			claimEpoch: number;
+			updatedAt: string;
+		}): Promise<WorkspaceSyncRecord | undefined>;
+		releaseServerWorkspaceSync(input: {
+			syncId: WorkspaceSyncId;
+			claimOwner: string;
+			claimEpoch: number;
+			updatedAt: string;
+		}): Promise<WorkspaceSyncRecord | undefined>;
+		completeServerWorkspaceSync(input: {
+			syncId: WorkspaceSyncId;
+			claimOwner: string;
+			claimEpoch: number;
+			ok: boolean;
+			error?: string;
+			updatedAt: string;
+		}): Promise<WorkspaceSyncRecord | undefined>;
+		completeWorkspaceSync(input: {
+			syncId: WorkspaceSyncId;
+			machineId: MachineId;
+			ok: boolean;
+			error?: string;
+			updatedAt: string;
+		}): Promise<WorkspaceSyncRecord | undefined>;
+		insertRoomArtifact(input: {
+			id: ArtifactId;
+			deliveryId: DeliveryId;
+			lineageKey: ArtifactName;
+			name: ArtifactName;
+			mediaType: string;
+			bytes: number;
+			sha256: Sha256;
+			objectKey: string;
+			createdBy: MemberId;
+			runId: RunId | null;
+			workspaceId: WorkspaceId | null;
+			summary?: string;
+			createdAt: string;
+		}): Promise<FileRoomArtifactRowRecord>;
+		roomArtifact(
+			deliveryId: DeliveryId,
+			artifactId: ArtifactId,
+		): Promise<RoomArtifactRowRecord | undefined>;
+		latestRoomArtifacts(
+			deliveryId: DeliveryId,
+		): Promise<FileRoomArtifactRowRecord[]>;
+		close(): Promise<void>;
+	};
 
 export type Sql = {
 	query(
@@ -911,6 +919,7 @@ export const storeOver = (database: Database): Store => {
 		},
 		...runsStoreOver(sql),
 		...machineTailscaleStoreOver(sql),
+		...maintenanceStoreOver(sql),
 		...orgsStoreOver(sql),
 		...workspacesStoreOver(sql, deliveryReviewMarker(sql)),
 		close: async () => {

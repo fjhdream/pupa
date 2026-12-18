@@ -443,3 +443,46 @@ test("enforces Tailnet HTTPS-by-default and Quad100 rejection on PUPA_PUBLIC_URL
 		{ name: "ConfigError" },
 	);
 });
+
+test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit settings", () => {
+	const parsed = loadConfig(
+		{
+			DATABASE_URL: databaseUrl,
+			PUPA_PG_POOL_MAX: "12",
+			PUPA_PG_STREAM_POOL_MAX: "3",
+			PUPA_RECONCILE_INTERVAL_MS: "2500",
+			PUPA_SHUTDOWN_DRAIN_MS: "8000",
+			PUPA_SIGNUP_RATE_LIMIT: "15",
+		},
+		defaults,
+	);
+	assert.equal(parsed.mode.pgPoolMax, 12);
+	assert.equal(parsed.mode.pgStreamPoolMax, 3);
+	assert.equal(parsed.mode.reconcileIntervalMs, 2500);
+	assert.equal(parsed.mode.shutdownDrainMs, 8000);
+	assert.equal(parsed.mode.signupRateLimitPerHour, 15);
+
+	const disabled = loadConfig(
+		{ DATABASE_URL: databaseUrl, PUPA_SIGNUP_RATE_LIMIT: "0" },
+		defaults,
+	);
+	assert.equal(disabled.mode.signupRateLimitPerHour, 0);
+
+	for (const env of [
+		{ PUPA_PG_POOL_MAX: "0" },
+		{ PUPA_PG_POOL_MAX: "250" },
+		{ PUPA_PG_STREAM_POOL_MAX: "0" },
+		{ PUPA_PG_STREAM_POOL_MAX: "50" },
+		{ PUPA_RECONCILE_INTERVAL_MS: "49" },
+		{ PUPA_RECONCILE_INTERVAL_MS: "90000" },
+		{ PUPA_SHUTDOWN_DRAIN_MS: "-1" },
+		{ PUPA_SHUTDOWN_DRAIN_MS: "120000" },
+		{ PUPA_SIGNUP_RATE_LIMIT: "-1" },
+		{ PUPA_SIGNUP_RATE_LIMIT: "abc" },
+	]) {
+		assert.throws(
+			() => loadConfig({ DATABASE_URL: databaseUrl, ...env }, defaults),
+			{ name: "ConfigError" },
+		);
+	}
+});

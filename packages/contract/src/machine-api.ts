@@ -284,6 +284,67 @@ export const UploadedWorkspaceBlob = z.object({
 });
 export type UploadedWorkspaceBlob = z.infer<typeof UploadedWorkspaceBlob>;
 
+export const MachineDirectUploadTarget = z.object({
+	method: z.literal("PUT"),
+	url: z.string().min(1),
+	headers: z.record(z.string(), z.string()),
+});
+export type MachineDirectUploadTarget = z.infer<
+	typeof MachineDirectUploadTarget
+>;
+
+export const CreateWorkspaceBlobUploadRequest = z.object({
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+});
+export type CreateWorkspaceBlobUploadRequest = z.infer<
+	typeof CreateWorkspaceBlobUploadRequest
+>;
+
+export const CreatedWorkspaceBlobUpload = z.object({
+	upload: MachineDirectUploadTarget.nullable(),
+});
+export type CreatedWorkspaceBlobUpload = z.infer<
+	typeof CreatedWorkspaceBlobUpload
+>;
+
+export const CreateWorkspaceArtifactUploadRequest = z.object({
+	name: z.string().trim().min(1).max(artifactLimits.maxNameChars),
+	mediaType: z
+		.string()
+		.trim()
+		.min(1)
+		.max(160)
+		.default("application/octet-stream"),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	summary: z.string().trim().max(400).optional(),
+});
+export type CreateWorkspaceArtifactUploadRequest = z.infer<
+	typeof CreateWorkspaceArtifactUploadRequest
+>;
+
+export const CreatedWorkspaceArtifactUpload = z.object({
+	artifactId: ArtifactId,
+	upload: MachineDirectUploadTarget.nullable(),
+});
+export type CreatedWorkspaceArtifactUpload = z.infer<
+	typeof CreatedWorkspaceArtifactUpload
+>;
+
+export const CompleteWorkspaceArtifactUploadRequest = z.object({
+	name: z.string().trim().min(1).max(artifactLimits.maxNameChars),
+	mediaType: z
+		.string()
+		.trim()
+		.min(1)
+		.max(160)
+		.default("application/octet-stream"),
+	bytes: z.number().int().nonnegative().max(artifactLimits.maxBytes),
+	summary: z.string().trim().max(400).optional(),
+});
+export type CompleteWorkspaceArtifactUploadRequest = z.infer<
+	typeof CompleteWorkspaceArtifactUploadRequest
+>;
+
 export const MachinePullResponse = z.object({
 	replaced: z.boolean(),
 	jobs: z.array(MachineJob),
@@ -383,6 +444,21 @@ export const machineApi = {
 		params: z.object({ workspaceId: WorkspaceId, sha256: Sha256 }),
 		reply: UploadedWorkspaceBlob,
 	}),
+	createWorkspaceBlobUpload: route({
+		method: "POST",
+		pattern: "/api/machine/workspaces/:workspaceId/blobs/:sha256/uploads",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, sha256: Sha256 }),
+		body: CreateWorkspaceBlobUploadRequest,
+		reply: CreatedWorkspaceBlobUpload,
+	}),
+	completeWorkspaceBlobUpload: route({
+		method: "POST",
+		pattern: "/api/machine/workspaces/:workspaceId/blobs/:sha256/complete",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, sha256: Sha256 }),
+		reply: UploadedWorkspaceBlob,
+	}),
 	workspaceArtifacts: route({
 		method: "GET",
 		pattern: "/api/machine/workspaces/:workspaceId/artifacts",
@@ -401,6 +477,23 @@ export const machineApi = {
 		pattern: "/api/machine/workspaces/:workspaceId/artifacts",
 		access: "machine",
 		params: z.object({ workspaceId: WorkspaceId }),
+		reply: PublishedWorkspaceArtifact,
+	}),
+	createWorkspaceArtifactUpload: route({
+		method: "POST",
+		pattern: "/api/machine/workspaces/:workspaceId/artifacts/uploads",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId }),
+		body: CreateWorkspaceArtifactUploadRequest,
+		reply: CreatedWorkspaceArtifactUpload,
+	}),
+	completeWorkspaceArtifactUpload: route({
+		method: "POST",
+		pattern:
+			"/api/machine/workspaces/:workspaceId/artifacts/:artifactId/complete",
+		access: "machine",
+		params: z.object({ workspaceId: WorkspaceId, artifactId: ArtifactId }),
+		body: CompleteWorkspaceArtifactUploadRequest,
 		reply: PublishedWorkspaceArtifact,
 	}),
 	completeWorkspaceSync: route({
@@ -432,6 +525,10 @@ export const machinePaths = {
 		pathOf(machineApi.downloadWorkspaceBlob, { workspaceId, sha256 }),
 	uploadWorkspaceBlob: (workspaceId: WorkspaceId, sha256: Sha256) =>
 		pathOf(machineApi.uploadWorkspaceBlob, { workspaceId, sha256 }),
+	createWorkspaceBlobUpload: (workspaceId: WorkspaceId, sha256: Sha256) =>
+		pathOf(machineApi.createWorkspaceBlobUpload, { workspaceId, sha256 }),
+	completeWorkspaceBlobUpload: (workspaceId: WorkspaceId, sha256: Sha256) =>
+		pathOf(machineApi.completeWorkspaceBlobUpload, { workspaceId, sha256 }),
 	workspaceArtifacts: (workspaceId: WorkspaceId) =>
 		pathOf(machineApi.workspaceArtifacts, { workspaceId }),
 	downloadWorkspaceArtifact: (
@@ -441,6 +538,16 @@ export const machinePaths = {
 		pathOf(machineApi.downloadWorkspaceArtifact, { workspaceId, artifactId }),
 	publishWorkspaceArtifact: (workspaceId: WorkspaceId) =>
 		pathOf(machineApi.publishWorkspaceArtifact, { workspaceId }),
+	createWorkspaceArtifactUpload: (workspaceId: WorkspaceId) =>
+		pathOf(machineApi.createWorkspaceArtifactUpload, { workspaceId }),
+	completeWorkspaceArtifactUpload: (
+		workspaceId: WorkspaceId,
+		artifactId: ArtifactId,
+	) =>
+		pathOf(machineApi.completeWorkspaceArtifactUpload, {
+			workspaceId,
+			artifactId,
+		}),
 	completeWorkspaceSync: (syncId: WorkspaceSyncId) =>
 		pathOf(machineApi.completeWorkspaceSync, { syncId }),
 } as const;
