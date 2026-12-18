@@ -100,6 +100,25 @@ test("a caller who may not run sandbox agents cannot place one", () => {
 	}
 });
 
+test("a server that cannot wake sandboxes refuses a sandbox agent to everyone for that reason", () => {
+	for (const mayRunSandboxAgents of [true, false]) {
+		assert.deepEqual(
+			addAgent(
+				room,
+				{
+					member: ana,
+					mayRunServerAgents: true,
+					mayRunSandboxAgents,
+					wakesSandboxes: false,
+				},
+				claude({ kind: "sandbox" }),
+				() => undefined,
+			),
+			{ ok: false, rejection: { kind: "sandboxes_unavailable" } },
+		);
+	}
+});
+
 test("a sandbox machine takes no second agent through machine placement", () => {
 	const sandboxMachine: MachineRecord = {
 		id: newId.machine(),
@@ -135,6 +154,6 @@ test("a sandbox agent works only in the remote desk", () => {
 			() => ({ kind: "ready" }),
 			() => [{ name: mountName, label: "Project A" }],
 		),
-		{ ok: false, rejection: { kind: "server_mount_forbidden" } },
+		{ ok: false, rejection: { kind: "sandbox_mount_forbidden" } },
 	);
 });

@@ -29,6 +29,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      railway:
+        specifier: 3.26.0
+        version: 3.26.0(@opentelemetry/api@1.10.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -249,6 +252,11 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@graphql-typed-document-node/core@3.3.0':
+    resolution: {integrity: sha512-crK4T0JUWj6LdSnXeSRgjXk3oJ36YfeTkJSDDjCv/K7n6gW9Nb+hzfzMaaJLuR3rQNduQQY8LywKILaK0UmWVQ==}
+    peerDependencies:
+      graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
   '@grpc/grpc-js@1.14.7':
     resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
@@ -1238,6 +1246,10 @@ packages:
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
 
+  graphql@16.15.0:
+    resolution: {integrity: sha512-32kz9FecohDiC/tgcViwnRXM7HFBVTPiW7pHO+DikKOI5KjhU/jNULOReXsrFqt2WAYbE9xFXsTffJw6iTO8qw==}
+    engines: {node: ^12.22.0 || ^14.16.0 || ^16.0.0 || >=17.0.0}
+
   hast-util-to-jsx-runtime@2.3.7:
     resolution: {integrity: sha512-F7DNV2NMcTxA4GqPVHnXzX+mpoPHAIY9rJAVH3CZ1FdBZOcBUEjUuvMkMpHVs/sicEtznh9tMGj5WUR9S4E2rg==}
 
@@ -1611,6 +1623,16 @@ packages:
   pure-rand@8.4.2:
     resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
+  railway@3.26.0:
+    resolution: {integrity: sha512-LWDtwNAtTUtIy8yvMi7TS4bufppUvJ5fD3TTbxRd/mYjCNBfkeIKo9d9EYWwMq+IRIqR+TPCgnGKMBJ0rYAiLA==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@opentelemetry/api': ^1.9.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -1923,6 +1945,10 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@graphql-typed-document-node/core@3.3.0(graphql@16.15.0)':
+    dependencies:
+      graphql: 16.15.0
 
   '@grpc/grpc-js@1.14.7':
     dependencies:
@@ -2962,6 +2988,8 @@ snapshots:
 
   graceful-fs@4.2.12: {}
 
+  graphql@16.15.0: {}
+
   hast-util-to-jsx-runtime@2.3.7:
     dependencies:
       '@types/estree': 1.0.10
@@ -3539,6 +3567,13 @@ snapshots:
       long: 5.3.2
 
   pure-rand@8.4.2: {}
+
+  railway@3.26.0(@opentelemetry/api@1.10.0):
+    dependencies:
+      '@graphql-typed-document-node/core': 3.3.0(graphql@16.15.0)
+      graphql: 16.15.0
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
 
   react-dom@19.3.1(react@19.3.1):
     dependencies:

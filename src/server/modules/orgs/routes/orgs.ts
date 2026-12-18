@@ -116,6 +116,7 @@ export const orgRoutes = (
 		sessions: Sessions;
 		callers: Callers;
 		serverAgents: boolean;
+		sandboxAgents: boolean;
 		signupRateLimit?: SignupRateLimiter;
 		log: Logger;
 	},
@@ -126,6 +127,7 @@ export const orgRoutes = (
 		sessions,
 		callers,
 		serverAgents,
+		sandboxAgents,
 		signupRateLimit,
 		log,
 	} = services;
@@ -149,6 +151,7 @@ export const orgRoutes = (
 				orgs: (await store.orgsOf(user.id)).map((org) => ({
 					...org,
 					capabilities: [...effectiveCapabilities],
+					sandboxAgents,
 				})),
 			} satisfies z.infer<typeof OrgList>),
 		),
@@ -173,6 +176,7 @@ export const orgRoutes = (
 					name,
 					role: "owner",
 					capabilities: [...effectiveCapabilities],
+					sandboxAgents,
 				} satisfies Org,
 				201,
 			);

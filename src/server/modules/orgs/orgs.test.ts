@@ -112,6 +112,7 @@ test("with sign-up open, a team signs up, brings a colleague in by link, and nei
 		name: "Acme Labs",
 		role: "owner",
 		capabilities: ["server_agents"],
+		sandboxAgents: false,
 	});
 	assert.deepEqual(await orgsOf(acme.client), [
 		{ id: acme.orgId, role: "owner" },

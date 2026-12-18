@@ -9,6 +9,7 @@ import {
 	type LaunchEnv,
 	type LiveSandbox,
 	type ModelEnv,
+	type RailwaySettings,
 	type SandboxDriver,
 	SandboxError,
 } from "./driver.ts";
@@ -19,6 +20,12 @@ import type {
 	SandboxStep,
 } from "./rows.ts";
 import type { SandboxStore } from "./store.ts";
+
+export interface SandboxConfig {
+	railway: RailwaySettings;
+	serverUrl: string;
+	modelEnv: ModelEnv;
+}
 
 export interface SandboxSettings {
 	driver: SandboxDriver;

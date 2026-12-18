@@ -48,6 +48,9 @@ export function hostFor(
 			return { ok: true, host: { kind: "machine", machineId, machineName } };
 		}
 		case "sandbox":
+			if (by.wakesSandboxes === false) {
+				return reject({ kind: "sandboxes_unavailable" });
+			}
 			return by.mayRunSandboxAgents === true
 				? {
 						ok: true,

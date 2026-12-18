@@ -30,6 +30,7 @@ COPY --from=prod-deps /app/packages/contract/package.json ./packages/contract/pa
 COPY --from=prod-deps /app/packages/contract/node_modules ./packages/contract/node_modules
 COPY packages/contract/src ./packages/contract/src
 COPY src/runtime ./src/runtime
+COPY src/machine ./src/machine
 COPY src/server ./src/server
 COPY --from=web-build /app/dist/web ./dist/web
 

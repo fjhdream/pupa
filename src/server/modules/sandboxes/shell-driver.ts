@@ -8,7 +8,7 @@ import {
 	type SandboxDriver,
 	SandboxError,
 } from "./driver.ts";
-import type { SandboxRef, SandboxStep } from "./rows.ts";
+import type { SandboxErrorCode, SandboxRef, SandboxStep } from "./rows.ts";
 import {
 	launchExit,
 	launchScript,
@@ -36,18 +36,11 @@ export interface ShellSandbox {
 	destroy(): Promise<void>;
 }
 
-async function at<T>(step: SandboxStep, work: () => Promise<T>): Promise<T> {
-	try {
-		return await work();
-	} catch (error) {
-		if (error instanceof SandboxError) throw error;
-		throw new SandboxError(failureAt[step], step);
-	}
-}
+type Step = <T>(step: SandboxStep, work: () => Promise<T>) => Promise<T>;
 
 function liveOver(
 	{ ref, shell, destroy }: ShellSandbox,
-	earlyExitMs: number,
+	{ at, earlyExitMs }: { at: Step; earlyExitMs: number },
 ): LiveSandbox {
 	async function start({ bundle, idleExitSeconds, env }: MachineLaunch) {
 		const script = launchScript(bundle.sha256, idleExitSeconds);
@@ -103,17 +96,28 @@ function liveOver(
 export function createShellDriver({
 	create,
 	open,
+	codeOf = () => undefined,
 	earlyExitMs = 3_000,
 }: {
 	create(): Promise<ShellSandbox>;
 	open(ref: SandboxRef): Promise<ShellSandbox | "gone">;
+	codeOf?: (error: unknown) => SandboxErrorCode | undefined;
 	earlyExitMs?: number;
 }): SandboxDriver {
+	async function at<T>(step: SandboxStep, work: () => Promise<T>) {
+		try {
+			return await work();
+		} catch (error) {
+			if (error instanceof SandboxError) throw error;
+			throw new SandboxError(codeOf(error) ?? failureAt[step], step);
+		}
+	}
+	const options = { at, earlyExitMs };
 	return {
-		create: async () => liveOver(await at("create", create), earlyExitMs),
+		create: async () => liveOver(await at("create", create), options),
 		open: async (ref) => {
 			const found = await at("open", () => open(ref));
-			return found === "gone" ? "gone" : liveOver(found, earlyExitMs);
+			return found === "gone" ? "gone" : liveOver(found, options);
 		},
 	};
 }

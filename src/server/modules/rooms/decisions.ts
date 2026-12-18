@@ -94,6 +94,8 @@ export type Rejection =
 	| { kind: "org_invite_closed"; state: Exclude<InviteState, "open"> }
 	| { kind: "mount_unavailable"; mountName: MountName }
 	| { kind: "server_mount_forbidden" }
+	| { kind: "sandbox_mount_forbidden" }
+	| { kind: "sandboxes_unavailable" }
 	| { kind: "artifact_not_found" }
 	| { kind: "stale_acceptance" }
 	| { kind: "stale_edition" }
@@ -238,6 +240,7 @@ export type Caller = {
 	member: HumanMember;
 	mayRunServerAgents: boolean;
 	mayRunSandboxAgents?: boolean;
+	wakesSandboxes?: boolean;
 };
 
 const mayInvite = (state: RoomState, by: Caller): { ok: true } | Rejected => {
@@ -308,10 +311,13 @@ export const addAgent = (
 		kind: "remote-desk",
 	};
 	const syncMode: SyncMode = request.workspace?.syncMode ?? "auto";
-	const runsOnServer =
-		placed.host.kind === "server" || placed.host.sandbox === true;
-	if (runsOnServer && backing.kind !== "remote-desk") {
-		return reject({ kind: "server_mount_forbidden" });
+	if (backing.kind !== "remote-desk") {
+		if (placed.host.kind === "server") {
+			return reject({ kind: "server_mount_forbidden" });
+		}
+		if (placed.host.sandbox === true) {
+			return reject({ kind: "sandbox_mount_forbidden" });
+		}
 	}
 	if (
 		placed.host.kind === "machine" &&

@@ -269,6 +269,20 @@ export const refuse = (c: Context, rejection: Rejection) => {
 				"invalid_request",
 				"Server-hosted agents can only use Pupa remote-desk workspaces.",
 			);
+		case "sandbox_mount_forbidden":
+			return fail(
+				c,
+				400,
+				"invalid_request",
+				"Agents in a cloud sandbox can only use Pupa remote-desk workspaces.",
+			);
+		case "sandboxes_unavailable":
+			return fail(
+				c,
+				403,
+				"forbidden",
+				"This server cannot start cloud sandboxes until its administrator sets them up.",
+			);
 		case "artifact_not_found":
 			return notFound(c);
 		case "workspace_not_found":

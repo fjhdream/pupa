@@ -10,6 +10,7 @@ import { readyReport } from "../../packages/contract/src/programs.ts";
 import { MachineList, paths } from "../../packages/contract/src/web-api.ts";
 import type { Logger } from "../runtime/log.ts";
 import type { AgentRunner, Runners } from "../runtime/runner.ts";
+import { createFakeSandboxDriver } from "../server/modules/sandboxes/index.ts";
 import {
 	addAgent,
 	type Client,
@@ -145,6 +146,53 @@ export const setUp = async (
 		dropConnections: server.dropConnections,
 	};
 };
+
+export function sandboxPlatform({
+	url,
+	runner,
+	idleExitMs,
+}: {
+	url: () => string;
+	runner: AgentRunner;
+	idleExitMs: number;
+}) {
+	const programs = new Set<Promise<unknown>>();
+	const workspacesRoot = tempDir();
+	let stopped = false;
+	const driver = createFakeSandboxDriver({
+		startMachine: async ({ token, signal }) => {
+			if (stopped) return;
+			const running = runMachine({
+				serverUrl: url(),
+				token,
+				workspacesRoot,
+				runners: { "claude-code": runner },
+				log: quietLog,
+				signal,
+				retryDelaysMs: [5, 5],
+				probe: async () => readyReport(),
+				idleExitMs,
+				childrenDir: workspacesRoot,
+			});
+			programs.add(running);
+			try {
+				await running;
+			} finally {
+				programs.delete(running);
+			}
+		},
+	});
+	return {
+		driver,
+		stop: async () => {
+			stopped = true;
+			for (const ref of driver.sandboxes.keys()) {
+				driver.vanish(ref);
+			}
+			await Promise.allSettled([...programs]);
+		},
+	};
+}
 
 export const waitingRunner = () => {
 	let aborted = () => {};

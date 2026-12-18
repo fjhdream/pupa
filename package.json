@@ -51,6 +51,7 @@
 		"@opentelemetry/sdk-node": "^0.303.0",
 		"hono": "^4.13.21",
 		"pg": "^8.23.1",
+		"railway": "3.26.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {

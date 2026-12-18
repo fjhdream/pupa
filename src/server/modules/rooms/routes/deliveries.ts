@@ -364,8 +364,8 @@ export const deliveryRoutes = (
 			async (c, body, { user, room, member }) => {
 				const caller = await callers.in(user, room.delivery.orgId);
 				const mayRunServerAgents = may("runServerAgents", caller);
-				const mayRunSandboxAgents =
-					sandboxes !== undefined && may("runSandboxAgents", caller);
+				const mayRunSandboxAgents = may("runSandboxAgents", caller);
+				const wakesSandboxes = sandboxes !== undefined;
 				const placed = await room.transaction(async () => {
 					const machineState =
 						body.host.kind === "machine"
@@ -381,7 +381,12 @@ export const deliveryRoutes = (
 								);
 					const decision = addAgent(
 						room.state(),
-						{ member, mayRunServerAgents, mayRunSandboxAgents },
+						{
+							member,
+							mayRunServerAgents,
+							mayRunSandboxAgents,
+							wakesSandboxes,
+						},
 						body,
 						(id) => (machineState?.id === id ? machineState : undefined),
 						(id, runner) =>

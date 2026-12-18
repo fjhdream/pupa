@@ -80,6 +80,11 @@ import {
 	type DurableRunCoordinator,
 	machineRoutes,
 } from "./modules/runs/index.ts";
+import {
+	createSandboxKeeper,
+	loadSandboxesAtStart,
+	type SandboxDriver,
+} from "./modules/sandboxes/index.ts";
 import { workspaceRoutes } from "./modules/workspaces/index.ts";
 import {
 	createSignupRateLimiter,
@@ -109,6 +114,9 @@ export type Limits = {
 	roomSnapshotEveryEvents: number;
 	roomIdleEvictMs: number;
 	stagingTtlMs: number;
+	sandboxWakeMs: number;
+	sandboxSweepMs: number;
+	sandboxSettleMs: number;
 };
 
 const defaultLimits: Limits = {
@@ -119,6 +127,9 @@ const defaultLimits: Limits = {
 	roomSnapshotEveryEvents: 50,
 	roomIdleEvictMs: 60_000,
 	stagingTtlMs: 24 * 60 * 60 * 1000,
+	sandboxWakeMs: 300_000,
+	sandboxSweepMs: 5_000,
+	sandboxSettleMs: 15_000,
 };
 
 export type AppOptions = ServerConfig & {
@@ -130,6 +141,7 @@ export type AppOptions = ServerConfig & {
 	web?: { root: string };
 	deliveryInvitesAdmitGuests?: boolean;
 	deliveryInviteSignupJoinsOrg?: boolean;
+	sandboxDriver?: SandboxDriver;
 };
 
 export type PupaApp = {
@@ -262,6 +274,11 @@ const build = async (
 ): Promise<PupaApp> => {
 	const { store, eventStream, objectStore } = served;
 	const role = options.role ?? "all";
+	const sandboxConfig = options.sandboxes;
+	const sandboxDriver =
+		sandboxConfig === undefined
+			? undefined
+			: await loadSandboxesAtStart(sandboxConfig, options.sandboxDriver);
 	let coordinatorRef: DurableRunCoordinator | undefined;
 	const rooms = await openRooms({
 		dataDir: options.dataDir,
@@ -288,9 +305,29 @@ const build = async (
 		graceMs: limits.disconnectGraceMs,
 		heartbeatMs: limits.heartbeatMs,
 		reconcileIntervalMs: options.reconcileIntervalMs,
+		...(sandboxDriver === undefined
+			? {}
+			: { sandboxWakeMs: limits.sandboxWakeMs }),
 	});
 	coordinatorRef = coordinator;
 	await coordinator.ready();
+	const sandboxes =
+		sandboxConfig === undefined || sandboxDriver === undefined
+			? undefined
+			: createSandboxKeeper({
+					store,
+					coordinator,
+					wakeups: eventStream,
+					settings: {
+						driver: sandboxDriver,
+						serverUrl: sandboxConfig.serverUrl,
+						modelEnv: sandboxConfig.modelEnv,
+						sweepMs: limits.sandboxSweepMs,
+						settleMs: limits.sandboxSettleMs,
+					},
+					log,
+					holder: eventStream.nodeId,
+				});
 	const closing = new AbortController();
 	const guard = createGuard(options.publicUrl);
 	const sessions = createSessions({
@@ -641,14 +678,14 @@ const build = async (
 	accountRoutes(app, services);
 	inviteRoutes(app, services);
 	orgInviteRoutes(app, services);
-	deliveryRoutes(app, { ...services, dataDir: options.dataDir });
+	deliveryRoutes(app, { ...services, dataDir: options.dataDir, sandboxes });
 	workspaceRoutes(app, {
 		...services,
 		dataDir: options.dataDir,
 		runsServerWorkspaces: role === "all" || role === "worker",
 		onSyncFailure: (record) => diagnostics.recordWorkspaceSyncFailure(record),
 	});
-	orgRoutes(app, services);
+	orgRoutes(app, { ...services, sandboxAgents: sandboxes !== undefined });
 	machineRoutes(app, {
 		...services,
 		dataDir: options.dataDir,
@@ -666,9 +703,12 @@ const build = async (
 		});
 	}
 
+	sandboxes?.kick();
+
 	let closed: Promise<void> | undefined;
 	const shutDown = async () => {
 		closing.abort();
+		await sandboxes?.close();
 		await coordinator.shutdown();
 		await rooms.close();
 		sessions.close();

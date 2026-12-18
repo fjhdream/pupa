@@ -26,6 +26,13 @@ export interface LiveSandbox {
 	destroy(): Promise<void>;
 }
 
+export interface RailwaySettings {
+	token: string;
+	// Set for an account or workspace token. A project token knows its own.
+	environmentId?: string;
+	destroyAfterIdleMinutes: number;
+}
+
 export interface SandboxDriver {
 	create(): Promise<LiveSandbox>;
 	open(ref: SandboxRef): Promise<LiveSandbox | "gone">;
