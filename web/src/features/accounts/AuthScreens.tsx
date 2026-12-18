@@ -353,13 +353,21 @@ export const AccountForm = ({
 	);
 };
 
-const signupErrorText = (error: ClientError) =>
-	isApiError(error, "forbidden")
-		? t(
-				"这台服务器暂未开放新建团队，请通过邀请链接加入。",
-				"Team creation is disabled on this server. Use an invitation link to join.",
-			)
-		: errorText(error);
+const signupErrorText = (error: ClientError) => {
+	if (isApiError(error, "forbidden")) {
+		return t(
+			"这台服务器暂未开放新建团队，请通过邀请链接加入。",
+			"Team creation is disabled on this server. Use an invitation link to join.",
+		);
+	}
+	if (isApiError(error, "too_many_attempts")) {
+		return t(
+			"注册请求太多了，请稍后再试。",
+			"Too many sign-up requests. Try again later.",
+		);
+	}
+	return errorText(error);
+};
 
 const SignupScreen = ({
 	onSignedUp,

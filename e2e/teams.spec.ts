@@ -29,7 +29,7 @@ const deliveryNav = (page: Page) =>
 const idAfter = (page: Page, prefix: string) =>
 	new URL(page.url()).pathname.slice(prefix.length);
 
-const signUpTeam = async (page: Page, team: Team) => {
+async function fillSignUp(page: Page, team: Team) {
 	await page.goto("/");
 	await page
 		.getByRole("region", { name: "登录" })
@@ -40,6 +40,11 @@ const signUpTeam = async (page: Page, team: Team) => {
 	await form.getByLabel("邮箱").fill(team.email);
 	await form.getByLabel("名字", { exact: true }).fill(team.owner);
 	await form.getByLabel("密码", { exact: true }).fill(e2e.password);
+	return form;
+}
+
+const signUpTeam = async (page: Page, team: Team) => {
+	const form = await fillSignUp(page, team);
 	await form.getByRole("button", { name: "创建团队并进入" }).click();
 	await expect(page).toHaveURL(/\/o\/org_[0-9a-z]{16}$/);
 	await expect(orgRegion(page)).toContainText(team.org);
@@ -226,4 +231,62 @@ test("a new team signs up, brings in a colleague, works with an agent on a colle
 			viewer.getByRole("heading", { name: "找不到这个团队" }),
 		).toBeVisible();
 	}
+});
+
+test("a rate-limited sign-up or team creation names that request and keeps what was typed", async ({
+	people,
+}) => {
+	const limited = {
+		status: 429,
+		headers: { "retry-after": "1800" },
+		json: {
+			error: {
+				code: "too_many_attempts",
+				message:
+					"Too many sign-up or team creation attempts. Wait a moment and try again.",
+			},
+		},
+	};
+	const team: Team = {
+		org: "限流团队",
+		owner: "Rana Aziz",
+		email: uniqueEmail("Rana Aziz"),
+	};
+
+	const rana = await people.open();
+	await rana.route(paths.signup, (route) => route.fulfill(limited));
+	const form = await fillSignUp(rana, team);
+	await form.getByRole("button", { name: "创建团队并进入" }).click();
+	await expect(form.getByRole("alert")).toHaveText(
+		"注册请求太多了，请稍后再试。",
+	);
+	await expect(form.getByLabel("团队名称")).toHaveValue(team.org);
+	await shot(rana, "teams-08-sign-up-rate-limited");
+
+	const language = rana.getByRole("combobox", { name: /^(语言|Language)$/ });
+	await language.selectOption("en");
+	await expect(rana.getByRole("alert")).toHaveText(
+		"Too many sign-up requests. Try again later.",
+	);
+	await language.selectOption("zh-CN");
+
+	await rana.unroute(paths.signup);
+	await form.getByRole("button", { name: "创建团队并进入" }).click();
+	await expect(rana).toHaveURL(/\/o\/org_[0-9a-z]{16}$/);
+
+	await rana.route(paths.orgs, (route) =>
+		route.request().method() === "POST"
+			? route.fulfill(limited)
+			: route.fallback(),
+	);
+	const menu = await openOrgMenu(rana);
+	await menu.getByRole("button", { name: "创建团队" }).click();
+	const dialog = rana.getByRole("dialog", { name: "创建团队" });
+	await dialog.getByLabel("团队名称").fill("限流团队二");
+	await dialog.getByRole("button", { name: "创建团队" }).click();
+	await expect(dialog.getByRole("alert")).toHaveText(
+		"创建团队的请求太多了，请稍后再试。",
+	);
+	await expect(dialog.getByLabel("团队名称")).toHaveValue("限流团队二");
+	await shot(rana, "teams-09-team-creation-rate-limited");
 });
