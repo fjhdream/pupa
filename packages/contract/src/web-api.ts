@@ -12,6 +12,7 @@ import {
 	Handle,
 	Message,
 	ProblemField,
+	ReportedModels,
 	RunStep,
 	runnerOrder,
 	TimelineEvent,
@@ -553,6 +554,7 @@ export const ProgramStatus = z.discriminatedUnion("state", [
 	z.object({
 		state: z.literal("ready"),
 		installed: z.literal(true),
+		models: ReportedModels.optional(),
 		loggedIn: z.literal(true),
 	}),
 	z.object({

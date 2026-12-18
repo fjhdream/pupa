@@ -66,7 +66,11 @@ test("Antigravity names its Claude models with the vendor, and Claude Code does 
 	);
 	assert.equal(
 		modelLabel("antigravity", "gemini-pro-orchestrator"),
-		"Orchestrator",
+		"Orchestrator (Carbon)",
+	);
+	assert.equal(
+		modelLabel("antigravity", "gemini-pro-orchestrator-neon"),
+		"Orchestrator (Neon)",
 	);
 	assert.match(problemText("antigravity", "logged-out"), /还没登录/);
 	assert.match(problemText("antigravity", "logged-out"), /Pupa 不收集/);

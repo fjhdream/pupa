@@ -215,29 +215,34 @@ test("adding an agent emits its member.joined with its host", () => {
 	]);
 });
 
-test("a codex agent is placed on the caller's machine", () => {
+test("a codex agent uses only models advertised by the caller's machine", () => {
 	const machine = {
 		id: newId.machine(),
 		ownerId: anaUser.id,
 		name: "laptop",
 		createdAt: new Date().toISOString(),
 	};
-	const decision = addAgent(
-		room,
-		{ member: ana, mayRunServerAgents: false },
-		{
-			handle: Handle.parse("codex"),
-			displayName: "Codex",
-			runner: "codex",
-			model: "gpt-6.2-sol",
-			host: {
-				kind: "machine",
-				machineId: machine.id,
-				acceptsRoomCommands: true,
+	function place(model: "gpt-7-test" | "gpt-6.2-sol") {
+		return addAgent(
+			room,
+			{ member: ana, mayRunServerAgents: false },
+			{
+				handle: Handle.parse("codex"),
+				displayName: "Codex",
+				runner: "codex",
+				model,
+				host: {
+					kind: "machine",
+					machineId: machine.id,
+					acceptsRoomCommands: true,
+				},
 			},
-		},
-		(id) => (id === machine.id ? machine : undefined),
-	);
+			(id) => (id === machine.id ? machine : undefined),
+			() => ({ kind: "ready", models: ["gpt-7-test"] }),
+		);
+	}
+	assert.equal(place("gpt-6.2-sol").ok, false);
+	const decision = place("gpt-7-test");
 	assert.ok(decision.ok);
 	const joined = decision.events[0];
 	assert.ok(joined?.kind === "member.joined" && joined.member.kind === "agent");
@@ -253,7 +258,7 @@ test("a codex agent is placed on the caller's machine", () => {
 				displayName: "Codex",
 				agent: {
 					runner: "codex",
-					model: "gpt-6.2-sol",
+					model: "gpt-7-test",
 					host: {
 						kind: "machine",
 						machineId: machine.id,

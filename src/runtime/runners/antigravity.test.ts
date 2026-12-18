@@ -155,15 +155,20 @@ test("an explicit effort is passed, and orchestrator never gets one", async () =
 		"xhigh",
 	]);
 
-	const orchestrator = scripted([success("ok")]);
-	await createAntigravityRunner({ run: orchestrator.run })(
-		request("gemini-pro-orchestrator", {
-			thinking: { runner: "antigravity", effort: "high" },
-		}),
-		() => {},
-	);
-	assert.equal(orchestrator.seen.args.includes("--effort"), false);
-	assert.ok(orchestrator.seen.args.includes("gemini-pro-orchestrator"));
+	for (const model of [
+		"gemini-pro-orchestrator",
+		"gemini-pro-orchestrator-neon",
+	] as const) {
+		const orchestrator = scripted([success("ok")]);
+		await createAntigravityRunner({ run: orchestrator.run })(
+			request(model, {
+				thinking: { runner: "antigravity", effort: "high" },
+			}),
+			() => {},
+		);
+		assert.equal(orchestrator.seen.args.includes("--effort"), false);
+		assert.ok(orchestrator.seen.args.includes(model));
+	}
 });
 
 test("accept-edits omits the sandbox, and the skip flag is passed only when set", async () => {

@@ -104,6 +104,7 @@ test("login text is not enough when the status JSON says logged out", async () =
 		),
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": exited(0, "Logged in using ChatGPT"),
+		"codex debug models": { kind: "timeout" },
 		"grok --version": exited(0, "1.0.106"),
 		"grok models": exited(0, "Available models:\ngrok-4.7\n"),
 		"agy --version": { kind: "missing" },
@@ -118,6 +119,7 @@ test("login text is not enough when the status JSON says logged out", async () =
 	assert.equal(programs["claude-code"].loggedIn, false);
 	assert.match(programs["claude-code"].hint ?? "", /还没登录/);
 	assert.equal(programs.codex.loggedIn, true);
+	assert.equal(programs.codex.models, undefined);
 	assert.equal(programs.cursor.loggedIn, false);
 	assert.match(programs.cursor.hint ?? "", /没能确认 Grok CLI 是否已登录/);
 	assert.equal(programs.cursor.problem, "login-unknown");
@@ -128,6 +130,7 @@ test("a Claude Code older than 2.1.295 stays not ready and is not asked to log i
 		"claude --version": exited(0, "2.1.294 (Claude Code)"),
 		"codex --version": exited(0, "codex 0.1.0"),
 		"codex login status": exited(0, "Logged in using ChatGPT"),
+		"codex debug models": exited(1, "", "unknown command"),
 		"grok --version": exited(0, "1.0.106"),
 		"grok models": exited(0, "You are logged in with grok.com.\n"),
 		"agy --version": { kind: "missing" },
@@ -155,7 +158,8 @@ test("Grok CLI is ready when grok models reports grok.com login or an API key", 
 		"grok --version": exited(0, "grok 1.0.106\n"),
 		"grok models": exited(
 			0,
-			"You are logged in with grok.com.\nAvailable models:\ngrok-4.7\n",
+			"You are logged in with grok.com.\nAvailable models:\n  - grok-4.7-build-fast\n  * grok-4.7 (default)\n  - secret-token\n",
+			"  - grok-4.5\n",
 		),
 		"agy --version": { kind: "missing" },
 	});
@@ -171,6 +175,7 @@ test("Grok CLI is ready when grok models reports grok.com login or an API key", 
 		["grok --version", "grok models"],
 	);
 	assert.deepEqual(programs.cursor, {
+		models: ["grok-4.7", "grok-4.7-build-fast"],
 		installed: true,
 		loggedIn: true,
 		hint: null,
@@ -192,6 +197,7 @@ test("Grok CLI is ready when grok models reports grok.com login or an API key", 
 		emptyPathEnv,
 	);
 	assert.deepEqual(withKey.cursor, {
+		models: ["grok-4.7"],
 		installed: true,
 		loggedIn: true,
 		hint: null,
@@ -370,7 +376,16 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		"codex --version": { kind: "missing" },
 		"grok --version": { kind: "missing" },
 		"agy --version": exited(0, "1.5.20"),
-		"agy models": exited(0, "gemini-4-hydrogen\tGemini 4 Hydrogen\n"),
+		"agy models": exited(
+			0,
+			[
+				"gemini-4-neon-high\tGemini 4 Neon (High)",
+				"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+				"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+				"claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+				"grok-4.7\tWrong program",
+			].join("\n"),
+		),
 	});
 	const programs = await probePrograms(
 		new AbortController().signal,
@@ -378,6 +393,11 @@ test("antigravity is ready only when version succeeds and models prints a row", 
 		agyEnv,
 	);
 	assert.deepEqual(programs.antigravity, {
+		models: [
+			"gemini-4-neon",
+			"gemini-pro-orchestrator-neon",
+			"claude-opus-5-5",
+		],
 		installed: true,
 		loggedIn: true,
 		hint: null,
@@ -689,6 +709,38 @@ const nodeProgram = (path: string, body: string) => {
 	writeFileSync(path, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
 	chmodSync(path, 0o755);
 };
+
+test("Codex lists visible models by priority from a large catalog outside the workspace", async (t) => {
+	const root = mkdtempSync(join(tmp, "pupa-codex-models-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const workspace = join(root, "work");
+	const bin = join(root, "bin");
+	nodeProgram(join(workspace, "codex"), "process.exit(1)");
+	nodeProgram(
+		join(bin, "codex"),
+		`
+switch (process.argv.slice(2).join(" ")) {
+	case "--version": console.log("codex-cli 0.179.0"); break;
+	case "login status": console.error("Logged in using ChatGPT"); break;
+	case "debug models": console.log(JSON.stringify({models: [
+		{ slug: "gpt-6.2-sol", visibility: "list", priority: 3, base_instructions: "x".repeat(900_000) },
+		{ slug: "gpt-5.6-sol", visibility: "hide", priority: 2 },
+		{ slug: "gpt-6.3-astra", visibility: "list", priority: 1 },
+		{ slug: "--flag", visibility: "list", priority: 0 }
+	]})); break;
+	default: process.exit(1);
+}`,
+	);
+	const programs = await probePrograms(
+		new AbortController().signal,
+		undefined,
+		{
+			workspacesRoot: workspace,
+			env: { PATH: [workspace, bin].join(delimiter) },
+		},
+	);
+	assert.deepEqual(programs.codex.models, ["gpt-6.3-astra", "gpt-6.2-sol"]);
+});
 
 const hangOnOpenStdout = `
 const { spawn } = require("node:child_process");

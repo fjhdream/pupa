@@ -71,20 +71,21 @@ test("codex passes ultrafast as service_tier and omits it when unset", () => {
 
 test("codex omits an unset effort and an unset service tier", () => {
 	const args = codexArgs({
-		...base("gpt-6.2-sol"),
+		...base("gpt-7-test"),
 		thinking: {
 			runner: "codex",
 			modelReasoningEffort: null,
 			serviceTier: null,
 		},
 	});
+	assert.equal(args[args.indexOf("--model") + 1], "gpt-7-test");
 	assert.equal(args.includes("-c"), false);
 	assert.equal(args.includes("model_reasoning_effort=medium"), false);
 });
 
 test("cursor passes only the base model id", () => {
-	const bare = cursorArgs(base("grok-4.7"));
-	assert.equal(bare[bare.indexOf("--model") + 1], "grok-4.7");
+	const bare = cursorArgs(base("grok-4.7-build-fast"));
+	assert.equal(bare[bare.indexOf("--model") + 1], "grok-4.7-build-fast");
 	const stale = cursorArgs({
 		...base("grok-4.7"),
 		thinking: {
@@ -120,7 +121,7 @@ test("claude passes --effort and writes ultracode into the session settings", as
 	try {
 		await createClaudeCodeRunner(isolation, { run })(
 			{
-				...base("claude-opus-5-5"),
+				...base("opus"),
 				workspace: executionWorkspace({ rootPath: root }),
 				thinking: {
 					runner: "claude-code",
@@ -130,6 +131,7 @@ test("claude passes --effort and writes ultracode into the session settings", as
 			},
 			() => {},
 		).catch(() => undefined);
+		assert.equal(seen.args[seen.args.indexOf("--model") + 1], "opus");
 		assert.equal(seen.args[seen.args.indexOf("--effort") + 1], "xhigh");
 		assert.equal(JSON.parse(seen.settings).ultracode, true);
 	} finally {

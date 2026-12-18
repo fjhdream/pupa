@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	AntigravityModel,
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
-	Message,
-} from "./events.ts";
+import { Message, modelsFor } from "./events.ts";
 import { newId } from "./ids.ts";
 import {
 	AttachmentMediaType,
@@ -42,10 +36,10 @@ const image = () =>
 
 test("only composer-2.5 cannot see images", () => {
 	const models = [
-		...ClaudeModel.options,
-		...CodexModel.options,
-		...CursorModel.options,
-		...AntigravityModel.options,
+		...modelsFor("claude-code"),
+		...modelsFor("codex"),
+		...modelsFor("cursor"),
+		...modelsFor("antigravity"),
 	];
 	assert.equal(seesImages("composer-2.5"), false);
 	for (const model of models) {
@@ -54,7 +48,7 @@ test("only composer-2.5 cannot see images", () => {
 });
 
 test("modalitiesFor encodes the verified runner x model capability matrix", () => {
-	for (const model of ClaudeModel.options) {
+	for (const model of modelsFor("claude-code")) {
 		assert.deepEqual(modalitiesFor("claude-code", model), [
 			"image",
 			"pdf",
@@ -64,16 +58,16 @@ test("modalitiesFor encodes the verified runner x model capability matrix", () =
 		assert.equal(supportsModality("claude-code", model, "audio"), false);
 		assert.equal(supportsModality("claude-code", model, "video"), false);
 	}
-	for (const model of CodexModel.options) {
+	for (const model of modelsFor("codex")) {
 		assert.deepEqual(modalitiesFor("codex", model), ["image"]);
 	}
-	for (const model of CursorModel.options) {
+	for (const model of modelsFor("cursor")) {
 		assert.deepEqual(
 			modalitiesFor("cursor", model),
 			model === "composer-2.5" ? [] : ["image", "pdf", "text"],
 		);
 	}
-	for (const model of AntigravityModel.options) {
+	for (const model of modelsFor("antigravity")) {
 		assert.deepEqual(
 			modalitiesFor("antigravity", model),
 			model.startsWith("gemini-")

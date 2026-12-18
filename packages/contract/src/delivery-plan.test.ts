@@ -12,12 +12,7 @@ import {
 	planAttachmentDelivery,
 	roomChatAssets,
 } from "./delivery-plan.ts";
-import {
-	AntigravityModel,
-	ClaudeModel,
-	CodexModel,
-	CursorModel,
-} from "./events.ts";
+import { modelsFor } from "./events.ts";
 import { newId } from "./ids.ts";
 import { imageSentences, MessageImage, modalitiesFor } from "./images.ts";
 import { PostMessageRequest, PromoteImageRequest } from "./web-api.ts";
@@ -37,7 +32,7 @@ const asset = (
 	});
 
 test("capabilityFor covers every runner x model and matches modalitiesFor", () => {
-	for (const model of ClaudeModel.options) {
+	for (const model of modelsFor("claude-code")) {
 		const cap = capabilityFor("claude-code", model);
 		assert.equal(cap.transport, "claude-stream-json");
 		assert.deepEqual(cap.nativeModalities, modalitiesFor("claude-code", model));
@@ -46,14 +41,14 @@ test("capabilityFor covers every runner x model and matches modalitiesFor", () =
 		assert.equal(cap.maxInlineBytes.text, 2 * MiB);
 		assert.equal(cap.inlineTextThresholdBytes, inlineTextThresholdBytes);
 	}
-	for (const model of CodexModel.options) {
+	for (const model of modelsFor("codex")) {
 		const cap = capabilityFor("codex", model);
 		assert.equal(cap.transport, "codex-exec");
 		assert.deepEqual(cap.nativeModalities, modalitiesFor("codex", model));
 		assert.equal(cap.maxInlineBytes.image, 10 * MiB);
 		assert.equal(cap.inlineTextThresholdBytes, 0);
 	}
-	for (const model of CursorModel.options) {
+	for (const model of modelsFor("cursor")) {
 		const cap = capabilityFor("cursor", model);
 		assert.equal(cap.transport, "acp-stdio");
 		assert.deepEqual(cap.nativeModalities, modalitiesFor("cursor", model));
@@ -66,7 +61,7 @@ test("capabilityFor covers every runner x model and matches modalitiesFor", () =
 			assert.equal(cap.inlineTextThresholdBytes, inlineTextThresholdBytes);
 		}
 	}
-	for (const model of AntigravityModel.options) {
+	for (const model of modelsFor("antigravity")) {
 		const cap = capabilityFor("antigravity", model);
 		assert.equal(cap.transport, "acp-stdio");
 		assert.deepEqual(cap.nativeModalities, modalitiesFor("antigravity", model));

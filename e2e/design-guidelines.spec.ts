@@ -74,6 +74,7 @@ test("compact member actions retain permissions and return focus to the roster",
 		await touchTarget(add);
 		await add.click();
 		const dialog = viewer.getByRole("dialog", { name: "添加 Agent" });
+		await touchTarget(dialog.getByLabel("模型"));
 		await touchTarget(dialog.getByRole("button", { name: "取消" }));
 		await viewer.keyboard.press("Escape");
 		await expect(members).toBeFocused();

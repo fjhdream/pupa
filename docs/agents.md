@@ -37,9 +37,17 @@ PATH 上的相对路径从启动机器程序的目录算起，检查和运行用
 
 服务器上的 Claude Code 不在这次检查里。它仍用服务器 PATH 上的 `claude` 和服务器上的登录。服务器和桌面应用在派任务前也会看版本，低于 2.1.295 就直接失败，不会在钩子起不来时放行文件工具。
 
-检查只看 CLI 自己的登录状态，不会为了探测去开一次模型会话。退出码是 0 本身不算已登录。看不出登录与否、不认识子命令，或检查超时，都算还不能用。连上之后如果又退出登录，要等机器程序重新连接才会再查。
+检查安装、登录和可选模型时，Pupa 不会启动模型会话。退出码是 0 本身不算已登录。看不出登录与否、不认识子命令，或检查超时，都算还不能用。连上之后如果又退出登录，要等机器程序重新连接才会再查。
 
 已经加好的 Agent，机器后来离线时，不能再 @ 它。成员列表里它标着「离线」，机器被撤销时标着「已撤销」。机器重新连上后会再检查。还在检查或没通过时，也不能 @ 它，成员列表里标着「正在检查」或「还不能用」。被撤销的机器不会再连上，要添加一个放在别的机器上的 Agent。
+
+## 模型选择
+
+机器连接或重新连接时，Pupa 从 `codex debug models`、`grok models` 和 `agy models` 读取可选模型。机器只上报通过检查的模型编号。切换运行位置后，列表跟着切换。第一项是 Pupa 的默认选项。原来选的模型在新机器上不可用时，表单改选第一项，清空思考设置和机器授权确认。
+
+Claude Code 可以选固定版本，也可以选标有「跟随 CLI」的系列。选择后者时，Pupa 把 `opus`、`sonnet`、`haiku` 或 `fable` 传给 Claude Code，由它在运行时决定具体版本。
+
+程序已通过登录检查但没能读到模型列表时，Pupa 显示内置选项。契约低于 2.3.0 的机器程序只能选旧版认识的编号。缺少新模型时，更新那台电脑上的 Pupa 和 CLI，重新连接机器，再打开「添加 Agent」。如果提交时模型已不可用，请重新选择。已有 Agent 保留创建时选的编号。
 
 ## Agent 怎么运行
 
@@ -99,7 +107,7 @@ pnpm -C <Pupa 的代码目录> machine --server <Pupa 的地址> --allow-read /o
 
 ### Claude Code
 
-Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。思考强度用 `--effort`，取值是 `low`、`medium`、`high`、`xhigh`、`max`。四个模型没单独改过时按官方默认传 `medium`。`ultracode` 是另一项设置，打开时写进这次运行的 `--settings`，不改 `--effort`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
+Claude Code 默认用 `claude --print --output-format stream-json --verbose --permission-mode auto --permission-prompts none`。添加时改过的 `--permission-mode` 和 `--permission-prompts` 会换成当时选的值。思考强度用 `--effort`，取值是 `low`、`medium`、`high`、`xhigh`、`max`。四个固定版本没单独改过时按官方默认传 `medium`。「跟随 CLI」选项没单独改过时不传 `--effort`。`ultracode` 是另一项设置，打开时写进这次运行的 `--settings`，不改 `--effort`。工作目录是它自己的工作目录。任务从标准输入读入，这次运行的设置写在临时文件里，`--settings` 只收到这个文件的路径。两者都不放进命令行参数。命令从 PATH 解析，和检查时的 `claude --version` 是同一个。
 
 `bypassPermissions` 存在这个 Agent 上，它之后的每次运行都关掉沙箱。文件工具可以使用工作目录以外的路径，但仍然不能改检查文件工具的程序，也不能改工作目录里的 `.git`、`.claude`、`.vscode`、`.idea` 以及 shell 和 git 的配置文件。没有沙箱的 shell 不受这些限制：它能读、能写运行它的操作系统用户能碰到的路径，命令能读到剩下的环境变量，网络也不再限制。没有沙箱的 shell 也能改 Pupa 自己和 Pupa 运行的程序，所以只要这个 Agent 还在，这台电脑或这台服务器上其他 Agent 的限制就不能保证，包括其他 Claude 权限模式、Codex 和 Grok CLI。放在服务器上时，这能碰到整个 Pupa 数据库和这台服务器上的每一个交付。这个交付里的所有人，包括以后加入的人，都能 @ 它。`--permission-mode` 仍是 `bypassPermissions`，`--setting-sources=` 仍是空的。添加时仍要勾选风险确认。Claude 的子进程不继承 `DATABASE_URL`。
 
@@ -115,7 +123,7 @@ Codex 默认用 `codex --ask-for-approval never exec --sandbox workspace-write`�
 
 ### Grok CLI
 
-Grok CLI 默认用 `grok --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。这一版不展示、也不保存 Grok CLI 的思考强度和 Fast，运行只传基础编号，例如 `grok-4.7`。以后有官方的 Grok 和 Composer 模型编号写法后再传。不用非官方的连字符或括号拼法。`--sandbox disabled` 关掉 Grok CLI 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
+Grok CLI 默认用 `grok --print --output-format stream-json --sandbox enabled`，在 Agent 的工作目录里运行，不传 `--force`。添加时改过的 `--sandbox` 和 `--force` 会按当时的选择传。`--model` 原样传入选中的模型编号，例如 `grok-4.7` 或 `grok-4.7-build-fast`。Pupa 不另设思考强度或 Fast 开关。`--sandbox disabled` 关掉 Grok CLI 的沙箱。`--force` 不关沙箱，只跳过本来要批准的操作。任务从标准输入读入，不放进命令行参数。
 
 打印模式下，工作目录以外的写入和需要批准的操作会被拒绝。shell 命令只在沙箱或允许列表里能跑。Pupa 加不上 Claude Code 那种调用前的路径钩子。
 
@@ -127,7 +135,7 @@ Antigravity CLI 每次运行都是一个新进程，在 Agent 的工作目录里
 
 `--mode` 只能是 `auto` 或 `accept-edits`。默认 `auto`，这时带上 `--sandbox`。`accept-edits` 不带 `--sandbox`。`default` 和 `plan` 不能保存。勾选 `--dangerously-skip-permissions` 才传这个参数。它会自动批准每一次工具调用，包括写文件和执行命令。添加时要再确认一次。没有单独的关掉沙箱开关，也没有 `--allow-read` 这一类名单。
 
-模型只存基础编号，例如 `gemini-4-hydrogen`。不把思考强度拼进编号。`--model` 传的就是这个基础编号。`--effort` 只在选了强度、而且模型不是 `gemini-pro-orchestrator` 时才传。没选就不传。Gemini 4 Hydrogen 和 Gemini 4 Neon 可选 `low`、`medium`、`high`、`xhigh`。Gemini 4 Carbon 可选 `low`、`medium`、`high`。Claude Sonnet 5.5 和 Claude Opus 5.5 可选 `low`、`medium`、`high`、`max`。Orchestrator 没有思考强度这一行，也不会收到 `--effort`。Claude Code 的官方默认 `medium` 不会填进 Antigravity 的 Claude 模型。界面上这两个模型写成「Claude Sonnet 5.5」和「Claude Opus 5.5」，Claude Code 里仍是「Sonnet 5.5」和「Opus 5.5」。
+模型只存基础编号，例如 `gemini-4-hydrogen`。不把思考强度拼进编号。`--model` 传的就是这个基础编号。`--effort` 只在选了强度、且所选模型支持该强度时才传。没选就不传。Gemini 4 Hydrogen 和 Gemini 4 Neon 可选 `low`、`medium`、`high`、`xhigh`。Gemini 4 Carbon 可选 `low`、`medium`、`high`。Claude Sonnet 5.5 和 Claude Opus 5.5 可选 `low`、`medium`、`high`、`max`。Gemini 4 Argon 可选 `medium`、`high`。Orchestrator 的 Neon 和 Carbon 两个版本都没有思考强度这一行，也不会收到 `--effort`。Claude Code 的官方默认 `medium` 不会填进 Antigravity 的 Claude 模型。界面上这两个模型写成「Claude Sonnet 5.5」和「Claude Opus 5.5」，Claude Code 里仍是「Sonnet 5.5」和「Opus 5.5」。
 
 没有附件时走上述 headless `stream-json` 路径；消息里带有附件时，Pupa 通过 `agy acp --stdio` 以原生 ACP 内容块传入（Gemini 模型支持图片、PDF、音频、视频和文本文件；Antigravity 上的 Claude 模型支持图片、PDF、视频和文本文件，不支持音频）。消息里包含当前模型不支持的附件类型时不会发出去，也不会启动 `agy`。
 
@@ -138,4 +146,4 @@ Antigravity CLI 每次运行都是一个新进程，在 Agent 的工作目录里
 - 发送前会按所有被 `@` 提及的 Agent 检查模态与单文件原生直传上限，任一 Agent 不支持或超限都会阻止发送并提示改用「交付文件」面板：Claude Code 的图片和 PDF 原生上限为 10 MB；Antigravity CLI 的 PDF、音频、视频原生上限为 20 MB，图片为 10 MB；Grok CLI 的 PDF（上限 20 MB）经 `inbox/chat-assets/` 以 ACP `resource_link` 零 base64 交付；Codex 仅支持图片（10 MB）。
 - 超过 32 KiB 的文本文件（TXT、Markdown、CSV、JSON）会自动作为只读文件暂存在 `inbox/chat-assets/` 供 Agent 按需读取，避免整份文本直接占满提示上下文。
 
-`--mode auto` 在企业账号上，或沙箱起不来时，CLI 可能警告并改按 `default` 运行。这一版不启动模型会话，所以检查发现不了这件事。Pupa 也不探测 Enterprise 才有的模型编号。
+`--mode auto` 在企业账号上，或沙箱起不来时，CLI 可能警告并改按 `default` 运行。这一版不启动模型会话，所以检查发现不了这件事。

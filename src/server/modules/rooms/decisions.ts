@@ -11,6 +11,7 @@ import {
 	type HumanMember,
 	handleFromName,
 	type Member,
+	modelsFor,
 	type Role,
 	type RunFailure,
 } from "../../../../packages/contract/src/events.ts";
@@ -77,6 +78,7 @@ export type Rejection =
 	| { kind: "admin_only"; action: string }
 	| { kind: "machine_unavailable" }
 	| { kind: "program_not_ready"; hint: string }
+	| { kind: "invalid_model" }
 	| { kind: "handle_taken"; handle: Handle }
 	| { kind: "risk_unconfirmed" }
 	| { kind: "thinking_mismatch" }
@@ -292,7 +294,7 @@ const hostFor = (
 	machineOf: (id: MachineId) => MachineRecord | undefined,
 	programOf: (id: MachineId, runner: AddAgentRequest["runner"]) => Admission,
 ): { ok: true; host: AgentHost } | Rejected => {
-	const placement = request.host;
+	const { host: placement, runner, model } = request;
 	switch (placement.kind) {
 		case "server":
 			return by.mayRunServerAgents
@@ -306,18 +308,17 @@ const hostFor = (
 			if (machine?.ownerId !== by.member.userId) {
 				return reject({ kind: "machine_unavailable" });
 			}
-			const admission = programOf(machine.id, request.runner);
+			const admission = programOf(machine.id, runner);
 			if (admission.kind !== "ready") {
 				return reject({ kind: "program_not_ready", hint: admission.hint });
 			}
-			return {
-				ok: true,
-				host: {
-					kind: "machine",
-					machineId: machine.id,
-					machineName: machine.name,
-				},
-			};
+			if (!modelsFor(runner, admission.models).includes(model)) {
+				if (!admission.models) return reject({ kind: "invalid_model" });
+				const hint = "所选机器已不提供这个模型。请重新选择模型。";
+				return reject({ kind: "program_not_ready", hint });
+			}
+			const { id: machineId, name: machineName } = machine;
+			return { ok: true, host: { kind: "machine", machineId, machineName } };
 		}
 		default: {
 			const _exhaustive: never = placement;

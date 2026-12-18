@@ -1,4 +1,10 @@
-import type { BlockedState, ProbeProblem, RunnerKind } from "./events.ts";
+import {
+	type BlockedState,
+	legacyModels,
+	modelsFor,
+	type ProbeProblem,
+	type RunnerKind,
+} from "./events.ts";
 import type { MachineProgramsReport, ProgramProbe } from "./machine-api.ts";
 import {
 	compareVersions,
@@ -63,9 +69,17 @@ export const checkingPrograms = (): MachinePrograms => ({
 	antigravity: checking(),
 });
 
-export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
-	probe.installed && probe.loggedIn
-		? { state: "ready", installed: true, loggedIn: true }
+export function statusFromProbe(
+	probe: ProgramProbe,
+	models = probe.models,
+): ProgramStatus {
+	return probe.installed && probe.loggedIn
+		? {
+				state: "ready",
+				installed: true,
+				loggedIn: true,
+				...(models && { models }),
+			}
 		: {
 				state: "not-ready",
 				installed: probe.installed,
@@ -73,18 +87,31 @@ export const statusFromProbe = (probe: ProgramProbe): ProgramStatus =>
 				...(probe.problem === undefined ? {} : { problem: probe.problem }),
 				hint: probe.hint ?? "还不能用。请重新连接这台机器。",
 			};
+}
 
-export const programsFromReport = (
+const modelCatalogSince = version("2.3.0");
+
+export function programsFromReport(
 	programs: MachineProgramsReport["programs"],
 	contract: Version | string | null | undefined,
-): MachinePrograms => ({
-	"claude-code": statusFromProbe(programs["claude-code"]),
-	codex: statusFromProbe(programs.codex),
-	cursor: machineSupportsGrok(contract)
-		? statusFromProbe(programs.cursor)
-		: grokMachineOutdatedStatus(),
-	antigravity: statusFromProbe(programs.antigravity),
-});
+): MachinePrograms {
+	const client = typeof contract === "string" ? versionOf(contract) : contract;
+	const legacy = !client || compareVersions(client, modelCatalogSince) < 0;
+	function status(runner: RunnerKind) {
+		const probe = programs[runner];
+		if (legacy) return statusFromProbe(probe, [...legacyModels[runner]]);
+		if (!probe.models) return statusFromProbe(probe);
+		return statusFromProbe(probe, [...modelsFor(runner, probe.models)]);
+	}
+	return {
+		"claude-code": status("claude-code"),
+		codex: status("codex"),
+		cursor: machineSupportsGrok(contract)
+			? status("cursor")
+			: grokMachineOutdatedStatus(),
+		antigravity: status("antigravity"),
+	};
+}
 
 const usableProbe = {
 	installed: true,
@@ -114,7 +141,7 @@ export type Blocked = {
 	mentionable?: boolean;
 };
 
-export type Admission = { kind: "ready" } | Blocked;
+export type Admission = { kind: "ready"; models?: string[] } | Blocked;
 
 export const admissionOf = (
 	machineName: string,
@@ -148,7 +175,7 @@ export const admissionOf = (
 				hint: `正在检查「${machineName}」上的 ${program}，请稍等几秒再试。`,
 			};
 		case "ready":
-			return { kind: "ready" };
+			return { kind: "ready", ...(status.models && { models: status.models }) };
 		case "not-ready":
 			return {
 				kind: "not-ready",
