@@ -320,6 +320,8 @@ const hostFor = (
 			const { id: machineId, name: machineName } = machine;
 			return { ok: true, host: { kind: "machine", machineId, machineName } };
 		}
+		case "sandbox":
+			return reject({ kind: "admin_only", action: "add a sandbox agent" });
 		default: {
 			const _exhaustive: never = placement;
 			return _exhaustive;

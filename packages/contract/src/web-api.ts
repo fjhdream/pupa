@@ -153,6 +153,8 @@ export const Org = z.object({
 	name: OrgName,
 	role: OrgRole,
 	capabilities: z.array(Capability),
+	// Since web contract 5.1.0: this server can wake agents in cloud sandboxes.
+	sandboxAgents: z.boolean().optional(),
 });
 export type Org = z.infer<typeof Org>;
 
@@ -188,6 +190,8 @@ export const AgentPlacement = z.discriminatedUnion("kind", [
 		machineId: MachineId,
 		acceptsRoomCommands: z.literal(true),
 	}),
+	// Since web contract 5.1.0. Only Claude Code requests take this placement.
+	z.object({ kind: z.literal("sandbox") }),
 ]);
 export type AgentPlacement = z.infer<typeof AgentPlacement>;
 
@@ -660,6 +664,15 @@ export const AgentReadinessList = z.object({
 			hint: z.string().min(1).max(400),
 		}),
 	),
+	// Since web contract 5.1.0: sandbox agents that a mention wakes.
+	resting: z
+		.array(
+			z.object({
+				memberId: MemberId,
+				state: z.enum(["preparing", "asleep"]).catch("asleep"),
+			}),
+		)
+		.optional(),
 });
 export type AgentReadinessList = z.infer<typeof AgentReadinessList>;
 

@@ -126,7 +126,16 @@ export const readyReport = (): MachineProgramsReport["programs"] => ({
 	antigravity: { ...usableProbe },
 });
 
-export type MachinePresence = "online" | "offline" | "revoked";
+// A sandbox machine the server can wake is never offline: it is preparing
+// until its program first connects, and asleep whenever it is not connected.
+export type MachinePresence =
+	| "online"
+	| "offline"
+	| "revoked"
+	| "preparing"
+	| "asleep";
+
+export type Resting = Extract<MachinePresence, "preparing" | "asleep">;
 
 // Why an agent cannot run, as facts the page words itself. hint is the
 // wording pages before contract 1.2.0 show, and goes away at 2.0.0.
@@ -141,7 +150,9 @@ export type Blocked = {
 	mentionable?: boolean;
 };
 
-export type Admission = { kind: "ready"; models?: string[] } | Blocked;
+export type Admission =
+	| { kind: "ready"; models?: string[]; resting?: Resting }
+	| Blocked;
 
 export const admissionOf = (
 	machineName: string,
@@ -158,6 +169,9 @@ export const admissionOf = (
 			...about,
 			hint: `「${machineName}」已经撤销，这个 Agent 不能再运行了。请添加一个放在别的机器上的 Agent。`,
 		};
+	}
+	if (presence === "preparing" || presence === "asleep") {
+		return { kind: "ready", resting: presence };
 	}
 	if (presence === "offline" || status.state === "offline") {
 		return {

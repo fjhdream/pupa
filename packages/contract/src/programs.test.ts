@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { ProgramProbe } from "./machine-api.ts";
 import {
 	admissionOf,
+	blocksImageMention,
+	blocksMention,
 	grokSince,
 	machineSupportsGrok,
 	programsFromReport,
@@ -104,6 +106,22 @@ test("admission tells the person to connect, wait, fix that program, or replace 
 		assert.match(blocked.hint, /Grok CLI 还不能用/);
 		assert.match(blocked.hint, /grok login/);
 	}
+});
+
+test("a sandbox agent that is preparing or asleep takes text and attachment mentions", () => {
+	for (const resting of ["preparing", "asleep"] as const) {
+		const admission = admissionOf("云端沙箱", "claude-code", resting, {
+			state: "offline",
+		});
+		assert.deepEqual(admission, { kind: "ready", resting });
+		assert.equal(blocksMention(admission), false);
+		assert.equal(blocksImageMention(admission), false);
+	}
+	const offline = admissionOf("云端沙箱", "claude-code", "offline", {
+		state: "offline",
+	});
+	assert.equal(blocksMention(offline), true);
+	assert.equal(blocksImageMention(offline), true);
 });
 
 test("a probe's problem reaches the program status, and one this side does not know reads as missing", () => {
