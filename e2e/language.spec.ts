@@ -3,7 +3,13 @@ import { paths } from "../packages/contract/src/web-api.ts";
 import { artifactNameHeader } from "../packages/contract/src/workspaces.ts";
 import { e2e } from "./contract.ts";
 import { expect, inviteLink, test, uniqueEmail } from "./people.ts";
-import { composer, createRoomWithAgent, send, timeline } from "./room.ts";
+import {
+	composer,
+	createDelivery,
+	createRoomWithAgent,
+	send,
+	timeline,
+} from "./room.ts";
 
 function picker(page: Page) {
 	return page.getByRole("combobox", { name: /^(语言|Language)$/ });
@@ -77,6 +83,30 @@ test("system preference follows the browser and a blocked store keeps the in-pag
 	} finally {
 		await page.close();
 	}
+});
+
+test("the compact agent dialog focuses the name once and keeps the handle being edited across languages", async ({
+	page,
+	request,
+	context,
+}) => {
+	const delivery = await createDelivery(request, "翻译");
+	const other = await context.newPage();
+	await other.goto("/");
+	await switchTo(other, "en");
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto(`/d/${delivery.id}`);
+	await button(page, "Members (1)").click();
+	await button(page, "Add agent").click();
+	const dialog = page.getByRole("dialog", { name: "Add agent" });
+	await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+	await dialog.getByLabel("Handle", { exact: true }).fill("translator");
+	await switchTo(other, "zh-CN");
+	const handle = page
+		.getByRole("dialog", { name: "添加 Agent" })
+		.getByLabel("提及名");
+	await expect(handle).toBeFocused();
+	await expect(handle).toHaveValue("translator");
 });
 
 test("a running agent, selection, draft and folded context survive a change in another tab", async ({

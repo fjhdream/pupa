@@ -206,6 +206,10 @@ const NoPlacement = ({
 	}
 };
 
+function focusNameOnOpen(input: HTMLInputElement | null) {
+	if (input) input.autofocus = true;
+}
+
 export const AddAgentDialog = ({
 	members,
 	deliveryId,
@@ -483,6 +487,7 @@ export const AddAgentDialog = ({
 								{t("名称", "Name")}
 							</label>
 							<input
+								ref={focusNameOnOpen}
 								id={`${id}-name-input`}
 								className="input"
 								value={name}
