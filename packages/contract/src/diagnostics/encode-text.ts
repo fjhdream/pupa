@@ -102,8 +102,13 @@ export const encodeClipboardMarkdownKv16KB: DiagnosticEncoder<string> = (
 		),
 	);
 
+	const hasRequestId = bundle.causal.requestId !== undefined;
 	const causalKv = Object.entries(bundle.causal)
-		.filter(([, v]) => v !== undefined)
+		.filter(
+			([k, v]) =>
+				v !== undefined &&
+				(!hasRequestId || (k !== "otelTraceId" && k !== "edgeRequestId")),
+		)
 		.map(([k, v]) => `${k}=${String(v)}`)
 		.join(" ");
 	const errLines = [`causal: ${causalKv}`];
@@ -175,7 +180,12 @@ export const encodeClipboardMarkdownKv16KB: DiagnosticEncoder<string> = (
 
 	for (const ev of [...alerts, ...infos]) {
 		const rel = Math.round(ev.monoMs - refMonoMs);
+		const evHasRequestId = ev.fields.requestId !== undefined;
 		const fields = Object.entries(ev.fields)
+			.filter(
+				([k]) =>
+					!evHasRequestId || (k !== "otelTraceId" && k !== "edgeRequestId"),
+			)
 			.map(([k, v]) => `${k}=${compact(v)}`)
 			.join(" ");
 		const base = `t${rel >= 0 ? "+" : ""}${rel}ms | ${ev.level.toUpperCase()} | ${ev.domain} | ${ev.event}${ev.repeatCount && ev.repeatCount > 1 ? ` (x${ev.repeatCount})` : ""}${ev.traceId && ev.traceId !== bundle.causal.traceId ? ` trace=${ev.traceId}` : ""}`;

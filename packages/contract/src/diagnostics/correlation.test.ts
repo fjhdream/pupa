@@ -74,13 +74,13 @@ test("extractResponseCorrelation extracts Pupa and Railway headers while droppin
 	assert.deepEqual(extractResponseCorrelation(bad), {});
 });
 
-test("redaction and clipboard diagnostic encoding preserve requestId, otelTraceId, and edgeRequestId", () => {
+test("clipboard diagnostic encoding omits redundant edge IDs when requestId is present and keeps them as fallback when absent", () => {
 	const traceId = newId.trace();
 	const requestId = newId.request();
 	const otelTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
 	const edgeRequestId = "cYMBh5RDRvq6azb6JH0Vcg";
 
-	const bundle: DiagnosticBundle = {
+	const withRequestId: DiagnosticBundle = {
 		schemaVersion: "1.0",
 		generatedAt: "2026-12-18T06:45:00.000Z",
 		redactionVersion: "pupa.redacted.v1",
@@ -135,14 +135,34 @@ test("redaction and clipboard diagnostic encoding preserve requestId, otelTraceI
 		],
 	};
 
-	const redacted = redactDiagnosticBundle(bundle);
-	assert.equal(redacted.causal.requestId, requestId);
-	assert.equal(redacted.causal.otelTraceId, otelTraceId);
-	assert.equal(redacted.causal.edgeRequestId, edgeRequestId);
+	const redactedWithReq = redactDiagnosticBundle(withRequestId);
+	assert.equal(redactedWithReq.causal.requestId, requestId);
 
-	const encoded = encodeClipboardMarkdownKv16KB(redacted);
-	assert.ok(encoded.includes(`traceId=${traceId}`));
-	assert.ok(encoded.includes(`requestId=${requestId}`));
-	assert.ok(encoded.includes(`otelTraceId=${otelTraceId}`));
-	assert.ok(encoded.includes(`edgeRequestId=${edgeRequestId}`));
+	const encodedConcise = encodeClipboardMarkdownKv16KB(redactedWithReq);
+	assert.ok(encodedConcise.includes(`traceId=${traceId}`));
+	assert.ok(encodedConcise.includes(`requestId=${requestId}`));
+	assert.ok(!encodedConcise.includes(`otelTraceId=${otelTraceId}`));
+	assert.ok(!encodedConcise.includes(`edgeRequestId=${edgeRequestId}`));
+
+	const edgeOnly: DiagnosticBundle = {
+		...withRequestId,
+		causal: { traceId, otelTraceId, edgeRequestId },
+		events: [
+			{
+				at: "2026-12-18T06:45:00.000Z",
+				monoMs: 100,
+				level: "error",
+				domain: "http",
+				event: "http.unexpected_response",
+				traceId,
+				fields: { otelTraceId, edgeRequestId, status: 502 },
+			},
+		],
+	};
+	const encodedFallback = encodeClipboardMarkdownKv16KB(
+		redactDiagnosticBundle(edgeOnly),
+	);
+	assert.ok(encodedFallback.includes(`traceId=${traceId}`));
+	assert.ok(encodedFallback.includes(`otelTraceId=${otelTraceId}`));
+	assert.ok(encodedFallback.includes(`edgeRequestId=${edgeRequestId}`));
 });

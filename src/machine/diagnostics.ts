@@ -202,8 +202,12 @@ export const createMachineDiagnostics = (
 			lastFenceReason,
 			lastTraceId,
 			lastRequestId,
-			lastOtelTraceId,
-			lastEdgeRequestId,
+			...(lastRequestId === null && lastOtelTraceId !== null
+				? { lastOtelTraceId }
+				: {}),
+			...(lastRequestId === null && lastEdgeRequestId !== null
+				? { lastEdgeRequestId }
+				: {}),
 			reconnectCount,
 			sessionExpiredCount,
 			fencedStepsCount,
@@ -264,12 +268,12 @@ export const createMachineDiagnostics = (
 			lastTraceId = traceId;
 			if (correlation?.requestId !== undefined) {
 				lastRequestId = correlation.requestId;
-			}
-			if (correlation?.otelTraceId !== undefined) {
-				lastOtelTraceId = correlation.otelTraceId;
-			}
-			if (correlation?.edgeRequestId !== undefined) {
-				lastEdgeRequestId = correlation.edgeRequestId;
+				lastOtelTraceId = null;
+				lastEdgeRequestId = null;
+			} else if (correlation !== undefined) {
+				lastRequestId = null;
+				lastOtelTraceId = correlation.otelTraceId ?? null;
+				lastEdgeRequestId = correlation.edgeRequestId ?? null;
 			}
 		},
 		recordHeartbeat({
@@ -281,9 +285,15 @@ export const createMachineDiagnostics = (
 		}) {
 			lastHeartbeatStatus = status;
 			if (traceId !== undefined) lastTraceId = traceId;
-			if (requestId !== undefined) lastRequestId = requestId;
-			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
-			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
+			if (requestId !== undefined) {
+				lastRequestId = requestId;
+				lastOtelTraceId = null;
+				lastEdgeRequestId = null;
+			} else if (otelTraceId !== undefined || edgeRequestId !== undefined) {
+				lastRequestId = null;
+				lastOtelTraceId = otelTraceId ?? null;
+				lastEdgeRequestId = edgeRequestId ?? null;
+			}
 		},
 		recordFence({
 			kind,
@@ -299,9 +309,16 @@ export const createMachineDiagnostics = (
 			const cleanReason = safeCode(reason) ?? kind;
 			lastFenceReason = cleanReason;
 			if (traceId !== undefined) lastTraceId = traceId;
-			if (requestId !== undefined) lastRequestId = requestId;
-			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
-			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
+			if (requestId !== undefined) {
+				lastRequestId = requestId;
+				lastOtelTraceId = null;
+				lastEdgeRequestId = null;
+			} else if (otelTraceId !== undefined || edgeRequestId !== undefined) {
+				lastRequestId = null;
+				lastOtelTraceId = otelTraceId ?? null;
+				lastEdgeRequestId = edgeRequestId ?? null;
+			}
+			const includeEdgeIds = requestId === undefined;
 			if (kind === "session_expired") sessionExpiredCount += 1;
 			else if (kind === "steps_fenced") fencedStepsCount += 1;
 			else if (kind === "result_fenced") fencedResultCount += 1;
@@ -318,8 +335,12 @@ export const createMachineDiagnostics = (
 					reason: cleanReason,
 					status,
 					...(requestId === undefined ? {} : { requestId }),
-					...(otelTraceId === undefined ? {} : { otelTraceId }),
-					...(edgeRequestId === undefined ? {} : { edgeRequestId }),
+					...(includeEdgeIds && otelTraceId !== undefined
+						? { otelTraceId }
+						: {}),
+					...(includeEdgeIds && edgeRequestId !== undefined
+						? { edgeRequestId }
+						: {}),
 					...(runId === undefined ? {} : { runId }),
 					...(path === undefined ? {} : { path }),
 				},
@@ -361,9 +382,14 @@ export const createMachineDiagnostics = (
 			if (requestId !== undefined) {
 				lastSyncRequestId = requestId;
 				lastRequestId = requestId;
+				lastOtelTraceId = null;
+				lastEdgeRequestId = null;
+			} else if (otelTraceId !== undefined || edgeRequestId !== undefined) {
+				lastRequestId = null;
+				lastOtelTraceId = otelTraceId ?? null;
+				lastEdgeRequestId = edgeRequestId ?? null;
 			}
-			if (otelTraceId !== undefined) lastOtelTraceId = otelTraceId;
-			if (edgeRequestId !== undefined) lastEdgeRequestId = edgeRequestId;
+			const includeEdgeIds = requestId === undefined;
 			if (status === "ok") {
 				lastSyncError = null;
 				hub.recordEvent({
@@ -375,8 +401,12 @@ export const createMachineDiagnostics = (
 						workspaceId,
 						...(syncId === undefined ? {} : { syncId }),
 						...(requestId === undefined ? {} : { requestId }),
-						...(otelTraceId === undefined ? {} : { otelTraceId }),
-						...(edgeRequestId === undefined ? {} : { edgeRequestId }),
+						...(includeEdgeIds && otelTraceId !== undefined
+							? { otelTraceId }
+							: {}),
+						...(includeEdgeIds && edgeRequestId !== undefined
+							? { edgeRequestId }
+							: {}),
 						...(phase === undefined ? {} : { phase }),
 					},
 				});
@@ -393,8 +423,12 @@ export const createMachineDiagnostics = (
 						workspaceId,
 						...(syncId === undefined ? {} : { syncId }),
 						...(requestId === undefined ? {} : { requestId }),
-						...(otelTraceId === undefined ? {} : { otelTraceId }),
-						...(edgeRequestId === undefined ? {} : { edgeRequestId }),
+						...(includeEdgeIds && otelTraceId !== undefined
+							? { otelTraceId }
+							: {}),
+						...(includeEdgeIds && edgeRequestId !== undefined
+							? { edgeRequestId }
+							: {}),
 						...(phase === undefined ? {} : { phase }),
 						...(httpStatus === undefined ? {} : { httpStatus }),
 						errorCode: cleanError,
