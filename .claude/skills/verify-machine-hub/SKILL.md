@@ -12,7 +12,7 @@ This skill checks reachable multi-gateway interleavings of those steps with **TL
 
 ## Coverage and sync commit
 
-- **Sync commit:** `92f9d1b506340052dbfa91f05f4f0f466c1df34e`
+- **Sync commit:** `3ca61094dd5246294143a9743e8038169b6545ec`
 - **Covered files and functions:**
   - `src/server/modules/runs/durable-runs.ts`: `createDurableRunCoordinator` (`drainOutboxOnce`, `buildMachineJobForRun`, `handleClaimedMachineRun`, `claimReadyMachineJobsOnce`, `reconcileOnce`, `adoptRecoveredOnBoot`, `cancelRun`, `heartbeatMachine`, `disconnectOnClientAbort`, `pullMachineJobs`, `recordMachineSteps`, `finishMachineRun`, `revokeMachine`, `connectLegacyStream`, `touchLegacyStream`, `claimLegacyHeld`, `reportLegacyPrograms`)
   - `src/server/full-restart.ts`: `repeatedFullRestart`, `stopRepeatedRestart`, `restartNotes`, `releaseUndeliveredMachineJob`, `dispatchMachineJobs`
@@ -25,7 +25,7 @@ This skill checks reachable multi-gateway interleavings of those steps with **TL
   - `src/server/modules/runs/routes/machines.ts`: `/api/machine/heartbeat`, `/api/machine/jobs/pull`, `/api/machine/jobs`, `/api/machine/held`, `/api/machine/programs`, `/api/machine/jobs/:runId/steps`, `/api/machine/jobs/:runId/result`, `DELETE /api/machines/:id`
   - `src/server/modules/rooms/routes/deliveries.ts`: `admissionsAndContractsOf` and outbox enqueue gating on machine admission/grace/revocation, including a resting sandbox machine that admits mentions
 
-Run `git diff 92f9d1b506340052dbfa91f05f4f0f466c1df34e -- src/server/modules/runs/durable-runs.ts src/server/full-restart.ts src/server/store.ts src/server/modules/runs/store.ts src/server/modules/runs/rows.ts src/server/modules/rooms/room.ts src/server/modules/rooms/rooms.ts src/server/app.ts src/server/machine-auth.ts src/server/modules/runs/routes/machines.ts src/server/modules/rooms/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
+Run `git diff 3ca61094dd5246294143a9743e8038169b6545ec -- src/server/modules/runs/durable-runs.ts src/server/full-restart.ts src/server/store.ts src/server/modules/runs/store.ts src/server/modules/runs/rows.ts src/server/modules/rooms/room.ts src/server/modules/rooms/rooms.ts src/server/app.ts src/server/machine-auth.ts src/server/modules/runs/routes/machines.ts src/server/modules/rooms/routes/deliveries.ts` first if you did not author the current tree. Move the sync commit forward (in both this file and `scripts/check-machine-hub.ts`) **only after** you confirm `DurableRunCoordinator.tla` describes the code at the new commit.
 
 ## Run the check
 

@@ -51,7 +51,7 @@ const skillDir = resolve(scriptDir, "..");
 const repoRoot = resolve(skillDir, "../../..");
 const specFile = join(skillDir, "DurableRunCoordinator.tla");
 
-export const syncCommit = "92f9d1b506340052dbfa91f05f4f0f466c1df34e";
+export const syncCommit = "3ca61094dd5246294143a9743e8038169b6545ec";
 export const coveredPaths = [
 	"src/server/modules/runs/durable-runs.ts",
 	"src/server/full-restart.ts",
