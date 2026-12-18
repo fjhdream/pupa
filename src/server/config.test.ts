@@ -453,6 +453,7 @@ test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit 
 			PUPA_RECONCILE_INTERVAL_MS: "2500",
 			PUPA_SHUTDOWN_DRAIN_MS: "8000",
 			PUPA_SIGNUP_RATE_LIMIT: "15",
+			PUPA_TRUST_PROXY: "1",
 		},
 		defaults,
 	);
@@ -461,6 +462,7 @@ test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit 
 	assert.equal(parsed.mode.reconcileIntervalMs, 2500);
 	assert.equal(parsed.mode.shutdownDrainMs, 8000);
 	assert.equal(parsed.mode.signupRateLimitPerHour, 15);
+	assert.equal(parsed.mode.trustProxy, true);
 
 	const disabled = loadConfig(
 		{ DATABASE_URL: databaseUrl, PUPA_SIGNUP_RATE_LIMIT: "0" },
@@ -479,6 +481,7 @@ test("parses scalability pool, reconcile, shutdown drain, and signup rate-limit 
 		{ PUPA_SHUTDOWN_DRAIN_MS: "120000" },
 		{ PUPA_SIGNUP_RATE_LIMIT: "-1" },
 		{ PUPA_SIGNUP_RATE_LIMIT: "abc" },
+		{ PUPA_TRUST_PROXY: "yes" },
 	]) {
 		assert.throws(
 			() => loadConfig({ DATABASE_URL: databaseUrl, ...env }, defaults),

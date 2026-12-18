@@ -33,6 +33,7 @@ export interface ServerMode {
 	reconcileIntervalMs?: number;
 	shutdownDrainMs?: number;
 	signupRateLimitPerHour?: number;
+	trustProxy?: boolean;
 	tailscale?: TailscaleOverlayConfig;
 	exposure?: ServerExposure;
 }

@@ -348,7 +348,7 @@ const build = async (
 		signupRateLimit: createSignupRateLimiter({
 			store,
 			maxPerHour: signupRateLimitPerHour,
-			trustProxyHeaders: served.listen.publicUrl !== undefined,
+			trustProxyHeaders: options.mode.trustProxy === true,
 		}),
 		heartbeatMs: limits.heartbeatMs,
 		log,

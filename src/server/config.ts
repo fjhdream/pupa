@@ -79,6 +79,7 @@ const Environment = z.object({
 		.optional(),
 	PUPA_SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(60_000).optional(),
 	PUPA_SIGNUP_RATE_LIMIT: z.coerce.number().int().min(0).max(10_000).optional(),
+	PUPA_TRUST_PROXY: z.enum(["1", "true", "0", "false"]).optional(),
 });
 
 const expected = {
@@ -104,6 +105,7 @@ const expected = {
 	PUPA_RECONCILE_INTERVAL_MS: "a whole number from 50 to 60000",
 	PUPA_SHUTDOWN_DRAIN_MS: "a whole number from 0 to 60000",
 	PUPA_SIGNUP_RATE_LIMIT: "a whole number from 0 to 10000",
+	PUPA_TRUST_PROXY: "1, true, 0, or false",
 	PUPA_AGENT_ALLOW_READ:
 		"absolute paths, or paths that start with ~/, separated by commas",
 	PUPA_AGENT_ALLOW_DOMAINS:
@@ -143,6 +145,7 @@ export type ServerConfig = Common & {
 		reconcileIntervalMs?: number;
 		shutdownDrainMs?: number;
 		signupRateLimitPerHour?: number;
+		trustProxy?: boolean;
 		tailscale?: TailscaleOverlayConfig;
 	};
 };
@@ -315,6 +318,9 @@ export function loadConfig(
 			...(parsed.PUPA_SIGNUP_RATE_LIMIT === undefined
 				? {}
 				: { signupRateLimitPerHour: parsed.PUPA_SIGNUP_RATE_LIMIT }),
+			...(parsed.PUPA_TRUST_PROXY === undefined
+				? {}
+				: { trustProxy: parseEnvBoolean(parsed.PUPA_TRUST_PROXY) }),
 			...(tailscale === undefined ? {} : { tailscale }),
 		},
 	};

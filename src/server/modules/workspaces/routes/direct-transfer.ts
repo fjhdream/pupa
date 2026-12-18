@@ -154,7 +154,7 @@ interface CommitStagedArtifactInput {
 
 type CommitStagedArtifactOutcome =
 	| { ok: true; artifact: RoomArtifact }
-	| { ok: false; status: 400 | 413; message: string };
+	| { ok: false; status: 400 | 409 | 413; message: string };
 
 async function commitStagedRoomArtifact({
 	store,
@@ -180,15 +180,15 @@ async function commitStagedRoomArtifact({
 		deliveryId,
 		stagedArtifactId,
 	);
-	const head = await objectStore.inspectObject(stagingKey, 1);
-	if (head === undefined) {
+	const stagingHead = await objectStore.inspectObject(stagingKey, 1);
+	if (stagingHead === undefined) {
 		return {
 			ok: false,
 			status: 400,
 			message: "Upload payload was not found in object storage.",
 		};
 	}
-	if (head.bytes > artifactLimits.maxBytes) {
+	if (stagingHead.bytes > artifactLimits.maxBytes) {
 		await objectStore.deleteObject(stagingKey).catch(() => undefined);
 		return {
 			ok: false,
@@ -196,49 +196,11 @@ async function commitStagedRoomArtifact({
 			message: "Artifact exceeds the 100 MB size limit.",
 		};
 	}
-	if (head.bytes !== declaredBytes) {
-		await objectStore.deleteObject(stagingKey).catch(() => undefined);
-		return {
-			ok: false,
-			status: 400,
-			message: "Uploaded byte length does not match the claimed size.",
-		};
-	}
-	const stream = await objectStore.streamObject(stagingKey);
-	if (stream === undefined) {
-		return {
-			ok: false,
-			status: 400,
-			message: "Upload payload was not found in object storage.",
-		};
-	}
-	const sha256 = await sha256OfStream(stream.body);
-	const id =
-		idempotencyKey !== undefined
-			? deterministicArtifactId(deliveryId, workspaceId, idempotencyKey)
-			: stagedArtifactId;
-	function matchCommitted(existing: RoomArtifactRowRecord): RoomArtifact {
-		if (
-			!isFileRoomArtifactRow(existing) ||
-			existing.workspaceId !== workspaceId ||
-			existing.name !== cleanName ||
-			existing.sha256 !== sha256
-		) {
-			throw new WorkspaceIdempotencyConflictError();
-		}
-		return artifactRowToRoomArtifact(existing);
-	}
-	if (idempotencyKey !== undefined) {
-		const existing = await store.roomArtifact(deliveryId, id);
-		if (existing !== undefined) {
-			await objectStore.deleteObject(stagingKey).catch(() => undefined);
-			return { ok: true, artifact: matchCommitted(existing) };
-		}
-	}
-	const targetKey = objectStore.artifactKey(
-		deliveryId,
-		idempotencyKey !== undefined ? newId.artifact() : id,
-	);
+	// Copy to a unique private key BEFORE validating bytes and SHA-256 so an
+	// uploader with the presigned staging URL cannot mutate the object between
+	// verification and commit, and overlapping completion attempts never collide
+	// on or delete another attempt's committed object.
+	const targetKey = objectStore.artifactKey(deliveryId, newId.artifact());
 	const copied = await objectStore.copyObject(stagingKey, targetKey);
 	if (!copied) {
 		return {
@@ -247,16 +209,105 @@ async function commitStagedRoomArtifact({
 			message: "Upload payload was not found in object storage.",
 		};
 	}
-	let reusedExisting = false;
+	let keepTargetKey = false;
 	try {
+		const snapshotHead = await objectStore.inspectObject(targetKey, 1);
+		if (snapshotHead === undefined) {
+			return {
+				ok: false,
+				status: 400,
+				message: "Upload payload was not found in object storage.",
+			};
+		}
+		if (snapshotHead.bytes > artifactLimits.maxBytes) {
+			return {
+				ok: false,
+				status: 413,
+				message: "Artifact exceeds the 100 MB size limit.",
+			};
+		}
+		if (snapshotHead.bytes !== declaredBytes) {
+			return {
+				ok: false,
+				status: 400,
+				message: "Uploaded byte length does not match the claimed size.",
+			};
+		}
+		const stream = await objectStore.streamObject(targetKey);
+		if (stream === undefined) {
+			return {
+				ok: false,
+				status: 400,
+				message: "Upload payload was not found in object storage.",
+			};
+		}
+		const sha256 = await sha256OfStream(stream.body);
+		const id =
+			idempotencyKey !== undefined
+				? deterministicArtifactId(deliveryId, workspaceId, idempotencyKey)
+				: stagedArtifactId;
+		function matchCommitted(existing: RoomArtifactRowRecord): RoomArtifact {
+			if (
+				!isFileRoomArtifactRow(existing) ||
+				existing.workspaceId !== workspaceId ||
+				existing.name !== cleanName ||
+				existing.sha256 !== sha256
+			) {
+				throw new WorkspaceIdempotencyConflictError();
+			}
+			return artifactRowToRoomArtifact(existing);
+		}
+		const existingBeforeTx = await store.roomArtifact(deliveryId, id);
+		if (existingBeforeTx !== undefined) {
+			await objectStore.deleteObject(stagingKey).catch(() => undefined);
+			if (idempotencyKey !== undefined) {
+				return { ok: true, artifact: matchCommitted(existingBeforeTx) };
+			}
+			if (
+				isFileRoomArtifactRow(existingBeforeTx) &&
+				existingBeforeTx.workspaceId === workspaceId &&
+				existingBeforeTx.name === cleanName &&
+				existingBeforeTx.sha256 === sha256 &&
+				existingBeforeTx.bytes === snapshotHead.bytes
+			) {
+				return {
+					ok: true,
+					artifact: artifactRowToRoomArtifact(existingBeforeTx),
+				};
+			}
+			return {
+				ok: false,
+				status: 409,
+				message:
+					"Artifact upload was already completed with different content.",
+			};
+		}
+		let conflictOutcome: CommitStagedArtifactOutcome | undefined;
+		let reusedExisting = false;
 		const published = await inTransaction(async (txAppend) => {
 			await assertActive?.();
-			if (idempotencyKey !== undefined) {
-				const existingInTx = await store.roomArtifact(deliveryId, id);
-				if (existingInTx !== undefined) {
-					reusedExisting = true;
+			const existingInTx = await store.roomArtifact(deliveryId, id);
+			if (existingInTx !== undefined) {
+				reusedExisting = true;
+				if (idempotencyKey !== undefined) {
 					return matchCommitted(existingInTx);
 				}
+				if (
+					isFileRoomArtifactRow(existingInTx) &&
+					existingInTx.workspaceId === workspaceId &&
+					existingInTx.name === cleanName &&
+					existingInTx.sha256 === sha256 &&
+					existingInTx.bytes === snapshotHead.bytes
+				) {
+					return artifactRowToRoomArtifact(existingInTx);
+				}
+				conflictOutcome = {
+					ok: false,
+					status: 409,
+					message:
+						"Artifact upload was already completed with different content.",
+				};
+				return undefined;
 			}
 			const row = await store.insertRoomArtifact({
 				id,
@@ -264,7 +315,7 @@ async function commitStagedRoomArtifact({
 				lineageKey: cleanName,
 				name: cleanName,
 				mediaType: resolvedMediaType,
-				bytes: head.bytes,
+				bytes: snapshotHead.bytes,
 				sha256,
 				objectKey: targetKey,
 				createdBy,
@@ -279,18 +330,21 @@ async function commitStagedRoomArtifact({
 			await txAppend([{ kind: "artifact.published", artifact }]);
 			return artifact;
 		});
-		await objectStore.deleteObject(stagingKey).catch(() => undefined);
-		if (reusedExisting) {
-			await objectStore.deleteObject(targetKey).catch(() => undefined);
+		if (conflictOutcome !== undefined) {
+			return conflictOutcome;
 		}
 		if (published === undefined) {
 			throw new Error("Delivery room not found while publishing artifact.");
 		}
-		return { ok: true, artifact: published };
-	} catch (error) {
-		await objectStore.deleteObject(targetKey).catch(() => undefined);
+		if (!reusedExisting) {
+			keepTargetKey = true;
+		}
 		await objectStore.deleteObject(stagingKey).catch(() => undefined);
-		throw error;
+		return { ok: true, artifact: published };
+	} finally {
+		if (!keepTargetKey) {
+			await objectStore.deleteObject(targetKey).catch(() => undefined);
+		}
 	}
 }
 
@@ -432,8 +486,20 @@ export function mountDirectTransferRoutes(
 				workspace.id,
 				sha256.data,
 			);
-			const head = await objectStore.inspectObject(stagingKey, 1);
-			if (head === undefined) {
+			const targetKey = objectStore.workspaceBlobKey(workspace.id, sha256.data);
+			const existingBlob = await objectStore.inspectObject(targetKey, 1);
+			if (existingBlob !== undefined) {
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				return c.json(
+					{
+						sha256: sha256.data,
+						bytes: existingBlob.bytes,
+					} satisfies UploadedWorkspaceBlob,
+					200,
+				);
+			}
+			const stagingHead = await objectStore.inspectObject(stagingKey, 1);
+			if (stagingHead === undefined) {
 				return fail(
 					c,
 					400,
@@ -441,7 +507,7 @@ export function mountDirectTransferRoutes(
 					"Upload payload was not found in object storage.",
 				);
 			}
-			if (head.bytes > artifactLimits.maxBytes) {
+			if (stagingHead.bytes > artifactLimits.maxBytes) {
 				await objectStore.deleteObject(stagingKey).catch(() => undefined);
 				return fail(
 					c,
@@ -450,43 +516,77 @@ export function mountDirectTransferRoutes(
 					"Workspace blob exceeds the 100 MB size limit.",
 				);
 			}
-			const stream = await objectStore.streamObject(stagingKey);
-			if (stream === undefined) {
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"Upload payload was not found in object storage.",
-				);
-			}
-			const actual = await sha256OfStream(stream.body);
-			if (actual !== sha256.data) {
-				await objectStore.deleteObject(stagingKey).catch(() => undefined);
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"Uploaded blob SHA-256 does not match the path parameter.",
-				);
-			}
-			const targetKey = objectStore.workspaceBlobKey(workspace.id, sha256.data);
-			const copied = await objectStore.copyObject(stagingKey, targetKey);
-			await objectStore.deleteObject(stagingKey).catch(() => undefined);
-			if (!copied) {
-				return fail(
-					c,
-					400,
-					"invalid_request",
-					"Upload payload was not found in object storage.",
-				);
-			}
-			return c.json(
-				{
-					sha256: sha256.data,
-					bytes: head.bytes,
-				} satisfies UploadedWorkspaceBlob,
-				200,
+			// Snapshot into a private staging key before hashing so the uploader
+			// cannot overwrite stagingKey between SHA-256 verification and commit.
+			const snapshotKey = objectStore.stagingArtifactKey(
+				workspace.deliveryId,
+				newId.artifact(),
 			);
+			const snapshotted = await objectStore.copyObject(stagingKey, snapshotKey);
+			if (!snapshotted) {
+				return fail(
+					c,
+					400,
+					"invalid_request",
+					"Upload payload was not found in object storage.",
+				);
+			}
+			try {
+				const snapshotHead = await objectStore.inspectObject(snapshotKey, 1);
+				if (snapshotHead === undefined) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				if (snapshotHead.bytes > artifactLimits.maxBytes) {
+					return fail(
+						c,
+						413,
+						"invalid_request",
+						"Workspace blob exceeds the 100 MB size limit.",
+					);
+				}
+				const stream = await objectStore.streamObject(snapshotKey);
+				if (stream === undefined) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				const actual = await sha256OfStream(stream.body);
+				if (actual !== sha256.data) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Uploaded blob SHA-256 does not match the path parameter.",
+					);
+				}
+				const copied = await objectStore.copyObject(snapshotKey, targetKey);
+				await objectStore.deleteObject(stagingKey).catch(() => undefined);
+				if (!copied) {
+					return fail(
+						c,
+						400,
+						"invalid_request",
+						"Upload payload was not found in object storage.",
+					);
+				}
+				return c.json(
+					{
+						sha256: sha256.data,
+						bytes: snapshotHead.bytes,
+					} satisfies UploadedWorkspaceBlob,
+					200,
+				);
+			} finally {
+				await objectStore.deleteObject(snapshotKey).catch(() => undefined);
+			}
 		}),
 	);
 

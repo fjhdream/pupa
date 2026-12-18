@@ -580,7 +580,7 @@ for (const driver of drivers) {
 				}
 				const raw = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(raw), 16);
+					assert.equal(await highestMigration(raw), 17);
 				} finally {
 					await raw.close();
 				}
@@ -628,7 +628,7 @@ for (const driver of drivers) {
 
 				const rawAfter = await driver.raw(where);
 				try {
-					assert.equal(await highestMigration(rawAfter), 16);
+					assert.equal(await highestMigration(rawAfter), 17);
 					const setupTable = await rawAfter.rows(
 						"SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'cluster_setup'",
 					);

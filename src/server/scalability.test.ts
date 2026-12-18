@@ -241,6 +241,7 @@ test("signup and team creation rate limits coordinate across replicas and resist
 		host: "0.0.0.0",
 		publicUrl: new URL("https://app.pupa.example"),
 		signupRateLimitPerHour: 2,
+		trustProxy: true,
 	};
 	const replicaA = await startPupa({ databaseUrl, mode: sharedMode });
 	const replicaB = await startPupa({ databaseUrl, mode: sharedMode });
@@ -486,4 +487,121 @@ test("direct S3 transfer works end-to-end for web artifacts and machine workspac
 		readFileSync(join(stageWs.inboxPath, "result.txt"), "utf8"),
 		"outbox-direct-bytes",
 	);
+
+	// 4. Overlapping or duplicate completion attempts must never delete committed artifact bytes.
+	const dupBytes = Buffer.from("concurrent-complete-payload", "utf8");
+	const dupCreateRes = await ana.client.post(
+		paths.createArtifactUpload(delivery.id),
+		{
+			name: "concurrent.txt",
+			mediaType: "text/plain",
+			bytes: dupBytes.byteLength,
+		},
+	);
+	assert.equal(dupCreateRes.status, 201);
+	const dupCreated = CreatedArtifactUpload.parse(await json(dupCreateRes));
+	assert.notEqual(dupCreated.upload, null);
+	if (dupCreated.upload === null) {
+		return;
+	}
+	const dupPutRes = await fetch(dupCreated.upload.url, {
+		method: dupCreated.upload.method,
+		headers: dupCreated.upload.headers,
+		body: dupBytes,
+	});
+	assert.equal(dupPutRes.status, 200);
+	const [compA, compB] = await Promise.all([
+		ana.client.post(
+			paths.completeArtifactUpload(delivery.id, dupCreated.artifactId),
+			{
+				name: "concurrent.txt",
+				mediaType: "text/plain",
+				bytes: dupBytes.byteLength,
+			},
+		),
+		ana.client.post(
+			paths.completeArtifactUpload(delivery.id, dupCreated.artifactId),
+			{
+				name: "concurrent.txt",
+				mediaType: "text/plain",
+				bytes: dupBytes.byteLength,
+			},
+		),
+	]);
+	assert.ok(compA.status === 201 || compB.status === 201);
+	const dlConcurrent = await ana.client.get(
+		paths.downloadArtifact(delivery.id, dupCreated.artifactId),
+	);
+	assert.equal(dlConcurrent.status, 307);
+	const concurrentUrl = dlConcurrent.headers.get("location");
+	assert.ok(concurrentUrl);
+	const concurrentBody = await fetch(concurrentUrl);
+	assert.equal(concurrentBody.status, 200);
+	assert.deepEqual(Buffer.from(await concurrentBody.arrayBuffer()), dupBytes);
+
+	// A follow-up completion claiming different content on the same artifactId returns 409
+	// and preserves the original committed bytes.
+	const evilBytes = Buffer.from("mutated-after-commit-bytes!", "utf8");
+	await fetch(dupCreated.upload.url, {
+		method: dupCreated.upload.method,
+		headers: dupCreated.upload.headers,
+		body: evilBytes,
+	});
+	const conflictRes = await ana.client.post(
+		paths.completeArtifactUpload(delivery.id, dupCreated.artifactId),
+		{
+			name: "concurrent.txt",
+			mediaType: "text/plain",
+			bytes: evilBytes.byteLength,
+		},
+	);
+	assert.equal(conflictRes.status, 409);
+	const verifyStillIntact = await fetch(concurrentUrl);
+	assert.equal(verifyStillIntact.status, 200);
+	assert.deepEqual(
+		Buffer.from(await verifyStillIntact.arrayBuffer()),
+		dupBytes,
+	);
+});
+
+test("direct deployments without PUPA_TRUST_PROXY ignore forged X-Forwarded-For headers", async (t) => {
+	const databaseUrl = await createTestDatabase();
+	const server = await startServer({
+		port: 0,
+		dataDir: tempDir(),
+		runners: { "claude-code": createScriptedRunner() },
+		log: quietLog,
+		mode: {
+			databaseUrl,
+			host: "127.0.0.1",
+			publicUrl: new URL("http://127.0.0.1:8787"),
+			signupRateLimitPerHour: 1,
+		},
+	});
+	t.after(() => server.close());
+
+	async function postWithSpoofedXff(email: string, spoofedIp: string) {
+		return fetch(`${server.url}${paths.signup}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: server.url,
+				[contractHeader]: contractVersion.web,
+				"x-forwarded-for": spoofedIp,
+			},
+			body: JSON.stringify({
+				email,
+				displayName: email.split("@")[0] ?? "User",
+				password,
+				orgName: `${email} org`,
+			}),
+		});
+	}
+
+	const first = await postWithSpoofedXff("lan1@example.com", "203.0.113.1");
+	assert.equal(first.status, 201);
+	// Different X-Forwarded-For must NOT bypass the limit because trustProxy is false
+	// and both requests share the same TCP peer address (127.0.0.1).
+	const second = await postWithSpoofedXff("lan2@example.com", "203.0.113.2");
+	await expectError(second, 429, "too_many_attempts");
 });
