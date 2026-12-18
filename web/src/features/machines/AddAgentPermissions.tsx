@@ -27,6 +27,7 @@ import {
 	useState,
 } from "react";
 import { t } from "../../i18n.ts";
+import type { Host } from "./agent-host.ts";
 import {
 	ChoiceRow,
 	type Choices,
@@ -270,13 +271,13 @@ const initialClaude = (): ClaudeDraft => ({
 
 export const AddAgentPermissions = ({
 	runner,
-	onServer,
+	host,
 	confirmed,
 	onConfirm,
 	onChange,
 }: {
 	runner: RunnerKind;
-	onServer: boolean;
+	host: Host["kind"] | null;
 	confirmed: boolean;
 	onConfirm: (confirmed: boolean) => void;
 	onChange: (gate: PermissionGate) => void;
@@ -482,10 +483,15 @@ export const AddAgentPermissions = ({
 													" 和 shell、Git 配置。 没有沙箱的 shell 不受上述限制，可读写当前用户能访问的文件、读取剩余环境变量、自由联网，也能篡改 Pupa 及其运行的程序。 该 Agent 存在期间，同一主机上其他 Agent 的限制就不能保证。",
 													" folders, or shell and Git settings. An unsandboxed shell can bypass those restrictions. It can read and write files accessible to the current user, read the remaining environment variables, access the network freely, and tamper with Pupa and the programs it runs. While this agent exists, Pupa can’t guarantee the restrictions on other agents on the same host.",
 												)}
-												{onServer &&
+												{host === "server" &&
 													t(
 														"在服务器上可访问整个 Pupa 数据库及每一个交付。",
 														" On the server, it can access the entire Pupa database and every delivery.",
+													)}
+												{host === "sandbox" &&
+													t(
+														"关闭沙箱后，它能读到云端沙箱里的模型密钥，联网也不再受限。",
+														" With the sandbox off, it can read the model key in the cloud sandbox, and its network access is unrestricted.",
 													)}
 											</>
 										) : null}

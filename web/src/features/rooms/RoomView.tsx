@@ -64,9 +64,11 @@ export const RoomView = ({
 	onReconnect,
 	onOpenNav,
 	onOpenMachines,
+	sandboxAgents,
 }: {
 	me: User;
 	caller: Caller;
+	sandboxAgents: boolean;
 	delivery: Delivery;
 	onReconnect: () => void;
 	onReview: (id: Delivery["id"], status: Review) => void;
@@ -220,6 +222,7 @@ export const RoomView = ({
 	);
 	const self = humanOf(state, me.id);
 	const mayRunServerAgents = may("runServerAgents", caller);
+	const mayRunSandboxAgents = sandboxAgents && may("runSandboxAgents", caller);
 	const permission = invitePermission(state, {
 		id: me.id,
 		mayRunServerAgents,
@@ -509,6 +512,7 @@ export const RoomView = ({
 					members={state.members}
 					deliveryId={delivery.id}
 					canUseServer={mayRunServerAgents}
+					canUseSandbox={mayRunSandboxAgents}
 					onOpenMachines={onOpenMachines}
 					onClose={close}
 				/>

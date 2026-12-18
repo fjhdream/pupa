@@ -416,7 +416,7 @@
 		"web/src/features/attachments/AttachTray.tsx": 3,
 		"web/src/features/attachments/MessageImages.tsx": 7,
 		"web/src/features/attachments/attachments.ts": 2,
-		"web/src/features/machines/AddAgentDialog.tsx": 8,
+		"web/src/features/machines/AddAgentDialog.tsx": 6,
 		"web/src/features/machines/AddAgentPermissions.tsx": 10,
 		"web/src/features/machines/MachinesDialog.tsx": 14,
 		"web/src/features/machines/agent-handle.ts": 1,

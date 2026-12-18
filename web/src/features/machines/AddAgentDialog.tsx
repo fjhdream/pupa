@@ -21,6 +21,7 @@ import {
 	shownEffort,
 	type Thinking,
 } from "@pupa/contract/thinking.ts";
+import type { AgentPlacement } from "@pupa/contract/web-api.ts";
 import type { MountName, SyncMode } from "@pupa/contract/workspaces.ts";
 import {
 	type FormEvent,
@@ -52,6 +53,7 @@ import {
 	type PermissionGate,
 	riskSummary,
 } from "./AddAgentPermissions.tsx";
+import { MachineConsent, NoPlacement } from "./AddAgentPlacement.tsx";
 import { agentHandle } from "./agent-handle.ts";
 import {
 	chooseHost,
@@ -62,16 +64,21 @@ import {
 	resolveWorkspaceBacking,
 } from "./agent-host.ts";
 import { Presence, ProgramMarks } from "./MachinesDialog.tsx";
-import { type MachinesState, useMachines } from "./machines.ts";
+import { useMachines } from "./machines.ts";
 import { Tag } from "./permission-row.tsx";
 
-const addErrorText = (error: ClientError) =>
-	isApiError(error, "forbidden")
+const addErrorText = (error: ClientError, host: AgentPlacement["kind"]) => {
+	if (!isApiError(error, "forbidden")) return errorText(error);
+	return host === "sandbox"
 		? t(
+				"你没有在云端沙箱运行 Agent 的权限，请选择自己的机器。",
+				"You can’t use a cloud sandbox. Choose your own machine.",
+			)
+		: t(
 				"你没有在服务器上运行 Agent 的权限，请选择自己的机器。",
 				"You can’t use the server. Choose your own machine.",
-			)
-		: errorText(error);
+			);
+};
 
 const Choice = ({
 	name,
@@ -118,94 +125,6 @@ const Choice = ({
 	);
 };
 
-const MachineConsent = ({
-	label,
-	quota,
-	consented,
-	onConsent,
-}: {
-	label: string;
-	quota: string;
-	consented: boolean;
-	onConsent: (consented: boolean) => void;
-}) => (
-	<div className="consent">
-		<p data-copy="permission">
-			{t(
-				`所有成员（含以后加入者）都能在此机执行命令，消耗你的 ${quota} 额度。`,
-				`All current and future members can run commands on this machine and use your ${quota} quota.`,
-			)}
-		</p>
-		<label className="consent-check">
-			<input
-				type="checkbox"
-				checked={consented}
-				onChange={(event) => onConsent(event.target.checked)}
-			/>
-			<span>
-				{t(
-					`我同意交付里的所有人让它在「${label}」上运行命令`,
-					`I allow everyone in this delivery to have the agent run commands on “${label}”.`,
-				)}
-			</span>
-		</label>
-	</div>
-);
-
-const NoPlacement = ({
-	canUseServer,
-	machines,
-	onOpenMachines,
-}: {
-	canUseServer: boolean;
-	machines: MachinesState;
-	onOpenMachines: () => void;
-}) => {
-	switch (machines.kind) {
-		case "loading":
-			return (
-				<p className="field-hint">
-					{t("正在载入你的机器…", "Loading your machines…")}
-				</p>
-			);
-		case "failed":
-			return (
-				<p className="field-error" role="alert">
-					{t("没能载入你的机器：", "Couldn’t load your machines. ")}
-					{errorText(machines.error)}
-				</p>
-			);
-		case "ready":
-			return (
-				<div className="choice-empty">
-					<p data-copy="permission">
-						{canUseServer
-							? t(
-									"仅 Claude Code 可用服务器，此程序需使用自己的机器。",
-									"Only Claude Code runs on the server. Use your machine for this program.",
-								)
-							: t(
-									"你没有在服务器上运行 Agent 的权限，请添加自己的机器。",
-									"You can’t run agents on the server. Add your own machine.",
-								)}
-					</p>
-					<button
-						type="button"
-						className="button button-small"
-						onClick={onOpenMachines}
-					>
-						<LaptopIcon />
-						{t("打开我的机器", "Open My machines")}
-					</button>
-				</div>
-			);
-		default: {
-			const _exhaustive: never = machines;
-			return _exhaustive;
-		}
-	}
-};
-
 function focusNameOnOpen(input: HTMLInputElement | null) {
 	if (input) input.autofocus = true;
 }
@@ -214,12 +133,14 @@ export const AddAgentDialog = ({
 	members,
 	deliveryId,
 	canUseServer,
+	canUseSandbox,
 	onOpenMachines,
 	onClose,
 }: {
 	members: readonly Member[];
 	deliveryId: DeliveryId;
 	canUseServer: boolean;
+	canUseSandbox: boolean;
 	onOpenMachines: () => void;
 	onClose: () => void;
 }) => {
@@ -244,6 +165,7 @@ export const AddAgentDialog = ({
 	const [pending, setPending] = useState(false);
 	const [failure, setError] = useState<{
 		handle: string;
+		host: AgentPlacement["kind"];
 		error: ClientError;
 	} | null>(null);
 	const [permissions, setPermissions] = useState<PermissionGate>({
@@ -270,9 +192,11 @@ export const AddAgentDialog = ({
 
 	const myMachines = machines.kind === "ready" ? machines.machines : [];
 	const serverAllowed = canUseServer && runner === "claude-code";
+	const sandboxAllowed = canUseSandbox && runner === "claude-code";
 	const host = chooseHost({
 		picked,
 		canUseServer: serverAllowed,
+		canUseSandbox: sandboxAllowed,
 		machines: myMachines,
 	});
 	const chosenKey = host === null ? null : hostKey(host);
@@ -280,6 +204,7 @@ export const AddAgentDialog = ({
 	if (chosenKey !== trackedHost) {
 		setTrackedHost(chosenKey);
 		setConfirmed(null);
+		setConsentedTo(null);
 		setSelectedMount(null);
 	}
 	const backing =
@@ -467,7 +392,7 @@ export const AddAgentDialog = ({
 		setPending(false);
 		if (result.ok) onClose();
 		else {
-			setError({ handle, error: result.error });
+			setError({ handle, host: body.host.kind, error: result.error });
 			if (
 				isApiError(result.error, "handle_taken") &&
 				handleInput.current?.value === handle
@@ -567,7 +492,10 @@ export const AddAgentDialog = ({
 										setName(defaultNames[option]);
 										if (typedHandle === null) setError(null);
 									}
-									if (option !== "claude-code" && picked === "server") {
+									if (
+										option !== "claude-code" &&
+										(picked === "server" || picked === "sandbox")
+									) {
 										setPicked(null);
 									}
 								}}
@@ -614,6 +542,22 @@ export const AddAgentDialog = ({
 								}}
 								icon={<ServerIcon />}
 								title={t("服务器", "Server")}
+							/>
+						)}
+						{sandboxAllowed && (
+							<Choice
+								name={`${id}-host`}
+								checked={chosenKey === "sandbox"}
+								onChoose={() => {
+									setPicked("sandbox");
+									setSelectedMount(null);
+								}}
+								icon={<ServerIcon />}
+								title={t("云端沙箱", "Cloud sandbox")}
+								detail={t(
+									"按需唤醒，空闲时休眠",
+									"Wakes on demand, sleeps when idle",
+								)}
 							/>
 						)}
 						{myMachines.map((machine) => (
@@ -696,7 +640,7 @@ export const AddAgentDialog = ({
 							/>
 							<AddAgentPermissions
 								runner={runner}
-								onServer={host?.kind === "server"}
+								host={host?.kind ?? null}
 								confirmed={confirmed === permissions}
 								onConfirm={(checked) =>
 									setConfirmed(checked ? permissions : null)
@@ -708,7 +652,7 @@ export const AddAgentDialog = ({
 									<legend className="field-label">
 										{t("工作区与同步", "Workspace and sync")}
 									</legend>
-									{host.kind === "server" ? (
+									{host.kind !== "machine" ? (
 										<div className="workspace-fixed">
 											<span className="choice-icon" aria-hidden="true">
 												<LayersIcon />
@@ -818,6 +762,14 @@ export const AddAgentDialog = ({
 							{programHint}
 						</p>
 					)}
+					{host?.kind === "sandbox" && (
+						<p className="field-hint">
+							{t(
+								"@ 它会消耗服务器的模型额度。",
+								"@mentions use the server’s quota.",
+							)}
+						</p>
+					)}
 					{host?.kind === "machine" && (
 						<MachineConsent
 							label={machineLabel(host.machine, myMachines)}
@@ -829,9 +781,9 @@ export const AddAgentDialog = ({
 						/>
 					)}
 				</div>
-				{error !== null && !handleTaken && (
+				{failure !== null && !handleTaken && (
 					<p className="form-error" role="alert">
-						{addErrorText(error)}
+						{addErrorText(failure.error, failure.host)}
 					</p>
 				)}
 				{reason !== null && !pending && (
