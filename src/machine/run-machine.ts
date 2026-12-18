@@ -1349,6 +1349,7 @@ export const runMachine = async ({
 			diag.recordHeartbeat({ status: response.status, ...corr });
 			if (response.status === 401) {
 				await response.body?.cancel();
+				const includeEdgeIds = corr.requestId === undefined;
 				diag.hub.recordEvent({
 					level: "error",
 					domain: "machine_runs",
@@ -1359,18 +1360,19 @@ export const runMachine = async ({
 						...(corr.requestId === undefined
 							? {}
 							: { requestId: corr.requestId }),
-						...(corr.otelTraceId === undefined
-							? {}
-							: { otelTraceId: corr.otelTraceId }),
-						...(corr.edgeRequestId === undefined
-							? {}
-							: { edgeRequestId: corr.edgeRequestId }),
+						...(includeEdgeIds && corr.otelTraceId !== undefined
+							? { otelTraceId: corr.otelTraceId }
+							: {}),
+						...(includeEdgeIds && corr.edgeRequestId !== undefined
+							? { edgeRequestId: corr.edgeRequestId }
+							: {}),
 					},
 				});
 				return { kind: "rejected", traceId: echoedTraceId };
 			}
 			if (response.status === 426) {
 				await response.body?.cancel();
+				const includeEdgeIds = corr.requestId === undefined;
 				diag.hub.recordEvent({
 					level: "error",
 					domain: "machine_runs",
@@ -1381,12 +1383,12 @@ export const runMachine = async ({
 						...(corr.requestId === undefined
 							? {}
 							: { requestId: corr.requestId }),
-						...(corr.otelTraceId === undefined
-							? {}
-							: { otelTraceId: corr.otelTraceId }),
-						...(corr.edgeRequestId === undefined
-							? {}
-							: { edgeRequestId: corr.edgeRequestId }),
+						...(includeEdgeIds && corr.otelTraceId !== undefined
+							? { otelTraceId: corr.otelTraceId }
+							: {}),
+						...(includeEdgeIds && corr.edgeRequestId !== undefined
+							? { edgeRequestId: corr.edgeRequestId }
+							: {}),
 					},
 				});
 				return { kind: "outdated", traceId: echoedTraceId };

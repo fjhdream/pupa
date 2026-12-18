@@ -52,13 +52,18 @@ export const recordClientError = (
 	epoch?: number,
 ): void => {
 	if (epoch !== undefined && epoch !== getDiagnosticAccountEpoch()) return;
+	const includeEdgeIds = error.requestId === undefined;
 	const fields: Record<string, unknown> = {
 		method: error.method,
 		route: error.route,
 		status: error.kind === "unexpected" ? error.status : error.httpStatus,
 		requestId: error.requestId,
-		otelTraceId: error.otelTraceId,
-		edgeRequestId: error.edgeRequestId,
+		...(includeEdgeIds
+			? {
+					otelTraceId: error.otelTraceId,
+					edgeRequestId: error.edgeRequestId,
+				}
+			: {}),
 		serverTiming: error.serverTiming,
 		stage: error.stage,
 		...extra,
@@ -169,12 +174,20 @@ export function captureResponseCorrelation(
 
 export const causalFromClientError = (
 	error: ClientError,
-): Partial<CausalContext> | undefined =>
-	error.traceId || error.requestId || error.otelTraceId || error.edgeRequestId
+): Partial<CausalContext> | undefined => {
+	const includeEdgeIds = error.requestId === undefined;
+	return error.traceId ||
+		error.requestId ||
+		(includeEdgeIds && (error.otelTraceId || error.edgeRequestId))
 		? {
 				...(error.traceId ? { traceId: error.traceId } : {}),
 				...(error.requestId ? { requestId: error.requestId } : {}),
-				...(error.otelTraceId ? { otelTraceId: error.otelTraceId } : {}),
-				...(error.edgeRequestId ? { edgeRequestId: error.edgeRequestId } : {}),
+				...(includeEdgeIds && error.otelTraceId
+					? { otelTraceId: error.otelTraceId }
+					: {}),
+				...(includeEdgeIds && error.edgeRequestId
+					? { edgeRequestId: error.edgeRequestId }
+					: {}),
 			}
 		: undefined;
+};

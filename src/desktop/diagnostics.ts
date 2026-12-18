@@ -336,12 +336,13 @@ const faultFromAlert = (
 			? RequestId.safeParse(alert.fields.requestId)
 			: undefined;
 	const requestId = parsedReq?.success ? parsedReq.data : undefined;
+	const includeEdgeIds = requestId === undefined;
 	const otelTraceId =
-		typeof alert.fields.otelTraceId === "string"
+		includeEdgeIds && typeof alert.fields.otelTraceId === "string"
 			? parseOtelTraceId(alert.fields.otelTraceId)
 			: undefined;
 	const edgeRequestId =
-		typeof alert.fields.edgeRequestId === "string"
+		includeEdgeIds && typeof alert.fields.edgeRequestId === "string"
 			? parseEdgeRequestId(alert.fields.edgeRequestId)
 			: undefined;
 	const causal =

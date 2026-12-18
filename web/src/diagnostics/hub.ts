@@ -62,11 +62,16 @@ export function recordHttpCorrelation(
 	epoch?: number,
 ): void {
 	if (epoch !== undefined && epoch !== accountEpoch) return;
+	const includeEdgeIds = entry.requestId === undefined;
 	lastHttp = {
 		...(entry.traceId ? { traceId: entry.traceId } : {}),
 		...(entry.requestId ? { requestId: entry.requestId } : {}),
-		...(entry.otelTraceId ? { otelTraceId: entry.otelTraceId } : {}),
-		...(entry.edgeRequestId ? { edgeRequestId: entry.edgeRequestId } : {}),
+		...(includeEdgeIds && entry.otelTraceId
+			? { otelTraceId: entry.otelTraceId }
+			: {}),
+		...(includeEdgeIds && entry.edgeRequestId
+			? { edgeRequestId: entry.edgeRequestId }
+			: {}),
 		method: entry.method,
 		route: scrubRoutePath(entry.route),
 		status: entry.status,
@@ -330,12 +335,13 @@ export const buildManualDiagnosticFault = (): {
 			? RequestId.safeParse(a.fields.requestId)
 			: undefined;
 	const reqId = parsedReq?.success ? parsedReq.data : undefined;
+	const includeEdgeIds = reqId === undefined;
 	const otelTraceId =
-		typeof a.fields.otelTraceId === "string"
+		includeEdgeIds && typeof a.fields.otelTraceId === "string"
 			? parseOtelTraceId(a.fields.otelTraceId)
 			: undefined;
 	const edgeRequestId =
-		typeof a.fields.edgeRequestId === "string"
+		includeEdgeIds && typeof a.fields.edgeRequestId === "string"
 			? parseEdgeRequestId(a.fields.edgeRequestId)
 			: undefined;
 	const causal =
