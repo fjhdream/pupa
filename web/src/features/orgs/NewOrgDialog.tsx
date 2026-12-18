@@ -1,9 +1,18 @@
 import { OrgName } from "@pupa/contract/orgs.ts";
 import type { Org } from "@pupa/contract/web-api.ts";
 import { type FormEvent, useState } from "react";
-import { api, type ClientError, errorText } from "../../api.ts";
+import { api, type ClientError, errorText, isApiError } from "../../api.ts";
 import { Dialog } from "../../Dialog.tsx";
 import { t } from "../../i18n.ts";
+
+function createErrorText(error: ClientError) {
+	return isApiError(error, "too_many_attempts")
+		? t(
+				"创建团队的请求太多了，请稍后再试。",
+				"Too many requests to create a team. Try again later.",
+			)
+		: errorText(error);
+}
 
 export const NewOrgDialog = ({
 	onClose,
@@ -45,7 +54,7 @@ export const NewOrgDialog = ({
 				</label>
 				{error !== null && (
 					<p className="form-error" role="alert">
-						{errorText(error)}
+						{createErrorText(error)}
 					</p>
 				)}
 				<div className="dialog-actions">
