@@ -116,6 +116,7 @@ export type MachineOptions = {
 	retryDelaysMs?: readonly number[];
 	probe?: (signal: AbortSignal) => Promise<MachineProgramsReport["programs"]>;
 	graceMs?: number;
+	idleExitMs?: number;
 	maxJobs?: number;
 	childrenDir?: string;
 	diagnostics?: MachineDiagnostics;
@@ -313,15 +314,18 @@ export const runMachine = async ({
 	mounts = [],
 	runners,
 	log,
-	signal,
+	signal: stopSignal,
 	retryDelaysMs = defaultRetryDelaysMs,
 	probe,
 	graceMs = 120_000,
+	idleExitMs,
 	maxJobs = defaultMaxJobs,
 	childrenDir,
 	diagnostics,
 	transport,
 }: MachineOptions): Promise<void> => {
+	const idle = new AbortController();
+	const signal = AbortSignal.any([stopSignal, idle.signal]);
 	const server = new URL(serverUrl);
 	const diag =
 		diagnostics ??
@@ -1163,10 +1167,33 @@ export const runMachine = async ({
 		}
 	};
 
+	let idleSince = Date.now();
 	const track = (work: Promise<void>) => {
-		const done = work.finally(() => settling.delete(done));
+		const done = work.finally(() => {
+			settling.delete(done);
+			if (settling.size === 0) idleSince = Date.now();
+		});
 		settling.add(done);
 	};
+
+	function exitIfIdle() {
+		if (idleExitMs === undefined || settling.size > 0 || signal.aborted) return;
+		if (Date.now() - idleSince < idleExitMs) return;
+		log.info("machine.idle_exit", { idleExitMs });
+		idle.abort();
+	}
+	function idleCheckWaitsForPull() {
+		return sessionHealthy;
+	}
+	const idleTimer =
+		idleExitMs === undefined
+			? undefined
+			: setInterval(
+					() => {
+						if (!idleCheckWaitsForPull()) exitIfIdle();
+					},
+					Math.min(1_000, idleExitMs),
+				);
 
 	const startSyncTask = (task: MachineSyncTask) => {
 		if (activeSyncs.has(task.syncId)) return;
@@ -1734,6 +1761,7 @@ export const runMachine = async ({
 					const step = await pullOnce(freeSlots, 4_000, stop);
 					notifySlotChanged = () => {};
 					if (step === "ended") return;
+					if (quickPullFlight === undefined) exitIfIdle();
 				}
 			} finally {
 				notifySlotChanged = () => {};
@@ -1849,6 +1877,7 @@ export const runMachine = async ({
 			await waitToReconnect(delayMs);
 		}
 	} finally {
+		clearInterval(idleTimer);
 		clearLocalGrace();
 		if (signal.aborted || stopJobs) {
 			fatalStop.abort();

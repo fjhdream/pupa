@@ -94,12 +94,13 @@ const Settings = z.object({
 		}
 		return url.origin;
 	}),
+	exitWhenIdleSeconds: z.coerce.number().int().positive().optional(),
 	allowRead: z.array(ReadablePath),
 	allowDomains: z.array(AllowedDomain),
 	allowEnv: z.array(VariableName),
 });
 
-const machineHelp = `pnpm machine --server <url> [--dir <workspaces directory>] [--mount <name>=<directory>] [--allow-read <path>] [--allow-domain <host>] [--allow-env <name>]
+const machineHelp = `pnpm machine --server <url> [--dir <workspaces directory>] [--mount <name>=<directory>] [--allow-read <path>] [--allow-domain <host>] [--allow-env <name>] [--exit-when-idle <seconds>]
 
 Connect this computer to one Pupa server and run agents in synced workspaces or declared local mounts.
 The token is not a flag. Paste it when asked, pipe it on standard input, or set PUPA_MACHINE_TOKEN.
@@ -110,6 +111,7 @@ The token is not a flag. Paste it when asked, pipe it on standard input, or set 
 --allow-read <path>        An extra path shell commands may read. Absolute, or starting with ~/. Repeat the flag for another path.
 --allow-domain <host>      An extra host shell commands may connect to. Repeat the flag for another host.
 --allow-env <name>         An extra environment variable shell commands may read. Repeat the flag for another name.
+--exit-when-idle <seconds> Exit with status 0 after this many seconds with no run, workspace sync or unsent result, whether or not the server is reachable.
 --dry-run                  Check the flags, print one JSON object, and do not connect. The token is not read.
 --help                     Print this text and do nothing else.
 
@@ -125,6 +127,7 @@ let values: {
 	"allow-read": string[];
 	"allow-domain": string[];
 	"allow-env": string[];
+	"exit-when-idle"?: string;
 	"dry-run": boolean;
 	help: boolean;
 };
@@ -138,6 +141,7 @@ try {
 			"allow-read": { type: "string", multiple: true, default: [] },
 			"allow-domain": { type: "string", multiple: true, default: [] },
 			"allow-env": { type: "string", multiple: true, default: [] },
+			"exit-when-idle": { type: "string" },
 			"dry-run": { type: "boolean", default: false },
 			help: { type: "boolean", default: false },
 		},
@@ -169,6 +173,7 @@ const mountSpecs = [
 
 const settings = Settings.safeParse({
 	server: values.server ?? process.env.PUPA_SERVER,
+	exitWhenIdleSeconds: values["exit-when-idle"],
 	allowRead: values["allow-read"],
 	allowDomains: values["allow-domain"],
 	allowEnv: values["allow-env"],
@@ -186,7 +191,7 @@ if (!settings.success || !resolvedRoot.ok || !parsedMounts.ok) {
 		...(parsedMounts.ok ? [] : [parsedMounts.error]),
 	].join("\n");
 	log.error("machine.invalid_settings", {
-		hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <directory> or set PUPA_MACHINE_DIR to override ~/.pupa/machine-workspaces. Pass --mount <name>=<directory> (or <name>:<label>=<directory>) for local mounts. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable.",
+		hint: "Pass --server <url> or set PUPA_SERVER. Pass --dir <directory> or set PUPA_MACHINE_DIR to override ~/.pupa/machine-workspaces. Pass --mount <name>=<directory> (or <name>:<label>=<directory>) for local mounts. --allow-read takes an absolute path or one that starts with ~/, --allow-domain a host name, and --allow-env the name of an environment variable. --exit-when-idle takes a whole number of seconds.",
 		issues,
 	});
 	process.exit(1);
@@ -204,6 +209,7 @@ if (values["dry-run"]) {
 			allowRead: settings.data.allowRead,
 			allowDomains: settings.data.allowDomains,
 			allowEnv: settings.data.allowEnv,
+			exitWhenIdleSeconds: settings.data.exitWhenIdleSeconds ?? null,
 			would:
 				"Connect to the server and run agents in their synced workspaces or declared mounts. No token was read.",
 		},
@@ -275,6 +281,9 @@ try {
 		log,
 		diagnostics,
 		signal: stopping.signal,
+		...(settings.data.exitWhenIdleSeconds === undefined
+			? {}
+			: { idleExitMs: settings.data.exitWhenIdleSeconds * 1_000 }),
 	});
 	process.exit(0);
 } catch (error) {

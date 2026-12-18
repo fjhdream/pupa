@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { unusedPort } from "./machine-test-helpers.ts";
 
 const entry = fileURLToPath(new URL("./main.ts", import.meta.url));
 const dirs: string[] = [];
@@ -37,6 +38,7 @@ const runCli = (
 		cwd: options?.cwd,
 		env: { ...inherited, ...options?.env },
 		encoding: "utf8",
+		timeout: 30_000,
 	});
 };
 
@@ -142,4 +144,39 @@ test("machine validates the server before reading credentials and prints only it
 		assert.match(invalid.stderr, /machine\.invalid_settings/);
 		assert.doesNotMatch(invalid.stdout + invalid.stderr, /secret/);
 	}
+});
+
+test("machine --dry-run takes --exit-when-idle only as whole seconds", () => {
+	function dry(seconds: string) {
+		return runCli([
+			"--dry-run",
+			"--server",
+			"http://127.0.0.1:8787",
+			"--dir",
+			tempDir(),
+			"--exit-when-idle",
+			seconds,
+		]);
+	}
+	const accepted = dry("120");
+	assert.equal(accepted.status, 0, accepted.stderr);
+	assert.equal(JSON.parse(accepted.stdout).exitWhenIdleSeconds, 120);
+	for (const seconds of ["0", "1.5", "soon"]) {
+		const refused = dry(seconds);
+		assert.equal(refused.status, 1, seconds);
+		assert.match(refused.stderr, /machine\.invalid_settings/);
+	}
+});
+
+test("machine --exit-when-idle exits 0 when nothing arrives, even with the server unreachable", async () => {
+	const port = await unusedPort();
+	const result = runCli(
+		["--server", `http://127.0.0.1:${port}`, "--exit-when-idle", "1"],
+		{
+			cwd: tempDir(),
+			env: { HOME: tempDir(), PUPA_MACHINE_TOKEN: `pmt_${"a".repeat(43)}` },
+		},
+	);
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(`${result.stdout}${result.stderr}`, /machine\.idle_exit/);
 });

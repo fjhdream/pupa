@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import type { Http2Bindings, HttpBindings } from "@hono/node-server";
 import type { Hono } from "hono";
 import {
@@ -81,12 +82,14 @@ export const setUp = async (
 			runners,
 			probe = async () => readyReport(),
 			graceMs,
+			idleExitMs,
 		}: {
 			token?: MachineToken;
 			log?: Logger;
 			runners?: Runners;
 			probe?: (signal: AbortSignal) => Promise<ReturnType<typeof readyReport>>;
 			graceMs?: number;
+			idleExitMs?: number;
 		} = {},
 	) => {
 		const stopping = new AbortController();
@@ -100,6 +103,7 @@ export const setUp = async (
 			retryDelaysMs: [5, 5],
 			probe,
 			graceMs,
+			idleExitMs,
 			childrenDir: workspacesRoot,
 		});
 		running.catch(() => {});
@@ -173,3 +177,14 @@ export const waitUntil = async (
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 };
+
+export function unusedPort() {
+	return new Promise<number>((resolve) => {
+		const probe = createServer().listen(0, "127.0.0.1", () => {
+			const address = probe.address();
+			probe.close(() =>
+				resolve(typeof address === "object" && address ? address.port : 0),
+			);
+		});
+	});
+}
