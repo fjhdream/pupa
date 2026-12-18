@@ -95,8 +95,10 @@ export const launchOutsideWorkspace = (
 		});
 	}
 	if (looked.kind === "missing") {
-		const missing = new Error(`spawn ${command} ENOENT`);
-		(missing as NodeJS.ErrnoException).code = "ENOENT";
+		const missing: NodeJS.ErrnoException = new Error(`spawn ${command} ENOENT`);
+		missing.code = "ENOENT";
+		missing.syscall = `spawn ${command}`;
+		missing.path = command;
 		throw missing;
 	}
 	return {
@@ -131,10 +133,15 @@ export const finishCli = (
 	throw new Error(detail);
 };
 
-export const isMissingCommand = (error: unknown) =>
-	error instanceof Error &&
-	"code" in error &&
-	(error as NodeJS.ErrnoException).code === "ENOENT";
+export const isMissingCommand = (error: unknown) => {
+	if (!(error instanceof Error)) return false;
+	const { code, syscall } = error as NodeJS.ErrnoException;
+	return (
+		code === "ENOENT" &&
+		typeof syscall === "string" &&
+		(syscall === "spawn" || syscall.startsWith("spawn "))
+	);
+};
 
 const within = (root: string, path: string) => {
 	const from = relative(root, path);

@@ -1175,10 +1175,17 @@ export const runMachine = async ({
 				},
 			);
 			await steps.drained();
+			const outcome =
+				jobSignal.aborted || result === undefined ? "aborted" : result.kind;
 			log.info("machine.job_finished", {
 				runId: job.runId,
-				result:
-					jobSignal.aborted || result === undefined ? "aborted" : result.kind,
+				result: outcome,
+				...(outcome === "failed" && result?.kind === "failed"
+					? {
+							reason: result.failure.reason,
+							detail: scrubWorkspace(result.failure.detail).slice(0, 500),
+						}
+					: {}),
 			});
 			if (jobSignal.aborted || result === undefined) return;
 			exited.add(job.runId);
